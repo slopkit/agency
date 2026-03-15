@@ -5,8 +5,8 @@ FROM denoland/deno:alpine
 
 # Install coreutils for full 'env' command support (BusyBox env lacks -S flag)
 # Install bash and curl for opencode installation
-# Install gcompat for glibc compatibility (opencode requires glibc)
-RUN apk add --no-cache coreutils bash curl gcompat
+# Install libstdc++ for opencode (musl variant requires C++ runtime)
+RUN apk add --no-cache coreutils bash curl libstdc++
 
 # Install opencode (AI coding agent)
 # The installer puts it in ~/.opencode/bin/opencode, then we move it to system PATH
