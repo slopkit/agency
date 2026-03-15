@@ -104,12 +104,6 @@ async function setupLocalProject(
 
   const projectDir = join(tempDir, projectName);
 
-  // Initialize git repo for local testing
-  await runCommand(['git', 'init'], projectDir);
-  await runCommand(['git', 'branch', '-M', 'main'], projectDir);
-  await runCommand(['git', 'add', '.'], projectDir);
-  await runCommand(['git', 'commit', '-m', 'Initial commit'], projectDir);
-
   console.log(`Local project created: ${projectDir}`);
   return projectDir;
 }
