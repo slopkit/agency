@@ -103,26 +103,40 @@ async function createProject(
 
   // Create GitLab project using glab
   const projectDir = join(Deno.cwd(), 'test-output', projectName);
+  const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
 
-  const glabResult = await runCommand([
-    'glab',
-    'repo',
-    'create',
-    projectName,
-    '--group',
-    org,
-    '--name',
-    projectName,
-    '--description',
-    description,
-    '--private',
-  ], projectDir);
+  const glabResult = await runCommand(
+    [
+      'glab',
+      'repo',
+      'create',
+      projectName,
+      '--group',
+      org,
+      '--name',
+      projectName,
+      '--description',
+      description,
+      '--private',
+    ],
+    projectDir,
+    {
+      GITLAB_TOKEN: token || '',
+      GITLAB_HOST: 'gitlab.techtailors.net',
+    },
+  );
 
   if (!glabResult.success) {
     throw new Error(`glab repo create failed: ${glabResult.output}`);
   }
 
-  // Push to GitLab
+  // Push to GitLab using token auth via HTTPS
+  const gitlabHost = 'gitlab.techtailors.net';
+  const gitUrl = `https://oauth2:${token}@${gitlabHost}/${org}/${projectName}.git`;
+
+  // Set remote URL with token
+  await runCommand(['git', 'remote', 'set-url', 'origin', gitUrl], projectDir);
+
   const pushResult = await runCommand([
     'git',
     'push',
@@ -136,7 +150,7 @@ async function createProject(
   }
 
   const projectPath = `${org}/${projectName}`;
-  const projectUrl = `https://gitlab.techtailors.net/${projectPath}`;
+  const projectUrl = `https://${gitlabHost}/${projectPath}`;
 
   console.log(`✓ Project created: ${projectUrl}`);
 
