@@ -60,11 +60,11 @@ test-integration:
     - deno --version
     - deno cache src/mod.ts scripts/*.ts setup.ts tests/*.ts
   script:
-    - export GITLAB_TOKEN=$GITLAB_GROUP_ACCESS_TOKEN
+    - echo "Checking GITLAB_GROUP_ACCESS_TOKEN is set..."
+    - test -n "$GITLAB_GROUP_ACCESS_TOKEN" || (echo "ERROR: GITLAB_GROUP_ACCESS_TOKEN not set" && exit 1)
+    - export GITLAB_TOKEN="$GITLAB_GROUP_ACCESS_TOKEN"
     - export GITLAB_HOST=gitlab.techtailors.net
     - deno run --allow-all tests/workflow.test.ts --org dev-agency --cleanup
-  variables:
-    GITLAB_GROUP_ACCESS_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
