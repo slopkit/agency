@@ -3,9 +3,6 @@ set -e
 
 # Get current commit SHA
 COMMIT_SHA=$(git rev-parse HEAD)
-GITLAB_HOST="${GITLAB_HOST:-gitlab.techtailors.net}"
-
-echo "Waiting for CI pipeline for commit: $COMMIT_SHA"
 
 # Get project path from git remote
 REMOTE_URL=$(git remote get-url origin 2>/dev/null || echo "")
@@ -14,9 +11,7 @@ if [ -z "$REMOTE_URL" ]; then
   exit 1
 fi
 
-# Extract project path from remote URL (handles both https and ssh formats)
-# https://gitlab.techtailors.net/group/project.git -> group%2Fproject
-# git@gitlab.techtailors.net:group/project.git -> group%2Fproject
+# Extract project path from remote URL
 if [[ "$REMOTE_URL" == https://* ]]; then
   PROJECT_PATH=$(echo "$REMOTE_URL" | sed 's|https://[^/]*/||' | sed 's|\.git$||')
 elif [[ "$REMOTE_URL" == git@* ]]; then
@@ -26,6 +21,9 @@ else
   exit 1
 fi
 PROJECT_ENCODED=$(echo "$PROJECT_PATH" | sed 's|/|%2F|g')
+
+echo "Waiting for CI pipeline for commit: $COMMIT_SHA"
+echo "Project: $PROJECT_PATH"
 
 # Wait for pipeline to be created (poll every 2 seconds, max 30 tries)
 PIPELINE_ID=""
@@ -44,6 +42,7 @@ if [ -z "$PIPELINE_ID" ] || [ "$PIPELINE_ID" = "null" ] || [ "$PIPELINE_ID" = ""
 fi
 
 echo "Found pipeline: #$PIPELINE_ID"
+echo ""
 
 # Wait for pipeline to complete
 PREV_STATUS=""
@@ -70,19 +69,59 @@ echo "Pipeline finished with status: $STATUS"
 echo "========================================"
 echo ""
 
-# Get all jobs and their logs
-JOB_IDS=$(glab api "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID/jobs" 2>/dev/null | jq -r '.[] | "\(.id)\t\(.name)\t\(.status)"')
+# Create temp directory for logs
+LOG_DIR="/tmp/ci-logs-$PIPELINE_ID"
+mkdir -p "$LOG_DIR"
+
+# Get all jobs and save their logs
+JOBS=$(glab api "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID/jobs" 2>/dev/null | jq -r '.[] | "\(.id)\t\(.name)\t\(.status)"')
+
+echo "Job Summary:"
+echo "----------------------------------------"
+printf "%-40s %-12s %s\n" "JOB" "STATUS" "LOG"
+echo "----------------------------------------"
 
 while IFS=$'\t' read -r job_id job_name job_status; do
   [ -z "$job_id" ] && continue
-  echo ""
-  echo "======== JOB: $job_name ($job_status) ========"
-  glab api "projects/$PROJECT_ENCODED/jobs/$job_id/trace" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | tail -500
-  echo ""
-done <<< "$JOB_IDS"
+  
+  LOG_FILE="$LOG_DIR/${job_name}.log"
+  
+  # Save job log
+  glab api "projects/$PROJECT_ENCODED/jobs/$job_id/trace" 2>/dev/null > "$LOG_FILE"
+  
+  # Determine status icon
+  case "$job_status" in
+    success) ICON="✓" ;;
+    failed) ICON="✗" ;;
+    skipped) ICON="○" ;;
+    *) ICON="?" ;;
+  esac
+  
+  printf "%-40s %-12s %s\n" "$job_name" "$ICON $job_status" "$LOG_FILE"
+done <<< "$JOBS"
 
-# Exit with error code if pipeline failed
+echo "----------------------------------------"
+echo ""
+echo "Logs saved to: $LOG_DIR"
+echo ""
+
+# Print summary counts
+TOTAL=$(echo "$JOBS" | wc -l)
+PASSED=$(echo "$JOBS" | grep -c "success" || echo 0)
+FAILED=$(echo "$JOBS" | grep -c "failed" || echo 0)
+SKIPPED=$(echo "$JOBS" | grep -c "skipped" || echo 0)
+
+echo "Summary: $TOTAL jobs | $PASSED passed | $FAILED failed | $SKIPPED skipped"
+echo ""
+
+# Exit with error if pipeline failed
 if [ "$STATUS" = "failed" ]; then
+  echo "View failed job logs:"
+  echo "$JOBS" | while IFS=$'\t' read -r job_id job_name job_status; do
+    if [ "$job_status" = "failed" ]; then
+      echo "  cat $LOG_DIR/${job_name}.log"
+    fi
+  done
   exit 1
 fi
 
