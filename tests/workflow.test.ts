@@ -106,38 +106,48 @@ async function createProject(
   const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
   const gitlabHost = 'gitlab.techtailors.net';
 
-  // Get current user to determine namespace
-  const userResponse = await fetch(
-    `https://${gitlabHost}/api/v4/user`,
-    {
-      headers: { 'PRIVATE-TOKEN': token || '' },
-    },
-  );
+  // Create project via API (in user's namespace if no org specified)
+  const body: Record<string, unknown> = {
+    name: projectName,
+    description,
+    visibility: 'private',
+    initialize_with_readme: true,
+  };
 
-  if (!userResponse.ok) {
-    const error = await userResponse.text();
-    throw new Error(`Failed to get user: ${userResponse.status} - ${error}`);
+  // If org is specified, get the namespace ID
+  if (org && org.length > 0) {
+    const nsResponse = await fetch(
+      `https://${gitlabHost}/api/v4/namespaces?search=${encodeURIComponent(org)}`,
+      {
+        headers: { 'PRIVATE-TOKEN': token || '' },
+      },
+    );
+
+    if (!nsResponse.ok) {
+      const error = await nsResponse.text();
+      throw new Error(`Failed to get namespace: ${nsResponse.status} - ${error}`);
+    }
+
+    const namespaces = await nsResponse.json() as Array<{ id: number; path: string }>;
+    const ns = namespaces.find((n) => n.path === org);
+
+    if (!ns) {
+      throw new Error(`Namespace '${org}' not found`);
+    }
+
+    body.namespace_id = ns.id;
+    console.log(`Creating project in namespace: ${org} (ID: ${ns.id})`);
+  } else {
+    console.log('Creating project in user namespace');
   }
 
-  const user = await userResponse.json() as { username: string };
-  const namespace = org.length > 0 ? org : user.username;
-
-  console.log(`Creating project in namespace: ${namespace}`);
-
-  // Create project via API
   const createResponse = await fetch(`https://${gitlabHost}/api/v4/projects`, {
     method: 'POST',
     headers: {
       'PRIVATE-TOKEN': token || '',
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      name: projectName,
-      namespace_id: namespace,
-      description,
-      visibility: 'private',
-      initialize_with_readme: true,
-    }),
+    body: JSON.stringify(body),
   });
 
   if (!createResponse.ok) {
