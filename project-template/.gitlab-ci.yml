@@ -9,25 +9,20 @@ stages:
   - task-exec
 
 variables:
-  GITLAB_AGENCY_VERSION: 'main'
-  DENO_VERSION: 'alpine'
+  GITLAB_AGENCY_VERSION: 'latest'
   OPENCODE_SERVER_URL: 'http://localhost:4096'
   # Set OPENCODE_API_KEY in CI/CD variables
 
 .default_config:
-  image: denoland/deno:${DENO_VERSION}
+  image: registry.techtailors.net/dev-agency/gitlab-agency:${GITLAB_AGENCY_VERSION}
   before_script:
-    - apk add --no-cache coreutils git
-    - git clone --depth 1 --branch ${GITLAB_AGENCY_VERSION} https://gitlab.com/your-org/gitlab-agency.git /gitlab-agency
-    - export GITLAB_AGENCY_DIR=/gitlab-agency
-    - cd /gitlab-agency && deno cache src/mod.ts scripts/*.ts setup.ts
-    - chmod +x /gitlab-agency/scripts/*.ts /gitlab-agency/setup.ts
-    - deno --version
+    - apk add --no-cache git
     - |
         if [ -n "$OPENCODE_API_KEY" ]; then
           mkdir -p ~/.local/share/opencode
           echo "{\"providers\":{\"opencode\":{\"apiKey\":\"$OPENCODE_API_KEY\"}}}" > ~/.local/share/opencode/auth.json
         fi
+    - cd ${CI_PROJECT_DIR}
   cache:
     key: ${CI_COMMIT_REF_SLUG}
     paths:
@@ -37,7 +32,7 @@ sync-files:
   extends: [.default_config]
   stage: sync
   script:
-    - /gitlab-agency/scripts/sync.ts
+    - ${GITLAB_AGENCY_DIR}/scripts/sync.ts
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -48,7 +43,7 @@ brainstorm:
   extends: [.default_config]
   stage: brainstorm
   script:
-    - /gitlab-agency/scripts/brainstorm.ts
+    - ${GITLAB_AGENCY_DIR}/scripts/brainstorm.ts
   when: manual
   artifacts:
     paths:
@@ -61,7 +56,7 @@ epic-create:
   extends: [.default_config]
   stage: epic
   script:
-    - /gitlab-agency/scripts/epic-create.ts --mr-iid $CI_MERGE_REQUEST_IID
+    - ${GITLAB_AGENCY_DIR}/scripts/epic-create.ts --mr-iid $CI_MERGE_REQUEST_IID
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
@@ -71,7 +66,7 @@ epic-merge:
   extends: [.default_config]
   stage: epic
   script:
-    - /gitlab-agency/scripts/epic-merge.ts --mr-iid $CI_MERGE_REQUEST_IID
+    - ${GITLAB_AGENCY_DIR}/scripts/epic-merge.ts --mr-iid $CI_MERGE_REQUEST_IID
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
       changes:
@@ -86,7 +81,7 @@ task-plan:
   extends: [.default_config]
   stage: task-plan
   script:
-    - /gitlab-agency/scripts/task-plan.ts --mr-iid $CI_MERGE_REQUEST_IID
+    - ${GITLAB_AGENCY_DIR}/scripts/task-plan.ts --mr-iid $CI_MERGE_REQUEST_IID
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^plan\/TASK-/
   artifacts:
@@ -99,7 +94,7 @@ task-exec:
   extends: [.default_config]
   stage: task-exec
   script:
-    - /gitlab-agency/scripts/task-exec.ts --mr-iid $CI_MERGE_REQUEST_IID
+    - ${GITLAB_AGENCY_DIR}/scripts/task-exec.ts --mr-iid $CI_MERGE_REQUEST_IID
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^execute\/TASK-/
   artifacts:
