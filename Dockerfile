@@ -1,40 +1,48 @@
 # GitLab Agency Dockerfile for CI tasks
-# This image contains Deno and the gitlab-agency scripts
+# Multi-stage build for minimal final image
 
-FROM denoland/deno:alpine
+# Stage 1: Build stage for downloading opencode and caching deno deps
+FROM docker.io/denoland/deno:debian AS builder
 
-# Install coreutils for full 'env' command support (BusyBox env lacks -S flag)
-# Install bash and curl for opencode installation
-# Install libstdc++ (musl variant) for opencode C++ runtime
-RUN apk add --no-cache coreutils bash curl libstdc++
-
-# Install opencode (AI coding agent)
-# The installer puts it in ~/.opencode/bin/opencode, then we move it to system PATH
-# Skip version check as it needs CT libraries which may fail in build
-RUN curl -fsSL https://opencode.ai/install | bash && \
-    mv /root/.opencode/bin/opencode /usr/local/bin/opencode
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ca-certificates \
+    && curl -fsSL https://opencode.ai/install | bash \
+    && mv /root/.opencode/bin/opencode /tmp/opencode \
+    && rm -rf /var/lib/apt/lists/* /root/.opencode
 
 WORKDIR /gitlab-agency
-
-# Copy dependency files first
 COPY deno.json ./
-
-# Copy source files
 COPY src/ ./src/
 COPY scripts/ ./scripts/
 COPY agents/ ./agents/
 COPY templates/ ./templates/
 COPY setup.ts ./
+RUN chmod +x scripts/*.ts setup.ts \
+    && deno cache src/mod.ts scripts/*.ts setup.ts
 
-# Make scripts executable
-RUN chmod +x scripts/*.ts setup.ts
+# Stage 2: Minimal runtime image
+FROM docker.io/debian:bookworm-slim
 
-# Cache all dependencies
-RUN deno cache src/mod.ts scripts/*.ts setup.ts
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
+    git \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
-# Set environment variable for gitlab-agency directory
+# Copy deno binary
+COPY --from=builder /usr/bin/deno /usr/bin/deno
+
+# Copy opencode binary
+COPY --from=builder /tmp/opencode /usr/local/bin/opencode
+
+# Copy deno cache (DENO_DIR is /deno-dir/ in deno image)
+COPY --from=builder /deno-dir /deno-dir
+
+WORKDIR /gitlab-agency
+COPY --from=builder /gitlab-agency ./
+
 ENV GITLAB_AGENCY_DIR=/gitlab-agency
 
-# Default entrypoint
 ENTRYPOINT ["deno", "run", "--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run"]
 CMD ["scripts/sync.ts"]
