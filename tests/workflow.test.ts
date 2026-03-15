@@ -8,7 +8,7 @@ const args = parse(Deno.args, {
   string: ['org', 'description', 'project-name'],
   boolean: ['cleanup'],
   default: {
-    org: 'dev-agency-sandbox',
+    org: '',
     description: 'Test project for agentic workflow',
     'project-name': '',
     cleanup: true,
@@ -106,20 +106,23 @@ async function createProject(
   const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
   const gitlabHost = 'gitlab.techtailors.net';
 
-  // Get group ID via API
-  const groupResponse = await fetch(
-    `https://${gitlabHost}/api/v4/groups/${encodeURIComponent(org)}`,
+  // Get current user to determine namespace
+  const userResponse = await fetch(
+    `https://${gitlabHost}/api/v4/user`,
     {
       headers: { 'PRIVATE-TOKEN': token || '' },
     },
   );
 
-  if (!groupResponse.ok) {
-    const error = await groupResponse.text();
-    throw new Error(`Failed to get group ${org}: ${groupResponse.status} - ${error}`);
+  if (!userResponse.ok) {
+    const error = await userResponse.text();
+    throw new Error(`Failed to get user: ${userResponse.status} - ${error}`);
   }
 
-  const group = await groupResponse.json() as { id: number };
+  const user = await userResponse.json() as { username: string };
+  const namespace = org.length > 0 ? org : user.username;
+
+  console.log(`Creating project in namespace: ${namespace}`);
 
   // Create project via API
   const createResponse = await fetch(`https://${gitlabHost}/api/v4/projects`, {
@@ -130,7 +133,7 @@ async function createProject(
     },
     body: JSON.stringify({
       name: projectName,
-      namespace_id: group.id,
+      namespace_id: namespace,
       description,
       visibility: 'private',
       initialize_with_readme: true,
@@ -151,7 +154,7 @@ async function createProject(
   console.log(`✓ Project created: ${project.web_url}`);
 
   // Set remote and push using HTTPS with token
-  const gitUrl = `https://oauth2:${token}@${gitlabHost}/${org}/${projectName}.git`;
+  const gitUrl = `https://oauth2:${token}@${gitlabHost}/${project.path_with_namespace}.git`;
   await runCommand(['git', 'remote', 'add', 'origin', gitUrl], projectDir);
 
   const pushResult = await runCommand(
@@ -165,8 +168,7 @@ async function createProject(
 
   console.log(`✓ Pushed initial commit`);
 
-  const projectPath = `${org}/${projectName}`;
-  return { path: projectPath, url: project.web_url };
+  return { path: project.path_with_namespace, url: project.web_url };
 }
 
 async function createBranch(
