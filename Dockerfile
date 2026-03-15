@@ -3,6 +3,9 @@
 
 FROM denoland/deno:alpine
 
+# Install coreutils for full 'env' command support (BusyBox env lacks -S flag)
+RUN apk add --no-cache coreutils
+
 WORKDIR /gitlab-agency
 
 # Copy dependency files first
