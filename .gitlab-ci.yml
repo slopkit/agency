@@ -55,9 +55,9 @@ test-setup:
   extends: [.deno_base]
   stage: test
   script:
-    - ./setup.ts --help
+    - deno run --allow-read --allow-write --allow-env --allow-run setup.ts --help
     - rm -rf test-output
-    - ./setup.ts test-output --description "Test output directory"
+    - deno run --allow-read --allow-write --allow-env --allow-run setup.ts test-output --description "Test output directory" --no-create
     - test -f test-output/gitlab-agency.config.ts
     - test -f test-output/.gitlab-ci.yml
     - test -f test-output/README.md
