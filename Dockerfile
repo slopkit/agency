@@ -1,7 +1,7 @@
 # GitLab Agency Dockerfile for CI tasks
 # This image contains Deno and the gitlab-agency scripts
 
-FROM denoland/deno:2.x
+FROM denoland/deno:alpine
 
 WORKDIR /gitlab-agency
 
