@@ -1,0 +1,127 @@
+# GitLab Agency Repository CI/CD
+# This pipeline tests and builds the gitlab-agency tool itself
+
+stages:
+  - check
+  - test
+  - build
+  - release
+
+variables:
+  DENO_VERSION: "2.x"
+  DENO_DIR: ".deno-cache"
+
+.deno_base:
+  image: denoland/deno:${DENO_VERSION}
+  cache:
+    key: ${CI_COMMIT_REF_SLUG}
+    paths:
+      - ${DENO_DIR}
+  before_script:
+    - deno --version
+    - deno cache src/mod.ts scripts/*.ts setup.ts
+
+# Stage: check
+check-types:
+  extends: [.deno_base]
+  stage: check
+  script:
+    - deno check src/mod.ts scripts/*.ts setup.ts
+
+check-fmt:
+  extends: [.deno_base]
+  stage: check
+  script:
+    - deno fmt --check src/ scripts/ setup.ts
+
+check-lint:
+  extends: [.deno_base]
+  stage: check
+  script:
+    - deno lint src/ scripts/ setup.ts
+
+# Stage: test
+test-unit:
+  extends: [.deno_base]
+  stage: test
+  script:
+    - deno test --allow-all src/ --coverage=coverage/
+  artifacts:
+    paths:
+      - coverage/
+    expire_in: 1 week
+
+test-setup:
+  extends: [.deno_base]
+  stage: test
+  script:
+    - ./setup.ts --help
+    - rm -rf test-output
+    - ./setup.ts test-output --description "Test output directory"
+    - test -f test-output/gitlab-agency.config.ts
+    - test -f test-output/.gitlab-ci.yml
+    - test -f test-output/README.md
+    - rm -rf test-output
+
+test-scripts-executable:
+  extends: [.deno_base]
+  stage: test
+  script:
+    - chmod +x scripts/*.ts setup.ts
+    - test -x scripts/sync.ts
+    - test -x scripts/brainstorm.ts
+    - test -x scripts/epic-create.ts
+    - test -x scripts/epic-merge.ts
+    - test -x scripts/task-plan.ts
+    - test -x scripts/task-exec.ts
+    - test -x setup.ts
+
+# Stage: build
+build-docker-image:
+  stage: build
+  image: docker:latest
+  services:
+    - docker:dind
+  variables:
+    DOCKER_TLS_CERTDIR: ""
+    IMAGE_NAME: $CI_REGISTRY_IMAGE
+    IMAGE_TAG: $CI_COMMIT_SHA
+  script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker build -t $IMAGE_NAME:$IMAGE_TAG -t $IMAGE_NAME:latest .
+    - docker push $IMAGE_NAME:$IMAGE_TAG
+    - docker push $IMAGE_NAME:latest
+  only:
+    - main
+  except:
+    - tags
+
+# Stage: release
+release-tag:
+  stage: release
+  image: docker:latest
+  services:
+    - docker:dind
+  variables:
+    DOCKER_TLS_CERTDIR: ""
+  script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker pull $CI_REGISTRY_IMAGE:latest
+    - docker tag $CI_REGISTRY_IMAGE:latest $CI_REGISTRY_IMAGE:$CI_COMMIT_TAG
+    - docker push $CI_REGISTRY_IMAGE:$CI_COMMIT_TAG
+  only:
+    - tags
+
+# Generate and publish documentation
+pages:
+  extends: [.deno_base]
+  stage: release
+  script:
+    - deno doc src/mod.ts --output=docs --name="gitlab-agency"
+    - mkdir -p public
+    - cp -r docs/* public/
+  artifacts:
+    paths:
+      - public
+  only:
+    - main

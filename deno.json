@@ -1,0 +1,40 @@
+{
+  "name": "@gitlab-agency/core",
+  "version": "0.1.0",
+  "exports": {
+    ".": "./src/mod.ts",
+    "./types": "./src/types.ts",
+    "./config": "./src/config.ts",
+    "./agent": "./src/agent.ts",
+    "./gitlab": "./src/gitlab.ts",
+    "./prompts": "./src/prompts.ts",
+    "./templates": "./src/templates.ts"
+  },
+  "tasks": {
+    "sync": "./scripts/sync.ts",
+    "brainstorm": "./scripts/brainstorm.ts",
+    "epic-create": "./scripts/epic-create.ts",
+    "epic-merge": "./scripts/epic-merge.ts",
+    "task-plan": "./scripts/task-plan.ts",
+    "task-exec": "./scripts/task-exec.ts",
+    "setup": "./setup.ts",
+    "cache": "deno cache src/mod.ts scripts/*.ts setup.ts"
+  },
+  "imports": {
+    "@opencode-ai/sdk": "npm:@opencode-ai/sdk",
+    "@std/path": "jsr:@std/path@0.224.0",
+    "@std/fs": "jsr:@std/fs@0.224.0",
+    "@std/yaml": "jsr:@std/yaml@0.224.0",
+    "@std/flags": "jsr:@std/flags@0.224.0"
+  },
+  "compilerOptions": {
+    "lib": ["deno.window"]
+  },
+  "fmt": {
+    "useTabs": false,
+    "lineWidth": 100,
+    "indentWidth": 2,
+    "semiColons": true,
+    "singleQuote": true
+  }
+}
