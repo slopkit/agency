@@ -60,7 +60,7 @@ while true; do
       ;;
   esac
   
-  sleep 5
+  sleep 1
 done
 
 echo ""

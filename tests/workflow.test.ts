@@ -53,11 +53,15 @@ async function setupGlab(): Promise<void> {
 
   console.log('Configuring glab with token...');
 
-  // Configure glab to use the token via auth login --with-token (reads from stdin)
+  // Configure glab to use the token via auth login --token
   const result = await runCommand([
-    'sh',
-    '-c',
-    `echo '${token}' | glab auth login --hostname gitlab.techtailors.net --with-token`,
+    'glab',
+    'auth',
+    'login',
+    '--hostname',
+    'gitlab.techtailors.net',
+    '--token',
+    token,
   ]);
 
   if (!result.success) {
