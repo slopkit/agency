@@ -8,8 +8,14 @@ FROM denoland/deno:alpine
 RUN apk add --no-cache coreutils bash curl
 
 # Install opencode (AI coding agent) and move to system PATH
+# The installer puts it in a user-specific location, so we find and relocate it
 RUN curl -fsSL https://opencode.ai/install | bash && \
-    mv /root/.local/bin/opencode /usr/local/bin/opencode
+    OPENCODE_BIN=$(find /root -name opencode -type f 2>/dev/null | head -1) && \
+    if [ -n "$OPENCODE_BIN" ]; then \
+        mv "$OPENCODE_BIN" /usr/local/bin/opencode; \
+    else \
+        echo "opencode binary not found"; exit 1; \
+    fi
 
 WORKDIR /gitlab-agency
 
