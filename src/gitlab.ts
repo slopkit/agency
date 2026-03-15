@@ -7,11 +7,18 @@ export class GitLabClient {
     this.config = config;
     console.log(`[GitLab] Initialized client for project ${config.projectId}`);
     console.log(`[GitLab] API URL: ${config.apiUrl}`);
-    console.log(
-      `[GitLab] Token type: ${
-        config.token === Deno.env.get('CI_JOB_TOKEN') ? 'CI_JOB_TOKEN' : 'GITLAB_TOKEN'
-      }`,
-    );
+    const ciJobToken = Deno.env.get('CI_JOB_TOKEN');
+    const gitlabToken = Deno.env.get('GITLAB_TOKEN');
+
+    if (!config.token || config.token.length === 0) {
+      console.log(`[GitLab] WARNING: Token is empty!`);
+    } else if (config.token === ciJobToken && ciJobToken) {
+      console.log(`[GitLab] Token type: CI_JOB_TOKEN`);
+    } else if (gitlabToken && config.token === gitlabToken) {
+      console.log(`[GitLab] Token type: GITLAB_TOKEN (length: ${config.token.length})`);
+    } else {
+      console.log(`[GitLab] Token type: custom token (length: ${config.token.length})`);
+    }
   }
 
   private async request<T>(

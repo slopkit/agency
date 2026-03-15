@@ -18,7 +18,11 @@ export async function loadConfig(projectDir: string = Deno.cwd()): Promise<Proje
 export function getGitLabConfig(): GitLabConfig {
   const projectId = Deno.env.get('CI_PROJECT_ID');
   const apiUrl = Deno.env.get('CI_API_V4_URL') || 'https://gitlab.com/api/v4';
-  const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
+  const gitlabToken = Deno.env.get('GITLAB_TOKEN');
+  const ciJobToken = Deno.env.get('CI_JOB_TOKEN');
+
+  // Use GITLAB_TOKEN if set and non-empty, otherwise fall back to CI_JOB_TOKEN
+  const token = (gitlabToken && gitlabToken.length > 0) ? gitlabToken : ciJobToken;
 
   if (!projectId) {
     throw new Error('CI_PROJECT_ID environment variable not set');
