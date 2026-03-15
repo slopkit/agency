@@ -101,60 +101,72 @@ async function createProject(
 
   console.log('✓ Local project scaffolded');
 
-  // Create GitLab project using glab
+  // Create GitLab project using API
   const projectDir = join(Deno.cwd(), 'test-output', projectName);
   const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
+  const gitlabHost = 'gitlab.techtailors.net';
 
-  const glabResult = await runCommand(
-    [
-      'glab',
-      'repo',
-      'create',
-      projectName,
-      '--group',
-      org,
-      '--name',
-      projectName,
-      '--description',
-      description,
-      '--private',
-    ],
-    projectDir,
+  // Get group ID via API
+  const groupResponse = await fetch(
+    `https://${gitlabHost}/api/v4/groups/${encodeURIComponent(org)}`,
     {
-      GITLAB_TOKEN: token || '',
-      GITLAB_HOST: 'gitlab.techtailors.net',
+      headers: { 'PRIVATE-TOKEN': token || '' },
     },
   );
 
-  if (!glabResult.success) {
-    throw new Error(`glab repo create failed: ${glabResult.output}`);
+  if (!groupResponse.ok) {
+    const error = await groupResponse.text();
+    throw new Error(`Failed to get group ${org}: ${groupResponse.status} - ${error}`);
   }
 
-  // Push to GitLab using token auth via HTTPS
-  const gitlabHost = 'gitlab.techtailors.net';
+  const group = await groupResponse.json() as { id: number };
+
+  // Create project via API
+  const createResponse = await fetch(`https://${gitlabHost}/api/v4/projects`, {
+    method: 'POST',
+    headers: {
+      'PRIVATE-TOKEN': token || '',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: projectName,
+      namespace_id: group.id,
+      description,
+      visibility: 'private',
+      initialize_with_readme: true,
+    }),
+  });
+
+  if (!createResponse.ok) {
+    const error = await createResponse.text();
+    throw new Error(`Failed to create project: ${createResponse.status} - ${error}`);
+  }
+
+  const project = await createResponse.json() as {
+    id: number;
+    path_with_namespace: string;
+    web_url: string;
+  };
+
+  console.log(`✓ Project created: ${project.web_url}`);
+
+  // Set remote and push using HTTPS with token
   const gitUrl = `https://oauth2:${token}@${gitlabHost}/${org}/${projectName}.git`;
+  await runCommand(['git', 'remote', 'add', 'origin', gitUrl], projectDir);
 
-  // Set remote URL with token
-  await runCommand(['git', 'remote', 'set-url', 'origin', gitUrl], projectDir);
-
-  const pushResult = await runCommand([
-    'git',
-    'push',
-    '-u',
-    'origin',
-    'main',
-  ], projectDir);
+  const pushResult = await runCommand(
+    ['git', 'push', '-u', 'origin', 'main'],
+    projectDir,
+  );
 
   if (!pushResult.success) {
     throw new Error(`git push failed: ${pushResult.output}`);
   }
 
+  console.log(`✓ Pushed initial commit`);
+
   const projectPath = `${org}/${projectName}`;
-  const projectUrl = `https://${gitlabHost}/${projectPath}`;
-
-  console.log(`✓ Project created: ${projectUrl}`);
-
-  return { path: projectPath, url: projectUrl };
+  return { path: projectPath, url: project.web_url };
 }
 
 async function createBranch(
