@@ -3,7 +3,6 @@
 
 stages:
   - build
-  - check
   - test
   - release
 
@@ -22,7 +21,7 @@ variables:
     - deno --version
     - deno cache src/mod.ts scripts/*.ts setup.ts
 
-# Stage: build
+# Stage: build (runs checks in same stage)
 build-docker-image:
   stage: build
   image: docker:23-cli
@@ -45,22 +44,21 @@ build-docker-image:
   except:
     - tags
 
-# Stage: check
 check-types:
   extends: [.deno_base]
-  stage: check
+  stage: build
   script:
     - deno check src/mod.ts scripts/*.ts setup.ts
 
 check-fmt:
   extends: [.deno_base]
-  stage: check
+  stage: build
   script:
     - deno fmt --check src/ scripts/ setup.ts
 
 check-lint:
   extends: [.deno_base]
-  stage: check
+  stage: build
   script:
     - deno lint src/ scripts/ setup.ts
 
