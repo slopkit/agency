@@ -7,15 +7,10 @@ FROM denoland/deno:alpine
 # Install bash and curl for opencode installation
 RUN apk add --no-cache coreutils bash curl
 
-# Install opencode (AI coding agent) and move to system PATH
-# The installer puts it in a user-specific location, so we find and relocate it
+# Install opencode (AI coding agent)
+# The installer puts it in ~/.opencode/bin/opencode, then we move it to system PATH
 RUN curl -fsSL https://opencode.ai/install | bash && \
-    OPENCODE_BIN=$(find /root -name opencode -type f 2>/dev/null | head -1) && \
-    if [ -n "$OPENCODE_BIN" ]; then \
-        mv "$OPENCODE_BIN" /usr/local/bin/opencode; \
-    else \
-        echo "opencode binary not found"; exit 1; \
-    fi
+    mv /root/.opencode/bin/opencode /usr/local/bin/opencode
 
 WORKDIR /gitlab-agency
 
