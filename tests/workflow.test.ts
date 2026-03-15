@@ -108,13 +108,14 @@ async function createProject(
     'glab',
     'repo',
     'create',
-    `${org}/${projectName}`,
+    projectName,
+    '--group',
+    org,
     '--name',
     projectName,
     '--description',
     description,
-    '--visibility',
-    'private',
+    '--private',
   ], projectDir);
 
   if (!glabResult.success) {

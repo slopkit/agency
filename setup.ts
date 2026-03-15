@@ -139,21 +139,16 @@ async function scaffoldProject(options: ScaffoldingOptions): Promise<void> {
       console.log('⚠️  glab CLI not found. Skipping GitLab project creation.');
       console.log('\nTo create the GitLab project:');
       console.log(`  cd ${outputDir}`);
-      console.log(
-        `  glab repo create ${projectName} --visibility ${options.visibility || 'private'}`,
-      );
+      console.log(`  glab repo create ${projectName} --private`);
       console.log(`  git push -u origin main`);
     } else {
-      const visibility = options.visibility || 'private';
-
       const glabArgs = [
         'repo',
         'create',
         projectName,
         '--name',
         projectName,
-        '--visibility',
-        visibility,
+        '--private',
       ];
 
       if (options.projectDescription) {
@@ -176,7 +171,7 @@ async function scaffoldProject(options: ScaffoldingOptions): Promise<void> {
         console.log('⚠️  GitLab project creation failed:', glabResult.output);
         console.log('\nTo create manually:');
         console.log(`  cd ${outputDir}`);
-        console.log(`  glab repo create ${projectName} --visibility ${visibility}`);
+        console.log(`  glab repo create ${projectName} --private`);
         console.log(`  git push -u origin main`);
       }
     }
@@ -190,9 +185,7 @@ async function scaffoldProject(options: ScaffoldingOptions): Promise<void> {
   if (!options.createGitLabProject) {
     console.log(`\nTo create the GitLab project:`);
     console.log(`  cd ${outputDir}`);
-    console.log(
-      `  glab repo create ${projectName} --visibility ${options.visibility || 'private'}`,
-    );
+    console.log(`  glab repo create ${projectName} --private`);
     console.log(`  git push -u origin main`);
   }
 
