@@ -56,11 +56,11 @@ test-integration:
   extends: [.deno_base]
   stage: test
   before_script:
-    - apk add --no-cache coreutils git glab
+    - apk add --no-cache coreutils git glab jq
     - deno --version
     - deno cache src/mod.ts scripts/*.ts setup.ts tests/*.ts
   script:
-    - deno run --allow-all tests/workflow.test.ts --org dev-agency-sandbox --cleanup --dry-run
+    - deno run --allow-all tests/workflow.test.ts --org dev-agency-sandbox --cleanup
   variables:
     GITLAB_TOKEN: $GITLAB_TOKEN
   rules:

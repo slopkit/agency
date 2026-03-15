@@ -1,18 +1,15 @@
 #!/usr/bin/env -S deno run --allow-all --unstable-kv
 
 import { parse } from '@std/flags';
-import { dirname, join } from '@std/path';
-import { ensureDir } from '@std/fs';
 import { createGitLabClient, type GitLabClient } from '../src/gitlab.ts';
 
 const args = parse(Deno.args, {
-  string: ['org', 'description', 'model', 'provider'],
+  string: ['org', 'description', 'project-name'],
   boolean: ['cleanup', 'dry-run'],
   default: {
     org: 'dev-agency-sandbox',
     description: 'Test project for agentic workflow',
-    model: 'claude-3-5-sonnet-20241022',
-    provider: 'anthropic',
+    'project-name': '',
     cleanup: true,
     'dry-run': false,
   },
@@ -24,310 +21,189 @@ function generateProjectName(): string {
   return `test-${timestamp}-${random}`;
 }
 
-async function runCommand(
-  cmd: string[],
-  cwd?: string,
-): Promise<{ success: boolean; output: string }> {
-  const process = new Deno.Command(cmd[0], {
-    args: cmd.slice(1),
-    cwd,
-    stdout: 'piped',
-    stderr: 'piped',
-  });
-
-  const result = await process.output();
-  const output = new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr);
-
-  return { success: result.success, output };
-}
-
 async function createGitLabProject(
   _gitlab: GitLabClient,
   projectName: string,
   org: string,
   description: string,
-): Promise<{ path: string; url: string }> {
+): Promise<{ id: number; path: string; url: string }> {
   console.log(`Creating GitLab project: ${org}/${projectName}`);
 
-  const result = await runCommand([
-    'glab',
-    'repo',
-    'create',
-    `${org}/${projectName}`,
-    '--name',
-    projectName,
-    '--description',
-    description,
-    '--visibility',
-    'private',
-  ]);
-
-  if (!result.success) {
-    throw new Error(`Failed to create GitLab project: ${result.output}`);
-  }
-
-  const projectPath = `${org}/${projectName}`;
-  const projectUrl = `https://gitlab.techtailors.net/${projectPath}`;
-
-  console.log(`Project created: ${projectUrl}`);
-
-  return { path: projectPath, url: projectUrl };
-}
-
-async function setupLocalProject(
-  projectName: string,
-  description: string,
-): Promise<string> {
-  const tempDir = await Deno.makeTempDir({ prefix: 'gitlab-agency-test-' });
-
-  console.log(`Setting up local project in: ${tempDir}`);
-
-  const agencyDir = Deno.cwd();
-
-  const setupResult = await runCommand([
-    'deno',
-    'run',
-    '--allow-read',
-    '--allow-write',
-    '--allow-env',
-    '--allow-run',
-    join(agencyDir, 'setup.ts'),
-    join(tempDir, projectName),
-    '--description',
-    description,
-    '--no-create',
-  ]);
-
-  if (!setupResult.success) {
-    throw new Error(`Setup failed: ${setupResult.output}`);
-  }
-
-  const projectDir = join(tempDir, projectName);
-
-  console.log(`Local project created: ${projectDir}`);
-  return projectDir;
-}
-
-async function pushToGitLab(
-  projectDir: string,
-  projectPath: string,
-): Promise<void> {
-  console.log(`Pushing to GitLab: ${projectPath}`);
-
-  const gitInit = await runCommand(['git', 'init'], projectDir);
-  if (!gitInit.success) throw new Error(`git init failed: ${gitInit.output}`);
-
-  await runCommand(['git', 'branch', '-M', 'main'], projectDir);
-
-  const gitAdd = await runCommand(['git', 'add', '.'], projectDir);
-  if (!gitAdd.success) throw new Error(`git add failed: ${gitAdd.output}`);
-
-  const gitCommit = await runCommand(['git', 'commit', '-m', 'Initial commit'], projectDir);
-  if (!gitCommit.success) throw new Error(`git commit failed: ${gitCommit.output}`);
-
-  const gitRemote = await runCommand([
-    'git',
-    'remote',
-    'add',
-    'origin',
-    `git@gitlab.techtailors.net:${projectPath}.git`,
-  ], projectDir);
-  if (!gitRemote.success) throw new Error(`git remote add failed: ${gitRemote.output}`);
-
-  const gitPush = await runCommand(['git', 'push', '-u', 'origin', 'main'], projectDir);
-  if (!gitPush.success) throw new Error(`git push failed: ${gitPush.output}`);
-
-  console.log('Pushed to GitLab successfully');
-}
-
-async function createMergeRequest(
-  gitlab: GitLabClient,
-  _projectPath: string,
-  title: string,
-  description: string,
-  sourceBranch: string,
-  targetBranch: string,
-): Promise<number> {
-  const mr = await gitlab.createMergeRequest({
-    title,
-    description,
-    source_branch: sourceBranch,
-    target_branch: targetBranch,
+  const response = await fetch('https://gitlab.techtailors.net/api/v4/projects', {
+    method: 'POST',
+    headers: {
+      'PRIVATE-TOKEN': Deno.env.get('GITLAB_TOKEN') || '',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: projectName,
+      namespace_id: await getNamespaceId(org),
+      description,
+      visibility: 'private',
+      initialize_with_readme: true,
+    }),
   });
 
-  console.log(`Created MR: ${title}`);
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(`Failed to create GitLab project: ${response.status} - ${error}`);
+  }
+
+  const project = await response.json() as {
+    id: number;
+    path_with_namespace: string;
+    web_url: string;
+  };
+
+  const projectPath = project.path_with_namespace;
+  const projectUrl = project.web_url;
+
+  console.log(`Project created: ${projectUrl} (ID: ${project.id})`);
+
+  return { id: project.id, path: projectPath, url: projectUrl };
+}
+
+async function getNamespaceId(org: string): Promise<number> {
+  const response = await fetch(
+    `https://gitlab.techtailors.net/api/v4/groups/${encodeURIComponent(org)}`,
+    {
+      headers: { 'PRIVATE-TOKEN': Deno.env.get('GITLAB_TOKEN') || '' },
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(`Failed to get namespace: ${response.status}`);
+  }
+
+  const group = await response.json() as { id: number };
+  return group.id;
+}
+
+async function createBranch(
+  gitlab: GitLabClient,
+  branch: string,
+  ref: string,
+): Promise<void> {
+  console.log(`Creating branch: ${branch} from ${ref}`);
+  await gitlab.createBranch(branch, ref);
+}
+
+async function createFile(
+  gitlab: GitLabClient,
+  filePath: string,
+  content: string,
+  branch: string,
+): Promise<void> {
+  console.log(`Creating file: ${filePath} on ${branch}`);
+  await gitlab.createFile(filePath, content, {
+    message: `Create ${filePath}`,
+    branch,
+  });
+}
+
+async function createMr(
+  gitlab: GitLabClient,
+  sourceBranch: string,
+  targetBranch: string,
+  title: string,
+  description: string,
+  labels: string[],
+): Promise<number> {
+  console.log(`Creating MR: ${title}`);
+  const mr = await gitlab.createMergeRequest({
+    source_branch: sourceBranch,
+    target_branch: targetBranch,
+    title,
+    description,
+    labels,
+  });
+  console.log(`Created MR !${mr.iid}: ${mr.web_url}`);
   return mr.iid;
 }
 
-async function createEpicBranch(
-  projectDir: string,
-  epicNumber: number,
-  epicSlug: string,
-): Promise<string> {
-  const branchName = `plan/EPIC-${String(epicNumber).padStart(3, '0')}-${epicSlug}`;
-  const epicLabel = `epic::${String(epicNumber).padStart(3, '0')}-${epicSlug}`;
-
-  await runCommand(['git', 'checkout', '-b', branchName], projectDir);
-
-  const epicDir = join(projectDir, 'plans', epicLabel);
-  await ensureDir(epicDir);
-
-  const epicFileName = `EPIC-${String(epicNumber).padStart(3, '0')}-${epicSlug}.md`;
-  const epicContent = `---
-id: EPIC-${String(epicNumber).padStart(3, '0')}
-title: Create Node.js web app with date endpoint
-status: planning
-labels:
-  - ${epicLabel}
----
-
-# EPIC-001: Create Node.js Web App with Date Endpoint
-
-## Overview
-Create a minimal Node.js web application with:
-- HTTP server that returns current date as JSON
-- Client that fetches and displays the date
-
-## Acceptance Criteria
-- [ ] Server runs on port 3000
-- [ ] GET /date returns JSON with current date
-- [ ] Client displays the date from server
-
-## Tasks (to be created)
-- TASK-001: Set up project structure
-- TASK-002: Implement server endpoint
-- TASK-003: Implement client
-`;
-
-  await Deno.writeTextFile(join(epicDir, epicFileName), epicContent);
-
-  const projectReadme = join(projectDir, 'plans', 'summary.md');
-  await ensureDir(join(projectDir, 'plans'));
-  await Deno.writeTextFile(
-    projectReadme,
-    `# Project Summary
-
-A minimal Node.js web application demonstrating client-server communication.
-`,
-  );
-
-  await runCommand(['git', 'add', '.'], projectDir);
-  await runCommand([
-    'git',
-    'commit',
-    '-m',
-    `Create epic EPIC-${String(epicNumber).padStart(3, '0')}: ${epicSlug}`,
-  ], projectDir);
-  await runCommand(['git', 'push', 'origin', branchName], projectDir);
-
-  return branchName;
+async function getMr(
+  gitlab: GitLabClient,
+  iid: number,
+): Promise<{ title: string; description: string; state: string }> {
+  const mr = await gitlab.getMergeRequest(iid);
+  return {
+    title: mr.title,
+    description: mr.description,
+    state: mr.state,
+  };
 }
 
-async function createTaskBranch(
-  projectDir: string,
-  taskNumber: number,
-  taskSlug: string,
-  epicLabel: string,
-): Promise<string> {
-  const branchName = `execute/TASK-${String(taskNumber).padStart(3, '0')}-${taskSlug}`;
-
-  await runCommand(['git', 'checkout', 'main'], projectDir);
-  await runCommand(['git', 'checkout', '-b', branchName], projectDir);
-
-  const taskDir = join(
-    projectDir,
-    'plans',
-    epicLabel,
-    `TASK-${String(taskNumber).padStart(3, '0')}-${taskSlug}`,
-  );
-  await ensureDir(taskDir);
-
-  const planContent = `---
-id: TASK-${String(taskNumber).padStart(3, '0')}
-title: ${taskSlug.replace(/-/g, ' ').replace(/^./, (s) => s.toUpperCase())}
-epic: ${epicLabel}
-status: ready
-depends_on: []
----
-
-# Task Plan
-
-## Implementation Steps
-1. Create necessary files
-2. Implement core functionality
-3. Test the implementation
-`;
-
-  await Deno.writeTextFile(join(taskDir, 'plan.md'), planContent);
-
-  await runCommand(['git', 'add', '.'], projectDir);
-  await runCommand([
-    'git',
-    'commit',
-    '-m',
-    `Create task TASK-${String(taskNumber).padStart(3, '0')}: ${taskSlug}`,
-  ], projectDir);
-  await runCommand(['git', 'push', 'origin', branchName], projectDir);
-
-  return branchName;
-}
-
-async function verifyMergeRequests(
-  _gitlab: GitLabClient,
-  projectPath: string,
-  expectedCount: number,
-): Promise<number[]> {
-  const projectId = encodeURIComponent(projectPath);
-
-  const response = await fetch(
-    `https://gitlab.techtailors.net/api/v4/projects/${projectId}/merge_requests?state=opened`,
-    { headers: { 'PRIVATE-TOKEN': Deno.env.get('GITLAB_TOKEN') || '' } },
-  );
-
-  const mrs = await response.json() as Array<{ iid: number; title: string }>;
-
-  console.log(`Found ${mrs.length} open merge requests`);
-  for (const mr of mrs) {
-    console.log(`  - MR !${mr.iid}: ${mr.title}`);
-  }
-
-  if (mrs.length < expectedCount) {
-    throw new Error(`Expected at least ${expectedCount} merge requests, found ${mrs.length}`);
-  }
-
-  return mrs.map((mr) => mr.iid);
+async function getMrNotes(
+  gitlab: GitLabClient,
+  iid: number,
+): Promise<Array<{ author: string; body: string }>> {
+  const notes = await gitlab.getMergeRequestNotes(iid);
+  return notes.map((n) => ({ author: n.author.username, body: n.body }));
 }
 
 async function archiveProject(projectPath: string): Promise<void> {
   console.log(`Archiving project: ${projectPath}`);
 
-  await runCommand([
-    'glab',
-    'api',
-    '--method',
-    'PUT',
-    `projects/${encodeURIComponent(projectPath)}`,
-    '-f',
-    'archived=true',
-  ]);
+  await fetch(
+    `https://gitlab.techtailors.net/api/v4/projects/${encodeURIComponent(projectPath)}`,
+    {
+      method: 'PUT',
+      headers: {
+        'PRIVATE-TOKEN': Deno.env.get('GITLAB_TOKEN') || '',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ archived: true }),
+    },
+  );
 
   console.log('Project archived successfully');
 }
 
-async function cleanup(tempDir: string): Promise<void> {
-  try {
-    await Deno.remove(tempDir, { recursive: true });
-    console.log(`Cleaned up temp directory: ${tempDir}`);
-  } catch (e) {
-    console.error(`Failed to cleanup: ${(e as Error).message}`);
+async function verifyBranch(projectPath: string, branch: string): Promise<boolean> {
+  const response = await fetch(
+    `https://gitlab.techtailors.net/api/v4/projects/${
+      encodeURIComponent(projectPath)
+    }/repository/branches/${branch}`,
+    {
+      headers: { 'PRIVATE-TOKEN': Deno.env.get('GITLAB_TOKEN') || '' },
+    },
+  );
+
+  if (response.ok) {
+    console.log(`✓ Branch exists: ${branch}`);
+    return true;
   }
+  console.log(`✗ Branch not found: ${branch}`);
+  return false;
+}
+
+async function verifyFile(
+  projectPath: string,
+  filePath: string,
+  ref: string,
+): Promise<boolean> {
+  const response = await fetch(
+    `https://gitlab.techtailors.net/api/v4/projects/${
+      encodeURIComponent(projectPath)
+    }/repository/files/${encodeURIComponent(filePath)}?ref=${ref}`,
+    {
+      headers: { 'PRIVATE-TOKEN': Deno.env.get('GITLAB_TOKEN') || '' },
+    },
+  );
+
+  if (response.ok) {
+    console.log(`✓ File exists: ${filePath} on ${ref}`);
+    return true;
+  }
+  console.log(`✗ File not found: ${filePath} on ${ref}`);
+  return false;
 }
 
 async function main() {
-  const projectName = generateProjectName();
+  const projectName = args['project-name'] || generateProjectName();
   const projectPath = `${args.org}/${projectName}`;
-  let projectDir: string | undefined;
   let gitlab: GitLabClient | undefined;
+  let projectId: number | undefined;
 
   console.log('='.repeat(60));
   console.log(`GitLab Agency Workflow Test: ${projectName}`);
@@ -337,115 +213,239 @@ async function main() {
   console.log(`Cleanup: ${args.cleanup}`);
   console.log('='.repeat(60));
 
+  const results: { name: string; passed: boolean; error?: string }[] = [];
+
   try {
-    let token: string | undefined;
-    if (!args['dry-run']) {
-      token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
-      if (!token) {
-        throw new Error('GITLAB_TOKEN or CI_JOB_TOKEN environment variable required');
-      }
-      const gitlabConfig = {
-        projectId: encodeURIComponent(projectPath),
-        apiUrl: 'https://gitlab.techtailors.net/api/v4',
-        token,
-      };
-      gitlab = createGitLabClient(gitlabConfig);
+    const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
+    if (!token) {
+      throw new Error('GITLAB_TOKEN or CI_JOB_TOKEN environment variable required');
     }
 
-    // Step 1: Create local project
-    console.log('\n[Step 1/7] Creating local project...');
-    projectDir = await setupLocalProject(projectName, args.description as string);
+    const apiUrl = 'https://gitlab.techtailors.net/api/v4';
 
-    // Step 2: Create GitLab project
+    gitlab = createGitLabClient({
+      projectId: '', // Will be set after project creation
+      apiUrl,
+      token,
+    });
+
+    // ===========================================
+    // Step 1: Create GitLab project
+    // ===========================================
     if (!args['dry-run']) {
-      console.log('\n[Step 2/7] Creating GitLab project...');
-      await createGitLabProject(
-        gitlab!,
+      console.log('\n[Step 1/8] Creating GitLab project...');
+      const project = await createGitLabProject(
+        gitlab,
         projectName,
         args.org as string,
         args.description as string,
       );
+      projectId = project.id;
+      projectPath;
+
+      // Update GitLab client with actual project ID
+      gitlab = createGitLabClient({
+        projectId: String(projectId),
+        apiUrl,
+        token,
+      });
+
+      results.push({ name: 'Create project', passed: true });
     }
 
-    // Step 3: Push to GitLab
+    // ===========================================
+    // Step 2: Create epic planning branch
+    // ===========================================
     if (!args['dry-run']) {
-      console.log('\n[Step 3/7] Pushing initial commit...');
-      await pushToGitLab(projectDir, projectPath);
+      console.log('\n[Step 2/8] Creating epic planning branch...');
+      const epicBranch = 'plan/EPIC-001-test-workflow';
+      await createBranch(gitlab!, epicBranch, 'main');
+      results.push({ name: 'Create epic branch', passed: true });
+
+      // Verify branch
+      const branchExists = await verifyBranch(projectPath, epicBranch);
+      results.push({ name: 'Verify epic branch', passed: branchExists });
     }
 
-    // Step 4: Create EPIC branch and MR
-    console.log('\n[Step 4/7] Creating Epic branch and merge request...');
-    const epicBranch = await createEpicBranch(projectDir, 1, 'nodejs-date-app');
-    const epicLabel = 'epic::001-nodejs-date-app';
-
-    let epicMrIid: number | undefined;
+    // ===========================================
+    // Step 3: Create epic MR with description
+    // ===========================================
     if (!args['dry-run']) {
-      epicMrIid = await createMergeRequest(
+      console.log('\n[Step 3/8] Creating epic merge request...');
+      const epicMrIid = await createMr(
         gitlab!,
-        projectPath,
-        'EPIC-001: Create Node.js Web App with Date Endpoint',
-        `## Overview\n\nCreate a minimal Node.js web application with:\n- HTTP server returning current date as JSON\n- Client displaying the date\n\n## Acceptance Criteria\n\n- [ ] Server runs on port 3000\n- [ ] GET /date returns JSON with current date\n- [ ] Client displays the date\n\n---\n\n/label ~"${epicLabel}"`,
-        epicBranch,
+        'plan/EPIC-001-test-workflow',
         'main',
+        'EPIC-001: Test Workflow Integration',
+        `## Overview\n\nThis is an integration test for the gitlab-agency workflow.\n\n## Acceptance Criteria\n\n- [ ] Branch creates correctly\n- [ ] MR creates correctly\n- [ ] Files are created via API\n- [ ] Notes can be added to MR`,
+        ['epic::001-test-workflow', 'status:planning'],
       );
-    }
+      results.push({ name: 'Create epic MR', passed: true });
 
-    // Step 5: Create Task branches and MRs
-    console.log('\n[Step 5/7] Creating Task branches and merge requests...');
-    const tasks = [
-      { number: 1, slug: 'setup-project-structure' },
-      { number: 2, slug: 'implement-server-endpoint' },
-      { number: 3, slug: 'implement-client' },
-    ];
+      // ===========================================
+      // Step 4: Add note to MR
+      // ===========================================
+      console.log('\n[Step 4/8] Adding note to MR...');
+      await gitlab!.createMergeRequestNote(
+        epicMrIid,
+        '## Test Note\n\nThis is a test note from the integration test.',
+      );
+      results.push({ name: 'Create MR note', passed: true });
 
-    const taskMrIids: number[] = [];
-    for (const task of tasks) {
-      const taskBranch = await createTaskBranch(projectDir, task.number, task.slug, epicLabel);
+      // Verify MR and notes
+      const mrData = await getMr(gitlab!, epicMrIid);
+      results.push({
+        name: 'Verify MR state is opened',
+        passed: mrData.state === 'opened',
+      });
 
-      if (!args['dry-run'] && epicMrIid) {
-        const taskMrIid = await createMergeRequest(
-          gitlab!,
-          projectPath,
-          `TASK-${String(task.number).padStart(3, '0')}: ${task.slug.replace(/-/g, ' ')}`,
-          `## Task Plan\n\nImplements part of EPIC-001.\n\n---\n\n/label ~"${epicLabel}" ~"status:ready"`,
-          taskBranch,
-          'main',
-        );
-        taskMrIids.push(taskMrIid);
-      }
-    }
-
-    // Step 6: Verify merge requests
-    if (!args['dry-run']) {
-      console.log('\n[Step 6/7] Verifying merge requests...');
-      const foundMrIids = await verifyMergeRequests(gitlab!, projectPath, 4);
-      console.log(`✓ Found ${foundMrIids.length} merge requests as expected`);
-    }
-
-    // Step 7: Archive project
-    if (args.cleanup && !args['dry-run']) {
-      console.log('\n[Step 7/7] Archiving project...');
-      await archiveProject(projectPath);
-    }
-
-    console.log('\n' + '='.repeat(60));
-    console.log('✓ Workflow test completed successfully!');
-    console.log('='.repeat(60));
-    console.log(`\nProject: ${projectPath}`);
-    console.log(`Merge Requests: ${epicMrIid ? 1 + taskMrIids.length : 0}`);
-    if (epicMrIid) {
-      console.log(`  - Epic MR: !${epicMrIid}`);
-      taskMrIids.forEach((iid) => {
-        console.log(`  - Task MR: !${iid}`);
+      const notes = await getMrNotes(gitlab!, epicMrIid);
+      const hasTestNote = notes.some((n) => n.body.includes('Test Note'));
+      results.push({
+        name: 'Verify MR note exists',
+        passed: hasTestNote,
       });
     }
+
+    // ===========================================
+    // Step 5: Create task branch and files
+    // ===========================================
+    if (!args['dry-run']) {
+      console.log('\n[Step 5/8] Creating task branch and files...');
+      const taskBranch = 'execute/TASK-001-verify-api';
+
+      await createBranch(gitlab!, taskBranch, 'plan/EPIC-001-test-workflow');
+      results.push({ name: 'Create task branch', passed: true });
+
+      // Create task plan file
+      const taskPlanContent = `---
+id: TASK-001
+title: Verify API Integration
+epic: epic::001-test-workflow
+status: ready
+depends_on: []
+---
+
+# Task Plan
+
+## Implementation Steps
+1. Create branches via API
+2. Create MRs via API
+3. Add notes via API
+4. Verify all side effects
+`;
+      await createFile(
+        gitlab!,
+        'plans/epic::001-test-workflow/TASK-001-verify-api/plan.md',
+        taskPlanContent,
+        taskBranch,
+      );
+      results.push({ name: 'Create task plan file', passed: true });
+
+      // Verify file
+      await new Promise((r) => setTimeout(r, 1000)); // Wait for GitLab to process
+      const fileExists = await verifyFile(
+        projectPath,
+        'plans/epic::001-test-workflow/TASK-001-verify-api/plan.md',
+        taskBranch,
+      );
+      results.push({ name: 'Verify task plan file', passed: fileExists });
+    }
+
+    // ===========================================
+    // Step 6: Create task MR
+    // ===========================================
+    if (!args['dry-run']) {
+      console.log('\n[Step 6/8] Creating task merge request...');
+      const taskMrIid = await createMr(
+        gitlab!,
+        'execute/TASK-001-verify-api',
+        'main',
+        'TASK-001: Verify API Integration',
+        `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`epic::001-test-workflow\`\n\n---\n\n/label ~"epic::001-test-workflow" ~"status:ready"`,
+        ['epic::001-test-workflow', 'status:ready'],
+      );
+      results.push({ name: 'Create task MR', passed: true });
+
+      // Verify task MR
+      const taskMrData = await getMr(gitlab!, taskMrIid);
+      results.push({
+        name: 'Verify task MR state is opened',
+        passed: taskMrData.state === 'opened',
+      });
+    }
+
+    // ===========================================
+    // Step 7: Verify all side effects
+    // ===========================================
+    if (!args['dry-run']) {
+      console.log('\n[Step 7/8] Verifying all side effects...');
+
+      // Check branches
+      const epicBranchExists = await verifyBranch(projectPath, 'plan/EPIC-001-test-workflow');
+      const taskBranchExists = await verifyBranch(projectPath, 'execute/TASK-001-verify-api');
+
+      results.push({ name: 'Epic branch exists', passed: epicBranchExists });
+      results.push({ name: 'Task branch exists', passed: taskBranchExists });
+
+      // Check MRs exist in GitLab
+      const mrListResponse = await fetch(
+        `https://gitlab.techtailors.net/api/v4/projects/${
+          encodeURIComponent(projectPath)
+        }/merge_requests?state=opened`,
+        {
+          headers: { 'PRIVATE-TOKEN': Deno.env.get('GITLAB_TOKEN') || '' },
+        },
+      );
+      const mrs = await mrListResponse.json() as Array<{ iid: number }>;
+      results.push({
+        name: 'At least 2 MRs exist',
+        passed: mrs.length >= 2,
+      });
+    }
+
+    // ===========================================
+    // Step 8: Cleanup
+    // ===========================================
+    if (args.cleanup && !args['dry-run']) {
+      console.log('\n[Step 8/8] Archiving project...');
+      await archiveProject(projectPath);
+      results.push({ name: 'Archive project', passed: true });
+    }
+
+    // ===========================================
+    // Summary
+    // ===========================================
+    console.log('\n' + '='.repeat(60));
+    console.log('Test Results Summary');
+    console.log('='.repeat(60));
+
+    const passed = results.filter((r) => r.passed).length;
+    const failed = results.filter((r) => !r.passed).length;
+
+    for (const result of results) {
+      const status = result.passed ? '✓' : '✗';
+      const extra = result.error ? ` (${result.error})` : '';
+      console.log(`${status} ${result.name}${extra}`);
+    }
+
+    console.log('='.repeat(60));
+    console.log(`Total: ${results.length} | Passed: ${passed} | Failed: ${failed}`);
+    console.log('='.repeat(60));
+
+    if (failed > 0) {
+      console.log('\n✗ Some tests failed!');
+      Deno.exit(1);
+    }
+
+    console.log('\n✓ All integration tests passed!');
 
     if (args['dry-run']) {
       console.log('\n[DRY RUN] No changes were pushed to GitLab');
     }
   } catch (error) {
     console.error('\n' + '='.repeat(60));
-    console.error('✗ Workflow test failed!');
+    console.error('✗ Integration test failed!');
     console.error('='.repeat(60));
     console.error(error instanceof Error ? error.message : String(error));
 
@@ -459,10 +459,6 @@ async function main() {
     }
 
     Deno.exit(1);
-  } finally {
-    if (args.cleanup && projectDir) {
-      await cleanup(dirname(projectDir));
-    }
   }
 }
 
