@@ -1,5 +1,11 @@
 # GitLab Agency CI/CD Pipeline
-# This file references the main gitlab-agency repository for all workflow logic
+# This file references the gitlab-agency image for all workflow logic
+#
+# Required CI/CD Variables:
+#   - GITLAB_AGENCY_IMAGE: Full image path (e.g., registry.example.com/group/gitlab-agency:latest)
+#   - OPENCODE_API_KEY: API key for OpenCode (optional, for AI features)
+#
+# If using a private registry, ensure the project has access to pull the image.
 
 stages:
   - sync
@@ -9,12 +15,10 @@ stages:
   - task-exec
 
 variables:
-  GITLAB_AGENCY_VERSION: 'latest'
   OPENCODE_SERVER_URL: 'http://localhost:4096'
-  # Set OPENCODE_API_KEY in CI/CD variables
 
 .default_config:
-  image: registry.techtailors.net/dev-agency/gitlab-agency:${GITLAB_AGENCY_VERSION}
+  image: ${GITLAB_AGENCY_IMAGE}
   before_script:
     - apk add --no-cache git
     - |

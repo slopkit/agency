@@ -2,11 +2,24 @@
 
 {{PROJECT_DESCRIPTION}}
 
+## Setup
+
+### Required CI/CD Variables
+
+Before running pipelines, configure these variables in Settings > CI/CD > Variables:
+
+1. **GITLAB_AGENCY_IMAGE** (required): The Docker image to use for CI jobs
+   - Example: `registry.example.com/group/gitlab-agency:latest`
+   - If using the same GitLab instance as gitlab-agency:
+     ```
+     registry.techtailors.net/dev-agency/gitlab-agency:latest
+     ```
+
+2. **OPENCODE_API_KEY** (optional): Your OpenCode API key for AI features
+
 ## Quick Start
 
-1. Configure your OpenCode API key in GitLab CI/CD variables:
-   - Go to Settings > CI/CD > Variables
-   - Add `OPENCODE_API_KEY` with your API key
+1. Configure the CI/CD variables above
 
 2. Start brainstorming:
    - Go to CI/CD > Pipelines
