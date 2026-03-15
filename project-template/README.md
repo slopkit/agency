@@ -4,18 +4,13 @@
 
 ## Setup
 
-### Required CI/CD Variables
+### CI/CD Variables (Optional)
 
-Before running pipelines, configure these variables in Settings > CI/CD > Variables:
+Configure these in Settings > CI/CD > Variables:
 
-1. **GITLAB_AGENCY_IMAGE** (required): The Docker image to use for CI jobs
-   - Example: `registry.example.com/group/gitlab-agency:latest`
-   - If using the same GitLab instance as gitlab-agency:
-     ```
-     registry.techtailors.net/dev-agency/gitlab-agency:latest
-     ```
-
-2. **OPENCODE_API_KEY** (optional): Your OpenCode API key for AI features
+- **GITLAB_AGENCY_IMAGE**: Override the Docker image (defaults to
+  `registry.techtailors.net/dev-agency/gitlab-agency:latest`)
+- **OPENCODE_API_KEY**: Your OpenCode API key for AI features
 
 ## Quick Start
 
