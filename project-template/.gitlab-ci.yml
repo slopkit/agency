@@ -17,17 +17,17 @@ variables:
 .default_config:
   image: denoland/deno:${DENO_VERSION}
   before_script:
-    - apt-get update && apt-get install -y git
+    - apk add --no-cache coreutils git
     - git clone --depth 1 --branch ${GITLAB_AGENCY_VERSION} https://gitlab.com/your-org/gitlab-agency.git /gitlab-agency
     - export GITLAB_AGENCY_DIR=/gitlab-agency
     - cd /gitlab-agency && deno cache src/mod.ts scripts/*.ts setup.ts
     - chmod +x /gitlab-agency/scripts/*.ts /gitlab-agency/setup.ts
     - deno --version
     - |
-        if [ -n "$OPENCODE_API_KEY" ]; then
-          mkdir -p ~/.local/share/opencode
-          echo "{\"providers\":{\"opencode\":{\"apiKey\":\"$OPENCODE_API_KEY\"}}}" > ~/.local/share/opencode/auth.json
-        fi
+      if [ -n "$OPENCODE_API_KEY" ]; then
+        mkdir -p ~/.local/share/opencode
+        echo "{\"providers\":{\"opencode\":{\"apiKey\":\"$OPENCODE_API_KEY\"}}}" > ~/.local/share/opencode/auth.json
+      fi
   cache:
     key: ${CI_COMMIT_REF_SLUG}
     paths:

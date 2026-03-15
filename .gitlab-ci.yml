@@ -18,6 +18,7 @@ variables:
     paths:
       - ${DENO_DIR}
   before_script:
+    - apk add --no-cache coreutils
     - deno --version
     - deno cache src/mod.ts scripts/*.ts setup.ts
 
@@ -55,9 +56,9 @@ test-setup:
   extends: [.deno_base]
   stage: test
   script:
-    - deno run --allow-read --allow-write --allow-env --allow-run setup.ts --help
+    - ./setup.ts --help
     - rm -rf test-output
-    - deno run --allow-read --allow-write --allow-env --allow-run setup.ts test-output --description "Test output directory" --no-create
+    - ./setup.ts test-output --description "Test output directory" --no-create
     - test -f test-output/gitlab-agency.config.ts
     - test -f test-output/.gitlab-ci.yml
     - test -f test-output/README.md
