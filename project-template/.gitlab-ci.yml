@@ -1,10 +1,12 @@
 # GitLab Agency CI/CD Pipeline
 # This file references the gitlab-agency image for all workflow logic
 #
+# Required CI/CD Variables:
+#   - GITLAB_ACCESS_TOKEN: GitLab access token with `api` scope for creating issues, labels, etc.
+#
 # Optional CI/CD Variables:
-#   - GITLAB_AGENCY_IMAGE: Override the Docker image (defaults to the public image)
-#   - GITLAB_TOKEN: GitLab access token for API operations (optional, uses CI_JOB_TOKEN if not set)
-#   - OPENCODE_API_KEY: API key for OpenCode (optional, for AI features)
+#   - GITLAB_AGENCY_IMAGE: Override the Docker image
+#   - OPENCODE_API_KEY: API key for OpenCode (for AI features)
 
 stages:
   - sync
@@ -24,10 +26,6 @@ variables:
   before_script:
     - apk add --no-cache git
     - |
-        if [ -z "$GITLAB_TOKEN" ]; then
-          export GITLAB_TOKEN="$CI_JOB_TOKEN"
-        fi
-    - |
         if [ -n "$OPENCODE_API_KEY" ]; then
           mkdir -p ~/.local/share/opencode
           echo "{\"providers\":{\"opencode\":{\"apiKey\":\"$OPENCODE_API_KEY\"}}}" > ~/.local/share/opencode/auth.json
@@ -42,6 +40,12 @@ sync-files:
   extends: [.default_config]
   stage: sync
   script:
+    - |
+        if [ -z "$GITLAB_TOKEN" ]; then
+          echo "WARNING: GITLAB_ACCESS_TOKEN not configured. Skipping sync."
+          echo "To enable sync, configure GITLAB_ACCESS_TOKEN in CI/CD variables."
+          exit 0
+        fi
     - ${GITLAB_AGENCY_DIR}/scripts/sync.ts
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
