@@ -10,6 +10,9 @@ RUN apk add --no-cache coreutils bash curl
 # Install opencode (AI coding agent)
 RUN curl -fsSL https://opencode.ai/install | bash
 
+# Add opencode to PATH (installed in /root/.local/bin by the installer)
+ENV PATH="/root/.local/bin:${PATH}"
+
 WORKDIR /gitlab-agency
 
 # Copy dependency files first
