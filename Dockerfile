@@ -4,8 +4,8 @@
 FROM denoland/deno:alpine
 
 # Install coreutils for full 'env' command support (BusyBox env lacks -S flag)
-# Install curl for opencode installation
-RUN apk add --no-cache coreutils curl
+# Install bash and curl for opencode installation
+RUN apk add --no-cache coreutils bash curl
 
 # Install opencode (AI coding agent)
 RUN curl -fsSL https://opencode.ai/install | bash
