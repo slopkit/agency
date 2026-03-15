@@ -57,6 +57,8 @@ test-integration:
   stage: test
   before_script:
     - apk add --no-cache coreutils git glab
+    - git config --global user.email "ci@gitlab.techtailors.net"
+    - git config --global user.name "CI Bot"
     - deno --version
     - deno cache src/mod.ts scripts/*.ts setup.ts tests/*.ts
   script:
