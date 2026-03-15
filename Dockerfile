@@ -28,7 +28,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \
     git \
     ca-certificates \
-    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+    curl \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* \
+    && curl -fsSL https://gitlab.com/gitlab-org/cli/-/releases/v1.50.0/downloads/glab_1.50.0_linux_amd64.deb -o /tmp/glab.deb \
+    && apt-get install -y --no-install-recommends /tmp/glab.deb \
+    && rm /tmp/glab.deb
 
 # Copy deno binary
 COPY --from=builder /usr/bin/deno /usr/bin/deno
