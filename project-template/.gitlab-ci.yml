@@ -10,7 +10,7 @@ stages:
 
 variables:
   GITLAB_AGENCY_VERSION: 'main'
-  DENO_VERSION: '2'
+  DENO_VERSION: 'alpine'
   OPENCODE_SERVER_URL: 'http://localhost:4096'
   # Set OPENCODE_API_KEY in CI/CD variables
 
