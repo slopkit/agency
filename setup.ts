@@ -1,6 +1,6 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-env --allow-run
 
-import { join } from '@std/path';
+import { join, resolve } from '@std/path';
 import { ensureDir, exists } from '@std/fs';
 
 const TEMPLATE_VERSION = 'main';
@@ -40,7 +40,7 @@ async function runCommand(
 async function scaffoldProject(options: ScaffoldingOptions): Promise<void> {
   const projectName = options.projectName;
   const outputDir = options.outputDir || projectName;
-  const projectDir = join(Deno.cwd(), outputDir);
+  const projectDir = resolve(Deno.cwd(), outputDir);
   const scriptDir = new URL('.', import.meta.url).pathname;
   const templateDir = join(scriptDir, 'project-template');
 

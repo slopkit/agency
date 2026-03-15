@@ -1,10 +1,9 @@
 #!/usr/bin/env -S deno run --allow-all --unstable-kv
 
 import { parse } from '@std/flags';
-import { join } from '@std/path';
-import { ensureDir, exists } from '@std/fs';
+import { dirname, join } from '@std/path';
+import { ensureDir } from '@std/fs';
 import { createGitLabClient, type GitLabClient } from '../src/gitlab.ts';
-import { loadConfig } from '../src/config.ts';
 
 const args = parse(Deno.args, {
   string: ['org', 'description', 'model', 'provider'],
@@ -43,7 +42,7 @@ async function runCommand(
 }
 
 async function createGitLabProject(
-  gitlab: GitLabClient,
+  _gitlab: GitLabClient,
   projectName: string,
   org: string,
   description: string,
@@ -149,14 +148,12 @@ async function pushToGitLab(
 
 async function createMergeRequest(
   gitlab: GitLabClient,
-  projectPath: string,
+  _projectPath: string,
   title: string,
   description: string,
   sourceBranch: string,
   targetBranch: string,
 ): Promise<number> {
-  const projectId = encodeURIComponent(projectPath);
-
   const mr = await gitlab.createMergeRequest({
     title,
     description,
@@ -282,7 +279,7 @@ depends_on: []
 }
 
 async function verifyMergeRequests(
-  gitlab: GitLabClient,
+  _gitlab: GitLabClient,
   projectPath: string,
   expectedCount: number,
 ): Promise<number[]> {
@@ -347,28 +344,29 @@ async function main() {
   console.log('='.repeat(60));
 
   try {
-    const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
-    if (!token) {
-      throw new Error('GITLAB_TOKEN or CI_JOB_TOKEN environment variable required');
+    let token: string | undefined;
+    if (!args['dry-run']) {
+      token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
+      if (!token) {
+        throw new Error('GITLAB_TOKEN or CI_JOB_TOKEN environment variable required');
+      }
+      const gitlabConfig = {
+        projectId: encodeURIComponent(projectPath),
+        apiUrl: 'https://gitlab.techtailors.net/api/v4',
+        token,
+      };
+      gitlab = createGitLabClient(gitlabConfig);
     }
-
-    const gitlabConfig = {
-      projectId: encodeURIComponent(projectPath),
-      apiUrl: 'https://gitlab.techtailors.net/api/v4',
-      token,
-    };
-    gitlab = createGitLabClient(gitlabConfig);
 
     // Step 1: Create local project
     console.log('\n[Step 1/7] Creating local project...');
     projectDir = await setupLocalProject(projectName, args.description as string);
-    const tempDir = join(projectDir, '..');
 
     // Step 2: Create GitLab project
     if (!args['dry-run']) {
       console.log('\n[Step 2/7] Creating GitLab project...');
       await createGitLabProject(
-        gitlab,
+        gitlab!,
         projectName,
         args.org as string,
         args.description as string,
@@ -389,7 +387,7 @@ async function main() {
     let epicMrIid: number | undefined;
     if (!args['dry-run']) {
       epicMrIid = await createMergeRequest(
-        gitlab,
+        gitlab!,
         projectPath,
         'EPIC-001: Create Node.js Web App with Date Endpoint',
         `## Overview\n\nCreate a minimal Node.js web application with:\n- HTTP server returning current date as JSON\n- Client displaying the date\n\n## Acceptance Criteria\n\n- [ ] Server runs on port 3000\n- [ ] GET /date returns JSON with current date\n- [ ] Client displays the date\n\n---\n\n/label ~"${epicLabel}"`,
@@ -412,7 +410,7 @@ async function main() {
 
       if (!args['dry-run'] && epicMrIid) {
         const taskMrIid = await createMergeRequest(
-          gitlab,
+          gitlab!,
           projectPath,
           `TASK-${String(task.number).padStart(3, '0')}: ${task.slug.replace(/-/g, ' ')}`,
           `## Task Plan\n\nImplements part of EPIC-001.\n\n---\n\n/label ~"${epicLabel}" ~"status:ready"`,
@@ -426,8 +424,7 @@ async function main() {
     // Step 6: Verify merge requests
     if (!args['dry-run']) {
       console.log('\n[Step 6/7] Verifying merge requests...');
-      const allMrIids = epicMrIid ? [epicMrIid, ...taskMrIids] : [];
-      const foundMrIids = await verifyMergeRequests(gitlab, projectPath, 4);
+      const foundMrIids = await verifyMergeRequests(gitlab!, projectPath, 4);
       console.log(`✓ Found ${foundMrIids.length} merge requests as expected`);
     }
 
@@ -444,7 +441,7 @@ async function main() {
     console.log(`Merge Requests: ${epicMrIid ? 1 + taskMrIids.length : 0}`);
     if (epicMrIid) {
       console.log(`  - Epic MR: !${epicMrIid}`);
-      taskMrIids.forEach((iid, i) => {
+      taskMrIids.forEach((iid) => {
         console.log(`  - Task MR: !${iid}`);
       });
     }
@@ -470,8 +467,7 @@ async function main() {
     Deno.exit(1);
   } finally {
     if (args.cleanup && projectDir) {
-      const parentDir = join(projectDir, '..');
-      await cleanup(parentDir);
+      await cleanup(dirname(projectDir));
     }
   }
 }

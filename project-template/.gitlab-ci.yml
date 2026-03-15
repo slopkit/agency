@@ -24,10 +24,10 @@ variables:
     - chmod +x /gitlab-agency/scripts/*.ts /gitlab-agency/setup.ts
     - deno --version
     - |
-      if [ -n "$OPENCODE_API_KEY" ]; then
-        mkdir -p ~/.local/share/opencode
-        echo "{\"providers\":{\"opencode\":{\"apiKey\":\"$OPENCODE_API_KEY\"}}}" > ~/.local/share/opencode/auth.json
-      fi
+        if [ -n "$OPENCODE_API_KEY" ]; then
+          mkdir -p ~/.local/share/opencode
+          echo "{\"providers\":{\"opencode\":{\"apiKey\":\"$OPENCODE_API_KEY\"}}}" > ~/.local/share/opencode/auth.json
+        fi
   cache:
     key: ${CI_COMMIT_REF_SLUG}
     paths:
