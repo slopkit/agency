@@ -116,9 +116,7 @@ async function createProject(
 
   // always specify namespace_id since group access tokens require it
   const nsResponse = await fetch(
-    `https://${gitlabHost}/api/v4/namespaces${
-      org ? `?search=${encodeURIComponent(org)}` : ''
-    }`,
+    `https://${gitlabHost}/api/v4/namespaces${org ? `?search=${encodeURIComponent(org)}` : ''}`,
     {
       headers: { 'PRIVATE-TOKEN': token || '' },
     },
@@ -168,6 +166,33 @@ async function createProject(
   };
 
   console.log(`✓ Project created: ${project.web_url}`);
+
+  // Set CI variable to use the current commit's Docker image
+  const ciRegistryImage = Deno.env.get('CI_REGISTRY_IMAGE');
+  const ciCommitSha = Deno.env.get('CI_COMMIT_SHA');
+  if (ciRegistryImage && ciCommitSha) {
+    console.log('Setting GITLAB_AGENCY_IMAGE CI variable...');
+    const setImageResponse = await fetch(
+      `https://${gitlabHost}/api/v4/projects/${project.id}/variables`,
+      {
+        method: 'POST',
+        headers: {
+          'PRIVATE-TOKEN': token || '',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          key: 'GITLAB_AGENCY_IMAGE',
+          value: `${ciRegistryImage}:${ciCommitSha}`,
+        }),
+      },
+    );
+    if (!setImageResponse.ok) {
+      const error = await setImageResponse.text();
+      console.log(`  Warning: Could not set CI variable: ${setImageResponse.status} - ${error}`);
+    } else {
+      console.log(`  ✓ Set GITLAB_AGENCY_IMAGE to ${ciRegistryImage}:${ciCommitSha}`);
+    }
+  }
 
   // Set remote and push using HTTPS with token
   const gitUrl = `https://oauth2:${token}@${gitlabHost}/${project.path_with_namespace}.git`;
@@ -324,10 +349,10 @@ async function waitForPipelines(
   timeoutMs: number = 120000,
 ): Promise<{ success: boolean; pipelines: unknown[] }> {
   console.log(`Waiting for pipelines in ${projectPath}...`);
-  
+
   const startTime = Date.now();
   const pollInterval = 5000;
-  
+
   while (Date.now() - startTime < timeoutMs) {
     const response = await fetch(
       `https://${gitlabHost}/api/v4/projects/${encodeURIComponent(projectPath)}/pipelines`,
@@ -335,13 +360,13 @@ async function waitForPipelines(
         headers: { 'PRIVATE-TOKEN': token },
       },
     );
-    
+
     if (!response.ok) {
       console.log(`  Warning: Failed to fetch pipelines: ${response.status}`);
       await new Promise((r) => setTimeout(r, pollInterval));
       continue;
     }
-    
+
     const pipelines = await response.json() as Array<{
       id: number;
       status: string;
@@ -349,29 +374,29 @@ async function waitForPipelines(
       source: string;
       web_url: string;
     }>;
-    
-    const running = pipelines.filter((p) => 
+
+    const running = pipelines.filter((p) =>
       p.status === 'running' || p.status === 'pending' || p.status === 'created'
     );
-    
+
     if (running.length === 0) {
       const failed = pipelines.filter((p) => p.status === 'failed');
       const success = pipelines.filter((p) => p.status === 'success');
-      
+
       console.log(`  Pipelines completed: ${success.length} successful, ${failed.length} failed`);
-      
+
       for (const p of pipelines.slice(0, 5)) {
         console.log(`    - ${p.ref}: ${p.status}`);
         console.log(`      ${p.web_url}`);
       }
-      
+
       return { success: failed.length === 0, pipelines };
     }
-    
+
     console.log(`  ${running.length} pipelines still running...`);
     await new Promise((r) => setTimeout(r, pollInterval));
   }
-  
+
   console.log(`  Timeout waiting for pipelines after ${timeoutMs / 1000}s`);
   return { success: false, pipelines: [] };
 }
@@ -532,7 +557,11 @@ depends_on: []
       taskPlanContent,
       taskBranch,
     );
-    console.log(`  File URL: ${projectUrl}/-/blob/${encodeURIComponent(taskBranch)}/${encodeURIComponent(taskPlanPath)}`);
+    console.log(
+      `  File URL: ${projectUrl}/-/blob/${encodeURIComponent(taskBranch)}/${
+        encodeURIComponent(taskPlanPath)
+      }`,
+    );
     results.push({ name: 'Create task plan file', passed: true });
 
     // ===========================================
@@ -597,7 +626,11 @@ depends_on: []
     if (pipelineResult.success) {
       results.push({ name: 'Child pipelines passed', passed: true });
     } else {
-      results.push({ name: 'Child pipelines passed', passed: false, error: 'Some pipelines failed' });
+      results.push({
+        name: 'Child pipelines passed',
+        passed: false,
+        error: 'Some pipelines failed',
+      });
     }
 
     // ===========================================
