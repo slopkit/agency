@@ -114,32 +114,38 @@ async function createProject(
     initialize_with_readme: true,
   };
 
-  // If org is specified, get the namespace ID
+  // always specify namespace_id since group access tokens require it
+  const nsResponse = await fetch(
+    `https://${gitlabHost}/api/v4/namespaces${
+      org ? `?search=${encodeURIComponent(org)}` : ''
+    }`,
+    {
+      headers: { 'PRIVATE-TOKEN': token || '' },
+    },
+  );
+
+  if (!nsResponse.ok) {
+    const error = await nsResponse.text();
+    throw new Error(`Failed to get namespace: ${nsResponse.status} - ${error}`);
+  }
+
+  const namespaces = await nsResponse.json() as Array<{ id: number; path: string }>;
+  let targetNs: { id: number; path: string } | undefined;
+
   if (org && org.length > 0) {
-    const nsResponse = await fetch(
-      `https://${gitlabHost}/api/v4/namespaces?search=${encodeURIComponent(org)}`,
-      {
-        headers: { 'PRIVATE-TOKEN': token || '' },
-      },
-    );
-
-    if (!nsResponse.ok) {
-      const error = await nsResponse.text();
-      throw new Error(`Failed to get namespace: ${nsResponse.status} - ${error}`);
-    }
-
-    const namespaces = await nsResponse.json() as Array<{ id: number; path: string }>;
-    const ns = namespaces.find((n) => n.path === org);
-
-    if (!ns) {
+    targetNs = namespaces.find((n) => n.path === org);
+    if (!targetNs) {
       throw new Error(`Namespace '${org}' not found`);
     }
-
-    body.namespace_id = ns.id;
-    console.log(`Creating project in namespace: ${org} (ID: ${ns.id})`);
   } else {
-    console.log('Creating project in user namespace');
+    targetNs = namespaces[0];
+    if (!targetNs) {
+      throw new Error('No namespaces available for this token');
+    }
   }
+
+  body.namespace_id = targetNs.id;
+  console.log(`Creating project in namespace: ${targetNs.path} (ID: ${targetNs.id})`);
 
   const createResponse = await fetch(`https://${gitlabHost}/api/v4/projects`, {
     method: 'POST',
@@ -340,12 +346,11 @@ async function cleanup(
 async function main() {
   const projectName = args['project-name'] || generateProjectName();
   const org = args.org as string;
-  const projectPath = `${org}/${projectName}`;
 
   console.log('='.repeat(60));
   console.log(`GitLab Agency Workflow Integration Test: ${projectName}`);
   console.log('='.repeat(60));
-  console.log(`Organization: ${org}`);
+  console.log(`Organization: ${org || '(default)'}`);
   console.log(`Project: ${projectName}`);
   console.log(`Cleanup: ${args.cleanup}`);
   console.log('='.repeat(60));
@@ -355,6 +360,7 @@ async function main() {
   const createdMrIids: number[] = [];
 
   let gitlab: GitLabClient | undefined;
+  let projectPath: string | undefined;
 
   try {
     const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
@@ -380,6 +386,7 @@ async function main() {
       org,
       args.description as string,
     );
+    projectPath = project.path;
     results.push({ name: 'Create project via setup.ts', passed: true });
 
     // Get project ID from GitLab API
@@ -513,7 +520,7 @@ depends_on: []
     // Step 9: Cleanup
     // ===========================================
     console.log('\n[Step 9/9] Cleanup...');
-    if (args.cleanup) {
+    if (args.cleanup && projectPath) {
       await cleanup(projectPath, createdBranches, createdMrIids);
       results.push({ name: 'Cleanup', passed: true });
     } else {
