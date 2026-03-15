@@ -1,7 +1,7 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-env --allow-run
 
-import { join, resolve } from '@std/path';
-import { ensureDir, exists } from '@std/fs';
+import { join, relative, resolve } from '@std/path';
+import { ensureDir, walk } from '@std/fs';
 
 const TEMPLATE_VERSION = 'main';
 
@@ -48,68 +48,42 @@ async function scaffoldProject(options: ScaffoldingOptions): Promise<void> {
   console.log(`Output directory: ${projectDir}`);
 
   await ensureDir(projectDir);
-  await ensureDir(join(projectDir, 'plans'));
-  await ensureDir(join(projectDir, 'agents'));
+
+  console.log('\n[1/5] Copying template files...');
+  for await (const entry of walk(templateDir, { includeFiles: true, includeDirs: false })) {
+    const relativePath = relative(templateDir, entry.path);
+    const targetPath = join(projectDir, relativePath);
+    const targetDir = join(targetPath, '..');
+
+    await ensureDir(targetDir);
+
+    let content = await Deno.readTextFile(entry.path);
+
+    if (entry.path.endsWith('gitlab-agency.config.ts')) {
+      content = content.replace(/{{PROJECT_NAME}}/g, projectName);
+      content = content.replace(
+        /{{PROJECT_DESCRIPTION}}/g,
+        (options.projectDescription || '').replace(/'/g, "\\'"),
+      );
+      if (options.opencodeModel) {
+        content = content.replace(/model: '[^']+',/, `model: '${options.opencodeModel}',`);
+      }
+      if (options.opencodeProvider) {
+        content = content.replace(/provider: '[^']+',/, `provider: '${options.opencodeProvider}',`);
+      }
+    } else if (entry.path.endsWith('.gitlab-ci.yml')) {
+      content = content.replace(/\$\{TEMPLATE_VERSION\}/g, TEMPLATE_VERSION);
+    } else if (entry.path.endsWith('README.md')) {
+      content = content.replace(/{{PROJECT_NAME}}/g, projectName);
+      content = content.replace(/{{PROJECT_DESCRIPTION}}/g, options.projectDescription || '');
+    }
+
+    await Deno.writeTextFile(targetPath, content);
+  }
+
   await ensureDir(join(projectDir, 'artifacts'));
 
-  console.log('\n[1/5] Creating configuration file...');
-  const configTemplatePath = join(templateDir, 'gitlab-agency.config.ts');
-  if (await exists(configTemplatePath)) {
-    let configContent = await Deno.readTextFile(configTemplatePath);
-    configContent = configContent.replace(/{{PROJECT_NAME}}/g, projectName);
-    configContent = configContent.replace(
-      /{{PROJECT_DESCRIPTION}}/g,
-      (options.projectDescription || '').replace(/'/g, "\\'"),
-    );
-    if (options.opencodeModel) {
-      configContent = configContent.replace(
-        /model: '[^']+',/,
-        `model: '${options.opencodeModel}',`,
-      );
-    }
-    if (options.opencodeProvider) {
-      configContent = configContent.replace(
-        /provider: '[^']+',/,
-        `provider: '${options.opencodeProvider}',`,
-      );
-    }
-    await Deno.writeTextFile(join(projectDir, 'gitlab-agency.config.ts'), configContent);
-  } else {
-    throw new Error('Template file not found: gitlab-agency.config.ts');
-  }
-
-  console.log('[2/5] Copying CI configuration...');
-  const templateCIPath = join(templateDir, '.gitlab-ci.yml');
-  if (await exists(templateCIPath)) {
-    let ciContent = await Deno.readTextFile(templateCIPath);
-    ciContent = ciContent.replace(/\$\{TEMPLATE_VERSION\}/g, TEMPLATE_VERSION);
-    await Deno.writeTextFile(join(projectDir, '.gitlab-ci.yml'), ciContent);
-  } else {
-    throw new Error('Template file not found: .gitlab-ci.yml');
-  }
-
-  const templateReadmePath = join(templateDir, 'README.md');
-  if (await exists(templateReadmePath)) {
-    let readmeContent = await Deno.readTextFile(templateReadmePath);
-    readmeContent = readmeContent.replace(/{{PROJECT_NAME}}/g, projectName);
-    readmeContent = readmeContent.replace(
-      /{{PROJECT_DESCRIPTION}}/g,
-      options.projectDescription || '',
-    );
-    await Deno.writeTextFile(join(projectDir, 'README.md'), readmeContent);
-  } else {
-    throw new Error('Template file not found: README.md');
-  }
-
-  console.log('[3/5] Creating .gitignore...');
-  const gitignoreTemplatePath = join(templateDir, '.gitignore');
-  if (await exists(gitignoreTemplatePath)) {
-    await Deno.copyFile(gitignoreTemplatePath, join(projectDir, '.gitignore'));
-  } else {
-    throw new Error('Template file not found: .gitignore');
-  }
-
-  console.log('[4/5] Initializing git repository...');
+  console.log('[2/5] Initializing git repository...');
 
   const gitInit = await runCommand(['git', 'init'], projectDir);
   if (!gitInit.success) {
@@ -132,7 +106,7 @@ async function scaffoldProject(options: ScaffoldingOptions): Promise<void> {
   }
 
   if (options.createGitLabProject !== false) {
-    console.log('\n[5/5] Creating GitLab project...');
+    console.log('\n[3/5] Creating GitLab project...');
 
     const glabCheck = await runCommand(['glab', 'version']);
     if (!glabCheck.success) {
@@ -176,7 +150,7 @@ async function scaffoldProject(options: ScaffoldingOptions): Promise<void> {
       }
     }
   } else {
-    console.log('[5/5] Skipping GitLab project creation (--no-create)');
+    console.log('[3/5] Skipping GitLab project creation (--no-create)');
   }
 
   console.log('\n=== Project scaffolded successfully! ===');
