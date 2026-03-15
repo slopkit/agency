@@ -5,13 +5,13 @@ FROM denoland/deno:alpine
 
 # Install coreutils for full 'env' command support (BusyBox env lacks -S flag)
 # Install bash and curl for opencode installation
-# Install libstdc++ for opencode (musl variant requires C++ runtime)
-RUN apk add --no-cache coreutils bash curl libstdc++
+RUN apk add --no-cache coreutils bash curl
 
 # Install opencode (AI coding agent)
 # The installer puts it in ~/.opencode/bin/opencode, then we move it to system PATH
 RUN curl -fsSL https://opencode.ai/install | bash && \
-    mv /root/.opencode/bin/opencode /usr/local/bin/opencode
+    mv /root/.opencode/bin/opencode /usr/local/bin/opencode && \
+    opencode --version
 
 WORKDIR /gitlab-agency
 
