@@ -307,15 +307,6 @@ async function cleanup(
     }
   }
 
-  // Archive project
-  try {
-    console.log(`Archiving project: ${projectPath}`);
-    await gitlab.archiveProject();
-    console.log('✓ Project archived successfully');
-  } catch (e) {
-    console.log(`  Warning: Could not archive project: ${(e as Error).message}`);
-  }
-
   // Clean up local directory
   const testOutputDir = join(Deno.cwd(), 'test-output');
   try {
@@ -324,6 +315,65 @@ async function cleanup(
   } catch {
     // Ignore if doesn't exist
   }
+}
+
+async function waitForPipelines(
+  gitlabHost: string,
+  projectPath: string,
+  token: string,
+  timeoutMs: number = 120000,
+): Promise<{ success: boolean; pipelines: unknown[] }> {
+  console.log(`Waiting for pipelines in ${projectPath}...`);
+  
+  const startTime = Date.now();
+  const pollInterval = 5000;
+  
+  while (Date.now() - startTime < timeoutMs) {
+    const response = await fetch(
+      `https://${gitlabHost}/api/v4/projects/${encodeURIComponent(projectPath)}/pipelines`,
+      {
+        headers: { 'PRIVATE-TOKEN': token },
+      },
+    );
+    
+    if (!response.ok) {
+      console.log(`  Warning: Failed to fetch pipelines: ${response.status}`);
+      await new Promise((r) => setTimeout(r, pollInterval));
+      continue;
+    }
+    
+    const pipelines = await response.json() as Array<{
+      id: number;
+      status: string;
+      ref: string;
+      source: string;
+      web_url: string;
+    }>;
+    
+    const running = pipelines.filter((p) => 
+      p.status === 'running' || p.status === 'pending' || p.status === 'created'
+    );
+    
+    if (running.length === 0) {
+      const failed = pipelines.filter((p) => p.status === 'failed');
+      const success = pipelines.filter((p) => p.status === 'success');
+      
+      console.log(`  Pipelines completed: ${success.length} successful, ${failed.length} failed`);
+      
+      for (const p of pipelines.slice(0, 5)) {
+        console.log(`    - ${p.ref}: ${p.status}`);
+        console.log(`      ${p.web_url}`);
+      }
+      
+      return { success: failed.length === 0, pipelines };
+    }
+    
+    console.log(`  ${running.length} pipelines still running...`);
+    await new Promise((r) => setTimeout(r, pollInterval));
+  }
+  
+  console.log(`  Timeout waiting for pipelines after ${timeoutMs / 1000}s`);
+  return { success: false, pipelines: [] };
 }
 
 async function main() {
@@ -358,14 +408,14 @@ async function main() {
     // ===========================================
     // Step 1: Configure glab
     // ===========================================
-    console.log('\n[Step 1/11] Configuring glab...');
+    console.log('\n[Step 1/13] Configuring glab...');
     await setupGlab();
     results.push({ name: 'Configure glab', passed: true });
 
     // ===========================================
     // Step 2: Create project via setup.ts
     // ===========================================
-    console.log('\n[Step 2/11] Creating project via setup.ts...');
+    console.log('\n[Step 2/13] Creating project via setup.ts...');
     const project = await createProject(
       projectName,
       org,
@@ -394,7 +444,7 @@ async function main() {
     // ===========================================
     // Step 3: Create epic planning branch
     // ===========================================
-    console.log('\n[Step 3/11] Creating epic planning branch...');
+    console.log('\n[Step 3/13] Creating epic planning branch...');
     const epicBranch = 'plan/EPIC-001-test-workflow';
     await createBranch(gitlab, epicBranch, 'main');
     createdBranches.push(epicBranch);
@@ -404,7 +454,7 @@ async function main() {
     // ===========================================
     // Step 4: Create epic MR with description
     // ===========================================
-    console.log('\n[Step 4/11] Creating epic merge request...');
+    console.log('\n[Step 4/13] Creating epic merge request...');
     const epicMrIid = await createMr(
       gitlab,
       epicBranch,
@@ -419,7 +469,7 @@ async function main() {
     // ===========================================
     // Step 5: Add note to MR
     // ===========================================
-    console.log('\n[Step 5/11] Adding note to MR...');
+    console.log('\n[Step 5/13] Adding note to MR...');
     await gitlab.createMergeRequestNote(
       epicMrIid,
       '## Test Note\n\nThis is a test note from the integration test.',
@@ -443,7 +493,7 @@ async function main() {
     // ===========================================
     // Step 6: Create labels
     // ===========================================
-    console.log('\n[Step 6/11] Creating labels...');
+    console.log('\n[Step 6/13] Creating labels...');
     await gitlab.ensureLabel('status:planning', '#428BCA', 'Task is being planned');
     await gitlab.ensureLabel('status:ready', '#69D100', 'Task is ready to start');
     await gitlab.ensureLabel('status:implementing', '#69D100', 'Task is being implemented');
@@ -452,7 +502,7 @@ async function main() {
     // ===========================================
     // Step 7: Create task branch and files
     // ===========================================
-    console.log('\n[Step 7/11] Creating task branch and files...');
+    console.log('\n[Step 7/13] Creating task branch and files...');
     const taskBranch = 'execute/TASK-001-verify-api';
     await createBranch(gitlab, taskBranch, epicBranch);
     createdBranches.push(taskBranch);
@@ -488,7 +538,7 @@ depends_on: []
     // ===========================================
     // Step 8: Create task MR
     // ===========================================
-    console.log('\n[Step 8/11] Creating task merge request...');
+    console.log('\n[Step 8/13] Creating task merge request...');
     const taskMrIid = await createMr(
       gitlab,
       taskBranch,
@@ -510,7 +560,7 @@ depends_on: []
     // ===========================================
     // Step 9: Create epic issue
     // ===========================================
-    console.log('\n[Step 9/11] Creating epic issue...');
+    console.log('\n[Step 9/13] Creating epic issue...');
     const epicIssue = await createIssue(
       gitlab,
       'EPIC-001: Test Workflow Integration',
@@ -523,7 +573,7 @@ depends_on: []
     // ===========================================
     // Step 10: Create task issue
     // ===========================================
-    console.log('\n[Step 10/11] Creating task issue...');
+    console.log('\n[Step 10/13] Creating task issue...');
     const taskIssue = await createIssue(
       gitlab,
       'TASK-001: Verify API Integration',
@@ -534,15 +584,50 @@ depends_on: []
     results.push({ name: 'Create task issue', passed: true });
 
     // ===========================================
-    // Step 11: Cleanup
+    // Step 11: Wait for child project pipelines
     // ===========================================
-    console.log('\n[Step 11/11] Cleanup...');
+    console.log('\n[Step 11/13] Waiting for child project pipelines...');
+    const gitlabHost = 'gitlab.techtailors.net';
+    const pipelineResult = await waitForPipelines(
+      gitlabHost,
+      projectPath!,
+      token,
+      180000, // 3 minutes timeout
+    );
+    if (pipelineResult.success) {
+      results.push({ name: 'Child pipelines passed', passed: true });
+    } else {
+      results.push({ name: 'Child pipelines passed', passed: false, error: 'Some pipelines failed' });
+    }
+
+    // ===========================================
+    // Step 12: Cleanup
+    // ===========================================
+    console.log('\n[Step 12/13] Cleanup...');
     if (args.cleanup && projectPath && gitlab) {
       await cleanup(gitlab, projectPath, createdBranches, createdMrIids, createdIssueIids);
       results.push({ name: 'Cleanup', passed: true });
     } else {
       console.log('Skipping cleanup (--cleanup=false)');
       results.push({ name: 'Cleanup (skipped)', passed: true });
+    }
+
+    // ===========================================
+    // Step 13: Archive project
+    // ===========================================
+    console.log('\n[Step 13/13] Archiving project...');
+    if (args.cleanup && gitlab) {
+      try {
+        await gitlab.archiveProject();
+        console.log('✓ Project archived successfully');
+        results.push({ name: 'Archive project', passed: true });
+      } catch (e) {
+        console.log(`  Warning: Could not archive project: ${(e as Error).message}`);
+        results.push({ name: 'Archive project', passed: false, error: (e as Error).message });
+      }
+    } else {
+      console.log('Skipping archive (--cleanup=false)');
+      results.push({ name: 'Archive project (skipped)', passed: true });
     }
 
     // ===========================================
