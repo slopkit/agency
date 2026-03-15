@@ -5,9 +5,8 @@ FROM denoland/deno:alpine
 
 WORKDIR /gitlab-agency
 
-# Copy dependency files first for caching
+# Copy dependency files first
 COPY deno.json ./
-RUN deno cache src/mod.ts
 
 # Copy source files
 COPY src/ ./src/
