@@ -103,8 +103,16 @@ async function setupLocalProject(
     throw new Error(`Setup failed: ${setupResult.output}`);
   }
 
-  console.log(`Local project created: ${join(tempDir, projectName)}`);
-  return join(tempDir, projectName);
+  const projectDir = join(tempDir, projectName);
+
+  // Initialize git repo for local testing
+  await runCommand(['git', 'init'], projectDir);
+  await runCommand(['git', 'branch', '-M', 'main'], projectDir);
+  await runCommand(['git', 'add', '.'], projectDir);
+  await runCommand(['git', 'commit', '-m', 'Initial commit'], projectDir);
+
+  console.log(`Local project created: ${projectDir}`);
+  return projectDir;
 }
 
 async function pushToGitLab(
@@ -354,7 +362,7 @@ async function main() {
     // Step 1: Create local project
     console.log('\n[Step 1/7] Creating local project...');
     projectDir = await setupLocalProject(projectName, args.description as string);
-    const tempDir = Deno.makeTempDirSync({ prefix: 'gitlab-agency-test-' });
+    const tempDir = join(projectDir, '..');
 
     // Step 2: Create GitLab project
     if (!args['dry-run']) {
