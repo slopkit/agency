@@ -36,9 +36,19 @@ export class GitLabClient {
       ...(options.headers as Record<string, string>),
     };
 
-    console.log(`[GitLab] Request URL: ${url}`);
+    const method = options.method || 'GET';
+    console.log(`[GitLab] ===== Request =====`);
+    console.log(`[GitLab] URL: ${url}`);
+    console.log(`[GitLab] Method: ${method}`);
     console.log(`[GitLab] Project ID: ${this.config.projectId}`);
-    console.log(`[GitLab] Auth: ${isCiJobToken ? 'JOB-TOKEN' : 'PRIVATE-TOKEN'}`);
+    console.log(
+      `[GitLab] Auth: ${
+        isCiJobToken ? 'JOB-TOKEN' : 'PRIVATE-TOKEN'
+      } (length: ${this.config.token.length})`,
+    );
+    if (options.body) {
+      console.log(`[GitLab] Body: ${options.body}`);
+    }
 
     const response = await fetch(url, {
       ...options,
