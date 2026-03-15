@@ -18,7 +18,9 @@
     "task-plan": "./scripts/task-plan.ts",
     "task-exec": "./scripts/task-exec.ts",
     "setup": "./setup.ts",
-    "cache": "deno cache src/mod.ts scripts/*.ts setup.ts"
+    "cache": "deno cache src/mod.ts scripts/*.ts setup.ts",
+    "test": "deno test --allow-all src/",
+    "test:workflow": "deno run --allow-all tests/workflow.test.ts"
   },
   "imports": {
     "@opencode-ai/sdk": "npm:@opencode-ai/sdk",

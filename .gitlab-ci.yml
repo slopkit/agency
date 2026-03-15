@@ -8,8 +8,8 @@ stages:
   - release
 
 variables:
-  DENO_VERSION: "alpine"
-  DENO_DIR: ".deno-cache"
+  DENO_VERSION: 'alpine'
+  DENO_DIR: '.deno-cache'
 
 .deno_base:
   image: denoland/deno:${DENO_VERSION}
@@ -52,6 +52,22 @@ test-unit:
       - coverage/
     expire_in: 1 week
 
+test-integration:
+  extends: [.deno_base]
+  stage: test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $RUN_INTEGRATION_TESTS == "true"
+    - when: manual
+  before_script:
+    - apk add --no-cache coreutils git glab
+    - deno --version
+    - deno cache src/mod.ts scripts/*.ts setup.ts tests/*.ts
+  script:
+    - deno run --allow-all tests/workflow.test.ts --org dev-agency-sandbox --cleanup
+  variables:
+    GITLAB_TOKEN: $GITLAB_TOKEN
+
 test-setup:
   extends: [.deno_base]
   stage: test
@@ -84,7 +100,7 @@ build-docker-image:
   services:
     - docker:dind
   variables:
-    DOCKER_TLS_CERTDIR: ""
+    DOCKER_TLS_CERTDIR: ''
     IMAGE_NAME: $CI_REGISTRY_IMAGE
     IMAGE_TAG: $CI_COMMIT_SHA
   script:
@@ -104,7 +120,7 @@ release-tag:
   services:
     - docker:dind
   variables:
-    DOCKER_TLS_CERTDIR: ""
+    DOCKER_TLS_CERTDIR: ''
   script:
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
     - docker pull $CI_REGISTRY_IMAGE:latest
