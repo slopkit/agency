@@ -56,13 +56,14 @@ test-integration:
   extends: [.deno_base]
   stage: test
   before_script:
-    - apk add --no-cache coreutils git glab jq
+    - apk add --no-cache coreutils git glab
     - deno --version
     - deno cache src/mod.ts scripts/*.ts setup.ts tests/*.ts
   script:
+    - export GITLAB_TOKEN=$GITLAB_GROUP_ACCESS_TOKEN
     - deno run --allow-all tests/workflow.test.ts --org dev-agency-sandbox --cleanup
   variables:
-    GITLAB_TOKEN: $GITLAB_TOKEN
+    GITLAB_GROUP_ACCESS_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
