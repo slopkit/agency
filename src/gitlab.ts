@@ -175,6 +175,32 @@ export class GitLabClient {
       method: 'PUT',
     });
   }
+
+  deleteBranch(branch: string): Promise<void> {
+    return this.request(`/repository/branches/${encodeURIComponent(branch)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  closeMergeRequest(iid: number): Promise<MergeRequest> {
+    return this.request<MergeRequest>(`/merge_requests/${iid}`, {
+      method: 'PUT',
+      body: JSON.stringify({ state_event: 'close' }),
+    });
+  }
+
+  closeIssue(iid: number): Promise<Issue> {
+    return this.request<Issue>(`/issues/${iid}`, {
+      method: 'PUT',
+      body: JSON.stringify({ state_event: 'close' }),
+    });
+  }
+
+  archiveProject(): Promise<{ id: number; archived: boolean }> {
+    return this.request('/archive', {
+      method: 'POST',
+    });
+  }
 }
 
 export function createGitLabClient(config?: GitLabConfig): GitLabClient {

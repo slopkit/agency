@@ -249,95 +249,59 @@ async function getMrNotes(
   return notes.map((n) => ({ author: n.author.username, body: n.body }));
 }
 
-async function deleteBranch(projectPath: string, branch: string): Promise<void> {
-  console.log(`Deleting branch: ${branch}`);
-
-  const response = await fetch(
-    `https://gitlab.techtailors.net/api/v4/projects/${
-      encodeURIComponent(projectPath)
-    }/repository/branches/${encodeURIComponent(branch)}`,
-    {
-      method: 'DELETE',
-      headers: {
-        'PRIVATE-TOKEN': Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN') || '',
-      },
-    },
-  );
-
-  if (!response.ok) {
-    const error = await response.text();
-    console.log(`  Warning: Could not delete branch ${branch}: ${response.status} - ${error}`);
-  } else {
-    console.log(`✓ Deleted branch: ${branch}`);
-  }
-}
-
-async function closeMr(projectPath: string, mrIid: number): Promise<void> {
-  console.log(`Closing MR !${mrIid}`);
-
-  const response = await fetch(
-    `https://gitlab.techtailors.net/api/v4/projects/${
-      encodeURIComponent(projectPath)
-    }/merge_requests/${mrIid}`,
-    {
-      method: 'PUT',
-      headers: {
-        'PRIVATE-TOKEN': Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN') || '',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ state_event: 'close' }),
-    },
-  );
-
-  if (!response.ok) {
-    const error = await response.text();
-    console.log(`  Warning: Could not close MR !${mrIid}: ${response.status} - ${error}`);
-  } else {
-    console.log(`✓ Closed MR !${mrIid}`);
-  }
-}
-
-async function archiveProject(projectPath: string): Promise<void> {
-  console.log(`Archiving project: ${projectPath}`);
-
-  const response = await fetch(
-    `https://gitlab.techtailors.net/api/v4/projects/${encodeURIComponent(projectPath)}/archive`,
-    {
-      method: 'POST',
-      headers: {
-        'PRIVATE-TOKEN': Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN') || '',
-      },
-    },
-  );
-
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Failed to archive project: ${response.status} - ${error}`);
-  }
-
-  console.log('✓ Project archived successfully');
+async function createIssue(
+  gitlab: GitLabClient,
+  title: string,
+  description: string,
+  labels: string[],
+): Promise<{ iid: number; web_url: string }> {
+  console.log(`Creating issue: ${title}`);
+  const issue = await gitlab.createIssue({
+    title,
+    description,
+    labels,
+  });
+  console.log(`✓ Created issue #${issue.iid}: ${issue.web_url}`);
+  return { iid: issue.iid, web_url: issue.web_url };
 }
 
 async function cleanup(
+  gitlab: GitLabClient,
   projectPath: string,
   branches: string[],
   mrIids: number[],
+  issueIids: number[],
 ): Promise<void> {
   console.log('\n--- Cleanup ---');
 
   // Close MRs first
   for (const mrIid of mrIids) {
     try {
-      await closeMr(projectPath, mrIid);
+      console.log(`Closing MR !${mrIid}`);
+      await gitlab.closeMergeRequest(mrIid);
+      console.log(`✓ Closed MR !${mrIid}`);
     } catch (e) {
       console.log(`  Warning: Could not close MR !${mrIid}: ${(e as Error).message}`);
+    }
+  }
+
+  // Close issues
+  for (const issueIid of issueIids) {
+    try {
+      console.log(`Closing issue #${issueIid}`);
+      await gitlab.closeIssue(issueIid);
+      console.log(`✓ Closed issue #${issueIid}`);
+    } catch (e) {
+      console.log(`  Warning: Could not close issue #${issueIid}: ${(e as Error).message}`);
     }
   }
 
   // Delete branches
   for (const branch of branches) {
     try {
-      await deleteBranch(projectPath, branch);
+      console.log(`Deleting branch: ${branch}`);
+      await gitlab.deleteBranch(branch);
+      console.log(`✓ Deleted branch: ${branch}`);
     } catch (e) {
       console.log(`  Warning: Could not delete branch ${branch}: ${(e as Error).message}`);
     }
@@ -345,7 +309,9 @@ async function cleanup(
 
   // Archive project
   try {
-    await archiveProject(projectPath);
+    console.log(`Archiving project: ${projectPath}`);
+    await gitlab.archiveProject();
+    console.log('✓ Project archived successfully');
   } catch (e) {
     console.log(`  Warning: Could not archive project: ${(e as Error).message}`);
   }
@@ -375,6 +341,7 @@ async function main() {
   const results: { name: string; passed: boolean; error?: string }[] = [];
   const createdBranches: string[] = [];
   const createdMrIids: number[] = [];
+  const createdIssueIids: number[] = [];
 
   let gitlab: GitLabClient | undefined;
   let projectPath: string | undefined;
@@ -391,14 +358,14 @@ async function main() {
     // ===========================================
     // Step 1: Configure glab
     // ===========================================
-    console.log('\n[Step 1/9] Configuring glab...');
+    console.log('\n[Step 1/11] Configuring glab...');
     await setupGlab();
     results.push({ name: 'Configure glab', passed: true });
 
     // ===========================================
     // Step 2: Create project via setup.ts
     // ===========================================
-    console.log('\n[Step 2/9] Creating project via setup.ts...');
+    console.log('\n[Step 2/11] Creating project via setup.ts...');
     const project = await createProject(
       projectName,
       org,
@@ -427,7 +394,7 @@ async function main() {
     // ===========================================
     // Step 3: Create epic planning branch
     // ===========================================
-    console.log('\n[Step 3/9] Creating epic planning branch...');
+    console.log('\n[Step 3/11] Creating epic planning branch...');
     const epicBranch = 'plan/EPIC-001-test-workflow';
     await createBranch(gitlab, epicBranch, 'main');
     createdBranches.push(epicBranch);
@@ -437,7 +404,7 @@ async function main() {
     // ===========================================
     // Step 4: Create epic MR with description
     // ===========================================
-    console.log('\n[Step 4/9] Creating epic merge request...');
+    console.log('\n[Step 4/11] Creating epic merge request...');
     const epicMrIid = await createMr(
       gitlab,
       epicBranch,
@@ -452,7 +419,7 @@ async function main() {
     // ===========================================
     // Step 5: Add note to MR
     // ===========================================
-    console.log('\n[Step 5/9] Adding note to MR...');
+    console.log('\n[Step 5/11] Adding note to MR...');
     await gitlab.createMergeRequestNote(
       epicMrIid,
       '## Test Note\n\nThis is a test note from the integration test.',
@@ -476,7 +443,7 @@ async function main() {
     // ===========================================
     // Step 6: Create labels
     // ===========================================
-    console.log('\n[Step 6/9] Creating labels...');
+    console.log('\n[Step 6/11] Creating labels...');
     await gitlab.ensureLabel('status:planning', '#428BCA', 'Task is being planned');
     await gitlab.ensureLabel('status:ready', '#69D100', 'Task is ready to start');
     await gitlab.ensureLabel('status:implementing', '#69D100', 'Task is being implemented');
@@ -485,7 +452,7 @@ async function main() {
     // ===========================================
     // Step 7: Create task branch and files
     // ===========================================
-    console.log('\n[Step 7/9] Creating task branch and files...');
+    console.log('\n[Step 7/11] Creating task branch and files...');
     const taskBranch = 'execute/TASK-001-verify-api';
     await createBranch(gitlab, taskBranch, epicBranch);
     createdBranches.push(taskBranch);
@@ -521,7 +488,7 @@ depends_on: []
     // ===========================================
     // Step 8: Create task MR
     // ===========================================
-    console.log('\n[Step 8/9] Creating task merge request...');
+    console.log('\n[Step 8/11] Creating task merge request...');
     const taskMrIid = await createMr(
       gitlab,
       taskBranch,
@@ -541,11 +508,37 @@ depends_on: []
     });
 
     // ===========================================
-    // Step 9: Cleanup
+    // Step 9: Create epic issue
     // ===========================================
-    console.log('\n[Step 9/9] Cleanup...');
-    if (args.cleanup && projectPath) {
-      await cleanup(projectPath, createdBranches, createdMrIids);
+    console.log('\n[Step 9/11] Creating epic issue...');
+    const epicIssue = await createIssue(
+      gitlab,
+      'EPIC-001: Test Workflow Integration',
+      `## Overview\n\nThis is an integration test for the gitlab-agency workflow.\n\n## Acceptance Criteria\n\n- [ ] Branch creates correctly\n- [ ] MR creates correctly\n- [ ] Issues can be created\n- [ ] Files are created via API`,
+      ['epic::001-test-workflow', 'status:planning'],
+    );
+    createdIssueIids.push(epicIssue.iid);
+    results.push({ name: 'Create epic issue', passed: true });
+
+    // ===========================================
+    // Step 10: Create task issue
+    // ===========================================
+    console.log('\n[Step 10/11] Creating task issue...');
+    const taskIssue = await createIssue(
+      gitlab,
+      'TASK-001: Verify API Integration',
+      `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`epic::001-test-workflow\`\n\n## Implementation Steps\n\n1. Create branches via API\n2. Create MRs via API\n3. Create issues via API\n4. Verify all side effects`,
+      ['epic::001-test-workflow', 'status:ready'],
+    );
+    createdIssueIids.push(taskIssue.iid);
+    results.push({ name: 'Create task issue', passed: true });
+
+    // ===========================================
+    // Step 11: Cleanup
+    // ===========================================
+    console.log('\n[Step 11/11] Cleanup...');
+    if (args.cleanup && projectPath && gitlab) {
+      await cleanup(gitlab, projectPath, createdBranches, createdMrIids, createdIssueIids);
       results.push({ name: 'Cleanup', passed: true });
     } else {
       console.log('Skipping cleanup (--cleanup=false)');
@@ -585,9 +578,9 @@ depends_on: []
     console.error(error instanceof Error ? error.message : String(error));
 
     // Try cleanup on error
-    if (args.cleanup && projectPath) {
+    if (args.cleanup && projectPath && gitlab) {
       try {
-        await cleanup(projectPath, createdBranches, createdMrIids);
+        await cleanup(gitlab, projectPath, createdBranches, createdMrIids, createdIssueIids);
       } catch {
         // Ignore cleanup errors
       }
