@@ -3,6 +3,7 @@
 #
 # Optional CI/CD Variables:
 #   - GITLAB_AGENCY_IMAGE: Override the Docker image (defaults to the public image)
+#   - GITLAB_TOKEN: GitLab access token for API operations (optional, uses CI_JOB_TOKEN if not set)
 #   - OPENCODE_API_KEY: API key for OpenCode (optional, for AI features)
 
 stages:
@@ -18,8 +19,14 @@ variables:
 
 .default_config:
   image: ${GITLAB_AGENCY_IMAGE}
+  variables:
+    GITLAB_TOKEN: $GITLAB_ACCESS_TOKEN
   before_script:
     - apk add --no-cache git
+    - |
+        if [ -z "$GITLAB_TOKEN" ]; then
+          export GITLAB_TOKEN="$CI_JOB_TOKEN"
+        fi
     - |
         if [ -n "$OPENCODE_API_KEY" ]; then
           mkdir -p ~/.local/share/opencode

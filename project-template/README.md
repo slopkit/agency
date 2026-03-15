@@ -4,13 +4,17 @@
 
 ## Setup
 
-### CI/CD Variables (Optional)
+### CI/CD Variables
 
-Configure these in Settings > CI/CD > Variables:
+Configure these in **Settings > CI/CD > Variables**:
 
-- **GITLAB_AGENCY_IMAGE**: Override the Docker image (defaults to
-  `registry.techtailors.net/dev-agency/gitlab-agency:latest`)
-- **OPENCODE_API_KEY**: Your OpenCode API key for AI features
+- **GITLAB_ACCESS_TOKEN** (required): A GitLab access token with `api` scope
+  - Go to your GitLab user settings → Access Tokens
+  - Create a token with `api` scope
+  - Add it as a masked CI/CD variable
+- **GITLAB_AGENCY_IMAGE** (optional): Override the Docker image
+  - Default: `registry.techtailors.net/dev-agency/gitlab-agency:latest`
+- **OPENCODE_API_KEY** (optional): Your OpenCode API key for AI features
 
 ## Quick Start
 
