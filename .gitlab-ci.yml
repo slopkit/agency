@@ -8,7 +8,7 @@ stages:
   - release
 
 variables:
-  DENO_VERSION: "2.x"
+  DENO_VERSION: "2"
   DENO_DIR: ".deno-cache"
 
 .deno_base:
