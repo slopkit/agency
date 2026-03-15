@@ -13,13 +13,18 @@ export class GitLabClient {
   ): Promise<T> {
     const url = `${this.config.apiUrl}/projects/${this.config.projectId}${endpoint}`;
 
+    const isCiJobToken = Deno.env.get('CI_JOB_TOKEN') === this.config.token;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(isCiJobToken
+        ? { 'JOB-TOKEN': this.config.token }
+        : { 'PRIVATE-TOKEN': this.config.token }),
+      ...(options.headers as Record<string, string>),
+    };
+
     const response = await fetch(url, {
       ...options,
-      headers: {
-        'JOB-TOKEN': this.config.token,
-        'Content-Type': 'application/json',
-        ...options.headers,
-      },
+      headers,
     });
 
     if (!response.ok) {
