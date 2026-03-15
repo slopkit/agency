@@ -111,7 +111,7 @@ async function createProject(
     name: projectName,
     description,
     visibility: 'private',
-    initialize_with_readme: true,
+    initialize_with_readme: false,
   };
 
   // always specify namespace_id since group access tokens require it
