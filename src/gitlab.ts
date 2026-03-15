@@ -1,4 +1,4 @@
-import type { GitLabConfig, MergeRequest, Issue } from './types.ts';
+import type { GitLabConfig, Issue, MergeRequest } from './types.ts';
 
 export class GitLabClient {
   private config: GitLabConfig;
@@ -9,10 +9,10 @@ export class GitLabClient {
 
   private async request<T>(
     endpoint: string,
-    options: RequestInit = {}
+    options: RequestInit = {},
   ): Promise<T> {
     const url = `${this.config.apiUrl}/projects/${this.config.projectId}${endpoint}`;
-    
+
     const response = await fetch(url, {
       ...options,
       headers: {
@@ -30,26 +30,30 @@ export class GitLabClient {
     return response.json() as Promise<T>;
   }
 
-  async getMergeRequest(iid: number): Promise<MergeRequest> {
+  getMergeRequest(iid: number): Promise<MergeRequest> {
     return this.request<MergeRequest>(`/merge_requests/${iid}`);
   }
 
-  async getMergeRequestChanges(iid: number): Promise<MergeRequest & { changes: unknown }> {
+  getMergeRequestChanges(iid: number): Promise<MergeRequest & { changes: unknown }> {
     return this.request(`/merge_requests/${iid}/changes`);
   }
 
-  async getMergeRequestNotes(iid: number): Promise<Array<{ id: number; body: string; author: { username: string }; created_at: string }>> {
+  getMergeRequestNotes(
+    iid: number,
+  ): Promise<
+    Array<{ id: number; body: string; author: { username: string }; created_at: string }>
+  > {
     return this.request(`/merge_requests/${iid}/notes`);
   }
 
-  async createMergeRequestNote(iid: number, body: string): Promise<{ id: number; body: string }> {
+  createMergeRequestNote(iid: number, body: string): Promise<{ id: number; body: string }> {
     return this.request(`/merge_requests/${iid}/notes`, {
       method: 'POST',
       body: JSON.stringify({ body }),
     });
   }
 
-  async createIssue(options: {
+  createIssue(options: {
     title: string;
     description: string;
     labels?: string[];
@@ -60,7 +64,7 @@ export class GitLabClient {
     });
   }
 
-  async updateIssue(iid: number, options: {
+  updateIssue(iid: number, options: {
     title?: string;
     description?: string;
     labels?: string[];
@@ -72,11 +76,11 @@ export class GitLabClient {
     });
   }
 
-  async getIssue(iid: number): Promise<Issue> {
+  getIssue(iid: number): Promise<Issue> {
     return this.request<Issue>(`/issues/${iid}`);
   }
 
-  async createLabel(options: {
+  createLabel(options: {
     name: string;
     color: string;
     description?: string;
@@ -87,32 +91,32 @@ export class GitLabClient {
     });
   }
 
-  async getLabels(): Promise<Array<{ id: number; name: string; color: string }>> {
+  getLabels(): Promise<Array<{ id: number; name: string; color: string }>> {
     return this.request('/labels');
   }
 
   async ensureLabel(name: string, color: string, description?: string): Promise<void> {
     const labels = await this.getLabels();
-    const existing = labels.find(l => l.name === name);
-    
+    const existing = labels.find((l) => l.name === name);
+
     if (!existing) {
       await this.createLabel({ name, color, description });
       console.log(`Created label: ${name}`);
     }
   }
 
-  async createBranch(branch: string, ref: string): Promise<{ name: string }> {
+  createBranch(branch: string, ref: string): Promise<{ name: string }> {
     return this.request('/repository/branches', {
       method: 'POST',
       body: JSON.stringify({ branch, ref }),
     });
   }
 
-  async getFile(filePath: string, ref: string): Promise<{ content: string }> {
+  getFile(filePath: string, ref: string): Promise<{ content: string }> {
     return this.request(`/repository/files/${encodeURIComponent(filePath)}?ref=${ref}`);
   }
 
-  async createFile(filePath: string, content: string, options: {
+  createFile(filePath: string, content: string, options: {
     message: string;
     branch: string;
     author_email?: string;
@@ -130,7 +134,7 @@ export class GitLabClient {
     });
   }
 
-  async updateFile(filePath: string, content: string, options: {
+  updateFile(filePath: string, content: string, options: {
     message: string;
     branch: string;
     author_email?: string;
@@ -148,7 +152,7 @@ export class GitLabClient {
     });
   }
 
-  async createMergeRequest(options: {
+  createMergeRequest(options: {
     source_branch: string;
     target_branch: string;
     title: string;
@@ -161,7 +165,7 @@ export class GitLabClient {
     });
   }
 
-  async acceptMergeRequest(iid: number): Promise<MergeRequest> {
+  acceptMergeRequest(iid: number): Promise<MergeRequest> {
     return this.request<MergeRequest>(`/merge_requests/${iid}/merge`, {
       method: 'PUT',
     });

@@ -16,19 +16,24 @@ To customize the task execution prompt:
 
 ```markdown
 <!-- agents/task-exec.md -->
+
 # Task Execution
 
 You are implementing task: {{TASK_ID}}
 
 ## Project Context
+
 {{GLOBAL_PROMPT}}
 
 ## Previous Task Results
+
 {{PREVIOUS_TASKS}}
 
 ## Current Task
+
 {{TASK_DESCRIPTION}}
 
 ## Instructions
+
 [Your custom instructions here...]
 ```

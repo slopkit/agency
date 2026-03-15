@@ -30,6 +30,7 @@ plans/
 ## Configuration
 
 Edit `gitlab-agency.config.ts` to customize:
+
 - Project name and description
 - OpenCode model and provider
 - Global prompt context

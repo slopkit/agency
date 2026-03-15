@@ -133,7 +133,9 @@ export function formatTaskId(number: number, slug: string): string {
   return `TASK-${String(number).padStart(3, '0')}-${slug}`;
 }
 
-export function parseBranchName(branch: string): { type: 'plan' | 'execute'; entityType: 'epic' | 'task'; id: string } | null {
+export function parseBranchName(
+  branch: string,
+): { type: 'plan' | 'execute'; entityType: 'epic' | 'task'; id: string } | null {
   const match = branch.match(/^(plan|execute)\/(EPIC|TASK)-(\d+)-(.+)$/);
   if (!match) return null;
   return {
@@ -147,7 +149,7 @@ export function generateBranchName(
   type: 'plan' | 'execute',
   entityType: 'epic' | 'task',
   number: number,
-  slug: string
+  slug: string,
 ): string {
   const prefix = type;
   const entityPrefix = entityType === 'epic' ? 'EPIC' : 'TASK';

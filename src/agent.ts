@@ -5,17 +5,18 @@ import { ensureDir } from '@std/fs';
 
 let opencodeInstance: Awaited<ReturnType<typeof createOpencode>> | null = null;
 
-export async function initializeAgent(config?: { hostname?: string; port?: number }) {
+export async function initializeAgent(
+  config?: { hostname?: string; port?: number },
+): Promise<void> {
   if (!opencodeInstance) {
     opencodeInstance = await createOpencode({
       hostname: config?.hostname || '127.0.0.1',
       port: config?.port || 4096,
     });
   }
-  return opencodeInstance;
 }
 
-export async function shutdownAgent() {
+export function shutdownAgent() {
   if (opencodeInstance) {
     opencodeInstance.server.close();
     opencodeInstance = null;
@@ -32,8 +33,8 @@ export async function runAgent(config: AgentConfig): Promise<AgentResult> {
     const session = config.sessionId
       ? await client.session.get({ path: { id: config.sessionId } })
       : await client.session.create({
-          body: { title: `Agent: ${config.promptFile}` },
-        });
+        body: { title: `Agent: ${config.promptFile}` },
+      });
 
     if (!session.data) {
       throw new Error('Failed to create or get session');
@@ -65,19 +66,25 @@ export async function runAgent(config: AgentConfig): Promise<AgentResult> {
 
     await Deno.writeTextFile(
       artifactPath,
-      JSON.stringify({
-        sessionId,
-        promptFile: config.promptFile,
-        timestamp: new Date().toISOString(),
-        messages: messages.data,
-      }, null, 2)
+      JSON.stringify(
+        {
+          sessionId,
+          promptFile: config.promptFile,
+          timestamp: new Date().toISOString(),
+          messages: messages.data,
+        },
+        null,
+        2,
+      ),
     );
 
     let responseText = '';
     if (result.data && 'parts' in result.data) {
       const parts = result.data.parts || [];
       responseText = parts
-        .filter((p: unknown) => p && typeof p === 'object' && 'type' in p && (p as { type: string }).type === 'text')
+        .filter((p: unknown) =>
+          p && typeof p === 'object' && 'type' in p && (p as { type: string }).type === 'text'
+        )
         .map((p: unknown) => (p as { text: string }).text)
         .join('\n');
     }
@@ -95,7 +102,7 @@ export async function runAgent(config: AgentConfig): Promise<AgentResult> {
 export async function resumeAgent(
   sessionId: string,
   newPrompt: string,
-  config?: { model?: string; provider?: string }
+  config?: { model?: string; provider?: string },
 ): Promise<AgentResult> {
   const { client, server } = await createOpencode({
     hostname: '127.0.0.1',
@@ -131,18 +138,24 @@ export async function resumeAgent(
 
     await Deno.writeTextFile(
       artifactPath,
-      JSON.stringify({
-        sessionId: session.data.id,
-        timestamp: new Date().toISOString(),
-        messages: messages.data,
-      }, null, 2)
+      JSON.stringify(
+        {
+          sessionId: session.data.id,
+          timestamp: new Date().toISOString(),
+          messages: messages.data,
+        },
+        null,
+        2,
+      ),
     );
 
     let responseText = '';
     if (result.data && 'parts' in result.data) {
       const parts = result.data.parts || [];
       responseText = parts
-        .filter((p: unknown) => p && typeof p === 'object' && 'type' in p && (p as { type: string }).type === 'text')
+        .filter((p: unknown) =>
+          p && typeof p === 'object' && 'type' in p && (p as { type: string }).type === 'text'
+        )
         .map((p: unknown) => (p as { text: string }).text)
         .join('\n');
     }
@@ -159,7 +172,7 @@ export async function resumeAgent(
 
 export async function loadContextFromArtifact(sessionId: string): Promise<unknown[]> {
   const artifactPath = join(Deno.cwd(), 'artifacts', `${sessionId}.json`);
-  
+
   try {
     const content = await Deno.readTextFile(artifactPath);
     const data = JSON.parse(content);

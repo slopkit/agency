@@ -5,10 +5,15 @@ import { join } from '@std/path';
 import { ensureDir } from '@std/fs';
 import { runAgent } from '../src/agent.ts';
 import { buildPrompt, loadEpicFile } from '../src/prompts.ts';
-import { loadConfig, getProjectDir, getMergeRequestIid } from '../src/config.ts';
+import { getMergeRequestIid, getProjectDir, loadConfig } from '../src/config.ts';
 import { createGitLabClient } from '../src/gitlab.ts';
-import { parseBranchName, formatEpicLabel, formatTaskId, generateBranchName } from '../src/types.ts';
-import { renderTemplateFile, formatDate } from '../src/templates.ts';
+import {
+  formatEpicLabel,
+  formatTaskId,
+  generateBranchName,
+  parseBranchName,
+} from '../src/types.ts';
+import { formatDate, renderTemplateFile } from '../src/templates.ts';
 
 const args = parse(Deno.args, {
   string: ['mr-iid'],
@@ -19,40 +24,40 @@ async function runEpicMerge() {
   const config = await loadConfig();
   const gitlab = createGitLabClient();
   const projectDir = getProjectDir();
-  
+
   const mrIid = args['mr-iid'] ? parseInt(args['mr-iid'], 10) : getMergeRequestIid();
-  
+
   console.log(`Processing epic merge for MR: !${mrIid}`);
-  
+
   const mr = await gitlab.getMergeRequest(mrIid);
   const branchInfo = parseBranchName(mr.source_branch);
-  
+
   if (!branchInfo || branchInfo.entityType !== 'epic') {
     console.error('Invalid epic branch name:', mr.source_branch);
     Deno.exit(1);
   }
-  
+
   console.log(`Epic merged: ${branchInfo.id}`);
-  
+
   const match = mr.source_branch.match(/^plan\/EPIC-(\d+)-(.+)$/);
   const epicNumber = match ? parseInt(match[1], 10) : 1;
   const epicSlug = match ? match[2] : 'unnamed';
   const epicLabel = formatEpicLabel(epicNumber, epicSlug);
-  
+
   const epicData = await loadEpicFile(epicLabel);
   const tasks = (epicData.frontmatter.tasks as string[]) || [];
-  
+
   console.log(`Found ${tasks.length} tasks in epic`);
-  
+
   if (tasks.length === 0) {
     console.log('No tasks found in epic. Creating first task...');
     await createFirstTask(gitlab, projectDir, config, epicLabel, epicNumber, mr.description);
     return;
   }
-  
+
   const firstTask = tasks[0];
   console.log(`Creating MR for first task: ${firstTask}`);
-  
+
   await createTaskPlanMR(gitlab, projectDir, config, epicLabel, firstTask, mr.description);
 }
 
@@ -62,18 +67,18 @@ async function createFirstTask(
   config: Awaited<ReturnType<typeof loadConfig>>,
   epicLabel: string,
   epicNumber: number,
-  epicDescription: string
+  epicDescription: string,
 ) {
   const taskNumber = 1;
   const taskSlug = 'initial-setup';
   const taskId = formatTaskId(taskNumber, taskSlug);
   const branchName = generateBranchName('plan', 'task', taskNumber, taskSlug);
-  
+
   console.log(`Creating branch: ${branchName}`);
-  
+
   const taskDir = join(projectDir, 'plans', epicLabel, taskId);
   await ensureDir(taskDir);
-  
+
   const prompt = await buildPrompt('task-create', {
     projectName: config.name,
     projectDescription: config.description,
@@ -93,22 +98,24 @@ async function createFirstTask(
       depends_on: [],
     },
   });
-  
+
   const artifactsDir = join(projectDir, 'artifacts');
   await ensureDir(artifactsDir);
-  
+
   const tempPromptPath = join(artifactsDir, `task-create-${taskId}.md`);
   await Deno.writeTextFile(tempPromptPath, prompt);
-  
+
   const result = await runAgent({
     promptFile: tempPromptPath,
     model: config.opencode.model,
     provider: config.opencode.provider,
   });
-  
-  const epicFilename = `EPIC-${String(epicNumber).padStart(3, '0')}-${epicLabel.replace(/^epic::\d+-/, '')}.md`;
+
+  const epicFilename = `EPIC-${String(epicNumber).padStart(3, '0')}-${
+    epicLabel.replace(/^epic::\d+-/, '')
+  }.md`;
   const createdDate = formatDate();
-  
+
   const planContent = await renderTemplateFile('files/task-plan-initial.md', {
     TASK_ID: taskId,
     TASK_TITLE: 'Initial Setup',
@@ -125,21 +132,21 @@ async function createFirstTask(
     IMPLEMENTATION_NOTES: result.response,
     MR_LINK: '',
   });
-  
+
   const planPath = join(taskDir, 'plan.md');
   await Deno.writeTextFile(planPath, planContent);
-  
+
   await gitlab.createBranch(branchName, 'master');
-  
+
   await gitlab.createFile(
     `plans/${epicLabel}/${taskId}/plan.md`,
     planContent,
     {
       message: `Create task ${taskId}: Initial Setup`,
       branch: branchName,
-    }
+    },
   );
-  
+
   const mrResult = await gitlab.createMergeRequest({
     source_branch: branchName,
     target_branch: 'master',
@@ -147,29 +154,28 @@ async function createFirstTask(
     description: `## Task: Initial Setup\n\n**Epic:** \`${epicLabel}\`\n\n${result.response}`,
     labels: [epicLabel, 'status:planning'],
   });
-  
+
   console.log(`Created MR: ${mrResult.web_url}`);
 }
 
 async function createTaskPlanMR(
-  gitlab: ReturnType<typeof createGitLabClient>,
+  _gitlab: ReturnType<typeof createGitLabClient>,
   projectDir: string,
   config: Awaited<ReturnType<typeof loadConfig>>,
   epicLabel: string,
   taskId: string,
-  context: string
+  context: string,
 ) {
   const match = taskId.match(/^TASK-(\d+)-(.+)$/);
   if (!match) {
     throw new Error(`Invalid task ID: ${taskId}`);
   }
-  
-  const taskNumber = parseInt(match[1], 10);
-  const taskSlug = match[2];
-  const branchName = generateBranchName('plan', 'task', taskNumber, taskSlug);
-  
+
+  const _taskNumber = parseInt(match[1], 10);
+  const _taskSlug = match[2];
+
   console.log(`Creating task plan MR: ${taskId}`);
-  
+
   const prompt = await buildPrompt('task-plan', {
     projectName: config.name,
     projectDescription: config.description,
@@ -183,19 +189,19 @@ async function createTaskPlanMR(
       depends_on: [],
     },
   });
-  
+
   const artifactsDir = join(projectDir, 'artifacts');
   await ensureDir(artifactsDir);
-  
+
   const tempPromptPath = join(artifactsDir, `task-plan-${taskId}.md`);
   await Deno.writeTextFile(tempPromptPath, prompt);
-  
+
   const result = await runAgent({
     promptFile: tempPromptPath,
     model: config.opencode.model,
     provider: config.opencode.provider,
   });
-  
+
   console.log('Task plan generated!');
   console.log(result.response);
 }

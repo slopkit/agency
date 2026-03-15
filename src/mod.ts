@@ -32,16 +32,9 @@ export {
   loadConfig,
 } from './config.ts';
 
-export {
-  loadContextFromArtifact,
-  resumeAgent,
-  runAgent,
-} from './agent.ts';
+export { loadContextFromArtifact, resumeAgent, runAgent } from './agent.ts';
 
-export {
-  createGitLabClient,
-  GitLabClient,
-} from './gitlab.ts';
+export { createGitLabClient, GitLabClient } from './gitlab.ts';
 
 export {
   buildPrompt,
@@ -55,10 +48,7 @@ export {
   serializeFrontmatter,
 } from './prompts.ts';
 
-export type {
-  TemplateContext,
-  TemplateData,
-} from './templates.ts';
+export type { TemplateContext, TemplateData } from './templates.ts';
 
 export {
   formatDate,
