@@ -252,7 +252,7 @@ async function getMrNotes(
 async function deleteBranch(projectPath: string, branch: string): Promise<void> {
   console.log(`Deleting branch: ${branch}`);
 
-  await fetch(
+  const response = await fetch(
     `https://gitlab.techtailors.net/api/v4/projects/${
       encodeURIComponent(projectPath)
     }/repository/branches/${encodeURIComponent(branch)}`,
@@ -263,12 +263,19 @@ async function deleteBranch(projectPath: string, branch: string): Promise<void> 
       },
     },
   );
+
+  if (!response.ok) {
+    const error = await response.text();
+    console.log(`  Warning: Could not delete branch ${branch}: ${response.status} - ${error}`);
+  } else {
+    console.log(`✓ Deleted branch: ${branch}`);
+  }
 }
 
 async function closeMr(projectPath: string, mrIid: number): Promise<void> {
   console.log(`Closing MR !${mrIid}`);
 
-  await fetch(
+  const response = await fetch(
     `https://gitlab.techtailors.net/api/v4/projects/${
       encodeURIComponent(projectPath)
     }/merge_requests/${mrIid}`,
@@ -281,22 +288,32 @@ async function closeMr(projectPath: string, mrIid: number): Promise<void> {
       body: JSON.stringify({ state_event: 'close' }),
     },
   );
+
+  if (!response.ok) {
+    const error = await response.text();
+    console.log(`  Warning: Could not close MR !${mrIid}: ${response.status} - ${error}`);
+  } else {
+    console.log(`✓ Closed MR !${mrIid}`);
+  }
 }
 
 async function archiveProject(projectPath: string): Promise<void> {
   console.log(`Archiving project: ${projectPath}`);
 
-  await fetch(
-    `https://gitlab.techtailors.net/api/v4/projects/${encodeURIComponent(projectPath)}`,
+  const response = await fetch(
+    `https://gitlab.techtailors.net/api/v4/projects/${encodeURIComponent(projectPath)}/archive`,
     {
-      method: 'PUT',
+      method: 'POST',
       headers: {
         'PRIVATE-TOKEN': Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN') || '',
-        'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ archived: true }),
     },
   );
+
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(`Failed to archive project: ${response.status} - ${error}`);
+  }
 
   console.log('✓ Project archived successfully');
 }
@@ -361,6 +378,7 @@ async function main() {
 
   let gitlab: GitLabClient | undefined;
   let projectPath: string | undefined;
+  let projectUrl: string | undefined;
 
   try {
     const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
@@ -387,6 +405,8 @@ async function main() {
       args.description as string,
     );
     projectPath = project.path;
+    projectUrl = project.url;
+    console.log(`  Project URL: ${projectUrl}`);
     results.push({ name: 'Create project via setup.ts', passed: true });
 
     // Get project ID from GitLab API
@@ -411,6 +431,7 @@ async function main() {
     const epicBranch = 'plan/EPIC-001-test-workflow';
     await createBranch(gitlab, epicBranch, 'main');
     createdBranches.push(epicBranch);
+    console.log(`  Branch URL: ${projectUrl}/-/tree/${encodeURIComponent(epicBranch)}`);
     results.push({ name: 'Create epic branch', passed: true });
 
     // ===========================================
@@ -468,6 +489,7 @@ async function main() {
     const taskBranch = 'execute/TASK-001-verify-api';
     await createBranch(gitlab, taskBranch, epicBranch);
     createdBranches.push(taskBranch);
+    console.log(`  Branch URL: ${projectUrl}/-/tree/${encodeURIComponent(taskBranch)}`);
     results.push({ name: 'Create task branch', passed: true });
 
     const taskPlanContent = `---
@@ -486,12 +508,14 @@ depends_on: []
 3. Add notes via API
 4. Verify all side effects
 `;
+    const taskPlanPath = 'plans/epic::001-test-workflow/TASK-001-verify-api/plan.md';
     await createFile(
       gitlab,
-      'plans/epic::001-test-workflow/TASK-001-verify-api/plan.md',
+      taskPlanPath,
       taskPlanContent,
       taskBranch,
     );
+    console.log(`  File URL: ${projectUrl}/-/blob/${encodeURIComponent(taskBranch)}/${encodeURIComponent(taskPlanPath)}`);
     results.push({ name: 'Create task plan file', passed: true });
 
     // ===========================================
