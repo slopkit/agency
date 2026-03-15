@@ -135,16 +135,4 @@ release-tag:
   only:
     - tags
 
-# Generate and publish documentation
-pages:
-  extends: [.deno_base]
-  stage: release
-  script:
-    - deno doc src/mod.ts --output=docs --name="gitlab-agency"
-    - mkdir -p public
-    - cp -r docs/* public/
-  artifacts:
-    paths:
-      - public
-  only:
-    - main
+
