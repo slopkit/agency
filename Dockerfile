@@ -34,5 +34,5 @@ RUN deno cache src/mod.ts scripts/*.ts setup.ts
 ENV GITLAB_AGENCY_DIR=/gitlab-agency
 
 # Default entrypoint
-ENTRYPOINT ["deno", "run", "--allow-read", "--allow-write", "--allow-net", "--allow-env"]
+ENTRYPOINT ["deno", "run", "--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run"]
 CMD ["scripts/sync.ts"]
