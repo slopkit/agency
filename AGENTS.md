@@ -33,6 +33,6 @@ GITLAB_HOST=gitlab.techtailors.net
 ## Integration Tests
 
 The integration test uses `GITLAB_GROUP_ACCESS_TOKEN` CI variable. This token must be configured in GitLab CI/CD settings with sufficient permissions to:
-- Create projects in the `dev-agency-sandbox` group
+- Create projects in the `dev-agency` group
 - Create branches and merge requests
 - Push code to repositories
