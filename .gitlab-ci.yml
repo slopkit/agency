@@ -112,6 +112,7 @@ build-docker-image:
     - main
   except:
     - tags
+  allow_failure: true
 
 # Stage: release
 release-tag:
