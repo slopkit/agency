@@ -5,6 +5,13 @@ export class GitLabClient {
 
   constructor(config: GitLabConfig) {
     this.config = config;
+    console.log(`[GitLab] Initialized client for project ${config.projectId}`);
+    console.log(`[GitLab] API URL: ${config.apiUrl}`);
+    console.log(
+      `[GitLab] Token type: ${
+        config.token === Deno.env.get('CI_JOB_TOKEN') ? 'CI_JOB_TOKEN' : 'GITLAB_TOKEN'
+      }`,
+    );
   }
 
   private async request<T>(
@@ -22,6 +29,8 @@ export class GitLabClient {
       ...(options.headers as Record<string, string>),
     };
 
+    console.log(`[GitLab] ${options.method || 'GET'} ${endpoint}`);
+
     const response = await fetch(url, {
       ...options,
       headers,
@@ -29,6 +38,7 @@ export class GitLabClient {
 
     if (!response.ok) {
       const error = await response.text();
+      console.error(`[GitLab] Error ${response.status}: ${error}`);
       throw new Error(`GitLab API error: ${response.status} - ${error}`);
     }
 
