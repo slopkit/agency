@@ -210,7 +210,6 @@ async function createProject(
         body: JSON.stringify({
           key: 'GITLAB_GROUP_ACCESS_TOKEN',
           value: groupToken,
-          masked: true,
         }),
       },
     );
