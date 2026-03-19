@@ -236,7 +236,7 @@ export function createGitLabClient(config?: GitLabConfig): GitLabClient {
   if (!config) {
     const projectId = Deno.env.get('CI_PROJECT_ID');
     const apiUrl = Deno.env.get('CI_API_V4_URL') || 'https://gitlab.com/api/v4';
-    const token = Deno.env.get('CI_JOB_TOKEN');
+    const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
 
     if (!projectId || !token) {
       throw new Error('GitLab CI environment variables not set');
