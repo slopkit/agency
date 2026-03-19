@@ -167,9 +167,11 @@ async function createProject(
 
   console.log(`✓ Project created: ${project.web_url}`);
 
-  // Set CI variable to use the current commit's Docker image
+  // Set CI variables for the child project
   const ciRegistryImage = Deno.env.get('CI_REGISTRY_IMAGE');
   const ciCommitSha = Deno.env.get('CI_COMMIT_SHA');
+  const groupToken = Deno.env.get('GITLAB_GROUP_ACCESS_TOKEN');
+
   if (ciRegistryImage && ciCommitSha) {
     console.log('Setting GITLAB_AGENCY_IMAGE CI variable...');
     const setImageResponse = await fetch(
@@ -191,6 +193,32 @@ async function createProject(
       console.log(`  Warning: Could not set CI variable: ${setImageResponse.status} - ${error}`);
     } else {
       console.log(`  ✓ Set GITLAB_AGENCY_IMAGE to ${ciRegistryImage}:${ciCommitSha}`);
+    }
+  }
+
+  // Set GITLAB_GROUP_ACCESS_TOKEN for the child project so CI jobs can write to MR
+  if (groupToken) {
+    console.log('Setting GITLAB_GROUP_ACCESS_TOKEN CI variable...');
+    const setTokenResponse = await fetch(
+      `https://${gitlabHost}/api/v4/projects/${project.id}/variables`,
+      {
+        method: 'POST',
+        headers: {
+          'PRIVATE-TOKEN': token || '',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          key: 'GITLAB_GROUP_ACCESS_TOKEN',
+          value: groupToken,
+          masked: true,
+        }),
+      },
+    );
+    if (!setTokenResponse.ok) {
+      const error = await setTokenResponse.text();
+      console.log(`  Warning: Could not set GITLAB_GROUP_ACCESS_TOKEN: ${setTokenResponse.status} - ${error}`);
+    } else {
+      console.log('  ✓ Set GITLAB_GROUP_ACCESS_TOKEN');
     }
   }
 
