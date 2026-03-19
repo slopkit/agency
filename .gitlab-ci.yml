@@ -40,14 +40,13 @@ build-base-image:
     - |
       BASE_HASH=$(sha256sum Dockerfile.base | cut -d' ' -f1)
       BASE_TAG="$CI_REGISTRY_IMAGE/base:$BASE_HASH"
-      if docker pull "$BASE_TAG" 2>/dev/null; then
-        echo "Base image already exists for this Dockerfile.base content"
-      else
-        echo "Building new base image"
-        docker build -f Dockerfile.base -t "$BASE_TAG" .
-        docker push "$BASE_TAG"
+      if docker manifest inspect "$BASE_TAG" 2>/dev/null; then
+        echo "Base image $BASE_TAG already exists in registry - skipping build"
+        exit 0
       fi
-      docker tag "$BASE_TAG" "$BASE_IMAGE"
+      echo "Building new base image"
+      docker build -f Dockerfile.base -t "$BASE_TAG" -t "$BASE_IMAGE" .
+      docker push "$BASE_TAG"
       docker push "$BASE_IMAGE"
   only:
     - main
