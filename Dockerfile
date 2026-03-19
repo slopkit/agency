@@ -1,14 +1,7 @@
 # GitLab Agency Dockerfile for CI tasks
-FROM docker.io/denoland/deno:debian
-
-# Install all dependencies in single layer
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    bash git ca-certificates curl \
-    && curl -fsSL https://gitlab.com/gitlab-org/cli/-/releases/v1.50.0/downloads/glab_1.50.0_linux_amd64.deb -o /tmp/glab.deb \
-    && apt-get install -y --no-install-recommends /tmp/glab.deb \
-    && curl -fsSL https://opencode.ai/install | bash \
-    && mv /root/.opencode/bin/opencode /usr/local/bin/opencode \
-    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /tmp/glab.deb /root/.opencode
+# Uses pre-built base image with opencode and glab
+ARG BASE_IMAGE=registry.techtailors.net/dev-agency/gitlab-agency-base:latest
+FROM ${BASE_IMAGE}
 
 WORKDIR /gitlab-agency
 

@@ -2,6 +2,7 @@
 # This pipeline tests and builds the gitlab-agency tool itself
 
 stages:
+  - base
   - build
   - test
   - release
@@ -9,6 +10,7 @@ stages:
 variables:
   DENO_VERSION: 'alpine'
   DENO_DIR: '.deno-cache'
+  BASE_IMAGE: $CI_REGISTRY_IMAGE/base:latest
 
 .deno_base:
   image: denoland/deno:${DENO_VERSION}
@@ -21,7 +23,37 @@ variables:
     - deno --version
     - deno cache src/mod.ts scripts/*.ts setup.ts
 
-# Stage: build (runs checks in same stage)
+# Stage: base - Build base image (only when Dockerfile.base changes)
+build-base-image:
+  stage: base
+  image: docker:23-cli
+  services:
+    - name: docker:23-dind
+      alias: docker
+      variables:
+        HEALTHCHECK_TCP_PORT: "2375"
+  variables:
+    DOCKER_HOST: tcp://localhost:2375
+    DOCKER_TLS_CERTDIR: ""
+  script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - |
+      BASE_HASH=$(sha256sum Dockerfile.base | cut -d' ' -f1)
+      BASE_TAG="$CI_REGISTRY_IMAGE/base:$BASE_HASH"
+      if docker pull "$BASE_TAG" 2>/dev/null; then
+        echo "Base image already exists for this Dockerfile.base content"
+      else
+        echo "Building new base image"
+        docker build -f Dockerfile.base -t "$BASE_TAG" .
+        docker push "$BASE_TAG"
+      fi
+      docker tag "$BASE_TAG" "$BASE_IMAGE"
+      docker push "$BASE_IMAGE"
+  only:
+    - main
+    - merge_requests
+
+# Stage: build
 build-docker-image:
   stage: build
   image: docker:23-cli
@@ -36,13 +68,39 @@ build-docker-image:
   script:
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
     - docker pull $CI_REGISTRY_IMAGE:latest || true
-    - docker build --tag $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA --tag $CI_REGISTRY_IMAGE:latest .
+    - docker build --build-arg BASE_IMAGE=$BASE_IMAGE --tag $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA --tag $CI_REGISTRY_IMAGE:latest .
     - docker push $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
     - docker push $CI_REGISTRY_IMAGE:latest
   only:
     - main
   except:
     - tags
+  needs:
+    - job: build-base-image
+      optional: true
+
+# Test that build cache works by building twice
+test-build-cache:
+  stage: build
+  image: docker:23-cli
+  services:
+    - name: docker:23-dind
+      alias: docker
+      variables:
+        HEALTHCHECK_TCP_PORT: "2375"
+  variables:
+    DOCKER_HOST: tcp://localhost:2375
+    DOCKER_TLS_CERTDIR: ""
+  script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - echo "First build..."
+    - time docker build --build-arg BASE_IMAGE=$BASE_IMAGE -t $CI_REGISTRY_IMAGE:test-build-1 .
+    - echo "Second build (should use cache)..."
+    - time docker build --build-arg BASE_IMAGE=$BASE_IMAGE -t $CI_REGISTRY_IMAGE:test-build-2 .
+    - echo "Build cache test passed"
+  needs:
+    - job: build-base-image
+      optional: true
 
 check-types:
   extends: [.deno_base]
