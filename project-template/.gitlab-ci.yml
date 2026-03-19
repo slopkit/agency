@@ -2,7 +2,7 @@
 # This file references the gitlab-agency image for all workflow logic
 #
 # Required CI/CD Variables:
-#   - GITLAB_ACCESS_TOKEN: GitLab access token with `api` scope for creating issues, labels, etc.
+#   - GITLAB_GROUP_ACCESS_TOKEN: GitLab access token with `api` scope for creating issues, labels, etc.
 #
 # Optional CI/CD Variables:
 #   - GITLAB_AGENCY_IMAGE: Override the Docker image
@@ -22,7 +22,7 @@ variables:
 .default_config:
   image: ${GITLAB_AGENCY_IMAGE}
   variables:
-    GITLAB_TOKEN: $GITLAB_ACCESS_TOKEN
+    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
   before_script:
     - |
         if [ -n "$OPENCODE_API_KEY" ]; then
@@ -41,8 +41,8 @@ sync-files:
   script:
     - |
         if [ -z "$GITLAB_TOKEN" ]; then
-          echo "WARNING: GITLAB_ACCESS_TOKEN not configured. Skipping sync."
-          echo "To enable sync, configure GITLAB_ACCESS_TOKEN in CI/CD variables."
+          echo "WARNING: GITLAB_GROUP_ACCESS_TOKEN not configured. Skipping sync."
+          echo "To enable sync, configure GITLAB_GROUP_ACCESS_TOKEN in CI/CD variables."
           exit 0
         fi
     - ${GITLAB_AGENCY_DIR}/scripts/sync.ts
