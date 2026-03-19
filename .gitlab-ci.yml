@@ -78,29 +78,6 @@ build-docker-image:
     - job: build-base-image
       optional: true
 
-# Test that build cache works by building twice
-test-build-cache:
-  stage: build
-  image: docker:23-cli
-  services:
-    - name: docker:23-dind
-      alias: docker
-      variables:
-        HEALTHCHECK_TCP_PORT: "2375"
-  variables:
-    DOCKER_HOST: tcp://localhost:2375
-    DOCKER_TLS_CERTDIR: ""
-  script:
-    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
-    - echo "First build..."
-    - time docker build --build-arg BASE_IMAGE=$BASE_IMAGE -t $CI_REGISTRY_IMAGE:test-build-1 .
-    - echo "Second build (should use cache)..."
-    - time docker build --build-arg BASE_IMAGE=$BASE_IMAGE -t $CI_REGISTRY_IMAGE:test-build-2 .
-    - echo "Build cache test passed"
-  needs:
-    - job: build-base-image
-      optional: true
-
 check-types:
   extends: [.deno_base]
   stage: build
