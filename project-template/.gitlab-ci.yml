@@ -22,7 +22,7 @@ variables:
 .default_config:
   image: ${GITLAB_AGENCY_IMAGE}
   variables:
-    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    GITLAB_TOKEN: '${GITLAB_GROUP_ACCESS_TOKEN}'
   before_script:
     - |
         if [ -n "$OPENCODE_API_KEY" ]; then
