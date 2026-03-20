@@ -8,6 +8,7 @@ import type {
   AgentSession,
 } from './types.ts';
 import { log, logError } from '../log.ts';
+import { isTimeoutError, withRetry } from '../utils/retry.ts';
 
 let opencodeInstance: Awaited<ReturnType<typeof createOpencode>> | null = null;
 
@@ -62,29 +63,23 @@ export const opencodeHarness: AgentHarness = {
     const hostname = config?.hostname || '127.0.0.1';
     const port = config?.port || 4096;
 
-    // Retry logic for slow CI environments
-    const maxRetries = 3;
-    const retryDelayMs = 2000;
-
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        log(step, 'Creating opencode instance', { hostname, port, attempt, maxRetries });
-        opencodeInstance = await createOpencode({ hostname, port });
-        log(step, 'Initialized successfully', { hostname, port });
-        return;
-      } catch (error) {
-        const isTimeout = error instanceof Error && error.message.includes('Timeout');
-        const isLastAttempt = attempt === maxRetries;
-
-        if (isTimeout && !isLastAttempt) {
-          log(step, 'Server startup timeout, retrying...', { attempt, maxRetries, retryDelayMs });
-          await new Promise((r) => setTimeout(r, retryDelayMs));
-          continue;
-        }
-
-        logError(step, 'Failed to initialize', error);
-        throw error;
-      }
+    try {
+      log(step, 'Creating opencode instance', { hostname, port });
+      opencodeInstance = await withRetry(
+        () => createOpencode({ hostname, port }),
+        {
+          maxRetries: 3,
+          retryDelayMs: 2000,
+          shouldRetry: isTimeoutError,
+          onRetry: (attempt, maxRetries) => {
+            log(step, 'Server startup timeout, retrying...', { attempt, maxRetries });
+          },
+        },
+      );
+      log(step, 'Initialized successfully', { hostname, port });
+    } catch (error) {
+      logError(step, 'Failed to initialize', error);
+      throw error;
     }
   },
 
