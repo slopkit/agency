@@ -572,9 +572,9 @@ async function main() {
     // Step 6: Create labels
     // ===========================================
     console.log('\n[Step 6/13] Creating labels...');
-    await gitlab.ensureLabel('status::planning', '#428BCA', 'Task is being planned');
-    await gitlab.ensureLabel('status::ready', '#69D100', 'Task is ready to start');
-    await gitlab.ensureLabel('status::implementing', '#69D100', 'Task is being implemented');
+    await gitlab.ensureLabel('status::planning', '#428BCA', 'Currently being planned');
+    await gitlab.ensureLabel('status::implementing', '#69D100', 'Currently being implemented');
+    await gitlab.ensureLabel('status::completed', '#5CB85C', 'Task completed successfully');
     results.push({ name: 'Create labels', passed: true });
 
     // ===========================================
@@ -591,7 +591,7 @@ async function main() {
 id: TASK-001
 title: Verify API Integration
 epic: epic::001-test-workflow
-status: ready
+status: implementing
 depends_on: []
 ---
 
@@ -624,8 +624,8 @@ depends_on: []
       taskBranch,
       'main',
       'TASK-001: Verify API Integration',
-      `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`epic::001-test-workflow\`\n\n---\n\n/label ~"epic::001-test-workflow" ~"status::ready"`,
-      ['epic::001-test-workflow', 'status::ready'],
+      `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`epic::001-test-workflow\`\n\n---\n\n/label ~"epic::001-test-workflow" ~"status::implementing"`,
+      ['epic::001-test-workflow', 'status::implementing'],
     );
     createdMrIids.push(taskMrIid);
     results.push({ name: 'Create task MR', passed: true });
@@ -658,7 +658,7 @@ depends_on: []
       gitlab,
       'TASK-001: Verify API Integration',
       `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`epic::001-test-workflow\`\n\n## Implementation Steps\n\n1. Create branches via API\n2. Create MRs via API\n3. Create issues via API\n4. Verify all side effects`,
-      ['epic::001-test-workflow', 'status::ready'],
+      ['epic::001-test-workflow', 'status::implementing'],
     );
     createdIssueIids.push(taskIssue.iid);
     results.push({ name: 'Create task issue', passed: true });

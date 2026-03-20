@@ -98,7 +98,7 @@ export const EPIC_STATUS_LABELS: Record<EpicStatus, string> = {
 };
 
 export const STATUS_COLORS: Record<TaskStatus, string> = {
-  pending: '#CCCCCC',
+  pending: '#888888',
   planning: '#428BCA',
   implementing: '#69D100',
   review: '#F0AD4E',

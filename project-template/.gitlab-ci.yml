@@ -26,6 +26,8 @@ variables:
   variables:
     GITLAB_TOKEN: '${GITLAB_GROUP_ACCESS_TOKEN}'
   before_script:
+    - git config --global user.email "agent@gitlab-agency.local"
+    - git config --global user.name "GitLab Agency Agent"
     - |
         if [ -n "$OPENCODE_API_KEY" ]; then
           mkdir -p ~/.local/share/opencode

@@ -35,12 +35,20 @@ async function syncFilesToIssues() {
 
 async function ensureStatusLabels(gitlab: ReturnType<typeof createGitLabClient>) {
   const statusLabels = [
-    { name: 'status::pending', color: '#CCCCCC', description: 'Task is pending' },
-    { name: 'status::planning', color: '#428BCA', description: 'Task is being planned' },
-    { name: 'status::implementing', color: '#69D100', description: 'Task is being implemented' },
-    { name: 'status::review', color: '#F0AD4E', description: 'Task is under review' },
-    { name: 'status::blocked', color: '#D9534F', description: 'Task is blocked' },
-    { name: 'status::completed', color: '#5CB85C', description: 'Task is completed' },
+    { name: 'status::pending', color: '#888888', description: 'Waiting to be planned' },
+    { name: 'status::planning', color: '#428BCA', description: 'Currently being planned' },
+    { name: 'status::implementing', color: '#69D100', description: 'Currently being implemented' },
+    {
+      name: 'status::review',
+      color: '#F0AD4E',
+      description: 'Implementation complete, awaiting review',
+    },
+    {
+      name: 'status::blocked',
+      color: '#D9534F',
+      description: 'Blocked by dependency or external issue',
+    },
+    { name: 'status::completed', color: '#5CB85C', description: 'Task completed successfully' },
   ];
 
   for (const label of statusLabels) {
