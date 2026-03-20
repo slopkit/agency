@@ -140,7 +140,10 @@ async function runTaskExec() {
     } else {
       log(step, 'Committed execution file', { output: commitResult.output });
 
-      const pushResult = await runCommand(['git', 'push', 'origin', branch], projectDir);
+      const pushResult = await runCommand(
+        ['git', 'push', 'origin', `HEAD:refs/heads/${branch}`],
+        projectDir,
+      );
       if (!pushResult.success) {
         log(step, 'Failed to push execution file', { error: pushResult.output });
       } else {
