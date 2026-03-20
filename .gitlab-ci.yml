@@ -13,8 +13,9 @@ variables:
   BASE_IMAGE: $CI_REGISTRY_IMAGE/base:latest
 
 .deno_base:
-  image: denoland/deno:${DENO_VERSION}
-  pull_policy: if-not-present
+  image:
+    name: denoland/deno:${DENO_VERSION}
+    pull_policy: if-not-present
   cache:
     key: ${CI_COMMIT_REF_SLUG}
     paths:
@@ -27,9 +28,12 @@ variables:
 # Stage: base - Build base image (only when Dockerfile.base changes)
 build-base-image:
   stage: base
-  image: docker:23-cli
+  image:
+    name: docker:23-cli
+    pull_policy: if-not-present
   services:
     - name: docker:23-dind
+      pull_policy: if-not-present
       alias: docker
       variables:
         HEALTHCHECK_TCP_PORT: "2375"
@@ -59,6 +63,8 @@ build-docker-image:
   image: docker:23-cli
   services:
     - name: docker:23-dind
+
+      pull_policy: if-not-present
       alias: docker
       variables:
         HEALTHCHECK_TCP_PORT: "2375"

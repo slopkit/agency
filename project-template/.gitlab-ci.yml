@@ -20,8 +20,9 @@ variables:
   GITLAB_AGENCY_IMAGE: 'registry.techtailors.net/dev-agency/gitlab-agency:latest'
 
 .default_config:
-  image: ${GITLAB_AGENCY_IMAGE}
-  pull_policy: if-not-present
+  image:
+    name: ${GITLAB_AGENCY_IMAGE}
+    pull_policy: if-not-present
   variables:
     GITLAB_TOKEN: '${GITLAB_GROUP_ACCESS_TOKEN}'
   before_script:
