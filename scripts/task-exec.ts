@@ -9,7 +9,7 @@ import { createGitLabClient } from '../src/gitlab.ts';
 import { parseBranchName } from '../src/types.ts';
 import { formatDate, renderTemplateFile } from '../src/templates.ts';
 import { runAgentLoop } from './agent-loop.ts';
-import { log } from '../src/log.ts';
+import { log, logError } from '../src/log.ts';
 
 const args = parse(Deno.args, {
   string: ['mr-iid', 'session-id'],
@@ -129,28 +129,29 @@ async function runTaskExec() {
 
   const addResult = await runCommand(['git', 'add', relativeExecPath], projectDir);
   if (!addResult.success) {
-    log(step, 'Failed to stage execution file', { error: addResult.output });
-  } else {
-    const commitResult = await runCommand(
-      ['git', 'commit', '-m', `docs: update execution report for ${taskId}`],
-      projectDir,
-    );
-    if (!commitResult.success) {
-      log(step, 'Failed to commit execution file', { error: commitResult.output });
-    } else {
-      log(step, 'Committed execution file', { output: commitResult.output });
-
-      const pushResult = await runCommand(
-        ['git', 'push', 'origin', `HEAD:refs/heads/${branch}`],
-        projectDir,
-      );
-      if (!pushResult.success) {
-        log(step, 'Failed to push execution file', { error: pushResult.output });
-      } else {
-        log(step, 'Pushed execution file to remote', { branch });
-      }
-    }
+    logError(step, 'Failed to stage execution file', addResult.output);
+    Deno.exit(1);
   }
+
+  const commitResult = await runCommand(
+    ['git', 'commit', '-m', `docs: update execution report for ${taskId}`],
+    projectDir,
+  );
+  if (!commitResult.success) {
+    logError(step, 'Failed to commit execution file', commitResult.output);
+    Deno.exit(1);
+  }
+  log(step, 'Committed execution file', { output: commitResult.output });
+
+  const pushResult = await runCommand(
+    ['git', 'push', 'origin', `HEAD:refs/heads/${branch}`],
+    projectDir,
+  );
+  if (!pushResult.success) {
+    logError(step, 'Failed to push execution file', pushResult.output);
+    Deno.exit(1);
+  }
+  log(step, 'Pushed execution file to remote', { branch });
 
   const noteContent = await renderTemplateFile('notes/mr-agent-output.md', {
     AGENT_TYPE: 'Task Execution Complete',
