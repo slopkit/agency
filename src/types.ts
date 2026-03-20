@@ -82,19 +82,19 @@ export type TaskStatus = TaskFrontmatter['status'];
 export type EpicStatus = EpicFrontmatter['status'];
 
 export const STATUS_LABELS: Record<TaskStatus, string> = {
-  pending: 'status:pending',
-  planning: 'status:planning',
-  implementing: 'status:implementing',
-  review: 'status:review',
-  completed: 'status:completed',
-  blocked: 'status:blocked',
+  pending: 'status::pending',
+  planning: 'status::planning',
+  implementing: 'status::implementing',
+  review: 'status::review',
+  completed: 'status::completed',
+  blocked: 'status::blocked',
 };
 
 export const EPIC_STATUS_LABELS: Record<EpicStatus, string> = {
-  planning: 'status:planning',
-  implementing: 'status:implementing',
-  completed: 'status:completed',
-  blocked: 'status:blocked',
+  planning: 'status::planning',
+  implementing: 'status::implementing',
+  completed: 'status::completed',
+  blocked: 'status::blocked',
 };
 
 export const STATUS_COLORS: Record<TaskStatus, string> = {

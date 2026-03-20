@@ -36,10 +36,10 @@ build-base-image:
       pull_policy: if-not-present
       alias: docker
       variables:
-        HEALTHCHECK_TCP_PORT: "2375"
+        HEALTHCHECK_TCP_PORT: '2375'
   variables:
     DOCKER_HOST: tcp://localhost:2375
-    DOCKER_TLS_CERTDIR: ""
+    DOCKER_TLS_CERTDIR: ''
   script:
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
     - |
@@ -53,9 +53,13 @@ build-base-image:
       docker build -f Dockerfile.base -t "$BASE_TAG" -t "$BASE_IMAGE" .
       docker push "$BASE_TAG"
       docker push "$BASE_IMAGE"
-  only:
-    - main
-    - merge_requests
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - Dockerfile.base
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - Dockerfile.base
 
 # Stage: build
 build-docker-image:

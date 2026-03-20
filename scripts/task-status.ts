@@ -46,7 +46,7 @@ export function setTaskStatus(taskFile: TaskFile, status: string): void {
 }
 
 export function getStatusLabel(status: string): string {
-  return STATUS_LABELS[status as keyof typeof STATUS_LABELS] || 'status:pending';
+  return STATUS_LABELS[status as keyof typeof STATUS_LABELS] || 'status::pending';
 }
 
 export async function updateTaskStatus(
@@ -83,7 +83,7 @@ export async function updateTaskStatus(
   if (options?.mrIid) {
     const currentLabels = await getMrLabels(gitlab, options.mrIid);
     const newLabels = currentLabels
-      .filter((l) => !l.startsWith('status:'))
+      .filter((l) => !l.startsWith('status::'))
       .concat(statusLabel);
 
     await gitlab.updateMergeRequest(options.mrIid, { labels: newLabels });
@@ -93,7 +93,7 @@ export async function updateTaskStatus(
   if (options?.issueIid) {
     const currentLabels = await getIssueLabels(gitlab, options.issueIid);
     const newLabels = currentLabels
-      .filter((l) => !l.startsWith('status:'))
+      .filter((l) => !l.startsWith('status::'))
       .concat(statusLabel);
 
     await gitlab.updateIssue(options.issueIid, { labels: newLabels });

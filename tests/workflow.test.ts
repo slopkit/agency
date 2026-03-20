@@ -215,7 +215,9 @@ async function createProject(
     );
     if (!setTokenResponse.ok) {
       const error = await setTokenResponse.text();
-      console.log(`  Warning: Could not set GITLAB_GROUP_ACCESS_TOKEN: ${setTokenResponse.status} - ${error}`);
+      console.log(
+        `  Warning: Could not set GITLAB_GROUP_ACCESS_TOKEN: ${setTokenResponse.status} - ${error}`,
+      );
     } else {
       console.log('  ✓ Set GITLAB_GROUP_ACCESS_TOKEN');
     }
@@ -425,7 +427,9 @@ async function waitForPipelines(
     for (const p of running.slice(0, 3)) {
       console.log(`    Pipeline #${p.id} (${p.ref}): ${p.status}`);
       const jobsResponse = await fetch(
-        `https://${gitlabHost}/api/v4/projects/${encodeURIComponent(projectPath)}/pipelines/${p.id}/jobs`,
+        `https://${gitlabHost}/api/v4/projects/${
+          encodeURIComponent(projectPath)
+        }/pipelines/${p.id}/jobs`,
         {
           headers: { 'PRIVATE-TOKEN': token },
         },
@@ -535,7 +539,7 @@ async function main() {
       'main',
       'EPIC-001: Test Workflow Integration',
       `## Overview\n\nThis is an integration test for the gitlab-agency workflow.\n\n## Acceptance Criteria\n\n- [ ] Branch creates correctly\n- [ ] MR creates correctly\n- [ ] Files are created via API\n- [ ] Notes can be added to MR`,
-      ['epic::001-test-workflow', 'status:planning'],
+      ['epic::001-test-workflow', 'status::planning'],
     );
     createdMrIids.push(epicMrIid);
     results.push({ name: 'Create epic MR', passed: true });
@@ -568,9 +572,9 @@ async function main() {
     // Step 6: Create labels
     // ===========================================
     console.log('\n[Step 6/13] Creating labels...');
-    await gitlab.ensureLabel('status:planning', '#428BCA', 'Task is being planned');
-    await gitlab.ensureLabel('status:ready', '#69D100', 'Task is ready to start');
-    await gitlab.ensureLabel('status:implementing', '#69D100', 'Task is being implemented');
+    await gitlab.ensureLabel('status::planning', '#428BCA', 'Task is being planned');
+    await gitlab.ensureLabel('status::ready', '#69D100', 'Task is ready to start');
+    await gitlab.ensureLabel('status::implementing', '#69D100', 'Task is being implemented');
     results.push({ name: 'Create labels', passed: true });
 
     // ===========================================
@@ -620,8 +624,8 @@ depends_on: []
       taskBranch,
       'main',
       'TASK-001: Verify API Integration',
-      `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`epic::001-test-workflow\`\n\n---\n\n/label ~"epic::001-test-workflow" ~"status:ready"`,
-      ['epic::001-test-workflow', 'status:ready'],
+      `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`epic::001-test-workflow\`\n\n---\n\n/label ~"epic::001-test-workflow" ~"status::ready"`,
+      ['epic::001-test-workflow', 'status::ready'],
     );
     createdMrIids.push(taskMrIid);
     results.push({ name: 'Create task MR', passed: true });
@@ -641,7 +645,7 @@ depends_on: []
       gitlab,
       'EPIC-001: Test Workflow Integration',
       `## Overview\n\nThis is an integration test for the gitlab-agency workflow.\n\n## Acceptance Criteria\n\n- [ ] Branch creates correctly\n- [ ] MR creates correctly\n- [ ] Issues can be created\n- [ ] Files are created via API`,
-      ['epic::001-test-workflow', 'status:planning'],
+      ['epic::001-test-workflow', 'status::planning'],
     );
     createdIssueIids.push(epicIssue.iid);
     results.push({ name: 'Create epic issue', passed: true });
@@ -654,7 +658,7 @@ depends_on: []
       gitlab,
       'TASK-001: Verify API Integration',
       `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`epic::001-test-workflow\`\n\n## Implementation Steps\n\n1. Create branches via API\n2. Create MRs via API\n3. Create issues via API\n4. Verify all side effects`,
-      ['epic::001-test-workflow', 'status:ready'],
+      ['epic::001-test-workflow', 'status::ready'],
     );
     createdIssueIids.push(taskIssue.iid);
     results.push({ name: 'Create task issue', passed: true });

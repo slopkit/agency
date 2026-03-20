@@ -62,11 +62,12 @@ export const opencodeHarness: AgentHarness = {
 
     const hostname = config?.hostname || '127.0.0.1';
     const port = config?.port || 4096;
+    const timeout = config?.timeout || 30000;
 
     try {
-      log(step, 'Creating opencode instance', { hostname, port });
+      log(step, 'Creating opencode instance', { hostname, port, timeout });
       opencodeInstance = await withRetry(
-        () => createOpencode({ hostname, port, timeout: 30000 }),
+        () => createOpencode({ hostname, port, timeout }),
         {
           maxRetries: 3,
           retryDelayMs: 2000,

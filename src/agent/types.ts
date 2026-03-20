@@ -42,4 +42,5 @@ export interface AgentHarness {
 export interface AgentConfig {
   hostname?: string;
   port?: number;
+  timeout?: number;
 }

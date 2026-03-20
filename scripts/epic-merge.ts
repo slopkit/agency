@@ -152,7 +152,7 @@ async function createFirstTask(
     target_branch: 'master',
     title: `${taskId}: Initial Setup`,
     description: `## Task: Initial Setup\n\n**Epic:** \`${epicLabel}\`\n\n${result.response}`,
-    labels: [epicLabel, 'status:planning'],
+    labels: [epicLabel, 'status::planning'],
   });
 
   console.log(`Created MR: ${mrResult.web_url}`);

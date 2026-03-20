@@ -35,12 +35,12 @@ async function syncFilesToIssues() {
 
 async function ensureStatusLabels(gitlab: ReturnType<typeof createGitLabClient>) {
   const statusLabels = [
-    { name: 'status:pending', color: '#CCCCCC', description: 'Task is pending' },
-    { name: 'status:planning', color: '#428BCA', description: 'Task is being planned' },
-    { name: 'status:implementing', color: '#69D100', description: 'Task is being implemented' },
-    { name: 'status:review', color: '#F0AD4E', description: 'Task is under review' },
-    { name: 'status:blocked', color: '#D9534F', description: 'Task is blocked' },
-    { name: 'status:completed', color: '#5CB85C', description: 'Task is completed' },
+    { name: 'status::pending', color: '#CCCCCC', description: 'Task is pending' },
+    { name: 'status::planning', color: '#428BCA', description: 'Task is being planned' },
+    { name: 'status::implementing', color: '#69D100', description: 'Task is being implemented' },
+    { name: 'status::review', color: '#F0AD4E', description: 'Task is under review' },
+    { name: 'status::blocked', color: '#D9534F', description: 'Task is blocked' },
+    { name: 'status::completed', color: '#5CB85C', description: 'Task is completed' },
   ];
 
   for (const label of statusLabels) {
@@ -106,7 +106,7 @@ async function syncTaskDirectory(
 
   console.log(`Syncing task: ${taskId}`);
 
-  const statusLabel = STATUS_LABELS[taskStatus as keyof typeof STATUS_LABELS] || 'status:pending';
+  const statusLabel = STATUS_LABELS[taskStatus as keyof typeof STATUS_LABELS] || 'status::pending';
 
   const issueTitle = `${taskId}: ${taskTitle}`;
 
