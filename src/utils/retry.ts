@@ -37,5 +37,9 @@ export async function withRetry<T>(
 }
 
 export function isTimeoutError(error: unknown): boolean {
-  return error instanceof Error && error.message.includes('Timeout');
+  if (!(error instanceof Error)) return false;
+  const msg = error.message;
+  return msg.includes('Timeout') ||
+    msg.includes('Failed to start server') ||
+    msg.includes('Server exited with code');
 }
