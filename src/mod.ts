@@ -32,7 +32,14 @@ export {
   loadConfig,
 } from './config.ts';
 
-export { loadContextFromArtifact, resumeAgent, runAgent } from './agent.ts';
+export {
+  getOrCreateSession,
+  initializeAgent,
+  loadContextFromArtifact,
+  resumeAgent,
+  runAgent,
+  shutdownAgent,
+} from './agent.ts';
 
 export { createGitLabClient, GitLabClient } from './gitlab.ts';
 

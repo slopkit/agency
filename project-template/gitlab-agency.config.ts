@@ -4,10 +4,7 @@ export default {
   name: '{{PROJECT_NAME}}',
   description: '{{PROJECT_DESCRIPTION}}',
 
-  opencode: {
-    model: 'claude-3-5-sonnet-20241022',
-    provider: 'anthropic',
-  },
+  opencode: {},
 
   defaults: {
     epicPrefix: '',

@@ -1,183 +1,176 @@
-import { createOpencode } from '@opencode-ai/sdk';
 import type { AgentConfig, AgentResult } from './types.ts';
 import { join } from '@std/path';
 import { ensureDir } from '@std/fs';
+import { log, logError } from './log.ts';
+import { opencodeHarness } from './agent/opencode.ts';
+import type { AgentModelConfig } from './agent/types.ts';
 
-let opencodeInstance: Awaited<ReturnType<typeof createOpencode>> | null = null;
+const DEFAULT_HARNESS = opencodeHarness;
 
-export async function initializeAgent(
-  config?: { hostname?: string; port?: number },
-): Promise<void> {
-  if (!opencodeInstance) {
-    opencodeInstance = await createOpencode({
-      hostname: config?.hostname || '127.0.0.1',
-      port: config?.port || 4096,
+export { initializeAgent, shutdownAgent } from './agent/opencode.ts';
+
+async function getHarness(): Promise<typeof DEFAULT_HARNESS> {
+  if (!DEFAULT_HARNESS.isInitialized()) {
+    await DEFAULT_HARNESS.initialize();
+  }
+  return DEFAULT_HARNESS;
+}
+
+async function saveArtifact(sessionId: string, data: Record<string, unknown>): Promise<void> {
+  const step = 'agent/artifact';
+  const artifactsDir = join(Deno.cwd(), 'artifacts');
+
+  try {
+    log(step, 'Creating artifacts directory', { path: artifactsDir });
+    await ensureDir(artifactsDir);
+  } catch (error) {
+    logError(step, 'Failed to create artifacts directory', error);
+    throw error;
+  }
+
+  const artifactPath = join(artifactsDir, `${sessionId}.json`);
+  try {
+    log(step, 'Writing artifact file', { path: artifactPath });
+    await Deno.writeTextFile(
+      artifactPath,
+      JSON.stringify({ ...data, sessionId, timestamp: new Date().toISOString() }, null, 2),
+    );
+    log(step, 'Artifact file written', { path: artifactPath });
+  } catch (error) {
+    logError(step, 'Failed to write artifact file', {
+      error: error instanceof Error
+        ? { name: error.name, message: error.message, stack: error.stack }
+        : String(error),
+      path: artifactPath,
     });
   }
 }
 
-export function shutdownAgent() {
-  if (opencodeInstance) {
-    opencodeInstance.server.close();
-    opencodeInstance = null;
-  }
+export async function getOrCreateSession(sessionId?: string, title?: string): Promise<string> {
+  const step = 'agent/session';
+  log(step, 'Getting or creating session', { sessionId, title });
+  const harness = await getHarness();
+  const session = await harness.getOrCreateSession(sessionId, title);
+  log(step, 'Session ready', { sessionId: session.id });
+  return session.id;
 }
 
 export async function runAgent(config: AgentConfig): Promise<AgentResult> {
-  const { client, server } = await createOpencode({
-    hostname: '127.0.0.1',
-    port: 4096,
-  });
+  const step = 'agent/run';
+  log(step, 'Starting runAgent', { config });
+
+  const harness = await getHarness();
+  let promptContent: string;
 
   try {
-    const session = config.sessionId
-      ? await client.session.get({ path: { id: config.sessionId } })
-      : await client.session.create({
-        body: { title: `Agent: ${config.promptFile}` },
-      });
+    log(step, 'Reading prompt file', { path: config.promptFile });
+    promptContent = await Deno.readTextFile(config.promptFile);
+    log(step, 'Prompt file read', {
+      path: config.promptFile,
+      length: promptContent.length,
+      preview: promptContent.substring(0, 200) + (promptContent.length > 200 ? '...' : ''),
+    });
+  } catch (error) {
+    logError(step, 'Failed to read prompt file', {
+      error: error instanceof Error
+        ? { name: error.name, message: error.message, stack: error.stack }
+        : String(error),
+      path: config.promptFile,
+    });
+    throw error;
+  }
 
-    if (!session.data) {
-      throw new Error('Failed to create or get session');
-    }
+  const sessionId = await getOrCreateSession(config.sessionId, `Agent: ${config.promptFile}`);
 
-    const sessionId = session.data.id;
+  const model: AgentModelConfig | undefined = config.model
+    ? { provider: config.provider, model: config.model }
+    : undefined;
 
-    const promptContent = await Deno.readTextFile(config.promptFile);
+  try {
+    const result = await harness.sendPrompt(sessionId, promptContent, model);
 
-    const model = config.model
-      ? { providerID: config.provider || 'opencode', modelID: config.model }
-      : undefined;
-
-    const result = await client.session.prompt({
-      path: { id: sessionId },
-      body: {
-        parts: [{ type: 'text', text: promptContent }],
-        model,
-      },
+    await saveArtifact(sessionId, {
+      promptFile: config.promptFile,
+      messages: result.messages,
     });
 
-    const messages = await client.session.messages({
-      path: { id: sessionId },
+    log(step, 'runAgent completed', {
+      sessionId,
+      responseLength: result.response.length,
+      messageCount: result.messages.length,
     });
-
-    const artifactsDir = join(Deno.cwd(), 'artifacts');
-    await ensureDir(artifactsDir);
-    const artifactPath = join(artifactsDir, `${sessionId}.json`);
-
-    await Deno.writeTextFile(
-      artifactPath,
-      JSON.stringify(
-        {
-          sessionId,
-          promptFile: config.promptFile,
-          timestamp: new Date().toISOString(),
-          messages: messages.data,
-        },
-        null,
-        2,
-      ),
-    );
-
-    let responseText = '';
-    if (result.data && 'parts' in result.data) {
-      const parts = result.data.parts || [];
-      responseText = parts
-        .filter((p: unknown) =>
-          p && typeof p === 'object' && 'type' in p && (p as { type: string }).type === 'text'
-        )
-        .map((p: unknown) => (p as { text: string }).text)
-        .join('\n');
-    }
 
     return {
       sessionId,
-      response: responseText,
-      messages: messages.data || [],
+      response: result.response,
+      messages: result.messages,
     };
-  } finally {
-    server.close();
+  } catch (error) {
+    logError(step, 'Failed during runAgent', error);
+    throw error;
   }
 }
 
 export async function resumeAgent(
-  sessionId: string,
+  sessionId: string | undefined,
   newPrompt: string,
   config?: { model?: string; provider?: string },
 ): Promise<AgentResult> {
-  const { client, server } = await createOpencode({
-    hostname: '127.0.0.1',
-    port: 4096,
-  });
+  const step = 'agent/resume';
+  log(step, 'Starting resumeAgent', { sessionId, promptLength: newPrompt.length, config });
+
+  const harness = await getHarness();
+  const actualSessionId = await getOrCreateSession(sessionId, 'Resumed Session');
+
+  const model: AgentModelConfig | undefined = config?.model
+    ? { provider: config.provider, model: config.model }
+    : undefined;
 
   try {
-    const session = await client.session.get({ path: { id: sessionId } });
+    const result = await harness.sendPrompt(actualSessionId, newPrompt, model);
 
-    if (!session.data) {
-      throw new Error('Failed to get session');
-    }
-
-    const model = config?.model
-      ? { providerID: config?.provider || 'opencode', modelID: config.model }
-      : undefined;
-
-    const result = await client.session.prompt({
-      path: { id: session.data.id },
-      body: {
-        parts: [{ type: 'text', text: newPrompt }],
-        model,
-      },
+    await saveArtifact(actualSessionId, {
+      messages: result.messages,
     });
 
-    const messages = await client.session.messages({
-      path: { id: session.data.id },
+    log(step, 'resumeAgent completed', {
+      sessionId: actualSessionId,
+      responseLength: result.response.length,
+      messageCount: result.messages.length,
     });
-
-    const artifactsDir = join(Deno.cwd(), 'artifacts');
-    await ensureDir(artifactsDir);
-    const artifactPath = join(artifactsDir, `${session.data.id}.json`);
-
-    await Deno.writeTextFile(
-      artifactPath,
-      JSON.stringify(
-        {
-          sessionId: session.data.id,
-          timestamp: new Date().toISOString(),
-          messages: messages.data,
-        },
-        null,
-        2,
-      ),
-    );
-
-    let responseText = '';
-    if (result.data && 'parts' in result.data) {
-      const parts = result.data.parts || [];
-      responseText = parts
-        .filter((p: unknown) =>
-          p && typeof p === 'object' && 'type' in p && (p as { type: string }).type === 'text'
-        )
-        .map((p: unknown) => (p as { text: string }).text)
-        .join('\n');
-    }
 
     return {
-      sessionId: session.data.id,
-      response: responseText,
-      messages: messages.data || [],
+      sessionId: actualSessionId,
+      response: result.response,
+      messages: result.messages,
     };
-  } finally {
-    server.close();
+  } catch (error) {
+    logError(step, 'Failed during resumeAgent', error);
+    throw error;
   }
 }
 
 export async function loadContextFromArtifact(sessionId: string): Promise<unknown[]> {
+  const step = 'agent/loadContext';
+  log(step, 'Loading context from artifact', { sessionId });
+
   const artifactPath = join(Deno.cwd(), 'artifacts', `${sessionId}.json`);
 
   try {
+    log(step, 'Reading artifact file', { path: artifactPath });
     const content = await Deno.readTextFile(artifactPath);
     const data = JSON.parse(content);
+    log(step, 'Context loaded', {
+      sessionId,
+      messageCount: data.messages?.length || 0,
+    });
     return data.messages || [];
-  } catch {
+  } catch (error) {
+    logError(step, 'Failed to load context from artifact (returning empty array)', {
+      error: error instanceof Error ? { name: error.name, message: error.message } : String(error),
+      sessionId,
+      path: artifactPath,
+    });
     return [];
   }
 }
