@@ -199,6 +199,19 @@ export class GitLabClient {
     });
   }
 
+  updateMergeRequest(iid: number, options: {
+    title?: string;
+    description?: string;
+    labels?: string[];
+    state_event?: 'close' | 'reopen';
+    target_branch?: string;
+  }): Promise<MergeRequest> {
+    return this.request<MergeRequest>(`/merge_requests/${iid}`, {
+      method: 'PUT',
+      body: JSON.stringify(options),
+    });
+  }
+
   acceptMergeRequest(iid: number): Promise<MergeRequest> {
     return this.request<MergeRequest>(`/merge_requests/${iid}/merge`, {
       method: 'PUT',

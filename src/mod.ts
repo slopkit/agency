@@ -44,6 +44,15 @@ export {
 export { createGitLabClient, GitLabClient } from './gitlab.ts';
 
 export {
+  buildTaskCommitMessage,
+  getStatusLabel,
+  getTaskStatus,
+  saveTaskFile,
+  setTaskStatus,
+  updateTaskStatus,
+} from '../scripts/task-status.ts';
+
+export {
   buildPrompt,
   loadEpicFile,
   loadFileContent,
