@@ -421,6 +421,28 @@ async function waitForPipelines(
     }
 
     console.log(`  ${running.length} pipelines still running...`);
+
+    for (const p of running.slice(0, 3)) {
+      console.log(`    Pipeline #${p.id} (${p.ref}): ${p.status}`);
+      const jobsResponse = await fetch(
+        `https://${gitlabHost}/api/v4/projects/${encodeURIComponent(projectPath)}/pipelines/${p.id}/jobs`,
+        {
+          headers: { 'PRIVATE-TOKEN': token },
+        },
+      );
+      if (jobsResponse.ok) {
+        const jobs = await jobsResponse.json() as Array<{
+          name: string;
+          status: string;
+          duration?: number;
+        }>;
+        for (const job of jobs) {
+          const duration = job.duration ? ` (${Math.round(job.duration)}s)` : '';
+          console.log(`      - ${job.name}: ${job.status}${duration}`);
+        }
+      }
+    }
+
     await new Promise((r) => setTimeout(r, pollInterval));
   }
 
