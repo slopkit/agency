@@ -13,8 +13,15 @@ let opencodeInstance: Awaited<ReturnType<typeof createOpencode>> | null = null;
 
 function checkApiKey(): void {
   const apiKey = Deno.env.get('OPENCODE_API_KEY');
+  const step = 'opencode/api-key';
+
+  log(step, 'Checking OPENCODE_API_KEY', {
+    isSet: apiKey !== undefined,
+    length: apiKey?.length ?? 0,
+    preview: apiKey ? `${apiKey.substring(0, 8)}...` : null,
+  });
+
   if (!apiKey || apiKey.length === 0) {
-    const step = 'opencode/api-key';
     logError(step, 'OPENCODE_API_KEY environment variable not set', {
       hint: 'Set OPENCODE_API_KEY in your CI/CD variables or environment',
     });
@@ -27,6 +34,8 @@ function checkApiKey(): void {
     console.error('Skipping agent execution.');
     Deno.exit(0);
   }
+
+  log(step, 'OPENCODE_API_KEY found, proceeding with agent initialization');
 }
 
 export function initializeAgent(config?: AgentConfig): Promise<void> {
