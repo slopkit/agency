@@ -21,6 +21,7 @@ variables:
 
 .default_config:
   image: ${GITLAB_AGENCY_IMAGE}
+  pull_policy: if-not-present
   variables:
     GITLAB_TOKEN: '${GITLAB_GROUP_ACCESS_TOKEN}'
   before_script:

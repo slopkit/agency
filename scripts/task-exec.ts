@@ -17,6 +17,22 @@ const args = parse(Deno.args, {
   default: { 'mr-iid': '', 'session-id': '', 'resume': false },
 });
 
+async function runCommand(
+  cmd: string[],
+  cwd?: string,
+): Promise<{ success: boolean; output: string }> {
+  const process = new Deno.Command(cmd[0], {
+    args: cmd.slice(1),
+    cwd,
+    stdout: 'piped',
+    stderr: 'piped',
+  });
+  const result = await process.output();
+  const output = new TextDecoder().decode(result.stdout);
+  const error = new TextDecoder().decode(result.stderr);
+  return { success: result.success, output: result.success ? output : error };
+}
+
 async function runTaskExec() {
   const step = 'task-exec';
   const config = await loadConfig();
@@ -107,6 +123,31 @@ async function runTaskExec() {
 
   await Deno.writeTextFile(execPath, execContent);
   log(step, 'Wrote execution file', { path: execPath });
+
+  const relativeExecPath = join('plans', taskFile.epicLabel, taskId, 'execution.md');
+  log(step, 'Committing execution report', { file: relativeExecPath });
+
+  const addResult = await runCommand(['git', 'add', relativeExecPath], projectDir);
+  if (!addResult.success) {
+    log(step, 'Failed to stage execution file', { error: addResult.output });
+  } else {
+    const commitResult = await runCommand(
+      ['git', 'commit', '-m', `docs: update execution report for ${taskId}`],
+      projectDir,
+    );
+    if (!commitResult.success) {
+      log(step, 'Failed to commit execution file', { error: commitResult.output });
+    } else {
+      log(step, 'Committed execution file', { output: commitResult.output });
+
+      const pushResult = await runCommand(['git', 'push', 'origin', branch], projectDir);
+      if (!pushResult.success) {
+        log(step, 'Failed to push execution file', { error: pushResult.output });
+      } else {
+        log(step, 'Pushed execution file to remote', { branch });
+      }
+    }
+  }
 
   const noteContent = await renderTemplateFile('notes/mr-agent-output.md', {
     AGENT_TYPE: 'Task Execution Complete',

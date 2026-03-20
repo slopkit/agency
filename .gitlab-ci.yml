@@ -14,6 +14,7 @@ variables:
 
 .deno_base:
   image: denoland/deno:${DENO_VERSION}
+  pull_policy: if-not-present
   cache:
     key: ${CI_COMMIT_REF_SLUG}
     paths:
