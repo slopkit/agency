@@ -3,11 +3,12 @@
 import { parse } from '@std/flags';
 import { join } from '@std/path';
 import { ensureDir } from '@std/fs';
-import { loadContextFromArtifact, runAgent } from '../src/agent.ts';
 import { buildPrompt, loadTaskFile, serializeFrontmatter } from '../src/prompts.ts';
 import { getBranchName, getMergeRequestIid, getProjectDir, loadConfig } from '../src/config.ts';
 import { createGitLabClient } from '../src/gitlab.ts';
 import { parseBranchName } from '../src/types.ts';
+import { runAgentLoop } from './agent-loop.ts';
+import { log } from '../src/log.ts';
 
 const args = parse(Deno.args, {
   string: ['mr-iid', 'session-id'],
@@ -16,6 +17,7 @@ const args = parse(Deno.args, {
 });
 
 async function runTaskPlan() {
+  const step = 'task-plan';
   const config = await loadConfig();
   const gitlab = createGitLabClient();
   const projectDir = getProjectDir();
@@ -23,32 +25,20 @@ async function runTaskPlan() {
   const mrIid = args['mr-iid'] ? parseInt(args['mr-iid'], 10) : getMergeRequestIid();
   const branch = getBranchName();
 
-  console.log(`Processing task plan for MR: !${mrIid}`);
-  console.log(`Branch: ${branch}`);
+  log(step, 'Processing task plan', { mrIid, branch });
 
   const branchInfo = parseBranchName(branch);
 
   if (!branchInfo || branchInfo.entityType !== 'task') {
-    console.error('Invalid task branch name:', branch);
+    log(step, 'Invalid task branch name', { branch });
     Deno.exit(1);
   }
 
   const taskId = branchInfo.id;
-  console.log(`Task: ${taskId}`);
+  log(step, 'Task identified', { taskId });
 
-  const _mr = await gitlab.getMergeRequest(mrIid);
   const notes = await gitlab.getMergeRequestNotes(mrIid);
-
   const comments = notes.filter((n) => n.author.username !== 'gitlab-bot');
-
-  let sessionContext = '';
-  const sessionId = args['session-id'];
-
-  if (args['resume'] && sessionId) {
-    const previousMessages = await loadContextFromArtifact(sessionId);
-    sessionContext = `Previous session context:\n${JSON.stringify(previousMessages, null, 2)}`;
-  }
-
   const recentComments = comments.slice(-5).map((c) => `**${c.author.username}**: ${c.body}`).join(
     '\n\n',
   );
@@ -73,7 +63,7 @@ async function runTaskPlan() {
     },
     previousTasks,
     comment: recentComments,
-    sessionContext,
+    sessionContext: '',
   });
 
   const artifactsDir = join(projectDir, 'artifacts');
@@ -81,47 +71,37 @@ async function runTaskPlan() {
 
   const tempPromptPath = join(artifactsDir, `task-plan-${taskId}-${Date.now()}.md`);
   await Deno.writeTextFile(tempPromptPath, prompt);
+  log(step, 'Wrote prompt file', { path: tempPromptPath });
 
-  console.log('Running task planning agent...');
-
-  const result = await runAgent({
-    promptFile: tempPromptPath,
+  const result = await runAgentLoop(gitlab, mrIid, tempPromptPath, {
     sessionId: args['session-id'] || undefined,
     model: config.opencode.model,
     provider: config.opencode.provider,
   });
 
-  console.log('\n--- Agent Response ---\n');
-  console.log(result.response);
-  console.log('\n--- End of Response ---\n');
+  log(step, 'Agent loop completed', {
+    sessionId: result.sessionId,
+    responseLength: result.response.length,
+  });
 
-  const blockedMatch = result.response.match(/\[BLOCKED\]|\bBLOCKED\b|blocked due to/i);
-
-  if (blockedMatch) {
-    const status = 'blocked';
-
-    await gitlab.createMergeRequestNote(
-      mrIid,
-      `## Task Planning Blocked\n\n${result.response}\n\n**Status:** \`${status}\`\n**Session ID:** \`${result.sessionId}\`\n\nPlease reply to this comment to resume the agent.`,
-    );
-
-    taskFile.frontmatter.status = status;
-    const updatedContent = serializeFrontmatter(taskFile.frontmatter, taskFile.content);
-
-    const taskDir = join(projectDir, 'plans', taskFile.epicLabel, taskId);
-    const planPath = join(taskDir, 'plan.md');
-    await Deno.writeTextFile(planPath, updatedContent);
-
-    console.log(`Task marked as blocked. Session ID: ${result.sessionId}`);
-    Deno.exit(1);
-  }
+  log(step, 'Agent response', { response: result.response.substring(0, 500) });
 
   await gitlab.createMergeRequestNote(
     mrIid,
-    `## Task Planning Agent Output\n\n${result.response}\n\n**Session ID:** \`${result.sessionId}\``,
+    `## Task Planning Complete\n\n${result.response}\n\n**Session ID:** \`${result.sessionId}\``,
   );
+  log(step, 'Posted completion note to MR', { mrIid });
 
-  console.log(`Task planning complete. Session: ${result.sessionId}`);
+  taskFile.frontmatter.status = 'ready';
+  const updatedContent = serializeFrontmatter(taskFile.frontmatter, taskFile.content);
+
+  const taskDir = join(projectDir, 'plans', taskFile.epicLabel, taskId);
+  await ensureDir(taskDir);
+  const planPath = join(taskDir, 'plan.md');
+  await Deno.writeTextFile(planPath, updatedContent);
+  log(step, 'Wrote plan file', { path: planPath });
+
+  log(step, 'Task planning completed', { sessionId: result.sessionId });
 }
 
 if (import.meta.main) {

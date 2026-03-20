@@ -594,10 +594,8 @@ depends_on: []
 # Task Plan
 
 ## Implementation Steps
-1. Create branches via API
-2. Create MRs via API
-3. Add notes via API
-4. Verify all side effects
+1. This is a test task
+2. Do nothing, simply write "Hello, world"
 `;
     const taskPlanPath = 'plans/epic::001-test-workflow/TASK-001-verify-api/plan.md';
     await createFile(
