@@ -11,7 +11,26 @@ import { log, logError } from '../log.ts';
 
 let opencodeInstance: Awaited<ReturnType<typeof createOpencode>> | null = null;
 
+function checkApiKey(): void {
+  const apiKey = Deno.env.get('OPENCODE_API_KEY');
+  if (!apiKey || apiKey.length === 0) {
+    const step = 'opencode/api-key';
+    logError(step, 'OPENCODE_API_KEY environment variable not set', {
+      hint: 'Set OPENCODE_API_KEY in your CI/CD variables or environment',
+    });
+    console.error('');
+    console.error('ERROR: OPENCODE_API_KEY environment variable not set.');
+    console.error('');
+    console.error('The agent requires an OpenCode API key to function.');
+    console.error('Please set OPENCODE_API_KEY in your CI/CD variables or environment.');
+    console.error('');
+    console.error('Skipping agent execution.');
+    Deno.exit(0);
+  }
+}
+
 export function initializeAgent(config?: AgentConfig): Promise<void> {
+  checkApiKey();
   return opencodeHarness.initialize(config);
 }
 

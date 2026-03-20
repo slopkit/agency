@@ -21,7 +21,6 @@ export function getGitLabConfig(): GitLabConfig {
   const gitlabToken = Deno.env.get('GITLAB_TOKEN');
   const ciJobToken = Deno.env.get('CI_JOB_TOKEN');
 
-  // Use GITLAB_TOKEN if set and non-empty, otherwise fall back to CI_JOB_TOKEN
   const token = (gitlabToken && gitlabToken.length > 0) ? gitlabToken : ciJobToken;
 
   if (!projectId) {
