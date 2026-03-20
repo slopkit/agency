@@ -60,10 +60,11 @@ build-base-image:
 # Stage: build
 build-docker-image:
   stage: build
-  image: docker:23-cli
+  image:
+    name: docker:23-cli
+    pull_policy: if-not-present
   services:
     - name: docker:23-dind
-
       pull_policy: if-not-present
       alias: docker
       variables:
