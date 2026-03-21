@@ -1,7 +1,7 @@
 ---
-id: { { TASK_ID } }
+id: {{TASK_ID}}
 status: implementing
-started: { { START_DATE } }
+started: {{START_DATE}}
 completed: null
 ---
 
@@ -14,14 +14,14 @@ completed: null
 ## Files Modified
 
 {{#each FILES_MODIFIED}}
-
-- {{this}} {{/each}}
+- {{this}}
+{{/each}}
 
 ## Decisions
 
 {{#each DECISIONS}}
-
-- **{{this.title}}**: {{this.description}} {{/each}}
+- **{{this.title}}**: {{this.description}}
+{{/each}}
 
 ## Session
 
