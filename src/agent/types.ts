@@ -27,7 +27,7 @@ export interface AgentModelConfig {
 
 export interface AgentHarness {
   readonly name: string;
-  initialize(config?: AgentConfig): Promise<void>;
+  initialize(config?: AgentConfig): void;
   shutdown(): void;
   isInitialized(): boolean;
   getOrCreateSession(sessionId?: string, title?: string): Promise<AgentSession>;
@@ -40,7 +40,6 @@ export interface AgentHarness {
 }
 
 export interface AgentConfig {
-  hostname?: string;
-  port?: number;
+  serverUrl?: string;
   timeout?: number;
 }

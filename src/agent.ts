@@ -9,9 +9,9 @@ const DEFAULT_HARNESS = opencodeHarness;
 
 export { initializeAgent, shutdownAgent } from './agent/opencode.ts';
 
-async function getHarness(): Promise<typeof DEFAULT_HARNESS> {
+function getHarness(): typeof DEFAULT_HARNESS {
   if (!DEFAULT_HARNESS.isInitialized()) {
-    await DEFAULT_HARNESS.initialize();
+    DEFAULT_HARNESS.initialize();
   }
   return DEFAULT_HARNESS;
 }
@@ -49,7 +49,7 @@ async function saveArtifact(sessionId: string, data: Record<string, unknown>): P
 export async function getOrCreateSession(sessionId?: string, title?: string): Promise<string> {
   const step = 'agent/session';
   log(step, 'Getting or creating session', { sessionId, title });
-  const harness = await getHarness();
+  const harness = getHarness();
   const session = await harness.getOrCreateSession(sessionId, title);
   log(step, 'Session ready', { sessionId: session.id });
   return session.id;
@@ -59,7 +59,7 @@ export async function runAgent(config: AgentConfig): Promise<AgentResult> {
   const step = 'agent/run';
   log(step, 'Starting runAgent', { config });
 
-  const harness = await getHarness();
+  const harness = getHarness();
   let promptContent: string;
 
   try {
@@ -119,7 +119,7 @@ export async function resumeAgent(
   const step = 'agent/resume';
   log(step, 'Starting resumeAgent', { sessionId, promptLength: newPrompt.length, config });
 
-  const harness = await getHarness();
+  const harness = getHarness();
   const actualSessionId = await getOrCreateSession(sessionId, 'Resumed Session');
 
   const model: AgentModelConfig | undefined = config?.model

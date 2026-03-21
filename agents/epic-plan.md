@@ -3,22 +3,24 @@
 You are analyzing an epic to create a comprehensive planning document.
 
 ## Project Information
-- **Name:** {{PROJECT_NAME}}
-{{#if PROJECT_DESCRIPTION}}
-- **Description:** {{PROJECT_DESCRIPTION}}
-{{/if}}
+
+- **Name:** {{PROJECT_NAME}} {{#if PROJECT_DESCRIPTION}}
+- **Description:** {{PROJECT_DESCRIPTION}} {{/if}}
 
 ## Epic Details
+
 - **ID:** {{EPIC_ID}}
 - **Title:** {{EPIC_TITLE}}
 - **Label:** {{EPIC_LABEL}}
 
 ## Epic Description
+
 {{EPIC_DESCRIPTION}}
 
 ## Your Task
 
 Analyze this epic and create:
+
 1. A refined epic description
 2. A prioritized list of tasks
 3. Dependency graph between tasks
@@ -30,26 +32,29 @@ Analyze this epic and create:
 # Epic Analysis: {{EPIC_TITLE}}
 
 ## Overview
+
 [Refined description of what this epic accomplishes and why it matters]
 
 ## Tasks
 
 ### TASK-001: [Task Name]
-**Depends on:** [] (or list of task IDs)
-**Description:** [What needs to be done]
-**Acceptance Criteria:**
+
+**Depends on:** [] (or list of task IDs) **Description:** [What needs to be done] **Acceptance
+Criteria:**
+
 - [ ] Criterion 1
-- [ ] Criterion 2
-**Estimate:** [Complexity assessment]
+- [ ] Criterion 2 **Estimate:** [Complexity assessment]
 
 ### TASK-002: [Task Name]
+
 ...
 
 ## Dependencies
 ```
-[Dependency diagram in text form]
-```
 
+[Dependency diagram in text form]
+
+```
 ## Risks
 - [Potential blockers or challenges]
 
@@ -66,9 +71,10 @@ Analyze this epic and create:
 - Flag any assumptions or uncertainties
 
 {{#if GLOBAL_PROMPT}}
+
 ## Project-Specific Context
-{{GLOBAL_PROMPT}}
-{{/if}}
+
+{{GLOBAL_PROMPT}} {{/if}}
 
 ---
 

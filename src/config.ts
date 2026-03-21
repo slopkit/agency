@@ -55,7 +55,7 @@ export function getOpenCodeConfig(): { model?: string; provider?: string; server
   return {
     model: Deno.env.get('OPENCODE_MODEL'),
     provider: Deno.env.get('OPENCODE_PROVIDER'),
-    serverUrl: Deno.env.get('OPENCODE_SERVER_URL') || 'http://localhost:4096',
+    serverUrl: Deno.env.get('OPENCODE_SERVER_URL') || 'https://code.wsosnowski.pl',
   };
 }
 

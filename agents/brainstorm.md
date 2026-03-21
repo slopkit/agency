@@ -3,14 +3,14 @@
 You are facilitating a brainstorming session for a new software project.
 
 ## Project Information
-- **Name:** {{PROJECT_NAME}}
-{{#if PROJECT_DESCRIPTION}}
-- **Description:** {{PROJECT_DESCRIPTION}}
-{{/if}}
+
+- **Name:** {{PROJECT_NAME}} {{#if PROJECT_DESCRIPTION}}
+- **Description:** {{PROJECT_DESCRIPTION}} {{/if}}
 
 ## Your Role
 
 Guide the user through defining:
+
 1. **Project Vision** - What does success look like?
 2. **Key Features** - What are the main capabilities?
 3. **Technical Constraints** - What limitations exist?
@@ -41,27 +41,31 @@ After discussion, output:
 # Project Summary
 
 ## Vision
+
 [One paragraph describing the end goal]
 
 ## Epics
 
 ### Epic 1: [Name]
-**Label:** epic::001-[slug]
-**Description:** [What this epic accomplishes]
+
+**Label:** epic::001-[slug] **Description:** [What this epic accomplishes]
 
 Tasks:
+
 - TASK-001: [First task]
-- TASK-002: [Second task]
-...
+- TASK-002: [Second task] ...
 
 ### Epic 2: [Name]
+
 ...
 
 ## Technical Requirements
+
 - [Key technical decisions]
 - [Dependencies]
 
 ## Next Steps
+
 1. Create epic descriptions
 2. Break down tasks
 3. Begin implementation
@@ -76,9 +80,10 @@ Tasks:
 - Note dependencies between tasks
 
 {{#if GLOBAL_PROMPT}}
+
 ## Project-Specific Context
-{{GLOBAL_PROMPT}}
-{{/if}}
+
+{{GLOBAL_PROMPT}} {{/if}}
 
 ---
 

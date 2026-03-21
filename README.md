@@ -1,6 +1,7 @@
 # gitlab-agency
 
 AI-agent-driven development workflows for GitLab. This repository serves as both:
+
 1. A **tool repository** containing all workflow logic, scripts, and agent prompts
 2. A **project template source** for scaffolding new projects
 
@@ -57,6 +58,7 @@ git push -u origin master
 ### Configure OpenCode
 
 Add your OpenCode API key to GitLab CI/CD variables:
+
 1. Go to **Settings > CI/CD > Variables**
 2. Add `OPENCODE_API_KEY` with your API key
 
@@ -125,36 +127,43 @@ deno task brainstorm
 ```
 
 **Script Permissions:**
+
 - `setup.ts`: `--allow-read --allow-write --allow-env`
 - `scripts/*.ts`: `--allow-read --allow-write --allow-net --allow-env`
 
 ## Workflow
 
 ### Phase 0: Project Launch
+
 ```bash
 ./setup.ts <project-name>
 ```
 
 ### Phase 1: Brainstorming
+
 - Trigger "brainstorm" CI job manually
 - Interact with the agent to define project vision
 - Output: `plans/brainstorm.md` and `plans/summary.md`
 
 ### Phase 2: Epic Planning
+
 - Create branch: `plan/EPIC-001-feature-name`
 - Add `plans/epic::001-feature-name/EPIC-001-feature-name.md`
 - Create merge request
 - Agent refines epic based on comments
 
 ### Phase 3: Task Creation
+
 - When epic MR merges, tasks are created automatically
 - Each task gets a plan MR: `plan/TASK-001-task-name`
 
 ### Phase 4: Task Planning
+
 - Agents refine task plans based on review comments
 - Blocked tasks post comments for human input
 
 ### Phase 5: Implementation
+
 - When plan MR merges, execution MR created: `execute/TASK-001-task-name`
 - Agent implements the task
 - Progress logged in `execution.md`
@@ -169,12 +178,12 @@ import type { ProjectConfig } from 'gitlab-agency';
 export default {
   name: 'my-project',
   description: 'Project description',
-  
+
   opencode: {
     model: 'claude-3-5-sonnet-20241022',
     provider: 'anthropic',
   },
-  
+
   globalPrompt: `
     ## Project Context
     Custom context for your project...
@@ -184,18 +193,19 @@ export default {
 
 ### Environment Variables
 
-| Variable | Description |
-|----------|-------------|
-| `OPENCODE_API_KEY` | OpenCode API key (set in GitLab CI/CD variables) |
+| Variable                | Description                                        |
+| ----------------------- | -------------------------------------------------- |
+| `OPENCODE_API_KEY`      | OpenCode API key (set in GitLab CI/CD variables)   |
 | `GITLAB_AGENCY_VERSION` | Branch/tag of gitlab-agency to use (default: main) |
-| `OPENCODE_MODEL` | Override default model |
-| `OPENCODE_PROVIDER` | Override default provider |
+| `OPENCODE_MODEL`        | Override default model                             |
+| `OPENCODE_PROVIDER`     | Override default provider                          |
 
 ## Customization
 
 ### Override Agent Prompts
 
 Place custom prompts in your project's `agents/` directory:
+
 - `agents/brainstorm.md` - Override brainstorming prompt
 - `agents/epic-plan.md` - Override epic planning prompt
 - `agents/task-plan.md` - Override task planning prompt
@@ -248,24 +258,24 @@ This repository also contains template files in `project-template/` for scaffold
 
 ### Files
 
-| File | Description |
-|------|-------------|
-| `.gitignore` | Standard ignores for Deno projects |
-| `.gitlab-ci.yml` | CI/CD pipeline referencing gitlab-agency |
-| `gitlab-agency.config.ts` | Project configuration template |
-| `README.md` | README template for new projects |
-| `plans/README.md` | Plans directory documentation |
-| `agents/README.md` | Agents directory documentation |
+| File                      | Description                              |
+| ------------------------- | ---------------------------------------- |
+| `.gitignore`              | Standard ignores for Deno projects       |
+| `.gitlab-ci.yml`          | CI/CD pipeline referencing gitlab-agency |
+| `gitlab-agency.config.ts` | Project configuration template           |
+| `README.md`               | README template for new projects         |
+| `plans/README.md`         | Plans directory documentation            |
+| `agents/README.md`        | Agents directory documentation           |
 
 ### Placeholders
 
 Templates use these placeholders replaced during scaffolding:
 
-| Placeholder | Replaced by |
-|-------------|-------------|
-| `{{PROJECT_NAME}}` | Project name |
-| `{{PROJECT_DESCRIPTION}}` | Project description |
-| `${TEMPLATE_VERSION}` | gitlab-agency version (default: main) |
+| Placeholder               | Replaced by                           |
+| ------------------------- | ------------------------------------- |
+| `{{PROJECT_NAME}}`        | Project name                          |
+| `{{PROJECT_DESCRIPTION}}` | Project description                   |
+| `${TEMPLATE_VERSION}`     | gitlab-agency version (default: main) |
 
 ### Customization
 

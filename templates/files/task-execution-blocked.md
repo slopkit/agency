@@ -1,7 +1,7 @@
 ---
-id: {{TASK_ID}}
+id: { { TASK_ID } }
 status: blocked
-started: {{START_DATE}}
+started: { { START_DATE } }
 completed: null
 ---
 
@@ -12,7 +12,9 @@ completed: null
 {{BLOCKER_DESCRIPTION}}
 
 ## Session
+
 - Session ID: `{{SESSION_ID}}`
 
 ---
-*Please reply to the MR comment to resume the agent with additional context.*
+
+_Please reply to the MR comment to resume the agent with additional context._

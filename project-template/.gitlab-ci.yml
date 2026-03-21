@@ -16,7 +16,6 @@ stages:
   - task-exec
 
 variables:
-  OPENCODE_SERVER_URL: 'http://localhost:4096'
   GITLAB_AGENCY_IMAGE: 'registry.techtailors.net/dev-agency/gitlab-agency:latest'
 
 .default_config:

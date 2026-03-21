@@ -1,4 +1,4 @@
-import { createOpencode } from '@opencode-ai/sdk';
+import { createOpencodeClient } from '@opencode-ai/sdk';
 import type {
   AgentConfig,
   AgentHarness,
@@ -8,9 +8,9 @@ import type {
   AgentSession,
 } from './types.ts';
 import { log, logError } from '../log.ts';
-import { isTimeoutError, withRetry } from '../utils/retry.ts';
 
-let opencodeInstance: Awaited<ReturnType<typeof createOpencode>> | null = null;
+type OpencodeClientType = ReturnType<typeof createOpencodeClient>;
+let opencodeInstance: OpencodeClientType | null = null;
 
 function checkApiKey(): void {
   const apiKey = Deno.env.get('OPENCODE_API_KEY');
@@ -39,9 +39,9 @@ function checkApiKey(): void {
   log(step, 'OPENCODE_API_KEY found, proceeding with agent initialization');
 }
 
-export function initializeAgent(config?: AgentConfig): Promise<void> {
+export function initializeAgent(config?: AgentConfig): void {
   checkApiKey();
-  return opencodeHarness.initialize(config);
+  opencodeHarness.initialize(config);
 }
 
 export function shutdownAgent(): void {
@@ -51,7 +51,7 @@ export function shutdownAgent(): void {
 export const opencodeHarness: AgentHarness = {
   name: 'opencode',
 
-  async initialize(config?: AgentConfig): Promise<void> {
+  initialize(config?: AgentConfig): void {
     const step = 'opencode/initialize';
     log(step, 'Starting initialize', { config });
 
@@ -60,24 +60,15 @@ export const opencodeHarness: AgentHarness = {
       return;
     }
 
-    const hostname = config?.hostname || '127.0.0.1';
-    const port = config?.port || 4096;
-    const timeout = config?.timeout || 30000;
+    const serverUrl = config?.serverUrl || Deno.env.get('OPENCODE_SERVER_URL') ||
+      'https://code.wsosnowski.pl';
 
     try {
-      log(step, 'Creating opencode instance', { hostname, port, timeout });
-      opencodeInstance = await withRetry(
-        () => createOpencode({ hostname, port, timeout }),
-        {
-          maxRetries: 3,
-          retryDelayMs: 2000,
-          shouldRetry: isTimeoutError,
-          onRetry: (attempt, maxRetries) => {
-            log(step, 'Server startup timeout, retrying...', { attempt, maxRetries });
-          },
-        },
-      );
-      log(step, 'Initialized successfully', { hostname, port });
+      log(step, 'Connecting to OpenCode server', { serverUrl });
+      opencodeInstance = createOpencodeClient({
+        baseUrl: serverUrl,
+      });
+      log(step, 'Connected to OpenCode server', { serverUrl });
     } catch (error) {
       logError(step, 'Failed to initialize', error);
       throw error;
@@ -93,14 +84,8 @@ export const opencodeHarness: AgentHarness = {
       return;
     }
 
-    try {
-      opencodeInstance.server.close();
-      opencodeInstance = null;
-      log(step, 'Shutdown completed');
-    } catch (error) {
-      logError(step, 'Failed to shutdown', error);
-      throw error;
-    }
+    opencodeInstance = null;
+    log(step, 'Shutdown completed');
   },
 
   isInitialized(): boolean {
@@ -109,7 +94,7 @@ export const opencodeHarness: AgentHarness = {
 
   async getOrCreateSession(sessionId?: string, title?: string): Promise<AgentSession> {
     const step = 'opencode/session';
-    const client = await getClient();
+    const client = getClient();
 
     try {
       if (sessionId) {
@@ -147,7 +132,7 @@ export const opencodeHarness: AgentHarness = {
     model?: AgentModelConfig,
   ): Promise<AgentPromptResult> {
     const step = 'opencode/prompt';
-    const client = await getClient();
+    const client = getClient();
 
     const modelConfig = model?.model
       ? { providerID: model.provider || 'opencode', modelID: model.model }
@@ -207,7 +192,7 @@ export const opencodeHarness: AgentHarness = {
 
   async getMessages(sessionId: string): Promise<AgentMessage[]> {
     const step = 'opencode/messages';
-    const client = await getClient();
+    const client = getClient();
 
     try {
       log(step, 'Fetching messages', { sessionId });
@@ -239,12 +224,12 @@ export const opencodeHarness: AgentHarness = {
   },
 };
 
-async function getClient() {
+function getClient(): OpencodeClientType {
   if (!opencodeInstance) {
-    await opencodeHarness.initialize();
+    opencodeHarness.initialize();
   }
   if (!opencodeInstance) {
     throw new Error('Failed to initialize opencode');
   }
-  return opencodeInstance.client;
+  return opencodeInstance;
 }

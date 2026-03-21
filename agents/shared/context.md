@@ -14,6 +14,7 @@ This project uses a structured workflow for managing software development throug
 ## Key Concepts
 
 ### File Structure
+
 - `plans/brainstorm.md` - Full brainstorming session transcript
 - `plans/summary.md` - Summary of project goals and epics
 - `plans/{epic-label}/` - Epic-specific directory
@@ -22,15 +23,19 @@ This project uses a structured workflow for managing software development throug
   - `TASK-{num}-{desc}/execution.md` - Implementation log
 
 ### Labels
+
 - **Epic labels**: `epic::{number}-{description}` (max 3 words for description)
-- **Status labels**: `status:pending`, `status:planning`, `status:implementing`, `status:blocked`, `status:completed`
+- **Status labels**: `status:pending`, `status:planning`, `status:implementing`, `status:blocked`,
+  `status:completed`
 
 ### Branch Naming
+
 - Epic plan: `plan/EPIC-{num}-{desc}`
 - Task plan: `plan/TASK-{num}-{desc}`
 - Task execution: `execute/TASK-{num}-{desc}`
 
 ### Merge Requests
+
 - Each epic has one MR for planning
 - Each task has two MRs:
   1. Plan MR (`plan/TASK-*`) - Refine the task description
@@ -47,6 +52,7 @@ This project uses a structured workflow for managing software development throug
 ## Failure Handling
 
 When blocked, agents should:
+
 1. Post a comment with `[BLOCKED]` marker
 2. Describe the blocker clearly
 3. Ask specific questions for human input
