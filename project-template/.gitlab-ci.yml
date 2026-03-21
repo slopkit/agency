@@ -31,7 +31,8 @@ variables:
     - git config --global user.name "GitLab Agency Agent"
     - |
         if [ -n "$GITLAB_TOKEN" ]; then
-          git remote set-url origin "https://oauth2:${GITLAB_TOKEN}@${CI_REPOSITORY_URL#https://}"
+          REPO_URL=$(echo "$CI_REPOSITORY_URL" | sed -E 's|^[^@]*@(.*)|\1|')
+          git remote set-url origin "https://oauth2:${GITLAB_TOKEN}@${REPO_URL}"
         fi
     - |
         if [ -n "$OPENCODE_API_KEY" ]; then
