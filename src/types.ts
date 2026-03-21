@@ -55,6 +55,7 @@ export interface AgentConfig {
   sessionId?: string;
   model?: string;
   provider?: string;
+  directory?: string;
   onMessage?: (part: unknown) => void;
 }
 

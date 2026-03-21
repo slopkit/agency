@@ -74,6 +74,7 @@ async function runEpicCreate() {
     promptFile: tempPromptPath,
     model: config.opencode.model,
     provider: config.opencode.provider,
+    directory: projectDir,
   });
 
   await gitlab.createMergeRequestNote(mrIid, `## Epic Planning Agent Output\n\n${result.response}`);

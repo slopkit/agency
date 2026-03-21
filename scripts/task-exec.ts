@@ -98,6 +98,7 @@ async function runTaskExec() {
     sessionId: args['session-id'] || undefined,
     model: config.opencode.model,
     provider: config.opencode.provider,
+    directory: projectDir,
   });
 
   log(step, 'Agent loop completed', {

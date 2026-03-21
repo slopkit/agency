@@ -76,18 +76,19 @@ export async function runAgentLoop(
     sessionId?: string;
     model?: string;
     provider?: string;
+    directory?: string;
     onQuestion?: (question: string) => Promise<void>;
     onProgress?: (response: string) => void;
   },
 ): Promise<AgentResult> {
   const step = 'agent-loop';
-  const { sessionId: existingSessionId, model, provider } = options || {};
+  const { sessionId: existingSessionId, model, provider, directory } = options || {};
   let sessionId = existingSessionId;
   let lastNoteId = 0;
   let result: AgentResult;
   let pollAttempts = 0;
 
-  log(step, 'Starting agent loop', { mrIid });
+  log(step, 'Starting agent loop', { mrIid, directory });
 
   try {
     if (sessionId) {
@@ -106,10 +107,10 @@ export async function runAgentLoop(
 
       if (sessionId) {
         log(step, 'Resuming with user input', { promptLength: currentPrompt.length });
-        result = await resumeAgent(sessionId, currentPrompt, { model, provider });
+        result = await resumeAgent(sessionId, currentPrompt, { model, provider, directory });
       } else {
         log(step, 'Starting new session');
-        result = await runAgent({ promptFile, model, provider, sessionId });
+        result = await runAgent({ promptFile, model, provider, sessionId, directory });
       }
 
       sessionId = result.sessionId;

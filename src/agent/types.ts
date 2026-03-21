@@ -41,5 +41,5 @@ export interface AgentHarness {
 
 export interface AgentConfig {
   serverUrl?: string;
-  timeout?: number;
+  directory?: string;
 }

@@ -62,13 +62,15 @@ export const opencodeHarness: AgentHarness = {
 
     const serverUrl = config?.serverUrl || Deno.env.get('OPENCODE_SERVER_URL') ||
       'https://code.wsosnowski.pl';
+    const directory = config?.directory || Deno.cwd();
 
     try {
-      log(step, 'Connecting to OpenCode server', { serverUrl });
+      log(step, 'Connecting to OpenCode server', { serverUrl, directory });
       opencodeInstance = createOpencodeClient({
         baseUrl: serverUrl,
+        directory,
       });
-      log(step, 'Connected to OpenCode server', { serverUrl });
+      log(step, 'Connected to OpenCode server', { serverUrl, directory });
     } catch (error) {
       logError(step, 'Failed to initialize', error);
       throw error;

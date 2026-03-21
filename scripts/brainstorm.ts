@@ -37,6 +37,7 @@ async function runBrainstorm() {
     promptFile: tempPromptPath,
     model: config.opencode.model,
     provider: config.opencode.provider,
+    directory: projectDir,
   });
 
   const brainstormPath = join(plansDir, 'brainstorm.md');
@@ -55,6 +56,7 @@ async function runBrainstorm() {
       promptFile: tempSummarizePath,
       model: config.opencode.model,
       provider: config.opencode.provider,
+      directory: projectDir,
     });
 
     const summaryPath = join(plansDir, 'summary.md');

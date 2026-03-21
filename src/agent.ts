@@ -9,9 +9,9 @@ const DEFAULT_HARNESS = opencodeHarness;
 
 export { initializeAgent, shutdownAgent } from './agent/opencode.ts';
 
-function getHarness(): typeof DEFAULT_HARNESS {
+function getHarness(config?: { directory?: string }): typeof DEFAULT_HARNESS {
   if (!DEFAULT_HARNESS.isInitialized()) {
-    DEFAULT_HARNESS.initialize();
+    DEFAULT_HARNESS.initialize({ directory: config?.directory });
   }
   return DEFAULT_HARNESS;
 }
@@ -46,10 +46,14 @@ async function saveArtifact(sessionId: string, data: Record<string, unknown>): P
   }
 }
 
-export async function getOrCreateSession(sessionId?: string, title?: string): Promise<string> {
+export async function getOrCreateSession(
+  sessionId?: string,
+  title?: string,
+  config?: { directory?: string },
+): Promise<string> {
   const step = 'agent/session';
   log(step, 'Getting or creating session', { sessionId, title });
-  const harness = getHarness();
+  const harness = getHarness(config);
   const session = await harness.getOrCreateSession(sessionId, title);
   log(step, 'Session ready', { sessionId: session.id });
   return session.id;
@@ -59,7 +63,7 @@ export async function runAgent(config: AgentConfig): Promise<AgentResult> {
   const step = 'agent/run';
   log(step, 'Starting runAgent', { config });
 
-  const harness = getHarness();
+  const harness = getHarness({ directory: config.directory });
   let promptContent: string;
 
   try {
@@ -80,7 +84,9 @@ export async function runAgent(config: AgentConfig): Promise<AgentResult> {
     throw error;
   }
 
-  const sessionId = await getOrCreateSession(config.sessionId, `Agent: ${config.promptFile}`);
+  const sessionId = await getOrCreateSession(config.sessionId, `Agent: ${config.promptFile}`, {
+    directory: config.directory,
+  });
 
   const model: AgentModelConfig | undefined = config.model
     ? { provider: config.provider, model: config.model }
@@ -114,13 +120,15 @@ export async function runAgent(config: AgentConfig): Promise<AgentResult> {
 export async function resumeAgent(
   sessionId: string | undefined,
   newPrompt: string,
-  config?: { model?: string; provider?: string },
+  config?: { model?: string; provider?: string; directory?: string },
 ): Promise<AgentResult> {
   const step = 'agent/resume';
   log(step, 'Starting resumeAgent', { sessionId, promptLength: newPrompt.length, config });
 
-  const harness = getHarness();
-  const actualSessionId = await getOrCreateSession(sessionId, 'Resumed Session');
+  const harness = getHarness({ directory: config?.directory });
+  const actualSessionId = await getOrCreateSession(sessionId, 'Resumed Session', {
+    directory: config?.directory,
+  });
 
   const model: AgentModelConfig | undefined = config?.model
     ? { provider: config.provider, model: config.model }

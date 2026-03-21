@@ -109,6 +109,7 @@ async function createFirstTask(
     promptFile: tempPromptPath,
     model: config.opencode.model,
     provider: config.opencode.provider,
+    directory: projectDir,
   });
 
   const epicFilename = `EPIC-${String(epicNumber).padStart(3, '0')}-${
@@ -200,6 +201,7 @@ async function createTaskPlanMR(
     promptFile: tempPromptPath,
     model: config.opencode.model,
     provider: config.opencode.provider,
+    directory: projectDir,
   });
 
   console.log('Task plan generated!');
