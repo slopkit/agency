@@ -5,6 +5,7 @@ import type { CloneRequest, CloneResponse, PushRequest, PushResponse } from '../
 const CLONE_SECRET = Deno.env.get('CLONE_SECRET') || '';
 const WORKSPACE_BASE = Deno.env.get('WORKSPACE_BASE') || '/tmp/opencode-workspace';
 const PORT = parseInt(Deno.env.get('CLONE_SERVER_PORT') || '8080', 10);
+const BASE_PATH = Deno.env.get('CLONE_BASE_PATH') || '/clone';
 
 function authenticate(request: Request): boolean {
   if (!CLONE_SECRET) {
@@ -18,6 +19,20 @@ function authenticate(request: Request): boolean {
   return token === CLONE_SECRET;
 }
 
+function buildAuthUrl(url: string, username?: string, password?: string): string {
+  if (!username || !password) {
+    return url;
+  }
+  try {
+    const parsed = new URL(url);
+    parsed.username = username;
+    parsed.password = password;
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
 async function cloneRepository(req: CloneRequest): Promise<CloneResponse> {
   const step = 'repo-clone-server/clone';
   const directory = req.directory ||
@@ -27,8 +42,12 @@ async function cloneRepository(req: CloneRequest): Promise<CloneResponse> {
     await Deno.mkdir(directory, { recursive: true });
     log(step, 'Created directory', { directory });
 
-    const cloneUrl = req.repositoryUrl;
-    log(step, 'Cloning repository', { url: cloneUrl, branch: req.branch });
+    const cloneUrl = buildAuthUrl(req.repositoryUrl, req.username, req.password);
+    log(step, 'Cloning repository', {
+      url: req.repositoryUrl,
+      branch: req.branch,
+      hasAuth: !!(req.username && req.password),
+    });
 
     const cloneArgs = ['clone', '--depth', '1'];
     if (req.branch) {
@@ -164,7 +183,7 @@ async function handleRequest(request: Request): Promise<Response> {
   try {
     const body = await request.json();
 
-    if (url.pathname === '/clone') {
+    if (url.pathname === `${BASE_PATH}/clone` || url.pathname === '/clone') {
       const result = await cloneRepository(body as CloneRequest);
       return new Response(JSON.stringify(result), {
         status: result.success ? 200 : 500,
@@ -172,7 +191,7 @@ async function handleRequest(request: Request): Promise<Response> {
       });
     }
 
-    if (url.pathname === '/push') {
+    if (url.pathname === `${BASE_PATH}/push` || url.pathname === '/push') {
       const result = await pushChanges(body as PushRequest);
       return new Response(JSON.stringify(result), {
         status: result.success ? 200 : 500,
@@ -200,6 +219,10 @@ function log(step: string, message: string, data?: unknown): void {
   );
 }
 
-log('repo-clone-server', 'Starting server', { port: PORT, workspace: WORKSPACE_BASE });
+log('repo-clone-server', 'Starting server', {
+  port: PORT,
+  basePath: BASE_PATH,
+  workspace: WORKSPACE_BASE,
+});
 
 Deno.serve({ port: PORT }, handleRequest);

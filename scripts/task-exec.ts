@@ -23,18 +23,23 @@ const CI_REPOSITORY_URL = Deno.env.get('CI_REPOSITORY_URL');
 const CI_COMMIT_SHA = Deno.env.get('CI_COMMIT_SHA');
 const CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = Deno.env.get('CI_MERGE_REQUEST_SOURCE_BRANCH_NAME');
 
-function extractRepoUrl(repositoryUrl: string): string {
-  const url = new URL(repositoryUrl);
-  url.password = '';
-  url.username = '';
-  return url.toString().replace(/\.git$/, '');
-}
-
-function getAuthUrl(repositoryUrl: string, token: string): string {
-  const url = new URL(repositoryUrl);
-  url.username = 'oauth2';
-  url.password = token;
-  return url.toString().replace(/\.git$/, '') + '.git';
+function extractCredentials(
+  repositoryUrl: string,
+): { url: string; username: string; password: string } {
+  try {
+    const url = new URL(repositoryUrl);
+    const username = url.username || '';
+    const password = url.password || '';
+    url.username = '';
+    url.password = '';
+    return {
+      url: url.toString().replace(/\.git$/, ''),
+      username,
+      password,
+    };
+  } catch {
+    return { url: repositoryUrl, username: '', password: '' };
+  }
 }
 
 async function runCommand(
@@ -121,16 +126,21 @@ async function runTaskExec() {
     log(step, 'Using remote workspace mode', { cloneServerUrl: CLONE_SERVER_URL });
 
     const gitlabToken = Deno.env.get('GITLAB_TOKEN') || '';
-    const repoUrl = getAuthUrl(CI_REPOSITORY_URL, gitlabToken);
     const sourceBranch = CI_MERGE_REQUEST_SOURCE_BRANCH_NAME || branch;
 
+    const authUrl = `https://oauth2:${gitlabToken}@${
+      CI_REPOSITORY_URL!.replace(/^https?:\/\//, '')
+    }`;
+    const { url: repoUrl, username, password } = extractCredentials(authUrl);
+
     log(step, 'Cloning repository via clone service', {
-      repoUrl: extractRepoUrl(repoUrl),
+      repoUrl,
       branch: sourceBranch,
       commit: CI_COMMIT_SHA,
+      hasAuth: !!(username && password),
     });
 
-    workspace = await prepareRemoteWorkspace(repoUrl, sourceBranch);
+    workspace = await prepareRemoteWorkspace(repoUrl, sourceBranch, username, password);
     workDirectory = workspace.directory;
 
     log(step, 'Remote workspace ready', { directory: workDirectory });

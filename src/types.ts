@@ -163,6 +163,8 @@ export interface CloneRequest {
   branch?: string;
   commit?: string;
   directory?: string;
+  username?: string;
+  password?: string;
 }
 
 export interface CloneResponse {

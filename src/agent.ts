@@ -20,11 +20,17 @@ export interface RemoteWorkspace {
 export async function prepareRemoteWorkspace(
   repositoryUrl: string,
   branch?: string,
+  username?: string,
+  password?: string,
 ): Promise<RemoteWorkspace> {
   const step = 'agent/workspace';
-  log(step, 'Preparing remote workspace', { repositoryUrl, branch });
+  log(step, 'Preparing remote workspace', {
+    repositoryUrl,
+    branch,
+    username: username ? '(provided)' : '(none)',
+  });
 
-  const result = await cloneRepository({ repositoryUrl, branch });
+  const result = await cloneRepository({ repositoryUrl, branch, username, password });
 
   if (!result.success) {
     throw new Error(`Failed to prepare workspace: ${result.error}`);

@@ -1,7 +1,7 @@
 import type { CloneRequest, CloneResponse, PushRequest, PushResponse } from './types.ts';
 import { log, logError } from './log.ts';
 
-const CLONE_SERVER_URL = Deno.env.get('CLONE_SERVER_URL') || 'http://localhost:8080';
+const CLONE_SERVER_URL = Deno.env.get('CLONE_SERVER_URL') || 'http://localhost:8080/clone';
 const CLONE_SECRET = Deno.env.get('CLONE_SECRET') || '';
 
 export async function cloneRepository(request: CloneRequest): Promise<CloneResponse> {
@@ -10,6 +10,7 @@ export async function cloneRepository(request: CloneRequest): Promise<CloneRespo
     url: request.repositoryUrl,
     branch: request.branch,
     commit: request.commit,
+    username: request.username ? '(provided)' : '(none)',
   });
 
   try {
@@ -81,11 +82,19 @@ export async function prepareWorkspace(
   repositoryUrl: string,
   branch?: string,
   commit?: string,
+  username?: string,
+  password?: string,
 ): Promise<Workspace> {
   const step = 'clone-client/workspace';
   log(step, 'Preparing workspace', { repositoryUrl, branch, commit });
 
-  const result = await cloneRepository({ repositoryUrl, branch, commit });
+  const result = await cloneRepository({
+    repositoryUrl,
+    branch,
+    commit,
+    username,
+    password,
+  });
 
   if (!result.success) {
     throw new Error(`Failed to prepare workspace: ${result.error}`);
