@@ -4,7 +4,13 @@ import { parse } from '@std/flags';
 import { join } from '@std/path';
 import { ensureDir } from '@std/fs';
 import { buildPrompt, loadTaskFile } from '../src/prompts.ts';
-import { getBranchName, getMergeRequestIid, getProjectDir, loadConfig } from '../src/config.ts';
+import {
+  getBranchName,
+  getCloneServerUrl,
+  getMergeRequestIid,
+  getProjectDir,
+  loadConfig,
+} from '../src/config.ts';
 import { createGitLabClient } from '../src/gitlab.ts';
 import { parseBranchName } from '../src/types.ts';
 import { formatDate, renderTemplateFile } from '../src/templates.ts';
@@ -18,10 +24,8 @@ const args = parse(Deno.args, {
   default: { 'mr-iid': '', 'session-id': '', 'resume': false },
 });
 
-const CLONE_SERVER_URL = Deno.env.get('CLONE_SERVER_URL');
 const CI_REPOSITORY_URL = Deno.env.get('CI_REPOSITORY_URL');
 const CI_COMMIT_SHA = Deno.env.get('CI_COMMIT_SHA');
-const CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = Deno.env.get('CI_MERGE_REQUEST_SOURCE_BRANCH_NAME');
 
 function extractCredentials(
   repositoryUrl: string,
@@ -122,11 +126,11 @@ async function runTaskExec() {
   let workspace: RemoteWorkspace | null = null;
   let workDirectory = projectDir;
 
-  if (CLONE_SERVER_URL && CI_REPOSITORY_URL) {
-    log(step, 'Using remote workspace mode', { cloneServerUrl: CLONE_SERVER_URL });
+  if (CI_REPOSITORY_URL) {
+    const cloneServerUrl = getCloneServerUrl();
+    log(step, 'Using remote workspace mode', { cloneServerUrl });
 
     const gitlabToken = Deno.env.get('GITLAB_TOKEN') || '';
-    const sourceBranch = CI_MERGE_REQUEST_SOURCE_BRANCH_NAME || branch;
 
     const authUrl = `https://oauth2:${gitlabToken}@${
       CI_REPOSITORY_URL!.replace(/^https?:\/\//, '')
@@ -135,12 +139,12 @@ async function runTaskExec() {
 
     log(step, 'Cloning repository via clone service', {
       repoUrl,
-      branch: sourceBranch,
+      branch,
       commit: CI_COMMIT_SHA,
       hasAuth: !!(username && password),
     });
 
-    workspace = await prepareRemoteWorkspace(repoUrl, sourceBranch, username, password);
+    workspace = await prepareRemoteWorkspace(repoUrl, branch, username, password);
     workDirectory = workspace.directory;
 
     log(step, 'Remote workspace ready', { directory: workDirectory });

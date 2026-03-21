@@ -1,7 +1,8 @@
 import type { CloneRequest, CloneResponse, PushRequest, PushResponse } from './types.ts';
+import { getCloneServerUrl } from './config.ts';
 import { log, logError } from './log.ts';
 
-const CLONE_SERVER_URL = Deno.env.get('CLONE_SERVER_URL') || 'http://localhost:8080/clone';
+const CLONE_SERVER_URL = getCloneServerUrl();
 const CLONE_SECRET = Deno.env.get('CLONE_SECRET') || '';
 
 export async function cloneRepository(request: CloneRequest): Promise<CloneResponse> {

@@ -71,3 +71,7 @@ export function getGitLabAgencyDir(): string {
   const scriptDir = new URL('.', import.meta.url).pathname;
   return join(scriptDir, '..');
 }
+
+export function getCloneServerUrl(): string {
+  return Deno.env.get('CLONE_SERVER_URL') || 'https://code.wsosnowski.pl/clone';
+}
