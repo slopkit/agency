@@ -5,6 +5,16 @@ import { log, logError } from './log.ts';
 const CLONE_SERVER_URL = getCloneServerUrl();
 const CLONE_SECRET = Deno.env.get('CLONE_SECRET') || '';
 
+function stringifyError(error: unknown): string {
+  if (typeof error === 'string') return error;
+  if (error instanceof Error) return error.message;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
 export async function cloneRepository(request: CloneRequest): Promise<CloneResponse> {
   const step = 'clone-client/clone';
   log(step, 'Requesting repository clone', {
@@ -24,17 +34,25 @@ export async function cloneRepository(request: CloneRequest): Promise<CloneRespo
       body: JSON.stringify(request),
     });
 
+    if (!response.ok) {
+      const text = await response.text();
+      const errorMessage = `Clone server error (${response.status}): ${text}`;
+      logError(step, 'Clone request failed', { error: errorMessage });
+      return { success: false, directory: '', error: errorMessage };
+    }
+
     const result: CloneResponse = await response.json();
 
     if (!result.success) {
-      logError(step, 'Clone request failed', { error: result.error });
-      return result;
+      const errorMessage = stringifyError(result.error);
+      logError(step, 'Clone request failed', { error: errorMessage });
+      return { ...result, error: errorMessage };
     }
 
     log(step, 'Repository cloned successfully', { directory: result.directory });
     return result;
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
+    const errorMessage = stringifyError(error);
     logError(step, 'Clone request error', { error: errorMessage });
     return { success: false, directory: '', error: errorMessage };
   }
@@ -58,17 +76,25 @@ export async function pushChanges(request: PushRequest): Promise<PushResponse> {
       body: JSON.stringify(request),
     });
 
+    if (!response.ok) {
+      const text = await response.text();
+      const errorMessage = `Push server error (${response.status}): ${text}`;
+      logError(step, 'Push request failed', { error: errorMessage });
+      return { success: false, error: errorMessage };
+    }
+
     const result: PushResponse = await response.json();
 
     if (!result.success) {
-      logError(step, 'Push request failed', { error: result.error });
-      return result;
+      const errorMessage = stringifyError(result.error);
+      logError(step, 'Push request failed', { error: errorMessage });
+      return { ...result, error: errorMessage };
     }
 
     log(step, 'Changes pushed successfully');
     return result;
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
+    const errorMessage = stringifyError(error);
     logError(step, 'Push request error', { error: errorMessage });
     return { success: false, error: errorMessage };
   }
