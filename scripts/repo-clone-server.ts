@@ -46,7 +46,9 @@ async function cloneRepository(req: CloneRequest): Promise<CloneResponse> {
     log(step, 'Cloning repository', {
       url: req.repositoryUrl,
       branch: req.branch,
-      hasAuth: !!(req.username && req.password),
+      hasUsername: !!req.username,
+      hasPassword: !!req.password,
+      authUrl: cloneUrl.replace(/:[^:@]+@/, ':***@'),
     });
 
     const cloneArgs = ['clone', '--depth', '1'];

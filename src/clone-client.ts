@@ -21,7 +21,8 @@ export async function cloneRepository(request: CloneRequest): Promise<CloneRespo
     url: request.repositoryUrl,
     branch: request.branch,
     commit: request.commit,
-    username: request.username ? '(provided)' : '(none)',
+    hasUsername: !!request.username,
+    hasPassword: !!request.password,
   });
 
   try {
