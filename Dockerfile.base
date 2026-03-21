@@ -8,4 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get install -y --no-install-recommends /tmp/glab.deb \
     && curl -fsSL https://opencode.ai/install | bash \
     && mv /root/.opencode/bin/opencode /usr/local/bin/opencode \
-    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /tmp/glab.deb /root/.opencode
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /tmp/glab.deb /root/.opencode \
+    && ln -sf /bin/bash /usr/bin/bash \
+    && mkdir -p /home/opencode/workspaces \
+    && chmod 777 /home/opencode/workspaces
