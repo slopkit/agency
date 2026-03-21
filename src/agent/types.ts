@@ -42,4 +42,9 @@ export interface AgentHarness {
 export interface AgentConfig {
   serverUrl?: string;
   directory?: string;
+  repository?: {
+    url: string;
+    branch?: string;
+    commit?: string;
+  };
 }

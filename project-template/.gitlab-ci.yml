@@ -3,10 +3,12 @@
 #
 # Required CI/CD Variables:
 #   - GITLAB_GROUP_ACCESS_TOKEN: GitLab access token with `api` scope for creating issues, labels, etc.
+#   - OPENCODE_API_KEY: API key for OpenCode (for AI features)
+#   - CLONE_SERVER_URL: URL of the repository clone service (e.g., http://clone-server:8080)
+#   - CLONE_SECRET: Authentication secret for the clone service
 #
 # Optional CI/CD Variables:
 #   - GITLAB_AGENCY_IMAGE: Override the Docker image
-#   - OPENCODE_API_KEY: API key for OpenCode (for AI features)
 
 stages:
   - sync

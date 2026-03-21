@@ -321,7 +321,6 @@ async function createIssue(
 
 async function cleanup(
   gitlab: GitLabClient,
-  projectPath: string,
   branches: string[],
   mrIids: number[],
   issueIids: number[],
@@ -689,7 +688,7 @@ depends_on: []
     // ===========================================
     console.log('\n[Step 12/13] Cleanup...');
     if (args.cleanup && projectPath && gitlab) {
-      await cleanup(gitlab, projectPath, createdBranches, createdMrIids, createdIssueIids);
+      await cleanup(gitlab, createdBranches, createdMrIids, createdIssueIids);
       results.push({ name: 'Cleanup', passed: true });
     } else {
       console.log('Skipping cleanup (--cleanup=false)');
@@ -749,7 +748,7 @@ depends_on: []
     // Try cleanup on error
     if (args.cleanup && projectPath && gitlab) {
       try {
-        await cleanup(gitlab, projectPath, createdBranches, createdMrIids, createdIssueIids);
+        await cleanup(gitlab, createdBranches, createdMrIids, createdIssueIids);
       } catch {
         // Ignore cleanup errors
       }

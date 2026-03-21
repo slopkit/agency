@@ -10,12 +10,32 @@ import { parseBranchName } from '../src/types.ts';
 import { formatDate, renderTemplateFile } from '../src/templates.ts';
 import { runAgentLoop } from './agent-loop.ts';
 import { log, logError } from '../src/log.ts';
+import { prepareRemoteWorkspace, pushRemoteWorkspace, type RemoteWorkspace } from '../src/agent.ts';
 
 const args = parse(Deno.args, {
   string: ['mr-iid', 'session-id'],
   boolean: ['resume'],
   default: { 'mr-iid': '', 'session-id': '', 'resume': false },
 });
+
+const CLONE_SERVER_URL = Deno.env.get('CLONE_SERVER_URL');
+const CI_REPOSITORY_URL = Deno.env.get('CI_REPOSITORY_URL');
+const CI_COMMIT_SHA = Deno.env.get('CI_COMMIT_SHA');
+const CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = Deno.env.get('CI_MERGE_REQUEST_SOURCE_BRANCH_NAME');
+
+function extractRepoUrl(repositoryUrl: string): string {
+  const url = new URL(repositoryUrl);
+  url.password = '';
+  url.username = '';
+  return url.toString().replace(/\.git$/, '');
+}
+
+function getAuthUrl(repositoryUrl: string, token: string): string {
+  const url = new URL(repositoryUrl);
+  url.username = 'oauth2';
+  url.password = token;
+  return url.toString().replace(/\.git$/, '') + '.git';
+}
 
 async function runCommand(
   cmd: string[],
@@ -94,11 +114,35 @@ async function runTaskExec() {
   await Deno.writeTextFile(tempPromptPath, prompt);
   log(step, 'Wrote prompt file', { path: tempPromptPath });
 
+  let workspace: RemoteWorkspace | null = null;
+  let workDirectory = projectDir;
+
+  if (CLONE_SERVER_URL && CI_REPOSITORY_URL) {
+    log(step, 'Using remote workspace mode', { cloneServerUrl: CLONE_SERVER_URL });
+
+    const gitlabToken = Deno.env.get('GITLAB_TOKEN') || '';
+    const repoUrl = getAuthUrl(CI_REPOSITORY_URL, gitlabToken);
+    const sourceBranch = CI_MERGE_REQUEST_SOURCE_BRANCH_NAME || branch;
+
+    log(step, 'Cloning repository via clone service', {
+      repoUrl: extractRepoUrl(repoUrl),
+      branch: sourceBranch,
+      commit: CI_COMMIT_SHA,
+    });
+
+    workspace = await prepareRemoteWorkspace(repoUrl, sourceBranch);
+    workDirectory = workspace.directory;
+
+    log(step, 'Remote workspace ready', { directory: workDirectory });
+  } else {
+    log(step, 'Using local workspace mode', { directory: projectDir });
+  }
+
   const result = await runAgentLoop(gitlab, mrIid, tempPromptPath, {
     sessionId: args['session-id'] || undefined,
     model: config.opencode.model,
     provider: config.opencode.provider,
-    directory: projectDir,
+    directory: workDirectory,
   });
 
   log(step, 'Agent loop completed', {
@@ -110,7 +154,7 @@ async function runTaskExec() {
 
   const startDate = formatDate();
 
-  const taskDir = join(projectDir, 'plans', taskFile.epicLabel, taskId);
+  const taskDir = join(workDirectory, 'plans', taskFile.epicLabel, taskId);
   await ensureDir(taskDir);
 
   const execPath = join(taskDir, 'execution.md');
@@ -125,34 +169,55 @@ async function runTaskExec() {
   await Deno.writeTextFile(execPath, execContent);
   log(step, 'Wrote execution file', { path: execPath });
 
-  const relativeExecPath = join('plans', taskFile.epicLabel, taskId, 'execution.md');
-  log(step, 'Committing execution report', { file: relativeExecPath });
+  if (workspace) {
+    log(step, 'Pushing changes via clone service', { directory: workspace.directory, branch });
 
-  const addResult = await runCommand(['git', 'add', relativeExecPath], projectDir);
-  if (!addResult.success) {
-    logError(step, 'Failed to stage execution file', addResult.output);
-    Deno.exit(1);
-  }
+    await pushRemoteWorkspace(
+      workspace,
+      `docs: update execution report for ${taskId}`,
+    );
 
-  const commitResult = await runCommand(
-    ['git', 'commit', '-m', `docs: update execution report for ${taskId}`],
-    projectDir,
-  );
-  if (!commitResult.success) {
-    logError(step, 'Failed to commit execution file', commitResult.output);
-    Deno.exit(1);
-  }
-  log(step, 'Committed execution file', { output: commitResult.output });
+    const localExecPath = join(
+      projectDir,
+      'plans',
+      taskFile.epicLabel,
+      taskId,
+      'execution.md',
+    );
+    const localTaskDir = join(projectDir, 'plans', taskFile.epicLabel, taskId);
+    await ensureDir(localTaskDir);
+    await Deno.copyFile(execPath, localExecPath);
+    log(step, 'Copied execution file to local artifacts', { path: localExecPath });
+  } else {
+    const relativeExecPath = join('plans', taskFile.epicLabel, taskId, 'execution.md');
+    log(step, 'Committing execution report', { file: relativeExecPath });
 
-  const pushResult = await runCommand(
-    ['git', 'push', 'origin', `HEAD:refs/heads/${branch}`],
-    projectDir,
-  );
-  if (!pushResult.success) {
-    logError(step, 'Failed to push execution file', pushResult.output);
-    Deno.exit(1);
+    const addResult = await runCommand(['git', 'add', relativeExecPath], projectDir);
+    if (!addResult.success) {
+      logError(step, 'Failed to stage execution file', addResult.output);
+      Deno.exit(1);
+    }
+
+    const commitResult = await runCommand(
+      ['git', 'commit', '-m', `docs: update execution report for ${taskId}`],
+      projectDir,
+    );
+    if (!commitResult.success) {
+      logError(step, 'Failed to commit execution file', commitResult.output);
+      Deno.exit(1);
+    }
+    log(step, 'Committed execution file', { output: commitResult.output });
+
+    const pushResult = await runCommand(
+      ['git', 'push', 'origin', `HEAD:refs/heads/${branch}`],
+      projectDir,
+    );
+    if (!pushResult.success) {
+      logError(step, 'Failed to push execution file', pushResult.output);
+      Deno.exit(1);
+    }
+    log(step, 'Pushed execution file to remote', { branch });
   }
-  log(step, 'Pushed execution file to remote', { branch });
 
   const noteContent = await renderTemplateFile('notes/mr-agent-output.md', {
     AGENT_TYPE: 'Task Execution Complete',

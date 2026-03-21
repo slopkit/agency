@@ -17,5 +17,8 @@ RUN chmod +x scripts/*.ts setup.ts \
 
 ENV GITLAB_AGENCY_DIR=/gitlab-agency
 
+# Port for repo-clone-server (used for remote workspace mode)
+EXPOSE 8080
+
 ENTRYPOINT ["deno", "run", "--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run"]
 CMD ["scripts/sync.ts"]

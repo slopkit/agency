@@ -157,3 +157,27 @@ export function generateBranchName(
   const paddedNumber = String(number).padStart(3, '0');
   return `${prefix}/${entityPrefix}-${paddedNumber}-${slug}`;
 }
+
+export interface CloneRequest {
+  repositoryUrl: string;
+  branch?: string;
+  commit?: string;
+  directory?: string;
+}
+
+export interface CloneResponse {
+  success: boolean;
+  directory: string;
+  error?: string;
+}
+
+export interface PushRequest {
+  directory: string;
+  branch: string;
+  message: string;
+}
+
+export interface PushResponse {
+  success: boolean;
+  error?: string;
+}

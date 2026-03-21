@@ -4,10 +4,63 @@ import { ensureDir } from '@std/fs';
 import { log, logError } from './log.ts';
 import { opencodeHarness } from './agent/opencode.ts';
 import type { AgentModelConfig } from './agent/types.ts';
+import { cloneRepository, pushChanges } from './clone-client.ts';
 
 const DEFAULT_HARNESS = opencodeHarness;
 
 export { initializeAgent, shutdownAgent } from './agent/opencode.ts';
+export { cloneRepository, pushChanges } from './clone-client.ts';
+
+export interface RemoteWorkspace {
+  directory: string;
+  branch: string;
+  repositoryUrl: string;
+}
+
+export async function prepareRemoteWorkspace(
+  repositoryUrl: string,
+  branch?: string,
+): Promise<RemoteWorkspace> {
+  const step = 'agent/workspace';
+  log(step, 'Preparing remote workspace', { repositoryUrl, branch });
+
+  const result = await cloneRepository({ repositoryUrl, branch });
+
+  if (!result.success) {
+    throw new Error(`Failed to prepare workspace: ${result.error}`);
+  }
+
+  log(step, 'Remote workspace prepared', { directory: result.directory });
+
+  return {
+    directory: result.directory,
+    branch: branch || 'main',
+    repositoryUrl,
+  };
+}
+
+export async function pushRemoteWorkspace(
+  workspace: RemoteWorkspace,
+  message: string,
+): Promise<void> {
+  const step = 'agent/workspace-push';
+  log(step, 'Pushing changes from remote workspace', {
+    directory: workspace.directory,
+    branch: workspace.branch,
+  });
+
+  const result = await pushChanges({
+    directory: workspace.directory,
+    branch: workspace.branch,
+    message,
+  });
+
+  if (!result.success) {
+    throw new Error(`Failed to push changes: ${result.error}`);
+  }
+
+  log(step, 'Changes pushed successfully');
+}
 
 function getHarness(config?: { directory?: string }): typeof DEFAULT_HARNESS {
   if (!DEFAULT_HARNESS.isInitialized()) {
