@@ -3,7 +3,7 @@
 import type { CloneRequest, CloneResponse, PushRequest, PushResponse } from '../src/types.ts';
 
 const CLONE_SECRET = Deno.env.get('CLONE_SECRET') || '';
-const WORKSPACE_BASE = Deno.env.get('WORKSPACE_BASE') || '/tmp/opencode-workspace';
+const WORKSPACE_BASE = Deno.env.get('WORKSPACE_BASE') || '/home/opencode/workspaces';
 const PORT = parseInt(Deno.env.get('CLONE_SERVER_PORT') || '8080', 10);
 const BASE_PATH = Deno.env.get('CLONE_BASE_PATH') || '/clone';
 
