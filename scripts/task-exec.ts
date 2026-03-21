@@ -27,22 +27,14 @@ const args = parse(Deno.args, {
 const CI_REPOSITORY_URL = Deno.env.get('CI_REPOSITORY_URL');
 const CI_COMMIT_SHA = Deno.env.get('CI_COMMIT_SHA');
 
-function extractCredentials(
-  repositoryUrl: string,
-): { url: string; username: string; password: string } {
+function extractCleanRepoUrl(repositoryUrl: string): string {
   try {
     const url = new URL(repositoryUrl);
-    const username = url.username || '';
-    const password = url.password || '';
     url.username = '';
     url.password = '';
-    return {
-      url: url.toString().replace(/\.git$/, ''),
-      username,
-      password,
-    };
+    return url.toString().replace(/\.git$/, '');
   } catch {
-    return { url: repositoryUrl, username: '', password: '' };
+    return repositoryUrl;
   }
 }
 
@@ -131,20 +123,16 @@ async function runTaskExec() {
     log(step, 'Using remote workspace mode', { cloneServerUrl });
 
     const gitlabToken = Deno.env.get('GITLAB_TOKEN') || '';
-
-    const authUrl = `https://oauth2:${gitlabToken}@${
-      CI_REPOSITORY_URL!.replace(/^https?:\/\//, '')
-    }`;
-    const { url: repoUrl, username, password } = extractCredentials(authUrl);
+    const cleanRepoUrl = extractCleanRepoUrl(CI_REPOSITORY_URL!);
 
     log(step, 'Cloning repository via clone service', {
-      repoUrl,
+      repoUrl: cleanRepoUrl,
       branch,
       commit: CI_COMMIT_SHA,
-      hasAuth: !!(username && password),
+      hasAuth: !!gitlabToken,
     });
 
-    workspace = await prepareRemoteWorkspace(repoUrl, branch, username, password);
+    workspace = await prepareRemoteWorkspace(cleanRepoUrl, branch, 'oauth2', gitlabToken);
     workDirectory = workspace.directory;
 
     log(step, 'Remote workspace ready', { directory: workDirectory });
