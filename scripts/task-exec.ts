@@ -165,7 +165,7 @@ async function runTaskExec() {
 
     await pushRemoteWorkspace(
       workspace,
-      `feat: implement ${taskId}`,
+      `feat: implement ${taskId} [skip ci]`,
       authorName,
       authorEmail,
     );
@@ -243,6 +243,15 @@ async function runTaskExec() {
 
   await gitlab.createMergeRequestNote(mrIid, noteContent);
   log(step, 'Posted completion note to MR', { mrIid });
+
+  const mr = await gitlab.getMergeRequest(mrIid);
+  const currentLabels = mr.labels as string[] || [];
+  const newLabels = currentLabels
+    .filter((l: string) => !l.startsWith('status::'))
+    .concat(['status::completed']);
+
+  await gitlab.updateMergeRequest(mrIid, { labels: newLabels });
+  log(step, 'Updated MR status label to completed', { mrIid });
 
   log(step, 'Task execution completed', { sessionId: result.sessionId });
 }
