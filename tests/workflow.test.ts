@@ -756,25 +756,35 @@ This is a test task for execution workflow.
     });
 
     // ===========================================
-    // PIPELINE CHECK (skip - agent requires API keys)
+    // WAIT FOR ALL PIPELINES IN PARALLEL
     // ===========================================
     console.log('\n' + '='.repeat(60));
-    console.log('PIPELINE STATUS');
+    console.log('WAITING FOR ALL PIPELINES');
     console.log('='.repeat(60));
-    console.log('Skipping pipeline completion check (requires API keys)');
-    console.log('Planning and execution pipelines would run in production.');
 
-    // Mark as passed since we verified MRs were created
+    // Wait for all pipelines to complete
+    const pipelineResult = await waitForPipelines(
+      gitlabHost,
+      projectPath!,
+      token,
+      300000,
+    );
+
+    console.log('\n' + '='.repeat(60));
+    console.log('PIPELINE RESULTS');
+    console.log('='.repeat(60));
+    console.log(`Pipelines: ${pipelineResult.success ? 'PASSED' : 'FAILED'}`);
+
     results.planning.push({
       name: 'Planning pipeline completed',
-      passed: true,
-      error: 'Skipped in test (requires API keys)',
+      passed: pipelineResult.success,
+      error: pipelineResult.success ? undefined : 'Pipeline failed',
     });
 
     results.execution.push({
       name: 'Execution pipeline completed',
-      passed: true,
-      error: 'Skipped in test (requires API keys)',
+      passed: pipelineResult.success,
+      error: pipelineResult.success ? undefined : 'Pipeline failed',
     });
 
     // ===========================================
