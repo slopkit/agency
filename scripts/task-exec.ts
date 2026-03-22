@@ -160,9 +160,14 @@ async function runTaskExec() {
   if (workspace) {
     log(step, 'Pushing changes via clone service', { directory: workspace.directory, branch });
 
+    const authorName = Deno.env.get('GIT_AUTHOR_NAME') || 'GitLab Agency Agent';
+    const authorEmail = Deno.env.get('GIT_AUTHOR_EMAIL') || 'agent@gitlab-agency.local';
+
     await pushRemoteWorkspace(
       workspace,
       `feat: implement ${taskId}`,
+      authorName,
+      authorEmail,
     );
 
     const localTaskDir = join(projectDir, 'plans', taskFile.epicLabel, taskId);

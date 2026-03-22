@@ -177,6 +177,8 @@ export interface PushRequest {
   directory: string;
   branch: string;
   message: string;
+  authorName?: string;
+  authorEmail?: string;
 }
 
 export interface PushResponse {

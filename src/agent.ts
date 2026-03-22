@@ -48,6 +48,8 @@ export async function prepareRemoteWorkspace(
 export async function pushRemoteWorkspace(
   workspace: RemoteWorkspace,
   message: string,
+  authorName?: string,
+  authorEmail?: string,
 ): Promise<void> {
   const step = 'agent/workspace-push';
   log(step, 'Pushing changes from remote workspace', {
@@ -59,6 +61,8 @@ export async function pushRemoteWorkspace(
     directory: workspace.directory,
     branch: workspace.branch,
     message,
+    authorName,
+    authorEmail,
   });
 
   if (!result.success) {

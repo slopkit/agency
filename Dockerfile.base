@@ -11,6 +11,4 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /tmp/glab.deb /root/.opencode \
     && (ln -sf /bin/bash /usr/bin/bash 2>/dev/null || true) \
     && mkdir -p /home/opencode/workspaces \
-    && chmod 777 /home/opencode/workspaces \
-    && git config --global user.email "agent@gitlab-agency.local" \
-    && git config --global user.name "GitLab Agency Agent"
+    && chmod 777 /home/opencode/workspaces

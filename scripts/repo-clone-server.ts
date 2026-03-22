@@ -94,8 +94,11 @@ async function pushChanges(req: PushRequest): Promise<PushResponse> {
   try {
     log(step, 'Pushing changes', { directory: req.directory, branch: req.branch });
 
+    const authorEmail = req.authorEmail || 'agent@gitlab-agency.local';
+    const authorName = req.authorName || 'GitLab Agency Agent';
+
     const configEmailResult = await runGit(
-      ['config', 'user.email', 'agent@gitlab-agency.local'],
+      ['config', 'user.email', authorEmail],
       req.directory,
     );
     if (!configEmailResult.success) {
@@ -103,7 +106,7 @@ async function pushChanges(req: PushRequest): Promise<PushResponse> {
     }
 
     const configNameResult = await runGit(
-      ['config', 'user.name', 'GitLab Agency Agent'],
+      ['config', 'user.name', authorName],
       req.directory,
     );
     if (!configNameResult.success) {
