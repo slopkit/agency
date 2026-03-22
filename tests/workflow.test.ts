@@ -287,7 +287,7 @@ async function getMr(
   };
 }
 
-async function getMrNotes(
+async function _getMrNotes(
   gitlab: GitLabClient,
   iid: number,
 ): Promise<Array<{ author: string; body: string }>> {
@@ -295,7 +295,7 @@ async function getMrNotes(
   return notes.map((n) => ({ author: n.author.username, body: n.body }));
 }
 
-async function createIssue(
+async function _createIssue(
   gitlab: GitLabClient,
   title: string,
   description: string,
@@ -393,13 +393,6 @@ async function waitForPipelines(
 
     const running = pipelines.filter((p) =>
       p.status === 'running' || p.status === 'pending' || p.status === 'created'
-    );
-
-    // Also check if there are any non-manual, non-skipped, non-success pipelines
-    // Manual jobs are expected (like brainstorm) and shouldn't block completion
-    const blocking = pipelines.filter((p) =>
-      p.status === 'running' || p.status === 'pending' || p.status === 'created' ||
-      p.status === 'failed'
     );
 
     if (running.length === 0) {
@@ -609,92 +602,75 @@ This is an integration test for the gitlab-agency workflow.
     console.log(`✓ Epic MR !${epicMrIid} accepted`);
     results.planning.push({ name: 'Epic MR accepted', passed: true });
 
-    // Wait for epic-merge to create planning branches and MRs
-    console.log('\n[Planning] Waiting for epic-merge to create planning branches...');
+    // Wait for epic-create-tasks to create planning branches and MRs
+    console.log(
+      '\n[Planning] Waiting for epic-create-tasks to create planning branches and MRs...',
+    );
+    console.log('  Expected: plan/TASK-001-create-api-endpoint branch and MR');
 
     let planningMrFound = false;
-    for (let i = 0; i < 36; i++) { // Wait up to 3 minutes
+    let planningBranchFound = false;
+
+    for (let i = 0; i < 60; i++) { // Wait up to 5 minutes
       await new Promise((r) => setTimeout(r, 5000));
 
+      // Check for planning branches
+      const branchesResponse = await fetch(
+        `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/repository/branches?search=plan%2FTASK`,
+        { headers: { 'PRIVATE-TOKEN': token } },
+      );
+      if (branchesResponse.ok) {
+        const branches = await branchesResponse.json() as Array<{ name: string }>;
+        if (branches.length > 0) {
+          planningBranchFound = true;
+          console.log(`  ✓ Planning branch found: ${branches.map((b) => b.name).join(', ')}`);
+        }
+      }
+
+      // Check for planning MRs
       const mrsResponse = await fetch(
         `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/merge_requests?state=opened&per_page=100`,
         { headers: { 'PRIVATE-TOKEN': token } },
       );
       if (mrsResponse.ok) {
         const allMrs = await mrsResponse.json() as Array<
-          { iid: number; source_branch: string; web_url: string }
+          { iid: number; source_branch: string; web_url: string; labels: string[] }
         >;
-        // Filter for task planning MRs (source branch starts with plan/TASK)
+        // Filter for task planning MRs
         const taskMrs = allMrs.filter((mr) => mr.source_branch.startsWith('plan/TASK-'));
         if (taskMrs.length > 0) {
           planningMrFound = true;
           for (const mr of taskMrs) {
             createdMrIids.push(mr.iid);
-            console.log(`  ✓ Planning MR created: !${mr.iid} (${mr.source_branch})`);
+            console.log(`  ✓ Planning MR found: !${mr.iid} (${mr.source_branch})`);
+            console.log(`    URL: ${mr.web_url}`);
+            console.log(`    Labels: ${mr.labels.join(', ')}`);
           }
           break;
         }
       }
-      if (i % 6 === 0) console.log(`  Still waiting... (${(i + 1) * 5}s)`);
+
+      if (i % 6 === 0) {
+        console.log(
+          `  Still waiting... (${
+            (i + 1) * 5
+          }s) - branch: ${planningBranchFound}, mr: ${planningMrFound}`,
+        );
+      }
     }
 
-    // Fallback: if epic-merge didn't create planning MRs, create one manually for the test
-    if (!planningMrFound) {
-      console.log('  Epic-merge did not create planning MRs, creating one manually...');
-      const planningBranch = 'plan/TASK-001-create-api-endpoint';
-      await createBranch(gitlab, planningBranch, 'main');
-      createdBranches.push(planningBranch);
-
-      const taskPlanContent = `---
-id: TASK-001
-title: Create API Endpoint
-epic: epic::001-test-workflow
-status: planning
-depends_on: []
----
-
-# Task: Create API Endpoint
-
-## Description
-
-Create a REST API endpoint for the application.
-
-## Acceptance Criteria
-
-- [ ] Endpoint is created
-- [ ] Endpoint is documented
-- [ ] Endpoint has tests
-`;
-
-      await createFile(
-        gitlab,
-        'plans/epic::001-test-workflow/TASK-001-create-api-endpoint/plan.md',
-        taskPlanContent,
-        planningBranch,
-      );
-
-      const planningMrIid = await createMr(
-        gitlab,
-        planningBranch,
-        'main',
-        'TASK-001: Create API Endpoint',
-        `## Task: TASK-001
-
-**Epic:** \`001-test-workflow\`
-
-Create a REST API endpoint for the application.
-`,
-        ['epic::001-test-workflow', 'status::planning'],
-      );
-      createdMrIids.push(planningMrIid);
-      console.log(`  ✓ Created planning MR: !${planningMrIid}`);
-      planningMrFound = true;
+    // Validate that planning MR was created
+    if (!planningMrFound || !planningBranchFound) {
+      console.log('  ✗ Epic-create-tasks did not create expected planning branch/MR');
+      console.log('    This indicates the epic-create-tasks script failed or was not triggered');
     }
 
     results.planning.push({
-      name: 'Planning MR created',
-      passed: planningMrFound,
-      error: planningMrFound ? undefined : 'No planning MR created',
+      name: 'Planning MR created by CI',
+      passed: planningMrFound && planningBranchFound,
+      error: (planningMrFound && planningBranchFound)
+        ? undefined
+        : 'Planning branch/MR not created by epic-create-tasks',
     });
 
     // ===========================================
@@ -706,8 +682,16 @@ Create a REST API endpoint for the application.
 
     console.log('\n[Execution] Creating task branch and files...');
     const taskBranch = 'execute/TASK-002-execution-test';
+    console.log(`  Branch name: ${taskBranch}`);
+
+    // Validate branch name format
+    if (!taskBranch.match(/^execute\/TASK-\d+-[a-z0-9-]+$/)) {
+      throw new Error(`Invalid branch name format: ${taskBranch}`);
+    }
+
     await createBranch(gitlab, taskBranch, 'main');
     createdBranches.push(taskBranch);
+    console.log(`  ✓ Branch created: ${taskBranch}`);
 
     const executionTaskPlanContent = `---
 id: TASK-002
@@ -722,15 +706,28 @@ depends_on: []
 ## Description
 
 This is a test task for execution workflow.
+
+## Acceptance Criteria
+
+- [ ] Task is executed
+- [ ] Changes are committed
 `;
 
-    const taskPlanPath = 'plans/001-test-workflow/TASK-002-execution-test/plan.md';
+    const taskPlanPath = 'plans/epic::001-test-workflow/TASK-002-execution-test/plan.md';
+    console.log(`  Plan file path: ${taskPlanPath}`);
+
+    // Validate plan path format
+    if (!taskPlanPath.match(/^plans\/epic::\d+-[a-z0-9-]+\/TASK-\d+-[a-z0-9-]+\/plan\.md$/)) {
+      throw new Error(`Invalid plan path format: ${taskPlanPath}`);
+    }
+
     await createFile(
       gitlab,
       taskPlanPath,
       executionTaskPlanContent,
       taskBranch,
     );
+    console.log(`  ✓ Plan file created: ${taskPlanPath}`);
 
     console.log('\n[Execution] Creating task MR...');
     const taskMrIid = await createMr(
@@ -738,14 +735,21 @@ This is a test task for execution workflow.
       taskBranch,
       'main',
       'TASK-002: Execution Test Task',
-      `## Task
+      `## Task: TASK-002
+
+**Epic:** \`001-test-workflow\`
+**Branch:** \`${taskBranch}\`
 
 This is a test task for execution workflow.
 
-**Epic:** \`001-test-workflow\`
+### Checklist
+- [ ] Changes implemented
+- [ ] Tests passing
+- [ ] Ready for review
 `,
       ['epic::001-test-workflow', 'status::implementing'],
     );
+    console.log(`  ✓ Execution MR created: !${taskMrIid}`);
     createdMrIids.push(taskMrIid);
     results.execution.push({ name: 'Create task MR', passed: true });
 
@@ -754,6 +758,7 @@ This is a test task for execution workflow.
       name: 'Task MR state is opened',
       passed: taskMrData.state === 'opened',
     });
+    console.log(`  Task MR state: ${taskMrData.state}`);
 
     // ===========================================
     // WAIT FOR ALL PIPELINES IN PARALLEL
