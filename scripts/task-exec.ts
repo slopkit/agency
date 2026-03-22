@@ -157,43 +157,48 @@ async function runTaskExec() {
 
   const startDate = formatDate();
 
-  const taskDir = join(workDirectory, 'plans', taskFile.epicLabel, taskId);
-  await ensureDir(taskDir);
-
-  const execPath = join(taskDir, 'execution.md');
-
-  const execContent = await renderTemplateFile('files/task-execution-active.md', {
-    TASK_ID: taskId,
-    START_DATE: startDate,
-    CHANGES_MADE: result.response,
-    SESSION_ID: result.sessionId,
-    OPENCODE_URL: getOpenCodeConfig().serverUrl,
-    WORKSPACE_PATH: btoa(workDirectory),
-  });
-
-  await Deno.writeTextFile(execPath, execContent);
-  log(step, 'Wrote execution file', { path: execPath });
-
   if (workspace) {
     log(step, 'Pushing changes via clone service', { directory: workspace.directory, branch });
 
     await pushRemoteWorkspace(
       workspace,
-      `docs: update execution report for ${taskId}`,
+      `feat: implement ${taskId}`,
     );
 
-    const localExecPath = join(
-      projectDir,
-      'plans',
-      taskFile.epicLabel,
-      taskId,
-      'execution.md',
-    );
     const localTaskDir = join(projectDir, 'plans', taskFile.epicLabel, taskId);
     await ensureDir(localTaskDir);
-    await Deno.copyFile(execPath, localExecPath);
-    log(step, 'Copied execution file to local artifacts', { path: localExecPath });
+
+    const localExecPath = join(localTaskDir, 'execution.md');
+
+    const execContent = await renderTemplateFile('files/task-execution-active.md', {
+      TASK_ID: taskId,
+      START_DATE: startDate,
+      CHANGES_MADE: result.response,
+      SESSION_ID: result.sessionId,
+      OPENCODE_URL: getOpenCodeConfig().serverUrl,
+      WORKSPACE_PATH: btoa(workspace.directory),
+    });
+
+    await Deno.writeTextFile(localExecPath, execContent);
+    log(step, 'Wrote execution file locally', { path: localExecPath });
   } else {
+    const taskDir = join(workDirectory, 'plans', taskFile.epicLabel, taskId);
+    await ensureDir(taskDir);
+
+    const execPath = join(taskDir, 'execution.md');
+
+    const execContent = await renderTemplateFile('files/task-execution-active.md', {
+      TASK_ID: taskId,
+      START_DATE: startDate,
+      CHANGES_MADE: result.response,
+      SESSION_ID: result.sessionId,
+      OPENCODE_URL: getOpenCodeConfig().serverUrl,
+      WORKSPACE_PATH: btoa(workDirectory),
+    });
+
+    await Deno.writeTextFile(execPath, execContent);
+    log(step, 'Wrote execution file', { path: execPath });
+
     const relativeExecPath = join('plans', taskFile.epicLabel, taskId, 'execution.md');
     log(step, 'Committing execution report', { file: relativeExecPath });
 
