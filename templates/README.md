@@ -14,6 +14,7 @@ comments.
 | [`files/epic-description.md`](./files/epic-description.md)             | `scripts/epic-create.ts` | Creating a new epic file                          |
 | [`files/task-plan.md`](./files/task-plan.md)                           | `scripts/task-plan.ts`   | Creating or updating task plan                    |
 | [`files/task-plan-initial.md`](./files/task-plan-initial.md)           | `scripts/epic-merge.ts`  | Creating first task in epic                       |
+| [`files/planning-response.md`](./files/planning-response.md)           | `scripts/planning.ts`    | Planning workflow response                        |
 | [`files/task-execution-active.md`](./files/task-execution-active.md)   | `scripts/task-exec.ts`   | Task execution in progress                        |
 | [`files/task-execution-blocked.md`](./files/task-execution-blocked.md) | `scripts/task-exec.ts`   | Task execution blocked                            |
 
@@ -116,6 +117,27 @@ comments.
 **When:** Creating the first task in an epic (initial setup task).
 
 **Variables:** Same as [`files/task-plan.md`](./files/task-plan.md)
+
+---
+
+### [`files/planning-response.md`](./files/planning-response.md)
+
+**Used by:** `scripts/planning.ts`, `scripts/plan-update.ts`
+
+**When:** Creating the plan file from the AI planning agent response.
+
+**Variables:**
+
+| Variable             | Type   | Description                      |
+| -------------------- | ------ | -------------------------------- |
+| `TASK_ID`           | string | Task ID (e.g., `TASK-001`)     |
+| `TASK_TITLE`        | string | Task title                      |
+| `EPIC_LABEL`        | string | Parent epic label               |
+| `EPIC_SLUG`         | string | Epic slug without prefix        |
+| `TASK_DESCRIPTION`  | string | Original task description       |
+| `CREATED_DATE`      | string | Creation date (YYYY-MM-DD)      |
+| `PLANNING_RESPONSE` | string | AI agent's planning response    |
+| `SESSION_ID`        | string | Agent session ID                |
 
 ---
 

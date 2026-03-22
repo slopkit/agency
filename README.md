@@ -157,10 +157,30 @@ deno task brainstorm
 - When epic MR merges, tasks are created automatically
 - Each task gets a plan MR: `plan/TASK-001-task-name`
 
-### Phase 4: Task Planning
+### Phase 4: Task Planning (AI-Powered)
 
-- Agents refine task plans based on review comments
-- Blocked tasks post comments for human input
+The planning workflow is an interactive AI-powered process:
+
+1. **Start Planning**: Create a branch `plan/TASK-XXX-slug` with task description
+2. **Initial Status**: MR created without status label
+3. **AI Planning**: 
+   - Task marked as `status::pending`
+   - Original description copied to MR comment
+   - AI agent creates initial plan
+   - Plan posted to MR, status changes to `status::planning`
+4. **Interactive Refinement**:
+   - MR comments trigger agent to update plan
+   - Agent asks questions using `[QUESTION]` marker
+   - Plan file updated on branch
+5. **Completion**: When MR merged:
+   - Task status changes to `status::implementing`
+   - Task description replaced with plan
+   - Implementation phase triggered
+
+**Key Scripts:**
+- `scripts/planning.ts` - Main planning workflow
+- `scripts/plan-update.ts` - Update plan from MR comments
+- `scripts/plan-complete.ts` - Handle plan completion/merge
 
 ### Phase 5: Implementation
 
