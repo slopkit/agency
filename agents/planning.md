@@ -70,9 +70,11 @@ Provide your response as a complete markdown document:
 
 ## Questions
 
-[Any clarifications needed before implementation - use [QUESTION] marker]
+[Any clarifications needed before implementation - use [QUESTION] marker for each]
 
-[QUESTION] [Your question here]
+[QUESTION] [First question]
+[QUESTION] [Second question]
+[QUESTION] [Third question]
 
 ## Risks & Assumptions
 
@@ -86,7 +88,8 @@ Provide your response as a complete markdown document:
 - Focus on problems, not solutions
 - Make the execution checklist actionable but implementation-agnostic
 - Be specific about what needs to be researched (Interest Areas)
-- If you need clarification, ask ONE question at a time using [QUESTION]
+- You MAY ask multiple questions - use [QUESTION] marker for each one
+- All questions will be collected and sent together to the user
 
 {{#if GLOBAL_PROMPT}}
 

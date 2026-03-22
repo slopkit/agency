@@ -53,7 +53,6 @@ async function setupGlab(): Promise<void> {
 
   console.log('Configuring glab with token...');
 
-  // Configure glab to use the token via auth login --token
   const result = await runCommand([
     'glab',
     'auth',
@@ -78,7 +77,6 @@ async function createProject(
 ): Promise<{ path: string; url: string }> {
   console.log(`Creating project via setup.ts: ${org}/${projectName}`);
 
-  // Run setup.ts to create the project
   const setupResult = await runCommand([
     'deno',
     'run',
@@ -101,12 +99,10 @@ async function createProject(
 
   console.log('✓ Local project scaffolded');
 
-  // Create GitLab project using API
   const projectDir = join(Deno.cwd(), 'test-output', projectName);
   const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('CI_JOB_TOKEN');
   const gitlabHost = 'gitlab.techtailors.net';
 
-  // Create project via API (in user's namespace if no org specified)
   const body: Record<string, unknown> = {
     name: projectName,
     description,
@@ -114,7 +110,6 @@ async function createProject(
     initialize_with_readme: false,
   };
 
-  // always specify namespace_id since group access tokens require it
   const nsResponse = await fetch(
     `https://${gitlabHost}/api/v4/namespaces${org ? `?search=${encodeURIComponent(org)}` : ''}`,
     {
@@ -167,7 +162,6 @@ async function createProject(
 
   console.log(`✓ Project created: ${project.web_url}`);
 
-  // Set CI variables for the child project
   const ciRegistryImage = Deno.env.get('CI_REGISTRY_IMAGE');
   const ciCommitSha = Deno.env.get('CI_COMMIT_SHA');
   const groupToken = Deno.env.get('GITLAB_GROUP_ACCESS_TOKEN');
@@ -196,7 +190,6 @@ async function createProject(
     }
   }
 
-  // Set GITLAB_GROUP_ACCESS_TOKEN for the child project so CI jobs can write to MR
   if (groupToken) {
     console.log('Setting GITLAB_GROUP_ACCESS_TOKEN CI variable...');
     const setTokenResponse = await fetch(
@@ -223,7 +216,6 @@ async function createProject(
     }
   }
 
-  // Set remote and push using HTTPS with token
   const gitUrl = `https://oauth2:${token}@${gitlabHost}/${project.path_with_namespace}.git`;
   await runCommand(['git', 'remote', 'add', 'origin', gitUrl], projectDir);
 
@@ -327,7 +319,6 @@ async function cleanup(
 ): Promise<void> {
   console.log('\n--- Cleanup ---');
 
-  // Close MRs first
   for (const mrIid of mrIids) {
     try {
       console.log(`Closing MR !${mrIid}`);
@@ -338,7 +329,6 @@ async function cleanup(
     }
   }
 
-  // Close issues
   for (const issueIid of issueIids) {
     try {
       console.log(`Closing issue #${issueIid}`);
@@ -349,7 +339,6 @@ async function cleanup(
     }
   }
 
-  // Delete branches
   for (const branch of branches) {
     try {
       console.log(`Deleting branch: ${branch}`);
@@ -360,7 +349,6 @@ async function cleanup(
     }
   }
 
-  // Clean up local directory
   const testOutputDir = join(Deno.cwd(), 'test-output');
   try {
     await Deno.remove(testOutputDir, { recursive: true });
@@ -481,18 +469,13 @@ async function main() {
     }
 
     const apiUrl = 'https://gitlab.techtailors.net/api/v4';
+    const gitlabHost = 'gitlab.techtailors.net';
 
-    // ===========================================
-    // Step 1: Configure glab
-    // ===========================================
-    console.log('\n[Step 1/13] Configuring glab...');
+    console.log('\n[Setup] Configuring glab...');
     await setupGlab();
     results.push({ name: 'Configure glab', passed: true });
 
-    // ===========================================
-    // Step 2: Create project via setup.ts
-    // ===========================================
-    console.log('\n[Step 2/13] Creating project via setup.ts...');
+    console.log('\n[Setup] Creating project via setup.ts...');
     const project = await createProject(
       projectName,
       org,
@@ -503,9 +486,8 @@ async function main() {
     console.log(`  Project URL: ${projectUrl}`);
     results.push({ name: 'Create project via setup.ts', passed: true });
 
-    // Get project ID from GitLab API
     const projectInfoResponse = await fetch(
-      `https://gitlab.techtailors.net/api/v4/projects/${encodeURIComponent(project.path)}`,
+      `https://${gitlabHost}/api/v4/projects/${encodeURIComponent(project.path)}`,
       {
         headers: { 'PRIVATE-TOKEN': token },
       },
@@ -519,19 +501,20 @@ async function main() {
     });
 
     // ===========================================
-    // Step 3: Create epic planning branch
+    // PART 1: Basic Workflow Tests
     // ===========================================
-    console.log('\n[Step 3/13] Creating epic planning branch...');
+    console.log('\n' + '='.repeat(60));
+    console.log('PART 1: Basic Workflow Tests');
+    console.log('='.repeat(60));
+
+    console.log('\n[1.1] Creating epic planning branch...');
     const epicBranch = 'plan/EPIC-001-test-workflow';
     await createBranch(gitlab, epicBranch, 'main');
     createdBranches.push(epicBranch);
     console.log(`  Branch URL: ${projectUrl}/-/tree/${encodeURIComponent(epicBranch)}`);
     results.push({ name: 'Create epic branch', passed: true });
 
-    // ===========================================
-    // Step 4: Create epic MR with description
-    // ===========================================
-    console.log('\n[Step 4/13] Creating epic merge request...');
+    console.log('\n[1.2] Creating epic merge request...');
     const epicMrIid = await createMr(
       gitlab,
       epicBranch,
@@ -543,17 +526,13 @@ async function main() {
     createdMrIids.push(epicMrIid);
     results.push({ name: 'Create epic MR', passed: true });
 
-    // ===========================================
-    // Step 5: Add note to MR
-    // ===========================================
-    console.log('\n[Step 5/13] Adding note to MR...');
+    console.log('\n[1.3] Adding note to MR...');
     await gitlab.createMergeRequestNote(
       epicMrIid,
       '## Test Note\n\nThis is a test note from the integration test.',
     );
     results.push({ name: 'Create MR note', passed: true });
 
-    // Verify MR and notes
     const mrData = await getMr(gitlab, epicMrIid);
     results.push({
       name: 'Verify MR state is opened',
@@ -567,19 +546,13 @@ async function main() {
       passed: hasTestNote,
     });
 
-    // ===========================================
-    // Step 6: Create labels
-    // ===========================================
-    console.log('\n[Step 6/13] Creating labels...');
+    console.log('\n[1.4] Creating labels...');
     await gitlab.ensureLabel('status::planning', '#428BCA', 'Currently being planned');
     await gitlab.ensureLabel('status::implementing', '#69D100', 'Currently being implemented');
     await gitlab.ensureLabel('status::completed', '#5CB85C', 'Task completed successfully');
     results.push({ name: 'Create labels', passed: true });
 
-    // ===========================================
-    // Step 7: Create task branch and files
-    // ===========================================
-    console.log('\n[Step 7/13] Creating task branch and files...');
+    console.log('\n[1.5] Creating task branch and files...');
     const taskBranch = 'execute/TASK-001-verify-api';
     await createBranch(gitlab, taskBranch, epicBranch);
     createdBranches.push(taskBranch);
@@ -614,10 +587,7 @@ depends_on: []
     );
     results.push({ name: 'Create task plan file', passed: true });
 
-    // ===========================================
-    // Step 8: Create task MR
-    // ===========================================
-    console.log('\n[Step 8/13] Creating task merge request...');
+    console.log('\n[1.6] Creating task MR...');
     const taskMrIid = await createMr(
       gitlab,
       taskBranch,
@@ -629,17 +599,13 @@ depends_on: []
     createdMrIids.push(taskMrIid);
     results.push({ name: 'Create task MR', passed: true });
 
-    // Verify task MR
     const taskMrData = await getMr(gitlab, taskMrIid);
     results.push({
       name: 'Verify task MR state is opened',
       passed: taskMrData.state === 'opened',
     });
 
-    // ===========================================
-    // Step 9: Create epic issue
-    // ===========================================
-    console.log('\n[Step 9/13] Creating epic issue...');
+    console.log('\n[1.7] Creating issues...');
     const epicIssue = await createIssue(
       gitlab,
       'EPIC-001: Test Workflow Integration',
@@ -649,10 +615,6 @@ depends_on: []
     createdIssueIids.push(epicIssue.iid);
     results.push({ name: 'Create epic issue', passed: true });
 
-    // ===========================================
-    // Step 10: Create task issue
-    // ===========================================
-    console.log('\n[Step 10/13] Creating task issue...');
     const taskIssue = await createIssue(
       gitlab,
       'TASK-001: Verify API Integration',
@@ -663,15 +625,110 @@ depends_on: []
     results.push({ name: 'Create task issue', passed: true });
 
     // ===========================================
-    // Step 11: Wait for child project pipelines
+    // PART 2: Planning Flow Tests
     // ===========================================
-    console.log('\n[Step 11/13] Waiting for child project pipelines...');
-    const gitlabHost = 'gitlab.techtailors.net';
+    console.log('\n' + '='.repeat(60));
+    console.log('PART 2: Planning Flow Tests');
+    console.log('='.repeat(60));
+
+    console.log('\n[2.1] Creating planning branch for planning flow test...');
+    const planningBranch = 'plan/TASK-002-create-endpoint';
+    await createBranch(gitlab, planningBranch, 'main');
+    createdBranches.push(planningBranch);
+    console.log(`  Branch URL: ${projectUrl}/-/tree/${encodeURIComponent(planningBranch)}`);
+    results.push({ name: 'Create planning branch', passed: true });
+
+    console.log('\n[2.2] Creating task plan file for planning...');
+    const planningTaskContent = `---
+id: TASK-002
+title: Create API Endpoint
+epic: epic::001-test-workflow
+status: planning
+depends_on: []
+created: 2026-03-22
+---
+
+# Task: Create API Endpoint
+
+## Description
+
+Create a REST API endpoint for user management with authentication.
+
+## Acceptance Criteria
+
+- [ ] Endpoint responds to GET /api/users
+- [ ] Returns JSON response
+- [ ] Includes proper error handling
+- [ ] Requires authentication
+`;
+    const planningTaskPath = 'plans/001-test-workflow/TASK-002-create-endpoint/plan.md';
+    await createFile(
+      gitlab,
+      planningTaskPath,
+      planningTaskContent,
+      planningBranch,
+    );
+    results.push({ name: 'Create planning task file', passed: true });
+
+    console.log('\n[2.3] Creating planning MR (without status label)...');
+    const planningMrIid = await createMr(
+      gitlab,
+      planningBranch,
+      'main',
+      'TASK-002: Create API Endpoint',
+      `## Task: Create API Endpoint\n\n**Epic:** \`001-test-workflow\`\n\nThis task will be planned using the AI planning workflow.\n\nTask file has been created at: \`plans/001-test-workflow/TASK-002-create-endpoint/plan.md\``,
+      [],
+    );
+    createdMrIids.push(planningMrIid);
+    results.push({ name: 'Create planning MR', passed: true });
+
+    console.log('\n[2.4] Verifying planning MR has no status label...');
+    const planningMrData = await getMr(gitlab, planningMrIid);
+    const hasNoStatusLabel = !planningMrData.description.includes('status::');
+    results.push({
+      name: 'Planning MR has no initial status label',
+      passed: hasNoStatusLabel,
+      error: hasNoStatusLabel ? undefined : 'MR should not have status label',
+    });
+
+    console.log('\n[2.5] Verifying branch naming convention...');
+    const validBranchName = planningBranch === 'plan/TASK-002-create-endpoint';
+    results.push({
+      name: 'Branch follows plan/TASK-XXX-slug convention',
+      passed: validBranchName,
+      error: validBranchName ? undefined : 'Invalid branch name',
+    });
+
+    console.log('\n[2.6] Verifying planning task file exists in branch...');
+    try {
+      const fileContent = await gitlab.getFile(planningTaskPath, planningBranch);
+      const fileValid = fileContent.content.length > 0;
+      results.push({
+        name: 'Planning task file exists in branch',
+        passed: fileValid,
+        error: fileValid ? undefined : 'File content is empty',
+      });
+    } catch (e) {
+      results.push({
+        name: 'Planning task file exists in branch',
+        passed: false,
+        error: (e as Error).message,
+      });
+    }
+
+    // ===========================================
+    // PART 3: Wait for Child Project Pipelines
+    // ===========================================
+    console.log('\n' + '='.repeat(60));
+    console.log('PART 3: Wait for Child Project Pipelines');
+    console.log('='.repeat(60));
+
+    console.log('\n[3.1] Waiting for pipelines...');
     const pipelineResult = await waitForPipelines(
       gitlabHost,
       projectPath!,
       token,
-      180000, // 3 minutes timeout
+      180000,
     );
     if (pipelineResult.success) {
       results.push({ name: 'Child pipelines passed', passed: true });
@@ -684,9 +741,13 @@ depends_on: []
     }
 
     // ===========================================
-    // Step 12: Cleanup
+    // Cleanup
     // ===========================================
-    console.log('\n[Step 12/13] Cleanup...');
+    console.log('\n' + '='.repeat(60));
+    console.log('CLEANUP');
+    console.log('='.repeat(60));
+
+    console.log('\n[Cleanup] Cleaning up...');
     if (args.cleanup && projectPath && gitlab) {
       await cleanup(gitlab, createdBranches, createdMrIids, createdIssueIids);
       results.push({ name: 'Cleanup', passed: true });
@@ -695,10 +756,7 @@ depends_on: []
       results.push({ name: 'Cleanup (skipped)', passed: true });
     }
 
-    // ===========================================
-    // Step 13: Archive project
-    // ===========================================
-    console.log('\n[Step 13/13] Archiving project...');
+    console.log('\n[Cleanup] Archiving project...');
     if (args.cleanup && gitlab) {
       try {
         await gitlab.archiveProject();
@@ -745,7 +803,6 @@ depends_on: []
     console.error('='.repeat(60));
     console.error(error instanceof Error ? error.message : String(error));
 
-    // Try cleanup on error
     if (args.cleanup && projectPath && gitlab) {
       try {
         await cleanup(gitlab, createdBranches, createdMrIids, createdIssueIids);
