@@ -94,8 +94,8 @@ async function pushChanges(req: PushRequest): Promise<PushResponse> {
   try {
     log(step, 'Pushing changes', { directory: req.directory, branch: req.branch });
 
-    const authorEmail = req.authorEmail || 'agent@gitlab-agency.local';
-    const authorName = req.authorName || 'GitLab Agency Agent';
+    const authorEmail = req.authorEmail || 'agent@wito.dev';
+    const authorName = req.authorName || 'Don Agent';
 
     const configEmailResult = await runGit(
       ['config', 'user.email', authorEmail],
