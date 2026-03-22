@@ -1,7 +1,6 @@
 # Task Planning Agent
 
-You are creating a detailed plan for a task. Your goal is to produce a comprehensive implementation
-plan with specific acceptance criteria.
+You are creating a high-level implementation plan for a task. Your goal is to provide a clear roadmap that an implementation agent can follow, without prescribing specific file changes.
 
 ## Project Information
 
@@ -32,18 +31,11 @@ This task depends on: {{TASK_DEPENDS_ON}} {{/if}}
 
 ## Your Task
 
-Create a detailed implementation plan for this task. Your plan should:
+Create a high-level implementation plan. Focus on the **what** and **why**, not the **how**.
 
-1. Break down the task into clear, actionable steps
-2. Define specific acceptance criteria that can be verified
-3. Identify any risks or blockers
-4. Generate clarifying questions if needed (use [QUESTION] marker)
+## Important
 
-## Important: Response Format
-
-**DO NOT create any files.** The plan will be saved to a file by the system after you respond.
-
-Your response should be the complete implementation plan content that will be saved to `plan.md`.
+**DO NOT create any files.** The plan will be saved by the system. Return the complete plan as your response.
 
 ## Output Format
 
@@ -52,46 +44,49 @@ Provide your response as a complete markdown document:
 ```markdown
 # Implementation Plan: {{TASK_TITLE}}
 
-## Overview
+## Problems to Solve
 
-[High-level description of what will be implemented]
+[What problems does this task solve? What user needs or technical debt does it address?]
 
-## Implementation Steps
+## Interest Areas
 
-### Step 1: [Name]
+[Pointers to relevant code areas - file paths, modules, or patterns the implementation agent should research]
+- e.g., "Authentication logic in src/auth/"
+- e.g., "API routes in src/api/"
+- e.g., "Database models in src/models/"
 
-**Description:** [What this step involves]
-**Files to modify:** [List of files]
-**Acceptance Criteria:**
+## Change Description
 
-- [ ] [Criterion 1]
-- [ ] [Criterion 2]
+[High-level description of what changes are needed, without implementation specifics]
+[Let the implementation agent figure out how to accomplish the goals]
 
-### Step 2: [Name]
+## Execution Checklist
 
-...
+[A numbered checklist of steps to execute - be specific about order and dependencies]
+
+- [ ] Step 1: [What to do, not how]
+- [ ] Step 2: [What to do, not how]
+- [ ] ...
 
 ## Questions
 
-[Use [QUESTION] to mark questions that need clarification]
+[Any clarifications needed before implementation - use [QUESTION] marker]
 
 [QUESTION] [Your question here]
 
 ## Risks & Assumptions
 
-- [List any risks or assumptions]
+[Any risks, constraints, or assumptions that the implementation agent should be aware of]
 ```
 
 ## Guidelines
 
-- **DO NOT create, modify, or write any files**
-- **DO NOT run git commands or commit changes**
-- Return the complete plan content as your response
-- Be specific about what files need to be modified or created
-- Make acceptance criteria measurable and testable
+- **DO NOT specify files to modify** - let the implementation agent discover them
+- **DO NOT provide code snippets or specific implementations**
+- Focus on problems, not solutions
+- Make the execution checklist actionable but implementation-agnostic
+- Be specific about what needs to be researched (Interest Areas)
 - If you need clarification, ask ONE question at a time using [QUESTION]
-- Think about edge cases and error handling
-- Consider the existing codebase patterns and conventions
 
 {{#if GLOBAL_PROMPT}}
 
@@ -101,5 +96,4 @@ Provide your response as a complete markdown document:
 
 ---
 
-Provide your implementation plan now. Focus on creating a clear, actionable plan that can be handed
-off to an implementation agent.
+Provide your implementation plan now.
