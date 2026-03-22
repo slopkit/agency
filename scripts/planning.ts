@@ -3,7 +3,7 @@
 import { parse } from '@std/flags';
 import { join } from '@std/path';
 import { ensureDir } from '@std/fs';
-import { buildPrompt, loadTaskFile, serializeFrontmatter } from '../src/prompts.ts';
+import { buildPrompt, loadTaskFile } from '../src/prompts.ts';
 import { getBranchName, getMergeRequestIid, getProjectDir, loadConfig } from '../src/config.ts';
 import { createGitLabClient } from '../src/gitlab.ts';
 import { parseBranchName } from '../src/types.ts';

@@ -3,7 +3,7 @@
 import { parse } from '@std/flags';
 import { join } from '@std/path';
 import { ensureDir } from '@std/fs';
-import { loadTaskFile, parseFrontmatter, serializeFrontmatter } from '../src/prompts.ts';
+import { loadTaskFile, serializeFrontmatter } from '../src/prompts.ts';
 import { getBranchName, getMergeRequestIid, getProjectDir } from '../src/config.ts';
 import { createGitLabClient } from '../src/gitlab.ts';
 import { parseBranchName } from '../src/types.ts';
@@ -38,13 +38,9 @@ async function runPlanComplete() {
   const taskFile = await loadTaskFile(taskId);
   const taskTitle = (taskFile.frontmatter.title as string) || taskId;
   const taskDescription = taskFile.content;
-  const taskDependsOn = (taskFile.frontmatter.depends_on as string[]) || [];
   const epicLabel = taskFile.epicLabel;
 
   const mr = await gitlab.getMergeRequestChanges(mrIid);
-  const planContent = mr.changes ? (mr.changes as { plans?: string }).plans : null;
-
-  const planPath = join(projectDir, 'plans', epicLabel, taskId, 'plan.md');
   let planMarkdown = '';
 
   try {
@@ -58,7 +54,7 @@ async function runPlanComplete() {
   }
 
   const planSection = extractPlanSection(planMarkdown);
-  const newDescription = buildTaskDescription(taskId, taskTitle, planSection);
+  const newDescription = buildTaskDescription(taskTitle, planSection);
 
   const updatedFrontmatter = {
     ...taskFile.frontmatter,
@@ -110,7 +106,7 @@ function extractPlanSection(markdown: string): string {
   return lines.slice(startIndex).join('\n').trim();
 }
 
-function buildTaskDescription(taskId: string, taskTitle: string, planContent: string): string {
+function buildTaskDescription(taskTitle: string, planContent: string): string {
   return `# Task: ${taskTitle}
 
 ${planContent}
