@@ -94,6 +94,22 @@ async function pushChanges(req: PushRequest): Promise<PushResponse> {
   try {
     log(step, 'Pushing changes', { directory: req.directory, branch: req.branch });
 
+    const configEmailResult = await runGit(
+      ['config', 'user.email', 'agent@gitlab-agency.local'],
+      req.directory,
+    );
+    if (!configEmailResult.success) {
+      throw new Error(`Git config email failed: ${configEmailResult.error}`);
+    }
+
+    const configNameResult = await runGit(
+      ['config', 'user.name', 'GitLab Agency Agent'],
+      req.directory,
+    );
+    if (!configNameResult.success) {
+      throw new Error(`Git config name failed: ${configNameResult.error}`);
+    }
+
     const addResult = await runGit(['add', '-A'], req.directory);
     if (!addResult.success) {
       throw new Error(`Git add failed: ${addResult.error}`);
