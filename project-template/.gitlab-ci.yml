@@ -103,6 +103,21 @@ epic-merge:
       - artifacts/*.json
     expire_in: 30 days
 
+epic-create-tasks:
+  extends: [.default_config]
+  stage: epic
+  script:
+    - ${GITLAB_AGENCY_DIR}/scripts/epic-create-tasks.ts
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - plans/**/EPIC-*.md
+  artifacts:
+    paths:
+      - plans/
+      - artifacts/*.json
+    expire_in: 30 days
+
 task-plan:
   extends: [.default_config]
   stage: task-plan
