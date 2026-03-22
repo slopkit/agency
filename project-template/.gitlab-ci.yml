@@ -109,7 +109,6 @@ epic-create-tasks:
   stage: epic-tasks
   script:
     - ${GITLAB_AGENCY_DIR}/scripts/epic-create-tasks.ts
-  needs: ["epic-merge"]
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
