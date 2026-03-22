@@ -547,10 +547,23 @@ This is an integration test for the gitlab-agency workflow.
     console.log('='.repeat(60));
 
     console.log('\n[Planning] Accepting epic MR to trigger planning workflow...');
-    await gitlab.acceptMergeRequest(epicMrIid, {
-      mergeWhenPipelineSucceeds: false,
-      shouldRemoveSourceBranch: false,
-    });
+    try {
+      await gitlab.acceptMergeRequest(epicMrIid, {
+        mergeWhenPipelineSucceeds: false,
+        shouldRemoveSourceBranch: false,
+      });
+    } catch {
+      // Fall back to glab CLI if API merge fails
+      await runCommand([
+        'glab',
+        'mr',
+        'merge',
+        String(epicMrIid),
+        '--repo',
+        projectPath,
+        '--yes',
+      ]);
+    }
     console.log(`✓ Epic MR !${epicMrIid} accepted`);
 
     results.planning.push({ name: 'Epic MR accepted', passed: true });
