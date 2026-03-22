@@ -14,6 +14,7 @@ stages:
   - sync
   - brainstorm
   - epic
+  - epic-tasks
   - task-plan
   - task-exec
 
@@ -105,9 +106,10 @@ epic-merge:
 
 epic-create-tasks:
   extends: [.default_config]
-  stage: epic
+  stage: epic-tasks
   script:
     - ${GITLAB_AGENCY_DIR}/scripts/epic-create-tasks.ts
+  needs: ["epic-merge"]
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
