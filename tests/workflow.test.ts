@@ -395,9 +395,18 @@ async function waitForPipelines(
       p.status === 'running' || p.status === 'pending' || p.status === 'created'
     );
 
+    // Also check if there are any non-manual, non-skipped, non-success pipelines
+    // Manual jobs are expected (like brainstorm) and shouldn't block completion
+    const blocking = pipelines.filter((p) =>
+      p.status === 'running' || p.status === 'pending' || p.status === 'created' ||
+      p.status === 'failed'
+    );
+
     if (running.length === 0) {
       const failed = pipelines.filter((p) => p.status === 'failed');
-      const success = pipelines.filter((p) => p.status === 'success');
+      const success = pipelines.filter((p) =>
+        p.status === 'success' || p.status === 'manual' || p.status === 'skipped'
+      );
 
       console.log(`  Pipelines completed: ${success.length} successful, ${failed.length} failed`);
 
@@ -710,8 +719,20 @@ This is a test task for execution workflow.
 
     if (args.cleanup && gitlab) {
       try {
-        await gitlab.archiveProject();
-        console.log('✓ Project archived');
+        // Check if project is already archived before trying to archive
+        const projectResponse = await fetch(
+          `https://${gitlabHost}/api/v4/projects/${projectInfo.id}`,
+          { headers: { 'PRIVATE-TOKEN': token } },
+        );
+        if (projectResponse.ok) {
+          const projectData = await projectResponse.json() as { archived: boolean };
+          if (!projectData.archived) {
+            await gitlab.archiveProject();
+            console.log('✓ Project archived');
+          } else {
+            console.log('  Project already archived');
+          }
+        }
       } catch (e) {
         console.log(`  Warning: Could not archive project: ${(e as Error).message}`);
       }
