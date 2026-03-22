@@ -13,15 +13,15 @@ You are implementing a task based on its plan.
 - **Title:** {{TASK_TITLE}}
 - **Epic:** {{TASK_EPIC}}
 
-## Description
-
-{{TASK_DESCRIPTION}}
-
 {{#if TASK_PLAN}}
 
 ## Task Plan
 
-{{TASK_PLAN}} {{/if}}
+{{TASK_PLAN}} {{else}}
+
+## Description
+
+{{TASK_DESCRIPTION}} {{/if}}
 
 {{#if TASK_DEPENDS_ON}}
 
