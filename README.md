@@ -148,7 +148,7 @@ deno task brainstorm
 ### Phase 2: Epic Planning
 
 - Create branch: `plan/EPIC-001-feature-name`
-- Add `plans/epic::001-feature-name/EPIC-001-feature-name.md`
+- Add `plans/001-feature-name/EPIC-001-feature-name.md`
 - Create merge request
 - Agent refines epic based on comments
 

@@ -18,7 +18,7 @@ async function syncFilesToIssues() {
   for await (const epicEntry of Deno.readDir(plansDir)) {
     if (!epicEntry.isDirectory) continue;
 
-    if (epicEntry.name.startsWith('epic::')) {
+    if (epicEntry.name.match(/^\d{3}-/)) {
       await syncEpicDirectory(gitlab, join(plansDir, epicEntry.name), epicEntry.name);
     }
   }

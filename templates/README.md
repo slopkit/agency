@@ -77,7 +77,7 @@ comments.
 | ------------------ | ------ | -------------------------------------- |
 | `EPIC_ID`          | string | Epic ID (e.g., `EPIC-001`)             |
 | `EPIC_TITLE`       | string | Epic title                             |
-| `EPIC_LABEL`       | string | Epic label (e.g., `epic::001-feature`) |
+| `EPIC_LABEL`       | string | GitLab label (e.g., `epic::001-feature`) |
 | `EPIC_DESCRIPTION` | string | Epic description                       |
 | `EPIC_DEPENDS_ON`  | string | Comma-separated dependencies           |
 | `EPIC_TASKS`       | string | Comma-separated task IDs               |

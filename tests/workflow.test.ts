@@ -600,7 +600,7 @@ depends_on: []
 1. This is a test task
 2. Do nothing, simply write "Hello, world"
 `;
-    const taskPlanPath = 'plans/epic::001-test-workflow/TASK-001-verify-api/plan.md';
+    const taskPlanPath = 'plans/001-test-workflow/TASK-001-verify-api/plan.md';
     await createFile(
       gitlab,
       taskPlanPath,

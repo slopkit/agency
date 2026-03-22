@@ -43,7 +43,8 @@ async function runEpicCreate() {
     : extractSlugFromBranch(mr.source_branch);
 
   const epicLabel = formatEpicLabel(epicNumber, epicSlug);
-  const epicDir = join(plansDir, epicLabel);
+  const epicDirName = epicLabel.replace(/^epic::/, '');
+  const epicDir = join(plansDir, epicDirName);
 
   await ensureDir(epicDir);
 

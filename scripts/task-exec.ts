@@ -99,7 +99,7 @@ async function runTaskExec() {
     task: {
       id: taskId,
       title: taskTitle,
-      epic: taskFile.epicLabel.replace(/^epic::/, ''),
+      epic: taskFile.epicLabel.replace(/^epic\//, ''),
       description: taskDescription,
       plan: planContent,
       depends_on: taskDependsOn,

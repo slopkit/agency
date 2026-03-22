@@ -76,7 +76,8 @@ async function createFirstTask(
 
   console.log(`Creating branch: ${branchName}`);
 
-  const taskDir = join(projectDir, 'plans', epicLabel, taskId);
+  const epicDirName = epicLabel.replace(/^epic::/, '');
+  const taskDir = join(projectDir, 'plans', epicDirName, taskId);
   await ensureDir(taskDir);
 
   const prompt = await buildPrompt('task-create', {
@@ -140,7 +141,7 @@ async function createFirstTask(
   await gitlab.createBranch(branchName, 'master');
 
   await gitlab.createFile(
-    `plans/${epicLabel}/${taskId}/plan.md`,
+    `plans/${epicDirName}/${taskId}/plan.md`,
     planContent,
     {
       message: `Create task ${taskId}: Initial Setup`,

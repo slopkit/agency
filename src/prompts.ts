@@ -179,7 +179,7 @@ export async function loadTaskFile(
   const plansDir = join(projectDir, 'plans');
 
   for await (const epicEntry of Deno.readDir(plansDir)) {
-    if (!epicEntry.isDirectory || !epicEntry.name.startsWith('epic::')) continue;
+    if (!epicEntry.isDirectory || !epicEntry.name.match(/^\d{3}-/)) continue;
 
     const epicDir = join(plansDir, epicEntry.name);
 

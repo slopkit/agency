@@ -48,7 +48,7 @@ After discussion, output:
 
 ### Epic 1: [Name]
 
-**Label:** epic::001-[slug] **Description:** [What this epic accomplishes]
+**Label:** `epic::001-[slug]` **Description:** [What this epic accomplishes]
 
 Tasks:
 

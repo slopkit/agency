@@ -32,7 +32,7 @@ Configure these in **Settings > CI/CD > Variables**:
 plans/
 ├── brainstorm.md          # Brainstorming transcript
 ├── summary.md             # Project summary
-└── epic::XXX-slug/        # Epic directory
+└── XXX-slug/            # Epic directory
     ├── EPIC-XXX-slug.md   # Epic description
     └── TASK-XXX-slug/     # Task directory
         ├── plan.md        # Task plan

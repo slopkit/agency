@@ -8,7 +8,7 @@ This directory contains all planning artifacts for the project.
 plans/
 ├── brainstorm.md          # Full brainstorming session transcript
 ├── summary.md             # Brainstorming summary
-└── {epic-label}/          # Epic-specific directory (e.g., epic::001-feature-setup)
+└── {epic-label}/          # Epic-specific directory (e.g., 001-feature-setup)
     ├── EPIC-{num}-{desc}.md    # Epic description
     └── TASK-{num}-{desc}/      # Task directory
         ├── plan.md             # Task plan (frontier stage)
