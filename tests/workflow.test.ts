@@ -543,7 +543,13 @@ This is an integration test for the gitlab-agency workflow.
 
 ## Tasks
 
-- TASK-001: Create API Endpoint - Create a REST API endpoint
+The following tasks must be created when this epic is merged:
+
+- TASK-001-create-api-endpoint: Create a REST API endpoint for the application
+
+## Instructions
+
+When merging this epic, automatically create planning branches and merge requests for each task listed above. Do not ask questions - proceed directly with task creation.
 `;
     await createFile(
       gitlab,
