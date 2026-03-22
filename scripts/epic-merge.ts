@@ -15,12 +15,7 @@ import { ensureDir } from '@std/fs';
 import { loadEpicFile } from '../src/prompts.ts';
 import { getMergeRequestIid, getProjectDir, loadConfig } from '../src/config.ts';
 import { createGitLabClient } from '../src/gitlab.ts';
-import {
-  formatEpicLabel,
-  formatTaskId,
-  generateBranchName,
-  parseBranchName,
-} from '../src/types.ts';
+import { formatEpicLabel, generateBranchName, parseBranchName } from '../src/types.ts';
 
 const args = parse(Deno.args, {
   string: ['mr-iid', 'epic-label'],
@@ -28,7 +23,7 @@ const args = parse(Deno.args, {
 });
 
 async function runEpicMerge() {
-  const config = await loadConfig();
+  const _config = await loadConfig();
   const gitlab = createGitLabClient();
   const projectDir = getProjectDir();
 
