@@ -1,6 +1,7 @@
 import { join } from '@std/path';
 import { exists } from '@std/fs';
 import { getGitLabAgencyDir, getProjectDir, loadConfig } from './config.ts';
+import { renderTemplate } from './templates.ts';
 
 export interface PromptContext {
   projectName: string;
@@ -100,47 +101,34 @@ export async function buildPrompt(
 }
 
 function interpolatePrompt(template: string, context: PromptContext): string {
-  let result = template;
-
-  result = result.replace(/\{\{PROJECT_NAME\}\}/g, context.projectName || '');
-  result = result.replace(/\{\{PROJECT_DESCRIPTION\}\}/g, context.projectDescription || '');
-  result = result.replace(/\{\{GLOBAL_PROMPT\}\}/g, context.globalPrompt || '');
-
-  if (context.epic) {
-    result = result.replace(/\{\{EPIC_ID\}\}/g, context.epic.id);
-    result = result.replace(/\{\{EPIC_TITLE\}\}/g, context.epic.title);
-    result = result.replace(/\{\{EPIC_LABEL\}\}/g, context.epic.label);
-    result = result.replace(/\{\{EPIC_DESCRIPTION\}\}/g, context.epic.description);
-    result = result.replace(/\{\{EPIC_TASKS\}\}/g, context.epic.tasks.join(', '));
-  }
-
-  if (context.task) {
-    result = result.replace(/\{\{TASK_ID\}\}/g, context.task.id);
-    result = result.replace(/\{\{TASK_TITLE\}\}/g, context.task.title);
-    result = result.replace(/\{\{TASK_EPIC\}\}/g, context.task.epic);
-    result = result.replace(/\{\{TASK_DESCRIPTION\}\}/g, context.task.description);
-    result = result.replace(/\{\{TASK_PLAN\}\}/g, context.task.plan || '');
-    result = result.replace(/\{\{TASK_DEPENDS_ON\}\}/g, context.task.depends_on.join(', '));
-  }
+  const data: Record<string, unknown> = {
+    PROJECT_NAME: context.projectName || '',
+    PROJECT_DESCRIPTION: context.projectDescription || '',
+    GLOBAL_PROMPT: context.globalPrompt || '',
+    TASK_ID: context.task?.id || '',
+    TASK_TITLE: context.task?.title || '',
+    TASK_EPIC: context.task?.epic || '',
+    TASK_DESCRIPTION: context.task?.description || '',
+    TASK_PLAN: context.task?.plan || '',
+    TASK_DEPENDS_ON: context.task?.depends_on?.join(', ') || '',
+    EPIC_ID: context.epic?.id || '',
+    EPIC_TITLE: context.epic?.title || '',
+    EPIC_LABEL: context.epic?.label || '',
+    EPIC_DESCRIPTION: context.epic?.description || '',
+    EPIC_TASKS: context.epic?.tasks?.join(', ') || '',
+    COMMENT: context.comment || '',
+    SESSION_CONTEXT: context.sessionContext || '',
+  };
 
   if (context.previousTasks && context.previousTasks.length > 0) {
-    const previousTasksStr = context.previousTasks
+    data.PREVIOUS_TASKS = context.previousTasks
       .map((t) => `- **${t.id}**: ${t.summary} (${t.status})`)
       .join('\n');
-    result = result.replace(/\{\{PREVIOUS_TASKS\}\}/g, previousTasksStr);
   } else {
-    result = result.replace(/\{\{PREVIOUS_TASKS\}\}/g, 'No previous tasks in this epic.');
+    data.PREVIOUS_TASKS = 'No previous tasks in this epic.';
   }
 
-  if (context.comment) {
-    result = result.replace(/\{\{COMMENT\}\}/g, context.comment);
-  }
-
-  if (context.sessionContext) {
-    result = result.replace(/\{\{SESSION_CONTEXT\}\}/g, context.sessionContext);
-  }
-
-  return result;
+  return renderTemplate(template, data);
 }
 
 export async function loadFileContent(filePath: string): Promise<string> {

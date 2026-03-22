@@ -1,5 +1,6 @@
 import { join } from '@std/path';
 import { exists } from '@std/fs';
+import Handlebars from 'handlebars';
 
 export interface TemplateData {
   [key: string]: unknown;
@@ -17,7 +18,6 @@ export interface TemplateContext extends TemplateData {
 export async function loadTemplate(templateName: string): Promise<string> {
   const agencyDir = getGitLabAgencyDir();
 
-  // Check both files/ and notes/ subdirectories
   const filesPath = join(agencyDir, 'templates', 'files', templateName);
   const notesPath = join(agencyDir, 'templates', 'notes', templateName);
   const rootPath = join(agencyDir, 'templates', templateName);
@@ -36,77 +36,8 @@ export async function loadTemplate(templateName: string): Promise<string> {
 }
 
 export function renderTemplate(template: string, data: TemplateData): string {
-  let result = template;
-
-  for (const [key, value] of Object.entries(data)) {
-    const placeholder = new RegExp(`\\{\\{${key}\\}\\}`, 'g');
-
-    if (value === null || value === undefined) {
-      result = result.replace(placeholder, '');
-    } else if (Array.isArray(value)) {
-      result = result.replace(placeholder, value.join(', '));
-    } else if (typeof value === 'object') {
-      result = result.replace(placeholder, JSON.stringify(value));
-    } else {
-      result = result.replace(placeholder, String(value));
-    }
-  }
-
-  result = processEachBlocks(result, data);
-  result = processConditionals(result, data);
-  result = processNumberedLists(result);
-
-  return result;
-}
-
-function processEachBlocks(template: string, data: TemplateData): string {
-  const eachRegex = /\{\{#each\s+(\w+)\}\}([\s\S]*?)\{\{\/each\}\}/g;
-
-  return template.replace(eachRegex, (_, arrayKey, block) => {
-    const array = data[arrayKey];
-    if (!Array.isArray(array)) return '';
-
-    return array.map((item: unknown, index: number) => {
-      let itemBlock = block;
-
-      if (typeof item === 'object' && item !== null) {
-        for (const [k, v] of Object.entries(item as Record<string, unknown>)) {
-          itemBlock = itemBlock.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), String(v));
-        }
-      } else {
-        itemBlock = itemBlock.replace(/\{\{this\}\}/g, String(item));
-      }
-
-      itemBlock = itemBlock.replace(/\{\{number\}\}/g, String(index + 1));
-
-      return itemBlock;
-    }).join('');
-  });
-}
-
-function processConditionals(template: string, data: TemplateData): string {
-  const ifRegex = /\{\{#if\s+(\w+)\}\}([\s\S]*?)\{\{else\}\}([\s\S]*?)\{\{\/if\}\}/g;
-  const ifSimpleRegex = /\{\{#if\s+(\w+)\}\}([\s\S]*?)\{\{\/if\}\}/g;
-
-  let result = template.replace(ifRegex, (_, key, ifBlock, elseBlock) => {
-    const value = data[key];
-    return value ? ifBlock : elseBlock;
-  });
-
-  result = result.replace(ifSimpleRegex, (_, key, block) => {
-    const value = data[key];
-    return value ? block : '';
-  });
-
-  return result;
-}
-
-function processNumberedLists(template: string): string {
-  return template.replace(/\{\{number\}\}/g, (_, offset, string) => {
-    const before = string.substring(0, offset);
-    const newlines = (before.match(/\n/g) || []).length;
-    return String((newlines % 10) + 1);
-  });
+  const compiled = Handlebars.compile(template);
+  return compiled(data);
 }
 
 export async function renderTemplateFile(
