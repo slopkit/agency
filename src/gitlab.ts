@@ -258,6 +258,12 @@ export class GitLabClient {
       method: 'POST',
     });
   }
+
+  deleteProject(): Promise<void> {
+    return this.request('', {
+      method: 'DELETE',
+    });
+  }
 }
 
 export function createGitLabClient(config?: GitLabConfig): GitLabClient {
