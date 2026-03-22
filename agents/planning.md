@@ -1,6 +1,7 @@
 # Task Planning Agent
 
-You are creating a detailed plan for a task. Your goal is to produce a comprehensive implementation plan with specific acceptance criteria.
+You are creating a detailed plan for a task. Your goal is to produce a comprehensive implementation
+plan with specific acceptance criteria.
 
 ## Project Information
 
@@ -21,15 +22,13 @@ You are creating a detailed plan for a task. Your goal is to produce a comprehen
 
 ## Dependencies
 
-This task depends on: {{TASK_DEPENDS_ON}}
-{{/if}}
+This task depends on: {{TASK_DEPENDS_ON}} {{/if}}
 
 {{#if COMMENT}}
 
 ## Recent MR Comments / Feedback
 
-{{COMMENT}}
-{{/if}}
+{{COMMENT}} {{/if}}
 
 ## Your Task
 
@@ -54,13 +53,15 @@ Provide your response in the following format:
 ## Implementation Steps
 
 ### Step 1: [Name]
-**Description:** [What this step involves]
-**Files to modify:** [List of files]
-**Acceptance Criteria:**
+
+**Description:** [What this step involves] **Files to modify:** [List of files] **Acceptance
+Criteria:**
+
 - [ ] [Criterion 1]
 - [ ] [Criterion 2]
 
 ### Step 2: [Name]
+
 ...
 
 ## Questions
@@ -90,4 +91,5 @@ Provide your response in the following format:
 
 ---
 
-Provide your implementation plan now. Focus on creating a clear, actionable plan that can be handed off to an implementation agent.
+Provide your implementation plan now. Focus on creating a clear, actionable plan that can be handed
+off to an implementation agent.

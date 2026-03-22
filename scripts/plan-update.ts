@@ -9,7 +9,7 @@ import { createGitLabClient } from '../src/gitlab.ts';
 import { parseBranchName } from '../src/types.ts';
 import { runAgentLoop } from './agent-loop.ts';
 import { log } from '../src/log.ts';
-import { renderTemplateFile, formatDate } from '../src/templates.ts';
+import { formatDate, renderTemplateFile } from '../src/templates.ts';
 
 const args = parse(Deno.args, {
   string: ['mr-iid', 'session-id'],
@@ -47,9 +47,9 @@ async function runPlanUpdate() {
 
   const notes = await gitlab.getMergeRequestNotes(mrIid);
   const comments = notes.filter((n) => n.author.username !== 'gitlab-bot');
-  const recentComments = comments.slice(-10).map((c) =>
-    `**${c.author.username}**: ${c.body}`
-  ).join('\n\n');
+  const recentComments = comments.slice(-10).map((c) => `**${c.author.username}**: ${c.body}`).join(
+    '\n\n',
+  );
 
   const previousTasks: Array<{ id: string; summary: string; status: string }> = [];
 

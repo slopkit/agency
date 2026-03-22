@@ -25,5 +25,4 @@ created: {{CREATED_DATE}}
 
 ---
 
-_Session ID: {{SESSION_ID}}_
-_This plan was generated via AI planning agent_
+_Session ID: {{SESSION_ID}}_ _This plan was generated via AI planning agent_
