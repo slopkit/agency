@@ -212,9 +212,24 @@ export class GitLabClient {
     });
   }
 
-  acceptMergeRequest(iid: number): Promise<MergeRequest> {
+  acceptMergeRequest(iid: number, options?: {
+    mergeWhenPipelineSucceeds?: boolean;
+    shouldRemoveSourceBranch?: boolean;
+    squash?: boolean;
+  }): Promise<MergeRequest> {
+    const body: Record<string, unknown> = {};
+    if (options?.mergeWhenPipelineSucceeds !== undefined) {
+      body.merge_when_pipeline_succeeds = options.mergeWhenPipelineSucceeds;
+    }
+    if (options?.shouldRemoveSourceBranch !== undefined) {
+      body.should_remove_source_branch = options.shouldRemoveSourceBranch;
+    }
+    if (options?.squash !== undefined) {
+      body.squash = options.squash;
+    }
     return this.request<MergeRequest>(`/merge_requests/${iid}/merge`, {
       method: 'PUT',
+      body: Object.keys(body).length > 0 ? JSON.stringify(body) : undefined,
     });
   }
 

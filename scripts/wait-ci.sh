@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -uo pipefail
 
 # Get current commit SHA
 COMMIT_SHA=$(git rev-parse HEAD)
