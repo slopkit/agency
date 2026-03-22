@@ -577,38 +577,13 @@ This is an integration test for the gitlab-agency workflow.
     await gitlab.ensureLabel('status::completed', '#5CB85C', 'Task completed successfully');
 
     // ===========================================
-    // PLANNING TEST: Merge epic to trigger planning workflow
+    // PLANNING TEST: Epic merge creates planning tasks
     // ===========================================
     console.log('\n' + '='.repeat(60));
-    console.log('PLANNING TEST: Trigger planning workflow via epic merge');
+    console.log('PLANNING TEST: Epic merge creates planning tasks');
     console.log('='.repeat(60));
 
-    console.log('\n[Planning] Accepting epic MR to trigger planning workflow...');
-    try {
-      await gitlab.acceptMergeRequest(epicMrIid, {
-        mergeWhenPipelineSucceeds: false,
-        shouldRemoveSourceBranch: false,
-      });
-    } catch {
-      // Fall back to glab CLI if API merge fails
-      await runCommand([
-        'glab',
-        'mr',
-        'merge',
-        String(epicMrIid),
-        '--repo',
-        projectPath,
-        '--yes',
-      ]);
-    }
-    // ===========================================
-    // PLANNING TEST: Create planning task
-    // ===========================================
-    console.log('\n' + '='.repeat(60));
-    console.log('PLANNING TEST: Create planning task MR');
-    console.log('='.repeat(60));
-
-    console.log('\n[Planning] Accepting epic MR...');
+    console.log('\n[Planning] Accepting epic MR to trigger task creation...');
     try {
       await gitlab.acceptMergeRequest(epicMrIid, {
         mergeWhenPipelineSucceeds: false,
@@ -628,57 +603,38 @@ This is an integration test for the gitlab-agency workflow.
     console.log(`✓ Epic MR !${epicMrIid} accepted`);
     results.planning.push({ name: 'Epic MR accepted', passed: true });
 
-    // Create planning task branch and MR
-    console.log('\n[Planning] Creating planning task branch...');
-    const planningBranch = 'plan/TASK-001-create-api-endpoint';
-    await createBranch(gitlab, planningBranch, 'main');
-    createdBranches.push(planningBranch);
+    // Wait for epic-merge to create planning branches and MRs
+    console.log('\n[Planning] Waiting for epic-merge to create planning branches...');
 
-    const planningTaskPlanContent = `---
-id: TASK-001
-title: Create API Endpoint
-epic: epic::001-test-workflow
-status: planning
-depends_on: []
----
+    let planningMrFound = false;
+    for (let i = 0; i < 24; i++) {
+      await new Promise((r) => setTimeout(r, 5000));
 
-# Task: Create API Endpoint
+      const mrsResponse = await fetch(
+        `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/merge_requests?state=opened&source_branch_startsWith=plan%2FTASK`,
+        { headers: { 'PRIVATE-TOKEN': token } },
+      );
+      if (mrsResponse.ok) {
+        const mrs = await mrsResponse.json() as Array<
+          { iid: number; source_branch: string; web_url: string }
+        >;
+        if (mrs.length > 0) {
+          planningMrFound = true;
+          for (const mr of mrs) {
+            createdMrIids.push(mr.iid);
+            console.log(`  ✓ Planning MR created: !${mr.iid} (${mr.source_branch})`);
+          }
+          break;
+        }
+      }
+      console.log(`  Waiting... (${(i + 1) * 5}s)`);
+    }
 
-## Description
-
-Create a REST API endpoint for the application.
-
-## Acceptance Criteria
-
-- [ ] Endpoint is created
-- [ ] Endpoint is documented
-- [ ] Endpoint has tests
-`;
-
-    await createFile(
-      gitlab,
-      'plans/epic::001-test-workflow/TASK-001-create-api-endpoint/plan.md',
-      planningTaskPlanContent,
-      planningBranch,
-    );
-
-    console.log('\n[Planning] Creating planning MR...');
-    const planningMrIid = await createMr(
-      gitlab,
-      planningBranch,
-      'main',
-      'TASK-001: Create API Endpoint',
-      `## Task
-
-Create a REST API endpoint for the application.
-
-**Epic:** \`001-test-workflow\`
-`,
-      ['epic::001-test-workflow', 'status::planning'],
-    );
-    createdMrIids.push(planningMrIid);
-    console.log(`✓ Planning MR !${planningMrIid} created`);
-    results.planning.push({ name: 'Planning MR auto-created', passed: true });
+    results.planning.push({
+      name: 'Planning MR auto-created by epic-merge',
+      passed: planningMrFound,
+      error: planningMrFound ? undefined : 'No planning MR created within timeout',
+    });
 
     // ===========================================
     // EXECUTION TEST: Create execution task
