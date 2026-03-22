@@ -28,7 +28,7 @@ echo "Project: $PROJECT_PATH"
 # Wait for pipeline to be created (poll every 2 seconds, max 30 tries)
 PIPELINE_ID=""
 for i in $(seq 1 30); do
-  PIPELINE_ID=$(glab api "projects/$PROJECT_ENCODED/pipelines?sha=$COMMIT_SHA" 2>/dev/null | jq -r '.[0].id // empty' 2>/dev/null)
+  PIPELINE_ID=$(glab api "projects/$PROJECT_ENCODED/pipelines?sha=$COMMIT_SHA" 2>/dev/null | sed '/^A new version of glab/d' | sed '/^https:\/\/gitlab.com\/gitlab-org\/cli/d' | jq -r '.[0].id // empty' 2>/dev/null)
   if [ -n "$PIPELINE_ID" ] && [ "$PIPELINE_ID" != "null" ] && [ "$PIPELINE_ID" != "" ]; then
     break
   fi
@@ -47,7 +47,7 @@ echo ""
 # Wait for pipeline to complete
 PREV_STATUS=""
 while true; do
-  STATUS=$(glab api "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID" 2>/dev/null | jq -r '.status')
+  STATUS=$(glab api "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID" 2>/dev/null | sed '/^A new version of glab/d' | sed '/^https:\/\/gitlab.com\/gitlab-org\/cli/d' | jq -r '.status')
   
   if [ "$STATUS" != "$PREV_STATUS" ]; then
     echo "Pipeline status: $STATUS"
@@ -74,7 +74,7 @@ LOG_DIR="/tmp/ci-logs-$PIPELINE_ID"
 mkdir -p "$LOG_DIR"
 
 # Get all jobs and save their logs
-JOBS=$(glab api "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID/jobs" 2>/dev/null | jq -r '.[] | "\(.id)\t\(.name)\t\(.status)"')
+JOBS=$(glab api "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID/jobs" 2>/dev/null | sed '/^A new version of glab/d' | sed '/^https:\/\/gitlab.com\/gitlab-org\/cli/d' | jq -r '.[] | "\(.id)\t\(.name)\t\(.status)"')
 
 echo "Job Summary:"
 echo "----------------------------------------"
