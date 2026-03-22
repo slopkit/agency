@@ -162,11 +162,10 @@ test-scripts-executable:
     - test -x scripts/brainstorm.ts
     - test -x scripts/epic-create.ts
     - test -x scripts/epic-merge.ts
-    - test -x scripts/task-plan.ts
-    - test -x scripts/task-exec.ts
     - test -x scripts/planning.ts
     - test -x scripts/plan-update.ts
     - test -x scripts/plan-complete.ts
+    - test -x scripts/task-exec.ts
     - test -x setup.ts
 
 # Stage: release

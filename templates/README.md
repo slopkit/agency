@@ -12,7 +12,6 @@ comments.
 | [`files/brainstorm-output.md`](./files/brainstorm-output.md)           | `scripts/brainstorm.ts`  | After brainstorming session completes             |
 | [`files/brainstorm-summary.md`](./files/brainstorm-summary.md)         | `scripts/brainstorm.ts`  | After brainstorming, generates structured summary |
 | [`files/epic-description.md`](./files/epic-description.md)             | `scripts/epic-create.ts` | Creating a new epic file                          |
-| [`files/task-plan.md`](./files/task-plan.md)                           | `scripts/task-plan.ts`   | Creating or updating task plan                    |
 | [`files/task-plan-initial.md`](./files/task-plan-initial.md)           | `scripts/epic-merge.ts`  | Creating first task in epic                       |
 | [`files/planning-response.md`](./files/planning-response.md)           | `scripts/planning.ts`    | Planning workflow response                        |
 | [`files/task-execution-active.md`](./files/task-execution-active.md)   | `scripts/task-exec.ts`   | Task execution in progress                        |

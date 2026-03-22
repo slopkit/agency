@@ -83,14 +83,16 @@ gitlab-agency/
 │   ├── brainstorm.ts           # Interactive brainstorming
 │   ├── epic-create.ts          # Epic planning agent
 │   ├── epic-merge.ts           # Create tasks from merged epics
-│   ├── task-plan.ts            # Task planning agent
+│   ├── planning.ts             # AI-powered planning workflow
+│   ├── plan-update.ts          # Update plan from MR comments
+│   ├── plan-complete.ts        # Handle plan completion/merge
 │   └── task-exec.ts            # Task execution agent
 ├── agents/
 │   ├── shared/
 │   │   └── context.md           # Shared context for all agents
 │   ├── brainstorm.md           # Brainstorming agent prompt
 │   ├── epic-plan.md            # Epic planning prompt
-│   ├── task-plan.md            # Task planning prompt
+│   ├── planning.md             # AI planning prompt
 │   └── task-exec.md            # Task execution prompt
 ├── templates/
 │   ├── epic.md                 # Epic file template
@@ -130,6 +132,8 @@ deno task brainstorm
 
 - `setup.ts`: `--allow-read --allow-write --allow-env`
 - `scripts/*.ts`: `--allow-read --allow-write --allow-net --allow-env`
+
+**Note:** `scripts/task-plan.ts` is deprecated - use `scripts/planning.ts` instead.
 
 ## Workflow
 
