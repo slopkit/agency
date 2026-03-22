@@ -6,6 +6,7 @@ stages:
   - build
   - test
   - release
+  - maintenance
 
 variables:
   DENO_VERSION: 'alpine'
@@ -166,6 +167,7 @@ test-scripts-executable:
     - test -x scripts/plan-update.ts
     - test -x scripts/plan-complete.ts
     - test -x scripts/task-exec.ts
+    - test -x scripts/cleanup-projects.ts
     - test -x setup.ts
 
 # Stage: release
@@ -187,3 +189,15 @@ release-tag:
     - docker push $CI_REGISTRY_IMAGE:$CI_COMMIT_TAG
   only:
     - tags
+
+cleanup-projects:
+  stage: maintenance
+  image: $CI_REGISTRY_IMAGE:latest
+  variables:
+    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+  script:
+    - deno run --allow-all scripts/cleanup-projects.ts --older-than-days 3
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: always
+    - when: never

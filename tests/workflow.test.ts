@@ -710,10 +710,10 @@ This is a test task for execution workflow.
 
     if (args.cleanup && gitlab) {
       try {
-        await gitlab.deleteProject();
-        console.log('✓ Project deleted');
+        await gitlab.archiveProject();
+        console.log('✓ Project archived');
       } catch (e) {
-        console.log(`  Warning: Could not delete project: ${(e as Error).message}`);
+        console.log(`  Warning: Could not archive project: ${(e as Error).message}`);
       }
     }
 
