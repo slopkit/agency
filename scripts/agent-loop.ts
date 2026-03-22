@@ -7,6 +7,11 @@ import { log } from '../src/log.ts';
 
 const POLL_INTERVAL_MS = 30000;
 const MAX_POLL_ATTEMPTS = 120;
+const OPENCODE_SERVER_URL = 'https://code.wsosnowski.pl';
+
+function formatSessionLink(sessionId: string): string {
+  return `[${sessionId}](${OPENCODE_SERVER_URL}/sessions/${sessionId})`;
+}
 
 function extractQuestion(response: string): string | null {
   const questionMatch = response.match(/\[QUESTION\]|\bQUESTION:|\b\?[^?]*\?$|\*\*Question:\*\*/i);
@@ -124,7 +129,7 @@ export async function runAgentLoop(
       if (blockedMessage) {
         log(step, 'Agent is BLOCKED', { sessionId });
         const noteBody =
-          `## Agent Blocked\n\n${blockedMessage}\n\n**Session ID:** \`${sessionId}\`\n\n---\n\n_Reply to this comment to resume the agent._`;
+          `## Agent Blocked\n\n${blockedMessage}\n\n**Session:** ${formatSessionLink(sessionId)}\n\n---\n\n_Reply to this comment to resume the agent._`;
         await gitlab.createMergeRequestNote(mrIid, noteBody);
         log(step, 'Posted blocked note to MR', { mrIid });
         shutdownAgent();
@@ -145,7 +150,7 @@ export async function runAgentLoop(
       }
 
       const questionNoteBody =
-        `## Agent Question\n\n${question}\n\n**Session ID:** \`${sessionId}\`\n\n---\n\n_Please reply to this comment with your answer. The agent will resume automatically._`;
+        `## Agent Question\n\n${question}\n\n**Session:** ${formatSessionLink(sessionId)}\n\n---\n\n_Please reply to this comment with your answer. The agent will resume automatically._`;
       await gitlab.createMergeRequestNote(mrIid, questionNoteBody);
       log(step, 'Posted question to MR', { mrIid });
 

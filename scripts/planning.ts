@@ -17,6 +17,12 @@ const args = parse(Deno.args, {
   default: { 'mr-iid': '', 'session-id': '', 'issue-iid': '', 'resume': false },
 });
 
+const OPENCODE_SERVER_URL = 'https://code.wsosnowski.pl';
+
+function formatSessionLink(sessionId: string): string {
+  return `[${sessionId}](${OPENCODE_SERVER_URL}/sessions/${sessionId})`;
+}
+
 async function runPlanning() {
   const step = 'planning';
   const config = await loadConfig();
@@ -110,7 +116,7 @@ async function runPlanning() {
 
   await gitlab.createMergeRequestNote(
     mrIid,
-    `## Planning Complete\n\n${result.response}\n\n**Session ID:** \`${result.sessionId}\``,
+    `## Planning Complete\n\n${result.response}\n\n**Session:** ${formatSessionLink(result.sessionId)}`,
   );
   log(step, 'Posted completion note to MR', { mrIid });
 
