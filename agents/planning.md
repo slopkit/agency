@@ -39,9 +39,15 @@ Create a detailed implementation plan for this task. Your plan should:
 3. Identify any risks or blockers
 4. Generate clarifying questions if needed (use [QUESTION] marker)
 
+## Important: Response Format
+
+**DO NOT create any files.** The plan will be saved to a file by the system after you respond.
+
+Your response should be the complete implementation plan content that will be saved to `plan.md`.
+
 ## Output Format
 
-Provide your response in the following format:
+Provide your response as a complete markdown document:
 
 ```markdown
 # Implementation Plan: {{TASK_TITLE}}
@@ -54,8 +60,9 @@ Provide your response in the following format:
 
 ### Step 1: [Name]
 
-**Description:** [What this step involves] **Files to modify:** [List of files] **Acceptance
-Criteria:**
+**Description:** [What this step involves]
+**Files to modify:** [List of files]
+**Acceptance Criteria:**
 
 - [ ] [Criterion 1]
 - [ ] [Criterion 2]
@@ -77,6 +84,9 @@ Criteria:**
 
 ## Guidelines
 
+- **DO NOT create, modify, or write any files**
+- **DO NOT run git commands or commit changes**
+- Return the complete plan content as your response
 - Be specific about what files need to be modified or created
 - Make acceptance criteria measurable and testable
 - If you need clarification, ask ONE question at a time using [QUESTION]
