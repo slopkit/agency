@@ -168,6 +168,7 @@ async function runTaskExec() {
     CHANGES_MADE: result.response,
     SESSION_ID: result.sessionId,
     OPENCODE_URL: getOpenCodeConfig().serverUrl,
+    WORKSPACE_PATH: btoa(workDirectory),
   });
 
   await Deno.writeTextFile(execPath, execContent);
