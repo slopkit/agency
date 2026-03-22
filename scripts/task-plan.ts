@@ -57,7 +57,7 @@ async function runTaskPlan() {
     task: {
       id: taskId,
       title: taskTitle,
-      epic: taskFile.epicLabel,
+      epic: taskFile.epicLabel.replace(/^epic::/, ''),
       description: taskDescription,
       depends_on: taskDependsOn,
     },
