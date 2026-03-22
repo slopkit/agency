@@ -611,16 +611,18 @@ This is an integration test for the gitlab-agency workflow.
       await new Promise((r) => setTimeout(r, 5000));
 
       const mrsResponse = await fetch(
-        `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/merge_requests?state=opened&source_branch_startsWith=plan%2FTASK`,
+        `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/merge_requests?state=opened&per_page=100`,
         { headers: { 'PRIVATE-TOKEN': token } },
       );
       if (mrsResponse.ok) {
-        const mrs = await mrsResponse.json() as Array<
+        const allMrs = await mrsResponse.json() as Array<
           { iid: number; source_branch: string; web_url: string }
         >;
-        if (mrs.length > 0) {
+        // Filter for task planning MRs (source branch starts with plan/TASK)
+        const taskMrs = allMrs.filter((mr) => mr.source_branch.startsWith('plan/TASK-'));
+        if (taskMrs.length > 0) {
           planningMrFound = true;
-          for (const mr of mrs) {
+          for (const mr of taskMrs) {
             createdMrIids.push(mr.iid);
             console.log(`  ✓ Planning MR created: !${mr.iid} (${mr.source_branch})`);
           }
