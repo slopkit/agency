@@ -16,8 +16,8 @@ import {
 import { formatDate, renderTemplateFile } from '../src/templates.ts';
 
 const args = parse(Deno.args, {
-  string: ['mr-iid'],
-  default: { 'mr-iid': '' },
+  string: ['mr-iid', 'epic-label'],
+  default: { 'mr-iid': '', 'epic-label': '' },
 });
 
 async function runEpicMerge() {
@@ -26,39 +26,86 @@ async function runEpicMerge() {
   const projectDir = getProjectDir();
 
   const mrIid = args['mr-iid'] ? parseInt(args['mr-iid'], 10) : getMergeRequestIid();
+  const epicLabelArg = args['epic-label'] as string;
 
-  console.log(`Processing epic merge for MR: !${mrIid}`);
+  let epicNumber = 1;
+  let epicSlug = 'unnamed';
+  let epicLabel = epicLabelArg;
 
-  const mr = await gitlab.getMergeRequest(mrIid);
-  const branchInfo = parseBranchName(mr.source_branch);
+  if (mrIid) {
+    console.log(`Processing epic merge for MR: !${mrIid}`);
+    const mr = await gitlab.getMergeRequest(mrIid);
+    const branchInfo = parseBranchName(mr.source_branch);
 
-  if (!branchInfo || branchInfo.entityType !== 'epic') {
-    console.error('Invalid epic branch name:', mr.source_branch);
+    if (!branchInfo || branchInfo.entityType !== 'epic') {
+      console.error('Invalid epic branch name:', mr.source_branch);
+      Deno.exit(1);
+    }
+
+    console.log(`Epic merged: ${branchInfo.id}`);
+
+    const match = mr.source_branch.match(/^plan\/EPIC-(\d+)-(.+)$/);
+    epicNumber = match ? parseInt(match[1], 10) : 1;
+    epicSlug = match ? match[2] : 'unnamed';
+    epicLabel = formatEpicLabel(epicNumber, epicSlug);
+  } else if (epicLabelArg) {
+    // Handle push events where epic-label is provided
+    console.log(`Processing epic from label: ${epicLabelArg}`);
+    const match = epicLabelArg.match(/epic::(\d+)-(.+)$/);
+    if (match) {
+      epicNumber = parseInt(match[1], 10);
+      epicSlug = match[2];
+    }
+  } else {
+    // Scan for epic files in plans directory
+    console.log('No MR or epic label specified, scanning for epic files...');
+    const plansDir = join(projectDir, 'plans');
+    try {
+      for await (const entry of Deno.readDir(plansDir)) {
+        if (entry.isDirectory && entry.name.startsWith('epic::')) {
+          const epicDir = join(plansDir, entry.name);
+          for await (const file of Deno.readDir(epicDir)) {
+            if (file.isFile && file.name.startsWith('EPIC-') && file.name.endsWith('.md')) {
+              const match = file.name.match(/^EPIC-(\d+)-(.+)\.md$/);
+              if (match) {
+                epicNumber = parseInt(match[1], 10);
+                epicSlug = match[2];
+                epicLabel = `epic::${match[1]}-${match[2]}`;
+                console.log(`Found epic: ${epicLabel}`);
+                break;
+              }
+            }
+          }
+          if (epicLabel) break;
+        }
+      }
+    } catch {
+      console.error('No epic files found in plans directory');
+      Deno.exit(1);
+    }
+  }
+
+  if (!epicLabel) {
+    console.error('No epic label found');
     Deno.exit(1);
   }
 
-  console.log(`Epic merged: ${branchInfo.id}`);
-
-  const match = mr.source_branch.match(/^plan\/EPIC-(\d+)-(.+)$/);
-  const epicNumber = match ? parseInt(match[1], 10) : 1;
-  const epicSlug = match ? match[2] : 'unnamed';
-  const epicLabel = formatEpicLabel(epicNumber, epicSlug);
-
   const epicData = await loadEpicFile(epicLabel);
   const tasks = (epicData.frontmatter.tasks as string[]) || [];
+  const epicDescription = (epicData.frontmatter.description as string) || epicData.content || '';
 
   console.log(`Found ${tasks.length} tasks in epic`);
 
   if (tasks.length === 0) {
     console.log('No tasks found in epic. Creating first task...');
-    await createFirstTask(gitlab, projectDir, config, epicLabel, epicNumber, mr.description);
+    await createFirstTask(gitlab, projectDir, config, epicLabel, epicNumber, epicDescription);
     return;
   }
 
   const firstTask = tasks[0];
   console.log(`Creating MR for first task: ${firstTask}`);
 
-  await createTaskPlanMR(gitlab, projectDir, config, epicLabel, firstTask, mr.description);
+  await createTaskPlanMR(gitlab, projectDir, config, epicLabel, firstTask, epicDescription);
 }
 
 async function createFirstTask(

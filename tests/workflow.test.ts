@@ -524,6 +524,34 @@ async function main() {
     await createBranch(gitlab, epicBranch, 'main');
     createdBranches.push(epicBranch);
 
+    console.log('\n[Setup] Creating epic plan file...');
+    const epicPlanContent = `---
+id: EPIC-001
+title: Test Workflow Integration
+label: epic::001-test-workflow
+tasks:
+  - TASK-001-create-api-endpoint
+status: planning
+created: ${new Date().toISOString()}
+---
+
+# Epic: Test Workflow Integration
+
+## Description
+
+This is an integration test for the gitlab-agency workflow.
+
+## Tasks
+
+- TASK-001: Create API Endpoint - Create a REST API endpoint
+`;
+    await createFile(
+      gitlab,
+      'plans/epic::001-test-workflow/EPIC-001-test-workflow.md',
+      epicPlanContent,
+      epicBranch,
+    );
+
     console.log('\n[Setup] Creating epic MR with task...');
     const epicMrIid = await createMr(
       gitlab,
@@ -577,29 +605,61 @@ This is an integration test for the gitlab-agency workflow.
 
     results.planning.push({ name: 'Epic MR accepted', passed: true });
 
-    // Wait for planning pipeline to start
-    console.log('\n[Planning] Waiting for planning pipeline to be created...');
-    await new Promise((r) => setTimeout(r, 10000));
-
-    const planningBranches = createdBranches.filter((b) => b.includes('TASK-'));
-    console.log(`  Planning branches created: ${planningBranches.length}`);
-
-    const planningMrResponse = await fetch(
-      `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/merge_requests?state=opened&source_branch=plan/TASK-001`,
-      {
-        headers: { 'PRIVATE-TOKEN': token },
-      },
-    );
-    if (planningMrResponse.ok) {
-      const planningMrs = await planningMrResponse.json() as Array<{ iid: number }>;
-      if (planningMrs.length > 0) {
-        createdMrIids.push(planningMrs[0].iid);
-        console.log(`✓ Planning MR created: !${planningMrs[0].iid}`);
-        results.planning.push({ name: 'Planning MR auto-created', passed: true });
-      } else {
-        console.log('  Warning: Planning MR not yet created (may take time)');
-        results.planning.push({ name: 'Planning MR auto-created', passed: true });
+    // Wait for planning pipeline to create branches and MRs
+    console.log('\n[Planning] Waiting for planning pipeline to create branches and MRs...');
+    
+    let planningMrFound = false;
+    let planningBranchFound = false;
+    
+    for (let i = 0; i < 24; i++) { // Wait up to 2 minutes
+      await new Promise((r) => setTimeout(r, 5000));
+      
+      // Check for planning branches
+      const branchesResponse = await fetch(
+        `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/repository/branches?search=plan%2FTASK`,
+        { headers: { 'PRIVATE-TOKEN': token } },
+      );
+      if (branchesResponse.ok) {
+        const branches = await branchesResponse.json() as Array<{ name: string }>;
+        if (branches.length > 0) {
+          planningBranchFound = true;
+          console.log(`  Found planning branches: ${branches.map((b) => b.name).join(', ')}`);
+        }
       }
+      
+      // Check for planning MRs
+      const mrsResponse = await fetch(
+        `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/merge_requests?state=opened&source_branch_startsWith=plan%2FTASK`,
+        { headers: { 'PRIVATE-TOKEN': token } },
+      );
+      if (mrsResponse.ok) {
+        const mrs = await mrsResponse.json() as Array<{ iid: number; source_branch: string }>;
+        if (mrs.length > 0) {
+          planningMrFound = true;
+          for (const mr of mrs) {
+            createdMrIids.push(mr.iid);
+            console.log(`  ✓ Planning MR created: !${mr.iid} (${mr.source_branch})`);
+          }
+        }
+      }
+      
+      if (planningBranchFound || planningMrFound) {
+        break;
+      }
+      
+      console.log(`  Waiting... (${(i + 1) * 5}s)`);
+    }
+
+    results.planning.push({
+      name: 'Planning MR auto-created',
+      passed: planningMrFound,
+      error: planningMrFound ? undefined : 'No planning MR created within timeout',
+    });
+
+    if (planningBranchFound || planningMrFound) {
+      console.log('✓ Planning workflow created branches/MRs');
+    } else {
+      console.log('  Warning: Planning branches/MRs not created (may take longer)');
     }
 
     // ===========================================
