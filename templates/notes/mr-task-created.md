@@ -1,6 +1,6 @@
 ## 📋 Task Created
 
-**Task:** `{{TASK_ID}}` **Title:** {{TASK_TITLE}} **Epic:** `{{EPIC_LABEL}}`
+**Task:** `{{TASK_ID}}` **Title:** {{TASK_TITLE}} **Epic:** `{{EPIC_SLUG}}`
 
 ### Description
 

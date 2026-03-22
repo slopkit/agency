@@ -77,6 +77,7 @@ async function createFirstTask(
   console.log(`Creating branch: ${branchName}`);
 
   const epicDirName = epicLabel.replace(/^epic::/, '');
+  const epicSlug = epicDirName;
   const taskDir = join(projectDir, 'plans', epicDirName, taskId);
   await ensureDir(taskDir);
 
@@ -94,7 +95,7 @@ async function createFirstTask(
     task: {
       id: taskId,
       title: 'Initial Setup',
-      epic: epicLabel,
+      epic: epicSlug,
       description: 'Set up the initial project structure and configuration.',
       depends_on: [],
     },
@@ -122,6 +123,7 @@ async function createFirstTask(
     TASK_ID: taskId,
     TASK_TITLE: 'Initial Setup',
     EPIC_LABEL: epicLabel,
+    EPIC_SLUG: epicSlug,
     EPIC_FILENAME: epicFilename,
     TASK_DEPENDS_ON: '',
     CREATED_DATE: createdDate,
@@ -153,7 +155,7 @@ async function createFirstTask(
     source_branch: branchName,
     target_branch: 'master',
     title: `${taskId}: Initial Setup`,
-    description: `## Task: Initial Setup\n\n**Epic:** \`${epicLabel}\`\n\n${result.response}`,
+    description: `## Task: Initial Setup\n\n**Epic:** \`${epicSlug}\`\n\n${result.response}`,
     labels: [epicLabel, 'status::planning'],
   });
 
@@ -178,6 +180,7 @@ async function createTaskPlanMR(
 
   console.log(`Creating task plan MR: ${taskId}`);
 
+  const epicSlug = epicLabel.replace(/^epic::/, '');
   const prompt = await buildPrompt('task-plan', {
     projectName: config.name,
     projectDescription: config.description,
@@ -186,7 +189,7 @@ async function createTaskPlanMR(
     task: {
       id: taskId,
       title: taskId.replace(/-/g, ' ').replace(/^TASK-\d+/, '').trim(),
-      epic: epicLabel,
+      epic: epicSlug,
       description: '',
       depends_on: [],
     },

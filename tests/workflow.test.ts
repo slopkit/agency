@@ -623,7 +623,7 @@ depends_on: []
       taskBranch,
       'main',
       'TASK-001: Verify API Integration',
-      `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`epic::001-test-workflow\`\n\n---\n\n/label ~"epic::001-test-workflow" ~"status::implementing"`,
+      `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`001-test-workflow\`\n\n---\n\n/label ~"epic::001-test-workflow" ~"status::implementing"`,
       ['epic::001-test-workflow', 'status::implementing'],
     );
     createdMrIids.push(taskMrIid);
@@ -656,7 +656,7 @@ depends_on: []
     const taskIssue = await createIssue(
       gitlab,
       'TASK-001: Verify API Integration',
-      `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`epic::001-test-workflow\`\n\n## Implementation Steps\n\n1. Create branches via API\n2. Create MRs via API\n3. Create issues via API\n4. Verify all side effects`,
+      `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`001-test-workflow\`\n\n## Implementation Steps\n\n1. Create branches via API\n2. Create MRs via API\n3. Create issues via API\n4. Verify all side effects`,
       ['epic::001-test-workflow', 'status::implementing'],
     );
     createdIssueIids.push(taskIssue.iid);

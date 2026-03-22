@@ -11,7 +11,7 @@ created: {{CREATED_DATE}}
 
 ## Epic
 
-[Epic: {{EPIC_LABEL}}](../{{EPIC_FILENAME}})
+[Epic: {{EPIC_SLUG}}](../{{EPIC_FILENAME}})
 
 ## Description
 

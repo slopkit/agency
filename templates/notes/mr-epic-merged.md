@@ -1,6 +1,6 @@
 ## 🔀 Epic Merged
 
-**Epic:** `{{EPIC_LABEL}}` **Title:** {{EPIC_TITLE}}
+**Epic:** `{{EPIC_SLUG}}` **Title:** {{EPIC_TITLE}}
 
 ### Tasks Created
 
