@@ -116,7 +116,9 @@ async function runPlanning() {
 
   await gitlab.createMergeRequestNote(
     mrIid,
-    `## Planning Complete\n\n${result.response}\n\n**Session:** ${formatSessionLink(result.sessionId)}`,
+    `## Planning Complete\n\n${result.response}\n\n**Session:** ${
+      formatSessionLink(result.sessionId)
+    }`,
   );
   log(step, 'Posted completion note to MR', { mrIid });
 

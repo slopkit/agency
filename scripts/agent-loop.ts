@@ -128,8 +128,9 @@ export async function runAgentLoop(
       const blockedMessage = extractBlockedMessage(result.response);
       if (blockedMessage) {
         log(step, 'Agent is BLOCKED', { sessionId });
-        const noteBody =
-          `## Agent Blocked\n\n${blockedMessage}\n\n**Session:** ${formatSessionLink(sessionId)}\n\n---\n\n_Reply to this comment to resume the agent._`;
+        const noteBody = `## Agent Blocked\n\n${blockedMessage}\n\n**Session:** ${
+          formatSessionLink(sessionId)
+        }\n\n---\n\n_Reply to this comment to resume the agent._`;
         await gitlab.createMergeRequestNote(mrIid, noteBody);
         log(step, 'Posted blocked note to MR', { mrIid });
         shutdownAgent();
@@ -149,8 +150,9 @@ export async function runAgentLoop(
         await options.onQuestion(question);
       }
 
-      const questionNoteBody =
-        `## Agent Question\n\n${question}\n\n**Session:** ${formatSessionLink(sessionId)}\n\n---\n\n_Please reply to this comment with your answer. The agent will resume automatically._`;
+      const questionNoteBody = `## Agent Question\n\n${question}\n\n**Session:** ${
+        formatSessionLink(sessionId)
+      }\n\n---\n\n_Please reply to this comment with your answer. The agent will resume automatically._`;
       await gitlab.createMergeRequestNote(mrIid, questionNoteBody);
       log(step, 'Posted question to MR', { mrIid });
 
