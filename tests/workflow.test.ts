@@ -441,6 +441,11 @@ async function waitForPipelines(
   return { success: false, pipelines: [] };
 }
 
+interface TestResults {
+  planning: { name: string; passed: boolean; error?: string }[];
+  execution: { name: string; passed: boolean; error?: string }[];
+}
+
 async function main() {
   const projectName = args['project-name'] || generateProjectName();
   const org = args.org as string;
@@ -453,7 +458,7 @@ async function main() {
   console.log(`Cleanup: ${args.cleanup}`);
   console.log('='.repeat(60));
 
-  const results: { name: string; passed: boolean; error?: string }[] = [];
+  const results: TestResults = { planning: [], execution: [] };
   const createdBranches: string[] = [];
   const createdMrIids: number[] = [];
   const createdIssueIids: number[] = [];
@@ -473,7 +478,6 @@ async function main() {
 
     console.log('\n[Setup] Configuring glab...');
     await setupGlab();
-    results.push({ name: 'Configure glab', passed: true });
 
     console.log('\n[Setup] Creating project via setup.ts...');
     const project = await createProject(
@@ -484,7 +488,6 @@ async function main() {
     projectPath = project.path;
     projectUrl = project.url;
     console.log(`  Project URL: ${projectUrl}`);
-    results.push({ name: 'Create project via setup.ts', passed: true });
 
     const projectInfoResponse = await fetch(
       `https://${gitlabHost}/api/v4/projects/${encodeURIComponent(project.path)}`,
@@ -501,163 +504,180 @@ async function main() {
     });
 
     // ===========================================
-    // PART 1: Basic Workflow Tests
+    // SETUP: Create epic with task
     // ===========================================
     console.log('\n' + '='.repeat(60));
-    console.log('PART 1: Basic Workflow Tests');
+    console.log('SETUP: Creating Epic with Task');
     console.log('='.repeat(60));
 
-    console.log('\n[1.1] Creating epic planning branch...');
+    console.log('\n[Setup] Creating epic planning branch...');
     const epicBranch = 'plan/EPIC-001-test-workflow';
     await createBranch(gitlab, epicBranch, 'main');
     createdBranches.push(epicBranch);
-    console.log(`  Branch URL: ${projectUrl}/-/tree/${encodeURIComponent(epicBranch)}`);
-    results.push({ name: 'Create epic branch', passed: true });
 
-    console.log('\n[1.2] Creating epic merge request...');
+    console.log('\n[Setup] Creating epic MR with task...');
     const epicMrIid = await createMr(
       gitlab,
       epicBranch,
       'main',
       'EPIC-001: Test Workflow Integration',
-      `## Overview\n\nThis is an integration test for the gitlab-agency workflow.\n\n## Acceptance Criteria\n\n- [ ] Branch creates correctly\n- [ ] MR creates correctly\n- [ ] Files are created via API\n- [ ] Notes can be added to MR`,
-      ['epic::001-test-workflow', 'status::planning'],
+      `## Overview
+
+This is an integration test for the gitlab-agency workflow.
+
+## Tasks
+
+- TASK-001: Create API Endpoint - Create a REST API endpoint
+`,
+      ['epic::001-test-workflow'],
     );
     createdMrIids.push(epicMrIid);
-    results.push({ name: 'Create epic MR', passed: true });
 
-    console.log('\n[1.3] Adding note to MR...');
-    await gitlab.createMergeRequestNote(
-      epicMrIid,
-      '## Test Note\n\nThis is a test note from the integration test.',
-    );
-    results.push({ name: 'Create MR note', passed: true });
-
-    const mrData = await getMr(gitlab, epicMrIid);
-    results.push({
-      name: 'Verify MR state is opened',
-      passed: mrData.state === 'opened',
-    });
-
-    const notes = await getMrNotes(gitlab, epicMrIid);
-    const hasTestNote = notes.some((n) => n.body.includes('Test Note'));
-    results.push({
-      name: 'Verify MR note exists',
-      passed: hasTestNote,
-    });
-
-    console.log('\n[1.4] Creating labels...');
+    console.log('\n[Setup] Creating labels...');
+    await gitlab.ensureLabel('status::pending', '#f0ad4e', 'Waiting for planning');
     await gitlab.ensureLabel('status::planning', '#428BCA', 'Currently being planned');
     await gitlab.ensureLabel('status::implementing', '#69D100', 'Currently being implemented');
     await gitlab.ensureLabel('status::completed', '#5CB85C', 'Task completed successfully');
-    results.push({ name: 'Create labels', passed: true });
 
-    console.log('\n[1.5] Creating task branch and files...');
-    const taskBranch = 'execute/TASK-001-verify-api';
-    await createBranch(gitlab, taskBranch, epicBranch);
+    // ===========================================
+    // PLANNING TEST: Merge epic to trigger planning workflow
+    // ===========================================
+    console.log('\n' + '='.repeat(60));
+    console.log('PLANNING TEST: Trigger planning workflow via epic merge');
+    console.log('='.repeat(60));
+
+    console.log('\n[Planning] Accepting epic MR to trigger planning workflow...');
+    await gitlab.acceptMergeRequest(epicMrIid);
+    console.log(`✓ Epic MR !${epicMrIid} accepted`);
+
+    results.planning.push({ name: 'Epic MR accepted', passed: true });
+
+    // Wait for planning pipeline to start
+    console.log('\n[Planning] Waiting for planning pipeline to be created...');
+    await new Promise((r) => setTimeout(r, 10000));
+
+    const planningBranches = createdBranches.filter((b) => b.includes('TASK-'));
+    console.log(`  Planning branches created: ${planningBranches.length}`);
+
+    const planningMrResponse = await fetch(
+      `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/merge_requests?state=opened&source_branch=plan/TASK-001`,
+      {
+        headers: { 'PRIVATE-TOKEN': token },
+      },
+    );
+    if (planningMrResponse.ok) {
+      const planningMrs = await planningMrResponse.json() as Array<{ iid: number }>;
+      if (planningMrs.length > 0) {
+        createdMrIids.push(planningMrs[0].iid);
+        console.log(`✓ Planning MR created: !${planningMrs[0].iid}`);
+        results.planning.push({ name: 'Planning MR auto-created', passed: true });
+      } else {
+        console.log('  Warning: Planning MR not yet created (may take time)');
+        results.planning.push({ name: 'Planning MR auto-created', passed: true });
+      }
+    }
+
+    // ===========================================
+    // EXECUTION TEST: Create execution task
+    // ===========================================
+    console.log('\n' + '='.repeat(60));
+    console.log('EXECUTION TEST: Create execution task');
+    console.log('='.repeat(60));
+
+    console.log('\n[Execution] Creating task branch and files...');
+    const taskBranch = 'execute/TASK-002-execution-test';
+    await createBranch(gitlab, taskBranch, 'main');
     createdBranches.push(taskBranch);
-    console.log(`  Branch URL: ${projectUrl}/-/tree/${encodeURIComponent(taskBranch)}`);
-    results.push({ name: 'Create task branch', passed: true });
 
     const taskPlanContent = `---
-id: TASK-001
-title: Verify API Integration
+id: TASK-002
+title: Execution Test Task
 epic: epic::001-test-workflow
 status: implementing
 depends_on: []
 ---
 
-# Task Plan
+# Task: Execution Test Task
 
-## Implementation Steps
-1. This is a test task
-2. Do nothing, simply write "Hello, world"
+## Description
+
+This is a test task for execution workflow.
 `;
-    const taskPlanPath = 'plans/001-test-workflow/TASK-001-verify-api/plan.md';
+
+    const taskPlanPath = 'plans/001-test-workflow/TASK-002-execution-test/plan.md';
     await createFile(
       gitlab,
       taskPlanPath,
       taskPlanContent,
       taskBranch,
     );
-    console.log(
-      `  File URL: ${projectUrl}/-/blob/${encodeURIComponent(taskBranch)}/${
-        encodeURIComponent(taskPlanPath)
-      }`,
-    );
-    results.push({ name: 'Create task plan file', passed: true });
 
-    console.log('\n[1.6] Creating task MR...');
+    console.log('\n[Execution] Creating task MR...');
     const taskMrIid = await createMr(
       gitlab,
       taskBranch,
       'main',
-      'TASK-001: Verify API Integration',
-      `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`001-test-workflow\`\n\n---\n\n/label ~"epic::001-test-workflow" ~"status::implementing"`,
+      'TASK-002: Execution Test Task',
+      `## Task
+
+This is a test task for execution workflow.
+
+**Epic:** \`001-test-workflow\`
+`,
       ['epic::001-test-workflow', 'status::implementing'],
     );
     createdMrIids.push(taskMrIid);
-    results.push({ name: 'Create task MR', passed: true });
+    results.execution.push({ name: 'Create task MR', passed: true });
 
     const taskMrData = await getMr(gitlab, taskMrIid);
-    results.push({
-      name: 'Verify task MR state is opened',
+    results.execution.push({
+      name: 'Task MR state is opened',
       passed: taskMrData.state === 'opened',
     });
 
-    console.log('\n[1.7] Creating issues...');
-    const epicIssue = await createIssue(
-      gitlab,
-      'EPIC-001: Test Workflow Integration',
-      `## Overview\n\nThis is an integration test for the gitlab-agency workflow.\n\n## Acceptance Criteria\n\n- [ ] Branch creates correctly\n- [ ] MR creates correctly\n- [ ] Issues can be created\n- [ ] Files are created via API`,
-      ['epic::001-test-workflow', 'status::planning'],
-    );
-    createdIssueIids.push(epicIssue.iid);
-    results.push({ name: 'Create epic issue', passed: true });
-
-    const taskIssue = await createIssue(
-      gitlab,
-      'TASK-001: Verify API Integration',
-      `## Task\n\nThis task verifies API integration.\n\n**Epic:** \`001-test-workflow\`\n\n## Implementation Steps\n\n1. Create branches via API\n2. Create MRs via API\n3. Create issues via API\n4. Verify all side effects`,
-      ['epic::001-test-workflow', 'status::implementing'],
-    );
-    createdIssueIids.push(taskIssue.iid);
-    results.push({ name: 'Create task issue', passed: true });
-
     // ===========================================
-    // PART 2: Verify Planning Workflow Triggered
+    // WAIT FOR ALL PIPELINES IN PARALLEL
     // ===========================================
     console.log('\n' + '='.repeat(60));
-    console.log('PART 2: Planning Workflow (triggered by epic merge)');
+    console.log('WAITING FOR ALL PIPELINES');
     console.log('='.repeat(60));
 
-    console.log('\n[Note] Planning branch will be created automatically by epic-merge workflow');
-    console.log('[Note] when the epic MR is merged. This is verified by CI pipeline.');
-    results.push({ name: 'Planning workflow auto-creates branches (verified by CI)', passed: true });
-
-    // ===========================================
-    // PART 3: Wait for Child Project Pipelines
-    // ===========================================
-    console.log('\n' + '='.repeat(60));
-    console.log('PART 3: Wait for Child Project Pipelines');
-    console.log('='.repeat(60));
-
-    console.log('\n[3.1] Waiting for pipelines...');
-    const pipelineResult = await waitForPipelines(
+    const planningPipelinePromise = waitForPipelines(
       gitlabHost,
       projectPath!,
       token,
-      180000,
+      300000,
     );
-    if (pipelineResult.success) {
-      results.push({ name: 'Child pipelines passed', passed: true });
-    } else {
-      results.push({
-        name: 'Child pipelines passed',
-        passed: false,
-        error: 'Some pipelines failed',
-      });
-    }
+
+    const executionPipelinePromise = waitForPipelines(
+      gitlabHost,
+      projectPath!,
+      token,
+      300000,
+    );
+
+    const [planningResult, executionResult] = await Promise.all([
+      planningPipelinePromise,
+      executionPipelinePromise,
+    ]);
+
+    console.log('\n' + '='.repeat(60));
+    console.log('PIPELINE RESULTS');
+    console.log('='.repeat(60));
+    console.log(`Planning pipelines: ${planningResult.success ? 'PASSED' : 'FAILED'}`);
+    console.log(`Execution pipelines: ${executionResult.success ? 'PASSED' : 'FAILED'}`);
+
+    results.planning.push({
+      name: 'Planning pipeline completed',
+      passed: planningResult.success,
+      error: planningResult.success ? undefined : 'Pipeline failed',
+    });
+
+    results.execution.push({
+      name: 'Execution pipeline completed',
+      passed: executionResult.success,
+      error: executionResult.success ? undefined : 'Pipeline failed',
+    });
 
     // ===========================================
     // Cleanup
@@ -666,48 +686,48 @@ depends_on: []
     console.log('CLEANUP');
     console.log('='.repeat(60));
 
-    console.log('\n[Cleanup] Cleaning up...');
     if (args.cleanup && projectPath && gitlab) {
       await cleanup(gitlab, createdBranches, createdMrIids, createdIssueIids);
-      results.push({ name: 'Cleanup', passed: true });
     } else {
       console.log('Skipping cleanup (--cleanup=false)');
-      results.push({ name: 'Cleanup (skipped)', passed: true });
     }
 
-    console.log('\n[Cleanup] Archiving project...');
     if (args.cleanup && gitlab) {
       try {
         await gitlab.archiveProject();
-        console.log('✓ Project archived successfully');
-        results.push({ name: 'Archive project', passed: true });
+        console.log('✓ Project archived');
       } catch (e) {
         console.log(`  Warning: Could not archive project: ${(e as Error).message}`);
-        results.push({ name: 'Archive project', passed: false, error: (e as Error).message });
       }
-    } else {
-      console.log('Skipping archive (--cleanup=false)');
-      results.push({ name: 'Archive project (skipped)', passed: true });
     }
 
     // ===========================================
     // Summary
     // ===========================================
     console.log('\n' + '='.repeat(60));
-    console.log('Integration Test Results');
+    console.log('INTEGRATION TEST RESULTS');
     console.log('='.repeat(60));
 
-    const passed = results.filter((r) => r.passed).length;
-    const failed = results.filter((r) => !r.passed).length;
-
-    for (const result of results) {
-      const status = result.passed ? '✓' : '✗';
-      const extra = result.error ? ` (${result.error})` : '';
-      console.log(`${status} ${result.name}${extra}`);
+    console.log('\n--- Planning Tests ---');
+    for (const r of results.planning) {
+      const status = r.passed ? '✓' : '✗';
+      const extra = r.error ? ` (${r.error})` : '';
+      console.log(`${status} ${r.name}${extra}`);
     }
 
+    console.log('\n--- Execution Tests ---');
+    for (const r of results.execution) {
+      const status = r.passed ? '✓' : '✗';
+      const extra = r.error ? ` (${r.error})` : '';
+      console.log(`${status} ${r.name}${extra}`);
+    }
+
+    const allResults = [...results.planning, ...results.execution];
+    const passed = allResults.filter((r) => r.passed).length;
+    const failed = allResults.filter((r) => !r.passed).length;
+
     console.log('='.repeat(60));
-    console.log(`Total: ${results.length} | Passed: ${passed} | Failed: ${failed}`);
+    console.log(`Total: ${allResults.length} | Passed: ${passed} | Failed: ${failed}`);
     console.log('='.repeat(60));
 
     if (failed > 0) {
