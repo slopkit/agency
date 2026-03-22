@@ -8,6 +8,7 @@ import {
   getBranchName,
   getCloneServerUrl,
   getMergeRequestIid,
+  getOpenCodeConfig,
   getProjectDir,
   loadConfig,
 } from '../src/config.ts';
@@ -166,6 +167,7 @@ async function runTaskExec() {
     START_DATE: startDate,
     CHANGES_MADE: result.response,
     SESSION_ID: result.sessionId,
+    OPENCODE_URL: getOpenCodeConfig().serverUrl,
   });
 
   await Deno.writeTextFile(execPath, execContent);

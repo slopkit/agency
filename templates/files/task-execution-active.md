@@ -27,6 +27,7 @@ completed: null
 
 - Session ID: `{{SESSION_ID}}`
 - Started: {{START_DATE}}
+- [OpenCode Session]({{OPENCODE_URL}}/session/{{SESSION_ID}})
 
 ---
 
