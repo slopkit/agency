@@ -603,9 +603,17 @@ This is an integration test for the gitlab-agency workflow.
         const hasRunning = pipelines.some((p) =>
           p.status === 'running' || p.status === 'pending' || p.status === 'created'
         );
-        if (!hasRunning) {
+        const hasCompleted = pipelines.some((p) =>
+          p.status === 'success' || p.status === 'failed' || p.status === 'skipped' || p.status === 'canceled'
+        );
+        if (hasCompleted && !hasRunning) {
           console.log(`  MR pipeline completed (${pipelines[0]?.status || 'unknown'})`);
           break;
+        }
+        if (!hasRunning && !hasCompleted) {
+          console.log('  No pipelines found yet, waiting...');
+        } else {
+          console.log(`  Pipeline in progress (${pipelines[0]?.status})...`);
         }
       }
       console.log(`  Waiting for pipeline... (${(i + 1) * 5}s)`);
@@ -615,10 +623,10 @@ This is an integration test for the gitlab-agency workflow.
     let mergeSucceeded = false;
     try {
       const mergeResult = await gitlab.acceptMergeRequest(epicMrIid, {
-        mergeWhenPipelineSucceeds: false,
+        mergeWhenPipelineSucceeds: true,
         shouldRemoveSourceBranch: false,
       });
-      mergeSucceeded = true;
+      mergeSucceeded = mergeResult.state === 'merged';
       console.log(`  Merge result: ${mergeResult.state}`);
     } catch (e) {
       console.log(`  API merge failed: ${(e as Error).message}`);
