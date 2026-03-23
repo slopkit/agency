@@ -43,7 +43,7 @@ function parseStructuredResponse(response: string): StructuredEpicResponse | nul
       return JSON.parse(trimmed.slice(3).replace(/```$/, ''));
     }
     return JSON.parse(trimmed);
-  } catch (_e) {
+  } catch (e) {
     console.error('Failed to parse structured response:', (e as Error).message);
     return null;
   }
@@ -89,7 +89,7 @@ async function runEpicMerge() {
     existingTasks = (epicData.frontmatter.tasks as string[]) || [];
     epicContent = epicData.content;
     console.log(`Found ${existingTasks.length} existing task(s) in epic`);
-  } catch (_e) {
+  } catch (e) {
     console.log(`Note: Could not load epic file: ${(e as Error).message}`);
   }
 
