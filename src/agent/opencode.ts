@@ -128,7 +128,7 @@ export const opencodeHarness: AgentHarness = {
 
     const modelConfig = model?.model
       ? { providerID: model.provider || 'opencode', modelID: model.model }
-      : undefined;
+      : { providerID: 'opencode', modelID: 'default' };
 
     try {
       log(step, 'Sending prompt', {
