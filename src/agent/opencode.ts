@@ -24,20 +24,8 @@ function checkApiKey(): void {
   });
 
   if (!apiKey || apiKey.length === 0) {
-    logError(step, 'OPENCODE_API_KEY environment variable not set', {
-      hint: 'Set OPENCODE_API_KEY in your CI/CD variables or environment',
-    });
-    console.error('');
-    console.error('ERROR: OPENCODE_API_KEY environment variable not set.');
-    console.error('');
-    console.error('The agent requires an OpenCode API key to function.');
-    console.error('Please set OPENCODE_API_KEY in your CI/CD variables or environment.');
-    console.error('');
-    console.error('Skipping agent execution.');
-    Deno.exit(0);
+    log(step, 'OPENCODE_API_KEY not set, using free tier');
   }
-
-  log(step, 'OPENCODE_API_KEY found, proceeding with agent initialization');
 }
 
 export function initializeAgent(config?: AgentConfig): void {
