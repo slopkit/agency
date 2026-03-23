@@ -600,12 +600,13 @@ This is an integration test for the gitlab-agency workflow.
       );
       if (pipelineResponse.ok) {
         const pipelines = await pipelineResponse.json() as Array<{ status: string }>;
-        console.log(`  Pipelines: ${JSON.stringify(pipelines.map(p => p.status))}`);
+        console.log(`  Pipelines: ${JSON.stringify(pipelines.map((p) => p.status))}`);
         const hasRunning = pipelines.some((p) =>
           p.status === 'running' || p.status === 'pending' || p.status === 'created'
         );
         const hasCompleted = pipelines.some((p) =>
-          p.status === 'success' || p.status === 'failed' || p.status === 'skipped' || p.status === 'canceled'
+          p.status === 'success' || p.status === 'failed' || p.status === 'skipped' ||
+          p.status === 'canceled'
         );
         if (hasCompleted && !hasRunning) {
           console.log(`  MR pipeline completed (${pipelines[0]?.status || 'unknown'})`);
@@ -673,33 +674,49 @@ This is an integration test for the gitlab-agency workflow.
     );
     console.log('  Expected: plan/TASK-001-create-api-endpoint branch and MR');
 
-    // First, wait for main pipeline to start
-    console.log('  Waiting for main branch pipeline to be created...');
-    for (let i = 0; i < 12; i++) {
+    // First, wait for main pipeline to complete
+    console.log('  Waiting for main branch pipeline to complete...');
+    let mainPipelineStatus = '';
+    for (let i = 0; i < 60; i++) {
       const mainPipelinesResponse = await fetch(
-        `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/pipelines?ref=main&per_page=5`,
+        `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/pipelines?ref=main&per_page=1`,
         { headers: { 'PRIVATE-TOKEN': token } },
       );
       if (mainPipelinesResponse.ok) {
-        const mainPipelines = await mainPipelinesResponse.json() as Array<{ id: number; status: string; created_at: string }>;
+        const mainPipelines = await mainPipelinesResponse.json() as Array<
+          { id: number; status: string; created_at: string }
+        >;
         if (mainPipelines.length > 0) {
-          const latestPipeline = mainPipelines[0];
-          console.log(`  Main pipeline found: ${latestPipeline.id} (${latestPipeline.status})`);
-          
-          // Check pipeline jobs
-          const jobsResponse = await fetch(
-            `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/pipelines/${latestPipeline.id}/jobs`,
-            { headers: { 'PRIVATE-TOKEN': token } },
-          );
-          if (jobsResponse.ok) {
-            const jobs = await jobsResponse.json() as Array<{ name: string; status: string }>;
-            console.log(`  Pipeline jobs: ${jobs.map(j => `${j.name}=${j.status}`).join(', ')}`);
+          mainPipelineStatus = mainPipelines[0].status;
+          if (
+            mainPipelineStatus === 'success' || mainPipelineStatus === 'failed' ||
+            mainPipelineStatus === 'canceled'
+          ) {
+            console.log(`  Main pipeline completed: ${mainPipelineStatus}`);
+
+            // Check pipeline jobs
+            const jobsResponse = await fetch(
+              `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/pipelines/${
+                mainPipelines[0].id
+              }/jobs`,
+              { headers: { 'PRIVATE-TOKEN': token } },
+            );
+            if (jobsResponse.ok) {
+              const jobs = await jobsResponse.json() as Array<{ name: string; status: string }>;
+              console.log(
+                `  Pipeline jobs: ${jobs.map((j) => `${j.name}=${j.status}`).join(', ')}`,
+              );
+            }
+            break;
           }
-          break;
+          console.log(`  Main pipeline status: ${mainPipelineStatus} (${(i + 1) * 5}s)`);
         }
       }
-      console.log(`  Waiting for main pipeline... (${(i + 1) * 5}s)`);
       await new Promise((r) => setTimeout(r, 5000));
+    }
+
+    if (mainPipelineStatus !== 'success') {
+      console.log(`  Main pipeline did not complete successfully: ${mainPipelineStatus}`);
     }
 
     let planningMrFound = false;
