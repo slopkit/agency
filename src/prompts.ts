@@ -225,11 +225,15 @@ export function parseFrontmatter(
 
       if (typeof value === 'string') {
         if (value.startsWith('[') && value.endsWith(']')) {
-          value = value
-            .slice(1, -1)
-            .split(',')
-            .map((v) => v.trim().replace(/^["']|["']$/g, ''))
-            .filter((v) => v);
+          const inner = value.slice(1, -1).trim();
+          if (inner) {
+            value = inner
+              .split(',')
+              .map((v) => v.trim().replace(/^["']|["']$/g, ''))
+              .filter((v) => v);
+          } else {
+            value = [];
+          }
         } else if (value === 'true' || value === 'false') {
           value = value === 'true';
         } else if (/^\d+$/.test(value)) {
