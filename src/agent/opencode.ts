@@ -160,10 +160,15 @@ export const opencodeHarness: AgentHarness = {
         sessionId,
         hasData: !!result.data,
         hasParts: result.data ? 'parts' in result.data : false,
+        error: result.error,
       });
 
+      if (result.error) {
+        throw new Error(`API error: ${JSON.stringify(result.error)}`);
+      }
+
       if (!result.data) {
-        throw new Error('Prompt returned no data');
+        throw new Error('Prompt returned no data - API may have timed out or returned empty response');
       }
 
       let responseText = '';
