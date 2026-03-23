@@ -150,7 +150,6 @@ async function createTasksFromEpic() {
     return;
   }
 
-  const epicDirName = epicLabel.replace(/^epic::/, '');
   const createdBranches: string[] = [];
   const createdMrs: string[] = [];
   const errors: string[] = [];
@@ -204,7 +203,7 @@ async function createTasksFromEpic() {
     }
 
     // Create task plan file on the branch
-    const planPath = `plans/${epicDirName}/${taskId}/plan.md`;
+    const planPath = `plans/${epicLabel}/${taskId}/plan.md`;
     console.log(`  Plan file path: ${planPath}`);
 
     // Validate plan path
