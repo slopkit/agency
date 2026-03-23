@@ -13,7 +13,7 @@ import { parse } from '@std/flags';
 import { join } from '@std/path';
 import { ensureDir } from '@std/fs';
 import { runAgent } from '../src/agent.ts';
-import { buildPrompt, loadEpicFile, parseFrontmatter, serializeFrontmatter } from '../src/prompts.ts';
+import { buildPrompt, loadEpicFile, serializeFrontmatter } from '../src/prompts.ts';
 import { getMergeRequestIid, getProjectDir, loadConfig } from '../src/config.ts';
 import { createGitLabClient } from '../src/gitlab.ts';
 import { formatEpicLabel, parseBranchName } from '../src/types.ts';
@@ -43,7 +43,7 @@ function parseStructuredResponse(response: string): StructuredEpicResponse | nul
       return JSON.parse(trimmed.slice(3).replace(/```$/, ''));
     }
     return JSON.parse(trimmed);
-  } catch (e) {
+  } catch (_e) {
     console.error('Failed to parse structured response:', (e as Error).message);
     return null;
   }
@@ -89,7 +89,7 @@ async function runEpicMerge() {
     existingTasks = (epicData.frontmatter.tasks as string[]) || [];
     epicContent = epicData.content;
     console.log(`Found ${existingTasks.length} existing task(s) in epic`);
-  } catch (e) {
+  } catch (_e) {
     console.log(`Note: Could not load epic file: ${(e as Error).message}`);
   }
 
@@ -125,7 +125,10 @@ async function runEpicMerge() {
       schema: {
         type: 'object',
         properties: {
-          overview: { type: 'string', description: 'Refined description of what this epic accomplishes and why it matters' },
+          overview: {
+            type: 'string',
+            description: 'Refined description of what this epic accomplishes and why it matters',
+          },
           tasks: {
             type: 'array',
             items: {
@@ -134,16 +137,32 @@ async function runEpicMerge() {
                 id: { type: 'string', description: 'Task ID in format TASK-XXX-slug' },
                 name: { type: 'string', description: 'Task name' },
                 description: { type: 'string', description: 'What needs to be done' },
-                acceptance_criteria: { type: 'array', items: { type: 'string' }, description: 'List of acceptance criteria' },
-                depends_on: { type: 'array', items: { type: 'string' }, description: 'List of task IDs this depends on' },
+                acceptance_criteria: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'List of acceptance criteria',
+                },
+                depends_on: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'List of task IDs this depends on',
+                },
               },
               required: ['id', 'name', 'description'],
             },
             description: 'List of tasks for this epic',
           },
           dependencies: { type: 'string', description: 'Dependency diagram in text form' },
-          risks: { type: 'array', items: { type: 'string' }, description: 'Potential blockers or challenges' },
-          questions: { type: 'array', items: { type: 'string' }, description: 'Any clarifications needed from stakeholders' },
+          risks: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Potential blockers or challenges',
+          },
+          questions: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Any clarifications needed from stakeholders',
+          },
         },
         required: ['overview', 'tasks'],
       },
@@ -158,19 +177,19 @@ async function runEpicMerge() {
 
   if (structured && structured.tasks && structured.tasks.length > 0) {
     console.log('\nExtracted tasks from structured response:');
-    const taskIds = structured.tasks.map(t => t.id);
+    const taskIds = structured.tasks.map((t) => t.id);
     taskIds.forEach((id, i) => console.log(`  ${i + 1}. ${id}: ${structured.tasks[i].name}`));
 
     let epicData;
     try {
       epicData = await loadEpicFile(epicLabel);
-    } catch (e) {
+    } catch (_e) {
       const newEpicContent = `---
 id: ${`EPIC-${String(epicNumber).padStart(3, '0')}`}
 title: ${epicLabel}
 label: ${epicLabel}
 tasks:
-${taskIds.map(id => `  - ${id}`).join('\n')}
+${taskIds.map((id) => `  - ${id}`).join('\n')}
 status: pending
 created: ${new Date().toISOString()}
 ---

@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { ensureDir } from '@std/fs';
 import { log, logError } from './log.ts';
 import { opencodeHarness } from './agent/opencode.ts';
-import type { AgentModelConfig, AgentFormatConfig } from './agent/types.ts';
+import type { AgentModelConfig } from './agent/types.ts';
 import { cloneRepository, pushChanges } from './clone-client.ts';
 
 const DEFAULT_HARNESS = opencodeHarness;
