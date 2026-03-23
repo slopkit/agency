@@ -25,6 +25,12 @@ export interface AgentModelConfig {
   model?: string;
 }
 
+export interface AgentFormatConfig {
+  type: 'json_schema';
+  schema: Record<string, unknown>;
+  retryCount?: number;
+}
+
 export interface AgentHarness {
   readonly name: string;
   initialize(config?: AgentConfig): void;
@@ -35,6 +41,7 @@ export interface AgentHarness {
     sessionId: string,
     prompt: string,
     model?: AgentModelConfig,
+    format?: AgentFormatConfig,
   ): Promise<AgentPromptResult>;
   getMessages(sessionId: string): Promise<AgentMessage[]>;
 }

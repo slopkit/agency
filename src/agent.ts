@@ -3,7 +3,7 @@ import { join } from '@std/path';
 import { ensureDir } from '@std/fs';
 import { log, logError } from './log.ts';
 import { opencodeHarness } from './agent/opencode.ts';
-import type { AgentModelConfig } from './agent/types.ts';
+import type { AgentModelConfig, AgentFormatConfig } from './agent/types.ts';
 import { cloneRepository, pushChanges } from './clone-client.ts';
 
 const DEFAULT_HARNESS = opencodeHarness;
@@ -155,8 +155,10 @@ export async function runAgent(config: AgentConfig): Promise<AgentResult> {
     ? { provider: config.provider, model: config.model }
     : undefined;
 
+  const format = config.format;
+
   try {
-    const result = await harness.sendPrompt(sessionId, promptContent, model);
+    const result = await harness.sendPrompt(sessionId, promptContent, model, format);
 
     await saveArtifact(sessionId, {
       promptFile: config.promptFile,

@@ -56,6 +56,11 @@ export interface AgentConfig {
   model?: string;
   provider?: string;
   directory?: string;
+  format?: {
+    type: 'json_schema';
+    schema: Record<string, unknown>;
+    retryCount?: number;
+  };
   onMessage?: (part: unknown) => void;
 }
 

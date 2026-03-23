@@ -1,6 +1,7 @@
 import { createOpencodeClient } from '@opencode-ai/sdk';
 import type {
   AgentConfig,
+  AgentFormatConfig,
   AgentHarness,
   AgentMessage,
   AgentModelConfig,
@@ -132,6 +133,7 @@ export const opencodeHarness: AgentHarness = {
     sessionId: string,
     prompt: string,
     model?: AgentModelConfig,
+    format?: AgentFormatConfig,
   ): Promise<AgentPromptResult> {
     const step = 'opencode/prompt';
     const client = getClient();
@@ -145,14 +147,25 @@ export const opencodeHarness: AgentHarness = {
         sessionId,
         model: modelConfig,
         promptLength: prompt.length,
+        format: format?.type,
       });
+
+      const body: {
+        parts: Array<{ type: 'text'; text: string }>;
+        model?: { providerID: string; modelID: string };
+        format?: AgentFormatConfig;
+      } = {
+        parts: [{ type: 'text', text: prompt }],
+        model: modelConfig,
+      };
+
+      if (format) {
+        body.format = format;
+      }
 
       const result = await client.session.prompt({
         path: { id: sessionId },
-        body: {
-          parts: [{ type: 'text', text: prompt }],
-          model: modelConfig,
-        },
+        body,
       });
 
       log(step, 'Prompt processed', {

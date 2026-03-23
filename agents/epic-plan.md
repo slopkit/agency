@@ -28,39 +28,27 @@ Analyze this epic and create:
 
 ## Output Format
 
-```markdown
-# Epic Analysis: {{EPIC_TITLE}}
+You MUST return your response as structured JSON matching the schema below. This allows automatic extraction of tasks.
 
-## Overview
-
-[Refined description of what this epic accomplishes and why it matters]
-
-## Tasks
-
-### TASK-001: [Task Name]
-
-**Depends on:** [] (or list of task IDs) **Description:** [What needs to be done] **Acceptance
-Criteria:**
-
-- [ ] Criterion 1
-- [ ] Criterion 2 **Estimate:** [Complexity assessment]
-
-### TASK-002: [Task Name]
-
-...
-
-## Dependencies
+```json
+{
+  "overview": "Refined description of what this epic accomplishes and why it matters",
+  "tasks": [
+    {
+      "id": "TASK-001",
+      "name": "Task Name",
+      "description": "What needs to be done",
+      "acceptance_criteria": ["Criterion 1", "Criterion 2"],
+      "depends_on": []
+    }
+  ],
+  "dependencies": "Dependency diagram in text form",
+  "risks": ["Potential blockers or challenges"],
+  "questions": ["Any clarifications needed from stakeholders"]
+}
 ```
 
-[Dependency diagram in text form]
-
-```
-## Risks
-- [Potential blockers or challenges]
-
-## Questions
-- [Any clarifications needed from stakeholders]
-```
+**IMPORTANT**: Your response must be valid JSON that conforms to this schema. Do not include any additional text outside the JSON.
 
 ## Guidelines
 
