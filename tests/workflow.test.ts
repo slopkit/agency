@@ -533,6 +533,13 @@ created: ${new Date().toISOString()}
 ## Description
 
 This is an integration test for the gitlab-agency workflow.
+This test verifies that the GitLab Agency workflow functions correctly:
+1. Epic creation with task definitions
+2. Epic merge triggering task creation via CI
+3. Task planning with agent-generated plans
+4. Task execution with implementation
+
+The workflow uses Deno scripts for all CI/CD jobs and agent operations.
 
 ## Tasks
 
