@@ -73,17 +73,17 @@ comments.
 
 **Variables:**
 
-| Variable           | Type   | Description                            |
-| ------------------ | ------ | -------------------------------------- |
-| `EPIC_ID`          | string | Epic ID (e.g., `EPIC-001`)             |
-| `EPIC_TITLE`       | string | Epic title                             |
+| Variable           | Type   | Description                              |
+| ------------------ | ------ | ---------------------------------------- |
+| `EPIC_ID`          | string | Epic ID (e.g., `EPIC-001`)               |
+| `EPIC_TITLE`       | string | Epic title                               |
 | `EPIC_LABEL`       | string | GitLab label (e.g., `epic::001-feature`) |
-| `EPIC_DESCRIPTION` | string | Epic description                       |
-| `EPIC_DEPENDS_ON`  | string | Comma-separated dependencies           |
-| `EPIC_TASKS`       | string | Comma-separated task IDs               |
-| `EPIC_FILENAME`    | string | Epic filename                          |
-| `MR_LINK`          | string | Link to merge request                  |
-| `CREATED_DATE`     | string | Creation date (YYYY-MM-DD)             |
+| `EPIC_DESCRIPTION` | string | Epic description                         |
+| `EPIC_DEPENDS_ON`  | string | Comma-separated dependencies             |
+| `EPIC_TASKS`       | string | Comma-separated task IDs                 |
+| `EPIC_FILENAME`    | string | Epic filename                            |
+| `MR_LINK`          | string | Link to merge request                    |
+| `CREATED_DATE`     | string | Creation date (YYYY-MM-DD)               |
 
 ---
 
@@ -127,16 +127,16 @@ comments.
 
 **Variables:**
 
-| Variable             | Type   | Description                      |
-| -------------------- | ------ | -------------------------------- |
-| `TASK_ID`           | string | Task ID (e.g., `TASK-001`)     |
-| `TASK_TITLE`        | string | Task title                      |
-| `EPIC_LABEL`        | string | Parent epic label               |
-| `EPIC_SLUG`         | string | Epic slug without prefix        |
-| `TASK_DESCRIPTION`  | string | Original task description       |
-| `CREATED_DATE`      | string | Creation date (YYYY-MM-DD)      |
-| `PLANNING_RESPONSE` | string | AI agent's planning response    |
-| `SESSION_ID`        | string | Agent session ID                |
+| Variable            | Type   | Description                  |
+| ------------------- | ------ | ---------------------------- |
+| `TASK_ID`           | string | Task ID (e.g., `TASK-001`)   |
+| `TASK_TITLE`        | string | Task title                   |
+| `EPIC_LABEL`        | string | Parent epic label            |
+| `EPIC_SLUG`         | string | Epic slug without prefix     |
+| `TASK_DESCRIPTION`  | string | Original task description    |
+| `CREATED_DATE`      | string | Creation date (YYYY-MM-DD)   |
+| `PLANNING_RESPONSE` | string | AI agent's planning response |
+| `SESSION_ID`        | string | Agent session ID             |
 
 ---
 

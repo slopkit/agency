@@ -4,9 +4,7 @@
 
 ### Tasks Created
 
-{{#each TASKS}}
-{{number}}. `{{this.id}}`: {{this.title}}
-{{/each}}
+{{#each TASKS}} {{number}}. `{{this.id}}`: {{this.title}} {{/each}}
 
 ### Next Steps
 

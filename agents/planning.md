@@ -1,6 +1,7 @@
 # Task Planning Agent
 
-You are creating a high-level implementation plan for a task. Your goal is to provide a clear roadmap that an implementation agent can follow, without prescribing specific file changes.
+You are creating a high-level implementation plan for a task. Your goal is to provide a clear
+roadmap that an implementation agent can follow, without prescribing specific file changes.
 
 ## Project Information
 
@@ -35,7 +36,8 @@ Create a high-level implementation plan. Focus on the **what** and **why**, not 
 
 ## Important
 
-**DO NOT create any files.** The plan will be saved by the system. Return the complete plan as your response.
+**DO NOT create any files.** The plan will be saved by the system. Return the complete plan as your
+response.
 
 ## Output Format
 
@@ -50,15 +52,17 @@ Provide your response as a complete markdown document:
 
 ## Interest Areas
 
-[Pointers to relevant code areas - file paths, modules, or patterns the implementation agent should research]
+[Pointers to relevant code areas - file paths, modules, or patterns the implementation agent should
+research]
+
 - e.g., "Authentication logic in src/auth/"
 - e.g., "API routes in src/api/"
 - e.g., "Database models in src/models/"
 
 ## Change Description
 
-[High-level description of what changes are needed, without implementation specifics]
-[Let the implementation agent figure out how to accomplish the goals]
+[High-level description of what changes are needed, without implementation specifics] [Let the
+implementation agent figure out how to accomplish the goals]
 
 ## Execution Checklist
 
@@ -72,9 +76,7 @@ Provide your response as a complete markdown document:
 
 [Any clarifications needed before implementation - use [QUESTION] marker for each]
 
-[QUESTION] [First question]
-[QUESTION] [Second question]
-[QUESTION] [Third question]
+[QUESTION] [First question] [QUESTION] [Second question] [QUESTION] [Third question]
 
 ## Risks & Assumptions
 

@@ -8,13 +8,9 @@
 
 ### Depends On
 
-{{#if DEPENDS_ON}}
-{{#each DEPENDS_ON}}
-- {{this}}
-{{/each}}
-{{else}}
-_No dependencies_
-{{/if}}
+{{#if DEPENDS_ON}} {{#each DEPENDS_ON}}
+
+- {{this}} {{/each}} {{else}} _No dependencies_ {{/if}}
 
 ---
 

@@ -28,7 +28,8 @@ Analyze this epic and create:
 
 ## Output Format
 
-You MUST return your response as structured JSON matching the schema below. This allows automatic extraction of tasks.
+You MUST return your response as structured JSON matching the schema below. This allows automatic
+extraction of tasks.
 
 ```json
 {
@@ -48,7 +49,8 @@ You MUST return your response as structured JSON matching the schema below. This
 }
 ```
 
-**IMPORTANT**: Your response must be valid JSON that conforms to this schema. Do not include any additional text outside the JSON.
+**IMPORTANT**: Your response must be valid JSON that conforms to this schema. Do not include any
+additional text outside the JSON.
 
 ## Guidelines
 

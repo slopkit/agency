@@ -168,7 +168,9 @@ export const opencodeHarness: AgentHarness = {
       }
 
       if (!result.data) {
-        throw new Error('Prompt returned no data - API may have timed out or returned empty response');
+        throw new Error(
+          'Prompt returned no data - API may have timed out or returned empty response',
+        );
       }
 
       let responseText = '';

@@ -694,37 +694,43 @@ This is an integration test for the gitlab-agency workflow.
           ) {
             console.log(`  Main pipeline completed: ${mainPipelineStatus}`);
 
-          // Check pipeline jobs and their logs
-          const jobsResponse = await fetch(
-            `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/pipelines/${mainPipelines[0].id}/jobs`,
-            { headers: { 'PRIVATE-TOKEN': token } },
-          );
-          if (jobsResponse.ok) {
-            const jobs = await jobsResponse.json() as Array<{ id: number; name: string; status: string }>;
-            console.log(`  Pipeline jobs: ${jobs.map(j => `${j.name}=${j.status}`).join(', ')}`);
-            
-            // Get epic-create-tasks job log
-            const epicCreateJob = jobs.find(j => j.name === 'epic-create-tasks');
-            if (epicCreateJob) {
-              const jobLogResponse = await fetch(
-                `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/jobs/${epicCreateJob.id}/trace`,
-                { headers: { 'PRIVATE-TOKEN': token } },
+            // Check pipeline jobs and their logs
+            const jobsResponse = await fetch(
+              `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/pipelines/${
+                mainPipelines[0].id
+              }/jobs`,
+              { headers: { 'PRIVATE-TOKEN': token } },
+            );
+            if (jobsResponse.ok) {
+              const jobs = await jobsResponse.json() as Array<
+                { id: number; name: string; status: string }
+              >;
+              console.log(
+                `  Pipeline jobs: ${jobs.map((j) => `${j.name}=${j.status}`).join(', ')}`,
               );
-              if (jobLogResponse.ok) {
-                const jobLog = await jobLogResponse.text();
-                // Extract key lines from the log
-                const logLines = jobLog.split('\n').filter(line => 
-                  line.includes('✓') || line.includes('✗') || 
-                  line.includes('ERROR') || line.includes('SUMMARY') ||
-                  line.includes('Branches:') || line.includes('Merge Requests:') ||
-                  line.includes('Creating planning MR') || line.includes('Error creating')
+
+              // Get epic-create-tasks job log
+              const epicCreateJob = jobs.find((j) => j.name === 'epic-create-tasks');
+              if (epicCreateJob) {
+                const jobLogResponse = await fetch(
+                  `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/jobs/${epicCreateJob.id}/trace`,
+                  { headers: { 'PRIVATE-TOKEN': token } },
                 );
-                console.log(`  epic-create-tasks output:`);
-                logLines.forEach(line => console.log(`    ${line}`));
+                if (jobLogResponse.ok) {
+                  const jobLog = await jobLogResponse.text();
+                  // Extract key lines from the log
+                  const logLines = jobLog.split('\n').filter((line) =>
+                    line.includes('✓') || line.includes('✗') ||
+                    line.includes('ERROR') || line.includes('SUMMARY') ||
+                    line.includes('Branches:') || line.includes('Merge Requests:') ||
+                    line.includes('Creating planning MR') || line.includes('Error creating')
+                  );
+                  console.log(`  epic-create-tasks output:`);
+                  logLines.forEach((line) => console.log(`    ${line}`));
+                }
               }
             }
-          }
-          break;
+            break;
           }
           console.log(`  Main pipeline status: ${mainPipelineStatus} (${(i + 1) * 5}s)`);
         }
@@ -764,7 +770,7 @@ This is an integration test for the gitlab-agency workflow.
         const allMrs = await mrsResponse.json() as Array<
           { iid: number; source_branch: string; web_url: string; labels: string[] }
         >;
-        console.log(`  All MRs: ${allMrs.map(m => `${m.iid}=${m.source_branch}`).join(', ')}`);
+        console.log(`  All MRs: ${allMrs.map((m) => `${m.iid}=${m.source_branch}`).join(', ')}`);
         // Filter for task planning MRs
         const taskMrs = allMrs.filter((mr) => mr.source_branch.startsWith('plan/TASK-'));
         if (taskMrs.length > 0) {

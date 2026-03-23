@@ -1,8 +1,6 @@
 # Task Planning Complete
 
-**Task:** {{TASK_ID}} - {{TASK_TITLE}}
-**Epic:** {{EPIC_LABEL}}
-**Date:** {{CREATED_DATE}}
+**Task:** {{TASK_ID}} - {{TASK_TITLE}} **Epic:** {{EPIC_LABEL}} **Date:** {{CREATED_DATE}}
 **Session:** {{SESSION_LINK}}
 
 ---

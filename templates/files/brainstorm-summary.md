@@ -8,25 +8,21 @@
 
 ## Key Objectives
 
-{{#each OBJECTIVES}}
-{{number}}. **{{this.title}}**: {{this.description}}
-{{/each}}
+{{#each OBJECTIVES}} {{number}}. **{{this.title}}**: {{this.description}} {{/each}}
 
 ## Epics
 
 {{#each EPICS}}
+
 ### {{this.id}}: {{this.title}}
 
 {{this.description}}
 
-**Tasks:** {{this.task_count}}
-{{/each}}
+**Tasks:** {{this.task_count}} {{/each}}
 
 ## Next Steps
 
-{{#each NEXT_STEPS}}
-{{number}}. {{this}}
-{{/each}}
+{{#each NEXT_STEPS}} {{number}}. {{this}} {{/each}}
 
 ---
 

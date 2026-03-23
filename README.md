@@ -167,7 +167,7 @@ The planning workflow is an interactive AI-powered process:
 
 1. **Start Planning**: Create a branch `plan/TASK-XXX-slug` with task description
 2. **Initial Status**: MR created without status label
-3. **AI Planning**: 
+3. **AI Planning**:
    - Task marked as `status::pending`
    - Original description copied to MR comment
    - AI agent creates initial plan
@@ -182,6 +182,7 @@ The planning workflow is an interactive AI-powered process:
    - Implementation phase triggered
 
 **Key Scripts:**
+
 - `scripts/planning.ts` - Main planning workflow
 - `scripts/plan-update.ts` - Update plan from MR comments
 - `scripts/plan-complete.ts` - Handle plan completion/merge

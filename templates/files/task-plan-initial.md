@@ -1,10 +1,10 @@
 ---
-id: {{TASK_ID}}
+id: { { TASK_ID } }
 title: '{{TASK_TITLE}}'
-epic: {{EPIC_LABEL}}
+epic: { { EPIC_LABEL } }
 status: planning
-depends_on: [{{TASK_DEPENDS_ON}}]
-created: {{CREATED_DATE}}
+depends_on: [{ { TASK_DEPENDS_ON } }]
+created: { { CREATED_DATE } }
 ---
 
 # Task: {{TASK_TITLE}}
@@ -20,8 +20,8 @@ created: {{CREATED_DATE}}
 ## Acceptance Criteria
 
 {{#each ACCEPTANCE_CRITERIA}}
-- [ ] {{this}}
-{{/each}}
+
+- [ ] {{this}} {{/each}}
 
 ## Implementation Notes
 

@@ -1,7 +1,7 @@
 ---
-id: {{TASK_ID}}
+id: { { TASK_ID } }
 status: blocked
-started: {{START_DATE}}
+started: { { START_DATE } }
 completed: null
 ---
 
