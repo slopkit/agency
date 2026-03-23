@@ -915,16 +915,27 @@ This is a test task for execution workflow.
     console.log('='.repeat(60));
     console.log(`Pipelines: ${pipelineResult.success ? 'PASSED' : 'FAILED'}`);
 
+    // Check if the planning and execution MR pipelines succeeded
+    const pipelines = pipelineResult.pipelines as Array<{ ref: string; status: string }>;
+    const planningMrPipeline = pipelines.find((p) => p.ref === 'refs/merge-requests/2/head');
+    const executionMrPipeline = pipelines.find((p) => p.ref === 'refs/merge-requests/3/head');
+
+    const planningPipelineSuccess = planningMrPipeline?.status === 'success';
+    const executionPipelineSuccess = executionMrPipeline?.status === 'success';
+
+    console.log(`  Planning MR pipeline: ${planningMrPipeline?.status || 'not found'}`);
+    console.log(`  Execution MR pipeline: ${executionMrPipeline?.status || 'not found'}`);
+
     results.planning.push({
       name: 'Planning pipeline completed',
-      passed: pipelineResult.success,
-      error: pipelineResult.success ? undefined : 'Pipeline failed',
+      passed: planningPipelineSuccess,
+      error: planningPipelineSuccess ? undefined : `Pipeline ${planningMrPipeline?.status || 'not found'}`,
     });
 
     results.execution.push({
       name: 'Execution pipeline completed',
-      passed: pipelineResult.success,
-      error: pipelineResult.success ? undefined : 'Pipeline failed',
+      passed: executionPipelineSuccess,
+      error: executionPipelineSuccess ? undefined : `Pipeline ${executionMrPipeline?.status || 'not found'}`,
     });
 
     // ===========================================
