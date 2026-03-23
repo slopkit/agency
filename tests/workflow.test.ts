@@ -583,13 +583,40 @@ This is an integration test for the gitlab-agency workflow.
     console.log('='.repeat(60));
 
     console.log('\n[Planning] Accepting epic MR to trigger task creation...');
+
+    // Wait for MR pipeline to complete before merging
+    console.log('  Waiting for MR pipeline to complete...');
+    for (let i = 0; i < 24; i++) {
+      const pipelineResponse = await fetch(
+        `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/merge_requests/${epicMrIid}/pipelines`,
+        { headers: { 'PRIVATE-TOKEN': token } },
+      );
+      if (pipelineResponse.ok) {
+        const pipelines = await pipelineResponse.json() as Array<{ status: string }>;
+        const hasRunning = pipelines.some((p) =>
+          p.status === 'running' || p.status === 'pending' || p.status === 'created'
+        );
+        if (!hasRunning) {
+          console.log(`  MR pipeline completed (${pipelines[0]?.status || 'unknown'})`);
+          break;
+        }
+      }
+      console.log(`  Waiting for pipeline... (${(i + 1) * 5}s)`);
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+
+    let mergeSucceeded = false;
     try {
-      await gitlab.acceptMergeRequest(epicMrIid, {
+      const mergeResult = await gitlab.acceptMergeRequest(epicMrIid, {
         mergeWhenPipelineSucceeds: false,
         shouldRemoveSourceBranch: false,
       });
-    } catch {
-      await runCommand([
+      mergeSucceeded = true;
+      console.log(`  Merge result: ${mergeResult.state}`);
+    } catch (e) {
+      console.log(`  API merge failed: ${(e as Error).message}`);
+      console.log('  Trying glab CLI fallback...');
+      const result = await runCommand([
         'glab',
         'mr',
         'merge',
@@ -598,9 +625,31 @@ This is an integration test for the gitlab-agency workflow.
         projectPath,
         '--yes',
       ]);
+      console.log(`  Glab result: ${result.success ? 'success' : 'failed'}`);
+      if (!result.success) {
+        console.log(`  Glab output: ${result.output}`);
+      }
     }
-    console.log(`✓ Epic MR !${epicMrIid} accepted`);
-    results.planning.push({ name: 'Epic MR accepted', passed: true });
+
+    // Verify the MR was actually merged
+    await new Promise((r) => setTimeout(r, 3000));
+    const mrCheck = await fetch(
+      `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/merge_requests/${epicMrIid}`,
+      { headers: { 'PRIVATE-TOKEN': token } },
+    );
+    if (mrCheck.ok) {
+      const mrData = await mrCheck.json() as { state: string; merged_at: string | null };
+      mergeSucceeded = mrData.state === 'merged' || mrData.merged_at !== null;
+      console.log(`  MR state after merge attempt: ${mrData.state}`);
+    }
+
+    if (!mergeSucceeded) {
+      console.log('  ✗ MR was not merged - cannot proceed with planning test');
+      results.planning.push({ name: 'Epic MR accepted', passed: false, error: 'MR not merged' });
+    } else {
+      console.log(`✓ Epic MR !${epicMrIid} merged`);
+      results.planning.push({ name: 'Epic MR accepted', passed: true });
+    }
 
     // Wait for epic-create-tasks to create planning branches and MRs
     console.log(
