@@ -216,8 +216,10 @@ export function parseFrontmatter(
 
   const frontmatterStr = match[1];
   const frontmatter: Record<string, unknown> = {};
+  const lines = frontmatterStr.split('\n');
 
-  for (const line of frontmatterStr.split('\n')) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const colonIndex = line.indexOf(':');
     if (colonIndex > 0) {
       const key = line.slice(0, colonIndex).trim();
@@ -238,6 +240,21 @@ export function parseFrontmatter(
           value = value === 'true';
         } else if (/^\d+$/.test(value)) {
           value = parseInt(value, 10);
+        } else if (value === '') {
+          // Check for YAML multiline array format
+          const arrayItems: string[] = [];
+          let j = i + 1;
+          while (j < lines.length && lines[j].trim().startsWith('- ')) {
+            const item = lines[j].trim().slice(2).trim().replace(/^["']|["']$/g, '');
+            if (item) {
+              arrayItems.push(item);
+            }
+            j++;
+          }
+          if (arrayItems.length > 0) {
+            value = arrayItems;
+            i = j - 1; // Skip the array items we've processed
+          }
         } else {
           value = value.replace(/^["']|["']$/g, '');
         }
