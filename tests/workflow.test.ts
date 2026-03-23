@@ -600,6 +600,7 @@ This is an integration test for the gitlab-agency workflow.
       );
       if (pipelineResponse.ok) {
         const pipelines = await pipelineResponse.json() as Array<{ status: string }>;
+        console.log(`  Pipelines: ${JSON.stringify(pipelines.map(p => p.status))}`);
         const hasRunning = pipelines.some((p) =>
           p.status === 'running' || p.status === 'pending' || p.status === 'created'
         );
@@ -671,6 +672,35 @@ This is an integration test for the gitlab-agency workflow.
       '\n[Planning] Waiting for epic-create-tasks to create planning branches and MRs...',
     );
     console.log('  Expected: plan/TASK-001-create-api-endpoint branch and MR');
+
+    // First, wait for main pipeline to start
+    console.log('  Waiting for main branch pipeline to be created...');
+    for (let i = 0; i < 12; i++) {
+      const mainPipelinesResponse = await fetch(
+        `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/pipelines?ref=main&per_page=5`,
+        { headers: { 'PRIVATE-TOKEN': token } },
+      );
+      if (mainPipelinesResponse.ok) {
+        const mainPipelines = await mainPipelinesResponse.json() as Array<{ id: number; status: string; created_at: string }>;
+        if (mainPipelines.length > 0) {
+          const latestPipeline = mainPipelines[0];
+          console.log(`  Main pipeline found: ${latestPipeline.id} (${latestPipeline.status})`);
+          
+          // Check pipeline jobs
+          const jobsResponse = await fetch(
+            `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/pipelines/${latestPipeline.id}/jobs`,
+            { headers: { 'PRIVATE-TOKEN': token } },
+          );
+          if (jobsResponse.ok) {
+            const jobs = await jobsResponse.json() as Array<{ name: string; status: string }>;
+            console.log(`  Pipeline jobs: ${jobs.map(j => `${j.name}=${j.status}`).join(', ')}`);
+          }
+          break;
+        }
+      }
+      console.log(`  Waiting for main pipeline... (${(i + 1) * 5}s)`);
+      await new Promise((r) => setTimeout(r, 5000));
+    }
 
     let planningMrFound = false;
     let planningBranchFound = false;
