@@ -747,6 +747,7 @@ This is an integration test for the gitlab-agency workflow.
         const allMrs = await mrsResponse.json() as Array<
           { iid: number; source_branch: string; web_url: string; labels: string[] }
         >;
+        console.log(`  All MRs: ${allMrs.map(m => `${m.iid}=${m.source_branch}`).join(', ')}`);
         // Filter for task planning MRs
         const taskMrs = allMrs.filter((mr) => mr.source_branch.startsWith('plan/TASK-'));
         if (taskMrs.length > 0) {
