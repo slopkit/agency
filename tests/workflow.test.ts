@@ -694,20 +694,37 @@ This is an integration test for the gitlab-agency workflow.
           ) {
             console.log(`  Main pipeline completed: ${mainPipelineStatus}`);
 
-            // Check pipeline jobs
-            const jobsResponse = await fetch(
-              `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/pipelines/${
-                mainPipelines[0].id
-              }/jobs`,
-              { headers: { 'PRIVATE-TOKEN': token } },
-            );
-            if (jobsResponse.ok) {
-              const jobs = await jobsResponse.json() as Array<{ name: string; status: string }>;
-              console.log(
-                `  Pipeline jobs: ${jobs.map((j) => `${j.name}=${j.status}`).join(', ')}`,
+          // Check pipeline jobs and their logs
+          const jobsResponse = await fetch(
+            `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/pipelines/${mainPipelines[0].id}/jobs`,
+            { headers: { 'PRIVATE-TOKEN': token } },
+          );
+          if (jobsResponse.ok) {
+            const jobs = await jobsResponse.json() as Array<{ id: number; name: string; status: string }>;
+            console.log(`  Pipeline jobs: ${jobs.map(j => `${j.name}=${j.status}`).join(', ')}`);
+            
+            // Get epic-create-tasks job log
+            const epicCreateJob = jobs.find(j => j.name === 'epic-create-tasks');
+            if (epicCreateJob) {
+              const jobLogResponse = await fetch(
+                `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/jobs/${epicCreateJob.id}/trace`,
+                { headers: { 'PRIVATE-TOKEN': token } },
               );
+              if (jobLogResponse.ok) {
+                const jobLog = await jobLogResponse.text();
+                // Extract key lines from the log
+                const logLines = jobLog.split('\n').filter(line => 
+                  line.includes('✓') || line.includes('✗') || 
+                  line.includes('ERROR') || line.includes('SUMMARY') ||
+                  line.includes('Branches:') || line.includes('Merge Requests:') ||
+                  line.includes('Creating planning MR') || line.includes('Error creating')
+                );
+                console.log(`  epic-create-tasks output:`);
+                logLines.forEach(line => console.log(`    ${line}`));
+              }
             }
-            break;
+          }
+          break;
           }
           console.log(`  Main pipeline status: ${mainPipelineStatus} (${(i + 1) * 5}s)`);
         }
