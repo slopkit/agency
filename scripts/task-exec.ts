@@ -158,6 +158,23 @@ async function runTaskExec() {
   const startDate = formatDate();
 
   if (workspace) {
+    const taskDir = join(workspace.directory, 'plans', taskFile.epicLabel, taskId);
+    await ensureDir(taskDir);
+
+    const execPath = join(taskDir, 'execution.md');
+
+    const execContent = await renderTemplateFile('files/task-execution-active.md', {
+      TASK_ID: taskId,
+      START_DATE: startDate,
+      CHANGES_MADE: result.response,
+      SESSION_ID: result.sessionId,
+      OPENCODE_URL: getOpenCodeConfig().serverUrl,
+      WORKSPACE_PATH: btoa(workspace.directory),
+    });
+
+    await Deno.writeTextFile(execPath, execContent);
+    log(step, 'Wrote execution file', { path: execPath });
+
     log(step, 'Pushing changes via clone service', { directory: workspace.directory, branch });
 
     const authorName = Deno.env.get('GIT_AUTHOR_NAME') || 'Don Agent';
@@ -172,20 +189,9 @@ async function runTaskExec() {
 
     const localTaskDir = join(projectDir, 'plans', taskFile.epicLabel, taskId);
     await ensureDir(localTaskDir);
-
     const localExecPath = join(localTaskDir, 'execution.md');
-
-    const execContent = await renderTemplateFile('files/task-execution-active.md', {
-      TASK_ID: taskId,
-      START_DATE: startDate,
-      CHANGES_MADE: result.response,
-      SESSION_ID: result.sessionId,
-      OPENCODE_URL: getOpenCodeConfig().serverUrl,
-      WORKSPACE_PATH: btoa(workspace.directory),
-    });
-
     await Deno.writeTextFile(localExecPath, execContent);
-    log(step, 'Wrote execution file locally', { path: localExecPath });
+    log(step, 'Wrote execution file to local artifacts', { path: localExecPath });
   } else {
     const taskDir = join(workDirectory, 'plans', taskFile.epicLabel, taskId);
     await ensureDir(taskDir);

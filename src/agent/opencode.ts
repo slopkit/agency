@@ -51,7 +51,8 @@ export const opencodeHarness: AgentHarness = {
 
     const serverUrl = config?.serverUrl || Deno.env.get('OPENCODE_SERVER_URL') ||
       'https://code.wsosnowski.pl';
-    const directory = config?.directory || Deno.cwd();
+    const directory = config?.directory || Deno.env.get('OPENCODE_CONFIG_DIR') ||
+      '/home/opencode/.config/opencode';
 
     try {
       log(step, 'Connecting to OpenCode server', { serverUrl, directory });

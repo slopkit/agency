@@ -25,9 +25,13 @@ interface Project {
 }
 
 async function main() {
-  const gitlabHost = Deno.env.get('GITLAB_HOST') || 'gitlab.com';
+  const gitlabHost = Deno.env.get('GITLAB_HOST') || 'gitlab.techtailors.net';
   const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('GITLAB_GROUP_ACCESS_TOKEN');
   const groupPath = Deno.env.get('CLEANUP_GROUP') || 'dev-agency';
+
+  console.log(`GitLab Host: ${gitlabHost}`);
+  console.log(`Token set: ${!!token}`);
+  console.log(`Token length: ${token?.length ?? 0}`);
 
   if (!token) {
     console.error('ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set');
@@ -47,13 +51,16 @@ async function main() {
   const apiUrl = `https://${gitlabHost}/api/v4`;
 
   // Get group ID
+  console.log(`Fetching group: ${apiUrl}/groups/${encodeURIComponent(groupPath)}`);
   const groupResponse = await fetch(
     `${apiUrl}/groups/${encodeURIComponent(groupPath)}`,
     { headers: { 'PRIVATE-TOKEN': token } },
   );
 
   if (!groupResponse.ok) {
+    const errorBody = await groupResponse.text();
     console.error(`ERROR: Failed to get group: ${groupResponse.status}`);
+    console.error(`Response: ${errorBody}`);
     Deno.exit(1);
   }
 

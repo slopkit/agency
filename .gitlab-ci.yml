@@ -195,8 +195,10 @@ cleanup-projects:
   image: $CI_REGISTRY_IMAGE:latest
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    GITLAB_HOST: gitlab.techtailors.net
   script:
     - deno run --allow-all scripts/cleanup-projects.ts --older-than-days 3
+  needs: []
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: always
