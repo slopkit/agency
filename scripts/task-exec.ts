@@ -201,7 +201,7 @@ async function runTaskExec() {
       logError(step, 'Failed to stage execution file locally', localAddResult.output);
     } else {
       const localCommitResult = await runCommand(
-        ['git', 'commit', '-m', `docs: update execution report for ${taskId}`],
+        ['git', 'commit', '-m', `docs: update execution report for ${taskId} [skip ci]`],
         projectDir,
       );
       if (localCommitResult.success) {
@@ -247,7 +247,7 @@ async function runTaskExec() {
     }
 
     const commitResult = await runCommand(
-      ['git', 'commit', '-m', `docs: update execution report for ${taskId}`],
+      ['git', 'commit', '-m', `docs: update execution report for ${taskId} [skip ci]`],
       projectDir,
     );
     if (!commitResult.success) {
