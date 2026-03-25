@@ -123,14 +123,10 @@ async function pushChanges(req: PushRequest): Promise<PushResponse> {
       throw new Error(`Git status failed: ${statusResult.error}`);
     }
 
-    log(step, 'Git status output', { output: statusResult.output });
-
     if (statusResult.output.trim() === '') {
       log(step, 'No changes to commit');
       return { success: true };
     }
-
-    log(step, 'Changes detected', { changes: statusResult.output });
 
     const commitResult = await runGit(['commit', '-m', req.message], req.directory);
     if (!commitResult.success) {
