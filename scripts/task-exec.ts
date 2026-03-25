@@ -192,6 +192,33 @@ async function runTaskExec() {
     const localExecPath = join(localTaskDir, 'execution.md');
     await Deno.writeTextFile(localExecPath, execContent);
     log(step, 'Wrote execution file to local artifacts', { path: localExecPath });
+
+    const relativeExecPath = join('plans', taskFile.epicLabel, taskId, 'execution.md');
+    log(step, 'Committing execution report from local', { file: relativeExecPath });
+
+    const localAddResult = await runCommand(['git', 'add', relativeExecPath], projectDir);
+    if (!localAddResult.success) {
+      logError(step, 'Failed to stage execution file locally', localAddResult.output);
+    } else {
+      const localCommitResult = await runCommand(
+        ['git', 'commit', '-m', `docs: update execution report for ${taskId}`],
+        projectDir,
+      );
+      if (localCommitResult.success) {
+        log(step, 'Committed execution file locally', { output: localCommitResult.output });
+        const localPushResult = await runCommand(
+          ['git', 'push', 'origin', `HEAD:refs/heads/${branch}`],
+          projectDir,
+        );
+        if (localPushResult.success) {
+          log(step, 'Pushed execution file to remote', { branch });
+        } else {
+          logError(step, 'Failed to push execution file locally', localPushResult.output);
+        }
+      } else {
+        logError(step, 'Failed to commit execution file locally', localCommitResult.output);
+      }
+    }
   } else {
     const taskDir = join(workDirectory, 'plans', taskFile.epicLabel, taskId);
     await ensureDir(taskDir);
