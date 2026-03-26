@@ -358,20 +358,45 @@ async function cleanup(
   }
 }
 
+interface PipelineInfo {
+  id: number;
+  status: string;
+  ref: string;
+  source: string;
+  web_url: string;
+  created_at: string;
+}
+
 async function waitForPipelines(
   gitlabHost: string,
   projectPath: string,
   token: string,
   timeoutMs: number = 120000,
-): Promise<{ success: boolean; pipelines: unknown[] }> {
+): Promise<{ success: boolean; pipelines: PipelineInfo[] }> {
   console.log(`Waiting for pipelines in ${projectPath}...`);
 
   const startTime = Date.now();
   const pollInterval = 5000;
 
+  function getLatestPipelinesByRef(pipelines: PipelineInfo[]): Map<string, PipelineInfo> {
+    const latest = new Map<string, PipelineInfo>();
+    for (const p of pipelines) {
+      const existing = latest.get(p.ref);
+      if (!existing || new Date(p.created_at) > new Date(existing.created_at)) {
+        latest.set(p.ref, p);
+      }
+    }
+    return latest;
+  }
+
+  function isCompleted(status: string): boolean {
+    return status === 'success' || status === 'failed' || status === 'canceled' ||
+      status === 'skipped';
+  }
+
   while (Date.now() - startTime < timeoutMs) {
     const response = await fetch(
-      `https://${gitlabHost}/api/v4/projects/${encodeURIComponent(projectPath)}/pipelines`,
+      `https://${gitlabHost}/api/v4/projects/${encodeURIComponent(projectPath)}/pipelines?per_page=100`,
       {
         headers: { 'PRIVATE-TOKEN': token },
       },
@@ -383,32 +408,34 @@ async function waitForPipelines(
       continue;
     }
 
-    const pipelines = await response.json() as Array<{
-      id: number;
-      status: string;
-      ref: string;
-      source: string;
-      web_url: string;
-    }>;
+    const allPipelines = await response.json() as PipelineInfo[];
+    const latestByRef = getLatestPipelinesByRef(allPipelines);
 
-    const running = pipelines.filter((p) =>
-      p.status === 'running' || p.status === 'pending' || p.status === 'created'
-    );
+    const running: PipelineInfo[] = [];
+    const completed: PipelineInfo[] = [];
+
+    for (const p of latestByRef.values()) {
+      if (isCompleted(p.status)) {
+        completed.push(p);
+      } else {
+        running.push(p);
+      }
+    }
 
     if (running.length === 0) {
-      const failed = pipelines.filter((p) => p.status === 'failed');
-      const success = pipelines.filter((p) =>
+      const failed = completed.filter((p) => p.status === 'failed');
+      const success = completed.filter((p) =>
         p.status === 'success' || p.status === 'manual' || p.status === 'skipped'
       );
 
-      console.log(`  Pipelines completed: ${success.length} successful, ${failed.length} failed`);
+      console.log(`  Latest pipelines: ${success.length} completed successfully, ${failed.length} failed`);
 
-      for (const p of pipelines.slice(0, 5)) {
+      for (const p of completed.slice(0, 5)) {
         console.log(`    - ${p.ref}: ${p.status}`);
         console.log(`      ${p.web_url}`);
       }
 
-      return { success: failed.length === 0, pipelines };
+      return { success: failed.length === 0, pipelines: completed };
     }
 
     console.log(`  ${running.length} pipelines still running...`);
