@@ -966,6 +966,45 @@ This is a test task for execution workflow.
       error: executionPipelineSuccess ? undefined : `Pipeline ${executionMrPipeline?.status || 'not found'}`,
     });
 
+    // Check for planning files created by task-plan pipeline
+    console.log('\n[Verification] Checking for generated files...');
+
+    // Check for TASK-001 planning file
+    const planningFilePath = 'plans/epic::001-test-workflow/TASK-001-create-api-endpoint/plan.md';
+    const planningFileResponse = await fetch(
+      `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/repository/files/${encodeURIComponent(planningFilePath)}`,
+      { headers: { 'PRIVATE-TOKEN': token || '' } },
+    );
+    const planningFileExists = planningFileResponse.ok;
+    console.log(`  Planning file (${planningFilePath}): ${planningFileExists ? 'found' : 'not found'}`);
+    results.planning.push({
+      name: 'Task plan file created by pipeline',
+      passed: planningFileExists,
+      error: planningFileExists ? undefined : 'Task plan file not created by task-plan pipeline',
+    });
+
+    // Check for TASK-002 execution file (if pipeline ran successfully, not skipped)
+    if (executionMrPipeline?.status === 'success') {
+      const executionFilePath = 'plans/epic::001-test-workflow/TASK-002-execution-test/execution.md';
+      const executionFileResponse = await fetch(
+        `https://${gitlabHost}/api/v4/projects/${projectInfo.id}/repository/files/${encodeURIComponent(executionFilePath)}`,
+        { headers: { 'PRIVATE-TOKEN': token || '' } },
+      );
+      const executionFileExists = executionFileResponse.ok;
+      console.log(`  Execution file (${executionFilePath}): ${executionFileExists ? 'found' : 'not found'}`);
+      results.execution.push({
+        name: 'Execution file created by pipeline',
+        passed: executionFileExists,
+        error: executionFileExists ? undefined : 'Execution file not created by task-exec pipeline',
+      });
+    } else {
+      console.log('  Skipping execution file check (pipeline was skipped)');
+      results.execution.push({
+        name: 'Execution file created by pipeline',
+        passed: true,
+      });
+    }
+
     // ===========================================
     // Cleanup
     // ===========================================
