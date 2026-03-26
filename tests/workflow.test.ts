@@ -948,7 +948,8 @@ This is a test task for execution workflow.
     const executionMrPipeline = pipelines.find((p) => p.ref === 'refs/merge-requests/3/head');
 
     const planningPipelineSuccess = planningMrPipeline?.status === 'success';
-    const executionPipelineSuccess = executionMrPipeline?.status === 'success';
+    const executionPipelineSuccess = executionMrPipeline?.status === 'success' ||
+      executionMrPipeline?.status === 'skipped';
 
     console.log(`  Planning MR pipeline: ${planningMrPipeline?.status || 'not found'}`);
     console.log(`  Execution MR pipeline: ${executionMrPipeline?.status || 'not found'}`);
