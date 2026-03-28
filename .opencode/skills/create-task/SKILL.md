@@ -34,7 +34,23 @@ I will ask you the following questions:
 
 ### Step 2: Generate Task ID
 
-I will generate a task ID in the format `TASK-XXX` where XXX is the next available number.
+I will generate a task ID by:
+
+1. **Get the latest MR IID** using the GitLab API:
+   ```bash
+   glab api projects/:id/merge_requests?state=all&order_by=created_at&sort=desc&per_page=1
+   ```
+   Or use `glab mr list --per-page 1` to see the latest MR.
+
+2. **Extract the IID** from the response (the `iid` field, not `id`)
+
+3. **Add 1** to get the next task number
+
+4. **Format as** `TASK-XXX` where XXX is the padded number (e.g., `TASK-001`, `TASK-042`)
+
+Example:
+- Latest MR has `iid: 5`
+- Next task ID: `TASK-006`
 
 ### Step 3: Create Branch
 
