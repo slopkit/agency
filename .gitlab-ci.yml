@@ -1,10 +1,19 @@
 # GitLab Agency Repository CI/CD
 # This pipeline tests and builds the gitlab-agency tool itself
 
+include:
+  - local: 'project-template/.gitlab-ci.yml'
+
 stages:
   - base
   - build
   - test
+  - sync
+  - brainstorm
+  - epic
+  - epic-tasks
+  - task-plan
+  - task-exec
   - release
   - maintenance
 
