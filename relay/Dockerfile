@@ -1,7 +1,7 @@
 FROM node:26-bookworm-slim
 
 WORKDIR /app
-COPY server.ts ./server.ts
+COPY relay/server.ts ./server.ts
 
 ENV PORT=8787
 ENV NODE_ENV=production
