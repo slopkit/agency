@@ -1,6 +1,13 @@
 import type { AgentRole } from "../gitlab/labels.ts";
 import type { ToolName } from "./types.ts";
 
+const MEMORY_TOOLS = [
+  "memory.read",
+  "memory.write",
+  "memory.search",
+  "memory.list",
+] as const satisfies readonly ToolName[];
+
 const ALLOWED: Record<AgentRole, readonly ToolName[]> = {
   scaffolder: [
     "mr.comment",
@@ -8,11 +15,12 @@ const ALLOWED: Record<AgentRole, readonly ToolName[]> = {
     "mr.openDraft",
     "spec.splitToPlans",
     "git.pushBranch",
+    ...MEMORY_TOOLS,
   ],
-  planner: ["mr.comment", "mr.setStatus", "git.pushBranch"],
-  developer: ["mr.comment", "mr.setStatus", "git.pushBranch"],
-  reviewer: ["mr.comment", "mr.setStatus"],
-  tester: ["mr.comment", "mr.setStatus"],
+  planner: ["mr.comment", "mr.setStatus", "git.pushBranch", ...MEMORY_TOOLS],
+  developer: ["mr.comment", "mr.setStatus", "git.pushBranch", ...MEMORY_TOOLS],
+  reviewer: ["mr.comment", "mr.setStatus", ...MEMORY_TOOLS],
+  tester: ["mr.comment", "mr.setStatus", ...MEMORY_TOOLS],
 };
 
 export function isToolAllowed(role: AgentRole, tool: ToolName): boolean {

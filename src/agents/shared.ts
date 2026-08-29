@@ -13,6 +13,7 @@ import * as v from "valibot";
 import { getProjectModel } from "../config/model.ts";
 import { createGitLabClient } from "../gitlab/client.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
+import { peekMemoryDigest } from "../memory/peek.ts";
 import unslop from "../skills/unslop/SKILL.md";
 import { createToolsForRole } from "../tools/create-tools.ts";
 import type { ToolContext } from "../tools/types.ts";
@@ -39,6 +40,7 @@ const SHARED_INSTRUCTIONS = `
 - Review/test rounds are capped at 5 since the last \`status::blocked\` (counted from MR label history). On budget exhaustion, transition to blocked and stop.
 - Only a human can leave \`status::blocked\` by setting the next status.
 - Session state (round count, notes) persists across CI invocations on the same MR via Flue \`usePersistentState\` — do not re-ask for facts already recorded.
+- Group memory wiki: use \`memory_read\` / \`memory_write\` / \`memory_search\` / \`memory_list\` (shared vs your role scope). Timeline entries are written automatically after each run.
 `.trim();
 
 /**
@@ -97,7 +99,7 @@ export function mountAgentRuntime(
     useTool(tool);
   }
 
-  return { round, notes, setNotes };
+  return { round, notes, setNotes, role };
 }
 
 export function toolContextFromEnv(role: AgentRole): ToolContext {
@@ -170,7 +172,7 @@ export function toolContextFromEnv(role: AgentRole): ToolContext {
 
 export function agentInstructions(
   roleBlurb: string,
-  session?: { round: number; notes: string[] },
+  session?: { round: number; notes: string[]; role?: AgentRole },
 ): string {
   const sessionBlock = session
     ? `\n\n## Session (persisted)\n- Round: ${session.round}\n- Notes:\n${
@@ -179,5 +181,8 @@ export function agentInstructions(
         : "  - (none yet)"
     }`
     : "";
-  return `${roleBlurb}\n\n${SHARED_INSTRUCTIONS}${sessionBlock}`;
+  const role = session?.role;
+  const digest = role ? peekMemoryDigest(role) : "";
+  const digestBlock = digest ? `\n\n${digest}` : "";
+  return `${roleBlurb}\n\n${SHARED_INSTRUCTIONS}${sessionBlock}${digestBlock}`;
 }

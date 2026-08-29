@@ -30,6 +30,23 @@ describe("ACL", () => {
     expect(isToolAllowed("scaffolder", "git.pushBranch")).toBe(true);
     expect(isToolAllowed("planner", "git.pushBranch")).toBe(true);
   });
+
+  it("allows memory tools for all runtime roles", () => {
+    for (
+      const role of [
+        "scaffolder",
+        "planner",
+        "developer",
+        "reviewer",
+        "tester",
+      ] as const
+    ) {
+      expect(isToolAllowed(role, "memory.read")).toBe(true);
+      expect(isToolAllowed(role, "memory.write")).toBe(true);
+      expect(isToolAllowed(role, "memory.search")).toBe(true);
+      expect(isToolAllowed(role, "memory.list")).toBe(true);
+    }
+  });
 });
 
 describe("createSetStatusTool", () => {

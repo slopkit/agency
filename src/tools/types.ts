@@ -7,7 +7,11 @@ export type ToolName =
   | "mr.setStatus"
   | "mr.openDraft"
   | "spec.splitToPlans"
-  | "git.pushBranch";
+  | "git.pushBranch"
+  | "memory.read"
+  | "memory.write"
+  | "memory.search"
+  | "memory.list";
 
 export type ToolContext = {
   role: AgentRole;

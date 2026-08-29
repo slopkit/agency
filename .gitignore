@@ -18,3 +18,7 @@ devenv.lock
 # OS
 .DS_Store
 Thumbs.db
+
+# Git worktrees / local memory checkout
+.worktrees/
+.kit-memory/
