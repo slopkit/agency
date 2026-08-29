@@ -163,6 +163,25 @@ async function ensureLabel(projectId: number, name: string, color: string) {
   }
 }
 
+/** Human design/plan approval: status::draft → status::ready (keep kit::* labels). */
+async function approveToReady(projectId: number, mrIid: number): Promise<string[]> {
+  const mr = await apiJson<{ labels: string[] }>(
+    `/projects/${projectId}/merge_requests/${mrIid}`,
+  );
+  const next = [
+    ...mr.labels.filter((l) => !l.startsWith("status::")),
+    "status::ready",
+  ];
+  await apiJson(`/projects/${projectId}/merge_requests/${mrIid}`, {
+    method: "PUT",
+    body: JSON.stringify({ labels: next.join(",") }),
+  });
+  const updated = await apiJson<{ labels: string[] }>(
+    `/projects/${projectId}/merge_requests/${mrIid}`,
+  );
+  return updated.labels;
+}
+
 async function main() {
   if (!TOKEN) {
     throw new Error("GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN required");
@@ -387,6 +406,14 @@ Integration-test spec for SlopKit agency sync + scaffolder.
       }
     }
 
+    console.log("\n[7b] Approving kit::spec plan → status::ready…");
+    const specLabels = await approveToReady(projectId, specMr.iid);
+    record(
+      "Spec MR approved to status::ready",
+      specLabels.includes("status::ready") && !specLabels.includes("status::draft"),
+      specLabels.join(","),
+    );
+
     console.log("\n[8] Creating kit::task + status::draft MR (planner)…");
     await run("git", ["checkout", "main"], work);
     await run("git", ["checkout", "-b", "plan/TASK-001-demo"], work);
@@ -447,6 +474,14 @@ Implement a trivial README tweak for the integration test.
         `status=${planner.status}`,
       );
     }
+
+    console.log("\n[8b] Approving kit::task plan → status::ready…");
+    const taskLabels = await approveToReady(projectId, taskMr.iid);
+    record(
+      "Task MR approved to status::ready",
+      taskLabels.includes("status::ready") && !taskLabels.includes("status::draft"),
+      taskLabels.join(","),
+    );
 
     console.log("\n[9] Local sync:push collect smoke…");
     // Use agency tree in-repo (no need to install in temp)
