@@ -22,8 +22,14 @@ async function main() {
     "";
   const apiUrl = process.env.CI_API_V4_URL ||
     `https://${process.env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
-  if (!token || !projectId) {
-    throw new Error("GITLAB_TOKEN and CI_PROJECT_ID required");
+  if (!projectId) {
+    throw new Error("CI_PROJECT_ID required (or --project-id=)");
+  }
+  if (!token) {
+    console.warn(
+      "ensure-webhook: GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN unset — skip (set a group api token so the relay hook can be registered)",
+    );
+    process.exit(0);
   }
 
   const gitlab = createGitLabClient({ apiUrl, projectId, token });
