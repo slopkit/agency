@@ -169,8 +169,10 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
     try {
       const raw = await readBody(req);
       const event = JSON.parse(raw);
+      const kind = (event as { object_kind?: string })?.object_kind ?? "?";
       const variables = mapWebhookToTriggerVars(event);
       if (!variables) {
+        console.log(`relay: ignore object_kind=${kind}`);
         res.writeHead(204).end();
         return;
       }
@@ -183,9 +185,15 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
       const triggerToken = env.PIPELINE_TRIGGER_TOKEN || "";
 
       if (!projectId) {
+        console.error(`relay: project id missing object_kind=${kind}`);
         res.writeHead(500).end("project id missing from webhook");
         return;
       }
+
+      const mode = apiToken ? "api" : triggerToken ? "trigger" : "none";
+      console.log(
+        `relay: create pipeline project=${projectId} ref=${ref} mode=${mode} event=${variables.KIT_EVENT} action=${variables.KIT_ACTION || ""} iid=${variables.KIT_IID || ""}`,
+      );
 
       let upstream: Response;
       if (apiToken) {
@@ -205,15 +213,24 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
           variables,
         });
       } else {
+        console.error("relay: no GITLAB_TOKEN or PIPELINE_TRIGGER_TOKEN");
         res.writeHead(500).end(
           "GITLAB_TOKEN (preferred) or PIPELINE_TRIGGER_TOKEN required",
         );
         return;
       }
       const text = await upstream.text();
+      if (!upstream.ok) {
+        console.error(
+          `relay: gitlab ${upstream.status} project=${projectId} ${text.slice(0, 500)}`,
+        );
+      } else {
+        console.log(`relay: ok ${upstream.status} project=${projectId}`);
+      }
       res.writeHead(upstream.status, { "Content-Type": "application/json" })
         .end(text);
     } catch (error) {
+      console.error("relay: handler error", error);
       res.writeHead(400).end(
         error instanceof Error ? error.message : String(error),
       );

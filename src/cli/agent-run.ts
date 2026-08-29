@@ -6,7 +6,7 @@
  *   KIT_AGENT_ROLE, KIT_MESSAGE, KIT_AGENCY_ROOT, KIT_AGENT_MODE (optional: split)
  *   CI_PROJECT_ID, CI_MERGE_REQUEST_IID | KIT_MR_IID, CI_JOB_ID
  *   GITLAB_TOKEN | GITLAB_GROUP_ACCESS_TOKEN
- *   CI_PIPELINE_SOURCE=trigger → checkout refs/merge-requests/:iid/head
+ *   CI_PIPELINE_SOURCE=api|trigger → checkout refs/merge-requests/:iid/head
  */
 import { access } from "node:fs/promises";
 import { join } from "node:path";
@@ -48,11 +48,11 @@ async function main() {
     }
   }
 
-  // Trigger pipelines land on the default branch — switch to the MR head.
-  if (
-    process.env.CI_PIPELINE_SOURCE === "trigger" && mrIid &&
-    mode !== "split"
-  ) {
+  // Webhook pipelines land on the default branch — switch to the MR head.
+  const webhookPipeline =
+    process.env.CI_PIPELINE_SOURCE === "api" ||
+    process.env.CI_PIPELINE_SOURCE === "trigger";
+  if (webhookPipeline && mrIid && mode !== "split") {
     await checkoutMrHead(mrIid, root);
   }
 

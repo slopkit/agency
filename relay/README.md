@@ -33,3 +33,13 @@ Set CI/CD variable `KIT_WEBHOOK_URL=https://relay.slopkit.dev/hooks/gitlab`.
 ## Health
 
 `GET /health` → `ok`
+
+## Logs
+
+Stdout only: listen banner, ignored events, each create-pipeline attempt, and
+GitLab error bodies. On the review/prod Push deploy:
+
+```bash
+kubectl logs -n kit-relay-rev-<slug> -l app=relay --tail=100
+# or prod namespace once deployed
+```

@@ -116,7 +116,8 @@ kit:sync-webhook:
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/sync-pull.ts"
   rules:
-    - if: $CI_PIPELINE_SOURCE == "trigger" && $KIT_EVENT
+    # Relay prefers POST /pipeline (source=api) via group token; trigger token is fallback.
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_EVENT
 
 # Note / MR webhooks (via relay) → pick role from labels → agent-run.
 kit:agent:dispatch:
@@ -126,7 +127,7 @@ kit:agent:dispatch:
     - test -f "$KIT_AGENCY_ROOT/src/cli/agent-dispatch.ts"
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/agent-dispatch.ts"
   rules:
-    - if: $CI_PIPELINE_SOURCE == "trigger" && ($KIT_EVENT == "note" || $KIT_EVENT == "merge_request")
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && ($KIT_EVENT == "note" || $KIT_EVENT == "merge_request")
 
 # After a kit::spec MR merges to the default branch, split into plans + draft MRs.
 kit:spec:split:
@@ -177,4 +178,4 @@ kit:agent:tester:
     KIT_MESSAGE: "Verify this MR against the plan; approve for deploy or request fixes."
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /status::(testing|approved)/
-    - if: $CI_PIPELINE_SOURCE == "trigger" && $KIT_EVENT == "preview_deployed"
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_EVENT == "preview_deployed"
