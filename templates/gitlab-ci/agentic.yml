@@ -89,18 +89,14 @@ variables:
   extends: .kit_node
   stage: agent
   # Postgres via discworld system tunnel (127.0.0.1:5432 → cluster).
+  # Preflight skips when this role already succeeded on the MR with no human
+  # status/kit label change since (stops push→agent loops). Re-runs get MR context.
   script:
     - |
       ROLE="${KIT_AGENT_ROLE:?KIT_AGENT_ROLE required}"
-      AGENT_FILE="$KIT_AGENCY_ROOT/src/agents/${ROLE}.ts"
-      test -f "$AGENT_FILE"
-      CONV_ID="kit-${CI_PROJECT_ID}-mr-${CI_MERGE_REQUEST_IID}-${ROLE}"
-      DATA=$(node -e "console.log(JSON.stringify({projectId:process.env.CI_PROJECT_ID||'',mrIid:Number(process.env.CI_MERGE_REQUEST_IID||0),role:process.env.KIT_AGENT_ROLE||''}))")
-      echo "flue conversation id=$CONV_ID"
-      npx flue run "$AGENT_FILE" \
-        --id "$CONV_ID" \
-        --data "$DATA" \
-        --message "${KIT_MESSAGE}"
+      test -f "$KIT_AGENCY_ROOT/src/agents/${ROLE}.ts"
+      test -f "$KIT_AGENCY_ROOT/src/cli/agent-run.ts"
+      node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/agent-run.ts"
 
 kit:sync-push:
   extends: .kit_node

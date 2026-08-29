@@ -99,3 +99,4 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 - Local Node 26 comes from devenv (`devenv.nix` / `devenv shell`)
 - Package and integration CI jobs pin to the discworld nix shell runner for faster execution
 - Agent session persistence uses Postgres (db-operator / kubenix `slopkit-agency`); discworld reaches it via system `kubectl-postgres-tunnel` on `127.0.0.1:5432` (group `FLUE_DATABASE_URL` / `FLUE_PG_HOST`); do not expose Postgres on the LAN; wire DB access into child CI without committing secrets
+- `kit:agent:*` jobs run `src/cli/agent-run.ts` preflight: skip when this role already succeeded (real flue run, not a skip job) or is in-flight on the MR unless a human changed `status::*`/`kit::*` labels since; re-runs get MR notes/commits/labels injected into `--message`
