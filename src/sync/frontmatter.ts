@@ -5,6 +5,11 @@ export type KitFrontmatter = {
   synced_at?: string;
   status?: string;
   title?: string;
+  kind?: string;
+  parent?: string;
+  spec?: string;
+  source_mr_iid?: number;
+  split_from_mr_iid?: number;
 };
 
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;

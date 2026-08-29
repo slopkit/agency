@@ -11,8 +11,12 @@ description: Create large repository-wide specs and split them into milestones, 
 3. Write/update the spec under `.slopkit/specs/<slug>/SPEC.md` on a `kit::spec`
    MR.
 4. Keep the MR in `status::draft` until the user is satisfied, then
-   `mr_set_status` → `status::ready`.
-5. After a ready spec merges, split into milestones/epics/tasks under
-   `.slopkit/plans/` and open **draft** epic/task MRs (`kit::epic` /
-   `kit::task`) for the Planner.
+   `mr_set_status` → `status::ready`. Use `mr_comment` to ask questions and
+   summarize — the human replies on the MR.
+5. After a ready spec **merges**, CI job `kit:spec:split` runs you again in
+   split mode. Then:
+   - `spec_split_to_plans` → write `.slopkit/plans/...`
+   - `mr_open_draft` for each epic/task (labels `kit::epic`/`kit::task` +
+     `status::draft`) so Planner can start
+   - `mr_comment` on the merged spec MR with links to the new MRs
 6. You cannot mark work `ready-for-review`, approve reviews, or leave `blocked`.

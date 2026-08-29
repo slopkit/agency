@@ -1,7 +1,11 @@
-import { defineTool } from "@flue/runtime";
-import * as v from "valibot";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { isToolAllowed } from "./acl.ts";
+import {
+  createCommentTool,
+  createOpenDraftTool,
+  createPushBranchTool,
+  createSplitToPlansTool,
+} from "./gitlab-actions.ts";
 import { createSetStatusTool } from "./set-status.ts";
 import {
   type ToolContext,
@@ -11,57 +15,22 @@ import {
 
 export function createToolsForRole(role: AgentRole, ctx: ToolContext) {
   const tools = [];
+  const bound = { ...ctx, role };
 
   if (isToolAllowed(role, "mr.setStatus")) {
-    tools.push(createSetStatusTool(role, ctx));
+    tools.push(createSetStatusTool(role, bound));
   }
-
   if (isToolAllowed(role, "mr.comment")) {
-    tools.push(
-      defineTool({
-        name: "mr_comment",
-        description: "Post a comment on the merge request.",
-        input: v.object({ body: v.string() }),
-        run({ data }) {
-          return {
-            output: { posted: true, body: data.body, mrIid: ctx.mrIid },
-          };
-        },
-      }),
-    );
+    tools.push(createCommentTool(bound));
   }
-
-  // openDraft / pushBranch / splitToPlans: stubs until later tasks wire GitLab
-  for (
-    const [tool, name, description] of [
-      [
-        "mr.openDraft",
-        "mr_open_draft",
-        "Open a draft merge request for a plan/spec.",
-      ],
-      [
-        "spec.splitToPlans",
-        "spec_split_to_plans",
-        "Split a ready spec into milestones/epics/tasks on main.",
-      ],
-      [
-        "git.pushBranch",
-        "git_push_branch",
-        "Push commits on the current task branch.",
-      ],
-    ] as const
-  ) {
-    if (!isToolAllowed(role, tool as ToolName)) continue;
-    tools.push(
-      defineTool({
-        name,
-        description,
-        input: v.object({}),
-        run() {
-          return { output: { ok: true, tool } };
-        },
-      }),
-    );
+  if (isToolAllowed(role, "spec.splitToPlans")) {
+    tools.push(createSplitToPlansTool(bound));
+  }
+  if (isToolAllowed(role, "mr.openDraft")) {
+    tools.push(createOpenDraftTool(bound));
+  }
+  if (isToolAllowed(role, "git.pushBranch")) {
+    tools.push(createPushBranchTool(bound));
   }
 
   return tools;

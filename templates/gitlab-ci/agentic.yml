@@ -115,6 +115,16 @@ kit:sync-webhook:
   rules:
     - if: $CI_PIPELINE_SOURCE == "trigger" && $KIT_EVENT
 
+# After a kit::spec MR merges to the default branch, split into plans + draft MRs.
+kit:spec:split:
+  extends: .kit_node
+  stage: agent
+  script:
+    - test -f "$KIT_AGENCY_ROOT/src/cli/spec-split.ts"
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/spec-split.ts"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
 kit:agent:scaffolder:
   extends: .kit_run_agent
   variables:

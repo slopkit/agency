@@ -3,10 +3,12 @@
  * CI entry for kit:agent:* — preflight (skip loops) then flue run with MR context.
  *
  * Env:
- *   KIT_AGENT_ROLE, KIT_MESSAGE, KIT_AGENCY_ROOT
+ *   KIT_AGENT_ROLE, KIT_MESSAGE, KIT_AGENCY_ROOT, KIT_AGENT_MODE (optional: split)
  *   CI_PROJECT_ID, CI_MERGE_REQUEST_IID, CI_JOB_ID, CI_API_V4_URL / GITLAB_HOST
  *   GITLAB_TOKEN | GITLAB_GROUP_ACCESS_TOKEN
  */
+import { access } from "node:fs/promises";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { gatherPreflightFromGitLab } from "../agent-ci/preflight.ts";
 
@@ -17,6 +19,7 @@ async function main() {
   const agencyRoot = process.env.KIT_AGENCY_ROOT;
   if (!agencyRoot) throw new Error("KIT_AGENCY_ROOT required");
 
+  const mode = process.env.KIT_AGENT_MODE || "agent";
   const projectId = process.env.CI_PROJECT_ID || "";
   const mrIid = Number(process.env.CI_MERGE_REQUEST_IID || "0");
   const token = process.env.GITLAB_TOKEN ||
@@ -28,15 +31,21 @@ async function main() {
   const currentJobId = process.env.CI_JOB_ID
     ? Number(process.env.CI_JOB_ID)
     : undefined;
+  const root = process.env.CI_PROJECT_DIR || process.cwd();
 
-  if (!token || !projectId || !mrIid) {
-    console.warn(
-      "agent-run: missing token/project/MR — running without preflight gate",
-    );
+  if (mode === "split" && mrIid) {
+    const marker = join(root, ".slopkit", "plans", `.kit-split-mr-${mrIid}`);
+    try {
+      await access(marker);
+      console.log(`skip: split marker already present (${marker})`);
+      process.exit(0);
+    } catch {
+      // continue
+    }
   }
 
   let message = baseMessage;
-  if (token && projectId && mrIid) {
+  if (token && projectId && mrIid && mode !== "split") {
     const decision = await gatherPreflightFromGitLab({
       env: { apiUrl, token, projectId, mrIid },
       role,
@@ -55,11 +64,29 @@ async function main() {
     } else {
       console.log("preflight: first run for this role on this MR");
     }
+  } else if (mode === "split" && token && projectId && mrIid) {
+    // Still attach MR context for the split prompt.
+    const decision = await gatherPreflightFromGitLab({
+      env: { apiUrl, token, projectId, mrIid },
+      role,
+      currentJobId: Number.isFinite(currentJobId) ? currentJobId : undefined,
+      baseMessage,
+    });
+    // Ignore skip — merge-triggered split must run once even after refine success.
+    message = decision.skip
+      ? baseMessage
+      : decision.message;
+    console.log("preflight: split mode (ignore prior scaffolder success latch)");
+  } else if (!token || !projectId || !mrIid) {
+    console.warn(
+      "agent-run: missing token/project/MR — running without preflight gate",
+    );
   }
 
   const agentFile = `${agencyRoot}/src/agents/${role}.ts`;
-  const convId =
-    `kit-${projectId}-mr-${mrIid}-${role}`;
+  const convId = mode === "split"
+    ? `kit-${projectId}-mr-${mrIid}-${role}-split`
+    : `kit-${projectId}-mr-${mrIid}-${role}`;
   const data = JSON.stringify({
     projectId,
     mrIid,
@@ -77,7 +104,7 @@ async function main() {
     data,
     "--message",
     message,
-  ], process.env.CI_PROJECT_DIR || process.cwd());
+  ], root);
   process.exit(code);
 }
 

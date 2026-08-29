@@ -29,6 +29,7 @@ const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
 - Work under \`.slopkit/\` (specs, plans, notes). Keep GitLab issues/MRs in sync via tools and sync jobs.
 - Do not run unrestricted \`glab\` / GitLab CLI for mutations. Use mounted tools only (especially \`mr_set_status\`).
+- Talk to the human with \`mr_comment\` (questions, summaries, asks). Do not stay silent when you need input.
 - Status changes are a state machine: one \`mr_set_status\` call also applies draft/undraft and review approve/request-changes side effects.
 - Review/test rounds are capped at 5 since the last \`status::blocked\` (counted from MR label history). On budget exhaustion, transition to blocked and stop.
 - Only a human can leave \`status::blocked\` by setting the next status.
@@ -130,30 +131,29 @@ export function toolContextFromEnv(role: AgentRole): ToolContext {
         );
         return;
       }
-      const labels = await (async () => {
-        const url = `${apiUrl}/projects/${
-          encodeURIComponent(projectId)
-        }/merge_requests/${mrIid}`;
-        const res = await fetch(url, { headers: { "PRIVATE-TOKEN": token } });
-        if (!res.ok) throw new Error(`fetch MR failed: ${res.status}`);
-        return (await res.json() as { labels?: string[] }).labels ?? [];
-      })();
-      const next = labels.filter((l) => !l.startsWith("status::")).concat([to]);
-      const put = await fetch(
-        `${apiUrl}/projects/${
-          encodeURIComponent(projectId)
-        }/merge_requests/${mrIid}`,
-        {
-          method: "PUT",
-          headers: {
-            "PRIVATE-TOKEN": token,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ labels: next.join(",") }),
-        },
-      );
-      if (!put.ok) {
-        throw new Error(`set labels failed: ${put.status} ${await put.text()}`);
+      const mr = await gitlab.getMergeRequest(mrIid);
+      const next = mr.labels.filter((l) => !l.startsWith("status::")).concat([
+        to,
+      ]);
+      const patch: Record<string, unknown> = { labels: next.join(",") };
+      if (sideEffects.includes("ensure_draft")) patch.draft = true;
+      if (sideEffects.includes("undraft")) patch.draft = false;
+      await gitlab.updateMergeRequest(mrIid, patch);
+      if (sideEffects.includes("gitlab_approve")) {
+        await gitlab.approveMergeRequest(mrIid);
+      }
+      if (sideEffects.includes("gitlab_request_changes")) {
+        await gitlab.unapproveMergeRequest(mrIid);
+        await gitlab.createMrNote(
+          mrIid,
+          `**SlopKit Reviewer:** changes requested (\`${from}\` → \`${to}\`).`,
+        );
+      }
+      if (sideEffects.includes("post_block_summary")) {
+        await gitlab.createMrNote(
+          mrIid,
+          `**SlopKit:** MR moved to \`${to}\` (from \`${from}\`). Round budget exhausted or agent blocked — a human must set the next status.`,
+        );
       }
       console.log(
         `[setStatus] ${from} → ${to} sideEffects=${sideEffects.join(",")}`,
