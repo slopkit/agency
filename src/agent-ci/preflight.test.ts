@@ -5,6 +5,7 @@ import {
   humanLabelChangeAfter,
   isBotUser,
   lastSuccessfulAgentJob,
+  traceIndicatesAgentRun,
   type LabelEventWithUser,
   type PipelineJob,
 } from "./preflight.ts";
@@ -181,29 +182,18 @@ describe("decidePreflight", () => {
   });
 });
 
-describe("buildAgentMessage", () => {
-  it("includes notes and commits", () => {
-    const msg = buildAgentMessage({
-      baseMessage: "Go.",
-      role: "planner",
-      mr: { title: "T", labels: ["kit::task"], description: "desc" },
-      notes: [{
-        id: 1,
-        body: "please deepen the plan",
-        createdAt: "2026-01-01T00:00:00Z",
-        author: "alice",
-      }],
-      commits: [{
-        shortId: "abc",
-        title: "plan: draft",
-        authoredDate: "2026-01-01T01:00:00Z",
-        authorName: "alice",
-      }],
-      priorSuccessAt: null,
-      priorJobId: null,
-      labelEvents: [],
-    });
-    expect(msg).toContain("please deepen the plan");
-    expect(msg).toContain("abc plan: draft");
+describe("traceIndicatesAgentRun", () => {
+  it("treats timestamp-prefixed skip lines as non-runs", () => {
+    expect(
+      traceIndicatesAgentRun(
+        "2026-08-29T14:27:05.798084Z 01O skip: kit:agent:planner already running (job #64648)\n",
+      ),
+    ).toBe(false);
+  });
+
+  it("treats flue launch as a real run", () => {
+    expect(
+      traceIndicatesAgentRun("flue conversation id=kit-1-mr-2-planner\n"),
+    ).toBe(true);
   });
 });

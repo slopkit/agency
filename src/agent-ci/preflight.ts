@@ -352,6 +352,13 @@ export async function fetchMrAgentJobs(
  * Success jobs that only printed preflight `skip:` must not latch the loop gate.
  * Prefer jobs whose log shows a flue launch; if the log is unavailable, keep the job.
  */
+export function traceIndicatesAgentRun(text: string): boolean {
+  if (text.includes("flue conversation id=")) return true;
+  // Job traces are timestamp-prefixed (`… 01O skip: …`), not bare newlines.
+  if (/\bskip:/.test(text)) return false;
+  return true;
+}
+
 export async function jobTraceIndicatesAgentRun(
   env: GitLabFetchEnv,
   jobId: number,
@@ -371,10 +378,7 @@ export async function jobTraceIndicatesAgentRun(
     // Fail open: treat as a real run so we still skip loops if traces are gated.
     return true;
   }
-  const text = await res.text();
-  if (text.includes("flue conversation id=")) return true;
-  if (/(?:^|\n)skip:/.test(text)) return false;
-  return true;
+  return traceIndicatesAgentRun(await res.text());
 }
 
 export async function filterRealSuccessfulAgentJobs(
