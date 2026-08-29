@@ -5,6 +5,7 @@ import {
   useModel,
   usePersistentState,
   useSandbox,
+  useSkill,
   useTool,
 } from "@flue/runtime";
 import { local } from "@flue/runtime/node";
@@ -12,6 +13,7 @@ import * as v from "valibot";
 import { getProjectModel } from "../config/model.ts";
 import { createGitLabClient } from "../gitlab/client.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
+import unslop from "../skills/unslop/SKILL.md";
 import { createToolsForRole } from "../tools/create-tools.ts";
 import type { ToolContext } from "../tools/types.ts";
 
@@ -32,6 +34,7 @@ const SHARED_INSTRUCTIONS = `
 - To put file changes on the MR branch, use \`git_push_branch\` when that tool is mounted for your role. Do not spend turns debating whether push is allowed.
 - Talk to the human with \`mr_comment\` (questions, summaries, asks). Do not stay silent when you need input.
 - Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
+- Apply the \`unslop\` skill to every human-facing note and written artifact (SPEC, plans, comments).
 - Status changes are a state machine: one \`mr_set_status\` call also applies draft/undraft and review approve/request-changes side effects.
 - Review/test rounds are capped at 5 since the last \`status::blocked\` (counted from MR label history). On budget exhaustion, transition to blocked and stop.
 - Only a human can leave \`status::blocked\` by setting the next status.
@@ -47,6 +50,7 @@ export function mountAgentRuntime(
   options?: { model?: string },
 ) {
   useModel(getProjectModel({ agentModel: options?.model }));
+  useSkill(unslop);
 
   const projectRoot = process.env.CI_PROJECT_DIR || process.cwd();
   useSandbox(
