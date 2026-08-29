@@ -88,11 +88,12 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
     const attrs = body.object_attributes as Record<string, unknown> | undefined;
     if (!attrs) return null;
     const action = String(attrs.action ?? "");
-    // open/reopen: dispatch. update: only when kit::/status:: labels change.
+    // GitLab already creates an MR pipeline on open/reopen. Creating another
+    // from the relay doubles kit:agent:* jobs; they then skip each other.
+    if (action === "open" || action === "reopen") return null;
+    // update: only when kit::/status:: labels change.
     // Pipeline creation, next:: stamp/clear, description edits must not loop.
-    if (action === "open" || action === "reopen") {
-      // continue
-    } else if (action === "update") {
+    if (action === "update") {
       if (isOnlyNextLabelChange(event)) return null;
       if (!hasKitOrStatusLabelChange(event)) return null;
     } else {

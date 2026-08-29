@@ -23,10 +23,12 @@ endpoint (GitLab CE); `kit:agent:*` jobs prefer `$CI_MERGE_REQUEST_LABELS`
 matching `next::<role>`, else fall back to kit/status defaults. The agent job
 clears `next::` when it starts.
 
-MR webhooks only dispatch on **open/reopen**, or **update** when `kit::` /
-`status::` labels change. Pipeline churn, description edits, and `next::`
-set/clear do not create another pipeline. Notes still dispatch.
-Issue events still use `POST /pipeline` (`source=api`) with `KIT_EVENT=issue`.
+**Do not** create a relay pipeline on MR **open/reopen** — GitLab already starts
+one; a second run caused duplicate `kit:agent:*` jobs that skipped each other.
+Relay creates pipelines for **notes** and MR **updates** that change `kit::` /
+`status::` labels. Pipeline churn, description edits, and `next::` set/clear are
+ignored. Issue events still use `POST /pipeline` (`source=api`) with
+`KIT_EVENT=issue`.
 
 
 ## Local run

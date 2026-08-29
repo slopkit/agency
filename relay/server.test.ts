@@ -51,16 +51,27 @@ describe("mapWebhookToTriggerVars", () => {
     ).toBeNull();
   });
 
-  it("maps MR open with labels to KIT_AGENT_ROLE", () => {
-    const vars = mapWebhookToTriggerVars({
-      object_kind: "merge_request",
-      object_attributes: {
-        action: "open",
-        iid: 4,
-        labels: [{ title: "kit::spec" }, { title: "status::draft" }],
-      },
-    });
-    expect(vars?.KIT_AGENT_ROLE).toBe("scaffolder");
+  it("ignores MR open/reopen (native pipeline already runs)", () => {
+    expect(
+      mapWebhookToTriggerVars({
+        object_kind: "merge_request",
+        object_attributes: {
+          action: "open",
+          iid: 4,
+          labels: [{ title: "kit::spec" }, { title: "status::draft" }],
+        },
+      }),
+    ).toBeNull();
+    expect(
+      mapWebhookToTriggerVars({
+        object_kind: "merge_request",
+        object_attributes: {
+          action: "reopen",
+          iid: 4,
+          labels: [{ title: "kit::task" }, { title: "status::draft" }],
+        },
+      }),
+    ).toBeNull();
   });
 
   it("ignores MR updates that only change next:: labels", () => {
