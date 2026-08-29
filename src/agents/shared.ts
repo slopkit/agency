@@ -32,7 +32,8 @@ const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
 - Work under \`.slopkit/\` (specs, plans, notes). Keep GitLab issues/MRs in sync via tools and sync jobs.
 - Do not run unrestricted \`glab\` / GitLab CLI for mutations. Use mounted tools only (especially \`mr_set_status\`).
-- To put file changes on the MR branch, use \`git_push_branch\` when that tool is mounted for your role. Do not spend turns debating whether push is allowed.
+- To put file changes on the MR branch, call \`git_push_branch\` with \`commitMessage\` + \`paths\` only — **omit \`branch\`**. The tool resolves the MR source branch (checkout is often detached HEAD; do not run bash/git/curl to discover the branch name).
+- Do not spend turns debating whether push is allowed.
 - Talk to the human with \`mr_comment\` (questions, summaries, asks). Do not stay silent when you need input.
 - Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
 - Apply the \`unslop\` skill to every human-facing note and written artifact (SPEC, plans, comments).

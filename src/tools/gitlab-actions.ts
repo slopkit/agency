@@ -200,7 +200,7 @@ export function createPushBranchTool(ctx: ToolContext) {
   return defineTool({
     name: "git_push_branch",
     description:
-      "Commit local changes under the given paths and push them to the current MR source branch via the GitLab commits API (no raw git credentials required).",
+      "Commit local file changes and push them to this MR's source branch via the GitLab commits API (no raw git credentials). Omit `branch` — the tool resolves the MR source branch automatically. Detached HEAD in CI is normal; do not shell out to discover the branch.",
     input: v.object({
       commitMessage: v.string(),
       paths: v.array(v.string()),
@@ -208,14 +208,7 @@ export function createPushBranchTool(ctx: ToolContext) {
     }),
     async run({ data }) {
       const root = projectRoot();
-      let branch = data.branch;
-      if (!branch && ctx.mrIid) {
-        const mr = await ctx.gitlab.getMergeRequest(ctx.mrIid);
-        branch = mr.source_branch;
-      }
-      if (!branch) {
-        branch = process.env.CI_COMMIT_REF_NAME || "";
-      }
+      const branch = await resolvePushBranch(ctx, data.branch);
       if (!branch) throw new Error("No branch to push to");
 
       const actions: Array<{
@@ -252,4 +245,21 @@ export function createPushBranchTool(ctx: ToolContext) {
       };
     },
   });
+}
+
+/** Prefer explicit arg → CI MR source branch env → MR API → commit ref. */
+export async function resolvePushBranch(
+  ctx: Pick<ToolContext, "mrIid" | "gitlab">,
+  explicit?: string,
+): Promise<string> {
+  if (explicit?.trim()) return explicit.trim();
+  const fromCi = (process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME || "").trim();
+  if (fromCi && fromCi !== "HEAD") return fromCi;
+  if (ctx.mrIid) {
+    const mr = await ctx.gitlab.getMergeRequest(ctx.mrIid);
+    if (mr.source_branch) return mr.source_branch;
+  }
+  const ref = (process.env.CI_COMMIT_REF_NAME || "").trim();
+  if (ref && ref !== "HEAD") return ref;
+  return "";
 }

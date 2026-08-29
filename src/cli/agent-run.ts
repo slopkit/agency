@@ -47,8 +47,21 @@ async function main() {
     process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
   const apiUrl = process.env.CI_API_V4_URL ||
     `https://${process.env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
+
+  // Detached MR checkouts lack CI_MERGE_REQUEST_SOURCE_BRANCH_NAME on some paths;
+  // resolve once so git_push_branch (and agents) do not hunt for it.
+  if (token && projectId && mrIid) {
+    await ensureMrSourceBranchEnv({ apiUrl, token, projectId, mrIid });
+  }
+
   let baseMessage = process.env.KIT_MESSAGE ||
     `Run the ${role} agent for this merge request.`;
+  const sourceBranch = (process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME || "")
+    .trim();
+  if (sourceBranch) {
+    baseMessage =
+      `${baseMessage}\n\nMR source branch: \`${sourceBranch}\` (omit \`branch\` on \`git_push_branch\`; detached HEAD is normal).`;
+  }
   const noteBody = (process.env.KIT_NOTE_BODY || "").trim();
   if (noteBody) {
     baseMessage =
@@ -189,6 +202,28 @@ async function clearNextLabels(opts: {
     `agent-run: cleared next:: labels on !${opts.mrIid} (was ${
       mr.labels.filter((l) => l.startsWith("next::")).join(", ")
     })`,
+  );
+}
+
+async function ensureMrSourceBranchEnv(opts: {
+  apiUrl: string;
+  token: string;
+  projectId: string;
+  mrIid: number;
+}): Promise<void> {
+  const existing = (process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME || "")
+    .trim();
+  if (existing && existing !== "HEAD") return;
+  const client = createGitLabClient({
+    apiUrl: opts.apiUrl,
+    token: opts.token,
+    projectId: opts.projectId,
+  });
+  const mr = await client.getMergeRequest(opts.mrIid);
+  if (!mr.source_branch) return;
+  process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = mr.source_branch;
+  console.log(
+    `agent-run: CI_MERGE_REQUEST_SOURCE_BRANCH_NAME=${mr.source_branch}`,
   );
 }
 

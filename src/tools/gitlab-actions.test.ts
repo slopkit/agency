@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { STATUS } from "../gitlab/labels.ts";
 import {
   createCommentTool,
+  createPushBranchTool,
   createSplitToPlansTool,
+  resolvePushBranch,
 } from "./gitlab-actions.ts";
 import type { ToolContext } from "./types.ts";
 
@@ -101,5 +103,68 @@ describe("spec_split_to_plans", () => {
     expect(plan).toContain("title: Demo");
     expect(plan).toContain("Do the thing.");
     expect(gitlab.commitFiles).toHaveBeenCalled();
+  });
+});
+
+describe("resolvePushBranch", () => {
+  afterEach(() => {
+    delete process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME;
+    delete process.env.CI_COMMIT_REF_NAME;
+  });
+
+  it("uses CI MR source branch before calling the API", async () => {
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "kit/spec-demo";
+    const gitlab = mockGitlab();
+    const branch = await resolvePushBranch({ mrIid: 3, gitlab });
+    expect(branch).toBe("kit/spec-demo");
+    expect(gitlab.getMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("loads source_branch from the MR when env is missing", async () => {
+    const gitlab = mockGitlab();
+    vi.mocked(gitlab.getMergeRequest).mockResolvedValue({
+      iid: 3,
+      title: "t",
+      state: "opened",
+      labels: [],
+      draft: true,
+      web_url: "u",
+      source_branch: "plan/from-api",
+      target_branch: "main",
+    });
+    const branch = await resolvePushBranch({ mrIid: 3, gitlab });
+    expect(branch).toBe("plan/from-api");
+  });
+});
+
+describe("git_push_branch", () => {
+  let dir: string;
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+    delete process.env.CI_PROJECT_DIR;
+    delete process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME;
+  });
+
+  it("omits branch and still pushes to the MR source branch", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-push-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "kit/spec-demo";
+    const { writeFile, mkdir } = await import("node:fs/promises");
+    await mkdir(join(dir, ".slopkit"), { recursive: true });
+    await writeFile(join(dir, ".slopkit/note.md"), "hi\n", "utf8");
+    const gitlab = mockGitlab();
+    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const result = await tool.run({
+      data: {
+        commitMessage: "docs: note",
+        paths: [".slopkit/note.md"],
+      },
+      ...runOpts,
+    }) as { output: { pushed: boolean; branch: string } };
+    expect(result.output.pushed).toBe(true);
+    expect(result.output.branch).toBe("kit/spec-demo");
+    expect(gitlab.commitFiles).toHaveBeenCalledWith(
+      expect.objectContaining({ branch: "kit/spec-demo" }),
+    );
   });
 });

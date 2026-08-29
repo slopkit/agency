@@ -16,9 +16,11 @@ does **not** block SPEC.md edits.
 2. Update `SPEC.md` (structure + acceptance). Prefer refining the given brief;
    do **not** invent a large product feature when the brief is an
    integration-test / demo stub — keep scope tiny and explicit.
-3. Commit and push with **`git_push_branch`** (mounted for this role). Do not
-   re-read ACL source or debate whether push is allowed; do not rely on raw
-   `git push` with the CI job token.
+3. Commit and push with **`git_push_branch`** (`commitMessage` + `paths` only —
+   omit `branch`; the tool targets the MR source branch). Do not re-read ACL
+   source, debate whether push is allowed, or use bash/git/curl to discover the
+   branch name (detached HEAD in CI is expected). Do not rely on raw `git push`
+   with the CI job token.
 4. `mr_comment` with a short summary + at most 1–3 clarifying questions.
 5. Leave `status::draft`. Only `mr_set_status` → `status::ready` after the
    human agrees (or explicitly asks you to).
