@@ -63,12 +63,11 @@ test-node:
       - node_modules/
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
-test-integration:
+.test_integration:
   extends: .test_node
   stage: integration
-  needs:
-    - job: deploy_review
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
@@ -80,10 +79,41 @@ test-integration:
         echo "ERROR: GITLAB_GROUP_ACCESS_TOKEN not set"
         exit 1
       fi
-    - source scripts/kit-preview-webhook.sh
+    - |
+      if [ -z "${KIT_WEBHOOK_URL:-}" ]; then
+        echo "ERROR: KIT_WEBHOOK_URL unset"
+        exit 1
+      fi
+      echo "KIT_WEBHOOK_URL=${KIT_WEBHOOK_URL}"
+      RELAY_BASE="${KIT_WEBHOOK_URL%/hooks/gitlab}"
+      for i in $(seq 1 10); do
+        if curl -fsS "${RELAY_BASE}/health" 2>/dev/null | grep -q ok; then
+          echo "relay healthy: ${RELAY_BASE}"
+          break
+        fi
+        echo "waiting for relay… ($i/10)"
+        sleep 6
+      done
+      curl -fsS "${RELAY_BASE}/health" | grep -q ok
     - node --experimental-strip-types tests/workflow.integration.ts
+
+# MR: against the review kit-relay (needs deploy_review). Independent of prod deploy.
+test-integration:
+  extends: .test_integration
+  needs:
+    - job: deploy_review
+  before_script:
+    - !reference [.test_node, before_script]
+    - source scripts/kit-preview-webhook.sh
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# Default branch: against prod relay URL. Does not need deploy:kit-relay.
+test-integration-main:
+  extends: .test_integration
+  needs: []
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 deploy:kit-relay:
   extends: .push:deploy
