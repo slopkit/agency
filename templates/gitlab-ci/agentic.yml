@@ -72,6 +72,10 @@ variables:
         echo "ERROR: could not locate @slopkit/agency after npm install"
         exit 1
       fi
+      # Node refuses --experimental-strip-types under node_modules/; run from a copy.
+      rm -rf "$CI_PROJECT_DIR/.kit-agency-run"
+      cp -a "$KIT_AGENCY_ROOT" "$CI_PROJECT_DIR/.kit-agency-run"
+      export KIT_AGENCY_ROOT="$CI_PROJECT_DIR/.kit-agency-run"
       echo "KIT_AGENCY_ROOT=$KIT_AGENCY_ROOT"
       test -f "$KIT_AGENCY_ROOT/src/cli/sync-push.ts"
   cache:
