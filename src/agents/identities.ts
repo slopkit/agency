@@ -101,7 +101,7 @@ export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
     shirt: "crew",
     shirtColor: "000000",
     baseColor: "f9c9b6",
-    backgroundColor: "2c2c2c",
+    backgroundColor: "eceff1",
   }),
   // Bertram Gilfoyle — long dark hair, beard, smirk, all black
   identity("reviewer", "Gilfoyle", "gilfoyle.png", {
@@ -120,7 +120,7 @@ export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
     shirt: "open",
     shirtColor: "000000",
     baseColor: "f9c9b6",
-    backgroundColor: "1a1a1a",
+    backgroundColor: "f5f5f5",
   }),
   // Donna Clark — dark pixie, collared white, confident smile
   identity("tester", "Donna", "donna.png", {
