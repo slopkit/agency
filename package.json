@@ -11,7 +11,9 @@
   "scripts": {
     "test": "vitest run",
     "check:types": "tsc --noEmit",
-    "flue:scaffolder": "flue run src/agents/scaffolder.ts"
+    "flue:scaffolder": "flue run src/agents/scaffolder.ts",
+    "sync:push": "node --experimental-strip-types src/cli/sync-push.ts",
+    "sync:pull": "node --experimental-strip-types src/cli/sync-pull.ts"
   },
   "dependencies": {
     "@flue/runtime": "2.0.3",

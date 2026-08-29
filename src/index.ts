@@ -21,3 +21,14 @@ export {
 export type { LabelEvent } from './gitlab/mr-history.ts';
 export { createGitLabClient, GitLabClient } from './gitlab/client.ts';
 export type { GitLabClientConfig } from './gitlab/client.ts';
+export { plansRoot, slopkitRoot, specsRoot } from './sync/paths.ts';
+export { parseFrontmatter, serializeFrontmatter } from './sync/frontmatter.ts';
+export type { KitFrontmatter } from './sync/frontmatter.ts';
+export { collectPushItems, syncPush } from './sync/push.ts';
+export type { SyncPushItem, SyncPushResult } from './sync/push.ts';
+export { syncPull } from './sync/pull.ts';
+export type { SyncPullFile, SyncPullResult } from './sync/pull.ts';
+export { createSetStatusTool, setStatusToolDescription } from './tools/set-status.ts';
+export { assertToolAllowed, createToolsForRole } from './tools/create-tools.ts';
+export { isToolAllowed, toolsAllowedForRole } from './tools/acl.ts';
+export type { ToolContext, ToolName } from './tools/types.ts';
