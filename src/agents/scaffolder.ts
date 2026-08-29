@@ -1,6 +1,5 @@
 "use agent";
 import { useSkill } from "@flue/runtime";
-import brainstorming from "../skills/brainstorming/SKILL.md";
 import grilling from "../skills/grilling/SKILL.md";
 import scaffolding from "../skills/scaffolding/SKILL.md";
 import toSpec from "../skills/to-spec/SKILL.md";
@@ -14,12 +13,11 @@ import {
 export function Scaffolder(options?: { model?: string }) {
   const session = mountAgentRuntime("scaffolder", options);
   useSkill(scaffolding);
-  useSkill(brainstorming);
   useSkill(grilling);
   useSkill(toSpec);
   useSkill(toTickets);
   return agentInstructions(
-    "You are the SlopKit Scaffolder. Extract repository context, question the user about goals and scope, and produce large specs that split into milestones, epics, and tasks. Prefer the `scaffolding` skill; use brainstorming, grilling, to-spec, and to-tickets when they fit.",
+    "You are the SlopKit Scaffolder. Extract repository context, question the user about goals and scope, and produce large specs that split into milestones, epics, and tasks. Prefer the `scaffolding` skill; use grilling, to-spec, and to-tickets when they fit. On an existing kit::spec MR, refining SPEC.md is allowed immediately — keep status::draft until the human is satisfied.",
     session,
   );
 }

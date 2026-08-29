@@ -29,7 +29,9 @@ const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
 - Work under \`.slopkit/\` (specs, plans, notes). Keep GitLab issues/MRs in sync via tools and sync jobs.
 - Do not run unrestricted \`glab\` / GitLab CLI for mutations. Use mounted tools only (especially \`mr_set_status\`).
+- To put file changes on the MR branch, use \`git_push_branch\` when that tool is mounted for your role. Do not spend turns debating whether push is allowed.
 - Talk to the human with \`mr_comment\` (questions, summaries, asks). Do not stay silent when you need input.
+- Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
 - Status changes are a state machine: one \`mr_set_status\` call also applies draft/undraft and review approve/request-changes side effects.
 - Review/test rounds are capped at 5 since the last \`status::blocked\` (counted from MR label history). On budget exhaustion, transition to blocked and stop.
 - Only a human can leave \`status::blocked\` by setting the next status.

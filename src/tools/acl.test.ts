@@ -26,8 +26,9 @@ describe("ACL", () => {
     expect(isToolAllowed("developer", "mr.setStatus")).toBe(true);
   });
 
-  it("denies scaffolder git.pushBranch", () => {
-    expect(isToolAllowed("scaffolder", "git.pushBranch")).toBe(false);
+  it("allows scaffolder and planner git.pushBranch for plan/spec commits", () => {
+    expect(isToolAllowed("scaffolder", "git.pushBranch")).toBe(true);
+    expect(isToolAllowed("planner", "git.pushBranch")).toBe(true);
   });
 });
 
