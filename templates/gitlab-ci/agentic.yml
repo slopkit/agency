@@ -6,6 +6,10 @@ spec:
       default: 'node:26'
     agency_package:
       default: '@slopkit/agency'
+    agency_project:
+      default: 'dev-agency/gitlab-agency'
+    agency_ref:
+      default: 'main'
 
 ---
 stages:
@@ -15,6 +19,8 @@ stages:
 variables:
   FLUE_MODEL: '${FLUE_MODEL}'
   KIT_AGENCY_PKG: '$[[ inputs.agency_package ]]'
+  KIT_AGENCY_PROJECT: '$[[ inputs.agency_project ]]'
+  KIT_AGENCY_REF: '$[[ inputs.agency_ref ]]'
 
 .kit_node:
   image:
@@ -32,17 +38,23 @@ variables:
       fi
     - node -v
     - |
-      if [ -f package.json ] && grep -q "$KIT_AGENCY_PKG" package.json 2>/dev/null; then
-        npm ci
-      elif [ -f package.json ] && [ -f flue.config.ts ]; then
-        npm ci
-      else
-        npm install "$KIT_AGENCY_PKG@$[[ inputs.agency_version ]]" --no-save
-      fi
-    - |
       if [ -n "$GITLAB_TOKEN" ] || [ -n "$GITLAB_GROUP_ACCESS_TOKEN" ]; then
         export GITLAB_TOKEN="${GITLAB_TOKEN:-$GITLAB_GROUP_ACCESS_TOKEN}"
       fi
+    - |
+      HOST="${CI_SERVER_HOST:-gitlab.techtailors.net}"
+      if [ -f package.json ] && grep -q "\"$KIT_AGENCY_PKG\"" package.json 2>/dev/null && [ -f package-lock.json ]; then
+        npm ci
+      elif [ -n "${GITLAB_TOKEN:-}" ]; then
+        npm install "git+https://oauth2:${GITLAB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" --no-save
+      elif [ -n "${CI_JOB_TOKEN:-}" ]; then
+        npm install "git+https://gitlab-ci-token:${CI_JOB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" --no-save
+      else
+        npm install "$KIT_AGENCY_PKG@$[[ inputs.agency_version ]]" --no-save
+      fi
+      npm install @flue/cli@2.0.3 --no-save
+      export KIT_AGENCY_ROOT="$(node -e "console.log(require('path').dirname(require.resolve('@slopkit/agency/package.json')))")"
+      echo "KIT_AGENCY_ROOT=$KIT_AGENCY_ROOT"
   cache:
     key: ${CI_COMMIT_REF_SLUG}-kit
     paths:
@@ -52,7 +64,7 @@ kit:sync-push:
   extends: .kit_node
   stage: sync
   script:
-    - npm run sync:push --if-present || node --experimental-strip-types node_modules/@slopkit/agency/src/cli/sync-push.ts || node --experimental-strip-types src/cli/sync-push.ts
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/sync-push.ts"
   rules:
     - if: $CI_PIPELINE_SOURCE == "push"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -61,7 +73,7 @@ kit:sync-webhook:
   extends: .kit_node
   stage: sync
   script:
-    - npm run sync:pull --if-present || node --experimental-strip-types node_modules/@slopkit/agency/src/cli/sync-pull.ts || node --experimental-strip-types src/cli/sync-pull.ts
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/sync-pull.ts"
   rules:
     - if: $CI_PIPELINE_SOURCE == "trigger" && $KIT_EVENT
 
@@ -69,7 +81,7 @@ kit:agent:scaffolder:
   extends: .kit_node
   stage: agent
   script:
-    - npx flue run src/agents/scaffolder.ts --message "${KIT_MESSAGE:-Refine the kit::spec work on this MR.}"
+    - npx flue run "$KIT_AGENCY_ROOT/src/agents/scaffolder.ts" --message "${KIT_MESSAGE:-Refine the kit::spec work on this MR.}"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::spec/
 
@@ -77,7 +89,7 @@ kit:agent:planner:
   extends: .kit_node
   stage: agent
   script:
-    - npx flue run src/agents/planner.ts --message "${KIT_MESSAGE:-Refine the plan on this draft MR.}"
+    - npx flue run "$KIT_AGENCY_ROOT/src/agents/planner.ts" --message "${KIT_MESSAGE:-Refine the plan on this draft MR.}"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::(epic|task)/ && $CI_MERGE_REQUEST_LABELS =~ /status::draft/
 
@@ -85,7 +97,7 @@ kit:agent:developer:
   extends: .kit_node
   stage: agent
   script:
-    - npx flue run src/agents/developer.ts --message "${KIT_MESSAGE:-Implement the ready task on this MR.}"
+    - npx flue run "$KIT_AGENCY_ROOT/src/agents/developer.ts" --message "${KIT_MESSAGE:-Implement the ready task on this MR.}"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::task/ && $CI_MERGE_REQUEST_LABELS =~ /status::(ready|changes-requested|in-progress)/
 
@@ -93,7 +105,7 @@ kit:agent:reviewer:
   extends: .kit_node
   stage: agent
   script:
-    - npx flue run src/agents/reviewer.ts --message "${KIT_MESSAGE:-Review this MR at ready-for-review.}"
+    - npx flue run "$KIT_AGENCY_ROOT/src/agents/reviewer.ts" --message "${KIT_MESSAGE:-Review this MR at ready-for-review.}"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /status::ready-for-review/
 
@@ -101,7 +113,7 @@ kit:agent:tester:
   extends: .kit_node
   stage: agent
   script:
-    - npx flue run src/agents/tester.ts --message "${KIT_MESSAGE:-Verify this MR against the plan; approve for deploy or request fixes.}"
+    - npx flue run "$KIT_AGENCY_ROOT/src/agents/tester.ts" --message "${KIT_MESSAGE:-Verify this MR against the plan; approve for deploy or request fixes.}"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /status::(testing|approved)/
     - if: $CI_PIPELINE_SOURCE == "trigger" && $KIT_EVENT == "preview_deployed"

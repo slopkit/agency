@@ -7,6 +7,8 @@ include:
     file: "/templates/gitlab-ci/agentic.yml"
     inputs:
       node_image: "node:26"
+      agency_ref: "main"
+      agency_project: "dev-agency/gitlab-agency"
 
 # Required CI/CD variables:
 #   DEEPSEEK_API_KEY (or provider key for FLUE_MODEL)

@@ -5,6 +5,7 @@
 
 stages:
   - test
+  - maintenance
 
 .test_node:
   image:
@@ -39,3 +40,38 @@ test-node:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH
+
+test-integration:
+  extends: .test_node
+  stage: test
+  variables:
+    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    GITLAB_HOST: gitlab.techtailors.net
+    CLEANUP_GROUP: dev-agency
+  script:
+    - npm ci
+    - |
+      if [ -z "$GITLAB_GROUP_ACCESS_TOKEN" ]; then
+        echo "ERROR: GITLAB_GROUP_ACCESS_TOKEN not set"
+        exit 1
+      fi
+    - node --experimental-strip-types tests/workflow.integration.ts
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH
+  needs: []
+
+cleanup-projects:
+  extends: .test_node
+  stage: maintenance
+  variables:
+    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    GITLAB_HOST: gitlab.techtailors.net
+  script:
+    - node --experimental-strip-types scripts/cleanup-projects.ts --older-than-days 3
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: always
+    - when: never
