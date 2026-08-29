@@ -17,7 +17,16 @@ function createAdapter(): PersistenceAdapter {
     return sqlite("./.slopkit/flue/run.db");
   }
 
-  const pool = new Pool({ connectionString });
+  // CI can run many kit:agent:* jobs at once; default Pool max (10) exhausts
+  // small Postgres instances ("remaining connection slots are reserved for
+  // roles with the SUPERUSER attribute"). One/two clients per job is enough.
+  const max = Number(process.env.FLUE_PG_POOL_MAX || "2");
+  const pool = new Pool({
+    connectionString,
+    max: Number.isFinite(max) && max > 0 ? max : 2,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 30_000,
+  });
   return postgres({
     query: async (text, params) => (await pool.query(text, params)).rows,
     transaction: async (fn) => {
