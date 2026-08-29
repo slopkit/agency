@@ -88,9 +88,7 @@ variables:
 .kit_run_agent:
   extends: .kit_node
   stage: agent
-  # Agents need cluster DNS to reach Postgres (FLUE_DATABASE_URL). Discworld shell cannot.
-  tags:
-    - kubernetes
+  # Postgres via discworld system tunnel (127.0.0.1:5432 → cluster).
   script:
     - |
       ROLE="${KIT_AGENT_ROLE:?KIT_AGENT_ROLE required}"

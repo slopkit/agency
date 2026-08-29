@@ -98,4 +98,4 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 - Redesign the agentic workflow around Flue primitives (skills/tools/AGENTS.md); plans/labels/MR shapes may change rather than a straight OpenCode port
 - Local Node 26 comes from devenv (`devenv.nix` / `devenv shell`)
 - Package and integration CI jobs pin to the discworld nix shell runner for faster execution
-- Agent session persistence is intended to use Postgres (db-operator / kubenix); wire DB access into child CI (e.g. dev-agency) without committing secrets
+- Agent session persistence uses Postgres (db-operator / kubenix `slopkit-agency`); discworld reaches it via system `kubectl-postgres-tunnel` on `127.0.0.1:5432` (group `FLUE_DATABASE_URL` / `FLUE_PG_HOST`); do not expose Postgres on the LAN; wire DB access into child CI without committing secrets
