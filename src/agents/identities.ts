@@ -103,16 +103,16 @@ export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
     baseColor: "f9c9b6",
     backgroundColor: "eceff1",
   }),
-  // Bertram Gilfoyle — long dark hair, beard, smirk, all black
+  // Bertram Gilfoyle — long dark brown hair, lighter brown beard, smirk, black shirt
   identity("reviewer", "Gilfoyle", "gilfoyle.png", {
     glassesProbability: 0,
     earringsProbability: 0,
     hair: "full",
     hairProbability: 100,
-    hairColor: "77311d",
+    hairColor: "3d2314",
     facialHair: "beard",
     facialHairProbability: 100,
-    facialHairColor: "000000",
+    facialHairColor: "8b5a2b",
     eyebrows: "down",
     eyes: "eyes",
     mouth: "smirk",
