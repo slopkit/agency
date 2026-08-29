@@ -1,0 +1,124 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  commitAndPush,
+  ensureMemoryRepo,
+  stubFilesForRole,
+  type MemoryRepo,
+  type RunGit,
+} from "./repo.ts";
+import type { MemoryGitlabConfig } from "./gitlab-api.ts";
+
+const cfg: MemoryGitlabConfig = {
+  apiUrl: "https://gitlab.example/api/v4",
+  token: "tok",
+  groupPath: "dev-agency",
+  projectPath: "kit-memory",
+};
+
+describe("stubFilesForRole", () => {
+  it("seeds shared index and role index/timeline", () => {
+    const stubs = stubFilesForRole("developer");
+    expect(stubs.map((s) => s.path)).toEqual([
+      "shared/index.md",
+      "roles/developer/index.md",
+      "roles/developer/timeline.md",
+    ]);
+  });
+});
+
+describe("ensureMemoryRepo", () => {
+  it("clones when checkout is missing", async () => {
+    const calls: string[][] = [];
+    const runGit: RunGit = async (args) => {
+      calls.push(args);
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/projects/") && (!init || !init.method || init.method === "GET")) {
+        return new Response("{}", { status: 404 });
+      }
+      if (u.includes("/namespaces")) {
+        return new Response(
+          JSON.stringify([
+            { id: 3, path: "dev-agency", full_path: "dev-agency" },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith("/projects") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            id: 11,
+            path_with_namespace: "dev-agency/kit-memory",
+            http_url_to_repo:
+              "https://gitlab.example/dev-agency/kit-memory.git",
+            default_branch: "main",
+          }),
+          { status: 201 },
+        );
+      }
+      return new Response("bad", { status: 500 });
+    });
+
+    const { mkdtemp } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const root = await mkdtemp(join(tmpdir(), "kit-mem-repo-"));
+
+    const repo = await ensureMemoryRepo({
+      cfg,
+      role: "developer",
+      projectRoot: root,
+      fetchFn: fetchFn as typeof fetch,
+      runGit,
+    });
+
+    expect(repo.project.id).toBe(11);
+    expect(calls.some((a) => a[0] === "clone")).toBe(true);
+  });
+});
+
+describe("commitAndPush", () => {
+  it("retries push once after rebase", async () => {
+    let pushes = 0;
+    const runGit: RunGit = async (args) => {
+      if (args[0] === "status") {
+        return { code: 0, stdout: "M shared/index.md\n", stderr: "" };
+      }
+      if (args[0] === "add" || args.includes("commit")) {
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (args[0] === "push") {
+        pushes += 1;
+        if (pushes === 1) {
+          return { code: 1, stdout: "", stderr: "rejected" };
+        }
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      if (args[0] === "pull") {
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    };
+
+    const repo: MemoryRepo = {
+      dir: "/tmp/fake",
+      project: {
+        id: 1,
+        pathWithNamespace: "g/m",
+        httpUrlToRepo: "https://example/g/m.git",
+        defaultBranch: "main",
+      },
+      branch: "main",
+    };
+
+    await commitAndPush({
+      repo,
+      message: "memory: update",
+      token: "t",
+      runGit,
+    });
+    expect(pushes).toBe(2);
+  });
+});
