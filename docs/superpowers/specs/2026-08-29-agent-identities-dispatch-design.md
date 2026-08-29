@@ -78,7 +78,7 @@ For each identity:
 1. Find or create user (`GET /users?username=…`, else `POST /users` with `skip_confirmation`).
 2. Set name + upload avatar.
 3. Ensure membership on identities home group (`KIT_IDENTITIES_GROUP`, default `dev-agency`) at Maintainer.
-4. If group CI var `KIT_TOKEN_<ROLE>` is missing (or `--rotate`): create PAT via admin user-tokens API (`api`, `read_repository`, `write_repository`) and write a masked/protected **group** variable (`KIT_TOKEN_SCAFFOLDER`, …).
+4. If group CI var `KIT_TOKEN_<ROLE>` is missing (or `--rotate`): create PAT via admin user-tokens API (`api`, `read_repository`, `write_repository`) and write a masked **group** variable (`KIT_TOKEN_SCAFFOLDER`, …). Variables are **not** protected so unprotected MR branches receive them.
 
 Idempotent: re-runs refresh name/avatar/membership; do not recreate existing users.
 

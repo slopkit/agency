@@ -25,6 +25,11 @@ async function main() {
   const roleToken = process.env[roleTokenVar] || "";
   if (roleToken) {
     process.env.GITLAB_TOKEN = roleToken;
+    console.log(`agent-run: using ${roleTokenVar} for GitLab auth`);
+  } else {
+    console.warn(
+      `agent-run: ${roleTokenVar} unset — falling back to GITLAB_TOKEN / group token (comments will look like the shared bot)`,
+    );
   }
 
   const mode = process.env.KIT_AGENT_MODE || "agent";

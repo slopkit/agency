@@ -185,7 +185,8 @@ async function setGroupVar(key: string, value: string): Promise<void> {
     key,
     value,
     masked: true,
-    protected: true,
+    // Must be available on unprotected MR/feature branches in child projects.
+    protected: false,
     variable_type: "env_var",
   };
   if (dryRun) {
@@ -195,7 +196,7 @@ async function setGroupVar(key: string, value: string): Promise<void> {
   if (existing === null) {
     const { status, text } = await api("POST", `/groups/${enc}/variables`, body);
     if (status !== 201) throw new Error(`create var ${key}: ${status} ${text}`);
-    console.log(`var ${key}: created (masked/protected)`);
+    console.log(`var ${key}: created (masked)`);
   } else {
     const { status, text } = await api(
       "PUT",
@@ -203,7 +204,7 @@ async function setGroupVar(key: string, value: string): Promise<void> {
       body,
     );
     if (status !== 200) throw new Error(`update var ${key}: ${status} ${text}`);
-    console.log(`var ${key}: updated (masked/protected)`);
+    console.log(`var ${key}: updated (masked)`);
   }
 }
 
@@ -213,7 +214,13 @@ async function ensurePat(
 ): Promise<void> {
   const existing = dryRun ? null : await getGroupVar(id.tokenVar);
   if (existing && !rotate) {
-    console.log(`pat ${id.username}: ${id.tokenVar} already set (use --rotate)`);
+    // Still refresh flags (e.g. protected → false) without rotating the secret.
+    if (!dryRun) {
+      await setGroupVar(id.tokenVar, existing);
+    }
+    console.log(
+      `pat ${id.username}: ${id.tokenVar} already set (flags refreshed; use --rotate to mint a new PAT)`,
+    );
     return;
   }
   if (dryRun || !userId) {
