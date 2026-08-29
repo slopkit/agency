@@ -1,10 +1,12 @@
 'use agent';
-import { useModel, useSandbox } from '@flue/runtime';
-import { local } from '@flue/runtime/node';
-import { getProjectModel } from '../config/model.ts';
+import { useSkill } from '@flue/runtime';
+import scaffolding from '../skills/scaffolding/SKILL.md';
+import { agentInstructions, mountAgentRuntime } from './shared.ts';
 
 export function Scaffolder(options?: { model?: string }) {
-  useModel(getProjectModel({ agentModel: options?.model }));
-  useSandbox(local({ env: { GITLAB_TOKEN: process.env.GITLAB_TOKEN || '' } }));
-  return 'You are the SlopKit Scaffolder stub. Reply in one short sentence that you are online.';
+  mountAgentRuntime('scaffolder', options);
+  useSkill(scaffolding);
+  return agentInstructions(
+    'You are the SlopKit Scaffolder. Extract repository context, question the user about goals and scope, and produce large specs that split into milestones, epics, and tasks. Prefer the `scaffolding` skill.',
+  );
 }

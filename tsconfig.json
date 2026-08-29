@@ -19,6 +19,7 @@
     "src/tools/**/*.ts",
     "src/sync/**/*.ts",
     "src/cli/**/*.ts",
+    "src/skills-shim.d.ts",
     "flue.config.ts",
     "vitest.config.ts"
   ],

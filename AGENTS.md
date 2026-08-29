@@ -45,95 +45,44 @@ GitLab CI/CD settings with sufficient permissions to:
 
 ---
 
-# Workflow Architecture
+# SlopKit Agentic Workflow
 
-## Overview
+This repo is the `@slopkit/agency` package: Flue agents + GitLab CI template for child projects.
 
-The GitLab Agency uses a multi-stage workflow to transform epic ideas into implemented features:
+## Hybrid local ↔ GitLab
 
+- All agentic files live under **`.slopkit/`** (config, specs, plans, notes, optional agent/skill overlays).
+- Edit plans and code locally with Cursor / Claude / OpenCode.
+- **Push** → `kit:sync-push` updates GitLab issues/MRs from the filesystem.
+- **GitLab comments/description edits** → webhook → `kit:sync-webhook` writes back into `.slopkit/` (sync MR on conflict).
+- Conversations are mirrored in `notes.md` beside each work item.
+
+## Agents
+
+| Agent | Job | Role |
+|--------|-----|------|
+| Scaffolder | `kit:agent:scaffolder` | Specs → milestones/epics/tasks; `kit::spec` MRs |
+| Planner | `kit:agent:planner` | Deepen draft `kit::epic` / `kit::task` plans |
+| Developer | `kit:agent:developer` | Implement on the plan MR; ready-for-review |
+| Reviewer | `kit:agent:reviewer` | Request changes or approve |
+| Tester | `kit:agent:tester` | Preview verify; request fixes or deploy-approve |
+
+Status is a **state machine**. Agents call **`mr_set_status` only** (role-scoped). That one call also undrafts / GitLab-approves / requests-changes as side effects. Do not use raw `glab` for mutations.
+
+**Round budget:** max 5 review/test cycle label events since the last `status::blocked` (from MR history API). At the cap, go to `blocked`. Only a human leaves `blocked`.
+
+## Layout
+
+```text
+.slopkit/
+  config.ts
+  specs/<slug>/SPEC.md
+  plans/milestones|epics|...
+  agents/   # optional overrides
+  skills/   # optional overrides
 ```
-Epic Creation -> Epic Planning -> Epic Merge -> Task Creation -> Task Planning -> Task Execution
-```
 
-## Detailed Workflow Stages
-
-### 1. Epic Creation
-
-- User creates an epic branch: `plan/EPIC-XXX-slug`
-- User creates an epic MR with the epic description
-- The epic description outlines the overall goal and high-level requirements
-- Labels: `epic::XXX-slug`
-
-### 2. Epic Planning (Agent Runs)
-
-- When the epic MR is created/updated, the `epic-create` CI job runs
-- The agent analyzes the epic description and generates an **epic plan file**
-- The epic plan file contains:
-  - Task breakdown (list of tasks with IDs like `TASK-001-slug`)
-  - Dependencies between tasks
-  - High-level descriptions for each task
-- The agent does NOT create branches or MRs - it only writes the plan
-- The plan is committed to the epic branch
-
-### 3. Epic Merge
-
-- User reviews and merges the epic MR
-- The `epic-merge` CI job runs on the main branch
-- The job reads the epic plan file and extracts the task list
-- For each task in the plan, CI creates:
-  - A planning branch: `plan/TASK-XXX-slug`
-  - A planning MR with `status::planning` label
-- This is done by CI, not by the agent
-
-### 4. Task Planning
-
-- Each planning MR triggers the `task-plan` CI job
-- The agent analyzes the task and generates a detailed **task plan file**
-- The task plan file contains:
-  - Detailed description
-  - Acceptance criteria
-  - Implementation notes
-  - File modifications needed
-- The agent does NOT create branches or MRs
-- User reviews and merges the planning MR
-
-### 5. Task Execution
-
-- When the planning MR is merged, CI creates:
-  - An execution branch: `execute/TASK-XXX-slug`
-  - An execution MR with `status::implementing` label
-- The `task-exec` CI job runs on the execution MR
-- The agent implements the task according to the plan
-- Changes are committed to the execution branch
-- User reviews and merges the execution MR
-- Label changes to `status::completed`
-
-## Branch Naming Conventions
-
-| Branch Type    | Pattern                 | Example                       |
-| -------------- | ----------------------- | ----------------------------- |
-| Epic planning  | `plan/EPIC-XXX-slug`    | `plan/EPIC-001-user-auth`     |
-| Task planning  | `plan/TASK-XXX-slug`    | `plan/TASK-001-create-api`    |
-| Task execution | `execute/TASK-XXX-slug` | `execute/TASK-001-create-api` |
-
-## Label Conventions
-
-| Label                  | Purpose                                 |
-| ---------------------- | --------------------------------------- |
-| `epic::XXX-slug`       | Identifies which epic a task belongs to |
-| `status::pending`      | Waiting for planning                    |
-| `status::planning`     | Currently being planned                 |
-| `status::implementing` | Currently being implemented             |
-| `status::completed`    | Task completed successfully             |
-
-## Key Scripts
-
-| Script                   | Purpose                                              |
-| ------------------------ | ---------------------------------------------------- |
-| `scripts/epic-create.ts` | Runs agent to generate epic plan with task breakdown |
-| `scripts/epic-merge.ts`  | Reads epic plan and creates task branches/MRs via CI |
-| `scripts/task-plan.ts`   | Runs agent to generate detailed task plan            |
-| `scripts/task-exec.ts`   | Runs agent to implement the task                     |
+Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional per-agent override.
 
 ## Learned User Preferences
 
