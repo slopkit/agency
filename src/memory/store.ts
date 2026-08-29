@@ -96,18 +96,58 @@ export async function defaultRunRg(
     const child = spawn("rg", args, { cwd, env: process.env });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (c: Buffer) => {
+    child.stdout?.on("data", (c: Buffer) => {
       stdout += c.toString();
     });
-    child.stderr.on("data", (c: Buffer) => {
+    child.stderr?.on("data", (c: Buffer) => {
       stderr += c.toString();
     });
+    // Without this, missing `rg` (ENOENT) crashes the process via unhandled
+    // 'error' instead of rejecting — which killed flue agent jobs in CI.
+    child.on("error", (err) => reject(err));
     child.on("close", (code) => {
       // rg exits 1 when no matches
       if (code === 0 || code === 1) resolve(stdout);
       else reject(new Error(stderr || `rg exited ${code}`));
     });
   });
+}
+
+function isRgMissing(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: string }).code === "ENOENT"
+  );
+}
+
+/** Slow fallback when ripgrep is not on PATH (common on bare shell runners). */
+export async function memorySearchFallback(
+  repo: MemoryRepo,
+  dirs: string[],
+  query: string,
+): Promise<Array<{ path: string; line: number; text: string }>> {
+  const hits: Array<{ path: string; line: number; text: string }> = [];
+  const needle = query.toLowerCase();
+  for (const dirRel of dirs) {
+    const absRoot = join(repo.dir, dirRel);
+    const files = await listMarkdown(absRoot, repo.dir, undefined);
+    for (const rel of files) {
+      let body: string;
+      try {
+        body = await readFile(join(repo.dir, rel), "utf8");
+      } catch {
+        continue;
+      }
+      const lines = body.split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        if (!lines[i].toLowerCase().includes(needle)) continue;
+        hits.push({ path: rel, line: i + 1, text: lines[i] });
+      }
+    }
+  }
+  return hits;
 }
 
 export async function memorySearch(
@@ -127,10 +167,18 @@ export async function memorySearch(
     dirs.push(scopeRoot("role", opts.role));
   }
   const runRg = opts.runRg ?? defaultRunRg;
-  const raw = await runRg(
-    ["-n", "--glob", "*.md", "--", opts.query, ...dirs],
-    repo.dir,
-  );
+  let raw: string;
+  try {
+    raw = await runRg(
+      ["-n", "--glob", "*.md", "--", opts.query, ...dirs],
+      repo.dir,
+    );
+  } catch (err) {
+    if (isRgMissing(err)) {
+      return memorySearchFallback(repo, dirs, opts.query);
+    }
+    throw err;
+  }
   const hits: Array<{ path: string; line: number; text: string }> = [];
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;

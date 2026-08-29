@@ -77,4 +77,21 @@ describe("memory store", () => {
       text: "alpha beta",
     });
   });
+
+  it("falls back to scanning markdown when rg is missing", async () => {
+    const repo = await fixture();
+    const hits = await memorySearch(repo, {
+      scope: "both",
+      role: "developer",
+      query: "alpha",
+      runRg: async () => {
+        throw Object.assign(new Error("spawn rg ENOENT"), { code: "ENOENT" });
+      },
+    });
+    expect(hits[0]).toEqual({
+      path: "roles/developer/notes.md",
+      line: 1,
+      text: "alpha beta",
+    });
+  });
 });

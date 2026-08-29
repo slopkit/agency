@@ -132,7 +132,7 @@ export function createMemoryTools(ctx: ToolContext) {
   const search = defineTool({
     name: "memory_search",
     description:
-      "Search markdown pages in the group memory wiki with ripgrep (shared, role, or both).",
+      "Search markdown pages in the group memory wiki (shared, role, or both). Uses ripgrep when available.",
     input: v.object({
       scope: v.picklist(["shared", "role", "both"]),
       query: v.string(),
