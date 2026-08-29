@@ -90,9 +90,9 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 - Prefer SlopKit-owned `.slopkit/config.ts` that wraps Flue; do not expose `flue.config.ts` to child projects
 - Prefer custom GitLab UI via CE `app/views` overlays only; do not override GitLab core or flip CE onto EE paths
 - Prefer `kit:agent:*` (and related kit) CI jobs on merge-request pipelines only, not parallel branch pipelines
-- Prefer upstream agent skills with only minimal SlopKit-setup edits; commit pristine copies before adaptations when reviewable diffs matter
+- Prefer upstream agent skills with only minimal SlopKit-setup edits; commit pristine copies before adaptations when reviewable diffs matter; mount `unslop` on all agents for human-facing notes and artifacts
 - Prefer per-agent GitLab identities (`kit-*` users with named personas) so agents comment and act as themselves, not a shared CI bot
-- Prefer webhook/API dispatch that sets `KIT_AGENT_ROLE` and runs the matching `kit:agent:*` job — not a generic `agent:dispatch`
+- Prefer webhook dispatch via `next::<role>` on the MR (then matching `kit:agent:*` job) — not a generic `agent:dispatch`; do not rely on custom CI variables on Create MR pipeline (CE does not attach them)
 - Prefer manual `kit:ensure-agent-identities` / `kit:ensure-agent-members` on the default branch only (never auto on every pipeline)
 
 ## Learned Workspace Facts
@@ -100,14 +100,12 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 - This project is migrating under the SlopKit umbrella/org; child customization root is `.slopkit/`
 - Agentic runtime is Node + Flue (`local()` on the CI job checkout, no clone server); plans/labels/MR shapes follow Flue primitives (skills/tools/AGENTS.md) rather than a straight OpenCode port
 - Local Node 26 comes from devenv (`devenv.nix` / `devenv shell`)
-- Package and integration CI jobs pin to the discworld nix shell runner for faster execution; default-branch integration tests run separately from relay deployment
-- Agent session persistence uses Postgres (db-operator / kubenix `slopkit-agency`); discworld reaches it via system `kubectl-postgres-tunnel` on `127.0.0.1:5432` (group `FLUE_DATABASE_URL` / `FLUE_PG_HOST`); do not expose Postgres on the LAN; wire DB access into child CI without committing secrets
+- Package and integration CI jobs pin to the discworld nix shell runner for faster execution; default-branch integration tests run separately from relay deployment, then wait for relay on master
+- Flue agent session/state persists across MR work rounds via Postgres (db-operator / kubenix `slopkit-agency`); discworld reaches it via system `kubectl-postgres-tunnel` on `127.0.0.1:5432` (group `FLUE_DATABASE_URL` / `FLUE_PG_HOST`); do not expose Postgres on the LAN; wire DB access into child CI without committing secrets
 - `kit:agent:*` jobs run `src/cli/agent-run.ts` preflight: skip when this role already succeeded (real flue run, not a skip job) or is in-flight on the MR unless a human changed `status::*`/`kit::*` labels since; re-runs get MR notes/commits/labels injected into `--message`
 - After a `kit::spec` MR merges to the default branch, `kit:spec:split` runs scaffolder in `KIT_AGENT_MODE=split` (ignores refine-success latch); tools `spec_split_to_plans` + `mr_open_draft` write plans and open draft epic/task MRs; all agents use real `mr_comment`
 - CLIs run under Node `--experimental-strip-types` (strip-only): no constructor parameter properties; ESLint `@typescript-eslint/parameter-properties` enforces this (`npm run lint`)
-- Human MR **comments** and **label/status** updates do not create `merge_request_event` pipelines; child projects need the webhook relay (`relay/`, **kit-relay** at https://relay.slopkit.dev) + `KIT_WEBHOOK_URL` (ensure-webhook on sync-push); relay stamps `next::<role>` then creates an MR pipeline for notes and kit/status label updates (not open/reopen — GitLab’s native MR pipeline already runs); jobs prefer `next::`, else kit/status defaults; agent-run clears `next::`; `kit:sync-webhook` is for issue sync only; preflight re-runs after human notes or status/kit label changes
-- Prefer webhook dispatch via `next::<role>` on the MR (then MR pipeline) over relying on custom CI variables on Create MR pipeline (CE does not attach them)
-- Never create a second MR pipeline from the relay on open/reopen; duplicates made concurrent `kit:agent:*` jobs skip each other and no agent ran
+- Human MR **comments** and **label/status** updates do not create `merge_request_event` pipelines; child projects need the webhook relay (`relay/`, **kit-relay** at https://relay.slopkit.dev) + `KIT_WEBHOOK_URL` (ensure-webhook on sync-push); relay stamps `next::<role>` then creates an MR pipeline for notes and kit/status label updates (never a second pipeline on open/reopen — GitLab’s native MR pipeline already runs); jobs prefer `next::`, else kit/status defaults; agent-run clears `next::`; `kit:sync-webhook` is for issue sync only; preflight re-runs after human notes or status/kit label changes
 - `gitlab-overlay/` merges custom CE view partials onto `app/views` (ConfigMap/Helm init, or `scripts/kit-overlay-live.sh` for live pods): Design approval in `shared/issuable/sidebar_weight`, Agents transcripts in MR reports tab/pane slots
-- Per-agent `kit-*` users and personas live in `src/agents/identities.ts` (DiceBear Micah fully pinned avatars, no seed); group CI vars `KIT_TOKEN_<ROLE>` must not be protected so MR branches receive them; agent jobs prefer that PAT over the shared bot token
-- Flue agent session/state persists across work rounds on the same merge request
+- Per-agent `kit-*` users and personas live in `src/agents/identities.ts` (DiceBear Micah fully pinned avatars with light backgrounds, no seed); group CI vars `KIT_TOKEN_<ROLE>` must not be protected so MR branches receive them; agent jobs prefer that PAT over the shared bot token
+- Group-scoped memory wiki is a GitLab project (`kit-memory` / `KIT_MEMORY_GROUP`+`KIT_MEMORY_PROJECT`): shared + per-role markdown, auto timeline, `memory_*` tools; start-of-run digest injects trimmed indexes plus last ~5 timeline lines; auto-create on first write; distinct from Flue MR-scoped persistent state
