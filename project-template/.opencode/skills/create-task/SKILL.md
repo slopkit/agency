@@ -18,7 +18,8 @@ I help you create a new task in the GitLab Agency workflow by:
 
 ## When to use me
 
-Use this skill when you want to start working on a new feature or task and need to set up the planning workflow.
+Use this skill when you want to start working on a new feature or task and need to set up the
+planning workflow.
 
 ## How I work
 
@@ -64,11 +65,13 @@ After the script creates the skeleton, I will help you:
 User: "I want to add user authentication"
 
 I will ask:
+
 1. What should the task title be? (e.g., "Add user authentication")
 2. What epic does this belong to?
 3. Brief description?
 
 Then I run:
+
 ```bash
 ${GITLAB_AGENCY_DIR}/scripts/create-task.ts \
   --title "Add user authentication" \
@@ -78,6 +81,7 @@ ${GITLAB_AGENCY_DIR}/scripts/create-task.ts \
 ```
 
 This creates:
+
 - Task ID: `TASK-006` (next available)
 - Branch: `plan/TASK-006-add-user-authentication`
 - Plan file: `plans/epic::001-user-auth/TASK-006-add-user-authentication/plan.md`

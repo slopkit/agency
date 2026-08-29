@@ -44,8 +44,8 @@ Child repos keep normal app code at the root. All kit state and config live unde
 
 ### Model
 
-- Default: `deepseek/deepseek-v4-flash`.
-- Overridable per project via CI env (e.g. `FLUE_MODEL`).
+- Resolution order: **hardcoded default** `deepseek/deepseek-v4-flash` → **`FLUE_MODEL` env** → **`.slopkit/config.ts` `model`** → **optional per-agent override**.
+- Globals (default + env + project config) apply first; individual agents may still override when configured.
 - Provider secrets accordingly (`DEEPSEEK_API_KEY` or the key for the chosen provider).
 
 ### Runtime / sandbox
@@ -144,19 +144,45 @@ Frontmatter binds files to GitLab (`gitlab_iid`, `mr_iid`, `web_url`, `synced_at
 | `kit::epic` | Epic MR |
 | `kit::task` | Task MR |
 
-### Status labels
+### Status labels and state machine
 
-| Label | Who may set (via role tools) |
-|--------|------------------------------|
-| `status::draft` | Scaffolder / Planner |
-| `status::ready` | User / Planner; Scaffolder path after ready spec |
-| `status::in-progress` | Developer |
-| `status::ready-for-review` | Developer |
-| `status::changes-requested` | Reviewer / Tester |
-| `status::approved` | Reviewer |
-| `status::testing` | Tester / preview deploy hook |
-| `status::deploy-approved` | Tester |
-| `status::blocked` | Tools on hard stop / budget / persistent failure |
+Statuses are a **finite state machine**. Agents never pick an arbitrary label: they call `setStatus(to)` through a **role-scoped tool** built by a factory. The factory encodes the agent role, validates transitions against the machine, and puts **only that role’s legal transitions** in the tool description.
+
+| Label | Meaning |
+|--------|---------|
+| `status::draft` | Spec/plan being drafted |
+| `status::ready` | Plan/spec ready for next stage |
+| `status::in-progress` | Developer implementing |
+| `status::ready-for-review` | Awaiting Reviewer |
+| `status::changes-requested` | Reviewer or Tester asked for fixes |
+| `status::approved` | Reviewer approved (not Tester) |
+| `status::testing` | Preview / Tester verification |
+| `status::deploy-approved` | Tester approved for deploy (terminal success) |
+| `status::blocked` | Hard stop / budget / failure (human unblocks) |
+
+**Allowed transitions** `(from → to)`, **roles**, and **side effects** (applied in the same `setStatus` call — agents do not call separate draft/review tools):
+
+| From | To | Roles | Side effects |
+|------|-----|--------|----------------|
+| `draft` | `ready` | scaffolder, planner | keep/ensure MR is **draft** (planning MRs stay draft until implementation handoff) |
+| `ready` | `in-progress` | developer | — |
+| `in-progress` | `ready-for-review` | developer | **undraft** MR (ready for human/Reviewer visibility) |
+| `ready-for-review` | `changes-requested` | reviewer | GitLab MR **request changes** (review) |
+| `ready-for-review` | `approved` | reviewer | GitLab MR **approve** |
+| `changes-requested` | `in-progress` | developer | — |
+| `changes-requested` | `ready-for-review` | developer | ensure undrafted; clear “needs re-review” path for Reviewer |
+| `approved` | `testing` | tester (or CI preview hook) | — |
+| `approved` | `deploy-approved` | tester (no preview envs) | — |
+| `testing` | `changes-requested` | tester | optional note; no Reviewer approve |
+| `testing` | `deploy-approved` | tester | — |
+| *(any non-blocked)* | `blocked` | any agent role | post summary note; do not approve/merge |
+| `blocked` | *(human-chosen)* | **human only** | agents cannot leave `blocked` |
+
+Happy path (task MR):  
+`draft → ready → in-progress → ready-for-review → approved → testing → deploy-approved`  
+(with loops via `changes-requested`).
+
+**Tool factory:** `createSetStatusTool(role)` returns one Flue tool whose description enumerates only transitions allowed for `role` **including their side effects**. On call: read current status → reject if `(current → to)` invalid for role → apply label change **and** side effects atomically via shared `setStatus`. No separate `undraft` / `approve` / `requestChanges` tools for agents.
 
 ## Guardrails
 
@@ -177,15 +203,15 @@ Frontmatter binds files to GitLab (`gitlab_iid`, `mr_iid`, `web_url`, `synced_at
 
 ### Role-scoped tools (no full GitLab CLI for mutations)
 
-Agents must not use unrestricted GitLab CLI for writes. Agency exposes dedicated tools per role. Examples:
+Agents must not use unrestricted GitLab CLI for writes. Status + draft + review are **one workflow**: `setStatus` / `createSetStatusTool(role)` applies label transition **and** side effects (undraft, GitLab approve / request-changes) together. Agents never call undraft/approve as separate tools.
 
 | Agent | Allowed (examples) | Denied (examples) |
 |--------|--------------------|-------------------|
-| Scaffolder | Spec MR create/update, write plans after ready merge, open draft epic/task MRs | Merge arbitrary MRs, set `ready-for-review`, approve/merge task MRs |
-| Planner | Edit plan files, comment, mark plan `ready` | Implement merge, reviewer approve, deploy approve |
-| Developer | Push on own MR, mark `ready-for-review`, reply to comments | Self-approve, merge, Tester verdict, clear `blocked` |
-| Reviewer | Comments (mandatory/optional), request changes / approve | Merge, `deploy-approved` |
-| Tester | Comments, request fixes, `deploy-approved` | Merge without policy, clear `blocked` |
+| Scaffolder | Spec MR create/update, `draft→ready`, write plans after ready merge, open draft epic/task MRs | Review approve, deploy-approve, leave `blocked` |
+| Planner | Edit plan files, comment, `draft→ready` | Approve, deploy-approve |
+| Developer | Push on own MR, status transitions for developer (incl. undraft side effect on `→ready-for-review`) | Approve, deploy-approve, leave `blocked` |
+| Reviewer | Comment + `→changes-requested` / `→approved` (review side effects included) | `deploy-approved`, merge, leave `blocked` |
+| Tester | Comment + testing/deploy transitions (`→changes-requested` does **not** GitLab-approve) | `approved` (review), merge, leave `blocked` |
 
 Read-only repo inspection via sandbox may remain; GitLab mutations go only through these tools.
 

@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Node **26** for CI images and `engines.node` (use `node:26` / `>=26`). Local toolchain via **devenv** (`devenv.nix` → `languages.javascript.package = pkgs.nodejs_26`); enter with `devenv shell` or direnv.
-- Default model `deepseek/deepseek-v4-flash`; override via `FLUE_MODEL`.
+- **Model resolution:** hardcoded `DEFAULT_MODEL` (`deepseek/deepseek-v4-flash`) → `FLUE_MODEL` env → `.slopkit/config.ts` `model` → optional **per-agent override**. Globals apply first; agents may still override via factory/options.
 - No `flue.config.ts` in child-facing templates; only `.slopkit/config.ts`.
 - No clone server; Flue `local()` only.
 - Package name: `@slopkit/agency`.
@@ -79,13 +79,13 @@ docs/superpowers/specs/...   # already exists
 ### Task 1: Node package scaffold + Flue internal config
 
 **Files:**
-- Create: `package.json`, `tsconfig.json`, `vitest.config.ts`, `flue.config.ts`, `src/index.ts`, `src/agents/scaffolder.ts` (minimal stub)
+- Create: `package.json`, `tsconfig.json`, `vitest.config.ts`, `flue.config.ts`, `src/config/model.ts`, `src/index.ts`, `src/agents/scaffolder.ts` (minimal stub)
 - Create: `.nvmrc` or `engines` in package.json with `>=26`
 - Modify: `.gitignore` for `node_modules/`, `dist/`
 - Test: `src/config/load.test.ts` will land in Task 2; Task 1 smoke is `npm test` empty + `npx flue run`
 
 **Interfaces:**
-- Produces: npm package `@slopkit/agency` installable; `flue.config.ts` with `target: 'node'`; stub agent export `Scaffolder`
+- Produces: npm package `@slopkit/agency` installable; `flue.config.ts` with `target: 'node'`; stub agent export `Scaffolder`; project-global `getProjectModel` / `DEFAULT_MODEL`
 
 - [ ] **Step 1: Create `package.json`**
 
@@ -128,21 +128,24 @@ export default defineConfig({
 });
 ```
 
-Minimal `src/agents/scaffolder.ts`:
+Create `src/config/model.ts`:
 
 ```ts
-'use agent';
-import { useModel, useSandbox } from '@flue/runtime';
-import { local } from '@flue/runtime/node';
+export const DEFAULT_MODEL = 'deepseek/deepseek-v4-flash';
 
-export function Scaffolder() {
-  useModel(process.env.FLUE_MODEL || 'deepseek/deepseek-v4-flash');
-  useSandbox(local({ env: { GITLAB_TOKEN: process.env.GITLAB_TOKEN || '' } }));
-  return 'You are the SlopKit Scaffolder stub. Reply in one short sentence that you are online.';
-}
+export type ModelResolveInput = {
+  agentModel?: string | null;
+  configModel?: string | null;
+  env?: NodeJS.ProcessEnv;
+};
+
+/** hardcoded default → FLUE_MODEL → config → agent override */
+export function getProjectModel(input?: ModelResolveInput | NodeJS.ProcessEnv): string;
 ```
 
-`src/index.ts`: `export { Scaffolder } from './agents/scaffolder.ts';`
+Minimal `src/agents/scaffolder.ts` uses `getProjectModel({ agentModel: options?.model })`.
+
+`src/index.ts` exports `Scaffolder`, `getProjectModel`, `DEFAULT_MODEL`.
 
 - [ ] **Step 3: `npm install` and typecheck**
 
@@ -152,7 +155,7 @@ Expected: success (engines warning OK if local Node is 24; CI will use 26)
 - [ ] **Step 4: Commit**
 
 ```bash
-git add package.json package-lock.json flue.config.ts tsconfig.json vitest.config.ts src/index.ts src/agents/scaffolder.ts .gitignore
+git add package.json package-lock.json flue.config.ts tsconfig.json vitest.config.ts src/config/model.ts src/index.ts src/agents/scaffolder.ts .gitignore
 git commit -m "feat: scaffold Node @slopkit/agency with Flue"
 ```
 
@@ -180,7 +183,7 @@ export type SlopkitConfig = {
 export function loadSlopkitConfig(projectRoot: string, env?: NodeJS.ProcessEnv): Promise<SlopkitConfig>;
 ```
 
-Defaults: model `deepseek/deepseek-v4-flash`; all agents true; `previewEnvironments: false`; sync both true. `env.FLUE_MODEL` overrides `model`.
+Defaults: model `deepseek/deepseek-v4-flash`; all agents true; `previewEnvironments: false`; sync both true. `env.FLUE_MODEL` overrides config `model`. Extend `getProjectModel` (Task 1) so `loadSlopkitConfig` is the single place that resolves file+env; agents keep calling `getProjectModel()` / `cfg.model` only — never a role-specific model.
 
 - [ ] **Step 1: Write failing tests in `src/config/load.test.ts`**
 
@@ -214,7 +217,7 @@ Expected: FAIL (module missing)
 
 - [ ] **Step 3: Implement schema + loader**
 
-Use Valibot for the exported config object shape. For v1, if `.slopkit/config.ts` exists, dynamically import it and read `default` export (plain object); merge with defaults. If missing, defaults only. Document that child config must `export default { ... }` satisfying the schema.
+Use Valibot for the exported config object shape. For v1, if `.slopkit/config.ts` exists, dynamically import it and read `default` export (plain object); merge with defaults. If missing, defaults only. Document that child config must `export default { ... }` satisfying the schema. Update `getProjectModel` to accept optional resolved config model so one global value feeds every agent.
 
 - [ ] **Step 4: Run tests — expect PASS**
 
@@ -226,10 +229,10 @@ git commit -m "feat: add .slopkit/config loader and defaults"
 
 ---
 
-### Task 3: Labels + MR round-budget from history API
+### Task 3: Labels + MR status state machine + round-budget
 
 **Files:**
-- Create: `src/gitlab/labels.ts`, `src/gitlab/mr-history.ts`, `src/gitlab/mr-history.test.ts`, `src/gitlab/client.ts` (minimal)
+- Create: `src/gitlab/labels.ts`, `src/gitlab/status-machine.ts`, `src/gitlab/status-machine.test.ts`, `src/gitlab/mr-history.ts`, `src/gitlab/mr-history.test.ts`, `src/gitlab/client.ts` (minimal)
 - Modify: `src/index.ts` exports
 
 **Interfaces:**
@@ -248,40 +251,65 @@ export const STATUS = {
   blocked: 'status::blocked',
 } as const;
 
-export const KIT = { spec: 'kit::spec', epic: 'kit::epic', task: 'kit::task' } as const;
+export type MrStatus = (typeof STATUS)[keyof typeof STATUS];
+export type AgentRole = 'scaffolder' | 'planner' | 'developer' | 'reviewer' | 'tester';
 
-export type LabelEvent = { action: 'add' | 'remove'; label: string; createdAt: string };
+export type StatusSideEffect =
+  | 'ensure_draft'
+  | 'undraft'
+  | 'gitlab_request_changes'
+  | 'gitlab_approve'
+  | 'post_block_summary';
 
-export function countReviewTestRounds(events: LabelEvent[]): {
-  rounds: number;
-  blocked: boolean; // rounds >= 5 && no deploy-approved add after window start
-  windowStart: string | null;
+export type StatusTransition = {
+  from: MrStatus;
+  to: MrStatus;
+  roles: readonly AgentRole[];
+  sideEffects: readonly StatusSideEffect[];
 };
 
-export function shouldBlockForBudget(events: LabelEvent[], currentLabels: string[]): boolean;
+/** Canonical edges — single source of truth for tools + docs + side effects. */
+export const STATUS_TRANSITIONS: readonly StatusTransition[];
+
+export function parseMrStatus(labels: string[]): MrStatus | null;
+export function canTransition(role: AgentRole, from: MrStatus, to: MrStatus): boolean;
+export function transitionsForRole(role: AgentRole): StatusTransition[];
+export function transitionsFrom(role: AgentRole, from: MrStatus): StatusTransition[];
+export function sideEffectsFor(from: MrStatus, to: MrStatus): readonly StatusSideEffect[];
+
+/**
+ * Apply label transition and all sideEffects in one workflow
+ * (undraft / GitLab approve / request_changes / notes). Agents call this
+ * only via createSetStatusTool — never undraft/approve as separate tools.
+ */
+export async function setStatus(ctx: ToolContext, to: MrStatus): Promise<void>;
 ```
+
+Populate `STATUS_TRANSITIONS` exactly as in the design spec table (including side-effect columns and `* → blocked`).
 
 Budget window: `windowStart` = `createdAt` of latest `add` of `status::blocked`, else null (count from beginning).  
 `rounds` = number of `add` events for `ready-for-review` | `testing` | `changes-requested` with `createdAt >= windowStart`.  
 `shouldBlockForBudget`: true if `rounds >= 5` and `status::deploy-approved` is not in `currentLabels`.
 
-- [ ] **Step 1: Write fixture-based tests covering: no blocked, after blocked reset, deploy-approved present, exactly 5**
+- [ ] **Step 1: Write failing tests for machine** — illegal edges, role denied (tester↛approved), sideEffects on `in-progress→ready-for-review` include `undraft`, reviewer `→approved` includes `gitlab_approve`, blocked escape denied
 
-- [ ] **Step 2: Run — FAIL**
+- [ ] **Step 2: Write failing tests for round budget** — no blocked, after blocked reset, deploy-approved present, exactly 5
 
-- [ ] **Step 3: Implement pure functions + thin `fetchMrLabelEvents(client, projectId, mrIid)` wrapping GitLab `GET .../resource_label_events` (or MR notes/label events endpoint available on the instance)
+- [ ] **Step 3: Run — FAIL**
 
-- [ ] **Step 4: Tests PASS**
+- [ ] **Step 4: Implement `status-machine.ts` + history helpers + thin `fetchMrLabelEvents`**
 
-- [ ] **Step 5: Commit** `feat: compute review/test round budget from MR label history`
+- [ ] **Step 5: Tests PASS**
+
+- [ ] **Step 6: Commit** `feat: MR status state machine with transition side effects`
 
 ---
 
-### Task 4: Role-scoped tool ACL framework
+### Task 4: Role-scoped tool factory (setStatus + ACL)
 
 **Files:**
-- Create: `src/tools/types.ts`, `src/tools/acl.ts`, `src/tools/acl.test.ts`, `src/tools/create-tools.ts`
-- Test ACL only in this task; wire real GitLab mutations in Task 5–6
+- Create: `src/tools/types.ts`, `src/tools/acl.ts`, `src/tools/acl.test.ts`, `src/tools/set-status.ts`, `src/tools/set-status.test.ts`, `src/tools/create-tools.ts`
+- `setStatus` applies labels **and** side effects (draft flag, MR approvals) in one call
 
 **Interfaces:**
 
@@ -290,37 +318,44 @@ export type AgentRole = 'scaffolder' | 'planner' | 'developer' | 'reviewer' | 't
 
 export type ToolName =
   | 'mr.comment'
-  | 'mr.setStatus'
-  | 'mr.openDraft'
-  | 'mr.undraft'
-  | 'mr.requestChanges'
-  | 'mr.approve'
+  | 'mr.setStatus'       // role-scoped factory; includes draft/review side effects
+  | 'mr.openDraft'       // create draft MR only (scaffolder opening epic/task MRs) — not undraft
   | 'spec.splitToPlans'
   | 'git.pushBranch';
 
 export function isToolAllowed(role: AgentRole, tool: ToolName): boolean;
+
+/**
+ * Build the only status tool this role may see.
+ * - description lists transitionsForRole(role) **and** each edge's side effects
+ * - args: `to` limited to targets that role may ever reach
+ * - run: canTransition → setStatus (labels + side effects atomically)
+ */
+export function createSetStatusTool(role: AgentRole, ctx: ToolContext): FlueToolDef;
+
+export function createToolsForRole(role: AgentRole, ctx: ToolContext): FlueToolDef[];
 ```
 
-Allowlist (must match spec):
+Allowlist for non-status tools:
 
 | Role | Allowed |
 |------|---------|
-| scaffolder | `mr.comment`, `mr.setStatus` (draft/ready only), `mr.openDraft`, `spec.splitToPlans` |
-| planner | `mr.comment`, `mr.setStatus` (draft/ready only) |
-| developer | `mr.comment`, `mr.setStatus` (in-progress, ready-for-review), `mr.undraft`, `git.pushBranch` |
-| reviewer | `mr.comment`, `mr.requestChanges`, `mr.approve`, `mr.setStatus` (changes-requested, approved) |
-| tester | `mr.comment`, `mr.setStatus` (testing, changes-requested, deploy-approved) |
+| scaffolder | `mr.comment`, `mr.setStatus`, `mr.openDraft`, `spec.splitToPlans` |
+| planner | `mr.comment`, `mr.setStatus` |
+| developer | `mr.comment`, `mr.setStatus`, `git.pushBranch` |
+| reviewer | `mr.comment`, `mr.setStatus` |
+| tester | `mr.comment`, `mr.setStatus` |
 
-**Denied for all agents:** clearing `blocked`, merge MR, arbitrary status jumps outside allowlist.  
-`mr.setStatus` implementation (later) must reject `status::blocked` clear and enforce allowlist + budget.
+**No** agent tools for `undraft`, `approve`, or `requestChanges` alone — those are side effects of `setStatus`.  
+**Denied for all agents:** leaving `blocked`, merge MR, transitions not allowed for their role. Budget check inside `setStatus` before applying round-starting targets.
 
-- [ ] **Step 1: Failing ACL table tests**
+- [ ] **Step 1: Failing tests** — Tester description must not offer `approved`; Developer `→ready-for-review` run triggers undraft side effect once (mock); Reviewer `→approved` triggers gitlab_approve; no separate undraft tool in `createToolsForRole('developer')`
 
-- [ ] **Step 2: Implement `isToolAllowed`**
+- [ ] **Step 2: Implement ACL + `createSetStatusTool` + `setStatus` with side-effect hooks (mockable)**
 
-- [ ] **Step 3: Stub `createToolsForRole(role, ctx)` returning Flue `useTool`-ready definitions that throw `ToolNotAllowedError` when ACL fails**
+- [ ] **Step 3: Tests PASS**
 
-- [ ] **Step 4: Commit** `feat: role-scoped GitLab tool ACL`
+- [ ] **Step 4: Commit** `feat: role-scoped setStatus factory with draft/review side effects`
 
 ---
 

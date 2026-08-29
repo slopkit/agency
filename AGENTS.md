@@ -139,7 +139,7 @@ Epic Creation -> Epic Planning -> Epic Merge -> Task Creation -> Task Planning -
 
 - Prefer agency-owned complexity: this repo publishes the CI template/component; child projects `include:` it and override locally
 - Prefer Flue (Node) for agents in GitLab CI over bespoke OpenCode/Handlebars templating and running
-- Default agent model is DeepSeek v4 flash (`deepseek/deepseek-v4-flash`), configurable per project via CI env vars
+- Agent model: hardcoded default `deepseek/deepseek-v4-flash`, then `FLUE_MODEL` / `.slopkit/config.ts`, then optional per-agent override
 - Prefer hybrid sync: filesystem plans and GitLab issues/MRs (including conversation threads) stay in sync both ways; document the workflow in AGENTS.md
 - Prefer sync via both CI (push/MR) and webhooks (near-real-time note/description updates)
 - Prefer a single `.slopkit/` tree for all agentic project files (plans, issue/MR mirrors, agents, skills, AGENTS.md, config.ts), not scattered `plans/` / `src/agents` / `.agents` / root paths

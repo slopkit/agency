@@ -1,0 +1,26 @@
+{
+  "name": "@slopkit/agency",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "check:types": "tsc --noEmit",
+    "flue:scaffolder": "flue run src/agents/scaffolder.ts"
+  },
+  "dependencies": {
+    "@flue/runtime": "2.0.3",
+    "valibot": "^1.0.0"
+  },
+  "devDependencies": {
+    "@flue/cli": "2.0.3",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.0.0"
+  }
+}
