@@ -108,10 +108,11 @@ test-integration:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
-# Default branch: against prod relay URL. Does not need deploy:kit-relay.
+# Default branch: against prod relay after kit-relay deploy finishes.
 test-integration-main:
   extends: .test_integration
-  needs: []
+  needs:
+    - job: deploy:kit-relay
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 

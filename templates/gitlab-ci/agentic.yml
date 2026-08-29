@@ -106,7 +106,8 @@ kit:sync-push:
         node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/ensure-webhook.ts"
       fi
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # Real MR open/update pushes only — skip API-created MR pipelines (no EVENT_TYPE).
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE
 
 kit:sync-webhook:
   extends: .kit_node

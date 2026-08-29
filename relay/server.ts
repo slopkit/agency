@@ -142,7 +142,7 @@ export async function enrichWithAgentRole(
   return { ...variables, KIT_AGENT_ROLE: role };
 }
 
-/** Create a pipeline on the project that sent the webhook (group token). */
+/** Create a branch/tag pipeline (source=api). Custom variables work here. */
 export async function createProjectPipeline(opts: {
   gitlabUrl: string;
   projectId: string;
@@ -168,6 +168,31 @@ export async function createProjectPipeline(opts: {
       ref: opts.ref,
       variables,
     }),
+  });
+}
+
+/**
+ * Create a merge-request pipeline (source=merge_request_event).
+ * Shows under the MR Pipelines tab. Custom variables are NOT applied on
+ * GitLab CE 18 (confirmed empty); job selection must use MR labels / rules.
+ */
+export async function createMergeRequestPipeline(opts: {
+  gitlabUrl: string;
+  projectId: string;
+  token: string;
+  mrIid: string;
+}): Promise<Response> {
+  const url =
+    `${opts.gitlabUrl}/api/v4/projects/${
+      encodeURIComponent(opts.projectId)
+    }/merge_requests/${encodeURIComponent(opts.mrIid)}/pipelines`;
+  return fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "PRIVATE-TOKEN": opts.token,
+    },
+    body: JSON.stringify({}),
   });
 }
 
@@ -271,13 +296,34 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
         return;
       }
 
-      const mode = apiToken ? "api" : triggerToken ? "trigger" : "none";
+      const mrIid = variables.KIT_MR_IID ||
+        (variables.KIT_EVENT === "merge_request" || variables.KIT_EVENT === "note"
+          ? variables.KIT_IID
+          : "");
+      const useMrPipeline = !!apiToken && !!mrIid &&
+        variables.KIT_EVENT !== "issue";
+
+      const mode = useMrPipeline
+        ? "mr"
+        : apiToken
+        ? "api"
+        : triggerToken
+        ? "trigger"
+        : "none";
       console.log(
-        `relay: create pipeline project=${projectId} ref=${ref} mode=${mode} event=${variables.KIT_EVENT} role=${variables.KIT_AGENT_ROLE || "-"} action=${variables.KIT_ACTION || ""} iid=${variables.KIT_IID || ""}`,
+        `relay: create pipeline project=${projectId} mode=${mode} mr=${mrIid || "-"} event=${variables.KIT_EVENT} role=${variables.KIT_AGENT_ROLE || "-"} action=${variables.KIT_ACTION || ""}`,
       );
 
       let upstream: Response;
-      if (apiToken) {
+      if (useMrPipeline) {
+        // MR pipeline → appears under the MR; kit:agent:* selected by labels.
+        upstream = await createMergeRequestPipeline({
+          gitlabUrl,
+          projectId,
+          token: apiToken,
+          mrIid,
+        });
+      } else if (apiToken) {
         upstream = await createProjectPipeline({
           gitlabUrl,
           projectId,

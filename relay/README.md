@@ -17,9 +17,12 @@ relay can create pipelines on any `dev-agency` child. Fallback:
 
 Bot notes and `kit-*` agent usernames are ignored so `mr_comment` does not loop.
 
-Relay sets `KIT_AGENT_ROLE` from MR labels (API fetch) so child CI runs
-`kit:agent:<role>` — not a generic dispatcher. Issue events only set
-`KIT_EVENT=issue` for sync.
+Relay sets `KIT_AGENT_ROLE` from MR labels when deciding whether to create a
+pipeline. For note/MR events it calls **Create MR pipeline** so the run appears
+under the MR. Custom variables are not applied on that endpoint (GitLab CE);
+`kit:agent:*` jobs are selected by `$CI_MERGE_REQUEST_LABELS` instead.
+Issue events still use `POST /pipeline` (`source=api`) with `KIT_EVENT=issue`.
+
 
 ## Local run
 
