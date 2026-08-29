@@ -23,6 +23,10 @@ variables:
   KIT_AGENCY_REF: '$[[ inputs.agency_ref ]]'
 
 .kit_node:
+  # Pin child kit jobs to discworld nix shell runner (faster than k8s node images).
+  tags:
+    - nix
+    - discworld
   image:
     name: $[[ inputs.node_image ]]
     pull_policy: if-not-present
