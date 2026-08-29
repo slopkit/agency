@@ -21,8 +21,11 @@ Relay resolves the agent role from MR labels, stamps `next::<role>` on the MR,
 then creates an **MR pipeline**. Custom variables are not applied on that
 endpoint (GitLab CE); `kit:agent:*` jobs prefer `$CI_MERGE_REQUEST_LABELS`
 matching `next::<role>`, else fall back to kit/status defaults. The agent job
-clears `next::` when it starts. Webhooks that only add/remove `next::` are
-ignored so set/clear does not loop.
+clears `next::` when it starts.
+
+MR webhooks only dispatch on **open/reopen**, or **update** when `kit::` /
+`status::` labels change. Pipeline churn, description edits, and `next::`
+set/clear do not create another pipeline. Notes still dispatch.
 Issue events still use `POST /pipeline` (`source=api`) with `KIT_EVENT=issue`.
 
 

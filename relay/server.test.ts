@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  hasKitOrStatusLabelChange,
   isOnlyNextLabelChange,
   mapWebhookToTriggerVars,
   projectFromWebhook,
@@ -50,11 +51,11 @@ describe("mapWebhookToTriggerVars", () => {
     ).toBeNull();
   });
 
-  it("maps MR update with labels to KIT_AGENT_ROLE", () => {
+  it("maps MR open with labels to KIT_AGENT_ROLE", () => {
     const vars = mapWebhookToTriggerVars({
       object_kind: "merge_request",
       object_attributes: {
-        action: "update",
+        action: "open",
         iid: 4,
         labels: [{ title: "kit::spec" }, { title: "status::draft" }],
       },
@@ -87,6 +88,49 @@ describe("mapWebhookToTriggerVars", () => {
     ).toBeNull();
   });
 
+  it("ignores MR updates without kit/status label changes (pipeline churn)", () => {
+    expect(
+      mapWebhookToTriggerVars({
+        object_kind: "merge_request",
+        object_attributes: {
+          action: "update",
+          iid: 4,
+          labels: [{ title: "kit::task" }, { title: "status::draft" }],
+        },
+        changes: {
+          title: { previous: "a", current: "b" },
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it("dispatches MR updates when status:: changes", () => {
+    const vars = mapWebhookToTriggerVars({
+      object_kind: "merge_request",
+      object_attributes: {
+        action: "update",
+        iid: 4,
+        labels: [
+          { title: "kit::task" },
+          { title: "status::ready-for-review" },
+        ],
+      },
+      changes: {
+        labels: {
+          previous: [
+            { title: "kit::task" },
+            { title: "status::ready" },
+          ],
+          current: [
+            { title: "kit::task" },
+            { title: "status::ready-for-review" },
+          ],
+        },
+      },
+    });
+    expect(vars?.KIT_AGENT_ROLE).toBe("reviewer");
+  });
+
   it("ignores unknown events", () => {
     expect(mapWebhookToTriggerVars({ object_kind: "pipeline" })).toBeNull();
   });
@@ -116,6 +160,34 @@ describe("isOnlyNextLabelChange", () => {
               { title: "status::ready-for-review" },
               { title: "next::reviewer" },
             ],
+          },
+        },
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("hasKitOrStatusLabelChange", () => {
+  it("detects status:: changes", () => {
+    expect(
+      hasKitOrStatusLabelChange({
+        changes: {
+          labels: {
+            previous: [{ title: "status::ready" }],
+            current: [{ title: "status::ready-for-review" }],
+          },
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it("is false for next::-only deltas", () => {
+    expect(
+      hasKitOrStatusLabelChange({
+        changes: {
+          labels: {
+            previous: [{ title: "kit::task" }],
+            current: [{ title: "kit::task" }, { title: "next::planner" }],
           },
         },
       }),

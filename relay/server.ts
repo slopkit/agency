@@ -21,10 +21,26 @@ function isBotUsername(username: string | undefined): boolean {
 function labelTitles(labels: unknown): string[] {
   if (!Array.isArray(labels)) return [];
   return labels
-    .map((l) =>
-      typeof l === "string" ? l : (l as { title?: string }).title || ""
-    )
+    .map((l) => {
+      if (typeof l === "string") return l;
+      const o = l as { title?: string; name?: string };
+      return o.title || o.name || "";
+    })
     .filter(Boolean);
+}
+
+function labelDelta(event: unknown): { added: string[]; removed: string[] } {
+  if (!event || typeof event !== "object") return { added: [], removed: [] };
+  const changes = (event as Record<string, unknown>).changes as
+    | { labels?: { previous?: unknown; current?: unknown } }
+    | undefined;
+  if (!changes?.labels) return { added: [], removed: [] };
+  const prev = new Set(labelTitles(changes.labels.previous));
+  const curr = new Set(labelTitles(changes.labels.current));
+  return {
+    added: [...curr].filter((l) => !prev.has(l)),
+    removed: [...prev].filter((l) => !curr.has(l)),
+  };
 }
 
 /**
@@ -32,18 +48,18 @@ function labelTitles(labels: unknown): string[] {
  * cleared by agent-run). Those must not create another pipeline.
  */
 export function isOnlyNextLabelChange(event: unknown): boolean {
-  if (!event || typeof event !== "object") return false;
-  const changes = (event as Record<string, unknown>).changes as
-    | { labels?: { previous?: unknown; current?: unknown } }
-    | undefined;
-  if (!changes?.labels) return false;
-  const prev = new Set(labelTitles(changes.labels.previous));
-  const curr = new Set(labelTitles(changes.labels.current));
-  const added = [...curr].filter((l) => !prev.has(l));
-  const removed = [...prev].filter((l) => !curr.has(l));
+  const { added, removed } = labelDelta(event);
   const delta = [...added, ...removed];
   if (delta.length === 0) return false;
   return delta.every((l) => l.startsWith(NEXT_PREFIX));
+}
+
+/** True when kit:: or status:: labels were added/removed (not next:: alone). */
+export function hasKitOrStatusLabelChange(event: unknown): boolean {
+  const { added, removed } = labelDelta(event);
+  return [...added, ...removed].some(
+    (l) => l.startsWith("kit::") || l.startsWith("status::"),
+  );
 }
 
 /**
@@ -69,28 +85,40 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
   }
 
   if (objectKind === "merge_request") {
-    if (isOnlyNextLabelChange(event)) return null;
     const attrs = body.object_attributes as Record<string, unknown> | undefined;
     if (!attrs) return null;
+    const action = String(attrs.action ?? "");
+    // open/reopen: dispatch. update: only when kit::/status:: labels change.
+    // Pipeline creation, next:: stamp/clear, description edits must not loop.
+    if (action === "open" || action === "reopen") {
+      // continue
+    } else if (action === "update") {
+      if (isOnlyNextLabelChange(event)) return null;
+      if (!hasKitOrStatusLabelChange(event)) return null;
+    } else {
+      return null;
+    }
     const labels = Array.isArray(attrs.labels)
-      ? (attrs.labels as Array<{ title?: string }>).map((l) => l.title || "")
+      ? (attrs.labels as Array<{ title?: string; name?: string }>).map((l) =>
+        l.title || l.name || ""
+      )
         .filter(Boolean)
       : [];
     // Also accept top-level labels array of strings if present
     const labelNames = labels.length > 0
       ? labels
       : Array.isArray(body.labels)
-      ? (body.labels as Array<string | { title?: string }>).map((l) =>
-        typeof l === "string" ? l : l.title || ""
+      ? (body.labels as Array<string | { title?: string; name?: string }>).map(
+        (l) => typeof l === "string" ? l : l.title || l.name || ""
       ).filter(Boolean)
       : [];
     const role = roleFromLabels(labelNames);
     const vars: TriggerVars = {
       KIT_EVENT: "merge_request",
-      KIT_ACTION: String(attrs.action ?? ""),
+      KIT_ACTION: action,
       KIT_MR_IID: String(attrs.iid ?? ""),
       KIT_IID: String(attrs.iid ?? ""),
-      KIT_MESSAGE: `Sync MR !${attrs.iid} (${attrs.action})`,
+      KIT_MESSAGE: `Sync MR !${attrs.iid} (${action})`,
     };
     if (role) vars.KIT_AGENT_ROLE = role;
     return vars;
