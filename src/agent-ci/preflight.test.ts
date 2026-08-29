@@ -192,7 +192,7 @@ describe("traceIndicatesAgentRun", () => {
 
   it("treats flue launch as a real run", () => {
     expect(
-      traceIndicatesAgentRun("flue conversation id=kit-1-mr-2-planner\n"),
+      traceIndicatesAgentRun("flue conversation id=kit-mr-8444-planner\n"),
     ).toBe(true);
   });
 });

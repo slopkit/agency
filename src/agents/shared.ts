@@ -46,7 +46,8 @@ const SHARED_INSTRUCTIONS = `
 
 /**
  * Mount model, sandbox (project checkout), tools, and durable MR session state.
- * Conversation identity comes from \`flue run --id\` (stable per project+MR+role).
+ * Conversation identity comes from \`flue run --id\` (stable per GitLab MR
+ * global id + role — history kept across CI runs).
  */
 export function mountAgentRuntime(
   role: AgentRole,

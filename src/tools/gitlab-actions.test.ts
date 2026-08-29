@@ -18,6 +18,7 @@ function mockGitlab() {
     commitFiles: vi.fn(async () => undefined),
     createBranch: vi.fn(async () => undefined),
     createMergeRequest: vi.fn(async () => ({
+      id: 7007,
       iid: 7,
       web_url: "https://example/mr/7",
       labels: [],
@@ -123,6 +124,7 @@ describe("resolvePushBranch", () => {
   it("loads source_branch from the MR when env is missing", async () => {
     const gitlab = mockGitlab();
     vi.mocked(gitlab.getMergeRequest).mockResolvedValue({
+      id: 3003,
       iid: 3,
       title: "t",
       state: "opened",

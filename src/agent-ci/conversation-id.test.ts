@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+import { flueConversationId } from "./conversation-id.ts";
+
+describe("flueConversationId", () => {
+  it("scopes by GitLab MR id (global) and role", () => {
+    expect(flueConversationId({ mrId: 8444, role: "scaffolder" })).toBe(
+      "kit-mr-8444-scaffolder",
+    );
+    expect(flueConversationId({ mrId: 8444, role: "planner" })).toBe(
+      "kit-mr-8444-planner",
+    );
+  });
+
+  it("keeps the same id across CI runs (no job suffix)", () => {
+    const a = flueConversationId({ mrId: 99, role: "developer" });
+    const b = flueConversationId({ mrId: 99, role: "developer" });
+    expect(a).toBe(b);
+    expect(a).not.toMatch(/job/);
+  });
+
+  it("uses a distinct split suffix under the same MR+role", () => {
+    expect(
+      flueConversationId({ mrId: 8444, role: "scaffolder", mode: "split" }),
+    ).toBe("kit-mr-8444-scaffolder-split");
+  });
+
+  it("rejects non-positive MR ids", () => {
+    expect(() => flueConversationId({ mrId: 0, role: "scaffolder" })).toThrow(
+      /mrId/,
+    );
+  });
+});

@@ -8,7 +8,8 @@ Depends on: SlopKit Flue agency, per-agent identities, webhook relay
 ## Problem
 
 Agents already keep MR-scoped Flue `usePersistentState` (round, session notes) keyed by
-`kit-{project}-mr-{iid}-{role}`. That is conversation continuity on one MR, not durable
+`kit-mr-{gitlabMrId}-{role}`. That is conversation continuity on one MR (GitLab
+global MR id + role), not durable
 knowledge they can grow on purpose across work.
 
 We need a file-based “wiki” at **GitLab group** scope: private notes per role, a shared

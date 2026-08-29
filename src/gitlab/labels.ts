@@ -55,6 +55,15 @@ export function stripNextLabels(labels: string[]): string[] {
   return labels.filter((l) => !l.startsWith(NEXT_PREFIX));
 }
 
+/** Remove only `next::<role>` so other roles' one-shots stay queued. */
+export function stripNextLabelForRole(
+  labels: string[],
+  role: AgentRole,
+): string[] {
+  const target = nextLabelForRole(role);
+  return labels.filter((l) => l !== target);
+}
+
 const STATUS_VALUES = new Set<string>(Object.values(STATUS));
 
 export function parseMrStatus(labels: string[]): MrStatus | null {

@@ -7,6 +7,9 @@ export type GitLabClientConfig = {
 };
 
 export type GitLabMr = {
+  /** Global GitLab MR id (unique across the instance). */
+  id: number;
+  /** Project-scoped MR number (!N). */
   iid: number;
   title: string;
   state: string;

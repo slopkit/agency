@@ -4,17 +4,21 @@
  *
  * Env:
  *   KIT_AGENT_ROLE, KIT_MESSAGE, KIT_AGENCY_ROOT, KIT_AGENT_MODE (optional: split)
- *   CI_PROJECT_ID, CI_MERGE_REQUEST_IID | KIT_MR_IID, CI_JOB_ID
+ *   CI_PROJECT_ID, CI_MERGE_REQUEST_IID | KIT_MR_IID, CI_MERGE_REQUEST_ID, CI_JOB_ID
  *   GITLAB_TOKEN | GITLAB_GROUP_ACCESS_TOKEN
  *   CI_PIPELINE_SOURCE=api|trigger → checkout refs/merge-requests/:iid/head
+ *
+ * Flue conversation id is kit-mr-{gitlabMrId}-{role} (global MR id, not !iid).
+ * History is kept across CI runs for that MR+role pair.
  */
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { flueConversationId } from "../agent-ci/conversation-id.ts";
 import { gatherPreflightFromGitLab } from "../agent-ci/preflight.ts";
 import { createGitLabClient } from "../gitlab/client.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
-import { stripNextLabels } from "../gitlab/labels.ts";
+import { stripNextLabelForRole } from "../gitlab/labels.ts";
 import { appendRoleTimeline } from "../memory/append-timeline.ts";
 import { prewarmMemoryRepo } from "../memory/peek.ts";
 
@@ -95,9 +99,15 @@ async function main() {
     }
   }
 
-  // Consume one-shot next::<role> selection (relay set; CI preferred it).
+  // Consume one-shot next::<this role> only (leave other next::* queued).
   if (token && projectId && mrIid && mode !== "split") {
-    await clearNextLabels({ apiUrl, token, projectId, mrIid });
+    await clearNextLabelForRole({
+      apiUrl,
+      token,
+      projectId,
+      mrIid,
+      role: role as AgentRole,
+    });
   }
 
   // Webhook pipelines land on the default branch — switch to the MR head.
@@ -143,13 +153,22 @@ async function main() {
     );
   }
 
+  const mrId = await resolveGitlabMrId({
+    apiUrl,
+    token,
+    projectId,
+    mrIid,
+  });
   const agentFile = `${agencyRoot}/src/agents/${role}.ts`;
-  const convId = mode === "split"
-    ? `kit-${projectId}-mr-${mrIid}-${role}-split`
-    : `kit-${projectId}-mr-${mrIid}-${role}`;
+  const convId = flueConversationId({
+    mrId,
+    role,
+    mode,
+  });
   const data = JSON.stringify({
     projectId,
     mrIid,
+    mrId,
     role,
   });
 
@@ -181,11 +200,40 @@ async function main() {
   process.exit(code);
 }
 
-async function clearNextLabels(opts: {
+/** GitLab global MR id (CI_MERGE_REQUEST_ID), else fetch by project+iid. */
+export async function resolveGitlabMrId(opts: {
   apiUrl: string;
   token: string;
   projectId: string;
   mrIid: number;
+}): Promise<number> {
+  const fromCi = Number(process.env.CI_MERGE_REQUEST_ID || "0");
+  if (Number.isFinite(fromCi) && fromCi > 0) return fromCi;
+  if (!opts.token || !opts.projectId || !opts.mrIid) {
+    throw new Error(
+      "resolveGitlabMrId: need CI_MERGE_REQUEST_ID or token+project+iid",
+    );
+  }
+  const client = createGitLabClient({
+    apiUrl: opts.apiUrl,
+    token: opts.token,
+    projectId: opts.projectId,
+  });
+  const mr = await client.getMergeRequest(opts.mrIid);
+  if (!mr.id || mr.id <= 0) {
+    throw new Error(
+      `resolveGitlabMrId: MR !${opts.mrIid} response missing global id`,
+    );
+  }
+  return mr.id;
+}
+
+async function clearNextLabelForRole(opts: {
+  apiUrl: string;
+  token: string;
+  projectId: string;
+  mrIid: number;
+  role: AgentRole;
 }): Promise<void> {
   const client = createGitLabClient({
     apiUrl: opts.apiUrl,
@@ -193,15 +241,13 @@ async function clearNextLabels(opts: {
     projectId: opts.projectId,
   });
   const mr = await client.getMergeRequest(opts.mrIid);
-  const stripped = stripNextLabels(mr.labels);
+  const stripped = stripNextLabelForRole(mr.labels, opts.role);
   if (stripped.length === mr.labels.length) return;
   await client.updateMergeRequest(opts.mrIid, {
     labels: stripped.join(","),
   });
   console.log(
-    `agent-run: cleared next:: labels on !${opts.mrIid} (was ${
-      mr.labels.filter((l) => l.startsWith("next::")).join(", ")
-    })`,
+    `agent-run: cleared next::${opts.role} on !${opts.mrIid}`,
   );
 }
 
