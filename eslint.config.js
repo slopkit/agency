@@ -6,6 +6,9 @@ import tseslint from "typescript-eslint";
  * Ban syntax Node cannot strip — notably constructor parameter properties.
  */
 export default tseslint.config(
+  {
+    ignores: ["node_modules/**", "dist/**", "gitlab-overlay/overlay/**"],
+  },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {

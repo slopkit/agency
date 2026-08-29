@@ -1,0 +1,40 @@
+gitlab:
+  webservice:
+    extraVolumes: |
+      - name: kit-overlay
+        configMap:
+          name: gitlab-kit-overlay
+      - name: overlay-src
+        emptyDir: {}
+      - name: merged-views
+        emptyDir: {}
+    extraInitContainers: |
+      - name: extract-overlay
+        image: busybox:1.37
+        command: ["/bin/sh", "-c"]
+        args:
+          - tar -xf /config/overlay.tar -C /overlay-src
+        volumeMounts:
+          - name: kit-overlay
+            mountPath: /config
+            readOnly: true
+          - name: overlay-src
+            mountPath: /overlay-src
+      - name: merge-views
+        image: registry.gitlab.com/gitlab-org/build/cng/gitlab-webservice-ce:v18.11.2
+        command: ["/bin/sh", "-c"]
+        args:
+          - |
+            set -eu
+            mkdir -p /merged-views
+            cp -a /srv/gitlab/app/views/. /merged-views/
+            cp -a /overlay-src/app/views/. /merged-views/
+        volumeMounts:
+          - name: overlay-src
+            mountPath: /overlay-src
+            readOnly: true
+          - name: merged-views
+            mountPath: /merged-views
+    extraVolumeMounts: |
+      - name: merged-views
+        mountPath: /srv/gitlab/app/views
