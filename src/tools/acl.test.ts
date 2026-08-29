@@ -1,0 +1,85 @@
+import { describe, expect, it, vi } from 'vitest';
+import { STATUS } from '../gitlab/labels.ts';
+import { isToolAllowed, toolsAllowedForRole } from './acl.ts';
+import { createSetStatusTool, setStatusToolDescription } from './set-status.ts';
+import { createToolsForRole } from './create-tools.ts';
+import { InvalidTransitionError, type ToolContext } from './types.ts';
+
+function mockCtx(overrides: Partial<ToolContext> = {}): ToolContext {
+  return {
+    role: 'developer',
+    projectId: '1',
+    mrIid: 42,
+    gitlab: {} as ToolContext['gitlab'],
+    getCurrentLabels: () => Promise.resolve([STATUS.inProgress]),
+    getLabelEvents: () => Promise.resolve([]),
+    applyStatusChange: vi.fn(() => Promise.resolve()),
+    ...overrides,
+  };
+}
+
+describe('ACL', () => {
+  it('does not give developer a free undraft tool name', () => {
+    expect(toolsAllowedForRole('developer')).not.toContain('mr.undraft' as never);
+    expect(isToolAllowed('developer', 'mr.setStatus')).toBe(true);
+  });
+
+  it('denies scaffolder git.pushBranch', () => {
+    expect(isToolAllowed('scaffolder', 'git.pushBranch')).toBe(false);
+  });
+});
+
+describe('createSetStatusTool', () => {
+  it('does not offer tester a transition to approved (only from approved)', () => {
+    const description = setStatusToolDescription('tester');
+    expect(description).not.toMatch(new RegExp(`→ ${STATUS.approved}\\b`));
+    expect(description).toContain(`${STATUS.approved} → ${STATUS.testing}`);
+    expect(description).toContain(STATUS.deployApproved);
+  });
+
+  it('rejects tester transition to approved even if forced', async () => {
+    const ctx = mockCtx({
+      role: 'tester',
+      getCurrentLabels: () => Promise.resolve([STATUS.readyForReview]),
+    });
+    const tool = createSetStatusTool('tester', ctx);
+    // Valibot should reject approved as input; if somehow passed, canTransition fails
+    await expect(
+      (tool as { run: (args: unknown) => Promise<unknown> }).run({
+        data: { to: STATUS.approved },
+        signal: new AbortController().signal,
+        log: { info() {}, warn() {}, error() {} },
+        toolCallId: 't1',
+      }),
+    ).rejects.toBeInstanceOf(InvalidTransitionError);
+  });
+
+  it('applies undraft side effect once on developer → ready-for-review', async () => {
+    const applyStatusChange = vi.fn(() => Promise.resolve());
+    const ctx = mockCtx({
+      role: 'developer',
+      getCurrentLabels: () => Promise.resolve([STATUS.inProgress]),
+      applyStatusChange,
+    });
+    const tool = createSetStatusTool('developer', ctx);
+    await (tool as { run: (args: unknown) => Promise<unknown> }).run({
+      data: { to: STATUS.readyForReview },
+      signal: new AbortController().signal,
+      log: { info() {}, warn() {}, error() {} },
+      toolCallId: 't1',
+    });
+    expect(applyStatusChange).toHaveBeenCalledTimes(1);
+    expect(applyStatusChange).toHaveBeenCalledWith({
+      from: STATUS.inProgress,
+      to: STATUS.readyForReview,
+      sideEffects: ['undraft'],
+    });
+  });
+
+  it('createToolsForRole(developer) has no separate undraft tool', () => {
+    const tools = createToolsForRole('developer', mockCtx());
+    const names = tools.map((t) => (t as { name: string }).name);
+    expect(names).toContain('mr_set_status');
+    expect(names.some((n) => n.includes('undraft'))).toBe(false);
+  });
+});
