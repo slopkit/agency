@@ -10,6 +10,12 @@ const avatarsDir = join(
 /** Roles with a GitLab user identity (includes future debugger). */
 export type IdentityRole = AgentRole | "debugger";
 
+/**
+ * Fully pinned DiceBear Micah options (no seed needed — every trait is fixed).
+ * Regenerate: `node scripts/fetch-agent-avatars.ts`
+ */
+export type MicahPin = Record<string, string | number>;
+
 export type AgentIdentity = {
   role: IdentityRole;
   username: string;
@@ -18,12 +24,25 @@ export type AgentIdentity = {
   avatarPath: string;
   /** Group CI/CD variable that holds this agent's PAT. */
   tokenVar: string;
+  /** DiceBear Micah pins that produced avatarPath. */
+  micah: MicahPin;
 };
+
+const MICAH_BASE =
+  "https://api.dicebear.com/9.x/micah/png?size=512";
+
+/** Shared “off” accessories. */
+const cleanFace = {
+  facialHairProbability: 0,
+  glassesProbability: 0,
+  earringsProbability: 0,
+} as const;
 
 function identity(
   role: IdentityRole,
   displayFirst: string,
   avatarFile: string,
+  micah: MicahPin,
 ): AgentIdentity {
   const username = `kit-${role}`;
   const host = process.env.GITLAB_HOST || "gitlab.techtailors.net";
@@ -34,17 +53,118 @@ function identity(
     email: `${username}@users.noreply.${host}`,
     avatarPath: join(avatarsDir, avatarFile),
     tokenVar: `KIT_TOKEN_${role.toUpperCase()}`,
+    micah,
   };
 }
 
 export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
-  identity("scaffolder", "Richard", "richard.png"),
-  identity("planner", "Hermione", "hermione.png"),
-  identity("developer", "Elliot", "elliot.png"),
-  identity("reviewer", "Gilfoyle", "gilfoyle.png"),
-  identity("tester", "Donna", "donna.png"),
-  identity("debugger", "Sherlock", "sherlock.png"),
+  // Richard Hendricks — anxious founder, messy brown hair, teal hoodie energy
+  identity("scaffolder", "Richard", "richard.png", {
+    ...cleanFace,
+    hair: "dougFunny",
+    hairProbability: 100,
+    hairColor: "ac6651",
+    eyebrows: "up",
+    eyes: "round",
+    mouth: "nervous",
+    nose: "curve",
+    shirt: "crew",
+    shirtColor: "6bd9e9",
+    baseColor: "f9c9b6",
+    backgroundColor: "e8f4f8",
+  }),
+  // Hermione Granger — bushy brown hair, eyelashes, purple knit vibe
+  identity("planner", "Hermione", "hermione.png", {
+    ...cleanFace,
+    hair: "full",
+    hairProbability: 100,
+    hairColor: "77311d",
+    eyebrows: "eyelashesUp",
+    eyes: "eyes",
+    mouth: "smile",
+    nose: "pointed",
+    shirt: "crew",
+    shirtColor: "9287ff",
+    baseColor: "f9c9b6",
+    backgroundColor: "f3eefc",
+  }),
+  // Elliot Alderson — black bowl cut, black hoodie, frown
+  identity("developer", "Elliot", "elliot.png", {
+    ...cleanFace,
+    hair: "dannyPhantom",
+    hairProbability: 100,
+    hairColor: "000000",
+    eyebrows: "down",
+    eyes: "eyes",
+    mouth: "frown",
+    nose: "curve",
+    shirt: "crew",
+    shirtColor: "000000",
+    baseColor: "f9c9b6",
+    backgroundColor: "2c2c2c",
+  }),
+  // Bertram Gilfoyle — long dark hair, beard, smirk, all black
+  identity("reviewer", "Gilfoyle", "gilfoyle.png", {
+    glassesProbability: 0,
+    earringsProbability: 0,
+    hair: "dannyPhantom",
+    hairProbability: 100,
+    hairColor: "000000",
+    facialHair: "beard",
+    facialHairProbability: 100,
+    facialHairColor: "000000",
+    eyebrows: "down",
+    eyes: "eyes",
+    mouth: "smirk",
+    nose: "pointed",
+    shirt: "open",
+    shirtColor: "000000",
+    baseColor: "f9c9b6",
+    backgroundColor: "1a1a1a",
+  }),
+  // Donna Clark — dark pixie, collared white, confident smile
+  identity("tester", "Donna", "donna.png", {
+    facialHairProbability: 0,
+    glassesProbability: 0,
+    hair: "pixie",
+    hairProbability: 100,
+    hairColor: "000000",
+    earrings: "stud",
+    earringsProbability: 100,
+    earringColor: "f4d150",
+    eyebrows: "up",
+    eyes: "smiling",
+    mouth: "smile",
+    nose: "curve",
+    shirt: "collared",
+    shirtColor: "ffffff",
+    baseColor: "f9c9b6",
+    backgroundColor: "d4e6f1",
+  }),
+  // Sherlock Holmes — dark hair, pointed features, collared coat, smirk
+  identity("debugger", "Sherlock", "sherlock.png", {
+    ...cleanFace,
+    hair: "full",
+    hairProbability: 100,
+    hairColor: "000000",
+    eyebrows: "up",
+    eyes: "eyes",
+    mouth: "smirk",
+    nose: "pointed",
+    shirt: "collared",
+    shirtColor: "2c3e50",
+    baseColor: "f9c9b6",
+    backgroundColor: "ecf0f1",
+  }),
 ] as const;
+
+export function micahAvatarUrl(pin: MicahPin): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(pin)) {
+    q.set(k, String(v));
+  }
+  return `${MICAH_BASE}&${q.toString()}`;
+}
 
 export function identityForRole(role: string): AgentIdentity | undefined {
   return AGENT_IDENTITIES.find((i) => i.role === role);
