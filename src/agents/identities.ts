@@ -107,7 +107,7 @@ export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
   identity("reviewer", "Gilfoyle", "gilfoyle.png", {
     glassesProbability: 0,
     earringsProbability: 0,
-    hair: "dannyPhantom",
+    hair: "full",
     hairProbability: 100,
     hairColor: "000000",
     facialHair: "beard",
