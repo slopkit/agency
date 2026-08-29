@@ -65,11 +65,13 @@ async function main() {
     `The kit::spec merge request !${mr.iid} ("${mr.title}") was just merged into ${
       process.env.CI_DEFAULT_BRANCH || "main"
     }.`,
-    "Split the merged spec into milestones/epics/tasks:",
-    "1. Read `.slopkit/specs/**/SPEC.md`.",
-    "2. Call `spec_split_to_plans` with concrete plan items (slug, title, body).",
-    "3. For each epic and task, call `mr_open_draft` so Planner gets draft MRs.",
-    "4. `mr_comment` on this MR with a summary linking the new MRs.",
+    "Split the merged spec into plans — prefer the fewest MRs that still ship cleanly:",
+    "1. Read `.slopkit/specs/**/SPEC.md`, especially **Delivery shape** (and any human correction in notes).",
+    "2. Right-size: tiny → one kit::task only (no milestone, no epic); medium → one epic + at most 3 tasks; large → milestones/epics/tasks as needed.",
+    "3. Hard rules: do not open an epic with a single child task; do not create verify-already-done items; do not fan one small change into per-file MRs.",
+    "4. Call `spec_split_to_plans` with only those concrete plan items (slug, title, body).",
+    "5. For each epic and task you wrote, call `mr_open_draft` so Planner gets draft MRs (milestones are files only — no milestone MRs).",
+    "6. `mr_comment` on this MR with size/shape + links to the new MRs.",
     "Do not refine the SPEC further — only split and open drafts.",
   ].join("\n");
 

@@ -36,6 +36,7 @@ const SHARED_INSTRUCTIONS = `
 - Do not spend turns debating whether push is allowed.
 - Talk to the human with \`mr_comment\` (questions, summaries, asks). Do not stay silent when you need input.
 - Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
+- Right-size work: tiny changes → one \`kit::task\` (no milestone/epic fan-out). Prefer fewer MRs; each epic/task costs a full agent loop.
 - Apply the \`unslop\` skill to every human-facing note and written artifact (SPEC, plans, comments).
 - Status changes are a state machine: one \`mr_set_status\` call also applies draft/undraft and review approve/request-changes side effects.
 - Review/test rounds are capped at 5 since the last \`status::blocked\` (counted from MR label history). On budget exhaustion, transition to blocked and stop.

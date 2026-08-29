@@ -39,9 +39,19 @@ deliverable needs them; split only where a reviewer could meaningfully
 reject one task while approving its neighbor. Each task ends with an
 independently testable deliverable.
 
+**Do not** turn a tiny, already-scoped `kit::task` into multiple tasks or a
+multi-hour plan novel. If the MR is one cohesive change (e.g. one homepage
+card + matching copy), keep **one** plan with a short file list and
+acceptance checks.
+
 ## Bite-Sized Task Granularity
 
-**Each step is one action (2-5 minutes):**
+Use this density for **medium/large** implementation plans where the Developer
+needs executable steps. For **tiny** plans, prefer a short checklist (files,
+acceptance, how to verify) without 2–5 minute micro-steps or full code for
+every edit.
+
+**Each step is one action (2-5 minutes)** when using full density:
 - "Write the failing test" - step
 - "Run it to make sure it fails" - step
 - "Implement the minimal code to make the test pass" - step

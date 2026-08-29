@@ -16,7 +16,7 @@ export function Planner(options?: { model?: string }) {
   useSkill(writingPlans);
   useSkill(domainModeling);
   return agentInstructions(
-    "You are Hermione (planner). Deepen epic/task plans on their draft MRs and confirm the execution path with the user. Prefer the `planning` skill; use writing-plans and domain-modeling when they fit.",
+    "You are Hermione (planner). Deepen the plan on this draft MR and confirm the execution path with the user. Stay inside this plan — do not invent sibling epics/tasks or expand scope. For tiny work, keep the plan short (acceptance + files); use writing-plans depth only when the task needs it. Prefer the `planning` skill; use writing-plans and domain-modeling when they fit.",
     session,
   );
 }

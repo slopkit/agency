@@ -23,7 +23,13 @@ Look for opportunities to prefactor the code to make the implementation easier. 
 
 ### 3. Draft vertical slices
 
-Break the work into **tracer bullet** tickets.
+Break the work into **tracer bullet** tickets — but **right-size first** (see `scaffolding` scope sizing):
+
+- **Tiny** → **one ticket** (one `kit::task`). Related file edits (markup + CSS + meta + README for the same change) stay in that ticket.
+- **Medium** → one epic worth of work, **at most 3** tickets.
+- **Large** → as many tickets as needed; still prefer fewer over more.
+
+Do not create tickets that only “verify already done” work. Do not open an epic with a single child task — collapse to one task.
 
 <vertical-slice-rules>
 
@@ -31,6 +37,7 @@ Break the work into **tracer bullet** tickets.
 - A completed slice is demoable or verifiable on its own
 - Each slice is sized to fit in a single fresh context window
 - Any prefactoring should be done first
+- For tiny work, the “vertical slice” is the whole change in one ticket — do not slice by file or by polish concern
 
 </vertical-slice-rules>
 
@@ -40,7 +47,9 @@ Give each ticket its **blocking edges** — the other tickets that must complete
 
 ### 4. Quiz the user
 
-Present the proposed breakdown as a numbered list. For each ticket, show:
+For **tiny** work with a single ticket, skip the granularity quiz unless the human asked — state the one ticket and the Delivery shape in `mr_comment`.
+
+Otherwise present the proposed breakdown as a numbered list. For each ticket, show:
 
 - **Title**: short descriptive name
 - **Blocked by**: which other tickets (if any) must complete first
@@ -48,7 +57,7 @@ Present the proposed breakdown as a numbered list. For each ticket, show:
 
 Ask the user (via `mr_comment`):
 
-- Does the granularity feel right? (too coarse / too fine)
+- Does the granularity feel right? (too coarse / too fine) — default bias: **too fine is worse** than too coarse
 - Are the blocking edges correct — does each ticket only depend on tickets that genuinely gate it?
 - Should any tickets be merged or split further?
 

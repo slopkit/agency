@@ -57,7 +57,7 @@ This repo is the `@slopkit/agency` package: Flue agents + GitLab CI template for
 
 | Agent | Job | Role |
 |--------|-----|------|
-| Scaffolder | `kit:agent:scaffolder` | Specs → milestones/epics/tasks; `kit::spec` MRs |
+| Scaffolder | `kit:agent:scaffolder` | Size specs; tiny → one `kit::task`; larger → epics/tasks; `kit::spec` MRs |
 | Planner | `kit:agent:planner` | Deepen draft `kit::epic` / `kit::task` plans |
 | Developer | `kit:agent:developer` | Implement on the plan MR; ready-for-review |
 | Reviewer | `kit:agent:reviewer` | Request changes or approve |

@@ -1,6 +1,6 @@
 ---
 name: scaffolding
-description: Create large repository-wide specs and split them into milestones, epics, and tasks. Use when drafting or refining a kit::spec MR or splitting a ready spec.
+description: Draft and refine kit::spec MRs, size the work, and split into the fewest plans that still ship cleanly. Use when drafting or refining a kit::spec MR or splitting a ready spec.
 ---
 
 # Scaffolding
@@ -10,18 +10,48 @@ your job** — do it without waiting for prior approval. Keep `status::draft`
 until the human is satisfied. Brainstorming “no implementation until approved”
 does **not** block SPEC.md edits.
 
+## Scope sizing (do this first)
+
+Classify the brief before expanding the SPEC or splitting:
+
+| Size | When | Delivery shape |
+|------|------|----------------|
+| **Tiny** | Hours of work, few files, one shippable change (copy, one card, one flag, a small bugfix) | **One `kit::task` only** — no milestone, no epic |
+| **Medium** | One feature across related files; still one coherent ship | One epic + **at most 3** tasks; skip milestone unless the human wants tracking |
+| **Large** | Multi-subsystem or multi-week work | Milestones → epics → tasks |
+
+**Hard rules**
+
+- Prefer **fewer MRs**. Each epic/task MR costs Planner → Developer → Reviewer → Tester.
+- Do **not** invent a large product when the brief is small — keep scope tiny and explicit.
+- Do **not** open an epic that has only one child task; collapse to a single task MR.
+- Do **not** create work items whose only job is “verify X already done.”
+- Do **not** fan one HTML/CSS tweak into separate MRs per file (hero copy, og pill, README, card) — fold related edits into one task.
+
+Put the choice in the SPEC as:
+
+```markdown
+## Delivery shape
+
+- Size: tiny | medium | large
+- Shape: single-task | epic+tasks | milestones
+- Rationale: one short sentence
+```
+
+The human can correct this before `status::ready`. Split **must** follow the SPEC’s Delivery shape (or the human’s last correction in notes).
+
 ## One pass (round 1)
 
 1. Read the repo and the brief under `.slopkit/specs/`.
-2. Update `SPEC.md` (structure + acceptance). Prefer refining the given brief;
-   do **not** invent a large product feature when the brief is an
-   integration-test / demo stub — keep scope tiny and explicit.
+2. Size the work (table above). Update `SPEC.md` (structure + acceptance +
+   **Delivery shape**). Prefer refining the given brief; keep user stories and
+   scope proportional to size.
 3. Commit and push with **`git_push_branch`** (`commitMessage` + `paths` only —
    omit `branch`; the tool targets the MR source branch). Do not re-read ACL
    source, debate whether push is allowed, or use bash/git/curl to discover the
    branch name (detached HEAD in CI is expected). Do not rely on raw `git push`
    with the CI job token.
-4. `mr_comment` with a short summary + at most 1–3 clarifying questions.
+4. `mr_comment` with size/shape + short summary + at most 1–3 clarifying questions.
 5. Leave `status::draft`. Only `mr_set_status` → `status::ready` after the
    human agrees (or explicitly asks you to).
 6. Stop. Do not re-plan the same steps in a long loop.
@@ -30,9 +60,13 @@ does **not** block SPEC.md edits.
 
 CI runs you with `KIT_AGENT_MODE=split`. Then:
 
-- `spec_split_to_plans` → write `.slopkit/plans/...`
-- `mr_open_draft` for each epic/task (`kit::epic`/`kit::task` + `status::draft`)
-- `mr_comment` on the merged spec MR with links to the new MRs
+1. Read SPEC **Delivery shape** (and any human correction in notes).
+2. `spec_split_to_plans` with the **minimum** items that match that shape
+   (tiny → one task; medium → one epic + ≤3 tasks; large → hierarchy as needed).
+3. `mr_open_draft` only for each epic/task you actually wrote (`kit::epic` /
+   `kit::task` + `status::draft`). Skip milestone MRs — milestones are plan
+   files only when used.
+4. `mr_comment` on the merged spec MR with links to the new MRs.
 
 ## Limits
 

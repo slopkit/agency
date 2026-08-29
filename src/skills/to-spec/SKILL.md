@@ -11,11 +11,13 @@ Publish the spec under `.slopkit/specs/<slug>/SPEC.md` on the kit::spec MR (not 
 
 1. Explore the repo to understand the current state of the codebase, if you haven't already. Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
 
-2. Sketch out the seams at which you're going to test the feature. Existing seams should be preferred to new ones. Use the highest seam possible. If new seams are needed, propose them at the highest point you can. The fewer seams across the codebase, the better - the ideal number is one.
+2. **Size the work** (tiny / medium / large — see the `scaffolding` skill). Spec length and story count follow size. Do not pad a tiny change into a product brief.
+
+3. Sketch out the seams at which you're going to test the feature. Existing seams should be preferred to new ones. Use the highest seam possible. If new seams are needed, propose them at the highest point you can. The fewer seams across the codebase, the better - the ideal number is one.
 
 Check with the user that these seams match their expectations (via `mr_comment`).
 
-3. Write the spec using the template below, then publish it under `.slopkit/specs/<slug>/SPEC.md`. Keep `status::draft` until the human is satisfied; then `mr_set_status` → `status::ready`.
+4. Write the spec using the template below, then publish it under `.slopkit/specs/<slug>/SPEC.md`. Keep `status::draft` until the human is satisfied; then `mr_set_status` → `status::ready`.
 
 <spec-template>
 
@@ -27,9 +29,15 @@ The problem that the user is facing, from the user's perspective.
 
 The solution to the problem, from the user's perspective.
 
+## Delivery shape
+
+- Size: tiny | medium | large
+- Shape: single-task | epic+tasks | milestones
+- Rationale: one short sentence
+
 ## User Stories
 
-A LONG, numbered list of user stories. Each user story should be in the format of:
+A numbered list of user stories. Each user story should be in the format of:
 
 1. As an <actor>, I want a <feature>, so that <benefit>
 
@@ -37,7 +45,7 @@ A LONG, numbered list of user stories. Each user story should be in the format o
 1. As a mobile bank customer, I want to see balance on my accounts, so that I can make better informed decisions about my spending
 </user-story-example>
 
-This list of user stories should be extremely extensive and cover all aspects of the feature.
+**Scale with size:** tiny → about 2–5 stories that cover real outcomes the brief asked for; medium → enough to cover the feature without padding; large → thorough coverage of the agreed scope. Do **not** invent stories for meta tags, README, a11y, or polish unless the brief or human asked for them.
 
 ## Implementation Decisions
 

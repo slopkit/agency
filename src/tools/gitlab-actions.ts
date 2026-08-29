@@ -49,7 +49,7 @@ export function createSplitToPlansTool(ctx: ToolContext) {
   return defineTool({
     name: "spec_split_to_plans",
     description:
-      "Write milestone/epic/task plan files under `.slopkit/plans/` from a ready/merged spec. Call after the kit::spec MR is merged (or during the split job). Does not open MRs — use mr_open_draft for that.",
+      "Write milestone/epic/task plan files under `.slopkit/plans/` from a ready/merged spec. Prefer the fewest items: tiny work → one task only (no milestone/epic); medium → one epic + ≤3 tasks; large → full hierarchy. Never emit a lone epic with one child task or verify-already-done items. Call after the kit::spec MR is merged (or during the split job). Does not open MRs — use mr_open_draft for that.",
     input: v.object({
       items: v.array(planItemSchema),
       specSlug: v.optional(v.string()),
@@ -134,7 +134,7 @@ export function createOpenDraftTool(ctx: ToolContext) {
   return defineTool({
     name: "mr_open_draft",
     description:
-      "Create a draft merge request for an epic or task plan (kit::epic / kit::task + status::draft). Commits the plan file onto a new branch via the GitLab API if needed.",
+      "Create a draft merge request for an epic or task plan (kit::epic / kit::task + status::draft). Commits the plan file onto a new branch via the GitLab API if needed. Only open MRs for plans you actually need — tiny work should be one task MR, not an epic plus a task.",
     input: v.object({
       kind: v.picklist(["epic", "task"]),
       slug: v.string(),
