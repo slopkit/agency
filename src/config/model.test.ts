@@ -6,6 +6,12 @@ describe("getProjectModel", () => {
     expect(getProjectModel({ env: {} })).toBe(DEFAULT_MODEL);
   });
 
+  it("ignores unexpanded CI placeholders", () => {
+    expect(getProjectModel({ env: { FLUE_MODEL: "${FLUE_MODEL}" } })).toBe(
+      DEFAULT_MODEL,
+    );
+  });
+
   it("applies FLUE_MODEL before agent override layers are considered", () => {
     expect(
       getProjectModel({

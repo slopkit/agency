@@ -14,8 +14,16 @@ export type ModelResolveInput = {
  */
 export function getProjectModel(input: ModelResolveInput = {}): string {
   const env = input.env ?? process.env;
-  const fromEnv = env.FLUE_MODEL?.trim();
-  const fromConfig = input.configModel?.trim();
-  const fromAgent = input.agentModel?.trim();
+  const fromEnv = usableModel(env.FLUE_MODEL);
+  const fromConfig = usableModel(input.configModel);
+  const fromAgent = usableModel(input.agentModel);
   return fromAgent || fromConfig || fromEnv || DEFAULT_MODEL;
+}
+
+/** Reject empty / unexpanded CI placeholders like `${FLUE_MODEL}`. */
+function usableModel(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  if (/^\$\{[A-Z0-9_]+\}$/.test(trimmed)) return undefined;
+  return trimmed;
 }

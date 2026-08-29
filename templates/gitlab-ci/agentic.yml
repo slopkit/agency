@@ -17,10 +17,11 @@ stages:
   - agent
 
 variables:
-  FLUE_MODEL: '${FLUE_MODEL}'
   KIT_AGENCY_PKG: '$[[ inputs.agency_package ]]'
   KIT_AGENCY_PROJECT: '$[[ inputs.agency_project ]]'
   KIT_AGENCY_REF: '$[[ inputs.agency_ref ]]'
+  # Prefer CI/CD var FLUE_DATABASE_URL; do not mirror FLUE_MODEL here — an unset
+  # `${FLUE_MODEL}` stays literal and breaks Flue (use agency DEFAULT_MODEL instead).
   DATABASE_URL: '${FLUE_DATABASE_URL}'
 
 .kit_node:
