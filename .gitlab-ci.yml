@@ -33,6 +33,7 @@ test-node:
   script:
     - npm ci
     - npm run check:types
+    - npm run lint
     - npm test
   cache:
     key:

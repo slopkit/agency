@@ -23,7 +23,11 @@ export type GitLabMr = {
  * Minimal GitLab REST helper for agency tools and CI.
  */
 export class GitLabClient {
-  constructor(private readonly config: GitLabClientConfig) {}
+  private readonly config: GitLabClientConfig;
+
+  constructor(config: GitLabClientConfig) {
+    this.config = config;
+  }
 
   private headers(json = false): Record<string, string> {
     const h: Record<string, string> = {

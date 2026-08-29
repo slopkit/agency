@@ -105,7 +105,7 @@ async function waitForPipeline(
   let lastId = 0;
 
   while (Date.now() - start < timeoutMs) {
-    let pipelines: Array<{ id: number; status: string; ref: string }> = [];
+    let pipelines: Array<{ id: number; status: string; ref: string }>;
     if (opts.mrIid) {
       pipelines = await apiJson(
         `/projects/${projectId}/merge_requests/${opts.mrIid}/pipelines`,
@@ -160,7 +160,7 @@ async function main() {
   console.log("=".repeat(60));
 
   let projectId = 0;
-  let projectPath = "";
+  let projectPath: string | undefined;
   const work = await mkdtemp(join(tmpdir(), "slopkit-wf-"));
 
   try {

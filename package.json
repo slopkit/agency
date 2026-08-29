@@ -12,6 +12,7 @@
   "scripts": {
     "test": "vitest run",
     "check:types": "tsc --noEmit",
+    "lint": "eslint .",
     "flue:scaffolder": "flue run src/agents/scaffolder.ts",
     "sync:push": "node --experimental-strip-types src/cli/sync-push.ts",
     "sync:pull": "node --experimental-strip-types src/cli/sync-pull.ts",
@@ -25,10 +26,13 @@
     "valibot": "^1.0.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@flue/cli": "2.0.3",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
+    "eslint": "^10.9.1",
     "typescript": "^5.8.0",
+    "typescript-eslint": "^8.68.0",
     "vitest": "^3.0.0"
   }
 }

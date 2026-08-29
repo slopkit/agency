@@ -10,6 +10,7 @@ if ! command -v node >/dev/null; then
 fi
 
 npm run check:types
+npm run lint
 npm test
 
 echo "Pre-commit checks passed!"
