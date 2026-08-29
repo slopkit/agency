@@ -14,8 +14,10 @@
     env = {
       PORT = "8787";
       GITLAB_HOST = "gitlab.techtailors.net";
-      # Group token: create pipelines on any child project from the webhook payload.
-      GITLAB_TOKEN = variables.GITLAB_GROUP_ACCESS_TOKEN;
+      # Prefer RELAY_GITLAB_TOKEN (user with access to every child group).
+      # Fall back to group GAT — often scoped to one group and 404s others.
+      GITLAB_TOKEN = variables.RELAY_GITLAB_TOKEN or
+        variables.GITLAB_GROUP_ACCESS_TOKEN;
     };
 
     resources = {

@@ -11,17 +11,20 @@ Without this relay, MR comments and label-only status changes do not run agents.
 
 ## Auth
 
-Prefer `GITLAB_TOKEN` / `GITLAB_GROUP_ACCESS_TOKEN` (group `api` scope) so one
-relay can create pipelines on any `dev-agency` child. Fallback:
+Deploy uses `RELAY_GITLAB_TOKEN` (preferred) or `GITLAB_GROUP_ACCESS_TOKEN`.
+Use a **user** PAT (e.g. `kit-relay`) that is Maintainer on **every** child
+group (`dev-agency`, `slopkit`, …). A single-group bot GAT returns 404 on other
+groups and drops label/note dispatches. Fallback:
 `PIPELINE_TRIGGER_TOKEN` (per-project trigger token).
 
 Bot notes and `kit-*` agent usernames are ignored so `mr_comment` does not loop.
 
 Relay resolves the agent role from MR labels, stamps `next::<role>` on the MR,
-then creates an **MR pipeline**. Custom variables are not applied on that
-endpoint (GitLab CE); `kit:agent:*` jobs prefer `$CI_MERGE_REQUEST_LABELS`
-matching `next::<role>`, else fall back to kit/status defaults. The agent job
-clears `next::` when it starts.
+then creates an **MR pipeline**. If the stamp fails, the pipeline is still
+created. Custom variables are not applied on that endpoint (GitLab CE);
+`kit:agent:*` jobs prefer `$CI_MERGE_REQUEST_LABELS` matching `next::<role>`,
+else fall back to kit/status defaults. The agent job clears `next::` when it
+starts.
 
 **Do not** create a relay pipeline on MR **open/reopen** — GitLab already starts
 one; a second run caused duplicate `kit:agent:*` jobs that skipped each other.

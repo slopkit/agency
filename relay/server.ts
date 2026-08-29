@@ -436,9 +436,12 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
             mrIid,
             role,
           });
+          // Soft-fail: still create the MR pipeline so a bad stamp (token
+          // scope / 404) does not drop the agent dispatch entirely.
           if (!ok) {
-            res.writeHead(502).end("failed to set next:: label");
-            return;
+            console.error(
+              `relay: next:: stamp failed for !${mrIid}; creating pipeline anyway`,
+            );
           }
         }
         upstream = await createMergeRequestPipeline({
