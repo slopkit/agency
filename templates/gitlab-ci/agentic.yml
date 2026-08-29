@@ -49,14 +49,14 @@ variables:
       HOST="${CI_SERVER_HOST:-gitlab.techtailors.net}"
       if [ -f package.json ] && grep -q "\"$KIT_AGENCY_PKG\"" package.json 2>/dev/null && [ -f package-lock.json ]; then
         npm ci
+        npm install @flue/cli@2.0.3 --no-save
       elif [ -n "${GITLAB_TOKEN:-}" ]; then
-        npm install "git+https://oauth2:${GITLAB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" --no-save
+        npm install "git+https://oauth2:${GITLAB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" @flue/cli@2.0.3 --no-save
       elif [ -n "${CI_JOB_TOKEN:-}" ]; then
-        npm install "git+https://gitlab-ci-token:${CI_JOB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" --no-save
+        npm install "git+https://gitlab-ci-token:${CI_JOB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" @flue/cli@2.0.3 --no-save
       else
-        npm install "$KIT_AGENCY_PKG@$[[ inputs.agency_version ]]" --no-save
+        npm install "$KIT_AGENCY_PKG@$[[ inputs.agency_version ]]" @flue/cli@2.0.3 --no-save
       fi
-      npm install @flue/cli@2.0.3 --no-save
       echo "node_modules top-level:" && ls node_modules 2>/dev/null | head -40 || true
       if [ -d node_modules/@slopkit/agency ]; then
         export KIT_AGENCY_ROOT="$PWD/node_modules/@slopkit/agency"
