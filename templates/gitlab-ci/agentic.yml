@@ -141,7 +141,11 @@ kit:spec:split:
 kit:agent:scaffolder:
   extends: .kit_run_agent
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::spec/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /next::scaffolder/
+      variables:
+        KIT_AGENT_ROLE: scaffolder
+        KIT_MESSAGE: "Refine the kit::spec work on this MR."
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS !~ /next::/ && $CI_MERGE_REQUEST_LABELS =~ /kit::spec/
       variables:
         KIT_AGENT_ROLE: scaffolder
         KIT_MESSAGE: "Refine the kit::spec work on this MR."
@@ -152,7 +156,11 @@ kit:agent:scaffolder:
 kit:agent:planner:
   extends: .kit_run_agent
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::(epic|task)/ && $CI_MERGE_REQUEST_LABELS =~ /status::draft/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /next::planner/
+      variables:
+        KIT_AGENT_ROLE: planner
+        KIT_MESSAGE: "Refine the plan on this draft MR."
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS !~ /next::/ && $CI_MERGE_REQUEST_LABELS =~ /kit::(epic|task)/ && $CI_MERGE_REQUEST_LABELS =~ /status::draft/
       variables:
         KIT_AGENT_ROLE: planner
         KIT_MESSAGE: "Refine the plan on this draft MR."
@@ -163,7 +171,11 @@ kit:agent:planner:
 kit:agent:developer:
   extends: .kit_run_agent
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::task/ && $CI_MERGE_REQUEST_LABELS =~ /status::(ready|changes-requested|in-progress)/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /next::developer/
+      variables:
+        KIT_AGENT_ROLE: developer
+        KIT_MESSAGE: "Implement the ready task on this MR."
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS !~ /next::/ && $CI_MERGE_REQUEST_LABELS =~ /kit::task/ && $CI_MERGE_REQUEST_LABELS =~ /status::(ready|changes-requested|in-progress)/
       variables:
         KIT_AGENT_ROLE: developer
         KIT_MESSAGE: "Implement the ready task on this MR."
@@ -174,7 +186,11 @@ kit:agent:developer:
 kit:agent:reviewer:
   extends: .kit_run_agent
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /status::ready-for-review/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /next::reviewer/
+      variables:
+        KIT_AGENT_ROLE: reviewer
+        KIT_MESSAGE: "Review this MR at ready-for-review."
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS !~ /next::/ && $CI_MERGE_REQUEST_LABELS =~ /status::ready-for-review/
       variables:
         KIT_AGENT_ROLE: reviewer
         KIT_MESSAGE: "Review this MR at ready-for-review."
@@ -185,7 +201,11 @@ kit:agent:reviewer:
 kit:agent:tester:
   extends: .kit_run_agent
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /status::(testing|approved)/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /next::tester/
+      variables:
+        KIT_AGENT_ROLE: tester
+        KIT_MESSAGE: "Verify this MR against the plan; approve for deploy or request fixes."
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS !~ /next::/ && $CI_MERGE_REQUEST_LABELS =~ /status::(testing|approved)/
       variables:
         KIT_AGENT_ROLE: tester
         KIT_MESSAGE: "Verify this MR against the plan; approve for deploy or request fixes."

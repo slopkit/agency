@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  isOnlyNextLabelChange,
   mapWebhookToTriggerVars,
   projectFromWebhook,
 } from "./server.ts";
@@ -61,8 +62,64 @@ describe("mapWebhookToTriggerVars", () => {
     expect(vars?.KIT_AGENT_ROLE).toBe("scaffolder");
   });
 
+  it("ignores MR updates that only change next:: labels", () => {
+    expect(
+      mapWebhookToTriggerVars({
+        object_kind: "merge_request",
+        object_attributes: {
+          action: "update",
+          iid: 4,
+          labels: [
+            { title: "kit::spec" },
+            { title: "next::scaffolder" },
+          ],
+        },
+        changes: {
+          labels: {
+            previous: [{ title: "kit::spec" }],
+            current: [
+              { title: "kit::spec" },
+              { title: "next::scaffolder" },
+            ],
+          },
+        },
+      }),
+    ).toBeNull();
+  });
+
   it("ignores unknown events", () => {
     expect(mapWebhookToTriggerVars({ object_kind: "pipeline" })).toBeNull();
+  });
+});
+
+describe("isOnlyNextLabelChange", () => {
+  it("detects next:: add/remove only", () => {
+    expect(
+      isOnlyNextLabelChange({
+        changes: {
+          labels: {
+            previous: [{ title: "kit::task" }, { title: "next::developer" }],
+            current: [{ title: "kit::task" }],
+          },
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it("is false when status also changes", () => {
+    expect(
+      isOnlyNextLabelChange({
+        changes: {
+          labels: {
+            previous: [{ title: "status::ready" }],
+            current: [
+              { title: "status::ready-for-review" },
+              { title: "next::reviewer" },
+            ],
+          },
+        },
+      }),
+    ).toBe(false);
   });
 });
 

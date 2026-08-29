@@ -12,6 +12,8 @@ import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { gatherPreflightFromGitLab } from "../agent-ci/preflight.ts";
+import { createGitLabClient } from "../gitlab/client.ts";
+import { stripNextLabels } from "../gitlab/labels.ts";
 
 async function main() {
   const role = process.env.KIT_AGENT_ROLE;
@@ -75,6 +77,11 @@ async function main() {
     } catch {
       // continue
     }
+  }
+
+  // Consume one-shot next::<role> selection (relay set; CI preferred it).
+  if (token && projectId && mrIid && mode !== "split") {
+    await clearNextLabels({ apiUrl, token, projectId, mrIid });
   }
 
   // Webhook pipelines land on the default branch — switch to the MR head.
@@ -143,6 +150,30 @@ async function main() {
     message,
   ], root);
   process.exit(code);
+}
+
+async function clearNextLabels(opts: {
+  apiUrl: string;
+  token: string;
+  projectId: string;
+  mrIid: number;
+}): Promise<void> {
+  const client = createGitLabClient({
+    apiUrl: opts.apiUrl,
+    token: opts.token,
+    projectId: opts.projectId,
+  });
+  const mr = await client.getMergeRequest(opts.mrIid);
+  const stripped = stripNextLabels(mr.labels);
+  if (stripped.length === mr.labels.length) return;
+  await client.updateMergeRequest(opts.mrIid, {
+    labels: stripped.join(","),
+  });
+  console.log(
+    `agent-run: cleared next:: labels on !${opts.mrIid} (was ${
+      mr.labels.filter((l) => l.startsWith("next::")).join(", ")
+    })`,
+  );
 }
 
 function checkoutMrHead(mrIid: number, cwd: string): Promise<void> {

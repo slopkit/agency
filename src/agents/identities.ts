@@ -1,6 +1,11 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { KIT, STATUS, type AgentRole } from "../gitlab/labels.ts";
+import {
+  KIT,
+  STATUS,
+  parseNextRole,
+  type AgentRole,
+} from "../gitlab/labels.ts";
 
 const avatarsDir = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -185,9 +190,12 @@ export function isKitAgentUsername(username: string | undefined): boolean {
 
 /**
  * Pick which agent should handle an MR from its labels.
- * Status roles win over kit:: type labels.
+ * `next::<role>` wins when present; otherwise status/kit defaults.
  */
 export function roleFromLabels(labels: string[]): AgentRole | null {
+  const next = parseNextRole(labels);
+  if (next) return next;
+
   const set = new Set(labels);
   if (set.has(STATUS.readyForReview)) return "reviewer";
   if (set.has(STATUS.testing) || set.has(STATUS.approved)) return "tester";

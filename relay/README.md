@@ -17,10 +17,12 @@ relay can create pipelines on any `dev-agency` child. Fallback:
 
 Bot notes and `kit-*` agent usernames are ignored so `mr_comment` does not loop.
 
-Relay sets `KIT_AGENT_ROLE` from MR labels when deciding whether to create a
-pipeline. For note/MR events it calls **Create MR pipeline** so the run appears
-under the MR. Custom variables are not applied on that endpoint (GitLab CE);
-`kit:agent:*` jobs are selected by `$CI_MERGE_REQUEST_LABELS` instead.
+Relay resolves the agent role from MR labels, stamps `next::<role>` on the MR,
+then creates an **MR pipeline**. Custom variables are not applied on that
+endpoint (GitLab CE); `kit:agent:*` jobs prefer `$CI_MERGE_REQUEST_LABELS`
+matching `next::<role>`, else fall back to kit/status defaults. The agent job
+clears `next::` when it starts. Webhooks that only add/remove `next::` are
+ignored so set/clear does not loop.
 Issue events still use `POST /pipeline` (`source=api`) with `KIT_EVENT=issue`.
 
 

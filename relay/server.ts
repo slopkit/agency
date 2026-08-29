@@ -2,6 +2,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { roleFromLabels } from "../src/agents/identities.ts";
+import {
+  NEXT_PREFIX,
+  nextLabelForRole,
+  stripNextLabels,
+  type AgentRole,
+} from "../src/gitlab/labels.ts";
 
 export type TriggerVars = Record<string, string>;
 
@@ -10,6 +16,34 @@ const BOT_USERNAME = /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i;
 function isBotUsername(username: string | undefined): boolean {
   return !!username &&
     (BOT_USERNAME.test(username) || /^kit-[a-z0-9-]+$/i.test(username));
+}
+
+function labelTitles(labels: unknown): string[] {
+  if (!Array.isArray(labels)) return [];
+  return labels
+    .map((l) =>
+      typeof l === "string" ? l : (l as { title?: string }).title || ""
+    )
+    .filter(Boolean);
+}
+
+/**
+ * True when an MR update's label delta is only next::* (set by relay or
+ * cleared by agent-run). Those must not create another pipeline.
+ */
+export function isOnlyNextLabelChange(event: unknown): boolean {
+  if (!event || typeof event !== "object") return false;
+  const changes = (event as Record<string, unknown>).changes as
+    | { labels?: { previous?: unknown; current?: unknown } }
+    | undefined;
+  if (!changes?.labels) return false;
+  const prev = new Set(labelTitles(changes.labels.previous));
+  const curr = new Set(labelTitles(changes.labels.current));
+  const added = [...curr].filter((l) => !prev.has(l));
+  const removed = [...prev].filter((l) => !curr.has(l));
+  const delta = [...added, ...removed];
+  if (delta.length === 0) return false;
+  return delta.every((l) => l.startsWith(NEXT_PREFIX));
 }
 
 /**
@@ -35,6 +69,7 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
   }
 
   if (objectKind === "merge_request") {
+    if (isOnlyNextLabelChange(event)) return null;
     const attrs = body.object_attributes as Record<string, unknown> | undefined;
     if (!attrs) return null;
     const labels = Array.isArray(attrs.labels)
@@ -196,6 +231,52 @@ export async function createMergeRequestPipeline(opts: {
   });
 }
 
+/** Set `next::<role>` on the MR (strip any prior next::). CI prefers this label. */
+export async function setMrNextRole(opts: {
+  gitlabUrl: string;
+  projectId: string;
+  token: string;
+  mrIid: string;
+  role: AgentRole;
+}): Promise<boolean> {
+  const url =
+    `${opts.gitlabUrl}/api/v4/projects/${
+      encodeURIComponent(opts.projectId)
+    }/merge_requests/${encodeURIComponent(opts.mrIid)}`;
+  const get = await fetch(url, {
+    headers: { "PRIVATE-TOKEN": opts.token, Accept: "application/json" },
+  });
+  if (!get.ok) {
+    console.error(
+      `relay: get MR !${opts.mrIid} for next:: failed ${get.status} ${await get
+        .text()}`,
+    );
+    return false;
+  }
+  const mr = await get.json() as { labels?: string[] };
+  const labels = [
+    ...stripNextLabels(mr.labels ?? []),
+    nextLabelForRole(opts.role),
+  ];
+  const put = await fetch(url, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      "PRIVATE-TOKEN": opts.token,
+    },
+    body: JSON.stringify({ labels: labels.join(",") }),
+  });
+  if (!put.ok) {
+    console.error(
+      `relay: set next::${opts.role} on !${opts.mrIid} failed ${put.status} ${await put
+        .text()}`,
+    );
+    return false;
+  }
+  console.log(`relay: set next::${opts.role} on !${opts.mrIid}`);
+  return true;
+}
+
 /** @deprecated Prefer createProjectPipeline with a group access token. */
 export async function triggerPipeline(opts: {
   gitlabUrl: string;
@@ -316,7 +397,21 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
 
       let upstream: Response;
       if (useMrPipeline) {
-        // MR pipeline → appears under the MR; kit:agent:* selected by labels.
+        // Two-step: stamp next::<role>, then create MR pipeline (jobs prefer next::).
+        const role = variables.KIT_AGENT_ROLE as AgentRole | undefined;
+        if (role) {
+          const ok = await setMrNextRole({
+            gitlabUrl,
+            projectId,
+            token: apiToken,
+            mrIid,
+            role,
+          });
+          if (!ok) {
+            res.writeHead(502).end("failed to set next:: label");
+            return;
+          }
+        }
         upstream = await createMergeRequestPipeline({
           gitlabUrl,
           projectId,

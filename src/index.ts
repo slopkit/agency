@@ -10,8 +10,12 @@ export type { SlopkitConfig, SlopkitConfigFile } from "./config/schema.ts";
 export {
   ALL_AGENT_ROLES,
   KIT,
+  NEXT_PREFIX,
+  nextLabelForRole,
   parseMrStatus,
+  parseNextRole,
   STATUS,
+  stripNextLabels,
 } from "./gitlab/labels.ts";
 export type { AgentRole, MrStatus } from "./gitlab/labels.ts";
 export {
