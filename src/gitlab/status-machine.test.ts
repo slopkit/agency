@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import { STATUS } from './labels.ts';
+import {
+  canTransition,
+  sideEffectsFor,
+  transitionsForRole,
+  transitionsFrom,
+} from './status-machine.ts';
+
+describe('status machine', () => {
+  it('allows reviewer ready-for-review → approved with gitlab_approve', () => {
+    expect(canTransition('reviewer', STATUS.readyForReview, STATUS.approved)).toBe(true);
+    expect(sideEffectsFor(STATUS.readyForReview, STATUS.approved)).toContain('gitlab_approve');
+  });
+
+  it('denies tester → approved', () => {
+    expect(canTransition('tester', STATUS.readyForReview, STATUS.approved)).toBe(false);
+    expect(transitionsForRole('tester').every((t) => t.to !== STATUS.approved)).toBe(true);
+  });
+
+  it('includes undraft on developer in-progress → ready-for-review', () => {
+    expect(canTransition('developer', STATUS.inProgress, STATUS.readyForReview)).toBe(true);
+    expect(sideEffectsFor(STATUS.inProgress, STATUS.readyForReview)).toEqual(['undraft']);
+  });
+
+  it('lists developer exits from changes-requested', () => {
+    const next = transitionsFrom('developer', STATUS.changesRequested).map((t) => t.to);
+    expect(next).toContain(STATUS.inProgress);
+    expect(next).toContain(STATUS.readyForReview);
+  });
+
+  it('denies any agent leaving blocked', () => {
+    for (const role of ['scaffolder', 'planner', 'developer', 'reviewer', 'tester'] as const) {
+      expect(canTransition(role, STATUS.blocked, STATUS.inProgress)).toBe(false);
+      expect(transitionsFrom(role, STATUS.blocked)).toEqual([]);
+    }
+  });
+
+  it('allows any role to enter blocked from a non-blocked status', () => {
+    expect(canTransition('tester', STATUS.testing, STATUS.blocked)).toBe(true);
+    expect(sideEffectsFor(STATUS.testing, STATUS.blocked)).toContain('post_block_summary');
+  });
+});
