@@ -21,6 +21,15 @@ variables:
     name: $[[ inputs.node_image ]]
     pull_policy: if-not-present
   before_script:
+    # Shell executors ignore `image:`; fall back to nixpkgs nodejs_26 when needed.
+    - |
+      if ! command -v node >/dev/null 2>&1; then
+        if ! command -v nix >/dev/null 2>&1; then
+          echo "ERROR: node not found and nix unavailable"
+          exit 1
+        fi
+        export PATH="$(nix-build --no-out-link -E 'with import <nixpkgs> {}; nodejs_26')/bin:$PATH"
+      fi
     - node -v
     - |
       if [ -f package.json ] && grep -q "$KIT_AGENCY_PKG" package.json 2>/dev/null; then

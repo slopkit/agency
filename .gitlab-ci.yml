@@ -1,20 +1,39 @@
 # @slopkit/agency — package CI (Node 26)
+#
+# Runners here use the shell executor (`image:` is ignored). Provide Node 26 via
+# nix when `node` is missing; keep `image: node:26` for Docker executors.
 
 stages:
   - test
 
-test-node:
-  stage: test
+.test_node:
   image:
     name: node:26
     pull_policy: if-not-present
-  script:
+  before_script:
+    - |
+      if ! command -v node >/dev/null 2>&1; then
+        if ! command -v nix >/dev/null 2>&1; then
+          echo "ERROR: node not found and nix unavailable (shell executor needs one of them)"
+          exit 1
+        fi
+        echo "Loading Node 26 via nix (shell executor; image ignored)"
+        export PATH="$(nix-build --no-out-link -E 'with import <nixpkgs> {}; nodejs_26')/bin:$PATH"
+      fi
     - node -v
+    - npm -v
+
+test-node:
+  extends: .test_node
+  stage: test
+  script:
     - npm ci
     - npm run check:types
     - npm test
   cache:
-    key: ${CI_COMMIT_REF_SLUG}-npm
+    key:
+      files:
+        - package-lock.json
     paths:
       - node_modules/
   rules:
