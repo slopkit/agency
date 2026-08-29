@@ -1,18 +1,6 @@
-# Dependencies
 node_modules/
-
-# Deno
-deno.lock
-
-# Artifacts
-artifacts/*.json
-
-# Environment
-.env
-.env.local
-
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
+.slopkit/notes/
+.slopkit/flue/
+.kit-agency-run/
+flue.config.ts
+db.ts

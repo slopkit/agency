@@ -1,0 +1,6 @@
+{
+  "maxRounds": 5,
+  "statusLabelPrefix": "status::",
+  "blockedLabel": "status::blocked",
+  "note": "Round budget is counted from MR label history since the last status::blocked; covered by src/gitlab/*.test.ts"
+}

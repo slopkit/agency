@@ -1,149 +1,80 @@
-#!/usr/bin/env -S deno run --allow-all
-
+#!/usr/bin/env node
 /**
- * Cleanup old test projects by archiving them
+ * Archive old integration-test projects (name prefix test-).
  *
- * Usage:
- *   deno run --allow-all scripts/cleanup-projects.ts [--older-than-days 3] [--dry-run]
+ *   GITLAB_TOKEN=… node --experimental-strip-types scripts/cleanup-projects.ts [--older-than-days 3] [--dry-run]
  */
+const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
+const API = `https://${HOST}/api/v4`;
+const TOKEN = process.env.GITLAB_TOKEN ||
+  process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
+const GROUP = process.env.CLEANUP_GROUP || "dev-agency";
 
-import { parse } from '@std/flags';
+const olderArg = process.argv.find((a) => a.startsWith("--older-than-days"));
+const olderThanDays = Number(
+  olderArg?.split("=")[1] ||
+    process.argv[process.argv.indexOf("--older-than-days") + 1] ||
+    3,
+);
+const dryRun = process.argv.includes("--dry-run");
 
-const args = parse(Deno.args, {
-  default: {
-    'older-than-days': '3',
-  },
-  boolean: ['dry-run'],
-});
-
-interface Project {
+type Project = {
   id: number;
   name: string;
   path_with_namespace: string;
   archived: boolean;
   created_at: string;
-}
+};
 
 async function main() {
-  const gitlabHost = Deno.env.get('GITLAB_HOST') || 'gitlab.techtailors.net';
-  const token = Deno.env.get('GITLAB_TOKEN') || Deno.env.get('GITLAB_GROUP_ACCESS_TOKEN');
-  const groupPath = Deno.env.get('CLEANUP_GROUP') || 'dev-agency';
-
-  console.log(`GitLab Host: ${gitlabHost}`);
-  console.log(`Token set: ${!!token}`);
-  console.log(`Token length: ${token?.length ?? 0}`);
-
-  if (!token) {
-    console.error('ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set');
-    Deno.exit(1);
+  if (!TOKEN) {
+    console.error("ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set");
+    process.exit(1);
   }
 
-  const olderThanDays = parseInt(args['older-than-days'] as string);
-  const cutoffDate = new Date();
-  cutoffDate.setDate(cutoffDate.getDate() - olderThanDays);
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - olderThanDays);
+  console.log(`Cleaning test projects older than ${olderThanDays}d in ${GROUP}`);
+  console.log(`Cutoff: ${cutoff.toISOString()} dry-run=${dryRun}`);
 
-  console.log(`Cleaning up test projects older than ${olderThanDays} days`);
-  console.log(`Cutoff date: ${cutoffDate.toISOString()}`);
-  console.log(`Group: ${groupPath}`);
-  console.log(`Dry run: ${args['dry-run']}`);
-  console.log('='.repeat(60));
-
-  const apiUrl = `https://${gitlabHost}/api/v4`;
-
-  // Get group ID
-  console.log(`Fetching group: ${apiUrl}/groups/${encodeURIComponent(groupPath)}`);
-  const groupResponse = await fetch(
-    `${apiUrl}/groups/${encodeURIComponent(groupPath)}`,
-    { headers: { 'PRIVATE-TOKEN': token } },
-  );
-
-  if (!groupResponse.ok) {
-    const errorBody = await groupResponse.text();
-    console.error(`ERROR: Failed to get group: ${groupResponse.status}`);
-    console.error(`Response: ${errorBody}`);
-    Deno.exit(1);
-  }
-
-  const group = await groupResponse.json();
-  const groupId = group.id;
-
-  // Fetch all projects in the group
-  const projects: Project[] = [];
-  let page = 1;
-
-  while (true) {
-    const response = await fetch(
-      `${apiUrl}/groups/${groupId}/projects?per_page=100&page=${page}&include_subgroups=true`,
-      { headers: { 'PRIVATE-TOKEN': token } },
-    );
-
-    if (!response.ok) {
-      console.error(`ERROR: Failed to fetch projects: ${response.status}`);
-      break;
-    }
-
-    const batch: Project[] = await response.json();
-    if (batch.length === 0) break;
-
-    projects.push(...batch);
-    page++;
-  }
-
-  console.log(`Found ${projects.length} total projects`);
-
-  // Filter test projects older than cutoff
-  const oldTestProjects = projects.filter((p) => {
-    if (p.archived) return false;
-    if (!p.name.startsWith('test-')) return false;
-    const createdAt = new Date(p.created_at);
-    return createdAt < cutoffDate;
+  const groupRes = await fetch(`${API}/groups/${encodeURIComponent(GROUP)}`, {
+    headers: { "PRIVATE-TOKEN": TOKEN },
   });
+  if (!groupRes.ok) {
+    console.error(`Failed to get group: ${groupRes.status} ${await groupRes.text()}`);
+    process.exit(1);
+  }
+  const group = await groupRes.json() as { id: number };
 
-  console.log(`Found ${oldTestProjects.length} test projects to archive`);
-
-  if (oldTestProjects.length === 0) {
-    console.log('Nothing to clean up');
-    return;
+  const projects: Project[] = [];
+  for (let page = 1; ; page++) {
+    const res = await fetch(
+      `${API}/groups/${group.id}/projects?per_page=100&page=${page}&include_subgroups=true`,
+      { headers: { "PRIVATE-TOKEN": TOKEN } },
+    );
+    if (!res.ok) break;
+    const batch = await res.json() as Project[];
+    if (!batch.length) break;
+    projects.push(...batch);
   }
 
-  let archived = 0;
-  let failed = 0;
+  const targets = projects.filter((p) =>
+    !p.archived && p.name.startsWith("test-") && new Date(p.created_at) < cutoff
+  );
+  console.log(`Found ${targets.length} / ${projects.length} to archive`);
 
-  for (const project of oldTestProjects) {
-    const createdDate = new Date(project.created_at).toISOString().split('T')[0];
-
-    if (args['dry-run']) {
-      console.log(
-        `[DRY RUN] Would archive: ${project.path_with_namespace} (created: ${createdDate})`,
-      );
-      continue;
-    }
-
-    try {
-      const response = await fetch(
-        `${apiUrl}/projects/${project.id}/archive`,
-        {
-          method: 'POST',
-          headers: { 'PRIVATE-TOKEN': token },
-        },
-      );
-
-      if (response.ok) {
-        console.log(`✓ Archived: ${project.path_with_namespace} (created: ${createdDate})`);
-        archived++;
-      } else {
-        const error = await response.text();
-        console.log(`✗ Failed to archive ${project.path_with_namespace}: ${error}`);
-        failed++;
-      }
-    } catch (e) {
-      console.log(`✗ Failed to archive ${project.path_with_namespace}: ${(e as Error).message}`);
-      failed++;
-    }
+  for (const p of targets) {
+    console.log(`- ${p.path_with_namespace} (${p.created_at})`);
+    if (dryRun) continue;
+    const res = await fetch(`${API}/projects/${p.id}/archive`, {
+      method: "POST",
+      headers: { "PRIVATE-TOKEN": TOKEN },
+    });
+    console.log(`  → ${res.status}`);
   }
-
-  console.log('='.repeat(60));
-  console.log(`Done: ${archived} archived, ${failed} failed`);
 }
 
-main();
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

@@ -1,0 +1,181 @@
+spec:
+  inputs:
+    agency_version:
+      default: '0.1.0'
+    node_image:
+      default: 'node:26'
+    agency_package:
+      default: '@slopkit/agency'
+    agency_project:
+      default: 'dev-agency/gitlab-agency'
+    agency_ref:
+      default: 'main'
+
+---
+stages:
+  - sync
+  - agent
+
+variables:
+  FLUE_MODEL: '${FLUE_MODEL}'
+  KIT_AGENCY_PKG: '$[[ inputs.agency_package ]]'
+  KIT_AGENCY_PROJECT: '$[[ inputs.agency_project ]]'
+  KIT_AGENCY_REF: '$[[ inputs.agency_ref ]]'
+  DATABASE_URL: '${FLUE_DATABASE_URL}'
+
+.kit_node:
+  tags:
+    - nix
+    - discworld
+  image:
+    name: $[[ inputs.node_image ]]
+    pull_policy: if-not-present
+  before_script:
+    - |
+      if ! command -v node >/dev/null 2>&1; then
+        if ! command -v nix >/dev/null 2>&1; then
+          echo "ERROR: node not found and nix unavailable"
+          exit 1
+        fi
+        export PATH="$(nix-build --no-out-link -E 'with import <nixpkgs> {}; nodejs_26')/bin:$PATH"
+      fi
+    - node -v
+    - |
+      if [ -n "$GITLAB_TOKEN" ] || [ -n "$GITLAB_GROUP_ACCESS_TOKEN" ]; then
+        export GITLAB_TOKEN="${GITLAB_TOKEN:-$GITLAB_GROUP_ACCESS_TOKEN}"
+      fi
+      if [ -n "${FLUE_DATABASE_URL:-}" ]; then
+        export DATABASE_URL="$FLUE_DATABASE_URL"
+      fi
+    - |
+      HOST="${CI_SERVER_HOST:-gitlab.techtailors.net}"
+      if [ -f package.json ] && grep -q "\"$KIT_AGENCY_PKG\"" package.json 2>/dev/null && [ -f package-lock.json ]; then
+        npm ci
+        npm install @flue/cli@2.0.3 --no-save
+      elif [ -n "${GITLAB_TOKEN:-}" ]; then
+        npm install "git+https://oauth2:${GITLAB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" @flue/cli@2.0.3 --no-save
+      elif [ -n "${CI_JOB_TOKEN:-}" ]; then
+        npm install "git+https://gitlab-ci-token:${CI_JOB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" @flue/cli@2.0.3 --no-save
+      else
+        npm install "$KIT_AGENCY_PKG@$[[ inputs.agency_version ]]" @flue/cli@2.0.3 --no-save
+      fi
+      if [ -d node_modules/@slopkit/agency ]; then
+        export KIT_AGENCY_ROOT="$PWD/node_modules/@slopkit/agency"
+      elif [ -d node_modules/gitlab-agency ]; then
+        export KIT_AGENCY_ROOT="$PWD/node_modules/gitlab-agency"
+      else
+        FOUND="$(find node_modules -maxdepth 4 -type f -path '*/src/cli/sync-push.ts' 2>/dev/null | head -1)"
+        if [ -n "$FOUND" ]; then
+          export KIT_AGENCY_ROOT="$(cd "$(dirname "$FOUND")/../.." && pwd)"
+        fi
+      fi
+      if [ -z "${KIT_AGENCY_ROOT:-}" ] || [ ! -d "$KIT_AGENCY_ROOT" ]; then
+        echo "ERROR: could not locate @slopkit/agency after npm install"
+        exit 1
+      fi
+      rm -rf "$CI_PROJECT_DIR/.kit-agency-run"
+      cp -a "$KIT_AGENCY_ROOT" "$CI_PROJECT_DIR/.kit-agency-run"
+      export KIT_AGENCY_ROOT="$CI_PROJECT_DIR/.kit-agency-run"
+      cp -f "$KIT_AGENCY_ROOT/flue.config.ts" "$CI_PROJECT_DIR/flue.config.ts"
+      cp -f "$KIT_AGENCY_ROOT/db.ts" "$CI_PROJECT_DIR/db.ts"
+      echo "KIT_AGENCY_ROOT=$KIT_AGENCY_ROOT"
+      test -f "$KIT_AGENCY_ROOT/src/cli/sync-push.ts"
+  cache:
+    key: ${CI_COMMIT_REF_SLUG}-kit
+    paths:
+      - node_modules/
+
+.kit_run_agent:
+  extends: .kit_node
+  stage: agent
+  # Postgres via discworld system tunnel (127.0.0.1:5432 → cluster).
+  # Preflight skips when this role already succeeded on the MR with no human
+  # status/kit label change since (stops push→agent loops). Re-runs get MR context.
+  script:
+    - |
+      ROLE="${KIT_AGENT_ROLE:?KIT_AGENT_ROLE required}"
+      test -f "$KIT_AGENCY_ROOT/src/agents/${ROLE}.ts"
+      test -f "$KIT_AGENCY_ROOT/src/cli/agent-run.ts"
+      node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/agent-run.ts"
+
+kit:sync-push:
+  extends: .kit_node
+  stage: sync
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/sync-push.ts"
+    - |
+      if [ -n "${KIT_WEBHOOK_URL:-}" ]; then
+        node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/ensure-webhook.ts"
+      fi
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+kit:sync-webhook:
+  extends: .kit_node
+  stage: sync
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/sync-pull.ts"
+  rules:
+    # Relay prefers POST /pipeline (source=api) via group token; trigger token is fallback.
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_EVENT
+
+# Note / MR webhooks (via relay) → pick role from labels → agent-run.
+kit:agent:dispatch:
+  extends: .kit_node
+  stage: agent
+  script:
+    - test -f "$KIT_AGENCY_ROOT/src/cli/agent-dispatch.ts"
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/agent-dispatch.ts"
+  rules:
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && ($KIT_EVENT == "note" || $KIT_EVENT == "merge_request")
+
+# After a kit::spec MR merges to the default branch, split into plans + draft MRs.
+kit:spec:split:
+  extends: .kit_node
+  stage: agent
+  script:
+    - test -f "$KIT_AGENCY_ROOT/src/cli/spec-split.ts"
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/spec-split.ts"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+kit:agent:scaffolder:
+  extends: .kit_run_agent
+  variables:
+    KIT_AGENT_ROLE: scaffolder
+    KIT_MESSAGE: "Refine the kit::spec work on this MR."
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::spec/
+
+kit:agent:planner:
+  extends: .kit_run_agent
+  variables:
+    KIT_AGENT_ROLE: planner
+    KIT_MESSAGE: "Refine the plan on this draft MR."
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::(epic|task)/ && $CI_MERGE_REQUEST_LABELS =~ /status::draft/
+
+kit:agent:developer:
+  extends: .kit_run_agent
+  variables:
+    KIT_AGENT_ROLE: developer
+    KIT_MESSAGE: "Implement the ready task on this MR."
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::task/ && $CI_MERGE_REQUEST_LABELS =~ /status::(ready|changes-requested|in-progress)/
+
+kit:agent:reviewer:
+  extends: .kit_run_agent
+  variables:
+    KIT_AGENT_ROLE: reviewer
+    KIT_MESSAGE: "Review this MR at ready-for-review."
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /status::ready-for-review/
+
+kit:agent:tester:
+  extends: .kit_run_agent
+  variables:
+    KIT_AGENT_ROLE: tester
+    KIT_MESSAGE: "Verify this MR against the plan; approve for deploy or request fixes."
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /status::(testing|approved)/
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_EVENT == "preview_deployed"

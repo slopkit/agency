@@ -1,0 +1,8 @@
+= render "projects/merge_requests/tabs/pane", name: "kit-agents", id: "kit-agents", class: "kit-agent-reports" do
+  .gl-p-4
+    %h2.gl-heading-2.gl-mt-0 Agents
+    %p.gl-text-sm.gl-text-subtle.gl-mb-4
+      Notes on this merge request, then each kit:agent job trace.
+    #js-kit-agent-transcript
+      %p.gl-text-sm.gl-text-subtle Loading…
+= render "kit/boot"

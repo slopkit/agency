@@ -1,0 +1,45 @@
+# SlopKit webhook relay
+
+Receives GitLab issue / MR / note webhooks and creates a pipeline on the
+**source project** (from the webhook payload) with `KIT_*` variables for
+`kit:sync-webhook` and `kit:agent:dispatch`.
+
+Deployed by SlopKit Push as **kit-relay** → https://relay.slopkit.dev  
+Webhook URL for children: `https://relay.slopkit.dev/hooks/gitlab`
+
+Without this relay, MR comments and label-only status changes do not run agents.
+
+## Auth
+
+Prefer `GITLAB_TOKEN` / `GITLAB_GROUP_ACCESS_TOKEN` (group `api` scope) so one
+relay can create pipelines on any `dev-agency` child. Fallback:
+`PIPELINE_TRIGGER_TOKEN` (per-project trigger token).
+
+Bot notes are ignored so `mr_comment` does not loop.
+
+## Local run
+
+```bash
+export GITLAB_HOST=gitlab.techtailors.net
+export GITLAB_TOKEN=glpat-…
+node --experimental-strip-types relay/server.ts
+```
+
+## Child projects
+
+Set CI/CD variable `KIT_WEBHOOK_URL=https://relay.slopkit.dev/hooks/gitlab`.  
+`kit:sync-push` runs `ensure-webhook.ts` to register Issue / MR / Comment hooks.
+
+## Health
+
+`GET /health` → `ok`
+
+## Logs
+
+Stdout only: listen banner, ignored events, each create-pipeline attempt, and
+GitLab error bodies. On the review/prod Push deploy:
+
+```bash
+kubectl logs -n kit-relay-rev-<slug> -l app=relay --tail=100
+# or prod namespace once deployed
+```

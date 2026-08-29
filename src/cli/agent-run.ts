@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+/**
+ * CI entry for kit:agent:* — preflight (skip loops) then flue run with MR context.
+ *
+ * Env:
+ *   KIT_AGENT_ROLE, KIT_MESSAGE, KIT_AGENCY_ROOT, KIT_AGENT_MODE (optional: split)
+ *   CI_PROJECT_ID, CI_MERGE_REQUEST_IID | KIT_MR_IID, CI_JOB_ID
+ *   GITLAB_TOKEN | GITLAB_GROUP_ACCESS_TOKEN
+ *   CI_PIPELINE_SOURCE=api|trigger → checkout refs/merge-requests/:iid/head
+ */
+import { access } from "node:fs/promises";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { gatherPreflightFromGitLab } from "../agent-ci/preflight.ts";
+
+async function main() {
+  const role = process.env.KIT_AGENT_ROLE;
+  if (!role) throw new Error("KIT_AGENT_ROLE required");
+
+  const agencyRoot = process.env.KIT_AGENCY_ROOT;
+  if (!agencyRoot) throw new Error("KIT_AGENCY_ROOT required");
+
+  const mode = process.env.KIT_AGENT_MODE || "agent";
+  const projectId = process.env.CI_PROJECT_ID || "";
+  if (!process.env.CI_MERGE_REQUEST_IID && process.env.KIT_MR_IID) {
+    process.env.CI_MERGE_REQUEST_IID = process.env.KIT_MR_IID;
+  }
+  const mrIid = Number(process.env.CI_MERGE_REQUEST_IID || "0");
+  const token = process.env.GITLAB_TOKEN ||
+    process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const apiUrl = process.env.CI_API_V4_URL ||
+    `https://${process.env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
+  const baseMessage = process.env.KIT_MESSAGE ||
+    `Run the ${role} agent for this merge request.`;
+  const currentJobId = process.env.CI_JOB_ID
+    ? Number(process.env.CI_JOB_ID)
+    : undefined;
+  const root = process.env.CI_PROJECT_DIR || process.cwd();
+
+  if (mode === "split" && mrIid) {
+    const marker = join(root, ".slopkit", "plans", `.kit-split-mr-${mrIid}`);
+    try {
+      await access(marker);
+      console.log(`skip: split marker already present (${marker})`);
+      process.exit(0);
+    } catch {
+      // continue
+    }
+  }
+
+  // Webhook pipelines land on the default branch — switch to the MR head.
+  const webhookPipeline =
+    process.env.CI_PIPELINE_SOURCE === "api" ||
+    process.env.CI_PIPELINE_SOURCE === "trigger";
+  if (webhookPipeline && mrIid && mode !== "split") {
+    await checkoutMrHead(mrIid, root);
+  }
+
+  let message = baseMessage;
+  if (token && projectId && mrIid && mode !== "split") {
+    const decision = await gatherPreflightFromGitLab({
+      env: { apiUrl, token, projectId, mrIid },
+      role,
+      currentJobId: Number.isFinite(currentJobId) ? currentJobId : undefined,
+      baseMessage,
+    });
+    if (decision.skip) {
+      console.log(`skip: ${decision.reason}`);
+      process.exit(0);
+    }
+    message = decision.message;
+    if (decision.priorSuccessAt) {
+      console.log(
+        `re-run: prior success at ${decision.priorSuccessAt}; human activity detected`,
+      );
+    } else {
+      console.log("preflight: first run for this role on this MR");
+    }
+  } else if (mode === "split" && token && projectId && mrIid) {
+    const decision = await gatherPreflightFromGitLab({
+      env: { apiUrl, token, projectId, mrIid },
+      role,
+      currentJobId: Number.isFinite(currentJobId) ? currentJobId : undefined,
+      baseMessage,
+    });
+    message = decision.skip ? baseMessage : decision.message;
+    console.log("preflight: split mode (ignore prior scaffolder success latch)");
+  } else if (!token || !projectId || !mrIid) {
+    console.warn(
+      "agent-run: missing token/project/MR — running without preflight gate",
+    );
+  }
+
+  const agentFile = `${agencyRoot}/src/agents/${role}.ts`;
+  const convId = mode === "split"
+    ? `kit-${projectId}-mr-${mrIid}-${role}-split`
+    : `kit-${projectId}-mr-${mrIid}-${role}`;
+  const data = JSON.stringify({
+    projectId,
+    mrIid,
+    role,
+  });
+
+  console.log(`flue conversation id=${convId}`);
+  const code = await run("npx", [
+    "flue",
+    "run",
+    agentFile,
+    "--id",
+    convId,
+    "--data",
+    data,
+    "--message",
+    message,
+  ], root);
+  process.exit(code);
+}
+
+function checkoutMrHead(mrIid: number, cwd: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ref = `refs/merge-requests/${mrIid}/head`;
+    const child = spawn(
+      "bash",
+      [
+        "-lc",
+        `git fetch origin "${ref}:kit-mr-${mrIid}" && git checkout "kit-mr-${mrIid}"`,
+      ],
+      { cwd, stdio: "inherit", env: process.env },
+    );
+    child.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`checkout MR !${mrIid} head failed (exit ${code})`));
+    });
+  });
+}
+
+function run(
+  cmd: string,
+  args: string[],
+  cwd: string,
+): Promise<number> {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, {
+      cwd,
+      stdio: "inherit",
+      env: process.env,
+    });
+    child.on("close", (code) => resolve(code ?? 1));
+  });
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

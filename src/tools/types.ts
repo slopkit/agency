@@ -1,0 +1,46 @@
+import type { AgentRole, MrStatus } from "../gitlab/labels.ts";
+import type { GitLabClient } from "../gitlab/client.ts";
+import type { LabelEvent } from "../gitlab/mr-history.ts";
+
+export type ToolName =
+  | "mr.comment"
+  | "mr.setStatus"
+  | "mr.openDraft"
+  | "spec.splitToPlans"
+  | "git.pushBranch";
+
+export type ToolContext = {
+  role: AgentRole;
+  projectId: string;
+  mrIid: number;
+  gitlab: GitLabClient;
+  getCurrentLabels: () => Promise<string[]>;
+  getLabelEvents: () => Promise<LabelEvent[]>;
+  /** Applied after validation; tests can spy on this. */
+  applyStatusChange: (args: {
+    from: MrStatus;
+    to: MrStatus;
+    sideEffects: readonly string[];
+  }) => Promise<void>;
+};
+
+export class ToolNotAllowedError extends Error {
+  constructor(role: AgentRole, tool: ToolName) {
+    super(`Tool ${tool} is not allowed for role ${role}`);
+    this.name = "ToolNotAllowedError";
+  }
+}
+
+export class InvalidTransitionError extends Error {
+  constructor(role: AgentRole, from: MrStatus, to: MrStatus) {
+    super(`Role ${role} cannot transition ${from} → ${to}`);
+    this.name = "InvalidTransitionError";
+  }
+}
+
+export class BudgetExceededError extends Error {
+  constructor(rounds: number) {
+    super(`Review/test round budget exceeded (${rounds} >= 5)`);
+    this.name = "BudgetExceededError";
+  }
+}

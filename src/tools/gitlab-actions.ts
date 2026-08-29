@@ -1,0 +1,255 @@
+import { constants } from "node:fs";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { defineTool } from "@flue/runtime";
+import * as v from "valibot";
+import { KIT, STATUS } from "../gitlab/labels.ts";
+import { serializeFrontmatter } from "../sync/frontmatter.ts";
+import { isToolAllowed } from "./acl.ts";
+import type { ToolContext, ToolName } from "./types.ts";
+import { ToolNotAllowedError } from "./types.ts";
+
+function projectRoot(): string {
+  return process.env.CI_PROJECT_DIR || process.cwd();
+}
+
+function assertAllowed(ctx: ToolContext, tool: ToolName): void {
+  if (!isToolAllowed(ctx.role, tool)) {
+    throw new ToolNotAllowedError(ctx.role, tool);
+  }
+}
+
+export function createCommentTool(ctx: ToolContext) {
+  assertAllowed(ctx, "mr.comment");
+  return defineTool({
+    name: "mr_comment",
+    description:
+      "Post a comment on the current merge request so the human can read and reply. Use this to ask questions, summarize progress, and talk to the user.",
+    input: v.object({ body: v.string() }),
+    async run({ data }) {
+      if (!ctx.mrIid) throw new Error("No merge request iid in context");
+      const note = await ctx.gitlab.createMrNote(ctx.mrIid, data.body);
+      return {
+        output: { posted: true, noteId: note.id, mrIid: ctx.mrIid },
+      };
+    },
+  });
+}
+
+const planItemSchema = v.object({
+  kind: v.picklist(["milestone", "epic", "task"]),
+  slug: v.string(),
+  title: v.string(),
+  body: v.string(),
+  parentSlug: v.optional(v.string()),
+});
+
+export function createSplitToPlansTool(ctx: ToolContext) {
+  assertAllowed(ctx, "spec.splitToPlans");
+  return defineTool({
+    name: "spec_split_to_plans",
+    description:
+      "Write milestone/epic/task plan files under `.slopkit/plans/` from a ready/merged spec. Call after the kit::spec MR is merged (or during the split job). Does not open MRs — use mr_open_draft for that.",
+    input: v.object({
+      items: v.array(planItemSchema),
+      specSlug: v.optional(v.string()),
+      sourceMrIid: v.optional(v.number()),
+    }),
+    async run({ data }) {
+      const root = projectRoot();
+      const written: string[] = [];
+      for (const item of data.items) {
+        const dirKind = item.kind === "milestone"
+          ? "milestones"
+          : item.kind === "epic"
+          ? "epics"
+          : "tasks";
+        const rel = join(".slopkit", "plans", dirKind, item.slug, "plan.md");
+        const abs = join(root, rel);
+        await mkdir(dirname(abs), { recursive: true });
+        const body = `${item.body.trim()}\n`;
+        const text = serializeFrontmatter({
+          title: item.title,
+          status: STATUS.draft,
+          kind: item.kind,
+          ...(item.parentSlug ? { parent: item.parentSlug } : {}),
+          ...(data.specSlug ? { spec: data.specSlug } : {}),
+          ...(data.sourceMrIid ? { source_mr_iid: data.sourceMrIid } : {}),
+          ...(ctx.mrIid ? { split_from_mr_iid: ctx.mrIid } : {}),
+        }, body);
+        await writeFile(abs, text, "utf8");
+        written.push(rel);
+      }
+
+      if (ctx.mrIid) {
+        const markerRel = join(
+          ".slopkit",
+          "plans",
+          `.kit-split-mr-${ctx.mrIid}`,
+        );
+        await mkdir(dirname(join(root, markerRel)), { recursive: true });
+        await writeFile(
+          join(root, markerRel),
+          `split_at=${new Date().toISOString()}\nitems=${written.length}\n`,
+          "utf8",
+        );
+        written.push(markerRel);
+      }
+
+      const defaultBranch = process.env.CI_DEFAULT_BRANCH || "main";
+      const shouldCommit = process.env.KIT_AGENT_MODE === "split" ||
+        process.env.CI_COMMIT_BRANCH === defaultBranch;
+      if (shouldCommit && written.length > 0) {
+        const actions = [];
+        for (const rel of written) {
+          const content = await readFile(join(root, rel), "utf8");
+          const existing = await ctx.gitlab.getFile(rel, defaultBranch);
+          actions.push({
+            action: (existing ? "update" : "create") as "create" | "update",
+            filePath: rel,
+            content,
+          });
+        }
+        await ctx.gitlab.commitFiles({
+          branch: defaultBranch,
+          commitMessage: `kit: split plans from spec` +
+            (ctx.mrIid ? ` !${ctx.mrIid}` : ""),
+          actions,
+        });
+      }
+
+      return {
+        output: {
+          written,
+          count: written.length,
+          committed: shouldCommit,
+        },
+      };
+    },
+  });
+}
+
+export function createOpenDraftTool(ctx: ToolContext) {
+  assertAllowed(ctx, "mr.openDraft");
+  return defineTool({
+    name: "mr_open_draft",
+    description:
+      "Create a draft merge request for an epic or task plan (kit::epic / kit::task + status::draft). Commits the plan file onto a new branch via the GitLab API if needed.",
+    input: v.object({
+      kind: v.picklist(["epic", "task"]),
+      slug: v.string(),
+      title: v.string(),
+      planPath: v.string(),
+      sourceBranch: v.optional(v.string()),
+      description: v.optional(v.string()),
+    }),
+    async run({ data }) {
+      const root = projectRoot();
+      const branch = data.sourceBranch ||
+        (data.kind === "epic"
+          ? `plan/epic/${data.slug}`
+          : `plan/${data.slug}`);
+      const defaultBranch = process.env.CI_DEFAULT_BRANCH || "main";
+      let content: string;
+      try {
+        content = await readFile(join(root, data.planPath), "utf8");
+      } catch {
+        throw new Error(`plan file not found: ${data.planPath}`);
+      }
+
+      await ctx.gitlab.createBranch(branch, defaultBranch);
+      const existing = await ctx.gitlab.getFile(data.planPath, branch);
+      await ctx.gitlab.commitFiles({
+        branch,
+        commitMessage: `plan: ${data.slug}`,
+        actions: [{
+          action: existing ? "update" : "create",
+          filePath: data.planPath,
+          content,
+        }],
+      });
+
+      const labels = [
+        data.kind === "epic" ? KIT.epic : KIT.task,
+        STATUS.draft,
+      ];
+      const mr = await ctx.gitlab.createMergeRequest({
+        sourceBranch: branch,
+        targetBranch: defaultBranch,
+        title: data.title,
+        description: data.description ||
+          `Plan: \`${data.planPath}\`\n\nOpened by SlopKit scaffolder.`,
+        labels,
+        draft: true,
+      });
+
+      return {
+        output: {
+          mrIid: mr.iid,
+          webUrl: mr.web_url,
+          sourceBranch: branch,
+          labels,
+        },
+      };
+    },
+  });
+}
+
+export function createPushBranchTool(ctx: ToolContext) {
+  assertAllowed(ctx, "git.pushBranch");
+  return defineTool({
+    name: "git_push_branch",
+    description:
+      "Commit local changes under the given paths and push them to the current MR source branch via the GitLab commits API (no raw git credentials required).",
+    input: v.object({
+      commitMessage: v.string(),
+      paths: v.array(v.string()),
+      branch: v.optional(v.string()),
+    }),
+    async run({ data }) {
+      const root = projectRoot();
+      let branch = data.branch;
+      if (!branch && ctx.mrIid) {
+        const mr = await ctx.gitlab.getMergeRequest(ctx.mrIid);
+        branch = mr.source_branch;
+      }
+      if (!branch) {
+        branch = process.env.CI_COMMIT_REF_NAME || "";
+      }
+      if (!branch) throw new Error("No branch to push to");
+
+      const actions: Array<{
+        action: "create" | "update";
+        filePath: string;
+        content: string;
+      }> = [];
+      for (const rel of data.paths) {
+        const abs = join(root, rel);
+        await access(abs, constants.R_OK);
+        const content = await readFile(abs, "utf8");
+        const existing = await ctx.gitlab.getFile(rel, branch);
+        actions.push({
+          action: existing ? "update" : "create",
+          filePath: rel,
+          content,
+        });
+      }
+      if (actions.length === 0) {
+        return { output: { pushed: false, reason: "no paths", branch, files: [] } };
+      }
+      await ctx.gitlab.commitFiles({
+        branch,
+        commitMessage: data.commitMessage,
+        actions,
+      });
+      return {
+        output: {
+          pushed: true,
+          reason: "",
+          branch,
+          files: actions.map((a) => a.filePath),
+        },
+      };
+    },
+  });
+}

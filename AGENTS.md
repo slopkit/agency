@@ -34,115 +34,65 @@ Use `GLAB_NO_PROMPT=1 glab ci status --live` to monitor CI pipeline status in re
 GITLAB_HOST=gitlab.techtailors.net
 ```
 
-## Integration Tests
+## Package CI
 
-The integration test uses `GITLAB_GROUP_ACCESS_TOKEN` CI variable. This token must be configured in
-GitLab CI/CD settings with sufficient permissions to:
-
-- Create projects in the `dev-agency` group
-- Create branches and merge requests
-- Push code to repositories
+Agency package checks run on Node 26 (`npm ci`, `npm run check:types`, `npm test`). Child projects
+include `templates/gitlab-ci/agentic.yml` and need `GITLAB_TOKEN` plus a model provider key.
 
 ---
 
-# Workflow Architecture
+# SlopKit Agentic Workflow
 
-## Overview
+This repo is the `@slopkit/agency` package: Flue agents + GitLab CI template for child projects.
 
-The GitLab Agency uses a multi-stage workflow to transform epic ideas into implemented features:
+## Hybrid local ↔ GitLab
 
+- All agentic files live under **`.slopkit/`** (config, specs, plans, notes, optional agent/skill overlays).
+- Edit plans and code locally with Cursor / Claude / OpenCode.
+- **Push** → `kit:sync-push` updates GitLab issues/MRs from the filesystem.
+- **GitLab comments/description edits** → webhook → `kit:sync-webhook` writes back into `.slopkit/` (sync MR on conflict).
+- Conversations are mirrored in `notes.md` beside each work item.
+
+## Agents
+
+| Agent | Job | Role |
+|--------|-----|------|
+| Scaffolder | `kit:agent:scaffolder` | Specs → milestones/epics/tasks; `kit::spec` MRs |
+| Planner | `kit:agent:planner` | Deepen draft `kit::epic` / `kit::task` plans |
+| Developer | `kit:agent:developer` | Implement on the plan MR; ready-for-review |
+| Reviewer | `kit:agent:reviewer` | Request changes or approve |
+| Tester | `kit:agent:tester` | Preview verify; request fixes or deploy-approve |
+
+Status is a **state machine**. Agents call **`mr_set_status` only** (role-scoped). That one call also undrafts / GitLab-approves / requests-changes as side effects. Do not use raw `glab` for mutations.
+
+**Round budget:** max 5 review/test cycle label events since the last `status::blocked` (from MR history API). At the cap, go to `blocked`. Only a human leaves `blocked`.
+
+## Layout
+
+```text
+.slopkit/
+  config.ts
+  specs/<slug>/SPEC.md
+  plans/milestones|epics|...
+  agents/   # optional overrides
+  skills/   # optional overrides
 ```
-Epic Creation -> Epic Planning -> Epic Merge -> Task Creation -> Task Planning -> Task Execution
-```
 
-## Detailed Workflow Stages
-
-### 1. Epic Creation
-
-- User creates an epic branch: `plan/EPIC-XXX-slug`
-- User creates an epic MR with the epic description
-- The epic description outlines the overall goal and high-level requirements
-- Labels: `epic::XXX-slug`
-
-### 2. Epic Planning (Agent Runs)
-
-- When the epic MR is created/updated, the `epic-create` CI job runs
-- The agent analyzes the epic description and generates an **epic plan file**
-- The epic plan file contains:
-  - Task breakdown (list of tasks with IDs like `TASK-001-slug`)
-  - Dependencies between tasks
-  - High-level descriptions for each task
-- The agent does NOT create branches or MRs - it only writes the plan
-- The plan is committed to the epic branch
-
-### 3. Epic Merge
-
-- User reviews and merges the epic MR
-- The `epic-merge` CI job runs on the main branch
-- The job reads the epic plan file and extracts the task list
-- For each task in the plan, CI creates:
-  - A planning branch: `plan/TASK-XXX-slug`
-  - A planning MR with `status::planning` label
-- This is done by CI, not by the agent
-
-### 4. Task Planning
-
-- Each planning MR triggers the `task-plan` CI job
-- The agent analyzes the task and generates a detailed **task plan file**
-- The task plan file contains:
-  - Detailed description
-  - Acceptance criteria
-  - Implementation notes
-  - File modifications needed
-- The agent does NOT create branches or MRs
-- User reviews and merges the planning MR
-
-### 5. Task Execution
-
-- When the planning MR is merged, CI creates:
-  - An execution branch: `execute/TASK-XXX-slug`
-  - An execution MR with `status::implementing` label
-- The `task-exec` CI job runs on the execution MR
-- The agent implements the task according to the plan
-- Changes are committed to the execution branch
-- User reviews and merges the execution MR
-- Label changes to `status::completed`
-
-## Branch Naming Conventions
-
-| Branch Type    | Pattern                 | Example                       |
-| -------------- | ----------------------- | ----------------------------- |
-| Epic planning  | `plan/EPIC-XXX-slug`    | `plan/EPIC-001-user-auth`     |
-| Task planning  | `plan/TASK-XXX-slug`    | `plan/TASK-001-create-api`    |
-| Task execution | `execute/TASK-XXX-slug` | `execute/TASK-001-create-api` |
-
-## Label Conventions
-
-| Label                  | Purpose                                 |
-| ---------------------- | --------------------------------------- |
-| `epic::XXX-slug`       | Identifies which epic a task belongs to |
-| `status::pending`      | Waiting for planning                    |
-| `status::planning`     | Currently being planned                 |
-| `status::implementing` | Currently being implemented             |
-| `status::completed`    | Task completed successfully             |
-
-## Key Scripts
-
-| Script                   | Purpose                                              |
-| ------------------------ | ---------------------------------------------------- |
-| `scripts/epic-create.ts` | Runs agent to generate epic plan with task breakdown |
-| `scripts/epic-merge.ts`  | Reads epic plan and creates task branches/MRs via CI |
-| `scripts/task-plan.ts`   | Runs agent to generate detailed task plan            |
-| `scripts/task-exec.ts`   | Runs agent to implement the task                     |
+Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional per-agent override.
 
 ## Learned User Preferences
 
 - Prefer agency-owned complexity: this repo publishes the CI template/component; child projects `include:` it and override locally
 - Prefer Flue (Node) for agents in GitLab CI over bespoke OpenCode/Handlebars templating and running
-- Default agent model is DeepSeek v4 flash (`deepseek/deepseek-v4-flash`), configurable per project via CI env vars
+- Agent model: hardcoded default `deepseek/deepseek-v4-flash`, then `FLUE_MODEL` / `.slopkit/config.ts`, then optional per-agent override
 - Prefer hybrid sync: filesystem plans and GitLab issues/MRs (including conversation threads) stay in sync both ways; document the workflow in AGENTS.md
 - Prefer sync via both CI (push/MR) and webhooks (near-real-time note/description updates)
 - Prefer a single `.slopkit/` tree for all agentic project files (plans, issue/MR mirrors, agents, skills, AGENTS.md, config.ts), not scattered `plans/` / `src/agents` / `.agents` / root paths
+- Prefer SlopKit-owned `.slopkit/config.ts` that wraps Flue; do not expose `flue.config.ts` to child projects
+- Prefer Flue persisted agent session/state across work rounds on the same merge request
+- Prefer custom GitLab UI via CE `app/views` overlays only; do not override GitLab core or flip CE onto EE paths
+- Prefer `kit:agent:*` (and related kit) CI jobs on merge-request pipelines only, not parallel branch pipelines
+- Prefer upstream agent skills with only minimal SlopKit-setup edits; commit pristine copies before adaptations when reviewable diffs matter
 
 ## Learned Workspace Facts
 
@@ -150,3 +100,10 @@ Epic Creation -> Epic Planning -> Epic Merge -> Task Creation -> Task Planning -
 - This project is migrating under the SlopKit umbrella/org; child customization root is `.slopkit/`
 - Redesign the agentic workflow around Flue primitives (skills/tools/AGENTS.md); plans/labels/MR shapes may change rather than a straight OpenCode port
 - Local Node 26 comes from devenv (`devenv.nix` / `devenv shell`)
+- Package and integration CI jobs pin to the discworld nix shell runner for faster execution
+- Agent session persistence uses Postgres (db-operator / kubenix `slopkit-agency`); discworld reaches it via system `kubectl-postgres-tunnel` on `127.0.0.1:5432` (group `FLUE_DATABASE_URL` / `FLUE_PG_HOST`); do not expose Postgres on the LAN; wire DB access into child CI without committing secrets
+- `kit:agent:*` jobs run `src/cli/agent-run.ts` preflight: skip when this role already succeeded (real flue run, not a skip job) or is in-flight on the MR unless a human changed `status::*`/`kit::*` labels since; re-runs get MR notes/commits/labels injected into `--message`
+- After a `kit::spec` MR merges to the default branch, `kit:spec:split` runs scaffolder in `KIT_AGENT_MODE=split` (ignores refine-success latch); tools `spec_split_to_plans` + `mr_open_draft` write plans and open draft epic/task MRs; all agents use real `mr_comment`
+- CLIs run under Node `--experimental-strip-types` (strip-only): no constructor parameter properties; ESLint `@typescript-eslint/parameter-properties` enforces this (`npm run lint`)
+- Human MR **comments** and **label/status** updates do not create `merge_request_event` pipelines; child projects need the webhook relay (`relay/`, deployed as **kit-relay** at https://relay.slopkit.dev) + `KIT_WEBHOOK_URL` (ensure-webhook on sync-push) so `kit:agent:dispatch` runs; preflight re-runs after human notes or status/kit label changes
+- `gitlab-overlay/` merges custom CE view partials onto `app/views` (ConfigMap/Helm init, or `scripts/kit-overlay-live.sh` for live pods): Design approval in `shared/issuable/sidebar_weight`, Agents transcripts in MR reports tab/pane slots

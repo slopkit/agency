@@ -1,0 +1,179 @@
+"use agent";
+import {
+  useAgentStart,
+  useInitialData,
+  useModel,
+  usePersistentState,
+  useSandbox,
+  useTool,
+} from "@flue/runtime";
+import { local } from "@flue/runtime/node";
+import * as v from "valibot";
+import { getProjectModel } from "../config/model.ts";
+import { createGitLabClient } from "../gitlab/client.ts";
+import type { AgentRole } from "../gitlab/labels.ts";
+import { createToolsForRole } from "../tools/create-tools.ts";
+import type { ToolContext } from "../tools/types.ts";
+
+export const kitAgentInitialDataSchema = v.object({
+  projectId: v.string(),
+  mrIid: v.number(),
+  role: v.string(),
+});
+
+export type KitAgentInitialData = v.InferOutput<
+  typeof kitAgentInitialDataSchema
+>;
+
+const SHARED_INSTRUCTIONS = `
+## SlopKit rules
+- Work under \`.slopkit/\` (specs, plans, notes). Keep GitLab issues/MRs in sync via tools and sync jobs.
+- Do not run unrestricted \`glab\` / GitLab CLI for mutations. Use mounted tools only (especially \`mr_set_status\`).
+- To put file changes on the MR branch, use \`git_push_branch\` when that tool is mounted for your role. Do not spend turns debating whether push is allowed.
+- Talk to the human with \`mr_comment\` (questions, summaries, asks). Do not stay silent when you need input.
+- Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
+- Status changes are a state machine: one \`mr_set_status\` call also applies draft/undraft and review approve/request-changes side effects.
+- Review/test rounds are capped at 5 since the last \`status::blocked\` (counted from MR label history). On budget exhaustion, transition to blocked and stop.
+- Only a human can leave \`status::blocked\` by setting the next status.
+- Session state (round count, notes) persists across CI invocations on the same MR via Flue \`usePersistentState\` — do not re-ask for facts already recorded.
+`.trim();
+
+/**
+ * Mount model, sandbox (project checkout), tools, and durable MR session state.
+ * Conversation identity comes from \`flue run --id\` (stable per project+MR+role).
+ */
+export function mountAgentRuntime(
+  role: AgentRole,
+  options?: { model?: string },
+) {
+  useModel(getProjectModel({ agentModel: options?.model }));
+
+  const projectRoot = process.env.CI_PROJECT_DIR || process.cwd();
+  useSandbox(
+    local({
+      // Prefer the child checkout when agency sources are copied elsewhere.
+      cwd: projectRoot,
+      env: {
+        GITLAB_TOKEN: process.env.GITLAB_TOKEN ||
+          process.env.GITLAB_GROUP_ACCESS_TOKEN || "",
+        CI_PROJECT_ID: process.env.CI_PROJECT_ID || "",
+        CI_MERGE_REQUEST_IID: process.env.CI_MERGE_REQUEST_IID || "",
+        FLUE_MODEL: process.env.FLUE_MODEL || "",
+        FLUE_DATABASE_URL: process.env.FLUE_DATABASE_URL ||
+          process.env.DATABASE_URL || "",
+        CI_PROJECT_DIR: projectRoot,
+      },
+    }),
+  );
+
+  const initial = useInitialData<KitAgentInitialData | undefined>();
+  const [round, setRound] = usePersistentState("round", 0);
+  const [notes, setNotes] = usePersistentState<string[]>("sessionNotes", []);
+  const [bootstrapped, setBootstrapped] = usePersistentState(
+    "bootstrapped",
+    false,
+  );
+
+  useAgentStart(async () => {
+    setRound((previous) => previous + 1);
+    if (!bootstrapped) {
+      const mr = initial?.mrIid ??
+        Number(process.env.CI_MERGE_REQUEST_IID || "0");
+      const project = initial?.projectId || process.env.CI_PROJECT_ID || "";
+      setNotes((previous) => [
+        ...previous,
+        `session start project=${project} mr=${mr} role=${role}`,
+      ]);
+      setBootstrapped(true);
+    }
+  });
+
+  const ctx = toolContextFromEnv(role);
+  for (const tool of createToolsForRole(role, ctx)) {
+    useTool(tool);
+  }
+
+  return { round, notes, setNotes };
+}
+
+export function toolContextFromEnv(role: AgentRole): ToolContext {
+  const apiUrl = process.env.CI_API_V4_URL ||
+    `https://${process.env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
+  const token = process.env.GITLAB_TOKEN ||
+    process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const projectId = process.env.CI_PROJECT_ID || "";
+  const mrIid = Number(process.env.CI_MERGE_REQUEST_IID || "0");
+  const gitlab = createGitLabClient({ apiUrl, projectId, token });
+
+  return {
+    role,
+    projectId,
+    mrIid,
+    gitlab,
+    getCurrentLabels: async () => {
+      if (!token || !projectId || !mrIid) return [];
+      const url = `${apiUrl}/projects/${
+        encodeURIComponent(projectId)
+      }/merge_requests/${mrIid}`;
+      const res = await fetch(url, { headers: { "PRIVATE-TOKEN": token } });
+      if (!res.ok) return [];
+      const data = await res.json() as { labels?: string[] };
+      return data.labels ?? [];
+    },
+    getLabelEvents: () => {
+      if (!token || !projectId || !mrIid) return Promise.resolve([]);
+      return gitlab.fetchMrLabelEvents(mrIid);
+    },
+    applyStatusChange: async ({ from, to, sideEffects }) => {
+      if (!token || !projectId || !mrIid) {
+        console.log(
+          `[setStatus] dry-run ${from} → ${to} effects=${
+            sideEffects.join(",")
+          }`,
+        );
+        return;
+      }
+      const mr = await gitlab.getMergeRequest(mrIid);
+      const next = mr.labels.filter((l) => !l.startsWith("status::")).concat([
+        to,
+      ]);
+      const patch: Record<string, unknown> = { labels: next.join(",") };
+      if (sideEffects.includes("ensure_draft")) patch.draft = true;
+      if (sideEffects.includes("undraft")) patch.draft = false;
+      await gitlab.updateMergeRequest(mrIid, patch);
+      if (sideEffects.includes("gitlab_approve")) {
+        await gitlab.approveMergeRequest(mrIid);
+      }
+      if (sideEffects.includes("gitlab_request_changes")) {
+        await gitlab.unapproveMergeRequest(mrIid);
+        await gitlab.createMrNote(
+          mrIid,
+          `**SlopKit Reviewer:** changes requested (\`${from}\` → \`${to}\`).`,
+        );
+      }
+      if (sideEffects.includes("post_block_summary")) {
+        await gitlab.createMrNote(
+          mrIid,
+          `**SlopKit:** MR moved to \`${to}\` (from \`${from}\`). Round budget exhausted or agent blocked — a human must set the next status.`,
+        );
+      }
+      console.log(
+        `[setStatus] ${from} → ${to} sideEffects=${sideEffects.join(",")}`,
+      );
+    },
+  };
+}
+
+export function agentInstructions(
+  roleBlurb: string,
+  session?: { round: number; notes: string[] },
+): string {
+  const sessionBlock = session
+    ? `\n\n## Session (persisted)\n- Round: ${session.round}\n- Notes:\n${
+      session.notes.length
+        ? session.notes.map((n) => `  - ${n}`).join("\n")
+        : "  - (none yet)"
+    }`
+    : "";
+  return `${roleBlurb}\n\n${SHARED_INSTRUCTIONS}${sessionBlock}`;
+}
