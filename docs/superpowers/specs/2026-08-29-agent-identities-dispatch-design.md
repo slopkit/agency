@@ -88,11 +88,11 @@ Idempotent: re-runs refresh name/avatar/membership; do not recreate existing use
 
 ```yaml
 rules:
-  - if: $CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     when: manual
 ```
 
-Manual only — not auto on every child pipeline. Play it once per project (or after new identities appear).
+Manual only on the default branch — not on MR pipelines. Play it once per project (or after new identities appear).
 
 - Uses the shared group/project token (not per-agent PATs).
 - For each registry username that exists: add as **project** member at Maintainer if missing.
