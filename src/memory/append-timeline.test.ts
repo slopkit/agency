@@ -14,7 +14,7 @@ describe("appendRoleTimeline", () => {
     await writeFile(join(mem, "roles/developer/timeline.md"), "# Timeline\n\n");
 
     const commits: string[] = [];
-    const runGit: RunGit = async (args, cwd) => {
+    const runGit: RunGit = async (args, _cwd) => {
       if (args[0] === "rev-parse") {
         return { code: 0, stdout: "abcdef1234567890\n", stderr: "" };
       }
