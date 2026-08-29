@@ -14,6 +14,14 @@ stages:
   - deploy
   - maintenance
 
+# MR pipelines for feature work; branch pipelines only on default (deploy) + schedules.
+# Avoids duplicate MR + branch pipelines on the same push.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+
 variables:
   # Child projects: point webhooks here (ensure-webhook / KIT_WEBHOOK_URL).
   KIT_WEBHOOK_URL: https://relay.slopkit.dev/hooks/gitlab
@@ -54,8 +62,6 @@ test-node:
       - node_modules/
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_BRANCH
 
 test-integration:
   extends: .test_node
@@ -74,8 +80,6 @@ test-integration:
     - node --experimental-strip-types tests/workflow.integration.ts
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_BRANCH
   needs: []
 
 deploy:kit-relay:
