@@ -42,7 +42,7 @@ WHEN receiving code review feedback:
 ```
 IF any item is unclear:
   STOP - do not implement anything yet
-  ASK for clarification on unclear items
+  ASK via `mr_comment` for clarification on unclear items
 
 WHY: Items may be related. Partial understanding = wrong implementation.
 ```

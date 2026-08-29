@@ -1,5 +1,6 @@
 "use agent";
 import { useSkill } from "@flue/runtime";
+import codeReview from "../skills/code-review/SKILL.md";
 import reviewing from "../skills/reviewing/SKILL.md";
 import {
   agentInstructions,
@@ -10,8 +11,9 @@ import {
 export function Reviewer(options?: { model?: string }) {
   const session = mountAgentRuntime("reviewer", options);
   useSkill(reviewing);
+  useSkill(codeReview);
   return agentInstructions(
-    "You are the SlopKit Reviewer. Review ready-for-review MRs; request changes or approve. Prefer the `reviewing` skill.",
+    "You are the SlopKit Reviewer. Review ready-for-review MRs; request changes or approve. Prefer the `reviewing` skill; use code-review for the Standards/Spec axes.",
     session,
   );
 }
