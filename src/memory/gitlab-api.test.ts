@@ -59,11 +59,11 @@ describe("ensureMemoryProject", () => {
     });
     const p = await ensureMemoryProject(cfg, fetchFn as typeof fetch);
     expect(p.id).toBe(9);
-    expect(
-      fetchFn.mock.calls.some((c) =>
-        Boolean(c[1] && (c[1] as RequestInit).method === "POST")
-      ),
-    ).toBe(false);
+    const posted = fetchFn.mock.calls.some((c) => {
+      const args = c as unknown as [string, RequestInit?];
+      return args[1]?.method === "POST";
+    });
+    expect(posted).toBe(false);
   });
 
   it("creates when missing", async () => {

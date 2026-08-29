@@ -50,7 +50,7 @@ function mapProject(data: ProjectJson): MemoryProject {
   };
 }
 
-function headers(token: string, json = false): HeadersInit {
+function headers(token: string, json = false): Record<string, string> {
   const h: Record<string, string> = { "PRIVATE-TOKEN": token };
   if (json) h["Content-Type"] = "application/json";
   return h;

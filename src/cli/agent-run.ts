@@ -13,7 +13,10 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { gatherPreflightFromGitLab } from "../agent-ci/preflight.ts";
 import { createGitLabClient } from "../gitlab/client.ts";
+import type { AgentRole } from "../gitlab/labels.ts";
 import { stripNextLabels } from "../gitlab/labels.ts";
+import { appendRoleTimeline } from "../memory/append-timeline.ts";
+import { prewarmMemoryRepo } from "../memory/peek.ts";
 
 async function main() {
   const role = process.env.KIT_AGENT_ROLE;
@@ -138,6 +141,11 @@ async function main() {
   });
 
   console.log(`flue conversation id=${convId}`);
+  try {
+    await prewarmMemoryRepo(role as AgentRole);
+  } catch (err) {
+    console.warn("memory prewarm failed:", err);
+  }
   const code = await run("npx", [
     "flue",
     "run",
@@ -149,6 +157,14 @@ async function main() {
     "--message",
     message,
   ], root);
+  try {
+    await appendRoleTimeline({
+      role: role as AgentRole,
+      summary: { jobSuccess: code === 0 },
+    });
+  } catch (err) {
+    console.warn("memory timeline append failed:", err);
+  }
   process.exit(code);
 }
 

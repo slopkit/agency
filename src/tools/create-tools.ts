@@ -1,4 +1,5 @@
 import type { AgentRole } from "../gitlab/labels.ts";
+import { createMemoryTools } from "../memory/tools.ts";
 import { isToolAllowed } from "./acl.ts";
 import {
   createCommentTool,
@@ -31,6 +32,9 @@ export function createToolsForRole(role: AgentRole, ctx: ToolContext) {
   }
   if (isToolAllowed(role, "git.pushBranch")) {
     tools.push(createPushBranchTool(bound));
+  }
+  if (isToolAllowed(role, "memory.read")) {
+    tools.push(...createMemoryTools(bound));
   }
 
   return tools;
