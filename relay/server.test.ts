@@ -39,6 +39,26 @@ describe("mapWebhookToTriggerVars", () => {
         merge_request: { iid: 3 },
       }),
     ).toBeNull();
+    expect(
+      mapWebhookToTriggerVars({
+        object_kind: "note",
+        user: { username: "kit-scaffolder" },
+        object_attributes: { id: 1, note: "agent reply" },
+        merge_request: { iid: 3 },
+      }),
+    ).toBeNull();
+  });
+
+  it("maps MR update with labels to KIT_AGENT_ROLE", () => {
+    const vars = mapWebhookToTriggerVars({
+      object_kind: "merge_request",
+      object_attributes: {
+        action: "update",
+        iid: 4,
+        labels: [{ title: "kit::spec" }, { title: "status::draft" }],
+      },
+    });
+    expect(vars?.KIT_AGENT_ROLE).toBe("scaffolder");
   });
 
   it("ignores unknown events", () => {

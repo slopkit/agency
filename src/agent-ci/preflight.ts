@@ -69,6 +69,7 @@ export function isBotUser(
   if (!user) return false;
   if (user.bot === true) return true;
   const name = user.username || "";
+  if (/^kit-[a-z0-9-]+$/i.test(name)) return true;
   return BOT_USERNAME.test(name);
 }
 

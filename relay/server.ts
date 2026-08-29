@@ -1,18 +1,21 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
+import { roleFromLabels } from "../src/agents/identities.ts";
 
 export type TriggerVars = Record<string, string>;
 
 const BOT_USERNAME = /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i;
 
 function isBotUsername(username: string | undefined): boolean {
-  return !!username && BOT_USERNAME.test(username);
+  return !!username &&
+    (BOT_USERNAME.test(username) || /^kit-[a-z0-9-]+$/i.test(username));
 }
 
 /**
  * Map a GitLab webhook payload to pipeline trigger variables.
  * Returns null when the event should be ignored.
+ * For note/MR events, KIT_AGENT_ROLE is filled later via enrichWithAgentRole.
  */
 export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
   if (!event || typeof event !== "object") return null;
@@ -34,13 +37,28 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
   if (objectKind === "merge_request") {
     const attrs = body.object_attributes as Record<string, unknown> | undefined;
     if (!attrs) return null;
-    return {
+    const labels = Array.isArray(attrs.labels)
+      ? (attrs.labels as Array<{ title?: string }>).map((l) => l.title || "")
+        .filter(Boolean)
+      : [];
+    // Also accept top-level labels array of strings if present
+    const labelNames = labels.length > 0
+      ? labels
+      : Array.isArray(body.labels)
+      ? (body.labels as Array<string | { title?: string }>).map((l) =>
+        typeof l === "string" ? l : l.title || ""
+      ).filter(Boolean)
+      : [];
+    const role = roleFromLabels(labelNames);
+    const vars: TriggerVars = {
       KIT_EVENT: "merge_request",
       KIT_ACTION: String(attrs.action ?? ""),
       KIT_MR_IID: String(attrs.iid ?? ""),
       KIT_IID: String(attrs.iid ?? ""),
       KIT_MESSAGE: `Sync MR !${attrs.iid} (${attrs.action})`,
     };
+    if (role) vars.KIT_AGENT_ROLE = role;
+    return vars;
   }
 
   if (objectKind === "note") {
@@ -78,6 +96,50 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
   }
 
   return null;
+}
+
+/** Fetch MR labels and set KIT_AGENT_ROLE; return null to skip the pipeline. */
+export async function enrichWithAgentRole(
+  variables: TriggerVars,
+  opts: {
+    gitlabUrl: string;
+    projectId: string;
+    token: string;
+  },
+): Promise<TriggerVars | null> {
+  if (variables.KIT_EVENT === "issue") return variables;
+  if (variables.KIT_EVENT !== "note" && variables.KIT_EVENT !== "merge_request") {
+    return variables;
+  }
+  if (variables.KIT_AGENT_ROLE) return variables;
+  const mrIid = variables.KIT_MR_IID || variables.KIT_IID;
+  if (!mrIid) return null;
+  if (!opts.token) return null;
+
+  const url =
+    `${opts.gitlabUrl}/api/v4/projects/${
+      encodeURIComponent(opts.projectId)
+    }/merge_requests/${mrIid}`;
+  const res = await fetch(url, {
+    headers: { "PRIVATE-TOKEN": opts.token, Accept: "application/json" },
+  });
+  if (!res.ok) {
+    console.error(
+      `relay: get MR !${mrIid} failed ${res.status} ${await res.text()}`,
+    );
+    return null;
+  }
+  const mr = await res.json() as { labels?: string[] };
+  const role = roleFromLabels(mr.labels ?? []);
+  if (!role) {
+    console.log(
+      `relay: no agent role for !${mrIid} labels=[${
+        (mr.labels ?? []).join(", ")
+      }]`,
+    );
+    return null;
+  }
+  return { ...variables, KIT_AGENT_ROLE: role };
 }
 
 /** Create a pipeline on the project that sent the webhook (group token). */
@@ -170,7 +232,7 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
       const raw = await readBody(req);
       const event = JSON.parse(raw);
       const kind = (event as { object_kind?: string })?.object_kind ?? "?";
-      const variables = mapWebhookToTriggerVars(event);
+      let variables = mapWebhookToTriggerVars(event);
       if (!variables) {
         console.log(`relay: ignore object_kind=${kind}`);
         res.writeHead(204).end();
@@ -190,9 +252,28 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
         return;
       }
 
+      if (apiToken && variables.KIT_EVENT !== "issue") {
+        variables = await enrichWithAgentRole(variables, {
+          gitlabUrl,
+          projectId,
+          token: apiToken,
+        });
+        if (!variables) {
+          res.writeHead(204).end();
+          return;
+        }
+      } else if (
+        variables.KIT_EVENT !== "issue" && !variables.KIT_AGENT_ROLE
+      ) {
+        // Trigger-token path without API: cannot resolve role from labels.
+        console.log("relay: skip agent event — no API token to resolve role");
+        res.writeHead(204).end();
+        return;
+      }
+
       const mode = apiToken ? "api" : triggerToken ? "trigger" : "none";
       console.log(
-        `relay: create pipeline project=${projectId} ref=${ref} mode=${mode} event=${variables.KIT_EVENT} action=${variables.KIT_ACTION || ""} iid=${variables.KIT_IID || ""}`,
+        `relay: create pipeline project=${projectId} ref=${ref} mode=${mode} event=${variables.KIT_EVENT} role=${variables.KIT_AGENT_ROLE || "-"} action=${variables.KIT_ACTION || ""} iid=${variables.KIT_IID || ""}`,
       );
 
       let upstream: Response;

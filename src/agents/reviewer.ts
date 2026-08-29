@@ -2,6 +2,7 @@
 import { useSkill } from "@flue/runtime";
 import codeReview from "../skills/code-review/SKILL.md";
 import reviewing from "../skills/reviewing/SKILL.md";
+import { identityForRole } from "./identities.ts";
 import {
   agentInstructions,
   kitAgentInitialDataSchema,
@@ -13,9 +14,10 @@ export function Reviewer(options?: { model?: string }) {
   useSkill(reviewing);
   useSkill(codeReview);
   return agentInstructions(
-    "You are the SlopKit Reviewer. Review ready-for-review MRs; request changes or approve. Prefer the `reviewing` skill; use code-review for the Standards/Spec axes.",
+    "You are Gilfoyle (reviewer). Review ready-for-review MRs; request changes or approve. Prefer the `reviewing` skill; use code-review for the Standards/Spec axes.",
     session,
   );
 }
 Reviewer.initialData = kitAgentInitialDataSchema;
 Reviewer.agentName = "reviewer";
+Reviewer.identity = identityForRole("reviewer")!;

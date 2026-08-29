@@ -20,6 +20,13 @@ async function main() {
   const agencyRoot = process.env.KIT_AGENCY_ROOT;
   if (!agencyRoot) throw new Error("KIT_AGENCY_ROOT required");
 
+  // Prefer per-agent PAT when CI injected KIT_TOKEN_<ROLE>.
+  const roleTokenVar = `KIT_TOKEN_${role.toUpperCase()}`;
+  const roleToken = process.env[roleTokenVar] || "";
+  if (roleToken) {
+    process.env.GITLAB_TOKEN = roleToken;
+  }
+
   const mode = process.env.KIT_AGENT_MODE || "agent";
   const projectId = process.env.CI_PROJECT_ID || "";
   if (!process.env.CI_MERGE_REQUEST_IID && process.env.KIT_MR_IID) {
@@ -30,12 +37,29 @@ async function main() {
     process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
   const apiUrl = process.env.CI_API_V4_URL ||
     `https://${process.env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
-  const baseMessage = process.env.KIT_MESSAGE ||
+  let baseMessage = process.env.KIT_MESSAGE ||
     `Run the ${role} agent for this merge request.`;
+  const noteBody = (process.env.KIT_NOTE_BODY || "").trim();
+  if (noteBody) {
+    baseMessage =
+      `${baseMessage}\n\n## Latest human note\n\n${noteBody}`;
+  }
   const currentJobId = process.env.CI_JOB_ID
     ? Number(process.env.CI_JOB_ID)
     : undefined;
   const root = process.env.CI_PROJECT_DIR || process.cwd();
+
+  // Commit authorship for GitLab commits API (when identity env is set).
+  if (!process.env.GIT_AUTHOR_NAME) {
+    const { identityForRole } = await import("../agents/identities.ts");
+    const id = identityForRole(role);
+    if (id) {
+      process.env.GIT_AUTHOR_NAME = id.name;
+      process.env.GIT_AUTHOR_EMAIL = id.email;
+      process.env.GIT_COMMITTER_NAME = id.name;
+      process.env.GIT_COMMITTER_EMAIL = id.email;
+    }
+  }
 
   if (mode === "split" && mrIid) {
     const marker = join(root, ".slopkit", "plans", `.kit-split-mr-${mrIid}`);

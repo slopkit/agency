@@ -1,7 +1,8 @@
 # Agent identities + specific webhook dispatch
 
 Date: 2026-08-29  
-Status: draft for review  
+Status: approved for implementation
+  
 Depends on: SlopKit Flue agency (merged)
 
 ## Problem

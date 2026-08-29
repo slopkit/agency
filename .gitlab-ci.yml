@@ -118,3 +118,19 @@ cleanup-projects:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: always
     - when: never
+
+# Manual: create/update kit-* users, avatars, group membership, PAT CI vars.
+kit:ensure-identities:
+  extends: .test_node
+  stage: maintenance
+  variables:
+    GITLAB_TOKEN: $GITLAB_TOKEN
+    GITLAB_HOST: gitlab.techtailors.net
+    KIT_IDENTITIES_GROUP: dev-agency
+  script:
+    - npm ci
+    - node --experimental-strip-types scripts/ensure-agent-identities.ts
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  allow_failure: true

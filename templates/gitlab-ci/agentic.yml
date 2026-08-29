@@ -88,9 +88,7 @@ variables:
 .kit_run_agent:
   extends: .kit_node
   stage: agent
-  # Postgres via discworld system tunnel (127.0.0.1:5432 → cluster).
-  # Preflight skips when this role already succeeded on the MR with no human
-  # status/kit label change since (stops push→agent loops). Re-runs get MR context.
+  # Prefers KIT_TOKEN_<ROLE> when present (agent-run). Group token remains fallback.
   script:
     - |
       ROLE="${KIT_AGENT_ROLE:?KIT_AGENT_ROLE required}"
@@ -116,18 +114,20 @@ kit:sync-webhook:
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/sync-pull.ts"
   rules:
-    # Relay prefers POST /pipeline (source=api) via group token; trigger token is fallback.
-    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_EVENT
+    # Issue webhooks only — agent note/MR pipelines must not run sync.
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_EVENT == "issue"
 
-# Note / MR webhooks (via relay) → pick role from labels → agent-run.
-kit:agent:dispatch:
+kit:ensure-agent-members:
   extends: .kit_node
-  stage: agent
+  stage: sync
   script:
-    - test -f "$KIT_AGENCY_ROOT/src/cli/agent-dispatch.ts"
-    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/agent-dispatch.ts"
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-agent-members.ts"
   rules:
-    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && ($KIT_EVENT == "note" || $KIT_EVENT == "merge_request")
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  allow_failure: true
 
 # After a kit::spec MR merges to the default branch, split into plans + draft MRs.
 kit:spec:split:
@@ -141,41 +141,59 @@ kit:spec:split:
 
 kit:agent:scaffolder:
   extends: .kit_run_agent
-  variables:
-    KIT_AGENT_ROLE: scaffolder
-    KIT_MESSAGE: "Refine the kit::spec work on this MR."
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::spec/
+      variables:
+        KIT_AGENT_ROLE: scaffolder
+        KIT_MESSAGE: "Refine the kit::spec work on this MR."
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_AGENT_ROLE == "scaffolder"
+      variables:
+        KIT_MESSAGE: "Refine the kit::spec work on this MR."
 
 kit:agent:planner:
   extends: .kit_run_agent
-  variables:
-    KIT_AGENT_ROLE: planner
-    KIT_MESSAGE: "Refine the plan on this draft MR."
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::(epic|task)/ && $CI_MERGE_REQUEST_LABELS =~ /status::draft/
+      variables:
+        KIT_AGENT_ROLE: planner
+        KIT_MESSAGE: "Refine the plan on this draft MR."
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_AGENT_ROLE == "planner"
+      variables:
+        KIT_MESSAGE: "Refine the plan on this draft MR."
 
 kit:agent:developer:
   extends: .kit_run_agent
-  variables:
-    KIT_AGENT_ROLE: developer
-    KIT_MESSAGE: "Implement the ready task on this MR."
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::task/ && $CI_MERGE_REQUEST_LABELS =~ /status::(ready|changes-requested|in-progress)/
+      variables:
+        KIT_AGENT_ROLE: developer
+        KIT_MESSAGE: "Implement the ready task on this MR."
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_AGENT_ROLE == "developer"
+      variables:
+        KIT_MESSAGE: "Implement the ready task on this MR."
 
 kit:agent:reviewer:
   extends: .kit_run_agent
-  variables:
-    KIT_AGENT_ROLE: reviewer
-    KIT_MESSAGE: "Review this MR at ready-for-review."
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /status::ready-for-review/
+      variables:
+        KIT_AGENT_ROLE: reviewer
+        KIT_MESSAGE: "Review this MR at ready-for-review."
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_AGENT_ROLE == "reviewer"
+      variables:
+        KIT_MESSAGE: "Review this MR at ready-for-review."
 
 kit:agent:tester:
   extends: .kit_run_agent
-  variables:
-    KIT_AGENT_ROLE: tester
-    KIT_MESSAGE: "Verify this MR against the plan; approve for deploy or request fixes."
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /status::(testing|approved)/
+      variables:
+        KIT_AGENT_ROLE: tester
+        KIT_MESSAGE: "Verify this MR against the plan; approve for deploy or request fixes."
+    - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_AGENT_ROLE == "tester"
+      variables:
+        KIT_MESSAGE: "Verify this MR against the plan; approve for deploy or request fixes."
     - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_EVENT == "preview_deployed"
+      variables:
+        KIT_AGENT_ROLE: tester
+        KIT_MESSAGE: "Verify this MR against the plan; approve for deploy or request fixes."

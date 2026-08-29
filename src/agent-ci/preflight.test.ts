@@ -22,6 +22,7 @@ describe("isBotUser", () => {
   it("detects GitLab bot flag and username patterns", () => {
     expect(isBotUser({ bot: true, username: "alice" })).toBe(true);
     expect(isBotUser({ username: "group_158_bot_abc" })).toBe(true);
+    expect(isBotUser({ username: "kit-scaffolder" })).toBe(true);
     expect(isBotUser({ username: "wsosnowski" })).toBe(false);
     expect(isBotUser(null)).toBe(false);
   });

@@ -172,19 +172,26 @@ export class GitLabClient {
       filePath: string;
       content?: string;
     }>;
+    authorName?: string;
+    authorEmail?: string;
   }): Promise<void> {
+    const payload: Record<string, unknown> = {
+      branch: input.branch,
+      commit_message: input.commitMessage,
+      actions: input.actions.map((a) => ({
+        action: a.action,
+        file_path: a.filePath,
+        content: a.content,
+      })),
+    };
+    const authorName = input.authorName || process.env.GIT_AUTHOR_NAME;
+    const authorEmail = input.authorEmail || process.env.GIT_AUTHOR_EMAIL;
+    if (authorName) payload.author_name = authorName;
+    if (authorEmail) payload.author_email = authorEmail;
     const res = await fetch(this.projectPath(`/repository/commits`), {
       method: "POST",
       headers: this.headers(true),
-      body: JSON.stringify({
-        branch: input.branch,
-        commit_message: input.commitMessage,
-        actions: input.actions.map((a) => ({
-          action: a.action,
-          file_path: a.filePath,
-          content: a.content,
-        })),
-      }),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) {
       throw new Error(

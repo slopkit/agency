@@ -1,0 +1,260 @@
+#!/usr/bin/env node
+/**
+ * Create/update kit-* GitLab users, avatars, group membership, and PAT CI vars.
+ *
+ * Env: GITLAB_TOKEN (admin), GITLAB_HOST, KIT_IDENTITIES_GROUP (default dev-agency)
+ * Flags: --dry-run  --rotate
+ */
+import { readFile } from "node:fs/promises";
+import { AGENT_IDENTITIES, type AgentIdentity } from "../src/agents/identities.ts";
+
+const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
+const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
+const TOKEN = process.env.GITLAB_TOKEN ||
+  process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
+const GROUP = process.env.KIT_IDENTITIES_GROUP || "dev-agency";
+const MAINTAINER = 40;
+const dryRun = process.argv.includes("--dry-run");
+const rotate = process.argv.includes("--rotate");
+
+function headers(json = false, multipart = false): Record<string, string> {
+  const h: Record<string, string> = {
+    "PRIVATE-TOKEN": TOKEN,
+    Accept: "application/json",
+  };
+  if (json && !multipart) h["Content-Type"] = "application/json";
+  return h;
+}
+
+async function api(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<{ status: number; json: unknown; text: string }> {
+  const res = await fetch(`${API}${path}`, {
+    method,
+    headers: headers(body !== undefined && !(body instanceof FormData)),
+    body: body instanceof FormData
+      ? body
+      : body !== undefined
+      ? JSON.stringify(body)
+      : undefined,
+  });
+  const text = await res.text();
+  let json: unknown = null;
+  if (text) {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      // non-JSON body
+    }
+  }
+  return { status: res.status, json, text };
+}
+
+async function findUserByUsername(
+  username: string,
+): Promise<{ id: number; username: string; name: string } | null> {
+  const { status, json } = await api(
+    "GET",
+    `/users?username=${encodeURIComponent(username)}`,
+  );
+  if (status !== 200 || !Array.isArray(json)) {
+    throw new Error(`list users ${username}: ${status}`);
+  }
+  const hit = json.find((u: { username?: string }) => u.username === username);
+  return hit
+    ? {
+      id: (hit as { id: number }).id,
+      username: (hit as { username: string }).username,
+      name: (hit as { name: string }).name,
+    }
+    : null;
+}
+
+function randomPassword(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return Buffer.from(bytes).toString("base64url");
+}
+
+async function ensureUser(
+  id: AgentIdentity,
+): Promise<{ id: number; created: boolean }> {
+  const existing = await findUserByUsername(id.username);
+  if (existing) {
+    if (!dryRun) {
+      await api("PUT", `/users/${existing.id}`, {
+        name: id.name,
+        email: id.email,
+        skip_reconfirmation: true,
+      });
+    }
+    console.log(`user ${id.username}: exists #${existing.id} → name=${id.name}`);
+    return { id: existing.id, created: false };
+  }
+  if (dryRun) {
+    console.log(`user ${id.username}: would create`);
+    return { id: 0, created: true };
+  }
+  const { status, json, text } = await api("POST", "/users", {
+    username: id.username,
+    name: id.name,
+    email: id.email,
+    password: randomPassword(),
+    skip_confirmation: true,
+    force_random_password: false,
+  });
+  if (status !== 201 || !json || typeof json !== "object") {
+    throw new Error(`create user ${id.username}: ${status} ${text}`);
+  }
+  const userId = (json as { id: number }).id;
+  console.log(`user ${id.username}: created #${userId}`);
+  return { id: userId, created: true };
+}
+
+async function ensureAvatar(userId: number, id: AgentIdentity): Promise<void> {
+  if (dryRun || !userId) {
+    console.log(`avatar ${id.username}: ${dryRun ? "would upload" : "skip"}`);
+    return;
+  }
+  const buf = await readFile(id.avatarPath);
+  const form = new FormData();
+  form.append(
+    "avatar",
+    new Blob([buf], { type: "image/png" }),
+    `${id.role}.png`,
+  );
+  const res = await fetch(`${API}/users/${userId}`, {
+    method: "PUT",
+    headers: headers(false, true),
+    body: form,
+  });
+  if (!res.ok) {
+    console.warn(
+      `avatar ${id.username}: upload failed ${res.status} ${await res.text()}`,
+    );
+    return;
+  }
+  console.log(`avatar ${id.username}: uploaded`);
+}
+
+async function ensureGroupMember(userId: number, username: string): Promise<void> {
+  if (dryRun || !userId) {
+    console.log(`group ${GROUP}: would add ${username}`);
+    return;
+  }
+  const enc = encodeURIComponent(GROUP);
+  const { status, text } = await api("POST", `/groups/${enc}/members`, {
+    user_id: userId,
+    access_level: MAINTAINER,
+  });
+  if (status === 201) {
+    console.log(`group ${GROUP}: added ${username} (maintainer)`);
+    return;
+  }
+  if (status === 409 || text.includes("already exists") || status === 400) {
+    // already a member — try access level update
+    const put = await api("PUT", `/groups/${enc}/members/${userId}`, {
+      access_level: MAINTAINER,
+    });
+    console.log(
+      `group ${GROUP}: ${username} already member (update ${put.status})`,
+    );
+    return;
+  }
+  throw new Error(`group member ${username}: ${status} ${text}`);
+}
+
+async function getGroupVar(key: string): Promise<string | null> {
+  const enc = encodeURIComponent(GROUP);
+  const { status, json } = await api(
+    "GET",
+    `/groups/${enc}/variables/${encodeURIComponent(key)}`,
+  );
+  if (status === 404) return null;
+  if (status !== 200 || !json || typeof json !== "object") {
+    throw new Error(`get var ${key}: ${status}`);
+  }
+  return (json as { value?: string }).value ?? null;
+}
+
+async function setGroupVar(key: string, value: string): Promise<void> {
+  const enc = encodeURIComponent(GROUP);
+  const existing = await getGroupVar(key);
+  const body = {
+    key,
+    value,
+    masked: true,
+    protected: true,
+    variable_type: "env_var",
+  };
+  if (dryRun) {
+    console.log(`var ${key}: would ${existing ? "update" : "create"}`);
+    return;
+  }
+  if (existing === null) {
+    const { status, text } = await api("POST", `/groups/${enc}/variables`, body);
+    if (status !== 201) throw new Error(`create var ${key}: ${status} ${text}`);
+    console.log(`var ${key}: created (masked/protected)`);
+  } else {
+    const { status, text } = await api(
+      "PUT",
+      `/groups/${enc}/variables/${encodeURIComponent(key)}`,
+      body,
+    );
+    if (status !== 200) throw new Error(`update var ${key}: ${status} ${text}`);
+    console.log(`var ${key}: updated (masked/protected)`);
+  }
+}
+
+async function ensurePat(
+  userId: number,
+  id: AgentIdentity,
+): Promise<void> {
+  const existing = dryRun ? null : await getGroupVar(id.tokenVar);
+  if (existing && !rotate) {
+    console.log(`pat ${id.username}: ${id.tokenVar} already set (use --rotate)`);
+    return;
+  }
+  if (dryRun || !userId) {
+    console.log(`pat ${id.username}: would create + set ${id.tokenVar}`);
+    return;
+  }
+  const expires = new Date();
+  expires.setFullYear(expires.getFullYear() + 1);
+  const { status, json, text } = await api(
+    "POST",
+    `/users/${userId}/personal_access_tokens`,
+    {
+      name: `kit-agency-${id.role}`,
+      scopes: ["api", "read_repository", "write_repository"],
+      expires_at: expires.toISOString().slice(0, 10),
+    },
+  );
+  if (status !== 201 || !json || typeof json !== "object") {
+    throw new Error(`create PAT ${id.username}: ${status} ${text}`);
+  }
+  const token = (json as { token?: string }).token;
+  if (!token) throw new Error(`create PAT ${id.username}: no token in response`);
+  await setGroupVar(id.tokenVar, token);
+}
+
+async function main() {
+  if (!TOKEN) throw new Error("GITLAB_TOKEN (admin) required");
+  console.log(
+    `ensure-agent-identities group=${GROUP} dryRun=${dryRun} rotate=${rotate}`,
+  );
+  for (const id of AGENT_IDENTITIES) {
+    console.log(`\n--- ${id.name} ---`);
+    const user = await ensureUser(id);
+    await ensureAvatar(user.id, id);
+    await ensureGroupMember(user.id, id.username);
+    await ensurePat(user.id, id);
+  }
+  console.log("\ndone");
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

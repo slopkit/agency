@@ -15,7 +15,11 @@ Prefer `GITLAB_TOKEN` / `GITLAB_GROUP_ACCESS_TOKEN` (group `api` scope) so one
 relay can create pipelines on any `dev-agency` child. Fallback:
 `PIPELINE_TRIGGER_TOKEN` (per-project trigger token).
 
-Bot notes are ignored so `mr_comment` does not loop.
+Bot notes and `kit-*` agent usernames are ignored so `mr_comment` does not loop.
+
+Relay sets `KIT_AGENT_ROLE` from MR labels (API fetch) so child CI runs
+`kit:agent:<role>` — not a generic dispatcher. Issue events only set
+`KIT_EVENT=issue` for sync.
 
 ## Local run
 

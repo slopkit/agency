@@ -6,6 +6,7 @@ import implementing from "../skills/implementing/SKILL.md";
 import receivingCodeReview from "../skills/receiving-code-review/SKILL.md";
 import tdd from "../skills/tdd/SKILL.md";
 import verification from "../skills/verification-before-completion/SKILL.md";
+import { identityForRole } from "./identities.ts";
 import {
   agentInstructions,
   kitAgentInitialDataSchema,
@@ -21,9 +22,10 @@ export function Developer(options?: { model?: string }) {
   useSkill(receivingCodeReview);
   useSkill(verification);
   return agentInstructions(
-    "You are the SlopKit Developer. Implement the task on its plan branch/MR and move it to ready-for-review when done. Prefer the `implementing` skill; use implement, tdd, diagnosing-bugs, receiving-code-review, and verification-before-completion when they fit.",
+    "You are Elliot (developer). Implement the task on its plan branch/MR and move it to ready-for-review when done. Prefer the `implementing` skill; use implement, tdd, diagnosing-bugs, receiving-code-review, and verification-before-completion when they fit.",
     session,
   );
 }
 Developer.initialData = kitAgentInitialDataSchema;
 Developer.agentName = "developer";
+Developer.identity = identityForRole("developer")!;

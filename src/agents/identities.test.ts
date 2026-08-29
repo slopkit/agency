@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import {
+  AGENT_IDENTITIES,
+  identityForRole,
+  isKitAgentUsername,
+  roleFromLabels,
+} from "./identities.ts";
+import { KIT, STATUS } from "../gitlab/labels.ts";
+
+describe("AGENT_IDENTITIES", () => {
+  it("includes the cast including debugger", () => {
+    expect(AGENT_IDENTITIES.map((i) => i.role)).toEqual([
+      "scaffolder",
+      "planner",
+      "developer",
+      "reviewer",
+      "tester",
+      "debugger",
+    ]);
+    expect(identityForRole("scaffolder")?.name).toBe("Richard (scaffolder)");
+    expect(identityForRole("scaffolder")?.username).toBe("kit-scaffolder");
+    expect(identityForRole("scaffolder")?.tokenVar).toBe("KIT_TOKEN_SCAFFOLDER");
+  });
+});
+
+describe("isKitAgentUsername", () => {
+  it("matches kit-* identities", () => {
+    expect(isKitAgentUsername("kit-scaffolder")).toBe(true);
+    expect(isKitAgentUsername("group_158_bot_x")).toBe(false);
+    expect(isKitAgentUsername("wsosnowski")).toBe(false);
+  });
+});
+
+describe("roleFromLabels", () => {
+  it("maps kit::spec to scaffolder", () => {
+    expect(roleFromLabels([KIT.spec, STATUS.draft])).toBe("scaffolder");
+    expect(roleFromLabels([KIT.spec, STATUS.ready])).toBe("scaffolder");
+  });
+
+  it("maps draft task to planner and ready task to developer", () => {
+    expect(roleFromLabels([KIT.task, STATUS.draft])).toBe("planner");
+    expect(roleFromLabels([KIT.task, STATUS.ready])).toBe("developer");
+  });
+
+  it("prefers reviewer/tester statuses", () => {
+    expect(roleFromLabels([KIT.task, STATUS.readyForReview])).toBe("reviewer");
+    expect(roleFromLabels([KIT.task, STATUS.testing])).toBe("tester");
+  });
+});
