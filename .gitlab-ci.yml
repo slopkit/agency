@@ -1,13 +1,16 @@
 # @slopkit/agency — package CI (Node 26)
 #
-# Runners here use the shell executor (`image:` is ignored). Provide Node 26 via
-# nix when `node` is missing; keep `image: node:26` for Docker executors.
+# Pin to the discworld shell runner (`nix` + `discworld`). `image:` is ignored
+# there; provide Node 26 via nix when `node` is not on PATH.
 
 stages:
   - test
   - maintenance
 
 .test_node:
+  tags:
+    - nix
+    - discworld
   image:
     name: node:26
     pull_policy: if-not-present
@@ -18,7 +21,7 @@ stages:
           echo "ERROR: node not found and nix unavailable (shell executor needs one of them)"
           exit 1
         fi
-        echo "Loading Node 26 via nix (shell executor; image ignored)"
+        echo "Loading Node 26 via nix (discworld shell executor)"
         export PATH="$(nix-build --no-out-link -E 'with import <nixpkgs> {}; nodejs_26')/bin:$PATH"
       fi
     - node -v
