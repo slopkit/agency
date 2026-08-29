@@ -108,7 +108,6 @@ kit:sync-push:
         node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/ensure-webhook.ts"
       fi
   rules:
-    - if: $CI_PIPELINE_SOURCE == "push"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
 kit:sync-webhook:

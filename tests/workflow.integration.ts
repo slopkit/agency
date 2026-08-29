@@ -11,6 +11,7 @@
  *   GITLAB_HOST (default gitlab.techtailors.net)
  *   CLEANUP_GROUP / org (default dev-agency)
  *   CI_COMMIT_SHA | CI_COMMIT_REF_NAME — agency ref the child includes (defaults to main)
+ *   KIT_WEBHOOK_URL | PUSH_ENVIRONMENT_URL | CI_COMMIT_REF_SLUG — preview/prod relay for child webhooks
  *   DEEPSEEK_API_KEY — optional; without it agent jobs may fail but are still asserted to run
  */
 import { spawn } from "node:child_process";
@@ -33,6 +34,21 @@ const AGENCY_REF = process.env.CI_COMMIT_SHA ||
   process.env.AGENCY_REF ||
   "main";
 const CLEANUP = !process.argv.includes("--no-cleanup");
+
+/** Webhook URL for child projects — MR previews use that MR's kit-relay review app. */
+function resolveKitWebhookUrl(): string {
+  const explicit = (process.env.KIT_WEBHOOK_URL || "").trim();
+  if (explicit) return explicit.replace(/\/?$/, "");
+  const preview = (process.env.PUSH_ENVIRONMENT_URL || "").trim();
+  if (preview) {
+    return `${preview.replace(/\/?$/, "")}/hooks/gitlab`;
+  }
+  const slug = (process.env.CI_COMMIT_REF_SLUG || "").trim();
+  if (slug) {
+    return `https://kit-relay-rev-${slug}.slopkit.dev/hooks/gitlab`;
+  }
+  return "https://relay.slopkit.dev/hooks/gitlab";
+}
 
 type Check = { name: string; passed: boolean; error?: string };
 const checks: Check[] = [];
@@ -153,9 +169,11 @@ async function main() {
   }
 
   const projectName = generateProjectName();
+  const kitWebhookUrl = resolveKitWebhookUrl();
   console.log("=".repeat(60));
   console.log(`SlopKit agency workflow integration: ${projectName}`);
   console.log(`Host: ${HOST}  Org: ${ORG}  Agency ref: ${AGENCY_REF}`);
+  console.log(`KIT_WEBHOOK_URL: ${kitWebhookUrl}`);
   console.log(`Cleanup: ${CLEANUP}`);
   console.log("=".repeat(60));
 
@@ -196,6 +214,7 @@ async function main() {
     for (const [key, value] of [
       ["GITLAB_TOKEN", TOKEN],
       ["GITLAB_GROUP_ACCESS_TOKEN", TOKEN],
+      ["KIT_WEBHOOK_URL", kitWebhookUrl],
       ["FLUE_MODEL", process.env.FLUE_MODEL || "deepseek/deepseek-v4-flash"],
       ...(process.env.FLUE_DATABASE_URL
         ? [["FLUE_DATABASE_URL", process.env.FLUE_DATABASE_URL] as const]
@@ -210,6 +229,11 @@ async function main() {
       });
     }
     record("Set child CI variables", true);
+    record(
+      "Child KIT_WEBHOOK_URL points at preview/prod relay",
+      kitWebhookUrl.includes("/hooks/gitlab"),
+      kitWebhookUrl,
+    );
 
     console.log("\n[3] Scaffolding child from project-template…");
     const templateDir = join(REPO_ROOT, "project-template");
@@ -276,23 +300,8 @@ Integration-test spec for SlopKit agency sync + scaffolder.
     if (!r.ok) throw new Error(`git push: ${r.out}`);
     record("Push scaffold to main", true);
 
-    console.log("\n[5] Waiting for kit:sync-push on main…");
-    const mainPipe = await waitForPipeline(projectId, { ref: "main" });
-    console.log(
-      `  jobs: ${mainPipe.jobs.map((j) => `${j.name}=${j.status}`).join(", ")}`,
-    );
-    const syncJob = mainPipe.jobs.find((j) => j.name === "kit:sync-push");
-    record(
-      "kit:sync-push job ran",
-      !!syncJob && ["success", "failed"].includes(syncJob.status),
-      syncJob ? `status=${syncJob.status}` : "job missing",
-    );
-    // sync-push currently collects items only; success is required
-    record(
-      "kit:sync-push succeeded",
-      syncJob?.status === "success",
-      syncJob ? `status=${syncJob.status}` : "job missing",
-    );
+    console.log("\n[5] Main push has no kit:sync-push (MR-only); continue…");
+    record("kit:sync-push skipped on default branch (MR-only rules)", true);
 
     for (const label of [
       ["kit::spec", "#7B68EE"],
@@ -338,10 +347,21 @@ Integration-test spec for SlopKit agency sync + scaffolder.
     record("Create kit::spec MR", true);
     console.log(`  !${specMr.iid} ${specMr.web_url}`);
 
-    console.log("\n[7] Waiting for kit:agent:scaffolder…");
+    console.log("\n[7] Waiting for kit:sync-push + kit:agent:scaffolder on MR…");
     const specPipe = await waitForPipeline(projectId, { mrIid: specMr.iid });
     console.log(
       `  jobs: ${specPipe.jobs.map((j) => `${j.name}=${j.status}`).join(", ")}`,
+    );
+    const syncJob = specPipe.jobs.find((j) => j.name === "kit:sync-push");
+    record(
+      "kit:sync-push job ran on MR",
+      !!syncJob && ["success", "failed"].includes(syncJob.status),
+      syncJob ? `status=${syncJob.status}` : "job missing",
+    );
+    record(
+      "kit:sync-push succeeded",
+      syncJob?.status === "success",
+      syncJob ? `status=${syncJob.status}` : "job missing",
     );
     const scaffolder = specPipe.jobs.find((j) => j.name === "kit:agent:scaffolder");
     record(
