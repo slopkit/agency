@@ -1,6 +1,11 @@
 # Dependencies
 node_modules/
 
+# devenv / direnv
+.devenv/
+.direnv/
+devenv.lock
+
 # IDE
 .idea/workspace.xml
 .idea/usage.statistics.xml
