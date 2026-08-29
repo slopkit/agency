@@ -1,6 +1,6 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { type KitFrontmatter, serializeFrontmatter } from './frontmatter.ts';
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { type KitFrontmatter, serializeFrontmatter } from "./frontmatter.ts";
 
 export type SyncPullFile = {
   relativePath: string;
@@ -30,11 +30,11 @@ export async function syncPull(
       { ...file.frontmatter, synced_at: new Date().toISOString() },
       file.body,
     );
-    await writeFile(path, content, 'utf8');
+    await writeFile(path, content, "utf8");
     written.push(path);
     if (file.notes !== undefined) {
-      const notesPath = join(dirname(path), 'notes.md');
-      await writeFile(notesPath, file.notes, 'utf8');
+      const notesPath = join(dirname(path), "notes.md");
+      await writeFile(notesPath, file.notes, "utf8");
       written.push(notesPath);
     }
   }

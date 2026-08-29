@@ -1,4 +1,4 @@
-import * as v from 'valibot';
+import * as v from "valibot";
 
 export const agentsSchema = v.object({
   scaffolder: v.optional(v.boolean(), true),

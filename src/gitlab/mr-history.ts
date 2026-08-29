@@ -1,7 +1,7 @@
-import { STATUS } from './labels.ts';
+import { STATUS } from "./labels.ts";
 
 export type LabelEvent = {
-  action: 'add' | 'remove';
+  action: "add" | "remove";
   label: string;
   createdAt: string;
 };
@@ -18,17 +18,19 @@ export function countReviewTestRounds(events: LabelEvent[]): {
   rounds: number;
   windowStart: string | null;
 } {
-  const sorted = [...events].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const sorted = [...events].sort((a, b) =>
+    a.createdAt.localeCompare(b.createdAt)
+  );
   let windowStart: string | null = null;
   for (const event of sorted) {
-    if (event.action === 'add' && event.label === STATUS.blocked) {
+    if (event.action === "add" && event.label === STATUS.blocked) {
       windowStart = event.createdAt;
     }
   }
 
   let rounds = 0;
   for (const event of sorted) {
-    if (event.action !== 'add') continue;
+    if (event.action !== "add") continue;
     if (!ROUND_LABELS.has(event.label)) continue;
     if (windowStart !== null && event.createdAt < windowStart) continue;
     rounds++;

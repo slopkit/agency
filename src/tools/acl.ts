@@ -1,12 +1,17 @@
-import type { AgentRole } from '../gitlab/labels.ts';
-import type { ToolName } from './types.ts';
+import type { AgentRole } from "../gitlab/labels.ts";
+import type { ToolName } from "./types.ts";
 
 const ALLOWED: Record<AgentRole, readonly ToolName[]> = {
-  scaffolder: ['mr.comment', 'mr.setStatus', 'mr.openDraft', 'spec.splitToPlans'],
-  planner: ['mr.comment', 'mr.setStatus'],
-  developer: ['mr.comment', 'mr.setStatus', 'git.pushBranch'],
-  reviewer: ['mr.comment', 'mr.setStatus'],
-  tester: ['mr.comment', 'mr.setStatus'],
+  scaffolder: [
+    "mr.comment",
+    "mr.setStatus",
+    "mr.openDraft",
+    "spec.splitToPlans",
+  ],
+  planner: ["mr.comment", "mr.setStatus"],
+  developer: ["mr.comment", "mr.setStatus", "git.pushBranch"],
+  reviewer: ["mr.comment", "mr.setStatus"],
+  tester: ["mr.comment", "mr.setStatus"],
 };
 
 export function isToolAllowed(role: AgentRole, tool: ToolName): boolean {

@@ -1,143 +1,15 @@
-# GitLab Agency CI/CD Pipeline
-# This file references the gitlab-agency image for all workflow logic
-#
-# Required CI/CD Variables:
-#   - GITLAB_GROUP_ACCESS_TOKEN: GitLab access token with `api` scope for creating issues, labels, etc.
-#   - OPENCODE_API_KEY: API key for OpenCode (for AI features)
-#   - CLONE_SERVER_URL: URL of the repository clone service (e.g., http://clone-server:8080)
-#   - CLONE_SECRET: Authentication secret for the clone service
-#
-# Optional CI/CD Variables:
-#   - GITLAB_AGENCY_IMAGE: Override the Docker image
+# Child project CI — include the SlopKit agency agentic template from this repo
+# or from a published component path when available.
 
-stages:
-  - sync
-  - brainstorm
-  - epic
-  - epic-tasks
-  - task-plan
-  - task-exec
+include:
+  - project: "dev-agency/gitlab-agency"
+    ref: "main"
+    file: "/templates/gitlab-ci/agentic.yml"
+    inputs:
+      node_image: "node:26"
 
-variables:
-  GITLAB_AGENCY_IMAGE: 'registry.techtailors.net/dev-agency/gitlab-agency:latest'
-
-.default_config:
-  image:
-    name: ${GITLAB_AGENCY_IMAGE}
-    pull_policy: if-not-present
-  variables:
-    GITLAB_TOKEN: '${GITLAB_GROUP_ACCESS_TOKEN}'
-  before_script:
-    - git config --global user.email "agent@gitlab-agency.local"
-    - git config --global user.name "GitLab Agency Agent"
-    - |
-        if [ -n "$GITLAB_TOKEN" ]; then
-          REPO_URL=$(echo "$CI_REPOSITORY_URL" | sed -E 's|^[^@]*@(.*)|\1|')
-          git remote set-url origin "https://oauth2:${GITLAB_TOKEN}@${REPO_URL}"
-        fi
-    - |
-        if [ -n "$OPENCODE_API_KEY" ]; then
-          mkdir -p ~/.local/share/opencode
-          echo "{\"providers\":{\"opencode\":{\"apiKey\":\"$OPENCODE_API_KEY\"}}}" > ~/.local/share/opencode/auth.json
-        fi
-    - cd ${CI_PROJECT_DIR}
-  cache:
-    key: ${CI_COMMIT_REF_SLUG}
-    paths:
-      - deno.lock
-
-sync-files:
-  extends: [.default_config]
-  stage: sync
-  script:
-    - |
-        if [ -z "$GITLAB_TOKEN" ]; then
-          echo "WARNING: GITLAB_GROUP_ACCESS_TOKEN not configured. Skipping sync."
-          echo "To enable sync, configure GITLAB_GROUP_ACCESS_TOKEN in CI/CD variables."
-          exit 0
-        fi
-    - ${GITLAB_AGENCY_DIR}/scripts/sync.ts
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        - plans/**/*
-
-brainstorm:
-  extends: [.default_config]
-  stage: brainstorm
-  script:
-    - ${GITLAB_AGENCY_DIR}/scripts/brainstorm.ts
-  when: manual
-  artifacts:
-    paths:
-      - plans/brainstorm.md
-      - plans/summary.md
-      - artifacts/*.json
-    expire_in: 30 days
-
-epic-create:
-  extends: [.default_config]
-  stage: epic
-  script:
-    - ${GITLAB_AGENCY_DIR}/scripts/epic-create.ts --mr-iid $CI_MERGE_REQUEST_IID
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        - plans/**/EPIC-*.md
-
-epic-merge:
-  extends: [.default_config]
-  stage: epic
-  script:
-    - ${GITLAB_AGENCY_DIR}/scripts/epic-merge.ts --mr-iid $CI_MERGE_REQUEST_IID
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
-      changes:
-        - plans/**/EPIC-*.md
-  artifacts:
-    paths:
-      - plans/
-      - artifacts/*.json
-    expire_in: 30 days
-
-epic-create-tasks:
-  extends: [.default_config]
-  stage: epic-tasks
-  script:
-    - ${GITLAB_AGENCY_DIR}/scripts/epic-create-tasks.ts
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        - plans/**/EPIC-*.md
-  artifacts:
-    paths:
-      - plans/
-      - artifacts/*.json
-    expire_in: 30 days
-
-task-plan:
-  extends: [.default_config]
-  stage: task-plan
-  script:
-    - ${GITLAB_AGENCY_DIR}/scripts/task-plan.ts --mr-iid $CI_MERGE_REQUEST_IID
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^plan\/TASK-/
-  artifacts:
-    paths:
-      - plans/
-      - artifacts/*.json
-    expire_in: 30 days
-
-task-exec:
-  extends: [.default_config]
-  stage: task-exec
-  script:
-    - ${GITLAB_AGENCY_DIR}/scripts/task-exec.ts --mr-iid $CI_MERGE_REQUEST_IID
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^execute\/TASK-/
-  artifacts:
-    paths:
-      - plans/
-      - artifacts/*.json
-    expire_in: 30 days
+# Required CI/CD variables:
+#   DEEPSEEK_API_KEY (or provider key for FLUE_MODEL)
+#   GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN
+# Optional:
+#   FLUE_MODEL

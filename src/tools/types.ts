@@ -1,13 +1,13 @@
-import type { AgentRole, MrStatus } from '../gitlab/labels.ts';
-import type { GitLabClient } from '../gitlab/client.ts';
-import type { LabelEvent } from '../gitlab/mr-history.ts';
+import type { AgentRole, MrStatus } from "../gitlab/labels.ts";
+import type { GitLabClient } from "../gitlab/client.ts";
+import type { LabelEvent } from "../gitlab/mr-history.ts";
 
 export type ToolName =
-  | 'mr.comment'
-  | 'mr.setStatus'
-  | 'mr.openDraft'
-  | 'spec.splitToPlans'
-  | 'git.pushBranch';
+  | "mr.comment"
+  | "mr.setStatus"
+  | "mr.openDraft"
+  | "spec.splitToPlans"
+  | "git.pushBranch";
 
 export type ToolContext = {
   role: AgentRole;
@@ -27,20 +27,20 @@ export type ToolContext = {
 export class ToolNotAllowedError extends Error {
   constructor(role: AgentRole, tool: ToolName) {
     super(`Tool ${tool} is not allowed for role ${role}`);
-    this.name = 'ToolNotAllowedError';
+    this.name = "ToolNotAllowedError";
   }
 }
 
 export class InvalidTransitionError extends Error {
   constructor(role: AgentRole, from: MrStatus, to: MrStatus) {
     super(`Role ${role} cannot transition ${from} → ${to}`);
-    this.name = 'InvalidTransitionError';
+    this.name = "InvalidTransitionError";
   }
 }
 
 export class BudgetExceededError extends Error {
   constructor(rounds: number) {
     super(`Review/test round budget exceeded (${rounds} >= 5)`);
-    this.name = 'BudgetExceededError';
+    this.name = "BudgetExceededError";
   }
 }

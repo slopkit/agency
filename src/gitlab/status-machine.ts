@@ -1,11 +1,16 @@
-import { type AgentRole, ALL_AGENT_ROLES, type MrStatus, STATUS } from './labels.ts';
+import {
+  type AgentRole,
+  ALL_AGENT_ROLES,
+  type MrStatus,
+  STATUS,
+} from "./labels.ts";
 
 export type StatusSideEffect =
-  | 'ensure_draft'
-  | 'undraft'
-  | 'gitlab_request_changes'
-  | 'gitlab_approve'
-  | 'post_block_summary';
+  | "ensure_draft"
+  | "undraft"
+  | "gitlab_request_changes"
+  | "gitlab_approve"
+  | "post_block_summary";
 
 export type StatusTransition = {
   from: MrStatus;
@@ -29,67 +34,67 @@ const baseTransitions: StatusTransition[] = [
   {
     from: STATUS.draft,
     to: STATUS.ready,
-    roles: ['scaffolder', 'planner'],
-    sideEffects: ['ensure_draft'],
+    roles: ["scaffolder", "planner"],
+    sideEffects: ["ensure_draft"],
   },
   {
     from: STATUS.ready,
     to: STATUS.inProgress,
-    roles: ['developer'],
+    roles: ["developer"],
     sideEffects: [],
   },
   {
     from: STATUS.inProgress,
     to: STATUS.readyForReview,
-    roles: ['developer'],
-    sideEffects: ['undraft'],
+    roles: ["developer"],
+    sideEffects: ["undraft"],
   },
   {
     from: STATUS.readyForReview,
     to: STATUS.changesRequested,
-    roles: ['reviewer'],
-    sideEffects: ['gitlab_request_changes'],
+    roles: ["reviewer"],
+    sideEffects: ["gitlab_request_changes"],
   },
   {
     from: STATUS.readyForReview,
     to: STATUS.approved,
-    roles: ['reviewer'],
-    sideEffects: ['gitlab_approve'],
+    roles: ["reviewer"],
+    sideEffects: ["gitlab_approve"],
   },
   {
     from: STATUS.changesRequested,
     to: STATUS.inProgress,
-    roles: ['developer'],
+    roles: ["developer"],
     sideEffects: [],
   },
   {
     from: STATUS.changesRequested,
     to: STATUS.readyForReview,
-    roles: ['developer'],
-    sideEffects: ['undraft'],
+    roles: ["developer"],
+    sideEffects: ["undraft"],
   },
   {
     from: STATUS.approved,
     to: STATUS.testing,
-    roles: ['tester'],
+    roles: ["tester"],
     sideEffects: [],
   },
   {
     from: STATUS.approved,
     to: STATUS.deployApproved,
-    roles: ['tester'],
+    roles: ["tester"],
     sideEffects: [],
   },
   {
     from: STATUS.testing,
     to: STATUS.changesRequested,
-    roles: ['tester'],
+    roles: ["tester"],
     sideEffects: [],
   },
   {
     from: STATUS.testing,
     to: STATUS.deployApproved,
-    roles: ['tester'],
+    roles: ["tester"],
     sideEffects: [],
   },
 ];
@@ -98,7 +103,7 @@ const blockTransitions: StatusTransition[] = NON_BLOCKED.map((from) => ({
   from,
   to: STATUS.blocked,
   roles: ALL_AGENT_ROLES,
-  sideEffects: ['post_block_summary'] as const,
+  sideEffects: ["post_block_summary"] as const,
 }));
 
 export const STATUS_TRANSITIONS: readonly StatusTransition[] = [
@@ -106,7 +111,11 @@ export const STATUS_TRANSITIONS: readonly StatusTransition[] = [
   ...blockTransitions,
 ];
 
-export function canTransition(role: AgentRole, from: MrStatus, to: MrStatus): boolean {
+export function canTransition(
+  role: AgentRole,
+  from: MrStatus,
+  to: MrStatus,
+): boolean {
   return STATUS_TRANSITIONS.some(
     (t) => t.from === from && t.to === to && t.roles.includes(role),
   );
@@ -116,11 +125,19 @@ export function transitionsForRole(role: AgentRole): StatusTransition[] {
   return STATUS_TRANSITIONS.filter((t) => t.roles.includes(role));
 }
 
-export function transitionsFrom(role: AgentRole, from: MrStatus): StatusTransition[] {
-  return STATUS_TRANSITIONS.filter((t) => t.from === from && t.roles.includes(role));
+export function transitionsFrom(
+  role: AgentRole,
+  from: MrStatus,
+): StatusTransition[] {
+  return STATUS_TRANSITIONS.filter((t) =>
+    t.from === from && t.roles.includes(role)
+  );
 }
 
-export function sideEffectsFor(from: MrStatus, to: MrStatus): readonly StatusSideEffect[] {
+export function sideEffectsFor(
+  from: MrStatus,
+  to: MrStatus,
+): readonly StatusSideEffect[] {
   const edge = STATUS_TRANSITIONS.find((t) => t.from === from && t.to === to);
   return edge?.sideEffects ?? [];
 }

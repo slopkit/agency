@@ -12,16 +12,10 @@
     "types": ["node"]
   },
   "include": [
-    "src/index.ts",
-    "src/config/**/*.ts",
-    "src/agents/**/*.ts",
-    "src/gitlab/**/*.ts",
-    "src/tools/**/*.ts",
-    "src/sync/**/*.ts",
-    "src/cli/**/*.ts",
-    "src/skills-shim.d.ts",
+    "src/**/*.ts",
+    "relay/**/*.ts",
     "flue.config.ts",
     "vitest.config.ts"
   ],
-  "exclude": ["node_modules", "dist", "src/agent.ts", "src/agent/**", "src/mod.ts", "src/mod.test.ts"]
+  "exclude": ["node_modules", "dist"]
 }

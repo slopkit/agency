@@ -34,14 +34,10 @@ Use `GLAB_NO_PROMPT=1 glab ci status --live` to monitor CI pipeline status in re
 GITLAB_HOST=gitlab.techtailors.net
 ```
 
-## Integration Tests
+## Package CI
 
-The integration test uses `GITLAB_GROUP_ACCESS_TOKEN` CI variable. This token must be configured in
-GitLab CI/CD settings with sufficient permissions to:
-
-- Create projects in the `dev-agency` group
-- Create branches and merge requests
-- Push code to repositories
+Agency package checks run on Node 26 (`npm ci`, `npm run check:types`, `npm test`). Child projects
+include `templates/gitlab-ci/agentic.yml` and need `GITLAB_TOKEN` plus a model provider key.
 
 ---
 

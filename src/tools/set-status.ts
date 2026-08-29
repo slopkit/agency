@@ -1,13 +1,26 @@
-import { defineTool } from '@flue/runtime';
-import * as v from 'valibot';
-import { type AgentRole, type MrStatus, parseMrStatus, STATUS } from '../gitlab/labels.ts';
-import { canTransition, sideEffectsFor, transitionsForRole } from '../gitlab/status-machine.ts';
+import { defineTool } from "@flue/runtime";
+import * as v from "valibot";
+import {
+  type AgentRole,
+  type MrStatus,
+  parseMrStatus,
+  STATUS,
+} from "../gitlab/labels.ts";
+import {
+  canTransition,
+  sideEffectsFor,
+  transitionsForRole,
+} from "../gitlab/status-machine.ts";
 import {
   countReviewTestRounds,
   MAX_REVIEW_TEST_ROUNDS,
   shouldBlockForBudget,
-} from '../gitlab/mr-history.ts';
-import { BudgetExceededError, InvalidTransitionError, type ToolContext } from './types.ts';
+} from "../gitlab/mr-history.ts";
+import {
+  BudgetExceededError,
+  InvalidTransitionError,
+  type ToolContext,
+} from "./types.ts";
 
 const ROUND_STARTING: ReadonlySet<MrStatus> = new Set([
   STATUS.readyForReview,
@@ -19,14 +32,16 @@ const ROUND_STARTING: ReadonlySet<MrStatus> = new Set([
 
 function describeTransitions(role: AgentRole): string {
   const lines = transitionsForRole(role).map((t) => {
-    const effects = t.sideEffects.length ? ` [side effects: ${t.sideEffects.join(', ')}]` : '';
+    const effects = t.sideEffects.length
+      ? ` [side effects: ${t.sideEffects.join(", ")}]`
+      : "";
     return `- ${t.from} → ${t.to}${effects}`;
   });
   return [
     `Update this merge request status. You may only use these transitions:`,
     ...lines,
     `Passing any other target is rejected. Draft/undraft and GitLab approve/request-changes are applied automatically as side effects — do not call separate tools for them.`,
-  ].join('\n');
+  ].join("\n");
 }
 
 function allowedTargets(role: AgentRole): MrStatus[] {
@@ -47,14 +62,14 @@ export function createSetStatusTool(role: AgentRole, ctx: ToolContext) {
   const toSchema = v.picklist(targets as [MrStatus, ...MrStatus[]]);
 
   return defineTool({
-    name: 'mr_set_status',
+    name: "mr_set_status",
     description: describeTransitions(role),
     input: v.object({ to: toSchema }),
     async run({ data }) {
       const labels = await ctx.getCurrentLabels();
       const from = parseMrStatus(labels);
       if (!from) {
-        throw new Error('MR has no recognizable status::* label');
+        throw new Error("MR has no recognizable status::* label");
       }
       const to = data.to as MrStatus;
       if (!canTransition(role, from, to)) {

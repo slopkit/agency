@@ -1,4 +1,4 @@
-export const DEFAULT_MODEL = 'deepseek/deepseek-v4-flash';
+export const DEFAULT_MODEL = "deepseek/deepseek-v4-flash";
 
 export type ModelResolveInput = {
   /** Optional per-agent override (wins last). */

@@ -1,0 +1,15 @@
+# Child project CI — include the SlopKit agency agentic template from this repo
+# or from a published component path when available.
+
+include:
+  - project: 'dev-agency/gitlab-agency'
+    ref: 'main'
+    file: '/templates/gitlab-ci/agentic.yml'
+    inputs:
+      node_image: 'node:26'
+
+# Required CI/CD variables:
+#   DEEPSEEK_API_KEY (or provider key for FLUE_MODEL)
+#   GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN
+# Optional:
+#   FLUE_MODEL

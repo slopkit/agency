@@ -1,31 +1,36 @@
 export const STATUS = {
-  draft: 'status::draft',
-  ready: 'status::ready',
-  inProgress: 'status::in-progress',
-  readyForReview: 'status::ready-for-review',
-  changesRequested: 'status::changes-requested',
-  approved: 'status::approved',
-  testing: 'status::testing',
-  deployApproved: 'status::deploy-approved',
-  blocked: 'status::blocked',
+  draft: "status::draft",
+  ready: "status::ready",
+  inProgress: "status::in-progress",
+  readyForReview: "status::ready-for-review",
+  changesRequested: "status::changes-requested",
+  approved: "status::approved",
+  testing: "status::testing",
+  deployApproved: "status::deploy-approved",
+  blocked: "status::blocked",
 } as const;
 
 export type MrStatus = (typeof STATUS)[keyof typeof STATUS];
 
 export const KIT = {
-  spec: 'kit::spec',
-  epic: 'kit::epic',
-  task: 'kit::task',
+  spec: "kit::spec",
+  epic: "kit::epic",
+  task: "kit::task",
 } as const;
 
-export type AgentRole = 'scaffolder' | 'planner' | 'developer' | 'reviewer' | 'tester';
+export type AgentRole =
+  | "scaffolder"
+  | "planner"
+  | "developer"
+  | "reviewer"
+  | "tester";
 
 export const ALL_AGENT_ROLES: readonly AgentRole[] = [
-  'scaffolder',
-  'planner',
-  'developer',
-  'reviewer',
-  'tester',
+  "scaffolder",
+  "planner",
+  "developer",
+  "reviewer",
+  "tester",
 ] as const;
 
 const STATUS_VALUES = new Set<string>(Object.values(STATUS));

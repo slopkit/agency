@@ -1,7 +1,7 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
-import { type KitFrontmatter, parseFrontmatter } from './frontmatter.ts';
-import { plansRoot, specsRoot } from './paths.ts';
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { type KitFrontmatter, parseFrontmatter } from "./frontmatter.ts";
+import { plansRoot, specsRoot } from "./paths.ts";
 
 export type SyncPushItem = {
   path: string;
@@ -27,7 +27,7 @@ async function walkMarkdownFiles(dir: string): Promise<string[]> {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
       out.push(...await walkMarkdownFiles(path));
-    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+    } else if (entry.isFile() && entry.name.endsWith(".md")) {
       out.push(path);
     }
   }
@@ -38,7 +38,9 @@ async function walkMarkdownFiles(dir: string): Promise<string[]> {
  * Collect .slopkit plan/spec markdown for fs → GitLab sync.
  * Does not call GitLab yet — returns items with gitlab_iid / mr_iid for callers.
  */
-export async function collectPushItems(projectRoot: string): Promise<SyncPushResult> {
+export async function collectPushItems(
+  projectRoot: string,
+): Promise<SyncPushResult> {
   const roots = [specsRoot(projectRoot), plansRoot(projectRoot)];
   const items: SyncPushItem[] = [];
   for (const root of roots) {
@@ -46,7 +48,7 @@ export async function collectPushItems(projectRoot: string): Promise<SyncPushRes
     for (const path of files) {
       const info = await stat(path);
       if (!info.isFile()) continue;
-      const md = await readFile(path, 'utf8');
+      const md = await readFile(path, "utf8");
       const { frontmatter, body } = parseFrontmatter(md);
       items.push({ path, frontmatter, body });
     }

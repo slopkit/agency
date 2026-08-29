@@ -1,15 +1,21 @@
-import { access } from 'node:fs/promises';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import * as v from 'valibot';
-import { getProjectModel } from './model.ts';
-import { type SlopkitConfig, type SlopkitConfigFile, slopkitConfigFileSchema } from './schema.ts';
+import { access } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import * as v from "valibot";
+import { getProjectModel } from "./model.ts";
+import {
+  type SlopkitConfig,
+  type SlopkitConfigFile,
+  slopkitConfigFileSchema,
+} from "./schema.ts";
 
-const CONFIG_CANDIDATES = ['config.ts', 'config.mjs', 'config.js'] as const;
+const CONFIG_CANDIDATES = ["config.ts", "config.mjs", "config.js"] as const;
 
 export type { SlopkitConfig, SlopkitConfigFile };
 
-export function defaultSlopkitConfig(): Omit<SlopkitConfig, 'model'> & { model?: string } {
+export function defaultSlopkitConfig(): Omit<SlopkitConfig, "model"> & {
+  model?: string;
+} {
   return {
     agents: {
       scaffolder: true,
@@ -33,7 +39,7 @@ async function fileExists(path: string): Promise<boolean> {
 }
 
 async function loadConfigModule(projectRoot: string): Promise<unknown | null> {
-  const dir = join(projectRoot, '.slopkit');
+  const dir = join(projectRoot, ".slopkit");
   for (const name of CONFIG_CANDIDATES) {
     const path = join(dir, name);
     if (!(await fileExists(path))) continue;
@@ -49,7 +55,9 @@ export async function loadSlopkitConfig(
 ): Promise<SlopkitConfig> {
   const defaults = defaultSlopkitConfig();
   const raw = await loadConfigModule(projectRoot);
-  const file: SlopkitConfigFile = raw == null ? {} : v.parse(slopkitConfigFileSchema, raw);
+  const file: SlopkitConfigFile = raw == null
+    ? {}
+    : v.parse(slopkitConfigFileSchema, raw);
 
   const agents = {
     ...defaults.agents,
@@ -68,7 +76,8 @@ export async function loadSlopkitConfig(
   return {
     model,
     agents,
-    previewEnvironments: file.previewEnvironments ?? defaults.previewEnvironments,
+    previewEnvironments: file.previewEnvironments ??
+      defaults.previewEnvironments,
     sync,
   };
 }
