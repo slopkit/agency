@@ -21,9 +21,9 @@ variables:
   KIT_AGENCY_PKG: '$[[ inputs.agency_package ]]'
   KIT_AGENCY_PROJECT: '$[[ inputs.agency_project ]]'
   KIT_AGENCY_REF: '$[[ inputs.agency_ref ]]'
+  DATABASE_URL: '${FLUE_DATABASE_URL}'
 
 .kit_node:
-  # Pin child kit jobs to discworld nix shell runner (faster than k8s node images).
   tags:
     - nix
     - discworld
@@ -31,7 +31,6 @@ variables:
     name: $[[ inputs.node_image ]]
     pull_policy: if-not-present
   before_script:
-    # Shell executors ignore `image:`; fall back to nixpkgs nodejs_26 when needed.
     - |
       if ! command -v node >/dev/null 2>&1; then
         if ! command -v nix >/dev/null 2>&1; then
@@ -45,6 +44,9 @@ variables:
       if [ -n "$GITLAB_TOKEN" ] || [ -n "$GITLAB_GROUP_ACCESS_TOKEN" ]; then
         export GITLAB_TOKEN="${GITLAB_TOKEN:-$GITLAB_GROUP_ACCESS_TOKEN}"
       fi
+      if [ -n "${FLUE_DATABASE_URL:-}" ]; then
+        export DATABASE_URL="$FLUE_DATABASE_URL"
+      fi
     - |
       HOST="${CI_SERVER_HOST:-gitlab.techtailors.net}"
       if [ -f package.json ] && grep -q "\"$KIT_AGENCY_PKG\"" package.json 2>/dev/null && [ -f package-lock.json ]; then
@@ -57,7 +59,6 @@ variables:
       else
         npm install "$KIT_AGENCY_PKG@$[[ inputs.agency_version ]]" @flue/cli@2.0.3 --no-save
       fi
-      echo "node_modules top-level:" && ls node_modules 2>/dev/null | head -40 || true
       if [ -d node_modules/@slopkit/agency ]; then
         export KIT_AGENCY_ROOT="$PWD/node_modules/@slopkit/agency"
       elif [ -d node_modules/gitlab-agency ]; then
@@ -72,16 +73,36 @@ variables:
         echo "ERROR: could not locate @slopkit/agency after npm install"
         exit 1
       fi
-      # Node refuses --experimental-strip-types under node_modules/; run from a copy.
       rm -rf "$CI_PROJECT_DIR/.kit-agency-run"
       cp -a "$KIT_AGENCY_ROOT" "$CI_PROJECT_DIR/.kit-agency-run"
       export KIT_AGENCY_ROOT="$CI_PROJECT_DIR/.kit-agency-run"
+      cp -f "$KIT_AGENCY_ROOT/flue.config.ts" "$CI_PROJECT_DIR/flue.config.ts"
+      cp -f "$KIT_AGENCY_ROOT/db.ts" "$CI_PROJECT_DIR/db.ts"
       echo "KIT_AGENCY_ROOT=$KIT_AGENCY_ROOT"
       test -f "$KIT_AGENCY_ROOT/src/cli/sync-push.ts"
   cache:
     key: ${CI_COMMIT_REF_SLUG}-kit
     paths:
       - node_modules/
+
+.kit_run_agent:
+  extends: .kit_node
+  stage: agent
+  # Agents need cluster DNS to reach Postgres (FLUE_DATABASE_URL). Discworld shell cannot.
+  tags:
+    - kubernetes
+  script:
+    - |
+      ROLE="${KIT_AGENT_ROLE:?KIT_AGENT_ROLE required}"
+      AGENT_FILE="$KIT_AGENCY_ROOT/src/agents/${ROLE}.ts"
+      test -f "$AGENT_FILE"
+      CONV_ID="kit-${CI_PROJECT_ID}-mr-${CI_MERGE_REQUEST_IID}-${ROLE}"
+      DATA=$(node -e "console.log(JSON.stringify({projectId:process.env.CI_PROJECT_ID||'',mrIid:Number(process.env.CI_MERGE_REQUEST_IID||0),role:process.env.KIT_AGENT_ROLE||''}))")
+      echo "flue conversation id=$CONV_ID"
+      npx flue run "$AGENT_FILE" \
+        --id "$CONV_ID" \
+        --data "$DATA" \
+        --message "${KIT_MESSAGE}"
 
 kit:sync-push:
   extends: .kit_node
@@ -101,42 +122,42 @@ kit:sync-webhook:
     - if: $CI_PIPELINE_SOURCE == "trigger" && $KIT_EVENT
 
 kit:agent:scaffolder:
-  extends: .kit_node
-  stage: agent
-  script:
-    - npx flue run "$KIT_AGENCY_ROOT/src/agents/scaffolder.ts" --message "${KIT_MESSAGE:-Refine the kit::spec work on this MR.}"
+  extends: .kit_run_agent
+  variables:
+    KIT_AGENT_ROLE: scaffolder
+    KIT_MESSAGE: "Refine the kit::spec work on this MR."
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::spec/
 
 kit:agent:planner:
-  extends: .kit_node
-  stage: agent
-  script:
-    - npx flue run "$KIT_AGENCY_ROOT/src/agents/planner.ts" --message "${KIT_MESSAGE:-Refine the plan on this draft MR.}"
+  extends: .kit_run_agent
+  variables:
+    KIT_AGENT_ROLE: planner
+    KIT_MESSAGE: "Refine the plan on this draft MR."
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::(epic|task)/ && $CI_MERGE_REQUEST_LABELS =~ /status::draft/
 
 kit:agent:developer:
-  extends: .kit_node
-  stage: agent
-  script:
-    - npx flue run "$KIT_AGENCY_ROOT/src/agents/developer.ts" --message "${KIT_MESSAGE:-Implement the ready task on this MR.}"
+  extends: .kit_run_agent
+  variables:
+    KIT_AGENT_ROLE: developer
+    KIT_MESSAGE: "Implement the ready task on this MR."
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /kit::task/ && $CI_MERGE_REQUEST_LABELS =~ /status::(ready|changes-requested|in-progress)/
 
 kit:agent:reviewer:
-  extends: .kit_node
-  stage: agent
-  script:
-    - npx flue run "$KIT_AGENCY_ROOT/src/agents/reviewer.ts" --message "${KIT_MESSAGE:-Review this MR at ready-for-review.}"
+  extends: .kit_run_agent
+  variables:
+    KIT_AGENT_ROLE: reviewer
+    KIT_MESSAGE: "Review this MR at ready-for-review."
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /status::ready-for-review/
 
 kit:agent:tester:
-  extends: .kit_node
-  stage: agent
-  script:
-    - npx flue run "$KIT_AGENCY_ROOT/src/agents/tester.ts" --message "${KIT_MESSAGE:-Verify this MR against the plan; approve for deploy or request fixes.}"
+  extends: .kit_run_agent
+  variables:
+    KIT_AGENT_ROLE: tester
+    KIT_MESSAGE: "Verify this MR against the plan; approve for deploy or request fixes."
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_LABELS =~ /status::(testing|approved)/
     - if: $CI_PIPELINE_SOURCE == "trigger" && $KIT_EVENT == "preview_deployed"

@@ -19,12 +19,15 @@
     "cleanup:projects": "node --experimental-strip-types scripts/cleanup-projects.ts"
   },
   "dependencies": {
+    "@flue/postgres": "^2.0.3",
     "@flue/runtime": "2.0.3",
+    "pg": "^8.23.0",
     "valibot": "^1.0.0"
   },
   "devDependencies": {
     "@flue/cli": "2.0.3",
     "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
     "typescript": "^5.8.0",
     "vitest": "^3.0.0"
   }

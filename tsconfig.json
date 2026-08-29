@@ -14,6 +14,7 @@
   "include": [
     "src/**/*.ts",
     "relay/**/*.ts",
+    "db.ts",
     "flue.config.ts",
     "vitest.config.ts"
   ],

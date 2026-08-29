@@ -88,6 +88,8 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 - Prefer hybrid sync: filesystem plans and GitLab issues/MRs (including conversation threads) stay in sync both ways; document the workflow in AGENTS.md
 - Prefer sync via both CI (push/MR) and webhooks (near-real-time note/description updates)
 - Prefer a single `.slopkit/` tree for all agentic project files (plans, issue/MR mirrors, agents, skills, AGENTS.md, config.ts), not scattered `plans/` / `src/agents` / `.agents` / root paths
+- Prefer SlopKit-owned `.slopkit/config.ts` that wraps Flue; do not expose `flue.config.ts` to child projects
+- Prefer Flue persisted agent session/state across work rounds on the same merge request
 
 ## Learned Workspace Facts
 
@@ -95,3 +97,5 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 - This project is migrating under the SlopKit umbrella/org; child customization root is `.slopkit/`
 - Redesign the agentic workflow around Flue primitives (skills/tools/AGENTS.md); plans/labels/MR shapes may change rather than a straight OpenCode port
 - Local Node 26 comes from devenv (`devenv.nix` / `devenv shell`)
+- Package and integration CI jobs pin to the discworld nix shell runner for faster execution
+- Agent session persistence is intended to use Postgres (db-operator / kubenix); wire DB access into child CI (e.g. dev-agency) without committing secrets

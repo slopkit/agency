@@ -1,10 +1,29 @@
-import { useModel, useSandbox, useTool } from "@flue/runtime";
+"use agent";
+import {
+  useAgentStart,
+  useInitialData,
+  useModel,
+  usePersistentState,
+  useSandbox,
+  useTool,
+} from "@flue/runtime";
 import { local } from "@flue/runtime/node";
+import * as v from "valibot";
 import { getProjectModel } from "../config/model.ts";
 import { createGitLabClient } from "../gitlab/client.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { createToolsForRole } from "../tools/create-tools.ts";
 import type { ToolContext } from "../tools/types.ts";
+
+export const kitAgentInitialDataSchema = v.object({
+  projectId: v.string(),
+  mrIid: v.number(),
+  role: v.string(),
+});
+
+export type KitAgentInitialData = v.InferOutput<
+  typeof kitAgentInitialDataSchema
+>;
 
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
@@ -13,29 +32,65 @@ const SHARED_INSTRUCTIONS = `
 - Status changes are a state machine: one \`mr_set_status\` call also applies draft/undraft and review approve/request-changes side effects.
 - Review/test rounds are capped at 5 since the last \`status::blocked\` (counted from MR label history). On budget exhaustion, transition to blocked and stop.
 - Only a human can leave \`status::blocked\` by setting the next status.
+- Session state (round count, notes) persists across CI invocations on the same MR via Flue \`usePersistentState\` — do not re-ask for facts already recorded.
 `.trim();
 
+/**
+ * Mount model, sandbox (project checkout), tools, and durable MR session state.
+ * Conversation identity comes from \`flue run --id\` (stable per project+MR+role).
+ */
 export function mountAgentRuntime(
   role: AgentRole,
   options?: { model?: string },
-): void {
+) {
   useModel(getProjectModel({ agentModel: options?.model }));
+
+  const projectRoot = process.env.CI_PROJECT_DIR || process.cwd();
   useSandbox(
     local({
+      // Prefer the child checkout when agency sources are copied elsewhere.
+      cwd: projectRoot,
       env: {
         GITLAB_TOKEN: process.env.GITLAB_TOKEN ||
           process.env.GITLAB_GROUP_ACCESS_TOKEN || "",
         CI_PROJECT_ID: process.env.CI_PROJECT_ID || "",
         CI_MERGE_REQUEST_IID: process.env.CI_MERGE_REQUEST_IID || "",
         FLUE_MODEL: process.env.FLUE_MODEL || "",
+        FLUE_DATABASE_URL: process.env.FLUE_DATABASE_URL ||
+          process.env.DATABASE_URL || "",
+        CI_PROJECT_DIR: projectRoot,
       },
     }),
   );
+
+  const initial = useInitialData<KitAgentInitialData | undefined>();
+  const [round, setRound] = usePersistentState("round", 0);
+  const [notes, setNotes] = usePersistentState<string[]>("sessionNotes", []);
+  const [bootstrapped, setBootstrapped] = usePersistentState(
+    "bootstrapped",
+    false,
+  );
+
+  useAgentStart(async () => {
+    setRound((previous) => previous + 1);
+    if (!bootstrapped) {
+      const mr = initial?.mrIid ??
+        Number(process.env.CI_MERGE_REQUEST_IID || "0");
+      const project = initial?.projectId || process.env.CI_PROJECT_ID || "";
+      setNotes((previous) => [
+        ...previous,
+        `session start project=${project} mr=${mr} role=${role}`,
+      ]);
+      setBootstrapped(true);
+    }
+  });
 
   const ctx = toolContextFromEnv(role);
   for (const tool of createToolsForRole(role, ctx)) {
     useTool(tool);
   }
+
+  return { round, notes, setNotes };
 }
 
 export function toolContextFromEnv(role: AgentRole): ToolContext {
@@ -75,7 +130,6 @@ export function toolContextFromEnv(role: AgentRole): ToolContext {
         );
         return;
       }
-      // Label swap: remove other status::* then add target (side effects wired in later hardening)
       const labels = await (async () => {
         const url = `${apiUrl}/projects/${
           encodeURIComponent(projectId)
@@ -108,6 +162,16 @@ export function toolContextFromEnv(role: AgentRole): ToolContext {
   };
 }
 
-export function agentInstructions(roleBlurb: string): string {
-  return `${roleBlurb}\n\n${SHARED_INSTRUCTIONS}`;
+export function agentInstructions(
+  roleBlurb: string,
+  session?: { round: number; notes: string[] },
+): string {
+  const sessionBlock = session
+    ? `\n\n## Session (persisted)\n- Round: ${session.round}\n- Notes:\n${
+      session.notes.length
+        ? session.notes.map((n) => `  - ${n}`).join("\n")
+        : "  - (none yet)"
+    }`
+    : "";
+  return `${roleBlurb}\n\n${SHARED_INSTRUCTIONS}${sessionBlock}`;
 }

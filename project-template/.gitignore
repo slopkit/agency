@@ -1,3 +1,6 @@
 node_modules/
 .slopkit/notes/
+.slopkit/flue/
 .kit-agency-run/
+flue.config.ts
+db.ts

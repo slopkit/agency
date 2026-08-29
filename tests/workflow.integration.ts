@@ -197,6 +197,9 @@ async function main() {
       ["GITLAB_TOKEN", TOKEN],
       ["GITLAB_GROUP_ACCESS_TOKEN", TOKEN],
       ["FLUE_MODEL", process.env.FLUE_MODEL || "deepseek/deepseek-v4-flash"],
+      ...(process.env.FLUE_DATABASE_URL
+        ? [["FLUE_DATABASE_URL", process.env.FLUE_DATABASE_URL] as const]
+        : []),
       ...(process.env.DEEPSEEK_API_KEY
         ? [["DEEPSEEK_API_KEY", process.env.DEEPSEEK_API_KEY] as const]
         : []),
