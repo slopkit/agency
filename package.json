@@ -6,7 +6,8 @@
     "node": ">=26"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
   },
   "scripts": {
     "test": "vitest run",
