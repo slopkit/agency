@@ -134,3 +134,19 @@ Epic Creation -> Epic Planning -> Epic Merge -> Task Creation -> Task Planning -
 | `scripts/epic-merge.ts`  | Reads epic plan and creates task branches/MRs via CI |
 | `scripts/task-plan.ts`   | Runs agent to generate detailed task plan            |
 | `scripts/task-exec.ts`   | Runs agent to implement the task                     |
+
+## Learned User Preferences
+
+- Prefer agency-owned complexity: this repo publishes the CI template/component; child projects `include:` it and override locally
+- Prefer Flue (Node) for agents in GitLab CI over bespoke OpenCode/Handlebars templating and running
+- Default agent model is DeepSeek v4 flash (`deepseek/deepseek-v4-flash`), configurable per project via CI env vars
+- Prefer hybrid sync: filesystem plans and GitLab issues/MRs (including conversation threads) stay in sync both ways; document the workflow in AGENTS.md
+- Prefer sync via both CI (push/MR) and webhooks (near-real-time note/description updates)
+- Prefer a single `.slopkit/` tree for all agentic project files (plans, issue/MR mirrors, agents, skills, AGENTS.md, config.ts), not scattered `plans/` / `src/agents` / `.agents` / root paths
+
+## Learned Workspace Facts
+
+- Direction: migrate runtime to Node + Flue; agents use `local()` on the CI job checkout (no clone server)
+- This project is migrating under the SlopKit umbrella/org; child customization root is `.slopkit/`
+- Redesign the agentic workflow around Flue primitives (skills/tools/AGENTS.md); plans/labels/MR shapes may change rather than a straight OpenCode port
+- Local Node 26 comes from devenv (`devenv.nix` / `devenv shell`)
