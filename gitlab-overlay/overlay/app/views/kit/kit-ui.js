@@ -361,7 +361,56 @@
     root.appendChild(runs);
   }
 
+  function leaveDiffsLayout() {
+    var mrTabs = window.mrTabs;
+    if (!mrTabs) return;
+    mrTabs.currentTab = "kit-agents";
+    mrTabs.currentAction = "kit-agents";
+    if (mrTabs.resetViewContainer) mrTabs.resetViewContainer();
+    if (mrTabs.rapidDiffsApp && mrTabs.rapidDiffsApp.hide) {
+      mrTabs.rapidDiffsApp.hide();
+    }
+    if (mrTabs.rapidDiffsToggle) {
+      mrTabs.rapidDiffsToggle.classList.add("!gl-hidden");
+    }
+    if (mrTabs.eventHub && mrTabs.eventHub.$emit) {
+      mrTabs.eventHub.$emit("MergeRequestTabChange", "kit-agents");
+    }
+  }
+
+  function showAgentsTab(event) {
+    if (event) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    var panes = document.querySelectorAll("#diff-notes-app > .tab-pane");
+    for (var i = 0; i < panes.length; i++) {
+      panes[i].style.display = "none";
+      panes[i].classList.remove("active");
+    }
+    var tabs = document.querySelectorAll(".merge-request-tabs li");
+    for (var t = 0; t < tabs.length; t++) {
+      tabs[t].classList.remove("active");
+    }
+    var pane = document.getElementById("kit-agents");
+    if (pane) {
+      pane.style.display = "block";
+      pane.classList.add("active");
+    }
+    var tab = document.querySelector(".js-kit-agents-tab");
+    if (tab) tab.classList.add("active");
+    leaveDiffsLayout();
+    window.scrollTo(0, 0);
+  }
+
+  function bindAgentsTab() {
+    var link = document.querySelector(".js-kit-agents-tab-link");
+    if (!link) return;
+    link.addEventListener("click", showAgentsTab);
+  }
+
   function start() {
+    bindAgentsTab();
     var ctx = parsePage(location.pathname, projectIdFromPage());
     var design = document.getElementById("js-kit-design-approval");
     if (design) mountDesign(design, ctx);

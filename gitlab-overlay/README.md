@@ -9,7 +9,10 @@ container that copies GitLab's `app/views` and then this tree on top.
 | `projects/merge_requests/reports_tab` | Agents tab |
 | `projects/merge_requests/reports_tab_pane` | notes + `kit:agent:*` job traces |
 
-Do not use `tab_link_for :reports`. CE has no `reports_project_merge_request_path`.
+Do not use `tab_link_for :reports`, `data-toggle: tabvue`, or `data-action: reports`.
+CE has no `reports_project_merge_request_path`, and GitLab's tab JS lazy-loads the
+Reports Vue app for that action (Firefox then errors on `file:///`). The Agents
+tab is a hash link; `kit-ui.js` shows `#kit-agents` itself.
 
 ## Apply
 

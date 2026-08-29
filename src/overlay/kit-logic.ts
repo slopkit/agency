@@ -103,3 +103,28 @@ export function humanActions(status: MrStatus | null): HumanAction[] {
   }
   return [];
 }
+
+/** GitLab's window.mrTabs after opening Changes. */
+export type MrTabsFacade = {
+  currentTab?: string;
+  currentAction?: string;
+  resetViewContainer?: () => void;
+  rapidDiffsApp?: { hide?: () => void };
+  rapidDiffsToggle?: { classList: { add: (name: string) => void } };
+  eventHub?: { $emit?: (event: string, action: string) => void };
+};
+
+const KIT_AGENTS_TAB = "kit-agents";
+
+/** Reset GitLab diffs chrome when switching to the kit Agents tab (mirrors tabvue). */
+export function leaveDiffsLayout(
+  mrTabs: MrTabsFacade | null | undefined,
+): void {
+  if (!mrTabs) return;
+  mrTabs.currentTab = KIT_AGENTS_TAB;
+  mrTabs.currentAction = KIT_AGENTS_TAB;
+  mrTabs.resetViewContainer?.();
+  mrTabs.rapidDiffsApp?.hide?.();
+  mrTabs.rapidDiffsToggle?.classList.add("!gl-hidden");
+  mrTabs.eventHub?.$emit?.("MergeRequestTabChange", KIT_AGENTS_TAB);
+}

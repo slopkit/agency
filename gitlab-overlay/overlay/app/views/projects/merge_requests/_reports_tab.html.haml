@@ -1,3 +1,7 @@
-= render "projects/merge_requests/tabs/tab", name: "reports", class: "reports-tab js-kit-reports-tab", testid: "kit-reports-tab" do
-  %a{ href: "#reports", data: { action: "reports", target: "#reports", toggle: "tabvue" } }
+-# Slot is reports_tab, but do not use data-action=reports or tabvue.
+-# GitLab merge_request_tabs.js lazy-loads ~/merge_requests/reports for that
+-# action; Vue Router then resolves against a file:/// dummy base (Firefox:
+-# "may not load or link to file:///").
+= render "projects/merge_requests/tabs/tab", name: "kit-agents", class: "kit-agents-tab js-kit-agents-tab", testid: "kit-agents-tab" do
+  %a.js-kit-agents-tab-link{ href: "#kit-agents" }
     Agents
