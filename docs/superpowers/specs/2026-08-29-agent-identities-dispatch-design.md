@@ -17,7 +17,7 @@ All agents also share one group token, so MR comments and commits look like one 
 - One GitLab user per agent identity: display name `Name (role)`, username `kit-<role>`, unique avatar, own PAT.
 - Identity metadata lives in the agent specification / shared registry.
 - Agency: manual job on the default branch to create/update users, avatars, group membership, and PAT CI variables.
-- Children: automatic job that adds those users as project members when CI runs.
+- Children: manual job that adds those users as project members on that project.
 - Sherlock (debugger) identity defined now; CI wiring deferred.
 
 ## Non-goals (this change)
@@ -85,7 +85,14 @@ Idempotent: re-runs refresh name/avatar/membership; do not recreate existing use
 
 **Job:** `kit:ensure-agent-members` in `templates/gitlab-ci/agentic.yml`.
 
-- Runs early on child pipelines that need agent access: `merge_request_event`, and `api`/`trigger` when `KIT_EVENT` or `KIT_AGENT_ROLE` is set.
+```yaml
+rules:
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    when: manual
+```
+
+Manual only — not auto on every child pipeline. Play it once per project (or after new identities appear).
+
 - Uses the shared group/project token (not per-agent PATs).
 - For each registry username that exists: add as **project** member at Maintainer if missing.
 - Idempotent. Does not create users or PATs (agency manual job owns that).
@@ -119,7 +126,7 @@ Issue events: set `KIT_EVENT=issue` only — no `KIT_AGENT_ROLE`.
   `($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_AGENT_ROLE == "<role>"`.
 - `kit:sync-webhook`:  
   `($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_EVENT == "issue"`.
-- Agent note/MR pipelines therefore run only the matching agent job (plus `kit:ensure-agent-members` if that job’s rules include those sources).
+- Agent note/MR pipelines therefore run only the matching agent job. Membership is a separate manual play.
 
 `agent-run` continues to check out `refs/merge-requests/:iid/head` for `api`/`trigger`, and folds `KIT_NOTE_BODY` into the agent message.
 
