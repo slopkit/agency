@@ -57,8 +57,23 @@ variables:
         npm install "$KIT_AGENCY_PKG@$[[ inputs.agency_version ]]" --no-save
       fi
       npm install @flue/cli@2.0.3 --no-save
-      export KIT_AGENCY_ROOT="$(node -e "console.log(require('path').dirname(require.resolve('@slopkit/agency/package.json')))")"
+      echo "node_modules top-level:" && ls node_modules 2>/dev/null | head -40 || true
+      if [ -d node_modules/@slopkit/agency ]; then
+        export KIT_AGENCY_ROOT="$PWD/node_modules/@slopkit/agency"
+      elif [ -d node_modules/gitlab-agency ]; then
+        export KIT_AGENCY_ROOT="$PWD/node_modules/gitlab-agency"
+      else
+        FOUND="$(find node_modules -maxdepth 4 -type f -path '*/src/cli/sync-push.ts' 2>/dev/null | head -1)"
+        if [ -n "$FOUND" ]; then
+          export KIT_AGENCY_ROOT="$(cd "$(dirname "$FOUND")/../.." && pwd)"
+        fi
+      fi
+      if [ -z "${KIT_AGENCY_ROOT:-}" ] || [ ! -d "$KIT_AGENCY_ROOT" ]; then
+        echo "ERROR: could not locate @slopkit/agency after npm install"
+        exit 1
+      fi
       echo "KIT_AGENCY_ROOT=$KIT_AGENCY_ROOT"
+      test -f "$KIT_AGENCY_ROOT/src/cli/sync-push.ts"
   cache:
     key: ${CI_COMMIT_REF_SLUG}-kit
     paths:
