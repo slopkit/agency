@@ -1,11 +1,22 @@
-# @slopkit/agency — package CI (Node 26)
+# @slopkit/agency — package CI (Node 26) + SlopKit Push deploy for kit-relay
 #
-# Pin to the discworld shell runner (`nix` + `discworld`). `image:` is ignored
-# there; provide Node 26 via nix when `node` is not on PATH.
+# Pin package jobs to the discworld shell runner (`nix` + `discworld`).
+# Deploy uses Push tags `[nix, k8s]` via `.push:deploy`.
+
+include:
+  - component: $CI_SERVER_FQDN/slopkit/push/deploy@main
+    inputs:
+      deploy_nix: deploy.nix
+      push_root_domain: slopkit.dev
 
 stages:
   - test
+  - deploy
   - maintenance
+
+variables:
+  # Child projects: point webhooks here (ensure-webhook / KIT_WEBHOOK_URL).
+  KIT_WEBHOOK_URL: https://relay.slopkit.dev/hooks/gitlab
 
 .test_node:
   tags:
@@ -66,6 +77,27 @@ test-integration:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_BRANCH
   needs: []
+
+deploy:kit-relay:
+  extends: .push:deploy
+  stage: deploy
+  needs:
+    - job: test-node
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  environment:
+    name: production
+    url: https://relay.slopkit.dev
+
+deploy_review:
+  extends: .push:review
+  needs:
+    - job: test-node
+      optional: true
+
+stop_review:
+  extends: .push:stop-review
 
 cleanup-projects:
   extends: .test_node

@@ -274,6 +274,54 @@ export class GitLabClient {
       console.warn(`unapprove !${mrIid}: ${res.status} ${await res.text()}`);
     }
   }
+
+  async listProjectHooks(): Promise<Array<{ id: number; url: string }>> {
+    const res = await fetch(this.projectPath(`/hooks?per_page=100`), {
+      headers: this.headers(),
+    });
+    if (!res.ok) {
+      throw new Error(`list hooks: ${res.status} ${await res.text()}`);
+    }
+    return await res.json() as Array<{ id: number; url: string }>;
+  }
+
+  async ensureProjectWebhook(input: {
+    url: string;
+    token?: string;
+  }): Promise<{ id: number; action: "created" | "updated" | "exists" }> {
+    const hooks = await this.listProjectHooks();
+    const existing = hooks.find((h) => h.url === input.url);
+    const body = {
+      url: input.url,
+      token: input.token,
+      push_events: false,
+      issues_events: true,
+      merge_requests_events: true,
+      note_events: true,
+      enable_ssl_verification: true,
+    };
+    if (existing) {
+      const res = await fetch(this.projectPath(`/hooks/${existing.id}`), {
+        method: "PUT",
+        headers: this.headers(true),
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        throw new Error(`update hook: ${res.status} ${await res.text()}`);
+      }
+      return { id: existing.id, action: "updated" };
+    }
+    const res = await fetch(this.projectPath(`/hooks`), {
+      method: "POST",
+      headers: this.headers(true),
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      throw new Error(`create hook: ${res.status} ${await res.text()}`);
+    }
+    const created = await res.json() as { id: number };
+    return { id: created.id, action: "created" };
+  }
 }
 
 export function createGitLabClient(config: GitLabClientConfig): GitLabClient {

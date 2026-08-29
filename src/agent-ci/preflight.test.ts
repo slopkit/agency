@@ -144,6 +144,25 @@ describe("decidePreflight", () => {
     }
   });
 
+  it("re-runs when human comments after prior success", () => {
+    const decision = decidePreflight({
+      ...base,
+      jobs: jobs([
+        { id: 1, status: "success", finished_at: "2026-01-02T10:00:00Z" },
+      ]),
+      notes: [{
+        id: 9,
+        body: "please go deeper on auth",
+        createdAt: "2026-01-03T12:00:00Z",
+        author: "alice",
+      }],
+    });
+    expect(decision.skip).toBe(false);
+    if (!decision.skip) {
+      expect(decision.message).toContain("please go deeper on auth");
+    }
+  });
+
   it("skips when a sibling job is already running", () => {
     const decision = decidePreflight({
       ...base,

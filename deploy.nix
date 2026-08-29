@@ -3,8 +3,8 @@
   app = {
     name = "kit-relay";
     type = "dockerfile";
-    # Split-horizon host (modules/common/local-dns.nix extraHosts).
-    domain = "kit.wito.dev";
+    # Public SlopKit host (Push rootDomain slopkit.dev).
+    domain = "relay.slopkit.dev";
     # GitLab must POST webhooks without Authelia.
     sso.enable = false;
 

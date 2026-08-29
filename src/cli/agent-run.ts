@@ -4,8 +4,9 @@
  *
  * Env:
  *   KIT_AGENT_ROLE, KIT_MESSAGE, KIT_AGENCY_ROOT, KIT_AGENT_MODE (optional: split)
- *   CI_PROJECT_ID, CI_MERGE_REQUEST_IID, CI_JOB_ID, CI_API_V4_URL / GITLAB_HOST
+ *   CI_PROJECT_ID, CI_MERGE_REQUEST_IID | KIT_MR_IID, CI_JOB_ID
  *   GITLAB_TOKEN | GITLAB_GROUP_ACCESS_TOKEN
+ *   CI_PIPELINE_SOURCE=trigger → checkout refs/merge-requests/:iid/head
  */
 import { access } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,6 +22,9 @@ async function main() {
 
   const mode = process.env.KIT_AGENT_MODE || "agent";
   const projectId = process.env.CI_PROJECT_ID || "";
+  if (!process.env.CI_MERGE_REQUEST_IID && process.env.KIT_MR_IID) {
+    process.env.CI_MERGE_REQUEST_IID = process.env.KIT_MR_IID;
+  }
   const mrIid = Number(process.env.CI_MERGE_REQUEST_IID || "0");
   const token = process.env.GITLAB_TOKEN ||
     process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
@@ -44,6 +48,14 @@ async function main() {
     }
   }
 
+  // Trigger pipelines land on the default branch — switch to the MR head.
+  if (
+    process.env.CI_PIPELINE_SOURCE === "trigger" && mrIid &&
+    mode !== "split"
+  ) {
+    await checkoutMrHead(mrIid, root);
+  }
+
   let message = baseMessage;
   if (token && projectId && mrIid && mode !== "split") {
     const decision = await gatherPreflightFromGitLab({
@@ -59,23 +71,19 @@ async function main() {
     message = decision.message;
     if (decision.priorSuccessAt) {
       console.log(
-        `re-run: prior success at ${decision.priorSuccessAt}; human label change detected`,
+        `re-run: prior success at ${decision.priorSuccessAt}; human activity detected`,
       );
     } else {
       console.log("preflight: first run for this role on this MR");
     }
   } else if (mode === "split" && token && projectId && mrIid) {
-    // Still attach MR context for the split prompt.
     const decision = await gatherPreflightFromGitLab({
       env: { apiUrl, token, projectId, mrIid },
       role,
       currentJobId: Number.isFinite(currentJobId) ? currentJobId : undefined,
       baseMessage,
     });
-    // Ignore skip — merge-triggered split must run once even after refine success.
-    message = decision.skip
-      ? baseMessage
-      : decision.message;
+    message = decision.skip ? baseMessage : decision.message;
     console.log("preflight: split mode (ignore prior scaffolder success latch)");
   } else if (!token || !projectId || !mrIid) {
     console.warn(
@@ -106,6 +114,24 @@ async function main() {
     message,
   ], root);
   process.exit(code);
+}
+
+function checkoutMrHead(mrIid: number, cwd: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ref = `refs/merge-requests/${mrIid}/head`;
+    const child = spawn(
+      "bash",
+      [
+        "-lc",
+        `git fetch origin "${ref}:kit-mr-${mrIid}" && git checkout "kit-mr-${mrIid}"`,
+      ],
+      { cwd, stdio: "inherit", env: process.env },
+    );
+    child.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`checkout MR !${mrIid} head failed (exit ${code})`));
+    });
+  });
 }
 
 function run(

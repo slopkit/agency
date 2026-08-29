@@ -142,6 +142,24 @@ export function humanLabelChangeAfter(
   return null;
 }
 
+/** Non-system note from a human after a timestamp (unlocks agent re-run). */
+export function humanNoteAfter(
+  notes: MrNote[],
+  afterIso: string,
+): MrNote | null {
+  const sorted = [...notes].sort((a, b) =>
+    a.createdAt.localeCompare(b.createdAt)
+  );
+  for (const note of sorted) {
+    if (note.system) continue;
+    if (note.createdAt <= afterIso) continue;
+    if (isBotUser({ username: note.author })) continue;
+    if (!(note.body || "").trim()) continue;
+    return note;
+  }
+  return null;
+}
+
 export function decidePreflight(input: PreflightInput): PreflightDecision {
   const prior = lastSuccessfulAgentJob(
     input.jobs,
@@ -155,22 +173,27 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
   );
 
   if (prior?.finished_at) {
-    const human = humanLabelChangeAfter(input.labelEvents, prior.finished_at);
-    if (!human) {
+    const humanLabel = humanLabelChangeAfter(
+      input.labelEvents,
+      prior.finished_at,
+    );
+    const humanNote = humanNoteAfter(input.notes, prior.finished_at);
+    if (!humanLabel && !humanNote) {
       return {
         skip: true,
         reason:
-          `kit:agent:${input.role} already succeeded at ${prior.finished_at} (job #${prior.id}); no human status/kit label change since — skipping to avoid a loop`,
+          `kit:agent:${input.role} already succeeded at ${prior.finished_at} (job #${prior.id}); no human status/kit label change or MR note since — skipping to avoid a loop`,
       };
     }
   }
 
   if (inflight) {
     const since = inflight.created_at || inflight.finished_at || "";
-    const human = since
+    const humanLabel = since
       ? humanLabelChangeAfter(input.labelEvents, since)
       : null;
-    if (!human) {
+    const humanNote = since ? humanNoteAfter(input.notes, since) : null;
+    if (!humanLabel && !humanNote) {
       return {
         skip: true,
         reason:
@@ -216,7 +239,7 @@ export function buildAgentMessage(args: {
     lines.push(
       `- Re-run: previous kit:agent:${args.role} succeeded at ${args.priorSuccessAt}` +
         (args.priorJobId ? ` (job #${args.priorJobId})` : "") +
-        ". A human changed status/kit labels since then — continue from that; do not redo discovery already reflected below.",
+        ". A human changed status/kit labels or commented since then — continue from that; do not redo discovery already reflected below.",
     );
   } else {
     lines.push("- First run for this role on this MR (no prior success).");

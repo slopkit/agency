@@ -2,7 +2,7 @@
   description = "@slopkit/agency — kit-relay deploy via slopkit/push";
 
   inputs = {
-    push.url = "git+https://gitlab.techtailors.net/slopkit/push?ref=latest";
+    push.url = "git+https://gitlab.techtailors.net/slopkit/push?ref=main";
     nixpkgs.follows = "push/nixpkgs";
   };
 

@@ -103,6 +103,10 @@ kit:sync-push:
   stage: sync
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/sync-push.ts"
+    - |
+      if [ -n "${KIT_WEBHOOK_URL:-}" ]; then
+        node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/ensure-webhook.ts"
+      fi
   rules:
     - if: $CI_PIPELINE_SOURCE == "push"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -114,6 +118,16 @@ kit:sync-webhook:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/sync-pull.ts"
   rules:
     - if: $CI_PIPELINE_SOURCE == "trigger" && $KIT_EVENT
+
+# Note / MR webhooks (via relay) → pick role from labels → agent-run.
+kit:agent:dispatch:
+  extends: .kit_node
+  stage: agent
+  script:
+    - test -f "$KIT_AGENCY_ROOT/src/cli/agent-dispatch.ts"
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/agent-dispatch.ts"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "trigger" && ($KIT_EVENT == "note" || $KIT_EVENT == "merge_request")
 
 # After a kit::spec MR merges to the default branch, split into plans + draft MRs.
 kit:spec:split:

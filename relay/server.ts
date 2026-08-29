@@ -1,59 +1,77 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer } from "node:http";
+import { pathToFileURL } from "node:url";
 
 export type TriggerVars = Record<string, string>;
+
+const BOT_USERNAME = /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i;
+
+function isBotUsername(username: string | undefined): boolean {
+  return !!username && BOT_USERNAME.test(username);
+}
 
 /**
  * Map a GitLab webhook payload to pipeline trigger variables.
  * Returns null when the event should be ignored.
  */
 export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
-  if (!event || typeof event !== 'object') return null;
+  if (!event || typeof event !== "object") return null;
   const body = event as Record<string, unknown>;
   const objectKind = body.object_kind;
+  const user = body.user as { username?: string } | undefined;
 
-  if (objectKind === 'issue') {
+  if (objectKind === "issue") {
     const attrs = body.object_attributes as Record<string, unknown> | undefined;
     if (!attrs) return null;
     return {
-      KIT_EVENT: 'issue',
-      KIT_ACTION: String(attrs.action ?? ''),
-      KIT_IID: String(attrs.iid ?? ''),
+      KIT_EVENT: "issue",
+      KIT_ACTION: String(attrs.action ?? ""),
+      KIT_IID: String(attrs.iid ?? ""),
       KIT_MESSAGE: `Sync issue #${attrs.iid} (${attrs.action})`,
     };
   }
 
-  if (objectKind === 'merge_request') {
+  if (objectKind === "merge_request") {
     const attrs = body.object_attributes as Record<string, unknown> | undefined;
     if (!attrs) return null;
     return {
-      KIT_EVENT: 'merge_request',
-      KIT_ACTION: String(attrs.action ?? ''),
-      KIT_MR_IID: String(attrs.iid ?? ''),
-      KIT_IID: String(attrs.iid ?? ''),
+      KIT_EVENT: "merge_request",
+      KIT_ACTION: String(attrs.action ?? ""),
+      KIT_MR_IID: String(attrs.iid ?? ""),
+      KIT_IID: String(attrs.iid ?? ""),
       KIT_MESSAGE: `Sync MR !${attrs.iid} (${attrs.action})`,
     };
   }
 
-  if (objectKind === 'note') {
+  if (objectKind === "note") {
+    // Agent mr_comment must not re-trigger itself.
+    if (isBotUsername(user?.username)) return null;
     const attrs = body.object_attributes as Record<string, unknown> | undefined;
     const mr = body.merge_request as Record<string, unknown> | undefined;
     const issue = body.issue as Record<string, unknown> | undefined;
     if (!attrs) return null;
+    if (attrs.system === true) return null;
+    const noteBody = String(attrs.note ?? attrs.description ?? "").slice(
+      0,
+      4000,
+    );
     if (mr) {
       return {
-        KIT_EVENT: 'note',
-        KIT_ACTION: 'note',
-        KIT_MR_IID: String(mr.iid ?? ''),
-        KIT_IID: String(mr.iid ?? ''),
-        KIT_MESSAGE: `MR note on !${mr.iid}`,
+        KIT_EVENT: "note",
+        KIT_ACTION: "note",
+        KIT_MR_IID: String(mr.iid ?? ""),
+        KIT_IID: String(mr.iid ?? ""),
+        KIT_NOTE_BODY: noteBody,
+        KIT_MESSAGE:
+          `Human commented on MR !${mr.iid}. Respond and continue.`,
       };
     }
     if (issue) {
       return {
-        KIT_EVENT: 'note',
-        KIT_ACTION: 'note',
-        KIT_IID: String(issue.iid ?? ''),
+        KIT_EVENT: "note",
+        KIT_ACTION: "note",
+        KIT_IID: String(issue.iid ?? ""),
+        KIT_NOTE_BODY: noteBody,
         KIT_MESSAGE: `Issue note on #${issue.iid}`,
       };
     }
@@ -62,6 +80,36 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
   return null;
 }
 
+/** Create a pipeline on the project that sent the webhook (group token). */
+export async function createProjectPipeline(opts: {
+  gitlabUrl: string;
+  projectId: string;
+  token: string;
+  ref: string;
+  variables: TriggerVars;
+}): Promise<Response> {
+  const url =
+    `${opts.gitlabUrl}/api/v4/projects/${
+      encodeURIComponent(opts.projectId)
+    }/pipeline`;
+  const variables = Object.entries(opts.variables).map(([key, value]) => ({
+    key,
+    value,
+  }));
+  return fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "PRIVATE-TOKEN": opts.token,
+    },
+    body: JSON.stringify({
+      ref: opts.ref,
+      variables,
+    }),
+  });
+}
+
+/** @deprecated Prefer createProjectPipeline with a group access token. */
 export async function triggerPipeline(opts: {
   gitlabUrl: string;
   projectId: string;
@@ -69,10 +117,13 @@ export async function triggerPipeline(opts: {
   ref: string;
   variables: TriggerVars;
 }): Promise<Response> {
-  const url = `${opts.gitlabUrl}/api/v4/projects/${encodeURIComponent(opts.projectId)}/trigger/pipeline`;
+  const url =
+    `${opts.gitlabUrl}/api/v4/projects/${
+      encodeURIComponent(opts.projectId)
+    }/trigger/pipeline`;
   return fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       token: opts.token,
       ref: opts.ref,
@@ -84,16 +135,35 @@ export async function triggerPipeline(opts: {
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on('data', (c) => chunks.push(c));
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
   });
+}
+
+export function projectFromWebhook(event: unknown): {
+  id: string;
+  defaultBranch: string;
+} | null {
+  if (!event || typeof event !== "object") return null;
+  const project = (event as Record<string, unknown>).project as
+    | { id?: number | string; default_branch?: string }
+    | undefined;
+  if (!project?.id) return null;
+  return {
+    id: String(project.id),
+    defaultBranch: project.default_branch || "main",
+  };
 }
 
 export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
   return async (req: IncomingMessage, res: ServerResponse) => {
-    if (req.method !== 'POST' || req.url !== '/hooks/gitlab') {
-      res.writeHead(404).end('not found');
+    if (req.method === "GET" && (req.url === "/health" || req.url === "/")) {
+      res.writeHead(200, { "Content-Type": "text/plain" }).end("ok");
+      return;
+    }
+    if (req.method !== "POST" || req.url !== "/hooks/gitlab") {
+      res.writeHead(404).end("not found");
       return;
     }
     try {
@@ -104,32 +174,56 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
         res.writeHead(204).end();
         return;
       }
-      const gitlabUrl = env.GITLAB_URL || `https://${env.GITLAB_HOST || 'gitlab.techtailors.net'}`;
-      const projectId = env.GITLAB_PROJECT_ID || '';
-      const token = env.PIPELINE_TRIGGER_TOKEN || '';
-      const ref = env.KIT_TRIGGER_REF || 'main';
-      if (!projectId || !token) {
-        res.writeHead(500).end('GITLAB_PROJECT_ID and PIPELINE_TRIGGER_TOKEN required');
+      const gitlabUrl = env.GITLAB_URL ||
+        `https://${env.GITLAB_HOST || "gitlab.techtailors.net"}`;
+      const fromHook = projectFromWebhook(event);
+      const projectId = fromHook?.id || env.GITLAB_PROJECT_ID || "";
+      const ref = fromHook?.defaultBranch || env.KIT_TRIGGER_REF || "main";
+      const apiToken = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+      const triggerToken = env.PIPELINE_TRIGGER_TOKEN || "";
+
+      if (!projectId) {
+        res.writeHead(500).end("project id missing from webhook");
         return;
       }
-      const upstream = await triggerPipeline({
-        gitlabUrl,
-        projectId,
-        token,
-        ref,
-        variables,
-      });
+
+      let upstream: Response;
+      if (apiToken) {
+        upstream = await createProjectPipeline({
+          gitlabUrl,
+          projectId,
+          token: apiToken,
+          ref,
+          variables,
+        });
+      } else if (triggerToken) {
+        upstream = await triggerPipeline({
+          gitlabUrl,
+          projectId,
+          token: triggerToken,
+          ref,
+          variables,
+        });
+      } else {
+        res.writeHead(500).end(
+          "GITLAB_TOKEN (preferred) or PIPELINE_TRIGGER_TOKEN required",
+        );
+        return;
+      }
       const text = await upstream.text();
-      res.writeHead(upstream.status, { 'Content-Type': 'application/json' }).end(text);
+      res.writeHead(upstream.status, { "Content-Type": "application/json" })
+        .end(text);
     } catch (error) {
-      res.writeHead(400).end(error instanceof Error ? error.message : String(error));
+      res.writeHead(400).end(
+        error instanceof Error ? error.message : String(error),
+      );
     }
   };
 }
 
-import { pathToFileURL } from 'node:url';
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (
+  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href
+) {
   const port = Number(process.env.PORT || 8787);
   createServer(createRelayHandler()).listen(port, () => {
     console.log(`slopkit webhook relay on :${port}`);
