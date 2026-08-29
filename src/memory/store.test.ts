@@ -1,0 +1,80 @@
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import {
+  memoryList,
+  memoryRead,
+  memorySearch,
+  memoryWrite,
+} from "./store.ts";
+
+async function fixture() {
+  const dir = await mkdtemp(join(tmpdir(), "kit-mem-"));
+  await mkdir(join(dir, "shared"), { recursive: true });
+  await mkdir(join(dir, "roles/developer"), { recursive: true });
+  await writeFile(join(dir, "shared/index.md"), "# shared\n");
+  await writeFile(join(dir, "roles/developer/index.md"), "# role\n");
+  await writeFile(join(dir, "roles/developer/notes.md"), "alpha beta\n");
+  return {
+    dir,
+    project: {
+      id: 1,
+      pathWithNamespace: "g/m",
+      httpUrlToRepo: "https://example/g/m.git",
+      defaultBranch: "main",
+    },
+    branch: "main",
+  };
+}
+
+describe("memory store", () => {
+  it("reads and lists under scope", async () => {
+    const repo = await fixture();
+    expect(
+      await memoryRead(repo, { scope: "shared", role: "developer" }),
+    ).toContain("shared");
+    const listed = await memoryList(repo, {
+      scope: "role",
+      role: "developer",
+    });
+    expect(listed).toContain("roles/developer/notes.md");
+  });
+
+  it("writes then commits via injected push", async () => {
+    const repo = await fixture();
+    const commitAndPush = vi.fn(async () => {});
+    const out = await memoryWrite(repo, {
+      scope: "role",
+      role: "developer",
+      path: "new.md",
+      content: "hi",
+      token: "t",
+      commitAndPush,
+    });
+    expect(out.path).toBe("roles/developer/new.md");
+    expect(
+      await memoryRead(repo, {
+        scope: "role",
+        role: "developer",
+        path: "new.md",
+      }),
+    ).toBe("hi");
+    expect(commitAndPush).toHaveBeenCalled();
+  });
+
+  it("searches via rg adapter", async () => {
+    const repo = await fixture();
+    const hits = await memorySearch(repo, {
+      scope: "both",
+      role: "developer",
+      query: "alpha",
+      runRg: async () => "roles/developer/notes.md:1:alpha beta",
+    });
+    expect(hits[0]).toEqual({
+      path: "roles/developer/notes.md",
+      line: 1,
+      text: "alpha beta",
+    });
+  });
+});
