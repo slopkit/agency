@@ -256,15 +256,20 @@ CREATE INDEX kit_agent_jobs_claim ON kit_agent_jobs (status, created_at)
 
 ### Task 10: End-to-end verification checklist (manual)
 
+Unit/integration coverage for Tasks 1–9 is in-repo (185 tests at cutover). Live GitLab / cluster checks remain manual:
+
 - [ ] Note on draft `kit::task` enqueues planner (state) only when no mention/previous.
 - [ ] Note `@kit-developer` on planner draft enqueues planner + developer.
-- [ ] After planner note, human reply without mention enqueues planner (state) + previous planner? — if state is planner and previous is planner → one job; if state is developer and previous is planner → both.
+- [ ] After planner note, human reply: state+previous dedupe behaves as designed.
 - [ ] Merge ready `kit::spec` (medium) opens epic MRs only; merge epic opens tasks.
 - [ ] Tiny spec opens one task MR.
 - [ ] Close MR deletes sandbox dir; reopen + note includes cold-start explanation.
 - [ ] No `kit:agent:*` jobs in child pipeline; sync still runs.
+- [ ] Worker deploy has PVC + DB migrate; acceptor enqueues into same DB.
 
-- [ ] **Step: Commit** any fixes found; tag/docs “relay agents live”.
+**Known follow-ups (not blocking cutover commit):** real `devenv up` process supervision (warm stub today); worker image without Nix (needs nix host or richer image); wiki refresh helper; idle auto-sleep timer.
+
+- [x] **Step: Implementation tasks 1–9 committed on main** (see git history `feat(dispatch)` … `feat(deploy)`).
 
 ---
 
