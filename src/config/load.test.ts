@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadSlopkitConfig } from "./load.ts";
+import {
+  loadSlopkitConfig,
+  shouldIncludeProjectDevenv,
+} from "./load.ts";
 import { DEFAULT_MODEL } from "./model.ts";
 
 describe("loadSlopkitConfig", () => {
@@ -13,6 +16,7 @@ describe("loadSlopkitConfig", () => {
     expect(cfg.agents.scaffolder).toBe(true);
     expect(cfg.previewEnvironments).toBe(false);
     expect(cfg.sync).toEqual({ onPush: true, onWebhook: true });
+    expect(cfg.agentDevenv).toEqual({ includeProject: true });
   });
 
   it("lets FLUE_MODEL override hardcoded default when no file model", async () => {
@@ -46,5 +50,71 @@ describe("loadSlopkitConfig", () => {
     const cfg = await loadSlopkitConfig(root, {});
     expect(cfg.model).toBe("from-file");
     expect(cfg.previewEnvironments).toBe(true);
+  });
+
+  it("loads agentDevenv includeProject and per-role overrides", async () => {
+    const root = await mkdtemp(join(tmpdir(), "slopkit-"));
+    await mkdir(join(root, ".slopkit"), { recursive: true });
+    await writeFile(
+      join(root, ".slopkit", "config.mjs"),
+      `export default {
+  agentDevenv: {
+    includeProject: false,
+    roles: { developer: { includeProject: true } },
+  },
+};
+`,
+      "utf8",
+    );
+    const cfg = await loadSlopkitConfig(root, {});
+    expect(cfg.agentDevenv.includeProject).toBe(false);
+    expect(cfg.agentDevenv.roles?.developer?.includeProject).toBe(true);
+  });
+});
+
+describe("shouldIncludeProjectDevenv", () => {
+  it("defaults to true when agentDevenv is unset-shaped", () => {
+    expect(
+      shouldIncludeProjectDevenv({ includeProject: true }, "developer"),
+    ).toBe(true);
+  });
+
+  it("honors global includeProject false", () => {
+    expect(
+      shouldIncludeProjectDevenv({ includeProject: false }, "planner"),
+    ).toBe(false);
+  });
+
+  it("lets per-role override win over global", () => {
+    expect(
+      shouldIncludeProjectDevenv(
+        {
+          includeProject: true,
+          roles: { developer: { includeProject: false } },
+        },
+        "developer",
+      ),
+    ).toBe(false);
+    expect(
+      shouldIncludeProjectDevenv(
+        {
+          includeProject: false,
+          roles: { developer: { includeProject: true } },
+        },
+        "developer",
+      ),
+    ).toBe(true);
+  });
+
+  it("falls back to global when role has no override", () => {
+    expect(
+      shouldIncludeProjectDevenv(
+        {
+          includeProject: false,
+          roles: { reviewer: { includeProject: true } },
+        },
+        "tester",
+      ),
+    ).toBe(false);
   });
 });

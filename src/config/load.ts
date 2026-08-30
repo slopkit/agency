@@ -2,8 +2,10 @@ import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as v from "valibot";
+import type { AgentRole } from "../gitlab/labels.ts";
 import { getProjectModel } from "./model.ts";
 import {
+  type AgentDevenvConfig,
   type SlopkitConfig,
   type SlopkitConfigFile,
   slopkitConfigFileSchema,
@@ -11,7 +13,7 @@ import {
 
 const CONFIG_CANDIDATES = ["config.ts", "config.mjs", "config.js"] as const;
 
-export type { SlopkitConfig, SlopkitConfigFile };
+export type { AgentDevenvConfig, SlopkitConfig, SlopkitConfigFile };
 
 export function defaultSlopkitConfig(): Omit<SlopkitConfig, "model"> & {
   model?: string;
@@ -26,7 +28,18 @@ export function defaultSlopkitConfig(): Omit<SlopkitConfig, "model"> & {
     },
     previewEnvironments: false,
     sync: { onPush: true, onWebhook: true },
+    agentDevenv: { includeProject: true },
   };
+}
+
+/** Per-role override wins over global `includeProject` (default true). */
+export function shouldIncludeProjectDevenv(
+  agentDevenv: AgentDevenvConfig,
+  role: AgentRole,
+): boolean {
+  const roleOverride = agentDevenv.roles?.[role]?.includeProject;
+  if (roleOverride !== undefined) return roleOverride;
+  return agentDevenv.includeProject;
 }
 
 async function fileExists(path: string): Promise<boolean> {
@@ -68,6 +81,12 @@ export async function loadSlopkitConfig(
     ...file.sync,
   };
 
+  const agentDevenv: AgentDevenvConfig = {
+    includeProject: file.agentDevenv?.includeProject ??
+      defaults.agentDevenv.includeProject,
+    roles: file.agentDevenv?.roles,
+  };
+
   const model = getProjectModel({
     env,
     configModel: file.model,
@@ -79,5 +98,6 @@ export async function loadSlopkitConfig(
     previewEnvironments: file.previewEnvironments ??
       defaults.previewEnvironments,
     sync,
+    agentDevenv,
   };
 }

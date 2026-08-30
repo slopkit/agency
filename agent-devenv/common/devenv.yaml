@@ -1,0 +1,5 @@
+# Shared agency agent devenv inputs. Sandbox-generated devenv.yaml also
+# declares nixpkgs; this file is for standalone `devenv shell` in common/.
+inputs:
+  nixpkgs:
+    url: github:NixOS/nixpkgs/nixos-unstable
