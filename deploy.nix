@@ -11,6 +11,7 @@
     postgres.enable = false;
     storage.enable = false;
 
+    # Shared by acceptor (and any future components in this app).
     env = {
       PORT = "8787";
       GITLAB_HOST = "gitlab.techtailors.net";
@@ -18,6 +19,9 @@
       # Fall back to group GAT — often scoped to one group and 404s others.
       GITLAB_TOKEN = variables.RELAY_GITLAB_TOKEN or
         variables.GITLAB_GROUP_ACCESS_TOKEN;
+      # Postgres queue enqueue (same DB as Flue / workers).
+      FLUE_DATABASE_URL = variables.FLUE_DATABASE_URL;
+      DATABASE_URL = variables.FLUE_DATABASE_URL;
     };
 
     resources = {

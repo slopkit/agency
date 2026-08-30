@@ -1,7 +1,7 @@
 /**
  * In-memory warm-env tracking for devenv sandboxes.
  *
- * Full `devenv up` process supervision is deferred (deploy / Task 9).
+ * Full `devenv up` process supervision still TODO (needs Nix-capable worker).
  * This map is the acceptance surface: a second job for the same key sees
  * "already up" and skips devenv yaml regen / cold wake.
  */
