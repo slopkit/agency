@@ -1,4 +1,4 @@
-import { cp, copyFile, writeFile } from "node:fs/promises";
+import { cp, copyFile, lstat, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentRole } from "../gitlab/labels.ts";
 
@@ -53,6 +53,26 @@ secretspec:
 export const SANDBOX_DEVENV_NIX = `{ ... }: {\n  # Local overlay (sandbox-specific tweaks go here).\n}\n`;
 
 /**
+ * Flue skills resolve bare imports (e.g. `@flue/runtime/internal`) from
+ * process.cwd(). Symlink agency node_modules into the sandbox so ESM finds them.
+ */
+export async function ensureAgencyNodeModulesLink(
+  sandboxDir: string,
+  agencyRoot: string,
+): Promise<void> {
+  const linkPath = join(sandboxDir, "node_modules");
+  const target = join(agencyRoot, "node_modules");
+  try {
+    const st = await lstat(linkPath);
+    if (st.isSymbolicLink()) return;
+    await rm(linkPath, { recursive: true, force: true });
+  } catch {
+    // missing — create below
+  }
+  await symlink(target, linkPath, "dir");
+}
+
+/**
  * Materialize agency agent-devenv + secretspec into the sandbox so devenv 2.x
  * can use in-tree relative imports (no absolute paths / out-of-tree symlinks).
  */
@@ -83,4 +103,5 @@ export async function materializeSandboxDevenv(opts: {
     }),
     "utf8",
   );
+  await ensureAgencyNodeModulesLink(opts.sandboxDir, opts.agencyRoot);
 }

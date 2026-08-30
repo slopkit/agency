@@ -1,8 +1,7 @@
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, lstat, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { rm } from "node:fs/promises";
 import {
   buildDevenvImports,
   generateDevenvYaml,
@@ -108,6 +107,7 @@ describe("materializeSandboxDevenv", () => {
       join(agency, "agent-devenv", "common", "devenv.nix"),
       "{ ... }: { }\n",
     );
+    await mkdir(join(agency, "node_modules", "@flue"), { recursive: true });
     await mkdir(sandbox, { recursive: true });
 
     await materializeSandboxDevenv({
@@ -132,5 +132,8 @@ describe("materializeSandboxDevenv", () => {
         "utf8",
       ),
     ).toContain("{ ... }: { }");
+    expect((await lstat(join(sandbox, "node_modules"))).isSymbolicLink()).toBe(
+      true,
+    );
   });
 });

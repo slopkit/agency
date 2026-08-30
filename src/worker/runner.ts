@@ -5,7 +5,7 @@ import type { PreflightDecision } from "../agent-ci/preflight.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import type { Job } from "../queue/jobs.ts";
 import { consumeColdStartHint } from "../sandbox/cold-start.ts";
-import { materializeSandboxDevenv } from "../sandbox/devenv-gen.ts";
+import { materializeSandboxDevenv, ensureAgencyNodeModulesLink } from "../sandbox/devenv-gen.ts";
 import { ensureRepo, type EnsureRepoOptions } from "../sandbox/git.ts";
 import {
   ensureSandboxLayout,
@@ -199,6 +199,9 @@ export async function runClaimedJob(
       });
     }
 
+    // Always ensure agency node_modules is linked (skills resolve from cwd).
+    await ensureAgencyNodeModulesLink(sandboxDir, deps.agencyRoot);
+
     wakeSandbox(deps.warm, key, sandboxDir);
 
     let message = messageForSplitJob(
@@ -235,6 +238,9 @@ export async function runClaimedJob(
       CI_PROJECT_ID: job.projectId,
       CI_MERGE_REQUEST_IID: String(job.mrIid),
       CI_MERGE_REQUEST_ID: String(job.mrId),
+      // Child checkout — Flue local() sandbox + skill resolution cwd parent.
+      CI_PROJECT_DIR: join(sandboxDir, "repo"),
+      KIT_AGENCY_ROOT: deps.agencyRoot,
     };
 
     const code = await deps.runFlue({
