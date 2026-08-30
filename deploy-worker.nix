@@ -2,8 +2,8 @@
 # Kit agent workers — separate Push app so MR review apps keep acceptor-only
 # deploy.nix (preview clears app.domain but not component domains).
 #
-# Limitation: worker image is Node-only; devenv/Nix sandboxes need a host with
-# nix+devenv (e.g. discworld) or a future Nix-capable image. See relay/README.md.
+# Worker image: ghcr.io/cachix/devenv + Node 26 (see worker/Dockerfile).
+# Wire CACHIX_AUTH_TOKEN / CACHIX_CACHE for Nix binary cache substitution.
 {
   app = {
     name = "kit-agent-worker";
@@ -27,6 +27,7 @@
       GITLAB_HOST = "gitlab.techtailors.net";
       KIT_AGENCY_ROOT = "/opt/agency";
       KIT_AGENT_SANDBOX_ROOT = "/var/lib/kit-agent";
+      KIT_USE_DEVENV = "1";
       # Apply kit_agent_jobs schema on boot (idempotent).
       KIT_QUEUE_MIGRATE = "1";
 
@@ -49,6 +50,10 @@
 
       # SecretSpec provider for sandbox devenv (values from this K8s Secret).
       SECRETSPEC_PROVIDER = "env";
+
+      # Nix binary cache (optional — only set when group vars exist).
+      CACHIX_AUTH_TOKEN = variables.CACHIX_AUTH_TOKEN or "";
+      CACHIX_CACHE = variables.CACHIX_CACHE or "";
     };
 
     resources = {

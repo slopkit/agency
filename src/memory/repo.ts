@@ -139,12 +139,14 @@ export async function ensureMemoryRepo(opts: {
   cfg: MemoryGitlabConfig;
   role: AgentRole;
   projectRoot?: string;
+  /** Absolute checkout path (e.g. sandbox `wiki/`). Overrides projectRoot/.kit-memory. */
+  checkoutDir?: string;
   fetchFn?: typeof fetch;
   runGit?: RunGit;
 }): Promise<MemoryRepo> {
   const runGit = opts.runGit ?? defaultRunGit;
   const project = await ensureMemoryProject(opts.cfg, opts.fetchFn);
-  const dir = memoryCheckoutDir(opts.projectRoot);
+  const dir = opts.checkoutDir ?? memoryCheckoutDir(opts.projectRoot);
   const branch = project.defaultBranch || "main";
   const cloneUrl = oauthCloneUrl(project.httpUrlToRepo, opts.cfg.token);
 

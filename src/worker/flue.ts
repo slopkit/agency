@@ -1,3 +1,5 @@
+import { access } from "node:fs/promises";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 
 export type RunFlueOpts = {
@@ -16,7 +18,9 @@ export type SpawnFlue = (
   opts: { cwd?: string; env?: NodeJS.ProcessEnv },
 ) => Promise<number>;
 
-/** Default spawn: `npx flue run` with inherited stdio. */
+export type PathExists = (path: string) => Promise<boolean>;
+
+/** Default spawn with inherited stdio. */
 export function defaultSpawnFlue(
   cmd: string,
   args: string[],
@@ -32,15 +36,33 @@ export function defaultSpawnFlue(
   });
 }
 
+async function defaultPathExists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function wantDevenv(env?: NodeJS.ProcessEnv): boolean {
+  const raw = env?.KIT_USE_DEVENV ?? process.env.KIT_USE_DEVENV;
+  if (raw === undefined || raw === "") return true;
+  return raw !== "0" && raw.toLowerCase() !== "false";
+}
+
 /**
  * Invoke Flue for a role agent file.
- * Injectable `spawnFn` keeps unit tests off the real CLI.
+ * Prefers `devenv shell -- npx flue run …` when KIT_USE_DEVENV is on (default)
+ * and `devenv.yaml` exists in cwd; otherwise plain `npx`.
+ * Injectable `spawnFn` / `pathExists` keep unit tests off the real CLI.
  */
 export async function runFlue(
   opts: RunFlueOpts,
   spawnFn: SpawnFlue = defaultSpawnFlue,
+  pathExists: PathExists = defaultPathExists,
 ): Promise<number> {
-  const args = [
+  const flueArgs = [
     "flue",
     "run",
     opts.agentFile,
@@ -50,10 +72,25 @@ export async function runFlue(
     opts.message,
   ];
   if (opts.data !== undefined) {
-    args.push("--data", opts.data);
+    flueArgs.push("--data", opts.data);
   }
-  return spawnFn("npx", args, {
-    cwd: opts.cwd,
-    env: opts.env,
+
+  const cwd = opts.cwd;
+  const env = opts.env;
+  const devenvYaml = cwd ? join(cwd, "devenv.yaml") : "";
+  const useDevenv = Boolean(
+    cwd && wantDevenv(env) && (await pathExists(devenvYaml)),
+  );
+
+  if (useDevenv) {
+    return spawnFn("devenv", ["shell", "--", "npx", ...flueArgs], {
+      cwd,
+      env,
+    });
+  }
+
+  return spawnFn("npx", flueArgs, {
+    cwd,
+    env,
   });
 }

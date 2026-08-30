@@ -12,17 +12,19 @@ import {
   wipeMrSandboxes,
 } from "../sandbox/lifecycle.ts";
 import { sandboxLayout, sandboxRoot } from "../sandbox/paths.ts";
+import { refreshWikiView } from "../sandbox/wiki.ts";
 import type { RunFlueOpts } from "./flue.ts";
 import { messageForSplitJob } from "./split-message.ts";
 import {
   createWarmEnv,
   sandboxWarmKey,
+  sleepIdleSandboxes,
   sleepSandbox,
   wakeSandbox,
   type WarmEnv,
 } from "./warm.ts";
 
-export { createWarmEnv, sandboxWarmKey, sleepSandbox, wakeSandbox };
+export { createWarmEnv, sandboxWarmKey, sleepIdleSandboxes, sleepSandbox, wakeSandbox };
 export type { WarmEnv };
 export { buildSplitModeMessage, messageForSplitJob } from "./split-message.ts";
 
@@ -50,10 +52,15 @@ export type RunClaimedJobDeps = {
   ensureRepo?: typeof ensureRepo;
   consumeColdStartHint?: typeof consumeColdStartHint;
   generateDevenvYaml?: typeof generateDevenvYaml;
+  refreshWikiView?: typeof refreshWikiView;
+  /** Skip wiki refresh (tests). Default: refresh when token/group available. */
+  skipWikiRefresh?: boolean;
   /** Test hook: observe devenv yaml writes. */
   onDevenvYamlWritten?: (path: string) => void;
   /** Env passed to Flue (role token, etc.). */
   flueEnv?: NodeJS.ProcessEnv;
+  /** Logger for best-effort wiki failures. */
+  warn?: (message: string) => void;
 };
 
 async function pathExists(path: string): Promise<boolean> {
@@ -108,6 +115,8 @@ export async function runClaimedJob(
   const ensureGit = deps.ensureRepo ?? ensureRepo;
   const consumeHint = deps.consumeColdStartHint ?? consumeColdStartHint;
   const genYaml = deps.generateDevenvYaml ?? generateDevenvYaml;
+  const refreshWiki = deps.refreshWikiView ?? refreshWikiView;
+  const warn = deps.warn ?? ((msg: string) => console.warn(msg));
 
   if (job.mode === "wipe") {
     await wipe(job.projectId, job.mrIid, deps.sandboxBase);
@@ -115,6 +124,8 @@ export async function runClaimedJob(
     await deps.completeJob(job.id);
     return;
   }
+
+  const key = sandboxWarmKey(job.projectId, job.mrIid, job.role);
 
   try {
     const decision = await deps.preflight(job);
@@ -135,16 +146,39 @@ export async function runClaimedJob(
       await ensureGit(sandboxDir, deps.clone);
     }
 
-    const key = sandboxWarmKey(job.projectId, job.mrIid, job.role);
-    const wakeResult = wakeSandbox(deps.warm, key);
+    if (!deps.skipWikiRefresh) {
+      try {
+        const env = deps.flueEnv ?? process.env;
+        const token = env.GITLAB_TOKEN ||
+          env.GITLAB_GROUP_ACCESS_TOKEN ||
+          "";
+        const groupPath = env.KIT_MEMORY_GROUP || env.CI_PROJECT_NAMESPACE ||
+          "";
+        if (token && groupPath) {
+          await refreshWiki({
+            sandboxDir,
+            role: job.role as AgentRole,
+            token,
+            apiUrl: env.CI_API_V4_URL,
+            groupPath,
+            projectPath: env.KIT_MEMORY_PROJECT,
+          });
+        }
+      } catch (err) {
+        const text = err instanceof Error ? err.message : String(err);
+        warn(`wiki refresh failed (continuing): ${text}`);
+      }
+    }
+
     const { repo } = sandboxLayout(sandboxDir);
     const projectHasDevenv = await detectProjectDevenv(repo);
     const includeProject = deps.includeProjectDevenv ?? true;
-
-    // Warm acceptance: skip devenv regen when process already up.
-    // Still write yaml if missing (broken warm state).
+    const alreadyUp = deps.warm.isUp(key);
     const yamlMissing = !(await pathExists(join(sandboxDir, "devenv.yaml")));
-    if (wakeResult === "woke" || yamlMissing) {
+
+    // Write devenv.yaml before keep-alive spawn so `devenv shell` has imports.
+    // Warm acceptance: skip regen when process already up (unless yaml missing).
+    if (!alreadyUp || yamlMissing) {
       await ensureDevenvYamlIfNeeded({
         sandboxDir,
         agencyRoot: deps.agencyRoot,
@@ -156,6 +190,8 @@ export async function runClaimedJob(
         onWritten: deps.onDevenvYamlWritten,
       });
     }
+
+    wakeSandbox(deps.warm, key, sandboxDir);
 
     let message = messageForSplitJob(
       { mode: job.mode, mrIid: job.mrIid, message: decision.message },
@@ -201,6 +237,8 @@ export async function runClaimedJob(
       cwd: sandboxDir,
       env: flueEnv,
     });
+
+    deps.warm.touch(key);
 
     if (code === 0) {
       await deps.completeJob(job.id);

@@ -10,7 +10,10 @@ import {
   createWarmEnv,
   runClaimedJob,
   sandboxWarmKey,
+  sleepIdleSandboxes,
   sleepSandbox,
+  wakeSandbox,
+  type RunClaimedJobDeps,
 } from "./runner.ts";
 
 function sampleJob(overrides: Partial<Job> = {}): Job {
@@ -34,6 +37,22 @@ function sampleJob(overrides: Partial<Job> = {}): Job {
   };
 }
 
+function mockWarm(now?: () => number) {
+  const spawned: string[] = [];
+  const killed: number[] = [];
+  const warm = createWarmEnv({
+    spawnKeepAlive: (dir) => {
+      spawned.push(dir);
+      return { pid: 9000 + spawned.length };
+    },
+    killKeepAlive: (h) => {
+      killed.push(h.pid);
+    },
+    now,
+  });
+  return { warm, spawned, killed };
+}
+
 async function pathExists(path: string): Promise<boolean> {
   try {
     await access(path);
@@ -44,7 +63,7 @@ async function pathExists(path: string): Promise<boolean> {
 }
 
 describe("runFlue", () => {
-  it("invokes npx flue run with id and message", async () => {
+  it("invokes npx flue run when devenv is off", async () => {
     const spawnFn = vi.fn(async () => 0);
     const code = await runFlue(
       {
@@ -53,8 +72,10 @@ describe("runFlue", () => {
         message: "go",
         data: '{"role":"developer"}',
         cwd: "/sandbox",
+        env: { KIT_USE_DEVENV: "0" },
       },
       spawnFn,
+      async () => true,
     );
     expect(code).toBe(0);
     expect(spawnFn).toHaveBeenCalledWith(
@@ -73,28 +94,100 @@ describe("runFlue", () => {
       expect.objectContaining({ cwd: "/sandbox" }),
     );
   });
+
+  it("wraps with devenv shell when KIT_USE_DEVENV and devenv.yaml exist", async () => {
+    const spawnFn = vi.fn(async () => 0);
+    await runFlue(
+      {
+        agentFile: "/opt/agency/src/agents/developer.ts",
+        conversationId: "kit-mr-1-developer",
+        message: "go",
+        cwd: "/sandbox",
+        env: { KIT_USE_DEVENV: "1" },
+      },
+      spawnFn,
+      async (p) => p.endsWith("devenv.yaml"),
+    );
+    expect(spawnFn).toHaveBeenCalledWith(
+      "devenv",
+      [
+        "shell",
+        "--",
+        "npx",
+        "flue",
+        "run",
+        "/opt/agency/src/agents/developer.ts",
+        "--id",
+        "kit-mr-1-developer",
+        "--message",
+        "go",
+      ],
+      expect.objectContaining({ cwd: "/sandbox" }),
+    );
+  });
+
+  it("falls back to npx when devenv.yaml is missing", async () => {
+    const spawnFn = vi.fn(async () => 0);
+    await runFlue(
+      {
+        agentFile: "/a.ts",
+        conversationId: "id",
+        message: "m",
+        cwd: "/sandbox",
+      },
+      spawnFn,
+      async () => false,
+    );
+    expect(spawnFn).toHaveBeenCalledWith(
+      "npx",
+      expect.arrayContaining(["flue", "run"]),
+      expect.any(Object),
+    );
+  });
 });
 
 describe("warm env", () => {
-  it("wake is a no-op when already up; sleep clears", () => {
-    const warm = createWarmEnv();
+  it("wake spawns keep-alive; second wake is no-op; sleep kills", () => {
+    const { warm, spawned, killed } = mockWarm();
     const key = sandboxWarmKey("42", 7, "developer");
     expect(warm.isUp(key)).toBe(false);
-    warm.markUp(key);
+    expect(wakeSandbox(warm, key, "/sbx/dev")).toBe("woke");
+    expect(spawned).toEqual(["/sbx/dev"]);
     expect(warm.isUp(key)).toBe(true);
+    expect(wakeSandbox(warm, key, "/sbx/dev")).toBe("already-up");
+    expect(spawned).toHaveLength(1);
     sleepSandbox(warm, key);
+    expect(killed).toEqual([9001]);
     expect(warm.isUp(key)).toBe(false);
   });
 
-  it("clearMr drops all roles under the MR", () => {
-    const warm = createWarmEnv();
-    warm.markUp(sandboxWarmKey("42", 7, "developer"));
-    warm.markUp(sandboxWarmKey("42", 7, "reviewer"));
-    warm.markUp(sandboxWarmKey("42", 8, "developer"));
+  it("clearMr kills keep-alives under the MR", () => {
+    const { warm, killed } = mockWarm();
+    warm.markUp(sandboxWarmKey("42", 7, "developer"), "/a");
+    warm.markUp(sandboxWarmKey("42", 7, "reviewer"), "/b");
+    warm.markUp(sandboxWarmKey("42", 8, "developer"), "/c");
     warm.clearMr("42", 7);
     expect(warm.isUp(sandboxWarmKey("42", 7, "developer"))).toBe(false);
     expect(warm.isUp(sandboxWarmKey("42", 7, "reviewer"))).toBe(false);
     expect(warm.isUp(sandboxWarmKey("42", 8, "developer"))).toBe(true);
+    expect(killed).toHaveLength(2);
+  });
+
+  it("idleKeys + sleepIdleSandboxes sleep only stale entries", () => {
+    let t = 1_000_000;
+    const { warm, killed } = mockWarm(() => t);
+    warm.markUp("a/1/developer", "/a");
+    t += 1000;
+    warm.markUp("a/1/reviewer", "/b");
+    t += 1000;
+    warm.touch("a/1/reviewer");
+    // developer lastUsed=1000000, reviewer=1002000; now=1002000
+    // idleMs=1500 → developer idle
+    const slept = sleepIdleSandboxes(warm, 1500);
+    expect(slept).toEqual(["a/1/developer"]);
+    expect(warm.isUp("a/1/developer")).toBe(false);
+    expect(warm.isUp("a/1/reviewer")).toBe(true);
+    expect(killed).toEqual([9001]);
   });
 });
 
@@ -105,35 +198,47 @@ describe("runClaimedJob", () => {
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
+  function baseDeps(overrides: Partial<RunClaimedJobDeps> = {}): RunClaimedJobDeps {
+    const { warm } = mockWarm();
+    return {
+      agencyRoot: "/opt/agency",
+      sandboxBase: root,
+      warm,
+      completeJob: vi.fn(async () => {}),
+      failJob: vi.fn(async () => {}),
+      skipWikiRefresh: true,
+      preflight: async () => ({
+        skip: false,
+        message: "go",
+        priorSuccessAt: null,
+      }),
+      runFlue: vi.fn(async () => 0),
+      ...overrides,
+    };
+  }
+
   it("wipe mode wipes sandboxes and completes without flue", async () => {
     root = await mkdtemp(join(tmpdir(), "kit-worker-"));
     const sandbox = join(root, "42", "7", "developer", "repo");
     await mkdir(sandbox, { recursive: true });
     await writeFile(join(sandbox, "x"), "keep");
 
+    const { warm } = mockWarm();
+    warm.markUp(sandboxWarmKey("42", 7, "developer"), sandbox);
     const completeJob = vi.fn(async () => {});
-    const failJob = vi.fn(async () => {});
     const runFlueMock = vi.fn(async () => 0);
-    const warm = createWarmEnv();
-    warm.markUp(sandboxWarmKey("42", 7, "developer"));
 
     await runClaimedJob(sampleJob({ mode: "wipe" }), {
-      agencyRoot: "/opt/agency",
-      sandboxBase: root,
-      warm,
-      completeJob,
-      failJob,
+      ...baseDeps({ warm, completeJob, runFlue: runFlueMock }),
       preflight: async () => {
         throw new Error("preflight should not run for wipe");
       },
-      runFlue: runFlueMock,
     });
 
     expect(await pathExists(join(root, "42", "7"))).toBe(false);
     expect(warm.isUp(sandboxWarmKey("42", 7, "developer"))).toBe(false);
     expect(completeJob).toHaveBeenCalledWith("job-1");
     expect(runFlueMock).not.toHaveBeenCalled();
-    expect(failJob).not.toHaveBeenCalled();
   });
 
   it("preflight skip completes without flue", async () => {
@@ -142,13 +247,8 @@ describe("runClaimedJob", () => {
     const runFlueMock = vi.fn(async () => 0);
 
     await runClaimedJob(sampleJob(), {
-      agencyRoot: "/opt/agency",
-      sandboxBase: root,
-      warm: createWarmEnv(),
-      completeJob,
-      failJob: vi.fn(async () => {}),
+      ...baseDeps({ completeJob, runFlue: runFlueMock }),
       preflight: async () => ({ skip: true, reason: "already succeeded" }),
-      runFlue: runFlueMock,
     });
 
     expect(completeJob).toHaveBeenCalledWith("job-1");
@@ -160,26 +260,27 @@ describe("runClaimedJob", () => {
     const completeJob = vi.fn(async () => {});
     const runFlueMock = vi.fn(async () => 0);
     const written: string[] = [];
+    const { warm, spawned } = mockWarm();
 
     await runClaimedJob(sampleJob(), {
-      agencyRoot: "/opt/agency",
-      sandboxBase: root,
-      warm: createWarmEnv(),
-      completeJob,
-      failJob: vi.fn(async () => {}),
+      ...baseDeps({
+        warm,
+        completeJob,
+        runFlue: runFlueMock,
+        onDevenvYamlWritten: (p: string) => written.push(p),
+      }),
       preflight: async () => ({
         skip: false,
         message: "do the work",
         priorSuccessAt: null,
       }),
-      runFlue: runFlueMock,
-      onDevenvYamlWritten: (p) => written.push(p),
     });
 
     const sandboxDir = join(root, "42", "7", "developer");
     expect(await pathExists(join(sandboxDir, "repo"))).toBe(true);
     expect(await pathExists(join(sandboxDir, "devenv.yaml"))).toBe(true);
     expect(written).toHaveLength(1);
+    expect(spawned).toEqual([sandboxDir]);
     const yaml = await readFile(join(sandboxDir, "devenv.yaml"), "utf8");
     expect(yaml).toMatch(/agent-devenv\/roles\/developer/);
 
@@ -196,31 +297,33 @@ describe("runClaimedJob", () => {
 
   it("second job on warm sandbox skips devenv regen", async () => {
     root = await mkdtemp(join(tmpdir(), "kit-worker-"));
-    const warm = createWarmEnv();
+    const { warm, spawned } = mockWarm();
     const written: string[] = [];
     const runFlueMock = vi.fn(async () => 0);
     const deps = {
-      agencyRoot: "/opt/agency",
-      sandboxBase: root,
-      warm,
-      completeJob: vi.fn(async () => {}),
-      failJob: vi.fn(async () => {}),
+      ...baseDeps({
+        warm,
+        runFlue: runFlueMock,
+        onDevenvYamlWritten: (p: string) => written.push(p),
+        completeJob: vi.fn(async () => {}),
+        failJob: vi.fn(async () => {}),
+      }),
       preflight: async () =>
         ({
           skip: false as const,
           message: "go",
           priorSuccessAt: null,
         }),
-      runFlue: runFlueMock,
-      onDevenvYamlWritten: (p: string) => written.push(p),
     };
 
     await runClaimedJob(sampleJob({ id: "job-a" }), deps);
     expect(written).toHaveLength(1);
+    expect(spawned).toHaveLength(1);
     expect(warm.isUp(sandboxWarmKey("42", 7, "developer"))).toBe(true);
 
     await runClaimedJob(sampleJob({ id: "job-b" }), deps);
     expect(written).toHaveLength(1);
+    expect(spawned).toHaveLength(1);
     expect(runFlueMock).toHaveBeenCalledTimes(2);
     expect(deps.completeJob).toHaveBeenCalledWith("job-b");
   });
@@ -232,20 +335,17 @@ describe("runClaimedJob", () => {
 
     let flueMessage = "";
     await runClaimedJob(sampleJob(), {
-      agencyRoot: "/opt/agency",
-      sandboxBase: root,
-      warm: createWarmEnv(),
-      completeJob: vi.fn(async () => {}),
-      failJob: vi.fn(async () => {}),
+      ...baseDeps({
+        runFlue: async (opts: { message: string }) => {
+          flueMessage = opts.message;
+          return 0;
+        },
+      }),
       preflight: async () => ({
         skip: false,
         message: "continue",
         priorSuccessAt: null,
       }),
-      runFlue: async (opts) => {
-        flueMessage = opts.message;
-        return 0;
-      },
     });
 
     expect(flueMessage).toBe(`${COLD_START_MESSAGE_PREFIX}continue`);
@@ -257,17 +357,12 @@ describe("runClaimedJob", () => {
     const failJob = vi.fn(async () => {});
 
     await runClaimedJob(sampleJob(), {
-      agencyRoot: "/opt/agency",
-      sandboxBase: root,
-      warm: createWarmEnv(),
-      completeJob: vi.fn(async () => {}),
-      failJob,
+      ...baseDeps({ failJob, runFlue: async () => 3 }),
       preflight: async () => ({
         skip: false,
         message: "go",
         priorSuccessAt: null,
       }),
-      runFlue: async () => 3,
     });
 
     expect(failJob).toHaveBeenCalledWith("job-1", "flue exited with code 3");
@@ -278,23 +373,20 @@ describe("runClaimedJob", () => {
     const ensureRepo = vi.fn(async () => {});
 
     await runClaimedJob(sampleJob(), {
-      agencyRoot: "/opt/agency",
-      sandboxBase: root,
-      warm: createWarmEnv(),
-      clone: {
-        cloneUrl: "https://gitlab.example/p.git",
-        branch: "feature",
-        token: "tok",
-      },
-      completeJob: vi.fn(async () => {}),
-      failJob: vi.fn(async () => {}),
+      ...baseDeps({
+        ensureRepo,
+        clone: {
+          cloneUrl: "https://gitlab.example/p.git",
+          branch: "feature",
+          token: "tok",
+        },
+        runFlue: async () => 0,
+      }),
       preflight: async () => ({
         skip: false,
         message: "go",
         priorSuccessAt: null,
       }),
-      runFlue: async () => 0,
-      ensureRepo,
     });
 
     expect(ensureRepo).toHaveBeenCalledWith(
@@ -307,6 +399,72 @@ describe("runClaimedJob", () => {
     );
   });
 
+  it("calls refreshWikiView after layout (best-effort)", async () => {
+    root = await mkdtemp(join(tmpdir(), "kit-worker-"));
+    const refreshWikiView = vi.fn(async () => ({ dir: "/wiki" }));
+    const warn = vi.fn();
+
+    await runClaimedJob(sampleJob(), {
+      ...baseDeps({
+        skipWikiRefresh: false,
+        refreshWikiView,
+        warn,
+        runFlue: async () => 0,
+        flueEnv: {
+          GITLAB_TOKEN: "tok",
+          KIT_MEMORY_GROUP: "dev-agency",
+        },
+      }),
+      preflight: async () => ({
+        skip: false,
+        message: "go",
+        priorSuccessAt: null,
+      }),
+    });
+
+    expect(refreshWikiView).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sandboxDir: join(root, "42", "7", "developer"),
+        role: "developer",
+        token: "tok",
+        groupPath: "dev-agency",
+      }),
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("continues when wiki refresh fails", async () => {
+    root = await mkdtemp(join(tmpdir(), "kit-worker-"));
+    const warn = vi.fn();
+    const completeJob = vi.fn(async () => {});
+
+    await runClaimedJob(sampleJob(), {
+      ...baseDeps({
+        skipWikiRefresh: false,
+        refreshWikiView: async () => {
+          throw new Error("wiki boom");
+        },
+        warn,
+        completeJob,
+        runFlue: async () => 0,
+        flueEnv: {
+          GITLAB_TOKEN: "tok",
+          KIT_MEMORY_GROUP: "dev-agency",
+        },
+      }),
+      preflight: async () => ({
+        skip: false,
+        message: "go",
+        priorSuccessAt: null,
+      }),
+    });
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("wiki boom"),
+    );
+    expect(completeJob).toHaveBeenCalledWith("job-1");
+  });
+
   it("uses epic-split conversation id", async () => {
     root = await mkdtemp(join(tmpdir(), "kit-worker-"));
     const runFlueMock = vi.fn(async () => 0);
@@ -314,17 +472,12 @@ describe("runClaimedJob", () => {
     await runClaimedJob(
       sampleJob({ mode: "epic-split", role: "scaffolder" }),
       {
-        agencyRoot: "/opt/agency",
-        sandboxBase: root,
-        warm: createWarmEnv(),
-        completeJob: vi.fn(async () => {}),
-        failJob: vi.fn(async () => {}),
+        ...baseDeps({ runFlue: runFlueMock }),
         preflight: async () => ({
           skip: false,
           message: "split tasks",
           priorSuccessAt: null,
         }),
-        runFlue: runFlueMock,
       },
     );
 
@@ -354,17 +507,12 @@ describe("runClaimedJob", () => {
         message: "Split merged kit::spec MR !7",
       }),
       {
-        agencyRoot: "/opt/agency",
-        sandboxBase: root,
-        warm: createWarmEnv(),
-        completeJob: vi.fn(async () => {}),
-        failJob: vi.fn(async () => {}),
+        ...baseDeps({ runFlue: runFlueMock }),
         preflight: async (job) => ({
           skip: false,
           message: job.message,
           priorSuccessAt: null,
         }),
-        runFlue: runFlueMock,
       },
     );
 

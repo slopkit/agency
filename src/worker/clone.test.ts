@@ -1,0 +1,52 @@
+import { describe, expect, it, vi } from "vitest";
+import { resolveJobClone } from "./clone.ts";
+
+describe("resolveJobClone", () => {
+  it("returns http_url_to_repo and source_branch", async () => {
+    const fetchFn = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.endsWith("/projects/42")) {
+        return new Response(
+          JSON.stringify({
+            http_url_to_repo: "https://gitlab.example/g/p.git",
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.includes("/merge_requests/7")) {
+        return new Response(
+          JSON.stringify({ source_branch: "feature/x" }),
+          { status: 200 },
+        );
+      }
+      return new Response("no", { status: 404 });
+    });
+
+    const result = await resolveJobClone({
+      projectId: "42",
+      mrIid: 7,
+      apiUrl: "https://gitlab.example/api/v4",
+      token: "tok",
+      fetchFn: fetchFn as typeof fetch,
+    });
+
+    expect(result).toEqual({
+      cloneUrl: "https://gitlab.example/g/p.git",
+      branch: "feature/x",
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws when project fetch fails", async () => {
+    const fetchFn = vi.fn(async () => new Response("nope", { status: 403 }));
+    await expect(
+      resolveJobClone({
+        projectId: "1",
+        mrIid: 1,
+        apiUrl: "https://gitlab.example/api/v4",
+        token: "tok",
+        fetchFn: fetchFn as typeof fetch,
+      }),
+    ).rejects.toThrow(/resolveJobClone project/);
+  });
+});

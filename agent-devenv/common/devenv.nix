@@ -1,5 +1,8 @@
 { pkgs, ... }:
 
+# Shared packages for agent sandboxes. Workers keep the env warm with
+# `devenv shell -- sleep infinity` (see src/worker/warm.ts) — no `devenv up`
+# / processes.keepalive needed for the keep-alive path.
 {
   packages = with pkgs; [
     git

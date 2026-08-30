@@ -8,14 +8,14 @@ GitLab webhook
       → Postgres kit_agent_jobs
           → kit-agent-worker
               → PVC sandbox /var/lib/kit-agent/{project}/{mr}/{role}/
-              → devenv wake (when Nix available) → flue run
+              → devenv keep-alive → flue run
 ```
 
 | Piece | Role |
 |--------|------|
 | **Acceptor** (`kit-relay`) | Validate webhooks, ignore bots/`kit-*`, resolve roles, enqueue. No Flue, no Nix. Domain: `relay.slopkit.dev`. |
 | **Queue** | Postgres table `kit_agent_jobs` (same `FLUE_DATABASE_URL` as Flue). |
-| **Worker** (`kit-agent-worker`) | Claim jobs (serialized per project/MR/role), manage sandboxes, run Flue. |
+| **Worker** (`kit-agent-worker`) | Claim jobs (serialized per project/MR/role), manage sandboxes, run Flue inside devenv. |
 | **PVC** | 50Gi at `/var/lib/kit-agent`. Wipe on MR merge/close. |
 
 No `next::` labels and no agent MR pipelines. Bot / `kit-*` note authors are
@@ -51,16 +51,17 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 kubectl logs -n kit-agent-worker -l app=kit-agent-worker --tail=100
 ```
 
-### Worker image limitation
+### Worker image
 
-`worker/Dockerfile` is a slim Node 26 image. It does **not** ship Nix/devenv.
-Until a Nix-capable image exists, full sandbox wakes need a host with
-nix + devenv (e.g. discworld). The deployed worker still claims jobs, wipes PVC
-dirs, runs preflight, and can invoke `npx flue` with baked agency sources.
+`worker/Dockerfile` is based on `ghcr.io/cachix/devenv` with Node 26 and git
+from nix. On wake it runs `devenv shell -- sleep infinity` as a keep-alive and
+invokes Flue via `devenv shell -- npx flue run …` when `KIT_USE_DEVENV=1`
+(default). Idle sandboxes sleep after `KIT_AGENT_IDLE_MS` (default 30m).
 
-Configure org **Cachix** (or another Nix binary cache) on that nix host so
-common/role/project imports substitute. Optional group CI vars when wiring
-cache into the worker Secret later: `CACHIX_AUTH_TOKEN`, `CACHIX_CACHE`.
+Set org **Cachix** vars so common/role/project imports substitute:
+
+- `CACHIX_AUTH_TOKEN` — required for private caches
+- `CACHIX_CACHE` — cache name (entrypoint runs `cachix use` when both are set)
 
 ## Secrets (Push → K8s Secret)
 
@@ -89,12 +90,17 @@ Wired into the worker Secret (SecretSpec provider `env` — see
 | `KIT_QUEUE_MIGRATE=1` | Apply queue schema on boot (set in deploy) |
 | `KIT_AGENCY_ROOT` / `KIT_AGENT_SANDBOX_ROOT` | Paths (set in deploy) |
 | `SECRETSPEC_PROVIDER=env` | devenv SecretSpec reads process env |
+| `CACHIX_AUTH_TOKEN` / `CACHIX_CACHE` | Nix binary cache (optional) |
 
-Optional (document only; add to deploy when present):
+Optional:
 
 - `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` — if `FLUE_MODEL` uses those providers
-- `CACHIX_AUTH_TOKEN` / `CACHIX_CACHE` — Nix binary cache on nix-capable workers
 - `FLUE_MODEL` — override hardcoded default
+- `KIT_CLONE_URL` / `KIT_CLONE_BRANCH` — pin clone; otherwise the worker fetches
+  `http_url_to_repo` + MR `source_branch` per job
+- `KIT_MEMORY_GROUP` / `KIT_MEMORY_PROJECT` — wiki refresh into sandbox `wiki/`
+- `KIT_AGENT_IDLE_MS` — warm idle timeout (default 1800000)
+- `KIT_USE_DEVENV=0` — force plain `npx flue` (debug)
 
 ## Local run
 
