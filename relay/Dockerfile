@@ -1,12 +1,13 @@
 FROM node:26-bookworm-slim
 
 WORKDIR /app
-# server.ts imports ../src/agents/identities.ts (and labels).
+
+COPY package.json package-lock.json ./
+# Production deps only — needs `pg` for queue enqueue.
+RUN npm ci --omit=dev
+
 COPY relay/server.ts ./relay/server.ts
-COPY src/agents/identities.ts ./src/agents/identities.ts
-COPY src/gitlab/labels.ts ./src/gitlab/labels.ts
-# Avatars are not needed at runtime in the relay.
-RUN mkdir -p src/identities/avatars && touch src/identities/avatars/.keep
+COPY src ./src
 
 ENV PORT=8787
 ENV NODE_ENV=production
