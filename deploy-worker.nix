@@ -33,8 +33,12 @@
       # Apply kit_agent_jobs schema on boot (idempotent).
       KIT_QUEUE_MIGRATE = "1";
 
-      FLUE_DATABASE_URL = variables.FLUE_DATABASE_URL;
-      DATABASE_URL = variables.FLUE_DATABASE_URL;
+      # In-cluster Postgres (db-operator → postgresql.postgresql.svc).
+      # Group FLUE_DATABASE_URL stays @127.0.0.1 for discworld kubectl-postgres-tunnel.
+      FLUE_DATABASE_URL =
+        "postgres://${variables.FLUE_PG_USER}:${variables.FLUE_PG_PASSWORD}@postgresql.postgresql.svc.cluster.local:5432/${variables.FLUE_PG_DATABASE}?sslmode=disable";
+      DATABASE_URL =
+        "postgres://${variables.FLUE_PG_USER}:${variables.FLUE_PG_PASSWORD}@postgresql.postgresql.svc.cluster.local:5432/${variables.FLUE_PG_DATABASE}?sslmode=disable";
 
       # Fallback clone / preflight token when a role PAT is missing.
       GITLAB_TOKEN = variables.RELAY_GITLAB_TOKEN or
