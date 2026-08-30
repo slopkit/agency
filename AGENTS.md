@@ -37,13 +37,15 @@ GITLAB_HOST=gitlab.techtailors.net
 ## Package CI
 
 Agency package checks run on Node 26 (`npm ci`, `npm run check:types`, `npm test`). Child projects
-include `templates/gitlab-ci/agentic.yml` and need `GITLAB_TOKEN` plus a model provider key.
+include `templates/gitlab-ci/agentic.yml` (sync only) and need `GITLAB_TOKEN` plus a model provider
+key on the worker side.
 
 ---
 
 # SlopKit Agentic Workflow
 
-This repo is the `@slopkit/agency` package: Flue agents + GitLab CI template for child projects.
+This repo is the `@slopkit/agency` package: Flue agents, a GitLab CI sync template, and the
+kit-relay → worker path that actually runs agents.
 
 ## Hybrid local ↔ GitLab
 
@@ -55,13 +57,23 @@ This repo is the `@slopkit/agency` package: Flue agents + GitLab CI template for
 
 ## Agents
 
-| Agent | Job | Role |
-|--------|-----|------|
-| Scaffolder | `kit:agent:scaffolder` | Size specs; tiny → one `kit::task`; larger → epics/tasks; `kit::spec` MRs |
-| Planner | `kit:agent:planner` | Deepen draft `kit::epic` / `kit::task` plans |
-| Developer | `kit:agent:developer` | Implement on the plan MR; ready-for-review |
-| Reviewer | `kit:agent:reviewer` | Request changes or approve |
-| Tester | `kit:agent:tester` | Preview verify; request fixes or deploy-approve |
+Agents do **not** run as CI jobs. Webhooks hit **kit-relay** (https://relay.slopkit.dev), which
+enqueues work; **kit-agent-worker** claims jobs and runs Flue in devenv sandboxes.
+
+| Agent | Role |
+|--------|------|
+| Scaffolder | Size specs; tiny → one `kit::task`; larger → epics then tasks on epic merge; refine `kit::spec` MRs |
+| Planner | Deepen draft `kit::epic` / `kit::task` plans |
+| Developer | Implement on the plan MR; ready-for-review |
+| Reviewer | Request changes or approve |
+| Tester | Preview verify; request fixes or deploy-approve |
+
+Dispatch comes from MR **kit/status** labels, optional `@kit-*` mentions, and the previous note's
+agent when that differs. No `next::` labels.
+
+**Staged split on merge:** `kit::spec` merge → scaffolder `split` (epics, or one task if tiny).
+`kit::epic` merge → scaffolder `epic-split` (tasks for that epic). Then planners/developers on the
+task MRs.
 
 Status is a **state machine**. Agents call **`mr_set_status` only** (role-scoped). That one call also undrafts / GitLab-approves / requests-changes as side effects. Do not use raw `glab` for mutations.
 
@@ -83,29 +95,29 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 ## Learned User Preferences
 
 - Prefer agency-owned complexity: this repo publishes the CI template/component; child projects `include:` it and override locally
-- Prefer Flue (Node) for agents in GitLab CI over bespoke OpenCode/Handlebars templating and running
+- Prefer Flue (Node) for agents via relay workers over CI `kit:agent:*` jobs
 - Agent model: hardcoded default `deepseek/deepseek-v4-flash`, then `FLUE_MODEL` / `.slopkit/config.ts`, then optional per-agent override
 - Prefer hybrid sync via CI (push/MR) and webhooks: filesystem plans and GitLab issues/MRs (including conversation threads) stay in sync both ways; document the workflow in AGENTS.md
 - Prefer a single `.slopkit/` tree for all agentic project files (plans, issue/MR mirrors, agents, skills, AGENTS.md, config.ts), not scattered `plans/` / `src/agents` / `.agents` / root paths
 - Prefer SlopKit-owned `.slopkit/config.ts` that wraps Flue; do not expose `flue.config.ts` to child projects
 - Prefer custom GitLab UI via CE `app/views` overlays only; do not override GitLab core or flip CE onto EE paths
-- Prefer `kit:agent:*` (and related kit) CI jobs on merge-request pipelines only, not parallel branch pipelines
+- Prefer CI for sync/package/deploy only — agent loops run on workers, not MR pipelines
 - Prefer upstream agent skills with only minimal SlopKit-setup edits; commit pristine copies before adaptations when reviewable diffs matter; mount `unslop` on all agents for human-facing notes and artifacts
 - Prefer per-agent GitLab identities (`kit-*` users with named personas) so agents comment and act as themselves, not a shared CI bot
-- Prefer webhook dispatch via `next::<role>` on the MR (then matching `kit:agent:*` job) — not a generic `agent:dispatch`; do not rely on custom CI variables on Create MR pipeline (CE does not attach them)
+- Prefer webhook → queue enqueue (kit/status + mentions + previous-agent); never stamp `next::` or rely on custom CI variables on Create MR pipeline
 - Prefer manual `kit:ensure-agent-identities` / `kit:ensure-agent-members` on the default branch only (never auto on every pipeline)
 
 ## Learned Workspace Facts
 
 - This project is migrating under the SlopKit umbrella/org; child customization root is `.slopkit/`
-- Agentic runtime is Node + Flue (`local()` on the CI job checkout, no clone server); plans/labels/MR shapes follow Flue primitives (skills/tools/AGENTS.md) rather than a straight OpenCode port
+- Agentic runtime is Node + Flue on workers (`local()` in the sandbox checkout); plans/labels/MR shapes follow Flue primitives (skills/tools/AGENTS.md) rather than a straight OpenCode port
 - Local Node 26 comes from devenv (`devenv.nix` / `devenv shell`)
 - Package and integration CI jobs pin to the discworld nix shell runner for faster execution; default-branch integration tests run separately from relay deployment, then wait for relay on master
 - Flue agent session/state persists across MR work rounds via Postgres (db-operator / kubenix `slopkit-agency`); discworld reaches it via system `kubectl-postgres-tunnel` on `127.0.0.1:5432` (group `FLUE_DATABASE_URL` / `FLUE_PG_HOST`); do not expose Postgres on the LAN; wire DB access into child CI without committing secrets
-- `kit:agent:*` jobs run `src/cli/agent-run.ts` preflight: skip when this role already succeeded (real flue run, not a skip job) or is in-flight on the MR unless a human changed `status::*`/`kit::*` labels since; re-runs get MR notes/commits/labels injected into `--message`
-- After a `kit::spec` MR merges to the default branch, `kit:spec:split` runs scaffolder in `KIT_AGENT_MODE=split` (ignores refine-success latch); tools `spec_split_to_plans` + `mr_open_draft` write plans and open draft epic/task MRs; all agents use real `mr_comment`
+- Workers run preflight before Flue: skip when this role already succeeded (real run) or is in-flight unless a human changed `status::*`/`kit::*` labels or commented since; re-runs get MR notes/commits/labels in the message; split / epic-split ignore the refine-success latch
+- Spec→epic→task is staged on merge webhooks (worker modes), not a default-branch CI split job; tools `spec_split_to_plans` + `mr_open_draft` write plans and open draft MRs; all agents use real `mr_comment`
 - CLIs run under Node `--experimental-strip-types` (strip-only): no constructor parameter properties; ESLint `@typescript-eslint/parameter-properties` enforces this (`npm run lint`)
-- Human MR **comments** and **label/status** updates do not create `merge_request_event` pipelines; child projects need the webhook relay (`relay/`, **kit-relay** at https://relay.slopkit.dev) + `KIT_WEBHOOK_URL` (ensure-webhook on sync-push); relay stamps `next::<role>` then creates an MR pipeline for notes and kit/status label updates (never a second pipeline on open/reopen — GitLab’s native MR pipeline already runs); jobs prefer `next::`, else kit/status defaults; agent-run clears `next::`; `kit:sync-webhook` is for issue sync only; preflight re-runs after human notes or status/kit label changes
+- Human MR **comments** and **label/status** updates do not create agent MR pipelines; child projects need the webhook relay (`relay/`, **kit-relay** at https://relay.slopkit.dev) + `KIT_WEBHOOK_URL` (ensure-webhook on sync-push); relay enqueues jobs for notes and kit/status updates (never a second pipeline on open/reopen for agents — GitLab’s native MR pipeline still runs sync); `kit:sync-webhook` is for issue sync only
 - `gitlab-overlay/` merges custom CE view partials onto `app/views` (ConfigMap/Helm init, or `scripts/kit-overlay-live.sh` for live pods): Design approval in `shared/issuable/sidebar_weight`, Agents transcripts in MR reports tab/pane slots
-- Per-agent `kit-*` users and personas live in `src/agents/identities.ts` (DiceBear Micah fully pinned avatars with light backgrounds, no seed); group CI vars `KIT_TOKEN_<ROLE>` must not be protected so MR branches receive them; agent jobs prefer that PAT over the shared bot token
+- Per-agent `kit-*` users and personas live in `src/agents/identities.ts` (DiceBear Micah fully pinned avatars with light backgrounds, no seed); group CI vars `KIT_TOKEN_<ROLE>` must not be protected so workers receive them; workers prefer that PAT over the shared bot token
 - Group-scoped memory wiki is a GitLab project (`kit-memory` / `KIT_MEMORY_GROUP`+`KIT_MEMORY_PROJECT`): shared + per-role markdown, auto timeline, `memory_*` tools; start-of-run digest injects trimmed indexes plus last ~5 timeline lines; auto-create on first write; distinct from Flue MR-scoped persistent state

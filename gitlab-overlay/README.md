@@ -7,7 +7,7 @@ container that copies GitLab's `app/views` and then this tree on top.
 |------|------|
 | `shared/issuable/sidebar_weight` | design approval (plan status) |
 | `projects/merge_requests/reports_tab` | Agents tab |
-| `projects/merge_requests/reports_tab_pane` | notes + `kit:agent:*` job traces |
+| `projects/merge_requests/reports_tab_pane` | notes + historical `kit:agent:*` job traces (agents now run on workers) |
 
 Do not use `tab_link_for :reports`, `data-toggle: tabvue`, or `data-action: reports`.
 CE has no `reports_project_merge_request_path`, and GitLab's tab JS lazy-loads the

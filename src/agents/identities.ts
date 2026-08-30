@@ -189,7 +189,7 @@ export function isKitAgentUsername(username: string | undefined): boolean {
 
 /**
  * Pick which agent should handle an MR from kit/status labels only.
- * Ignores `next::*` (dispatch uses mentions / previous-agent instead).
+ * Dispatch also uses mentions / previous-agent; never `next::*`.
  */
 export function roleFromLabels(labels: string[]): AgentRole | null {
   const set = new Set(labels);

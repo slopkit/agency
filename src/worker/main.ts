@@ -66,7 +66,7 @@ async function defaultPreflight(job: Job): Promise<PreflightDecision> {
     baseMessage: job.message,
   });
 
-  // Split modes ignore the refine-success latch (same as CI agent-run).
+  // Split modes ignore the refine-success latch.
   if (
     (job.mode === "split" || job.mode === "epic-split") &&
     decision.skip

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Integration test: create a child project, wire SlopKit agency CI, exercise
- * kit:sync-push and kit:agent:* jobs, then archive the project.
+ * kit:sync-push (agents run on workers, not CI), then archive the project.
  *
  * Usage:
  *   GITLAB_TOKEN=… node --experimental-strip-types tests/workflow.integration.ts [--cleanup]
@@ -12,7 +12,6 @@
  *   CLEANUP_GROUP / org (default dev-agency)
  *   CI_COMMIT_SHA | CI_COMMIT_REF_NAME — agency ref the child includes (defaults to main)
  *   KIT_WEBHOOK_URL | PUSH_ENVIRONMENT_URL | CI_COMMIT_REF_SLUG — preview/prod relay for child webhooks
- *   DEEPSEEK_API_KEY — optional; without it agent jobs may fail but are still asserted to run
  */
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
@@ -366,7 +365,7 @@ Integration-test spec for SlopKit agency sync + scaffolder.
     record("Create kit::spec MR", true);
     console.log(`  !${specMr.iid} ${specMr.web_url}`);
 
-    console.log("\n[7] Waiting for kit:sync-push + kit:agent:scaffolder on MR…");
+    console.log("\n[7] Waiting for kit:sync-push on MR…");
     const specPipe = await waitForPipeline(projectId, { mrIid: specMr.iid });
     console.log(
       `  jobs: ${specPipe.jobs.map((j) => `${j.name}=${j.status}`).join(", ")}`,
@@ -382,29 +381,11 @@ Integration-test spec for SlopKit agency sync + scaffolder.
       syncJob?.status === "success",
       syncJob ? `status=${syncJob.status}` : "job missing",
     );
-    const scaffolder = specPipe.jobs.find((j) => j.name === "kit:agent:scaffolder");
     record(
-      "kit:agent:scaffolder job created",
-      !!scaffolder,
-      scaffolder ? undefined : "job not scheduled — check MR labels / rules",
+      "no kit:agent CI jobs on MR pipeline",
+      !specPipe.jobs.some((j) => j.name.startsWith("kit:agent:")),
+      specPipe.jobs.map((j) => j.name).join(",") || "(none)",
     );
-    const hasModelKey = !!(process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY);
-    if (scaffolder) {
-      if (hasModelKey) {
-        record(
-          "kit:agent:scaffolder succeeded",
-          scaffolder.status === "success",
-          `status=${scaffolder.status}`,
-        );
-      } else {
-        // Without a provider key the agent may fail; job creation is the hard assert.
-        record(
-          "kit:agent:scaffolder ran (no model key — status soft)",
-          ["success", "failed"].includes(scaffolder.status),
-          `status=${scaffolder.status}; set DEEPSEEK_API_KEY for strict success`,
-        );
-      }
-    }
 
     console.log("\n[7b] Approving kit::spec plan → status::ready…");
     const specLabels = await approveToReady(projectId, specMr.iid);
@@ -414,7 +395,7 @@ Integration-test spec for SlopKit agency sync + scaffolder.
       specLabels.join(","),
     );
 
-    console.log("\n[8] Creating kit::task + status::draft MR (planner)…");
+    console.log("\n[8] Creating kit::task + status::draft MR…");
     await run("git", ["checkout", "main"], work);
     await run("git", ["checkout", "-b", "plan/TASK-001-demo"], work);
     await mkdir(join(work, ".slopkit", "plans", "tasks", "TASK-001-demo"), {
@@ -455,25 +436,17 @@ Implement a trivial README tweak for the integration test.
     console.log(
       `  jobs: ${taskPipe.jobs.map((j) => `${j.name}=${j.status}`).join(", ")}`,
     );
-    const planner = taskPipe.jobs.find((j) => j.name === "kit:agent:planner");
+    const taskSync = taskPipe.jobs.find((j) => j.name === "kit:sync-push");
     record(
-      "kit:agent:planner job created",
-      !!planner,
-      planner ? undefined : "job not scheduled",
+      "kit:sync-push on task MR",
+      !!taskSync && taskSync.status === "success",
+      taskSync ? `status=${taskSync.status}` : "job missing",
     );
-    if (planner && !hasModelKey) {
-      record(
-        "kit:agent:planner ran (no model key — status soft)",
-        ["success", "failed"].includes(planner.status),
-        `status=${planner.status}`,
-      );
-    } else if (planner) {
-      record(
-        "kit:agent:planner succeeded",
-        planner.status === "success",
-        `status=${planner.status}`,
-      );
-    }
+    record(
+      "no kit:agent CI jobs on task MR pipeline",
+      !taskPipe.jobs.some((j) => j.name.startsWith("kit:agent:")),
+      taskPipe.jobs.map((j) => j.name).join(",") || "(none)",
+    );
 
     console.log("\n[8b] Approving kit::task plan → status::ready…");
     const taskLabels = await approveToReady(projectId, taskMr.iid);

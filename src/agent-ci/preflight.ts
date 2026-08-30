@@ -1,6 +1,9 @@
 /**
- * CI preflight for kit:agent:* jobs — skip re-entry loops and build MR context
+ * Preflight for agent runs — skip re-entry loops and build MR context
  * for the agent prompt when a run (or re-run) proceeds.
+ *
+ * Still recognizes historical `kit:agent:*` CI job names when scanning
+ * MR pipelines; new work uses the relay worker queue.
  */
 
 export type PipelineJob = {

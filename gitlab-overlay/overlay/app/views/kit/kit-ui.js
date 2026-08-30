@@ -327,7 +327,7 @@
         el(
           "p",
           "gl-text-sm gl-text-subtle",
-          "No kit:agent jobs on recent pipelines.",
+          "No agent job transcripts on recent pipelines.",
         ),
       );
       root.appendChild(runs);

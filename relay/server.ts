@@ -3,7 +3,6 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
-import { NEXT_PREFIX } from "../src/gitlab/labels.ts";
 import {
   enqueueJob as queueEnqueueJob,
   type EnqueueJobInput,
@@ -68,15 +67,18 @@ function labelDelta(event: unknown): { added: string[]; removed: string[] } {
   };
 }
 
+/** Stale `next::*` labels from the old CI dispatch path — ignore if alone. */
+const LEGACY_NEXT_PREFIX = "next::";
+
 /**
- * True when an MR update's label delta is only next::* (legacy stamp/clear).
+ * True when an MR update's label delta is only legacy next::* add/remove.
  * Those must not enqueue agent work.
  */
 export function isOnlyNextLabelChange(event: unknown): boolean {
   const { added, removed } = labelDelta(event);
   const delta = [...added, ...removed];
   if (delta.length === 0) return false;
-  return delta.every((l) => l.startsWith(NEXT_PREFIX));
+  return delta.every((l) => l.startsWith(LEGACY_NEXT_PREFIX));
 }
 
 /** True when kit:: or status:: labels were added/removed (not next:: alone). */

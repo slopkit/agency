@@ -10,13 +10,8 @@ export type { SlopkitConfig, SlopkitConfigFile } from "./config/schema.ts";
 export {
   ALL_AGENT_ROLES,
   KIT,
-  NEXT_PREFIX,
-  nextLabelForRole,
   parseMrStatus,
-  parseNextRole,
   STATUS,
-  stripNextLabelForRole,
-  stripNextLabels,
 } from "./gitlab/labels.ts";
 export { flueConversationId } from "./agent-ci/conversation-id.ts";
 export type { AgentRole, MrStatus } from "./gitlab/labels.ts";
