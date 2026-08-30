@@ -1,11 +1,11 @@
-import { access, writeFile } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { flueConversationId } from "../agent-ci/conversation-id.ts";
 import type { PreflightDecision } from "../agent-ci/preflight.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import type { Job } from "../queue/jobs.ts";
 import { consumeColdStartHint } from "../sandbox/cold-start.ts";
-import { generateDevenvYaml } from "../sandbox/devenv-gen.ts";
+import { materializeSandboxDevenv } from "../sandbox/devenv-gen.ts";
 import { ensureRepo, type EnsureRepoOptions } from "../sandbox/git.ts";
 import {
   ensureSandboxLayout,
@@ -51,7 +51,7 @@ export type RunClaimedJobDeps = {
   ensureSandboxLayout?: typeof ensureSandboxLayout;
   ensureRepo?: typeof ensureRepo;
   consumeColdStartHint?: typeof consumeColdStartHint;
-  generateDevenvYaml?: typeof generateDevenvYaml;
+  materializeSandboxDevenv?: typeof materializeSandboxDevenv;
   refreshWikiView?: typeof refreshWikiView;
   /** Skip wiki refresh (tests). Default: refresh when token/group available. */
   skipWikiRefresh?: boolean;
@@ -79,26 +79,31 @@ async function detectProjectDevenv(repoDir: string): Promise<boolean> {
   );
 }
 
-async function ensureDevenvYamlIfNeeded(opts: {
+async function ensureDevenvMaterialized(opts: {
   sandboxDir: string;
   agencyRoot: string;
   role: AgentRole;
   includeProject: boolean;
   projectHasDevenv: boolean;
   forceWrite: boolean;
-  generate: typeof generateDevenvYaml;
+  materialize: typeof materializeSandboxDevenv;
   onWritten?: (path: string) => void;
 }): Promise<boolean> {
   const yamlPath = join(opts.sandboxDir, "devenv.yaml");
-  const exists = await pathExists(yamlPath);
-  if (exists && !opts.forceWrite) return false;
-  const content = opts.generate({
+  const secretspecPath = join(opts.sandboxDir, "secretspec.toml");
+  const agencyCopy = join(opts.sandboxDir, "agent-devenv");
+  const complete =
+    (await pathExists(yamlPath)) &&
+    (await pathExists(secretspecPath)) &&
+    (await pathExists(agencyCopy));
+  if (complete && !opts.forceWrite) return false;
+  await opts.materialize({
+    sandboxDir: opts.sandboxDir,
     agencyRoot: opts.agencyRoot,
     role: opts.role,
     projectHasDevenv: opts.projectHasDevenv,
     includeProject: opts.includeProject,
   });
-  await writeFile(yamlPath, content, "utf8");
   opts.onWritten?.(yamlPath);
   return true;
 }
@@ -114,7 +119,7 @@ export async function runClaimedJob(
   const ensureLayout = deps.ensureSandboxLayout ?? ensureSandboxLayout;
   const ensureGit = deps.ensureRepo ?? ensureRepo;
   const consumeHint = deps.consumeColdStartHint ?? consumeColdStartHint;
-  const genYaml = deps.generateDevenvYaml ?? generateDevenvYaml;
+  const materialize = deps.materializeSandboxDevenv ?? materializeSandboxDevenv;
   const refreshWiki = deps.refreshWikiView ?? refreshWikiView;
   const warn = deps.warn ?? ((msg: string) => console.warn(msg));
 
@@ -175,18 +180,21 @@ export async function runClaimedJob(
     const includeProject = deps.includeProjectDevenv ?? true;
     const alreadyUp = deps.warm.isUp(key);
     const yamlMissing = !(await pathExists(join(sandboxDir, "devenv.yaml")));
+    const secretspecMissing = !(await pathExists(
+      join(sandboxDir, "secretspec.toml"),
+    ));
 
-    // Write devenv.yaml before keep-alive spawn so `devenv shell` has imports.
-    // Warm acceptance: skip regen when process already up (unless yaml missing).
-    if (!alreadyUp || yamlMissing) {
-      await ensureDevenvYamlIfNeeded({
+    // Materialize in-tree agent-devenv + secretspec + yaml before keep-alive.
+    // Warm acceptance: skip regen when process already up (unless files missing).
+    if (!alreadyUp || yamlMissing || secretspecMissing) {
+      await ensureDevenvMaterialized({
         sandboxDir,
         agencyRoot: deps.agencyRoot,
         role: job.role as AgentRole,
         includeProject,
         projectHasDevenv,
         forceWrite: false,
-        generate: genYaml,
+        materialize,
         onWritten: deps.onDevenvYamlWritten,
       });
     }

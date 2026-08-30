@@ -207,6 +207,23 @@ describe("runClaimedJob", () => {
       completeJob: vi.fn(async () => {}),
       failJob: vi.fn(async () => {}),
       skipWikiRefresh: true,
+      materializeSandboxDevenv: async (opts) => {
+        await mkdir(join(opts.sandboxDir, "agent-devenv", "roles", opts.role), {
+          recursive: true,
+        });
+        await writeFile(
+          join(opts.sandboxDir, "secretspec.toml"),
+          '[project]\nname = "t"\nrevision = "1.0"\n',
+        );
+        await writeFile(
+          join(opts.sandboxDir, "devenv.nix"),
+          "{ ... }: { }\n",
+        );
+        await writeFile(
+          join(opts.sandboxDir, "devenv.yaml"),
+          `imports:\n  - ./agent-devenv/common\n  - ./agent-devenv/roles/${opts.role}\n`,
+        );
+      },
       preflight: async () => ({
         skip: false,
         message: "go",

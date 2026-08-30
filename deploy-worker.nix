@@ -2,7 +2,7 @@
 # Kit agent workers — separate Push app so MR review apps keep acceptor-only
 # deploy.nix (preview clears app.domain but not component domains).
 #
-# Worker image: ghcr.io/cachix/devenv + Node 26 (see worker/Dockerfile).
+# Worker image: ghcr.io/cachix/devenv/devenv:main (2.x + SecretSpec) + Node 26.
 # Nix substitutes from a local file cache on the PVC (`KIT_NIX_CACHE`).
 {
   app = {
