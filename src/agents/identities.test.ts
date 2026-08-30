@@ -47,10 +47,10 @@ describe("roleFromLabels", () => {
     expect(roleFromLabels([KIT.task, STATUS.testing])).toBe("tester");
   });
 
-  it("prefers next:: over kit/status defaults", () => {
+  it("ignores next:: and derives only from kit/status", () => {
     expect(
       roleFromLabels([KIT.spec, STATUS.draft, "next::developer"]),
-    ).toBe("developer");
-    expect(roleFromLabels(["next::reviewer"])).toBe("reviewer");
+    ).toBe("scaffolder");
+    expect(roleFromLabels(["next::reviewer"])).toBeNull();
   });
 });

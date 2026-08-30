@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 import {
   KIT,
   STATUS,
-  parseNextRole,
   type AgentRole,
 } from "../gitlab/labels.ts";
 
@@ -189,13 +188,10 @@ export function isKitAgentUsername(username: string | undefined): boolean {
 }
 
 /**
- * Pick which agent should handle an MR from its labels.
- * `next::<role>` wins when present; otherwise status/kit defaults.
+ * Pick which agent should handle an MR from kit/status labels only.
+ * Ignores `next::*` (dispatch uses mentions / previous-agent instead).
  */
 export function roleFromLabels(labels: string[]): AgentRole | null {
-  const next = parseNextRole(labels);
-  if (next) return next;
-
   const set = new Set(labels);
   if (set.has(STATUS.readyForReview)) return "reviewer";
   if (set.has(STATUS.testing) || set.has(STATUS.approved)) return "tester";
