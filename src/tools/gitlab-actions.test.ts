@@ -97,6 +97,7 @@ describe("spec_split_to_plans", () => {
     expect(result.output.written.some((p) => p.includes("TASK-001-demo"))).toBe(
       true,
     );
+    expect(result.output.written).toContain(".slopkit/plans/.kit-split-mr-3");
     const plan = await readFile(
       join(dir, ".slopkit/plans/tasks/TASK-001-demo/plan.md"),
       "utf8",
@@ -104,6 +105,35 @@ describe("spec_split_to_plans", () => {
     expect(plan).toContain("title: Demo");
     expect(plan).toContain("Do the thing.");
     expect(gitlab.commitFiles).toHaveBeenCalled();
+  });
+
+  it("writes epic-split marker and commits task plans", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-epic-split-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.KIT_AGENT_MODE = "epic-split";
+    const gitlab = mockGitlab();
+    const tool = createSplitToPlansTool(makeCtx({ gitlab, mrIid: 9 }));
+    const result = await tool.run({
+      data: {
+        items: [{
+          kind: "task",
+          slug: "TASK-010-auth",
+          title: "Auth task",
+          body: "# Auth\n",
+          parentSlug: "EPIC-001",
+        }],
+      },
+      ...runOpts,
+    }) as { output: { written: string[]; committed: boolean } };
+    expect(result.output.committed).toBe(true);
+    expect(result.output.written).toContain(
+      ".slopkit/plans/.kit-split-epic-mr-9",
+    );
+    expect(gitlab.commitFiles).toHaveBeenCalledWith(
+      expect.objectContaining({
+        commitMessage: "kit: split tasks from epic !9",
+      }),
+    );
   });
 });
 

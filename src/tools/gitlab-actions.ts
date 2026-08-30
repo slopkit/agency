@@ -49,7 +49,7 @@ export function createSplitToPlansTool(ctx: ToolContext) {
   return defineTool({
     name: "spec_split_to_plans",
     description:
-      "Write milestone/epic/task plan files under `.slopkit/plans/` from a ready/merged spec. Prefer the fewest items: tiny work → one task only (no milestone/epic); medium → one epic + ≤3 tasks; large → full hierarchy. Never emit a lone epic with one child task or verify-already-done items. Call after the kit::spec MR is merged (or during the split job). Does not open MRs — use mr_open_draft for that.",
+      "Write milestone/epic/task plan files under `.slopkit/plans/`. Mode=split (merged kit::spec): epics (+ optional milestone files) or one tiny task — never epic+tasks together. Mode=epic-split (merged kit::epic): task items only under that epic. Prefer fewer items; never emit verify-already-done work or per-file fan-out. Writes `.kit-split-mr-{iid}` or `.kit-split-epic-mr-{iid}` marker. Does not open MRs — use mr_open_draft for that.",
     input: v.object({
       items: v.array(planItemSchema),
       specSlug: v.optional(v.string()),
@@ -82,11 +82,11 @@ export function createSplitToPlansTool(ctx: ToolContext) {
       }
 
       if (ctx.mrIid) {
-        const markerRel = join(
-          ".slopkit",
-          "plans",
-          `.kit-split-mr-${ctx.mrIid}`,
-        );
+        const mode = process.env.KIT_AGENT_MODE || "agent";
+        const markerName = mode === "epic-split"
+          ? `.kit-split-epic-mr-${ctx.mrIid}`
+          : `.kit-split-mr-${ctx.mrIid}`;
+        const markerRel = join(".slopkit", "plans", markerName);
         await mkdir(dirname(join(root, markerRel)), { recursive: true });
         await writeFile(
           join(root, markerRel),
@@ -98,6 +98,7 @@ export function createSplitToPlansTool(ctx: ToolContext) {
 
       const defaultBranch = process.env.CI_DEFAULT_BRANCH || "main";
       const shouldCommit = process.env.KIT_AGENT_MODE === "split" ||
+        process.env.KIT_AGENT_MODE === "epic-split" ||
         process.env.CI_COMMIT_BRANCH === defaultBranch;
       if (shouldCommit && written.length > 0) {
         const actions = [];
@@ -110,10 +111,14 @@ export function createSplitToPlansTool(ctx: ToolContext) {
             content,
           });
         }
+        const mode = process.env.KIT_AGENT_MODE || "split";
         await ctx.gitlab.commitFiles({
           branch: defaultBranch,
-          commitMessage: `kit: split plans from spec` +
-            (ctx.mrIid ? ` !${ctx.mrIid}` : ""),
+          commitMessage: mode === "epic-split"
+            ? `kit: split tasks from epic` +
+              (ctx.mrIid ? ` !${ctx.mrIid}` : "")
+            : `kit: split plans from spec` +
+              (ctx.mrIid ? ` !${ctx.mrIid}` : ""),
           actions,
         });
       }
@@ -134,7 +139,7 @@ export function createOpenDraftTool(ctx: ToolContext) {
   return defineTool({
     name: "mr_open_draft",
     description:
-      "Create a draft merge request for an epic or task plan (kit::epic / kit::task + status::draft). Commits the plan file onto a new branch via the GitLab API if needed. Only open MRs for plans you actually need — tiny work should be one task MR, not an epic plus a task.",
+      "Create a draft merge request for an epic or task plan (kit::epic / kit::task + status::draft). Commits the plan file onto a new branch via the GitLab API if needed. Mode=split: open epic MRs (or one tiny task MR) — not epic+tasks together. Mode=epic-split: open task MRs only under the merged epic.",
     input: v.object({
       kind: v.picklist(["epic", "task"]),
       slug: v.string(),

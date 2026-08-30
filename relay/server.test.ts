@@ -323,6 +323,8 @@ describe("createRelayHandler — agent enqueue", () => {
       mode: "split",
       reason: "mr_merged_spec",
     });
+    expect(enqueued[0]?.message).toContain("spec_split_to_plans");
+    expect(enqueued[0]?.message).toContain("kit::spec");
     expect(enqueued[1]).toMatchObject({
       role: "wipe",
       mode: "wipe",
@@ -338,11 +340,14 @@ describe("createRelayHandler — agent enqueue", () => {
         action: "merge",
         id: 2002,
         iid: 9,
+        title: "Auth epic",
         labels: [{ title: "kit::epic" }, { title: "status::draft" }],
       },
     });
     expect(enqueued.map((j) => j.mode)).toEqual(["epic-split", "wipe"]);
     expect(enqueued[0]?.role).toBe("scaffolder");
+    expect(enqueued[0]?.message).toContain("kit::epic");
+    expect(enqueued[0]?.message).toContain(".kit-split-epic-mr-9");
     expect(enqueued[1]?.role).toBe("wipe");
   });
 

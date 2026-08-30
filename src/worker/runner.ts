@@ -13,6 +13,7 @@ import {
 } from "../sandbox/lifecycle.ts";
 import { sandboxLayout, sandboxRoot } from "../sandbox/paths.ts";
 import type { RunFlueOpts } from "./flue.ts";
+import { messageForSplitJob } from "./split-message.ts";
 import {
   createWarmEnv,
   sandboxWarmKey,
@@ -23,6 +24,7 @@ import {
 
 export { createWarmEnv, sandboxWarmKey, sleepSandbox, wakeSandbox };
 export type { WarmEnv };
+export { buildSplitModeMessage, messageForSplitJob } from "./split-message.ts";
 
 /** Explains a prior PVC wipe on MR reopen / cold wake. */
 export const COLD_START_MESSAGE_PREFIX =
@@ -155,7 +157,10 @@ export async function runClaimedJob(
       });
     }
 
-    let message = decision.message;
+    let message = messageForSplitJob(
+      { mode: job.mode, mrIid: job.mrIid, message: decision.message },
+      { defaultBranch: process.env.CI_DEFAULT_BRANCH || "main" },
+    );
     const diskCold = consumeHint(
       job.projectId,
       job.mrIid,
@@ -179,13 +184,22 @@ export async function runClaimedJob(
       mode: job.mode,
     });
 
+    const baseEnv = deps.flueEnv ?? process.env;
+    const flueEnv: NodeJS.ProcessEnv = {
+      ...baseEnv,
+      KIT_AGENT_MODE: job.mode,
+      CI_PROJECT_ID: job.projectId,
+      CI_MERGE_REQUEST_IID: String(job.mrIid),
+      CI_MERGE_REQUEST_ID: String(job.mrId),
+    };
+
     const code = await deps.runFlue({
       agentFile,
       conversationId,
       message,
       data,
       cwd: sandboxDir,
-      env: deps.flueEnv ?? process.env,
+      env: flueEnv,
     });
 
     if (code === 0) {

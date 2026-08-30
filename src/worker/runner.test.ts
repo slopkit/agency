@@ -331,7 +331,52 @@ describe("runClaimedJob", () => {
     expect(runFlueMock).toHaveBeenCalledWith(
       expect.objectContaining({
         conversationId: "kit-mr-1001-scaffolder-epic-split",
+        message: expect.stringContaining("kit::epic"),
+        env: expect.objectContaining({
+          KIT_AGENT_MODE: "epic-split",
+        }),
       }),
     );
+  });
+
+  it("expands a short split stub into full instructions", async () => {
+    root = await mkdtemp(join(tmpdir(), "kit-worker-"));
+    let flueMessage = "";
+    const runFlueMock = vi.fn(async (opts: { message: string }) => {
+      flueMessage = opts.message;
+      return 0;
+    });
+
+    await runClaimedJob(
+      sampleJob({
+        mode: "split",
+        role: "scaffolder",
+        message: "Split merged kit::spec MR !7",
+      }),
+      {
+        agencyRoot: "/opt/agency",
+        sandboxBase: root,
+        warm: createWarmEnv(),
+        completeJob: vi.fn(async () => {}),
+        failJob: vi.fn(async () => {}),
+        preflight: async (job) => ({
+          skip: false,
+          message: job.message,
+          priorSuccessAt: null,
+        }),
+        runFlue: runFlueMock,
+      },
+    );
+
+    expect(runFlueMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: "kit-mr-1001-scaffolder-split",
+        message: expect.stringContaining("spec_split_to_plans"),
+        env: expect.objectContaining({
+          KIT_AGENT_MODE: "split",
+        }),
+      }),
+    );
+    expect(flueMessage).toContain("do **not** open task MRs in this mode");
   });
 });

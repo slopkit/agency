@@ -10,6 +10,7 @@ import {
   type QueueDb,
 } from "../src/queue/jobs.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/sandbox/cold-start.ts";
+import { buildSplitModeMessage } from "../src/worker/split-message.ts";
 
 export type TriggerVars = Record<string, string>;
 
@@ -529,6 +530,13 @@ async function handleAgentWebhook(
         };
       }
       let n = 0;
+      const title = String(attrs.title ?? "");
+      const defaultBranch = String(
+        (event.project as { default_branch?: string } | undefined)
+          ?.default_branch ||
+          process.env.KIT_TRIGGER_REF ||
+          "main",
+      );
       if (labels.includes("kit::spec")) {
         await ctx.enqueue({
           projectId: ctx.projectId,
@@ -536,7 +544,12 @@ async function handleAgentWebhook(
           mrId,
           role: "scaffolder",
           mode: "split",
-          message: `Split merged kit::spec MR !${mrIid}`,
+          message: buildSplitModeMessage({
+            mode: "split",
+            mrIid,
+            title,
+            defaultBranch,
+          }),
           reason: "mr_merged_spec",
         });
         n += 1;
@@ -547,7 +560,12 @@ async function handleAgentWebhook(
           mrId,
           role: "scaffolder",
           mode: "epic-split",
-          message: `Split merged kit::epic MR !${mrIid}`,
+          message: buildSplitModeMessage({
+            mode: "epic-split",
+            mrIid,
+            title,
+            defaultBranch,
+          }),
           reason: "mr_merged_epic",
         });
         n += 1;

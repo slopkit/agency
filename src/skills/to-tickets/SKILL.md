@@ -23,13 +23,13 @@ Look for opportunities to prefactor the code to make the implementation easier. 
 
 ### 3. Draft vertical slices
 
-Break the work into **tracer bullet** tickets — but **right-size first** (see `scaffolding` scope sizing):
+Break the work into **tracer bullet** tickets — but **right-size first** (see `scaffolding` scope sizing) and respect **staged** publish:
 
 - **Tiny** → **one ticket** (one `kit::task`). Related file edits (markup + CSS + meta + README for the same change) stay in that ticket.
-- **Medium** → one epic worth of work, **at most 3** tickets.
-- **Large** → as many tickets as needed; still prefer fewer over more.
+- **Medium** → one epic from spec-split; **at most 3** task tickets when that epic merges.
+- **Large** → epics from spec-split; tasks per epic on epic-split; still prefer fewer over more.
 
-Do not create tickets that only “verify already done” work. Do not open an epic with a single child task — collapse to one task.
+Do not create tickets that only “verify already done” work. Do not open an epic that will only ever have one child task — collapse to one task at spec-split. Do not open epic+task MRs together from a spec split.
 
 <vertical-slice-rules>
 
@@ -65,7 +65,12 @@ Iterate until the user approves the breakdown (async across CI runs).
 
 ### 5. Publish the tickets
 
-Publish the approved tickets with `spec_split_to_plans` + `mr_open_draft` (epic/task plans under `.slopkit/plans/`, draft MRs with `kit::epic`/`kit::task` + `status::draft`). Encode blocking edges in the plan markdown.
+Publish the approved tickets with `spec_split_to_plans` + `mr_open_draft`:
+
+- **Spec split** (`mode=split`): epic plans (+ optional milestones) or one tiny task — not epic+tasks together.
+- **Epic split** (`mode=epic-split`): task plans under the merged epic only.
+
+Encode blocking edges in the plan markdown.
 
 Work the **frontier**: any ticket whose blockers are all done. For a purely linear chain that means top to bottom.
 

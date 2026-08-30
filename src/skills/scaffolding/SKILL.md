@@ -17,14 +17,15 @@ Classify the brief before expanding the SPEC or splitting:
 | Size | When | Delivery shape |
 |------|------|----------------|
 | **Tiny** | Hours of work, few files, one shippable change (copy, one card, one flag, a small bugfix) | **One `kit::task` only** — no milestone, no epic |
-| **Medium** | One feature across related files; still one coherent ship | One epic + **at most 3** tasks; skip milestone unless the human wants tracking |
-| **Large** | Multi-subsystem or multi-week work | Milestones → epics → tasks |
+| **Medium** | One feature across related files; still one coherent ship | One epic from spec-split; **at most 3** tasks when that epic merges |
+| **Large** | Multi-subsystem or multi-week work | Milestone files + epic MRs from spec-split; tasks when each epic merges |
 
 **Hard rules**
 
 - Prefer **fewer MRs**. Each epic/task MR costs Planner → Developer → Reviewer → Tester.
 - Do **not** invent a large product when the brief is small — keep scope tiny and explicit.
-- Do **not** open an epic that has only one child task; collapse to a single task MR.
+- Do **not** open epic+task MRs together from a **spec** split (except tiny → one task, no epic).
+- Do **not** open an epic that will only ever have one child task; collapse to a single task MR at spec-split.
 - Do **not** create work items whose only job is “verify X already done.”
 - Do **not** fan one HTML/CSS tweak into separate MRs per file (hero copy, og pill, README, card) — fold related edits into one task.
 
@@ -56,17 +57,27 @@ The human can correct this before `status::ready`. Split **must** follow the SPE
    human agrees (or explicitly asks you to).
 6. Stop. Do not re-plan the same steps in a long loop.
 
-## Split mode (after ready spec merges)
+## Split modes (after ready work merges)
 
-CI runs you with `KIT_AGENT_MODE=split`. Then:
+### Spec split (`mode=split` / `KIT_AGENT_MODE=split`)
+
+After a `kit::spec` MR merges:
 
 1. Read SPEC **Delivery shape** (and any human correction in notes).
-2. `spec_split_to_plans` with the **minimum** items that match that shape
-   (tiny → one task; medium → one epic + ≤3 tasks; large → hierarchy as needed).
-3. `mr_open_draft` only for each epic/task you actually wrote (`kit::epic` /
-   `kit::task` + `status::draft`). Skip milestone MRs — milestones are plan
-   files only when used.
+2. `spec_split_to_plans` with the **minimum** items for this stage:
+   - tiny → **one task** only
+   - medium/large → **epic**(s) (+ optional milestone files); **no task plans/MRs**
+3. `mr_open_draft` only for those epics (or the one tiny task). Skip milestone MRs.
 4. `mr_comment` on the merged spec MR with links to the new MRs.
+
+### Epic split (`mode=epic-split`)
+
+After a `kit::epic` MR merges:
+
+1. Read the epic plan (and linked SPEC / notes).
+2. `spec_split_to_plans` with **task** items only under that epic (medium → ≤3).
+3. `mr_open_draft` for each task (`kit::task` + `status::draft`).
+4. `mr_comment` on the merged epic MR with links to the new task MRs.
 
 ## Limits
 
