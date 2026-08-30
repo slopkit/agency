@@ -58,10 +58,10 @@ from nix. On wake it runs `devenv shell -- sleep infinity` as a keep-alive and
 invokes Flue via `devenv shell -- npx flue run …` when `KIT_USE_DEVENV=1`
 (default). Idle sandboxes sleep after `KIT_AGENT_IDLE_MS` (default 30m).
 
-Set org **Cachix** vars so common/role/project imports substitute:
-
-- `CACHIX_AUTH_TOKEN` — required for private caches
-- `CACHIX_CACHE` — cache name (entrypoint runs `cachix use` when both are set)
+Nix builds use a **local file binary cache** on the worker PVC
+(`KIT_NIX_CACHE=/var/lib/kit-agent/nix-cache`): the entrypoint adds it as a
+trusted `file://` substituter and a post-build-hook copies new store paths
+into that directory. No Cachix.
 
 ## Secrets (Push → K8s Secret)
 
@@ -89,8 +89,8 @@ Wired into the worker Secret (SecretSpec provider `env` — see
 | `RELAY_GITLAB_TOKEN` / `GITLAB_GROUP_ACCESS_TOKEN` | Fallback `GITLAB_TOKEN` for clone/preflight |
 | `KIT_QUEUE_MIGRATE=1` | Apply queue schema on boot (set in deploy) |
 | `KIT_AGENCY_ROOT` / `KIT_AGENT_SANDBOX_ROOT` | Paths (set in deploy) |
+| `KIT_NIX_CACHE` | Local Nix file cache on the PVC (set in deploy) |
 | `SECRETSPEC_PROVIDER=env` | devenv SecretSpec reads process env |
-| `CACHIX_AUTH_TOKEN` / `CACHIX_CACHE` | Nix binary cache (optional) |
 
 Optional:
 

@@ -1,11 +1,23 @@
 #!/bin/sh
+# Configure a local Nix binary cache on the worker PVC (no Cachix).
+# Builds substitute from file://$KIT_NIX_CACHE; post-build-hook copies new outputs in.
 set -eu
 
-if [ -n "${CACHIX_AUTH_TOKEN:-}" ] && [ -n "${CACHIX_CACHE:-}" ]; then
-  cachix authtoken "$CACHIX_AUTH_TOKEN" >/dev/null 2>&1 || true
-  cachix use "$CACHIX_CACHE" >/dev/null 2>&1 || true
-elif [ -n "${CACHIX_AUTH_TOKEN:-}" ]; then
-  cachix authtoken "$CACHIX_AUTH_TOKEN" >/dev/null 2>&1 || true
+CACHE_ROOT="${KIT_NIX_CACHE:-/var/lib/kit-agent/nix-cache}"
+mkdir -p "$CACHE_ROOT"
+
+export KIT_NIX_CACHE="$CACHE_ROOT"
+
+# Append to NIX_CONFIG without clobbering anything Push/image already set.
+NIX_EXTRA="extra-substituters = file://${CACHE_ROOT}?trusted=true&priority=10
+extra-trusted-substituters = file://${CACHE_ROOT}?trusted=true
+post-build-hook = /usr/local/bin/kit-nix-post-build"
+
+if [ -n "${NIX_CONFIG:-}" ]; then
+  export NIX_CONFIG="${NIX_CONFIG}
+${NIX_EXTRA}"
+else
+  export NIX_CONFIG="$NIX_EXTRA"
 fi
 
 exec "$@"

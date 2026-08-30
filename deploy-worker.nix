@@ -3,7 +3,7 @@
 # deploy.nix (preview clears app.domain but not component domains).
 #
 # Worker image: ghcr.io/cachix/devenv + Node 26 (see worker/Dockerfile).
-# Wire CACHIX_AUTH_TOKEN / CACHIX_CACHE for Nix binary cache substitution.
+# Nix substitutes from a local file cache on the PVC (`KIT_NIX_CACHE`).
 {
   app = {
     name = "kit-agent-worker";
@@ -16,7 +16,7 @@
 
     build.dockerfile = "worker/Dockerfile";
 
-    # 50Gi PVC for per-(project, MR, role) sandboxes.
+    # 50Gi PVC for per-(project, MR, role) sandboxes + Nix file cache.
     storage = {
       enable = true;
       size = "50Gi";
@@ -27,6 +27,8 @@
       GITLAB_HOST = "gitlab.techtailors.net";
       KIT_AGENCY_ROOT = "/opt/agency";
       KIT_AGENT_SANDBOX_ROOT = "/var/lib/kit-agent";
+      # Shared Nix binary cache on the PVC (file:// substituter + post-build-hook).
+      KIT_NIX_CACHE = "/var/lib/kit-agent/nix-cache";
       KIT_USE_DEVENV = "1";
       # Apply kit_agent_jobs schema on boot (idempotent).
       KIT_QUEUE_MIGRATE = "1";
@@ -50,16 +52,9 @@
 
       # SecretSpec provider for sandbox devenv (values from this K8s Secret).
       SECRETSPEC_PROVIDER = "env";
-
-      # Nix binary cache (optional — only set when group vars exist).
-      CACHIX_AUTH_TOKEN = variables.CACHIX_AUTH_TOKEN or "";
-      CACHIX_CACHE = variables.CACHIX_CACHE or "";
     };
 
-    resources = {
-      cpu = "1000m";
-      memory = "2Gi";
-    };
+    # No resources.* — let the cluster defaults / node capacity apply.
 
     # RWO PVC — single replica until ReadWriteMany is available.
     replicas = 1;

@@ -16,7 +16,7 @@ Repo: `dev-agency/gitlab-agency` (`@slopkit/agency`)
 
 - Relay **accepts webhooks**; **separate workers** run Flue agents (no `kit:agent:*` for agent execution).
 - Drop **`next::`** entirely. Dispatch from **MR kit/status state** plus optional **@kit-\* mentions**.
-- Per-agent sandboxes on a **50Gi PVC**, keyed by `(project, MR, role)`, built with **devenv** (composable imports), **SecretSpec** for secrets, **warm env while awake**, **Nix binary cache**.
+- Per-agent sandboxes on a **50Gi PVC**, keyed by `(project, MR, role)`, built with **devenv** (composable imports), **SecretSpec** for secrets, **warm env while awake**, **local Nix file cache** on the PVC.
 - If the child repo has devenv, **import it by default**; allow **global and per-role disable** in `.slopkit/config.ts`.
 - Staged planning: **Spec merge → epics** (tiny → one task); **Epic merge → tasks**; then task work.
 - On MR **merged/closed**, wipe that MR’s sandboxes. On **reopen**, cold start and explain the wipe in the next prompt.
@@ -172,7 +172,7 @@ Per-role override wins over global. Missing project devenv → skip import (not 
 
 ### Nix cache
 
-- Workers configured with org **Nix binary cache** (Cachix or equivalent) so common/role/project imports substitute instead of rebuilding.
+- Workers configured with a **local Nix file binary cache** on the PVC (`KIT_NIX_CACHE`, `file://` substituter + post-build-hook) so common/role/project imports substitute instead of rebuilding. Do not use Cachix.
 - Log cache misses; prefer fail-soft with visibility over silent multi-hour builds on the webhook path.
 
 ### Shutdown wipe
