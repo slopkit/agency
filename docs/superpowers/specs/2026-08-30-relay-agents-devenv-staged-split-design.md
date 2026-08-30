@@ -34,7 +34,7 @@ Repo: `dev-agency/gitlab-agency` (`@slopkit/agency`)
 | Topic | Choice |
 |--------|--------|
 | Worker topology | Acceptor + separate agent workers |
-| Mention vs state | Always enqueue **state-derived** role; if note @mentions a **different** `kit-*` role, enqueue that too |
+| Mention vs state | Always enqueue **state-derived** role; also enqueue a **@mentioned** role and/or the **previous note’s agent** when those differ from state (and from each other) |
 | Labels | No `next::`; kit/status still describe MR state for derivation |
 | Sandbox key | `(projectId, mrIid, role)` |
 | Clone model | Full clone per agent sandbox |
@@ -78,18 +78,19 @@ GitLab webhook
 
 1. **State-derived role** — same mapping spirit as today’s `roleFromLabels` / identities, driven by `kit::*` + `status::*` (and merge events for split modes). No `next::`.
 2. **Mentioned role** — parse note body for `@kit-scaffolder`, `@kit-planner`, `@kit-developer`, `@kit-reviewer`, `@kit-tester` (and stable aliases if any). Map username → role via `identities.ts`.
-3. **Enqueue rules**
-   - Always enqueue state-derived role when one exists for the event.
-   - If a mentioned role exists and **differs** from state-derived → also enqueue mention.
-   - Mention equals state → one job.
-   - No mention → state only.
-   - No state role and no mention → no agent job (issue sync may still run).
+3. **Previous-agent role** — look at the latest MR note **before** this event (skip system notes). If its author is a `kit-*` agent identity, map to that role.
+4. **Enqueue rules** (dedupe by role — at most one job per role per event)
+   - Always enqueue **state-derived** when one exists for the event.
+   - If a **mentioned** role exists and differs from roles already queued → also enqueue it.
+   - If a **previous-agent** role exists and differs from roles already queued (i.e. last note was from a different agent than state and/or mention) → also enqueue it, so that agent sees the human follow-up / handoff.
+   - Human notes with no state role, no mention, and no previous kit agent → no agent job (issue sync may still run).
+   - Label-only updates: state-derived only (no mention, no previous-agent fan-out unless we later choose otherwise — default **no**).
 
 ### Events
 
 | Event | Behavior |
 |--------|----------|
-| Human MR note | State + optional mention; message = note body (+ context). |
+| Human MR note | State + optional mention + optional previous-agent (if last note was a different `kit-*`); message = note body (+ context). |
 | kit/status label update | State-derived only (no mention). |
 | MR merged (`kit::spec`) | Scaffolder `split` (epics only / tiny task). |
 | MR merged (`kit::epic`) | Scaffolder `epic-split` (tasks for that epic). |
@@ -196,11 +197,13 @@ Update: scaffolding / to-tickets / split tool descriptions / modes so **spec-spl
 
 ## CI / template changes
 
-Remove or no-op:
+**Hard replace** — no dual-run, feature flag, or CI-agent fallback. When this ships, the old pipeline-dispatch mode is gone.
+
+Remove:
 
 - `kit:agent:*` jobs
 - `kit:spec:split` CI entry (logic moves to merge webhook → worker)
-- `next::` documentation and clearing in agent-run
+- `next::` documentation and clearing in agent-run / relay
 
 Keep:
 
@@ -209,7 +212,7 @@ Keep:
 - Push / deploy
 - `ensure-webhook` pointing at acceptor
 
-Child `agentic.yml` becomes thin: sync + webhook registration. Document that agents are relay-hosted.
+Child `agentic.yml` becomes thin: sync + webhook registration. Update `AGENTS.md`, `relay/README.md`, and template comments to match relay-hosted agents only.
 
 ## Deploy
 
@@ -225,12 +228,6 @@ Domain remains `relay.slopkit.dev` for the acceptor (or split DNS later if worke
 ## Conversation identity
 
 Keep Flue `--id` as `kit-mr-{globalMrId}-{role}` with mode suffixes (`-split`, `-epic-split`) so history persists across wakes while the MR lives. Wipe of PVC does **not** wipe Postgres Flue state; cold-start prompt still explains **disk** wipe, not conversation loss (unless we later choose to reset conversation on reopen — default: keep Flue history, explain disk only).
-
-## Migration
-
-1. Ship acceptor enqueue + workers alongside existing CI agents behind a flag / project opt-in if needed; or cut over per env when PVC+workers ready.
-2. Remove `next::` and `kit:agent:*` once workers handle all child projects using the template.
-3. Backfill docs in `AGENTS.md`, `relay/README.md`, and child template comments.
 
 ## Risks
 
