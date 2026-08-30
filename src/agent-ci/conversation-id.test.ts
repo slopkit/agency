@@ -24,6 +24,16 @@ describe("flueConversationId", () => {
     ).toBe("kit-mr-8444-scaffolder-split");
   });
 
+  it("uses a distinct epic-split suffix under the same MR+role", () => {
+    expect(
+      flueConversationId({
+        mrId: 8444,
+        role: "scaffolder",
+        mode: "epic-split",
+      }),
+    ).toBe("kit-mr-8444-scaffolder-epic-split");
+  });
+
   it("rejects non-positive MR ids", () => {
     expect(() => flueConversationId({ mrId: 0, role: "scaffolder" })).toThrow(
       /mrId/,
