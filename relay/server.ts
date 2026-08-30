@@ -1,15 +1,39 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
-import { roleFromLabels } from "../src/agents/identities.ts";
+import { Pool } from "pg";
+import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
+import { NEXT_PREFIX } from "../src/gitlab/labels.ts";
 import {
-  NEXT_PREFIX,
-  nextLabelForRole,
-  stripNextLabels,
-  type AgentRole,
-} from "../src/gitlab/labels.ts";
+  enqueueJob as queueEnqueueJob,
+  type EnqueueJobInput,
+  type QueueDb,
+} from "../src/queue/jobs.ts";
+import { markColdStartHint as defaultMarkColdStartHint } from "../src/sandbox/cold-start.ts";
 
 export type TriggerVars = Record<string, string>;
+
+export type EnqueueFn = (job: EnqueueJobInput) => Promise<{ id: string }>;
+
+export type FetchPreviousNoteAuthorFn = (opts: {
+  gitlabUrl: string;
+  projectId: string;
+  token: string;
+  mrIid: number;
+  currentNoteId?: number;
+}) => Promise<string | null>;
+
+export type MarkColdStartHintFn = (
+  projectId: string,
+  mrIid: number,
+) => void | Promise<void>;
+
+export type RelayDeps = {
+  enqueueJob?: EnqueueFn;
+  fetchPreviousNoteAuthor?: FetchPreviousNoteAuthorFn;
+  markColdStartHint?: MarkColdStartHintFn;
+  createProjectPipeline?: typeof createProjectPipeline;
+};
 
 const BOT_USERNAME = /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i;
 
@@ -44,8 +68,8 @@ function labelDelta(event: unknown): { added: string[]; removed: string[] } {
 }
 
 /**
- * True when an MR update's label delta is only next::* (set by relay or
- * cleared by agent-run). Those must not create another pipeline.
+ * True when an MR update's label delta is only next::* (legacy stamp/clear).
+ * Those must not enqueue agent work.
  */
 export function isOnlyNextLabelChange(event: unknown): boolean {
   const { added, removed } = labelDelta(event);
@@ -62,10 +86,17 @@ export function hasKitOrStatusLabelChange(event: unknown): boolean {
   );
 }
 
+function labelsFrom(source: unknown): string[] {
+  if (!source || typeof source !== "object") return [];
+  const obj = source as Record<string, unknown>;
+  const fromAttr = labelTitles(obj.labels);
+  if (fromAttr.length > 0) return fromAttr;
+  return [];
+}
+
 /**
- * Map a GitLab webhook payload to pipeline trigger variables.
- * Returns null when the event should be ignored.
- * For note/MR events, KIT_AGENT_ROLE is filled later via enrichWithAgentRole.
+ * Map a GitLab webhook payload to pipeline trigger variables for **issue sync**
+ * only (`kit:sync-webhook`). Agent MR events enqueue jobs instead.
  */
 export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
   if (!event || typeof event !== "object") return null;
@@ -84,126 +115,29 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
     };
   }
 
-  if (objectKind === "merge_request") {
-    const attrs = body.object_attributes as Record<string, unknown> | undefined;
-    if (!attrs) return null;
-    const action = String(attrs.action ?? "");
-    // GitLab already creates an MR pipeline on open/reopen. Creating another
-    // from the relay doubles kit:agent:* jobs; they then skip each other.
-    if (action === "open" || action === "reopen") return null;
-    // update: only when kit::/status:: labels change.
-    // Pipeline creation, next:: stamp/clear, description edits must not loop.
-    if (action === "update") {
-      if (isOnlyNextLabelChange(event)) return null;
-      if (!hasKitOrStatusLabelChange(event)) return null;
-    } else {
-      return null;
-    }
-    const labels = Array.isArray(attrs.labels)
-      ? (attrs.labels as Array<{ title?: string; name?: string }>).map((l) =>
-        l.title || l.name || ""
-      )
-        .filter(Boolean)
-      : [];
-    // Also accept top-level labels array of strings if present
-    const labelNames = labels.length > 0
-      ? labels
-      : Array.isArray(body.labels)
-      ? (body.labels as Array<string | { title?: string; name?: string }>).map(
-        (l) => typeof l === "string" ? l : l.title || l.name || ""
-      ).filter(Boolean)
-      : [];
-    const role = roleFromLabels(labelNames);
-    const vars: TriggerVars = {
-      KIT_EVENT: "merge_request",
-      KIT_ACTION: action,
-      KIT_MR_IID: String(attrs.iid ?? ""),
-      KIT_IID: String(attrs.iid ?? ""),
-      KIT_MESSAGE: `Sync MR !${attrs.iid} (${action})`,
-    };
-    if (role) vars.KIT_AGENT_ROLE = role;
-    return vars;
-  }
-
   if (objectKind === "note") {
-    // Agent mr_comment must not re-trigger itself.
     if (isBotUsername(user?.username)) return null;
     const attrs = body.object_attributes as Record<string, unknown> | undefined;
-    const mr = body.merge_request as Record<string, unknown> | undefined;
     const issue = body.issue as Record<string, unknown> | undefined;
     if (!attrs) return null;
     if (attrs.system === true) return null;
+    // MR notes enqueue agent jobs; only issue notes still trigger sync.
+    if (body.merge_request) return null;
+    if (!issue) return null;
     const noteBody = String(attrs.note ?? attrs.description ?? "").slice(
       0,
       4000,
     );
-    if (mr) {
-      return {
-        KIT_EVENT: "note",
-        KIT_ACTION: "note",
-        KIT_MR_IID: String(mr.iid ?? ""),
-        KIT_IID: String(mr.iid ?? ""),
-        KIT_NOTE_BODY: noteBody,
-        KIT_MESSAGE:
-          `Human commented on MR !${mr.iid}. Respond and continue.`,
-      };
-    }
-    if (issue) {
-      return {
-        KIT_EVENT: "note",
-        KIT_ACTION: "note",
-        KIT_IID: String(issue.iid ?? ""),
-        KIT_NOTE_BODY: noteBody,
-        KIT_MESSAGE: `Issue note on #${issue.iid}`,
-      };
-    }
+    return {
+      KIT_EVENT: "note",
+      KIT_ACTION: "note",
+      KIT_IID: String(issue.iid ?? ""),
+      KIT_NOTE_BODY: noteBody,
+      KIT_MESSAGE: `Issue note on #${issue.iid}`,
+    };
   }
 
   return null;
-}
-
-/** Fetch MR labels and set KIT_AGENT_ROLE; return null to skip the pipeline. */
-export async function enrichWithAgentRole(
-  variables: TriggerVars,
-  opts: {
-    gitlabUrl: string;
-    projectId: string;
-    token: string;
-  },
-): Promise<TriggerVars | null> {
-  if (variables.KIT_EVENT === "issue") return variables;
-  if (variables.KIT_EVENT !== "note" && variables.KIT_EVENT !== "merge_request") {
-    return variables;
-  }
-  if (variables.KIT_AGENT_ROLE) return variables;
-  const mrIid = variables.KIT_MR_IID || variables.KIT_IID;
-  if (!mrIid) return null;
-  if (!opts.token) return null;
-
-  const url =
-    `${opts.gitlabUrl}/api/v4/projects/${
-      encodeURIComponent(opts.projectId)
-    }/merge_requests/${mrIid}`;
-  const res = await fetch(url, {
-    headers: { "PRIVATE-TOKEN": opts.token, Accept: "application/json" },
-  });
-  if (!res.ok) {
-    console.error(
-      `relay: get MR !${mrIid} failed ${res.status} ${await res.text()}`,
-    );
-    return null;
-  }
-  const mr = await res.json() as { labels?: string[] };
-  const role = roleFromLabels(mr.labels ?? []);
-  if (!role) {
-    console.log(
-      `relay: no agent role for !${mrIid} labels=[${
-        (mr.labels ?? []).join(", ")
-      }]`,
-    );
-    return null;
-  }
-  return { ...variables, KIT_AGENT_ROLE: role };
 }
 
 /** Create a branch/tag pipeline (source=api). Custom variables work here. */
@@ -235,77 +169,6 @@ export async function createProjectPipeline(opts: {
   });
 }
 
-/**
- * Create a merge-request pipeline (source=merge_request_event).
- * Shows under the MR Pipelines tab. Custom variables are NOT applied on
- * GitLab CE 18 (confirmed empty); job selection must use MR labels / rules.
- */
-export async function createMergeRequestPipeline(opts: {
-  gitlabUrl: string;
-  projectId: string;
-  token: string;
-  mrIid: string;
-}): Promise<Response> {
-  const url =
-    `${opts.gitlabUrl}/api/v4/projects/${
-      encodeURIComponent(opts.projectId)
-    }/merge_requests/${encodeURIComponent(opts.mrIid)}/pipelines`;
-  return fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "PRIVATE-TOKEN": opts.token,
-    },
-    body: JSON.stringify({}),
-  });
-}
-
-/** Set `next::<role>` on the MR (strip any prior next::). CI prefers this label. */
-export async function setMrNextRole(opts: {
-  gitlabUrl: string;
-  projectId: string;
-  token: string;
-  mrIid: string;
-  role: AgentRole;
-}): Promise<boolean> {
-  const url =
-    `${opts.gitlabUrl}/api/v4/projects/${
-      encodeURIComponent(opts.projectId)
-    }/merge_requests/${encodeURIComponent(opts.mrIid)}`;
-  const get = await fetch(url, {
-    headers: { "PRIVATE-TOKEN": opts.token, Accept: "application/json" },
-  });
-  if (!get.ok) {
-    console.error(
-      `relay: get MR !${opts.mrIid} for next:: failed ${get.status} ${await get
-        .text()}`,
-    );
-    return false;
-  }
-  const mr = await get.json() as { labels?: string[] };
-  const labels = [
-    ...stripNextLabels(mr.labels ?? []),
-    nextLabelForRole(opts.role),
-  ];
-  const put = await fetch(url, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      "PRIVATE-TOKEN": opts.token,
-    },
-    body: JSON.stringify({ labels: labels.join(",") }),
-  });
-  if (!put.ok) {
-    console.error(
-      `relay: set next::${opts.role} on !${opts.mrIid} failed ${put.status} ${await put
-        .text()}`,
-    );
-    return false;
-  }
-  console.log(`relay: set next::${opts.role} on !${opts.mrIid}`);
-  return true;
-}
-
 /** @deprecated Prefer createProjectPipeline with a group access token. */
 export async function triggerPipeline(opts: {
   gitlabUrl: string;
@@ -327,6 +190,47 @@ export async function triggerPipeline(opts: {
       variables: opts.variables,
     }),
   });
+}
+
+/**
+ * Latest non-system MR note author before the current note (for previous-agent).
+ */
+export async function fetchPreviousNoteAuthor(
+  opts: {
+    gitlabUrl: string;
+    projectId: string;
+    token: string;
+    mrIid: number;
+    currentNoteId?: number;
+  },
+): Promise<string | null> {
+  if (!opts.token) return null;
+  const url =
+    `${opts.gitlabUrl}/api/v4/projects/${
+      encodeURIComponent(opts.projectId)
+    }/merge_requests/${opts.mrIid}/notes?sort=desc&per_page=50`;
+  const res = await fetch(url, {
+    headers: { "PRIVATE-TOKEN": opts.token, Accept: "application/json" },
+  });
+  if (!res.ok) {
+    console.error(
+      `relay: list notes !${opts.mrIid} failed ${res.status} ${await res
+        .text()}`,
+    );
+    return null;
+  }
+  const notes = await res.json() as Array<{
+    id?: number;
+    system?: boolean;
+    author?: { username?: string };
+  }>;
+  for (const note of notes) {
+    if (opts.currentNoteId != null && note.id === opts.currentNoteId) continue;
+    if (note.system === true) continue;
+    const username = note.author?.username;
+    if (username) return username;
+  }
+  return null;
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -353,7 +257,62 @@ export function projectFromWebhook(event: unknown): {
   };
 }
 
-export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
+let sharedPool: Pool | null = null;
+
+function queueDbFromEnv(env: NodeJS.ProcessEnv): QueueDb | null {
+  const connectionString = env.FLUE_DATABASE_URL || env.DATABASE_URL;
+  if (!connectionString) return null;
+  if (!sharedPool) {
+    sharedPool = new Pool({
+      connectionString,
+      max: 2,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 30_000,
+    });
+  }
+  return sharedPool;
+}
+
+function resolveEnqueue(
+  env: NodeJS.ProcessEnv,
+  deps: RelayDeps,
+): EnqueueFn | null {
+  if (deps.enqueueJob) return deps.enqueueJob;
+  const db = queueDbFromEnv(env);
+  if (!db) return null;
+  return (job) => queueEnqueueJob(db, job);
+}
+
+async function enqueueWipe(
+  enqueue: EnqueueFn,
+  opts: {
+    projectId: string;
+    mrIid: number;
+    mrId: number;
+    reason: string;
+  },
+): Promise<void> {
+  await enqueue({
+    projectId: opts.projectId,
+    mrIid: opts.mrIid,
+    mrId: opts.mrId,
+    role: "wipe",
+    mode: "wipe",
+    message: "",
+    reason: opts.reason,
+  });
+}
+
+export function createRelayHandler(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: RelayDeps = {},
+) {
+  const markColdStart = deps.markColdStartHint ?? defaultMarkColdStartHint;
+  const fetchPrevNote = deps.fetchPreviousNoteAuthor ??
+    fetchPreviousNoteAuthor;
+  const runProjectPipeline = deps.createProjectPipeline ??
+    createProjectPipeline;
+
   return async (req: IncomingMessage, res: ServerResponse) => {
     if (req.method === "GET" && (req.url === "/health" || req.url === "/")) {
       res.writeHead(200, { "Content-Type": "text/plain" }).end("ok");
@@ -365,14 +324,8 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
     }
     try {
       const raw = await readBody(req);
-      const event = JSON.parse(raw);
-      const kind = (event as { object_kind?: string })?.object_kind ?? "?";
-      let variables = mapWebhookToTriggerVars(event);
-      if (!variables) {
-        console.log(`relay: ignore object_kind=${kind}`);
-        res.writeHead(204).end();
-        return;
-      }
+      const event = JSON.parse(raw) as Record<string, unknown>;
+      const kind = String(event.object_kind ?? "?");
       const gitlabUrl = env.GITLAB_URL ||
         `https://${env.GITLAB_HOST || "gitlab.techtailors.net"}`;
       const fromHook = projectFromWebhook(event);
@@ -387,102 +340,73 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
         return;
       }
 
-      if (apiToken && variables.KIT_EVENT !== "issue") {
-        variables = await enrichWithAgentRole(variables, {
-          gitlabUrl,
-          projectId,
-          token: apiToken,
-        });
-        if (!variables) {
-          res.writeHead(204).end();
-          return;
-        }
-      } else if (
-        variables.KIT_EVENT !== "issue" && !variables.KIT_AGENT_ROLE
-      ) {
-        // Trigger-token path without API: cannot resolve role from labels.
-        console.log("relay: skip agent event — no API token to resolve role");
-        res.writeHead(204).end();
-        return;
-      }
-
-      const mrIid = variables.KIT_MR_IID ||
-        (variables.KIT_EVENT === "merge_request" || variables.KIT_EVENT === "note"
-          ? variables.KIT_IID
-          : "");
-      const useMrPipeline = !!apiToken && !!mrIid &&
-        variables.KIT_EVENT !== "issue";
-
-      const mode = useMrPipeline
-        ? "mr"
-        : apiToken
-        ? "api"
-        : triggerToken
-        ? "trigger"
-        : "none";
-      console.log(
-        `relay: create pipeline project=${projectId} mode=${mode} mr=${mrIid || "-"} event=${variables.KIT_EVENT} role=${variables.KIT_AGENT_ROLE || "-"} action=${variables.KIT_ACTION || ""}`,
-      );
-
-      let upstream: Response;
-      if (useMrPipeline) {
-        // Two-step: stamp next::<role>, then create MR pipeline (jobs prefer next::).
-        const role = variables.KIT_AGENT_ROLE as AgentRole | undefined;
-        if (role) {
-          const ok = await setMrNextRole({
+      // --- Issue sync: still create a project pipeline ---
+      const syncVars = mapWebhookToTriggerVars(event);
+      if (syncVars) {
+        console.log(
+          `relay: create sync pipeline project=${projectId} event=${syncVars.KIT_EVENT} action=${syncVars.KIT_ACTION || ""}`,
+        );
+        let upstream: Response;
+        if (apiToken) {
+          upstream = await runProjectPipeline({
             gitlabUrl,
             projectId,
             token: apiToken,
-            mrIid,
-            role,
+            ref,
+            variables: syncVars,
           });
-          // Soft-fail: still create the MR pipeline so a bad stamp (token
-          // scope / 404) does not drop the agent dispatch entirely.
-          if (!ok) {
-            console.error(
-              `relay: next:: stamp failed for !${mrIid}; creating pipeline anyway`,
-            );
-          }
+        } else if (triggerToken) {
+          upstream = await triggerPipeline({
+            gitlabUrl,
+            projectId,
+            token: triggerToken,
+            ref,
+            variables: syncVars,
+          });
+        } else {
+          console.error("relay: no GITLAB_TOKEN or PIPELINE_TRIGGER_TOKEN");
+          res.writeHead(500).end(
+            "GITLAB_TOKEN (preferred) or PIPELINE_TRIGGER_TOKEN required",
+          );
+          return;
         }
-        upstream = await createMergeRequestPipeline({
-          gitlabUrl,
-          projectId,
-          token: apiToken,
-          mrIid,
-        });
-      } else if (apiToken) {
-        upstream = await createProjectPipeline({
-          gitlabUrl,
-          projectId,
-          token: apiToken,
-          ref,
-          variables,
-        });
-      } else if (triggerToken) {
-        upstream = await triggerPipeline({
-          gitlabUrl,
-          projectId,
-          token: triggerToken,
-          ref,
-          variables,
-        });
-      } else {
-        console.error("relay: no GITLAB_TOKEN or PIPELINE_TRIGGER_TOKEN");
-        res.writeHead(500).end(
-          "GITLAB_TOKEN (preferred) or PIPELINE_TRIGGER_TOKEN required",
-        );
+        const text = await upstream.text();
+        if (!upstream.ok) {
+          console.error(
+            `relay: gitlab ${upstream.status} project=${projectId} ${text.slice(0, 500)}`,
+          );
+        } else {
+          console.log(`relay: ok ${upstream.status} project=${projectId}`);
+        }
+        res.writeHead(upstream.status, { "Content-Type": "application/json" })
+          .end(text);
         return;
       }
-      const text = await upstream.text();
-      if (!upstream.ok) {
-        console.error(
-          `relay: gitlab ${upstream.status} project=${projectId} ${text.slice(0, 500)}`,
-        );
-      } else {
-        console.log(`relay: ok ${upstream.status} project=${projectId}`);
+
+      // --- Agent / lifecycle: enqueue jobs (no next::, no MR pipelines) ---
+      const enqueue = resolveEnqueue(env, deps);
+      const handled = await handleAgentWebhook(event, {
+        projectId,
+        gitlabUrl,
+        apiToken,
+        enqueue,
+        fetchPrevNote,
+        markColdStart,
+      });
+      if (!handled) {
+        console.log(`relay: ignore object_kind=${kind}`);
+        res.writeHead(204).end();
+        return;
       }
-      res.writeHead(upstream.status, { "Content-Type": "application/json" })
-        .end(text);
+      if (handled.error) {
+        console.error(`relay: ${handled.error}`);
+        res.writeHead(500).end(handled.error);
+        return;
+      }
+      console.log(
+        `relay: enqueued ${handled.enqueued} job(s) project=${projectId} kind=${kind}`,
+      );
+      res.writeHead(204).end();
     } catch (error) {
       console.error("relay: handler error", error);
       res.writeHead(400).end(
@@ -490,6 +414,183 @@ export function createRelayHandler(env: NodeJS.ProcessEnv = process.env) {
       );
     }
   };
+}
+
+type AgentHandleResult =
+  | null
+  | { enqueued: number; error?: undefined }
+  | { enqueued: number; error: string };
+
+async function handleAgentWebhook(
+  event: Record<string, unknown>,
+  ctx: {
+    projectId: string;
+    gitlabUrl: string;
+    apiToken: string;
+    enqueue: EnqueueFn | null;
+    fetchPrevNote: FetchPreviousNoteAuthorFn;
+    markColdStart: MarkColdStartHintFn;
+  },
+): Promise<AgentHandleResult> {
+  const kind = event.object_kind;
+
+  if (kind === "note") {
+    const user = event.user as { username?: string } | undefined;
+    if (isBotUsername(user?.username)) return null;
+    const attrs = event.object_attributes as Record<string, unknown> | undefined;
+    const mr = event.merge_request as Record<string, unknown> | undefined;
+    if (!attrs || !mr) return null;
+    if (attrs.system === true) return null;
+
+    if (!ctx.enqueue) {
+      return { enqueued: 0, error: "enqueue unavailable (set FLUE_DATABASE_URL)" };
+    }
+
+    const mrIid = Number(mr.iid);
+    const mrId = Number(mr.id ?? 0);
+    const noteBody = String(attrs.note ?? attrs.description ?? "").slice(
+      0,
+      4000,
+    );
+    const labels = labelsFrom(mr);
+    const currentNoteId = typeof attrs.id === "number"
+      ? attrs.id
+      : Number(attrs.id) || undefined;
+    let previousNoteAuthor: string | null = null;
+    if (ctx.apiToken) {
+      previousNoteAuthor = await ctx.fetchPrevNote({
+        gitlabUrl: ctx.gitlabUrl,
+        projectId: ctx.projectId,
+        token: ctx.apiToken,
+        mrIid,
+        currentNoteId,
+      });
+    }
+    const roles = resolveDispatchRoles({
+      labels,
+      noteBody,
+      previousNoteAuthor,
+    });
+    let n = 0;
+    for (const role of roles) {
+      await ctx.enqueue({
+        projectId: ctx.projectId,
+        mrIid,
+        mrId,
+        role,
+        mode: "agent",
+        message: noteBody,
+        reason: "human_note",
+      });
+      n += 1;
+    }
+    return { enqueued: n };
+  }
+
+  if (kind === "merge_request") {
+    const attrs = event.object_attributes as Record<string, unknown> | undefined;
+    if (!attrs) return null;
+    const action = String(attrs.action ?? "");
+    const mrIid = Number(attrs.iid);
+    const mrId = Number(attrs.id ?? 0);
+    const labels = labelsFrom(attrs).length > 0
+      ? labelsFrom(attrs)
+      : labelTitles(event.labels);
+
+    if (action === "reopen") {
+      await ctx.markColdStart(ctx.projectId, mrIid);
+      console.log(
+        `relay: cold-start hint project=${ctx.projectId} mr=!${mrIid}`,
+      );
+      return { enqueued: 0 };
+    }
+
+    if (action === "close") {
+      if (!ctx.enqueue) {
+        return {
+          enqueued: 0,
+          error: "enqueue unavailable (set FLUE_DATABASE_URL)",
+        };
+      }
+      await enqueueWipe(ctx.enqueue, {
+        projectId: ctx.projectId,
+        mrIid,
+        mrId,
+        reason: "mr_closed",
+      });
+      return { enqueued: 1 };
+    }
+
+    if (action === "merge") {
+      if (!ctx.enqueue) {
+        return {
+          enqueued: 0,
+          error: "enqueue unavailable (set FLUE_DATABASE_URL)",
+        };
+      }
+      let n = 0;
+      if (labels.includes("kit::spec")) {
+        await ctx.enqueue({
+          projectId: ctx.projectId,
+          mrIid,
+          mrId,
+          role: "scaffolder",
+          mode: "split",
+          message: `Split merged kit::spec MR !${mrIid}`,
+          reason: "mr_merged_spec",
+        });
+        n += 1;
+      } else if (labels.includes("kit::epic")) {
+        await ctx.enqueue({
+          projectId: ctx.projectId,
+          mrIid,
+          mrId,
+          role: "scaffolder",
+          mode: "epic-split",
+          message: `Split merged kit::epic MR !${mrIid}`,
+          reason: "mr_merged_epic",
+        });
+        n += 1;
+      }
+      await enqueueWipe(ctx.enqueue, {
+        projectId: ctx.projectId,
+        mrIid,
+        mrId,
+        reason: "mr_merged",
+      });
+      return { enqueued: n + 1 };
+    }
+
+    if (action === "update") {
+      if (isOnlyNextLabelChange(event)) return null;
+      if (!hasKitOrStatusLabelChange(event)) return null;
+      if (!ctx.enqueue) {
+        return {
+          enqueued: 0,
+          error: "enqueue unavailable (set FLUE_DATABASE_URL)",
+        };
+      }
+      const roles = resolveDispatchRoles({ labels });
+      let n = 0;
+      for (const role of roles) {
+        await ctx.enqueue({
+          projectId: ctx.projectId,
+          mrIid,
+          mrId,
+          role,
+          mode: "agent",
+          message: `MR !${mrIid} kit/status labels updated`,
+          reason: "label_update",
+        });
+        n += 1;
+      }
+      return { enqueued: n };
+    }
+
+    return null;
+  }
+
+  return null;
 }
 
 if (
