@@ -11,7 +11,7 @@
  *   KIT_AGENCY_ROOT — agency package root (agent files)
  *   KIT_AGENT_SANDBOX_ROOT — PVC root (default /var/lib/kit-agent)
  *   KIT_CLONE_URL / KIT_CLONE_BRANCH / GITLAB_TOKEN — optional ensureRepo override
- *   KIT_USE_DEVENV — prefer `devenv shell -- npx flue` (default 1)
+ *   KIT_USE_DEVENV — prefer `devenv shell -- <agency>/.bin/flue` (default 1)
  *   GITLAB_TOKEN | KIT_TOKEN_<ROLE> — preflight + Flue GitLab auth
  *   CI_API_V4_URL | GITLAB_HOST — GitLab API for preflight / clone resolve
  *   KIT_MEMORY_GROUP / KIT_MEMORY_PROJECT — wiki refresh into sandbox wiki/

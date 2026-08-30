@@ -52,9 +52,20 @@ function wantDevenv(env?: NodeJS.ProcessEnv): boolean {
 }
 
 /**
+ * Resolve `@flue/cli` bin. Sandbox cwd has no flue package; bare `npx flue`
+ * downloads the unrelated npm `flue` (Firebase sync daemon).
+ */
+export function resolveFlueBin(env?: NodeJS.ProcessEnv): string {
+  const root =
+    env?.KIT_AGENCY_ROOT || process.env.KIT_AGENCY_ROOT || "";
+  if (root) return join(root, "node_modules", ".bin", "flue");
+  return "flue";
+}
+
+/**
  * Invoke Flue for a role agent file.
- * Prefers `devenv shell -- npx flue run …` when KIT_USE_DEVENV is on (default)
- * and `devenv.yaml` exists in cwd; otherwise plain `npx`.
+ * Prefers `devenv shell -- <agency>/node_modules/.bin/flue run …` when
+ * KIT_USE_DEVENV is on (default) and `devenv.yaml` exists in cwd.
  * Injectable `spawnFn` / `pathExists` keep unit tests off the real CLI.
  */
 export async function runFlue(
@@ -62,8 +73,8 @@ export async function runFlue(
   spawnFn: SpawnFlue = defaultSpawnFlue,
   pathExists: PathExists = defaultPathExists,
 ): Promise<number> {
+  const flueBin = resolveFlueBin(opts.env);
   const flueArgs = [
-    "flue",
     "run",
     opts.agentFile,
     "--id",
@@ -83,13 +94,13 @@ export async function runFlue(
   );
 
   if (useDevenv) {
-    return spawnFn("devenv", ["shell", "--", "npx", ...flueArgs], {
+    return spawnFn("devenv", ["shell", "--", flueBin, ...flueArgs], {
       cwd,
       env,
     });
   }
 
-  return spawnFn("npx", flueArgs, {
+  return spawnFn(flueBin, flueArgs, {
     cwd,
     env,
   });

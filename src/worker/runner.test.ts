@@ -63,7 +63,7 @@ async function pathExists(path: string): Promise<boolean> {
 }
 
 describe("runFlue", () => {
-  it("invokes npx flue run when devenv is off", async () => {
+  it("invokes agency flue bin when devenv is off", async () => {
     const spawnFn = vi.fn(async () => 0);
     const code = await runFlue(
       {
@@ -72,16 +72,15 @@ describe("runFlue", () => {
         message: "go",
         data: '{"role":"developer"}',
         cwd: "/sandbox",
-        env: { KIT_USE_DEVENV: "0" },
+        env: { KIT_USE_DEVENV: "0", KIT_AGENCY_ROOT: "/opt/agency" },
       },
       spawnFn,
       async () => true,
     );
     expect(code).toBe(0);
     expect(spawnFn).toHaveBeenCalledWith(
-      "npx",
+      "/opt/agency/node_modules/.bin/flue",
       [
-        "flue",
         "run",
         "/opt/agency/src/agents/developer.ts",
         "--id",
@@ -103,7 +102,7 @@ describe("runFlue", () => {
         conversationId: "kit-mr-1-developer",
         message: "go",
         cwd: "/sandbox",
-        env: { KIT_USE_DEVENV: "1" },
+        env: { KIT_USE_DEVENV: "1", KIT_AGENCY_ROOT: "/opt/agency" },
       },
       spawnFn,
       async (p) => p.endsWith("devenv.yaml"),
@@ -113,8 +112,7 @@ describe("runFlue", () => {
       [
         "shell",
         "--",
-        "npx",
-        "flue",
+        "/opt/agency/node_modules/.bin/flue",
         "run",
         "/opt/agency/src/agents/developer.ts",
         "--id",
@@ -126,7 +124,7 @@ describe("runFlue", () => {
     );
   });
 
-  it("falls back to npx when devenv.yaml is missing", async () => {
+  it("falls back to flue bin when devenv.yaml is missing", async () => {
     const spawnFn = vi.fn(async () => 0);
     await runFlue(
       {
@@ -134,13 +132,14 @@ describe("runFlue", () => {
         conversationId: "id",
         message: "m",
         cwd: "/sandbox",
+        env: { KIT_AGENCY_ROOT: "/opt/agency" },
       },
       spawnFn,
       async () => false,
     );
     expect(spawnFn).toHaveBeenCalledWith(
-      "npx",
-      expect.arrayContaining(["flue", "run"]),
+      "/opt/agency/node_modules/.bin/flue",
+      expect.arrayContaining(["run"]),
       expect.any(Object),
     );
   });
