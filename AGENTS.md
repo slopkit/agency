@@ -90,6 +90,7 @@ Status is a **state machine**. Agents call **`mr_set_status` only** (role-scoped
   skills/   # optional overlays
 layers/agency/          # Rig layer (this repo): secrets, network, @slopkit/agency
 agents/<role>/          # role agent flakes; stack flue + git + unslop + agency
+                          # CI downloads `rig` and publishes repo.slopkit.dev/agency-<role>
 ```
 
 Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional per-agent override.

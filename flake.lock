@@ -16,10 +16,28 @@
         "type": "github"
       }
     },
+    "kit": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1788411554,
+        "narHash": "sha256-xe2WZk/CJz98vrwTB3ZgAUu0gWJTMqWXu1FOosB8e6o=",
+        "ref": "refs/heads/main",
+        "rev": "ce3c9c7da38c57d748e4fdba5d8ae04037daeec6",
+        "revCount": 158,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/rig"
+      }
+    },
     "kubenix": {
       "inputs": {
         "flake-compat": "flake-compat",
-        "nixpkgs": "nixpkgs",
+        "nixpkgs": "nixpkgs_2",
         "systems": "systems",
         "treefmt": "treefmt"
       },
@@ -39,6 +57,22 @@
     },
     "nixpkgs": {
       "locked": {
+        "lastModified": 1788039129,
+        "narHash": "sha256-pa4Q0qErvCvzCaaUph7Sm37RhR4xvPrYI8Lgz6k85+A=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "d2f67949798825fe853f7c5d0492b8bf016d3f88",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
+      "locked": {
         "lastModified": 1772736753,
         "narHash": "sha256-au/m3+EuBLoSzWUCb64a/MZq6QUtOV8oC0D9tY2scPQ=",
         "owner": "NixOS",
@@ -53,7 +87,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_2": {
+    "nixpkgs_3": {
       "locked": {
         "lastModified": 1783389287,
         "narHash": "sha256-0xIy4dVLqq47rA+mRy0hXDfjhQd4E5PoIns/RmB7nR4=",
@@ -72,7 +106,7 @@
     "push": {
       "inputs": {
         "kubenix": "kubenix",
-        "nixpkgs": "nixpkgs_2"
+        "nixpkgs": "nixpkgs_3"
       },
       "locked": {
         "lastModified": 1787896815,
@@ -91,8 +125,9 @@
     },
     "root": {
       "inputs": {
+        "kit": "kit",
         "nixpkgs": [
-          "push",
+          "kit",
           "nixpkgs"
         ],
         "push": "push"

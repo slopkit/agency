@@ -12,6 +12,7 @@ include:
 
 stages:
   - test
+  - publish
   - deploy
   - integration
   - maintenance
@@ -27,6 +28,9 @@ workflow:
 variables:
   # Child projects: point webhooks here (ensure-webhook / KIT_WEBHOOK_URL).
   KIT_WEBHOOK_URL: https://relay.slopkit.dev/hooks/gitlab
+  # Compiled `rig` from slopkit/rig generic packages (no Rig checkout).
+  RIG_CLI_URL: ${CI_API_V4_URL}/projects/slopkit%2Frig/packages/generic/rig/latest/rig-linux-x64
+  RIG_IMAGE_HOST: repo.slopkit.dev
 
 .test_node:
   tags:
@@ -65,6 +69,25 @@ test-node:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# Download `rig`, compose/publish agency-* images to repo.slopkit.dev.
+# MRs dry-run compose only. Default branch pushes SHA (and latest via card write).
+publish-agents:
+  tags:
+    - nix
+    - discworld
+  stage: publish
+  needs:
+    - job: test-node
+      optional: true
+  script:
+    - chmod +x scripts/ci-publish-agents.sh
+    - scripts/ci-publish-agents.sh
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      variables:
+        RIG_PUBLISH_DRY_RUN: "1"
 
 .test_integration:
   extends: .test_node

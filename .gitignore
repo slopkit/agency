@@ -2,6 +2,9 @@
 node_modules/
 dist/
 
+# SecretSpec dotenv (CI writes this for rig publish)
+.env
+
 # devenv / direnv
 .devenv/
 .direnv/
