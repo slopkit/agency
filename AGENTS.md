@@ -86,8 +86,10 @@ Status is a **state machine**. Agents call **`mr_set_status` only** (role-scoped
   config.ts
   specs/<slug>/SPEC.md
   plans/milestones|epics|...
-  agents/   # optional overrides
-  skills/   # optional overrides
+  agents/   # optional overlays
+  skills/   # optional overlays
+layers/agency/          # Rig layer (this repo): secrets, network, @slopkit/agency
+agents/<role>/          # role agent flakes; stack flue + git + unslop + agency
 ```
 
 Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional per-agent override.
@@ -95,6 +97,7 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 ## Learned User Preferences
 
 - Prefer agency-owned complexity: this repo publishes the CI template/component; child projects `include:` it and override locally
+- Prefer the Rig `agency` layer to live in this repo (`layers/agency` + `kitLayers.agency`), not slopkit-rig; role flakes import Rig's `flue`/`git`/`unslop` and the local agency layer
 - Prefer Flue on relay workers only (hard cutover — no `kit:agent:*` jobs and no dual-run/migration); CI stays sync/package/deploy
 - Agent model: hardcoded default `deepseek/deepseek-v4-flash`, then `FLUE_MODEL` / `.slopkit/config.ts`, then optional per-agent override
 - Prefer hybrid sync via CI (push/MR) and webhooks: filesystem plans and GitLab issues/MRs (including conversation threads) stay in sync both ways; document the workflow in AGENTS.md

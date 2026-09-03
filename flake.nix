@@ -6,7 +6,14 @@
     nixpkgs.follows = "push/nixpkgs";
   };
 
-  outputs = { push, ... }: {
-    lib.x86_64-linux = push.lib.x86_64-linux;
-  };
+  outputs = { push, ... }:
+    let
+      agencyLayer = (import ./layers/agency/flake.nix).outputs {
+        self = ./layers/agency;
+      };
+    in
+    {
+      lib.x86_64-linux = push.lib.x86_64-linux;
+      inherit (agencyLayer) kitLayers kitLayerMeta;
+    };
 }

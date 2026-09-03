@@ -1,0 +1,15 @@
+{
+  description = "kit agent: agency-developer — implement on the plan MR";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    kit.url = "git+https://gitlab.techtailors.net/slopkit/rig";
+  };
+
+  outputs = { nixpkgs, kit, ... }:
+    import ../role-outputs.nix {
+      inherit nixpkgs kit;
+      role = "developer";
+      description = "Agency developer: implement on the plan MR.";
+    };
+}

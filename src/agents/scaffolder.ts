@@ -1,15 +1,15 @@
 "use agent";
 import { useSkill } from "@flue/runtime";
-import grilling from "../skills/grilling/SKILL.md";
-import scaffolding from "../skills/scaffolding/SKILL.md";
-import toSpec from "../skills/to-spec/SKILL.md";
-import toTickets from "../skills/to-tickets/SKILL.md";
-import { identityForRole } from "./identities.ts";
+import { identityForRole } from "@slopkit/agency/agents/identities";
 import {
   agentInstructions,
   kitAgentInitialDataSchema,
   mountAgentRuntime,
-} from "./shared.ts";
+} from "@slopkit/agency/runtime";
+import grilling from "@slopkit/agency/skills/grilling";
+import scaffolding from "@slopkit/agency/skills/scaffolding";
+import toSpec from "@slopkit/agency/skills/to-spec";
+import toTickets from "@slopkit/agency/skills/to-tickets";
 
 export function Scaffolder(options?: { model?: string }) {
   const session = mountAgentRuntime("scaffolder", options);

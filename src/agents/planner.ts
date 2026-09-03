@@ -1,14 +1,14 @@
 "use agent";
 import { useSkill } from "@flue/runtime";
-import domainModeling from "../skills/domain-modeling/SKILL.md";
-import planning from "../skills/planning/SKILL.md";
-import writingPlans from "../skills/writing-plans/SKILL.md";
-import { identityForRole } from "./identities.ts";
+import { identityForRole } from "@slopkit/agency/agents/identities";
 import {
   agentInstructions,
   kitAgentInitialDataSchema,
   mountAgentRuntime,
-} from "./shared.ts";
+} from "@slopkit/agency/runtime";
+import domainModeling from "@slopkit/agency/skills/domain-modeling";
+import planning from "@slopkit/agency/skills/planning";
+import writingPlans from "@slopkit/agency/skills/writing-plans";
 
 export function Planner(options?: { model?: string }) {
   const session = mountAgentRuntime("planner", options);

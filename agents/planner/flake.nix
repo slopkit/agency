@@ -1,0 +1,15 @@
+{
+  description = "kit agent: agency-planner — deepen draft epic and task plans";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    kit.url = "git+https://gitlab.techtailors.net/slopkit/rig";
+  };
+
+  outputs = { nixpkgs, kit, ... }:
+    import ../role-outputs.nix {
+      inherit nixpkgs kit;
+      role = "planner";
+      description = "Agency planner: deepen draft epic and task plans.";
+    };
+}
