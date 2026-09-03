@@ -3,9 +3,21 @@ import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { resolveJobClone } from "../src/relay/clone.ts";
 import type { AgentWork } from "../src/relay/types.ts";
-import type { RuntimeClient, RuntimeSession } from "@slopkit/runtime-client";
+import type {
+  CreateSessionInput,
+  RuntimeSession,
+} from "@slopkit/runtime-client";
 
 export type DispatchAction = "create" | "prompt" | "wipe" | "skip";
+
+/** Structural supervisor API — mocks do not need the RuntimeClient class. */
+export type RuntimeApi = {
+  getByName: (name: string) => Promise<RuntimeSession | null>;
+  list: () => Promise<RuntimeSession[]>;
+  create: (input: CreateSessionInput) => Promise<RuntimeSession>;
+  prompt: (session: RuntimeSession, prompt: string) => Promise<unknown>;
+  delete: (id: string) => Promise<void>;
+};
 
 const FAILED_STATUSES = new Set(["failed", "stopped", "suspended"]);
 
@@ -26,7 +38,7 @@ export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string 
 }
 
 export type DispatchDeps = {
-  client: RuntimeClient;
+  client: RuntimeApi;
   preflight?: (work: AgentWork) => Promise<PreflightDecision>;
   resolveClone?: (work: AgentWork) => Promise<{ cloneUrl: string; branch: string }>;
   consumeColdStart?: (projectId: string, mrIid: number) => boolean;
@@ -68,7 +80,7 @@ async function createSession(
 }
 
 export async function wipeMrSessions(
-  client: RuntimeClient,
+  client: RuntimeApi,
   projectId: string,
   mrIid: number,
 ): Promise<number> {

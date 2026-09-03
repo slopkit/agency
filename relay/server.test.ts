@@ -2,7 +2,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   CreateSessionInput,
-  RuntimeClient,
   RuntimeSession,
 } from "@slopkit/runtime-client";
 import {
@@ -17,6 +16,7 @@ import {
   projectFromWebhook,
   type RelayDeps,
 } from "./server.ts";
+import type { RuntimeApi } from "./dispatch.ts";
 
 function session(
   partial: Partial<RuntimeSession> & Pick<RuntimeSession, "id" | "name">,
@@ -29,7 +29,7 @@ function session(
 }
 
 function mockRuntimeClient(existing: RuntimeSession[] = []): {
-  client: RuntimeClient;
+  client: RuntimeApi;
   created: CreateSessionInput[];
   prompted: Array<{ id: string; prompt: string }>;
   deleted: string[];
@@ -81,7 +81,7 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
         if (s.id === id || name === id) byName.delete(name);
       }
     },
-  } as RuntimeClient;
+  } as RuntimeApi;
 
   return {
     client,

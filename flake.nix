@@ -3,7 +3,7 @@
 
   inputs = {
     push.url = "git+https://gitlab.techtailors.net/slopkit/push?ref=main";
-    kit.url = "git+https://gitlab.techtailors.net/slopkit/rig";
+    kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
     nixpkgs.follows = "kit/nixpkgs";
   };
 

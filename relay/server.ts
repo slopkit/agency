@@ -14,6 +14,7 @@ import {
   dispatchAgentWork,
   resolveCloneFromEnv,
   type DispatchDeps,
+  type RuntimeApi,
 } from "./dispatch.ts";
 
 export type TriggerVars = Record<string, string>;
@@ -32,7 +33,7 @@ export type MarkColdStartHintFn = (
 ) => void | Promise<void>;
 
 export type RelayDeps = {
-  client?: RuntimeClient;
+  client?: RuntimeApi;
   preflight?: DispatchDeps["preflight"];
   resolveClone?: DispatchDeps["resolveClone"];
   consumeColdStart?: DispatchDeps["consumeColdStart"];
@@ -272,7 +273,7 @@ export function projectFromWebhook(event: unknown): {
 function resolveClient(
   env: NodeJS.ProcessEnv,
   deps: RelayDeps,
-): RuntimeClient | null {
+): RuntimeApi | null {
   if (deps.client) return deps.client;
   try {
     return RuntimeClient.fromEnv(env);

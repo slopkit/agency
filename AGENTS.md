@@ -98,7 +98,7 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 ## Learned User Preferences
 
 - Prefer agency-owned complexity: this repo publishes the CI template/component; child projects `include:` it and override locally
-- Prefer the Rig `agency` layer to live in this repo (`layers/agency` + `kitLayers.agency`), not slopkit-rig; role flakes import Rig's `flue`/`git`/`unslop` and the local agency layer
+- Prefer Agency CI to always pull the current slopkit/rig release: generic `rig/latest` CLI, `@slopkit/runtime-client@latest`, and the kit flake at `?ref=main` (updated in `publish-agents`)
 - Prefer Flue on Rig runtime sessions only (hard cutover — no `kit:agent:*` jobs, no `kit-agent-worker`, no dual-run/migration); CI stays sync/package/deploy
 - Agent model: hardcoded default `deepseek/deepseek-v4-flash`, then `FLUE_MODEL` / `.slopkit/config.ts`, then optional per-agent override
 - Prefer hybrid sync via CI (push/MR) and webhooks: filesystem plans and GitLab issues/MRs (including conversation threads) stay in sync both ways; document the workflow in AGENTS.md
@@ -116,7 +116,7 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 - This project is migrating under the SlopKit umbrella/org; child customization root is `.slopkit/`; public site lives in `slopkit/agency-website` (`agency.slopkit.dev`)
 - Agentic runtime is Node + Flue on **Rig** named sessions (`agency-{projectId}-{mrIid}-{role}`, image `repo.slopkit.dev/agency-<role>:latest`); **kit-relay** accepts webhooks and calls `@slopkit/runtime-client`; plans/labels/MR shapes follow Flue primitives (skills/tools/AGENTS.md) rather than a straight OpenCode port
 - Local Node 26 comes from devenv (`devenv.nix` / `devenv shell`)
-- Package and integration CI jobs pin to the discworld nix shell runner for faster execution; default-branch integration tests run separately from relay deployment, then wait for relay on master
+- Package and integration CI jobs pin to the discworld nix shell runner for faster execution; default-branch integration tests run separately from relay deployment, then wait for relay on master. Agency always installs `@slopkit/runtime-client@latest` and downloads `rig/latest`; `publish-agents` runs `nix flake update kit` against `slopkit/rig?ref=main`.
 - Flue session/state persists in Postgres (db-operator / kubenix `slopkit-agency`); discworld reaches it via system `kubectl-postgres-tunnel` on `127.0.0.1:5432`; in-cluster Rig must use the cluster Postgres service (do not point it at the tunnel URL); do not expose Postgres on the LAN
 - The acceptor runs preflight before create/prompt: skip when this role already succeeded (real run) or is in-flight unless a human changed `status::*`/`kit::*` labels or commented since; re-runs get MR notes/commits/labels in the message; split / epic-split ignore the refine-success latch
 - Spec→epic→task is staged on merge webhooks (worker modes `split` / `epic-split`), not a default-branch CI split job; tools `spec_split_to_plans` + `mr_open_draft` write plans and open draft MRs; all agents use real `mr_comment`

@@ -3,7 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    kit.url = "git+https://gitlab.techtailors.net/slopkit/rig";
+    kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
   };
 
   outputs = { nixpkgs, kit, ... }:

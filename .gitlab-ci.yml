@@ -57,6 +57,8 @@ test-node:
   stage: test
   script:
     - npm ci
+    - chmod +x scripts/install-latest-runtime-client.sh
+    - scripts/install-latest-runtime-client.sh
     - npm run check:types
     - npm run lint
     - npm test
@@ -98,6 +100,8 @@ publish-agents:
     CLEANUP_GROUP: dev-agency
   script:
     - npm ci
+    - chmod +x scripts/install-latest-runtime-client.sh
+    - scripts/install-latest-runtime-client.sh
     - |
       if [ -z "$GITLAB_GROUP_ACCESS_TOKEN" ]; then
         echo "ERROR: GITLAB_GROUP_ACCESS_TOKEN not set"

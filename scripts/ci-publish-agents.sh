@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Download the released `rig` CLI and publish (or dry-run) Agency role images.
-# No slopkit-rig checkout. Nix on PATH (discworld) or Rig's own prefix.
+# Download the latest `rig` CLI and publish (or dry-run) Agency role images
+# against slopkit/rig main. No slopkit-rig checkout.
 set -euo pipefail
 
 ROLES=(scaffolder planner developer reviewer tester)
@@ -8,11 +8,21 @@ HOST="${RIG_IMAGE_HOST:-repo.slopkit.dev}"
 TAG="${RIG_TAG:-${CI_COMMIT_SHORT_SHA:-dev}}"
 DRY="${RIG_PUBLISH_DRY_RUN:-}"
 RIG_CLI_URL="${RIG_CLI_URL:?set RIG_CLI_URL to the compiled rig download}"
+KIT_FLAKE="${KIT_FLAKE:-git+https://gitlab.techtailors.net/slopkit/rig?ref=main}"
 
 export RIG_ROOT="${RIG_ROOT:-$PWD}"
 
+echo "lock kit flake to latest ${KIT_FLAKE}"
+nix flake update kit --override-input kit "$KIT_FLAKE"
+for role in "${ROLES[@]}"; do
+  nix flake lock "./agents/${role}" \
+    --override-input kit "$KIT_FLAKE" \
+    --update-input kit
+done
+
 echo "download rig from $RIG_CLI_URL"
 if ! curl -fsSL \
+  -H "Cache-Control: no-cache" \
   ${CI_JOB_TOKEN:+-H "JOB-TOKEN: ${CI_JOB_TOKEN}"} \
   "$RIG_CLI_URL" -o ./rig; then
   echo "ERROR: rig CLI download failed. slopkit/rig publish-cli must upload packages/generic/rig/latest/rig-linux-x64"
@@ -22,8 +32,9 @@ chmod +x ./rig
 ./rig help >/dev/null
 
 if [[ -n "$DRY" ]]; then
-  echo "dry-run: composing agency-developer (no S3 push)"
-  ./rig compose agency-developer
+  echo "dry-run: nix build ./agents/developer against latest kit (no S3)"
+  nix build --no-write-lock-file "./agents/developer#default" -o .agent-dry
+  test -f .agent-dry/stack.json
   exit 0
 fi
 

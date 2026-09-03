@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type {
   CreateSessionInput,
-  RuntimeClient,
   RuntimeSession,
 } from "@slopkit/runtime-client";
 import {
@@ -9,6 +8,7 @@ import {
   agencySessionName,
   dispatchAgentWork,
   wipeMrSessions,
+  type RuntimeApi,
 } from "./dispatch.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 
@@ -23,7 +23,7 @@ function session(
 }
 
 function mockClient(existing: RuntimeSession[] = []): {
-  client: RuntimeClient;
+  client: RuntimeApi;
   getByName: string[];
   created: CreateSessionInput[];
   prompted: Array<{ id: string; prompt: string }>;
@@ -68,7 +68,7 @@ function mockClient(existing: RuntimeSession[] = []): {
         if (s.id === id || name === id) byName.delete(name);
       }
     },
-  } as RuntimeClient;
+  } as RuntimeApi;
 
   return {
     client,

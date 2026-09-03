@@ -3,7 +3,8 @@ FROM node:26-bookworm-slim
 WORKDIR /app
 
 COPY package.json package-lock.json .npmrc ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev \
+  && npm install --omit=dev --no-save @slopkit/runtime-client@latest
 
 COPY relay/server.ts relay/dispatch.ts ./relay/
 COPY src ./src
