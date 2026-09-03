@@ -11,9 +11,13 @@ RIG_CLI_URL="${RIG_CLI_URL:?set RIG_CLI_URL to the compiled rig download}"
 
 export RIG_ROOT="${RIG_ROOT:-$PWD}"
 
-curl -fsSL \
+echo "download rig from $RIG_CLI_URL"
+if ! curl -fsSL \
   ${CI_JOB_TOKEN:+-H "JOB-TOKEN: ${CI_JOB_TOKEN}"} \
-  "$RIG_CLI_URL" -o ./rig
+  "$RIG_CLI_URL" -o ./rig; then
+  echo "ERROR: rig CLI download failed. slopkit/rig publish-cli must upload packages/generic/rig/latest/rig-linux-x64"
+  exit 1
+fi
 chmod +x ./rig
 ./rig help >/dev/null
 
