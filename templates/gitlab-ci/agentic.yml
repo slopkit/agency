@@ -50,6 +50,21 @@ variables:
       fi
     - |
       HOST="${CI_SERVER_HOST:-gitlab.techtailors.net}"
+      # Agency depends on @slopkit/runtime-client from this GitLab npm registry.
+      # Without the scope, `npm install git+…gitlab-agency` hits registry.npmjs.org
+      # and 404s. Auth so private project packages resolve under CI_JOB_TOKEN.
+      NPM_USERCONFIG="${HOME}/.npmrc-kit-agency"
+      {
+        printf '@slopkit:registry=https://%s/api/v4/packages/npm/\n' "$HOST"
+        if [ -n "${GITLAB_TOKEN:-}" ]; then
+          printf '//%s/api/v4/packages/npm/:_authToken=%s\n' "$HOST" "$GITLAB_TOKEN"
+          printf '//%s/api/v4/projects/slopkit%%2Frig/packages/npm/:_authToken=%s\n' "$HOST" "$GITLAB_TOKEN"
+        elif [ -n "${CI_JOB_TOKEN:-}" ]; then
+          printf '//%s/api/v4/packages/npm/:_authToken=%s\n' "$HOST" "$CI_JOB_TOKEN"
+          printf '//%s/api/v4/projects/slopkit%%2Frig/packages/npm/:_authToken=%s\n' "$HOST" "$CI_JOB_TOKEN"
+        fi
+      } > "$NPM_USERCONFIG"
+      export npm_config_userconfig="$NPM_USERCONFIG"
       if [ -f package.json ] && grep -q "\"$KIT_AGENCY_PKG\"" package.json 2>/dev/null && [ -f package-lock.json ]; then
         npm ci
         npm install @flue/cli@2.0.3 --no-save
