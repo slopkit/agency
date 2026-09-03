@@ -2,7 +2,7 @@
 #
 # Pin package jobs to the discworld shell runner (`nix` + `discworld`).
 # Deploy uses Push tags `[nix, k8s]` via `.push:deploy`.
-# Acceptor: deploy.nix (kit-relay). Workers: deploy-worker.nix (kit-agent-worker).
+# Acceptor: deploy.nix (kit-relay). Agents run on Rig (`rig-runtime.slopkit.dev`).
 
 include:
   - component: $CI_SERVER_FQDN/slopkit/push/deploy@main
@@ -151,21 +151,6 @@ deploy:kit-relay:
   environment:
     name: production
     url: https://relay.slopkit.dev
-
-# Workers + 50Gi PVC — prod only (review apps stay acceptor-only).
-deploy:kit-agent-worker:
-  extends: .push:deploy
-  stage: deploy
-  variables:
-    DEPLOY_NIX: deploy-worker.nix
-  needs:
-    - job: test-node
-      optional: true
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-  environment:
-    name: production/kit-agent-worker
-    url: https://kit-agent-worker.slopkit.dev
 
 deploy_review:
   extends: .push:review

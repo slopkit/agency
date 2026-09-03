@@ -19,12 +19,8 @@
       # Fall back to group GAT — often scoped to one group and 404s others.
       GITLAB_TOKEN = variables.RELAY_GITLAB_TOKEN or
         variables.GITLAB_GROUP_ACCESS_TOKEN;
-      # In-cluster Postgres (db-operator → postgresql.postgresql.svc).
-      # Group FLUE_DATABASE_URL stays @127.0.0.1 for discworld kubectl-postgres-tunnel.
-      FLUE_DATABASE_URL =
-        "postgres://${variables.FLUE_PG_USER}:${variables.FLUE_PG_PASSWORD}@postgresql.postgresql.svc.cluster.local:5432/${variables.FLUE_PG_DATABASE}?sslmode=disable";
-      DATABASE_URL =
-        "postgres://${variables.FLUE_PG_USER}:${variables.FLUE_PG_PASSWORD}@postgresql.postgresql.svc.cluster.local:5432/${variables.FLUE_PG_DATABASE}?sslmode=disable";
+      RIG_RUNTIME_URL = "https://rig-runtime.slopkit.dev";
+      RIG_RUNTIME_TOKEN = variables.RIG_RUNTIME_TOKEN;
     };
 
     resources = {

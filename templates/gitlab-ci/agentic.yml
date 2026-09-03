@@ -12,7 +12,7 @@ spec:
       default: 'main'
 
 ---
-# Child-project sync only. Agents run via kit-relay → worker queue, not CI.
+# Child-project sync only. Agents run via kit-relay → Rig sessions, not CI.
 stages:
   - sync
 

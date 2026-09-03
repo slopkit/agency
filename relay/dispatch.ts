@@ -33,16 +33,6 @@ export type DispatchDeps = {
   imageHost?: string;
 };
 
-function withColdStart(work: AgentWork, prompt: string): string {
-  if (!consumeColdStartHint(work.projectId, work.mrIid)) return prompt;
-  return [
-    "This MR was closed or merged and then reopened. The previous session was wiped.",
-    "Start cold: re-read the plan and notes, do not assume prior sandbox state.",
-    "",
-    prompt,
-  ].join("\n");
-}
-
 async function createSession(
   work: AgentWork,
   prompt: string,
@@ -156,5 +146,3 @@ export async function resolveCloneFromEnv(
     token,
   });
 }
-
-export { withColdStart };

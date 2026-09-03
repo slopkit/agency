@@ -30,7 +30,6 @@
     "flue:scaffolder": "flue run src/agents/scaffolder.ts",
     "sync:push": "node --experimental-strip-types src/cli/sync-push.ts",
     "sync:pull": "node --experimental-strip-types src/cli/sync-pull.ts",
-    "kit-agent-worker": "node --experimental-strip-types src/worker/main.ts",
     "test:integration": "node --experimental-strip-types tests/workflow.integration.ts",
     "cleanup:projects": "node --experimental-strip-types scripts/cleanup-projects.ts"
   },

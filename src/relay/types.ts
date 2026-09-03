@@ -9,6 +9,3 @@ export type AgentWork = {
   reason: string;
   mode?: JobMode;
 };
-
-/** @deprecated Use AgentWork — kept so existing tests keep compiling during the cut. */
-export type EnqueueJobInput = AgentWork;

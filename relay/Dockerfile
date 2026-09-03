@@ -3,10 +3,9 @@ FROM node:26-bookworm-slim
 WORKDIR /app
 
 COPY package.json package-lock.json .npmrc ./
-# Production deps only — needs `pg` for queue enqueue.
 RUN npm ci --omit=dev
 
-COPY relay/server.ts ./relay/server.ts
+COPY relay/server.ts relay/dispatch.ts ./relay/
 COPY src ./src
 
 ENV PORT=8787

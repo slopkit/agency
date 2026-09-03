@@ -1,0 +1,219 @@
+import { describe, expect, it, vi } from "vitest";
+import type {
+  CreateSessionInput,
+  RuntimeClient,
+  RuntimeSession,
+} from "@slopkit/runtime-client";
+import {
+  agencyImageRef,
+  agencySessionName,
+  dispatchAgentWork,
+  wipeMrSessions,
+} from "./dispatch.ts";
+import type { AgentWork } from "../src/relay/types.ts";
+
+function session(
+  partial: Partial<RuntimeSession> & Pick<RuntimeSession, "id" | "name">,
+): RuntimeSession {
+  return {
+    agent: "repo.slopkit.dev/agency-developer:latest",
+    status: "running",
+    ...partial,
+  };
+}
+
+function mockClient(existing: RuntimeSession[] = []): {
+  client: RuntimeClient;
+  getByName: string[];
+  created: CreateSessionInput[];
+  prompted: Array<{ id: string; prompt: string }>;
+  deleted: string[];
+  listCalls: number;
+} {
+  const byName = new Map(
+    existing.filter((s) => s.name).map((s) => [s.name as string, s]),
+  );
+  const getByName: string[] = [];
+  const created: CreateSessionInput[] = [];
+  const prompted: Array<{ id: string; prompt: string }> = [];
+  const deleted: string[] = [];
+  const counters = { listCalls: 0 };
+
+  const client = {
+    async getByName(name: string) {
+      getByName.push(name);
+      return byName.get(name) ?? null;
+    },
+    async list() {
+      counters.listCalls += 1;
+      return [...byName.values()];
+    },
+    async create(input: CreateSessionInput) {
+      created.push(input);
+      const next = session({
+        id: `sess-${created.length}`,
+        name: input.name,
+        agent: input.agent,
+        status: "running",
+      });
+      if (input.name) byName.set(input.name, next);
+      return next;
+    },
+    async prompt(s: RuntimeSession, prompt: string) {
+      prompted.push({ id: s.id, prompt });
+    },
+    async delete(id: string) {
+      deleted.push(id);
+      for (const [name, s] of byName) {
+        if (s.id === id || name === id) byName.delete(name);
+      }
+    },
+  } as RuntimeClient;
+
+  return {
+    client,
+    getByName,
+    created,
+    prompted,
+    deleted,
+    get listCalls() {
+      return counters.listCalls;
+    },
+  };
+}
+
+const work: AgentWork = {
+  projectId: "42",
+  mrIid: 3,
+  mrId: 1001,
+  role: "developer",
+  message: "please deepen auth",
+  reason: "human_note",
+  mode: "agent",
+};
+
+describe("agencySessionName / agencyImageRef", () => {
+  it("names sessions agency-{project}-{mr}-{role}", () => {
+    expect(agencySessionName("42", 3, "developer")).toBe(
+      "agency-42-3-developer",
+    );
+  });
+
+  it("maps roles onto repo.slopkit.dev images", () => {
+    expect(agencyImageRef("planner")).toBe(
+      "repo.slopkit.dev/agency-planner:latest",
+    );
+  });
+});
+
+describe("dispatchAgentWork", () => {
+  it("skips without calling Rig when preflight says skip", async () => {
+    const mock = mockClient();
+    const preflight = vi.fn(async () => ({
+      skip: true as const,
+      reason: "already succeeded",
+    }));
+    const result = await dispatchAgentWork(work, {
+      client: mock.client,
+      preflight,
+    });
+    expect(result).toEqual({ id: "skip", action: "skip" });
+    expect(preflight).toHaveBeenCalledOnce();
+    expect(mock.getByName).toEqual([]);
+    expect(mock.created).toEqual([]);
+    expect(mock.prompted).toEqual([]);
+    expect(mock.listCalls).toBe(0);
+  });
+
+  it("creates a session when none exists", async () => {
+    const mock = mockClient();
+    const result = await dispatchAgentWork(work, {
+      client: mock.client,
+      resolveClone: async () => ({
+        cloneUrl: "https://gitlab.example/g/p.git",
+        branch: "feature/x",
+      }),
+    });
+    expect(result.action).toBe("create");
+    expect(mock.created).toHaveLength(1);
+    expect(mock.created[0]).toMatchObject({
+      name: "agency-42-3-developer",
+      agent: "repo.slopkit.dev/agency-developer:latest",
+      backend: "nix",
+      workdir: {
+        kind: "clone",
+        url: "https://gitlab.example/g/p.git",
+        ref: "feature/x",
+      },
+    });
+    expect(mock.created[0]?.work?.prompt).toBe("please deepen auth");
+    expect(mock.prompted).toEqual([]);
+  });
+
+  it("prompts an existing running session", async () => {
+    const existing = session({
+      id: "sess-live",
+      name: "agency-42-3-developer",
+      status: "running",
+    });
+    const mock = mockClient([existing]);
+    const result = await dispatchAgentWork(work, { client: mock.client });
+    expect(result).toEqual({ id: "sess-live", action: "prompt" });
+    expect(mock.created).toEqual([]);
+    expect(mock.prompted).toEqual([
+      { id: "sess-live", prompt: "please deepen auth" },
+    ]);
+  });
+
+  it("deletes and recreates failed/stopped/suspended sessions", async () => {
+    const existing = session({
+      id: "sess-dead",
+      name: "agency-42-3-developer",
+      status: "failed",
+    });
+    const mock = mockClient([existing]);
+    const result = await dispatchAgentWork(work, { client: mock.client });
+    expect(result.action).toBe("create");
+    expect(mock.deleted).toEqual(["sess-dead"]);
+    expect(mock.created).toHaveLength(1);
+    expect(mock.prompted).toEqual([]);
+  });
+
+  it("does not run preflight for split / epic-split", async () => {
+    const mock = mockClient();
+    const preflight = vi.fn(async () => {
+      throw new Error("preflight must not run for split");
+    });
+    await dispatchAgentWork(
+      { ...work, role: "scaffolder", mode: "split", message: "split now" },
+      { client: mock.client, preflight },
+    );
+    expect(preflight).not.toHaveBeenCalled();
+    expect(mock.created).toHaveLength(1);
+  });
+
+  it("wipes every session for the MR prefix", async () => {
+    const mock = mockClient([
+      session({ id: "a", name: "agency-42-3-developer" }),
+      session({ id: "b", name: "agency-42-3-planner" }),
+      session({ id: "c", name: "agency-99-1-developer" }),
+    ]);
+    const n = await wipeMrSessions(mock.client, "42", 3);
+    expect(n).toBe(2);
+    expect(mock.deleted.sort()).toEqual(["a", "b"]);
+  });
+
+  it("wipe mode lists and deletes without create/prompt", async () => {
+    const mock = mockClient([
+      session({ id: "a", name: "agency-42-3-tester" }),
+    ]);
+    const result = await dispatchAgentWork(
+      { ...work, role: "wipe", mode: "wipe", message: "" },
+      { client: mock.client },
+    );
+    expect(result.action).toBe("wipe");
+    expect(mock.deleted).toEqual(["a"]);
+    expect(mock.created).toEqual([]);
+    expect(mock.getByName).toEqual([]);
+  });
+});

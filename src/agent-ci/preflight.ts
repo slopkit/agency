@@ -3,7 +3,7 @@
  * for the agent prompt when a run (or re-run) proceeds.
  *
  * Still recognizes historical `kit:agent:*` CI job names when scanning
- * MR pipelines; new work uses the relay worker queue.
+ * MR pipelines. New work runs as Rig sessions.
  */
 
 export type PipelineJob = {

@@ -1,19 +1,22 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
-import { Pool } from "pg";
-import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
+import { RuntimeClient } from "@slopkit/runtime-client";
 import {
-  enqueueJob as queueEnqueueJob,
-  type EnqueueJobInput,
-  type QueueDb,
-} from "../src/queue/jobs.ts";
-import { markColdStartHint as defaultMarkColdStartHint } from "../src/sandbox/cold-start.ts";
-import { buildSplitModeMessage } from "../src/worker/split-message.ts";
+  gatherPreflightFromGitLab,
+  type PreflightDecision,
+} from "../src/agent-ci/preflight.ts";
+import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
+import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
+import { buildSplitModeMessage } from "../src/relay/split-message.ts";
+import type { AgentWork } from "../src/relay/types.ts";
+import {
+  dispatchAgentWork,
+  resolveCloneFromEnv,
+  type DispatchDeps,
+} from "./dispatch.ts";
 
 export type TriggerVars = Record<string, string>;
-
-export type EnqueueFn = (job: EnqueueJobInput) => Promise<{ id: string }>;
 
 export type FetchPreviousNoteAuthorFn = (opts: {
   gitlabUrl: string;
@@ -29,11 +32,17 @@ export type MarkColdStartHintFn = (
 ) => void | Promise<void>;
 
 export type RelayDeps = {
-  enqueueJob?: EnqueueFn;
+  client?: RuntimeClient;
+  preflight?: DispatchDeps["preflight"];
+  resolveClone?: DispatchDeps["resolveClone"];
+  consumeColdStart?: DispatchDeps["consumeColdStart"];
   fetchPreviousNoteAuthor?: FetchPreviousNoteAuthorFn;
   markColdStartHint?: MarkColdStartHintFn;
   createProjectPipeline?: typeof createProjectPipeline;
 };
+
+const MISSING_RUNTIME =
+  "RIG_RUNTIME_URL and RIG_RUNTIME_TOKEN are required";
 
 const BOT_USERNAME = /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i;
 
@@ -260,42 +269,54 @@ export function projectFromWebhook(event: unknown): {
   };
 }
 
-let sharedPool: Pool | null = null;
-
-function queueDbFromEnv(env: NodeJS.ProcessEnv): QueueDb | null {
-  const connectionString = env.FLUE_DATABASE_URL || env.DATABASE_URL;
-  if (!connectionString) return null;
-  if (!sharedPool) {
-    sharedPool = new Pool({
-      connectionString,
-      max: 2,
-      idleTimeoutMillis: 10_000,
-      connectionTimeoutMillis: 30_000,
-    });
-  }
-  return sharedPool;
-}
-
-function resolveEnqueue(
+function resolveClient(
   env: NodeJS.ProcessEnv,
   deps: RelayDeps,
-): EnqueueFn | null {
-  if (deps.enqueueJob) return deps.enqueueJob;
-  const db = queueDbFromEnv(env);
-  if (!db) return null;
-  return (job) => queueEnqueueJob(db, job);
+): RuntimeClient | null {
+  if (deps.client) return deps.client;
+  try {
+    return RuntimeClient.fromEnv(env);
+  } catch {
+    return null;
+  }
 }
 
-async function enqueueWipe(
-  enqueue: EnqueueFn,
+function gitlabApiUrl(env: NodeJS.ProcessEnv): string {
+  return (
+    env.CI_API_V4_URL ||
+    `https://${env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`
+  );
+}
+
+async function defaultPreflight(
+  work: AgentWork,
+  env: NodeJS.ProcessEnv,
+): Promise<PreflightDecision> {
+  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  if (!token || !work.projectId || !work.mrIid) {
+    return { skip: false, message: work.message, priorSuccessAt: null };
+  }
+  return gatherPreflightFromGitLab({
+    env: {
+      apiUrl: gitlabApiUrl(env),
+      token,
+      projectId: work.projectId,
+      mrIid: work.mrIid,
+    },
+    role: work.role,
+    baseMessage: work.message,
+  });
+}
+
+function wipeWork(
   opts: {
     projectId: string;
     mrIid: number;
     mrId: number;
     reason: string;
   },
-): Promise<void> {
-  await enqueue({
+): AgentWork {
+  return {
     projectId: opts.projectId,
     mrIid: opts.mrIid,
     mrId: opts.mrId,
@@ -303,7 +324,7 @@ async function enqueueWipe(
     mode: "wipe",
     message: "",
     reason: opts.reason,
-  });
+  };
 }
 
 export function createRelayHandler(
@@ -386,16 +407,34 @@ export function createRelayHandler(
         return;
       }
 
-      // --- Agent / lifecycle: enqueue jobs (no next::, no MR pipelines) ---
-      const enqueue = resolveEnqueue(env, deps);
-      const handled = await handleAgentWebhook(event, {
-        projectId,
-        gitlabUrl,
-        apiToken,
-        enqueue,
-        fetchPrevNote,
-        markColdStart,
-      });
+      // --- Agent / lifecycle: Rig create / prompt / wipe (no MR pipelines) ---
+      const client = resolveClient(env, deps);
+      const dispatchDeps: DispatchDeps | null = client
+        ? {
+          client,
+          preflight: deps.preflight ??
+            ((work) => defaultPreflight(work, env)),
+          resolveClone: deps.resolveClone ??
+            ((work) => resolveCloneFromEnv(work, env)),
+          consumeColdStart: deps.consumeColdStart,
+        }
+        : null;
+      let handled: AgentHandleResult;
+      try {
+        handled = await handleAgentWebhook(event, {
+          projectId,
+          gitlabUrl,
+          apiToken,
+          dispatchDeps,
+          fetchPrevNote,
+          markColdStart,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`relay: ${message}`);
+        res.writeHead(500).end(message);
+        return;
+      }
       if (!handled) {
         console.log(`relay: ignore object_kind=${kind}`);
         res.writeHead(204).end();
@@ -407,7 +446,7 @@ export function createRelayHandler(
         return;
       }
       console.log(
-        `relay: enqueued ${handled.enqueued} job(s) project=${projectId} kind=${kind}`,
+        `relay: dispatched ${handled.dispatched} session(s) project=${projectId} kind=${kind}`,
       );
       res.writeHead(204).end();
     } catch (error) {
@@ -421,8 +460,12 @@ export function createRelayHandler(
 
 type AgentHandleResult =
   | null
-  | { enqueued: number; error?: undefined }
-  | { enqueued: number; error: string };
+  | { dispatched: number; error?: undefined }
+  | { dispatched: number; error: string };
+
+function missingRuntime(): AgentHandleResult {
+  return { dispatched: 0, error: MISSING_RUNTIME };
+}
 
 async function handleAgentWebhook(
   event: Record<string, unknown>,
@@ -430,12 +473,16 @@ async function handleAgentWebhook(
     projectId: string;
     gitlabUrl: string;
     apiToken: string;
-    enqueue: EnqueueFn | null;
+    dispatchDeps: DispatchDeps | null;
     fetchPrevNote: FetchPreviousNoteAuthorFn;
     markColdStart: MarkColdStartHintFn;
   },
 ): Promise<AgentHandleResult> {
   const kind = event.object_kind;
+  const run = (work: AgentWork) => {
+    if (!ctx.dispatchDeps) return Promise.reject(new Error(MISSING_RUNTIME));
+    return dispatchAgentWork(work, ctx.dispatchDeps);
+  };
 
   if (kind === "note") {
     const user = event.user as { username?: string } | undefined;
@@ -445,9 +492,7 @@ async function handleAgentWebhook(
     if (!attrs || !mr) return null;
     if (attrs.system === true) return null;
 
-    if (!ctx.enqueue) {
-      return { enqueued: 0, error: "enqueue unavailable (set FLUE_DATABASE_URL)" };
-    }
+    if (!ctx.dispatchDeps) return missingRuntime();
 
     const mrIid = Number(mr.iid);
     const mrId = Number(mr.id ?? 0);
@@ -476,7 +521,7 @@ async function handleAgentWebhook(
     });
     let n = 0;
     for (const role of roles) {
-      await ctx.enqueue({
+      await run({
         projectId: ctx.projectId,
         mrIid,
         mrId,
@@ -487,7 +532,7 @@ async function handleAgentWebhook(
       });
       n += 1;
     }
-    return { enqueued: n };
+    return { dispatched: n };
   }
 
   if (kind === "merge_request") {
@@ -505,32 +550,22 @@ async function handleAgentWebhook(
       console.log(
         `relay: cold-start hint project=${ctx.projectId} mr=!${mrIid}`,
       );
-      return { enqueued: 0 };
+      return { dispatched: 0 };
     }
 
     if (action === "close") {
-      if (!ctx.enqueue) {
-        return {
-          enqueued: 0,
-          error: "enqueue unavailable (set FLUE_DATABASE_URL)",
-        };
-      }
-      await enqueueWipe(ctx.enqueue, {
+      if (!ctx.dispatchDeps) return missingRuntime();
+      await run(wipeWork({
         projectId: ctx.projectId,
         mrIid,
         mrId,
         reason: "mr_closed",
-      });
-      return { enqueued: 1 };
+      }));
+      return { dispatched: 1 };
     }
 
     if (action === "merge") {
-      if (!ctx.enqueue) {
-        return {
-          enqueued: 0,
-          error: "enqueue unavailable (set FLUE_DATABASE_URL)",
-        };
-      }
+      if (!ctx.dispatchDeps) return missingRuntime();
       let n = 0;
       const title = String(attrs.title ?? "");
       const defaultBranch = String(
@@ -539,8 +574,16 @@ async function handleAgentWebhook(
           process.env.KIT_TRIGGER_REF ||
           "main",
       );
+      // Wipe first so the split session is not deleted while Flue is still running.
+      await run(wipeWork({
+        projectId: ctx.projectId,
+        mrIid,
+        mrId,
+        reason: "mr_merged",
+      }));
+      n += 1;
       if (labels.includes("kit::spec")) {
-        await ctx.enqueue({
+        await run({
           projectId: ctx.projectId,
           mrIid,
           mrId,
@@ -556,7 +599,7 @@ async function handleAgentWebhook(
         });
         n += 1;
       } else if (labels.includes("kit::epic")) {
-        await ctx.enqueue({
+        await run({
           projectId: ctx.projectId,
           mrIid,
           mrId,
@@ -572,28 +615,17 @@ async function handleAgentWebhook(
         });
         n += 1;
       }
-      await enqueueWipe(ctx.enqueue, {
-        projectId: ctx.projectId,
-        mrIid,
-        mrId,
-        reason: "mr_merged",
-      });
-      return { enqueued: n + 1 };
+      return { dispatched: n };
     }
 
     if (action === "update") {
       if (isOnlyNextLabelChange(event)) return null;
       if (!hasKitOrStatusLabelChange(event)) return null;
-      if (!ctx.enqueue) {
-        return {
-          enqueued: 0,
-          error: "enqueue unavailable (set FLUE_DATABASE_URL)",
-        };
-      }
+      if (!ctx.dispatchDeps) return missingRuntime();
       const roles = resolveDispatchRoles({ labels });
       let n = 0;
       for (const role of roles) {
-        await ctx.enqueue({
+        await run({
           projectId: ctx.projectId,
           mrIid,
           mrId,
@@ -604,7 +636,7 @@ async function handleAgentWebhook(
         });
         n += 1;
       }
-      return { enqueued: n };
+      return { dispatched: n };
     }
 
     return null;

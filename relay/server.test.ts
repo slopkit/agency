@@ -1,13 +1,14 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  CreateSessionInput,
+  RuntimeClient,
+  RuntimeSession,
+} from "@slopkit/runtime-client";
 import {
   consumeColdStartHint,
   markColdStartHint,
-} from "../src/sandbox/cold-start.ts";
-import type { EnqueueJobInput } from "../src/queue/jobs.ts";
+} from "../src/relay/cold-start.ts";
 import {
   createRelayHandler,
   hasKitOrStatusLabelChange,
@@ -16,6 +17,84 @@ import {
   projectFromWebhook,
   type RelayDeps,
 } from "./server.ts";
+
+function session(
+  partial: Partial<RuntimeSession> & Pick<RuntimeSession, "id" | "name">,
+): RuntimeSession {
+  return {
+    agent: "repo.slopkit.dev/agency-developer:latest",
+    status: "running",
+    ...partial,
+  };
+}
+
+function mockRuntimeClient(existing: RuntimeSession[] = []): {
+  client: RuntimeClient;
+  created: CreateSessionInput[];
+  prompted: Array<{ id: string; prompt: string }>;
+  deleted: string[];
+  getByName: string[];
+  listCalls: number;
+  order: string[];
+} {
+  const byName = new Map(
+    existing.filter((s) => s.name).map((s) => [s.name as string, s]),
+  );
+  const created: CreateSessionInput[] = [];
+  const prompted: Array<{ id: string; prompt: string }> = [];
+  const deleted: string[] = [];
+  const getByName: string[] = [];
+  const order: string[] = [];
+  const counters = { listCalls: 0 };
+
+  const client = {
+    async getByName(name: string) {
+      getByName.push(name);
+      order.push("getByName");
+      return byName.get(name) ?? null;
+    },
+    async list() {
+      counters.listCalls += 1;
+      order.push("list");
+      return [...byName.values()];
+    },
+    async create(input: CreateSessionInput) {
+      created.push(input);
+      order.push("create");
+      const next = session({
+        id: `sess-${created.length}`,
+        name: input.name,
+        agent: input.agent,
+        status: "running",
+      });
+      if (input.name) byName.set(input.name, next);
+      return next;
+    },
+    async prompt(s: RuntimeSession, prompt: string) {
+      prompted.push({ id: s.id, prompt });
+      order.push("prompt");
+    },
+    async delete(id: string) {
+      deleted.push(id);
+      order.push("delete");
+      for (const [name, s] of byName) {
+        if (s.id === id || name === id) byName.delete(name);
+      }
+    },
+  } as RuntimeClient;
+
+  return {
+    client,
+    created,
+    prompted,
+    deleted,
+    getByName,
+    order,
+    get listCalls() {
+      return counters.listCalls;
+    },
+  };
+}
 
 function mockReqRes(
   body: unknown,
@@ -61,25 +140,46 @@ function mockReqRes(
   return { req, res, done };
 }
 
+type HookResult = {
+  status: number;
+  body: string;
+  created: CreateSessionInput[];
+  prompted: Array<{ id: string; prompt: string }>;
+  deleted: string[];
+  getByName: string[];
+  listCalls: number;
+  order: string[];
+};
+
 async function postHook(
   event: unknown,
   deps: RelayDeps = {},
   env: NodeJS.ProcessEnv = {
     GITLAB_TOKEN: "test-token",
     GITLAB_HOST: "gitlab.example",
+    RIG_RUNTIME_URL: "https://rig.example",
+    RIG_RUNTIME_TOKEN: "rig-token",
   },
-): Promise<{ status: number; body: string; enqueued: EnqueueJobInput[] }> {
-  const enqueued: EnqueueJobInput[] = [];
-  const enqueueJob = deps.enqueueJob ??
-    (async (job: EnqueueJobInput) => {
-      enqueued.push(job);
-      return { id: `job-${enqueued.length}` };
-    });
-  const handler = createRelayHandler(env, { ...deps, enqueueJob });
+): Promise<HookResult> {
+  const mock = mockRuntimeClient();
+  const handler = createRelayHandler(env, {
+    client: mock.client,
+    preflight: async (work) => ({
+      skip: false,
+      message: work.message,
+      priorSuccessAt: null,
+    }),
+    resolveClone: async () => ({
+      cloneUrl: "https://gitlab.example/g/p.git",
+      branch: "main",
+    }),
+    fetchPreviousNoteAuthor: async () => null,
+    ...deps,
+  });
   const { req, res, done } = mockReqRes(event);
   void handler(req, res);
   const result = await done;
-  return { ...result, enqueued };
+  return { ...result, ...mock };
 }
 
 describe("mapWebhookToTriggerVars", () => {
@@ -96,7 +196,7 @@ describe("mapWebhookToTriggerVars", () => {
     });
   });
 
-  it("maps issue notes for sync; ignores MR notes (enqueue path)", () => {
+  it("maps issue notes for sync; ignores MR notes (dispatch path)", () => {
     expect(
       mapWebhookToTriggerVars({
         object_kind: "note",
@@ -199,15 +299,15 @@ describe("projectFromWebhook", () => {
   });
 });
 
-describe("createRelayHandler — agent enqueue", () => {
+describe("createRelayHandler — Rig dispatch", () => {
   const project = { id: 42, default_branch: "main" };
 
-  it("enqueues agent jobs for human MR notes; no pipeline create", async () => {
+  it("creates sessions for human MR notes; no pipeline create", async () => {
     const createProjectPipeline = vi.fn(async () =>
       new Response("{}", { status: 201 })
     );
     const fetchPreviousNoteAuthor = vi.fn(async () => "kit-planner");
-    const { status, enqueued } = await postHook(
+    const { status, created } = await postHook(
       {
         object_kind: "note",
         user: { username: "alice" },
@@ -224,15 +324,16 @@ describe("createRelayHandler — agent enqueue", () => {
     expect(status).toBe(204);
     expect(createProjectPipeline).not.toHaveBeenCalled();
     expect(fetchPreviousNoteAuthor).toHaveBeenCalled();
-    expect(enqueued.map((j) => j.role)).toEqual(["developer", "planner"]);
-    expect(enqueued.every((j) => j.mode === "agent")).toBe(true);
-    expect(enqueued[0]?.message).toBe("please deepen @kit-developer");
-    expect(enqueued[0]?.reason).toBe("human_note");
-    expect(enqueued[0]?.mrId).toBe(1001);
+    expect(created.map((c) => c.name)).toEqual([
+      "agency-42-3-developer",
+      "agency-42-3-planner",
+    ]);
+    expect(created.every((c) => c.work?.prompt === "please deepen @kit-developer"))
+      .toBe(true);
   });
 
   it("ignores kit-* agent notes", async () => {
-    const { status, enqueued } = await postHook({
+    const { status, created, getByName } = await postHook({
       object_kind: "note",
       user: { username: "kit-developer" },
       project,
@@ -244,11 +345,12 @@ describe("createRelayHandler — agent enqueue", () => {
       },
     });
     expect(status).toBe(204);
-    expect(enqueued).toEqual([]);
+    expect(created).toEqual([]);
+    expect(getByName).toEqual([]);
   });
 
-  it("enqueues state role only on kit/status label update", async () => {
-    const { status, enqueued } = await postHook({
+  it("dispatches state role only on kit/status label update", async () => {
+    const { status, created } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -274,17 +376,13 @@ describe("createRelayHandler — agent enqueue", () => {
       },
     });
     expect(status).toBe(204);
-    expect(enqueued).toHaveLength(1);
-    expect(enqueued[0]).toMatchObject({
-      role: "reviewer",
-      mode: "agent",
-      reason: "label_update",
-      mrIid: 4,
-    });
+    expect(created).toHaveLength(1);
+    expect(created[0]?.name).toBe("agency-42-4-reviewer");
+    expect(created[0]?.work?.prompt).toContain("kit/status labels updated");
   });
 
   it("ignores next::-only label updates", async () => {
-    const { enqueued } = await postHook({
+    const { created, getByName, listCalls } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -303,11 +401,13 @@ describe("createRelayHandler — agent enqueue", () => {
         },
       },
     });
-    expect(enqueued).toEqual([]);
+    expect(created).toEqual([]);
+    expect(getByName).toEqual([]);
+    expect(listCalls).toBe(0);
   });
 
-  it("on kit::spec merge enqueues split then wipe", async () => {
-    const { enqueued } = await postHook({
+  it("on kit::spec merge wipes then creates scaffolder split", async () => {
+    const { created, listCalls, order } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -317,23 +417,16 @@ describe("createRelayHandler — agent enqueue", () => {
         labels: [{ title: "kit::spec" }, { title: "status::draft" }],
       },
     });
-    expect(enqueued).toHaveLength(2);
-    expect(enqueued[0]).toMatchObject({
-      role: "scaffolder",
-      mode: "split",
-      reason: "mr_merged_spec",
-    });
-    expect(enqueued[0]?.message).toContain("spec_split_to_plans");
-    expect(enqueued[0]?.message).toContain("kit::spec");
-    expect(enqueued[1]).toMatchObject({
-      role: "wipe",
-      mode: "wipe",
-      reason: "mr_merged",
-    });
+    expect(listCalls).toBe(1);
+    expect(created).toHaveLength(1);
+    expect(created[0]?.name).toBe("agency-42-8-scaffolder");
+    expect(created[0]?.work?.prompt).toContain("spec_split_to_plans");
+    expect(created[0]?.work?.prompt).toContain("kit::spec");
+    expect(order.indexOf("list")).toBeLessThan(order.indexOf("create"));
   });
 
-  it("on kit::epic merge enqueues epic-split then wipe", async () => {
-    const { enqueued } = await postHook({
+  it("on kit::epic merge wipes then creates epic-split", async () => {
+    const { created } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -344,15 +437,14 @@ describe("createRelayHandler — agent enqueue", () => {
         labels: [{ title: "kit::epic" }, { title: "status::draft" }],
       },
     });
-    expect(enqueued.map((j) => j.mode)).toEqual(["epic-split", "wipe"]);
-    expect(enqueued[0]?.role).toBe("scaffolder");
-    expect(enqueued[0]?.message).toContain("kit::epic");
-    expect(enqueued[0]?.message).toContain(".kit-split-epic-mr-9");
-    expect(enqueued[1]?.role).toBe("wipe");
+    expect(created).toHaveLength(1);
+    expect(created[0]?.name).toBe("agency-42-9-scaffolder");
+    expect(created[0]?.work?.prompt).toContain("kit::epic");
+    expect(created[0]?.work?.prompt).toContain(".kit-split-epic-mr-9");
   });
 
-  it("on merge without spec/epic enqueues wipe only", async () => {
-    const { enqueued } = await postHook({
+  it("on merge without spec/epic wipes only", async () => {
+    const { created, listCalls, getByName } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -362,17 +454,13 @@ describe("createRelayHandler — agent enqueue", () => {
         labels: [{ title: "kit::task" }],
       },
     });
-    expect(enqueued).toEqual([
-      expect.objectContaining({
-        role: "wipe",
-        mode: "wipe",
-        reason: "mr_merged",
-      }),
-    ]);
+    expect(created).toEqual([]);
+    expect(getByName).toEqual([]);
+    expect(listCalls).toBe(1);
   });
 
-  it("on MR close enqueues wipe", async () => {
-    const { enqueued } = await postHook({
+  it("on MR close wipes sessions", async () => {
+    const { created, listCalls, getByName } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -382,46 +470,38 @@ describe("createRelayHandler — agent enqueue", () => {
         labels: [{ title: "kit::task" }],
       },
     });
-    expect(enqueued).toEqual([
-      expect.objectContaining({
-        role: "wipe",
-        mode: "wipe",
-        reason: "mr_closed",
-        mrIid: 11,
-      }),
-    ]);
+    expect(created).toEqual([]);
+    expect(getByName).toEqual([]);
+    expect(listCalls).toBe(1);
   });
 
-  it("on MR reopen marks cold-start hint; does not enqueue", async () => {
-    const root = mkdtempSync(join(tmpdir(), "kit-cold-"));
-    try {
-      const mark = vi.fn((projectId: string, mrIid: number) => {
-        markColdStartHint(projectId, mrIid, root);
-      });
-      const { status, enqueued } = await postHook(
-        {
-          object_kind: "merge_request",
-          project,
-          object_attributes: {
-            action: "reopen",
-            id: 2005,
-            iid: 12,
-            labels: [{ title: "kit::task" }],
-          },
+  it("on MR reopen marks cold-start hint; does not call Rig", async () => {
+    const mark = vi.fn((projectId: string, mrIid: number) => {
+      markColdStartHint(projectId, mrIid);
+    });
+    const { status, created, getByName, listCalls } = await postHook(
+      {
+        object_kind: "merge_request",
+        project,
+        object_attributes: {
+          action: "reopen",
+          id: 2005,
+          iid: 12,
+          labels: [{ title: "kit::task" }],
         },
-        { markColdStartHint: mark },
-      );
-      expect(status).toBe(204);
-      expect(enqueued).toEqual([]);
-      expect(mark).toHaveBeenCalledWith("42", 12);
-      expect(consumeColdStartHint("42", 12, root)).toBe(true);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      },
+      { markColdStartHint: mark },
+    );
+    expect(status).toBe(204);
+    expect(created).toEqual([]);
+    expect(getByName).toEqual([]);
+    expect(listCalls).toBe(0);
+    expect(mark).toHaveBeenCalledWith("42", 12);
+    expect(consumeColdStartHint("42", 12)).toBe(true);
   });
 
   it("ignores MR open", async () => {
-    const { enqueued } = await postHook({
+    const { created, getByName, listCalls } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -431,26 +511,27 @@ describe("createRelayHandler — agent enqueue", () => {
         labels: [{ title: "kit::spec" }],
       },
     });
-    expect(enqueued).toEqual([]);
+    expect(created).toEqual([]);
+    expect(getByName).toEqual([]);
+    expect(listCalls).toBe(0);
   });
 
   it("issue events still create a sync pipeline", async () => {
     const createProjectPipeline = vi.fn(async () =>
       new Response('{"id":1}', { status: 201 })
     );
-    const enqueueJob = vi.fn(async () => ({ id: "x" }));
-    const { status, body, enqueued } = await postHook(
+    const { status, body, created, getByName } = await postHook(
       {
         object_kind: "issue",
         project,
         object_attributes: { action: "open", iid: 9 },
       },
-      { createProjectPipeline, enqueueJob },
+      { createProjectPipeline },
     );
     expect(status).toBe(201);
     expect(body).toContain('"id":1');
-    expect(enqueueJob).not.toHaveBeenCalled();
-    expect(enqueued).toEqual([]);
+    expect(created).toEqual([]);
+    expect(getByName).toEqual([]);
     expect(createProjectPipeline).toHaveBeenCalledWith(
       expect.objectContaining({
         projectId: "42",
@@ -458,18 +539,87 @@ describe("createRelayHandler — agent enqueue", () => {
       }),
     );
   });
+
+  it("returns 500 when Rig env is missing", async () => {
+    const handler = createRelayHandler({
+      GITLAB_TOKEN: "test-token",
+      GITLAB_HOST: "gitlab.example",
+    });
+    const { req, res, done } = mockReqRes({
+      object_kind: "note",
+      user: { username: "alice" },
+      project,
+      object_attributes: { id: 10, note: "hi" },
+      merge_request: {
+        id: 1001,
+        iid: 3,
+        labels: ["kit::task", "status::ready"],
+      },
+    });
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(500);
+    expect(result.body).toContain("RIG_RUNTIME_URL");
+  });
+
+  it("returns 500 when Rig create/prompt fails", async () => {
+    const client = mockRuntimeClient().client;
+    client.getByName = async () => {
+      throw new Error("rig down");
+    };
+    const { status, body } = await postHook(
+      {
+        object_kind: "note",
+        user: { username: "alice" },
+        project,
+        object_attributes: { id: 10, note: "hi" },
+        merge_request: {
+          id: 1001,
+          iid: 3,
+          labels: ["kit::task", "status::ready"],
+        },
+      },
+      { client },
+    );
+    expect(status).toBe(500);
+    expect(body).toContain("rig down");
+  });
+
+  it("skipped preflight does not call Rig", async () => {
+    const preflight = vi.fn(async () => ({
+      skip: true as const,
+      reason: "already succeeded",
+    }));
+    const { created, getByName, listCalls, status } = await postHook(
+      {
+        object_kind: "note",
+        user: { username: "alice" },
+        project,
+        object_attributes: { id: 10, note: "again" },
+        merge_request: {
+          id: 1001,
+          iid: 3,
+          labels: ["kit::task", "status::ready"],
+        },
+      },
+      { preflight },
+    );
+    expect(status).toBe(204);
+    expect(preflight).toHaveBeenCalled();
+    expect(getByName).toEqual([]);
+    expect(created).toEqual([]);
+    expect(listCalls).toBe(0);
+  });
 });
 
 describe("cold-start marker", () => {
-  let root: string;
   afterEach(() => {
-    if (root) rmSync(root, { recursive: true, force: true });
+    consumeColdStartHint("7", 3);
   });
 
   it("mark then consume once", () => {
-    root = mkdtempSync(join(tmpdir(), "kit-cold-"));
-    markColdStartHint("7", 3, root);
-    expect(consumeColdStartHint("7", 3, root)).toBe(true);
-    expect(consumeColdStartHint("7", 3, root)).toBe(false);
+    markColdStartHint("7", 3);
+    expect(consumeColdStartHint("7", 3)).toBe(true);
+    expect(consumeColdStartHint("7", 3)).toBe(false);
   });
 });
