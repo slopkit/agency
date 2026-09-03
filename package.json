@@ -38,6 +38,7 @@
     "@flue/cli": "2.0.3",
     "@flue/postgres": "^2.0.3",
     "@flue/runtime": "2.0.3",
+    "@slopkit/runtime-client": "^0.1.0",
     "pg": "^8.23.0",
     "valibot": "^1.0.0"
   },
