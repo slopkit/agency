@@ -35,12 +35,14 @@
     "cleanup:projects": "node --experimental-strip-types scripts/cleanup-projects.ts"
   },
   "dependencies": {
-    "@flue/cli": "2.0.3",
-    "@flue/postgres": "^2.0.3",
-    "@flue/runtime": "2.0.3",
     "@slopkit/runtime-client": "^0.2.0",
     "pg": "^8.23.0",
     "valibot": "^1.0.0"
+  },
+  "peerDependencies": {
+    "@flue/cli": "2.0.3",
+    "@flue/postgres": "^2.0.3",
+    "@flue/runtime": "2.0.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
