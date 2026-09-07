@@ -35,12 +35,12 @@
       };
 
       kitLayers = {
-        inherit (kit.kitLayers) base flue git unslop;
+        inherit (kit.kitLayers) base flue git unslop agent-browser;
         inherit (agencyLayer.kitLayers) agency;
       };
 
       kitLayerMeta = {
-        inherit (kit.kitLayerMeta) base flue git unslop;
+        inherit (kit.kitLayerMeta) base flue git unslop agent-browser;
         inherit (agencyLayer.kitLayerMeta) agency;
       };
 
@@ -105,6 +105,37 @@
             kitLayers;
         in
         rolePkgs // layerRoots
+      );
+
+      checks = forAllSystems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          tester = self.packages.${system}.agents-agency-tester;
+          developer = self.packages.${system}.agents-agency-developer;
+        in
+        {
+          agency-tester-agent-browser = pkgs.runCommand "check-agency-tester-agent-browser"
+            {
+              inherit tester developer;
+              nativeBuildInputs = [ pkgs.jq ];
+            }
+            ''
+              set -euo pipefail
+              jq -e '.stack | index("agent-browser")' "$tester/stack.json" >/dev/null
+              jq -e '.stack | index("agent-browser") | not' "$developer/stack.json" >/dev/null
+              test ! -e "$tester/skills/agent-browser/SKILL.md"
+              for skill in core dogfood; do
+                [ -f "$tester/skills/$skill/SKILL.md" ]
+                ! grep -q 'discovery stub' "$tester/skills/$skill/SKILL.md"
+                grep -q 'agent-browser' "$tester/skills/$skill/SKILL.md"
+              done
+              grep -q 'AGENT_BROWSER_ALLOWED_DOMAINS' \
+                "$tester/secrets/agent-browser.secretspec.toml"
+              test -x "$(jq -r .path "$tester/runtime.json")/agent-browser"
+              test -x "$(jq -r .path "$tester/runtime.json")/chromium"
+              touch "$out"
+            '';
+        }
       );
     };
 }

@@ -9,6 +9,7 @@ let
     kit.kitLayers.flue
     kit.kitLayers.git
     kit.kitLayers.unslop
+    kit.kitLayers.agent-browser
     (import ../layers/agency/default.nix)
   ];
   agentModule = import ./role.nix { inherit role description; };
@@ -26,7 +27,8 @@ in
   kitAgent = {
     name = "agency-${role}";
     inherit description;
-    stack = [ "flue" "git" "unslop" "agency" ];
+    stack = [ "flue" "git" "unslop" "agency" ]
+      ++ (if role == "tester" then [ "agent-browser" ] else [ ]);
   };
 
   packages = forAllSystems (system:
