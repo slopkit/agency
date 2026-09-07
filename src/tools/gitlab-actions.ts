@@ -226,14 +226,24 @@ export function createPushBranchTool(ctx: ToolContext) {
         await access(abs, constants.R_OK);
         const content = await readFile(abs, "utf8");
         const existing = await ctx.gitlab.getFile(rel, branch);
+        // Skip unchanged files — GitLab will happily create an empty commit
+        // for an update with identical content.
+        if (existing === content) continue;
         actions.push({
-          action: existing ? "update" : "create",
+          action: existing === null ? "create" : "update",
           filePath: rel,
           content,
         });
       }
       if (actions.length === 0) {
-        return { output: { pushed: false, reason: "no paths", branch, files: [] } };
+        return {
+          output: {
+            pushed: false,
+            reason: data.paths.length === 0 ? "no paths" : "unchanged",
+            branch,
+            files: [],
+          },
+        };
       }
       await ctx.gitlab.commitFiles({
         branch,

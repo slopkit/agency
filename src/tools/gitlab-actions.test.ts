@@ -199,4 +199,25 @@ describe("git_push_branch", () => {
       expect.objectContaining({ branch: "kit/spec-demo" }),
     );
   });
+
+  it("does not create an empty commit when remote content matches", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-push-same-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/add-hello-txt";
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(dir, "hello.txt"), "hello", "utf8");
+    const gitlab = mockGitlab();
+    gitlab.getFile = vi.fn(async () => "hello");
+    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const result = await tool.run({
+      data: {
+        commitMessage: "feat: add hello.txt with contents hello",
+        paths: ["hello.txt"],
+      },
+      ...runOpts,
+    }) as { output: { pushed: boolean; reason: string } };
+    expect(result.output.pushed).toBe(false);
+    expect(result.output.reason).toBe("unchanged");
+    expect(gitlab.commitFiles).not.toHaveBeenCalled();
+  });
 });
