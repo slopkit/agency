@@ -1,5 +1,5 @@
 /**
- * Resolve clone URL + MR source branch from the GitLab API.
+ * Resolve clone URL + MR branch from the GitLab API.
  */
 
 export type JobCloneTarget = {
@@ -12,11 +12,13 @@ export type ResolveJobCloneOpts = {
   mrIid: number;
   apiUrl: string;
   token: string;
+  /** Post-merge split/epic-split need the landing branch, not the MR source. */
+  branch?: "source" | "target";
   fetchFn?: typeof fetch;
 };
 
 /**
- * GET project `http_url_to_repo` and MR `source_branch`.
+ * GET project `http_url_to_repo` and MR source or target branch.
  * Injectable fetch for unit tests.
  */
 export async function resolveJobClone(
@@ -48,10 +50,21 @@ export async function resolveJobClone(
   }
 
   const project = await projectRes.json() as { http_url_to_repo?: string };
-  const mr = await mrRes.json() as { source_branch?: string };
+  const mr = await mrRes.json() as {
+    source_branch?: string;
+    target_branch?: string;
+  };
   const cloneUrl = (project.http_url_to_repo || "").trim();
-  const branch = (mr.source_branch || "").trim();
+  const prefer = opts.branch ?? "source";
+  const rawBranch = prefer === "target" ? mr.target_branch : mr.source_branch;
+  const branch = (rawBranch ?? "").trim();
   if (!cloneUrl) throw new Error("resolveJobClone: missing http_url_to_repo");
-  if (!branch) throw new Error("resolveJobClone: missing source_branch");
+  if (!branch) {
+    throw new Error(
+      prefer === "target"
+        ? "resolveJobClone: missing target_branch"
+        : "resolveJobClone: missing source_branch",
+    );
+  }
   return { cloneUrl, branch };
 }

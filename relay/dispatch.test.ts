@@ -7,6 +7,7 @@ import {
   agencyImageRef,
   agencySessionName,
   dispatchAgentWork,
+  resolveCloneFromEnv,
   wipeMrSessions,
   type RuntimeApi,
 } from "./dispatch.ts";
@@ -215,5 +216,67 @@ describe("dispatchAgentWork", () => {
     expect(mock.deleted).toEqual(["a"]);
     expect(mock.created).toEqual([]);
     expect(mock.getByName).toEqual([]);
+  });
+});
+
+describe("resolveCloneFromEnv", () => {
+  it("clones target_branch for split / epic-split after merge", async () => {
+    const fetchFn = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/merge_requests/")) {
+        return new Response(
+          JSON.stringify({
+            source_branch: "spec/demo",
+            target_branch: "main",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({ http_url_to_repo: "https://gitlab.example/g/p.git" }),
+        { status: 200 },
+      );
+    });
+    const prev = globalThis.fetch;
+    globalThis.fetch = fetchFn as typeof fetch;
+    try {
+      const result = await resolveCloneFromEnv(
+        { ...work, mode: "split" },
+        { GITLAB_TOKEN: "tok", GITLAB_HOST: "gitlab.example" },
+      );
+      expect(result.branch).toBe("main");
+    } finally {
+      globalThis.fetch = prev;
+    }
+  });
+
+  it("clones source_branch for normal agent mode", async () => {
+    const fetchFn = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/merge_requests/")) {
+        return new Response(
+          JSON.stringify({
+            source_branch: "spec/demo",
+            target_branch: "main",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({ http_url_to_repo: "https://gitlab.example/g/p.git" }),
+        { status: 200 },
+      );
+    });
+    const prev = globalThis.fetch;
+    globalThis.fetch = fetchFn as typeof fetch;
+    try {
+      const result = await resolveCloneFromEnv(
+        { ...work, mode: "agent" },
+        { GITLAB_TOKEN: "tok", GITLAB_HOST: "gitlab.example" },
+      );
+      expect(result.branch).toBe("spec/demo");
+    } finally {
+      globalThis.fetch = prev;
+    }
   });
 });
