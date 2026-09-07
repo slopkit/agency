@@ -520,6 +520,17 @@ async function handleAgentWebhook(
       noteBody,
       previousNoteAuthor,
     });
+    console.log(
+      `relay: note project=${ctx.projectId} mr=!${mrIid} ` +
+        `user=${user?.username ?? "?"} labels=${labels.join(",") || "(none)"} ` +
+        `roles=${roles.join(",") || "(none)"} prevAuthor=${previousNoteAuthor ?? "none"}`,
+    );
+    if (roles.length === 0) {
+      console.log(
+        `relay: note no roles to dispatch project=${ctx.projectId} mr=!${mrIid}`,
+      );
+      return { dispatched: 0 };
+    }
     let n = 0;
     for (const role of roles) {
       await run({
@@ -545,6 +556,11 @@ async function handleAgentWebhook(
     const labels = labelsFrom(attrs).length > 0
       ? labelsFrom(attrs)
       : labelTitles(event.labels);
+
+    console.log(
+      `relay: mr project=${ctx.projectId} mr=!${mrIid} action=${action} ` +
+        `labels=${labels.join(",") || "(none)"}`,
+    );
 
     if (action === "reopen") {
       await ctx.markColdStart(ctx.projectId, mrIid);
@@ -584,6 +600,9 @@ async function handleAgentWebhook(
       }));
       n += 1;
       if (labels.includes("kit::spec")) {
+        console.log(
+          `relay: mr merge → scaffolder split project=${ctx.projectId} mr=!${mrIid}`,
+        );
         await run({
           projectId: ctx.projectId,
           mrIid,
@@ -600,6 +619,9 @@ async function handleAgentWebhook(
         });
         n += 1;
       } else if (labels.includes("kit::epic")) {
+        console.log(
+          `relay: mr merge → scaffolder epic-split project=${ctx.projectId} mr=!${mrIid}`,
+        );
         await run({
           projectId: ctx.projectId,
           mrIid,
@@ -615,15 +637,35 @@ async function handleAgentWebhook(
           reason: "mr_merged_epic",
         });
         n += 1;
+      } else {
+        console.log(
+          `relay: mr merge wipe-only (no kit::spec/epic) project=${ctx.projectId} mr=!${mrIid}`,
+        );
       }
       return { dispatched: n };
     }
 
     if (action === "update") {
-      if (isOnlyNextLabelChange(event)) return null;
-      if (!hasKitOrStatusLabelChange(event)) return null;
+      if (isOnlyNextLabelChange(event)) {
+        console.log(
+          `relay: mr update ignored (next::-only) project=${ctx.projectId} mr=!${mrIid}`,
+        );
+        return null;
+      }
+      if (!hasKitOrStatusLabelChange(event)) {
+        console.log(
+          `relay: mr update ignored (no kit/status label change) ` +
+            `project=${ctx.projectId} mr=!${mrIid}`,
+        );
+        return null;
+      }
       if (!ctx.dispatchDeps) return missingRuntime();
       const roles = resolveDispatchRoles({ labels });
+      console.log(
+        `relay: mr label update project=${ctx.projectId} mr=!${mrIid} ` +
+          `roles=${roles.join(",") || "(none)"}`,
+      );
+      if (roles.length === 0) return { dispatched: 0 };
       let n = 0;
       for (const role of roles) {
         await run({

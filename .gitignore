@@ -25,3 +25,6 @@ Thumbs.db
 # Git worktrees / local memory checkout
 .worktrees/
 .kit-memory/
+
+# Local Flue SQLite (e.g. .slopkit/flue/run.db)
+.slopkit/flue/
