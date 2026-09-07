@@ -7,7 +7,7 @@ import type {
   CreateSessionInput,
   RuntimeSession,
 } from "@slopkit/runtime-client";
-
+import { getRelayObservability } from "./observability.ts";
 export type DispatchAction = "create" | "prompt" | "wipe" | "skip";
 
 /** Structural supervisor API — mocks do not need the RuntimeClient class. */
@@ -158,6 +158,13 @@ export async function dispatchAgentWork(
   work: AgentWork,
   deps: DispatchDeps,
 ): Promise<{ id: string; action: DispatchAction }> {
+  const obs = getRelayObservability();
+  const baseEvent = {
+    kind: "dispatch",
+    projectId: work.projectId,
+    mrIid: work.mrIid,
+    role: work.role,
+  };
   relayLog(
     `dispatch begin project=${work.projectId} mr=!${work.mrIid} ` +
       `role=${work.role} mode=${work.mode ?? "agent"} reason=${work.reason}`,
@@ -167,6 +174,12 @@ export async function dispatchAgentWork(
     relayLog(
       `dispatch done action=wipe project=${work.projectId} mr=!${work.mrIid} deleted=${n}`,
     );
+    obs.recordEvent({
+      ...baseEvent,
+      action: "wipe",
+      detail: `deleted=${n}`,
+      ok: true,
+    });
     return { id: `wipe-${n}`, action: "wipe" };
   }
 
@@ -179,6 +192,13 @@ export async function dispatchAgentWork(
         `dispatch skip project=${work.projectId} mr=!${work.mrIid} ` +
           `role=${work.role} reason=${decision.reason}`,
       );
+      obs.recordEvent({
+        ...baseEvent,
+        action: "skip",
+        sessionName: agencySessionName(work.projectId, work.mrIid, work.role),
+        detail: decision.reason,
+        ok: true,
+      });
       return { id: "skip", action: "skip" };
     }
     prompt = decision.message;
@@ -221,6 +241,14 @@ export async function dispatchAgentWork(
     relayLog(
       `dispatch done action=create name=${name} id=${created.id} status=${created.status}`,
     );
+    obs.recordEvent({
+      ...baseEvent,
+      action: "create",
+      sessionName: name,
+      sessionId: created.id,
+      detail: `status=${created.status}`,
+      ok: true,
+    });
     return { id: created.id, action: "create" };
   }
 
@@ -233,6 +261,14 @@ export async function dispatchAgentWork(
     relayLog(
       `dispatch done action=create name=${name} id=${created.id} status=${created.status} (recreated)`,
     );
+    obs.recordEvent({
+      ...baseEvent,
+      action: "create",
+      sessionName: name,
+      sessionId: created.id,
+      detail: `recreated status=${created.status}`,
+      ok: true,
+    });
     return { id: created.id, action: "create" };
   }
 
@@ -245,9 +281,24 @@ export async function dispatchAgentWork(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`relay: prompt failed name=${name} id=${existing.id}: ${message}`);
+    obs.recordEvent({
+      ...baseEvent,
+      action: "prompt",
+      sessionName: name,
+      sessionId: existing.id,
+      detail: message,
+      ok: false,
+    });
     throw error;
   }
   relayLog(`dispatch done action=prompt name=${name} id=${existing.id}`);
+  obs.recordEvent({
+    ...baseEvent,
+    action: "prompt",
+    sessionName: name,
+    sessionId: existing.id,
+    ok: true,
+  });
   return { id: existing.id, action: "prompt" };
 }
 

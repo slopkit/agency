@@ -16,7 +16,11 @@ import {
   type DispatchDeps,
   type RuntimeApi,
 } from "./dispatch.ts";
-
+import {
+  getRelayObservability,
+  installRelayConsoleTee,
+} from "./observability.ts";
+import { renderRelayDashboard } from "./web.ts";
 export type TriggerVars = Record<string, string>;
 
 export type FetchPreviousNoteAuthorFn = (opts: {
@@ -339,13 +343,50 @@ export function createRelayHandler(
     createProjectPipeline;
 
   return async (req: IncomingMessage, res: ServerResponse) => {
-    if (req.method === "GET" && (req.url === "/health" || req.url === "/")) {
+    const url = new URL(req.url || "/", "http://relay.local");
+    const path = url.pathname;
+
+    if (req.method === "GET" && path === "/health") {
       const commit = (env.RELAY_GIT_COMMIT || "").trim();
       const body = commit ? `ok ${commit}\n` : "ok\n";
       res.writeHead(200, { "Content-Type": "text/plain" }).end(body);
       return;
     }
-    if (req.method !== "POST" || req.url !== "/hooks/gitlab") {
+
+    if (req.method === "GET" && path === "/api/state") {
+      const obs = getRelayObservability();
+      const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
+        .replace(/\/$/, "");
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          commit: (env.RELAY_GIT_COMMIT || "").trim(),
+          runtimeUrl,
+          sessions: obs.sessions(),
+          events: obs.events(80),
+          logs: obs.logs(400),
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "GET" && (path === "/" || path === "")) {
+      const obs = getRelayObservability();
+      const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
+        .replace(/\/$/, "");
+      const html = renderRelayDashboard({
+        commit: (env.RELAY_GIT_COMMIT || "").trim(),
+        runtimeUrl,
+        sessions: obs.sessions(),
+        events: obs.events(40),
+        logs: obs.logs(200),
+      });
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
+        html,
+      );
+      return;
+    }
+
+    if (req.method !== "POST" || path !== "/hooks/gitlab") {
       res.writeHead(404).end("not found");
       return;
     }
@@ -693,6 +734,7 @@ async function handleAgentWebhook(
 if (
   process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  installRelayConsoleTee();
   const port = Number(process.env.PORT || 8787);
   createServer(createRelayHandler()).listen(port, () => {
     console.log(`slopkit webhook relay on :${port}`);

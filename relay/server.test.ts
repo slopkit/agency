@@ -203,6 +203,53 @@ describe("createRelayHandler — health", () => {
     expect(result.status).toBe(200);
     expect(result.body).toBe("ok\n");
   });
+
+  it("GET / serves the HTML dashboard", async () => {
+    const handler = createRelayHandler(
+      { RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev" },
+      {},
+    );
+    const { req, res, done } = mockReqRes("", "GET", "/");
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(200);
+    expect(result.body).toContain("kit-relay");
+    expect(result.body).toContain("Sessions");
+    expect(result.body).toContain("Recent events");
+    expect(result.body).toContain("/api/state");
+  });
+
+  it("GET /api/state returns JSON snapshot", async () => {
+    const {
+      createRelayObservability,
+      setRelayObservability,
+    } = await import("./observability.ts");
+    const obs = createRelayObservability();
+    setRelayObservability(obs);
+    obs.recordEvent({
+      kind: "dispatch",
+      action: "create",
+      sessionName: "agency-1-2-scaffolder",
+      sessionId: "s1",
+      ok: true,
+    });
+    const handler = createRelayHandler(
+      { RIG_RUNTIME_URL: "https://rig.example/" },
+      {},
+    );
+    const { req, res, done } = mockReqRes("", "GET", "/api/state");
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(200);
+    const body = JSON.parse(result.body) as {
+      runtimeUrl: string;
+      sessions: Array<{ name: string }>;
+    };
+    expect(body.runtimeUrl).toBe("https://rig.example");
+    expect(body.sessions.map((s) => s.name)).toContain(
+      "agency-1-2-scaffolder",
+    );
+  });
 });
 
 describe("mapWebhookToTriggerVars", () => {

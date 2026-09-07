@@ -32,6 +32,17 @@ If Rig is down, the acceptor returns 5xx so GitLab retries the webhook.
 
 Without the acceptor, MR comments and label-only status changes never wake agents.
 
+## Dashboard
+
+| Path | Purpose |
+|------|---------|
+| `GET /` | HTML: Rig session links, recent events, teed `relay:` logs (in-memory) |
+| `GET /api/state` | JSON snapshot for the page poller |
+| `GET /health` | Probe (`ok` / `ok <commit>`) — Push health checks |
+
+State clears when the pod restarts. Paste a Rig API token in the page Settings
+field (browser `localStorage`) before opening session Logs on the runtime.
+
 ## Deploy
 
 One Push app (`deploy.nix`): **`kit-relay`**. Used for prod and MR review apps.
