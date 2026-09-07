@@ -98,7 +98,7 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 ## Learned User Preferences
 
 - Prefer agency-owned complexity: this repo publishes the CI template/component; child projects `include:` it and override locally
-- Prefer Agency CI to always pull the current slopkit/rig release: generic `rig/latest` CLI, `@slopkit/runtime-client@latest`, and the kit flake at `?ref=main` (updated in `publish-agents`); import kit layers from slopkit/rig (tester enables `agent-browser`) rather than vendoring them here
+- Prefer Agency CI to always pull the current slopkit/rig release: generic `rig/latest` CLI, `@slopkit/runtime-client@latest`, and the kit flake at `?ref=main` (updated in `publish-agents`); use the cache-reuse-capable slopkit/push CI template (no ad-hoc env); agent flakes declare layer deps as inputs so `agents/<role>` alone builds/pushes (no role special-casing in publish scripts); import kit layers from slopkit/rig rather than vendoring them here
 - Prefer Flue on Rig runtime sessions only (hard cutover — no `kit:agent:*` jobs, no `kit-agent-worker`, no dual-run/migration); warm Flue as a session service (not one-shot `flue run`); CI stays sync/package/deploy
 - Prefer agency agents/toolkit only on the agency layer; `@flue` and Flue resolve stay in the flue layer; harness runner must not know about Flue
 - Agent model: hardcoded default `deepseek/deepseek-v4-flash`, then `FLUE_MODEL` / `.slopkit/config.ts`, then optional per-agent override
