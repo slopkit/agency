@@ -71,6 +71,7 @@ export type PollUntilOpts = {
   intervalMs: number;
   label: string;
   onTick?: (elapsedMs: number) => void;
+  onError?: (error: unknown, elapsedMs: number) => void;
   sleep?: (ms: number) => Promise<void>;
 };
 
@@ -81,12 +82,20 @@ export async function pollUntil<T>(
   const sleep = opts.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const start = Date.now();
+  let lastError: unknown;
   for (;;) {
-    const value = await probe();
-    if (value != null) return value;
+    try {
+      const value = await probe();
+      if (value != null) return value;
+      lastError = undefined;
+    } catch (error) {
+      lastError = error;
+      opts.onError?.(error, Date.now() - start);
+    }
     const elapsed = Date.now() - start;
     if (elapsed >= opts.timeoutMs) {
-      throw new Error(`${opts.label} timed out after ${opts.timeoutMs}ms`);
+      const extra = lastError instanceof Error ? `: ${lastError.message}` : "";
+      throw new Error(`${opts.label} timed out after ${opts.timeoutMs}ms${extra}`);
     }
     opts.onTick?.(elapsed);
     await sleep(opts.intervalMs);

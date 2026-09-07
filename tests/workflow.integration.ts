@@ -216,6 +216,12 @@ async function waitFor<T>(
     onTick: (elapsed) => {
       console.log(`  waiting for ${label}… ${Math.round(elapsed / 1000)}s`);
     },
+    onError: (error, elapsed) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.log(
+        `  ${label}: transient ${message} (${Math.round(elapsed / 1000)}s)`,
+      );
+    },
   });
 }
 
@@ -225,7 +231,7 @@ async function agentDidWork(
   role: string,
 ): Promise<boolean> {
   const notes = await apiJson<NoteLike[]>(
-    `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=100`,
+    `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=20`,
   );
   if (notes.some((note) => isKitAgentNote(note, role))) return true;
   const commits = await apiJson<CommitLike[]>(

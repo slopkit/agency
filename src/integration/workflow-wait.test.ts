@@ -142,4 +142,34 @@ describe("pollUntil", () => {
       }),
     ).rejects.toThrow(/never timed out/);
   });
+
+  it("retries when the probe throws and returns once it succeeds", async () => {
+    let n = 0;
+    const value = await pollUntil(
+      async () => {
+        n += 1;
+        if (n === 1) throw new Error("GET notes → 500");
+        return "ok";
+      },
+      { timeoutMs: 1000, intervalMs: 1, label: "notes", sleep: async () => {} },
+    );
+    expect(value).toBe("ok");
+    expect(n).toBe(2);
+  });
+
+  it("includes the last probe error when it keeps failing until timeout", async () => {
+    await expect(
+      pollUntil(
+        async () => {
+          throw new Error("GET notes → 500");
+        },
+        {
+          timeoutMs: 5,
+          intervalMs: 1,
+          label: "kit-scaffolder on !1",
+          sleep: async () => {},
+        },
+      ),
+    ).rejects.toThrow(/kit-scaffolder on !1 timed out.*GET notes → 500/);
+  });
 });
