@@ -23,6 +23,23 @@ describe("memoryConfigFromEnv", () => {
     expect(memoryConfigFromEnv({ CI_PROJECT_NAMESPACE: "dev-agency" })).toBeNull();
   });
 
+  it("derives the group from CI_PROJECT_PATH when namespace is unset", () => {
+    const c = memoryConfigFromEnv({
+      GITLAB_TOKEN: "p",
+      CI_PROJECT_PATH: "slopkit/child-app",
+    });
+    expect(c?.groupPath).toBe("slopkit");
+    expect(c?.token).toBe("p");
+  });
+
+  it("derives nested groups from CI_PROJECT_PATH", () => {
+    const c = memoryConfigFromEnv({
+      GITLAB_TOKEN: "p",
+      CI_PROJECT_PATH: "slopkit/agency/demo",
+    });
+    expect(c?.groupPath).toBe("slopkit/agency");
+  });
+
   it("prefers group token and kit overrides", () => {
     const c = memoryConfigFromEnv({
       GITLAB_GROUP_ACCESS_TOKEN: "g",

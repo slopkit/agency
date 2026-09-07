@@ -365,7 +365,24 @@ describe("projectFromWebhook", () => {
       projectFromWebhook({
         project: { id: 317, default_branch: "main" },
       }),
-    ).toEqual({ id: "317", defaultBranch: "main" });
+    ).toMatchObject({ id: "317", defaultBranch: "main" });
+  });
+
+  it("reads path_with_namespace and namespace for kit-memory", () => {
+    expect(
+      projectFromWebhook({
+        project: {
+          id: 391,
+          path_with_namespace: "slopkit/child-app",
+          namespace: "slopkit",
+        },
+      }),
+    ).toEqual({
+      id: "391",
+      defaultBranch: "main",
+      pathWithNamespace: "slopkit/child-app",
+      namespace: "slopkit",
+    });
   });
 });
 

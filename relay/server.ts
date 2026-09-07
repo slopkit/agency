@@ -262,15 +262,35 @@ function readBody(req: IncomingMessage): Promise<string> {
 export function projectFromWebhook(event: unknown): {
   id: string;
   defaultBranch: string;
+  pathWithNamespace?: string;
+  namespace?: string;
 } | null {
   if (!event || typeof event !== "object") return null;
   const project = (event as Record<string, unknown>).project as
-    | { id?: number | string; default_branch?: string }
+    | {
+      id?: number | string;
+      default_branch?: string;
+      path_with_namespace?: string;
+      namespace?: string | { full_path?: string; path?: string };
+    }
     | undefined;
   if (!project?.id) return null;
+  const pathWithNamespace = project.path_with_namespace?.trim() || undefined;
+  let namespace: string | undefined;
+  if (typeof project.namespace === "string" && project.namespace.trim()) {
+    namespace = project.namespace.trim();
+  } else if (project.namespace && typeof project.namespace === "object") {
+    namespace =
+      project.namespace.full_path?.trim() || project.namespace.path?.trim() ||
+      undefined;
+  } else if (pathWithNamespace?.includes("/")) {
+    namespace = pathWithNamespace.slice(0, pathWithNamespace.lastIndexOf("/"));
+  }
   return {
     id: String(project.id),
     defaultBranch: project.default_branch || "main",
+    ...(pathWithNamespace ? { pathWithNamespace } : {}),
+    ...(namespace ? { namespace } : {}),
   };
 }
 
@@ -467,6 +487,7 @@ export function createRelayHandler(
       try {
         handled = await handleAgentWebhook(event, {
           projectId,
+          projectPath: fromHook?.pathWithNamespace,
           gitlabUrl,
           apiToken,
           dispatchDeps,
@@ -515,6 +536,7 @@ async function handleAgentWebhook(
   event: Record<string, unknown>,
   ctx: {
     projectId: string;
+    projectPath?: string;
     gitlabUrl: string;
     apiToken: string;
     dispatchDeps: DispatchDeps | null;
@@ -525,7 +547,13 @@ async function handleAgentWebhook(
   const kind = event.object_kind;
   const run = (work: AgentWork) => {
     if (!ctx.dispatchDeps) return Promise.reject(new Error(MISSING_RUNTIME));
-    return dispatchAgentWork(work, ctx.dispatchDeps);
+    return dispatchAgentWork(
+      {
+        ...work,
+        projectPath: work.projectPath ?? ctx.projectPath,
+      },
+      ctx.dispatchDeps,
+    );
   };
 
   if (kind === "note") {

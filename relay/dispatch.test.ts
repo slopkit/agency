@@ -148,7 +148,22 @@ describe("dispatchAgentWork", () => {
       },
     });
     expect(mock.created[0]?.work?.prompt).toBe("please deepen auth");
+    expect(mock.created[0]?.work?.event).toMatchObject({
+      projectId: "42",
+      mrIid: 3,
+    });
     expect(mock.prompted).toEqual([]);
+  });
+
+  it("puts projectPath on the session event for memory group", async () => {
+    const mock = mockClient();
+    await dispatchAgentWork(
+      { ...work, projectPath: "slopkit/child-app" },
+      { client: mock.client },
+    );
+    expect(mock.created[0]?.work?.event).toMatchObject({
+      projectPath: "slopkit/child-app",
+    });
   });
 
   it("prompts an existing running session", async () => {

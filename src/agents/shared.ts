@@ -71,6 +71,9 @@ export function mountAgentRuntime(
           process.env.GITLAB_GROUP_ACCESS_TOKEN || "",
         CI_PROJECT_ID: projectId,
         CI_MERGE_REQUEST_IID: mrIid > 0 ? String(mrIid) : "",
+        CI_PROJECT_PATH: process.env.CI_PROJECT_PATH || "",
+        CI_PROJECT_NAMESPACE: process.env.CI_PROJECT_NAMESPACE || "",
+        KIT_MEMORY_GROUP: process.env.KIT_MEMORY_GROUP || "",
         FLUE_MODEL: process.env.FLUE_MODEL || "",
         FLUE_DATABASE_URL: process.env.FLUE_DATABASE_URL ||
           process.env.DATABASE_URL || "",

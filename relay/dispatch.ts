@@ -100,6 +100,7 @@ async function createSession(
           mrId: work.mrId,
           role: work.role,
           mode: work.mode ?? "agent",
+          ...(work.projectPath ? { projectPath: work.projectPath } : {}),
         },
       },
       workdir: clone

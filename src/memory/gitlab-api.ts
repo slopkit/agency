@@ -25,11 +25,22 @@ export function memoryProjectFullPath(
   return `${cfg.groupPath}/${cfg.projectPath}`;
 }
 
+/** Group that owns kit-memory. CI jobs set CI_PROJECT_NAMESPACE; Rig sessions have CI_PROJECT_PATH. */
+export function memoryGroupFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const explicit = env.KIT_MEMORY_GROUP?.trim() || env.CI_PROJECT_NAMESPACE?.trim();
+  if (explicit) return explicit;
+  const path = env.CI_PROJECT_PATH?.trim() ?? "";
+  const slash = path.lastIndexOf("/");
+  return slash > 0 ? path.slice(0, slash) : "";
+}
+
 export function memoryConfigFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): MemoryGitlabConfig | null {
   const token = env.GITLAB_GROUP_ACCESS_TOKEN || env.GITLAB_TOKEN || "";
-  const groupPath = env.KIT_MEMORY_GROUP || env.CI_PROJECT_NAMESPACE || "";
+  const groupPath = memoryGroupFromEnv(env);
   if (!token || !groupPath) return null;
   const apiUrl = env.CI_API_V4_URL ||
     `https://${env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
