@@ -11,5 +11,10 @@
       inherit nixpkgs kit;
       role = "tester";
       description = "Agency tester: preview verify, request fixes, or deploy-approve.";
+      extraLayerModules = [
+        kit.kitLayers.chromium
+        kit.kitLayers.agent-browser
+      ];
+      extraStack = [ "agent-browser" ];
     };
 }

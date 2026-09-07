@@ -53,12 +53,12 @@
             layerModules = allLayerModules;
             mode = "layers";
           };
-          evalRole = role: desc:
+          evalRole = role: _desc:
             let
               ev = eng.evalKit {
                 layerModules = allLayerModules;
                 agentModules = [
-                  (import ./agents/role.nix { inherit role; description = desc; })
+                  (import (./agents + "/${role}/default.nix"))
                 ];
                 mode = "agent";
               };
@@ -122,7 +122,9 @@
             ''
               set -euo pipefail
               jq -e '.stack | index("agent-browser")' "$tester/stack.json" >/dev/null
+              jq -e '.stack | index("chromium")' "$tester/stack.json" >/dev/null
               jq -e '.stack | index("agent-browser") | not' "$developer/stack.json" >/dev/null
+              jq -e '.stack | index("chromium") | not' "$developer/stack.json" >/dev/null
               test ! -e "$tester/skills/agent-browser/SKILL.md"
               for skill in core dogfood; do
                 [ -f "$tester/skills/$skill/SKILL.md" ]

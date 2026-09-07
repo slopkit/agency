@@ -1,6 +1,13 @@
 # Shared outputs for an Agency role flake.
 # Callers keep `inputs` in their own flake.nix so Nix can parse them statically.
-{ role, description, nixpkgs, kit }:
+# Role flakes pass extra layers via extraLayerModules / extraStack.
+{ role
+, description
+, nixpkgs
+, kit
+, extraLayerModules ? [ ]
+, extraStack ? [ ]
+}:
 let
   systems = [ "x86_64-linux" "aarch64-linux" ];
   forAllSystems = nixpkgs.lib.genAttrs systems;
@@ -9,10 +16,9 @@ let
     kit.kitLayers.flue
     kit.kitLayers.git
     kit.kitLayers.unslop
-    kit.kitLayers.agent-browser
     (import ../layers/agency/default.nix)
-  ];
-  agentModule = import ./role.nix { inherit role description; };
+  ] ++ extraLayerModules;
+  agentModule = import ./${role}/default.nix;
   materialize = { pkgs }:
     kit.lib.materializeAgent {
       inherit pkgs layerModules;
@@ -27,8 +33,7 @@ in
   kitAgent = {
     name = "agency-${role}";
     inherit description;
-    stack = [ "flue" "git" "unslop" "agency" ]
-      ++ (if role == "tester" then [ "agent-browser" ] else [ ]);
+    stack = [ "flue" "git" "unslop" "agency" ] ++ extraStack;
   };
 
   packages = forAllSystems (system:
