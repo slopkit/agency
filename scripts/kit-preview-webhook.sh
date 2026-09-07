@@ -27,12 +27,9 @@ export KIT_WEBHOOK_URL
 echo "KIT_WEBHOOK_URL=${KIT_WEBHOOK_URL}"
 
 RELAY_BASE="${KIT_WEBHOOK_URL%/hooks/gitlab}"
-for i in $(seq 1 10); do
-  if curl -fsS "${RELAY_BASE}/health" 2>/dev/null | grep -q ok; then
-    echo "preview relay healthy: ${RELAY_BASE}"
-    break
-  fi
-  echo "waiting for preview relay… ($i/10)"
-  sleep 6
-done
-curl -fsS "${RELAY_BASE}/health" | grep -q ok
+# shellcheck source=scripts/wait-relay-ready.sh
+# When executed (not sourced), still run the wait; when sourced from CI, invoke.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+# Prefer this MR's SHA so we do not hit a stale preview pod.
+export RELAY_EXPECT_SHA="${RELAY_EXPECT_SHA:-${CI_COMMIT_SHA:-}}"
+bash "${SCRIPT_DIR}/wait-relay-ready.sh"

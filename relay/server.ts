@@ -340,7 +340,9 @@ export function createRelayHandler(
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     if (req.method === "GET" && (req.url === "/health" || req.url === "/")) {
-      res.writeHead(200, { "Content-Type": "text/plain" }).end("ok");
+      const commit = (env.RELAY_GIT_COMMIT || "").trim();
+      const body = commit ? `ok ${commit}\n` : "ok\n";
+      res.writeHead(200, { "Content-Type": "text/plain" }).end(body);
       return;
     }
     if (req.method !== "POST" || req.url !== "/hooks/gitlab") {

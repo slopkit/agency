@@ -115,16 +115,8 @@ publish-agents:
         exit 1
       fi
       echo "KIT_WEBHOOK_URL=${KIT_WEBHOOK_URL}"
-      RELAY_BASE="${KIT_WEBHOOK_URL%/hooks/gitlab}"
-      for i in $(seq 1 10); do
-        if curl -fsS "${RELAY_BASE}/health" 2>/dev/null | grep -q ok; then
-          echo "relay healthy: ${RELAY_BASE}"
-          break
-        fi
-        echo "waiting for relay… ($i/10)"
-        sleep 6
-      done
-      curl -fsS "${RELAY_BASE}/health" | grep -q ok
+      chmod +x scripts/wait-relay-ready.sh
+      scripts/wait-relay-ready.sh
     - node --experimental-strip-types tests/workflow.integration.ts
 
 # MR: against the review kit-relay (needs deploy_review). Independent of prod deploy.
@@ -132,6 +124,7 @@ test-integration:
   extends: .test_integration
   needs:
     - job: deploy_review
+  resource_group: kit-relay-review
   before_script:
     - !reference [.test_node, before_script]
     - source scripts/kit-preview-webhook.sh
@@ -143,12 +136,14 @@ test-integration-main:
   extends: .test_integration
   needs:
     - job: deploy:kit-relay
+  resource_group: kit-relay
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 deploy:kit-relay:
   extends: .push:deploy
   stage: deploy
+  resource_group: kit-relay
   needs:
     - job: test-node
       optional: true
@@ -160,6 +155,7 @@ deploy:kit-relay:
 
 deploy_review:
   extends: .push:review
+  resource_group: kit-relay-review
   needs:
     - job: test-node
       optional: true

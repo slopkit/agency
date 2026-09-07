@@ -182,6 +182,29 @@ async function postHook(
   return { ...result, ...mock };
 }
 
+describe("createRelayHandler — health", () => {
+  it("returns ok with RELAY_GIT_COMMIT when set", async () => {
+    const handler = createRelayHandler(
+      { RELAY_GIT_COMMIT: "abc123def" },
+      {},
+    );
+    const { req, res, done } = mockReqRes("", "GET", "/health");
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(200);
+    expect(result.body).toBe("ok abc123def\n");
+  });
+
+  it("returns plain ok when commit unset", async () => {
+    const handler = createRelayHandler({}, {});
+    const { req, res, done } = mockReqRes("", "GET", "/health");
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(200);
+    expect(result.body).toBe("ok\n");
+  });
+});
+
 describe("mapWebhookToTriggerVars", () => {
   it("maps issue open for sync pipeline", () => {
     const vars = mapWebhookToTriggerVars({
