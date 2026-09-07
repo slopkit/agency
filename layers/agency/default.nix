@@ -9,7 +9,7 @@ let
     pname = "slopkit-agency";
     version = "0.1.0";
     src = agencySrc;
-    npmDepsHash = "sha256-FZf1SOsOE8AmtrC11Ee08BIyKz/WbYJyVo6QSARM38E=";
+    npmDepsHash = "sha256-ReU4lD15MXd0cPlPdd5wRFwFNW2k1GiWzIVY2gboaig=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
     npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
@@ -26,7 +26,9 @@ in
   agent.layers.agency = {
     enable = lib.mkDefault false;
     description = "Agency toolkit: GitLab host/token, Flue DB, model keys, @slopkit/agency. No MCP.";
-    depends = [ "git" ];
+    # @slopkit/agency imports `@flue/*` from the flue layer, and the flue harness
+    # only emits its service contract when flue is in the stack.
+    depends = [ "flue" "git" ];
 
     secretspec = ./secretspec.toml;
 
