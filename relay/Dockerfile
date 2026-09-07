@@ -6,7 +6,7 @@ COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev \
   && npm install --omit=dev --no-save @slopkit/runtime-client@latest
 
-COPY relay/server.ts relay/dispatch.ts ./relay/
+COPY relay/server.ts relay/dispatch.ts relay/observability.ts relay/web.ts ./relay/
 COPY src ./src
 
 ENV PORT=8787
