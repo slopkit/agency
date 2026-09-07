@@ -20,6 +20,8 @@ let
         $out/lib/node_modules/@slopkit/agency/
       ln -sf $out/lib/node_modules/@slopkit/agency/node_modules/@flue/cli/bin/flue.mjs \
         $out/bin/flue
+      # Flue skill virtual modules import @flue/runtime/internal via NODE_PATH.
+      ln -sfn @slopkit/agency/node_modules/@flue $out/lib/node_modules/@flue
       runHook postInstall
     '';
   };

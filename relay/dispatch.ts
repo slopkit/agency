@@ -112,6 +112,17 @@ async function createSession(
     return created;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    // Concurrent webhooks (draft→ready) often race create on the same name.
+    if (/session name already exists/i.test(message)) {
+      const existing = await deps.client.getByName(name);
+      if (existing && !FAILED_STATUSES.has(existing.status)) {
+        relayLog(
+          `create raced name=${name} → prompt id=${existing.id} status=${existing.status}`,
+        );
+        await deps.client.prompt(existing, prompt);
+        return existing;
+      }
+    }
     console.error(`relay: create failed name=${name}: ${message}`);
     throw error;
   }

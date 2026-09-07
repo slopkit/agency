@@ -35,12 +35,12 @@
       };
 
       kitLayers = {
-        inherit (kit.kitLayers) base flue git unslop agent-browser;
+        inherit (kit.kitLayers) base flue git unslop chromium agent-browser;
         inherit (agencyLayer.kitLayers) agency;
       };
 
       kitLayerMeta = {
-        inherit (kit.kitLayerMeta) base flue git unslop agent-browser;
+        inherit (kit.kitLayerMeta) base flue git unslop chromium agent-browser;
         inherit (agencyLayer.kitLayerMeta) agency;
       };
 
