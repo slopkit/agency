@@ -17,8 +17,11 @@ async function main() {
   }
   const token = process.env.GITLAB_TOKEN ||
     process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
-  const projectId = process.env.CI_PROJECT_ID ||
+  // Prefer an explicit --project-id= (integration tests target a child while
+  // CI_PROJECT_ID is still the agency job's project).
+  const projectId =
     process.argv.find((a) => a.startsWith("--project-id="))?.slice(13) ||
+    process.env.CI_PROJECT_ID ||
     "";
   const apiUrl = process.env.CI_API_V4_URL ||
     `https://${process.env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;

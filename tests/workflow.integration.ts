@@ -473,6 +473,8 @@ async function main() {
       ],
       REPO_ROOT,
       {
+        // Child project — do not inherit this job's CI_PROJECT_ID (agency).
+        CI_PROJECT_ID: String(projectId),
         KIT_WEBHOOK_URL: kitWebhookUrl,
         GITLAB_TOKEN: TOKEN,
         GITLAB_HOST: HOST,
