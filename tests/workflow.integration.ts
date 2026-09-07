@@ -13,6 +13,7 @@
  *   CI_COMMIT_SHA | CI_COMMIT_REF_NAME — agency ref the child includes (defaults to main)
  *   KIT_WEBHOOK_URL | PUSH_ENVIRONMENT_URL | CI_COMMIT_REF_SLUG — preview/prod relay
  *   AGENT_WAIT_MS — per-stage wait (default 15m)
+ *   AGENT_POLL_MS — how often to re-check notes/labels (default 2s)
  *   RIG_RUNTIME_URL + RIG_RUNTIME_TOKEN — optional session existence checks
  */
 import { spawn } from "node:child_process";
@@ -53,7 +54,7 @@ const AGENCY_REF = process.env.CI_COMMIT_SHA ||
   "main";
 const CLEANUP = !process.argv.includes("--no-cleanup");
 const AGENT_WAIT_MS = Number(process.env.AGENT_WAIT_MS || 15 * 60 * 1000);
-const AGENT_POLL_MS = Number(process.env.AGENT_POLL_MS || 15_000);
+const AGENT_POLL_MS = Number(process.env.AGENT_POLL_MS || 2_000);
 
 /** Webhook URL for child projects — MR previews use that MR's kit-relay review app. */
 function resolveKitWebhookUrl(): string {
@@ -628,7 +629,11 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     console.log("  kicking label dispatch (relay ignores MR open)…");
     await kickKitStatusDispatch(projectId, specMr.iid);
 
-    console.log("\n[7] Waiting for kit:sync-push on MR…");
+    console.log("\n[7] Waiting for kit-scaffolder on the draft spec…");
+    await waitForAgent(projectId, specMr.iid, "scaffolder");
+    record("kit-scaffolder worked on draft spec", true);
+
+    console.log("\n[7b] Asserting kit:sync-push on spec MR…");
     const specPipe = await waitForPipeline(projectId, { mrIid: specMr.iid });
     const syncJob = specPipe.jobs.find((j) => j.name === "kit:sync-push");
     record(
@@ -642,10 +647,6 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       syncJob ? `status=${syncJob.status}` : "job missing",
     );
     recordNoAgentCiJobs("spec MR pipeline", specPipe);
-
-    console.log("\n[7b] Waiting for kit-scaffolder on the draft spec…");
-    await waitForAgent(projectId, specMr.iid, "scaffolder");
-    record("kit-scaffolder worked on draft spec", true);
 
     console.log("\n[7c] Approving kit::spec plan → status::ready…");
     const specLabels = await approveToReady(projectId, specMr.iid);
@@ -695,6 +696,11 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       await kickKitStatusDispatch(projectId, taskMr.iid);
     }
 
+    console.log("\n[8b] Waiting for kit-planner on the draft task…");
+    await waitForAgent(projectId, taskMr.iid, "planner");
+    record("kit-planner worked on draft task", true);
+
+    console.log("\n[8c] Asserting kit:sync-push on task MR…");
     const taskPipe = await waitForPipeline(projectId, { mrIid: taskMr.iid });
     const taskSync = taskPipe.jobs.find((j) => j.name === "kit:sync-push");
     record(
@@ -704,11 +710,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     );
     recordNoAgentCiJobs("task MR pipeline", taskPipe);
 
-    console.log("\n[8b] Waiting for kit-planner on the draft task…");
-    await waitForAgent(projectId, taskMr.iid, "planner");
-    record("kit-planner worked on draft task", true);
-
-    console.log("\n[8c] Approving kit::task plan → status::ready…");
+    console.log("\n[8d] Approving kit::task plan → status::ready…");
     const taskLabels = await approveToReady(projectId, taskMr.iid);
     record(
       "Task MR approved to status::ready",
