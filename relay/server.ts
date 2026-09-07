@@ -67,11 +67,8 @@ export function webhookHookUrl(
   if (fromEnv) return fromEnv;
   const host = String(headers.host || "").trim();
   if (!host) return "";
-  const rawProto = headers["x-forwarded-proto"];
-  const proto = String(Array.isArray(rawProto) ? rawProto[0] : rawProto || "https")
-    .split(",")[0]
-    .trim() || "https";
-  return `${proto}://${host}/hooks/gitlab`;
+  // Ingress talks to the pod over HTTP; public hook URLs stay https.
+  return `https://${host}/hooks/gitlab`;
 }
 
 /** Branch push checkout SHA, or null for tags / deleted refs / non-push. */

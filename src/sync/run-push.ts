@@ -9,6 +9,10 @@ export async function runPushSync(
   sha: string,
   gitlab: CollectRemoteRepo & ApplyPushGitlab,
 ): Promise<ApplyPushResult> {
-  const { items } = await collectPushItemsFromRepo({ ...gitlab, ref: sha });
+  const { items } = await collectPushItemsFromRepo({
+    ref: sha,
+    listTree: (path, ref) => gitlab.listTree(path, ref),
+    getFile: (filePath, ref) => gitlab.getFile(filePath, ref),
+  });
   return applyPushSync(items, gitlab);
 }

@@ -424,11 +424,11 @@ describe("webhookHookUrl", () => {
     )).toBe("https://relay.example/hooks/gitlab");
   });
 
-  it("derives from Host when env is unset", () => {
+  it("derives https from Host even when the ingress forwarded proto is http", () => {
     expect(webhookHookUrl({}, {
-      host: "relay.example",
-      "x-forwarded-proto": "https",
-    })).toBe("https://relay.example/hooks/gitlab");
+      host: "relay.slopkit.dev",
+      "x-forwarded-proto": "http",
+    })).toBe("https://relay.slopkit.dev/hooks/gitlab");
   });
 });
 
