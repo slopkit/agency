@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Integration test: create a child project, wire SlopKit agency CI, exercise
- * kit:sync-push (agents run on workers, not CI), then archive the project.
+ * Integration test: create a child project, register the relay webhook, then
+ * follow the live agency machine (kit-* sessions — not kit:agent CI jobs).
  *
  * Usage:
  *   GITLAB_TOKEN=… node --experimental-strip-types tests/workflow.integration.ts [--cleanup]
@@ -11,13 +11,32 @@
  *   GITLAB_HOST (default gitlab.techtailors.net)
  *   CLEANUP_GROUP / org (default dev-agency)
  *   CI_COMMIT_SHA | CI_COMMIT_REF_NAME — agency ref the child includes (defaults to main)
- *   KIT_WEBHOOK_URL | PUSH_ENVIRONMENT_URL | CI_COMMIT_REF_SLUG — preview/prod relay for child webhooks
+ *   KIT_WEBHOOK_URL | PUSH_ENVIRONMENT_URL | CI_COMMIT_REF_SLUG — preview/prod relay
+ *   AGENT_WAIT_MS — per-stage wait (default 15m)
+ *   RIG_RUNTIME_URL + RIG_RUNTIME_TOKEN — optional session existence checks
  */
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { STATUS } from "../src/gitlab/labels.ts";
+import {
+  commitFromKitRole,
+  isKitAgentNote,
+  labelsIncludeAny,
+  pickSplitChildMr,
+  pollUntil,
+  type CommitLike,
+  type NoteLike,
+} from "../src/integration/workflow-wait.ts";
+function agencySessionName(
+  projectId: string,
+  mrIid: number,
+  role: string,
+): string {
+  return `agency-${projectId}-${mrIid}-${role}`;
+}
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..");
@@ -33,6 +52,8 @@ const AGENCY_REF = process.env.CI_COMMIT_SHA ||
   process.env.AGENCY_REF ||
   "main";
 const CLEANUP = !process.argv.includes("--no-cleanup");
+const AGENT_WAIT_MS = Number(process.env.AGENT_WAIT_MS || 15 * 60 * 1000);
+const AGENT_POLL_MS = Number(process.env.AGENT_POLL_MS || 15_000);
 
 /** Webhook URL for child projects — MR previews use that MR's kit-relay review app. */
 function resolveKitWebhookUrl(): string {
@@ -111,10 +132,16 @@ async function sleep(ms: number) {
   await new Promise((r) => setTimeout(r, ms));
 }
 
+type PipelineJobs = {
+  id: number;
+  status: string;
+  jobs: Array<{ name: string; status: string }>;
+};
+
 async function waitForPipeline(
   projectId: number,
   opts: { ref?: string; mrIid?: number; timeoutMs?: number } = {},
-): Promise<{ id: number; status: string; jobs: Array<{ name: string; status: string }> }> {
+): Promise<PipelineJobs> {
   const timeoutMs = opts.timeoutMs ?? 600_000;
   const start = Date.now();
   let lastId = 0;
@@ -126,7 +153,9 @@ async function waitForPipeline(
         `/projects/${projectId}/merge_requests/${opts.mrIid}/pipelines`,
       );
     } else {
-      const q = opts.ref ? `?ref=${encodeURIComponent(opts.ref)}&per_page=5` : "?per_page=5";
+      const q = opts.ref
+        ? `?ref=${encodeURIComponent(opts.ref)}&per_page=5`
+        : "?per_page=5";
       pipelines = await apiJson(`/projects/${projectId}/pipelines${q}`);
     }
     if (pipelines.length === 0) {
@@ -148,6 +177,15 @@ async function waitForPipeline(
   throw new Error(`Pipeline timeout (last #${lastId})`);
 }
 
+function recordNoAgentCiJobs(label: string, pipe: PipelineJobs) {
+  console.log(`  jobs: ${pipe.jobs.map((j) => `${j.name}=${j.status}`).join(", ")}`);
+  record(
+    `no kit:agent CI jobs on ${label}`,
+    !pipe.jobs.some((j) => j.name.startsWith("kit:agent:")),
+    pipe.jobs.map((j) => j.name).join(",") || "(none)",
+  );
+}
+
 async function ensureLabel(projectId: number, name: string, color: string) {
   const res = await api(`/projects/${projectId}/labels`, {
     method: "POST",
@@ -155,11 +193,35 @@ async function ensureLabel(projectId: number, name: string, color: string) {
   });
   if (!res.ok && res.status !== 409) {
     const text = await res.text();
-    // already exists
     if (!text.includes("already been taken")) {
       console.log(`  label ${name}: ${res.status} ${text}`);
     }
   }
+}
+
+/**
+ * Relay ignores MR `open` and notes from kit agents or group bots.
+ * A kit/status label delta is what starts a session: drop status
+ * labels and put them back.
+ */
+async function kickKitStatusDispatch(
+  projectId: number,
+  mrIid: number,
+): Promise<void> {
+  const mr = await apiJson<{ labels: string[] }>(
+    `/projects/${projectId}/merge_requests/${mrIid}`,
+  );
+  const kit = mr.labels.filter((l) => !l.startsWith("status::"));
+  const status = mr.labels.filter((l) => l.startsWith("status::"));
+  await apiJson(`/projects/${projectId}/merge_requests/${mrIid}`, {
+    method: "PUT",
+    body: JSON.stringify({ labels: kit.join(",") }),
+  });
+  await sleep(1000);
+  await apiJson(`/projects/${projectId}/merge_requests/${mrIid}`, {
+    method: "PUT",
+    body: JSON.stringify({ labels: [...kit, ...status].join(",") }),
+  });
 }
 
 /** Human design/plan approval: status::draft → status::ready (keep kit::* labels). */
@@ -169,7 +231,7 @@ async function approveToReady(projectId: number, mrIid: number): Promise<string[
   );
   const next = [
     ...mr.labels.filter((l) => !l.startsWith("status::")),
-    "status::ready",
+    STATUS.ready,
   ];
   await apiJson(`/projects/${projectId}/merge_requests/${mrIid}`, {
     method: "PUT",
@@ -179,6 +241,148 @@ async function approveToReady(projectId: number, mrIid: number): Promise<string[
     `/projects/${projectId}/merge_requests/${mrIid}`,
   );
   return updated.labels;
+}
+
+type ListedMr = {
+  iid: number;
+  labels: string[];
+  web_url?: string;
+  title?: string;
+  sha?: string;
+  state?: string;
+};
+
+async function waitFor<T>(
+  label: string,
+  probe: () => Promise<T | null | undefined>,
+  timeoutMs = AGENT_WAIT_MS,
+): Promise<T> {
+  return pollUntil(probe, {
+    timeoutMs,
+    intervalMs: AGENT_POLL_MS,
+    label,
+    onTick: (elapsed) => {
+      console.log(`  waiting for ${label}… ${Math.round(elapsed / 1000)}s`);
+    },
+  });
+}
+
+async function agentDidWork(
+  projectId: number,
+  mrIid: number,
+  role: string,
+): Promise<boolean> {
+  const notes = await apiJson<NoteLike[]>(
+    `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=100`,
+  );
+  if (notes.some((note) => isKitAgentNote(note, role))) return true;
+  const commits = await apiJson<CommitLike[]>(
+    `/projects/${projectId}/merge_requests/${mrIid}/commits?per_page=50`,
+  );
+  return commits.some((commit) => commitFromKitRole(commit, role));
+}
+
+async function waitForAgent(
+  projectId: number,
+  mrIid: number,
+  role: string,
+): Promise<void> {
+  await waitFor(`kit-${role} on !${mrIid}`, async () => {
+    return (await agentDidWork(projectId, mrIid, role)) ? true : null;
+  });
+  await recordRigSessionIfConfigured(projectId, mrIid, role);
+}
+
+async function waitForMrLabels(
+  projectId: number,
+  mrIid: number,
+  wanted: readonly string[],
+  label: string,
+): Promise<string[]> {
+  return waitFor(label, async () => {
+    const mr = await apiJson<ListedMr>(
+      `/projects/${projectId}/merge_requests/${mrIid}`,
+    );
+    return labelsIncludeAny(mr.labels, wanted) ? mr.labels : null;
+  });
+}
+
+async function listOpenedMrs(projectId: number): Promise<ListedMr[]> {
+  return apiJson(
+    `/projects/${projectId}/merge_requests?state=opened&per_page=50`,
+  );
+}
+
+async function mergeMr(projectId: number, mrIid: number): Promise<void> {
+  const start = Date.now();
+  const timeoutMs = 10 * 60 * 1000;
+  while (Date.now() - start < timeoutMs) {
+    const latest = await apiJson<ListedMr>(
+      `/projects/${projectId}/merge_requests/${mrIid}`,
+    );
+    if (latest.state === "merged") return;
+    const res = await api(
+      `/projects/${projectId}/merge_requests/${mrIid}/merge`,
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          should_remove_source_branch: false,
+          merge_when_pipeline_succeeds: true,
+          sha: latest.sha,
+        }),
+      },
+    );
+    const text = await res.text();
+    if (res.ok) {
+      const merged = JSON.parse(text) as { state?: string };
+      if (merged.state === "merged") return;
+    }
+    const retryable = res.status === 405 || res.status === 406 ||
+      res.status === 409 || res.status === 422;
+    if (retryable || text.toLowerCase().includes("merge_when_pipeline")) {
+      console.log(
+        `  merge !${mrIid} ${res.status} — waiting… ${text.slice(0, 160)}`,
+      );
+      await sleep(5000);
+      continue;
+    }
+    throw new Error(`merge !${mrIid}: ${res.status} ${text}`);
+  }
+  const final = await apiJson<ListedMr>(
+    `/projects/${projectId}/merge_requests/${mrIid}`,
+  );
+  if (final.state === "merged") return;
+  throw new Error(`merge !${mrIid} timed out (state=${final.state})`);
+}
+
+async function recordRigSessionIfConfigured(
+  projectId: number,
+  mrIid: number,
+  role: string,
+): Promise<void> {
+  const base = (process.env.RIG_RUNTIME_URL || "").trim();
+  const token = (process.env.RIG_RUNTIME_TOKEN || "").trim();
+  if (!base || !token) return;
+  const name = agencySessionName(String(projectId), mrIid, role);
+  try {
+    const res = await fetch(
+      `${base.replace(/\/$/, "")}/v1/sessions/by-name/${
+        encodeURIComponent(name)
+      }`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    record(
+      `Rig session ${name} exists`,
+      res.ok,
+      res.ok ? undefined : `HTTP ${res.status}`,
+    );
+  } catch (e) {
+    record(
+      `Rig session ${name} exists`,
+      false,
+      e instanceof Error ? e.message : String(e),
+    );
+  }
 }
 
 async function main() {
@@ -192,6 +396,7 @@ async function main() {
   console.log(`SlopKit agency workflow integration: ${projectName}`);
   console.log(`Host: ${HOST}  Org: ${ORG}  Agency ref: ${AGENCY_REF}`);
   console.log(`KIT_WEBHOOK_URL: ${kitWebhookUrl}`);
+  console.log(`AGENT_WAIT_MS: ${AGENT_WAIT_MS}`);
   console.log(`Cleanup: ${CLEANUP}`);
   console.log("=".repeat(60));
 
@@ -243,7 +448,12 @@ async function main() {
     ]) {
       await api(`/projects/${projectId}/variables`, {
         method: "POST",
-        body: JSON.stringify({ key, value, masked: key.includes("TOKEN") || key.includes("KEY"), protected: false }),
+        body: JSON.stringify({
+          key,
+          value,
+          masked: key.includes("TOKEN") || key.includes("KEY"),
+          protected: false,
+        }),
       });
     }
     record("Set child CI variables", true);
@@ -251,6 +461,47 @@ async function main() {
       "Child KIT_WEBHOOK_URL points at preview/prod relay",
       kitWebhookUrl.includes("/hooks/gitlab"),
       kitWebhookUrl,
+    );
+
+    console.log("\n[2b] Registering relay webhook immediately…");
+    const hook = await run(
+      "node",
+      [
+        "--experimental-strip-types",
+        join(REPO_ROOT, "src/cli/ensure-webhook.ts"),
+        `--project-id=${projectId}`,
+      ],
+      REPO_ROOT,
+      {
+        KIT_WEBHOOK_URL: kitWebhookUrl,
+        GITLAB_TOKEN: TOKEN,
+        GITLAB_HOST: HOST,
+        ...(process.env.KIT_WEBHOOK_TOKEN
+          ? { KIT_WEBHOOK_TOKEN: process.env.KIT_WEBHOOK_TOKEN }
+          : {}),
+      },
+    );
+    if (!hook.ok) throw new Error(`ensure-webhook: ${hook.out}`);
+    record("Register relay webhook on child", true, hook.out.trim());
+
+    console.log("\n[2c] Ensuring kit-* members on child…");
+    const members = await run(
+      "node",
+      [
+        "--experimental-strip-types",
+        join(REPO_ROOT, "scripts/ensure-agent-members.ts"),
+      ],
+      REPO_ROOT,
+      {
+        CI_PROJECT_ID: String(projectId),
+        GITLAB_TOKEN: TOKEN,
+        GITLAB_HOST: HOST,
+      },
+    );
+    record(
+      "Ensure kit-* members on child",
+      members.ok,
+      members.ok ? members.out.trim().slice(-200) : members.out.slice(-400),
     );
 
     console.log("\n[3] Scaffolding child from project-template…");
@@ -279,7 +530,11 @@ status: draft
 
 # Demo Spec
 
-Integration-test spec for SlopKit agency sync + scaffolder.
+Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
+
+## Acceptance
+
+- [ ] \`hello.txt\` exists and contains \`hello\`
 `,
     );
     await writeFile(
@@ -304,8 +559,7 @@ Integration-test spec for SlopKit agency sync + scaffolder.
     );
 
     console.log("\n[4] Pushing initial commit to main…");
-    const remote =
-      `https://oauth2:${TOKEN}@${HOST}/${projectPath}.git`;
+    const remote = `https://oauth2:${TOKEN}@${HOST}/${projectPath}.git`;
     let r = await run("git", ["init", "-b", "main"], work);
     if (!r.ok) throw new Error(`git init: ${r.out}`);
     await run("git", ["config", "user.email", "agent@slopkit.local"], work);
@@ -343,7 +597,7 @@ Integration-test spec for SlopKit agency sync + scaffolder.
     await writeFile(
       join(work, ".slopkit", "specs", "demo", "SPEC.md"),
       await readFile(join(work, ".slopkit", "specs", "demo", "SPEC.md"), "utf8") +
-        "\n\n## Acceptance\n\n- [ ] Spec refined by scaffolder\n",
+        "\n\nKeep this spec to a single task.\n",
     );
     await run("git", ["add", "-A"], work);
     await run("git", ["commit", "-m", "docs: expand demo spec"], work);
@@ -364,12 +618,11 @@ Integration-test spec for SlopKit agency sync + scaffolder.
     );
     record("Create kit::spec MR", true);
     console.log(`  !${specMr.iid} ${specMr.web_url}`);
+    console.log("  kicking label dispatch (relay ignores MR open)…");
+    await kickKitStatusDispatch(projectId, specMr.iid);
 
     console.log("\n[7] Waiting for kit:sync-push on MR…");
     const specPipe = await waitForPipeline(projectId, { mrIid: specMr.iid });
-    console.log(
-      `  jobs: ${specPipe.jobs.map((j) => `${j.name}=${j.status}`).join(", ")}`,
-    );
     const syncJob = specPipe.jobs.find((j) => j.name === "kit:sync-push");
     record(
       "kit:sync-push job ran on MR",
@@ -381,83 +634,135 @@ Integration-test spec for SlopKit agency sync + scaffolder.
       syncJob?.status === "success",
       syncJob ? `status=${syncJob.status}` : "job missing",
     );
-    record(
-      "no kit:agent CI jobs on MR pipeline",
-      !specPipe.jobs.some((j) => j.name.startsWith("kit:agent:")),
-      specPipe.jobs.map((j) => j.name).join(",") || "(none)",
-    );
+    recordNoAgentCiJobs("spec MR pipeline", specPipe);
 
-    console.log("\n[7b] Approving kit::spec plan → status::ready…");
+    console.log("\n[7b] Waiting for kit-scaffolder on the draft spec…");
+    await waitForAgent(projectId, specMr.iid, "scaffolder");
+    record("kit-scaffolder worked on draft spec", true);
+
+    console.log("\n[7c] Approving kit::spec plan → status::ready…");
     const specLabels = await approveToReady(projectId, specMr.iid);
     record(
       "Spec MR approved to status::ready",
-      specLabels.includes("status::ready") && !specLabels.includes("status::draft"),
+      specLabels.includes(STATUS.ready) && !specLabels.includes(STATUS.draft),
       specLabels.join(","),
     );
 
-    console.log("\n[8] Creating kit::task + status::draft MR…");
-    await run("git", ["checkout", "main"], work);
-    await run("git", ["checkout", "-b", "plan/TASK-001-demo"], work);
-    await mkdir(join(work, ".slopkit", "plans", "tasks", "TASK-001-demo"), {
-      recursive: true,
+    console.log("\n[7d] Merging spec MR…");
+    const specPipeReady = await waitForPipeline(projectId, { mrIid: specMr.iid });
+    recordNoAgentCiJobs("spec MR after approve", specPipeReady);
+    await mergeMr(projectId, specMr.iid);
+    record("Spec MR merged", true);
+
+    console.log("\n[8] Waiting for scaffolder to open a split MR…");
+    const split = await waitFor("scaffolder split MR", async () => {
+      return pickSplitChildMr(await listOpenedMrs(projectId), specMr.iid);
     });
-    await writeFile(
-      join(work, ".slopkit", "plans", "tasks", "TASK-001-demo", "plan.md"),
-      `---
-title: Demo Task
-status: draft
----
-
-# TASK-001 Demo
-
-Implement a trivial README tweak for the integration test.
-`,
+    record(
+      "Scaffolder opened kit::task or kit::epic (test did not create it)",
+      true,
+      `!${split.iid} ${(split.labels || []).join(",")}`,
     );
-    await run("git", ["add", "-A"], work);
-    await run("git", ["commit", "-m", "plan: TASK-001 demo"], work);
-    r = await run("git", ["push", "-u", "origin", "plan/TASK-001-demo"], work);
-    if (!r.ok) throw new Error(`push task branch: ${r.out}`);
+    console.log(`  !${split.iid} ${split.web_url ?? ""} ${split.title ?? ""}`);
+    await kickKitStatusDispatch(projectId, split.iid);
 
-    const taskMr = await apiJson<{ iid: number }>(
-      `/projects/${projectId}/merge_requests`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          source_branch: "plan/TASK-001-demo",
-          target_branch: "main",
-          title: "TASK-001: demo",
-          labels: "kit::task,status::draft",
-        }),
-      },
-    );
-    record("Create kit::task draft MR", true);
+    let taskMr = split;
+    if (split.labels.includes("kit::epic") && !split.labels.includes("kit::task")) {
+      console.log("\n[8-epic] Waiting for kit-planner on epic, then merge…");
+      await waitForAgent(projectId, split.iid, "planner");
+      record("kit-planner worked on epic", true);
+      const epicLabels = await approveToReady(projectId, split.iid);
+      record(
+        "Epic MR approved to status::ready",
+        epicLabels.includes(STATUS.ready),
+        epicLabels.join(","),
+      );
+      await waitForPipeline(projectId, { mrIid: split.iid });
+      await mergeMr(projectId, split.iid);
+      record("Epic MR merged", true);
+      taskMr = await waitFor("task MR after epic split", async () => {
+        const mrs = await listOpenedMrs(projectId);
+        return mrs.find((mr) => mr.labels.includes("kit::task")) ?? null;
+      });
+      record("Scaffolder/planner opened kit::task after epic", true, `!${taskMr.iid}`);
+      await kickKitStatusDispatch(projectId, taskMr.iid);
+    }
 
     const taskPipe = await waitForPipeline(projectId, { mrIid: taskMr.iid });
-    console.log(
-      `  jobs: ${taskPipe.jobs.map((j) => `${j.name}=${j.status}`).join(", ")}`,
-    );
     const taskSync = taskPipe.jobs.find((j) => j.name === "kit:sync-push");
     record(
       "kit:sync-push on task MR",
       !!taskSync && taskSync.status === "success",
       taskSync ? `status=${taskSync.status}` : "job missing",
     );
-    record(
-      "no kit:agent CI jobs on task MR pipeline",
-      !taskPipe.jobs.some((j) => j.name.startsWith("kit:agent:")),
-      taskPipe.jobs.map((j) => j.name).join(",") || "(none)",
-    );
+    recordNoAgentCiJobs("task MR pipeline", taskPipe);
 
-    console.log("\n[8b] Approving kit::task plan → status::ready…");
+    console.log("\n[8b] Waiting for kit-planner on the draft task…");
+    await waitForAgent(projectId, taskMr.iid, "planner");
+    record("kit-planner worked on draft task", true);
+
+    console.log("\n[8c] Approving kit::task plan → status::ready…");
     const taskLabels = await approveToReady(projectId, taskMr.iid);
     record(
       "Task MR approved to status::ready",
-      taskLabels.includes("status::ready") && !taskLabels.includes("status::draft"),
+      taskLabels.includes(STATUS.ready) && !taskLabels.includes(STATUS.draft),
       taskLabels.join(","),
     );
 
-    console.log("\n[9] Local sync:push collect smoke…");
-    // Use agency tree in-repo (no need to install in temp)
+    console.log("\n[9] Waiting for kit-developer → status::ready-for-review…");
+    const afterDev = await waitForMrLabels(
+      projectId,
+      taskMr.iid,
+      [STATUS.readyForReview],
+      `developer ${STATUS.readyForReview} on !${taskMr.iid}`,
+    );
+    record(
+      "kit-developer set status::ready-for-review",
+      afterDev.includes(STATUS.readyForReview),
+      afterDev.join(","),
+    );
+    await recordRigSessionIfConfigured(projectId, taskMr.iid, "developer");
+
+    console.log("\n[10] Waiting for kit-reviewer…");
+    const afterReview = await waitForMrLabels(
+      projectId,
+      taskMr.iid,
+      [STATUS.approved, STATUS.changesRequested],
+      `reviewer resolution on !${taskMr.iid}`,
+    );
+    record(
+      "kit-reviewer set approved or changes-requested",
+      labelsIncludeAny(afterReview, [STATUS.approved, STATUS.changesRequested]),
+      afterReview.join(","),
+    );
+    await recordRigSessionIfConfigured(projectId, taskMr.iid, "reviewer");
+
+    if (afterReview.includes(STATUS.approved)) {
+      console.log("\n[11] Waiting for kit-tester…");
+      const afterTest = await waitForMrLabels(
+        projectId,
+        taskMr.iid,
+        [STATUS.deployApproved, STATUS.changesRequested],
+        `tester resolution on !${taskMr.iid}`,
+      );
+      record(
+        "kit-tester set deploy-approved or changes-requested",
+        labelsIncludeAny(afterTest, [
+          STATUS.deployApproved,
+          STATUS.changesRequested,
+        ]),
+        afterTest.join(","),
+      );
+      await recordRigSessionIfConfigured(projectId, taskMr.iid, "tester");
+    } else {
+      record(
+        "kit-tester skipped (reviewer requested changes)",
+        true,
+        afterReview.join(","),
+      );
+    }
+
+    console.log("\n[12] Local sync:push collect smoke…");
     const sync = await run(
       "node",
       ["--experimental-strip-types", join(REPO_ROOT, "src/cli/sync-push.ts")],
@@ -475,7 +780,11 @@ Implement a trivial README tweak for the integration test.
         await api(`/projects/${projectId}/archive`, { method: "POST" });
         record("Archive test project", true);
       } catch (e) {
-        record("Archive test project", false, e instanceof Error ? e.message : String(e));
+        record(
+          "Archive test project",
+          false,
+          e instanceof Error ? e.message : String(e),
+        );
       }
     }
     await rm(work, { recursive: true, force: true }).catch(() => undefined);

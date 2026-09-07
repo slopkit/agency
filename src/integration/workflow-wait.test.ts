@@ -1,0 +1,145 @@
+import { describe, expect, it } from "vitest";
+import {
+  commitFromKitRole,
+  isKitAgentNote,
+  isSplitChildMr,
+  kitUsername,
+  labelsIncludeAny,
+  pickSplitChildMr,
+  pollUntil,
+} from "./workflow-wait.ts";
+
+describe("kitUsername", () => {
+  it("maps a role to the kit-* identity", () => {
+    expect(kitUsername("scaffolder")).toBe("kit-scaffolder");
+    expect(kitUsername("developer")).toBe("kit-developer");
+  });
+});
+
+describe("isKitAgentNote", () => {
+  it("accepts a human note from that kit role", () => {
+    expect(
+      isKitAgentNote(
+        { system: false, author: { username: "kit-scaffolder" } },
+        "scaffolder",
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects system notes and other authors", () => {
+    expect(
+      isKitAgentNote(
+        { system: true, author: { username: "kit-scaffolder" } },
+        "scaffolder",
+      ),
+    ).toBe(false);
+    expect(
+      isKitAgentNote(
+        { system: false, author: { username: "kit-planner" } },
+        "scaffolder",
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("commitFromKitRole", () => {
+  it("matches kit username in author or committer fields", () => {
+    expect(
+      commitFromKitRole(
+        { author_email: "kit-scaffolder@users.noreply.gitlab.techtailors.net" },
+        "scaffolder",
+      ),
+    ).toBe(true);
+    expect(
+      commitFromKitRole({ committer_name: "kit-developer" }, "developer"),
+    ).toBe(true);
+  });
+
+  it("rejects other authors", () => {
+    expect(
+      commitFromKitRole({ author_name: "SlopKit Integration" }, "scaffolder"),
+    ).toBe(false);
+  });
+});
+
+describe("isSplitChildMr", () => {
+  it("finds a task or epic that is not the spec MR", () => {
+    expect(
+      isSplitChildMr({ iid: 4, labels: ["kit::task", "status::draft"] }, 2),
+    ).toBe(true);
+    expect(
+      isSplitChildMr({ iid: 5, labels: ["kit::epic", "status::draft"] }, 2),
+    ).toBe(true);
+  });
+
+  it("ignores the spec MR and unrelated MRs", () => {
+    expect(
+      isSplitChildMr({ iid: 2, labels: ["kit::spec", "kit::task"] }, 2),
+    ).toBe(false);
+    expect(isSplitChildMr({ iid: 7, labels: ["status::draft"] }, 2)).toBe(
+      false,
+    );
+  });
+});
+
+describe("pickSplitChildMr", () => {
+  it("prefers a task over an epic", () => {
+    const picked = pickSplitChildMr(
+      [
+        { iid: 3, labels: ["kit::epic", "status::draft"] },
+        { iid: 4, labels: ["kit::task", "status::draft"] },
+      ],
+      2,
+    );
+    expect(picked?.iid).toBe(4);
+  });
+
+  it("returns null when nothing split", () => {
+    expect(
+      pickSplitChildMr([{ iid: 2, labels: ["kit::spec"] }], 2),
+    ).toBeNull();
+  });
+});
+
+describe("labelsIncludeAny", () => {
+  it("is true when any wanted label is present", () => {
+    expect(
+      labelsIncludeAny(
+        ["kit::task", "status::approved"],
+        ["status::approved", "status::changes-requested"],
+      ),
+    ).toBe(true);
+    expect(
+      labelsIncludeAny(
+        ["kit::task", "status::ready"],
+        ["status::approved", "status::changes-requested"],
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("pollUntil", () => {
+  it("returns the first non-null probe value", async () => {
+    let n = 0;
+    const value = await pollUntil(
+      async () => {
+        n += 1;
+        return n >= 2 ? "ok" : null;
+      },
+      { timeoutMs: 1000, intervalMs: 1, label: "ok", sleep: async () => {} },
+    );
+    expect(value).toBe("ok");
+    expect(n).toBe(2);
+  });
+
+  it("throws after timeout", async () => {
+    await expect(
+      pollUntil(async () => null, {
+        timeoutMs: 5,
+        intervalMs: 1,
+        label: "never",
+        sleep: async () => {},
+      }),
+    ).rejects.toThrow(/never timed out/);
+  });
+});

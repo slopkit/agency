@@ -94,6 +94,8 @@ publish-agents:
 .test_integration:
   extends: .test_node
   stage: integration
+  # Live kit-* sessions: scaffolder → split → planner → developer → reviewer → tester.
+  timeout: 3h
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
