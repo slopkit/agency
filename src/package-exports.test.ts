@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 describe("package exports", () => {
   const pkg = JSON.parse(readFileSync("package.json", "utf8")) as {
     dependencies: Record<string, string>;
+    peerDependencies: Record<string, string>;
     exports: Record<string, string>;
   };
 
@@ -24,7 +25,10 @@ describe("package exports", () => {
     expect(pkg.exports["./skills/*/SKILL.md"]).toBe("./src/skills/*/SKILL.md");
   });
 
-  it("ships @flue/cli so flue is on PATH after install", () => {
-    expect(pkg.dependencies["@flue/cli"]).toBeDefined();
+  it("declares Flue packages as peers supplied by the Flue layer", () => {
+    for (const name of ["@flue/cli", "@flue/postgres", "@flue/runtime"]) {
+      expect(pkg.dependencies[name]).toBeUndefined();
+      expect(pkg.peerDependencies[name]).toBeDefined();
+    }
   });
 });

@@ -3,25 +3,21 @@
 { lib, pkgs, ... }:
 let
   agencySrc = lib.cleanSource ../..;
-  # Full npm tree so `flue` and `@slopkit/agency` resolve inside Rig sessions.
-  # A source-only copy left harness.json unable to exec `flue`.
+  # Agency sources plus agency-only dependencies. Flue packages are peers
+  # supplied by the flue layer and are intentionally omitted here.
   agencyNpm = pkgs.buildNpmPackage {
     pname = "slopkit-agency";
     version = "0.1.0";
     src = agencySrc;
-    npmDepsHash = "sha256-FZf1SOsOE8AmtrC11Ee08BIyKz/WbYJyVo6QSARM38E=";
+    npmDepsHash = "sha256-ReU4lD15MXd0cPlPdd5wRFwFNW2k1GiWzIVY2gboaig=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
-    npmInstallFlags = [ "--omit=dev" ];
+    npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
     installPhase = ''
       runHook preInstall
       mkdir -p $out/lib/node_modules/@slopkit/agency $out/bin
       cp -a package.json package-lock.json src flue.config.ts db.ts node_modules \
         $out/lib/node_modules/@slopkit/agency/
-      ln -sf $out/lib/node_modules/@slopkit/agency/node_modules/@flue/cli/bin/flue.mjs \
-        $out/bin/flue
-      # Flue skill virtual modules import @flue/runtime/internal via NODE_PATH.
-      ln -sfn @slopkit/agency/node_modules/@flue $out/lib/node_modules/@flue
       runHook postInstall
     '';
   };
@@ -30,7 +26,9 @@ in
   agent.layers.agency = {
     enable = lib.mkDefault false;
     description = "Agency toolkit: GitLab host/token, Flue DB, model keys, @slopkit/agency. No MCP.";
-    depends = [ "git" ];
+    # @slopkit/agency imports `@flue/*` from the flue layer, and the flue harness
+    # only emits its service contract when flue is in the stack.
+    depends = [ "flue" "git" ];
 
     secretspec = ./secretspec.toml;
 

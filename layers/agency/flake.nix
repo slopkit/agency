@@ -5,7 +5,7 @@
     kitLayerMeta.agency = {
       name = "agency";
       description = "Agency toolkit: GitLab host/token, Flue DB, model keys, @slopkit/agency. No MCP.";
-      depends = [ "git" ];
+      depends = [ "flue" "git" ];
     };
   };
 }
