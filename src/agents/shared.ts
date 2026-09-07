@@ -57,7 +57,11 @@ export function mountAgentRuntime(
   useModel(getProjectModel({ agentModel: options?.model }));
   useSkill(unslop);
 
+  const initial = useInitialData<KitAgentInitialData | undefined>();
   const projectRoot = process.env.CI_PROJECT_DIR || process.cwd();
+  const projectId = initial?.projectId || process.env.CI_PROJECT_ID || "";
+  const mrIid = initial?.mrIid ??
+    Number(process.env.CI_MERGE_REQUEST_IID || "0");
   useSandbox(
     local({
       // Prefer the child checkout when agency sources are copied elsewhere.
@@ -65,8 +69,8 @@ export function mountAgentRuntime(
       env: {
         GITLAB_TOKEN: process.env.GITLAB_TOKEN ||
           process.env.GITLAB_GROUP_ACCESS_TOKEN || "",
-        CI_PROJECT_ID: process.env.CI_PROJECT_ID || "",
-        CI_MERGE_REQUEST_IID: process.env.CI_MERGE_REQUEST_IID || "",
+        CI_PROJECT_ID: projectId,
+        CI_MERGE_REQUEST_IID: mrIid > 0 ? String(mrIid) : "",
         FLUE_MODEL: process.env.FLUE_MODEL || "",
         FLUE_DATABASE_URL: process.env.FLUE_DATABASE_URL ||
           process.env.DATABASE_URL || "",
@@ -75,7 +79,6 @@ export function mountAgentRuntime(
     }),
   );
 
-  const initial = useInitialData<KitAgentInitialData | undefined>();
   const [round, setRound] = usePersistentState("round", 0);
   const [notes, setNotes] = usePersistentState<string[]>("sessionNotes", []);
   const [bootstrapped, setBootstrapped] = usePersistentState(
@@ -86,18 +89,15 @@ export function mountAgentRuntime(
   useAgentStart(async () => {
     setRound((previous) => previous + 1);
     if (!bootstrapped) {
-      const mr = initial?.mrIid ??
-        Number(process.env.CI_MERGE_REQUEST_IID || "0");
-      const project = initial?.projectId || process.env.CI_PROJECT_ID || "";
       setNotes((previous) => [
         ...previous,
-        `session start project=${project} mr=${mr} role=${role}`,
+        `session start project=${projectId} mr=${mrIid} role=${role}`,
       ]);
       setBootstrapped(true);
     }
   });
 
-  const ctx = toolContextFromEnv(role);
+  const ctx = toolContextFromEnv(role, { projectId, mrIid });
   for (const tool of createToolsForRole(role, ctx)) {
     useTool(tool);
   }
@@ -105,13 +105,18 @@ export function mountAgentRuntime(
   return { round, notes, setNotes, role };
 }
 
-export function toolContextFromEnv(role: AgentRole): ToolContext {
+export function toolContextFromEnv(
+  role: AgentRole,
+  opts?: { projectId?: string; mrIid?: number },
+): ToolContext {
   const apiUrl = process.env.CI_API_V4_URL ||
     `https://${process.env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
   const token = process.env.GITLAB_TOKEN ||
     process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
-  const projectId = process.env.CI_PROJECT_ID || "";
-  const mrIid = Number(process.env.CI_MERGE_REQUEST_IID || "0");
+  const projectId = opts?.projectId || process.env.CI_PROJECT_ID || "";
+  const mrIid = opts?.mrIid && opts.mrIid > 0
+    ? opts.mrIid
+    : Number(process.env.CI_MERGE_REQUEST_IID || "0");
   const gitlab = createGitLabClient({ apiUrl, projectId, token });
 
   return {
