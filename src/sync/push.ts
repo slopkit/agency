@@ -35,8 +35,8 @@ async function walkMarkdownFiles(dir: string): Promise<string[]> {
 }
 
 /**
- * Collect .slopkit plan/spec markdown for fs → GitLab sync.
- * Does not call GitLab yet — returns items with gitlab_iid / mr_iid for callers.
+ * Collect local .slopkit plan/spec markdown for fs → GitLab sync.
+ * Webhook upsert uses collect-remote + apply-push; this stays for CLI smoke.
  */
 export async function collectPushItems(
   projectRoot: string,

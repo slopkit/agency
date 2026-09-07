@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Ensure a GitLab project webhook points at the SlopKit relay (note + MR + issue).
+ * Ensure a GitLab project webhook points at the SlopKit relay
+ * (push + note + MR + issue).
  *
  * Env:
  *   KIT_WEBHOOK_URL — e.g. https://relay.slopkit.dev/hooks/gitlab

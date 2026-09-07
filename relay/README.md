@@ -78,7 +78,8 @@ node --experimental-strip-types relay/server.ts
 ## Child projects
 
 Set `KIT_WEBHOOK_URL` to this instance’s `/hooks/gitlab` path.
-`kit:sync-push` registers Issue / MR / Comment hooks via `ensure-webhook.ts`.
+`ensure-webhook` (CLI at setup, or first inbound webhook) registers Push / Issue / MR / Comment hooks.
+A branch push walks `.slopkit/specs` and `.slopkit/plans` at that SHA and updates existing issues/MRs.
 
 ## Health
 

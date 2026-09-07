@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STATUS } from "../src/gitlab/labels.ts";
+import { parseFrontmatter, serializeFrontmatter } from "../src/sync/frontmatter.ts";
 import {
   commitFromKitRole,
   isKitAgentNote,
@@ -131,60 +132,6 @@ function run(
 
 async function sleep(ms: number) {
   await new Promise((r) => setTimeout(r, ms));
-}
-
-type PipelineJobs = {
-  id: number;
-  status: string;
-  jobs: Array<{ name: string; status: string }>;
-};
-
-async function waitForPipeline(
-  projectId: number,
-  opts: { ref?: string; mrIid?: number; timeoutMs?: number } = {},
-): Promise<PipelineJobs> {
-  const timeoutMs = opts.timeoutMs ?? 600_000;
-  const start = Date.now();
-  let lastId = 0;
-
-  while (Date.now() - start < timeoutMs) {
-    let pipelines: Array<{ id: number; status: string; ref: string }>;
-    if (opts.mrIid) {
-      pipelines = await apiJson(
-        `/projects/${projectId}/merge_requests/${opts.mrIid}/pipelines`,
-      );
-    } else {
-      const q = opts.ref
-        ? `?ref=${encodeURIComponent(opts.ref)}&per_page=5`
-        : "?per_page=5";
-      pipelines = await apiJson(`/projects/${projectId}/pipelines${q}`);
-    }
-    if (pipelines.length === 0) {
-      console.log("  waiting for pipeline…");
-      await sleep(5000);
-      continue;
-    }
-    const p = pipelines[0];
-    lastId = p.id;
-    if (["success", "failed", "canceled", "skipped"].includes(p.status)) {
-      const jobs = await apiJson<Array<{ name: string; status: string }>>(
-        `/projects/${projectId}/pipelines/${p.id}/jobs`,
-      );
-      return { id: p.id, status: p.status, jobs };
-    }
-    console.log(`  pipeline #${p.id} ${p.status}…`);
-    await sleep(5000);
-  }
-  throw new Error(`Pipeline timeout (last #${lastId})`);
-}
-
-function recordNoAgentCiJobs(label: string, pipe: PipelineJobs) {
-  console.log(`  jobs: ${pipe.jobs.map((j) => `${j.name}=${j.status}`).join(", ")}`);
-  record(
-    `no kit:agent CI jobs on ${label}`,
-    !pipe.jobs.some((j) => j.name.startsWith("kit:agent:")),
-    pipe.jobs.map((j) => j.name).join(",") || "(none)",
-  );
 }
 
 async function ensureLabel(projectId: number, name: string, color: string) {
@@ -332,7 +279,6 @@ async function mergeMr(projectId: number, mrIid: number): Promise<void> {
         method: "PUT",
         body: JSON.stringify({
           should_remove_source_branch: false,
-          merge_when_pipeline_succeeds: true,
           sha: latest.sha,
         }),
       },
@@ -490,6 +436,17 @@ async function main() {
     );
     if (!hook.ok) throw new Error(`ensure-webhook: ${hook.out}`);
     record("Register relay webhook on child", true, hook.out.trim());
+    const hooks = await apiJson<
+      Array<{ url: string; push_events?: boolean }>
+    >(`/projects/${projectId}/hooks`);
+    const relayHook = hooks.find((h) => h.url.includes("/hooks/gitlab"));
+    record(
+      "Relay hook listens for push_events",
+      !!relayHook?.push_events,
+      relayHook
+        ? `url=${relayHook.url} push_events=${relayHook.push_events}`
+        : "hook missing",
+    );
 
     console.log("\n[2c] Ensuring kit-* members on child…");
     const members = await run(
@@ -579,8 +536,9 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     if (!r.ok) throw new Error(`git push: ${r.out}`);
     record("Push scaffold to main", true);
 
-    console.log("\n[5] Main push has no kit:sync-push (MR-only); continue…");
-    record("kit:sync-push skipped on default branch (MR-only rules)", true);
+    console.log(
+      "\n[5] fs→GitLab sync is the relay push webhook (no kit:sync-push job)…",
+    );
 
     for (const label of [
       ["kit::spec", "#7B68EE"],
@@ -626,27 +584,41 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     );
     record("Create kit::spec MR", true);
     console.log(`  !${specMr.iid} ${specMr.web_url}`);
+
+    console.log("\n[6b] Pushing SPEC.md with mr_iid to exercise webhook upsert…");
+    const syncMark = `kit-push-sync-${Date.now()}`;
+    const specPath = join(work, ".slopkit", "specs", "demo", "SPEC.md");
+    const specParsed = parseFrontmatter(await readFile(specPath, "utf8"));
+    await writeFile(
+      specPath,
+      serializeFrontmatter(
+        { ...specParsed.frontmatter, mr_iid: specMr.iid },
+        `${specParsed.body.trimEnd()}\n\n${syncMark}\n`,
+      ),
+    );
+    await run("git", ["add", "-A"], work);
+    r = await run("git", ["commit", "-m", "docs: stamp spec mr_iid for push sync"], work);
+    if (!r.ok) throw new Error(`commit spec sync mark: ${r.out}`);
+    r = await run("git", ["push", "origin", "spec/demo"], work);
+    if (!r.ok) throw new Error(`push spec sync mark: ${r.out}`);
+    await waitFor(
+      "push webhook upserted spec MR description",
+      async () => {
+        const mr = await apiJson<{ description?: string }>(
+          `/projects/${projectId}/merge_requests/${specMr.iid}`,
+        );
+        return (mr.description ?? "").includes(syncMark) ? true : null;
+      },
+      180_000,
+    );
+    record("Push webhook upserted spec MR from .slopkit", true, syncMark);
+
     console.log("  kicking label dispatch (relay ignores MR open)…");
     await kickKitStatusDispatch(projectId, specMr.iid);
 
     console.log("\n[7] Waiting for kit-scaffolder on the draft spec…");
     await waitForAgent(projectId, specMr.iid, "scaffolder");
     record("kit-scaffolder worked on draft spec", true);
-
-    console.log("\n[7b] Asserting kit:sync-push on spec MR…");
-    const specPipe = await waitForPipeline(projectId, { mrIid: specMr.iid });
-    const syncJob = specPipe.jobs.find((j) => j.name === "kit:sync-push");
-    record(
-      "kit:sync-push job ran on MR",
-      !!syncJob && ["success", "failed"].includes(syncJob.status),
-      syncJob ? `status=${syncJob.status}` : "job missing",
-    );
-    record(
-      "kit:sync-push succeeded",
-      syncJob?.status === "success",
-      syncJob ? `status=${syncJob.status}` : "job missing",
-    );
-    recordNoAgentCiJobs("spec MR pipeline", specPipe);
 
     console.log("\n[7c] Approving kit::spec plan → status::ready…");
     const specLabels = await approveToReady(projectId, specMr.iid);
@@ -657,8 +629,6 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     );
 
     console.log("\n[7d] Merging spec MR…");
-    const specPipeReady = await waitForPipeline(projectId, { mrIid: specMr.iid });
-    recordNoAgentCiJobs("spec MR after approve", specPipeReady);
     await mergeMr(projectId, specMr.iid);
     record("Spec MR merged", true);
 
@@ -685,7 +655,6 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
         epicLabels.includes(STATUS.ready),
         epicLabels.join(","),
       );
-      await waitForPipeline(projectId, { mrIid: split.iid });
       await mergeMr(projectId, split.iid);
       record("Epic MR merged", true);
       taskMr = await waitFor("task MR after epic split", async () => {
@@ -699,16 +668,6 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     console.log("\n[8b] Waiting for kit-planner on the draft task…");
     await waitForAgent(projectId, taskMr.iid, "planner");
     record("kit-planner worked on draft task", true);
-
-    console.log("\n[8c] Asserting kit:sync-push on task MR…");
-    const taskPipe = await waitForPipeline(projectId, { mrIid: taskMr.iid });
-    const taskSync = taskPipe.jobs.find((j) => j.name === "kit:sync-push");
-    record(
-      "kit:sync-push on task MR",
-      !!taskSync && taskSync.status === "success",
-      taskSync ? `status=${taskSync.status}` : "job missing",
-    );
-    recordNoAgentCiJobs("task MR pipeline", taskPipe);
 
     console.log("\n[8d] Approving kit::task plan → status::ready…");
     const taskLabels = await approveToReady(projectId, taskMr.iid);

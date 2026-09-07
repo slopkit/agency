@@ -203,6 +203,58 @@ export class GitLabClient {
     }
   }
 
+  async listTree(
+    path: string,
+    ref: string,
+  ): Promise<Array<{ path: string; type: string; name?: string }>> {
+    const out: Array<{ path: string; type: string; name?: string }> = [];
+    let page = 1;
+    for (;;) {
+      const res = await fetch(
+        this.projectPath(
+          `/repository/tree?path=${encodeURIComponent(path)}` +
+            `&ref=${encodeURIComponent(ref)}&recursive=true&per_page=100` +
+            `&page=${page}`,
+        ),
+        { headers: this.headers() },
+      );
+      if (res.status === 404) return out;
+      if (!res.ok) {
+        throw new Error(
+          `list tree ${path}: ${res.status} ${await res.text()}`,
+        );
+      }
+      const batch = await res.json() as Array<{
+        path: string;
+        type: string;
+        name?: string;
+      }>;
+      out.push(...batch);
+      const next = res.headers.get("x-next-page");
+      if (!next) break;
+      page = Number(next);
+      if (!Number.isFinite(page) || page < 1) break;
+    }
+    return out;
+  }
+
+  async updateIssue(
+    issueIid: number,
+    body: Record<string, unknown>,
+  ): Promise<{ iid: number }> {
+    const res = await fetch(this.projectPath(`/issues/${issueIid}`), {
+      method: "PUT",
+      headers: this.headers(true),
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      throw new Error(
+        `update issue #${issueIid}: ${res.status} ${await res.text()}`,
+      );
+    }
+    return await res.json() as { iid: number };
+  }
+
   async getFile(
     filePath: string,
     ref: string,
@@ -304,7 +356,7 @@ export class GitLabClient {
     const body = {
       url: input.url,
       token: input.token,
-      push_events: false,
+      push_events: true,
       issues_events: true,
       merge_requests_events: true,
       note_events: true,

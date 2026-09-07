@@ -39,6 +39,10 @@ export { parseFrontmatter, serializeFrontmatter } from "./sync/frontmatter.ts";
 export type { KitFrontmatter } from "./sync/frontmatter.ts";
 export { collectPushItems, syncPush } from "./sync/push.ts";
 export type { SyncPushItem, SyncPushResult } from "./sync/push.ts";
+export { collectPushItemsFromRepo } from "./sync/collect-remote.ts";
+export { applyPushSync } from "./sync/apply-push.ts";
+export type { ApplyPushResult } from "./sync/apply-push.ts";
+export { runPushSync } from "./sync/run-push.ts";
 export { syncPull } from "./sync/pull.ts";
 export type { SyncPullFile, SyncPullResult } from "./sync/pull.ts";
 export {

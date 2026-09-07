@@ -9,7 +9,9 @@ import {
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
+import { createGitLabClient } from "../src/gitlab/client.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import { runPushSync } from "../src/sync/run-push.ts";
 import {
   dispatchAgentWork,
   resolveCloneFromEnv,
@@ -44,7 +46,45 @@ export type RelayDeps = {
   fetchPreviousNoteAuthor?: FetchPreviousNoteAuthorFn;
   markColdStartHint?: MarkColdStartHintFn;
   createProjectPipeline?: typeof createProjectPipeline;
+  ensureWebhook?: (opts: {
+    projectId: string;
+    hookUrl: string;
+  }) => Promise<void>;
+  syncPushFromRef?: (opts: {
+    projectId: string;
+    sha: string;
+  }) => Promise<void>;
 };
+
+const DELETED_SHA = "0000000000000000000000000000000000000000";
+
+/** Public /hooks/gitlab URL: KIT_WEBHOOK_URL, else Host on the inbound request. */
+export function webhookHookUrl(
+  env: NodeJS.ProcessEnv,
+  headers: IncomingMessage["headers"] = {},
+): string {
+  const fromEnv = (env.KIT_WEBHOOK_URL || "").trim();
+  if (fromEnv) return fromEnv;
+  const host = String(headers.host || "").trim();
+  if (!host) return "";
+  const rawProto = headers["x-forwarded-proto"];
+  const proto = String(Array.isArray(rawProto) ? rawProto[0] : rawProto || "https")
+    .split(",")[0]
+    .trim() || "https";
+  return `${proto}://${host}/hooks/gitlab`;
+}
+
+/** Branch push checkout SHA, or null for tags / deleted refs / non-push. */
+export function pushCheckoutSha(event: unknown): string | null {
+  if (!event || typeof event !== "object") return null;
+  const body = event as Record<string, unknown>;
+  if (body.object_kind !== "push") return null;
+  const ref = String(body.ref ?? "");
+  if (!ref.startsWith("refs/heads/")) return null;
+  const sha = String(body.checkout_sha ?? body.after ?? "").trim();
+  if (!sha || sha === DELETED_SHA) return null;
+  return sha;
+}
 
 const MISSING_RUNTIME =
   "RIG_RUNTIME_URL and RIG_RUNTIME_TOKEN are required";
@@ -313,6 +353,54 @@ function gitlabApiUrl(env: NodeJS.ProcessEnv): string {
   );
 }
 
+function gitlabToken(env: NodeJS.ProcessEnv): string {
+  return env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+}
+
+async function defaultEnsureWebhook(
+  opts: { projectId: string; hookUrl: string },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const token = gitlabToken(env);
+  if (!token || !opts.hookUrl) return;
+  const gitlab = createGitLabClient({
+    apiUrl: gitlabApiUrl(env),
+    projectId: opts.projectId,
+    token,
+  });
+  const result = await gitlab.ensureProjectWebhook({
+    url: opts.hookUrl,
+    token: env.KIT_WEBHOOK_TOKEN || undefined,
+  });
+  console.log(
+    `relay: ensure-webhook ${result.action} id=${result.id} ` +
+      `project=${opts.projectId} url=${opts.hookUrl}`,
+  );
+}
+
+async function defaultSyncPushFromRef(
+  opts: { projectId: string; sha: string },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const token = gitlabToken(env);
+  if (!token) {
+    console.error(
+      `relay: push sync skipped project=${opts.projectId} (no GITLAB_TOKEN)`,
+    );
+    return;
+  }
+  const gitlab = createGitLabClient({
+    apiUrl: gitlabApiUrl(env),
+    projectId: opts.projectId,
+    token,
+  });
+  const result = await runPushSync(opts.sha, gitlab);
+  console.log(
+    `relay: push sync project=${opts.projectId} sha=${opts.sha.slice(0, 8)} ` +
+      `updated=${result.updated.length} skipped=${result.skipped.length}`,
+  );
+}
+
 async function defaultPreflight(
   work: AgentWork,
   env: NodeJS.ProcessEnv,
@@ -361,6 +449,10 @@ export function createRelayHandler(
     fetchPreviousNoteAuthor;
   const runProjectPipeline = deps.createProjectPipeline ??
     createProjectPipeline;
+  const ensureWebhook = deps.ensureWebhook ??
+    ((opts) => defaultEnsureWebhook(opts, env));
+  const syncPushFromRef = deps.syncPushFromRef ??
+    ((opts) => defaultSyncPushFromRef(opts, env));
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
@@ -425,6 +517,41 @@ export function createRelayHandler(
       if (!projectId) {
         console.error(`relay: project id missing object_kind=${kind}`);
         res.writeHead(500).end("project id missing from webhook");
+        return;
+      }
+
+      const hookUrl = webhookHookUrl(env, req.headers);
+      try {
+        await ensureWebhook({ projectId, hookUrl });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(
+          `relay: ensure-webhook failed project=${projectId}: ${message}`,
+        );
+      }
+
+      const pushSha = pushCheckoutSha(event);
+      if (kind === "push") {
+        if (!pushSha) {
+          console.log(
+            `relay: ignore push project=${projectId} ref=${
+              String(event.ref ?? "")
+            }`,
+          );
+          res.writeHead(204).end();
+          return;
+        }
+        try {
+          await syncPushFromRef({ projectId, sha: pushSha });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error(
+            `relay: push sync failed project=${projectId}: ${message}`,
+          );
+          res.writeHead(500).end(message);
+          return;
+        }
+        res.writeHead(204).end();
         return;
       }
 

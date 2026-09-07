@@ -80,7 +80,7 @@ variables:
       elif [ -d node_modules/gitlab-agency ]; then
         export KIT_AGENCY_ROOT="$PWD/node_modules/gitlab-agency"
       else
-        FOUND="$(find node_modules -maxdepth 4 -type f -path '*/src/cli/sync-push.ts' 2>/dev/null | head -1)"
+        FOUND="$(find node_modules -maxdepth 4 -type f -path '*/src/cli/sync-pull.ts' 2>/dev/null | head -1)"
         if [ -n "$FOUND" ]; then
           export KIT_AGENCY_ROOT="$(cd "$(dirname "$FOUND")/../.." && pwd)"
         fi
@@ -95,24 +95,11 @@ variables:
       cp -f "$KIT_AGENCY_ROOT/flue.config.ts" "$CI_PROJECT_DIR/flue.config.ts"
       cp -f "$KIT_AGENCY_ROOT/db.ts" "$CI_PROJECT_DIR/db.ts"
       echo "KIT_AGENCY_ROOT=$KIT_AGENCY_ROOT"
-      test -f "$KIT_AGENCY_ROOT/src/cli/sync-push.ts"
+      test -f "$KIT_AGENCY_ROOT/src/cli/sync-pull.ts"
   cache:
     key: ${CI_COMMIT_REF_SLUG}-kit
     paths:
       - node_modules/
-
-kit:sync-push:
-  extends: .kit_node
-  stage: sync
-  script:
-    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/sync-push.ts"
-    - |
-      if [ -n "${KIT_WEBHOOK_URL:-}" ]; then
-        node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/ensure-webhook.ts"
-      fi
-  rules:
-    # Real MR open/update pushes only — skip API-created MR pipelines (no EVENT_TYPE).
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE
 
 kit:sync-webhook:
   extends: .kit_node

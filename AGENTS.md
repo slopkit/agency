@@ -51,7 +51,7 @@ kit-relay acceptor that creates Rig sessions.
 
 - All agentic files live under **`.slopkit/`** (config, specs, plans, notes, optional agent/skill overlays).
 - Edit plans and code locally with Cursor / Claude / OpenCode.
-- **Push** → `kit:sync-push` updates GitLab issues/MRs from the filesystem.
+- **Push** → kit-relay push webhook upserts existing GitLab issues/MRs from `.slopkit/` (title + description). Setup/`ensure-webhook` (or first relay contact) registers `push_events`.
 - **GitLab comments/description edits** → webhook → `kit:sync-webhook` writes back into `.slopkit/` (sync MR on conflict).
 - Conversations are mirrored in `notes.md` beside each work item.
 
@@ -99,10 +99,10 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 
 - Prefer agency-owned complexity: this repo publishes the CI template/component; child projects `include:` it and override locally
 - Prefer Agency CI to always pull the current slopkit/rig release: generic `rig/latest` CLI, `@slopkit/runtime-client@latest`, and the kit flake at `?ref=main` (updated in `publish-agents`); use the cache-reuse-capable slopkit/push CI template (no ad-hoc env); agent flakes declare layer deps as inputs so `agents/<role>` alone builds/pushes (no role special-casing in publish scripts); import kit layers from slopkit/rig rather than vendoring them here
-- Prefer Flue on Rig runtime sessions only (hard cutover — no `kit:agent:*` jobs, no `kit-agent-worker`, no dual-run/migration); warm Flue as a session service (not one-shot `flue run`); CI stays sync/package/deploy
+- Prefer Flue on Rig runtime sessions only (hard cutover — no `kit:agent:*` jobs, no `kit-agent-worker`, no dual-run/migration); warm Flue as a session service (not one-shot `flue run`); CI stays issue-sync/package/deploy (`kit:sync-webhook`); fs→GitLab is a push webhook, not `kit:sync-push`
 - Prefer agency agents/toolkit only on the agency layer; `@flue` and Flue resolve stay in the flue layer; harness runner must not know about Flue
 - Agent model: hardcoded default `deepseek/deepseek-v4-flash`, then `FLUE_MODEL` / `.slopkit/config.ts`, then optional per-agent override
-- Prefer hybrid sync via CI (push/MR) and webhooks: filesystem plans and GitLab issues/MRs (including conversation threads) stay in sync both ways; document the workflow in AGENTS.md
+- Prefer hybrid sync via webhooks: push upserts existing GitLab issues/MRs from `.slopkit/`; issue events still pull via `kit:sync-webhook`; document the workflow in AGENTS.md
 - Prefer a single `.slopkit/` tree for all agentic project files (plans, issue/MR mirrors, agents, skills, AGENTS.md, config.ts), not scattered `plans/` / `src/agents` / `.agents` / root paths
 - Prefer SlopKit-owned `.slopkit/config.ts` that wraps Flue; do not expose `flue.config.ts` to child projects
 - Prefer vendor skill files materialized into the layer at build (`agent-browser skills get --full`), not generic skills.sh stubs; only minimal SlopKit-setup edits; steer domain allowlists via env; mount `unslop` on all agents for human-facing notes and artifacts
@@ -121,7 +121,7 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 - The acceptor runs preflight before create/prompt: skip when this role already succeeded (real run) or is in-flight unless a human changed `status::*`/`kit::*` labels or commented since; re-runs get MR notes/commits/labels in the message; split / epic-split ignore the refine-success latch
 - Spec→epic→task is staged on merge webhooks (worker modes `split` / `epic-split`), not a default-branch CI split job; tools `spec_split_to_plans` + `mr_open_draft` write plans and open draft MRs; all agents use real `mr_comment`
 - CLIs run under Node `--experimental-strip-types` (strip-only): no constructor parameter properties; ESLint `@typescript-eslint/parameter-properties` enforces this (`npm run lint`)
-- Human MR **comments** and **label/status** updates do not create agent MR pipelines; child projects need the webhook acceptor (`relay/`) + `KIT_WEBHOOK_URL` (ensure-webhook on sync-push); the acceptor creates or prompts Rig sessions for notes, kit/status updates, and spec/epic merges (never a second pipeline on open/reopen for agents — GitLab’s native MR pipeline still runs sync); `kit:sync-webhook` is for issue sync only
+- Human MR **comments** and **label/status** updates do not create agent MR pipelines; child projects need the webhook acceptor (`relay/`) + `KIT_WEBHOOK_URL` (`ensure-webhook` in project setup or on first relay contact, including `push_events`); the acceptor creates or prompts Rig sessions for notes, kit/status updates, and spec/epic merges, and upserts existing issues/MRs on push; `kit:sync-webhook` is for issue → filesystem sync only
 - `gitlab-overlay/` merges custom CE view partials onto `app/views` (ConfigMap/Helm init, or `scripts/kit-overlay-live.sh` for live pods): Design approval in `shared/issuable/sidebar_weight`, Agents transcripts in MR reports tab/pane slots
 - Per-agent `kit-*` users and personas live in `src/agents/identities.ts` (DiceBear Micah fully pinned avatars with light backgrounds, no seed); group CI vars `KIT_TOKEN_<ROLE>` must not be protected so the Rig runtime receives them; sessions prefer that PAT over the shared bot token
 - Per `(project, MR, role)` Rig session on the runtime PVC: clone the MR branch, inject agency-layer secrets, run warm Flue as a session service (agent Node packages under `/lib`; workspace `node_modules` under workdir; no HOME→`/lib` mapping). Wipe on MR merge/close. Reopen prepends a cold-start explanation. SecretSpec (`provider: env`) on the runtime; Agency may pass supervisor URL/token via env (empty Rig config is enough). Group wiki (`kit-memory` / `memory_*` tools, start-of-run digest) is distinct from Flue MR-scoped session state.

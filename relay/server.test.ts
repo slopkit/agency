@@ -14,6 +14,8 @@ import {
   isOnlyNextLabelChange,
   mapWebhookToTriggerVars,
   projectFromWebhook,
+  pushCheckoutSha,
+  webhookHookUrl,
   type RelayDeps,
 } from "./server.ts";
 import type { RuntimeApi } from "./dispatch.ts";
@@ -100,6 +102,7 @@ function mockReqRes(
   body: unknown,
   method = "POST",
   url = "/hooks/gitlab",
+  headers: Record<string, string> = {},
 ): {
   req: IncomingMessage;
   done: Promise<{ status: number; body: string }>;
@@ -109,6 +112,7 @@ function mockReqRes(
   const req = {
     method,
     url,
+    headers,
     on(event: string, cb: (arg?: Buffer) => void) {
       if (event === "data") {
         queueMicrotask(() => cb(Buffer.from(payload)));
@@ -386,6 +390,48 @@ describe("projectFromWebhook", () => {
   });
 });
 
+describe("pushCheckoutSha", () => {
+  it("reads a branch push SHA", () => {
+    expect(pushCheckoutSha({
+      object_kind: "push",
+      ref: "refs/heads/main",
+      checkout_sha: "abc123",
+      after: "abc123",
+    })).toBe("abc123");
+  });
+
+  it("ignores tags, deleted branches, and non-push events", () => {
+    expect(pushCheckoutSha({
+      object_kind: "push",
+      ref: "refs/tags/v1",
+      checkout_sha: "abc123",
+    })).toBeNull();
+    expect(pushCheckoutSha({
+      object_kind: "push",
+      ref: "refs/heads/gone",
+      after: "0000000000000000000000000000000000000000",
+      checkout_sha: null,
+    })).toBeNull();
+    expect(pushCheckoutSha({ object_kind: "note" })).toBeNull();
+  });
+});
+
+describe("webhookHookUrl", () => {
+  it("prefers KIT_WEBHOOK_URL", () => {
+    expect(webhookHookUrl(
+      { KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab" },
+      { host: "other.example" },
+    )).toBe("https://relay.example/hooks/gitlab");
+  });
+
+  it("derives from Host when env is unset", () => {
+    expect(webhookHookUrl({}, {
+      host: "relay.example",
+      "x-forwarded-proto": "https",
+    })).toBe("https://relay.example/hooks/gitlab");
+  });
+});
+
 describe("createRelayHandler — Rig dispatch", () => {
   const project = { id: 42, default_branch: "main" };
 
@@ -601,6 +647,158 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(created).toEqual([]);
     expect(getByName).toEqual([]);
     expect(listCalls).toBe(0);
+  });
+
+  it("ensures the project webhook on first contact and keeps going if that fails", async () => {
+    const ensureWebhook = vi.fn(async () => {
+      throw new Error("hook api down");
+    });
+    const { status, created } = await postHook(
+      {
+        object_kind: "note",
+        user: { username: "alice" },
+        project,
+        object_attributes: { id: 10, note: "please deepen auth" },
+        merge_request: {
+          id: 1001,
+          iid: 3,
+          labels: ["kit::task", "status::ready"],
+        },
+      },
+      { ensureWebhook },
+      {
+        GITLAB_TOKEN: "test-token",
+        GITLAB_HOST: "gitlab.example",
+        RIG_RUNTIME_URL: "https://rig.example",
+        RIG_RUNTIME_TOKEN: "rig-token",
+        KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab",
+      },
+    );
+    expect(status).toBe(204);
+    expect(ensureWebhook).toHaveBeenCalledWith({
+      projectId: "42",
+      hookUrl: "https://relay.example/hooks/gitlab",
+    });
+    expect(created).toHaveLength(1);
+  });
+
+  it("derives hook URL from Host when KIT_WEBHOOK_URL is unset", async () => {
+    const ensureWebhook = vi.fn(async () => undefined);
+    const mock = mockRuntimeClient();
+    const handler = createRelayHandler(
+      {
+        GITLAB_TOKEN: "test-token",
+        GITLAB_HOST: "gitlab.example",
+        RIG_RUNTIME_URL: "https://rig.example",
+        RIG_RUNTIME_TOKEN: "rig-token",
+      },
+      {
+        client: mock.client,
+        preflight: async (work) => ({
+          skip: false,
+          message: work.message,
+          priorSuccessAt: null,
+        }),
+        resolveClone: async () => ({
+          cloneUrl: "https://gitlab.example/g/p.git",
+          branch: "main",
+        }),
+        fetchPreviousNoteAuthor: async () => null,
+        ensureWebhook,
+      },
+    );
+    const { req, res, done } = mockReqRes(
+      {
+        object_kind: "note",
+        user: { username: "alice" },
+        project,
+        object_attributes: { id: 10, note: "hi" },
+        merge_request: {
+          id: 1001,
+          iid: 3,
+          labels: ["kit::task", "status::ready"],
+        },
+      },
+      "POST",
+      "/hooks/gitlab",
+      { host: "kit-relay.example", "x-forwarded-proto": "https" },
+    );
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(204);
+    expect(ensureWebhook).toHaveBeenCalledWith({
+      projectId: "42",
+      hookUrl: "https://kit-relay.example/hooks/gitlab",
+    });
+  });
+
+  it("applies fs→GitLab sync on a branch push and does not create a pipeline", async () => {
+    const createProjectPipeline = vi.fn(async () =>
+      new Response("{}", { status: 201 })
+    );
+    const syncPushFromRef = vi.fn(async () => undefined);
+    const { status, created } = await postHook(
+      {
+        object_kind: "push",
+        ref: "refs/heads/feat/demo",
+        checkout_sha: "deadbeef0123456789",
+        after: "deadbeef0123456789",
+        project,
+      },
+      { createProjectPipeline, syncPushFromRef },
+    );
+    expect(status).toBe(204);
+    expect(syncPushFromRef).toHaveBeenCalledWith({
+      projectId: "42",
+      sha: "deadbeef0123456789",
+    });
+    expect(createProjectPipeline).not.toHaveBeenCalled();
+    expect(created).toEqual([]);
+  });
+
+  it("ignores tag and deleted-branch pushes", async () => {
+    const syncPushFromRef = vi.fn(async () => undefined);
+    const tag = await postHook(
+      {
+        object_kind: "push",
+        ref: "refs/tags/v1.0.0",
+        checkout_sha: "deadbeef0123456789",
+        project,
+      },
+      { syncPushFromRef },
+    );
+    const deleted = await postHook(
+      {
+        object_kind: "push",
+        ref: "refs/heads/gone",
+        after: "0000000000000000000000000000000000000000",
+        checkout_sha: null,
+        project,
+      },
+      { syncPushFromRef },
+    );
+    expect(tag.status).toBe(204);
+    expect(deleted.status).toBe(204);
+    expect(syncPushFromRef).not.toHaveBeenCalled();
+  });
+
+  it("returns 500 when push sync fails", async () => {
+    const { status, body } = await postHook(
+      {
+        object_kind: "push",
+        ref: "refs/heads/main",
+        checkout_sha: "abc123",
+        after: "abc123",
+        project,
+      },
+      {
+        syncPushFromRef: async () => {
+          throw new Error("update MR failed");
+        },
+      },
+    );
+    expect(status).toBe(500);
+    expect(body).toContain("update MR failed");
   });
 
   it("issue events still create a sync pipeline", async () => {
