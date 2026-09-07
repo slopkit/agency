@@ -161,7 +161,10 @@ echo "Agency project: ${AGENCY_PROJECT}"
 
 cancel_repo_pipelines "$AGENCY_PROJECT"
 
-projects_json='[]'
+# Filter each page for test-* as we go. Do not merge pages with --argjson:
+# a large group listing exceeds ARG_MAX ("Argument list too long").
+targets_file="$(mktemp)"
+trap 'rm -f "$targets_file"' EXIT
 page=1
 while true; do
   batch="$(
@@ -172,16 +175,14 @@ while true; do
   if [[ "$count" -eq 0 ]]; then
     break
   fi
-  projects_json="$(jq -c --argjson next "$batch" '. + $next' <<<"$projects_json")"
+  jq -c '.[] | select(.name | startswith("test-"))' <<<"$batch" >>"$targets_file"
   if [[ "$count" -lt 100 ]]; then
     break
   fi
   page=$((page + 1))
 done
 
-mapfile -t targets < <(
-  jq -c '.[] | select(.name | startswith("test-"))' <<<"$projects_json"
-)
+mapfile -t targets <"$targets_file"
 
 echo
 echo "Found ${#targets[@]} active test-* project(s)"
