@@ -112,10 +112,17 @@ async function createSession(
     return created;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    // Concurrent webhooks (draft→ready) often race create on the same name.
+    // Concurrent webhooks often race create on the same name. The winner already
+    // carries the initial prompt — do not block on a second prompt while creating.
     if (/session name already exists/i.test(message)) {
       const existing = await deps.client.getByName(name);
       if (existing && !FAILED_STATUSES.has(existing.status)) {
+        if (existing.status === "creating") {
+          relayLog(
+            `create raced name=${name} → skip prompt id=${existing.id} (still creating)`,
+          );
+          return existing;
+        }
         relayLog(
           `create raced name=${name} → prompt id=${existing.id} status=${existing.status}`,
         );

@@ -32,9 +32,10 @@ describe("isKitAgentUsername", () => {
 });
 
 describe("roleFromLabels", () => {
-  it("maps kit::spec to scaffolder", () => {
+  it("maps kit::spec + status::draft to scaffolder; ready waits for merge", () => {
     expect(roleFromLabels([KIT.spec, STATUS.draft])).toBe("scaffolder");
-    expect(roleFromLabels([KIT.spec, STATUS.ready])).toBe("scaffolder");
+    expect(roleFromLabels([KIT.spec, STATUS.ready])).toBeNull();
+    expect(roleFromLabels([KIT.spec])).toBeNull();
   });
 
   it("maps draft task to planner and ready task to developer", () => {

@@ -201,8 +201,9 @@ async function ensureLabel(projectId: number, name: string, color: string) {
 
 /**
  * Relay ignores MR `open` and notes from kit agents or group bots.
- * A kit/status label delta is what starts a session: drop status
- * labels and put them back.
+ * Prefer a single kit→status add when possible. If status is already set
+ * (e.g. agent-opened MR), strip then restore once — callers should not
+ * rely on both events.
  */
 async function kickKitStatusDispatch(
   projectId: number,
@@ -213,14 +214,17 @@ async function kickKitStatusDispatch(
   );
   const kit = mr.labels.filter((l) => !l.startsWith("status::"));
   const status = mr.labels.filter((l) => l.startsWith("status::"));
+  const restore = status.length > 0 ? status : [STATUS.draft];
+  if (status.length > 0) {
+    await apiJson(`/projects/${projectId}/merge_requests/${mrIid}`, {
+      method: "PUT",
+      body: JSON.stringify({ labels: kit.join(",") }),
+    });
+    await sleep(1500);
+  }
   await apiJson(`/projects/${projectId}/merge_requests/${mrIid}`, {
     method: "PUT",
-    body: JSON.stringify({ labels: kit.join(",") }),
-  });
-  await sleep(1000);
-  await apiJson(`/projects/${projectId}/merge_requests/${mrIid}`, {
-    method: "PUT",
-    body: JSON.stringify({ labels: [...kit, ...status].join(",") }),
+    body: JSON.stringify({ labels: [...kit, ...restore].join(",") }),
   });
 }
 
@@ -614,7 +618,8 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
           source_branch: "spec/demo",
           target_branch: "main",
           title: "SPEC: demo",
-          labels: "kit::spec,status::draft",
+          // kit only — kick adds status::draft once (relay ignores MR open).
+          labels: "kit::spec",
         }),
       },
     );

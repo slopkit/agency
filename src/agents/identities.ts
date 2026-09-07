@@ -206,6 +206,7 @@ export function roleFromLabels(labels: string[]): AgentRole | null {
     if (set.has(STATUS.draft)) return "planner";
   }
   if (set.has(KIT.epic) && set.has(STATUS.draft)) return "planner";
-  if (set.has(KIT.spec)) return "scaffolder";
+  // Spec refine only while draft; status::ready is human approval before merge→split.
+  if (set.has(KIT.spec) && set.has(STATUS.draft)) return "scaffolder";
   return null;
 }
