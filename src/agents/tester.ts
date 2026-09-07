@@ -6,9 +6,9 @@ import {
   kitAgentInitialDataSchema,
   mountAgentRuntime,
 } from "@slopkit/agency/runtime";
-import diagnosingBugs from "@slopkit/agency/skills/diagnosing-bugs";
-import testing from "@slopkit/agency/skills/testing";
-import verification from "@slopkit/agency/skills/verification-before-completion";
+import diagnosingBugs from "../skills/diagnosing-bugs/SKILL.md";
+import testing from "../skills/testing/SKILL.md";
+import verification from "../skills/verification-before-completion/SKILL.md";
 
 export function Tester(options?: { model?: string }) {
   const session = mountAgentRuntime("tester", options);

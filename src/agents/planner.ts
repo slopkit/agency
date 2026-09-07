@@ -6,9 +6,9 @@ import {
   kitAgentInitialDataSchema,
   mountAgentRuntime,
 } from "@slopkit/agency/runtime";
-import domainModeling from "@slopkit/agency/skills/domain-modeling";
-import planning from "@slopkit/agency/skills/planning";
-import writingPlans from "@slopkit/agency/skills/writing-plans";
+import domainModeling from "../skills/domain-modeling/SKILL.md";
+import planning from "../skills/planning/SKILL.md";
+import writingPlans from "../skills/writing-plans/SKILL.md";
 
 export function Planner(options?: { model?: string }) {
   const session = mountAgentRuntime("planner", options);

@@ -6,12 +6,12 @@ import {
   kitAgentInitialDataSchema,
   mountAgentRuntime,
 } from "@slopkit/agency/runtime";
-import diagnosingBugs from "@slopkit/agency/skills/diagnosing-bugs";
-import implement from "@slopkit/agency/skills/implement";
-import implementing from "@slopkit/agency/skills/implementing";
-import receivingCodeReview from "@slopkit/agency/skills/receiving-code-review";
-import tdd from "@slopkit/agency/skills/tdd";
-import verification from "@slopkit/agency/skills/verification-before-completion";
+import diagnosingBugs from "../skills/diagnosing-bugs/SKILL.md";
+import implement from "../skills/implement/SKILL.md";
+import implementing from "../skills/implementing/SKILL.md";
+import receivingCodeReview from "../skills/receiving-code-review/SKILL.md";
+import tdd from "../skills/tdd/SKILL.md";
+import verification from "../skills/verification-before-completion/SKILL.md";
 
 export function Developer(options?: { model?: string }) {
   const session = mountAgentRuntime("developer", options);

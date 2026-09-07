@@ -6,10 +6,10 @@ import {
   kitAgentInitialDataSchema,
   mountAgentRuntime,
 } from "@slopkit/agency/runtime";
-import grilling from "@slopkit/agency/skills/grilling";
-import scaffolding from "@slopkit/agency/skills/scaffolding";
-import toSpec from "@slopkit/agency/skills/to-spec";
-import toTickets from "@slopkit/agency/skills/to-tickets";
+import grilling from "../skills/grilling/SKILL.md";
+import scaffolding from "../skills/scaffolding/SKILL.md";
+import toSpec from "../skills/to-spec/SKILL.md";
+import toTickets from "../skills/to-tickets/SKILL.md";
 
 export function Scaffolder(options?: { model?: string }) {
   const session = mountAgentRuntime("scaffolder", options);

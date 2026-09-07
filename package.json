@@ -21,7 +21,8 @@
     "./config": "./src/config/load.ts",
     "./flue-config": "./flue.config.ts",
     "./db": "./db.ts",
-    "./skills/*": "./src/skills/*/SKILL.md"
+    "./skills/*": "./src/skills/*/SKILL.md",
+    "./skills/*/SKILL.md": "./src/skills/*/SKILL.md"
   },
   "scripts": {
     "test": "vitest run",

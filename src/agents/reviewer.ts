@@ -6,8 +6,8 @@ import {
   kitAgentInitialDataSchema,
   mountAgentRuntime,
 } from "@slopkit/agency/runtime";
-import codeReview from "@slopkit/agency/skills/code-review";
-import reviewing from "@slopkit/agency/skills/reviewing";
+import codeReview from "../skills/code-review/SKILL.md";
+import reviewing from "../skills/reviewing/SKILL.md";
 
 export function Reviewer(options?: { model?: string }) {
   const session = mountAgentRuntime("reviewer", options);

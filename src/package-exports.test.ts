@@ -21,6 +21,7 @@ describe("package exports", () => {
     expect(pkg.exports["./flue-config"]).toBe("./flue.config.ts");
     expect(pkg.exports["./db"]).toBe("./db.ts");
     expect(pkg.exports["./skills/*"]).toBe("./src/skills/*/SKILL.md");
+    expect(pkg.exports["./skills/*/SKILL.md"]).toBe("./src/skills/*/SKILL.md");
   });
 
   it("ships @flue/cli so flue is on PATH after install", () => {

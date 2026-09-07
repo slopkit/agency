@@ -14,7 +14,7 @@ import { getProjectModel } from "../config/model.ts";
 import { createGitLabClient } from "../gitlab/client.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { peekMemoryDigest } from "../memory/peek.ts";
-import unslop from "@slopkit/agency/skills/unslop";
+import unslop from "../skills/unslop/SKILL.md";
 import { createToolsForRole } from "../tools/create-tools.ts";
 import type { ToolContext } from "../tools/types.ts";
 
