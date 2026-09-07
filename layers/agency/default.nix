@@ -2,7 +2,19 @@
 # Lives in the Agency repo (not slopkit-rig). Role flakes import this module.
 { lib, pkgs, ... }:
 let
-  agencySrc = lib.cleanSource ../..;
+  # Only files that installPhase / npm install read. A whole-repo cleanSource
+  # made kit-layer-agency-root change on CI, docs, and relay commits.
+  agencySrc = lib.fileset.toSource {
+    root = ../..;
+    fileset = lib.fileset.unions [
+      ../../package.json
+      ../../package-lock.json
+      ../../.npmrc
+      ../../flue.config.ts
+      ../../db.ts
+      ../../src
+    ];
+  };
   # Agency sources plus agency-only dependencies. Flue packages are peers
   # supplied by the flue layer and are intentionally omitted here.
   agencyNpm = pkgs.buildNpmPackage {
