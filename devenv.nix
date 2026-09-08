@@ -1,9 +1,15 @@
 { pkgs, ... }:
 
+let
+  # Same compiled CLI Agency CI downloads (slopkit/rig generic `rig/latest`).
+  rigCliUrl =
+    "https://gitlab.techtailors.net/api/v4/projects/slopkit%2Frig/packages/generic/rig/latest/rig-linux-x64";
+in
 {
   packages = with pkgs; [
     podman
     git
+    curl
   ];
 
   languages.javascript = {
@@ -17,7 +23,25 @@
   # Discworld kubectl-postgres-tunnel binds cluster Postgres here.
   env.FLUE_PG_HOST = "127.0.0.1";
 
+  # Cache under .devenv/state. Set RIG_REFRESH=1 to re-fetch, or RIG_CLI_URL to override.
+  scripts.rig.exec = ''
+    set -euo pipefail
+    dest="$DEVENV_ROOT/.devenv/state/bin/rig"
+    url="''${RIG_CLI_URL:-${rigCliUrl}}"
+    mkdir -p "$(dirname "$dest")"
+    if [ "''${RIG_REFRESH:-}" = 1 ] || [ ! -x "$dest" ]; then
+      echo "rig: fetching $url" >&2
+      auth=()
+      if [ -n "''${GITLAB_TOKEN:-}" ]; then
+        auth=(-H "PRIVATE-TOKEN: $GITLAB_TOKEN")
+      fi
+      curl -fsSL -H "Cache-Control: no-cache" "''${auth[@]}" "$url" -o "$dest"
+      chmod +x "$dest"
+    fi
+    exec "$dest" "$@"
+  '';
+
   enterShell = ''
-    echo "SlopKit agency devenv: Node $(node -v), npm $(npm -v), FLUE_MODEL=$FLUE_MODEL"
+    echo "SlopKit agency devenv: Node $(node -v), npm $(npm -v), rig $(command -v rig), FLUE_MODEL=$FLUE_MODEL"
   '';
 }
