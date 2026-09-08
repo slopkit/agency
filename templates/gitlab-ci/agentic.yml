@@ -7,7 +7,7 @@ spec:
     agency_package:
       default: '@slopkit/agency'
     agency_project:
-      default: 'dev-agency/gitlab-agency'
+      default: 'slopkit/agency'
     agency_ref:
       default: 'main'
 

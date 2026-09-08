@@ -9,8 +9,16 @@ include:
     inputs:
       deploy_nix: deploy.nix
       push_root_domain: slopkit.dev
+  - project: "slopkit/agency"
+    ref: "main"
+    file: "/templates/gitlab-ci/agentic.yml"
+    inputs:
+      node_image: "node:26"
+      agency_ref: "main"
+      agency_project: "slopkit/agency"
 
 stages:
+  - sync
   - test
   - publish
   - deploy
@@ -183,7 +191,7 @@ kit:ensure-identities:
   variables:
     GITLAB_TOKEN: $GITLAB_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
-    KIT_IDENTITIES_GROUP: dev-agency
+    KIT_IDENTITIES_GROUP: slopkit
   script:
     - npm ci
     - node --experimental-strip-types scripts/ensure-agent-identities.ts

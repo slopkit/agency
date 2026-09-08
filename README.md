@@ -1,4 +1,4 @@
-# @slopkit/agency (gitlab-agency)
+# @slopkit/agency
 
 Node 26 + Flue agents and a GitLab CI template for an agentic development loop.
 Child projects keep app code at the repo root and put all kit state under `.slopkit/`.
@@ -25,7 +25,7 @@ npx flue run src/agents/scaffolder.ts --message "ping"
 
 ```yaml
 include:
-  - project: 'dev-agency/gitlab-agency'
+  - project: 'slopkit/agency'
     ref: 'main'
     file: '/templates/gitlab-ci/agentic.yml'
 ```

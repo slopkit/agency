@@ -2,7 +2,7 @@
 /**
  * Create/update kit-* GitLab users, avatars, group membership, and PAT CI vars.
  *
- * Env: GITLAB_TOKEN (admin), GITLAB_HOST, KIT_IDENTITIES_GROUP (default dev-agency)
+ * Env: GITLAB_TOKEN (admin), GITLAB_HOST, KIT_IDENTITIES_GROUP (default slopkit)
  * Flags: --dry-run  --rotate
  */
 import { readFile } from "node:fs/promises";
@@ -12,7 +12,7 @@ const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
 const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
 const TOKEN = process.env.GITLAB_TOKEN ||
   process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
-const GROUP = process.env.KIT_IDENTITIES_GROUP || "dev-agency";
+const GROUP = process.env.KIT_IDENTITIES_GROUP || "slopkit";
 const MAINTAINER = 40;
 const dryRun = process.argv.includes("--dry-run");
 const rotate = process.argv.includes("--rotate");

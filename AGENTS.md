@@ -112,7 +112,7 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 
 ## Learned Workspace Facts
 
-- This project is migrating under the SlopKit umbrella/org; child customization root is `.slopkit/`; public site lives in `slopkit/agency-website` (`agency.slopkit.dev`)
+- This project lives under the SlopKit group (`slopkit/agency`); child customization root is `.slopkit/`; public site lives in `slopkit/agency-website` (`agency.slopkit.dev`)
 - Agentic runtime is Node + warm Flue on **Rig** named sessions (`agency-{projectId}-{mrIid}-{role}`, image `repo.slopkit.dev/agency-<role>:latest`); **kit-relay** accepts webhooks and calls `@slopkit/runtime-client`; tester additionally stacks `kit.kitLayers.agent-browser` (`AGENT_BROWSER_ALLOWED_DOMAINS`); plans/labels/MR shapes follow Flue primitives (skills/tools/AGENTS.md) rather than a straight OpenCode port
 - Local Node 26 comes from devenv (`devenv.nix` / `devenv shell`)
 - Package and integration CI jobs pin to the discworld nix shell runner for faster execution; default-branch integration needs `deploy:kit-relay` and both share `resource_group: kit-relay`; tests wait until `/health` reports `ok <CI_COMMIT_SHA>` (not just deploy job exit) so an old Ready pod is not used. Integration tests must wait for real `kit-*` agent work (webhook → Rig → notes, split MRs, status) rather than flipping statuses or opening split MRs themselves. Agency always installs `@slopkit/runtime-client@latest` and downloads `rig/latest`; `publish-agents` runs `nix flake update kit` against `slopkit/rig?ref=main`.

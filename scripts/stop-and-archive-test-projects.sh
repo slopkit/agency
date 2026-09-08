@@ -28,7 +28,7 @@ those projects.
 
 Environment: GITLAB_HOST (default gitlab.techtailors.net),
 CLEANUP_GROUP (default dev-agency), AGENCY_PROJECT (default origin remote,
-else CLEANUP_GROUP/gitlab-agency), GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN
+else slopkit/agency), GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN
 (optional if glab is already logged in).
 EOF
 }
@@ -77,7 +77,7 @@ agency_from_git() {
 if [[ -z "${AGENCY_PROJECT:-}" ]]; then
   AGENCY_PROJECT="$(agency_from_git || true)"
 fi
-AGENCY_PROJECT="${AGENCY_PROJECT:-${GROUP}/gitlab-agency}"
+AGENCY_PROJECT="${AGENCY_PROJECT:-slopkit/agency}"
 
 # Active pipeline statuses from the GitLab API.
 statuses=(

@@ -2,13 +2,13 @@
 # or from a published component path when available.
 
 include:
-  - project: "dev-agency/gitlab-agency"
+  - project: "slopkit/agency"
     ref: "main"
     file: "/templates/gitlab-ci/agentic.yml"
     inputs:
       node_image: "node:26"
       agency_ref: "main"
-      agency_project: "dev-agency/gitlab-agency"
+      agency_project: "slopkit/agency"
 
 # Required CI/CD variables:
 #   DEEPSEEK_API_KEY (or provider key for FLUE_MODEL)
