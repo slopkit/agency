@@ -8,7 +8,8 @@
       description = "Agency tester: preview verify, request fixes, or deploy-approve.";
     })
   ];
-  agent.stack = [ "agent-browser" ];
+  agent.stack = [ "agent-browser" "osmani-browser" ];
   agent.layers.chromium.enable = true;
   agent.layers.agent-browser.enable = true;
+  agent.layers.osmani-browser.enable = true;
 }

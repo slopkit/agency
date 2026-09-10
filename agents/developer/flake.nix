@@ -11,5 +11,7 @@
       inherit nixpkgs kit;
       role = "developer";
       description = "Agency developer: implement on the plan MR.";
+      extraLayerModules = [ (import ../../layers/fetched-skills/default.nix) ];
+      extraStack = [ "superpowers" ];
     };
 }

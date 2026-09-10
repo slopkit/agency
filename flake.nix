@@ -21,6 +21,10 @@
         self = ./layers/agency;
       };
 
+      fetchedSkills = (import ./layers/fetched-skills/flake.nix).outputs {
+        self = ./layers/fetched-skills;
+      };
+
       roles = {
         scaffolder = "Agency scaffolder: size specs, split to epics or one tiny task.";
         planner = "Agency planner: deepen draft epic and task plans.";
@@ -37,11 +41,13 @@
       kitLayers = {
         inherit (kit.kitLayers) base flue git unslop chromium agent-browser;
         inherit (agencyLayer.kitLayers) agency;
+        inherit (fetchedSkills.kitLayers) superpowers osmani-browser osmani-security;
       };
 
       kitLayerMeta = {
         inherit (kit.kitLayerMeta) base flue git unslop chromium agent-browser;
         inherit (agencyLayer.kitLayerMeta) agency;
+        inherit (fetchedSkills.kitLayerMeta) superpowers osmani-browser osmani-security;
       };
 
       kitCatalogFor = system:
@@ -112,8 +118,36 @@
           pkgs = nixpkgs.legacyPackages.${system};
           tester = self.packages.${system}.agents-agency-tester;
           developer = self.packages.${system}.agents-agency-developer;
+          reviewer = self.packages.${system}.agents-agency-reviewer;
         in
         {
+          agency-fetched-skills = pkgs.runCommand "check-agency-fetched-skills"
+            {
+              inherit developer reviewer;
+              nativeBuildInputs = [ pkgs.jq ];
+            }
+            ''
+              set -euo pipefail
+              jq -e '.stack | index("superpowers")' "$developer/stack.json" >/dev/null
+              jq -e '.stack | index("osmani-security")' "$reviewer/stack.json" >/dev/null
+              jq -e '.stack | index("osmani-browser") | not' "$developer/stack.json" >/dev/null
+              jq -e '.stack | index("superpowers") | not' "$reviewer/stack.json" >/dev/null
+              for skill in executing-plans requesting-code-review; do
+                [ -f "$developer/skills/$skill/SKILL.md" ]
+                [ -f "$developer/skills/$skill/skill-ref.json" ]
+                jq -e '.fetched == true and .repo == "obra/superpowers"' \
+                  "$developer/skills/$skill/skill-ref.json" >/dev/null
+                test ! -e "$reviewer/skills/$skill/SKILL.md"
+              done
+              [ -f "$reviewer/skills/security-and-hardening/SKILL.md" ]
+              [ -f "$reviewer/skills/security-and-hardening/skill-ref.json" ]
+              jq -e '.repo == "addyosmani/agent-skills"' \
+                "$reviewer/skills/security-and-hardening/skill-ref.json" >/dev/null
+              test ! -e "$developer/skills/security-and-hardening/SKILL.md"
+              grep -q 'executing-plans' "$developer/skills/executing-plans/SKILL.md"
+              grep -q 'security-and-hardening' "$reviewer/skills/security-and-hardening/SKILL.md"
+              touch "$out"
+            '';
           agency-tester-agent-browser = pkgs.runCommand "check-agency-tester-agent-browser"
             {
               inherit tester developer;
@@ -125,6 +159,14 @@
               jq -e '.stack | index("chromium")' "$tester/stack.json" >/dev/null
               jq -e '.stack | index("agent-browser") | not' "$developer/stack.json" >/dev/null
               jq -e '.stack | index("chromium") | not' "$developer/stack.json" >/dev/null
+              jq -e '.stack | index("osmani-browser")' "$tester/stack.json" >/dev/null
+              jq -e '.stack | index("osmani-browser") | not' "$developer/stack.json" >/dev/null
+              [ -f "$tester/skills/browser-testing-with-devtools/SKILL.md" ]
+              [ -f "$tester/skills/browser-testing-with-devtools/skill-ref.json" ]
+              jq -e '.repo == "addyosmani/agent-skills"' \
+                "$tester/skills/browser-testing-with-devtools/skill-ref.json" >/dev/null
+              grep -q 'Chrome DevTools' "$tester/skills/browser-testing-with-devtools/SKILL.md"
+              test ! -e "$developer/skills/browser-testing-with-devtools/SKILL.md"
               test ! -e "$tester/skills/agent-browser/SKILL.md"
               for skill in core dogfood; do
                 [ -f "$tester/skills/$skill/SKILL.md" ]

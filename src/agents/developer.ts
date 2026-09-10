@@ -9,6 +9,7 @@ import {
 import diagnosingBugs from "../skills/diagnosing-bugs/SKILL.md";
 import implement from "../skills/implement/SKILL.md";
 import implementing from "../skills/implementing/SKILL.md";
+import { useLayerSkill } from "../skills/layer-skill.ts";
 import receivingCodeReview from "../skills/receiving-code-review/SKILL.md";
 import tdd from "../skills/tdd/SKILL.md";
 import verification from "../skills/verification-before-completion/SKILL.md";
@@ -21,8 +22,10 @@ export function Developer(options?: { model?: string }) {
   useSkill(diagnosingBugs);
   useSkill(receivingCodeReview);
   useSkill(verification);
+  useLayerSkill("executing-plans");
+  useLayerSkill("requesting-code-review");
   return agentInstructions(
-    "You are Elliot (developer). Implement the task on its plan branch/MR and move it to ready-for-review when done. Prefer the `implementing` skill; use implement, tdd, diagnosing-bugs, receiving-code-review, and verification-before-completion when they fit.",
+    "You are Elliot (developer). Implement the task on its plan branch/MR and move it to ready-for-review when done. Prefer the `implementing` skill; activate executing-plans and requesting-code-review from that skill. Use implement, tdd, diagnosing-bugs, receiving-code-review, and verification-before-completion when they fit.",
     session,
   );
 }

@@ -11,5 +11,7 @@
       inherit nixpkgs kit;
       role = "reviewer";
       description = "Agency reviewer: request changes or approve.";
+      extraLayerModules = [ (import ../../layers/fetched-skills/default.nix) ];
+      extraStack = [ "osmani-security" ];
     };
 }

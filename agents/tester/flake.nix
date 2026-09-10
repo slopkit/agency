@@ -14,7 +14,8 @@
       extraLayerModules = [
         kit.kitLayers.chromium
         kit.kitLayers.agent-browser
+        (import ../../layers/fetched-skills/default.nix)
       ];
-      extraStack = [ "agent-browser" ];
+      extraStack = [ "agent-browser" "osmani-browser" ];
     };
 }
