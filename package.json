@@ -35,7 +35,7 @@
     "cleanup:projects": "node --experimental-strip-types scripts/cleanup-projects.ts"
   },
   "dependencies": {
-    "@slopkit/runtime-client": "^0.2.0",
+    "@slopkit/runtime-client": "^0.3.29",
     "pg": "^8.23.0",
     "valibot": "^1.0.0"
   },
