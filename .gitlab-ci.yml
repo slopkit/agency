@@ -107,7 +107,8 @@ publish-agents:
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
-    CLEANUP_GROUP: dev-agency
+    # slopkit group token cannot see the old top-level `dev-agency` group.
+    CLEANUP_GROUP: slopkit/dev-agency
   script:
     - npm ci
     - chmod +x scripts/install-latest-runtime-client.sh
@@ -177,8 +178,10 @@ cleanup-projects:
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
+    CLEANUP_GROUP: slopkit/dev-agency
   script:
     - node --experimental-strip-types scripts/cleanup-projects.ts --older-than-days 3
+    - node --experimental-strip-types scripts/remove-archived-projects.ts --older-than-days 3
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: always

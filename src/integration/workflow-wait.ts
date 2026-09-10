@@ -58,6 +58,27 @@ export function pickSplitChildMr<T extends MrLike>(
   );
 }
 
+export type NamespaceLike = {
+  id: number;
+  path: string;
+  full_path?: string;
+};
+
+/** Exact path or full_path only — never the first search hit. */
+export function pickNamespace(
+  org: string,
+  namespaces: readonly NamespaceLike[],
+): NamespaceLike | undefined {
+  return namespaces.find((n) => n.full_path === org || n.path === org);
+}
+
+export function missingNamespaceMessage(org: string): string {
+  return (
+    `Namespace ${org} not found. GITLAB_GROUP_ACCESS_TOKEN cannot see group "${org}" ` +
+    "(search returned no exact match). Use a group that token can access, or set CLEANUP_GROUP."
+  );
+}
+
 export function labelsIncludeAny(
   labels: string[],
   wanted: readonly string[],

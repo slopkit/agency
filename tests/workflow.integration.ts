@@ -9,7 +9,7 @@
  * Env:
  *   GITLAB_TOKEN | GITLAB_GROUP_ACCESS_TOKEN (required)
  *   GITLAB_HOST (default gitlab.techtailors.net)
- *   CLEANUP_GROUP / org (default dev-agency)
+ *   CLEANUP_GROUP / org (default slopkit/dev-agency)
  *   CI_COMMIT_SHA | CI_COMMIT_REF_NAME — agency ref the child includes (defaults to main)
  *   KIT_WEBHOOK_URL | PUSH_ENVIRONMENT_URL | CI_COMMIT_REF_SLUG — preview/prod relay
  *   AGENT_WAIT_MS — per-stage wait (default 15m)
@@ -28,6 +28,8 @@ import {
   isKitAgentNote,
   labelsIncludeAny,
   pickSplitChildMr,
+  missingNamespaceMessage,
+  pickNamespace,
   pollUntil,
   type CommitLike,
   type NoteLike,
@@ -47,7 +49,7 @@ const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
 const API = `https://${HOST}/api/v4`;
 const TOKEN = process.env.GITLAB_TOKEN ||
   process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
-const ORG = process.env.CLEANUP_GROUP || process.env.ORG || "dev-agency";
+const ORG = process.env.CLEANUP_GROUP || process.env.ORG || "slopkit/dev-agency";
 const AGENCY_PROJECT = process.env.AGENCY_PROJECT || "slopkit/agency";
 const AGENCY_REF = process.env.CI_COMMIT_SHA ||
   process.env.CI_COMMIT_REF_NAME ||
@@ -342,6 +344,29 @@ async function recordRigSessionIfConfigured(
   }
 }
 
+async function resolveCleanupNamespace(): Promise<{
+  id: number;
+  path: string;
+  full_path?: string;
+}> {
+  const encoded = encodeURIComponent(ORG);
+  const byPath = await api(`/namespaces/${encoded}`);
+  if (byPath.ok) {
+    const ns = await byPath.json() as {
+      id: number;
+      path: string;
+      full_path?: string;
+    };
+    if (ns.full_path === ORG || ns.path === ORG) return ns;
+  }
+  const namespaces = await apiJson<
+    Array<{ id: number; path: string; full_path?: string }>
+  >(`/namespaces?search=${encoded}`);
+  const ns = pickNamespace(ORG, namespaces);
+  if (!ns) throw new Error(missingNamespaceMessage(ORG));
+  return ns;
+}
+
 async function main() {
   if (!TOKEN) {
     throw new Error("GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN required");
@@ -362,11 +387,7 @@ async function main() {
   const work = await mkdtemp(join(tmpdir(), "slopkit-wf-"));
 
   try {
-    const namespaces = await apiJson<Array<{ id: number; path: string }>>(
-      `/namespaces?search=${encodeURIComponent(ORG)}`,
-    );
-    const ns = namespaces.find((n) => n.path === ORG) ?? namespaces[0];
-    if (!ns) throw new Error(`Namespace ${ORG} not found`);
+    const ns = await resolveCleanupNamespace();
 
     console.log(`\n[1] Creating project in ${ns.path}…`);
     const created = await apiJson<{

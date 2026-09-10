@@ -8,7 +8,7 @@ const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
 const API = `https://${HOST}/api/v4`;
 const TOKEN = process.env.GITLAB_TOKEN ||
   process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
-const GROUP = process.env.CLEANUP_GROUP || "dev-agency";
+const GROUP = process.env.CLEANUP_GROUP || "slopkit/dev-agency";
 
 const olderArg = process.argv.find((a) => a.startsWith("--older-than-days"));
 const olderThanDays = Number(
@@ -49,7 +49,8 @@ async function main() {
   const projects: Project[] = [];
   for (let page = 1; ; page++) {
     const res = await fetch(
-      `${API}/groups/${group.id}/projects?per_page=100&page=${page}&include_subgroups=true`,
+      `${API}/groups/${group.id}/projects?per_page=100&page=${page}` +
+        `&include_subgroups=true&archived=false`,
       { headers: { "PRIVATE-TOKEN": TOKEN } },
     );
     if (!res.ok) break;

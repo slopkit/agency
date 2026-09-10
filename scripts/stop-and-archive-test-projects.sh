@@ -8,7 +8,7 @@
 set -euo pipefail
 
 HOST="${GITLAB_HOST:-gitlab.techtailors.net}"
-GROUP="${CLEANUP_GROUP:-dev-agency}"
+GROUP="${CLEANUP_GROUP:-slopkit/dev-agency}"
 export GITLAB_HOST="$HOST"
 export GITLAB_TOKEN="${GITLAB_TOKEN:-${GITLAB_GROUP_ACCESS_TOKEN:-}}"
 export GLAB_NO_PROMPT=1
@@ -27,7 +27,7 @@ those projects.
   -h, --help  Show this help
 
 Environment: GITLAB_HOST (default gitlab.techtailors.net),
-CLEANUP_GROUP (default dev-agency), AGENCY_PROJECT (default origin remote,
+CLEANUP_GROUP (default slopkit/dev-agency), AGENCY_PROJECT (default origin remote,
 else slopkit/agency), GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN
 (optional if glab is already logged in).
 EOF

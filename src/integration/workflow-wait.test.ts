@@ -5,6 +5,8 @@ import {
   isSplitChildMr,
   kitUsername,
   labelsIncludeAny,
+  missingNamespaceMessage,
+  pickNamespace,
   pickSplitChildMr,
   pollUntil,
 } from "./workflow-wait.ts";
@@ -156,7 +158,41 @@ describe("pollUntil", () => {
     expect(value).toBe("ok");
     expect(n).toBe(2);
   });
+});
 
+describe("pickNamespace", () => {
+  it("matches full_path or path exactly", () => {
+    const hit = { id: 158, path: "dev-agency", full_path: "dev-agency" };
+    expect(pickNamespace("dev-agency", [
+      { id: 365, path: "slopkit", full_path: "slopkit" },
+      hit,
+    ])).toEqual(hit);
+    expect(pickNamespace("slopkit/dev-agency", [
+      { id: 9, path: "dev-agency", full_path: "slopkit/dev-agency" },
+    ])).toEqual({
+      id: 9,
+      path: "dev-agency",
+      full_path: "slopkit/dev-agency",
+    });
+  });
+
+  it("does not fall back to an unrelated search hit", () => {
+    expect(pickNamespace("dev-agency", [
+      { id: 365, path: "slopkit", full_path: "slopkit" },
+    ])).toBeUndefined();
+    expect(pickNamespace("dev-agency", [])).toBeUndefined();
+  });
+});
+
+describe("missingNamespaceMessage", () => {
+  it("says the token cannot see the cleanup group", () => {
+    expect(missingNamespaceMessage("dev-agency")).toMatch(
+      /GITLAB_GROUP_ACCESS_TOKEN cannot see group "dev-agency"/,
+    );
+  });
+});
+
+describe("pollUntil last error", () => {
   it("includes the last probe error when it keeps failing until timeout", async () => {
     await expect(
       pollUntil(
