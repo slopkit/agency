@@ -20,6 +20,13 @@ export type GitLabMr = {
   target_branch: string;
   merge_commit_sha?: string | null;
   sha?: string;
+  has_conflicts?: boolean;
+};
+
+export type GitLabPipeline = {
+  id: number;
+  status: string;
+  web_url?: string;
 };
 
 /**
@@ -311,6 +318,42 @@ export class GitLabClient {
       if (merged) return { ...merged, labels: merged.labels ?? [] };
     }
     return null;
+  }
+
+  async listMergeRequestPipelines(
+    mrIid: number,
+  ): Promise<GitLabPipeline[]> {
+    const res = await fetch(
+      this.projectPath(`/merge_requests/${mrIid}/pipelines?per_page=5`),
+      { headers: this.headers() },
+    );
+    if (!res.ok) {
+      throw new Error(
+        `list pipelines for !${mrIid}: ${res.status} ${await res.text()}`,
+      );
+    }
+    return await res.json() as GitLabPipeline[];
+  }
+
+  async mergeMergeRequest(
+    mrIid: number,
+    opts?: { sha?: string },
+  ): Promise<GitLabMr> {
+    const res = await fetch(
+      this.projectPath(`/merge_requests/${mrIid}/merge`),
+      {
+        method: "PUT",
+        headers: this.headers(true),
+        body: JSON.stringify({
+          should_remove_source_branch: false,
+          ...(opts?.sha ? { sha: opts.sha } : {}),
+        }),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(`merge !${mrIid}: ${res.status} ${await res.text()}`);
+    }
+    return await res.json() as GitLabMr;
   }
 
   async approveMergeRequest(mrIid: number): Promise<void> {

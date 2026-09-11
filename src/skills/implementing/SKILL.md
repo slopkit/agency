@@ -22,3 +22,12 @@ description: Implement a ready task on its plan MR/branch. Use when status is re
 6. After Reviewer/Tester `changes-requested`, fix and return to
    `ready-for-review`.
 7. You cannot approve or deploy-approve. Round budget is 5 since last `blocked`.
+8. When `status::deploy-approved`, this is the **merge step**, not more feature
+   work. Call `mr_merge` (waits for a green latest pipeline).
+   - `pipeline_not_green` and failed/canceled: fix CI, `git_push_branch`, wait
+     for a new pipeline, call `mr_merge` again.
+   - `pipeline_not_green` and created/pending/running: wait and retry `mr_merge`.
+     Do not merge while CI is red or still running.
+   - `conflicts`: merge the MR **target** branch (`main`/`master`) into this
+     branch, resolve, `git_push_branch`, wait for green, then `mr_merge`.
+   - Merged: `mr_comment` that it landed and stop.

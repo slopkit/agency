@@ -21,17 +21,12 @@ export type RuntimeApi = {
 
 const FAILED_STATUSES = new Set(["failed", "stopped", "suspended"]);
 
-export function agencySessionName(
-  projectId: string,
-  mrIid: number,
-  role: string,
-): string {
-  return `agency-${projectId}-${mrIid}-${role}`;
-}
+import {
+  agencySessionName,
+  agencySessionPrefix,
+} from "../src/runtime/session.ts";
 
-export function agencySessionPrefix(projectId: string, mrIid: number): string {
-  return `agency-${projectId}-${mrIid}-`;
-}
+export { agencySessionName, agencySessionPrefix };
 
 export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string {
   return `${host}/agency-${role}:latest`;

@@ -76,4 +76,12 @@ describe("resolveDispatchRoles", () => {
       }),
     ).toEqual(["scaffolder"]);
   });
+
+  it("dispatches developer on deploy-approved", () => {
+    expect(
+      resolveDispatchRoles({
+        labels: [KIT.task, STATUS.deployApproved],
+      }),
+    ).toEqual(["developer"]);
+  });
 });

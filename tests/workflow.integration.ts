@@ -749,6 +749,24 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
         afterTest.join(","),
       );
       await recordRigSessionIfConfigured(projectId, taskMr.iid, "tester");
+      if (afterTest.includes(STATUS.deployApproved)) {
+        console.log("\n[12] Waiting for kit-developer to merge…");
+        const merged = await waitFor(
+          `developer merged !${taskMr.iid}`,
+          async () => {
+            const mr = await apiJson<ListedMr>(
+              `/projects/${projectId}/merge_requests/${taskMr.iid}`,
+            );
+            return mr.state === "merged" ? mr : null;
+          },
+        );
+        record(
+          "kit-developer merged after deploy-approved",
+          merged.state === "merged",
+          merged.labels?.join(","),
+        );
+        await recordRigSessionIfConfigured(projectId, taskMr.iid, "developer");
+      }
     } else {
       record(
         "kit-tester skipped (reviewer requested changes)",
@@ -757,7 +775,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       );
     }
 
-    console.log("\n[12] Local sync:push collect smoke…");
+    console.log("\n[13] Local sync:push collect smoke…");
     const sync = await run(
       "node",
       ["--experimental-strip-types", join(REPO_ROOT, "src/cli/sync-push.ts")],

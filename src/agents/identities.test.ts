@@ -46,6 +46,13 @@ describe("roleFromLabels", () => {
   it("prefers reviewer/tester statuses", () => {
     expect(roleFromLabels([KIT.task, STATUS.readyForReview])).toBe("reviewer");
     expect(roleFromLabels([KIT.task, STATUS.testing])).toBe("tester");
+    expect(roleFromLabels([KIT.task, STATUS.approved])).toBe("tester");
+  });
+
+  it("maps deploy-approved to developer so they can merge or fix CI", () => {
+    expect(roleFromLabels([KIT.task, STATUS.deployApproved])).toBe(
+      "developer",
+    );
   });
 
   it("ignores next:: and derives only from kit/status", () => {

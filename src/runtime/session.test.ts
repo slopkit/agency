@@ -1,0 +1,60 @@
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  agencySessionName,
+  agencySessionUrl,
+  withSessionFooter,
+} from "./session.ts";
+
+describe("agencySessionName", () => {
+  it("matches the Rig session name", () => {
+    expect(agencySessionName("406", 1, "scaffolder")).toBe(
+      "agency-406-1-scaffolder",
+    );
+  });
+});
+
+describe("agencySessionUrl", () => {
+  afterEach(() => {
+    delete process.env.RIG_RUNTIME_URL;
+  });
+
+  it("points at /sessions/<name> on the runtime host", () => {
+    expect(agencySessionUrl({
+      projectId: "406",
+      mrIid: 1,
+      role: "scaffolder",
+      runtimeUrl: "https://rig-runtime.slopkit.dev/",
+    })).toBe(
+      "https://rig-runtime.slopkit.dev/sessions/agency-406-1-scaffolder",
+    );
+  });
+
+  it("uses RIG_RUNTIME_URL when set", () => {
+    process.env.RIG_RUNTIME_URL = "https://rig.example";
+    expect(agencySessionUrl({
+      projectId: "1",
+      mrIid: 2,
+      role: "developer",
+    })).toBe("https://rig.example/sessions/agency-1-2-developer");
+  });
+});
+
+describe("withSessionFooter", () => {
+  const url =
+    "https://rig-runtime.slopkit.dev/sessions/agency-1-2-developer";
+
+  it("keeps the body intact and adds a ruled-off session link", () => {
+    const out = withSessionFooter("Spec refined.", url);
+    expect(out.startsWith("Spec refined.")).toBe(true);
+    expect(out).toContain("\n\n---\n\n");
+    expect(out).toContain(`[Runtime session](${url})`);
+    expect(out.indexOf("---")).toBeGreaterThan(out.indexOf("Spec refined."));
+  });
+
+  it("does not append twice", () => {
+    const once = withSessionFooter("Hi", url);
+    const twice = withSessionFooter(once, url);
+    expect(twice).toBe(once);
+    expect(twice.split("[Runtime session]").length).toBe(2);
+  });
+});

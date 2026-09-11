@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { STATUS } from "../gitlab/labels.ts";
 import {
   createCommentTool,
+  createMergeTool,
   createPushBranchTool,
   createSplitToPlansTool,
   resolvePushBranch,
@@ -61,7 +62,12 @@ describe("mr_comment", () => {
       data: { body: "hello human" },
       ...runOpts,
     }) as { output: { noteId: number } };
-    expect(gitlab.createMrNote).toHaveBeenCalledWith(3, "hello human");
+    const posted = vi.mocked(gitlab.createMrNote).mock.calls[0]?.[1] ?? "";
+    expect(posted.startsWith("hello human")).toBe(true);
+    expect(posted).toContain("\n\n---\n\n");
+    expect(posted).toContain(
+      "[Runtime session](https://rig-runtime.slopkit.dev/sessions/agency-1-3-planner)",
+    );
     expect(result.output.noteId).toBe(99);
   });
 });
@@ -219,5 +225,137 @@ describe("git_push_branch", () => {
     expect(result.output.pushed).toBe(false);
     expect(result.output.reason).toBe("unchanged");
     expect(gitlab.commitFiles).not.toHaveBeenCalled();
+  });
+});
+
+type MergeOut = {
+  merged: boolean;
+  reason?: string;
+  pipelineStatus?: string;
+  targetBranch?: string;
+};
+
+function mergeGitlab(overrides: Record<string, unknown> = {}) {
+  return {
+    getMergeRequest: vi.fn(async () => ({
+      id: 1,
+      iid: 3,
+      title: "t",
+      state: "opened",
+      labels: [STATUS.deployApproved],
+      draft: false,
+      web_url: "https://example/mr/3",
+      source_branch: "plan/x",
+      target_branch: "main",
+      sha: "abc",
+      has_conflicts: false,
+    })),
+    listMergeRequestPipelines: vi.fn(async () => [
+      { id: 9, status: "success", web_url: "https://example/p/9" },
+    ]),
+    mergeMergeRequest: vi.fn(async () => ({
+      state: "merged",
+      iid: 3,
+      web_url: "https://example/mr/3",
+    })),
+    ...overrides,
+  } as unknown as ToolContext["gitlab"];
+}
+
+describe("mr_merge", () => {
+  it("merges when deploy-approved and the latest pipeline is green", async () => {
+    const gitlab = mergeGitlab();
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(true);
+    expect(gitlab.mergeMergeRequest).toHaveBeenCalledWith(3, { sha: "abc" });
+  });
+
+  it("refuses when the latest pipeline is not green", async () => {
+    const gitlab = mergeGitlab({
+      listMergeRequestPipelines: vi.fn(async () => [
+        { id: 9, status: "failed", web_url: "https://example/p/9" },
+      ]),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("pipeline_not_green");
+    expect(result.output.pipelineStatus).toBe("failed");
+    expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("refuses when status is not deploy-approved", async () => {
+    const gitlab = mergeGitlab();
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.readyForReview],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("not_deploy_approved");
+    expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("returns already merged without calling merge again", async () => {
+    const gitlab = mergeGitlab({
+      getMergeRequest: vi.fn(async () => ({
+        iid: 3,
+        state: "merged",
+        labels: [STATUS.deployApproved],
+        target_branch: "main",
+        sha: "abc",
+      })),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(true);
+    expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("reports conflicts instead of merging", async () => {
+    const gitlab = mergeGitlab({
+      getMergeRequest: vi.fn(async () => ({
+        iid: 3,
+        state: "opened",
+        labels: [STATUS.deployApproved],
+        target_branch: "main",
+        sha: "abc",
+        has_conflicts: true,
+      })),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("conflicts");
+    expect(result.output.targetBranch).toBe("main");
+    expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 });

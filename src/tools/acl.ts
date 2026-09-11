@@ -18,7 +18,13 @@ const ALLOWED: Record<AgentRole, readonly ToolName[]> = {
     ...MEMORY_TOOLS,
   ],
   planner: ["mr.comment", "mr.setStatus", "git.pushBranch", ...MEMORY_TOOLS],
-  developer: ["mr.comment", "mr.setStatus", "git.pushBranch", ...MEMORY_TOOLS],
+  developer: [
+    "mr.comment",
+    "mr.setStatus",
+    "git.pushBranch",
+    "mr.merge",
+    ...MEMORY_TOOLS,
+  ],
   reviewer: ["mr.comment", "mr.setStatus", ...MEMORY_TOOLS],
   tester: ["mr.comment", "mr.setStatus", ...MEMORY_TOOLS],
 };

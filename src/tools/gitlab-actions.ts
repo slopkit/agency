@@ -3,7 +3,8 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { defineTool } from "@flue/runtime";
 import * as v from "valibot";
-import { KIT, STATUS } from "../gitlab/labels.ts";
+import { KIT, STATUS, parseMrStatus } from "../gitlab/labels.ts";
+import { agencySessionUrl, withSessionFooter } from "../runtime/session.ts";
 import { serializeFrontmatter } from "../sync/frontmatter.ts";
 import { isToolAllowed } from "./acl.ts";
 import type { ToolContext, ToolName } from "./types.ts";
@@ -19,6 +20,21 @@ function assertAllowed(ctx: ToolContext, tool: ToolName): void {
   }
 }
 
+export function attachSessionFooter(
+  body: string,
+  ctx: Pick<ToolContext, "role" | "projectId" | "mrIid">,
+): string {
+  if (!ctx.projectId || !ctx.mrIid) return body;
+  return withSessionFooter(
+    body,
+    agencySessionUrl({
+      projectId: ctx.projectId,
+      mrIid: ctx.mrIid,
+      role: ctx.role,
+    }),
+  );
+}
+
 export function createCommentTool(ctx: ToolContext) {
   assertAllowed(ctx, "mr.comment");
   return defineTool({
@@ -28,7 +44,10 @@ export function createCommentTool(ctx: ToolContext) {
     input: v.object({ body: v.string() }),
     async run({ data }) {
       if (!ctx.mrIid) throw new Error("No merge request iid in context");
-      const note = await ctx.gitlab.createMrNote(ctx.mrIid, data.body);
+      const note = await ctx.gitlab.createMrNote(
+        ctx.mrIid,
+        attachSessionFooter(data.body, ctx),
+      );
       return {
         output: { posted: true, noteId: note.id, mrIid: ctx.mrIid },
       };
@@ -258,6 +277,75 @@ export function createPushBranchTool(ctx: ToolContext) {
           files: actions.map((a) => a.filePath),
         },
       };
+    },
+  });
+}
+
+function mergeToolOutput(output: Record<string, string | boolean>) {
+  return { output };
+}
+
+export function createMergeTool(ctx: ToolContext) {
+  assertAllowed(ctx, "mr.merge");
+  return defineTool({
+    name: "mr_merge",
+    description:
+      "Merge this MR after tester deploy-approval when the latest pipeline is green. " +
+      "If the pipeline failed, fix CI, push, and call again. " +
+      "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
+      "Do not use raw glab.",
+    input: v.object({}),
+    async run() {
+      if (!ctx.mrIid) throw new Error("No merge request iid in context");
+      const mr = await ctx.gitlab.getMergeRequest(ctx.mrIid);
+      if (mr.state === "merged") {
+        return mergeToolOutput({ merged: true, reason: "already_merged" });
+      }
+      const labels = await ctx.getCurrentLabels();
+      const status = parseMrStatus(labels);
+      if (status !== STATUS.deployApproved) {
+        return mergeToolOutput({
+          merged: false,
+          reason: "not_deploy_approved",
+          status: status ?? "",
+        });
+      }
+      const pipelines = await ctx.gitlab.listMergeRequestPipelines(ctx.mrIid);
+      const latest = pipelines[0];
+      if (!latest || latest.status !== "success") {
+        return mergeToolOutput({
+          merged: false,
+          reason: "pipeline_not_green",
+          pipelineStatus: latest?.status ?? "none",
+          webUrl: latest?.web_url ?? "",
+        });
+      }
+      if (mr.has_conflicts) {
+        return mergeToolOutput({
+          merged: false,
+          reason: "conflicts",
+          targetBranch: mr.target_branch,
+        });
+      }
+      try {
+        const merged = await ctx.gitlab.mergeMergeRequest(ctx.mrIid, {
+          sha: mr.sha,
+        });
+        return mergeToolOutput({
+          merged: merged.state === "merged",
+          webUrl: merged.web_url,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/409|cannot be merged|conflict/i.test(message)) {
+          return mergeToolOutput({
+            merged: false,
+            reason: "conflicts",
+            targetBranch: mr.target_branch,
+          });
+        }
+        throw error;
+      }
     },
   });
 }

@@ -3,6 +3,7 @@ import { createMemoryTools } from "../memory/tools.ts";
 import { isToolAllowed } from "./acl.ts";
 import {
   createCommentTool,
+  createMergeTool,
   createOpenDraftTool,
   createPushBranchTool,
   createSplitToPlansTool,
@@ -32,6 +33,9 @@ export function createToolsForRole(role: AgentRole, ctx: ToolContext) {
   }
   if (isToolAllowed(role, "git.pushBranch")) {
     tools.push(createPushBranchTool(bound));
+  }
+  if (isToolAllowed(role, "mr.merge")) {
+    tools.push(createMergeTool(bound));
   }
   if (isToolAllowed(role, "memory.read")) {
     tools.push(...createMemoryTools(bound));

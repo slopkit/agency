@@ -195,6 +195,7 @@ export function roleFromLabels(labels: string[]): AgentRole | null {
   const set = new Set(labels);
   if (set.has(STATUS.readyForReview)) return "reviewer";
   if (set.has(STATUS.testing) || set.has(STATUS.approved)) return "tester";
+  if (set.has(STATUS.deployApproved)) return "developer";
   if (set.has(KIT.task)) {
     if (
       set.has(STATUS.ready) ||

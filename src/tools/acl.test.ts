@@ -31,6 +31,13 @@ describe("ACL", () => {
     expect(isToolAllowed("planner", "git.pushBranch")).toBe(true);
   });
 
+  it("gives only the developer mr.merge", () => {
+    expect(isToolAllowed("developer", "mr.merge")).toBe(true);
+    expect(isToolAllowed("tester", "mr.merge")).toBe(false);
+    expect(isToolAllowed("reviewer", "mr.merge")).toBe(false);
+    expect(isToolAllowed("planner", "mr.merge")).toBe(false);
+  });
+
   it("allows memory tools for all runtime roles", () => {
     for (
       const role of [
@@ -100,6 +107,7 @@ describe("createSetStatusTool", () => {
     const tools = createToolsForRole("developer", mockCtx());
     const names = tools.map((t) => (t as { name: string }).name);
     expect(names).toContain("mr_set_status");
+    expect(names).toContain("mr_merge");
     expect(names.some((n) => n.includes("undraft"))).toBe(false);
   });
 });

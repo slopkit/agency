@@ -64,7 +64,7 @@ prompts named Rig sessions. Flue runs inside those sessions.
 |--------|------|
 | Scaffolder | Size specs; tiny → one `kit::task`; larger → epics then tasks on epic merge; refine `kit::spec` MRs |
 | Planner | Deepen draft `kit::epic` / `kit::task` plans |
-| Developer | Implement on the plan MR; ready-for-review |
+| Developer | Implement on the plan MR; ready-for-review; merge after tester deploy-approve when CI is green |
 | Reviewer | Request changes or approve |
 | Tester | Preview verify; request fixes or deploy-approve |
 

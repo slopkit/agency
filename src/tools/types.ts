@@ -6,6 +6,7 @@ export type ToolName =
   | "mr.comment"
   | "mr.setStatus"
   | "mr.openDraft"
+  | "mr.merge"
   | "spec.splitToPlans"
   | "git.pushBranch"
   | "memory.read"
