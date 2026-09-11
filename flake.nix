@@ -71,6 +71,7 @@
             in
             {
               inherit (ev) name description stackDeclared stack skills harnesses;
+              avatar = ev.avatar or "";
             };
         in
         {

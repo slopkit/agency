@@ -33,6 +33,7 @@ in
   kitAgent = {
     name = "agency-${role}";
     inherit description;
+    avatar = (import ./avatars.nix).${role} or "";
     stack = [ "flue" "git" "unslop" "agency" ] ++ extraStack;
   };
 

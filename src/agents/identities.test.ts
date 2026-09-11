@@ -20,6 +20,9 @@ describe("AGENT_IDENTITIES", () => {
     expect(identityForRole("scaffolder")?.name).toBe("Richard (scaffolder)");
     expect(identityForRole("scaffolder")?.username).toBe("kit-scaffolder");
     expect(identityForRole("scaffolder")?.tokenVar).toBe("KIT_TOKEN_SCAFFOLDER");
+    expect(identityForRole("scaffolder")?.avatar).toBe(
+      "https://agency.slopkit.dev/avatars/richard.png",
+    );
   });
 });
 

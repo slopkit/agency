@@ -26,6 +26,8 @@ export type AgentIdentity = {
   name: string;
   email: string;
   avatarPath: string;
+  /** Public HTTPS URL for Rig `agent.avatar` and Flue identity. */
+  avatar: string;
   /** Group CI/CD variable that holds this agent's PAT. */
   tokenVar: string;
   /** DiceBear Micah pins that produced avatarPath. */
@@ -56,6 +58,7 @@ function identity(
     name: `${displayFirst} (${role})`,
     email: `${username}@users.noreply.${host}`,
     avatarPath: join(avatarsDir, avatarFile),
+    avatar: `https://agency.slopkit.dev/avatars/${avatarFile}`,
     tokenVar: `KIT_TOKEN_${role.toUpperCase()}`,
     micah,
   };
