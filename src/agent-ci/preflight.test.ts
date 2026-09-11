@@ -1,24 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   decidePreflight,
+  gatherPreflightFromGitLab,
   humanLabelChangeAfter,
   isBotUser,
-  lastSuccessfulAgentJob,
-  traceIndicatesAgentRun,
+  kitRoleUsername,
+  lastSuccessfulAgentNote,
   type LabelEventWithUser,
-  type PipelineJob,
+  type MrNote,
 } from "./preflight.ts";
 
-const jobs = (
-  rows: Array<Partial<PipelineJob> & Pick<PipelineJob, "id" | "status">>,
-): PipelineJob[] =>
-  rows.map((r) => ({
-    name: "kit:agent:scaffolder",
-    finished_at: r.finished_at ?? null,
-    ...r,
-  }));
-
-describe("isBotUser", () => {
+describe("isBotUser / kitRoleUsername", () => {
   it("detects GitLab bot flag and username patterns", () => {
     expect(isBotUser({ bot: true, username: "alice" })).toBe(true);
     expect(isBotUser({ username: "group_158_bot_abc" })).toBe(true);
@@ -26,17 +18,45 @@ describe("isBotUser", () => {
     expect(isBotUser({ username: "wsosnowski" })).toBe(false);
     expect(isBotUser(null)).toBe(false);
   });
+
+  it("maps role to kit-* username", () => {
+    expect(kitRoleUsername("scaffolder")).toBe("kit-scaffolder");
+    expect(kitRoleUsername("developer")).toBe("kit-developer");
+  });
 });
 
-describe("lastSuccessfulAgentJob", () => {
-  it("returns newest success excluding current job", () => {
-    const list = jobs([
-      { id: 1, status: "success", finished_at: "2026-01-01T10:00:00Z" },
-      { id: 2, status: "success", finished_at: "2026-01-02T10:00:00Z" },
-      { id: 3, status: "running", finished_at: null },
-    ]);
-    expect(lastSuccessfulAgentJob(list, "scaffolder", 3)?.id).toBe(2);
-    expect(lastSuccessfulAgentJob(list, "scaffolder", 2)?.id).toBe(1);
+describe("lastSuccessfulAgentNote", () => {
+  it("returns newest non-system note from this role", () => {
+    const notes: MrNote[] = [
+      {
+        id: 1,
+        body: "old",
+        createdAt: "2026-01-01T10:00:00Z",
+        author: "kit-scaffolder",
+      },
+      {
+        id: 2,
+        body: "newer",
+        createdAt: "2026-01-02T10:00:00Z",
+        author: "kit-scaffolder",
+      },
+      {
+        id: 3,
+        body: "planner",
+        createdAt: "2026-01-03T10:00:00Z",
+        author: "kit-planner",
+      },
+      {
+        id: 4,
+        body: "system",
+        createdAt: "2026-01-04T10:00:00Z",
+        author: "kit-scaffolder",
+        system: true,
+      },
+    ];
+    expect(lastSuccessfulAgentNote(notes, "scaffolder")?.id).toBe(2);
+    expect(lastSuccessfulAgentNote(notes, "planner")?.id).toBe(3);
+    expect(lastSuccessfulAgentNote(notes, "developer")).toBeNull();
   });
 });
 
@@ -72,24 +92,26 @@ describe("humanLabelChangeAfter", () => {
 describe("decidePreflight", () => {
   const base = {
     role: "scaffolder",
-    currentJobId: 99,
     mr: {
       title: "SPEC: demo",
       labels: ["kit::spec", "status::draft"],
       description: "A demo spec",
     },
-    notes: [] as [],
+    notes: [] as MrNote[],
     commits: [] as [],
     baseMessage: "Refine the kit::spec work on this MR.",
     labelEvents: [] as LabelEventWithUser[],
   };
 
-  it("skips when prior success and no human label change", () => {
+  it("skips when prior kit-* note and no human label change", () => {
     const decision = decidePreflight({
       ...base,
-      jobs: jobs([
-        { id: 1, status: "success", finished_at: "2026-01-02T10:00:00Z" },
-      ]),
+      notes: [{
+        id: 1,
+        body: "refined the spec",
+        createdAt: "2026-01-02T10:00:00Z",
+        author: "kit-scaffolder",
+      }],
       labelEvents: [
         {
           action: "add",
@@ -106,13 +128,18 @@ describe("decidePreflight", () => {
       ],
     });
     expect(decision.skip).toBe(true);
-    if (decision.skip) expect(decision.reason).toMatch(/already succeeded/);
+    if (decision.skip) expect(decision.reason).toMatch(/already posted/);
   });
 
   it("runs on first success absence", () => {
     const decision = decidePreflight({
       ...base,
-      jobs: jobs([{ id: 1, status: "failed", finished_at: "2026-01-02T10:00:00Z" }]),
+      notes: [{
+        id: 1,
+        body: "looking",
+        createdAt: "2026-01-02T10:00:00Z",
+        author: "kit-planner",
+      }],
     });
     expect(decision.skip).toBe(false);
     if (!decision.skip) {
@@ -125,9 +152,12 @@ describe("decidePreflight", () => {
   it("re-runs when human changes status after prior success", () => {
     const decision = decidePreflight({
       ...base,
-      jobs: jobs([
-        { id: 1, status: "success", finished_at: "2026-01-02T10:00:00Z" },
-      ]),
+      notes: [{
+        id: 1,
+        body: "refined",
+        createdAt: "2026-01-02T10:00:00Z",
+        author: "kit-scaffolder",
+      }],
       labelEvents: [
         {
           action: "add",
@@ -148,51 +178,74 @@ describe("decidePreflight", () => {
   it("re-runs when human comments after prior success", () => {
     const decision = decidePreflight({
       ...base,
-      jobs: jobs([
-        { id: 1, status: "success", finished_at: "2026-01-02T10:00:00Z" },
-      ]),
-      notes: [{
-        id: 9,
-        body: "please go deeper on auth",
-        createdAt: "2026-01-03T12:00:00Z",
-        author: "alice",
-      }],
+      notes: [
+        {
+          id: 1,
+          body: "refined",
+          createdAt: "2026-01-02T10:00:00Z",
+          author: "kit-scaffolder",
+        },
+        {
+          id: 9,
+          body: "please go deeper on auth",
+          createdAt: "2026-01-03T12:00:00Z",
+          author: "alice",
+        },
+      ],
     });
     expect(decision.skip).toBe(false);
     if (!decision.skip) {
       expect(decision.message).toContain("please go deeper on auth");
     }
   });
-
-  it("skips when a sibling job is already running", () => {
-    const decision = decidePreflight({
-      ...base,
-      jobs: jobs([
-        {
-          id: 1,
-          status: "running",
-          finished_at: null,
-          created_at: "2026-01-02T10:00:00Z",
-        },
-      ]),
-    });
-    expect(decision.skip).toBe(true);
-    if (decision.skip) expect(decision.reason).toMatch(/already running/);
-  });
 });
 
-describe("traceIndicatesAgentRun", () => {
-  it("treats timestamp-prefixed skip lines as non-runs", () => {
-    expect(
-      traceIndicatesAgentRun(
-        "2026-08-29T14:27:05.798084Z 01O skip: kit:agent:planner already running (job #64648)\n",
-      ),
-    ).toBe(false);
-  });
-
-  it("treats flue launch as a real run", () => {
-    expect(
-      traceIndicatesAgentRun("flue conversation id=kit-mr-8444-planner\n"),
-    ).toBe(true);
+describe("gatherPreflightFromGitLab", () => {
+  it("does not list MR pipelines or job traces", async () => {
+    const paths: string[] = [];
+    const prev = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      paths.push(url);
+      if (url.includes("/resource_label_events")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/notes")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/commits")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/merge_requests/3")) {
+        return new Response(
+          JSON.stringify({
+            title: "SPEC: demo",
+            labels: ["kit::spec"],
+            description: "",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("unexpected", { status: 500 });
+    }) as typeof fetch;
+    try {
+      const decision = await gatherPreflightFromGitLab({
+        env: {
+          apiUrl: "https://gitlab.example/api/v4",
+          token: "tok",
+          projectId: "42",
+          mrIid: 3,
+        },
+        role: "scaffolder",
+        baseMessage: "go",
+      });
+      expect(decision.skip).toBe(false);
+      expect(paths.some((p) => p.includes("/pipelines"))).toBe(false);
+      expect(paths.some((p) => p.includes("/jobs"))).toBe(false);
+      expect(paths.some((p) => p.includes("/trace"))).toBe(false);
+      expect(paths).toHaveLength(4);
+    } finally {
+      globalThis.fetch = prev;
+    }
   });
 });

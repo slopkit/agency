@@ -24,7 +24,7 @@ note’s agent when that differs from state.
 |--------|-----------------|
 | Issues / issue notes | Project pipeline for `kit:sync-webhook` |
 | MR notes / kit/status changes | Preflight, then create or prompt the role session |
-| `kit::spec` / `kit::epic` merge | Wipe this MR’s sessions, then scaffolder `split` / `epic-split` |
+| `kit::spec` / `kit::epic` merge | Prompt the warm scaffolder session (`split` / `epic-split`); do not wipe |
 | MR close / task merge | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
 | MR reopen | Cold-start marker for the next wake |
 

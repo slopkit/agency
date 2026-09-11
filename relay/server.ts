@@ -786,14 +786,6 @@ async function handleAgentWebhook(
           process.env.KIT_TRIGGER_REF ||
           "main",
       );
-      // Wipe first so the split session is not deleted while Flue is still running.
-      await run(wipeWork({
-        projectId: ctx.projectId,
-        mrIid,
-        mrId,
-        reason: "mr_merged",
-      }));
-      n += 1;
       if (labels.includes("kit::spec")) {
         console.log(
           `relay: mr merge → scaffolder split project=${ctx.projectId} mr=!${mrIid}`,
@@ -833,6 +825,13 @@ async function handleAgentWebhook(
         });
         n += 1;
       } else {
+        await run(wipeWork({
+          projectId: ctx.projectId,
+          mrIid,
+          mrId,
+          reason: "mr_merged",
+        }));
+        n += 1;
         console.log(
           `relay: mr merge wipe-only (no kit::spec/epic) project=${ctx.projectId} mr=!${mrIid}`,
         );

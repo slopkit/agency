@@ -2,17 +2,8 @@
  * Preflight for agent runs — skip re-entry loops and build MR context
  * for the agent prompt when a run (or re-run) proceeds.
  *
- * Still recognizes historical `kit:agent:*` CI job names when scanning
- * MR pipelines. New work runs as Rig sessions.
+ * Latch on the latest `kit-{role}` MR note, not historical `kit:agent:*` CI jobs.
  */
-
-export type PipelineJob = {
-  id: number;
-  name: string;
-  status: string;
-  finished_at: string | null;
-  created_at?: string;
-};
 
 export type LabelEventWithUser = {
   action: "add" | "remove";
@@ -45,8 +36,6 @@ export type MrCommit = {
 
 export type PreflightInput = {
   role: string;
-  currentJobId?: number;
-  jobs: PipelineJob[];
   labelEvents: LabelEventWithUser[];
   mr: MrSnapshot;
   notes: MrNote[];
@@ -62,8 +51,8 @@ export type PreflightDecision =
 const BOT_USERNAME =
   /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i;
 
-export function agentJobName(role: string): string {
-  return `kit:agent:${role}`;
+export function kitRoleUsername(role: string): string {
+  return `kit-${role}`;
 }
 
 export function isBotUser(
@@ -81,52 +70,20 @@ export function isAgentRelevantLabel(label: string): boolean {
   return label.startsWith("status::") || label.startsWith("kit::");
 }
 
-const IN_FLIGHT = new Set([
-  "created",
-  "pending",
-  "preparing",
-  "waiting_for_resource",
-  "running",
-]);
-
-export function lastSuccessfulAgentJob(
-  jobs: PipelineJob[],
+/** Latest non-system note from this role's kit-* identity. */
+export function lastSuccessfulAgentNote(
+  notes: MrNote[],
   role: string,
-  currentJobId?: number,
-): PipelineJob | null {
-  const name = agentJobName(role);
-  const successes = jobs
-    .filter((j) =>
-      j.name === name &&
-      j.status === "success" &&
-      j.finished_at &&
-      (currentJobId === undefined || j.id !== currentJobId)
-    )
-    .sort((a, b) =>
-      (b.finished_at || "").localeCompare(a.finished_at || "")
-    );
-  return successes[0] ?? null;
-}
-
-/** Another kit:agent:{role} job still queued/running (not this job). */
-export function inFlightAgentJob(
-  jobs: PipelineJob[],
-  role: string,
-  currentJobId?: number,
-): PipelineJob | null {
-  const name = agentJobName(role);
-  const inflight = jobs
-    .filter((j) =>
-      j.name === name &&
-      IN_FLIGHT.has(j.status) &&
-      (currentJobId === undefined || j.id !== currentJobId)
-    )
-    .sort((a, b) =>
-      (b.created_at || b.finished_at || "").localeCompare(
-        a.created_at || a.finished_at || "",
-      )
-    );
-  return inflight[0] ?? null;
+): MrNote | null {
+  const author = kitRoleUsername(role).toLowerCase();
+  const hits = notes.filter((n) =>
+    !n.system &&
+    (n.body || "").trim() &&
+    (n.author || "").toLowerCase() === author &&
+    n.createdAt
+  );
+  hits.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return hits[0] ?? null;
 }
 
 export function humanLabelChangeAfter(
@@ -165,58 +122,34 @@ export function humanNoteAfter(
 }
 
 export function decidePreflight(input: PreflightInput): PreflightDecision {
-  const prior = lastSuccessfulAgentJob(
-    input.jobs,
-    input.role,
-    input.currentJobId,
-  );
-  const inflight = inFlightAgentJob(
-    input.jobs,
-    input.role,
-    input.currentJobId,
-  );
+  const prior = lastSuccessfulAgentNote(input.notes, input.role);
 
-  if (prior?.finished_at) {
+  if (prior?.createdAt) {
     const humanLabel = humanLabelChangeAfter(
       input.labelEvents,
-      prior.finished_at,
+      prior.createdAt,
     );
-    const humanNote = humanNoteAfter(input.notes, prior.finished_at);
+    const humanNote = humanNoteAfter(input.notes, prior.createdAt);
     if (!humanLabel && !humanNote) {
       return {
         skip: true,
         reason:
-          `kit:agent:${input.role} already succeeded at ${prior.finished_at} (job #${prior.id}); no human status/kit label change or MR note since — skipping to avoid a loop`,
-      };
-    }
-  }
-
-  if (inflight) {
-    const since = inflight.created_at || inflight.finished_at || "";
-    const humanLabel = since
-      ? humanLabelChangeAfter(input.labelEvents, since)
-      : null;
-    const humanNote = since ? humanNoteAfter(input.notes, since) : null;
-    if (!humanLabel && !humanNote) {
-      return {
-        skip: true,
-        reason:
-          `kit:agent:${input.role} already ${inflight.status} (job #${inflight.id}); skipping concurrent re-entry`,
+          `kit-${input.role} already posted at ${prior.createdAt} (note #${prior.id}); no human status/kit label change or MR note since — skipping to avoid a loop`,
       };
     }
   }
 
   return {
     skip: false,
-    priorSuccessAt: prior?.finished_at ?? null,
+    priorSuccessAt: prior?.createdAt ?? null,
     message: buildAgentMessage({
       baseMessage: input.baseMessage,
       role: input.role,
       mr: input.mr,
       notes: input.notes,
       commits: input.commits,
-      priorSuccessAt: prior?.finished_at ?? null,
-      priorJobId: prior?.id ?? null,
+      priorSuccessAt: prior?.createdAt ?? null,
+      priorNoteId: prior?.id ?? null,
       labelEvents: input.labelEvents,
     }),
   };
@@ -229,7 +162,7 @@ export function buildAgentMessage(args: {
   notes: MrNote[];
   commits: MrCommit[];
   priorSuccessAt: string | null;
-  priorJobId: number | null;
+  priorNoteId: number | null;
   labelEvents: LabelEventWithUser[];
 }): string {
   const lines: string[] = [args.baseMessage.trim(), "", "## MR context"];
@@ -241,8 +174,8 @@ export function buildAgentMessage(args: {
   );
   if (args.priorSuccessAt) {
     lines.push(
-      `- Re-run: previous kit:agent:${args.role} succeeded at ${args.priorSuccessAt}` +
-        (args.priorJobId ? ` (job #${args.priorJobId})` : "") +
+      `- Re-run: previous @${kitRoleUsername(args.role)} note at ${args.priorSuccessAt}` +
+        (args.priorNoteId ? ` (note #${args.priorNoteId})` : "") +
         ". A human changed status/kit labels or commented since then — continue from that; do not redo discovery already reflected below.",
     );
   } else {
@@ -325,86 +258,6 @@ async function apiJson<T>(
     throw new Error(`GET ${path} → ${res.status}: ${await res.text()}`);
   }
   return await res.json() as T;
-}
-
-/** Collect agent-named jobs across recent MR pipelines. */
-export async function fetchMrAgentJobs(
-  env: GitLabFetchEnv,
-  role: string,
-  maxPipelines = 20,
-): Promise<PipelineJob[]> {
-  const pipelines = await apiJson<Array<{ id: number }>>(
-    env,
-    `/projects/${encodeURIComponent(env.projectId)}/merge_requests/${env.mrIid}/pipelines?per_page=${maxPipelines}`,
-  );
-  const name = agentJobName(role);
-  const jobs: PipelineJob[] = [];
-  for (const p of pipelines) {
-    const pipeJobs = await apiJson<PipelineJob[]>(
-      env,
-      `/projects/${encodeURIComponent(env.projectId)}/pipelines/${p.id}/jobs`,
-    );
-    for (const j of pipeJobs) {
-      if (j.name === name) jobs.push(j);
-    }
-  }
-  return jobs;
-}
-
-/**
- * Success jobs that only printed preflight `skip:` must not latch the loop gate.
- * Prefer jobs whose log shows a flue launch; if the log is unavailable, keep the job.
- */
-export function traceIndicatesAgentRun(text: string): boolean {
-  if (text.includes("flue conversation id=")) return true;
-  // Job traces are timestamp-prefixed (`… 01O skip: …`), not bare newlines.
-  if (/\bskip:/.test(text)) return false;
-  return true;
-}
-
-export async function jobTraceIndicatesAgentRun(
-  env: GitLabFetchEnv,
-  jobId: number,
-): Promise<boolean> {
-  const res = await fetch(
-    `${env.apiUrl}/projects/${
-      encodeURIComponent(env.projectId)
-    }/jobs/${jobId}/trace`,
-    {
-      headers: {
-        "PRIVATE-TOKEN": env.token,
-        Accept: "text/plain",
-      },
-    },
-  );
-  if (!res.ok) {
-    // Fail open: treat as a real run so we still skip loops if traces are gated.
-    return true;
-  }
-  return traceIndicatesAgentRun(await res.text());
-}
-
-export async function filterRealSuccessfulAgentJobs(
-  env: GitLabFetchEnv,
-  jobs: PipelineJob[],
-  role: string,
-  currentJobId?: number,
-): Promise<PipelineJob[]> {
-  const candidates = jobs
-    .filter((j) =>
-      j.name === agentJobName(role) &&
-      j.status === "success" &&
-      j.finished_at &&
-      (currentJobId === undefined || j.id !== currentJobId)
-    )
-    .sort((a, b) =>
-      (b.finished_at || "").localeCompare(a.finished_at || "")
-    );
-  const real: PipelineJob[] = [];
-  for (const job of candidates) {
-    if (await jobTraceIndicatesAgentRun(env, job.id)) real.push(job);
-  }
-  return real;
 }
 
 export async function fetchMrLabelEventsWithUsers(
@@ -504,31 +357,16 @@ export async function fetchMrCommits(env: GitLabFetchEnv): Promise<MrCommit[]> {
 export async function gatherPreflightFromGitLab(args: {
   env: GitLabFetchEnv;
   role: string;
-  currentJobId?: number;
   baseMessage: string;
 }): Promise<PreflightDecision> {
-  const [allJobs, labelEvents, mr, notes, commits] = await Promise.all([
-    fetchMrAgentJobs(args.env, args.role),
+  const [labelEvents, mr, notes, commits] = await Promise.all([
     fetchMrLabelEventsWithUsers(args.env),
     fetchMrSnapshot(args.env),
     fetchMrNotes(args.env),
     fetchMrCommits(args.env),
   ]);
-  const realSuccesses = await filterRealSuccessfulAgentJobs(
-    args.env,
-    allJobs,
-    args.role,
-    args.currentJobId,
-  );
-  // Keep in-flight jobs; replace success list with trace-verified successes only.
-  const jobs = [
-    ...allJobs.filter((j) => j.status !== "success"),
-    ...realSuccesses,
-  ];
   return decidePreflight({
     role: args.role,
-    currentJobId: args.currentJobId,
-    jobs,
     labelEvents,
     mr,
     notes,

@@ -16,6 +16,7 @@ describe("buildSpecSplitMessage", () => {
     });
     expect(msg).toContain('kit::spec merge request !12 ("Landing copy")');
     expect(msg).toContain("merged into master");
+    expect(msg).toContain("check out master");
     expect(msg).toContain("tiny → one kit::task only");
     expect(msg).toContain("do **not** open task MRs in this mode");
     expect(msg).toContain("do not open epic+task MRs together");
@@ -40,6 +41,7 @@ describe("buildEpicSplitMessage", () => {
       title: "Auth epic",
     });
     expect(msg).toContain('kit::epic merge request !9 ("Auth epic")');
+    expect(msg).toContain("check out main");
     expect(msg).toContain("task plans only");
     expect(msg).toContain("Do **not** open new epics or milestones");
     expect(msg).toContain("**task** items only");

@@ -181,7 +181,7 @@ describe("dispatchAgentWork", () => {
     ]);
   });
 
-  it("deletes and recreates failed/stopped/suspended sessions", async () => {
+  it("prompts a failed/stopped/suspended session instead of recreating", async () => {
     const existing = session({
       id: "sess-dead",
       name: "agency-42-3-developer",
@@ -189,10 +189,28 @@ describe("dispatchAgentWork", () => {
     });
     const mock = mockClient([existing]);
     const result = await dispatchAgentWork(work, { client: mock.client });
+    expect(result).toEqual({ id: "sess-dead", action: "prompt" });
+    expect(mock.deleted).toEqual([]);
+    expect(mock.created).toEqual([]);
+    expect(mock.prompted).toEqual([
+      { id: "sess-dead", prompt: "please deepen auth" },
+    ]);
+  });
+
+  it("recreates only when prompt fails on a dead session", async () => {
+    const existing = session({
+      id: "sess-dead",
+      name: "agency-42-3-developer",
+      status: "stopped",
+    });
+    const mock = mockClient([existing]);
+    mock.client.prompt = async () => {
+      throw new Error("session not accepting prompts");
+    };
+    const result = await dispatchAgentWork(work, { client: mock.client });
     expect(result.action).toBe("create");
     expect(mock.deleted).toEqual(["sess-dead"]);
     expect(mock.created).toHaveLength(1);
-    expect(mock.prompted).toEqual([]);
   });
 
   it("does not run preflight for split / epic-split", async () => {

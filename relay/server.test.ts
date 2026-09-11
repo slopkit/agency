@@ -164,8 +164,9 @@ async function postHook(
     RIG_RUNTIME_URL: "https://rig.example",
     RIG_RUNTIME_TOKEN: "rig-token",
   },
+  existing: RuntimeSession[] = [],
 ): Promise<HookResult> {
-  const mock = mockRuntimeClient();
+  const mock = mockRuntimeClient(existing);
   const handler = createRelayHandler(env, {
     client: mock.client,
     preflight: async (work) => ({
@@ -539,8 +540,8 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(listCalls).toBe(0);
   });
 
-  it("on kit::spec merge wipes then creates scaffolder split", async () => {
-    const { created, listCalls, order } = await postHook({
+  it("on kit::spec merge creates scaffolder split without wiping", async () => {
+    const { created, listCalls, deleted } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -550,16 +551,51 @@ describe("createRelayHandler — Rig dispatch", () => {
         labels: [{ title: "kit::spec" }, { title: "status::draft" }],
       },
     });
-    expect(listCalls).toBe(1);
+    expect(listCalls).toBe(0);
+    expect(deleted).toEqual([]);
     expect(created).toHaveLength(1);
     expect(created[0]?.name).toBe("agency-42-8-scaffolder");
     expect(created[0]?.work?.prompt).toContain("spec_split_to_plans");
     expect(created[0]?.work?.prompt).toContain("kit::spec");
-    expect(order.indexOf("list")).toBeLessThan(order.indexOf("create"));
   });
 
-  it("on kit::epic merge wipes then creates epic-split", async () => {
-    const { created } = await postHook({
+  it("on kit::spec merge prompts the warm scaffolder session", async () => {
+    const env = {
+      GITLAB_TOKEN: "test-token",
+      GITLAB_HOST: "gitlab.example",
+      RIG_RUNTIME_URL: "https://rig.example",
+      RIG_RUNTIME_TOKEN: "rig-token",
+    };
+    const { created, prompted, deleted, listCalls } = await postHook(
+      {
+        object_kind: "merge_request",
+        project,
+        object_attributes: {
+          action: "merge",
+          id: 2001,
+          iid: 8,
+          labels: [{ title: "kit::spec" }, { title: "status::draft" }],
+        },
+      },
+      {},
+      env,
+      [session({
+        id: "warm-scaf",
+        name: "agency-42-8-scaffolder",
+        status: "running",
+      })],
+    );
+    expect(listCalls).toBe(0);
+    expect(deleted).toEqual([]);
+    expect(created).toEqual([]);
+    expect(prompted).toHaveLength(1);
+    expect(prompted[0]?.id).toBe("warm-scaf");
+    expect(prompted[0]?.prompt).toContain("spec_split_to_plans");
+    expect(prompted[0]?.prompt).toContain("check out");
+  });
+
+  it("on kit::epic merge creates epic-split without wiping", async () => {
+    const { created, listCalls, deleted } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -570,6 +606,8 @@ describe("createRelayHandler — Rig dispatch", () => {
         labels: [{ title: "kit::epic" }, { title: "status::draft" }],
       },
     });
+    expect(listCalls).toBe(0);
+    expect(deleted).toEqual([]);
     expect(created).toHaveLength(1);
     expect(created[0]?.name).toBe("agency-42-9-scaffolder");
     expect(created[0]?.work?.prompt).toContain("kit::epic");

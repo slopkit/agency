@@ -112,7 +112,7 @@ async function createSession(
     // carries the initial prompt — do not block on a second prompt while creating.
     if (/session name already exists/i.test(message)) {
       const existing = await deps.client.getByName(name);
-      if (existing && !FAILED_STATUSES.has(existing.status)) {
+      if (existing) {
         if (existing.status === "creating") {
           relayLog(
             `create raced name=${name} → skip prompt id=${existing.id} (still creating)`,
@@ -248,26 +248,6 @@ export async function dispatchAgentWork(
     return { id: created.id, action: "create" };
   }
 
-  if (FAILED_STATUSES.has(existing.status)) {
-    relayLog(
-      `dispatch recreate name=${name} priorStatus=${existing.status} id=${existing.id}`,
-    );
-    await deps.client.delete(existing.id);
-    const created = await createSession(work, prompt, deps);
-    relayLog(
-      `dispatch done action=create name=${name} id=${created.id} status=${created.status} (recreated)`,
-    );
-    obs.recordEvent({
-      ...baseEvent,
-      action: "create",
-      sessionName: name,
-      sessionId: created.id,
-      detail: `recreated status=${created.status}`,
-      ok: true,
-    });
-    return { id: created.id, action: "create" };
-  }
-
   relayLog(
     `dispatch prompt name=${name} id=${existing.id} status=${existing.status} ` +
       `${promptMeta(prompt)}`,
@@ -276,6 +256,27 @@ export async function dispatchAgentWork(
     await deps.client.prompt(existing, prompt);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (FAILED_STATUSES.has(existing.status)) {
+      relayLog(
+        `dispatch recreate name=${name} prompt failed on ${existing.status} ` +
+          `id=${existing.id}: ${message}`,
+      );
+      await deps.client.delete(existing.id);
+      const created = await createSession(work, prompt, deps);
+      relayLog(
+        `dispatch done action=create name=${name} id=${created.id} ` +
+          `status=${created.status} (recreated)`,
+      );
+      obs.recordEvent({
+        ...baseEvent,
+        action: "create",
+        sessionName: name,
+        sessionId: created.id,
+        detail: `recreated after prompt fail status=${created.status}`,
+        ok: true,
+      });
+      return { id: created.id, action: "create" };
+    }
     console.error(`relay: prompt failed name=${name} id=${existing.id}: ${message}`);
     obs.recordEvent({
       ...baseEvent,

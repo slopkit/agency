@@ -54,6 +54,7 @@ export function buildSpecSplitMessage(opts: {
   const branch = opts.defaultBranch || "main";
   return [
     `The kit::spec merge request !${opts.mrIid} ("${title}") was just merged into ${branch}.`,
+    `Reuse this session. Fetch origin and check out ${branch}; discard leftover spec-branch state that is already merged.`,
     "Split the merged spec into plans — staged: epics only (or one tiny task):",
     "1. Read `.slopkit/specs/**/SPEC.md`, especially **Delivery shape** (and any human correction in notes).",
     "2. Right-size from Delivery shape:",
@@ -77,6 +78,7 @@ export function buildEpicSplitMessage(opts: {
   const branch = opts.defaultBranch || "main";
   return [
     `The kit::epic merge request !${opts.mrIid} ("${title}") was just merged into ${branch}.`,
+    `Reuse this session. Fetch origin and check out ${branch}; discard leftover epic-branch state that is already merged.`,
     "Split this epic into task plans only:",
     "1. Read the epic plan under `.slopkit/plans/epics/` (and any linked SPEC Delivery shape / notes).",
     "2. Right-size: prefer fewer tasks; medium epic → at most 3 tasks. Do **not** open new epics or milestones.",
