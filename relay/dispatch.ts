@@ -38,7 +38,16 @@ export type DispatchDeps = {
   resolveClone?: (work: AgentWork) => Promise<{ cloneUrl: string; branch: string }>;
   consumeColdStart?: (projectId: string, mrIid: number) => boolean;
   imageHost?: string;
+  /** Default: fire-and-forget. Tests can collect the promise. */
+  scheduleRecover?: (task: () => Promise<void>) => void;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  createReadyTimeoutMs?: number;
+  createReadyIntervalMs?: number;
 };
+
+const CREATE_READY_TIMEOUT_MS = 90_000;
+const CREATE_READY_INTERVAL_MS = 2_000;
 
 function relayLog(message: string): void {
   console.log(`relay: ${message}`);
@@ -129,6 +138,45 @@ async function createSession(
     console.error(`relay: create failed name=${name}: ${message}`);
     throw error;
   }
+}
+
+async function recoverIfCreateFails(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+  created: RuntimeSession,
+): Promise<void> {
+  const name = created.name ??
+    agencySessionName(work.projectId, work.mrIid, work.role);
+  const sleep = deps.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = deps.now ?? Date.now;
+  const timeoutMs = deps.createReadyTimeoutMs ?? CREATE_READY_TIMEOUT_MS;
+  const intervalMs = deps.createReadyIntervalMs ?? CREATE_READY_INTERVAL_MS;
+  const start = now();
+  let session = created;
+  for (;;) {
+    const latest = await deps.client.getByName(name);
+    if (latest) session = latest;
+    if (session.status !== "creating") break;
+    if (now() - start >= timeoutMs) {
+      relayLog(
+        `create recover timeout name=${name} id=${session.id} still=creating`,
+      );
+      return;
+    }
+    await sleep(intervalMs);
+  }
+  if (!FAILED_STATUSES.has(session.status)) return;
+  const extra = "error" in session && typeof session.error === "string"
+    ? ` error=${session.error}`
+    : "";
+  relayLog(
+    `create recover recreate name=${name} id=${session.id} ` +
+      `status=${session.status}${extra}`,
+  );
+  await deps.client.delete(session.id);
+  await createSession(work, prompt, deps);
 }
 
 export async function wipeMrSessions(
@@ -245,6 +293,21 @@ export async function dispatchAgentWork(
       detail: `status=${created.status}`,
       ok: true,
     });
+    if (
+      created.status === "creating" || FAILED_STATUSES.has(created.status)
+    ) {
+      const schedule = deps.scheduleRecover ?? ((task) => {
+        void task();
+      });
+      schedule(() =>
+        recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error(
+            `relay: create recover failed name=${name} id=${created.id}: ${message}`,
+          );
+        })
+      );
+    }
     return { id: created.id, action: "create" };
   }
 

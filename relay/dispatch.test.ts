@@ -226,6 +226,101 @@ describe("dispatchAgentWork", () => {
     expect(mock.created).toHaveLength(1);
   });
 
+  it("recreates in the background when create stays creating then fails", async () => {
+    const byName = new Map<string, RuntimeSession>();
+    const created: CreateSessionInput[] = [];
+    const deleted: string[] = [];
+    const client: RuntimeApi = {
+      async getByName(name) {
+        return byName.get(name) ?? null;
+      },
+      async list() {
+        return [...byName.values()];
+      },
+      async create(input) {
+        created.push(input);
+        const next = session({
+          id: `sess-${created.length}`,
+          name: input.name,
+          agent: input.agent,
+          status: created.length === 1 ? "creating" : "running",
+        });
+        if (input.name) byName.set(input.name, next);
+        return next;
+      },
+      async prompt() {},
+      async delete(id) {
+        deleted.push(id);
+        for (const [name, s] of byName) {
+          if (s.id === id) byName.delete(name);
+        }
+      },
+    };
+    const tasks: Promise<void>[] = [];
+    const result = await dispatchAgentWork(work, {
+      client,
+      sleep: async () => {
+        const current = [...byName.values()][0];
+        if (current?.status === "creating") {
+          byName.set(current.name as string, { ...current, status: "failed" });
+        }
+      },
+      createReadyTimeoutMs: 50,
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    expect(result.action).toBe("create");
+    expect(created).toHaveLength(1);
+    await Promise.all(tasks);
+    expect(created).toHaveLength(2);
+    expect(deleted).toEqual(["sess-1"]);
+  });
+
+  it("does not recreate when a creating session becomes running", async () => {
+    const byName = new Map<string, RuntimeSession>();
+    const created: CreateSessionInput[] = [];
+    const client: RuntimeApi = {
+      async getByName(name) {
+        return byName.get(name) ?? null;
+      },
+      async list() {
+        return [...byName.values()];
+      },
+      async create(input) {
+        created.push(input);
+        const next = session({
+          id: "sess-1",
+          name: input.name,
+          agent: input.agent,
+          status: "creating",
+        });
+        if (input.name) byName.set(input.name, next);
+        return next;
+      },
+      async prompt() {},
+      async delete() {
+        throw new Error("must not delete a running session");
+      },
+    };
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client,
+      sleep: async () => {
+        const current = [...byName.values()][0];
+        if (current) {
+          byName.set(current.name as string, { ...current, status: "running" });
+        }
+      },
+      createReadyTimeoutMs: 50,
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(created).toHaveLength(1);
+  });
+
   it("wipes every session for the MR prefix", async () => {
     const mock = mockClient([
       session({ id: "a", name: "agency-42-3-developer" }),
