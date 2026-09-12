@@ -31,4 +31,8 @@ describe("package exports", () => {
       expect(pkg.peerDependencies[name]).toBeDefined();
     }
   });
+
+  it("pins @slopkit/runtime-client to the 0.4 supervisor contract", () => {
+    expect(pkg.dependencies["@slopkit/runtime-client"]).toMatch(/^\^0\.4\./);
+  });
 });

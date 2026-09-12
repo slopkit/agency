@@ -176,6 +176,8 @@
               done
               grep -q 'AGENT_BROWSER_ALLOWED_DOMAINS' \
                 "$tester/secrets/agent-browser.secretspec.toml"
+              grep -q 'GITLAB_TOKEN' "$tester/secrets/agency.secretspec.toml"
+              grep -q 'FLUE_DATABASE_URL' "$tester/secrets/agency.secretspec.toml"
               test -x "$(jq -r .path "$tester/runtime.json")/agent-browser"
               test -x "$(jq -r .path "$tester/runtime.json")/chromium"
               touch "$out"

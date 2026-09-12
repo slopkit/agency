@@ -21,11 +21,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1788417080,
-        "narHash": "sha256-BO4htP0J5MtWjtUL3T8CHyI+FGLFmM1MlWyhdiPrDuQ=",
+        "lastModified": 1789213047,
+        "narHash": "sha256-eu7Lvm+ovtdmmPfYM15IcWtq5uXgttdslqeDzpbsuBo=",
         "ref": "main",
-        "rev": "013d6fe1c5292be4e5a8fcaf66a0321783382eef",
-        "revCount": 179,
+        "rev": "f697664ed6663ec1efb6653973e2739b0e561832",
+        "revCount": 313,
         "type": "git",
         "url": "https://gitlab.techtailors.net/slopkit/rig"
       },

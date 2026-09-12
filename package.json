@@ -36,7 +36,7 @@
     "cleanup:archived": "node --experimental-strip-types scripts/remove-archived-projects.ts"
   },
   "dependencies": {
-    "@slopkit/runtime-client": "^0.3.29",
+    "@slopkit/runtime-client": "^0.4.2",
     "pg": "^8.23.0",
     "valibot": "^1.0.0"
   },

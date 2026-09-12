@@ -21,7 +21,7 @@ let
     pname = "slopkit-agency";
     version = "0.1.0";
     src = agencySrc;
-    npmDepsHash = "sha256-osFKZDIesABYg8mOqDaO+DZqTZIXOkBDWGSmtEGBHvM=";
+    npmDepsHash = "sha256-kQUgv5wv6SdXUSpB1b+ZuylX6lhsHYVA0HT4rxvX1ZY=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
     npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
@@ -42,7 +42,42 @@ in
     # only emits its service contract when flue is in the stack.
     depends = [ "flue" "git" ];
 
-    secretspec = ./secretspec.toml;
+    secrets = {
+      GITLAB_TOKEN = {
+        description = "GitLab PAT for this agent role (KIT_TOKEN_<ROLE>)";
+        required = true;
+        secret = true;
+      };
+      FLUE_DATABASE_URL = {
+        description = "Postgres URL for Flue session state";
+        required = true;
+        secret = true;
+      };
+      DEEPSEEK_API_KEY = {
+        description = "Default model provider API key (deepseek)";
+        required = true;
+        secret = true;
+      };
+      GITLAB_HOST = {
+        description = "GitLab host";
+        required = false;
+        default = "gitlab.techtailors.net";
+      };
+      KIT_MEMORY_GROUP = {
+        description = "Group path for the kit-memory wiki";
+        required = false;
+      };
+      OPENAI_API_KEY = {
+        description = "OpenAI API key when FLUE_MODEL uses openai/";
+        required = false;
+        secret = true;
+      };
+      ANTHROPIC_API_KEY = {
+        description = "Anthropic API key when FLUE_MODEL uses anthropic/";
+        required = false;
+        secret = true;
+      };
+    };
 
     packages = [ pkgs.nodejs_26 agencyNpm ];
 
