@@ -228,6 +228,168 @@ describe("decidePreflight", () => {
     }
   });
 
+  it("re-runs developer when another agent advances status to deploy-approved", () => {
+    const decision = decidePreflight({
+      role: "developer",
+      mr: {
+        title: "Draft: Add hello.txt",
+        labels: ["kit::task", "status::deploy-approved"],
+        description: "tiny task",
+      },
+      notes: [
+        {
+          id: 37735,
+          body: "Implementation done. Status → ready-for-review.",
+          createdAt: "2026-09-12T12:31:27.446Z",
+          author: "kit-developer",
+        },
+        {
+          id: 37740,
+          body: "Looks good.",
+          createdAt: "2026-09-12T12:35:41.942Z",
+          author: "kit-tester",
+        },
+      ],
+      commits: [],
+      baseMessage: "MR !2 kit/status labels updated",
+      labelEvents: [
+        {
+          action: "add",
+          label: "kit::task",
+          createdAt: "2026-09-12T12:27:19.555Z",
+          user: { username: "kit-scaffolder" },
+        },
+        {
+          action: "add",
+          label: "status::ready",
+          createdAt: "2026-09-12T12:29:20.122Z",
+          user: { username: "group_365_bot_x", bot: true },
+        },
+        {
+          action: "add",
+          label: "status::in-progress",
+          createdAt: "2026-09-12T12:30:35.160Z",
+          user: { username: "kit-developer" },
+        },
+        {
+          action: "remove",
+          label: "status::ready",
+          createdAt: "2026-09-12T12:30:35.160Z",
+          user: { username: "kit-developer" },
+        },
+        {
+          action: "add",
+          label: "status::ready-for-review",
+          createdAt: "2026-09-12T12:31:22.885Z",
+          user: { username: "kit-developer" },
+        },
+        {
+          action: "remove",
+          label: "status::in-progress",
+          createdAt: "2026-09-12T12:31:22.885Z",
+          user: { username: "kit-developer" },
+        },
+        {
+          action: "add",
+          label: "status::approved",
+          createdAt: "2026-09-12T12:32:57.575Z",
+          user: { username: "kit-reviewer" },
+        },
+        {
+          action: "remove",
+          label: "status::ready-for-review",
+          createdAt: "2026-09-12T12:32:57.575Z",
+          user: { username: "kit-reviewer" },
+        },
+        {
+          action: "add",
+          label: "status::deploy-approved",
+          createdAt: "2026-09-12T12:35:50.362Z",
+          user: { username: "kit-tester" },
+        },
+        {
+          action: "remove",
+          label: "status::approved",
+          createdAt: "2026-09-12T12:35:50.362Z",
+          user: { username: "kit-tester" },
+        },
+      ],
+    });
+    expect(decision.skip).toBe(false);
+    if (!decision.skip) {
+      expect(decision.priorSuccessAt).toBe("2026-09-12T12:31:27.446Z");
+      expect(decision.message).toContain("status::deploy-approved");
+    }
+  });
+
+  it("re-runs developer when reviewer requests changes after implement", () => {
+    const decision = decidePreflight({
+      role: "developer",
+      mr: {
+        title: "feat: hello",
+        labels: ["kit::task", "status::changes-requested"],
+        description: "",
+      },
+      notes: [{
+        id: 1,
+        body: "Implementation done.",
+        createdAt: "2026-01-02T10:00:00Z",
+        author: "kit-developer",
+      }],
+      commits: [],
+      baseMessage: "labels updated",
+      labelEvents: [
+        {
+          action: "add",
+          label: "status::ready-for-review",
+          createdAt: "2026-01-02T09:59:00Z",
+          user: { username: "kit-developer" },
+        },
+        {
+          action: "add",
+          label: "status::changes-requested",
+          createdAt: "2026-01-02T11:00:00Z",
+          user: { username: "kit-reviewer" },
+        },
+        {
+          action: "remove",
+          label: "status::ready-for-review",
+          createdAt: "2026-01-02T11:00:00Z",
+          user: { username: "kit-reviewer" },
+        },
+      ],
+    });
+    expect(decision.skip).toBe(false);
+  });
+
+  it("still skips previous-agent developer after their own ready-for-review", () => {
+    const decision = decidePreflight({
+      role: "developer",
+      mr: {
+        title: "Draft: Add hello.txt",
+        labels: ["kit::task", "status::ready-for-review"],
+        description: "",
+      },
+      notes: [{
+        id: 1,
+        body: "Implementation done.",
+        createdAt: "2026-01-02T10:00:00Z",
+        author: "kit-developer",
+      }],
+      commits: [],
+      baseMessage: "labels updated",
+      labelEvents: [
+        {
+          action: "add",
+          label: "status::ready-for-review",
+          createdAt: "2026-01-02T09:59:00Z",
+          user: { username: "kit-developer" },
+        },
+      ],
+    });
+    expect(decision.skip).toBe(true);
+  });
+
   it("puts up to 50 user notes in the prompt, with diff locations", () => {
     const notes: MrNote[] = Array.from({ length: 51 }, (_, i) => ({
       id: i + 1,

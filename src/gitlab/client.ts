@@ -29,6 +29,11 @@ export type GitLabPipeline = {
   web_url?: string;
 };
 
+/** Strip GitLab Draft:/WIP: title prefix so undraft actually clears the flag. */
+export function undraftTitle(title: string): string {
+  return title.replace(/^(?:draft|wip):\s*/i, "");
+}
+
 /**
  * Minimal GitLab REST helper for agency tools and CI.
  */

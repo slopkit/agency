@@ -1,3 +1,6 @@
+import { roleFromLabels } from "../agents/identities.ts";
+import { parseMrStatus } from "../gitlab/labels.ts";
+
 /**
  * Preflight for agent runs — skip re-entry loops and build MR context
  * for the agent prompt when a run (or re-run) proceeds.
@@ -161,6 +164,58 @@ export function humanNoteAfter(
   return null;
 }
 
+/** Replay status::* add/remove events up to `atIso` (inclusive). */
+export function statusAt(
+  events: LabelEventWithUser[],
+  atIso: string,
+): string | null {
+  const sorted = [...events].sort((a, b) =>
+    a.createdAt.localeCompare(b.createdAt)
+  );
+  let status: string | null = null;
+  for (const event of sorted) {
+    if (event.createdAt > atIso) break;
+    if (!event.label.startsWith("status::")) continue;
+    if (event.action === "add") status = event.label;
+    else if (event.action === "remove" && event.label === status) {
+      status = null;
+    }
+  }
+  return status;
+}
+
+/**
+ * Another actor advanced status after this role posted, and the MR now
+ * maps back to this role (tester → developer merge, reviewer changes-requested).
+ * Same-status bot noise and this role's own transitions do not unlock.
+ */
+export function peerStatusHandoffAfter(
+  events: LabelEventWithUser[],
+  afterIso: string,
+  role: string,
+  currentLabels: string[],
+): LabelEventWithUser | null {
+  if (roleFromLabels(currentLabels) !== role) return null;
+  const currentStatus = parseMrStatus(currentLabels);
+  const previousStatus = statusAt(events, afterIso);
+  if (!currentStatus || !previousStatus || currentStatus === previousStatus) {
+    return null;
+  }
+  const self = kitRoleUsername(role).toLowerCase();
+  const sorted = [...events].sort((a, b) =>
+    a.createdAt.localeCompare(b.createdAt)
+  );
+  for (const event of sorted) {
+    if (event.createdAt <= afterIso) continue;
+    if (event.action !== "add") continue;
+    if (event.label !== currentStatus) continue;
+    const who = (event.user?.username || "").toLowerCase();
+    if (who === self) continue;
+    return event;
+  }
+  return null;
+}
+
 export function decidePreflight(input: PreflightInput): PreflightDecision {
   const prior = lastSuccessfulAgentNote(input.notes, input.role);
 
@@ -170,11 +225,17 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
       prior.createdAt,
     );
     const humanNote = humanNoteAfter(input.notes, prior.createdAt);
-    if (!humanLabel && !humanNote) {
+    const handoff = peerStatusHandoffAfter(
+      input.labelEvents,
+      prior.createdAt,
+      input.role,
+      input.mr.labels,
+    );
+    if (!humanLabel && !humanNote && !handoff) {
       return {
         skip: true,
         reason:
-          `kit-${input.role} already posted at ${prior.createdAt} (note #${prior.id}); no human status/kit label change or MR note since — skipping to avoid a loop`,
+          `kit-${input.role} already posted at ${prior.createdAt} (note #${prior.id}); no human status/kit label change, MR note, or peer status handoff since — skipping to avoid a loop`,
       };
     }
   }

@@ -11,7 +11,7 @@ import {
 import { local } from "@flue/runtime/node";
 import * as v from "valibot";
 import { getProjectModel } from "../config/model.ts";
-import { createGitLabClient } from "../gitlab/client.ts";
+import { createGitLabClient, undraftTitle } from "../gitlab/client.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { peekMemoryDigest } from "../memory/peek.ts";
 import unslop from "../skills/unslop/SKILL.md";
@@ -34,7 +34,7 @@ const SHARED_INSTRUCTIONS = `
 - Work under \`.slopkit/\` (specs, plans, notes). Keep GitLab issues/MRs in sync via tools and sync jobs.
 - Do not run unrestricted \`glab\` / GitLab CLI for mutations. Use mounted tools only (especially \`mr_set_status\` and, for the developer merge step, \`mr_merge\`).
 - To put file changes on the MR branch, call \`git_push_branch\` with \`commitMessage\` + \`paths\` only — **omit \`branch\`**. The tool resolves the MR source branch (checkout is often detached HEAD; do not run bash/git/curl to discover the branch name).
-- After \`status::deploy-approved\`, the developer merges with \`mr_merge\` only when the latest pipeline is green. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.
+- After \`status::deploy-approved\`, the developer merges with \`mr_merge\` when the latest pipeline is green, or when there is no pipeline. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.
 - Do not spend turns debating whether push is allowed.
 - Talk to the human with \`mr_comment\` (questions, summaries, asks). Do not stay silent when you need input.
 - Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
@@ -156,10 +156,19 @@ export function toolContextFromEnv(
       const next = mr.labels.filter((l) => !l.startsWith("status::")).concat([
         to,
       ]);
-      const patch: Record<string, unknown> = { labels: next.join(",") };
-      if (sideEffects.includes("ensure_draft")) patch.draft = true;
-      if (sideEffects.includes("undraft")) patch.draft = false;
-      await gitlab.updateMergeRequest(mrIid, patch);
+      // Combined labels+draft PUT left GitLab `Draft:` titles in place.
+      await gitlab.updateMergeRequest(mrIid, { labels: next.join(",") });
+      if (
+        sideEffects.includes("ensure_draft") ||
+        sideEffects.includes("undraft")
+      ) {
+        const draft = sideEffects.includes("ensure_draft");
+        const stripped = undraftTitle(mr.title);
+        await gitlab.updateMergeRequest(mrIid, {
+          draft,
+          title: draft ? `Draft: ${stripped}` : stripped,
+        });
+      }
       if (sideEffects.includes("gitlab_approve")) {
         await gitlab.approveMergeRequest(mrIid);
       }

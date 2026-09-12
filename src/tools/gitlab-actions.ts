@@ -3,6 +3,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { defineTool } from "@flue/runtime";
 import * as v from "valibot";
+import { undraftTitle } from "../gitlab/client.ts";
 import { KIT, STATUS, parseMrStatus } from "../gitlab/labels.ts";
 import { agencySessionUrl, withSessionFooter } from "../runtime/session.ts";
 import { serializeFrontmatter } from "../sync/frontmatter.ts";
@@ -290,7 +291,7 @@ export function createMergeTool(ctx: ToolContext) {
   return defineTool({
     name: "mr_merge",
     description:
-      "Merge this MR after tester deploy-approval when the latest pipeline is green. " +
+      "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline. " +
       "If the pipeline failed, fix CI, push, and call again. " +
       "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
       "Do not use raw glab.",
@@ -312,12 +313,12 @@ export function createMergeTool(ctx: ToolContext) {
       }
       const pipelines = await ctx.gitlab.listMergeRequestPipelines(ctx.mrIid);
       const latest = pipelines[0];
-      if (!latest || latest.status !== "success") {
+      if (latest && latest.status !== "success") {
         return mergeToolOutput({
           merged: false,
           reason: "pipeline_not_green",
-          pipelineStatus: latest?.status ?? "none",
-          webUrl: latest?.web_url ?? "",
+          pipelineStatus: latest.status,
+          webUrl: latest.web_url ?? "",
         });
       }
       if (mr.has_conflicts) {
@@ -325,6 +326,12 @@ export function createMergeTool(ctx: ToolContext) {
           merged: false,
           reason: "conflicts",
           targetBranch: mr.target_branch,
+        });
+      }
+      if (mr.draft) {
+        await ctx.gitlab.updateMergeRequest(ctx.mrIid, {
+          draft: false,
+          title: undraftTitle(mr.title),
         });
       }
       try {

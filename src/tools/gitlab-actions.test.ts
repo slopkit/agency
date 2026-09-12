@@ -258,6 +258,11 @@ function mergeGitlab(overrides: Record<string, unknown> = {}) {
       iid: 3,
       web_url: "https://example/mr/3",
     })),
+    updateMergeRequest: vi.fn(async () => ({
+      state: "opened",
+      iid: 3,
+      draft: false,
+    })),
     ...overrides,
   } as unknown as ToolContext["gitlab"];
 }
@@ -332,6 +337,51 @@ describe("mr_merge", () => {
     };
     expect(result.output.merged).toBe(true);
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("merges when there is no pipeline", async () => {
+    const gitlab = mergeGitlab({
+      listMergeRequestPipelines: vi.fn(async () => []),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(true);
+    expect(gitlab.mergeMergeRequest).toHaveBeenCalled();
+  });
+
+  it("undrafts before merging a still-draft MR", async () => {
+    const gitlab = mergeGitlab({
+      getMergeRequest: vi.fn(async () => ({
+        iid: 3,
+        title: "Draft: Add hello.txt",
+        state: "opened",
+        labels: [STATUS.deployApproved],
+        draft: true,
+        target_branch: "main",
+        sha: "abc",
+        has_conflicts: false,
+      })),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(true);
+    expect(gitlab.updateMergeRequest).toHaveBeenCalledWith(3, {
+      draft: false,
+      title: "Add hello.txt",
+    });
+    expect(gitlab.mergeMergeRequest).toHaveBeenCalled();
   });
 
   it("reports conflicts instead of merging", async () => {
