@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   decidePreflight,
+  diffNoteLocation,
   gatherPreflightFromGitLab,
   humanLabelChangeAfter,
   isBotUser,
@@ -57,6 +58,34 @@ describe("lastSuccessfulAgentNote", () => {
     expect(lastSuccessfulAgentNote(notes, "scaffolder")?.id).toBe(2);
     expect(lastSuccessfulAgentNote(notes, "planner")?.id).toBe(3);
     expect(lastSuccessfulAgentNote(notes, "developer")).toBeNull();
+  });
+});
+
+describe("diffNoteLocation", () => {
+  it("formats path:line from new_path/new_line", () => {
+    expect(diffNoteLocation({
+      new_path: "src/foo.ts",
+      old_path: "src/foo.ts",
+      new_line: 42,
+      old_line: 40,
+    })).toBe("src/foo.ts:42");
+  });
+
+  it("formats a line range when start and end differ", () => {
+    expect(diffNoteLocation({
+      new_path: "src/foo.ts",
+      line_range: {
+        start: { new_line: 10 },
+        end: { new_line: 15 },
+      },
+    })).toBe("src/foo.ts:10-15");
+  });
+
+  it("falls back to old_path:old_line for deletions", () => {
+    expect(diffNoteLocation({
+      old_path: "gone.ts",
+      old_line: 7,
+    })).toBe("gone.ts:7");
   });
 });
 
@@ -198,6 +227,29 @@ describe("decidePreflight", () => {
       expect(decision.message).toContain("please go deeper on auth");
     }
   });
+
+  it("puts up to 50 user notes in the prompt, with diff locations", () => {
+    const notes: MrNote[] = Array.from({ length: 51 }, (_, i) => ({
+      id: i + 1,
+      body: `note-${i + 1}`,
+      createdAt: "2026-01-02T10:00:00Z",
+      author: "alice",
+    }));
+    notes[0] = {
+      id: 1,
+      body: "rename this helper",
+      createdAt: "2026-01-02T10:00:00Z",
+      author: "alice",
+      location: "src/foo.ts:42",
+    };
+    const decision = decidePreflight({ ...base, notes });
+    expect(decision.skip).toBe(false);
+    if (decision.skip) return;
+    expect(decision.message).toContain("note-50");
+    expect(decision.message).not.toContain("note-51");
+    expect(decision.message).toContain("src/foo.ts:42");
+    expect(decision.message).toContain("rename this helper");
+  });
 });
 
 describe("gatherPreflightFromGitLab", () => {
@@ -208,6 +260,9 @@ describe("gatherPreflightFromGitLab", () => {
       const url = String(input);
       paths.push(url);
       if (url.includes("/resource_label_events")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/discussions")) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
       if (url.includes("/notes")) {
@@ -244,6 +299,83 @@ describe("gatherPreflightFromGitLab", () => {
       expect(paths.some((p) => p.includes("/jobs"))).toBe(false);
       expect(paths.some((p) => p.includes("/trace"))).toBe(false);
       expect(paths).toHaveLength(4);
+    } finally {
+      globalThis.fetch = prev;
+    }
+  });
+
+  it("loads discussion threads with diff locations into the prompt", async () => {
+    const paths: string[] = [];
+    const prev = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      paths.push(url);
+      if (url.includes("/resource_label_events")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/discussions")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "d1",
+              notes: [
+                {
+                  id: 1128,
+                  type: "DiffNote",
+                  body: "rename this helper",
+                  system: false,
+                  created_at: "2026-03-04T09:17:22.520Z",
+                  author: { username: "alice" },
+                  position: {
+                    old_path: "src/foo.ts",
+                    new_path: "src/foo.ts",
+                    old_line: 42,
+                    new_line: 42,
+                  },
+                },
+              ],
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/notes")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/commits")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/merge_requests/3")) {
+        return new Response(
+          JSON.stringify({
+            title: "feat: helpers",
+            labels: ["kit::task"],
+            description: "",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("unexpected", { status: 500 });
+    }) as typeof fetch;
+    try {
+      const decision = await gatherPreflightFromGitLab({
+        env: {
+          apiUrl: "https://gitlab.example/api/v4",
+          token: "tok",
+          projectId: "42",
+          mrIid: 3,
+        },
+        role: "developer",
+        baseMessage: "Address review comments.",
+      });
+      expect(decision.skip).toBe(false);
+      expect(paths.some((p) =>
+        p.includes("/discussions") && p.includes("per_page=100")
+      )).toBe(true);
+      if (!decision.skip) {
+        expect(decision.message).toContain("rename this helper");
+        expect(decision.message).toContain("src/foo.ts:42");
+      }
     } finally {
       globalThis.fetch = prev;
     }

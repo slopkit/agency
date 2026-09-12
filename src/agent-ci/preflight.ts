@@ -25,6 +25,8 @@ export type MrNote = {
   createdAt: string;
   author?: string;
   system?: boolean;
+  /** Diff location like `src/foo.ts:42` when this is a review comment. */
+  location?: string;
 };
 
 export type MrCommit = {
@@ -50,6 +52,44 @@ export type PreflightDecision =
 
 const BOT_USERNAME =
   /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i;
+
+const MR_NOTES_PROMPT_MAX = 50;
+const MR_DISCUSSIONS_PER_PAGE = 100;
+
+type GitLabNotePosition = {
+  new_path?: string | null;
+  old_path?: string | null;
+  new_line?: number | null;
+  old_line?: number | null;
+  line_range?: {
+    start?: { new_line?: number | null; old_line?: number | null };
+    end?: { new_line?: number | null; old_line?: number | null };
+  };
+};
+
+function lineFromRange(
+  side?: { new_line?: number | null; old_line?: number | null },
+): number | undefined {
+  const n = side?.new_line ?? side?.old_line;
+  return n == null ? undefined : n;
+}
+
+/** `path:line` or `path:start-end` for a DiffNote position. */
+export function diffNoteLocation(
+  position?: GitLabNotePosition | null,
+): string | undefined {
+  if (!position) return undefined;
+  const path = position.new_path || position.old_path;
+  if (!path) return undefined;
+  const rangeStart = lineFromRange(position.line_range?.start);
+  const rangeEnd = lineFromRange(position.line_range?.end);
+  const line = position.new_line ?? position.old_line ?? rangeStart;
+  if (rangeStart != null && rangeEnd != null && rangeStart !== rangeEnd) {
+    return `${path}:${rangeStart}-${rangeEnd}`;
+  }
+  if (line != null) return `${path}:${line}`;
+  return path;
+}
 
 export function kitRoleUsername(role: string): string {
   return `kit-${role}`;
@@ -204,12 +244,13 @@ export function buildAgentMessage(args: {
 
   const userNotes = args.notes
     .filter((n) => !n.system && (n.body || "").trim())
-    .slice(0, 8);
+    .slice(0, MR_NOTES_PROMPT_MAX);
   if (userNotes.length) {
     lines.push("", "### Recent MR notes");
     for (const n of userNotes) {
+      const loc = n.location ? ` ${n.location}` : "";
       lines.push(
-        `- ${n.createdAt} @${n.author || "unknown"}: ${
+        `- ${n.createdAt} @${n.author || "unknown"}${loc}: ${
           truncate(n.body.trim(), 400)
         }`,
       );
@@ -311,25 +352,36 @@ export async function fetchMrSnapshot(env: GitLabFetchEnv): Promise<MrSnapshot> 
 export async function fetchMrNotes(env: GitLabFetchEnv): Promise<MrNote[]> {
   const raw = await apiJson<
     Array<{
-      id: number;
-      body: string;
-      created_at: string;
-      system?: boolean;
-      author?: { username?: string };
+      notes?: Array<{
+        id: number;
+        body: string;
+        created_at: string;
+        system?: boolean;
+        author?: { username?: string };
+        position?: GitLabNotePosition | null;
+      }>;
     }>
   >(
     env,
     `/projects/${
       encodeURIComponent(env.projectId)
-    }/merge_requests/${env.mrIid}/notes?sort=desc&per_page=15`,
+    }/merge_requests/${env.mrIid}/discussions?per_page=${MR_DISCUSSIONS_PER_PAGE}`,
   );
-  return raw.map((n) => ({
-    id: n.id,
-    body: n.body || "",
-    createdAt: n.created_at,
-    author: n.author?.username,
-    system: n.system,
-  }));
+  const notes: MrNote[] = [];
+  for (const discussion of raw) {
+    for (const n of discussion.notes ?? []) {
+      notes.push({
+        id: n.id,
+        body: n.body || "",
+        createdAt: n.created_at,
+        author: n.author?.username,
+        system: n.system,
+        location: diffNoteLocation(n.position),
+      });
+    }
+  }
+  notes.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return notes;
 }
 
 export async function fetchMrCommits(env: GitLabFetchEnv): Promise<MrCommit[]> {

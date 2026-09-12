@@ -1,4 +1,4 @@
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import type { AgentRole } from "../gitlab/labels.ts";
@@ -151,16 +151,17 @@ export async function ensureMemoryRepo(opts: {
   const cloneUrl = oauthCloneUrl(project.httpUrlToRepo, opts.cfg.token);
 
   if (!(await pathExists(join(dir, ".git")))) {
-    await mkdir(dir, { recursive: true });
+    // Leftovers from a failed clone, or a non-git dump, make git clone refuse.
+    await rm(dir, { recursive: true, force: true });
     const parent = join(dir, "..");
     const name = dir.split(/[/\\]/).pop() || ".kit-memory";
-    // Clone into dir: remove empty dir first if needed, or clone to path
     const clone = await runGit(
       ["clone", "--branch", branch, cloneUrl, name],
       parent,
     );
     if (clone.code !== 0) {
-      // Fresh project may lack branch; try default clone
+      // Fresh project may lack the named branch; drop a partial dest and retry.
+      await rm(dir, { recursive: true, force: true });
       const retry = await runGit(["clone", cloneUrl, name], parent);
       if (retry.code !== 0) {
         throw new Error(

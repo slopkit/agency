@@ -77,6 +77,79 @@ describe("ensureMemoryRepo", () => {
     expect(repo.project.id).toBe(11);
     expect(calls.some((a) => a[0] === "clone")).toBe(true);
   });
+
+  it("clones when .kit-memory exists but is not a git checkout", async () => {
+    const { mkdtemp, mkdir, readdir, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const root = await mkdtemp(join(tmpdir(), "kit-mem-stale-"));
+    const dest = join(root, ".kit-memory");
+    await mkdir(dest);
+    await writeFile(join(dest, "stale.txt"), "leftover\n");
+
+    const calls: string[][] = [];
+    const runGit: RunGit = async (args, cwd) => {
+      calls.push(args);
+      if (args[0] === "clone") {
+        const name = args[args.length - 1];
+        const cloneDest = join(cwd, name);
+        try {
+          const files = await readdir(cloneDest);
+          if (files.length > 0) {
+            return {
+              code: 1,
+              stdout: "",
+              stderr:
+                `fatal: destination path '${name}' already exists and is not an empty directory.\n`,
+            };
+          }
+        } catch {
+          // dest missing — clone would create it
+        }
+        await mkdir(join(cloneDest, ".git"), { recursive: true });
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/projects/") && (!init || !init.method || init.method === "GET")) {
+        return new Response("{}", { status: 404 });
+      }
+      if (u.includes("/namespaces")) {
+        return new Response(
+          JSON.stringify([
+            { id: 3, path: "dev-agency", full_path: "dev-agency" },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith("/projects") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            id: 11,
+            path_with_namespace: "dev-agency/kit-memory",
+            http_url_to_repo:
+              "https://gitlab.example/dev-agency/kit-memory.git",
+            default_branch: "main",
+          }),
+          { status: 201 },
+        );
+      }
+      return new Response("bad", { status: 500 });
+    });
+
+    const repo = await ensureMemoryRepo({
+      cfg,
+      role: "developer",
+      projectRoot: root,
+      fetchFn: fetchFn as typeof fetch,
+      runGit,
+    });
+
+    expect(repo.project.id).toBe(11);
+    expect(calls.some((a) => a[0] === "clone")).toBe(true);
+  });
 });
 
 describe("commitAndPush", () => {
