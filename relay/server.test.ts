@@ -614,7 +614,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(created[0]?.work?.prompt).toContain(".kit-split-epic-mr-9");
   });
 
-  it("on merge without spec/epic wipes only", async () => {
+  it("on merge without spec/epic wipes then starts the documenter", async () => {
     const { created, listCalls, getByName } = await postHook({
       object_kind: "merge_request",
       project,
@@ -622,12 +622,105 @@ describe("createRelayHandler — Rig dispatch", () => {
         action: "merge",
         id: 2003,
         iid: 10,
+        title: "Lower timeout",
         labels: [{ title: "kit::task" }],
+      },
+    });
+    expect(listCalls).toBe(1);
+    expect(getByName).toEqual(["agency-42-10-documenter"]);
+    expect(created).toHaveLength(1);
+    expect(created[0]?.name).toBe("agency-42-10-documenter");
+    expect(created[0]?.work?.prompt).toContain("persona-documenter");
+    expect(created[0]?.work?.prompt).toContain("!10");
+    expect(created[0]?.work?.event).toEqual(
+      expect.objectContaining({
+        role: "documenter",
+        mode: "document",
+        conversationId: "kit-mr-2003-documenter-document",
+      }),
+    );
+  });
+
+  it("on kit::docs merge wipes only", async () => {
+    const { created, listCalls, getByName } = await postHook({
+      object_kind: "merge_request",
+      project,
+      object_attributes: {
+        action: "merge",
+        id: 2010,
+        iid: 20,
+        labels: [{ title: "kit::docs" }, { title: "status::approved" }],
       },
     });
     expect(created).toEqual([]);
     expect(getByName).toEqual([]);
     expect(listCalls).toBe(1);
+  });
+
+  it("posts a documenter failure note when create/prompt fails", async () => {
+    const postMrNote = vi.fn(async () => undefined);
+    const mock = mockRuntimeClient();
+    mock.client.create = async () => {
+      throw new Error("Flue service ready timeout");
+    };
+    const handler = createRelayHandler(
+      {
+        GITLAB_TOKEN: "test-token",
+        GITLAB_HOST: "gitlab.example",
+        RIG_RUNTIME_URL: "https://rig.example",
+        RIG_RUNTIME_TOKEN: "rig-token",
+      },
+      {
+        client: mock.client,
+        preflight: async (work) => ({
+          skip: false,
+          message: work.message,
+          priorSuccessAt: null,
+        }),
+        resolveClone: async () => ({
+          cloneUrl: "https://gitlab.example/g/p.git",
+          branch: "main",
+        }),
+        fetchPreviousNoteAuthor: async () => null,
+        postMrNote,
+      },
+    );
+    const { req, res, done } = mockReqRes({
+      object_kind: "merge_request",
+      project,
+      object_attributes: {
+        action: "merge",
+        id: 2011,
+        iid: 21,
+        title: "feat",
+        labels: [{ title: "kit::task" }],
+      },
+    });
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(204);
+    expect(postMrNote).toHaveBeenCalledWith({
+      projectId: "42",
+      mrIid: 21,
+      body: "Documenter run failed: Flue service ready timeout",
+    });
+  });
+
+  it("on merged MR notes ignores leftover kit/status and wakes mentions", async () => {
+    const { created } = await postHook({
+      object_kind: "note",
+      user: { username: "alice" },
+      project,
+      object_attributes: { id: 88, note: "@kit-documenter revert" },
+      merge_request: {
+        id: 2003,
+        iid: 10,
+        state: "merged",
+        labels: ["kit::task", "status::deploy-approved"],
+      },
+    });
+    expect(created.map((c) => c.name)).toEqual(["agency-42-10-documenter"]);
+    expect(created[0]?.work?.prompt).toContain("@kit-documenter revert");
   });
 
   it("on MR close wipes sessions", async () => {

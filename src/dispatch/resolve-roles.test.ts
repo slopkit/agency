@@ -84,4 +84,22 @@ describe("resolveDispatchRoles", () => {
       }),
     ).toEqual(["developer"]);
   });
+
+  it("ignores leftover kit/status on merged MRs", () => {
+    expect(
+      resolveDispatchRoles({
+        labels: [KIT.task, STATUS.deployApproved],
+        noteBody: "@kit-documenter revert",
+        ignoreStateRole: true,
+      }),
+    ).toEqual(["documenter"]);
+  });
+
+  it("maps kit::docs approved without preview to documenter", () => {
+    expect(
+      resolveDispatchRoles({
+        labels: [KIT.docs, STATUS.approved],
+      }),
+    ).toEqual(["documenter"]);
+  });
 });

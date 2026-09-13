@@ -36,7 +36,7 @@ Optional: deploy `relay/` to forward GitLab webhooks into `kit:sync-webhook`.
 
 ## Agents
 
-Scaffolder → Planner → Developer → Reviewer → Tester. Status is a state machine;
+Scaffolder → Planner → Developer → Reviewer → Tester → Documenter. Status is a state machine;
 `mr_set_status` applies labels plus draft/review side effects. See `AGENTS.md`.
 
 ## Layout

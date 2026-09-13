@@ -13,6 +13,7 @@
     "./agents/developer": "./src/agents/developer.ts",
     "./agents/reviewer": "./src/agents/reviewer.ts",
     "./agents/tester": "./src/agents/tester.ts",
+    "./agents/documenter": "./src/agents/documenter.ts",
     "./agents/identities": "./src/agents/identities.ts",
     "./runtime": "./src/agents/shared.ts",
     "./tools": "./src/tools/create-tools.ts",

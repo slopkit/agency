@@ -34,6 +34,16 @@ describe("flueConversationId", () => {
     ).toBe("kit-mr-8444-scaffolder-epic-split");
   });
 
+  it("uses a distinct document suffix under the same MR+role", () => {
+    expect(
+      flueConversationId({
+        mrId: 8444,
+        role: "documenter",
+        mode: "document",
+      }),
+    ).toBe("kit-mr-8444-documenter-document");
+  });
+
   it("rejects non-positive MR ids", () => {
     expect(() => flueConversationId({ mrId: 0, role: "scaffolder" })).toThrow(
       /mrId/,

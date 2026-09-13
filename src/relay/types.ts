@@ -1,4 +1,4 @@
-export type JobMode = "agent" | "split" | "epic-split" | "wipe";
+export type JobMode = "agent" | "split" | "epic-split" | "wipe" | "document";
 
 export type AgentWork = {
   projectId: string;

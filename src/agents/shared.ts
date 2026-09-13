@@ -32,9 +32,9 @@ export type KitAgentInitialData = v.InferOutput<
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
 - Work under \`.slopkit/\` (specs, plans, notes). Keep GitLab issues/MRs in sync via tools and sync jobs.
-- Do not run unrestricted \`glab\` / GitLab CLI for mutations. Use mounted tools only (especially \`mr_set_status\` and, for the developer merge step, \`mr_merge\`).
-- To put file changes on the MR branch, call \`git_push_branch\` with \`commitMessage\` + \`paths\` only — **omit \`branch\`**. The tool resolves the MR source branch (checkout is often detached HEAD; do not run bash/git/curl to discover the branch name).
-- After \`status::deploy-approved\`, the developer merges with \`mr_merge\` when the latest pipeline is green, or when there is no pipeline. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.
+- Do not run unrestricted \`glab\` / GitLab CLI for mutations. Use mounted tools only (especially \`mr_set_status\` and, when merging, \`mr_merge\`).
+- To put file changes on the **current MR** branch, call \`git_push_branch\` with \`commitMessage\` + \`paths\` and omit \`branch\` — the tool resolves that MR's source branch (checkout is often detached HEAD). After \`mr_open_draft\`, pass \`branch\` (the new docs/plan branch). Document mode checks out the default branch, not a docs branch.
+- After \`status::deploy-approved\`, merge with \`mr_merge\` when the latest pipeline is green, or when there is no pipeline. Documenter may also merge \`kit::docs\` from \`status::approved\` when \`kit::preview\` is absent. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.
 - Do not spend turns debating whether push is allowed.
 - Talk to the human with \`mr_comment\` (questions, summaries, asks). Do not stay silent when you need input.
 - Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.

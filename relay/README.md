@@ -25,7 +25,9 @@ note’s agent when that differs from state.
 | Issues / issue notes | Project pipeline for `kit:sync-webhook` |
 | MR notes / kit/status changes | Preflight, then create or prompt the role session |
 | `kit::spec` / `kit::epic` merge | Prompt the warm scaffolder session (`split` / `epic-split`); do not wipe |
-| MR close / task merge | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
+| Other default-branch merge | Wipe sessions, then create documenter (`document`) on the merged MR |
+| `kit::docs` merge | Wipe only |
+| MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
 | MR reopen | Cold-start marker for the next wake |
 
 If Rig is down, the acceptor returns 5xx so GitLab retries the webhook.

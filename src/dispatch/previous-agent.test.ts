@@ -8,6 +8,7 @@ describe("roleFromKitUsername", () => {
     expect(roleFromKitUsername("kit-developer")).toBe("developer");
     expect(roleFromKitUsername("kit-reviewer")).toBe("reviewer");
     expect(roleFromKitUsername("kit-tester")).toBe("tester");
+    expect(roleFromKitUsername("kit-documenter")).toBe("documenter");
   });
 
   it("is case-insensitive on username", () => {

@@ -14,5 +14,6 @@ export function flueConversationId(opts: {
   const base = `kit-mr-${opts.mrId}-${opts.role}`;
   if (opts.mode === "split") return `${base}-split`;
   if (opts.mode === "epic-split") return `${base}-epic-split`;
+  if (opts.mode === "document") return `${base}-document`;
   return base;
 }

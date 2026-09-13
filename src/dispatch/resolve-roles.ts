@@ -7,6 +7,8 @@ export type ResolveDispatchRolesOpts = {
   labels: string[];
   noteBody?: string;
   previousNoteAuthor?: string | null;
+  /** Merged/closed MRs: mentions + previous kit author only. */
+  ignoreStateRole?: boolean;
 };
 
 /**
@@ -25,7 +27,9 @@ export function resolveDispatchRoles(
     roles.push(role);
   };
 
-  push(roleFromLabels(opts.labels));
+  if (!opts.ignoreStateRole) {
+    push(roleFromLabels(opts.labels));
+  }
 
   if (opts.noteBody !== undefined) {
     for (const role of parseKitMentions(opts.noteBody)) {

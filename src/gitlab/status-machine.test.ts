@@ -39,6 +39,15 @@ describe("status machine", () => {
     expect(next).toContain(STATUS.readyForReview);
   });
 
+  it("lets documenter return from changes-requested to ready-for-review", () => {
+    expect(
+      canTransition("documenter", STATUS.changesRequested, STATUS.readyForReview),
+    ).toBe(true);
+    expect(
+      canTransition("documenter", STATUS.changesRequested, STATUS.inProgress),
+    ).toBe(false);
+  });
+
   it("denies any agent leaving blocked", () => {
     for (
       const role of [
@@ -47,6 +56,7 @@ describe("status machine", () => {
         "developer",
         "reviewer",
         "tester",
+        "documenter",
       ] as const
     ) {
       expect(canTransition(role, STATUS.blocked, STATUS.inProgress)).toBe(

@@ -34,6 +34,12 @@ describe("parseKitMentions", () => {
     expect(parseKitMentions("@kit-debugger @alice @kit-nope")).toEqual([]);
   });
 
+  it("finds @kit-documenter", () => {
+    expect(parseKitMentions("please revert @kit-documenter")).toEqual([
+      "documenter",
+    ]);
+  });
+
   it("returns empty for empty or mention-free body", () => {
     expect(parseKitMentions("")).toEqual([]);
     expect(parseKitMentions("no agents here")).toEqual([]);

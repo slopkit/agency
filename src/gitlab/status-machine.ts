@@ -70,7 +70,7 @@ const baseTransitions: StatusTransition[] = [
   {
     from: STATUS.changesRequested,
     to: STATUS.readyForReview,
-    roles: ["developer"],
+    roles: ["developer", "documenter"],
     sideEffects: ["undraft"],
   },
   {

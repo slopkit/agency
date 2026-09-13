@@ -67,13 +67,14 @@ prompts named Rig sessions. Flue runs inside those sessions.
 | Developer | Implement on the plan MR; ready-for-review; merge after tester deploy-approve when CI is green |
 | Reviewer | Request changes or approve |
 | Tester | Preview verify; request fixes or deploy-approve |
+| Documenter | After default-branch merge (except spec/epic/docs): inventory docs, write or skip, always comment on the source MR; merge `kit::docs` after review |
 
 Dispatch comes from MR **kit/status** labels, optional `@kit-*` mentions, and the previous note's
 agent when that differs. No `next::` labels.
 
 **Staged split on merge:** `kit::spec` merge → scaffolder `split` (epics, or one task if tiny).
 `kit::epic` merge → scaffolder `epic-split` (tasks for that epic). Then planners/developers on the
-task MRs.
+task MRs. Other default-branch merges wipe implementation sessions and start the documenter.
 
 Status is a **state machine**. Agents call **`mr_set_status` only** (role-scoped). That one call also undrafts / GitLab-approves / requests-changes as side effects. Do not use raw `glab` for mutations.
 
@@ -113,7 +114,7 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 ## Learned Workspace Facts
 
 - This project lives under the SlopKit group (`slopkit/agency`, public); child customization root is `.slopkit/`; public site lives in `slopkit/agency-website` (`agency.slopkit.dev`); `slopkit/kit-memory` is the group wiki store and does not get agentic CI
-- Agentic runtime is Node + warm Flue on **Rig** named sessions (`agency-{projectId}-{mrIid}-{role}`, image `repo.slopkit.dev/agency-<role>:latest`); **kit-relay** accepts webhooks and calls `@slopkit/runtime-client`; tester additionally stacks `kit.kitLayers.agent-browser` (`AGENT_BROWSER_ALLOWED_DOMAINS`); plans/labels/MR shapes follow Flue primitives (skills/tools/AGENTS.md) rather than a straight OpenCode port
+- Agentic runtime is Node + warm Flue on **Rig** named sessions (`agency-{projectId}-{mrIid}-{role}`, image `repo.slopkit.dev/agency-<role>:latest`); **kit-relay** accepts webhooks and calls `@slopkit/runtime-client`; tester additionally stacks `kit.kitLayers.agent-browser` (`AGENT_BROWSER_ALLOWED_DOMAINS`); documenter stacks `persona-documenter` (pinned slopkit/skills write-tech); plans/labels/MR shapes follow Flue primitives (skills/tools/AGENTS.md) rather than a straight OpenCode port
 - Local Node 26 comes from devenv (`devenv.nix` / `devenv shell`), which also exposes the same `rig/latest` CLI as CI. Package and integration CI jobs pin to the discworld nix shell runner for faster execution; default-branch integration needs `deploy:kit-relay` and both share `resource_group: kit-relay`; tests wait until `/health` reports `ok <CI_COMMIT_SHA>` (not just deploy job exit) so an old Ready pod is not used. Integration tests must wait for real `kit-*` agent work (webhook → Rig → notes, split MRs, status) rather than flipping statuses or opening split MRs themselves; test-* cleanup stays in `slopkit/dev-agency` (`CLEANUP_GROUP`; namespace resolve is exact path only) — archive leftover test projects, then permanently delete archived ones older than 3 days. Agency always installs `@slopkit/runtime-client@latest` and downloads `rig/latest`; `publish-agents` runs `nix flake update kit` against `slopkit/rig?ref=main`.
 - Kit-relay `GET /` is an ephemeral dashboard (sessions → Rig links, recent events, teed `relay:` logs); `GET /health` stays plain text for probes; state clears on pod restart.
 - Flue session/state persists in Postgres (db-operator / kubenix `slopkit-agency`); discworld reaches it via system `kubectl-postgres-tunnel` on `127.0.0.1:5432`; in-cluster Rig must use the cluster Postgres service (do not point it at the tunnel URL); do not expose Postgres on the LAN

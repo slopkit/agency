@@ -16,6 +16,8 @@ export const KIT = {
   spec: "kit::spec",
   epic: "kit::epic",
   task: "kit::task",
+  docs: "kit::docs",
+  preview: "kit::preview",
 } as const;
 
 export type AgentRole =
@@ -23,7 +25,8 @@ export type AgentRole =
   | "planner"
   | "developer"
   | "reviewer"
-  | "tester";
+  | "tester"
+  | "documenter";
 
 export const ALL_AGENT_ROLES: readonly AgentRole[] = [
   "scaffolder",
@@ -31,6 +34,7 @@ export const ALL_AGENT_ROLES: readonly AgentRole[] = [
   "developer",
   "reviewer",
   "tester",
+  "documenter",
 ] as const;
 
 const STATUS_VALUES = new Set<string>(Object.values(STATUS));

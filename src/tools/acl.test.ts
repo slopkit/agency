@@ -31,8 +31,18 @@ describe("ACL", () => {
     expect(isToolAllowed("planner", "git.pushBranch")).toBe(true);
   });
 
-  it("gives only the developer mr.merge", () => {
+  it("gives documenter comment, status, openDraft, push, and merge", () => {
+    expect(isToolAllowed("documenter", "mr.comment")).toBe(true);
+    expect(isToolAllowed("documenter", "mr.setStatus")).toBe(true);
+    expect(isToolAllowed("documenter", "mr.openDraft")).toBe(true);
+    expect(isToolAllowed("documenter", "git.pushBranch")).toBe(true);
+    expect(isToolAllowed("documenter", "mr.merge")).toBe(true);
+    expect(isToolAllowed("documenter", "spec.splitToPlans")).toBe(false);
+  });
+
+  it("gives developer and documenter mr.merge", () => {
     expect(isToolAllowed("developer", "mr.merge")).toBe(true);
+    expect(isToolAllowed("documenter", "mr.merge")).toBe(true);
     expect(isToolAllowed("tester", "mr.merge")).toBe(false);
     expect(isToolAllowed("reviewer", "mr.merge")).toBe(false);
     expect(isToolAllowed("planner", "mr.merge")).toBe(false);
@@ -46,6 +56,7 @@ describe("ACL", () => {
         "developer",
         "reviewer",
         "tester",
+        "documenter",
       ] as const
     ) {
       expect(isToolAllowed(role, "memory.read")).toBe(true);
@@ -101,6 +112,17 @@ describe("createSetStatusTool", () => {
       to: STATUS.readyForReview,
       sideEffects: ["undraft"],
     });
+  });
+
+  it("createToolsForRole(documenter) mounts comment, openDraft, push, merge", () => {
+    const tools = createToolsForRole("documenter", mockCtx({ role: "documenter" }));
+    const names = tools.map((t) => (t as { name: string }).name);
+    expect(names).toContain("mr_comment");
+    expect(names).toContain("mr_open_draft");
+    expect(names).toContain("git_push_branch");
+    expect(names).toContain("mr_merge");
+    expect(names).toContain("mr_set_status");
+    expect(names).not.toContain("spec_split_to_plans");
   });
 
   it("createToolsForRole(developer) has no separate undraft tool", () => {

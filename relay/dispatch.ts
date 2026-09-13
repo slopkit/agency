@@ -374,7 +374,10 @@ export async function resolveCloneFromEnv(
     throw new Error("GITLAB_TOKEN required to resolve MR clone URL");
   }
   const branch =
-    work.mode === "split" || work.mode === "epic-split" ? "target" : "source";
+    work.mode === "split" || work.mode === "epic-split" ||
+      work.mode === "document"
+      ? "target"
+      : "source";
   return resolveJobClone({
     projectId: work.projectId,
     mrIid: work.mrIid,

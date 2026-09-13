@@ -25,12 +25,17 @@
         self = ./layers/fetched-skills;
       };
 
+      personaDocumenter = (import ./layers/persona-documenter/flake.nix).outputs {
+        self = ./layers/persona-documenter;
+      };
+
       roles = {
         scaffolder = "Agency scaffolder: size specs, split to epics or one tiny task.";
         planner = "Agency planner: deepen draft epic and task plans.";
         developer = "Agency developer: implement on the plan MR.";
         reviewer = "Agency reviewer: request changes or approve.";
         tester = "Agency tester: preview verify, request fixes, or deploy-approve.";
+        documenter = "Agency documenter: inventory docs after merge, write or skip, one source-MR note.";
       };
 
       agentOut = role: (import (./agents + "/${role}/flake.nix")).outputs {
@@ -42,12 +47,14 @@
         inherit (kit.kitLayers) base flue git unslop chromium agent-browser;
         inherit (agencyLayer.kitLayers) agency;
         inherit (fetchedSkills.kitLayers) superpowers osmani-browser osmani-security;
+        inherit (personaDocumenter.kitLayers) persona-documenter;
       };
 
       kitLayerMeta = {
         inherit (kit.kitLayerMeta) base flue git unslop chromium agent-browser;
         inherit (agencyLayer.kitLayerMeta) agency;
         inherit (fetchedSkills.kitLayerMeta) superpowers osmani-browser osmani-security;
+        inherit (personaDocumenter.kitLayerMeta) persona-documenter;
       };
 
       kitCatalogFor = system:
@@ -120,6 +127,7 @@
           tester = self.packages.${system}.agents-agency-tester;
           developer = self.packages.${system}.agents-agency-developer;
           reviewer = self.packages.${system}.agents-agency-reviewer;
+          documenter = self.packages.${system}.agents-agency-documenter;
         in
         {
           agency-fetched-skills = pkgs.runCommand "check-agency-fetched-skills"
@@ -180,6 +188,26 @@
               grep -q 'FLUE_DATABASE_URL' "$tester/secrets/agency.secretspec.toml"
               test -x "$(jq -r .path "$tester/runtime.json")/agent-browser"
               test -x "$(jq -r .path "$tester/runtime.json")/chromium"
+              touch "$out"
+            '';
+          agency-documenter-write-tech = pkgs.runCommand "check-agency-documenter-write-tech"
+            {
+              inherit documenter developer;
+              nativeBuildInputs = [ pkgs.jq ];
+            }
+            ''
+              set -euo pipefail
+              jq -e '.stack | index("persona-documenter")' "$documenter/stack.json" >/dev/null
+              jq -e '.stack | index("persona-documenter") | not' "$developer/stack.json" >/dev/null
+              for skill in write-tech-core write-tech-readme write-tech-getting-started \
+                write-tech-how-to write-tech-reference write-tech-pr-description \
+                write-tech-commit-message; do
+                [ -f "$documenter/skills/$skill/SKILL.md" ]
+                test ! -e "$developer/skills/$skill/SKILL.md"
+              done
+              grep -q 'write-tech-core' "$documenter/skills/write-tech-core/SKILL.md"
+              test ! -e "$documenter/skills/write-tech-blog-post/SKILL.md"
+              grep -q 'kit:layer:persona-documenter' "$documenter/AGENTS.md"
               touch "$out"
             '';
         }

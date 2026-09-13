@@ -9,6 +9,7 @@ import {
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
+import { buildDocumentModeMessage } from "../src/relay/document-message.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import { runPushSync } from "../src/sync/run-push.ts";
@@ -53,6 +54,11 @@ export type RelayDeps = {
   syncPushFromRef?: (opts: {
     projectId: string;
     sha: string;
+  }) => Promise<void>;
+  postMrNote?: (opts: {
+    projectId: string;
+    mrIid: number;
+    body: string;
   }) => Promise<void>;
 };
 
@@ -398,6 +404,25 @@ async function defaultSyncPushFromRef(
   );
 }
 
+async function defaultPostDocumenterNote(
+  opts: { projectId: string; mrIid: number; body: string },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const token = (env.KIT_TOKEN_DOCUMENTER || gitlabToken(env)).trim();
+  if (!token) {
+    console.error(
+      `relay: documenter failure note skipped project=${opts.projectId} mr=!${opts.mrIid} (no token)`,
+    );
+    return;
+  }
+  const gitlab = createGitLabClient({
+    apiUrl: gitlabApiUrl(env),
+    projectId: opts.projectId,
+    token,
+  });
+  await gitlab.createMrNote(opts.mrIid, opts.body);
+}
+
 async function defaultPreflight(
   work: AgentWork,
   env: NodeJS.ProcessEnv,
@@ -617,6 +642,8 @@ export function createRelayHandler(
           dispatchDeps,
           fetchPrevNote,
           markColdStart,
+          postMrNote: deps.postMrNote ??
+            ((opts) => defaultPostDocumenterNote(opts, env)),
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -666,6 +693,11 @@ async function handleAgentWebhook(
     dispatchDeps: DispatchDeps | null;
     fetchPrevNote: FetchPreviousNoteAuthorFn;
     markColdStart: MarkColdStartHintFn;
+    postMrNote?: (opts: {
+      projectId: string;
+      mrIid: number;
+      body: string;
+    }) => Promise<void>;
   },
 ): Promise<AgentHandleResult> {
   const kind = event.object_kind;
@@ -714,6 +746,8 @@ async function handleAgentWebhook(
       labels,
       noteBody,
       previousNoteAuthor,
+      ignoreStateRole: String(mr.state ?? "") === "merged" ||
+        String(mr.state ?? "") === "closed",
     });
     console.log(
       `relay: note project=${ctx.projectId} mr=!${mrIid} ` +
@@ -824,6 +858,17 @@ async function handleAgentWebhook(
           reason: "mr_merged_epic",
         });
         n += 1;
+      } else if (labels.includes("kit::docs")) {
+        await run(wipeWork({
+          projectId: ctx.projectId,
+          mrIid,
+          mrId,
+          reason: "mr_merged",
+        }));
+        n += 1;
+        console.log(
+          `relay: mr merge wipe-only kit::docs project=${ctx.projectId} mr=!${mrIid}`,
+        );
       } else {
         await run(wipeWork({
           projectId: ctx.projectId,
@@ -833,8 +878,36 @@ async function handleAgentWebhook(
         }));
         n += 1;
         console.log(
-          `relay: mr merge wipe-only (no kit::spec/epic) project=${ctx.projectId} mr=!${mrIid}`,
+          `relay: mr merge wipe then documenter project=${ctx.projectId} mr=!${mrIid}`,
         );
+        try {
+          await run({
+            projectId: ctx.projectId,
+            mrIid,
+            mrId,
+            role: "documenter",
+            mode: "document",
+            message: buildDocumentModeMessage({
+              mrIid,
+              title,
+              defaultBranch,
+            }),
+            reason: "mr_merged",
+          });
+          n += 1;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error(
+            `relay: documenter dispatch failed project=${ctx.projectId} mr=!${mrIid}: ${message}`,
+          );
+          if (ctx.postMrNote) {
+            await ctx.postMrNote({
+              projectId: ctx.projectId,
+              mrIid,
+              body: `Documenter run failed: ${message}`,
+            });
+          }
+        }
       }
       return { dispatched: n };
     }

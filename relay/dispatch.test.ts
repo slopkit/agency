@@ -378,6 +378,36 @@ describe("resolveCloneFromEnv", () => {
     }
   });
 
+  it("clones target_branch for document mode after merge", async () => {
+    const fetchFn = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/merge_requests/")) {
+        return new Response(
+          JSON.stringify({
+            source_branch: "plan/timeout",
+            target_branch: "main",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({ http_url_to_repo: "https://gitlab.example/g/p.git" }),
+        { status: 200 },
+      );
+    });
+    const prev = globalThis.fetch;
+    globalThis.fetch = fetchFn as typeof fetch;
+    try {
+      const result = await resolveCloneFromEnv(
+        { ...work, mode: "document", role: "documenter" },
+        { GITLAB_TOKEN: "tok", GITLAB_HOST: "gitlab.example" },
+      );
+      expect(result.branch).toBe("main");
+    } finally {
+      globalThis.fetch = prev;
+    }
+  });
+
   it("clones source_branch for normal agent mode", async () => {
     const fetchFn = vi.fn(async (url: string) => {
       const u = String(url);

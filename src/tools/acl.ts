@@ -27,6 +27,14 @@ const ALLOWED: Record<AgentRole, readonly ToolName[]> = {
   ],
   reviewer: ["mr.comment", "mr.setStatus", ...MEMORY_TOOLS],
   tester: ["mr.comment", "mr.setStatus", ...MEMORY_TOOLS],
+  documenter: [
+    "mr.comment",
+    "mr.setStatus",
+    "mr.openDraft",
+    "git.pushBranch",
+    "mr.merge",
+    ...MEMORY_TOOLS,
+  ],
 };
 
 export function isToolAllowed(role: AgentRole, tool: ToolName): boolean {

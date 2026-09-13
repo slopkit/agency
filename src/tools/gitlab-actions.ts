@@ -159,53 +159,87 @@ export function createOpenDraftTool(ctx: ToolContext) {
   return defineTool({
     name: "mr_open_draft",
     description:
-      "Create a draft merge request for an epic or task plan (kit::epic / kit::task + status::draft). Commits the plan file onto a new branch via the GitLab API if needed. Mode=split: open epic MRs (or one tiny task MR) — not epic+tasks together. Mode=epic-split: open task MRs only under the merged epic.",
+      "Create a merge request. Epic/task plans: draft kit::epic / kit::task. Docs: kit::docs + status::ready-for-review (undraft), optional kit::preview. Commits files onto a new branch via the GitLab API.",
     input: v.object({
-      kind: v.picklist(["epic", "task"]),
+      kind: v.picklist(["epic", "task", "docs"]),
       slug: v.string(),
       title: v.string(),
-      planPath: v.string(),
+      planPath: v.optional(v.string()),
+      paths: v.optional(v.array(v.string())),
       sourceBranch: v.optional(v.string()),
       description: v.optional(v.string()),
+      preview: v.optional(v.boolean()),
     }),
     async run({ data }) {
       const root = projectRoot();
       const branch = data.sourceBranch ||
         (data.kind === "epic"
           ? `plan/epic/${data.slug}`
+          : data.kind === "docs"
+          ? `docs/${data.slug}`
           : `plan/${data.slug}`);
       const defaultBranch = process.env.CI_DEFAULT_BRANCH || "main";
-      let content: string;
-      try {
-        content = await readFile(join(root, data.planPath), "utf8");
-      } catch {
-        throw new Error(`plan file not found: ${data.planPath}`);
+      const commitPaths = data.kind === "docs"
+        ? (data.paths ?? [])
+        : data.planPath
+        ? [data.planPath]
+        : [];
+      if (commitPaths.length === 0) {
+        throw new Error(
+          data.kind === "docs"
+            ? "docs MR needs paths"
+            : "plan file not found: (missing planPath)",
+        );
       }
 
       await ctx.gitlab.createBranch(branch, defaultBranch);
-      const existing = await ctx.gitlab.getFile(data.planPath, branch);
+      const actions: Array<{
+        action: "create" | "update";
+        filePath: string;
+        content: string;
+      }> = [];
+      for (const filePath of commitPaths) {
+        let content: string;
+        try {
+          content = await readFile(join(root, filePath), "utf8");
+        } catch {
+          throw new Error(`file not found: ${filePath}`);
+        }
+        const existing = await ctx.gitlab.getFile(filePath, branch);
+        actions.push({
+          action: existing ? "update" : "create",
+          filePath,
+          content,
+        });
+      }
       await ctx.gitlab.commitFiles({
         branch,
-        commitMessage: `plan: ${data.slug}`,
-        actions: [{
-          action: existing ? "update" : "create",
-          filePath: data.planPath,
-          content,
-        }],
+        commitMessage: data.kind === "docs"
+          ? `docs: ${data.slug}`
+          : `plan: ${data.slug}`,
+        actions,
       });
 
-      const labels = [
-        data.kind === "epic" ? KIT.epic : KIT.task,
-        STATUS.draft,
-      ];
+      const labels = data.kind === "docs"
+        ? [
+          KIT.docs,
+          STATUS.readyForReview,
+          ...(data.preview ? [KIT.preview] : []),
+        ]
+        : [
+          data.kind === "epic" ? KIT.epic : KIT.task,
+          STATUS.draft,
+        ];
       const mr = await ctx.gitlab.createMergeRequest({
         sourceBranch: branch,
         targetBranch: defaultBranch,
         title: data.title,
         description: data.description ||
-          `Plan: \`${data.planPath}\`\n\nOpened by SlopKit scaffolder.`,
+          (data.kind === "docs"
+            ? `Documentation follow-up.\n\nOpened by SlopKit documenter.`
+            : `Plan: \`${data.planPath}\`\n\nOpened by SlopKit scaffolder.`),
         labels,
-        draft: true,
+        draft: data.kind !== "docs",
       });
 
       return {
@@ -225,7 +259,7 @@ export function createPushBranchTool(ctx: ToolContext) {
   return defineTool({
     name: "git_push_branch",
     description:
-      "Commit local file changes and push them to this MR's source branch via the GitLab commits API (no raw git credentials). Omit `branch` — the tool resolves the MR source branch automatically. Detached HEAD in CI is normal; do not shell out to discover the branch.",
+      "Commit local file changes and push them to this MR's source branch via the GitLab commits API (no raw git credentials). Omit `branch` to resolve the MR source branch automatically. After `mr_open_draft`, pass `branch` (the docs/plan branch) — detached HEAD in document mode is the default branch, not the docs branch. Do not shell out to discover the branch.",
     input: v.object({
       commitMessage: v.string(),
       paths: v.array(v.string()),
@@ -292,6 +326,7 @@ export function createMergeTool(ctx: ToolContext) {
     name: "mr_merge",
     description:
       "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline. " +
+      "Documenter may also merge kit::docs from status::approved when kit::preview is absent. " +
       "If the pipeline failed, fix CI, push, and call again. " +
       "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
       "Do not use raw glab.",
@@ -304,7 +339,11 @@ export function createMergeTool(ctx: ToolContext) {
       }
       const labels = await ctx.getCurrentLabels();
       const status = parseMrStatus(labels);
-      if (status !== STATUS.deployApproved) {
+      const docsMerge = ctx.role === "documenter" &&
+        labels.includes(KIT.docs) &&
+        (status === STATUS.deployApproved ||
+          (status === STATUS.approved && !labels.includes(KIT.preview)));
+      if (!docsMerge && status !== STATUS.deployApproved) {
         return mergeToolOutput({
           merged: false,
           reason: "not_deploy_approved",

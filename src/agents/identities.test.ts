@@ -15,6 +15,7 @@ describe("AGENT_IDENTITIES", () => {
       "developer",
       "reviewer",
       "tester",
+      "documenter",
       "debugger",
     ]);
     expect(identityForRole("scaffolder")?.name).toBe("Richard (scaffolder)");
@@ -22,6 +23,14 @@ describe("AGENT_IDENTITIES", () => {
     expect(identityForRole("scaffolder")?.tokenVar).toBe("KIT_TOKEN_SCAFFOLDER");
     expect(identityForRole("scaffolder")?.avatar).toBe(
       "https://agency.slopkit.dev/avatars/richard.png",
+    );
+    expect(identityForRole("documenter")?.name).toBe("Barbara (documenter)");
+    expect(identityForRole("documenter")?.username).toBe("kit-documenter");
+    expect(identityForRole("documenter")?.tokenVar).toBe(
+      "KIT_TOKEN_DOCUMENTER",
+    );
+    expect(identityForRole("documenter")?.avatar).toBe(
+      "https://agency.slopkit.dev/avatars/barbara.png",
     );
   });
 });
@@ -55,6 +64,20 @@ describe("roleFromLabels", () => {
   it("maps deploy-approved to developer so they can merge or fix CI", () => {
     expect(roleFromLabels([KIT.task, STATUS.deployApproved])).toBe(
       "developer",
+    );
+  });
+
+  it("maps kit::docs review and merge to documenter except preview tester", () => {
+    expect(roleFromLabels([KIT.docs, STATUS.readyForReview])).toBe("reviewer");
+    expect(roleFromLabels([KIT.docs, STATUS.changesRequested])).toBe(
+      "documenter",
+    );
+    expect(roleFromLabels([KIT.docs, STATUS.approved])).toBe("documenter");
+    expect(roleFromLabels([KIT.docs, KIT.preview, STATUS.approved])).toBe(
+      "tester",
+    );
+    expect(roleFromLabels([KIT.docs, STATUS.deployApproved])).toBe(
+      "documenter",
     );
   });
 

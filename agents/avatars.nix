@@ -5,5 +5,6 @@
   developer = "https://agency.slopkit.dev/avatars/elliot.png";
   reviewer = "https://agency.slopkit.dev/avatars/gilfoyle.png";
   tester = "https://agency.slopkit.dev/avatars/donna.png";
+  documenter = "https://agency.slopkit.dev/avatars/barbara.png";
   debugger = "https://agency.slopkit.dev/avatars/sherlock.png";
 }

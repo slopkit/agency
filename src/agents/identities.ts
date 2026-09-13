@@ -148,6 +148,24 @@ export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
     baseColor: "f9c9b6",
     backgroundColor: "d4e6f1",
   }),
+  // Barbara Gordon — red hair, round glasses, collared shirt, librarian/Oracle
+  identity("documenter", "Barbara", "barbara.png", {
+    facialHairProbability: 0,
+    glasses: "round",
+    glassesProbability: 100,
+    earringsProbability: 0,
+    hair: "full",
+    hairProbability: 100,
+    hairColor: "c0392b",
+    eyebrows: "eyelashesUp",
+    eyes: "eyes",
+    mouth: "smile",
+    nose: "curve",
+    shirt: "collared",
+    shirtColor: "6c3483",
+    baseColor: "f9c9b6",
+    backgroundColor: "fdebd0",
+  }),
   // Sherlock Holmes — dark hair, pointed features, collared coat, smirk
   identity("debugger", "Sherlock", "sherlock.png", {
     ...cleanFace,
@@ -184,6 +202,7 @@ export const RUNTIME_AGENT_ROLES: readonly AgentRole[] = [
   "developer",
   "reviewer",
   "tester",
+  "documenter",
 ] as const;
 
 export function isKitAgentUsername(username: string | undefined): boolean {
@@ -197,6 +216,14 @@ export function isKitAgentUsername(username: string | undefined): boolean {
 export function roleFromLabels(labels: string[]): AgentRole | null {
   const set = new Set(labels);
   if (set.has(STATUS.readyForReview)) return "reviewer";
+  if (set.has(KIT.docs)) {
+    if (set.has(STATUS.changesRequested)) return "documenter";
+    if (set.has(STATUS.deployApproved)) return "documenter";
+    if (set.has(STATUS.testing)) return "tester";
+    if (set.has(STATUS.approved)) {
+      return set.has(KIT.preview) ? "tester" : "documenter";
+    }
+  }
   if (set.has(STATUS.testing) || set.has(STATUS.approved)) return "tester";
   if (set.has(STATUS.deployApproved)) return "developer";
   if (set.has(KIT.task)) {
