@@ -144,12 +144,13 @@ test-integration:
 test-integration-main:
   extends: .test_integration
   needs:
-    - job: deploy:kit-relay
+    - job: deploy
   resource_group: kit-relay
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
-deploy:kit-relay:
+# Name must stay `deploy`: slopkit/push instantiates `wait` with needs: [deploy].
+deploy:
   extends: .push:deploy
   stage: deploy
   resource_group: kit-relay
