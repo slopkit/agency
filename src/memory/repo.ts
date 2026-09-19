@@ -135,11 +135,38 @@ export async function commitAndPush(opts: {
   }
 }
 
+const inflightByDir = new Map<string, Promise<MemoryRepo>>();
+
+/** Node's recursive rm can throw ENOTEMPTY while walking a live .git tree. */
+function wipeCheckout(dir: string): Promise<void> {
+  return rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+}
+
 export async function ensureMemoryRepo(opts: {
   cfg: MemoryGitlabConfig;
   role: AgentRole;
   projectRoot?: string;
   /** Absolute checkout path (e.g. sandbox `wiki/`). Overrides projectRoot/.kit-memory. */
+  checkoutDir?: string;
+  fetchFn?: typeof fetch;
+  runGit?: RunGit;
+}): Promise<MemoryRepo> {
+  const dir = opts.checkoutDir ?? memoryCheckoutDir(opts.projectRoot);
+  const hit = inflightByDir.get(dir);
+  if (hit) return hit;
+  const pending = ensureMemoryRepoOnce({ ...opts, checkoutDir: dir }).finally(
+    () => {
+      if (inflightByDir.get(dir) === pending) inflightByDir.delete(dir);
+    },
+  );
+  inflightByDir.set(dir, pending);
+  return pending;
+}
+
+async function ensureMemoryRepoOnce(opts: {
+  cfg: MemoryGitlabConfig;
+  role: AgentRole;
+  projectRoot?: string;
   checkoutDir?: string;
   fetchFn?: typeof fetch;
   runGit?: RunGit;
@@ -152,7 +179,7 @@ export async function ensureMemoryRepo(opts: {
 
   if (!(await pathExists(join(dir, ".git")))) {
     // Leftovers from a failed clone, or a non-git dump, make git clone refuse.
-    await rm(dir, { recursive: true, force: true });
+    await wipeCheckout(dir);
     const parent = join(dir, "..");
     const name = dir.split(/[/\\]/).pop() || ".kit-memory";
     const clone = await runGit(
@@ -161,7 +188,7 @@ export async function ensureMemoryRepo(opts: {
     );
     if (clone.code !== 0) {
       // Fresh project may lack the named branch; drop a partial dest and retry.
-      await rm(dir, { recursive: true, force: true });
+      await wipeCheckout(dir);
       const retry = await runGit(["clone", cloneUrl, name], parent);
       if (retry.code !== 0) {
         throw new Error(

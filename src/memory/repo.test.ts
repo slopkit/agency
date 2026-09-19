@@ -150,6 +150,86 @@ describe("ensureMemoryRepo", () => {
     expect(repo.project.id).toBe(11);
     expect(calls.some((a) => a[0] === "clone")).toBe(true);
   });
+
+  it("does not rmdir .git when two ensures race a leftover checkout", async () => {
+    const { mkdtemp, mkdir, writeFile, access } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const root = await mkdtemp(join(tmpdir(), "kit-mem-race-"));
+    const dest = join(root, ".kit-memory");
+    await mkdir(dest);
+    await writeFile(join(dest, "stale.txt"), "leftover\n");
+
+    let clones = 0;
+    let enteredClone = false;
+    let releaseWrite: () => void = () => {};
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+
+    const runGit: RunGit = async (args, cwd) => {
+      if (args[0] === "clone") {
+        clones += 1;
+        const name = args[args.length - 1] ?? ".kit-memory";
+        const cloneDest = join(cwd, name);
+        enteredClone = true;
+        await writeGate;
+        await mkdir(join(cloneDest, ".git", "objects"), { recursive: true });
+        await writeFile(join(cloneDest, ".git", "HEAD"), "ref: refs/heads/main\n");
+        for (let i = 0; i < 40; i++) {
+          await writeFile(join(cloneDest, ".git", "objects", `blob-${i}`), "x\n");
+        }
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/projects/") && (!init || !init.method || init.method === "GET")) {
+        return new Response("{}", { status: 404 });
+      }
+      if (u.includes("/namespaces")) {
+        return new Response(
+          JSON.stringify([
+            { id: 3, path: "dev-agency", full_path: "dev-agency" },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith("/projects") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            id: 11,
+            path_with_namespace: "dev-agency/kit-memory",
+            http_url_to_repo:
+              "https://gitlab.example/dev-agency/kit-memory.git",
+            default_branch: "main",
+          }),
+          { status: 201 },
+        );
+      }
+      return new Response("bad", { status: 500 });
+    });
+
+    const opts = {
+      cfg,
+      role: "planner" as const,
+      projectRoot: root,
+      fetchFn: fetchFn as typeof fetch,
+      runGit,
+    };
+    const first = ensureMemoryRepo(opts);
+    while (!enteredClone) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const second = ensureMemoryRepo(opts);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    releaseWrite();
+
+    await expect(Promise.all([first, second])).resolves.toBeDefined();
+    await access(join(dest, ".git", "HEAD"));
+    expect(clones).toBe(1);
+  });
 });
 
 describe("commitAndPush", () => {
