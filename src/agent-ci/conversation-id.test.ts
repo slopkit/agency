@@ -49,4 +49,15 @@ describe("flueConversationId", () => {
       /mrId/,
     );
   });
+
+  it("scopes a direct-push document run by commit SHA", () => {
+    expect(
+      flueConversationId({
+        mrId: 0,
+        role: "documenter",
+        mode: "document",
+        commitSha: "deadbeef0123456789abcd",
+      }),
+    ).toBe("kit-push-deadbeef0123-documenter-document");
+  });
 });

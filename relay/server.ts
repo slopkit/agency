@@ -60,6 +60,15 @@ export type RelayDeps = {
     mrIid: number;
     body: string;
   }) => Promise<void>;
+  findMergedMrByCommit?: (opts: {
+    projectId: string;
+    sha: string;
+  }) => Promise<{ id: number; iid: number; title: string } | null>;
+  postCommitNote?: (opts: {
+    projectId: string;
+    sha: string;
+    body: string;
+  }) => Promise<void>;
 };
 
 const DELETED_SHA = "0000000000000000000000000000000000000000";
@@ -404,6 +413,124 @@ async function defaultSyncPushFromRef(
   );
 }
 
+async function defaultFindMergedMrByCommit(
+  opts: { projectId: string; sha: string },
+  env: NodeJS.ProcessEnv,
+): Promise<{ id: number; iid: number; title: string } | null> {
+  const token = gitlabToken(env);
+  if (!token) return null;
+  const gitlab = createGitLabClient({
+    apiUrl: gitlabApiUrl(env),
+    projectId: opts.projectId,
+    token,
+  });
+  const mr = await gitlab.findMergedMrByCommit(opts.sha);
+  if (!mr) return null;
+  return { id: mr.id, iid: mr.iid, title: mr.title };
+}
+
+async function defaultPostCommitNote(
+  opts: { projectId: string; sha: string; body: string },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const token = (env.KIT_TOKEN_DOCUMENTER || gitlabToken(env)).trim();
+  if (!token) {
+    console.error(
+      `relay: documenter failure note skipped project=${opts.projectId} sha=${opts.sha.slice(0, 8)} (no token)`,
+    );
+    return;
+  }
+  const gitlab = createGitLabClient({
+    apiUrl: gitlabApiUrl(env),
+    projectId: opts.projectId,
+    token,
+  });
+  await gitlab.createCommitComment(opts.sha, opts.body);
+}
+
+async function dispatchDocumenterForDirectPush(opts: {
+  env: NodeJS.ProcessEnv;
+  deps: RelayDeps;
+  projectId: string;
+  projectPath?: string;
+  sha: string;
+  defaultBranch: string;
+}): Promise<void> {
+  const findMerged = opts.deps.findMergedMrByCommit ??
+    ((args: { projectId: string; sha: string }) =>
+      defaultFindMergedMrByCommit(args, opts.env));
+  let merged: { id: number; iid: number; title: string } | null;
+  try {
+    merged = await findMerged({ projectId: opts.projectId, sha: opts.sha });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(
+      `relay: push merge-lookup failed project=${opts.projectId} sha=${opts.sha.slice(0, 8)}: ${message}`,
+    );
+    return;
+  }
+  if (merged) {
+    console.log(
+      `relay: push skip documenter (merged !${merged.iid}) ` +
+        `project=${opts.projectId} sha=${opts.sha.slice(0, 8)}`,
+    );
+    return;
+  }
+
+  const client = resolveClient(opts.env, opts.deps);
+  if (!client) {
+    console.error(
+      `relay: push documenter skipped project=${opts.projectId} (${MISSING_RUNTIME})`,
+    );
+    return;
+  }
+  const dispatchDeps: DispatchDeps = {
+    client,
+    preflight: opts.deps.preflight ??
+      ((work) => defaultPreflight(work, opts.env)),
+    resolveClone: opts.deps.resolveClone ??
+      ((work) => resolveCloneFromEnv(work, opts.env)),
+    consumeColdStart: opts.deps.consumeColdStart,
+  };
+  console.log(
+    `relay: push → documenter project=${opts.projectId} ` +
+      `sha=${opts.sha.slice(0, 8)} branch=${opts.defaultBranch}`,
+  );
+  try {
+    await dispatchAgentWork(
+      {
+        projectId: opts.projectId,
+        projectPath: opts.projectPath,
+        mrIid: 0,
+        mrId: 0,
+        role: "documenter",
+        mode: "document",
+        message: buildDocumentModeMessage({
+          commitSha: opts.sha,
+          defaultBranch: opts.defaultBranch,
+        }),
+        reason: "direct_push",
+        commitSha: opts.sha,
+        defaultBranch: opts.defaultBranch,
+      },
+      dispatchDeps,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(
+      `relay: documenter dispatch failed project=${opts.projectId} sha=${opts.sha.slice(0, 8)}: ${message}`,
+    );
+    const postNote = opts.deps.postCommitNote ??
+      ((args: { projectId: string; sha: string; body: string }) =>
+        defaultPostCommitNote(args, opts.env));
+    await postNote({
+      projectId: opts.projectId,
+      sha: opts.sha,
+      body: `Documenter run failed: ${message}`,
+    });
+  }
+}
+
 async function defaultPostDocumenterNote(
   opts: { projectId: string; mrIid: number; body: string },
   env: NodeJS.ProcessEnv,
@@ -572,6 +699,23 @@ export function createRelayHandler(
           );
           res.writeHead(500).end(message);
           return;
+        }
+        const defaultBranch = fromHook?.defaultBranch ||
+          env.KIT_TRIGGER_REF ||
+          "main";
+        const pushedBranch = String(event.ref ?? "").replace(
+          /^refs\/heads\//,
+          "",
+        );
+        if (pushedBranch === defaultBranch) {
+          await dispatchDocumenterForDirectPush({
+            env,
+            deps,
+            projectId,
+            projectPath: fromHook?.pathWithNamespace,
+            sha: pushSha,
+            defaultBranch,
+          });
         }
         res.writeHead(204).end();
         return;

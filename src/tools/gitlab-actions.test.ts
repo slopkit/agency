@@ -16,6 +16,7 @@ import type { ToolContext } from "./types.ts";
 function mockGitlab() {
   return {
     createMrNote: vi.fn(async () => ({ id: 99 })),
+    createCommitComment: vi.fn(async () => ({ id: 44 })),
     getFile: vi.fn(async () => null),
     commitFiles: vi.fn(async () => undefined),
     createBranch: vi.fn(async () => undefined),
@@ -70,6 +71,26 @@ describe("mr_comment", () => {
       "[Runtime session](https://rig-runtime.slopkit.dev/sessions/agency-1-3-planner)",
     );
     expect(result.output.noteId).toBe(99);
+  });
+
+  it("posts a commit comment when there is no MR", async () => {
+    const gitlab = mockGitlab();
+    const tool = createCommentTool(makeCtx({
+      role: "documenter",
+      mrIid: 0,
+      commitSha: "deadbeef0123456789abcd",
+      gitlab,
+    }));
+    const result = await tool.run({
+      data: { body: "internal change without impact on external API." },
+      ...runOpts,
+    }) as { output: { posted: boolean; commitSha?: string } };
+    expect(gitlab.createMrNote).not.toHaveBeenCalled();
+    expect(gitlab.createCommitComment).toHaveBeenCalledWith(
+      "deadbeef0123456789abcd",
+      expect.stringContaining("internal change"),
+    );
+    expect(result.output.commitSha).toBe("deadbeef0123456789abcd");
   });
 });
 

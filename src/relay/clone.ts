@@ -14,6 +14,8 @@ export type ResolveJobCloneOpts = {
   token: string;
   /** Post-merge split/epic-split need the landing branch, not the MR source. */
   branch?: "source" | "target";
+  /** Direct-push documenter: clone this branch and skip the MR lookup. */
+  defaultBranch?: string;
   fetchFn?: typeof fetch;
 };
 
@@ -33,28 +35,42 @@ export async function resolveJobClone(
     encodeURIComponent(opts.projectId)
   }`;
 
-  const [projectRes, mrRes] = await Promise.all([
-    fetchFn(projectPath, { headers }),
-    fetchFn(`${projectPath}/merge_requests/${opts.mrIid}`, { headers }),
-  ]);
-
+  const projectRes = await fetchFn(projectPath, { headers });
   if (!projectRes.ok) {
     throw new Error(
       `resolveJobClone project: ${projectRes.status} ${await projectRes.text()}`,
     );
   }
+  const project = await projectRes.json() as {
+    http_url_to_repo?: string;
+    default_branch?: string;
+  };
+  const cloneUrl = (project.http_url_to_repo || "").trim();
+
+  if (opts.mrIid <= 0) {
+    const branch = (
+      opts.defaultBranch ||
+      project.default_branch ||
+      ""
+    ).trim();
+    if (!cloneUrl) throw new Error("resolveJobClone: missing http_url_to_repo");
+    if (!branch) throw new Error("resolveJobClone: missing default_branch");
+    return { cloneUrl, branch };
+  }
+
+  const mrRes = await fetchFn(
+    `${projectPath}/merge_requests/${opts.mrIid}`,
+    { headers },
+  );
   if (!mrRes.ok) {
     throw new Error(
       `resolveJobClone mr: ${mrRes.status} ${await mrRes.text()}`,
     );
   }
-
-  const project = await projectRes.json() as { http_url_to_repo?: string };
   const mr = await mrRes.json() as {
     source_branch?: string;
     target_branch?: string;
   };
-  const cloneUrl = (project.http_url_to_repo || "").trim();
   const prefer = opts.branch ?? "source";
   const rawBranch = prefer === "target" ? mr.target_branch : mr.source_branch;
   const branch = (rawBranch ?? "").trim();

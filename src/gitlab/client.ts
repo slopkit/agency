@@ -116,6 +116,29 @@ export class GitLabClient {
     return await res.json() as GitLabMr;
   }
 
+  async createCommitComment(
+    sha: string,
+    body: string,
+  ): Promise<{ id?: number; note?: string }> {
+    const res = await fetch(
+      this.projectPath(
+        `/repository/commits/${encodeURIComponent(sha)}/comments`,
+      ),
+      {
+        method: "POST",
+        headers: this.headers(true),
+        body: JSON.stringify({ note: body }),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(
+        `create comment on ${sha.slice(0, 12)}: ${res.status} ${await res
+          .text()}`,
+      );
+    }
+    return await res.json() as { id?: number; note?: string };
+  }
+
   async createMrNote(mrIid: number, body: string): Promise<{ id: number }> {
     const res = await fetch(
       this.projectPath(`/merge_requests/${mrIid}/notes`),

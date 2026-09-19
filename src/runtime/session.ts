@@ -6,10 +6,16 @@ export function agencySessionName(
   mrIid: number,
   role: string,
 ): string {
+  if (!Number.isFinite(mrIid) || mrIid <= 0) {
+    return `agency-${projectId}-push-${role}`;
+  }
   return `agency-${projectId}-${mrIid}-${role}`;
 }
 
 export function agencySessionPrefix(projectId: string, mrIid: number): string {
+  if (!Number.isFinite(mrIid) || mrIid <= 0) {
+    return `agency-${projectId}-push-`;
+  }
   return `agency-${projectId}-${mrIid}-`;
 }
 

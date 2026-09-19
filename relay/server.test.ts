@@ -863,6 +863,60 @@ describe("createRelayHandler — Rig dispatch", () => {
     });
   });
 
+  it("starts the documenter on a direct default-branch push", async () => {
+    const findMergedMrByCommit = vi.fn(async () => null);
+    const { status, created, getByName } = await postHook(
+      {
+        object_kind: "push",
+        ref: "refs/heads/master",
+        checkout_sha: "deadbeef0123456789abcd",
+        after: "deadbeef0123456789abcd",
+        project: { id: 42, default_branch: "master" },
+      },
+      { findMergedMrByCommit, syncPushFromRef: async () => undefined },
+    );
+    expect(status).toBe(204);
+    expect(findMergedMrByCommit).toHaveBeenCalledWith({
+      projectId: "42",
+      sha: "deadbeef0123456789abcd",
+    });
+    expect(getByName).toEqual(["agency-42-push-documenter"]);
+    expect(created).toHaveLength(1);
+    expect(created[0]?.name).toBe("agency-42-push-documenter");
+    expect(created[0]?.work?.prompt).toContain("pushed directly to master");
+    expect(created[0]?.work?.event).toEqual(
+      expect.objectContaining({
+        role: "documenter",
+        mode: "document",
+        conversationId: "kit-push-deadbeef0123-documenter-document",
+        commitSha: "deadbeef0123456789abcd",
+      }),
+    );
+  });
+
+  it("does not start the documenter when a default-branch push is an MR merge", async () => {
+    const findMergedMrByCommit = vi.fn(async () => ({
+      id: 2003,
+      iid: 10,
+      title: "Lower timeout",
+      labels: ["kit::task"],
+    }));
+    const { status, created, getByName } = await postHook(
+      {
+        object_kind: "push",
+        ref: "refs/heads/master",
+        checkout_sha: "cafef00d0123456789abcd",
+        after: "cafef00d0123456789abcd",
+        project: { id: 42, default_branch: "master" },
+      },
+      { findMergedMrByCommit, syncPushFromRef: async () => undefined },
+    );
+    expect(status).toBe(204);
+    expect(findMergedMrByCommit).toHaveBeenCalled();
+    expect(created).toEqual([]);
+    expect(getByName).toEqual([]);
+  });
+
   it("applies fs→GitLab sync on a branch push and does not create a pipeline", async () => {
     const createProjectPipeline = vi.fn(async () =>
       new Response("{}", { status: 201 })

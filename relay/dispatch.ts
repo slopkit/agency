@@ -98,6 +98,7 @@ async function createSession(
             mrId: work.mrId,
             role: work.role,
             mode: work.mode,
+            commitSha: work.commitSha,
           }),
           projectId: work.projectId,
           mrIid: work.mrIid,
@@ -105,6 +106,7 @@ async function createSession(
           role: work.role,
           mode: work.mode ?? "agent",
           ...(work.projectPath ? { projectPath: work.projectPath } : {}),
+          ...(work.commitSha ? { commitSha: work.commitSha } : {}),
         },
       },
       workdir: clone
@@ -384,5 +386,6 @@ export async function resolveCloneFromEnv(
     apiUrl,
     token,
     branch,
+    ...(work.defaultBranch ? { defaultBranch: work.defaultBranch } : {}),
   });
 }

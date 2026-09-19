@@ -6,17 +6,32 @@ describe("persona-documenter layer", () => {
   const prompt = readFileSync("layers/persona-documenter/AGENTS.md", "utf8");
 
   it("pins write-tech skills from GitLab slopkit/skills", () => {
+    const documenter = readFileSync("src/agents/documenter.ts", "utf8");
+    const writeTech = [
+      "write-tech-core",
+      "write-tech-blog-post",
+      "write-tech-getting-started",
+      "write-tech-how-to",
+      "write-tech-reference",
+      "write-tech-readme",
+      "write-tech-pr-comment",
+      "write-tech-pr-description",
+      "write-tech-commit-message",
+      "write-tech-landing",
+    ];
     expect(nix).toContain("gitlab.techtailors.net/slopkit/skills.git");
-    expect(nix).toContain("write-tech-core");
-    expect(nix).toContain("write-tech-readme");
-    expect(nix).toContain("write-tech-commit-message");
-    expect(nix).not.toContain("write-tech-blog-post");
+    for (const skill of writeTech) {
+      expect(nix).toContain(skill);
+      expect(documenter).toContain(skill);
+    }
+    expect(prompt).toContain("write-tech-landing");
     expect(existsSync("src/identities/avatars/barbara.png")).toBe(true);
   });
 
   it("requires a source-MR comment and forbids merging the feature MR", () => {
     expect(prompt).toContain("kit:layer:persona-documenter");
-    expect(prompt).toContain("leave **one** note on the **source** merged MR");
+    expect(prompt).toContain("leave **one** note");
+    expect(prompt).toContain("**commit comment** on the pushed SHA");
     expect(prompt).toContain("Do not merge the feature MR");
     expect(prompt).toContain("@kit-documenter revert");
   });

@@ -23,6 +23,7 @@ export const kitAgentInitialDataSchema = v.object({
   projectId: v.string(),
   mrIid: v.number(),
   role: v.string(),
+  commitSha: v.optional(v.string()),
 });
 
 export type KitAgentInitialData = v.InferOutput<
@@ -64,6 +65,7 @@ export function mountAgentRuntime(
   const projectId = initial?.projectId || process.env.CI_PROJECT_ID || "";
   const mrIid = initial?.mrIid ??
     Number(process.env.CI_MERGE_REQUEST_IID || "0");
+  const commitSha = initial?.commitSha || process.env.KIT_COMMIT_SHA || "";
   useSandbox(
     local({
       // Prefer the child checkout when agency sources are copied elsewhere.
@@ -73,6 +75,7 @@ export function mountAgentRuntime(
           process.env.GITLAB_GROUP_ACCESS_TOKEN || "",
         CI_PROJECT_ID: projectId,
         CI_MERGE_REQUEST_IID: mrIid > 0 ? String(mrIid) : "",
+        KIT_COMMIT_SHA: commitSha,
         CI_PROJECT_PATH: process.env.CI_PROJECT_PATH || "",
         CI_PROJECT_NAMESPACE: process.env.CI_PROJECT_NAMESPACE || "",
         KIT_MEMORY_GROUP: process.env.KIT_MEMORY_GROUP || "",
@@ -102,7 +105,11 @@ export function mountAgentRuntime(
     }
   });
 
-  const ctx = toolContextFromEnv(role, { projectId, mrIid });
+  const ctx = toolContextFromEnv(role, {
+    projectId,
+    mrIid,
+    ...(commitSha ? { commitSha } : {}),
+  });
   for (const tool of createToolsForRole(role, ctx)) {
     useTool(tool);
   }
@@ -112,7 +119,7 @@ export function mountAgentRuntime(
 
 export function toolContextFromEnv(
   role: AgentRole,
-  opts?: { projectId?: string; mrIid?: number },
+  opts?: { projectId?: string; mrIid?: number; commitSha?: string },
 ): ToolContext {
   const apiUrl = process.env.CI_API_V4_URL ||
     `https://${process.env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
@@ -128,6 +135,9 @@ export function toolContextFromEnv(
     role,
     projectId,
     mrIid,
+    ...(opts?.commitSha || process.env.KIT_COMMIT_SHA
+      ? { commitSha: opts?.commitSha || process.env.KIT_COMMIT_SHA }
+      : {}),
     gitlab,
     getCurrentLabels: async () => {
       if (!token || !projectId || !mrIid) return [];

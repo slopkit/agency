@@ -65,6 +65,36 @@ describe("resolveJobClone", () => {
     });
   });
 
+  it("skips the MR lookup on a direct-push documenter clone", async () => {
+    const fetchFn = vi.fn(async (url: string) => {
+      if (String(url).endsWith("/projects/42")) {
+        return new Response(
+          JSON.stringify({
+            http_url_to_repo: "https://gitlab.example/g/p.git",
+            default_branch: "master",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("no", { status: 404 });
+    });
+
+    const result = await resolveJobClone({
+      projectId: "42",
+      mrIid: 0,
+      apiUrl: "https://gitlab.example/api/v4",
+      token: "tok",
+      defaultBranch: "master",
+      fetchFn: fetchFn as typeof fetch,
+    });
+
+    expect(result).toEqual({
+      cloneUrl: "https://gitlab.example/g/p.git",
+      branch: "master",
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
   it("throws when project fetch fails", async () => {
     const fetchFn = vi.fn(async () => new Response("nope", { status: 403 }));
     await expect(

@@ -199,14 +199,15 @@
               set -euo pipefail
               jq -e '.stack | index("persona-documenter")' "$documenter/stack.json" >/dev/null
               jq -e '.stack | index("persona-documenter") | not' "$developer/stack.json" >/dev/null
-              for skill in write-tech-core write-tech-readme write-tech-getting-started \
-                write-tech-how-to write-tech-reference write-tech-pr-description \
-                write-tech-commit-message; do
+              for skill in write-tech-core write-tech-blog-post write-tech-getting-started \
+                write-tech-how-to write-tech-reference write-tech-readme \
+                write-tech-pr-comment write-tech-pr-description \
+                write-tech-commit-message write-tech-landing; do
                 [ -f "$documenter/skills/$skill/SKILL.md" ]
                 test ! -e "$developer/skills/$skill/SKILL.md"
               done
               grep -q 'write-tech-core' "$documenter/skills/write-tech-core/SKILL.md"
-              test ! -e "$documenter/skills/write-tech-blog-post/SKILL.md"
+              grep -q 'write-tech-landing' "$documenter/skills/write-tech-landing/SKILL.md"
               grep -q 'kit:layer:persona-documenter' "$documenter/AGENTS.md"
               touch "$out"
             '';

@@ -10,4 +10,7 @@ export type AgentWork = {
   message: string;
   reason: string;
   mode?: JobMode;
+  /** Direct default-branch push (no source MR). */
+  commitSha?: string;
+  defaultBranch?: string;
 };

@@ -25,7 +25,7 @@ export function attachSessionFooter(
   body: string,
   ctx: Pick<ToolContext, "role" | "projectId" | "mrIid">,
 ): string {
-  if (!ctx.projectId || !ctx.mrIid) return body;
+  if (!ctx.projectId) return body;
   return withSessionFooter(
     body,
     agencySessionUrl({
@@ -41,17 +41,33 @@ export function createCommentTool(ctx: ToolContext) {
   return defineTool({
     name: "mr_comment",
     description:
-      "Post a comment on the current merge request so the human can read and reply. Use this to ask questions, summarize progress, and talk to the user.",
+      "Post a comment on the current merge request so the human can read and reply. On a direct default-branch push (no source MR), this posts a commit comment instead. Use this to ask questions, summarize progress, and talk to the user.",
     input: v.object({ body: v.string() }),
     async run({ data }) {
-      if (!ctx.mrIid) throw new Error("No merge request iid in context");
-      const note = await ctx.gitlab.createMrNote(
-        ctx.mrIid,
-        attachSessionFooter(data.body, ctx),
-      );
-      return {
-        output: { posted: true, noteId: note.id, mrIid: ctx.mrIid },
-      };
+      const body = attachSessionFooter(data.body, ctx);
+      if (ctx.mrIid > 0) {
+        const note = await ctx.gitlab.createMrNote(ctx.mrIid, body);
+        return {
+          output: {
+            posted: true,
+            noteId: note.id,
+            mrIid: ctx.mrIid,
+            commitSha: "",
+          },
+        };
+      }
+      if (ctx.commitSha) {
+        const note = await ctx.gitlab.createCommitComment(ctx.commitSha, body);
+        return {
+          output: {
+            posted: true,
+            noteId: note.id ?? 0,
+            mrIid: 0,
+            commitSha: ctx.commitSha,
+          },
+        };
+      }
+      throw new Error("No merge request iid or commit SHA in context");
     },
   });
 }

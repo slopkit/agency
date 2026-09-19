@@ -4,8 +4,8 @@
 let
   skillsSrc = pkgs.fetchgit {
     url = "https://gitlab.techtailors.net/slopkit/skills.git";
-    rev = "314152dccea023cb88f82a118db7ddbd2590b95d";
-    hash = "sha256-P7M3MBa7eFQ0H1V9HFx8n7fyoutQCUvskItl+yiDD8M=";
+    rev = "71e3b13a41e4d8028d1958024f58164d2e8d804c";
+    hash = "sha256-moHxm5tpSbbpehTJ8ONILwtNdTNwT+LbMuZoPVrKw9s=";
   };
   writeTech = name: {
     inherit name;
@@ -25,12 +25,15 @@ in
 
     skills = [
       (writeTech "write-tech-core")
-      (writeTech "write-tech-readme")
+      (writeTech "write-tech-blog-post")
       (writeTech "write-tech-getting-started")
       (writeTech "write-tech-how-to")
       (writeTech "write-tech-reference")
+      (writeTech "write-tech-readme")
+      (writeTech "write-tech-pr-comment")
       (writeTech "write-tech-pr-description")
       (writeTech "write-tech-commit-message")
+      (writeTech "write-tech-landing")
     ];
   };
 }

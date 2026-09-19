@@ -18,6 +18,8 @@ export type ToolContext = {
   role: AgentRole;
   projectId: string;
   mrIid: number;
+  /** Direct-push documenter: comment this SHA when there is no MR. */
+  commitSha?: string;
   gitlab: GitLabClient;
   getCurrentLabels: () => Promise<string[]>;
   getLabelEvents: () => Promise<LabelEvent[]>;

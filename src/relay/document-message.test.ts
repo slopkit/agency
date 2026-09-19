@@ -21,4 +21,15 @@ describe("buildDocumentModeMessage", () => {
     expect(msg).toContain('!1 ("untitled")');
     expect(msg).toContain("merged into main");
   });
+
+  it("describes a direct default-branch push when there is no source MR", () => {
+    const msg = buildDocumentModeMessage({
+      commitSha: "deadbeef0123456789abcd",
+      defaultBranch: "master",
+    });
+    expect(msg).toContain("deadbeef0123");
+    expect(msg).toContain("pushed directly to master");
+    expect(msg).toContain("one note on this commit");
+    expect(msg).not.toContain("Merge request");
+  });
 });

@@ -7,7 +7,15 @@ export function flueConversationId(opts: {
   mrId: number;
   role: string;
   mode?: string;
+  commitSha?: string;
 }): string {
+  const sha = (opts.commitSha || "").trim();
+  if (sha && (!Number.isFinite(opts.mrId) || opts.mrId <= 0)) {
+    const short = sha.slice(0, 12);
+    const base = `kit-push-${short}-${opts.role}`;
+    if (opts.mode === "document") return `${base}-document`;
+    return base;
+  }
   if (!Number.isFinite(opts.mrId) || opts.mrId <= 0) {
     throw new Error(`flueConversationId: mrId must be a positive GitLab MR id (got ${opts.mrId})`);
   }

@@ -11,6 +11,12 @@ describe("agencySessionName", () => {
       "agency-406-1-scaffolder",
     );
   });
+
+  it("uses a stable push slot when there is no MR", () => {
+    expect(agencySessionName("42", 0, "documenter")).toBe(
+      "agency-42-push-documenter",
+    );
+  });
 });
 
 describe("agencySessionUrl", () => {
