@@ -54,8 +54,8 @@ variables:
           echo "ERROR: node not found and nix unavailable (shell executor needs one of them)"
           exit 1
         fi
-        echo "Loading Node 26 via nix (discworld shell executor)"
-        export PATH="$(nix-build --no-out-link -E 'with import <nixpkgs> {}; nodejs_26')/bin:$PATH"
+        echo "Loading Node 26 from flake-locked nixpkgs (discworld shell executor)"
+        export PATH="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#nodejs_26)/bin:$PATH"
       fi
     - node -v
     - npm -v

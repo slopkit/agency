@@ -38,7 +38,7 @@ variables:
           echo "ERROR: node not found and nix unavailable"
           exit 1
         fi
-        export PATH="$(nix-build --no-out-link -E 'with import <nixpkgs> {}; nodejs_26')/bin:$PATH"
+        export PATH="$(nix build --no-link --print-out-paths --inputs-from "git+https://${CI_SERVER_HOST:-gitlab.techtailors.net}/${KIT_AGENCY_PROJECT:-slopkit/agency}?ref=${KIT_AGENCY_REF:-main}" nixpkgs#nodejs_26)/bin:$PATH"
       fi
     - node -v
     - |
