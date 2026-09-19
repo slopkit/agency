@@ -1,5 +1,5 @@
 {
-  description = "kit agent: agency-tester — preview verify, request fixes, or deploy-approve";
+  description = "rig agent: agency-tester — preview verify, request fixes, or deploy-approve";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -11,11 +11,9 @@
       inherit nixpkgs kit;
       role = "tester";
       description = "Agency tester: preview verify, request fixes, or deploy-approve.";
-      extraLayerModules = [
-        kit.kitLayers.chromium
-        kit.kitLayers.agent-browser
-        (import ../../layers/fetched-skills/default.nix)
-      ];
-      extraStack = [ "agent-browser" "osmani-browser" ];
+      extraLayerModules = {
+        inherit (kit.layers) chromium agent-browser;
+        osmani-browser = (import ../../layers/fetched-skills/default.nix).osmani-browser;
+      };
     };
 }

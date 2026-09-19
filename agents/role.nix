@@ -1,6 +1,6 @@
-# Shared Agency role agent module. Stack: flue + git + unslop + local agency layer.
+# Shared Agency role agent module. Compose: unslop + agency (agency pulls flue+git).
 { role, description }:
-{ ... }:
+{ layers, ... }:
 let
   avatars = import ./avatars.nix;
 in
@@ -9,12 +9,8 @@ in
     name = "agency-${role}";
     inherit description;
     avatar = avatars.${role} or "";
-    stack = [ "flue" "git" "unslop" "agency" ];
-    layers = {
-      flue.enable = true;
-      git.enable = true;
-      unslop.enable = true;
-      agency.enable = true;
-    };
+    compose = [ layers.unslop layers.agency ];
+    services.flue.env.FLUE_AGENT_MODULE =
+      "/lib/node_modules/@slopkit/agency/src/agents/${role}.ts";
   };
 }

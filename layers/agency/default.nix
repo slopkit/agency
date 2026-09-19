@@ -1,6 +1,6 @@
 # Agency layer — secrets, network, DeepSeek default, and @slopkit/agency.
 # Lives in the Agency repo (not slopkit-rig). Role flakes import this module.
-{ lib, pkgs, ... }:
+{ lib, layers, pkgs, ... }:
 let
   # Only files that installPhase / npm install read. A whole-repo cleanSource
   # made kit-layer-agency-root change on CI, docs, and relay commits.
@@ -35,81 +35,80 @@ let
   };
 in
 {
-  agent.layers.agency = {
-    enable = lib.mkDefault false;
-    description = "Agency toolkit: GitLab host/token, Flue DB, model keys, @slopkit/agency. No MCP.";
-    # @slopkit/agency imports `@flue/*` from the flue layer, and the flue harness
-    # only emits its service contract when flue is in the stack.
-    depends = [ "flue" "git" ];
+  description = "Agency toolkit: GitLab host/token, Flue DB, model keys, @slopkit/agency. No MCP.";
+  compose = [ layers.flue layers.git ];
 
-    secrets = {
-      GITLAB_TOKEN = {
-        description = "GitLab PAT for this agent role (KIT_TOKEN_<ROLE>)";
-        required = true;
-        secret = true;
-      };
-      FLUE_DATABASE_URL = {
-        description = "Postgres URL for Flue session state";
-        required = true;
-        secret = true;
-      };
-      DEEPSEEK_API_KEY = {
-        description = "Default model provider API key (deepseek)";
-        required = true;
-        secret = true;
-      };
-      GITLAB_HOST = {
-        description = "GitLab host";
-        required = false;
-        default = "gitlab.techtailors.net";
-      };
-      KIT_MEMORY_GROUP = {
-        description = "Group path for the kit-memory wiki";
-        required = false;
-      };
-      OPENAI_API_KEY = {
-        description = "OpenAI API key when FLUE_MODEL uses openai/";
-        required = false;
-        secret = true;
-      };
-      ANTHROPIC_API_KEY = {
-        description = "Anthropic API key when FLUE_MODEL uses anthropic/";
-        required = false;
-        secret = true;
+  # Flue 2.x resolveAgentModule / db only accept filesystem paths. Role agents
+  # overlay FLUE_AGENT_MODULE onto this service.
+  services.flue.env.FLUE_DB_MODULE = "/lib/node_modules/@slopkit/agency/db.ts";
+
+  secrets = {
+    GITLAB_TOKEN = {
+      description = "GitLab PAT for this agent role (KIT_TOKEN_<ROLE>)";
+      required = true;
+      secret = true;
+    };
+    FLUE_DATABASE_URL = {
+      description = "Postgres URL for Flue session state";
+      required = true;
+      secret = true;
+    };
+    DEEPSEEK_API_KEY = {
+      description = "Default model provider API key (deepseek)";
+      required = true;
+      secret = true;
+    };
+    GITLAB_HOST = {
+      description = "GitLab host";
+      required = false;
+      default = "gitlab.techtailors.net";
+    };
+    KIT_MEMORY_GROUP = {
+      description = "Group path for the kit-memory wiki";
+      required = false;
+    };
+    OPENAI_API_KEY = {
+      description = "OpenAI API key when FLUE_MODEL uses openai/";
+      required = false;
+      secret = true;
+    };
+    ANTHROPIC_API_KEY = {
+      description = "Anthropic API key when FLUE_MODEL uses anthropic/";
+      required = false;
+      secret = true;
+    };
+  };
+
+  packages = [ pkgs.nodejs_26 agencyNpm ];
+
+  models = {
+    default = "deepseek/deepseek-chat";
+    providers.deepseek = {
+      name = "DeepSeek";
+      kind = "openai-compatible";
+      baseURL = "https://api.deepseek.com/v1";
+      apiKeyEnv = "DEEPSEEK_API_KEY";
+      models = {
+        deepseek-chat = { name = "DeepSeek Chat"; };
+        deepseek-reasoner = { name = "DeepSeek Reasoner"; };
       };
     };
+  };
 
-    packages = [ pkgs.nodejs_26 agencyNpm ];
+  sandbox = {
+    network.allow = [
+      { domain = "gitlab.techtailors.net"; }
+      { domain = "*.gitlab.techtailors.net"; }
+      { domain = "api.deepseek.com"; }
+      { domain = "*.deepseek.com"; }
+      { domain = "api.openai.com"; }
+      { domain = "api.anthropic.com"; }
+    ];
+    fs.writeAllow = [ "/workspace" "/home/agent" ];
+  };
 
-    models = {
-      default = "deepseek/deepseek-chat";
-      providers.deepseek = {
-        name = "DeepSeek";
-        kind = "openai-compatible";
-        baseURL = "https://api.deepseek.com/v1";
-        apiKeyEnv = "DEEPSEEK_API_KEY";
-        models = {
-          deepseek-chat = { name = "DeepSeek Chat"; };
-          deepseek-reasoner = { name = "DeepSeek Reasoner"; };
-        };
-      };
-    };
-
-    sandbox = {
-      network.allow = [
-        { domain = "gitlab.techtailors.net"; }
-        { domain = "*.gitlab.techtailors.net"; }
-        { domain = "api.deepseek.com"; }
-        { domain = "*.deepseek.com"; }
-        { domain = "api.openai.com"; }
-        { domain = "api.anthropic.com"; }
-      ];
-      fs.writeAllow = [ "/workspace" "/home/agent" ];
-    };
-
-    files."AGENTS.md" = {
-      source = ./AGENTS.md;
-      mergeable = true;
-    };
+  files."AGENTS.md" = {
+    source = ./AGENTS.md;
+    mergeable = true;
   };
 }

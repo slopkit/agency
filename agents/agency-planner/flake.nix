@@ -1,5 +1,5 @@
 {
-  description = "kit agent: agency-planner — deepen draft epic and task plans";
+  description = "rig agent: agency-planner — deepen draft epic and task plans";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

@@ -14,20 +14,10 @@
     , nixpkgs
     }:
     let
+      inherit (nixpkgs) lib;
       systems = [ "x86_64-linux" ];
-      forAllSystems = nixpkgs.lib.genAttrs systems;
-
-      agencyLayer = (import ./layers/agency/flake.nix).outputs {
-        self = ./layers/agency;
-      };
-
-      fetchedSkills = (import ./layers/fetched-skills/flake.nix).outputs {
-        self = ./layers/fetched-skills;
-      };
-
-      personaDocumenter = (import ./layers/persona-documenter/flake.nix).outputs {
-        self = ./layers/persona-documenter;
-      };
+      forAllSystems = lib.genAttrs systems;
+      fetchedSkills = import ./layers/fetched-skills/default.nix;
 
       roles = {
         scaffolder = "Agency scaffolder: size specs, split to epics or one tiny task.";
@@ -43,60 +33,32 @@
         inherit nixpkgs kit;
       };
 
-      kitLayers = {
-        inherit (kit.kitLayers) base flue git unslop chromium agent-browser;
-        inherit (agencyLayer.kitLayers) agency;
-        inherit (fetchedSkills.kitLayers) superpowers osmani-browser osmani-security;
-        inherit (personaDocumenter.kitLayers) persona-documenter;
+      layerModules = {
+        inherit (kit.layers) base flue git unslop chromium agent-browser;
+        agency = import ./layers/agency/default.nix;
+        inherit (fetchedSkills) superpowers osmani-browser osmani-security;
+        persona-documenter = import ./layers/persona-documenter/default.nix;
       };
 
-      kitLayerMeta = {
-        inherit (kit.kitLayerMeta) base flue git unslop chromium agent-browser;
-        inherit (agencyLayer.kitLayerMeta) agency;
-        inherit (fetchedSkills.kitLayerMeta) superpowers osmani-browser osmani-security;
-        inherit (personaDocumenter.kitLayerMeta) persona-documenter;
-      };
-
-      kitCatalogFor = system:
-        let
-          pkgs = nixpkgs.legacyPackages.${system};
-          eng = kit.lib.forPkgs pkgs;
-          allLayerModules = builtins.attrValues kitLayers;
-          layers = eng.evalKit {
-            layerModules = allLayerModules;
-            mode = "layers";
-          };
-          evalRole = role: _desc:
-            let
-              ev = eng.evalKit {
-                layerModules = allLayerModules;
-                agentModules = [
-                  (import (./agents + "/agency-${role}/default.nix"))
-                ];
-                mode = "agent";
-              };
-            in
-            {
-              inherit (ev) name description stackDeclared stack skills harnesses;
-              avatar = ev.avatar or "";
-            };
-        in
-        {
-          inherit layers;
-          agents = nixpkgs.lib.mapAttrs evalRole roles;
+      layerRootModules = name:
+        if name == "agency" then {
+          inherit (layerModules) flue git agency;
+        } else if name == "persona-documenter" then {
+          inherit (layerModules) flue git agency persona-documenter;
+        } else {
+          ${name} = layerModules.${name};
         };
     in
     {
       lib.x86_64-linux = push.lib.x86_64-linux;
-      inherit kitLayers kitLayerMeta;
-      kitCatalog = kitCatalogFor "x86_64-linux";
-      kitAgents = nixpkgs.lib.mapAttrs (role: desc: (agentOut role).kitAgent) roles;
+      inherit layerModules;
+      layers = layerModules;
 
       packages = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
           eng = kit.lib.forPkgs pkgs;
-          rolePkgs = nixpkgs.lib.concatMapAttrs
+          rolePkgs = lib.concatMapAttrs
             (role: _:
               let a = agentOut role;
               in {
@@ -105,18 +67,18 @@
               }
             )
             roles;
-          layerRoots = nixpkgs.lib.mapAttrs'
-            (name: mod: {
+          layerRoots = lib.mapAttrs'
+            (name: _: {
               name = "layers-${name}-root";
               value =
-                if builtins.hasAttr "layers-${name}-root" kit.packages.${system}
+                if kit.packages.${system} ? "layers-${name}-root"
                 then kit.packages.${system}."layers-${name}-root"
                 else eng.sessionRootLayer {
-                  layerModules = [ mod ];
+                  layerModules = layerRootModules name;
                   inherit name;
                 };
             })
-            kitLayers;
+            layerModules;
         in
         rolePkgs // layerRoots
       );
@@ -137,10 +99,10 @@
             }
             ''
               set -euo pipefail
-              jq -e '.stack | index("superpowers")' "$developer/stack.json" >/dev/null
-              jq -e '.stack | index("osmani-security")' "$reviewer/stack.json" >/dev/null
-              jq -e '.stack | index("osmani-browser") | not' "$developer/stack.json" >/dev/null
-              jq -e '.stack | index("superpowers") | not' "$reviewer/stack.json" >/dev/null
+              jq -e '.compose | index("superpowers")' "$developer/compose.json" >/dev/null
+              jq -e '.compose | index("osmani-security")' "$reviewer/compose.json" >/dev/null
+              jq -e '.compose | index("osmani-browser") | not' "$developer/compose.json" >/dev/null
+              jq -e '.compose | index("superpowers") | not' "$reviewer/compose.json" >/dev/null
               for skill in executing-plans requesting-code-review; do
                 [ -f "$developer/skills/$skill/SKILL.md" ]
                 [ -f "$developer/skills/$skill/skill-ref.json" ]
@@ -164,12 +126,12 @@
             }
             ''
               set -euo pipefail
-              jq -e '.stack | index("agent-browser")' "$tester/stack.json" >/dev/null
-              jq -e '.stack | index("chromium")' "$tester/stack.json" >/dev/null
-              jq -e '.stack | index("agent-browser") | not' "$developer/stack.json" >/dev/null
-              jq -e '.stack | index("chromium") | not' "$developer/stack.json" >/dev/null
-              jq -e '.stack | index("osmani-browser")' "$tester/stack.json" >/dev/null
-              jq -e '.stack | index("osmani-browser") | not' "$developer/stack.json" >/dev/null
+              jq -e '.compose | index("agent-browser")' "$tester/compose.json" >/dev/null
+              jq -e '.compose | index("chromium")' "$tester/compose.json" >/dev/null
+              jq -e '.compose | index("agent-browser") | not' "$developer/compose.json" >/dev/null
+              jq -e '.compose | index("chromium") | not' "$developer/compose.json" >/dev/null
+              jq -e '.compose | index("osmani-browser")' "$tester/compose.json" >/dev/null
+              jq -e '.compose | index("osmani-browser") | not' "$developer/compose.json" >/dev/null
               [ -f "$tester/skills/browser-testing-with-devtools/SKILL.md" ]
               [ -f "$tester/skills/browser-testing-with-devtools/skill-ref.json" ]
               jq -e '.repo == "addyosmani/agent-skills"' \
@@ -197,8 +159,8 @@
             }
             ''
               set -euo pipefail
-              jq -e '.stack | index("persona-documenter")' "$documenter/stack.json" >/dev/null
-              jq -e '.stack | index("persona-documenter") | not' "$developer/stack.json" >/dev/null
+              jq -e '.compose | index("persona-documenter")' "$documenter/compose.json" >/dev/null
+              jq -e '.compose | index("persona-documenter") | not' "$developer/compose.json" >/dev/null
               for skill in write-tech-core write-tech-blog-post write-tech-getting-started \
                 write-tech-how-to write-tech-reference write-tech-readme \
                 write-tech-pr-comment write-tech-pr-description \
@@ -209,6 +171,23 @@
               grep -q 'write-tech-core' "$documenter/skills/write-tech-core/SKILL.md"
               grep -q 'write-tech-landing' "$documenter/skills/write-tech-landing/SKILL.md"
               grep -q 'kit:layer:persona-documenter' "$documenter/AGENTS.md"
+              touch "$out"
+            '';
+          agency-flue-env = pkgs.runCommand "check-agency-flue-env"
+            {
+              inherit developer tester;
+              nativeBuildInputs = [ pkgs.jq ];
+            }
+            ''
+              set -euo pipefail
+              jq -e '.services.flue.command == ["flue-agent-server"]' "$developer/services.json" >/dev/null
+              jq -e '.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/developer.ts")' \
+                "$developer/services.json" >/dev/null
+              jq -e '.services.flue.env.FLUE_DB_MODULE | endswith("/db.ts")' \
+                "$developer/services.json" >/dev/null
+              jq -e '.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/tester.ts")' \
+                "$tester/services.json" >/dev/null
+              jq -e '.mode == "service"' "$developer/harness.json" >/dev/null
               touch "$out"
             '';
         }

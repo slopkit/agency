@@ -1,6 +1,5 @@
-# `rig push` greps this directory for kitAgent.name; it does not eval role.nix.
-# kitAgent = { name = "agency-developer"; };
-{ ... }:
+# agent.name = agency-developer
+{ layers, ... }:
 {
   imports = [
     (import ../role.nix {
@@ -8,6 +7,5 @@
       description = "Agency developer: implement on the plan MR.";
     })
   ];
-  agent.stack = [ "superpowers" ];
-  agent.layers.superpowers.enable = true;
+  agent.compose = [ layers.superpowers ];
 }

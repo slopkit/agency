@@ -34,7 +34,7 @@ chmod +x ./rig
 if [[ -n "$DRY" ]]; then
   echo "dry-run: nix build ./agents/agency-developer against latest kit (no S3)"
   nix build --no-write-lock-file "./agents/agency-developer#default" -o .agent-dry
-  test -f .agent-dry/stack.json
+  test -f .agent-dry/compose.json
   exit 0
 fi
 

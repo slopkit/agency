@@ -1,6 +1,5 @@
-# `rig push` greps this directory for kitAgent.name; it does not eval role.nix.
-# kitAgent = { name = "agency-tester"; };
-{ ... }:
+# agent.name = agency-tester
+{ layers, ... }:
 {
   imports = [
     (import ../role.nix {
@@ -8,8 +7,5 @@
       description = "Agency tester: preview verify, request fixes, or deploy-approve.";
     })
   ];
-  agent.stack = [ "agent-browser" "osmani-browser" ];
-  agent.layers.chromium.enable = true;
-  agent.layers.agent-browser.enable = true;
-  agent.layers.osmani-browser.enable = true;
+  agent.compose = [ layers.agent-browser layers.osmani-browser ];
 }

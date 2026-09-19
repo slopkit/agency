@@ -1,5 +1,5 @@
 {
-  description = "kit agent: agency-scaffolder — size specs, split to epics or one tiny task";
+  description = "rig agent: agency-scaffolder — size specs, split to epics or one tiny task";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

@@ -1,6 +1,5 @@
 # Pinned GitHub skills. `rig build` / materializeAgent fetchFromGitHub
 # (rev + SRI hash) and install under $out/skills/<name>/.
-{ lib, ... }:
 let
   superpowersRev = "b36e0829c6d0140e93cfef2ca599b1b07d4a7797";
   superpowersHash = "sha256-EsGNO0dULWf5Bx6bGrCv2kI2Z8aKH0kRvGiuN23wChQ=";
@@ -8,8 +7,7 @@ let
   osmaniHash = "sha256-26aWgnw92KcA4b6bqpbWvs6aSCwBmIsANffUI445B8U=";
 in
 {
-  agent.layers.superpowers = {
-    enable = lib.mkDefault false;
+  superpowers = {
     description = "obra/superpowers — executing-plans + requesting-code-review.";
     skills = [
       {
@@ -29,8 +27,7 @@ in
     ];
   };
 
-  agent.layers.osmani-browser = {
-    enable = lib.mkDefault false;
+  osmani-browser = {
     description = "addyosmani/agent-skills — browser-testing-with-devtools.";
     skills = [
       {
@@ -43,8 +40,7 @@ in
     ];
   };
 
-  agent.layers.osmani-security = {
-    enable = lib.mkDefault false;
+  osmani-security = {
     description = "addyosmani/agent-skills — security-and-hardening.";
     skills = [
       {

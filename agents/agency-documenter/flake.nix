@@ -1,5 +1,5 @@
 {
-  description = "kit agent: agency-documenter — inventory docs after merge";
+  description = "rig agent: agency-documenter — inventory docs after merge";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -11,7 +11,8 @@
       inherit nixpkgs kit;
       role = "documenter";
       description = "Agency documenter: inventory docs after merge, write or skip, one source-MR note.";
-      extraLayerModules = [ (import ../../layers/persona-documenter/default.nix) ];
-      extraStack = [ "persona-documenter" ];
+      extraLayerModules = {
+        persona-documenter = import ../../layers/persona-documenter/default.nix;
+      };
     };
 }

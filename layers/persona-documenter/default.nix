@@ -1,6 +1,6 @@
 # Barbara's job prompt plus pinned write-tech skills from slopkit/skills.
 # Rig skill fetch is GitHub-only; GitLab skills are fetchgit + local `path`.
-{ lib, pkgs, ... }:
+{ layers, pkgs, ... }:
 let
   skillsSrc = pkgs.fetchgit {
     url = "https://gitlab.techtailors.net/slopkit/skills.git";
@@ -13,27 +13,24 @@ let
   };
 in
 {
-  agent.layers.persona-documenter = {
-    enable = lib.mkDefault false;
-    description = "Barbara (documenter): inventory docs after merge, write or skip, one source-MR note.";
-    depends = [ "agency" ];
+  description = "Barbara (documenter): inventory docs after merge, write or skip, one source-MR note.";
+  compose = [ layers.agency ];
 
-    files."AGENTS.md" = {
-      source = ./AGENTS.md;
-      mergeable = true;
-    };
-
-    skills = [
-      (writeTech "write-tech-core")
-      (writeTech "write-tech-blog-post")
-      (writeTech "write-tech-getting-started")
-      (writeTech "write-tech-how-to")
-      (writeTech "write-tech-reference")
-      (writeTech "write-tech-readme")
-      (writeTech "write-tech-pr-comment")
-      (writeTech "write-tech-pr-description")
-      (writeTech "write-tech-commit-message")
-      (writeTech "write-tech-landing")
-    ];
+  files."AGENTS.md" = {
+    source = ./AGENTS.md;
+    mergeable = true;
   };
+
+  skills = [
+    (writeTech "write-tech-core")
+    (writeTech "write-tech-blog-post")
+    (writeTech "write-tech-getting-started")
+    (writeTech "write-tech-how-to")
+    (writeTech "write-tech-reference")
+    (writeTech "write-tech-readme")
+    (writeTech "write-tech-pr-comment")
+    (writeTech "write-tech-pr-description")
+    (writeTech "write-tech-commit-message")
+    (writeTech "write-tech-landing")
+  ];
 }
