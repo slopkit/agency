@@ -18,7 +18,7 @@ let
     kit.kitLayers.unslop
     (import ../layers/agency/default.nix)
   ] ++ extraLayerModules;
-  agentModule = import ./${role}/default.nix;
+  agentModule = import ./agency-${role}/default.nix;
   materialize = { pkgs }:
     kit.lib.materializeAgent {
       inherit pkgs layerModules;

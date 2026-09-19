@@ -15,7 +15,7 @@ export RIG_ROOT="${RIG_ROOT:-$PWD}"
 echo "lock kit flake to latest ${KIT_FLAKE}"
 nix flake update kit --override-input kit "$KIT_FLAKE"
 for role in "${ROLES[@]}"; do
-  nix flake lock "./agents/${role}" \
+  nix flake lock "./agents/agency-${role}" \
     --override-input kit "$KIT_FLAKE" \
     --update-input kit
 done
@@ -32,8 +32,8 @@ chmod +x ./rig
 ./rig help >/dev/null
 
 if [[ -n "$DRY" ]]; then
-  echo "dry-run: nix build ./agents/developer against latest kit (no S3)"
-  nix build --no-write-lock-file "./agents/developer#default" -o .agent-dry
+  echo "dry-run: nix build ./agents/agency-developer against latest kit (no S3)"
+  nix build --no-write-lock-file "./agents/agency-developer#default" -o .agent-dry
   test -f .agent-dry/stack.json
   exit 0
 fi
@@ -50,5 +50,5 @@ EOF
 
 for role in "${ROLES[@]}"; do
   echo "publish ${HOST}/agency-${role}:${TAG}"
-  ./rig push "${HOST}/agency-${role}:${TAG}" "./agents/${role}"
+  ./rig push "${HOST}/agency-${role}:${TAG}" "./agents/agency-${role}"
 done

@@ -38,8 +38,8 @@
         documenter = "Agency documenter: inventory docs after merge, write or skip, one source-MR note.";
       };
 
-      agentOut = role: (import (./agents + "/${role}/flake.nix")).outputs {
-        self = ./agents + "/${role}";
+      agentOut = role: (import (./agents + "/agency-${role}/flake.nix")).outputs {
+        self = ./agents + "/agency-${role}";
         inherit nixpkgs kit;
       };
 
@@ -71,7 +71,7 @@
               ev = eng.evalKit {
                 layerModules = allLayerModules;
                 agentModules = [
-                  (import (./agents + "/${role}/default.nix"))
+                  (import (./agents + "/agency-${role}/default.nix"))
                 ];
                 mode = "agent";
               };
