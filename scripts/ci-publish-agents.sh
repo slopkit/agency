@@ -34,7 +34,10 @@ chmod +x ./rig
 if [[ -n "$DRY" ]]; then
   echo "dry-run: nix build ./agents/agency-developer against latest kit (no S3)"
   nix build --no-write-lock-file "./agents/agency-developer#default" -o .agent-dry
+  nix build --no-write-lock-file "./agents/agency-developer#root" -o .agent-root
   test -f .agent-dry/compose.json
+  # Runtime binds this root at /. The module path Flue loads must be in it.
+  test -f .agent-root/lib/node_modules/@slopkit/agency/src/agents/developer.ts
   exit 0
 fi
 

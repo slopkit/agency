@@ -81,7 +81,9 @@ test-node:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 # Download `rig`, compose/publish agency-* images to repo.slopkit.dev.
-# MRs dry-run compose only. Default branch pushes SHA (and latest via card write).
+# Default branch always publishes (SHA, and latest via card write).
+# Merge requests dry-run only when image inputs change. A plan-only MR
+# (`.slopkit/plans`, docs) does not build or push agent images.
 publish-agents:
   tags:
     - nix
@@ -96,6 +98,16 @@ publish-agents:
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - agents/**/*
+        - layers/**/*
+        - src/**/*
+        - package.json
+        - package-lock.json
+        - .npmrc
+        - flue.config.ts
+        - db.ts
+        - scripts/ci-publish-agents.sh
       variables:
         RIG_PUBLISH_DRY_RUN: "1"
 
