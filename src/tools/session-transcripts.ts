@@ -32,7 +32,7 @@ export type TranscriptSummary = {
 
 const AGG_SQL = `
   SELECT s.path,
-         count(b.seq) AS batches,
+         count(DISTINCT b.seq) AS batches,
          count(*) FILTER (WHERE r->>'type' = 'assistant_tool_call') AS tool_calls,
          count(*) FILTER (WHERE r->>'type' = 'tool_outcome' AND coalesce(r->>'output','') ILIKE '%error%') AS tool_errors
   FROM flue_conversation_streams s

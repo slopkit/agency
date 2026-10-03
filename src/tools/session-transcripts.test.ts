@@ -47,6 +47,34 @@ describe("collectTranscriptSummary", () => {
     });
     expect(calls.length).toBeGreaterThan(0);
   });
+
+  it("counts a fanned-out batch once via DISTINCT", async () => {
+    // One batch row fans out to N rows through jsonb_array_elements, so the
+    // aggregate must count distinct b.seq values, not array elements.
+    const calls: string[] = [];
+    const query = async (sql: string) => {
+      calls.push(sql);
+      if (sql.includes("flue_agent_submissions")) return { rows: [] };
+      return {
+        rows: [{
+          path: "agents/developer/kit-mr-1-developer",
+          batches: 1,
+          tool_calls: 3,
+          tool_errors: 0,
+        }],
+      };
+    };
+    const out = await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: false,
+    });
+    expect(out.sessions[0].batches).toBe(1);
+    const aggSql = calls.find((sql) => sql.includes("flue_conversation_streams")) ??
+      "";
+    expect(aggSql).toContain("count(DISTINCT b.seq) AS batches");
+    expect(aggSql).not.toContain("count(b.seq) AS batches");
+  });
 });
 
 describe("createSessionTranscriptsTool", () => {
