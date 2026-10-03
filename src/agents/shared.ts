@@ -18,6 +18,7 @@ import unslop from "../skills/unslop/SKILL.md";
 import { createToolsForRole } from "../tools/create-tools.ts";
 import { attachSessionFooter } from "../tools/gitlab-actions.ts";
 import type { ToolContext } from "../tools/types.ts";
+import type { KitRole } from "../roles.ts";
 
 export const kitAgentInitialDataSchema = v.object({
   projectId: v.string(),
@@ -28,6 +29,24 @@ export const kitAgentInitialDataSchema = v.object({
 
 export type KitAgentInitialData = v.InferOutput<
   typeof kitAgentInitialDataSchema
+>;
+
+export const stewardInitialDataSchema = v.object({
+  projectId: v.string(),
+  projectPath: v.optional(v.string()),
+  role: v.string(),
+  date: v.string(),
+  mode: v.picklist(["daily", "mention"]),
+  mrIid: v.optional(v.number()),
+  mrId: v.optional(v.number()),
+  noteId: v.optional(v.number()),
+  author: v.optional(v.string()),
+  noteBody: v.optional(v.string()),
+  mrTitle: v.optional(v.string()),
+  mrUrl: v.optional(v.string()),
+});
+export type StewardInitialData = v.InferOutput<
+  typeof stewardInitialDataSchema
 >;
 
 const SHARED_INSTRUCTIONS = `
@@ -49,23 +68,25 @@ const SHARED_INSTRUCTIONS = `
 `.trim();
 
 /**
- * Mount model, sandbox (project checkout), tools, and durable MR session state.
- * Conversation identity comes from \`flue run --id\` (stable per GitLab MR
- * global id + role — history kept across CI runs).
+ * Mount model, sandbox (project checkout), skills shared by every role, and
+ * durable session state. Conversation identity comes from \`flue run --id\`
+ * (stable per GitLab MR global id + role — history kept across CI runs).
  */
-export function mountAgentRuntime(
-  role: AgentRole,
-  options?: { model?: string },
-) {
+export function mountAgentBase(role: KitRole, options?: { model?: string }) {
   useModel(getProjectModel({ agentModel: options?.model }));
   useSkill(unslop);
 
-  const initial = useInitialData<KitAgentInitialData | undefined>();
+  const initial = useInitialData<Record<string, unknown> | undefined>();
   const projectRoot = process.env.CI_PROJECT_DIR || process.cwd();
-  const projectId = initial?.projectId || process.env.CI_PROJECT_ID || "";
-  const mrIid = initial?.mrIid ??
-    Number(process.env.CI_MERGE_REQUEST_IID || "0");
-  const commitSha = initial?.commitSha || process.env.KIT_COMMIT_SHA || "";
+  const projectId = typeof initial?.projectId === "string" && initial.projectId
+    ? initial.projectId
+    : process.env.CI_PROJECT_ID || "";
+  const mrIid = typeof initial?.mrIid === "number"
+    ? initial.mrIid
+    : Number(process.env.CI_MERGE_REQUEST_IID || "0");
+  const commitSha = typeof initial?.commitSha === "string" && initial.commitSha
+    ? initial.commitSha
+    : process.env.KIT_COMMIT_SHA || "";
   useSandbox(
     local({
       // Prefer the child checkout when agency sources are copied elsewhere.
@@ -105,20 +126,28 @@ export function mountAgentRuntime(
     }
   });
 
+  return { initial, projectId, mrIid, commitSha, round, notes, setNotes, role };
+}
+
+/**
+ * Mount an MR role: base mounting plus the tools allowed by its ACL.
+ * Behavior for existing MR roles is unchanged.
+ */
+export function mountAgentRuntime(role: AgentRole, options?: { model?: string }) {
+  const base = mountAgentBase(role, options);
   const ctx = toolContextFromEnv(role, {
-    projectId,
-    mrIid,
-    ...(commitSha ? { commitSha } : {}),
+    projectId: base.projectId,
+    mrIid: base.mrIid,
+    ...(base.commitSha ? { commitSha: base.commitSha } : {}),
   });
   for (const tool of createToolsForRole(role, ctx)) {
     useTool(tool);
   }
-
-  return { round, notes, setNotes, role };
+  return base;
 }
 
 export function toolContextFromEnv(
-  role: AgentRole,
+  role: KitRole,
   opts?: { projectId?: string; mrIid?: number; commitSha?: string },
 ): ToolContext {
   const apiUrl = process.env.CI_API_V4_URL ||
@@ -210,7 +239,7 @@ export function toolContextFromEnv(
 
 export function agentInstructions(
   roleBlurb: string,
-  session?: { round: number; notes: string[]; role?: AgentRole },
+  session?: { round: number; notes: string[]; role?: KitRole },
 ): string {
   const sessionBlock = session
     ? `\n\n## Session (persisted)\n- Round: ${session.round}\n- Notes:\n${
