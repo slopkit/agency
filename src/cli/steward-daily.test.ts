@@ -58,4 +58,41 @@ describe("dispatchStewardDaily", () => {
     expect(out.action).toBe("prompt");
     expect(calls).toContain("prompt:day");
   });
+
+  it("recreates a stopped same-day session (delete then create)", async () => {
+    const { client, calls } = fakeClient({
+      id: "stale",
+      name: "agency-steward-2026-10-03",
+      agent: "a",
+      status: "stopped",
+    });
+    const out = await dispatchStewardDaily({ ...base, client: client as never });
+    expect(out.action).toBe("create");
+    expect(calls).toContain("delete:stale");
+    expect(calls).toContain("create:agency-steward-2026-10-03");
+    expect(calls.indexOf("delete:stale")).toBeLessThan(
+      calls.indexOf("create:agency-steward-2026-10-03"),
+    );
+  });
+
+  it("prunes only sessions strictly older than 7 days", async () => {
+    const { client, calls } = fakeClient(null, [
+      {
+        id: "seven",
+        name: "agency-steward-2026-09-26",
+        agent: "a",
+        status: "stopped",
+      },
+      {
+        id: "eight",
+        name: "agency-steward-2026-09-25",
+        agent: "a",
+        status: "stopped",
+      },
+    ]);
+    const out = await dispatchStewardDaily({ ...base, client: client as never });
+    expect(out.pruned).toBe(1);
+    expect(calls).not.toContain("delete:seven");
+    expect(calls).toContain("delete:eight");
+  });
 });
