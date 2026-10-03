@@ -1,6 +1,7 @@
 import type { AgentRole, MrStatus } from "../gitlab/labels.ts";
 import type { GitLabClient } from "../gitlab/client.ts";
 import type { LabelEvent } from "../gitlab/mr-history.ts";
+import type { KitRole } from "../roles.ts";
 
 export type ToolName =
   | "mr.comment"
@@ -9,13 +10,15 @@ export type ToolName =
   | "mr.merge"
   | "spec.splitToPlans"
   | "git.pushBranch"
+  | "session.transcripts"
+  | "web.search"
   | "memory.read"
   | "memory.write"
   | "memory.search"
   | "memory.list";
 
 export type ToolContext = {
-  role: AgentRole;
+  role: KitRole;
   projectId: string;
   mrIid: number;
   /** Direct-push documenter: comment this SHA when there is no MR. */
@@ -32,7 +35,7 @@ export type ToolContext = {
 };
 
 export class ToolNotAllowedError extends Error {
-  constructor(role: AgentRole, tool: ToolName) {
+  constructor(role: KitRole, tool: ToolName) {
     super(`Tool ${tool} is not allowed for role ${role}`);
     this.name = "ToolNotAllowedError";
   }

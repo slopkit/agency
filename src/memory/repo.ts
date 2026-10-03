@@ -1,7 +1,7 @@
 import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
-import type { AgentRole } from "../gitlab/labels.ts";
+import type { KitRole } from "../roles.ts";
 import {
   ensureMemoryProject,
   type MemoryGitlabConfig,
@@ -31,7 +31,7 @@ export function memoryCheckoutDir(projectRoot?: string): string {
 }
 
 export function stubFilesForRole(
-  role: AgentRole,
+  role: KitRole,
 ): Array<{ path: string; content: string }> {
   return [
     { path: "shared/index.md", content: SHARED_INDEX_STUB },
@@ -81,7 +81,7 @@ async function pathExists(path: string): Promise<boolean> {
 
 async function ensureStubsOnDisk(
   dir: string,
-  role: AgentRole,
+  role: KitRole,
 ): Promise<boolean> {
   let wrote = false;
   for (const stub of stubFilesForRole(role)) {
@@ -144,7 +144,7 @@ function wipeCheckout(dir: string): Promise<void> {
 
 export async function ensureMemoryRepo(opts: {
   cfg: MemoryGitlabConfig;
-  role: AgentRole;
+  role: KitRole;
   projectRoot?: string;
   /** Absolute checkout path (e.g. sandbox `wiki/`). Overrides projectRoot/.kit-memory. */
   checkoutDir?: string;
@@ -165,7 +165,7 @@ export async function ensureMemoryRepo(opts: {
 
 async function ensureMemoryRepoOnce(opts: {
   cfg: MemoryGitlabConfig;
-  role: AgentRole;
+  role: KitRole;
   projectRoot?: string;
   checkoutDir?: string;
   fetchFn?: typeof fetch;

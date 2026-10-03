@@ -1,4 +1,4 @@
-import type { AgentRole } from "../gitlab/labels.ts";
+import type { KitRole } from "../roles.ts";
 import type { ToolName } from "./types.ts";
 
 const MEMORY_TOOLS = [
@@ -8,7 +8,7 @@ const MEMORY_TOOLS = [
   "memory.list",
 ] as const satisfies readonly ToolName[];
 
-const ALLOWED: Record<AgentRole, readonly ToolName[]> = {
+const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   scaffolder: [
     "mr.comment",
     "mr.setStatus",
@@ -35,12 +35,20 @@ const ALLOWED: Record<AgentRole, readonly ToolName[]> = {
     "mr.merge",
     ...MEMORY_TOOLS,
   ],
+  steward: [
+    "mr.openDraft",
+    "session.transcripts",
+    "web.search",
+    ...MEMORY_TOOLS,
+  ],
 };
 
-export function isToolAllowed(role: AgentRole, tool: ToolName): boolean {
+export function isToolAllowed(role: KitRole, tool: ToolName): boolean {
   return ALLOWED[role].includes(tool);
 }
 
-export function toolsAllowedForRole(role: AgentRole): readonly ToolName[] {
+export function toolsAllowedForRole(role: KitRole): readonly ToolName[] {
   return ALLOWED[role];
 }
+
+export const STEWARD_ALLOWED: readonly ToolName[] = ALLOWED.steward;

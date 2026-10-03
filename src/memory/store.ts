@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { spawn } from "node:child_process";
-import type { AgentRole } from "../gitlab/labels.ts";
+import type { KitRole } from "../roles.ts";
 import {
   type MemoryScope,
   type MemorySearchScope,
@@ -14,7 +14,7 @@ export type RunRg = (args: string[], cwd: string) => Promise<string>;
 
 export async function memoryRead(
   repo: MemoryRepo,
-  opts: { scope: MemoryScope; role: AgentRole; path?: string },
+  opts: { scope: MemoryScope; role: KitRole; path?: string },
 ): Promise<string> {
   const rel = resolveMemoryPath(opts);
   return readFile(join(repo.dir, rel), "utf8");
@@ -24,7 +24,7 @@ export async function memoryWrite(
   repo: MemoryRepo,
   opts: {
     scope: MemoryScope;
-    role: AgentRole;
+    role: KitRole;
     path: string;
     content: string;
     token: string;
@@ -77,7 +77,7 @@ async function listMarkdown(
 
 export async function memoryList(
   repo: MemoryRepo,
-  opts: { scope: MemoryScope; role: AgentRole; prefix?: string },
+  opts: { scope: MemoryScope; role: KitRole; prefix?: string },
 ): Promise<string[]> {
   const rootRel = scopeRoot(opts.scope, opts.role);
   const absRoot = join(repo.dir, rootRel);
@@ -154,7 +154,7 @@ export async function memorySearch(
   repo: MemoryRepo,
   opts: {
     scope: MemorySearchScope;
-    role: AgentRole;
+    role: KitRole;
     query: string;
     runRg?: RunRg;
   },

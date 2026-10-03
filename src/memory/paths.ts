@@ -1,15 +1,15 @@
-import type { AgentRole } from "../gitlab/labels.ts";
+import type { KitRole } from "../roles.ts";
 
 export type MemoryScope = "shared" | "role";
 export type MemorySearchScope = MemoryScope | "both";
 
-export function scopeRoot(scope: MemoryScope, role: AgentRole): string {
+export function scopeRoot(scope: MemoryScope, role: KitRole): string {
   return scope === "shared" ? "shared" : `roles/${role}`;
 }
 
 export function resolveMemoryPath(opts: {
   scope: MemoryScope;
-  role: AgentRole;
+  role: KitRole;
   path?: string;
 }): string {
   const raw = opts.path ?? "index.md";

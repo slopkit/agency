@@ -1,6 +1,6 @@
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { AgentRole } from "../gitlab/labels.ts";
+import type { KitRole } from "../roles.ts";
 import { memoryConfigFromEnv } from "./gitlab-api.ts";
 import {
   commitAndPush,
@@ -47,7 +47,7 @@ function whatLine(summary: TimelineRunSummary): string {
 }
 
 export async function appendRoleTimeline(opts: {
-  role: AgentRole;
+  role: KitRole;
   summary: TimelineRunSummary;
   env?: NodeJS.ProcessEnv;
   runGit?: RunGit;

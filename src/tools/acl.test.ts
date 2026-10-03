@@ -67,6 +67,21 @@ describe("ACL", () => {
   });
 });
 
+describe("steward acl", () => {
+  it("grants only the read/spec tools", () => {
+    expect(isToolAllowed("steward", "mr.openDraft")).toBe(true);
+    expect(isToolAllowed("steward", "session.transcripts")).toBe(true);
+    expect(isToolAllowed("steward", "web.search")).toBe(true);
+    expect(isToolAllowed("steward", "memory.write")).toBe(true);
+  });
+  it("denies MR mutations", () => {
+    expect(isToolAllowed("steward", "mr.setStatus")).toBe(false);
+    expect(isToolAllowed("steward", "mr.merge")).toBe(false);
+    expect(isToolAllowed("steward", "mr.comment")).toBe(false);
+    expect(isToolAllowed("steward", "git.pushBranch")).toBe(false);
+  });
+});
+
 describe("createSetStatusTool", () => {
   it("does not offer tester a transition to approved (only from approved)", () => {
     const description = setStatusToolDescription("tester");

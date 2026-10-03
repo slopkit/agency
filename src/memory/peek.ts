@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentRole } from "../gitlab/labels.ts";
+import type { KitRole } from "../roles.ts";
 import { formatMemoryDigest } from "./digest.ts";
 import { memoryConfigFromEnv } from "./gitlab-api.ts";
 import { ensureMemoryRepo, memoryCheckoutDir } from "./repo.ts";
@@ -15,7 +15,7 @@ function readIfExistsSync(path: string): string {
 
 /** Sync peek of an existing `.kit-memory` checkout (no network). */
 export function peekMemoryDigest(
-  role: AgentRole,
+  role: KitRole,
   projectRoot?: string,
 ): string {
   const dir = memoryCheckoutDir(projectRoot);
@@ -27,7 +27,7 @@ export function peekMemoryDigest(
 }
 
 /** Ensure/pull kit-memory before Flue so peekMemoryDigest can see pages. */
-export async function prewarmMemoryRepo(role: AgentRole): Promise<void> {
+export async function prewarmMemoryRepo(role: KitRole): Promise<void> {
   const cfg = memoryConfigFromEnv();
   if (!cfg) return;
   await ensureMemoryRepo({ cfg, role });

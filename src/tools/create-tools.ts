@@ -1,4 +1,5 @@
 import type { AgentRole } from "../gitlab/labels.ts";
+import { isAgentRole, type KitRole } from "../roles.ts";
 import { createMemoryTools } from "../memory/tools.ts";
 import { isToolAllowed } from "./acl.ts";
 import {
@@ -9,23 +10,25 @@ import {
   createSplitToPlansTool,
 } from "./gitlab-actions.ts";
 import { createSetStatusTool } from "./set-status.ts";
+import { createSessionTranscriptsTool } from "./session-transcripts.ts";
+import { createWebSearchTool } from "./web-search.ts";
 import {
   type ToolContext,
   type ToolName,
   ToolNotAllowedError,
 } from "./types.ts";
 
-export function createToolsForRole(role: AgentRole, ctx: ToolContext) {
+export function createToolsForRole(role: KitRole, ctx: ToolContext) {
   const tools = [];
   const bound = { ...ctx, role };
 
-  if (isToolAllowed(role, "mr.setStatus")) {
-    tools.push(createSetStatusTool(role, bound));
+  if (isToolAllowed(role, "mr.setStatus") && isAgentRole(role)) {
+    tools.push(createSetStatusTool(role as AgentRole, bound));
   }
   if (isToolAllowed(role, "mr.comment")) {
     tools.push(createCommentTool(bound));
   }
-  if (isToolAllowed(role, "spec.splitToPlans")) {
+  if (isToolAllowed(role, "spec.splitToPlans") && isAgentRole(role)) {
     tools.push(createSplitToPlansTool(bound));
   }
   if (isToolAllowed(role, "mr.openDraft")) {
@@ -34,8 +37,14 @@ export function createToolsForRole(role: AgentRole, ctx: ToolContext) {
   if (isToolAllowed(role, "git.pushBranch")) {
     tools.push(createPushBranchTool(bound));
   }
-  if (isToolAllowed(role, "mr.merge")) {
+  if (isToolAllowed(role, "mr.merge") && isAgentRole(role)) {
     tools.push(createMergeTool(bound));
+  }
+  if (isToolAllowed(role, "session.transcripts")) {
+    tools.push(createSessionTranscriptsTool(bound));
+  }
+  if (isToolAllowed(role, "web.search")) {
+    tools.push(createWebSearchTool(bound));
   }
   if (isToolAllowed(role, "memory.read")) {
     tools.push(...createMemoryTools(bound));
@@ -44,7 +53,11 @@ export function createToolsForRole(role: AgentRole, ctx: ToolContext) {
   return tools;
 }
 
-export function assertToolAllowed(role: AgentRole, tool: ToolName): void {
+export function createStewardTools(ctx: ToolContext & { role: "steward" }) {
+  return createToolsForRole("steward", ctx);
+}
+
+export function assertToolAllowed(role: KitRole, tool: ToolName): void {
   if (!isToolAllowed(role, tool)) {
     throw new ToolNotAllowedError(role, tool);
   }

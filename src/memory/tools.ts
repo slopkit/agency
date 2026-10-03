@@ -1,6 +1,6 @@
 import { defineTool } from "@flue/runtime";
 import * as v from "valibot";
-import type { AgentRole } from "../gitlab/labels.ts";
+import type { KitRole } from "../roles.ts";
 import { isToolAllowed } from "../tools/acl.ts";
 import type { ToolContext, ToolName } from "../tools/types.ts";
 import { ToolNotAllowedError } from "../tools/types.ts";
@@ -13,7 +13,7 @@ import {
   memoryWrite,
 } from "./store.ts";
 
-type Bound = ToolContext & { role: AgentRole };
+type Bound = ToolContext & { role: KitRole };
 
 function assertAllowed(ctx: Bound, tool: ToolName): void {
   if (!isToolAllowed(ctx.role, tool)) {
