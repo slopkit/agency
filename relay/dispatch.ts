@@ -1,4 +1,7 @@
-import { flueConversationId } from "../src/agent-ci/conversation-id.ts";
+import {
+  flueConversationId,
+  stewardConversationId,
+} from "../src/agent-ci/conversation-id.ts";
 import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { resolveJobClone } from "../src/relay/clone.ts";
@@ -24,9 +27,34 @@ const FAILED_STATUSES = new Set(["failed", "stopped", "suspended"]);
 import {
   agencySessionName,
   agencySessionPrefix,
+  agencyStewardSessionName,
 } from "../src/runtime/session.ts";
 
-export { agencySessionName, agencySessionPrefix };
+export { agencySessionName, agencySessionPrefix, agencyStewardSessionName };
+
+function todayUtc(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function stewardSessionParts(work: AgentWork, env: NodeJS.ProcessEnv) {
+  const date = env.KIT_STEWARD_DATE || todayUtc();
+  return {
+    date,
+    name: agencyStewardSessionName(date),
+    repoUrl: env.KIT_AGENCY_REPO_URL ||
+      "https://gitlab.techtailors.net/slopkit/agency.git",
+    projectId: env.KIT_AGENCY_PROJECT_ID || "",
+    projectPath: env.KIT_AGENCY_PROJECT_PATH || "slopkit/agency",
+    defaultBranch: work.defaultBranch || "main",
+  };
+}
+
+function sessionNameFor(work: AgentWork, env: NodeJS.ProcessEnv): string {
+  if (work.role === "steward") {
+    return stewardSessionParts(work, env).name;
+  }
+  return agencySessionName(work.projectId, work.mrIid, work.role);
+}
 
 export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string {
   return `${host}/agency-${role}:latest`;
@@ -64,7 +92,13 @@ async function createSession(
   prompt: string,
   deps: DispatchDeps,
 ): Promise<RuntimeSession> {
-  const name = agencySessionName(work.projectId, work.mrIid, work.role);
+  const isSteward = work.role === "steward";
+  const steward = isSteward
+    ? stewardSessionParts(work, process.env)
+    : undefined;
+  const name = steward
+    ? steward.name
+    : agencySessionName(work.projectId, work.mrIid, work.role);
   const host = deps.imageHost ?? "repo.slopkit.dev";
   const agent = agencyImageRef(work.role, host);
   relayLog(
@@ -72,7 +106,13 @@ async function createSession(
       `reason=${work.reason} ${promptMeta(prompt)}`,
   );
   let clone: { cloneUrl: string; branch: string } | undefined;
-  if (deps.resolveClone) {
+  if (steward) {
+    clone = { cloneUrl: steward.repoUrl, branch: steward.defaultBranch };
+    relayLog(
+      `create clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch} ` +
+        `(steward)`,
+    );
+  } else if (deps.resolveClone) {
     try {
       clone = await deps.resolveClone(work);
       relayLog(
@@ -86,29 +126,43 @@ async function createSession(
   } else {
     relayLog(`create clone skipped name=${name} (no resolver)`);
   }
+  const event = steward
+    ? {
+      conversationId: stewardConversationId(steward.date),
+      projectId: steward.projectId,
+      projectPath: steward.projectPath,
+      role: "steward",
+      date: steward.date,
+      mode: "mention",
+      mrIid: work.mrIid,
+      mrId: work.mrId,
+      noteId: work.noteId,
+      noteBody: work.noteBody,
+      author: work.author,
+      mrTitle: work.mrTitle,
+      mrUrl: work.mrUrl,
+    }
+    : {
+      conversationId: flueConversationId({
+        mrId: work.mrId,
+        role: work.role,
+        mode: work.mode,
+        commitSha: work.commitSha,
+      }),
+      projectId: work.projectId,
+      mrIid: work.mrIid,
+      mrId: work.mrId,
+      role: work.role,
+      mode: work.mode ?? "agent",
+      ...(work.projectPath ? { projectPath: work.projectPath } : {}),
+      ...(work.commitSha ? { commitSha: work.commitSha } : {}),
+    };
   try {
     const created = await deps.client.create({
       name,
       agent,
       backend: "nix",
-      work: {
-        prompt,
-        event: {
-          conversationId: flueConversationId({
-            mrId: work.mrId,
-            role: work.role,
-            mode: work.mode,
-            commitSha: work.commitSha,
-          }),
-          projectId: work.projectId,
-          mrIid: work.mrIid,
-          mrId: work.mrId,
-          role: work.role,
-          mode: work.mode ?? "agent",
-          ...(work.projectPath ? { projectPath: work.projectPath } : {}),
-          ...(work.commitSha ? { commitSha: work.commitSha } : {}),
-        },
-      },
+      work: { prompt, event },
       workdir: clone
         ? { kind: "clone", url: clone.cloneUrl, ref: clone.branch }
         : undefined,
@@ -148,8 +202,7 @@ async function recoverIfCreateFails(
   deps: DispatchDeps,
   created: RuntimeSession,
 ): Promise<void> {
-  const name = created.name ??
-    agencySessionName(work.projectId, work.mrIid, work.role);
+  const name = created.name ?? sessionNameFor(work, process.env);
   const sleep = deps.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = deps.now ?? Date.now;
@@ -231,7 +284,10 @@ export async function dispatchAgentWork(
 
   let prompt = work.message;
   const preflight = deps.preflight;
-  if (preflight && work.mode !== "split" && work.mode !== "epic-split") {
+  if (
+    preflight && work.role !== "steward" && work.mode !== "split" &&
+    work.mode !== "epic-split"
+  ) {
     const decision = await preflight(work);
     if (decision.skip) {
       relayLog(
@@ -241,7 +297,7 @@ export async function dispatchAgentWork(
       obs.recordEvent({
         ...baseEvent,
         action: "skip",
-        sessionName: agencySessionName(work.projectId, work.mrIid, work.role),
+        sessionName: sessionNameFor(work, process.env),
         detail: decision.reason,
         ok: true,
       });
@@ -272,7 +328,7 @@ export async function dispatchAgentWork(
     ].join("\n");
   }
 
-  const name = agencySessionName(work.projectId, work.mrIid, work.role);
+  const name = sessionNameFor(work, process.env);
   const existing = await deps.client.getByName(name);
   relayLog(
     `dispatch lookup name=${name} existing=${

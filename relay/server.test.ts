@@ -466,6 +466,47 @@ describe("createRelayHandler — Rig dispatch", () => {
       .toBe(true);
   });
 
+  it("routes @kit-steward mentions to the agency day session with MR context", async () => {
+    const saved = process.env.KIT_STEWARD_DATE;
+    process.env.KIT_STEWARD_DATE = "2026-10-03";
+    try {
+      const { status, created } = await postHook({
+        object_kind: "note",
+        user: { username: "alice" },
+        project,
+        object_attributes: { id: 10, note: "@kit-steward please sweep" },
+        merge_request: {
+          id: 1001,
+          iid: 3,
+          title: "Add auth",
+          web_url: "https://gitlab.example/g/p/-/merge_requests/3",
+          labels: [{ title: "kit::spec" }],
+        },
+      });
+      expect(status).toBe(204);
+      expect(created).toHaveLength(1);
+      expect(created[0]?.name).toBe("agency-steward-2026-10-03");
+      expect(created[0]?.agent).toBe(
+        "repo.slopkit.dev/agency-steward:latest",
+      );
+      expect(created[0]?.work?.event).toMatchObject({
+        role: "steward",
+        mode: "mention",
+        date: "2026-10-03",
+        mrIid: 3,
+        mrId: 1001,
+        noteId: 10,
+        noteBody: "@kit-steward please sweep",
+        author: "alice",
+        mrTitle: "Add auth",
+        mrUrl: "https://gitlab.example/g/p/-/merge_requests/3",
+      });
+    } finally {
+      if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
+      else process.env.KIT_STEWARD_DATE = saved;
+    }
+  });
+
   it("ignores kit-* agent notes", async () => {
     const { status, created, getByName } = await postHook({
       object_kind: "note",

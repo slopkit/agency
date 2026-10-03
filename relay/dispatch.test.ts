@@ -226,6 +226,85 @@ describe("dispatchAgentWork", () => {
     expect(mock.created).toHaveLength(1);
   });
 
+  it("routes a steward mention to the shared day session", async () => {
+    const saved = {
+      date: process.env.KIT_STEWARD_DATE,
+      repoUrl: process.env.KIT_AGENCY_REPO_URL,
+      projectId: process.env.KIT_AGENCY_PROJECT_ID,
+      projectPath: process.env.KIT_AGENCY_PROJECT_PATH,
+    };
+    process.env.KIT_STEWARD_DATE = "2026-10-03";
+    process.env.KIT_AGENCY_REPO_URL =
+      "https://gitlab.example/slopkit/agency.git";
+    process.env.KIT_AGENCY_PROJECT_ID = "317";
+    process.env.KIT_AGENCY_PROJECT_PATH = "slopkit/agency";
+    try {
+      const mock = mockClient();
+      const preflight = vi.fn(async () => {
+        throw new Error("preflight must not run for steward");
+      });
+      const result = await dispatchAgentWork(
+        {
+          projectId: "99",
+          projectPath: "slopkit/child",
+          mrIid: 7,
+          mrId: 900,
+          role: "steward",
+          message: "@kit-steward please sweep",
+          reason: "human_note",
+          mode: "agent",
+          noteId: 12,
+          noteBody: "@kit-steward please sweep",
+          author: "alice",
+          mrTitle: "Add auth",
+          mrUrl: "https://gitlab.example/slopkit/child/-/merge_requests/7",
+        },
+        { client: mock.client, preflight },
+      );
+      expect(preflight).not.toHaveBeenCalled();
+      expect(result.action).toBe("create");
+      expect(mock.created).toHaveLength(1);
+      expect(mock.created[0]).toMatchObject({
+        name: "agency-steward-2026-10-03",
+        agent: "repo.slopkit.dev/agency-steward:latest",
+        backend: "nix",
+        workdir: {
+          kind: "clone",
+          url: "https://gitlab.example/slopkit/agency.git",
+          ref: "main",
+        },
+      });
+      expect(mock.created[0]?.work?.event).toMatchObject({
+        conversationId: "kit-cron-steward-2026-10-03",
+        projectId: "317",
+        projectPath: "slopkit/agency",
+        role: "steward",
+        date: "2026-10-03",
+        mode: "mention",
+        mrIid: 7,
+        mrId: 900,
+        noteId: 12,
+        noteBody: "@kit-steward please sweep",
+        author: "alice",
+        mrTitle: "Add auth",
+        mrUrl: "https://gitlab.example/slopkit/child/-/merge_requests/7",
+      });
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        const envKey =
+          key === "date"
+            ? "KIT_STEWARD_DATE"
+            : key === "repoUrl"
+            ? "KIT_AGENCY_REPO_URL"
+            : key === "projectId"
+            ? "KIT_AGENCY_PROJECT_ID"
+            : "KIT_AGENCY_PROJECT_PATH";
+        if (value === undefined) delete process.env[envKey];
+        else process.env[envKey] = value;
+      }
+    }
+  });
+
   it("recreates in the background when create stays creating then fails", async () => {
     const byName = new Map<string, RuntimeSession>();
     const created: CreateSessionInput[] = [];

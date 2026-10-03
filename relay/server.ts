@@ -904,6 +904,11 @@ async function handleAgentWebhook(
       );
       return { dispatched: 0 };
     }
+    const mrTitle = String(
+      mr.title ?? attrs.title ?? "",
+    ).trim() || undefined;
+    const mrUrl = String(mr.web_url ?? mr.url ?? "").trim() || undefined;
+    const author = user?.username || undefined;
     let n = 0;
     for (const role of roles) {
       await run({
@@ -914,6 +919,11 @@ async function handleAgentWebhook(
         mode: "agent",
         message: noteBody,
         reason: "human_note",
+        ...(currentNoteId != null ? { noteId: currentNoteId } : {}),
+        noteBody,
+        ...(author ? { author } : {}),
+        ...(mrTitle ? { mrTitle } : {}),
+        ...(mrUrl ? { mrUrl } : {}),
       });
       n += 1;
     }

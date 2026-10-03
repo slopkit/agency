@@ -13,4 +13,10 @@ export type AgentWork = {
   /** Direct default-branch push (no source MR). */
   commitSha?: string;
   defaultBranch?: string;
+  // Steward mention context (role === "steward")
+  noteId?: number;
+  noteBody?: string;
+  author?: string;
+  mrTitle?: string;
+  mrUrl?: string;
 };
