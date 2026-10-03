@@ -50,11 +50,41 @@
         } else {
           ${name} = layerModules.${name};
         };
+
+      # Workspace catalog for the Rust `rig publish` CLI, computed with the
+      # engine's `eval` (same shape `rig.lib.workspace` produces). Without it
+      # `rig publish` cannot build agent cards.
+      catalogPkgs = nixpkgs.legacyPackages.x86_64-linux;
+      catalogEng = kit.lib.forPkgs catalogPkgs;
+      agentModules = lib.mapAttrs
+        (role: _: import (./agents + "/agency-${role}/default.nix"))
+        roles;
+      catalogLayers = lib.mapAttrs
+        (name: _: catalogEng.eval {
+          inherit layerModules name;
+          mode = "layer";
+        })
+        layerModules;
+      catalogAgents = lib.mapAttrs
+        (_: mod: catalogEng.eval {
+          inherit layerModules;
+          agentModules = [ mod ];
+          mode = "agent";
+        })
+        agentModules;
     in
     {
       lib.x86_64-linux = push.lib.x86_64-linux;
       inherit layerModules;
       layers = layerModules;
+      rig = {
+        inherit (catalogEng) inspect;
+        catalog = {
+          layers = catalogLayers;
+          agents = catalogAgents;
+        };
+        layers = catalogLayers;
+      };
 
       packages = forAllSystems (system:
         let
