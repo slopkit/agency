@@ -56,6 +56,24 @@ function sessionNameFor(work: AgentWork, env: NodeJS.ProcessEnv): string {
   return agencySessionName(work.projectId, work.mrIid, work.role);
 }
 
+/**
+ * Flue only applies `initialData` at create time. A reused day session keeps
+ * the daily event, so a mention prompt must carry the MR context itself.
+ */
+function stewardMentionPrompt(work: AgentWork, prompt: string): string {
+  const context = [
+    "Steward mention override: ignore the daily review mode and act on this MR mention.",
+    `Reply on MR !${work.mrIid} (id ${work.mrId}) via \`glab mr note\`.`,
+    `Project: ${work.projectPath ?? "(unknown)"}`,
+    `MR title: ${work.mrTitle ?? "(unknown)"}`,
+    `MR URL: ${work.mrUrl ?? "(unknown)"}`,
+    `Author: ${work.author ?? "unknown"}`,
+    `Note id: ${work.noteId ?? "unknown"}`,
+    `Note: ${work.noteBody ?? work.message}`,
+  ];
+  return `${context.join("\n")}\n\n${prompt}`;
+}
+
 export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string {
   return `${host}/agency-${role}:latest`;
 }
@@ -369,6 +387,13 @@ export async function dispatchAgentWork(
     return { id: created.id, action: "create" };
   }
 
+  if (work.role === "steward") {
+    prompt = stewardMentionPrompt(work, prompt);
+    relayLog(
+      `dispatch steward mention prompt name=${name} id=${existing.id} ` +
+        `mr=!${work.mrIid} ${promptMeta(prompt)}`,
+    );
+  }
   relayLog(
     `dispatch prompt name=${name} id=${existing.id} status=${existing.status} ` +
       `${promptMeta(prompt)}`,

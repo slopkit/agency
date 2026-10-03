@@ -305,6 +305,50 @@ describe("dispatchAgentWork", () => {
     }
   });
 
+  it("adds MR context when prompting an existing steward day session", async () => {
+    const saved = process.env.KIT_STEWARD_DATE;
+    process.env.KIT_STEWARD_DATE = "2026-10-03";
+    try {
+      const existing = session({
+        id: "steward-day",
+        name: "agency-steward-2026-10-03",
+        status: "running",
+      });
+      const mock = mockClient([existing]);
+      const result = await dispatchAgentWork(
+        {
+          projectId: "99",
+          projectPath: "slopkit/child",
+          mrIid: 7,
+          mrId: 900,
+          role: "steward",
+          message: "@kit-steward please sweep",
+          reason: "human_note",
+          mode: "agent",
+          noteId: 12,
+          noteBody: "@kit-steward please sweep",
+          author: "alice",
+          mrTitle: "Add auth",
+          mrUrl: "https://gitlab.example/slopkit/child/-/merge_requests/7",
+        },
+        { client: mock.client },
+      );
+      expect(result).toEqual({ id: "steward-day", action: "prompt" });
+      expect(mock.created).toEqual([]);
+      expect(mock.prompted).toHaveLength(1);
+      const prompt = mock.prompted[0]?.prompt ?? "";
+      expect(prompt).toContain("!7");
+      expect(prompt).toContain(
+        "https://gitlab.example/slopkit/child/-/merge_requests/7",
+      );
+      expect(prompt).toContain("glab mr note");
+      expect(prompt).toContain("@kit-steward please sweep");
+    } finally {
+      if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
+      else process.env.KIT_STEWARD_DATE = saved;
+    }
+  });
+
   it("recreates in the background when create stays creating then fails", async () => {
     const byName = new Map<string, RuntimeSession>();
     const created: CreateSessionInput[] = [];
