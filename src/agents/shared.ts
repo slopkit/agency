@@ -49,10 +49,16 @@ export type StewardInitialData = v.InferOutput<
   typeof stewardInitialDataSchema
 >;
 
+const GLAB_MUTATION_RULE =
+  "- Do not run unrestricted `glab` / GitLab CLI for mutations. Use mounted tools only (especially `mr_set_status` and, when merging, `mr_merge`).";
+
+const STEWARD_GLAB_RULE =
+  "- You MAY use `glab` for reads and to reply on MRs (`glab mr note`); never use it to change MR status or merge.";
+
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
 - Work under \`.slopkit/\` (specs, plans, notes). Keep GitLab issues/MRs in sync via tools and sync jobs.
-- Do not run unrestricted \`glab\` / GitLab CLI for mutations. Use mounted tools only (especially \`mr_set_status\` and, when merging, \`mr_merge\`).
+${GLAB_MUTATION_RULE}
 - To put file changes on the **current MR** branch, call \`git_push_branch\` with \`commitMessage\` + \`paths\` and omit \`branch\` — the tool resolves that MR's source branch (checkout is often detached HEAD). After \`mr_open_draft\`, pass \`branch\` (the new docs/plan branch). Document mode checks out the default branch, not a docs branch.
 - After \`status::deploy-approved\`, merge with \`mr_merge\` when the latest pipeline is green, or when there is no pipeline. Documenter may also merge \`kit::docs\` from \`status::approved\` when \`kit::preview\` is absent. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.
 - Do not spend turns debating whether push is allowed.
@@ -66,6 +72,17 @@ const SHARED_INSTRUCTIONS = `
 - Session state (round count, notes) persists across CI invocations on the same MR via Flue \`usePersistentState\` — do not re-ask for facts already recorded.
 - Group memory wiki: use \`memory_read\` / \`memory_write\` / \`memory_search\` / \`memory_list\` (shared vs your role scope). Timeline entries are written automatically after each run.
 `.trim();
+
+/**
+ * Shared rules, swapping the glab-mutation ban for the steward carve-out.
+ * The steward may read and reply on MRs but must never change status or merge.
+ */
+export function sharedInstructionsForRole(role?: KitRole): string {
+  if (role === "steward") {
+    return SHARED_INSTRUCTIONS.replace(GLAB_MUTATION_RULE, STEWARD_GLAB_RULE);
+  }
+  return SHARED_INSTRUCTIONS;
+}
 
 /**
  * Mount model, sandbox (project checkout), skills shared by every role, and
@@ -251,5 +268,5 @@ export function agentInstructions(
   const role = session?.role;
   const digest = role ? peekMemoryDigest(role) : "";
   const digestBlock = digest ? `\n\n${digest}` : "";
-  return `${roleBlurb}\n\n${SHARED_INSTRUCTIONS}${sessionBlock}${digestBlock}`;
+  return `${roleBlurb}\n\n${sharedInstructionsForRole(role)}${sessionBlock}${digestBlock}`;
 }

@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
-import { stewardInitialDataSchema } from "./shared.ts";
+import { agentInstructions, stewardInitialDataSchema } from "./shared.ts";
 
 describe("stewardInitialDataSchema", () => {
   it("accepts a daily event", () => {
@@ -15,5 +15,29 @@ describe("stewardInitialDataSchema", () => {
       mrIid: 7, mrId: 900, noteId: 12, author: "alice",
     });
     expect(parsed.mrIid).toBe(7);
+  });
+});
+
+describe("agentInstructions glab policy", () => {
+  it("gives the steward a read/reply carve-out", () => {
+    const text = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "steward",
+    });
+    expect(text).toContain(
+      "You MAY use `glab` for reads and to reply on MRs (`glab mr note`)",
+    );
+    expect(text).not.toContain("Do not run unrestricted");
+  });
+
+  it("keeps the mounted-tools-only rule for the MR roles", () => {
+    const text = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "developer",
+    });
+    expect(text).toContain("Do not run unrestricted");
+    expect(text).not.toContain("You MAY use `glab` for reads");
   });
 });
