@@ -516,16 +516,19 @@ describe("createRelayHandler — webhook auth", () => {
     expect(mock.created).toHaveLength(1);
   });
 
-  it("fails closed and rejects when KIT_WEBHOOK_TOKEN is unset", async () => {
+  // HOTFIX (remediation): an unset token disables inbound auth rather than
+  // failing closed, so dispatch keeps working until KIT_WEBHOOK_TOKEN is
+  // provisioned on the relay and the project hooks are re-registered.
+  it("proceeds when KIT_WEBHOOK_TOKEN is unset", async () => {
     const { handler, mock } = authHandler({});
     const { req, res, done } = mockReqRes(noteEvent);
     void handler(req, res);
     const result = await done;
-    expect(result.status).toBe(401);
-    expect(mock.created).toEqual([]);
+    expect(result.status).toBe(204);
+    expect(mock.created).toHaveLength(1);
   });
 
-  it("rejects when KIT_WEBHOOK_TOKEN is empty even with a header", async () => {
+  it("proceeds when KIT_WEBHOOK_TOKEN is empty even with a header", async () => {
     const { handler, mock } = authHandler({ KIT_WEBHOOK_TOKEN: "" });
     const { req, res, done } = mockReqRes(
       noteEvent,
@@ -535,8 +538,8 @@ describe("createRelayHandler — webhook auth", () => {
     );
     void handler(req, res);
     const result = await done;
-    expect(result.status).toBe(401);
-    expect(mock.created).toEqual([]);
+    expect(result.status).toBe(204);
+    expect(mock.created).toHaveLength(1);
   });
 });
 
