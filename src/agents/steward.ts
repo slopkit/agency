@@ -19,7 +19,9 @@ function blurb(input: StewardInitialData | undefined): string {
   const base =
     "You are Alfred (steward). Review the setup and recent work of every agency agent, research current agentic best practices, and propose improvements as ONE draft kit::spec MR. Never change MR status, never merge, never edit secrets values. Use the brave-search skill for research.";
   if (input?.mode === "mention") {
-    return `${base}\n\nA human mentioned you on MR !${input.mrIid} (id ${input.mrId}) in project ${input.projectPath ?? ""}: "${input.mrTitle ?? ""}" (${input.mrUrl ?? ""}). Author: ${input.author ?? "unknown"}. Note: ${input.noteBody ?? ""}. Reply on that MR with \`glab mr note\` and use your judgment.`;
+    const projectPath = input.mentionProjectPath ?? input.projectPath ?? "";
+    const projectId = input.mentionProjectId ?? input.projectId ?? "";
+    return `${base}\n\nA human mentioned you on MR !${input.mrIid} (id ${input.mrId}) in project ${projectPath} (id ${projectId}): "${input.mrTitle ?? ""}" (${input.mrUrl ?? ""}). Author: ${input.author ?? "unknown"}. Note: ${input.noteBody ?? ""}. Reply on that MR with \`glab mr note -R ${projectPath} ${input.mrIid}\` (your checkout is slopkit/agency, so -R is required) and use your judgment.`;
   }
   return base;
 }

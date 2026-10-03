@@ -61,10 +61,11 @@ function sessionNameFor(work: AgentWork, env: NodeJS.ProcessEnv): string {
  * the daily event, so a mention prompt must carry the MR context itself.
  */
 function stewardMentionPrompt(work: AgentWork, prompt: string): string {
+  const mentionProject = work.projectPath ?? "(unknown)";
   const context = [
     "Steward mention override: ignore the daily review mode and act on this MR mention.",
-    `Reply on MR !${work.mrIid} (id ${work.mrId}) via \`glab mr note\`.`,
-    `Project: ${work.projectPath ?? "(unknown)"}`,
+    `Reply on MR !${work.mrIid} (id ${work.mrId}) via \`glab mr note -R ${mentionProject} ${work.mrIid}\` (the checkout is slopkit/agency, so -R is required).`,
+    `Project: ${mentionProject}`,
     `MR title: ${work.mrTitle ?? "(unknown)"}`,
     `MR URL: ${work.mrUrl ?? "(unknown)"}`,
     `Author: ${work.author ?? "unknown"}`,
@@ -152,6 +153,8 @@ async function createSession(
       role: "steward",
       date: steward.date,
       mode: "mention",
+      mentionProjectId: work.projectId,
+      ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
       mrIid: work.mrIid,
       mrId: work.mrId,
       noteId: work.noteId,

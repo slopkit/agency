@@ -40,6 +40,7 @@ const AGG_SQL = `
   LEFT JOIN LATERAL jsonb_array_elements(coalesce(b.data::jsonb, '[]'::jsonb)) r ON true
   WHERE s.path LIKE 'agents/%'
     AND ($1::text IS NULL OR s.path LIKE 'agents/' || $1 || '/%')
+    AND s.path = ANY($3::text[])
     AND s.next_offset > 0
   GROUP BY s.path
   ORDER BY max(b.seq) DESC NULLS LAST
@@ -47,7 +48,8 @@ const AGG_SQL = `
 `;
 
 const SUBMISSIONS_SQL = `
-  SELECT session_key, status, count(*) AS total
+  SELECT session_key, status, count(*) AS total,
+         max(coalesce(settled_at, accepted_at)) AS last_at
   FROM flue_agent_submissions
   WHERE coalesce(settled_at, accepted_at) >= now() - ($1 || ' days')::interval
   GROUP BY session_key, status
@@ -79,8 +81,27 @@ export async function collectTranscriptSummary(
   query: QueryFn,
   opts: TranscriptOpts,
 ): Promise<TranscriptSummary> {
-  const agg = await query(AGG_SQL, [opts.role ?? null, opts.maxSessions]);
+  // The submissions ledger defines the time window: only sessions with a
+  // submission inside `sinceDays` are in scope, and their stream paths seed the
+  // aggregate filter.
   const subs = await query(SUBMISSIONS_SQL, [String(opts.sinceDays)]);
+  const lastAt = new Map<string, number>();
+  for (const row of subs.rows) {
+    const path = streamPathFromSessionKey(String(row.session_key));
+    if (!path) continue;
+    const at = row.last_at ? new Date(String(row.last_at)).getTime() : 0;
+    const previous = lastAt.get(path);
+    if (previous === undefined || at > previous) lastAt.set(path, at);
+  }
+  const paths = [...lastAt.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, opts.maxSessions)
+    .map(([path]) => path);
+  const agg = await query(AGG_SQL, [
+    opts.role ?? null,
+    opts.maxSessions,
+    paths,
+  ]);
   const byPath = new Map<string, TranscriptSession>();
   for (const row of agg.rows) {
     const path = String(row.path);
@@ -103,7 +124,9 @@ export async function collectTranscriptSummary(
       entry.errors += Number(row.total ?? 0);
     }
   }
-  const sessions = [...byPath.values()];
+  const sessions = [...byPath.values()].sort(
+    (a, b) => (lastAt.get(b.path) ?? 0) - (lastAt.get(a.path) ?? 0),
+  );
   if (opts.includeExcerpts) {
     for (const entry of sessions) {
       const ex = await query(EXCERPTS_SQL, [entry.path]);

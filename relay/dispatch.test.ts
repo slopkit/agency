@@ -278,6 +278,8 @@ describe("dispatchAgentWork", () => {
         conversationId: "kit-cron-steward-2026-10-03",
         projectId: "317",
         projectPath: "slopkit/agency",
+        mentionProjectId: "99",
+        mentionProjectPath: "slopkit/child",
         role: "steward",
         date: "2026-10-03",
         mode: "mention",
@@ -341,7 +343,7 @@ describe("dispatchAgentWork", () => {
       expect(prompt).toContain(
         "https://gitlab.example/slopkit/child/-/merge_requests/7",
       );
-      expect(prompt).toContain("glab mr note");
+      expect(prompt).toContain("glab mr note -R slopkit/child 7");
       expect(prompt).toContain("@kit-steward please sweep");
     } finally {
       if (saved === undefined) delete process.env.KIT_STEWARD_DATE;

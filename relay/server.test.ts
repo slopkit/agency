@@ -516,13 +516,27 @@ describe("createRelayHandler — webhook auth", () => {
     expect(mock.created).toHaveLength(1);
   });
 
-  it("skips the token check when KIT_WEBHOOK_TOKEN is unset", async () => {
+  it("fails closed and rejects when KIT_WEBHOOK_TOKEN is unset", async () => {
     const { handler, mock } = authHandler({});
     const { req, res, done } = mockReqRes(noteEvent);
     void handler(req, res);
     const result = await done;
-    expect(result.status).toBe(204);
-    expect(mock.created).toHaveLength(1);
+    expect(result.status).toBe(401);
+    expect(mock.created).toEqual([]);
+  });
+
+  it("rejects when KIT_WEBHOOK_TOKEN is empty even with a header", async () => {
+    const { handler, mock } = authHandler({ KIT_WEBHOOK_TOKEN: "" });
+    const { req, res, done } = mockReqRes(
+      noteEvent,
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "anything" },
+    );
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(401);
+    expect(mock.created).toEqual([]);
   });
 });
 
@@ -566,7 +580,11 @@ describe("createRelayHandler — Rig dispatch", () => {
       const { status, created } = await postHook({
         object_kind: "note",
         user: { username: "alice" },
-        project,
+        project: {
+          id: 42,
+          default_branch: "main",
+          path_with_namespace: "slopkit/child",
+        },
         object_attributes: { id: 10, note: "@kit-steward please sweep" },
         merge_request: {
           id: 1001,
@@ -586,6 +604,8 @@ describe("createRelayHandler — Rig dispatch", () => {
         role: "steward",
         mode: "mention",
         date: "2026-10-03",
+        mentionProjectId: "42",
+        mentionProjectPath: "slopkit/child",
         mrIid: 3,
         mrId: 1001,
         noteId: 10,

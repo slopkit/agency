@@ -12,9 +12,12 @@ describe("stewardInitialDataSchema", () => {
   it("accepts a mention event with MR context", () => {
     const parsed = v.parse(stewardInitialDataSchema, {
       projectId: "1", role: "steward", date: "2026-10-03", mode: "mention",
+      mentionProjectId: "99", mentionProjectPath: "slopkit/child",
       mrIid: 7, mrId: 900, noteId: 12, author: "alice",
     });
     expect(parsed.mrIid).toBe(7);
+    expect(parsed.mentionProjectId).toBe("99");
+    expect(parsed.mentionProjectPath).toBe("slopkit/child");
   });
 });
 

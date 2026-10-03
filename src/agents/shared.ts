@@ -37,6 +37,8 @@ export const stewardInitialDataSchema = v.object({
   role: v.string(),
   date: v.string(),
   mode: v.picklist(["daily", "mention"]),
+  mentionProjectId: v.optional(v.string()),
+  mentionProjectPath: v.optional(v.string()),
   mrIid: v.optional(v.number()),
   mrId: v.optional(v.number()),
   noteId: v.optional(v.number()),

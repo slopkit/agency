@@ -5,7 +5,19 @@
  * Env: GITLAB_TOKEN, CI_PROJECT_ID, GITLAB_HOST
  * Flags: --dry-run
  */
-import { AGENT_IDENTITIES } from "../src/agents/identities.ts";
+import { AGENT_IDENTITIES, type AgentIdentity } from "../src/agents/identities.ts";
+import { isAgentRole } from "../src/roles.ts";
+
+/**
+ * Identities that get Maintainer on the current CI project. Non-MR roles
+ * (e.g. the steward) are group-scoped by `ensure-agent-identities.ts` and must
+ * not receive write access on every enrolled child project.
+ */
+export function memberRoles(
+  identities: readonly AgentIdentity[] = AGENT_IDENTITIES,
+): AgentIdentity[] {
+  return identities.filter((id) => isAgentRole(id.role));
+}
 
 const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
 const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
@@ -76,7 +88,7 @@ async function main() {
   console.log(
     `ensure-agent-members project=${PROJECT} dryRun=${dryRun}`,
   );
-  for (const id of AGENT_IDENTITIES) {
+  for (const id of memberRoles()) {
     const userId = await findUserId(id.username);
     if (!userId) {
       console.log(`skip ${id.username}: user not found (run kit:ensure-identities)`);
@@ -87,7 +99,9 @@ async function main() {
   console.log("done");
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

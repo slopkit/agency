@@ -651,11 +651,16 @@ export function createRelayHandler(
       res.writeHead(404).end("not found");
       return;
     }
-    const expectedToken = env.KIT_WEBHOOK_TOKEN || "";
+    const expectedToken = (env.KIT_WEBHOOK_TOKEN || "").trim();
     const gotToken = String(req.headers["x-gitlab-token"] || "");
-    if (expectedToken && gotToken !== expectedToken) {
+    // Fail closed: no token configured means no anonymous webhook is accepted.
+    if (!expectedToken || gotToken !== expectedToken) {
       console.error(
-        `relay: reject webhook ${path} (bad or missing x-gitlab-token)`,
+        `relay: reject webhook ${path} (${
+          expectedToken
+            ? "bad or missing x-gitlab-token"
+            : "KIT_WEBHOOK_TOKEN unset"
+        })`,
       );
       res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
       return;
