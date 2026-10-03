@@ -21,6 +21,10 @@
         variables.GITLAB_GROUP_ACCESS_TOKEN;
       RIG_RUNTIME_URL = "https://rig-runtime.slopkit.dev";
       RIG_RUNTIME_TOKEN = variables.RIG_RUNTIME_TOKEN;
+      # Inbound webhook auth. Must match the token registered on every project
+      # hook (ensure-webhook / defaultEnsureWebhook). The relay fails closed
+      # when this is unset.
+      KIT_WEBHOOK_TOKEN = variables.KIT_WEBHOOK_TOKEN or "";
       # Full SHA so integration can wait for this revision (not an old Ready pod).
       RELAY_GIT_COMMIT = variables.CI_COMMIT_SHA;
     };
