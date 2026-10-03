@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Download the latest `rig` CLI and publish (or dry-run) Agency role images
 # against slopkit/rig main. No slopkit-rig checkout.
+#
+# The Rust `rig` CLI has no `push` verb; `push` was folded into `publish`:
+#   rig publish <REF> <PATH>   (single image -> S3/repo)
 set -euo pipefail
 
 ROLES=(scaffolder planner developer reviewer tester documenter steward)
@@ -53,5 +56,5 @@ EOF
 
 for role in "${ROLES[@]}"; do
   echo "publish ${HOST}/agency-${role}:${TAG}"
-  ./rig push "${HOST}/agency-${role}:${TAG}" "./agents/agency-${role}"
+  ./rig publish "${HOST}/agency-${role}:${TAG}" "./agents/agency-${role}"
 done

@@ -16,8 +16,8 @@ describe("publish-agents layout", () => {
   const flake = readFileSync("flake.nix", "utf8");
   const roleOutputs = readFileSync("agents/role-outputs.nix", "utf8");
 
-  it("pushes each role from agents/agency-<role> so the image name matches the directory", () => {
-    expect(sh).toContain('rig push "${HOST}/agency-${role}:${TAG}"');
+  it("publishes each role from agents/agency-<role> so the image name matches the directory", () => {
+    expect(sh).toContain('rig publish "${HOST}/agency-${role}:${TAG}"');
     expect(sh).toContain('"./agents/agency-${role}"');
     expect(sh).not.toContain('"./agents/${role}"');
     expect(flake).toContain("/agency-${role}/flake.nix");
