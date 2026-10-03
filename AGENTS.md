@@ -68,6 +68,11 @@ prompts named Rig sessions. Flue runs inside those sessions.
 | Reviewer | Request changes or approve |
 | Tester | Preview verify; request fixes or deploy-approve |
 | Documenter | After default-branch merge (except spec/epic/docs): inventory docs, write or skip, always comment on the source MR; merge `kit::docs` after review |
+| Steward | Daily: review every agency agent's setup/work, research practice, open one draft `kit::spec` MR. Mention `@kit-steward` on an MR for a one-off review. |
+
+**Steward schedule:** the daily pipeline schedule runs the `steward-review` job with
+`KIT_RUN_STEWARD=1`. The steward identity is `kit-steward`, a group Reporter with direct Maintainer
+on `slopkit/agency` and Developer on `slopkit/kit-memory`.
 
 Dispatch comes from MR **kit/status** labels, optional `@kit-*` mentions, and the previous note's
 agent when that differs. No `next::` labels.
