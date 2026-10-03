@@ -34,10 +34,11 @@
       };
 
       layerModules = {
-        inherit (kit.layers) base flue git unslop chromium agent-browser;
+        inherit (kit.layers) base flue git unslop chromium agent-browser gitlab;
         agency = import ./layers/agency/default.nix;
         inherit (fetchedSkills) superpowers osmani-browser osmani-security;
         persona-documenter = import ./layers/persona-documenter/default.nix;
+        brave-search = import ./layers/brave-search/default.nix;
       };
 
       layerRootModules = name:
