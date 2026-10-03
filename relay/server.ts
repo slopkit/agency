@@ -653,18 +653,14 @@ export function createRelayHandler(
     }
     const expectedToken = (env.KIT_WEBHOOK_TOKEN || "").trim();
     const gotToken = String(req.headers["x-gitlab-token"] || "");
-    // HOTFIX (remediation): enforce only when a token is configured. The
-    // fail-closed variant (`!expectedToken || ...`) 401s every webhook while
-    // KIT_WEBHOOK_TOKEN is unprovisioned, which breaks all dispatch. Restore
-    // fail-closed once KIT_WEBHOOK_TOKEN is set on the relay and the project
-    // hooks are re-registered with it.
-    if (!expectedToken) {
-      console.warn(
-        `relay: KIT_WEBHOOK_TOKEN unset — inbound webhook auth disabled (${path})`,
-      );
-    } else if (gotToken !== expectedToken) {
+    // Fail closed: no token configured means no anonymous webhook is accepted.
+    if (!expectedToken || gotToken !== expectedToken) {
       console.error(
-        `relay: reject webhook ${path} (bad or missing x-gitlab-token)`,
+        `relay: reject webhook ${path} (${
+          expectedToken
+            ? "bad or missing x-gitlab-token"
+            : "KIT_WEBHOOK_TOKEN unset"
+        })`,
       );
       res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
       return;
