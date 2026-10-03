@@ -1,17 +1,16 @@
-import { AGENT_IDENTITIES } from "../agents/identities.ts";
-import type { AgentRole } from "../gitlab/labels.ts";
-import { ALL_AGENT_ROLES } from "../gitlab/labels.ts";
+import { identityForRole } from "../agents/identities.ts";
+import type { KitRole } from "../roles.ts";
+import { isKitRole } from "../roles.ts";
 
-const AGENT_ROLE_SET = new Set<string>(ALL_AGENT_ROLES);
-
-/** Map a `kit-<role>` GitLab username to a runtime agent role. */
-export function roleFromKitUsername(username: string): AgentRole | null {
+/**
+ * Map a `kit-<role>` GitLab username to a dispatchable kit role.
+ * Steward is dispatchable; debugger and unknown users return null.
+ */
+export function roleFromKitUsername(username: string | undefined): KitRole | null {
+  if (!username) return null;
   const normalized = username.trim().toLowerCase();
-  if (!normalized) return null;
-  const identity = AGENT_IDENTITIES.find(
-    (i) => i.username.toLowerCase() === normalized,
-  );
+  if (!normalized.startsWith("kit-")) return null;
+  const identity = identityForRole(normalized.replace(/^kit-/, ""));
   if (!identity) return null;
-  if (!AGENT_ROLE_SET.has(identity.role)) return null;
-  return identity.role as AgentRole;
+  return isKitRole(identity.role) ? identity.role : null;
 }

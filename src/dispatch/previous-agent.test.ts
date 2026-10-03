@@ -11,6 +11,11 @@ describe("roleFromKitUsername", () => {
     expect(roleFromKitUsername("kit-documenter")).toBe("documenter");
   });
 
+  it("maps the kit-steward username to the steward role", () => {
+    expect(roleFromKitUsername("kit-steward")).toBe("steward");
+    expect(roleFromKitUsername("Kit-Steward")).toBe("steward");
+  });
+
   it("is case-insensitive on username", () => {
     expect(roleFromKitUsername("Kit-Developer")).toBe("developer");
   });

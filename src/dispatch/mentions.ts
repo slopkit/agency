@@ -1,15 +1,15 @@
-import type { AgentRole } from "../gitlab/labels.ts";
+import type { KitRole } from "../roles.ts";
 import { roleFromKitUsername } from "./previous-agent.ts";
 
 /**
  * Extract unique `@kit-*` agent roles from a note body, in first-seen order.
  * Supports plain `@kit-role` and GitLab-style markdown mention links.
  */
-export function parseKitMentions(body: string): AgentRole[] {
+export function parseKitMentions(body: string): KitRole[] {
   if (!body) return [];
 
-  const found: AgentRole[] = [];
-  const seen = new Set<AgentRole>();
+  const found: KitRole[] = [];
+  const seen = new Set<KitRole>();
 
   const add = (username: string) => {
     const role = roleFromKitUsername(username);

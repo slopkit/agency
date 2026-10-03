@@ -102,4 +102,22 @@ describe("resolveDispatchRoles", () => {
       }),
     ).toEqual(["documenter"]);
   });
+
+  it("dispatches the steward on @kit-steward mention", () => {
+    expect(
+      resolveDispatchRoles({
+        labels: [],
+        noteBody: "@kit-steward sweep the board",
+      }),
+    ).toEqual(["steward"]);
+  });
+
+  it("dispatches the steward as a previous note author", () => {
+    expect(
+      resolveDispatchRoles({
+        labels: [],
+        previousNoteAuthor: "kit-steward",
+      }),
+    ).toEqual(["steward"]);
+  });
 });

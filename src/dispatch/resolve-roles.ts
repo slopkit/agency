@@ -1,5 +1,5 @@
 import { roleFromLabels } from "../agents/identities.ts";
-import type { AgentRole } from "../gitlab/labels.ts";
+import type { KitRole } from "../roles.ts";
 import { parseKitMentions } from "./mentions.ts";
 import { roleFromKitUsername } from "./previous-agent.ts";
 
@@ -17,11 +17,11 @@ export type ResolveDispatchRolesOpts = {
  */
 export function resolveDispatchRoles(
   opts: ResolveDispatchRolesOpts,
-): AgentRole[] {
-  const roles: AgentRole[] = [];
-  const seen = new Set<AgentRole>();
+): KitRole[] {
+  const roles: KitRole[] = [];
+  const seen = new Set<KitRole>();
 
-  const push = (role: AgentRole | null | undefined) => {
+  const push = (role: KitRole | null | undefined) => {
     if (!role || seen.has(role)) return;
     seen.add(role);
     roles.push(role);

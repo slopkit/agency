@@ -40,6 +40,10 @@ describe("parseKitMentions", () => {
     ]);
   });
 
+  it("recognizes @kit-steward", () => {
+    expect(parseKitMentions("hey @kit-steward please look")).toEqual(["steward"]);
+  });
+
   it("returns empty for empty or mention-free body", () => {
     expect(parseKitMentions("")).toEqual([]);
     expect(parseKitMentions("no agents here")).toEqual([]);
