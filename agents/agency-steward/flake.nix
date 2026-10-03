@@ -1,0 +1,19 @@
+{
+  description = "rig agent: agency-steward — daily agent review";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
+  };
+
+  outputs = { nixpkgs, kit, ... }:
+    import ../role-outputs.nix {
+      inherit nixpkgs kit;
+      role = "steward";
+      description = "Agency steward: daily agent review, propose kit::spec improvements.";
+      extraLayerModules = {
+        brave-search = import ../../layers/brave-search/default.nix;
+        gitlab = kit.layers.gitlab;
+      };
+    };
+}

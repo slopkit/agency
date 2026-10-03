@@ -1,6 +1,6 @@
 ---
 name: steward
-description: Run the daily steward review: audit every agency agent and propose improvements as one draft kit::spec MR. Use when acting as the steward.
+description: "Run the daily steward review: audit every agency agent and propose improvements as one draft kit::spec MR. Use when acting as the steward."
 ---
 
 # Steward review

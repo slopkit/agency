@@ -26,6 +26,7 @@
         reviewer = "Agency reviewer: request changes or approve.";
         tester = "Agency tester: preview verify, request fixes, or deploy-approve.";
         documenter = "Agency documenter: inventory docs after merge, write or skip, one source-MR note.";
+        steward = "Agency steward: daily review of agents, propose improved setups.";
       };
 
       agentOut = role: (import (./agents + "/agency-${role}/flake.nix")).outputs {
@@ -91,6 +92,7 @@
           developer = self.packages.${system}.agents-agency-developer;
           reviewer = self.packages.${system}.agents-agency-reviewer;
           documenter = self.packages.${system}.agents-agency-documenter;
+          steward = self.packages.${system}.agents-agency-steward;
         in
         {
           agency-fetched-skills = pkgs.runCommand "check-agency-fetched-skills"
@@ -172,6 +174,20 @@
               grep -q 'write-tech-core' "$documenter/skills/write-tech-core/SKILL.md"
               grep -q 'write-tech-landing' "$documenter/skills/write-tech-landing/SKILL.md"
               grep -q 'kit:layer:persona-documenter' "$documenter/AGENTS.md"
+              touch "$out"
+            '';
+          agency-steward-layers = pkgs.runCommand "check-agency-steward-layers"
+            {
+              inherit steward developer;
+              nativeBuildInputs = [ pkgs.jq ];
+            }
+            ''
+              set -euo pipefail
+              jq -e '.compose | index("brave-search")' "$steward/compose.json" >/dev/null
+              jq -e '.compose | index("gitlab")' "$steward/compose.json" >/dev/null
+              jq -e '.compose | index("brave-search") | not' "$developer/compose.json" >/dev/null
+              grep -q 'BRAVE_API_KEY' "$steward/secrets/brave-search.secretspec.toml"
+              grep -q 'GITLAB_TOKEN' "$steward/secrets/agency.secretspec.toml"
               touch "$out"
             '';
           agency-flue-env = pkgs.runCommand "check-agency-flue-env"

@@ -8,6 +8,7 @@ const ROLES = [
   "reviewer",
   "tester",
   "documenter",
+  "steward",
 ] as const;
 
 describe("publish-agents layout", () => {
