@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   agencySessionName,
   agencySessionUrl,
+  agencyStewardSessionName,
+  agencyStewardSessionPrefix,
   withSessionFooter,
 } from "./session.ts";
 
@@ -16,6 +18,15 @@ describe("agencySessionName", () => {
     expect(agencySessionName("42", 0, "documenter")).toBe(
       "agency-42-push-documenter",
     );
+  });
+});
+
+describe("agencyStewardSessionName", () => {
+  it("names the steward day session", () => {
+    expect(agencyStewardSessionName("2026-10-03")).toBe(
+      "agency-steward-2026-10-03",
+    );
+    expect(agencyStewardSessionPrefix()).toBe("agency-steward-");
   });
 });
 

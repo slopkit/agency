@@ -25,3 +25,11 @@ export function flueConversationId(opts: {
   if (opts.mode === "document") return `${base}-document`;
   return base;
 }
+
+/** Daily steward cron thread, scoped by calendar date. */
+export function stewardConversationId(date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error(`stewardConversationId: date must be YYYY-MM-DD (got ${date})`);
+  }
+  return `kit-cron-steward-${date}`;
+}

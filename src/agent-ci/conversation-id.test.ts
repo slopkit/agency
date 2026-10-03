@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flueConversationId } from "./conversation-id.ts";
+import { flueConversationId, stewardConversationId } from "./conversation-id.ts";
 
 describe("flueConversationId", () => {
   it("scopes by GitLab MR id (global) and role", () => {
@@ -59,5 +59,17 @@ describe("flueConversationId", () => {
         commitSha: "deadbeef0123456789abcd",
       }),
     ).toBe("kit-push-deadbeef0123-documenter-document");
+  });
+});
+
+describe("stewardConversationId", () => {
+  it("builds a steward cron conversation id", () => {
+    expect(stewardConversationId("2026-10-03")).toBe(
+      "kit-cron-steward-2026-10-03",
+    );
+  });
+
+  it("rejects a non-YYYY-MM-DD date", () => {
+    expect(() => stewardConversationId("nope")).toThrow();
   });
 });
