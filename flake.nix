@@ -56,9 +56,12 @@
       # `rig publish` cannot build agent cards.
       catalogPkgs = nixpkgs.legacyPackages.x86_64-linux;
       catalogEng = kit.lib.forPkgs catalogPkgs;
-      agentModules = lib.mapAttrs
-        (role: _: import (./agents + "/agency-${role}/default.nix"))
-        roles;
+      agentModules = lib.listToAttrs (map
+        (role: {
+          name = "agency-${role}";
+          value = import (./agents + "/agency-${role}/default.nix");
+        })
+        (lib.attrNames roles));
       catalogLayers = lib.mapAttrs
         (name: _: catalogEng.eval {
           inherit layerModules name;
