@@ -16,6 +16,7 @@ describe("AGENT_IDENTITIES", () => {
       "reviewer",
       "tester",
       "documenter",
+      "steward",
       "debugger",
     ]);
     expect(identityForRole("scaffolder")?.name).toBe("Richard (scaffolder)");

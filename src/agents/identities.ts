@@ -5,6 +5,7 @@ import {
   STATUS,
   type AgentRole,
 } from "../gitlab/labels.ts";
+import { type KitRole, STEWARD_ROLE } from "../roles.ts";
 
 const avatarsDir = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -12,7 +13,7 @@ const avatarsDir = join(
 );
 
 /** Roles with a GitLab user identity (includes future debugger). */
-export type IdentityRole = AgentRole | "debugger";
+export type IdentityRole = KitRole | "debugger";
 
 /**
  * Fully pinned DiceBear Micah options (no seed needed — every trait is fixed).
@@ -165,6 +166,25 @@ export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
     shirtColor: "6c3483",
     baseColor: "f9c9b6",
     backgroundColor: "fdebd0",
+  }),
+  // Alfred Pennyworth — butler, greying hair, moustache, collared coat
+  identity(STEWARD_ROLE, "Alfred", "alfred.png", {
+    facialHair: "beard",
+    facialHairProbability: 100,
+    facialHairColor: "b3b3b3",
+    glassesProbability: 0,
+    earringsProbability: 0,
+    hair: "full",
+    hairProbability: 100,
+    hairColor: "4a312c",
+    eyebrows: "up",
+    eyes: "eyes",
+    mouth: "smile",
+    nose: "curve",
+    shirt: "collared",
+    shirtColor: "2c3e50",
+    baseColor: "f9c9b6",
+    backgroundColor: "e8f0f2",
   }),
   // Sherlock Holmes — dark hair, pointed features, collared coat, smirk
   identity("debugger", "Sherlock", "sherlock.png", {
