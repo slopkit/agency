@@ -48,11 +48,17 @@ umask 077
 cat > .env <<EOF
 AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:?set AWS_ACCESS_KEY_ID in GitLab CI variables}
 AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:?set AWS_SECRET_ACCESS_KEY in GitLab CI variables}
-AWS_REGION=${AWS_REGION:-us-east-1}
-AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-${AWS_REGION:-us-east-1}}
-AWS_ENDPOINT_URL=${AWS_ENDPOINT_URL:-}
+AWS_REGION=${AWS_REGION:-garage}
+AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-${AWS_REGION:-garage}}
+AWS_ENDPOINT_URL=${AWS_ENDPOINT_URL:-https://s3.slopkit.dev}
 AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
 EOF
+
+# The Rust `rig publish` resolves S3 credentials through SecretSpec; export the
+# .env values so its env provider is configured. (Mirrors slopkit/rig's job.)
+set -a
+. ./.env
+set +a
 
 for role in "${ROLES[@]}"; do
   echo "publish ${HOST}/agency-${role}:${TAG}"
