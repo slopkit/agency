@@ -651,6 +651,15 @@ export function createRelayHandler(
       res.writeHead(404).end("not found");
       return;
     }
+    const expectedToken = env.KIT_WEBHOOK_TOKEN || "";
+    const gotToken = String(req.headers["x-gitlab-token"] || "");
+    if (expectedToken && gotToken !== expectedToken) {
+      console.error(
+        `relay: reject webhook ${path} (bad or missing x-gitlab-token)`,
+      );
+      res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
+      return;
+    }
     try {
       const raw = await readBody(req);
       const event = JSON.parse(raw) as Record<string, unknown>;

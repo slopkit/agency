@@ -163,11 +163,14 @@ async function postHook(
     GITLAB_HOST: "gitlab.example",
     RIG_RUNTIME_URL: "https://rig.example",
     RIG_RUNTIME_TOKEN: "rig-token",
+    KIT_WEBHOOK_TOKEN: "test-token",
   },
   existing: RuntimeSession[] = [],
 ): Promise<HookResult> {
+  const token = env.KIT_WEBHOOK_TOKEN ?? "test-token";
+  const hookEnv = { ...env, KIT_WEBHOOK_TOKEN: token };
   const mock = mockRuntimeClient(existing);
-  const handler = createRelayHandler(env, {
+  const handler = createRelayHandler(hookEnv, {
     client: mock.client,
     preflight: async (work) => ({
       skip: false,
@@ -181,7 +184,9 @@ async function postHook(
     fetchPreviousNoteAuthor: async () => null,
     ...deps,
   });
-  const { req, res, done } = mockReqRes(event);
+  const { req, res, done } = mockReqRes(event, "POST", "/hooks/gitlab", {
+    "x-gitlab-token": token,
+  });
   void handler(req, res);
   const result = await done;
   return { ...result, ...mock };
@@ -430,6 +435,94 @@ describe("webhookHookUrl", () => {
       host: "relay.slopkit.dev",
       "x-forwarded-proto": "http",
     })).toBe("https://relay.slopkit.dev/hooks/gitlab");
+  });
+});
+
+describe("createRelayHandler — webhook auth", () => {
+  const project = { id: 42, default_branch: "main" };
+  const noteEvent = {
+    object_kind: "note",
+    user: { username: "alice" },
+    project,
+    object_attributes: { id: 10, note: "hi" },
+    merge_request: {
+      id: 1001,
+      iid: 3,
+      labels: ["kit::task", "status::ready"],
+    },
+  };
+
+  function authHandler(env: NodeJS.ProcessEnv) {
+    const mock = mockRuntimeClient();
+    const handler = createRelayHandler(
+      {
+        GITLAB_TOKEN: "test-token",
+        GITLAB_HOST: "gitlab.example",
+        RIG_RUNTIME_URL: "https://rig.example",
+        RIG_RUNTIME_TOKEN: "rig-token",
+        ...env,
+      },
+      {
+        client: mock.client,
+        preflight: async (work) => ({
+          skip: false,
+          message: work.message,
+          priorSuccessAt: null,
+        }),
+        resolveClone: async () => ({
+          cloneUrl: "https://gitlab.example/g/p.git",
+          branch: "main",
+        }),
+        fetchPreviousNoteAuthor: async () => null,
+      },
+    );
+    return { handler, mock };
+  }
+
+  it("rejects a webhook without a valid X-Gitlab-Token", async () => {
+    const { handler, mock } = authHandler({ KIT_WEBHOOK_TOKEN: "secret" });
+    const { req, res, done } = mockReqRes(noteEvent);
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(401);
+    expect(mock.created).toEqual([]);
+  });
+
+  it("rejects a webhook with a mismatched X-Gitlab-Token", async () => {
+    const { handler, mock } = authHandler({ KIT_WEBHOOK_TOKEN: "secret" });
+    const { req, res, done } = mockReqRes(
+      noteEvent,
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "wrong" },
+    );
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(401);
+    expect(mock.created).toEqual([]);
+  });
+
+  it("dispatches a webhook with the matching X-Gitlab-Token", async () => {
+    const { handler, mock } = authHandler({ KIT_WEBHOOK_TOKEN: "secret" });
+    const { req, res, done } = mockReqRes(
+      noteEvent,
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "secret" },
+    );
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(204);
+    expect(mock.created).toHaveLength(1);
+  });
+
+  it("skips the token check when KIT_WEBHOOK_TOKEN is unset", async () => {
+    const { handler, mock } = authHandler({});
+    const { req, res, done } = mockReqRes(noteEvent);
+    void handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(204);
+    expect(mock.created).toHaveLength(1);
   });
 });
 
@@ -710,6 +803,7 @@ describe("createRelayHandler — Rig dispatch", () => {
         GITLAB_HOST: "gitlab.example",
         RIG_RUNTIME_URL: "https://rig.example",
         RIG_RUNTIME_TOKEN: "rig-token",
+        KIT_WEBHOOK_TOKEN: "test-token",
       },
       {
         client: mock.client,
@@ -726,17 +820,22 @@ describe("createRelayHandler — Rig dispatch", () => {
         postMrNote,
       },
     );
-    const { req, res, done } = mockReqRes({
-      object_kind: "merge_request",
-      project,
-      object_attributes: {
-        action: "merge",
-        id: 2011,
-        iid: 21,
-        title: "feat",
-        labels: [{ title: "kit::task" }],
+    const { req, res, done } = mockReqRes(
+      {
+        object_kind: "merge_request",
+        project,
+        object_attributes: {
+          action: "merge",
+          id: 2011,
+          iid: 21,
+          title: "feat",
+          labels: [{ title: "kit::task" }],
+        },
       },
-    });
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "test-token" },
+    );
     void handler(req, res);
     const result = await done;
     expect(result.status).toBe(204);
@@ -863,6 +962,7 @@ describe("createRelayHandler — Rig dispatch", () => {
         GITLAB_HOST: "gitlab.example",
         RIG_RUNTIME_URL: "https://rig.example",
         RIG_RUNTIME_TOKEN: "rig-token",
+        KIT_WEBHOOK_TOKEN: "test-token",
       },
       {
         client: mock.client,
@@ -893,7 +993,11 @@ describe("createRelayHandler — Rig dispatch", () => {
       },
       "POST",
       "/hooks/gitlab",
-      { host: "kit-relay.example", "x-forwarded-proto": "https" },
+      {
+        host: "kit-relay.example",
+        "x-forwarded-proto": "https",
+        "x-gitlab-token": "test-token",
+      },
     );
     void handler(req, res);
     const result = await done;
@@ -1055,18 +1159,24 @@ describe("createRelayHandler — Rig dispatch", () => {
     const handler = createRelayHandler({
       GITLAB_TOKEN: "test-token",
       GITLAB_HOST: "gitlab.example",
+      KIT_WEBHOOK_TOKEN: "test-token",
     });
-    const { req, res, done } = mockReqRes({
-      object_kind: "note",
-      user: { username: "alice" },
-      project,
-      object_attributes: { id: 10, note: "hi" },
-      merge_request: {
-        id: 1001,
-        iid: 3,
-        labels: ["kit::task", "status::ready"],
+    const { req, res, done } = mockReqRes(
+      {
+        object_kind: "note",
+        user: { username: "alice" },
+        project,
+        object_attributes: { id: 10, note: "hi" },
+        merge_request: {
+          id: 1001,
+          iid: 3,
+          labels: ["kit::task", "status::ready"],
+        },
       },
-    });
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "test-token" },
+    );
     void handler(req, res);
     const result = await done;
     expect(result.status).toBe(500);
