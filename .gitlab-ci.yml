@@ -200,6 +200,23 @@ cleanup-projects:
       when: always
     - when: never
 
+# Daily steward review: dispatch the agency-steward Rig session.
+steward-review:
+  extends: .test_node
+  stage: maintenance
+  variables:
+    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    GITLAB_HOST: gitlab.techtailors.net
+  script:
+    - npm ci
+    - chmod +x scripts/install-latest-runtime-client.sh
+    - scripts/install-latest-runtime-client.sh
+    - node --experimental-strip-types src/cli/steward-daily.ts
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_STEWARD == "1"
+      when: always
+    - when: never
+
 # Manual: create/update kit-* users, avatars, group membership, PAT CI vars.
 kit:ensure-identities:
   extends: .test_node
