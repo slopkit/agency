@@ -175,9 +175,9 @@ export function createOpenDraftTool(ctx: ToolContext) {
   return defineTool({
     name: "mr_open_draft",
     description:
-      "Create a merge request. Epic/task plans: draft kit::epic / kit::task. Docs: kit::docs + status::ready-for-review (undraft), optional kit::preview. Commits files onto a new branch via the GitLab API.",
+      "Create a merge request. Epic/task plans: draft kit::epic / kit::task. Spec: draft kit::spec on a spec/ branch. Docs: kit::docs + status::ready-for-review (undraft), optional kit::preview. Commits files onto a new branch via the GitLab API.",
     input: v.object({
-      kind: v.picklist(["epic", "task", "docs"]),
+      kind: v.picklist(["epic", "task", "docs", "spec"]),
       slug: v.string(),
       title: v.string(),
       planPath: v.optional(v.string()),
@@ -193,6 +193,8 @@ export function createOpenDraftTool(ctx: ToolContext) {
           ? `plan/epic/${data.slug}`
           : data.kind === "docs"
           ? `docs/${data.slug}`
+          : data.kind === "spec"
+          ? `spec/${data.slug}`
           : `plan/${data.slug}`);
       const defaultBranch = process.env.CI_DEFAULT_BRANCH || "main";
       const commitPaths = data.kind === "docs"
@@ -232,6 +234,8 @@ export function createOpenDraftTool(ctx: ToolContext) {
         branch,
         commitMessage: data.kind === "docs"
           ? `docs: ${data.slug}`
+          : data.kind === "spec"
+          ? `spec: ${data.slug}`
           : `plan: ${data.slug}`,
         actions,
       });
@@ -242,18 +246,22 @@ export function createOpenDraftTool(ctx: ToolContext) {
           STATUS.readyForReview,
           ...(data.preview ? [KIT.preview] : []),
         ]
+        : data.kind === "spec"
+        ? [KIT.spec, STATUS.draft]
         : [
           data.kind === "epic" ? KIT.epic : KIT.task,
           STATUS.draft,
         ];
+      const defaultDescription = data.kind === "docs"
+        ? `Documentation follow-up.\n\nOpened by SlopKit documenter.`
+        : data.kind === "spec"
+        ? `Spec: \`${data.planPath}\`\n\nOpened by SlopKit steward.`
+        : `Plan: \`${data.planPath}\`\n\nOpened by SlopKit scaffolder.`;
       const mr = await ctx.gitlab.createMergeRequest({
         sourceBranch: branch,
         targetBranch: defaultBranch,
         title: data.title,
-        description: data.description ||
-          (data.kind === "docs"
-            ? `Documentation follow-up.\n\nOpened by SlopKit documenter.`
-            : `Plan: \`${data.planPath}\`\n\nOpened by SlopKit scaffolder.`),
+        description: data.description || defaultDescription,
         labels,
         draft: data.kind !== "docs",
       });

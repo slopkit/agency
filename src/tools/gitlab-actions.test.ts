@@ -617,3 +617,49 @@ describe("mr_open_draft docs", () => {
     ]);
   });
 });
+
+describe("mr_open_draft spec", () => {
+  let dir: string;
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+    delete process.env.CI_PROJECT_DIR;
+    delete process.env.CI_DEFAULT_BRANCH;
+  });
+
+  it("opens a draft kit::spec MR on a spec/ branch", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-spec-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_DEFAULT_BRANCH = "main";
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const rel = ".slopkit/specs/steward-demo/SPEC.md";
+    await mkdir(join(dir, ".slopkit/specs/steward-demo"), { recursive: true });
+    await writeFile(join(dir, rel), "# Demo\n", "utf8");
+    const gitlab = mockGitlab();
+    const tool = createOpenDraftTool(
+      makeCtx({ role: "steward", mrIid: 0, gitlab }),
+    );
+    const result = await tool.run({
+      data: {
+        kind: "spec",
+        slug: "steward-demo",
+        title: "Spec: demo",
+        planPath: rel,
+      },
+      ...runOpts,
+    }) as {
+      output: { mrIid: number; sourceBranch: string; labels: string[] };
+    };
+    expect(result.output.sourceBranch).toBe("spec/steward-demo");
+    expect(result.output.labels).toEqual([KIT.spec, STATUS.draft]);
+    expect(gitlab.createMergeRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        draft: true,
+        labels: [KIT.spec, STATUS.draft],
+        sourceBranch: "spec/steward-demo",
+      }),
+    );
+    expect(gitlab.commitFiles).toHaveBeenCalledWith(
+      expect.objectContaining({ commitMessage: "spec: steward-demo" }),
+    );
+  });
+});
