@@ -93,7 +93,12 @@ export async function collectTranscriptSummary(
     const previous = lastAt.get(path);
     if (previous === undefined || at > previous) lastAt.set(path, at);
   }
-  const paths = [...lastAt.entries()]
+  const scoped = opts.role
+    ? [...lastAt.entries()].filter(([path]) =>
+      path.startsWith(`agents/${opts.role}/`)
+    )
+    : [...lastAt.entries()];
+  const paths = scoped
     .sort((a, b) => b[1] - a[1])
     .slice(0, opts.maxSessions)
     .map(([path]) => path);

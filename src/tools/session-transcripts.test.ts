@@ -93,6 +93,63 @@ describe("collectTranscriptSummary", () => {
     ]);
   });
 
+  it("applies the role filter before limiting sessions", async () => {
+    // Three planner sessions are newer than two developer sessions. With
+    // maxSessions=2 a naive pre-slice would keep only planners and the role
+    // filter would then return nothing.
+    const sessions = [
+      { role: "planner", instance: "kit-mr-1-planner", at: "2026-10-02T05:00:00.000Z" },
+      { role: "planner", instance: "kit-mr-2-planner", at: "2026-10-02T04:00:00.000Z" },
+      { role: "planner", instance: "kit-mr-3-planner", at: "2026-10-02T03:00:00.000Z" },
+      { role: "developer", instance: "kit-mr-4-developer", at: "2026-10-02T02:00:00.000Z" },
+      { role: "developer", instance: "kit-mr-5-developer", at: "2026-10-02T01:00:00.000Z" },
+    ];
+    const pathOf = (s: (typeof sessions)[number]) =>
+      `agents/${s.role}/${s.instance}`;
+    const subsRows = sessions.map((s) => ({
+      session_key: `agent-session:["${s.role}","${s.instance}"]`,
+      status: "success",
+      total: 1,
+      last_at: s.at,
+    }));
+    const streamRows = sessions.map((s) => ({
+      path: pathOf(s),
+      batches: 1,
+      tool_calls: 0,
+      tool_errors: 0,
+    }));
+    let aggPaths: string[] = [];
+    const query = async (sql: string, params: unknown[]) => {
+      if (sql.includes("flue_agent_submissions")) return { rows: subsRows };
+      if (sql.includes("flue_conversation_streams")) {
+        aggPaths = params[2] as string[];
+        const role = params[0] as string | null;
+        const paths = params[2] as string[];
+        return {
+          rows: streamRows.filter((r) =>
+            paths.includes(r.path) &&
+            (!role || r.path.startsWith(`agents/${role}/`))
+          ).slice(0, Number(params[1])),
+        };
+      }
+      return { rows: [] };
+    };
+    const out = await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      role: "developer",
+      maxSessions: 2,
+      includeExcerpts: false,
+    });
+    expect(aggPaths).toEqual([
+      "agents/developer/kit-mr-4-developer",
+      "agents/developer/kit-mr-5-developer",
+    ]);
+    expect(out.sessions.map((s) => s.path)).toEqual([
+      "agents/developer/kit-mr-4-developer",
+      "agents/developer/kit-mr-5-developer",
+    ]);
+  });
+
   it("counts a fanned-out batch once via DISTINCT", async () => {
     // One batch row fans out to N rows through jsonb_array_elements, so the
     // aggregate must count distinct b.seq values, not array elements.
