@@ -17,6 +17,23 @@ const MAINTAINER = 40;
 const dryRun = process.argv.includes("--dry-run");
 const rotate = process.argv.includes("--rotate");
 
+/**
+ * GitLab access level per role: group membership plus any direct project
+ * memberships. Steward is a group Reporter (read-only everywhere) with direct
+ * Maintainer on `slopkit/agency` and Developer on `slopkit/kit-memory`.
+ */
+export function accessForRole(
+  role: string,
+): { group: number; projects: Record<string, number> } {
+  if (role === "steward") {
+    return {
+      group: 20,
+      projects: { "slopkit/agency": 40, "slopkit/kit-memory": 30 },
+    };
+  }
+  return { group: MAINTAINER, projects: {} };
+}
+
 function headers(json = false, multipart = false): Record<string, string> {
   const h: Record<string, string> = {
     "PRIVATE-TOKEN": TOKEN,
@@ -138,24 +155,28 @@ async function ensureAvatar(userId: number, id: AgentIdentity): Promise<void> {
   console.log(`avatar ${id.username}: uploaded`);
 }
 
-async function ensureGroupMember(userId: number, username: string): Promise<void> {
+async function ensureGroupMember(
+  userId: number,
+  username: string,
+  accessLevel: number,
+): Promise<void> {
   if (dryRun || !userId) {
-    console.log(`group ${GROUP}: would add ${username}`);
+    console.log(`group ${GROUP}: would add ${username} (level ${accessLevel})`);
     return;
   }
   const enc = encodeURIComponent(GROUP);
   const { status, text } = await api("POST", `/groups/${enc}/members`, {
     user_id: userId,
-    access_level: MAINTAINER,
+    access_level: accessLevel,
   });
   if (status === 201) {
-    console.log(`group ${GROUP}: added ${username} (maintainer)`);
+    console.log(`group ${GROUP}: added ${username} (level ${accessLevel})`);
     return;
   }
   if (status === 409 || text.includes("already exists") || status === 400) {
     // already a member — try access level update
     const put = await api("PUT", `/groups/${enc}/members/${userId}`, {
-      access_level: MAINTAINER,
+      access_level: accessLevel,
     });
     console.log(
       `group ${GROUP}: ${username} already member (update ${put.status})`,
@@ -163,6 +184,36 @@ async function ensureGroupMember(userId: number, username: string): Promise<void
     return;
   }
   throw new Error(`group member ${username}: ${status} ${text}`);
+}
+
+async function ensureProjectMember(
+  projectPath: string,
+  userId: number,
+  accessLevel: number,
+): Promise<void> {
+  if (dryRun || !userId) {
+    console.log(`project ${projectPath}: would add #${userId} (level ${accessLevel})`);
+    return;
+  }
+  const enc = encodeURIComponent(projectPath);
+  const { status, text } = await api("POST", `/projects/${enc}/members`, {
+    user_id: userId,
+    access_level: accessLevel,
+  });
+  if (status === 201) {
+    console.log(`project ${projectPath}: added #${userId} (level ${accessLevel})`);
+    return;
+  }
+  if (status === 409 || text.includes("already exists") || status === 400) {
+    const put = await api("PUT", `/projects/${enc}/members/${userId}`, {
+      access_level: accessLevel,
+    });
+    console.log(
+      `project ${projectPath}: #${userId} already member (update ${put.status})`,
+    );
+    return;
+  }
+  throw new Error(`project member ${projectPath} #${userId}: ${status} ${text}`);
 }
 
 async function getGroupVar(key: string): Promise<string | null> {
@@ -253,15 +304,21 @@ async function main() {
   );
   for (const id of AGENT_IDENTITIES) {
     console.log(`\n--- ${id.name} ---`);
+    const access = accessForRole(id.role);
     const user = await ensureUser(id);
     await ensureAvatar(user.id, id);
-    await ensureGroupMember(user.id, id.username);
+    await ensureGroupMember(user.id, id.username, access.group);
+    for (const [project, level] of Object.entries(access.projects)) {
+      await ensureProjectMember(project, user.id, level);
+    }
     await ensurePat(user.id, id);
   }
   console.log("\ndone");
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
