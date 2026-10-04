@@ -6,6 +6,7 @@
   reviewer = "https://agency.slopkit.dev/avatars/gilfoyle.png";
   tester = "https://agency.slopkit.dev/avatars/donna.png";
   documenter = "https://agency.slopkit.dev/avatars/barbara.png";
+  guardian = "https://agency.slopkit.dev/avatars/house.png";
   steward = "https://agency.slopkit.dev/avatars/alfred.png";
   debugger = "https://agency.slopkit.dev/avatars/sherlock.png";
 }

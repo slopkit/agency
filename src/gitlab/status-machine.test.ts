@@ -72,4 +72,13 @@ describe("status machine", () => {
       "post_block_summary",
     );
   });
+
+  it("only guardian requests-changes from deploy-approved", () => {
+    expect(canTransition("guardian", STATUS.deployApproved, STATUS.changesRequested))
+      .toBe(true);
+    expect(canTransition("developer", STATUS.deployApproved, STATUS.changesRequested))
+      .toBe(false);
+    expect(canTransition("tester", STATUS.deployApproved, STATUS.changesRequested))
+      .toBe(false);
+  });
 });

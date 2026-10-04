@@ -97,6 +97,12 @@ const baseTransitions: StatusTransition[] = [
     roles: ["tester"],
     sideEffects: [],
   },
+  {
+    from: STATUS.deployApproved,
+    to: STATUS.changesRequested,
+    roles: ["guardian"],
+    sideEffects: ["gitlab_request_changes"],
+  },
 ];
 
 const blockTransitions: StatusTransition[] = NON_BLOCKED.map((from) => ({

@@ -16,6 +16,7 @@ describe("AGENT_IDENTITIES", () => {
       "reviewer",
       "tester",
       "documenter",
+      "guardian",
       "steward",
       "debugger",
     ]);
@@ -87,5 +88,19 @@ describe("roleFromLabels", () => {
       roleFromLabels([KIT.spec, STATUS.draft, "next::developer"]),
     ).toBe("scaffolder");
     expect(roleFromLabels(["next::reviewer"])).toBeNull();
+  });
+});
+
+describe("roleFromLabels with guardian", () => {
+  it("routes deploy-approved protector MRs to guardian", () => {
+    expect(roleFromLabels([STATUS.deployApproved, KIT.protector])).toBe(
+      "guardian",
+    );
+  });
+  it("keeps non-protector deploy-approved on developer", () => {
+    expect(roleFromLabels([STATUS.deployApproved])).toBe("developer");
+  });
+  it("does not dispatch scaffolder refine for guardian specs", () => {
+    expect(roleFromLabels([KIT.spec, KIT.protector, STATUS.draft])).toBeNull();
   });
 });

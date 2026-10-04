@@ -167,6 +167,25 @@ export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
     baseColor: "f9c9b6",
     backgroundColor: "fdebd0",
   }),
+  // Gregory House — greying scruff, stubble, collared shirt, world-weary smirk
+  identity("guardian", "House", "house.png", {
+    facialHair: "beard",
+    facialHairProbability: 100,
+    facialHairColor: "8b7d6b",
+    glassesProbability: 0,
+    earringsProbability: 0,
+    hair: "shortFlat",
+    hairProbability: 100,
+    hairColor: "6b7280",
+    eyebrows: "down",
+    eyes: "eyes",
+    mouth: "smirk",
+    nose: "curve",
+    shirt: "collared",
+    shirtColor: "374151",
+    baseColor: "f9c9b6",
+    backgroundColor: "e8e8e8",
+  }),
   // Alfred Pennyworth — butler, greying hair, moustache, collared coat
   identity(STEWARD_ROLE, "Alfred", "alfred.png", {
     facialHair: "beard",
@@ -223,6 +242,7 @@ export const RUNTIME_AGENT_ROLES: readonly AgentRole[] = [
   "reviewer",
   "tester",
   "documenter",
+  "guardian",
 ] as const;
 
 export function isKitAgentUsername(username: string | undefined): boolean {
@@ -245,7 +265,9 @@ export function roleFromLabels(labels: string[]): AgentRole | null {
     }
   }
   if (set.has(STATUS.testing) || set.has(STATUS.approved)) return "tester";
-  if (set.has(STATUS.deployApproved)) return "developer";
+  if (set.has(STATUS.deployApproved)) {
+    return set.has(KIT.protector) ? "guardian" : "developer";
+  }
   if (set.has(KIT.task)) {
     if (
       set.has(STATUS.ready) ||
@@ -257,7 +279,7 @@ export function roleFromLabels(labels: string[]): AgentRole | null {
     if (set.has(STATUS.draft)) return "planner";
   }
   if (set.has(KIT.epic) && set.has(STATUS.draft)) return "planner";
-  // Spec refine only while draft; status::ready is human approval before merge→split.
+  if (set.has(KIT.spec) && set.has(KIT.protector)) return null;
   if (set.has(KIT.spec) && set.has(STATUS.draft)) return "scaffolder";
   return null;
 }

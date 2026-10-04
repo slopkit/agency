@@ -17,4 +17,12 @@ describe("roles", () => {
     expect(id?.tokenVar).toBe("KIT_TOKEN_STEWARD");
     expect(id?.avatarPath.endsWith("/alfred.png")).toBe(true);
   });
+
+  it("guardian is an MR AgentRole (unlike steward)", () => {
+    expect(ALL_AGENT_ROLES).toContain("guardian");
+    expect(isAgentRole("guardian")).toBe(true);
+    expect(AGENT_IDENTITIES.find((i) => i.role === "guardian")?.username).toBe(
+      "kit-guardian",
+    );
+  });
 });
