@@ -952,6 +952,27 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(listCalls).toBe(0);
   });
 
+  it("dispatches the lane role when a kit::protector MR opens (guardian self-approving)", async () => {
+    const { status, triggered } = await postHook({
+      object_kind: "merge_request",
+      project,
+      object_attributes: {
+        action: "open",
+        id: 1003,
+        iid: 14,
+        labels: [
+          { title: "kit::task" },
+          { title: "kit::protector" },
+          { title: "status::draft" },
+        ],
+      },
+    });
+    expect(status).toBe(204);
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-14-planner");
+    expect(triggered[0]?.payload.message).toContain("guardian-initiated");
+  });
+
   it("ensures the project webhook on first contact and keeps going if that fails", async () => {
     const ensureWebhook = vi.fn(async () => {
       throw new Error("hook api down");

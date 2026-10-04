@@ -16,7 +16,10 @@ description: Deepen epic/task plans on draft kit::epic or kit::task MRs and conf
      the Developer needs bite-sized steps.
 4. Commit and push plan edits with **`git_push_branch`** (`commitMessage` +
    `paths` only; omit `branch`). Do not shell out to discover the branch.
-5. Confirm the execution path with the user via `mr_comment` on the MR.
-6. When the user agrees (or asks you to), `mr_set_status` → `status::ready`.
+5. Confirm the execution path with the user via `mr_comment` on the MR —
+   **unless** the MR carries `kit::protector`. Those are guardian-initiated,
+   self-approving refactors with no human in the loop: skip the confirmation.
+6. When the user agrees (or asks you to) — or immediately, on a
+   `kit::protector` MR — `mr_set_status` → `status::ready`.
 7. Stay on draft MRs until Developer undrafts via ready-for-review.
 8. You cannot approve MRs, deploy-approve, or clear `blocked`.

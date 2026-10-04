@@ -1127,6 +1127,35 @@ async function handleAgentWebhook(
       return { dispatched: n };
     }
 
+    if (action === "open") {
+      // Guardian-initiated work (kit::protector) self-advances: the relay
+      // normally ignores MR-open, so nothing would wake the lane role and the
+      // chain would wait on a human. Wake it here and skip the human gate.
+      // Non-protector MRs stay human-driven.
+      if (!labels.includes("kit::protector")) return null;
+      if (!ctx.dispatchDeps) return missingRuntime();
+      const roles = resolveDispatchRoles({ labels });
+      console.log(
+        `relay: mr open project=${ctx.projectId} mr=!${mrIid} ` +
+          `protector roles=${roles.join(",") || "(none)"}`,
+      );
+      if (roles.length === 0) return { dispatched: 0 };
+      let n = 0;
+      for (const role of roles) {
+        await run({
+          projectId: ctx.projectId,
+          mrIid,
+          mrId,
+          role,
+          mode: "agent",
+          message: `MR !${mrIid} opened (guardian-initiated)`,
+          reason: "mr_opened",
+        });
+        n += 1;
+      }
+      return { dispatched: n };
+    }
+
     if (action === "update") {
       if (isOnlyNextLabelChange(event)) {
         console.log(
