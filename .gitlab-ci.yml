@@ -204,6 +204,8 @@ cleanup-projects:
 steward-review:
   extends: .test_node
   stage: maintenance
+  # Start immediately on the schedule; do not wait for deploy/integration.
+  needs: []
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
