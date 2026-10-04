@@ -174,7 +174,7 @@ export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
     facialHairColor: "8b7d6b",
     glassesProbability: 0,
     earringsProbability: 0,
-    hair: "shortFlat",
+    hair: "fonze",
     hairProbability: 100,
     hairColor: "6b7280",
     eyebrows: "down",
