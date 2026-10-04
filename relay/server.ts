@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
-import { RuntimeClient } from "@slopkit/runtime-client";
+import { RuntimeClient, type CreateSessionInput } from "@slopkit/runtime-client";
 import {
   gatherPreflightFromGitLab,
   type PreflightDecision,
@@ -18,6 +18,8 @@ import {
   resolveCloneFromEnv,
   type DispatchDeps,
   type RuntimeApi,
+  type TriggerInput,
+  type TriggerResult,
 } from "./dispatch.ts";
 import {
   getRelayObservability,
@@ -351,11 +353,56 @@ function resolveClient(
   deps: RelayDeps,
 ): RuntimeApi | null {
   if (deps.client) return deps.client;
+  let client: RuntimeClient;
   try {
-    return RuntimeClient.fromEnv(env);
+    client = RuntimeClient.fromEnv(env);
   } catch {
     return null;
   }
+  const trigger = makeTrigger(env);
+  return {
+    getByName: (name) => client.getByName(name),
+    list: () => client.list(),
+    create: (input) => client.create(input as unknown as CreateSessionInput),
+    prompt: (session, prompt) => client.prompt(session, prompt),
+    delete: (id) => client.delete(id),
+    trigger,
+  };
+}
+
+/** POST a normalized work body to the runtime trigger endpoint. */
+function makeTrigger(
+  env: NodeJS.ProcessEnv,
+): (input: TriggerInput) => Promise<TriggerResult> {
+  const runtimeUrl = (env.RIG_RUNTIME_URL || "").replace(/\/$/, "");
+  const token = (env.GITLAB_WEBHOOK_TOKEN || env.KIT_WEBHOOK_TOKEN || "").trim();
+  return async (input) => {
+    if (!runtimeUrl || !token) {
+      return { ok: false, status: 0 };
+    }
+    const params = new URLSearchParams({ session: input.sessionName });
+    if (input.workdirClone) {
+      params.set("workdirClone", input.workdirClone);
+      if (input.workdirRef) params.set("workdirRef", input.workdirRef);
+    }
+    const url =
+      `${runtimeUrl}/v1/agents/${encodeURIComponent(input.agent)}` +
+      `/webhooks/gitlab-agency/work?${params.toString()}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-gitlab-token": token,
+        "x-gitlab-event": "work",
+        "x-gitlab-event-uuid": crypto.randomUUID(),
+      },
+      body: JSON.stringify(input.payload),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      session?: string;
+    };
+    return { ok: res.ok, status: res.status, session: body.session };
+  };
 }
 
 function gitlabApiUrl(env: NodeJS.ProcessEnv): string {

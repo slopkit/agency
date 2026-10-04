@@ -6,17 +6,40 @@ import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { resolveJobClone } from "../src/relay/clone.ts";
 import type { AgentWork } from "../src/relay/types.ts";
-import type {
-  CreateSessionInput,
-  RuntimeSession,
-} from "@slopkit/runtime-client";
+import type { RuntimeSession } from "@slopkit/runtime-client";
 import { stewardCreateEnv } from "../src/runtime/steward-env.ts";
 import { getRelayObservability } from "./observability.ts";
-export type DispatchAction = "create" | "prompt" | "wipe" | "skip";
 
-/** `CreateSessionInput` plus the runtime's create-time `env`. */
-export type CreateSessionInputWithEnv = CreateSessionInput & {
+export type DispatchAction = "create" | "prompt" | "trigger" | "wipe" | "skip";
+
+/** Create input for the (steward-only) API path, matching the runtime contract. */
+export type CreateSessionInputWithEnv = {
+  name?: string;
+  agent: string;
+  backend?: "nix" | "firecracker";
+  work?: { prompt?: string; context?: unknown };
+  workdir?: {
+    kind: "clone";
+    url: string;
+    ref?: string;
+  } | { kind: "host"; path: string } | { kind: "persistent"; name: string };
   env?: Record<string, string>;
+};
+
+/** One trigger POST to the runtime webhook endpoint. */
+export type TriggerInput = {
+  /** Leaf agent image name (e.g. `agency-planner`), the `:agent` path segment. */
+  agent: string;
+  sessionName: string;
+  payload: Record<string, unknown>;
+  workdirClone?: string;
+  workdirRef?: string;
+};
+
+export type TriggerResult = {
+  ok: boolean;
+  status: number;
+  session?: string;
 };
 
 /** Structural supervisor API — mocks do not need the RuntimeClient class. */
@@ -26,6 +49,7 @@ export type RuntimeApi = {
   create: (input: CreateSessionInputWithEnv) => Promise<RuntimeSession>;
   prompt: (session: RuntimeSession, prompt: string) => Promise<unknown>;
   delete: (id: string) => Promise<void>;
+  trigger: (input: TriggerInput) => Promise<TriggerResult>;
 };
 
 const FAILED_STATUSES = new Set(["failed", "stopped", "suspended"]);
@@ -85,6 +109,43 @@ export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string 
   return `${host}/agency-${role}:latest`;
 }
 
+/** Leaf agent name for the trigger route (`:agent` path segment). */
+export function agencyLeaf(role: string): string {
+  return `agency-${role}`;
+}
+
+/** Structured context for a non-steward role — becomes the session `context`. */
+function mrEvent(work: AgentWork): Record<string, unknown> {
+  return {
+    conversationId: flueConversationId({
+      mrId: work.mrId,
+      role: work.role,
+      mode: work.mode,
+      commitSha: work.commitSha,
+    }),
+    projectId: work.projectId,
+    mrIid: work.mrIid,
+    mrId: work.mrId,
+    role: work.role,
+    mode: work.mode ?? "agent",
+    ...(work.projectPath ? { projectPath: work.projectPath } : {}),
+    ...(work.commitSha ? { commitSha: work.commitSha } : {}),
+  };
+}
+
+/** Trigger payload: structured context plus the human-facing message bits. */
+function mrPayload(work: AgentWork, prompt: string): Record<string, unknown> {
+  return {
+    ...mrEvent(work),
+    message: prompt,
+    ...(work.noteId != null ? { noteId: work.noteId } : {}),
+    ...(work.noteBody ? { noteBody: work.noteBody } : {}),
+    ...(work.author ? { author: work.author } : {}),
+    ...(work.mrTitle ? { mrTitle: work.mrTitle } : {}),
+    ...(work.mrUrl ? { mrUrl: work.mrUrl } : {}),
+  };
+}
+
 export type DispatchDeps = {
   client: RuntimeApi;
   preflight?: (work: AgentWork) => Promise<PreflightDecision>;
@@ -112,88 +173,49 @@ function promptMeta(prompt: string): string {
   return `promptBytes=${Buffer.byteLength(prompt, "utf8")} preview=${JSON.stringify(first + ellipsis)}`;
 }
 
-async function createSession(
+async function createStewardSession(
   work: AgentWork,
   prompt: string,
   deps: DispatchDeps,
 ): Promise<RuntimeSession> {
-  const isSteward = work.role === "steward";
-  const steward = isSteward
-    ? stewardSessionParts(work, process.env)
-    : undefined;
-  const name = steward
-    ? steward.name
-    : agencySessionName(work.projectId, work.mrIid, work.role);
+  const steward = stewardSessionParts(work, process.env);
+  const name = steward.name;
   const host = deps.imageHost ?? "repo.slopkit.dev";
   const agent = agencyImageRef(work.role, host);
   relayLog(
     `create begin name=${name} agent=${agent} mode=${work.mode ?? "agent"} ` +
       `reason=${work.reason} ${promptMeta(prompt)}`,
   );
-  let clone: { cloneUrl: string; branch: string } | undefined;
-  if (steward) {
-    clone = { cloneUrl: steward.repoUrl, branch: steward.defaultBranch };
-    relayLog(
-      `create clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch} ` +
-        `(steward)`,
-    );
-  } else if (deps.resolveClone) {
-    try {
-      clone = await deps.resolveClone(work);
-      relayLog(
-        `create clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch}`,
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`relay: create clone failed name=${name}: ${message}`);
-      throw error;
-    }
-  } else {
-    relayLog(`create clone skipped name=${name} (no resolver)`);
-  }
-  const event = steward
-    ? {
-      conversationId: stewardConversationId(steward.date),
-      projectId: steward.projectId,
-      projectPath: steward.projectPath,
-      role: "steward",
-      date: steward.date,
-      mode: "mention",
-      mentionProjectId: work.projectId,
-      ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
-      mrIid: work.mrIid,
-      mrId: work.mrId,
-      noteId: work.noteId,
-      noteBody: work.noteBody,
-      author: work.author,
-      mrTitle: work.mrTitle,
-      mrUrl: work.mrUrl,
-    }
-    : {
-      conversationId: flueConversationId({
-        mrId: work.mrId,
-        role: work.role,
-        mode: work.mode,
-        commitSha: work.commitSha,
-      }),
-      projectId: work.projectId,
-      mrIid: work.mrIid,
-      mrId: work.mrId,
-      role: work.role,
-      mode: work.mode ?? "agent",
-      ...(work.projectPath ? { projectPath: work.projectPath } : {}),
-      ...(work.commitSha ? { commitSha: work.commitSha } : {}),
-    };
-  const createEnv = steward ? stewardCreateEnv(process.env) : undefined;
+  const clone = { cloneUrl: steward.repoUrl, branch: steward.defaultBranch };
+  relayLog(
+    `create clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch} ` +
+      `(steward)`,
+  );
+  const context = {
+    conversationId: stewardConversationId(steward.date),
+    projectId: steward.projectId,
+    projectPath: steward.projectPath,
+    role: "steward",
+    date: steward.date,
+    mode: "mention",
+    mentionProjectId: work.projectId,
+    ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
+    mrIid: work.mrIid,
+    mrId: work.mrId,
+    noteId: work.noteId,
+    noteBody: work.noteBody,
+    author: work.author,
+    mrTitle: work.mrTitle,
+    mrUrl: work.mrUrl,
+  };
+  const createEnv = stewardCreateEnv(process.env);
   try {
     const created = await deps.client.create({
       name,
       agent,
       backend: "nix",
-      work: { prompt, event },
-      workdir: clone
-        ? { kind: "clone", url: clone.cloneUrl, ref: clone.branch }
-        : undefined,
+      work: { prompt, context },
+      workdir: { kind: "clone", url: clone.cloneUrl, ref: clone.branch },
       ...(createEnv ? { env: createEnv } : {}),
     });
     relayLog(
@@ -202,8 +224,6 @@ async function createSession(
     return created;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    // Concurrent webhooks often race create on the same name. The winner already
-    // carries the initial prompt — do not block on a second prompt while creating.
     if (/session name already exists/i.test(message)) {
       const existing = await deps.client.getByName(name);
       if (existing) {
@@ -260,7 +280,7 @@ async function recoverIfCreateFails(
       `status=${session.status}${extra}`,
   );
   await deps.client.delete(session.id);
-  await createSession(work, prompt, deps);
+  await createStewardSession(work, prompt, deps);
 }
 
 export async function wipeMrSessions(
@@ -280,6 +300,59 @@ export async function wipeMrSessions(
     relayLog(`wipe deleted id=${session.id} name=${session.name ?? ""}`);
   }
   return matches.length;
+}
+
+/** Trigger a session upsert; on a pinned-dead 409, delete and retry once. */
+async function triggerWork(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+): Promise<{ id: string; action: "trigger" }> {
+  const name = sessionNameFor(work, process.env);
+  const payload = mrPayload(work, prompt);
+  const input: TriggerInput = {
+    agent: agencyLeaf(work.role),
+    sessionName: name,
+    payload,
+  };
+  if (deps.resolveClone) {
+    try {
+      const clone = await deps.resolveClone(work);
+      input.workdirClone = clone.cloneUrl;
+      input.workdirRef = clone.branch;
+      relayLog(
+        `trigger clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch}`,
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`relay: trigger clone failed name=${name}: ${message}`);
+      throw error;
+    }
+  }
+  relayLog(
+    `trigger begin name=${name} agent=${input.agent} ${promptMeta(prompt)}`,
+  );
+  const result = await deps.client.trigger(input);
+  if (result.ok) {
+    relayLog(
+      `trigger accepted name=${name} status=${result.status} session=${result.session ?? "(none)"}`,
+    );
+    return { id: result.session ?? name, action: "trigger" };
+  }
+  if (result.status === 409) {
+    relayLog(
+      `trigger rejected 409 name=${name} → delete and retry once`,
+    );
+    const existing = await deps.client.getByName(name);
+    if (existing) await deps.client.delete(existing.id);
+    const retry = await deps.client.trigger(input);
+    if (retry.ok) {
+      relayLog(`trigger retry ok name=${name} session=${retry.session ?? "(none)"}`);
+      return { id: retry.session ?? name, action: "trigger" };
+    }
+    throw new Error(`trigger retry failed name=${name} status=${retry.status}`);
+  }
+  throw new Error(`trigger failed name=${name} status=${result.status}`);
 }
 
 export async function dispatchAgentWork(
@@ -357,103 +430,111 @@ export async function dispatchAgentWork(
     ].join("\n");
   }
 
-  const name = sessionNameFor(work, process.env);
-  const existing = await deps.client.getByName(name);
-  relayLog(
-    `dispatch lookup name=${name} existing=${
-      existing
-        ? `id=${existing.id} status=${existing.status}`
-        : "none"
-    }`,
-  );
-
-  if (!existing) {
-    const created = await createSession(work, prompt, deps);
-    relayLog(
-      `dispatch done action=create name=${name} id=${created.id} status=${created.status}`,
-    );
-    obs.recordEvent({
-      ...baseEvent,
-      action: "create",
-      sessionName: name,
-      sessionId: created.id,
-      detail: `status=${created.status}`,
-      ok: true,
-    });
-    if (
-      created.status === "creating" || FAILED_STATUSES.has(created.status)
-    ) {
-      const schedule = deps.scheduleRecover ?? ((task) => {
-        void task();
-      });
-      schedule(() =>
-        recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
-          const message = error instanceof Error ? error.message : String(error);
-          console.error(
-            `relay: create recover failed name=${name} id=${created.id}: ${message}`,
-          );
-        })
-      );
-    }
-    return { id: created.id, action: "create" };
-  }
-
+  // The steward needs create-time env (role PAT + brave key) that a trigger
+  // cannot set, so it stays on the create/prompt API path.
   if (work.role === "steward") {
-    prompt = stewardMentionPrompt(work, prompt);
+    const name = sessionNameFor(work, process.env);
+    const existing = await deps.client.getByName(name);
     relayLog(
-      `dispatch steward mention prompt name=${name} id=${existing.id} ` +
-        `mr=!${work.mrIid} ${promptMeta(prompt)}`,
+      `dispatch lookup name=${name} existing=${
+        existing
+          ? `id=${existing.id} status=${existing.status}`
+          : "none"
+      }`,
     );
-  }
-  relayLog(
-    `dispatch prompt name=${name} id=${existing.id} status=${existing.status} ` +
-      `${promptMeta(prompt)}`,
-  );
-  try {
-    await deps.client.prompt(existing, prompt);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (FAILED_STATUSES.has(existing.status)) {
+    if (!existing) {
+      const created = await createStewardSession(work, prompt, deps);
       relayLog(
-        `dispatch recreate name=${name} prompt failed on ${existing.status} ` +
-          `id=${existing.id}: ${message}`,
-      );
-      await deps.client.delete(existing.id);
-      const created = await createSession(work, prompt, deps);
-      relayLog(
-        `dispatch done action=create name=${name} id=${created.id} ` +
-          `status=${created.status} (recreated)`,
+        `dispatch done action=create name=${name} id=${created.id} status=${created.status}`,
       );
       obs.recordEvent({
         ...baseEvent,
         action: "create",
         sessionName: name,
         sessionId: created.id,
-        detail: `recreated after prompt fail status=${created.status}`,
+        detail: `status=${created.status}`,
         ok: true,
       });
+      if (
+        created.status === "creating" || FAILED_STATUSES.has(created.status)
+      ) {
+        const schedule = deps.scheduleRecover ?? ((task) => {
+          void task();
+        });
+        schedule(() =>
+          recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
+            const message = error instanceof Error ? error.message : String(error);
+            console.error(
+              `relay: create recover failed name=${name} id=${created.id}: ${message}`,
+            );
+          })
+        );
+      }
       return { id: created.id, action: "create" };
     }
-    console.error(`relay: prompt failed name=${name} id=${existing.id}: ${message}`);
+    const mentionPrompt = stewardMentionPrompt(work, prompt);
+    relayLog(
+      `dispatch steward mention prompt name=${name} id=${existing.id} ` +
+        `mr=!${work.mrIid} ${promptMeta(mentionPrompt)}`,
+    );
+    try {
+      await deps.client.prompt(existing, mentionPrompt);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (FAILED_STATUSES.has(existing.status)) {
+        relayLog(
+          `dispatch recreate name=${name} prompt failed on ${existing.status} ` +
+            `id=${existing.id}: ${message}`,
+        );
+        await deps.client.delete(existing.id);
+        const created = await createStewardSession(work, prompt, deps);
+        relayLog(
+          `dispatch done action=create name=${name} id=${created.id} ` +
+            `status=${created.status} (recreated)`,
+        );
+        obs.recordEvent({
+          ...baseEvent,
+          action: "create",
+          sessionName: name,
+          sessionId: created.id,
+          detail: `recreated after prompt fail status=${created.status}`,
+          ok: true,
+        });
+        return { id: created.id, action: "create" };
+      }
+      console.error(`relay: prompt failed name=${name} id=${existing.id}: ${message}`);
+      obs.recordEvent({
+        ...baseEvent,
+        action: "prompt",
+        sessionName: name,
+        sessionId: existing.id,
+        detail: message,
+        ok: false,
+      });
+      throw error;
+    }
+    relayLog(`dispatch done action=prompt name=${name} id=${existing.id}`);
     obs.recordEvent({
       ...baseEvent,
       action: "prompt",
       sessionName: name,
       sessionId: existing.id,
-      detail: message,
-      ok: false,
+      ok: true,
     });
-    throw error;
+    return { id: existing.id, action: "prompt" };
   }
-  relayLog(`dispatch done action=prompt name=${name} id=${existing.id}`);
+
+  const triggered = await triggerWork(work, prompt, deps);
+  relayLog(
+    `dispatch done action=trigger name=${triggered.id}`,
+  );
   obs.recordEvent({
     ...baseEvent,
-    action: "prompt",
-    sessionName: name,
-    sessionId: existing.id,
+    action: "trigger",
+    sessionName: triggered.id,
     ok: true,
   });
-  return { id: existing.id, action: "prompt" };
+  return triggered;
 }
 
 /** Default clone resolver using RELAY_GITLAB_TOKEN / GITLAB_TOKEN. */

@@ -1,9 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  CreateSessionInput,
-  RuntimeSession,
-} from "@slopkit/runtime-client";
+import type { RuntimeSession } from "@slopkit/runtime-client";
 import {
   consumeColdStartHint,
   markColdStartHint,
@@ -18,7 +15,11 @@ import {
   webhookHookUrl,
   type RelayDeps,
 } from "./server.ts";
-import type { RuntimeApi } from "./dispatch.ts";
+import type {
+  CreateSessionInputWithEnv,
+  RuntimeApi,
+  TriggerInput,
+} from "./dispatch.ts";
 
 function session(
   partial: Partial<RuntimeSession> & Pick<RuntimeSession, "id" | "name">,
@@ -32,8 +33,9 @@ function session(
 
 function mockRuntimeClient(existing: RuntimeSession[] = []): {
   client: RuntimeApi;
-  created: CreateSessionInput[];
+  created: CreateSessionInputWithEnv[];
   prompted: Array<{ id: string; prompt: string }>;
+  triggered: Array<import("./dispatch.ts").TriggerInput>;
   deleted: string[];
   getByName: string[];
   listCalls: number;
@@ -42,8 +44,9 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
   const byName = new Map(
     existing.filter((s) => s.name).map((s) => [s.name as string, s]),
   );
-  const created: CreateSessionInput[] = [];
+  const created: CreateSessionInputWithEnv[] = [];
   const prompted: Array<{ id: string; prompt: string }> = [];
+  const triggered: Array<import("./dispatch.ts").TriggerInput> = [];
   const deleted: string[] = [];
   const getByName: string[] = [];
   const order: string[] = [];
@@ -60,7 +63,7 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
       order.push("list");
       return [...byName.values()];
     },
-    async create(input: CreateSessionInput) {
+    async create(input: CreateSessionInputWithEnv) {
       created.push(input);
       order.push("create");
       const next = session({
@@ -76,6 +79,11 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
       prompted.push({ id: s.id, prompt });
       order.push("prompt");
     },
+    async trigger(input: import("./dispatch.ts").TriggerInput) {
+      triggered.push(input);
+      order.push("trigger");
+      return { ok: true, status: 202, session: input.sessionName };
+    },
     async delete(id: string) {
       deleted.push(id);
       order.push("delete");
@@ -89,6 +97,7 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
     client,
     created,
     prompted,
+    triggered,
     deleted,
     getByName,
     order,
@@ -147,8 +156,9 @@ function mockReqRes(
 type HookResult = {
   status: number;
   body: string;
-  created: CreateSessionInput[];
+  created: CreateSessionInputWithEnv[];
   prompted: Array<{ id: string; prompt: string }>;
+  triggered: TriggerInput[];
   deleted: string[];
   getByName: string[];
   listCalls: number;
@@ -513,7 +523,7 @@ describe("createRelayHandler — webhook auth", () => {
     void handler(req, res);
     const result = await done;
     expect(result.status).toBe(204);
-    expect(mock.created).toHaveLength(1);
+    expect(mock.triggered).toHaveLength(1);
   });
 
   it("fails closed and rejects when KIT_WEBHOOK_TOKEN is unset", async () => {
@@ -548,7 +558,7 @@ describe("createRelayHandler — Rig dispatch", () => {
       new Response("{}", { status: 201 })
     );
     const fetchPreviousNoteAuthor = vi.fn(async () => "kit-planner");
-    const { status, created } = await postHook(
+    const { status, triggered } = await postHook(
       {
         object_kind: "note",
         user: { username: "alice" },
@@ -565,12 +575,13 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(status).toBe(204);
     expect(createProjectPipeline).not.toHaveBeenCalled();
     expect(fetchPreviousNoteAuthor).toHaveBeenCalled();
-    expect(created.map((c) => c.name)).toEqual([
+    expect(triggered.map((t) => t.sessionName)).toEqual([
       "agency-42-3-developer",
       "agency-42-3-planner",
     ]);
-    expect(created.every((c) => c.work?.prompt === "please deepen @kit-developer"))
-      .toBe(true);
+    expect(
+      triggered.every((t) => t.payload.message === "please deepen @kit-developer"),
+    ).toBe(true);
   });
 
   it("routes @kit-steward mentions to the agency day session with MR context", async () => {
@@ -600,7 +611,7 @@ describe("createRelayHandler — Rig dispatch", () => {
       expect(created[0]?.agent).toBe(
         "repo.slopkit.dev/agency-steward:latest",
       );
-      expect(created[0]?.work?.event).toMatchObject({
+      expect(created[0]?.work?.context).toMatchObject({
         role: "steward",
         mode: "mention",
         date: "2026-10-03",
@@ -638,7 +649,7 @@ describe("createRelayHandler — Rig dispatch", () => {
   });
 
   it("dispatches state role only on kit/status label update", async () => {
-    const { status, created } = await postHook({
+    const { status, triggered } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -664,9 +675,9 @@ describe("createRelayHandler — Rig dispatch", () => {
       },
     });
     expect(status).toBe(204);
-    expect(created).toHaveLength(1);
-    expect(created[0]?.name).toBe("agency-42-4-reviewer");
-    expect(created[0]?.work?.prompt).toContain("kit/status labels updated");
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-4-reviewer");
+    expect(triggered[0]?.payload.message).toContain("kit/status labels updated");
   });
 
   it("ignores next::-only label updates", async () => {
@@ -695,7 +706,7 @@ describe("createRelayHandler — Rig dispatch", () => {
   });
 
   it("on kit::spec merge creates scaffolder split without wiping", async () => {
-    const { created, listCalls, deleted } = await postHook({
+    const { triggered, listCalls, deleted } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -707,10 +718,10 @@ describe("createRelayHandler — Rig dispatch", () => {
     });
     expect(listCalls).toBe(0);
     expect(deleted).toEqual([]);
-    expect(created).toHaveLength(1);
-    expect(created[0]?.name).toBe("agency-42-8-scaffolder");
-    expect(created[0]?.work?.prompt).toContain("spec_split_to_plans");
-    expect(created[0]?.work?.prompt).toContain("kit::spec");
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-8-scaffolder");
+    expect(triggered[0]?.payload.message).toContain("spec_split_to_plans");
+    expect(triggered[0]?.payload.message).toContain("kit::spec");
   });
 
   it("on kit::spec merge prompts the warm scaffolder session", async () => {
@@ -720,7 +731,7 @@ describe("createRelayHandler — Rig dispatch", () => {
       RIG_RUNTIME_URL: "https://rig.example",
       RIG_RUNTIME_TOKEN: "rig-token",
     };
-    const { created, prompted, deleted, listCalls } = await postHook(
+    const { triggered, prompted, deleted, listCalls } = await postHook(
       {
         object_kind: "merge_request",
         project,
@@ -741,15 +752,14 @@ describe("createRelayHandler — Rig dispatch", () => {
     );
     expect(listCalls).toBe(0);
     expect(deleted).toEqual([]);
-    expect(created).toEqual([]);
-    expect(prompted).toHaveLength(1);
-    expect(prompted[0]?.id).toBe("warm-scaf");
-    expect(prompted[0]?.prompt).toContain("spec_split_to_plans");
-    expect(prompted[0]?.prompt).toContain("check out");
+    expect(prompted).toEqual([]);
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-8-scaffolder");
+    expect(triggered[0]?.payload.message).toContain("spec_split_to_plans");
   });
 
   it("on kit::epic merge creates epic-split without wiping", async () => {
-    const { created, listCalls, deleted } = await postHook({
+    const { triggered, listCalls, deleted } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -762,14 +772,14 @@ describe("createRelayHandler — Rig dispatch", () => {
     });
     expect(listCalls).toBe(0);
     expect(deleted).toEqual([]);
-    expect(created).toHaveLength(1);
-    expect(created[0]?.name).toBe("agency-42-9-scaffolder");
-    expect(created[0]?.work?.prompt).toContain("kit::epic");
-    expect(created[0]?.work?.prompt).toContain(".kit-split-epic-mr-9");
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-9-scaffolder");
+    expect(triggered[0]?.payload.message).toContain("kit::epic");
+    expect(triggered[0]?.payload.message).toContain(".kit-split-epic-mr-9");
   });
 
   it("on merge without spec/epic wipes then starts the documenter", async () => {
-    const { created, listCalls, getByName } = await postHook({
+    const { triggered, listCalls, getByName } = await postHook({
       object_kind: "merge_request",
       project,
       object_attributes: {
@@ -781,12 +791,12 @@ describe("createRelayHandler — Rig dispatch", () => {
       },
     });
     expect(listCalls).toBe(1);
-    expect(getByName).toEqual(["agency-42-10-documenter"]);
-    expect(created).toHaveLength(1);
-    expect(created[0]?.name).toBe("agency-42-10-documenter");
-    expect(created[0]?.work?.prompt).toContain("persona-documenter");
-    expect(created[0]?.work?.prompt).toContain("!10");
-    expect(created[0]?.work?.event).toEqual(
+    expect(getByName).toEqual([]);
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-10-documenter");
+    expect(triggered[0]?.payload.message).toContain("persona-documenter");
+    expect(triggered[0]?.payload.message).toContain("!10");
+    expect(triggered[0]?.payload).toEqual(
       expect.objectContaining({
         role: "documenter",
         mode: "document",
@@ -814,7 +824,7 @@ describe("createRelayHandler — Rig dispatch", () => {
   it("posts a documenter failure note when create/prompt fails", async () => {
     const postMrNote = vi.fn(async () => undefined);
     const mock = mockRuntimeClient();
-    mock.client.create = async () => {
+    mock.client.trigger = async () => {
       throw new Error("Flue service ready timeout");
     };
     const handler = createRelayHandler(
@@ -867,7 +877,7 @@ describe("createRelayHandler — Rig dispatch", () => {
   });
 
   it("on merged MR notes ignores leftover kit/status and wakes mentions", async () => {
-    const { created } = await postHook({
+    const { triggered } = await postHook({
       object_kind: "note",
       user: { username: "alice" },
       project,
@@ -879,8 +889,10 @@ describe("createRelayHandler — Rig dispatch", () => {
         labels: ["kit::task", "status::deploy-approved"],
       },
     });
-    expect(created.map((c) => c.name)).toEqual(["agency-42-10-documenter"]);
-    expect(created[0]?.work?.prompt).toContain("@kit-documenter revert");
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-10-documenter",
+    ]);
+    expect(triggered[0]?.payload.message).toContain("@kit-documenter revert");
   });
 
   it("on MR close wipes sessions", async () => {
@@ -944,7 +956,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     const ensureWebhook = vi.fn(async () => {
       throw new Error("hook api down");
     });
-    const { status, created } = await postHook(
+    const { status, triggered } = await postHook(
       {
         object_kind: "note",
         user: { username: "alice" },
@@ -970,7 +982,7 @@ describe("createRelayHandler — Rig dispatch", () => {
       projectId: "42",
       hookUrl: "https://relay.example/hooks/gitlab",
     });
-    expect(created).toHaveLength(1);
+    expect(triggered).toHaveLength(1);
   });
 
   it("derives hook URL from Host when KIT_WEBHOOK_URL is unset", async () => {
@@ -1030,7 +1042,7 @@ describe("createRelayHandler — Rig dispatch", () => {
 
   it("starts the documenter on a direct default-branch push", async () => {
     const findMergedMrByCommit = vi.fn(async () => null);
-    const { status, created, getByName } = await postHook(
+    const { status, triggered, getByName } = await postHook(
       {
         object_kind: "push",
         ref: "refs/heads/master",
@@ -1045,11 +1057,11 @@ describe("createRelayHandler — Rig dispatch", () => {
       projectId: "42",
       sha: "deadbeef0123456789abcd",
     });
-    expect(getByName).toEqual(["agency-42-push-documenter"]);
-    expect(created).toHaveLength(1);
-    expect(created[0]?.name).toBe("agency-42-push-documenter");
-    expect(created[0]?.work?.prompt).toContain("pushed directly to master");
-    expect(created[0]?.work?.event).toEqual(
+    expect(getByName).toEqual([]);
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-push-documenter");
+    expect(triggered[0]?.payload.message).toContain("pushed directly to master");
+    expect(triggered[0]?.payload).toEqual(
       expect.objectContaining({
         role: "documenter",
         mode: "document",
@@ -1205,7 +1217,7 @@ describe("createRelayHandler — Rig dispatch", () => {
 
   it("returns 500 when Rig create/prompt fails", async () => {
     const client = mockRuntimeClient().client;
-    client.getByName = async () => {
+    client.trigger = async () => {
       throw new Error("rig down");
     };
     const { status, body } = await postHook(

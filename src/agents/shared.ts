@@ -20,12 +20,14 @@ import { attachSessionFooter } from "../tools/gitlab-actions.ts";
 import type { ToolContext } from "../tools/types.ts";
 import type { KitRole } from "../roles.ts";
 
-export const kitAgentInitialDataSchema = v.object({
-  projectId: v.string(),
-  mrIid: v.number(),
-  role: v.string(),
-  commitSha: v.optional(v.string()),
-});
+export const kitAgentInitialDataSchema = v.optional(
+  v.object({
+    projectId: v.string(),
+    mrIid: v.number(),
+    role: v.string(),
+    commitSha: v.optional(v.string()),
+  }),
+);
 
 export type KitAgentInitialData = v.InferOutput<
   typeof kitAgentInitialDataSchema

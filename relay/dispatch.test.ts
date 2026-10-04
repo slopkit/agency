@@ -1,14 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import type {
-  CreateSessionInput,
-  RuntimeSession,
-} from "@slopkit/runtime-client";
+import type { RuntimeSession } from "@slopkit/runtime-client";
 import {
   agencyImageRef,
   agencySessionName,
   dispatchAgentWork,
   resolveCloneFromEnv,
   wipeMrSessions,
+  type CreateSessionInputWithEnv,
   type RuntimeApi,
 } from "./dispatch.ts";
 import type { AgentWork } from "../src/relay/types.ts";
@@ -26,8 +24,9 @@ function session(
 function mockClient(existing: RuntimeSession[] = []): {
   client: RuntimeApi;
   getByName: string[];
-  created: CreateSessionInput[];
+  created: CreateSessionInputWithEnv[];
   prompted: Array<{ id: string; prompt: string }>;
+  triggered: Array<import("./dispatch.ts").TriggerInput>;
   deleted: string[];
   listCalls: number;
 } {
@@ -35,8 +34,9 @@ function mockClient(existing: RuntimeSession[] = []): {
     existing.filter((s) => s.name).map((s) => [s.name as string, s]),
   );
   const getByName: string[] = [];
-  const created: CreateSessionInput[] = [];
+  const created: CreateSessionInputWithEnv[] = [];
   const prompted: Array<{ id: string; prompt: string }> = [];
+  const triggered: Array<import("./dispatch.ts").TriggerInput> = [];
   const deleted: string[] = [];
   const counters = { listCalls: 0 };
 
@@ -49,7 +49,7 @@ function mockClient(existing: RuntimeSession[] = []): {
       counters.listCalls += 1;
       return [...byName.values()];
     },
-    async create(input: CreateSessionInput) {
+    async create(input: CreateSessionInputWithEnv) {
       created.push(input);
       const next = session({
         id: `sess-${created.length}`,
@@ -62,6 +62,10 @@ function mockClient(existing: RuntimeSession[] = []): {
     },
     async prompt(s: RuntimeSession, prompt: string) {
       prompted.push({ id: s.id, prompt });
+    },
+    async trigger(input: import("./dispatch.ts").TriggerInput) {
+      triggered.push(input);
+      return { ok: true, status: 202, session: input.sessionName };
     },
     async delete(id: string) {
       deleted.push(id);
@@ -76,6 +80,7 @@ function mockClient(existing: RuntimeSession[] = []): {
     getByName,
     created,
     prompted,
+    triggered,
     deleted,
     get listCalls() {
       return counters.listCalls;
@@ -89,6 +94,16 @@ const work: AgentWork = {
   mrId: 1001,
   role: "developer",
   message: "please deepen auth",
+  reason: "human_note",
+  mode: "agent",
+};
+
+const stewardWork: AgentWork = {
+  projectId: "99",
+  mrIid: 7,
+  mrId: 900,
+  role: "steward",
+  message: "@kit-steward please sweep",
   reason: "human_note",
   mode: "agent",
 };
@@ -126,7 +141,7 @@ describe("dispatchAgentWork", () => {
     expect(mock.listCalls).toBe(0);
   });
 
-  it("creates a session when none exists", async () => {
+  it("triggers a session upsert when none exists", async () => {
     const mock = mockClient();
     const result = await dispatchAgentWork(work, {
       client: mock.client,
@@ -135,38 +150,38 @@ describe("dispatchAgentWork", () => {
         branch: "feature/x",
       }),
     });
-    expect(result.action).toBe("create");
-    expect(mock.created).toHaveLength(1);
-    expect(mock.created[0]).toMatchObject({
-      name: "agency-42-3-developer",
-      agent: "repo.slopkit.dev/agency-developer:latest",
-      backend: "nix",
-      workdir: {
-        kind: "clone",
-        url: "https://gitlab.example/g/p.git",
-        ref: "feature/x",
-      },
+    expect(result.action).toBe("trigger");
+    expect(mock.triggered).toHaveLength(1);
+    expect(mock.triggered[0]).toMatchObject({
+      agent: "agency-developer",
+      sessionName: "agency-42-3-developer",
+      workdirClone: "https://gitlab.example/g/p.git",
+      workdirRef: "feature/x",
     });
-    expect(mock.created[0]?.work?.prompt).toBe("please deepen auth");
-    expect(mock.created[0]?.work?.event).toMatchObject({
+    expect(mock.triggered[0]?.payload).toMatchObject({
+      conversationId: "kit-mr-1001-developer",
       projectId: "42",
       mrIid: 3,
+      role: "developer",
+      mode: "agent",
+      message: "please deepen auth",
     });
+    expect(mock.created).toEqual([]);
     expect(mock.prompted).toEqual([]);
   });
 
-  it("puts projectPath on the session event for memory group", async () => {
+  it("puts projectPath on the trigger payload for memory group", async () => {
     const mock = mockClient();
     await dispatchAgentWork(
       { ...work, projectPath: "slopkit/child-app" },
       { client: mock.client },
     );
-    expect(mock.created[0]?.work?.event).toMatchObject({
+    expect(mock.triggered[0]?.payload).toMatchObject({
       projectPath: "slopkit/child-app",
     });
   });
 
-  it("prompts an existing running session", async () => {
+  it("triggers an existing running session", async () => {
     const existing = session({
       id: "sess-live",
       name: "agency-42-3-developer",
@@ -174,43 +189,32 @@ describe("dispatchAgentWork", () => {
     });
     const mock = mockClient([existing]);
     const result = await dispatchAgentWork(work, { client: mock.client });
-    expect(result).toEqual({ id: "sess-live", action: "prompt" });
+    expect(result).toEqual({ id: "agency-42-3-developer", action: "trigger" });
+    expect(mock.triggered).toHaveLength(1);
+    expect(mock.triggered[0]?.sessionName).toBe("agency-42-3-developer");
     expect(mock.created).toEqual([]);
-    expect(mock.prompted).toEqual([
-      { id: "sess-live", prompt: "please deepen auth" },
-    ]);
+    expect(mock.prompted).toEqual([]);
   });
 
-  it("prompts a failed/stopped/suspended session instead of recreating", async () => {
-    const existing = session({
-      id: "sess-dead",
-      name: "agency-42-3-developer",
-      status: "failed",
-    });
-    const mock = mockClient([existing]);
-    const result = await dispatchAgentWork(work, { client: mock.client });
-    expect(result).toEqual({ id: "sess-dead", action: "prompt" });
-    expect(mock.deleted).toEqual([]);
-    expect(mock.created).toEqual([]);
-    expect(mock.prompted).toEqual([
-      { id: "sess-dead", prompt: "please deepen auth" },
-    ]);
-  });
-
-  it("recreates only when prompt fails on a dead session", async () => {
+  it("deletes and retriggers once when the trigger endpoint 409s", async () => {
     const existing = session({
       id: "sess-dead",
       name: "agency-42-3-developer",
       status: "stopped",
     });
     const mock = mockClient([existing]);
-    mock.client.prompt = async () => {
-      throw new Error("session not accepting prompts");
+    let calls = 0;
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      calls += 1;
+      return calls === 1
+        ? { ok: false, status: 409 }
+        : { ok: true, status: 202, session: input.sessionName };
     };
     const result = await dispatchAgentWork(work, { client: mock.client });
-    expect(result.action).toBe("create");
+    expect(result.action).toBe("trigger");
     expect(mock.deleted).toEqual(["sess-dead"]);
-    expect(mock.created).toHaveLength(1);
+    expect(mock.triggered).toHaveLength(2);
   });
 
   it("does not run preflight for split / epic-split", async () => {
@@ -223,7 +227,8 @@ describe("dispatchAgentWork", () => {
       { client: mock.client, preflight },
     );
     expect(preflight).not.toHaveBeenCalled();
-    expect(mock.created).toHaveLength(1);
+    expect(mock.triggered).toHaveLength(1);
+    expect(mock.triggered[0]?.agent).toBe("agency-scaffolder");
   });
 
   it("routes a steward mention to the shared day session", async () => {
@@ -274,7 +279,7 @@ describe("dispatchAgentWork", () => {
           ref: "main",
         },
       });
-      expect(mock.created[0]?.work?.event).toMatchObject({
+      expect(mock.created[0]?.work?.context).toMatchObject({
         conversationId: "kit-cron-steward-2026-10-03",
         projectId: "317",
         projectPath: "slopkit/agency",
@@ -389,98 +394,118 @@ describe("dispatchAgentWork", () => {
   });
 
   it("recreates in the background when create stays creating then fails", async () => {
-    const byName = new Map<string, RuntimeSession>();
-    const created: CreateSessionInput[] = [];
-    const deleted: string[] = [];
-    const client: RuntimeApi = {
-      async getByName(name) {
-        return byName.get(name) ?? null;
-      },
-      async list() {
-        return [...byName.values()];
-      },
-      async create(input) {
-        created.push(input);
-        const next = session({
-          id: `sess-${created.length}`,
-          name: input.name,
-          agent: input.agent,
-          status: created.length === 1 ? "creating" : "running",
-        });
-        if (input.name) byName.set(input.name, next);
-        return next;
-      },
-      async prompt() {},
-      async delete(id) {
-        deleted.push(id);
-        for (const [name, s] of byName) {
-          if (s.id === id) byName.delete(name);
-        }
-      },
-    };
-    const tasks: Promise<void>[] = [];
-    const result = await dispatchAgentWork(work, {
-      client,
-      sleep: async () => {
-        const current = [...byName.values()][0];
-        if (current?.status === "creating") {
-          byName.set(current.name as string, { ...current, status: "failed" });
-        }
-      },
-      createReadyTimeoutMs: 50,
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    expect(result.action).toBe("create");
-    expect(created).toHaveLength(1);
-    await Promise.all(tasks);
-    expect(created).toHaveLength(2);
-    expect(deleted).toEqual(["sess-1"]);
+    const saved = process.env.KIT_STEWARD_DATE;
+    process.env.KIT_STEWARD_DATE = "2026-10-03";
+    try {
+      const byName = new Map<string, RuntimeSession>();
+      const created: CreateSessionInputWithEnv[] = [];
+      const deleted: string[] = [];
+      const client: RuntimeApi = {
+        async getByName(name) {
+          return byName.get(name) ?? null;
+        },
+        async list() {
+          return [...byName.values()];
+        },
+        async create(input) {
+          created.push(input);
+          const next = session({
+            id: `sess-${created.length}`,
+            name: input.name,
+            agent: input.agent,
+            status: created.length === 1 ? "creating" : "running",
+          });
+          if (input.name) byName.set(input.name, next);
+          return next;
+        },
+        async prompt() {},
+        async trigger(input) {
+          return { ok: true, status: 202, session: input.sessionName };
+        },
+        async delete(id) {
+          deleted.push(id);
+          for (const [name, s] of byName) {
+            if (s.id === id) byName.delete(name);
+          }
+        },
+      };
+      const tasks: Promise<void>[] = [];
+      const result = await dispatchAgentWork(stewardWork, {
+        client,
+        sleep: async () => {
+          const current = [...byName.values()][0];
+          if (current?.status === "creating") {
+            byName.set(current.name as string, { ...current, status: "failed" });
+          }
+        },
+        createReadyTimeoutMs: 50,
+        scheduleRecover: (task) => {
+          tasks.push(task());
+        },
+      });
+      expect(result.action).toBe("create");
+      expect(created).toHaveLength(1);
+      await Promise.all(tasks);
+      expect(created).toHaveLength(2);
+      expect(deleted).toEqual(["sess-1"]);
+    } finally {
+      if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
+      else process.env.KIT_STEWARD_DATE = saved;
+    }
   });
 
   it("does not recreate when a creating session becomes running", async () => {
-    const byName = new Map<string, RuntimeSession>();
-    const created: CreateSessionInput[] = [];
-    const client: RuntimeApi = {
-      async getByName(name) {
-        return byName.get(name) ?? null;
-      },
-      async list() {
-        return [...byName.values()];
-      },
-      async create(input) {
-        created.push(input);
-        const next = session({
-          id: "sess-1",
-          name: input.name,
-          agent: input.agent,
-          status: "creating",
-        });
-        if (input.name) byName.set(input.name, next);
-        return next;
-      },
-      async prompt() {},
-      async delete() {
-        throw new Error("must not delete a running session");
-      },
-    };
-    const tasks: Promise<void>[] = [];
-    await dispatchAgentWork(work, {
-      client,
-      sleep: async () => {
-        const current = [...byName.values()][0];
-        if (current) {
-          byName.set(current.name as string, { ...current, status: "running" });
-        }
-      },
-      createReadyTimeoutMs: 50,
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    await Promise.all(tasks);
-    expect(created).toHaveLength(1);
+    const saved = process.env.KIT_STEWARD_DATE;
+    process.env.KIT_STEWARD_DATE = "2026-10-03";
+    try {
+      const byName = new Map<string, RuntimeSession>();
+      const created: CreateSessionInputWithEnv[] = [];
+      const client: RuntimeApi = {
+        async getByName(name) {
+          return byName.get(name) ?? null;
+        },
+        async list() {
+          return [...byName.values()];
+        },
+        async create(input) {
+          created.push(input);
+          const next = session({
+            id: "sess-1",
+            name: input.name,
+            agent: input.agent,
+            status: "creating",
+          });
+          if (input.name) byName.set(input.name, next);
+          return next;
+        },
+        async prompt() {},
+        async trigger(input) {
+          return { ok: true, status: 202, session: input.sessionName };
+        },
+        async delete() {
+          throw new Error("must not delete a running session");
+        },
+      };
+      const tasks: Promise<void>[] = [];
+      await dispatchAgentWork(stewardWork, {
+        client,
+        sleep: async () => {
+          const current = [...byName.values()][0];
+          if (current) {
+            byName.set(current.name as string, { ...current, status: "running" });
+          }
+        },
+        createReadyTimeoutMs: 50,
+        scheduleRecover: (task) => {
+          tasks.push(task());
+        },
+      });
+      await Promise.all(tasks);
+      expect(created).toHaveLength(1);
+    } finally {
+      if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
+      else process.env.KIT_STEWARD_DATE = saved;
+    }
   });
 
   it("wipes every session for the MR prefix", async () => {

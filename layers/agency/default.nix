@@ -48,6 +48,11 @@ in
       required = true;
       secret = true;
     };
+    GITLAB_WEBHOOK_TOKEN = {
+      description = "GitLab webhook secret token (shared with the kit-relay trigger POST)";
+      required = true;
+      secret = true;
+    };
     FLUE_DATABASE_URL = {
       description = "Postgres URL for Flue session state";
       required = true;
@@ -80,6 +85,33 @@ in
   };
 
   packages = [ pkgs.nodejs_26 agencyNpm ];
+
+  # Agency owns its webhook ingress, not the generic `gitlab` provider. The
+  # kit-relay resolves roles/preflight/clone, then POSTs the normalized work
+  # body here; the runtime trigger engine upserts the session and merges the
+  # body into the session context (default contextOverrides = payload).
+  triggerProvider = {
+    id = "gitlab-agency";
+    auth = {
+      env = "GITLAB_WEBHOOK_TOKEN";
+      header = "x-gitlab-token";
+      hmac = null;
+    };
+    routes = [{ path = "webhooks/gitlab-agency/:trigger"; }];
+    kinds = {
+      work = {
+        match.headers."x-gitlab-event" = "work";
+        dedup.header = "x-gitlab-event-uuid";
+        dedup.payload = null;
+      };
+    };
+  };
+
+  triggers.work = {
+    provider = "gitlab-agency";
+    kind = "work";
+    prompt = ./prompts/work.md;
+  };
 
   models = {
     default = "deepseek/deepseek-chat";
