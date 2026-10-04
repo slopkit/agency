@@ -76,24 +76,31 @@ variables:
         npm install "$KIT_AGENCY_PKG@$[[ inputs.agency_version ]]" @flue/cli@2.0.3 --no-save
       fi
       if [ -d node_modules/@slopkit/agency ]; then
-        export KIT_AGENCY_ROOT="$PWD/node_modules/@slopkit/agency"
+        AGENCY_PKG="$PWD/node_modules/@slopkit/agency"
       elif [ -d node_modules/gitlab-agency ]; then
-        export KIT_AGENCY_ROOT="$PWD/node_modules/gitlab-agency"
+        AGENCY_PKG="$PWD/node_modules/gitlab-agency"
+      elif [ -f "$PWD/src/cli/sync-pull.ts" ]; then
+        # This project IS @slopkit/agency (self-host): use the checkout directly.
+        AGENCY_PKG="$PWD"
       else
         FOUND="$(find node_modules -maxdepth 4 -type f -path '*/src/cli/sync-pull.ts' 2>/dev/null | head -1)"
         if [ -n "$FOUND" ]; then
-          export KIT_AGENCY_ROOT="$(cd "$(dirname "$FOUND")/../.." && pwd)"
+          AGENCY_PKG="$(cd "$(dirname "$FOUND")/../.." && pwd)"
         fi
       fi
-      if [ -z "${KIT_AGENCY_ROOT:-}" ] || [ ! -d "$KIT_AGENCY_ROOT" ]; then
+      if [ -z "${AGENCY_PKG:-}" ] || [ ! -d "$AGENCY_PKG" ]; then
         echo "ERROR: could not locate @slopkit/agency after npm install"
         exit 1
       fi
-      rm -rf "$CI_PROJECT_DIR/.kit-agency-run"
-      cp -a "$KIT_AGENCY_ROOT" "$CI_PROJECT_DIR/.kit-agency-run"
-      export KIT_AGENCY_ROOT="$CI_PROJECT_DIR/.kit-agency-run"
-      cp -f "$KIT_AGENCY_ROOT/flue.config.ts" "$CI_PROJECT_DIR/flue.config.ts"
-      cp -f "$KIT_AGENCY_ROOT/db.ts" "$CI_PROJECT_DIR/db.ts"
+      if [ "$AGENCY_PKG" -ef "$CI_PROJECT_DIR" ]; then
+        export KIT_AGENCY_ROOT="$AGENCY_PKG"
+      else
+        rm -rf "$CI_PROJECT_DIR/.kit-agency-run"
+        cp -a "$AGENCY_PKG" "$CI_PROJECT_DIR/.kit-agency-run"
+        export KIT_AGENCY_ROOT="$CI_PROJECT_DIR/.kit-agency-run"
+        cp -f "$KIT_AGENCY_ROOT/flue.config.ts" "$CI_PROJECT_DIR/flue.config.ts"
+        cp -f "$KIT_AGENCY_ROOT/db.ts" "$CI_PROJECT_DIR/db.ts"
+      fi
       echo "KIT_AGENCY_ROOT=$KIT_AGENCY_ROOT"
       test -f "$KIT_AGENCY_ROOT/src/cli/sync-pull.ts"
   cache:
