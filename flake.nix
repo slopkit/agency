@@ -4,6 +4,7 @@
   inputs = {
     push.url = "git+https://gitlab.techtailors.net/slopkit/push?ref=main";
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
+    protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
     nixpkgs.follows = "kit/nixpkgs";
   };
 
@@ -12,6 +13,7 @@
     , push
     , kit
     , nixpkgs
+    , protector
     }:
     let
       inherit (nixpkgs) lib;
@@ -27,11 +29,12 @@
         tester = "Agency tester: preview verify, request fixes, or deploy-approve.";
         documenter = "Agency documenter: inventory docs after merge, write or skip, one source-MR note.";
         steward = "Agency steward: daily review of agents, propose improved setups.";
+        guardian = "Agency guardian: daily protector-backlog review.";
       };
 
       agentOut = role: (import (./agents + "/agency-${role}/flake.nix")).outputs {
         self = ./agents + "/agency-${role}";
-        inherit nixpkgs kit;
+        inherit nixpkgs kit protector;
       };
 
       layerModules = {
@@ -40,6 +43,7 @@
         inherit (fetchedSkills) superpowers osmani-browser osmani-security;
         persona-documenter = import ./layers/persona-documenter/default.nix;
         brave-search = import ./layers/brave-search/default.nix;
+        protector = import ./layers/protector/default.nix { inherit protector; };
       };
 
       layerRootModules = name:
@@ -126,6 +130,7 @@
           reviewer = self.packages.${system}.agents-agency-reviewer;
           documenter = self.packages.${system}.agents-agency-documenter;
           steward = self.packages.${system}.agents-agency-steward;
+          guardian = self.packages.${system}.agents-agency-guardian;
         in
         {
           agency-fetched-skills = pkgs.runCommand "check-agency-fetched-skills"
@@ -221,6 +226,19 @@
               jq -e '.compose | index("brave-search") | not' "$developer/compose.json" >/dev/null
               grep -q 'BRAVE_API_KEY' "$steward/secrets/brave-search.secretspec.toml"
               grep -q 'GITLAB_TOKEN' "$steward/secrets/agency.secretspec.toml"
+              touch "$out"
+            '';
+          agency-guardian-layers = pkgs.runCommand "check-agency-guardian-layers"
+            {
+              inherit guardian developer;
+              nativeBuildInputs = [ pkgs.jq ];
+            }
+            ''
+              set -euo pipefail
+              jq -e '.compose | index("protector")' "$guardian/compose.json" >/dev/null
+              jq -e '.compose | index("protector") | not' "$developer/compose.json" >/dev/null
+              [ -f "$guardian/skills/protector/SKILL.md" ]
+              grep -q 'protector check' "$guardian/skills/protector/SKILL.md"
               touch "$out"
             '';
           agency-flue-env = pkgs.runCommand "check-agency-flue-env"

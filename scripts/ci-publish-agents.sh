@@ -6,7 +6,7 @@
 #   rig publish <REF> <PATH>   (single image -> S3/repo)
 set -euo pipefail
 
-ROLES=(scaffolder planner developer reviewer tester documenter steward)
+ROLES=(scaffolder planner developer reviewer tester documenter steward guardian)
 HOST="${RIG_IMAGE_HOST:-repo.slopkit.dev}"
 TAG="${RIG_TAG:-${CI_COMMIT_SHORT_SHA:-dev}}"
 DRY="${RIG_PUBLISH_DRY_RUN:-}"
