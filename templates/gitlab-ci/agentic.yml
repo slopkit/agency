@@ -119,3 +119,29 @@ kit:ensure-agent-members:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual
   allow_failure: true
+
+# Daily guardian review: dispatch the agency-guardian Rig session. Runs on the
+# daily maintenance schedule (schedule variables are not delivered to `rules`
+# reliably on this GitLab, so no KIT_RUN_GUARDIAN gate).
+kit:guardian-review:
+  extends: .kit_node
+  stage: sync
+  variables:
+    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    GITLAB_HOST: gitlab.techtailors.net
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/guardian-daily.ts"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: always
+    - when: never
+
+kit:ensure-guardian-schedule:
+  extends: .kit_node
+  stage: sync
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-guardian-schedule.ts"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true
