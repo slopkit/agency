@@ -486,7 +486,7 @@ describe("mr_merge", () => {
   it("guardian merges its own kit::spec via explicit mrIid when green", async () => {
     const gitlab = mergeGitlab({
       getMergeRequest: vi.fn(async () => ({
-        iid: 7, state: "opened", labels: [KIT.spec], draft: true,
+        iid: 7, state: "opened", labels: [KIT.spec, KIT.protector], draft: true,
         title: "Spec: demo", target_branch: "main", sha: "abc", has_conflicts: false,
       })),
     });
@@ -512,6 +512,25 @@ describe("mr_merge", () => {
     };
     expect(result.output.merged).toBe(false);
     expect(result.output.reason).toBe("not_deploy_approved");
+    expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("guardian refuses to merge its kit::spec when the pipeline failed", async () => {
+    const gitlab = mergeGitlab({
+      getMergeRequest: vi.fn(async () => ({
+        iid: 7, state: "opened", labels: [KIT.spec, KIT.protector], draft: false,
+        title: "Spec: demo", target_branch: "main", sha: "abc", has_conflicts: false,
+      })),
+      listMergeRequestPipelines: vi.fn(async () => [
+        { id: 9, status: "failed", web_url: "https://example/p/9" },
+      ]),
+    });
+    const tool = createMergeTool(makeCtx({ role: "guardian", gitlab, mrIid: 0 }));
+    const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("pipeline_not_green");
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 });
@@ -719,5 +738,33 @@ describe("mr_open_draft spec", () => {
       output: { labels: string[] };
     };
     expect(result.output.labels).toEqual([KIT.spec, KIT.protector, STATUS.draft]);
+  });
+
+  it("names the guardian role in a spec MR default description", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-spec-guardian-desc-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_DEFAULT_BRANCH = "main";
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const rel = ".slopkit/specs/guardian-desc/SPEC.md";
+    await mkdir(join(dir, ".slopkit/specs/guardian-desc"), { recursive: true });
+    await writeFile(join(dir, rel), "# Demo\n", "utf8");
+    const gitlab = mockGitlab();
+    const tool = createOpenDraftTool(
+      makeCtx({ role: "guardian", mrIid: 0, gitlab }),
+    );
+    await tool.run({
+      data: {
+        kind: "spec",
+        slug: "guardian-desc",
+        title: "Spec",
+        planPath: rel,
+      },
+      ...runOpts,
+    });
+    expect(gitlab.createMergeRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: expect.stringContaining("Opened by SlopKit guardian"),
+      }),
+    );
   });
 });

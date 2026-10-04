@@ -126,9 +126,6 @@ kit:ensure-agent-members:
 kit:guardian-review:
   extends: .kit_node
   stage: sync
-  variables:
-    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
-    GITLAB_HOST: gitlab.techtailors.net
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/guardian-daily.ts"
   rules:

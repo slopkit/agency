@@ -80,5 +80,8 @@ describe("status machine", () => {
       .toBe(false);
     expect(canTransition("tester", STATUS.deployApproved, STATUS.changesRequested))
       .toBe(false);
+    expect(sideEffectsFor(STATUS.deployApproved, STATUS.changesRequested)).toContain(
+      "gitlab_request_changes",
+    );
   });
 });

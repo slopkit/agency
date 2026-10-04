@@ -364,7 +364,8 @@ export function createMergeTool(ctx: ToolContext) {
         labels.includes(KIT.docs) &&
         (status === STATUS.deployApproved ||
           (status === STATUS.approved && !labels.includes(KIT.preview)));
-      const specMerge = ctx.role === "guardian" && labels.includes(KIT.spec);
+      const specMerge = ctx.role === "guardian" &&
+        labels.includes(KIT.spec) && labels.includes(KIT.protector);
       if (!docsMerge && !specMerge && status !== STATUS.deployApproved) {
         return mergeToolOutput({
           merged: false,

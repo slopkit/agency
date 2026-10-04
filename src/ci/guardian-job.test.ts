@@ -3,6 +3,12 @@ import { describe, expect, it } from "vitest";
 
 describe("guardian-review CI rules", () => {
   const ci = readFileSync("templates/gitlab-ci/agentic.yml", "utf8");
+
+  it("defines the guardian-review and schedule-bootstrap jobs", () => {
+    expect(ci.indexOf("\nkit:guardian-review:")).toBeGreaterThanOrEqual(0);
+    expect(ci.indexOf("\nkit:ensure-guardian-schedule:")).toBeGreaterThanOrEqual(0);
+  });
+
   const job = ci.slice(ci.indexOf("\nkit:guardian-review:"));
 
   it("is schedule-only", () => {

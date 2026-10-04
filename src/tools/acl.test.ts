@@ -57,6 +57,7 @@ describe("ACL", () => {
         "reviewer",
         "tester",
         "documenter",
+        "guardian",
       ] as const
     ) {
       expect(isToolAllowed(role, "memory.read")).toBe(true);

@@ -54,4 +54,24 @@ describe("dispatchGuardianDaily", () => {
     expect(out.action).toBe("prompt");
     expect(calls).toContain("prompt:day");
   });
+  it("prunes only sessions older than 7 days at the boundary", async () => {
+    const { client, calls } = fakeClient(null, [
+      {
+        id: "older",
+        name: "agency-guardian-42-2026-09-26",
+        agent: "a",
+        status: "stopped",
+      },
+      {
+        id: "boundary",
+        name: "agency-guardian-42-2026-09-27",
+        agent: "a",
+        status: "stopped",
+      },
+    ]);
+    const out = await dispatchGuardianDaily({ ...base, client: client as never });
+    expect(out.pruned).toBe(1);
+    expect(calls).toContain("delete:older");
+    expect(calls).not.toContain("delete:boundary");
+  });
 });
