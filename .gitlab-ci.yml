@@ -212,8 +212,10 @@ steward-review:
     - chmod +x scripts/install-latest-runtime-client.sh
     - scripts/install-latest-runtime-client.sh
     - node --experimental-strip-types src/cli/steward-daily.ts
+  # Runs on the daily maintenance schedule (GitLab does not deliver pipeline
+  # schedule variables to `rules` reliably here, so no KIT_RUN_STEWARD gate).
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_STEWARD == "1"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
       when: always
     - when: never
 
