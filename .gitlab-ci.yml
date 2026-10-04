@@ -149,8 +149,29 @@ test-integration:
   before_script:
     - !reference [.test_node, before_script]
     - source scripts/kit-preview-webhook.sh
+  # Docs-only changes (docs/, .slopkit/, *.md) do not run the live workflow.
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: &integration_changes
+        - src/**/*
+        - relay/**/*
+        - templates/**/*
+        - project-template/**/*
+        - agents/**/*
+        - layers/**/*
+        - gitlab-overlay/**/*
+        - tests/**/*
+        - scripts/**/*
+        - package.json
+        - package-lock.json
+        - .npmrc
+        - flue.config.ts
+        - db.ts
+        - deploy.nix
+        - flake.nix
+        - flake.lock
+        - secretspec.toml
+        - .gitlab-ci.yml
 
 # Default branch: against prod relay after kit-relay deploy finishes.
 test-integration-main:
@@ -160,6 +181,7 @@ test-integration-main:
   resource_group: kit-relay
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: *integration_changes
 
 # Name must stay `deploy`: slopkit/push instantiates `wait` with needs: [deploy].
 deploy:
