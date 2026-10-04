@@ -125,6 +125,15 @@ export function mountAgentBase(role: KitRole, options?: { model?: string }) {
         FLUE_DATABASE_URL: process.env.FLUE_DATABASE_URL ||
           process.env.DATABASE_URL || "",
         CI_PROJECT_DIR: projectRoot,
+        // The runtime sets these to the base layer's CA bundle
+        // (`/etc/ssl/certs/ca-bundle.crt`). The local sandbox allowlist drops
+        // them, so inherit them here or `git fetch` fails with
+        // "unable to get local issuer certificate".
+        GIT_SSL_CAINFO: process.env.GIT_SSL_CAINFO,
+        SSL_CERT_FILE: process.env.SSL_CERT_FILE,
+        NIX_SSL_CERT_FILE: process.env.NIX_SSL_CERT_FILE,
+        NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS,
+        CURL_CA_BUNDLE: process.env.CURL_CA_BUNDLE,
       },
     }),
   );
