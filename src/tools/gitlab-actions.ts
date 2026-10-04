@@ -241,21 +241,14 @@ export function createOpenDraftTool(ctx: ToolContext) {
       });
 
       const labels = data.kind === "docs"
-        ? [
-          KIT.docs,
-          STATUS.readyForReview,
-          ...(data.preview ? [KIT.preview] : []),
-        ]
+        ? [KIT.docs, STATUS.readyForReview, ...(data.preview ? [KIT.preview] : [])]
         : data.kind === "spec"
-        ? [KIT.spec, STATUS.draft]
-        : [
-          data.kind === "epic" ? KIT.epic : KIT.task,
-          STATUS.draft,
-        ];
+        ? [KIT.spec, ...(ctx.role === "guardian" ? [KIT.protector] : []), STATUS.draft]
+        : [data.kind === "epic" ? KIT.epic : KIT.task, STATUS.draft];
       const defaultDescription = data.kind === "docs"
         ? `Documentation follow-up.\n\nOpened by SlopKit documenter.`
         : data.kind === "spec"
-        ? `Spec: \`${data.planPath}\`\n\nOpened by SlopKit steward.`
+        ? `Spec: \`${data.planPath}\`\n\nOpened by SlopKit ${ctx.role}.`
         : `Plan: \`${data.planPath}\`\n\nOpened by SlopKit scaffolder.`;
       const mr = await ctx.gitlab.createMergeRequest({
         sourceBranch: branch,
@@ -351,30 +344,35 @@ export function createMergeTool(ctx: ToolContext) {
     description:
       "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline. " +
       "Documenter may also merge kit::docs from status::approved when kit::preview is absent. " +
+      "Guardian may also merge its own kit::spec once the pipeline is green (pass mrIid when the session has no MR context). " +
       "If the pipeline failed, fix CI, push, and call again. " +
       "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
       "Do not use raw glab.",
-    input: v.object({}),
-    async run() {
-      if (!ctx.mrIid) throw new Error("No merge request iid in context");
-      const mr = await ctx.gitlab.getMergeRequest(ctx.mrIid);
+    input: v.object({ mrIid: v.optional(v.number()) }),
+    async run({ data }) {
+      const mrIid = data.mrIid ?? ctx.mrIid;
+      if (!mrIid) throw new Error("No merge request iid in context");
+      const mr = await ctx.gitlab.getMergeRequest(mrIid);
       if (mr.state === "merged") {
         return mergeToolOutput({ merged: true, reason: "already_merged" });
       }
-      const labels = await ctx.getCurrentLabels();
+      const labels = data.mrIid !== undefined
+        ? mr.labels
+        : await ctx.getCurrentLabels();
       const status = parseMrStatus(labels);
       const docsMerge = ctx.role === "documenter" &&
         labels.includes(KIT.docs) &&
         (status === STATUS.deployApproved ||
           (status === STATUS.approved && !labels.includes(KIT.preview)));
-      if (!docsMerge && status !== STATUS.deployApproved) {
+      const specMerge = ctx.role === "guardian" && labels.includes(KIT.spec);
+      if (!docsMerge && !specMerge && status !== STATUS.deployApproved) {
         return mergeToolOutput({
           merged: false,
           reason: "not_deploy_approved",
           status: status ?? "",
         });
       }
-      const pipelines = await ctx.gitlab.listMergeRequestPipelines(ctx.mrIid);
+      const pipelines = await ctx.gitlab.listMergeRequestPipelines(mrIid);
       const latest = pipelines[0];
       if (latest && latest.status !== "success") {
         return mergeToolOutput({
@@ -392,13 +390,13 @@ export function createMergeTool(ctx: ToolContext) {
         });
       }
       if (mr.draft) {
-        await ctx.gitlab.updateMergeRequest(ctx.mrIid, {
+        await ctx.gitlab.updateMergeRequest(mrIid, {
           draft: false,
           title: undraftTitle(mr.title),
         });
       }
       try {
-        const merged = await ctx.gitlab.mergeMergeRequest(ctx.mrIid, {
+        const merged = await ctx.gitlab.mergeMergeRequest(mrIid, {
           sha: mr.sha,
         });
         return mergeToolOutput({
