@@ -53,6 +53,19 @@ export type StewardInitialData = v.InferOutput<
   typeof stewardInitialDataSchema
 >;
 
+export const guardianInitialDataSchema = v.object({
+  projectId: v.string(),
+  projectPath: v.optional(v.string()),
+  role: v.string(),
+  mrIid: v.optional(v.number()),
+  commitSha: v.optional(v.string()),
+  date: v.optional(v.string()),
+  mode: v.optional(v.picklist(["daily", "merge"])),
+});
+export type GuardianInitialData = v.InferOutput<
+  typeof guardianInitialDataSchema
+>;
+
 const GLAB_MUTATION_RULE =
   "- Do not run unrestricted `glab` / GitLab CLI for mutations. Use mounted tools only (especially `mr_set_status` and, when merging, `mr_merge`).";
 

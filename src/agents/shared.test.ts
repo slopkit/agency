@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
-import { agentInstructions, stewardInitialDataSchema } from "./shared.ts";
+import { agentInstructions, guardianInitialDataSchema, stewardInitialDataSchema } from "./shared.ts";
 
 describe("stewardInitialDataSchema", () => {
   it("accepts a daily event", () => {
@@ -18,6 +18,17 @@ describe("stewardInitialDataSchema", () => {
     expect(parsed.mrIid).toBe(7);
     expect(parsed.mentionProjectId).toBe("99");
     expect(parsed.mentionProjectPath).toBe("slopkit/child");
+  });
+});
+
+describe("guardianInitialDataSchema", () => {
+  it("accepts a daily event", () => {
+    const p = v.parse(guardianInitialDataSchema, { projectId: "12", role: "guardian", date: "2026-10-04", mode: "daily" });
+    expect(p.mode).toBe("daily");
+  });
+  it("accepts a merge event with mr context", () => {
+    const p = v.parse(guardianInitialDataSchema, { projectId: "12", role: "guardian", mrIid: 9 });
+    expect(p.mrIid).toBe(9);
   });
 });
 
