@@ -3,12 +3,23 @@ import { dispatchGuardianDaily } from "./guardian-daily.ts";
 
 function fakeClient(existing: unknown, sessions: unknown[] = []) {
   const calls: string[] = [];
+  const creates: Array<{
+    name?: string;
+    agent?: string;
+    work?: { context?: unknown; event?: unknown };
+  }> = [];
   return {
     calls,
+    creates,
     client: {
       getByName: async () => existing,
       list: async () => sessions,
-      create: async (i: { name?: string; agent?: string }) => {
+      create: async (i: {
+        name?: string;
+        agent?: string;
+        work?: { context?: unknown; event?: unknown };
+      }) => {
+        creates.push(i);
         calls.push(`create:${i.name}`);
         return { id: "new", name: i.name, agent: i.agent, status: "running" };
       },
@@ -42,6 +53,22 @@ describe("dispatchGuardianDaily", () => {
     expect(out.action).toBe("create");
     expect(calls).toContain("create:agency-guardian-42-2026-10-04");
     expect(out.pruned).toBe(1);
+  });
+  it("sends the daily event as work.context (the runtime initialData field)", async () => {
+    const { client, creates } = fakeClient(null);
+    await dispatchGuardianDaily({ ...base, client: client as never });
+    const work = creates[0]?.work as {
+      context?: Record<string, unknown>;
+      event?: unknown;
+    };
+    expect(work.context).toMatchObject({
+      projectId: "42",
+      projectPath: "slopkit/protector-demo",
+      role: "guardian",
+      date: "2026-10-04",
+      mode: "daily",
+    });
+    expect(work.event).toBeUndefined();
   });
   it("prompts an existing day session", async () => {
     const { client, calls } = fakeClient({

@@ -21,7 +21,7 @@ export type GuardianRuntimeClient = {
     name?: string;
     agent: string;
     backend?: "nix";
-    work?: { prompt?: string; event?: unknown };
+    work?: { prompt?: string; context?: unknown };
     workdir?: { kind: "clone"; url: string; ref?: string };
     env?: Record<string, string>;
   }) => Promise<{ id: string; name?: string; agent: string; status: string }>;
@@ -77,7 +77,7 @@ export async function dispatchGuardianDaily(opts: {
     backend: "nix",
     work: {
       prompt,
-      event: {
+      context: {
         conversationId: guardianConversationId(opts.projectId, opts.date),
         projectId: opts.projectId,
         projectPath: opts.projectPath,
