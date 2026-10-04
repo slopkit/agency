@@ -27,6 +27,17 @@ export function agencyStewardSessionPrefix(): string {
   return "agency-steward-";
 }
 
+export function agencyGuardianSessionName(
+  projectId: string,
+  date: string,
+): string {
+  return `agency-guardian-${projectId}-${date}`;
+}
+
+export function agencyGuardianSessionPrefix(projectId: string): string {
+  return `agency-guardian-${projectId}-`;
+}
+
 export function agencySessionUrl(opts: {
   projectId: string;
   mrIid: number;

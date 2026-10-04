@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { flueConversationId, stewardConversationId } from "./conversation-id.ts";
+import {
+  flueConversationId,
+  guardianConversationId,
+  stewardConversationId,
+} from "./conversation-id.ts";
 
 describe("flueConversationId", () => {
   it("scopes by GitLab MR id (global) and role", () => {
@@ -71,5 +75,14 @@ describe("stewardConversationId", () => {
 
   it("rejects a non-YYYY-MM-DD date", () => {
     expect(() => stewardConversationId("nope")).toThrow();
+  });
+});
+
+describe("guardianConversationId", () => {
+  it("builds a guardian cron conversation id", () => {
+    expect(guardianConversationId("42", "2026-10-04")).toBe(
+      "kit-cron-guardian-42-2026-10-04",
+    );
+    expect(() => guardianConversationId("42", "nope")).toThrow();
   });
 });

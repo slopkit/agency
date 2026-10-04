@@ -33,3 +33,11 @@ export function stewardConversationId(date: string): string {
   }
   return `kit-cron-steward-${date}`;
 }
+
+/** Daily guardian cron thread, scoped by project and calendar date. */
+export function guardianConversationId(projectId: string, date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error(`guardianConversationId: date must be YYYY-MM-DD (got ${date})`);
+  }
+  return `kit-cron-guardian-${projectId}-${date}`;
+}

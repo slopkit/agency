@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  agencyGuardianSessionName,
+  agencyGuardianSessionPrefix,
   agencySessionName,
   agencySessionUrl,
   agencyStewardSessionName,
@@ -53,6 +55,15 @@ describe("agencySessionUrl", () => {
       mrIid: 2,
       role: "developer",
     })).toBe("https://rig.example/sessions/agency-1-2-developer");
+  });
+});
+
+describe("agencyGuardianSessionName", () => {
+  it("names the guardian day session per project", () => {
+    expect(agencyGuardianSessionName("42", "2026-10-04")).toBe(
+      "agency-guardian-42-2026-10-04",
+    );
+    expect(agencyGuardianSessionPrefix("42")).toBe("agency-guardian-42-");
   });
 });
 
