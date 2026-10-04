@@ -307,6 +307,43 @@ describe("dispatchAgentWork", () => {
     }
   });
 
+  it("forwards steward create-time env (Brave key + steward PAT)", async () => {
+    const saved = {
+      KIT_STEWARD_DATE: process.env.KIT_STEWARD_DATE,
+      KIT_TOKEN_STEWARD: process.env.KIT_TOKEN_STEWARD,
+      BRAVE_API_KEY: process.env.BRAVE_API_KEY,
+    };
+    process.env.KIT_STEWARD_DATE = "2026-10-03";
+    process.env.KIT_TOKEN_STEWARD = "steward-pat";
+    process.env.BRAVE_API_KEY = "brave-x";
+    try {
+      const mock = mockClient();
+      await dispatchAgentWork(
+        {
+          projectId: "99",
+          projectPath: "slopkit/child",
+          mrIid: 7,
+          mrId: 900,
+          role: "steward",
+          message: "@kit-steward hi",
+          reason: "human_note",
+          mode: "agent",
+        },
+        { client: mock.client },
+      );
+      const env = (mock.created[0] as { env?: Record<string, string> }).env;
+      expect(env).toMatchObject({
+        GITLAB_TOKEN: "steward-pat",
+        BRAVE_API_KEY: "brave-x",
+      });
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
   it("adds MR context when prompting an existing steward day session", async () => {
     const saved = process.env.KIT_STEWARD_DATE;
     process.env.KIT_STEWARD_DATE = "2026-10-03";

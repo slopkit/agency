@@ -1,15 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { dispatchStewardDaily } from "./steward-daily.ts";
+import { stewardCreateEnv } from "../runtime/steward-env.ts";
 
 function fakeClient(existing: unknown, sessions: unknown[] = []) {
   const calls: string[] = [];
+  const inputs: Array<{ name?: string; agent?: string; env?: unknown }> = [];
   return {
     calls,
+    inputs,
     client: {
       getByName: async () => existing,
       list: async () => sessions,
-      create: async (i: { name?: string; agent?: string }) => {
+      create: async (i: {
+        name?: string;
+        agent?: string;
+        env?: Record<string, string>;
+      }) => {
         calls.push(`create:${i.name}`);
+        inputs.push(i);
         return { id: "new", name: i.name, agent: i.agent, status: "running" };
       },
       prompt: async (s: { id: string }) => {
@@ -94,5 +102,33 @@ describe("dispatchStewardDaily", () => {
     expect(out.pruned).toBe(1);
     expect(calls).not.toContain("delete:seven");
     expect(calls).toContain("delete:eight");
+  });
+
+  it("passes create-time env to the session", async () => {
+    const { client, inputs } = fakeClient(null);
+    await dispatchStewardDaily({
+      ...base,
+      client: client as never,
+      env: { BRAVE_API_KEY: "brave-x", GITLAB_TOKEN: "pat" },
+    });
+    expect(inputs[0]?.env).toEqual({
+      BRAVE_API_KEY: "brave-x",
+      GITLAB_TOKEN: "pat",
+    });
+  });
+});
+
+describe("stewardCreateEnv", () => {
+  it("maps the layer secret and the steward PAT", () => {
+    expect(
+      stewardCreateEnv({
+        BRAVE_API_KEY: "b",
+        KIT_TOKEN_STEWARD: "pat",
+      } as NodeJS.ProcessEnv),
+    ).toEqual({ BRAVE_API_KEY: "b", GITLAB_TOKEN: "pat" });
+  });
+
+  it("returns undefined when nothing is available", () => {
+    expect(stewardCreateEnv({} as NodeJS.ProcessEnv)).toBeUndefined();
   });
 });

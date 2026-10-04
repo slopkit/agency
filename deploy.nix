@@ -25,6 +25,9 @@
       # hook (ensure-webhook / defaultEnsureWebhook). The relay fails closed
       # when this is unset.
       KIT_WEBHOOK_TOKEN = variables.KIT_WEBHOOK_TOKEN or "";
+      # Forwarded to steward sessions on create (see stewardCreateEnv).
+      KIT_TOKEN_STEWARD = variables.KIT_TOKEN_STEWARD or "";
+      BRAVE_API_KEY = variables.BRAVE_API_KEY or "";
       # Full SHA so integration can wait for this revision (not an old Ready pod).
       RELAY_GIT_COMMIT = variables.CI_COMMIT_SHA;
     };

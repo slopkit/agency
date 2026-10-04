@@ -5,6 +5,7 @@ import {
   agencyStewardSessionName,
   agencyStewardSessionPrefix,
 } from "../runtime/session.ts";
+import { stewardCreateEnv } from "../runtime/steward-env.ts";
 
 const AGENT = "repo.slopkit.dev/agency-steward:latest";
 
@@ -23,6 +24,8 @@ export type StewardRuntimeClient = {
     backend?: "nix";
     work?: { prompt?: string; event?: unknown };
     workdir?: { kind: "clone"; url: string; ref?: string };
+    /** Extra env merged into the session service (Rig create-env support). */
+    env?: Record<string, string>;
   }) => Promise<{ id: string; name?: string; agent: string; status: string }>;
   prompt: (session: { id: string }, prompt: string) => Promise<unknown>;
   delete: (id: string) => Promise<void>;
@@ -47,6 +50,8 @@ export async function dispatchStewardDaily(opts: {
   defaultBranch: string;
   projectId: string;
   projectPath: string;
+  /** Extra create-time env (see `stewardCreateEnv`). */
+  env?: Record<string, string>;
 }): Promise<{ action: "create" | "prompt"; id: string; pruned: number }> {
   const name = agencyStewardSessionName(opts.date);
   const existing = await opts.client.getByName(name);
@@ -89,6 +94,7 @@ export async function dispatchStewardDaily(opts: {
       },
     },
     workdir: { kind: "clone", url: opts.agencyRepoUrl, ref: opts.defaultBranch },
+    ...(opts.env ? { env: opts.env } : {}),
   });
   return { action: "create", id: created.id, pruned: old.length };
 }
@@ -104,6 +110,7 @@ async function main(): Promise<void> {
     defaultBranch: process.env.CI_DEFAULT_BRANCH || "main",
     projectId: process.env.CI_PROJECT_ID || "",
     projectPath: process.env.CI_PROJECT_PATH || "slopkit/agency",
+    env: stewardCreateEnv(process.env),
   });
   console.log(
     `steward-daily ${result.action} id=${result.id} pruned=${result.pruned}`,

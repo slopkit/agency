@@ -10,14 +10,20 @@ import type {
   CreateSessionInput,
   RuntimeSession,
 } from "@slopkit/runtime-client";
+import { stewardCreateEnv } from "../src/runtime/steward-env.ts";
 import { getRelayObservability } from "./observability.ts";
 export type DispatchAction = "create" | "prompt" | "wipe" | "skip";
+
+/** `CreateSessionInput` plus the runtime's create-time `env`. */
+export type CreateSessionInputWithEnv = CreateSessionInput & {
+  env?: Record<string, string>;
+};
 
 /** Structural supervisor API — mocks do not need the RuntimeClient class. */
 export type RuntimeApi = {
   getByName: (name: string) => Promise<RuntimeSession | null>;
   list: () => Promise<RuntimeSession[]>;
-  create: (input: CreateSessionInput) => Promise<RuntimeSession>;
+  create: (input: CreateSessionInputWithEnv) => Promise<RuntimeSession>;
   prompt: (session: RuntimeSession, prompt: string) => Promise<unknown>;
   delete: (id: string) => Promise<void>;
 };
@@ -178,6 +184,7 @@ async function createSession(
       ...(work.projectPath ? { projectPath: work.projectPath } : {}),
       ...(work.commitSha ? { commitSha: work.commitSha } : {}),
     };
+  const createEnv = steward ? stewardCreateEnv(process.env) : undefined;
   try {
     const created = await deps.client.create({
       name,
@@ -187,6 +194,7 @@ async function createSession(
       workdir: clone
         ? { kind: "clone", url: clone.cloneUrl, ref: clone.branch }
         : undefined,
+      ...(createEnv ? { env: createEnv } : {}),
     });
     relayLog(
       `create accepted name=${name} id=${created.id} status=${created.status}`,
