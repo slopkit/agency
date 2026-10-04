@@ -515,7 +515,7 @@ describe("mr_merge", () => {
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 
-  it("guardian refuses to merge its kit::spec when the pipeline failed", async () => {
+  it("guardian merges its kit::spec without waiting for the project pipeline", async () => {
     const gitlab = mergeGitlab({
       getMergeRequest: vi.fn(async () => ({
         iid: 7, state: "opened", labels: [KIT.spec, KIT.protector], draft: false,
@@ -529,8 +529,24 @@ describe("mr_merge", () => {
     const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
       output: MergeOut;
     };
+    expect(result.output.merged).toBe(true);
+    expect(gitlab.listMergeRequestPipelines).not.toHaveBeenCalled();
+    expect(gitlab.mergeMergeRequest).toHaveBeenCalledWith(7, { sha: "abc" });
+  });
+
+  it("guardian spec merge still refuses when the MR has conflicts", async () => {
+    const gitlab = mergeGitlab({
+      getMergeRequest: vi.fn(async () => ({
+        iid: 7, state: "opened", labels: [KIT.spec, KIT.protector], draft: false,
+        title: "Spec: demo", target_branch: "main", sha: "abc", has_conflicts: true,
+      })),
+    });
+    const tool = createMergeTool(makeCtx({ role: "guardian", gitlab, mrIid: 0 }));
+    const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
+      output: MergeOut;
+    };
     expect(result.output.merged).toBe(false);
-    expect(result.output.reason).toBe("pipeline_not_green");
+    expect(result.output.reason).toBe("conflicts");
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 });

@@ -344,7 +344,7 @@ export function createMergeTool(ctx: ToolContext) {
     description:
       "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline. " +
       "Documenter may also merge kit::docs from status::approved when kit::preview is absent. " +
-      "Guardian may also merge its own kit::spec once the pipeline is green (pass mrIid when the session has no MR context). " +
+      "Guardian may also merge its own kit::spec (pass mrIid when the session has no MR context); a spec is documentation-only so its merge is not gated on the project pipeline. " +
       "If the pipeline failed, fix CI, push, and call again. " +
       "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
       "Do not use raw glab.",
@@ -373,15 +373,20 @@ export function createMergeTool(ctx: ToolContext) {
           status: status ?? "",
         });
       }
-      const pipelines = await ctx.gitlab.listMergeRequestPipelines(mrIid);
-      const latest = pipelines[0];
-      if (latest && latest.status !== "success") {
-        return mergeToolOutput({
-          merged: false,
-          reason: "pipeline_not_green",
-          pipelineStatus: latest.status,
-          webUrl: latest.web_url ?? "",
-        });
+      // A guardian spec is documentation only. Do not block its merge on the
+      // project's (slow, unrelated) CI — that wait can exceed the runtime's
+      // per-turn work timeout. Fix MRs still require a green pipeline.
+      if (!specMerge) {
+        const pipelines = await ctx.gitlab.listMergeRequestPipelines(mrIid);
+        const latest = pipelines[0];
+        if (latest && latest.status !== "success") {
+          return mergeToolOutput({
+            merged: false,
+            reason: "pipeline_not_green",
+            pipelineStatus: latest.status,
+            webUrl: latest.web_url ?? "",
+          });
+        }
       }
       if (mr.has_conflicts) {
         return mergeToolOutput({
