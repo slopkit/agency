@@ -78,7 +78,7 @@ test-node:
       - node_modules/
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
 
 # Download `rig`, compose/publish agency-* images to repo.slopkit.dev.
 # Default branch always publishes (SHA, and latest via card write).
@@ -96,9 +96,9 @@ publish-agents:
     - chmod +x scripts/ci-publish-agents.sh
     - scripts/ci-publish-agents.sh
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
+    # Default branch: only when image inputs changed, and never on schedules.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      changes: &publish_paths
         - agents/**/*
         - layers/**/*
         - src/**/*
@@ -108,6 +108,8 @@ publish-agents:
         - flue.config.ts
         - db.ts
         - scripts/ci-publish-agents.sh
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: *publish_paths
       variables:
         RIG_PUBLISH_DRY_RUN: "1"
 
@@ -180,7 +182,7 @@ test-integration-main:
     - job: deploy
   resource_group: kit-relay
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       changes: *integration_changes
 
 # Name must stay `deploy`: slopkit/push instantiates `wait` with needs: [deploy].
@@ -255,6 +257,6 @@ kit:ensure-identities:
     - npm ci
     - node --experimental-strip-types scripts/ensure-agent-identities.ts
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual
   allow_failure: true
