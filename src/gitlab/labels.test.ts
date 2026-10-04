@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KIT, parseMrStatus, STATUS } from "./labels.ts";
+import { ALL_AGENT_ROLES, KIT, parseMrStatus, STATUS } from "./labels.ts";
 
 describe("KIT labels", () => {
   it("exposes docs and preview kinds", () => {
@@ -14,5 +14,14 @@ describe("parseMrStatus", () => {
       STATUS.ready,
     );
     expect(parseMrStatus([KIT.spec])).toBeNull();
+  });
+});
+
+describe("guardian role model", () => {
+  it("is an agent role", () => {
+    expect(ALL_AGENT_ROLES).toContain("guardian");
+  });
+  it("defines the protector marker label", () => {
+    expect(KIT.protector).toBe("kit::protector");
   });
 });

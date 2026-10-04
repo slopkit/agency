@@ -35,6 +35,13 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
     "mr.merge",
     ...MEMORY_TOOLS,
   ],
+  guardian: [
+    "mr.comment",
+    "mr.setStatus",
+    "mr.openDraft",
+    "mr.merge",
+    ...MEMORY_TOOLS,
+  ],
   steward: [
     "mr.openDraft",
     "session.transcripts",

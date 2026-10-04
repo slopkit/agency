@@ -67,6 +67,22 @@ describe("ACL", () => {
   });
 });
 
+describe("guardian acl", () => {
+  it("grants merge/status/open/comment", () => {
+    expect(isToolAllowed("guardian", "mr.merge")).toBe(true);
+    expect(isToolAllowed("guardian", "mr.setStatus")).toBe(true);
+    expect(isToolAllowed("guardian", "mr.openDraft")).toBe(true);
+    expect(isToolAllowed("guardian", "mr.comment")).toBe(true);
+    expect(isToolAllowed("guardian", "memory.write")).toBe(true);
+  });
+  it("denies implementation tools", () => {
+    expect(isToolAllowed("guardian", "git.pushBranch")).toBe(false);
+    expect(isToolAllowed("guardian", "spec.splitToPlans")).toBe(false);
+    expect(isToolAllowed("guardian", "web.search")).toBe(false);
+    expect(isToolAllowed("guardian", "session.transcripts")).toBe(false);
+  });
+});
+
 describe("steward acl", () => {
   it("grants only the read/spec tools", () => {
     expect(isToolAllowed("steward", "mr.openDraft")).toBe(true);
