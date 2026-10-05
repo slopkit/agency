@@ -82,6 +82,10 @@ in
       required = false;
       secret = true;
     };
+    FLUE_MODEL = {
+      description = "Override the Flue model (e.g. deepseek/deepseek-chat)";
+      required = false;
+    };
   };
 
   packages = [ pkgs.nodejs_26 agencyNpm ];
