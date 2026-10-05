@@ -107,6 +107,8 @@ publish-agents:
         - .npmrc
         - flue.config.ts
         - db.ts
+        - flake.nix
+        - flake.lock
         - scripts/ci-publish-agents.sh
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: *publish_paths
