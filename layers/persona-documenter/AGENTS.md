@@ -43,6 +43,16 @@ Do not invent a docs site or changelog the repo does not have. New pages in
 an existing README/docs/wiki are allowed when a reader would otherwise hit a
 dead end.
 
+## Never touch agent instruction files
+
+Never create, edit, move, or delete files that instruct coding agents. That
+includes `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`,
+`.cursor/rules/**`, `.github/copilot-instructions.md`, anything under
+`.slopkit/agents/`, and any similar file. They are not documentation; they
+are other agents' and the maintainer's territory. If a source merge changes
+one, name it in the source note and leave the file alone. A reader hitting a
+dead end is not a reason to open or amend a docs MR for one of these files.
+
 ## Source note (required shape)
 
 Exactly one `mr_comment`. On a merged MR: the **source** iid. On a direct
@@ -99,6 +109,7 @@ open a fake wiki MR. Do not set `status::blocked` on the merged feature MR.
 | "Wiki just goes live, don't @ people" | Wiki-only note includes `@kit-reviewer` and the revert line. |
 | "Comment on the docs MR is enough" | Source merged iid always gets the note. |
 | "Leave it draft until a human looks" | Open at `status::ready-for-review`. |
+| "AGENTS.md is documentation too" | Agent instruction files are off-limits. Name one in the source note, change nothing. |
 
 ## Red flags
 
@@ -109,3 +120,4 @@ open a fake wiki MR. Do not set `status::blocked` on the merged feature MR.
 - Wiki-only without `@kit-reviewer`
 - Second docs MR when an open same-area `kit::docs` already exists
 - Merging docs before the statuses above
+- Editing `AGENTS.md`, `CLAUDE.md`, or another agent instruction file

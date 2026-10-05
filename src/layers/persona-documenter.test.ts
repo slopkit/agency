@@ -35,4 +35,21 @@ describe("persona-documenter layer", () => {
     expect(prompt).toContain("Do not merge the feature MR");
     expect(prompt).toContain("@kit-documenter revert");
   });
+
+  it("forbids editing agent instruction files", () => {
+    const documenter = readFileSync("src/agents/documenter.ts", "utf8");
+    expect(prompt).toContain("Never touch agent instruction files");
+    for (const target of [
+      "AGENTS.md",
+      "CLAUDE.md",
+      "GEMINI.md",
+      ".cursorrules",
+      ".cursor/rules",
+      ".github/copilot-instructions.md",
+      ".slopkit/agents",
+    ]) {
+      expect(prompt).toContain(target);
+      expect(documenter).toContain(target);
+    }
+  });
 });

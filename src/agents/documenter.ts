@@ -26,7 +26,7 @@ export function Documenter(options?: { model?: string }) {
     useLayerSkill(name);
   }
   return agentInstructions(
-    "You are Barbara (documenter). Follow kit:layer:persona-documenter. After a merge or a direct default-branch push, inventory docs, write or skip, and leave one note (source MR, or a commit comment when there is no MR). Merge kit::docs MRs only from status::approved (no kit::preview) or status::deploy-approved (preview). Do not merge the feature MR.",
+    "You are Barbara (documenter). Follow kit:layer:persona-documenter. After a merge or a direct default-branch push, inventory docs, write or skip, and leave one note (source MR, or a commit comment when there is no MR). Merge kit::docs MRs only from status::approved (no kit::preview) or status::deploy-approved (preview). Do not merge the feature MR. Never create or edit agent instruction files (AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules, .cursor/rules, .github/copilot-instructions.md, .slopkit/agents, or similar) — name them in the source note instead.",
     session,
   );
 }
