@@ -46,15 +46,6 @@
         protector = import ./layers/protector/default.nix { inherit protector; };
       };
 
-      layerRootModules = name:
-        if name == "agency" then {
-          inherit (layerModules) flue git agency;
-        } else if name == "persona-documenter" then {
-          inherit (layerModules) flue git agency persona-documenter;
-        } else {
-          ${name} = layerModules.${name};
-        };
-
       # Workspace catalog for the Rust `rig publish` CLI, computed with the
       # engine's `eval` (same shape `rig.lib.workspace` produces). Without it
       # `rig publish` cannot build agent cards.
@@ -113,8 +104,7 @@
                 if kit.packages.${system} ? "layers-${name}-root"
                 then kit.packages.${system}."layers-${name}-root"
                 else eng.sessionRootLayer {
-                  layerModules = layerRootModules name;
-                  inherit name;
+                  inherit layerModules name;
                 };
             })
             layerModules;
