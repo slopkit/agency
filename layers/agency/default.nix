@@ -42,6 +42,15 @@ in
   # overlay FLUE_AGENT_MODULE onto this service.
   services.flue.env.FLUE_DB_MODULE = "/lib/node_modules/@slopkit/agency/db.ts";
 
+  # CI-shaped env from the session context, consumed by the GitLab tools.
+  # The layer names the mappings; the runtime knows no key.
+  contextEnv = {
+    CI_PROJECT_ID = "projectId";
+    CI_MERGE_REQUEST_IID = "mrIid";
+    CI_PROJECT_PATH = "projectPath";
+    CI_PROJECT_NAMESPACE = "namespace";
+  };
+
   secrets = {
     GITLAB_TOKEN = {
       description = "GitLab PAT for this agent role (KIT_TOKEN_<ROLE>)";

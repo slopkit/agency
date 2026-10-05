@@ -131,6 +131,9 @@ export function roleSessionEnv(
 
 /** Structured context for a non-steward role — becomes the session `context`. */
 function mrEvent(work: AgentWork): Record<string, unknown> {
+  const namespace = work.projectPath?.includes("/")
+    ? work.projectPath.slice(0, work.projectPath.lastIndexOf("/"))
+    : undefined;
   return {
     conversationId: flueConversationId({
       mrId: work.mrId,
@@ -144,6 +147,7 @@ function mrEvent(work: AgentWork): Record<string, unknown> {
     role: work.role,
     mode: work.mode ?? "agent",
     ...(work.projectPath ? { projectPath: work.projectPath } : {}),
+    ...(namespace ? { namespace } : {}),
     ...(work.commitSha ? { commitSha: work.commitSha } : {}),
   };
 }
