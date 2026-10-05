@@ -17,10 +17,12 @@ describe("publish-agents layout", () => {
   const flake = readFileSync("flake.nix", "utf8");
   const roleOutputs = readFileSync("agents/role-outputs.nix", "utf8");
 
-  it("publishes each role from agents/agency-<role> so the image name matches the directory", () => {
-    expect(sh).toContain('rig publish "${HOST}/agency-${role}:${TAG}"');
-    expect(sh).toContain('"./agents/agency-${role}"');
-    expect(sh).not.toContain('"./agents/${role}"');
+  it("drives locks, build, and publish through the rig CLI", () => {
+    expect(sh).toContain("rig workspace update --input kit --ref");
+    expect(sh).toContain("rig agent build agency-developer");
+    expect(sh).toContain('rig publish --all "$HOST" --tag "$TAG" --system');
+    expect(sh).not.toContain("nix flake update");
+    expect(sh).not.toContain("nix flake lock");
     expect(flake).toContain("/agency-${role}/flake.nix");
     expect(roleOutputs).toContain("import ./agency-${role}/default.nix");
     for (const role of ROLES) {
@@ -28,11 +30,9 @@ describe("publish-agents layout", () => {
     }
   });
 
-  it("dry-run checks the developer module is on the session root", () => {
-    expect(sh).toContain('"./agents/agency-developer#root"');
-    expect(sh).toContain(
-      ".agent-root/lib/node_modules/@slopkit/agency/src/agents/developer.ts",
-    );
+  it("dry-run builds the developer image (materialize + session root)", () => {
+    expect(sh).toContain("RIG_PUBLISH_DRY_RUN");
+    expect(sh).toContain("rig agent build agency-developer");
   });
 });
 
