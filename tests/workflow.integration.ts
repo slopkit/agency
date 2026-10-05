@@ -21,7 +21,7 @@ import { cp, mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { STATUS } from "../src/gitlab/labels.ts";
+import { LABEL_CATALOG, STATUS } from "../src/gitlab/labels.ts";
 import { parseFrontmatter, serializeFrontmatter } from "../src/sync/frontmatter.ts";
 import {
   commitFromKitRole,
@@ -567,21 +567,8 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       "\n[5] fs→GitLab sync is the relay push webhook (no kit:sync-push job)…",
     );
 
-    for (const label of [
-      ["kit::spec", "#7B68EE"],
-      ["kit::epic", "#428BCA"],
-      ["kit::task", "#5CB85C"],
-      ["status::draft", "#F0AD4E"],
-      ["status::ready", "#69D100"],
-      ["status::in-progress", "#1f78d1"],
-      ["status::ready-for-review", "#FC9403"],
-      ["status::changes-requested", "#D9534F"],
-      ["status::approved", "#2EBE4E"],
-      ["status::testing", "#00BBDD"],
-      ["status::deploy-approved", "#008080"],
-      ["status::blocked", "#CC0033"],
-    ] as const) {
-      await ensureLabel(projectId, label[0], label[1]);
+    for (const label of LABEL_CATALOG) {
+      await ensureLabel(projectId, label.name, label.color);
     }
 
     console.log("\n[6] Creating kit::spec MR (scaffolder)…");

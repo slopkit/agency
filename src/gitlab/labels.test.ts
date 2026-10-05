@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { ALL_AGENT_ROLES, KIT, parseMrStatus, STATUS } from "./labels.ts";
+import {
+  ALL_AGENT_ROLES,
+  KIT,
+  LABEL_CATALOG,
+  parseMrStatus,
+  STATUS,
+} from "./labels.ts";
 
 describe("KIT labels", () => {
   it("exposes docs and preview kinds", () => {
@@ -14,6 +20,42 @@ describe("parseMrStatus", () => {
       STATUS.ready,
     );
     expect(parseMrStatus([KIT.spec])).toBeNull();
+  });
+});
+
+describe("LABEL_CATALOG", () => {
+  it("covers every status and kit label", () => {
+    const names = new Set(LABEL_CATALOG.map((l) => l.name));
+    for (const name of [...Object.values(STATUS), ...Object.values(KIT)]) {
+      expect(names.has(name)).toBe(true);
+    }
+  });
+
+  it("gives every label a unique, valid color", () => {
+    const colors = LABEL_CATALOG.map((l) => l.color);
+    expect(new Set(colors).size).toBe(colors.length);
+    for (const color of colors) {
+      expect(color).toMatch(/^#[0-9A-Fa-f]{6}$/);
+    }
+  });
+
+  it("colors blocked red and approved green", () => {
+    const color = (name: string) =>
+      LABEL_CATALOG.find((l) => l.name === name)?.color;
+    const red = (hex: string) => {
+      const r = parseInt(hex.slice(1, 3), 16);
+      const g = parseInt(hex.slice(3, 5), 16);
+      const b = parseInt(hex.slice(5, 7), 16);
+      return r > g && r > b;
+    };
+    const green = (hex: string) => {
+      const r = parseInt(hex.slice(1, 3), 16);
+      const g = parseInt(hex.slice(3, 5), 16);
+      const b = parseInt(hex.slice(5, 7), 16);
+      return g > r && g > b;
+    };
+    expect(red(color(STATUS.blocked)!)).toBe(true);
+    expect(green(color(STATUS.approved)!)).toBe(true);
   });
 });
 

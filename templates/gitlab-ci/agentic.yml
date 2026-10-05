@@ -127,6 +127,18 @@ kit:ensure-agent-members:
       when: manual
   allow_failure: true
 
+# Create/refresh kit:: and status:: labels from the agency catalog so they carry
+# distinct, meaningful colors instead of GitLab's default when auto-created.
+kit:ensure-labels:
+  extends: .kit_node
+  stage: sync
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-labels.ts"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true
+
 # Daily guardian review: dispatch the agency-guardian Rig session. Runs on the
 # daily maintenance schedule (schedule variables are not delivered to `rules`
 # reliably on this GitLab, so no KIT_RUN_GUARDIAN gate).
