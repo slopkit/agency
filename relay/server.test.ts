@@ -9,6 +9,7 @@ import {
   createRelayHandler,
   hasKitOrStatusLabelChange,
   isOnlyNextLabelChange,
+  makeTrigger,
   mapWebhookToTriggerVars,
   projectFromWebhook,
   pushCheckoutSha,
@@ -1295,5 +1296,51 @@ describe("cold-start marker", () => {
     markColdStartHint("7", 3);
     expect(consumeColdStartHint("7", 3)).toBe(true);
     expect(consumeColdStartHint("7", 3)).toBe(false);
+  });
+});
+
+describe("makeTrigger", () => {
+  async function capture(input: TriggerInput): Promise<Record<string, string>> {
+    const calls: Array<{ init?: RequestInit }> = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      calls.push({ init });
+      return new Response(JSON.stringify({ ok: true, session: "s" }), {
+        status: 202,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const trigger = makeTrigger({
+        RIG_RUNTIME_URL: "https://rig.example",
+        GITLAB_WEBHOOK_TOKEN: "hook",
+      });
+      await trigger(input);
+    } finally {
+      globalThis.fetch = original;
+    }
+    return calls[0]?.init?.headers as Record<string, string>;
+  }
+
+  it("forwards session env as the x-kit-session-env header", async () => {
+    const headers = await capture({
+      agent: "agency-documenter",
+      sessionName: "agency-42-1-documenter",
+      payload: { message: "hi" },
+      env: { GITLAB_TOKEN: "doc-pat" },
+    });
+    expect(headers["x-kit-session-env"]).toBe(
+      JSON.stringify({ GITLAB_TOKEN: "doc-pat" }),
+    );
+    expect(headers["x-gitlab-token"]).toBe("hook");
+  });
+
+  it("omits the session env header without env", async () => {
+    const headers = await capture({
+      agent: "agency-documenter",
+      sessionName: "agency-42-1-documenter",
+      payload: { message: "hi" },
+    });
+    expect(headers["x-kit-session-env"]).toBeUndefined();
   });
 });

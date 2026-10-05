@@ -5,6 +5,7 @@ import {
   agencySessionName,
   dispatchAgentWork,
   resolveCloneFromEnv,
+  roleSessionEnv,
   wipeMrSessions,
   type CreateSessionInputWithEnv,
   type RuntimeApi,
@@ -141,6 +142,15 @@ describe("dispatchAgentWork", () => {
     expect(mock.listCalls).toBe(0);
   });
 
+  it("builds session env from the role PAT", () => {
+    expect(
+      roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "doc-pat" }),
+    ).toEqual({ GITLAB_TOKEN: "doc-pat" });
+    expect(roleSessionEnv("documenter", {})).toBeUndefined();
+    expect(roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "  " }))
+      .toBeUndefined();
+  });
+
   it("triggers a session upsert when none exists", async () => {
     const mock = mockClient();
     const result = await dispatchAgentWork(work, {
@@ -168,6 +178,19 @@ describe("dispatchAgentWork", () => {
     });
     expect(mock.created).toEqual([]);
     expect(mock.prompted).toEqual([]);
+  });
+
+  it("passes the role PAT as session env on the trigger", async () => {
+    const saved = process.env.KIT_TOKEN_DEVELOPER;
+    process.env.KIT_TOKEN_DEVELOPER = "dev-pat";
+    try {
+      const mock = mockClient();
+      await dispatchAgentWork(work, { client: mock.client });
+      expect(mock.triggered[0]?.env).toEqual({ GITLAB_TOKEN: "dev-pat" });
+    } finally {
+      if (saved === undefined) delete process.env.KIT_TOKEN_DEVELOPER;
+      else process.env.KIT_TOKEN_DEVELOPER = saved;
+    }
   });
 
   it("puts projectPath on the trigger payload for memory group", async () => {

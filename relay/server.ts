@@ -371,7 +371,7 @@ function resolveClient(
 }
 
 /** POST a normalized work body to the runtime trigger endpoint. */
-function makeTrigger(
+export function makeTrigger(
   env: NodeJS.ProcessEnv,
 ): (input: TriggerInput) => Promise<TriggerResult> {
   const runtimeUrl = (env.RIG_RUNTIME_URL || "").replace(/\/$/, "");
@@ -395,6 +395,9 @@ function makeTrigger(
         "x-gitlab-token": token,
         "x-gitlab-event": "work",
         "x-gitlab-event-uuid": crypto.randomUUID(),
+        ...(input.env
+          ? { "x-kit-session-env": JSON.stringify(input.env) }
+          : {}),
       },
       body: JSON.stringify(input.payload),
     });

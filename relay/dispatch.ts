@@ -34,6 +34,8 @@ export type TriggerInput = {
   payload: Record<string, unknown>;
   workdirClone?: string;
   workdirRef?: string;
+  /** Session env applied when the runtime creates the session (e.g. role PAT). */
+  env?: Record<string, string>;
 };
 
 export type TriggerResult = {
@@ -112,6 +114,19 @@ export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string 
 /** Leaf agent name for the trigger route (`:agent` path segment). */
 export function agencyLeaf(role: string): string {
   return `agency-${role}`;
+}
+
+/**
+ * Session env for a role. The relay holds the group `KIT_TOKEN_<ROLE>` and
+ * forwards it as the session's `GITLAB_TOKEN`, so the credential lives on the
+ * session rather than the shared Rig runtime.
+ */
+export function roleSessionEnv(
+  role: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> | undefined {
+  const token = (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
+  return token ? { GITLAB_TOKEN: token } : undefined;
 }
 
 /** Structured context for a non-steward role — becomes the session `context`. */
@@ -310,10 +325,12 @@ async function triggerWork(
 ): Promise<{ id: string; action: "trigger" }> {
   const name = sessionNameFor(work, process.env);
   const payload = mrPayload(work, prompt);
+  const env = roleSessionEnv(work.role);
   const input: TriggerInput = {
     agent: agencyLeaf(work.role),
     sessionName: name,
     payload,
+    ...(env ? { env } : {}),
   };
   if (deps.resolveClone) {
     try {

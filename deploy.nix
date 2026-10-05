@@ -25,8 +25,18 @@
       # hook (ensure-webhook / defaultEnsureWebhook). The relay fails closed
       # when this is unset.
       KIT_WEBHOOK_TOKEN = variables.KIT_WEBHOOK_TOKEN or "";
-      # Forwarded to steward sessions on create (see stewardCreateEnv).
+      # Per-role PATs. The relay forwards the matching one as the session's
+      # `GITLAB_TOKEN` (steward on create via stewardCreateEnv, every other role
+      # in the trigger request's session env). They live here, not on the Rig
+      # runtime, so each session carries only its own credential.
       KIT_TOKEN_STEWARD = variables.KIT_TOKEN_STEWARD or "";
+      KIT_TOKEN_SCAFFOLDER = variables.KIT_TOKEN_SCAFFOLDER or "";
+      KIT_TOKEN_PLANNER = variables.KIT_TOKEN_PLANNER or "";
+      KIT_TOKEN_DEVELOPER = variables.KIT_TOKEN_DEVELOPER or "";
+      KIT_TOKEN_REVIEWER = variables.KIT_TOKEN_REVIEWER or "";
+      KIT_TOKEN_TESTER = variables.KIT_TOKEN_TESTER or "";
+      KIT_TOKEN_DOCUMENTER = variables.KIT_TOKEN_DOCUMENTER or "";
+      KIT_TOKEN_GUARDIAN = variables.KIT_TOKEN_GUARDIAN or "";
       # Full SHA so integration can wait for this revision (not an old Ready pod).
       RELAY_GIT_COMMIT = variables.CI_COMMIT_SHA;
     };
