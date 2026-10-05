@@ -93,7 +93,8 @@ export function createMemoryTools(ctx: ToolContext) {
       path: v.string(),
       content: v.string(),
     }),
-    async run({ data }) {
+    durable: true,
+    async run({ data, step }) {
       assertAllowed(bound, "memory.write");
       const cfg = memoryConfigFromEnv();
       if (!cfg) {
@@ -110,13 +111,15 @@ export function createMemoryTools(ctx: ToolContext) {
         return { output: { path: "", error: repo.error } };
       }
       try {
-        const out = await memoryWrite(repo, {
-          scope: data.scope,
-          role: bound.role,
-          path: data.path,
-          content: data.content,
-          token: cfg.token,
-        });
+        const out = await step.do("write", () =>
+          memoryWrite(repo, {
+            scope: data.scope,
+            role: bound.role,
+            path: data.path,
+            content: data.content,
+            token: cfg.token,
+          }),
+        );
         return { output: { path: out.path, error: "" } };
       } catch (err) {
         return {

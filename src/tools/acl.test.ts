@@ -1,9 +1,16 @@
+import type { ToolStep } from "@flue/runtime";
 import { describe, expect, it, vi } from "vitest";
 import { STATUS } from "../gitlab/labels.ts";
 import { isToolAllowed, toolsAllowedForRole } from "./acl.ts";
 import { createSetStatusTool, setStatusToolDescription } from "./set-status.ts";
 import { createToolsForRole } from "./create-tools.ts";
 import { InvalidTransitionError, type ToolContext } from "./types.ts";
+
+const stepStub: ToolStep = {
+  async do(_name, fn) {
+    return await fn();
+  },
+};
 
 function mockCtx(overrides: Partial<ToolContext> = {}): ToolContext {
   return {
@@ -120,6 +127,7 @@ describe("createSetStatusTool", () => {
         signal: new AbortController().signal,
         log: { info() {}, warn() {}, error() {} },
         toolCallId: "t1",
+        step: stepStub,
       }),
     ).rejects.toBeInstanceOf(InvalidTransitionError);
   });
@@ -137,6 +145,7 @@ describe("createSetStatusTool", () => {
       signal: new AbortController().signal,
       log: { info() {}, warn() {}, error() {} },
       toolCallId: "t1",
+      step: stepStub,
     });
     expect(applyStatusChange).toHaveBeenCalledTimes(1);
     expect(applyStatusChange).toHaveBeenCalledWith({

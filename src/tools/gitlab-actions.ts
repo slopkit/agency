@@ -43,27 +43,34 @@ export function createCommentTool(ctx: ToolContext) {
     description:
       "Post a comment on the current merge request so the human can read and reply. On a direct default-branch push (no source MR), this posts a commit comment instead. Use this to ask questions, summarize progress, and talk to the user.",
     input: v.object({ body: v.string() }),
-    async run({ data }) {
+    durable: true,
+    async run({ data, step }) {
       const body = attachSessionFooter(data.body, ctx);
-      if (ctx.mrIid > 0) {
-        const note = await ctx.gitlab.createMrNote(ctx.mrIid, body);
+      const mrIid = ctx.mrIid;
+      if (mrIid > 0) {
+        const note = await step.do("comment", () =>
+          ctx.gitlab.createMrNote(mrIid, body),
+        );
         return {
           output: {
             posted: true,
             noteId: note.id,
-            mrIid: ctx.mrIid,
+            mrIid,
             commitSha: "",
           },
         };
       }
-      if (ctx.commitSha) {
-        const note = await ctx.gitlab.createCommitComment(ctx.commitSha, body);
+      const commitSha = ctx.commitSha;
+      if (commitSha) {
+        const note = await step.do("comment", () =>
+          ctx.gitlab.createCommitComment(commitSha, body),
+        );
         return {
           output: {
             posted: true,
             noteId: note.id ?? 0,
             mrIid: 0,
-            commitSha: ctx.commitSha,
+            commitSha,
           },
         };
       }
@@ -91,7 +98,8 @@ export function createSplitToPlansTool(ctx: ToolContext) {
       specSlug: v.optional(v.string()),
       sourceMrIid: v.optional(v.number()),
     }),
-    async run({ data }) {
+    durable: true,
+    async run({ data, step }) {
       const root = projectRoot();
       const written: string[] = [];
       for (const item of data.items) {
@@ -137,7 +145,11 @@ export function createSplitToPlansTool(ctx: ToolContext) {
         process.env.KIT_AGENT_MODE === "epic-split" ||
         process.env.CI_COMMIT_BRANCH === defaultBranch;
       if (shouldCommit && written.length > 0) {
-        const actions = [];
+        const actions: Array<{
+          action: "create" | "update";
+          filePath: string;
+          content: string;
+        }> = [];
         for (const rel of written) {
           const content = await readFile(join(root, rel), "utf8");
           const existing = await ctx.gitlab.getFile(rel, defaultBranch);
@@ -148,15 +160,17 @@ export function createSplitToPlansTool(ctx: ToolContext) {
           });
         }
         const mode = process.env.KIT_AGENT_MODE || "split";
-        await ctx.gitlab.commitFiles({
-          branch: defaultBranch,
-          commitMessage: mode === "epic-split"
-            ? `kit: split tasks from epic` +
-              (ctx.mrIid ? ` !${ctx.mrIid}` : "")
-            : `kit: split plans from spec` +
-              (ctx.mrIid ? ` !${ctx.mrIid}` : ""),
-          actions,
-        });
+        await step.do("commit", () =>
+          ctx.gitlab.commitFiles({
+            branch: defaultBranch,
+            commitMessage: mode === "epic-split"
+              ? `kit: split tasks from epic` +
+                (ctx.mrIid ? ` !${ctx.mrIid}` : "")
+              : `kit: split plans from spec` +
+                (ctx.mrIid ? ` !${ctx.mrIid}` : ""),
+            actions,
+          }),
+        );
       }
 
       return {
@@ -186,7 +200,8 @@ export function createOpenDraftTool(ctx: ToolContext) {
       description: v.optional(v.string()),
       preview: v.optional(v.boolean()),
     }),
-    async run({ data }) {
+    durable: true,
+    async run({ data, step }) {
       const root = projectRoot();
       const branch = data.sourceBranch ||
         (data.kind === "epic"
@@ -210,7 +225,9 @@ export function createOpenDraftTool(ctx: ToolContext) {
         );
       }
 
-      await ctx.gitlab.createBranch(branch, defaultBranch);
+      await step.do("create-branch", () =>
+        ctx.gitlab.createBranch(branch, defaultBranch),
+      );
       const actions: Array<{
         action: "create" | "update";
         filePath: string;
@@ -230,15 +247,17 @@ export function createOpenDraftTool(ctx: ToolContext) {
           content,
         });
       }
-      await ctx.gitlab.commitFiles({
-        branch,
-        commitMessage: data.kind === "docs"
-          ? `docs: ${data.slug}`
-          : data.kind === "spec"
-          ? `spec: ${data.slug}`
-          : `plan: ${data.slug}`,
-        actions,
-      });
+      await step.do("commit", () =>
+        ctx.gitlab.commitFiles({
+          branch,
+          commitMessage: data.kind === "docs"
+            ? `docs: ${data.slug}`
+            : data.kind === "spec"
+            ? `spec: ${data.slug}`
+            : `plan: ${data.slug}`,
+          actions,
+        }),
+      );
 
       const labels = data.kind === "docs"
         ? [KIT.docs, STATUS.readyForReview, ...(data.preview ? [KIT.preview] : [])]
@@ -250,13 +269,17 @@ export function createOpenDraftTool(ctx: ToolContext) {
         : data.kind === "spec"
         ? `Spec: \`${data.planPath}\`\n\nOpened by SlopKit ${ctx.role}.`
         : `Plan: \`${data.planPath}\`\n\nOpened by SlopKit scaffolder.`;
-      const mr = await ctx.gitlab.createMergeRequest({
-        sourceBranch: branch,
-        targetBranch: defaultBranch,
-        title: data.title,
-        description: data.description || defaultDescription,
-        labels,
-        draft: data.kind !== "docs",
+      const mr = await step.do("open-mr", async () => {
+        const created = await ctx.gitlab.createMergeRequest({
+          sourceBranch: branch,
+          targetBranch: defaultBranch,
+          title: data.title,
+          description: data.description || defaultDescription,
+          labels,
+          draft: data.kind !== "docs",
+        });
+        // Record only the small identity, not the whole MR payload.
+        return { iid: created.iid, web_url: created.web_url };
       });
 
       return {
@@ -282,53 +305,59 @@ export function createPushBranchTool(ctx: ToolContext) {
       paths: v.array(v.string()),
       branch: v.optional(v.string()),
     }),
-    async run({ data }) {
-      const root = projectRoot();
-      const branch = await resolvePushBranch(ctx, data.branch);
-      if (!branch) throw new Error("No branch to push to");
+    durable: true,
+    async run({ data, step }) {
+      // The whole push is one durable step: recovery replays the recorded
+      // outcome instead of re-reading files (which would report "unchanged"
+      // and hide that the push already happened).
+      return await step.do("push", async () => {
+        const root = projectRoot();
+        const branch = await resolvePushBranch(ctx, data.branch);
+        if (!branch) throw new Error("No branch to push to");
 
-      const actions: Array<{
-        action: "create" | "update";
-        filePath: string;
-        content: string;
-      }> = [];
-      for (const rel of data.paths) {
-        const abs = join(root, rel);
-        await access(abs, constants.R_OK);
-        const content = await readFile(abs, "utf8");
-        const existing = await ctx.gitlab.getFile(rel, branch);
-        // Skip unchanged files — GitLab will happily create an empty commit
-        // for an update with identical content.
-        if (existing === content) continue;
-        actions.push({
-          action: existing === null ? "create" : "update",
-          filePath: rel,
-          content,
+        const actions: Array<{
+          action: "create" | "update";
+          filePath: string;
+          content: string;
+        }> = [];
+        for (const rel of data.paths) {
+          const abs = join(root, rel);
+          await access(abs, constants.R_OK);
+          const content = await readFile(abs, "utf8");
+          const existing = await ctx.gitlab.getFile(rel, branch);
+          // Skip unchanged files — GitLab will happily create an empty commit
+          // for an update with identical content.
+          if (existing === content) continue;
+          actions.push({
+            action: existing === null ? "create" : "update",
+            filePath: rel,
+            content,
+          });
+        }
+        if (actions.length === 0) {
+          return {
+            output: {
+              pushed: false,
+              reason: data.paths.length === 0 ? "no paths" : "unchanged",
+              branch,
+              files: [],
+            },
+          };
+        }
+        await ctx.gitlab.commitFiles({
+          branch,
+          commitMessage: data.commitMessage,
+          actions,
         });
-      }
-      if (actions.length === 0) {
         return {
           output: {
-            pushed: false,
-            reason: data.paths.length === 0 ? "no paths" : "unchanged",
+            pushed: true,
+            reason: "",
             branch,
-            files: [],
+            files: actions.map((a) => a.filePath),
           },
         };
-      }
-      await ctx.gitlab.commitFiles({
-        branch,
-        commitMessage: data.commitMessage,
-        actions,
       });
-      return {
-        output: {
-          pushed: true,
-          reason: "",
-          branch,
-          files: actions.map((a) => a.filePath),
-        },
-      };
     },
   });
 }
@@ -349,7 +378,8 @@ export function createMergeTool(ctx: ToolContext) {
       "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
       "Do not use raw glab.",
     input: v.object({ mrIid: v.optional(v.number()) }),
-    async run({ data }) {
+    durable: true,
+    async run({ data, step }) {
       const mrIid = data.mrIid ?? ctx.mrIid;
       if (!mrIid) throw new Error("No merge request iid in context");
       const mr = await ctx.gitlab.getMergeRequest(mrIid);
@@ -396,14 +426,19 @@ export function createMergeTool(ctx: ToolContext) {
         });
       }
       if (mr.draft) {
-        await ctx.gitlab.updateMergeRequest(mrIid, {
-          draft: false,
-          title: undraftTitle(mr.title),
-        });
+        await step.do("undraft", () =>
+          ctx.gitlab.updateMergeRequest(mrIid, {
+            draft: false,
+            title: undraftTitle(mr.title),
+          }),
+        );
       }
       try {
-        const merged = await ctx.gitlab.mergeMergeRequest(mrIid, {
-          sha: mr.sha,
+        const merged = await step.do("merge", async () => {
+          const result = await ctx.gitlab.mergeMergeRequest(mrIid, {
+            sha: mr.sha,
+          });
+          return { state: result.state, web_url: result.web_url };
         });
         return mergeToolOutput({
           merged: merged.state === "merged",

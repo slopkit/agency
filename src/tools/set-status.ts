@@ -65,8 +65,9 @@ export function createSetStatusTool(role: AgentRole, ctx: ToolContext) {
     name: "mr_set_status",
     description: describeTransitions(role),
     input: v.object({ to: toSchema }),
-    async run({ data }) {
-      const labels = await ctx.getCurrentLabels();
+    durable: true,
+    async run({ data, step }) {
+      const labels = await step.do("labels", () => ctx.getCurrentLabels());
       const from = parseMrStatus(labels);
       if (!from) {
         throw new Error("MR has no recognizable status::* label");
@@ -77,7 +78,7 @@ export function createSetStatusTool(role: AgentRole, ctx: ToolContext) {
       }
 
       if (ROUND_STARTING.has(to) || to === STATUS.blocked) {
-        const events = await ctx.getLabelEvents();
+        const events = await step.do("events", () => ctx.getLabelEvents());
         if (shouldBlockForBudget(events, labels) && to !== STATUS.blocked) {
           const { rounds } = countReviewTestRounds(events);
           throw new BudgetExceededError(rounds);
@@ -92,7 +93,9 @@ export function createSetStatusTool(role: AgentRole, ctx: ToolContext) {
       }
 
       const sideEffects = [...sideEffectsFor(from, to)];
-      await ctx.applyStatusChange({ from, to, sideEffects });
+      await step.do("status", () =>
+        ctx.applyStatusChange({ from, to, sideEffects }),
+      );
       return {
         output: { from, to, sideEffects },
       };

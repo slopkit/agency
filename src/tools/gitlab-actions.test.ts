@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ToolStep } from "@flue/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KIT, STATUS } from "../gitlab/labels.ts";
 import {
@@ -50,10 +51,17 @@ function makeCtx(
   };
 }
 
+const stepStub: ToolStep = {
+  async do(_name, fn) {
+    return await fn();
+  },
+};
+
 const runOpts = {
   signal: new AbortController().signal,
   log: { info() {}, warn() {}, error() {} },
   toolCallId: "t1",
+  step: stepStub,
 };
 
 describe("mr_comment", () => {
