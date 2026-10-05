@@ -1,27 +1,18 @@
 #!/usr/bin/env bash
-# Download the latest `rig` CLI and publish (or dry-run) Agency role images
-# against slopkit/rig main. No slopkit-rig checkout.
-#
-# The Rust `rig` CLI has no `push` verb; `push` was folded into `publish`:
-#   rig publish <REF> <PATH>   (single image -> S3/repo)
+# Download the latest `rig` CLI and publish (or dry-run) Agency images against
+# slopkit/rig main. No slopkit-rig checkout: the CLI is the contract, so the
+# workspace/agent input locks, the image build, and the publish all go through
+# `rig` rather than hand-rolled nix invocations.
 set -euo pipefail
 
-ROLES=(scaffolder planner developer reviewer tester documenter steward guardian)
 HOST="${RIG_IMAGE_HOST:-repo.slopkit.dev}"
 TAG="${RIG_TAG:-${CI_COMMIT_SHORT_SHA:-dev}}"
+SYSTEM="${RIG_SYSTEM:-x86_64-linux}"
 DRY="${RIG_PUBLISH_DRY_RUN:-}"
 RIG_CLI_URL="${RIG_CLI_URL:?set RIG_CLI_URL to the compiled rig download}"
 KIT_FLAKE="${KIT_FLAKE:-git+https://gitlab.techtailors.net/slopkit/rig?ref=main}"
 
 export RIG_ROOT="${RIG_ROOT:-$PWD}"
-
-echo "lock kit flake to latest ${KIT_FLAKE}"
-nix flake update kit --override-input kit "$KIT_FLAKE"
-for role in "${ROLES[@]}"; do
-  nix flake lock "./agents/agency-${role}" \
-    --override-input kit "$KIT_FLAKE" \
-    --update-input kit
-done
 
 echo "download rig from $RIG_CLI_URL"
 if ! curl -fsSL \
@@ -34,13 +25,12 @@ fi
 chmod +x ./rig
 ./rig help >/dev/null
 
+echo "update workspace and agent flake inputs"
+./rig workspace update --input kit --ref "$KIT_FLAKE"
+
 if [[ -n "$DRY" ]]; then
-  echo "dry-run: nix build ./agents/agency-developer against latest kit (no S3)"
-  nix build --no-write-lock-file "./agents/agency-developer#default" -o .agent-dry
-  nix build --no-write-lock-file "./agents/agency-developer#root" -o .agent-root
-  test -f .agent-dry/compose.json
-  # Runtime binds this root at /. The module path Flue loads must be in it.
-  test -f .agent-root/lib/node_modules/@slopkit/agency/src/agents/developer.ts
+  echo "dry-run: build agency-developer against latest kit (no S3)"
+  ./rig agent build agency-developer --system "$SYSTEM"
   exit 0
 fi
 
@@ -55,12 +45,12 @@ AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
 EOF
 
 # The Rust `rig publish` resolves S3 credentials through SecretSpec; export the
-# .env values so its env provider is configured. (Mirrors slopkit/rig's job.)
+# .env values so its env provider is configured.
 set -a
 . ./.env
 set +a
 
-for role in "${ROLES[@]}"; do
-  echo "publish ${HOST}/agency-${role}:${TAG}"
-  ./rig publish "${HOST}/agency-${role}:${TAG}" "./agents/agency-${role}"
-done
+# Tags are authoritative: this writes @$TAG only. Add `--tag latest` to also
+# move the moving tag.
+echo "publish ${HOST} @${TAG}"
+./rig publish --all "$HOST" --tag "$TAG" --system "$SYSTEM"
