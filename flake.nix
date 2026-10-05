@@ -66,26 +66,15 @@
           value = import (./agents + "/agency-${role}/default.nix");
         })
         (lib.attrNames roles));
-      # Source directories for the catalog so `rig publish` can archive a
-      # changed layer's flake. Local layers resolve from the checkout; kit
-      # layers point into the pinned rig input (whose rev lives in flake.lock).
-      # Without these, a changed kit layer (e.g. flue) has no source and
-      # publish fails.
-      layerDirs = (lib.mapAttrs (name: _: "${kit}/layers/${name}") kit.layers) // {
-        agency = ./layers/agency;
-        persona-documenter = ./layers/persona-documenter;
-        brave-search = ./layers/brave-search;
-        protector = ./layers/protector;
-      };
       catalogLayers = lib.mapAttrs
         (name: _: catalogEng.eval {
-          inherit layerModules layerDirs name;
+          inherit layerModules name;
           mode = "layer";
         })
         layerModules;
       catalogAgents = lib.mapAttrs
         (_: mod: catalogEng.eval {
-          inherit layerModules layerDirs;
+          inherit layerModules;
           agentModules = [ mod ];
           mode = "agent";
         })
