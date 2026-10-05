@@ -50,7 +50,8 @@ set -a
 . ./.env
 set +a
 
-# Tags are authoritative: this writes @$TAG only. Add `--tag latest` to also
-# move the moving tag.
-echo "publish ${HOST} @${TAG}"
-./rig publish --all "$HOST" --tag "$TAG" --system "$SYSTEM"
+# Tags are authoritative: list every tag to write. Production references the
+# agents as `repo.slopkit.dev/agency-<role>:latest`, so publish the moving tag
+# and the immutable revision tag.
+echo "publish ${HOST} @latest @${TAG}"
+./rig publish --all "$HOST" --tag latest --tag "$TAG" --system "$SYSTEM"

@@ -20,7 +20,9 @@ describe("publish-agents layout", () => {
   it("drives locks, build, and publish through the rig CLI", () => {
     expect(sh).toContain("rig workspace update --input kit --ref");
     expect(sh).toContain("rig agent build agency-developer");
-    expect(sh).toContain('rig publish --all "$HOST" --tag "$TAG" --system');
+    expect(sh).toContain(
+      'rig publish --all "$HOST" --tag latest --tag "$TAG" --system',
+    );
     expect(sh).not.toContain("nix flake update");
     expect(sh).not.toContain("nix flake lock");
     expect(flake).toContain("/agency-${role}/flake.nix");
