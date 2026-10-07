@@ -177,11 +177,15 @@ test-integration:
         - secretspec.toml
         - .gitlab-ci.yml
 
-# Default branch: against prod relay after kit-relay deploy finishes.
+# Default branch: against prod relay after kit-relay deploy finishes. Wait for
+# publish-agents too: the live workflow pulls `agency-*:latest`, so racing it
+# would test the previous image and pass/fail on stale agent code.
 test-integration-main:
   extends: .test_integration
   needs:
     - job: deploy
+    - job: publish-agents
+      optional: true
   resource_group: kit-relay
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
