@@ -160,8 +160,8 @@ export function createSplitToPlansTool(ctx: ToolContext) {
           });
         }
         const mode = process.env.KIT_AGENT_MODE || "split";
-        await step.do("commit", () =>
-          ctx.gitlab.commitFiles({
+        await step.do("commit", async () => {
+          await ctx.gitlab.commitFiles({
             branch: defaultBranch,
             commitMessage: mode === "epic-split"
               ? `kit: split tasks from epic` +
@@ -169,8 +169,10 @@ export function createSplitToPlansTool(ctx: ToolContext) {
               : `kit: split plans from spec` +
                 (ctx.mrIid ? ` !${ctx.mrIid}` : ""),
             actions,
-          }),
-        );
+          });
+          // Flue durable steps reject undefined; return a recorded value.
+          return null;
+        });
       }
 
       return {
@@ -225,9 +227,11 @@ export function createOpenDraftTool(ctx: ToolContext) {
         );
       }
 
-      await step.do("create-branch", () =>
-        ctx.gitlab.createBranch(branch, defaultBranch),
-      );
+      await step.do("create-branch", async () => {
+        await ctx.gitlab.createBranch(branch, defaultBranch);
+        // Flue durable steps reject undefined; return a recorded value.
+        return null;
+      });
       const actions: Array<{
         action: "create" | "update";
         filePath: string;
@@ -247,8 +251,8 @@ export function createOpenDraftTool(ctx: ToolContext) {
           content,
         });
       }
-      await step.do("commit", () =>
-        ctx.gitlab.commitFiles({
+      await step.do("commit", async () => {
+        await ctx.gitlab.commitFiles({
           branch,
           commitMessage: data.kind === "docs"
             ? `docs: ${data.slug}`
@@ -256,8 +260,10 @@ export function createOpenDraftTool(ctx: ToolContext) {
             ? `spec: ${data.slug}`
             : `plan: ${data.slug}`,
           actions,
-        }),
-      );
+        });
+        // Flue durable steps reject undefined; return a recorded value.
+        return null;
+      });
 
       const labels = data.kind === "docs"
         ? [KIT.docs, STATUS.readyForReview, ...(data.preview ? [KIT.preview] : [])]

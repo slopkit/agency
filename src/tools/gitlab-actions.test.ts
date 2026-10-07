@@ -792,3 +792,73 @@ describe("mr_open_draft spec", () => {
     );
   });
 });
+
+/**
+ * Flue serializes every durable step's return value and rejects `undefined`.
+ * Regression: steps whose callback returned void (create-branch, commit)
+ * crashed the turn with "value must not contain undefined values".
+ */
+function assertSerializable(value: unknown, path: string): void {
+  if (value === undefined) {
+    throw new Error(`${path} value must not contain undefined values`);
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => assertSerializable(item, `${path}[${i}]`));
+  } else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      assertSerializable(item, `${path}.${key}`);
+    }
+  }
+}
+
+const strictStep: ToolStep = {
+  async do(name, fn) {
+    const value = await fn();
+    assertSerializable(value, `Tool step "${name}"`);
+    return value;
+  },
+};
+
+describe("durable step values", () => {
+  let dir: string | undefined;
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+    delete process.env.CI_PROJECT_DIR;
+    delete process.env.KIT_AGENT_MODE;
+    delete process.env.CI_DEFAULT_BRANCH;
+  });
+
+  it("mr_open_draft records serializable step values", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-strict-draft-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_DEFAULT_BRANCH = "main";
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const rel = ".slopkit/plans/tasks/x/plan.md";
+    await mkdir(join(dir, ".slopkit/plans/tasks/x"), { recursive: true });
+    await writeFile(join(dir, rel), "# X\n", "utf8");
+    const tool = createOpenDraftTool(makeCtx());
+    await expect(
+      tool.run({
+        data: { kind: "task", slug: "x", title: "X", planPath: rel },
+        ...runOpts,
+        step: strictStep,
+      }),
+    ).resolves.toBeTruthy();
+  });
+
+  it("spec_split_to_plans records serializable step values", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-strict-split-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.KIT_AGENT_MODE = "split";
+    const tool = createSplitToPlansTool(makeCtx());
+    await expect(
+      tool.run({
+        data: {
+          items: [{ kind: "task", slug: "x", title: "X", body: "# X\n" }],
+        },
+        ...runOpts,
+        step: strictStep,
+      }),
+    ).resolves.toBeTruthy();
+  });
+});

@@ -93,9 +93,11 @@ export function createSetStatusTool(role: AgentRole, ctx: ToolContext) {
       }
 
       const sideEffects = [...sideEffectsFor(from, to)];
-      await step.do("status", () =>
-        ctx.applyStatusChange({ from, to, sideEffects }),
-      );
+      await step.do("status", async () => {
+        await ctx.applyStatusChange({ from, to, sideEffects });
+        // Flue durable steps reject undefined; return a recorded value.
+        return null;
+      });
       return {
         output: { from, to, sideEffects },
       };
