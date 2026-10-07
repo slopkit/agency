@@ -182,6 +182,17 @@ export type DispatchDeps = {
 const CREATE_READY_TIMEOUT_MS = 90_000;
 const CREATE_READY_INTERVAL_MS = 2_000;
 
+// Rig creates sessions inline. A heavy agent image (tester's agent-browser)
+// can exceed Cloudflare's 100s origin timeout (524); retry so the warmed store
+// closure lets a later attempt land.
+const TRIGGER_RETRY_ATTEMPTS = 3;
+const TRIGGER_RETRY_BACKOFF_MS = [5_000, 20_000];
+
+function isTransientTriggerStatus(status: number): boolean {
+  // 0 = network/aborted request; 429 = rate limited; 5xx includes CF 524.
+  return status === 0 || status === 429 || status >= 500;
+}
+
 function relayLog(message: string): void {
   console.log(`relay: ${message}`);
 }
@@ -353,7 +364,27 @@ async function triggerWork(
   relayLog(
     `trigger begin name=${name} agent=${input.agent} ${promptMeta(prompt)}`,
   );
-  const result = await deps.client.trigger(input);
+  // Rig creates the session inline, so a heavy agent image (tester) can exceed
+  // Cloudflare's 100s origin timeout (524). Retry transient failures: the first
+  // attempt warms the store closure, so a later attempt lands.
+  const sleep = deps.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let result = await deps.client.trigger(input);
+  for (
+    let attempt = 2;
+    !result.ok && isTransientTriggerStatus(result.status) &&
+    attempt <= TRIGGER_RETRY_ATTEMPTS;
+    attempt++
+  ) {
+    const delay = TRIGGER_RETRY_BACKOFF_MS[attempt - 2] ??
+      TRIGGER_RETRY_BACKOFF_MS.at(-1)!;
+    relayLog(
+      `trigger transient name=${name} status=${result.status} → ` +
+        `retry ${attempt}/${TRIGGER_RETRY_ATTEMPTS} in ${delay}ms`,
+    );
+    await sleep(delay);
+    result = await deps.client.trigger(input);
+  }
   if (result.ok) {
     relayLog(
       `trigger accepted name=${name} status=${result.status} session=${result.session ?? "(none)"}`,

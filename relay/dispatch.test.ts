@@ -240,6 +240,36 @@ describe("dispatchAgentWork", () => {
     expect(mock.triggered).toHaveLength(2);
   });
 
+  it("retries the trigger on transient 5xx (Cloudflare 524) and lands", async () => {
+    const mock = mockClient();
+    let calls = 0;
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      calls += 1;
+      return calls < 3
+        ? { ok: false, status: 524 }
+        : { ok: true, status: 202, session: input.sessionName };
+    };
+    const result = await dispatchAgentWork(work, {
+      client: mock.client,
+      sleep: async () => {},
+    });
+    expect(result.action).toBe("trigger");
+    expect(mock.triggered).toHaveLength(3);
+  });
+
+  it("gives up after the transient retry budget", async () => {
+    const mock = mockClient();
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      return { ok: false, status: 524 };
+    };
+    await expect(
+      dispatchAgentWork(work, { client: mock.client, sleep: async () => {} }),
+    ).rejects.toThrow(/trigger failed .* status=524/);
+    expect(mock.triggered).toHaveLength(3);
+  });
+
   it("does not run preflight for split / epic-split", async () => {
     const mock = mockClient();
     const preflight = vi.fn(async () => {
