@@ -6,9 +6,17 @@
  * Env:
  *   KIT_WEBHOOK_URL — e.g. https://relay.slopkit.dev/hooks/gitlab
  *   GITLAB_TOKEN, CI_PROJECT_ID (or pass --project-id=)
- *   KIT_WEBHOOK_TOKEN — optional secret token header
+ *   KIT_WEBHOOK_TOKEN / GITLAB_WEBHOOK_TOKEN — shared secret sent as the
+ *     X-Gitlab-Token header. Required: the relay fails closed and rejects a
+ *     hook that does not carry it.
  */
 import { createGitLabClient } from "../gitlab/client.ts";
+
+/** Shared webhook secret. `KIT_WEBHOOK_TOKEN` wins; child projects inherit
+ * `GITLAB_WEBHOOK_TOKEN` from the slopkit group. */
+export function resolveWebhookToken(env: NodeJS.ProcessEnv): string {
+  return (env.KIT_WEBHOOK_TOKEN || env.GITLAB_WEBHOOK_TOKEN || "").trim();
+}
 
 async function main() {
   const url = (process.env.KIT_WEBHOOK_URL || "").trim();
@@ -35,16 +43,27 @@ async function main() {
     );
     process.exit(0);
   }
+  const webhookToken = resolveWebhookToken(process.env);
+  if (!webhookToken) {
+    console.error(
+      "ensure-webhook: refusing to register a hook without a secret token " +
+        "(set KIT_WEBHOOK_TOKEN or GITLAB_WEBHOOK_TOKEN); the relay rejects " +
+        "tokenless deliveries",
+    );
+    process.exit(1);
+  }
 
   const gitlab = createGitLabClient({ apiUrl, projectId, token });
   const result = await gitlab.ensureProjectWebhook({
     url,
-    token: process.env.KIT_WEBHOOK_TOKEN || undefined,
+    token: webhookToken,
   });
   console.log(`ensure-webhook: ${result.action} id=${result.id} url=${url}`);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

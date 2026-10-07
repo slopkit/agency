@@ -117,6 +117,20 @@ kit:sync-webhook:
     # Issue webhooks only — agent work is relay → worker, not this job.
     - if: ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $KIT_EVENT == "issue"
 
+# Manual once when enrolling a project: create/refresh the relay webhook with
+# the shared secret so kit-relay accepts deliveries. Safe to re-run. Needs
+# KIT_WEBHOOK_URL and GITLAB_WEBHOOK_TOKEN (both inherited from the slopkit
+# group) plus GITLAB_TOKEN; the CLI refuses to register a tokenless hook.
+kit:ensure-webhook:
+  extends: .kit_node
+  stage: sync
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/ensure-webhook.ts"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true
+
 kit:ensure-agent-members:
   extends: .kit_node
   stage: sync
