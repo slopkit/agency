@@ -217,9 +217,7 @@ test-integration-main:
 deploy:
   extends: .push:deploy
   stage: deploy
-  # TEMP: kit-relay-unblock bypasses the wedged kit-relay lock (stuck job 71628).
-  # Revert to `kit-relay` once it clears.
-  resource_group: kit-relay-unblock
+  resource_group: kit-relay
   needs:
     - job: test-node
       optional: true
