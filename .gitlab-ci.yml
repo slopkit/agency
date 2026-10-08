@@ -79,8 +79,30 @@ test-node:
     paths:
       - node_modules/
   rules:
+    # Docs-only changes (docs/, .slopkit/, *.md) do not run the package tests.
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: &code_changes
+        - src/**/*
+        - relay/**/*
+        - templates/**/*
+        - project-template/**/*
+        - agents/**/*
+        - layers/**/*
+        - gitlab-overlay/**/*
+        - tests/**/*
+        - scripts/**/*
+        - package.json
+        - package-lock.json
+        - .npmrc
+        - flue.config.ts
+        - db.ts
+        - deploy.nix
+        - flake.nix
+        - flake.lock
+        - secretspec.toml
+        - .gitlab-ci.yml
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      changes: *code_changes
 
 # Download `rig`, compose/publish agency-* images to repo.slopkit.dev.
 # Default branch always publishes (SHA, and latest via card write).
@@ -158,26 +180,7 @@ test-integration:
   # Docs-only changes (docs/, .slopkit/, *.md) do not run the live workflow.
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: &integration_changes
-        - src/**/*
-        - relay/**/*
-        - templates/**/*
-        - project-template/**/*
-        - agents/**/*
-        - layers/**/*
-        - gitlab-overlay/**/*
-        - tests/**/*
-        - scripts/**/*
-        - package.json
-        - package-lock.json
-        - .npmrc
-        - flue.config.ts
-        - db.ts
-        - deploy.nix
-        - flake.nix
-        - flake.lock
-        - secretspec.toml
-        - .gitlab-ci.yml
+      changes: *code_changes
 
 # Default branch: against prod relay after kit-relay deploy finishes. Wait for
 # publish-agents too: the live workflow pulls `agency-*:latest`, so racing it
@@ -191,7 +194,7 @@ test-integration-main:
   resource_group: kit-relay
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
-      changes: *integration_changes
+      changes: *code_changes
 
 # Name must stay `deploy`: slopkit/push instantiates `wait` with needs: [deploy].
 deploy:

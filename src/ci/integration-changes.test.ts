@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 describe("integration CI rules", () => {
   const ci = readFileSync(".gitlab-ci.yml", "utf8");
 
-  it("gates both integration jobs on non-doc path changes", () => {
-    expect(ci).toContain("changes: &integration_changes");
-    expect(ci).toContain("changes: *integration_changes");
+  it("gates test-node and both integration jobs on non-doc path changes", () => {
+    expect(ci).toContain("changes: &code_changes");
+    expect(ci).toContain("changes: *code_changes");
   });
 
   it("keeps heavy jobs off scheduled pipelines", () => {
@@ -19,8 +19,8 @@ describe("integration CI rules", () => {
   });
 
   it("lists code paths but not docs/spec paths", () => {
-    const start = ci.indexOf("changes: &integration_changes");
-    const end = ci.indexOf("changes: *integration_changes");
+    const start = ci.indexOf("changes: &code_changes");
+    const end = ci.indexOf("changes: *code_changes");
     const list = ci.slice(start, end);
     expect(list).toContain("src/**/*");
     expect(list).toContain("relay/**/*");

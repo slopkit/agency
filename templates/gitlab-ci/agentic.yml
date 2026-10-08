@@ -27,7 +27,7 @@ variables:
 .kit_node:
   tags:
     - nix
-    - discworld
+    - k8s
   image:
     name: $[[ inputs.node_image ]]
     pull_policy: if-not-present
