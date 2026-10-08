@@ -198,8 +198,9 @@ async function postHook(
   const { req, res, done } = mockReqRes(event, "POST", "/hooks/gitlab", {
     "x-gitlab-token": token,
   });
-  void handler(req, res);
+  const handlerPromise = handler(req, res);
   const result = await done;
+  await handlerPromise;
   return { ...result, ...mock };
 }
 
@@ -210,8 +211,9 @@ describe("createRelayHandler — health", () => {
       {},
     );
     const { req, res, done } = mockReqRes("", "GET", "/health");
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
+    await handlerPromise;
     expect(result.status).toBe(200);
     expect(result.body).toBe("ok abc123def\n");
   });
@@ -219,8 +221,9 @@ describe("createRelayHandler — health", () => {
   it("returns plain ok when commit unset", async () => {
     const handler = createRelayHandler({}, {});
     const { req, res, done } = mockReqRes("", "GET", "/health");
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
+    await handlerPromise;
     expect(result.status).toBe(200);
     expect(result.body).toBe("ok\n");
   });
@@ -231,8 +234,9 @@ describe("createRelayHandler — health", () => {
       {},
     );
     const { req, res, done } = mockReqRes("", "GET", "/");
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
+    await handlerPromise;
     expect(result.status).toBe(200);
     expect(result.body).toContain("kit-relay");
     expect(result.body).toContain("Sessions");
@@ -259,8 +263,9 @@ describe("createRelayHandler — health", () => {
       {},
     );
     const { req, res, done } = mockReqRes("", "GET", "/api/state");
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
+    await handlerPromise;
     expect(result.status).toBe(200);
     const body = JSON.parse(result.body) as {
       runtimeUrl: string;
@@ -493,8 +498,9 @@ describe("createRelayHandler — webhook auth", () => {
   it("rejects a webhook without a valid X-Gitlab-Token", async () => {
     const { handler, mock } = authHandler({ KIT_WEBHOOK_TOKEN: "secret" });
     const { req, res, done } = mockReqRes(noteEvent);
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
+    await handlerPromise;
     expect(result.status).toBe(401);
     expect(mock.created).toEqual([]);
   });
@@ -507,8 +513,9 @@ describe("createRelayHandler — webhook auth", () => {
       "/hooks/gitlab",
       { "x-gitlab-token": "wrong" },
     );
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
+    await handlerPromise;
     expect(result.status).toBe(401);
     expect(mock.created).toEqual([]);
   });
@@ -521,8 +528,9 @@ describe("createRelayHandler — webhook auth", () => {
       "/hooks/gitlab",
       { "x-gitlab-token": "secret" },
     );
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
+    await handlerPromise;
     expect(result.status).toBe(204);
     expect(mock.triggered).toHaveLength(1);
   });
@@ -530,8 +538,9 @@ describe("createRelayHandler — webhook auth", () => {
   it("fails closed and rejects when KIT_WEBHOOK_TOKEN is unset", async () => {
     const { handler, mock } = authHandler({});
     const { req, res, done } = mockReqRes(noteEvent);
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
+    await handlerPromise;
     expect(result.status).toBe(401);
     expect(mock.created).toEqual([]);
   });
@@ -544,10 +553,71 @@ describe("createRelayHandler — webhook auth", () => {
       "/hooks/gitlab",
       { "x-gitlab-token": "anything" },
     );
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
+    await handlerPromise;
     expect(result.status).toBe(401);
     expect(mock.created).toEqual([]);
+  });
+});
+
+describe("createRelayHandler — async ack", () => {
+  const project = { id: 42, default_branch: "main" };
+
+  it("acks 204 before the slow Rig trigger completes", async () => {
+    let triggerFinished = false;
+    const mock = mockRuntimeClient();
+    mock.client.trigger = async (input) => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      triggerFinished = true;
+      mock.triggered.push(input);
+      return { ok: true, status: 202, session: "sess" };
+    };
+    const handler = createRelayHandler(
+      {
+        GITLAB_TOKEN: "test-token",
+        GITLAB_HOST: "gitlab.example",
+        RIG_RUNTIME_URL: "https://rig.example",
+        RIG_RUNTIME_TOKEN: "rig-token",
+        KIT_WEBHOOK_TOKEN: "test-token",
+      },
+      {
+        client: mock.client,
+        preflight: async (work) => ({
+          skip: false,
+          message: work.message,
+          priorSuccessAt: null,
+        }),
+        resolveClone: async () => ({
+          cloneUrl: "https://gitlab.example/g/p.git",
+          branch: "main",
+        }),
+        fetchPreviousNoteAuthor: async () => null,
+      },
+    );
+    const { req, res, done } = mockReqRes(
+      {
+        object_kind: "note",
+        user: { username: "alice" },
+        project,
+        object_attributes: { id: 10, note: "hi" },
+        merge_request: {
+          id: 1001,
+          iid: 3,
+          labels: ["kit::task", "status::ready"],
+        },
+      },
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "test-token" },
+    );
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    expect(result.status).toBe(204);
+    expect(triggerFinished).toBe(false);
+    await handlerPromise;
+    expect(triggerFinished).toBe(true);
+    expect(mock.triggered).toHaveLength(1);
   });
 });
 
@@ -867,8 +937,9 @@ describe("createRelayHandler — Rig dispatch", () => {
       "/hooks/gitlab",
       { "x-gitlab-token": "test-token" },
     );
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
+    await handlerPromise;
     expect(result.status).toBe(204);
     expect(postMrNote).toHaveBeenCalledWith({
       projectId: "42",
@@ -1053,8 +1124,9 @@ describe("createRelayHandler — Rig dispatch", () => {
         "x-gitlab-token": "test-token",
       },
     );
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
+    await handlerPromise;
     expect(result.status).toBe(204);
     expect(ensureWebhook).toHaveBeenCalledWith({
       projectId: "42",
@@ -1209,7 +1281,8 @@ describe("createRelayHandler — Rig dispatch", () => {
     );
   });
 
-  it("returns 500 when Rig env is missing", async () => {
+  it("acks, then logs, when Rig env is missing", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const handler = createRelayHandler({
       GITLAB_TOKEN: "test-token",
       GITLAB_HOST: "gitlab.example",
@@ -1231,18 +1304,23 @@ describe("createRelayHandler — Rig dispatch", () => {
       "/hooks/gitlab",
       { "x-gitlab-token": "test-token" },
     );
-    void handler(req, res);
+    const handlerPromise = handler(req, res);
     const result = await done;
-    expect(result.status).toBe(500);
-    expect(result.body).toContain("RIG_RUNTIME_URL");
+    await handlerPromise;
+    expect(result.status).toBe(204);
+    expect(errSpy).toHaveBeenCalledWith(
+      expect.stringContaining("RIG_RUNTIME_URL"),
+    );
+    errSpy.mockRestore();
   });
 
-  it("returns 500 when Rig create/prompt fails", async () => {
+  it("acks, then logs, when the Rig trigger fails", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const client = mockRuntimeClient().client;
     client.trigger = async () => {
       throw new Error("rig down");
     };
-    const { status, body } = await postHook(
+    const { status } = await postHook(
       {
         object_kind: "note",
         user: { username: "alice" },
@@ -1256,8 +1334,9 @@ describe("createRelayHandler — Rig dispatch", () => {
       },
       { client },
     );
-    expect(status).toBe(500);
-    expect(body).toContain("rig down");
+    expect(status).toBe(204);
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("rig down"));
+    errSpy.mockRestore();
   });
 
   it("skipped preflight does not call Rig", async () => {

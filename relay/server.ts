@@ -771,17 +771,29 @@ export function createRelayHandler(
           /^refs\/heads\//,
           "",
         );
-        if (pushedBranch === defaultBranch) {
-          await dispatchDocumenterForDirectPush({
-            env,
-            deps,
-            projectId,
-            projectPath: fromHook?.pathWithNamespace,
-            sha: pushSha,
-            defaultBranch,
-          });
-        }
+        // Ack before the (possibly slow) documenter Rig trigger: the trigger
+        // can outlive GitLab's ~10s webhook timeout, which is recorded as a
+        // delivery failure and can auto-disable the hook.
         res.writeHead(204).end();
+        if (pushedBranch === defaultBranch) {
+          try {
+            await dispatchDocumenterForDirectPush({
+              env,
+              deps,
+              projectId,
+              projectPath: fromHook?.pathWithNamespace,
+              sha: pushSha,
+              defaultBranch,
+            });
+          } catch (error) {
+            const message = error instanceof Error
+              ? error.message
+              : String(error);
+            console.error(
+              `relay: documenter dispatch failed project=${projectId}: ${message}`,
+            );
+          }
+        }
         return;
       }
 
@@ -840,9 +852,13 @@ export function createRelayHandler(
           consumeColdStart: deps.consumeColdStart,
         }
         : null;
-      let handled: AgentHandleResult;
+      // Ack before the dispatch: preflight + clone + the Rig trigger routinely
+      // outlive GitLab's ~10s webhook timeout, which is recorded as a delivery
+      // failure (and can auto-disable the hook after 4 in a row). The handler
+      // still awaits the dispatch so the promise resolves after the work.
+      res.writeHead(204).end();
       try {
-        handled = await handleAgentWebhook(event, {
+        const handled = await handleAgentWebhook(event, {
           projectId,
           projectPath: fromHook?.pathWithNamespace,
           gitlabUrl,
@@ -853,31 +869,28 @@ export function createRelayHandler(
           postMrNote: deps.postMrNote ??
             ((opts) => defaultPostDocumenterNote(opts, env)),
         });
+        if (!handled) {
+          console.log(`relay: ignore object_kind=${kind}`);
+          return;
+        }
+        if (handled.error) {
+          console.error(`relay: ${handled.error}`);
+          return;
+        }
+        console.log(
+          `relay: dispatched ${handled.dispatched} session(s) project=${projectId} kind=${kind}`,
+        );
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error(`relay: ${message}`);
-        res.writeHead(500).end(message);
-        return;
       }
-      if (!handled) {
-        console.log(`relay: ignore object_kind=${kind}`);
-        res.writeHead(204).end();
-        return;
-      }
-      if (handled.error) {
-        console.error(`relay: ${handled.error}`);
-        res.writeHead(500).end(handled.error);
-        return;
-      }
-      console.log(
-        `relay: dispatched ${handled.dispatched} session(s) project=${projectId} kind=${kind}`,
-      );
-      res.writeHead(204).end();
     } catch (error) {
       console.error("relay: handler error", error);
-      res.writeHead(400).end(
-        error instanceof Error ? error.message : String(error),
-      );
+      if (!res.headersSent) {
+        res.writeHead(400).end(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     }
   };
 }
