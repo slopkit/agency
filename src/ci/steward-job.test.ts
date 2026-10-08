@@ -5,11 +5,9 @@ describe("steward-review CI rules", () => {
   const ci = readFileSync(".gitlab-ci.yml", "utf8");
   const job = ci.slice(ci.indexOf("\nsteward-review:"));
 
-  it("is schedule-only", () => {
-    expect(job).toContain('if: $CI_PIPELINE_SOURCE == "schedule"');
-    // Schedule variables are not delivered to `rules` reliably on this
-    // GitLab, so the job runs on the daily maintenance schedule instead.
-    expect(job).not.toContain("$KIT_RUN_STEWARD");
+  it("is schedule-only, gated by KIT_RUN_MAINTENANCE, and runs on agentix", () => {
+    expect(job).toContain('if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"');
+    expect(job).toContain("k8s");
     expect(job).toContain("when: always");
     expect(job).toContain("when: never");
   });

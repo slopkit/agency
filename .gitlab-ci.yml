@@ -1,7 +1,9 @@
 # @slopkit/agency — package CI (Node 26) + SlopKit Push deploy
 #
 # Pin package jobs to the discworld shell runner (`nix` + `discworld`).
-# Deploy uses Push tags `[nix, k8s]` via `.push:deploy`.
+# Deploy uses Push tags `[nix, k8s]` via `.push:deploy`. The daily maintenance
+# jobs run on the agentix runner (`nix` + `k8s`) so they are not blocked when
+# discworld is offline.
 # Acceptor: deploy.nix (kit-relay). Agents run on Rig (`rig-runtime.slopkit.dev`).
 
 include:
@@ -215,9 +217,15 @@ deploy_review:
 stop_review:
   extends: .push:stop-review
 
+# Daily cleanup: archive + delete leftover test projects. Runs on the agentix
+# runner so it is not blocked when discworld is offline. Gated by the
+# maintenance schedule variable so the guardian schedule does not trigger it.
 cleanup-projects:
   extends: .test_node
   stage: maintenance
+  tags:
+    - nix
+    - k8s
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
@@ -226,16 +234,20 @@ cleanup-projects:
     - node --experimental-strip-types scripts/cleanup-projects.ts --older-than-days 3
     - node --experimental-strip-types scripts/remove-archived-projects.ts --older-than-days 3
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always
     - when: never
 
-# Daily steward review: dispatch the agency-steward Rig session.
+# Daily steward review: dispatch the agency-steward Rig session. Runs on the
+# agentix runner; gated by the maintenance schedule variable.
 steward-review:
   extends: .test_node
   stage: maintenance
   # Start immediately on the schedule; do not wait for deploy/integration.
   needs: []
+  tags:
+    - nix
+    - k8s
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
@@ -244,10 +256,8 @@ steward-review:
     - chmod +x scripts/install-latest-runtime-client.sh
     - scripts/install-latest-runtime-client.sh
     - node --experimental-strip-types src/cli/steward-daily.ts
-  # Runs on the daily maintenance schedule (GitLab does not deliver pipeline
-  # schedule variables to `rules` reliably here, so no KIT_RUN_STEWARD gate).
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always
     - when: never
 

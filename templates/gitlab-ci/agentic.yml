@@ -154,15 +154,19 @@ kit:ensure-labels:
   allow_failure: true
 
 # Daily guardian review: dispatch the agency-guardian Rig session. Runs on the
-# daily maintenance schedule (schedule variables are not delivered to `rules`
-# reliably on this GitLab, so no KIT_RUN_GUARDIAN gate).
+# agentix runner (`nix` + `k8s`) so it is not blocked when discworld is offline,
+# and is gated by the KIT_RUN_GUARDIAN variable that `ensure-guardian-schedule`
+# sets on the per-project cron (so other schedules do not trigger it).
 kit:guardian-review:
   extends: .kit_node
   stage: sync
+  tags:
+    - nix
+    - k8s
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/guardian-daily.ts"
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_GUARDIAN == "1"
       when: always
     - when: never
 

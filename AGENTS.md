@@ -72,12 +72,14 @@ prompts named Rig sessions. Flue runs inside those sessions.
 | Guardian | Daily per enrolled project: rank the protector `.protector/expect.nix` backlog, open + merge one `kit::spec` MR (refactor-only, `kit::protector`); at `deploy-approved` verify the fix resolves the violation and merge, else request changes. |
 
 **Steward schedule:** the daily maintenance schedule runs the `steward-review` job alongside
-`cleanup-projects`. The steward identity is `kit-steward`, a group Reporter with direct Maintainer
-on `slopkit/agency` and Developer on `slopkit/kit-memory`.
+`cleanup-projects`. Both run on the agentix runner (`nix` + `k8s`) and are gated by
+`KIT_RUN_MAINTENANCE=1` on that schedule. The steward identity is `kit-steward`, a group Reporter
+with direct Maintainer on `slopkit/agency` and Developer on `slopkit/kit-memory`.
 
 **Guardian schedule:** each enrolled project runs `kit:ensure-guardian-schedule` once (manual,
-default branch) to create its daily cron, which triggers `kit:guardian-review`. The guardian is
-`kit-guardian` ("House"), a group Maintainer like the other MR agents.
+default branch) to create its daily cron, which triggers `kit:guardian-review`. The job runs on the
+agentix runner and is gated by `KIT_RUN_GUARDIAN=1`, which the bootstrap sets on the cron. The
+guardian is `kit-guardian` ("House"), a group Maintainer like the other MR agents.
 
 Dispatch comes from MR **kit/status** labels, optional `@kit-*` mentions, and the previous note's
 agent when that differs. No `next::` labels.

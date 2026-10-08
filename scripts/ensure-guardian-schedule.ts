@@ -23,7 +23,7 @@ export function guardianSchedulePayload(
   cron: string;
   cron_timezone: string;
   active: boolean;
-  variables?: undefined;
+  variables: { key: string; value: string }[];
 } {
   return {
     description: "Daily guardian review (kit:guardian-review)",
@@ -31,6 +31,7 @@ export function guardianSchedulePayload(
     cron,
     cron_timezone: "UTC",
     active: true,
+    variables: [{ key: "KIT_RUN_GUARDIAN", value: "1" }],
   };
 }
 
