@@ -1024,6 +1024,44 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(listCalls).toBe(0);
   });
 
+  it("dispatches the scaffolder when a draft spec MR opens with labels already set", async () => {
+    const { status, triggered } = await postHook({
+      object_kind: "merge_request",
+      project,
+      object_attributes: {
+        action: "open",
+        id: 1007,
+        iid: 15,
+        labels: [
+          { title: "kit::spec" },
+          { title: "status::draft" },
+        ],
+      },
+    });
+    expect(status).toBe(204);
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-15-scaffolder");
+    expect(triggered[0]?.payload.message).toContain("draft spec");
+  });
+
+  it("does not dispatch a guardian spec MR open (kit::spec + kit::protector)", async () => {
+    const { triggered } = await postHook({
+      object_kind: "merge_request",
+      project,
+      object_attributes: {
+        action: "open",
+        id: 1008,
+        iid: 16,
+        labels: [
+          { title: "kit::spec" },
+          { title: "kit::protector" },
+          { title: "status::draft" },
+        ],
+      },
+    });
+    expect(triggered).toEqual([]);
+  });
+
   it("dispatches the lane role when a kit::protector MR opens (guardian self-approving)", async () => {
     const { status, triggered } = await postHook({
       object_kind: "merge_request",

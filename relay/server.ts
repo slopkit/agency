@@ -1144,16 +1144,22 @@ async function handleAgentWebhook(
     }
 
     if (action === "open") {
-      // Guardian-initiated work (kit::protector) self-advances: the relay
-      // normally ignores MR-open, so nothing would wake the lane role and the
-      // chain would wait on a human. Wake it here and skip the human gate.
-      // Non-protector MRs stay human-driven.
-      if (!labels.includes("kit::protector")) return null;
+      // The relay normally ignores MR-open. Two cases must self-advance
+      // without a separate human follow-up, because no label-update event
+      // will arrive to wake the lane role:
+      //  - Guardian-initiated work (kit::protector): skip the human gate.
+      //  - A draft spec opened with kit::spec + status::draft already
+      //    attached: without this the scaffolder never runs.
+      // Other MRs stay human-driven.
+      const guardianOpen = labels.includes("kit::protector");
+      const draftSpecOpen = labels.includes("kit::spec") &&
+        labels.includes("status::draft");
+      if (!guardianOpen && !draftSpecOpen) return null;
       if (!ctx.dispatchDeps) return missingRuntime();
       const roles = resolveDispatchRoles({ labels });
       console.log(
         `relay: mr open project=${ctx.projectId} mr=!${mrIid} ` +
-          `protector roles=${roles.join(",") || "(none)"}`,
+          `roles=${roles.join(",") || "(none)"}`,
       );
       if (roles.length === 0) return { dispatched: 0 };
       let n = 0;
@@ -1164,7 +1170,9 @@ async function handleAgentWebhook(
           mrId,
           role,
           mode: "agent",
-          message: `MR !${mrIid} opened (guardian-initiated)`,
+          message: role === "scaffolder"
+            ? `MR !${mrIid} opened as a draft spec`
+            : `MR !${mrIid} opened (guardian-initiated)`,
           reason: "mr_opened",
         });
         n += 1;
