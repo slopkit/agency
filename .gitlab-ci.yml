@@ -62,6 +62,20 @@ variables:
     - node -v
     - npm -v
 
+# Every merge request runs this cheap gate. The heavy jobs are gated on
+# code paths, so a docs-only MR would otherwise have no pipeline at all, and
+# the project requires a successful pipeline to merge.
+merge-request-meta:
+  stage: .pre
+  tags:
+    - nix
+    - k8s
+  script:
+    - 'echo "MR !${CI_MERGE_REQUEST_IID}: ${CI_MERGE_REQUEST_TITLE}"'
+    - 'echo "source=${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME} target=${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"'
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
 test-node:
   extends: .test_node
   stage: test
