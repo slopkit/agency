@@ -203,6 +203,35 @@ event, from 08:16.
   `stuck_or_timeout_failure` before `278eddd`; that looks like the runner-tag move (discworld →
   agentix `k8s`) landing in the same push, and is green since.
 
+## Item 5 — the steward has no rights to write the wiki it is asked to write
+
+**Observation.** `memory_write` commits and pushes straight to the wiki's default branch
+(`src/memory/repo.ts`: `git push origin HEAD:${branch}`), and `slopkit/kit-memory` requires
+Maintainer to push `main`. `scripts/ensure-agent-identities.ts` `accessForRole()` gives the
+steward `group: 20` and `projects: { "slopkit/agency": 40, "slopkit/kit-memory": 30 }` —
+Developer. Every other `kit-*` identity reaches Maintainer (40) on that project through group
+membership, which is why their writes land.
+
+**Evidence.**
+
+- `GET /projects/345/protected_branches`: `main` push access is Maintainer (40), force push off.
+- `GET /projects/345/members/all`: `kit-guardian` 40, `kit-documenter` 40, `kit-developer` 40, …,
+  `kit-steward` 30.
+- `git push origin main` from this review: "You are not allowed to push code to protected branches
+  on this project" — after the env fix and with a valid PAT.
+- The guardian's page landed this morning (`5391796 memory: update roles/guardian/daily/2026-10-08.md`);
+  the steward's went up as merge request `slopkit/kit-memory!1` instead, and needs a human merge.
+
+**Proposed change.** `scripts/ensure-agent-identities.ts` `accessForRole()`:
+`"slopkit/kit-memory": MAINTAINER` instead of `30`, then rerun `kit:ensure-identities` on the
+default branch. The steward keeps group Reporter everywhere else, so nothing else widens. If the
+read-only intent is deliberate, the alternative is in `src/memory/repo.ts`: when the push is
+rejected as a protected-branch failure, open a branch plus merge request and say so in the tool
+output, so a daily page is never silently lost. Pin the steward's kit-memory level in
+`scripts/ensure-agent-identities.test.ts`.
+
+**Priority:** P1 — the daily review is asked to write the wiki, and the role cannot.
+
 ## Sources
 
 - Anthropic, "How we built our multi-agent research system" —
