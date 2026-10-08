@@ -4,7 +4,12 @@ import { stewardCreateEnv } from "../runtime/steward-env.ts";
 
 function fakeClient(existing: unknown, sessions: unknown[] = []) {
   const calls: string[] = [];
-  const inputs: Array<{ name?: string; agent?: string; env?: unknown }> = [];
+  const inputs: Array<{
+    name?: string;
+    agent?: string;
+    env?: unknown;
+    work?: { context?: unknown; event?: unknown };
+  }> = [];
   return {
     calls,
     inputs,
@@ -15,6 +20,7 @@ function fakeClient(existing: unknown, sessions: unknown[] = []) {
         name?: string;
         agent?: string;
         env?: Record<string, string>;
+        work?: { context?: unknown; event?: unknown };
       }) => {
         calls.push(`create:${i.name}`);
         inputs.push(i);
@@ -53,6 +59,23 @@ describe("dispatchStewardDaily", () => {
     expect(out.action).toBe("create");
     expect(calls).toContain("create:agency-steward-2026-10-03");
     expect(out.pruned).toBe(1);
+  });
+
+  it("sends the daily event as work.context (the runtime initialData field)", async () => {
+    const { client, inputs } = fakeClient(null);
+    await dispatchStewardDaily({ ...base, client: client as never });
+    const work = inputs[0]?.work as {
+      context?: Record<string, unknown>;
+      event?: unknown;
+    };
+    expect(work.context).toMatchObject({
+      projectId: "42",
+      projectPath: "slopkit/agency",
+      role: "steward",
+      date: "2026-10-03",
+      mode: "daily",
+    });
+    expect(work.event).toBeUndefined();
   });
 
   it("prompts an existing day session", async () => {

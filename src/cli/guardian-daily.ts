@@ -5,6 +5,7 @@ import {
   agencyGuardianSessionName,
   agencyGuardianSessionPrefix,
 } from "../runtime/session.ts";
+import { guardianCreateEnv } from "../runtime/guardian-env.ts";
 
 const AGENT = "repo.slopkit.dev/agency-guardian:latest";
 
@@ -32,7 +33,7 @@ export type GuardianRuntimeClient = {
 export function buildDailyPrompt(projectPath: string, date: string): string {
   return [
     `Daily guardian review for ${projectPath} on ${date}.`,
-    "Read .protector/expect.nix, rank its suppressed violations, open ONE draft kit::spec MR for the most impactful 1-5 (refactor-only), then merge it.",
+    "First align the protector layout: move legacy root `protector.stack.nix`/`protector.expect.nix` into `.protector/` and run `protector sync` to regenerate `.protector/flake.nix`/`.protector/flake.lock`; if you changed the layout, that is the day's ONE `kit::protector` MR. Otherwise read `.protector/expect.nix`, rank its suppressed violations, open ONE draft kit::spec MR for the most impactful 1-5 (refactor-only), then merge it.",
   ].join(" ");
 }
 
@@ -48,6 +49,8 @@ export async function dispatchGuardianDaily(opts: {
   defaultBranch: string;
   projectId: string;
   projectPath: string;
+  /** Extra create-time env (see `guardianCreateEnv`). */
+  env?: Record<string, string>;
 }): Promise<{ action: "create" | "prompt"; id: string; pruned: number }> {
   const name = agencyGuardianSessionName(opts.projectId, opts.date);
   const existing = await opts.client.getByName(name);
@@ -87,6 +90,7 @@ export async function dispatchGuardianDaily(opts: {
       },
     },
     workdir: { kind: "clone", url: opts.repoUrl, ref: opts.defaultBranch },
+    ...(opts.env ? { env: opts.env } : {}),
   });
   return { action: "create", id: created.id, pruned: old.length };
 }
@@ -103,6 +107,7 @@ async function main(): Promise<void> {
     defaultBranch: process.env.CI_DEFAULT_BRANCH || "main",
     projectId: process.env.CI_PROJECT_ID || "",
     projectPath: process.env.CI_PROJECT_PATH || "",
+    env: guardianCreateEnv(process.env),
   });
   console.log(
     `guardian-daily ${result.action} id=${result.id} pruned=${result.pruned}`,

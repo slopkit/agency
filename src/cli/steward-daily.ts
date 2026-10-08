@@ -22,7 +22,7 @@ export type StewardRuntimeClient = {
     name?: string;
     agent: string;
     backend?: "nix";
-    work?: { prompt?: string; event?: unknown };
+    work?: { prompt?: string; context?: unknown };
     workdir?: { kind: "clone"; url: string; ref?: string };
     /** Extra env merged into the session service (Rig create-env support). */
     env?: Record<string, string>;
@@ -84,7 +84,7 @@ export async function dispatchStewardDaily(opts: {
     backend: "nix",
     work: {
       prompt,
-      event: {
+      context: {
         conversationId: stewardConversationId(opts.date),
         projectId: opts.projectId,
         projectPath: opts.projectPath,

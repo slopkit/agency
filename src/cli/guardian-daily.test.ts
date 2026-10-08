@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dispatchGuardianDaily } from "./guardian-daily.ts";
+import { buildDailyPrompt, dispatchGuardianDaily } from "./guardian-daily.ts";
 
 function fakeClient(existing: unknown, sessions: unknown[] = []) {
   const calls: string[] = [];
@@ -7,6 +7,7 @@ function fakeClient(existing: unknown, sessions: unknown[] = []) {
     name?: string;
     agent?: string;
     work?: { context?: unknown; event?: unknown };
+    env?: Record<string, string>;
   }> = [];
   return {
     calls,
@@ -18,6 +19,7 @@ function fakeClient(existing: unknown, sessions: unknown[] = []) {
         name?: string;
         agent?: string;
         work?: { context?: unknown; event?: unknown };
+        env?: Record<string, string>;
       }) => {
         creates.push(i);
         calls.push(`create:${i.name}`);
@@ -40,6 +42,15 @@ const base = {
   projectId: "42",
   projectPath: "slopkit/protector-demo",
 };
+
+describe("buildDailyPrompt", () => {
+  it("tells the guardian to align the protector layout first", () => {
+    const prompt = buildDailyPrompt("slopkit/agency", "2026-10-04");
+    expect(prompt).toContain("protector.stack.nix");
+    expect(prompt).toContain("protector.expect.nix");
+    expect(prompt).toContain("protector sync");
+  });
+});
 
 describe("dispatchGuardianDaily", () => {
   it("creates a per-project day session and prunes old ones", async () => {
@@ -69,6 +80,15 @@ describe("dispatchGuardianDaily", () => {
       mode: "daily",
     });
     expect(work.event).toBeUndefined();
+  });
+  it("forwards the guardian PAT as create-time env", async () => {
+    const { client, creates } = fakeClient(null);
+    await dispatchGuardianDaily({
+      ...base,
+      client: client as never,
+      env: { GITLAB_TOKEN: "guardian-pat" },
+    });
+    expect(creates[0]?.env).toEqual({ GITLAB_TOKEN: "guardian-pat" });
   });
   it("prompts an existing day session", async () => {
     const { client, calls } = fakeClient({

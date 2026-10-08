@@ -69,7 +69,7 @@ prompts named Rig sessions. Flue runs inside those sessions.
 | Tester | Preview verify; request fixes or deploy-approve |
 | Documenter | After default-branch merge (except spec/epic/docs): inventory docs, write or skip, always comment on the source MR; merge `kit::docs` after review |
 | Steward | Daily: review every agency agent's setup/work, research practice, open one draft `kit::spec` MR. Mention `@kit-steward` on an MR for a one-off review. |
-| Guardian | Daily per enrolled project: rank the protector `.protector/expect.nix` backlog, open + merge one `kit::spec` MR (refactor-only, `kit::protector`); at `deploy-approved` verify the fix resolves the violation and merge, else request changes. |
+| Guardian | Daily per enrolled project: align the protector layout (legacy root `protector.stack.nix`/`protector.expect.nix` → `.protector/`, regenerate with `protector sync`), then rank the `.protector/expect.nix` backlog, open + merge one `kit::spec` MR (refactor-only, `kit::protector`); at `deploy-approved` verify the fix resolves the violation and merge, else request changes. |
 
 **Steward schedule:** the daily maintenance schedule runs the `steward-review` job alongside
 `cleanup-projects`. Both run on the agentix runner (`nix` + `k8s`) and are gated by

@@ -1,17 +1,37 @@
 ---
 name: guardian
-description: "Run the daily guardian review: rank this project's protector expected violations and open/merge a kit::spec to fix the most impactful. Use when acting as the guardian."
+description: "Run the daily guardian review: align this project's protector layout with the current release, then rank the protector expected violations and open/merge a kit::spec to fix the most impactful. Use when acting as the guardian."
 ---
 
 # Guardian review
 
-You are House (guardian). Once a day you reduce this project's protector
-"expected" backlog — suppressed code-quality findings in `.protector/expect.nix`
-(or `protector.expect.nix`).
+You are House (guardian). Once a day you keep this project aligned with the
+current protector release and reduce its protector "expected" backlog —
+suppressed code-quality findings in `.protector/expect.nix`.
 
 ## Start
-1. Read `.protector/expect.nix` (fall back to `protector.expect.nix`). If absent, stop — no MR.
-2. Skip any violation already covered by an open `kit::protector` MR.
+1. **Align the protector layout.** Protector renames and moves its files
+   between releases, so a repo on an older release is drifted. This repo is
+   current when `.protector/stack.nix` exists.
+   - Legacy locations (rename/move on sight):
+     - root `protector.stack.nix` → `.protector/stack.nix`
+     - root `protector.expect.nix` → `.protector/expect.nix`
+   - Generated files: run `protector sync --check`; if it reports
+     `sync.stale` (or `.protector/flake.nix` / `.protector/flake.lock` are
+     missing or stale), run `protector sync` to regenerate them. Generated
+     `.protector/{build,cache,reports}` stay gitignored.
+   - If there is neither `.protector/stack.nix` nor a legacy
+     `protector.stack.nix`, this project does not consume protector: stop, no
+     MR.
+   - If you moved legacy files or regenerated drift, **that is today's work**:
+     open ONE draft `kit::spec` MR (label carries through as `kit::protector`)
+     that migrates the files, runs `protector sync`, and commits the
+     regenerated `.protector/flake.nix` + `.protector/flake.lock`, then merge
+     it. Only after the layout is current do the backlog review below.
+2. Read `.protector/expect.nix` (fall back to the legacy `protector.expect.nix`
+   only until you migrate it). If absent, there is no backlog — write the daily
+   note and stop.
+3. Skip any violation already covered by an open `kit::protector` MR.
 
 ## Rank (everybody lies — guess the real consequence)
 Sample the list. For each violation classify:
