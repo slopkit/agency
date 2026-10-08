@@ -12,6 +12,7 @@
       role = "developer";
       description = "Agency developer: implement on the plan MR.";
       extraLayerModules = {
+        devenv = import ../../layers/devenv/default.nix;
         superpowers = (import ../../layers/fetched-skills/default.nix).superpowers;
       };
     };

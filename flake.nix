@@ -43,6 +43,7 @@
         inherit (fetchedSkills) superpowers osmani-browser osmani-security;
         persona-documenter = import ./layers/persona-documenter/default.nix;
         brave-search = import ./layers/brave-search/default.nix;
+        devenv = import ./layers/devenv/default.nix;
         protector = import ./layers/protector/default.nix { inherit protector; };
       };
 
@@ -181,6 +182,22 @@
               grep -q 'FLUE_DATABASE_URL' "$tester/secrets/agency.secretspec.toml"
               test -x "$(jq -r .path "$tester/runtime.json")/agent-browser"
               test -x "$(jq -r .path "$tester/runtime.json")/chromium"
+              touch "$out"
+            '';
+          agency-devenv-layer = pkgs.runCommand "check-agency-devenv-layer"
+            {
+              inherit tester developer;
+              nativeBuildInputs = [ pkgs.jq ];
+            }
+            ''
+              set -euo pipefail
+              jq -e '.compose | index("devenv")' "$tester/compose.json" >/dev/null
+              jq -e '.compose | index("devenv")' "$developer/compose.json" >/dev/null
+              [ -f "$tester/.config/nix/nix.conf" ]
+              grep -q 'cache.slopkit.dev/slopkit' "$tester/.config/nix/nix.conf"
+              ! grep -q 'local-overlay-store' "$tester/.config/nix/nix.conf"
+              test -x "$(jq -r .path "$tester/runtime.json")/devenv"
+              test -x "$(jq -r .path "$developer/runtime.json")/devenv"
               touch "$out"
             '';
           agency-documenter-write-tech = pkgs.runCommand "check-agency-documenter-write-tech"
