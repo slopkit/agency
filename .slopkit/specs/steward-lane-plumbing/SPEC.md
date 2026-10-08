@@ -1,4 +1,4 @@
-# Steward review 2026-10-08: unstrand agent-opened MRs, repair the wiki env, fix the steward's evidence query
+# Steward review 2026-10-08: unstrand agent-opened MRs, point sessions at the right GitLab, fix the steward's evidence query
 
 Daily steward review of 2026-10-08. Window reviewed: 2026-10-01 → 2026-10-08 plus every
 open `kit::*` MR in the `slopkit` group. Findings below are ordered by impact.
@@ -11,6 +11,12 @@ Resolved since the 2026-10-04 review (no action needed):
   (`steward-review`, `cleanup-projects`, `kit:guardian-review` all `stuck_or_timeout_failure`);
   the 08:09 pipelines after the push are green.
 - `web_search` works in the steward session (`BRAVE_API_KEY` reaches the session now).
+- The memory group reaches the daily lanes. `03d5aa3`
+  (`fix(agency): forward the memory group to daily steward/guardian sessions`, 2026-10-08T08:15Z)
+  derives `KIT_MEMORY_GROUP` from `KIT_MEMORY_GROUP` or the job's `CI_PROJECT_NAMESPACE` and
+  forwards it on create for the steward and guardian, after the guardian's daily run reported
+  the same failure this review hit. This run's session started before that push, so its own
+  memory tools still fail; what remains is the forge host and the trigger-path sessions (Item 2).
 
 ## Item 1 — agent-opened MRs never dispatch, so the planner/reviewer lanes stay empty
 
@@ -67,50 +73,36 @@ on `kit::task,status::draft` dispatches the planner; `open` by a human on the sa
 
 **Priority:** P1. This is the main reason agent work stalls after the first hop.
 
-## Item 2 — the daily steward and guardian sessions cannot use the group memory wiki
+## Item 2 — sessions resolve the wrong GitLab instance, so the mounted tools post to gitlab.com
 
-**Observation.** This run's `memory_list` and `memory_read` both fail with
-"No GitLab token or memory group configured … (need GITLAB_GROUP_ACCESS_TOKEN or GITLAB_TOKEN,
-and CI_PROJECT_NAMESPACE or KIT_MEMORY_GROUP)". The session process env has no
-`CI_PROJECT_PATH`, no `CI_PROJECT_NAMESPACE` and no `KIT_MEMORY_GROUP`, even though the trigger
-context carries `projectPath: slopkit/agency` (`/home/agent/context.json`). It also has
-`GITLAB_HOST=gitlab.com` and `CI_API_V4_URL=https://gitlab.com/api/v4`, so anything that resolves
-the forge from those two variables targets gitlab.com, not this instance. `memoryConfigFromEnv()`
-needs both a group and a host (`src/memory/gitlab-api.ts:29-48`), so it returns `null`.
-
-The daily lanes are the only dispatchers that create sessions through `RuntimeClient.create`
-(`src/cli/steward-daily.ts`, `src/cli/guardian-daily.ts`) instead of the runtime trigger route.
-`stewardCreateEnv()` forwards only `BRAVE_API_KEY` and `GITLAB_TOKEN`, `guardianCreateEnv()` only
-the PAT, and `relay/dispatch.ts:roleSessionEnv()` only `GITLAB_TOKEN` — none forward the wiki
-group. The layer's `contextEnv` mapping (`layers/agency/default.nix`) is not visible in that
-process env either. Separately, the steward agent composes `layers.gitlab` *after*
-`layers.agency` (`agents/agency-steward/default.nix`), so the kit gitlab layer's
-`GITLAB_HOST` default (`gitlab.com`) beats the agency layer's `gitlab.techtailors.net`.
+**Observation.** `toolContextFromEnv()` (`src/agents/shared.ts:192`) and `memoryConfigFromEnv()`
+(`src/memory/gitlab-api.ts:39`) both take the API base from `CI_API_V4_URL` first. In a Rig
+session that variable carries the base layer's default (`CI_API_V4_URL=https://gitlab.com/api/v4`,
+`GITLAB_HOST=gitlab.com`), so every GitLab-backed mounted tool in the session posts to gitlab.com
+instead of this instance. The steward is also the one role that composes `layers.gitlab` *after*
+`layers.agency` (`agents/agency-steward/default.nix`), so the kit gitlab layer's `gitlab.com`
+default beats the agency layer's `gitlab.techtailors.net`.
 
 **Evidence.**
 
-- This run: `memory_list` → the error above; session env dump
-  (`/proc/<flue pid>/environ`): `GITLAB_HOST=gitlab.com`, `CI_API_V4_URL=https://gitlab.com/api/v4`,
-  no `CI_PROJECT_*`, no `KIT_MEMORY_GROUP`.
-- The same resolution takes out the mounted tools. `mr_open_draft` failed with
-  `401 Unauthorized` (create branch) in this session: `toolContextFromEnv()`
-  (`src/agents/shared.ts:192`) reads `apiUrl` from `CI_API_V4_URL` first, so the tool posted to
-  gitlab.com. The same PAT returns `401` against `https://gitlab.com/api/v4/user` and `200`
-  against `https://gitlab.techtailors.net/api/v4/user`. This MR therefore went up through the
-  API rather than the mounted tool — the steward lane's one write path is currently broken.
-- `slopkit/kit-memory` git log: the last tool-written page is
-  `memory: update roles/documenter/doc-drift/cram-repo.md` at 2026-10-05T15:25Z. Nothing since.
-- `roles/steward/daily/` has only `2026-10-04.md`; there is no entry for 2026-10-05, -06 or -07
-  (the dispatch bug), and today's entry cannot be written with the tool.
-- `roles/steward/timeline.md`, `roles/guardian/timeline.md` and `roles/documenter/timeline.md`
-  are still the bare `# Timeline` stub, so the automatic per-run timeline never lands for the
-  roles that run mostly on this path.
+- The mounted tool failed in this run:
+  `mr_open_draft → create branch spec/steward-lane-plumbing: 401 {"message":"401 Unauthorized"}`.
+  The same PAT returns `401` against `https://gitlab.com/api/v4/user` and `200` against
+  `https://gitlab.techtailors.net/api/v4/user`. This MR was therefore opened through the API by
+  hand; the steward lane's only write path is currently broken in its own sessions.
+- Session env dump (`/proc/<flue pid>/environ`): `GITLAB_HOST=gitlab.com`,
+  `CI_API_V4_URL=https://gitlab.com/api/v4`, no `CI_PROJECT_*`.
+- The same variable feeds `memoryConfigFromEnv()`, so a session would have written wiki pages
+  through gitlab.com even with the group set. `kit-memory` shows no tool-written page since
+  2026-10-05T15:25Z (`memory: update roles/documenter/doc-drift/cram-repo.md`), and
+  `roles/steward/timeline.md`, `roles/guardian/timeline.md`, `roles/documenter/timeline.md` are
+  still the bare `# Timeline` stub.
 
-**Proposed change.** Four edits, then tests.
+**Proposed change.** Keep `03d5aa3`'s forwarding and close the remaining gaps.
 
-1. `src/agents/shared.ts` `toolContextFromEnv()` and `src/memory/gitlab-api.ts`
-   `memoryConfigFromEnv()` — let the agency-owned `GITLAB_HOST` win over an inherited
-   `CI_API_V4_URL` (in CI both name the same instance, so the swap is safe):
+1. Swap the resolution order in `toolContextFromEnv()` and `memoryConfigFromEnv()` so the
+   agency-owned `GITLAB_HOST` wins over an inherited `CI_API_V4_URL`. In CI both name the same
+   instance (`.gitlab-ci.yml` sets `GITLAB_HOST: gitlab.techtailors.net`), so the swap is safe:
 
 ```ts
   const apiUrl = process.env.GITLAB_HOST
@@ -118,35 +110,20 @@ process env either. Separately, the steward agent composes `layers.gitlab` *afte
     : (process.env.CI_API_V4_URL || "https://gitlab.techtailors.net/api/v4");
 ```
 
-2. `src/runtime/steward-env.ts` and `src/runtime/guardian-env.ts` — forward the wiki group and
-   the forge host next to the existing PAT forwarding:
-
-```ts
-  const group = (env.KIT_MEMORY_GROUP || env.CI_PROJECT_NAMESPACE || "").trim();
-  if (group) out.KIT_MEMORY_GROUP = group;
-  const host = (env.GITLAB_HOST || "").trim();
-  if (host) {
-    out.GITLAB_HOST = host;
-    out.CI_API_V4_URL = `https://${host}/api/v4`;
-  }
-```
-
-   Set `KIT_MEMORY_GROUP: slopkit` with the other variables in the `steward-review` job
-   (`.gitlab-ci.yml`) and in `kit:guardian-review` (`templates/gitlab-ci/agentic.yml`).
+2. `agents/agency-steward/default.nix` —
+   `agent.compose = [ layers.gitlab layers.brave-search ];` so the agency layer's host default
+   is not overridden by the kit gitlab layer.
 3. `layers/agency/default.nix` — `KIT_MEMORY_GROUP = { description = "Group path for the
    kit-memory wiki"; required = false; default = "slopkit"; };` (same shape as the existing
-   `GITLAB_HOST` default; no `secret = true`).
-4. `agents/agency-steward/default.nix` — `agent.compose = [ layers.gitlab layers.brave-search ];`
-   so the agency layer's forge host wins over the kit gitlab layer's `gitlab.com` default, and add
-   the same two keys to `roleSessionEnv()` in `relay/dispatch.ts` so trigger-path sessions stop
-   depending on `contextEnv`.
-5. Tests: new `src/runtime/steward-env.test.ts` (there is none today), a case in
-   `guardian-env.test.ts` for the forwarded keys, a `memoryConfigFromEnv` case for the forwarded
-   group, and a `toolContextFromEnv` case asserting a session env of
-   `{GITLAB_HOST: "gitlab.techtailors.net", CI_API_V4_URL: "https://gitlab.com/api/v4"}` resolves
-   to the self-hosted API URL.
+   `GITLAB_HOST` default, no `secret = true`), and add the group plus host pair to
+   `roleSessionEnv()` (`relay/dispatch.ts`) so trigger-path sessions do not depend on the
+   layer's `contextEnv` mapping, which the daily lanes already showed is not visible in the
+   session process env.
+4. Tests: a `toolContextFromEnv` case with
+   `{GITLAB_HOST: "gitlab.techtailors.net", CI_API_V4_URL: "https://gitlab.com/api/v4"}` asserting
+   the self-hosted API URL, and a `memoryConfigFromEnv` case for the forwarded group and host.
 
-**Priority:** P1 — and the first bullet is what let this run deliver anything at all.
+**Priority:** P1 — it is why this run could not use the mounted spec tools at all.
 
 ## Item 3 — `session_transcripts` still cannot read the Flue database
 
