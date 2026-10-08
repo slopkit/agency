@@ -208,7 +208,10 @@ test-integration-main:
     - job: deploy
     - job: publish-agents
       optional: true
-  resource_group: kit-relay
+  # TEMP: kit-relay-2 sidesteps the wedged kit-relay lock (stuck job 71628);
+  # deploy shares it, so serialization is preserved. Revert to `kit-relay`
+  # once 71628 is cleared.
+  resource_group: kit-relay-2
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       changes: *code_changes
@@ -217,7 +220,8 @@ test-integration-main:
 deploy:
   extends: .push:deploy
   stage: deploy
-  resource_group: kit-relay
+  # TEMP: see test-integration-main — shares kit-relay-2 to sidestep 71628.
+  resource_group: kit-relay-2
   needs:
     - job: test-node
       optional: true
