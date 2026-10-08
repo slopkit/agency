@@ -18,6 +18,13 @@ describe("integration CI rules", () => {
     expect(matches.length).toBeGreaterThanOrEqual(4);
   });
 
+  it("does not stand up a review env for docs-only MRs", () => {
+    const deploy = ci.slice(ci.indexOf("deploy_review:"), ci.indexOf("stop_review:"));
+    expect(deploy).toContain("changes: *code_changes");
+    const stop = ci.slice(ci.indexOf("stop_review:"));
+    expect(stop).toContain("changes: *code_changes");
+  });
+
   it("lists code paths but not docs/spec paths", () => {
     const start = ci.indexOf("changes: &code_changes");
     const end = ci.indexOf("changes: *code_changes");

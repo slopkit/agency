@@ -216,9 +216,17 @@ deploy_review:
   needs:
     - job: test-node
       optional: true
+  # Docs-only MRs (docs/, .slopkit/, *.md) do not stand up a review env.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: *code_changes
 
 stop_review:
   extends: .push:stop-review
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: *code_changes
+      when: manual
 
 # Daily cleanup: archive + delete leftover test projects. Runs on the agentix
 # runner so it is not blocked when discworld is offline. Gated by the
