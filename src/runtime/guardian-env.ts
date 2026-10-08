@@ -12,6 +12,9 @@
  *     `KIT_MEMORY_GROUP` or the CI job's `CI_PROJECT_NAMESPACE`. Rig sessions do
  *     not inherit the CI job env, so `memory_write` (the daily `daily/<date>.md`
  *     note) has no target without it.
+ *   - `KIT_COMMIT_SHA` — the scheduled pipeline's commit (the project's
+ *     default-branch tip). A daily run has no MR, so `mr_comment` needs a commit
+ *     to fall back to; without it the guardian's only channel is the wiki.
  *
  * Returns undefined when nothing is available, so callers omit `env`.
  */
@@ -24,5 +27,7 @@ export function guardianCreateEnv(
   const memoryGroup = (env.KIT_MEMORY_GROUP || env.CI_PROJECT_NAMESPACE || "")
     .trim();
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
+  const commitSha = (env.KIT_COMMIT_SHA || env.CI_COMMIT_SHA || "").trim();
+  if (commitSha) out.KIT_COMMIT_SHA = commitSha;
   return Object.keys(out).length > 0 ? out : undefined;
 }

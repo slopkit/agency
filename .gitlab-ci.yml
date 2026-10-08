@@ -1,9 +1,9 @@
 # @slopkit/agency — package CI (Node 26) + SlopKit Push deploy
 #
-# Pin package jobs to the discworld shell runner (`nix` + `discworld`).
-# Deploy uses Push tags `[nix, k8s]` via `.push:deploy`. The daily maintenance
-# jobs run on the agentix runner (`nix` + `k8s`) so they are not blocked when
-# discworld is offline.
+# Pin package and integration jobs to the discworld shell runner
+# (`nix` + `discworld`). Deploy uses Push tags `[nix, k8s]` via `.push:deploy`.
+# The daily maintenance jobs and `publish-agents` run on the agentix runner
+# (`nix` + `k8s`) so they are not blocked when discworld is offline.
 # Acceptor: deploy.nix (kit-relay). Agents run on Rig (`rig-runtime.slopkit.dev`).
 
 include:
@@ -89,7 +89,7 @@ test-node:
 publish-agents:
   tags:
     - nix
-    - discworld
+    - k8s
   stage: publish
   needs:
     - job: test-node

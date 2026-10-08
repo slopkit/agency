@@ -32,4 +32,13 @@ describe("guardianCreateEnv", () => {
       } as NodeJS.ProcessEnv),
     ).toEqual({ GITLAB_TOKEN: "pat", KIT_MEMORY_GROUP: "slopkit" });
   });
+
+  it("forwards the commit SHA so mr_comment can fall back to a commit comment", () => {
+    expect(
+      guardianCreateEnv({
+        KIT_TOKEN_GUARDIAN: "pat",
+        CI_COMMIT_SHA: "deadbeef",
+      } as NodeJS.ProcessEnv),
+    ).toEqual({ GITLAB_TOKEN: "pat", KIT_COMMIT_SHA: "deadbeef" });
+  });
 });
