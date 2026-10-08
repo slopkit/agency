@@ -127,6 +127,9 @@ publish-agents:
     - nix
     - k8s
   stage: publish
+  # Publishing builds/pushes every agency-* image and is disk-heavy; serialize
+  # it so overlapping main pushes cannot exhaust the agentix disk.
+  resource_group: kit-publish
   needs:
     - job: test-node
       optional: true
