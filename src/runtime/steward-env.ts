@@ -8,6 +8,9 @@
  *   - `KIT_TOKEN_STEWARD` → `GITLAB_TOKEN` — the steward PAT (the runtime maps
  *     `KIT_TOKEN_<ROLE>` only when it is present in the runtime env, which it is
  *     not for the steward).
+ *   - `KIT_MEMORY_GROUP` — the owning group of the kit-memory wiki, derived from
+ *     `KIT_MEMORY_GROUP` or the CI job's `CI_PROJECT_NAMESPACE`. Rig sessions do
+ *     not inherit the CI job env, so `memory_write` has no target without it.
  *
  * Returns undefined when nothing is available, so callers omit `env`.
  */
@@ -19,5 +22,8 @@ export function stewardCreateEnv(
   if (brave) out.BRAVE_API_KEY = brave;
   const roleToken = (env.KIT_TOKEN_STEWARD || "").trim();
   if (roleToken) out.GITLAB_TOKEN = roleToken;
+  const memoryGroup = (env.KIT_MEMORY_GROUP || env.CI_PROJECT_NAMESPACE || "")
+    .trim();
+  if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
   return Object.keys(out).length > 0 ? out : undefined;
 }

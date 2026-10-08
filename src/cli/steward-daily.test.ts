@@ -154,4 +154,19 @@ describe("stewardCreateEnv", () => {
   it("returns undefined when nothing is available", () => {
     expect(stewardCreateEnv({} as NodeJS.ProcessEnv)).toBeUndefined();
   });
+
+  it("forwards the memory group from KIT_MEMORY_GROUP or CI_PROJECT_NAMESPACE", () => {
+    expect(
+      stewardCreateEnv({
+        KIT_TOKEN_STEWARD: "pat",
+        KIT_MEMORY_GROUP: "slopkit",
+      } as NodeJS.ProcessEnv),
+    ).toEqual({ GITLAB_TOKEN: "pat", KIT_MEMORY_GROUP: "slopkit" });
+    expect(
+      stewardCreateEnv({
+        KIT_TOKEN_STEWARD: "pat",
+        CI_PROJECT_NAMESPACE: "slopkit",
+      } as NodeJS.ProcessEnv),
+    ).toEqual({ GITLAB_TOKEN: "pat", KIT_MEMORY_GROUP: "slopkit" });
+  });
 });
