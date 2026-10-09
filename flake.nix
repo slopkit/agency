@@ -118,6 +118,8 @@
           pkgs = nixpkgs.legacyPackages.${system};
           tester = self.packages.${system}.agents-agency-tester;
           developer = self.packages.${system}.agents-agency-developer;
+          planner = self.packages.${system}.agents-agency-planner;
+          scaffolder = self.packages.${system}.agents-agency-scaffolder;
           reviewer = self.packages.${system}.agents-agency-reviewer;
           documenter = self.packages.${system}.agents-agency-documenter;
           steward = self.packages.${system}.agents-agency-steward;
@@ -184,20 +186,31 @@
               test -x "$(jq -r .path "$tester/runtime.json")/chromium"
               touch "$out"
             '';
-          agency-devenv-layer = pkgs.runCommand "check-agency-devenv-layer"
+          agency-devenv-layers = pkgs.runCommand "check-agency-devenv-layers"
             {
-              inherit tester developer;
+              inherit tester developer planner scaffolder reviewer documenter steward guardian;
               nativeBuildInputs = [ pkgs.jq ];
             }
             ''
               set -euo pipefail
-              jq -e '.compose | index("devenv")' "$tester/compose.json" >/dev/null
-              jq -e '.compose | index("devenv")' "$developer/compose.json" >/dev/null
-              [ -f "$tester/.config/nix/nix.conf" ]
-              grep -q 'cache.slopkit.dev/slopkit' "$tester/.config/nix/nix.conf"
-              ! grep -q 'local-overlay-store' "$tester/.config/nix/nix.conf"
-              test -x "$(jq -r .path "$tester/runtime.json")/devenv"
-              test -x "$(jq -r .path "$developer/runtime.json")/devenv"
+              # Only developer and tester compose the layer.
+              for role in "$developer" "$tester"; do
+                jq -e '.compose | index("devenv")' "$role/compose.json" >/dev/null
+              done
+              for role in "$planner" "$scaffolder" "$reviewer" "$documenter" "$steward" "$guardian"; do
+                jq -e '.compose | index("devenv") | not' "$role/compose.json" >/dev/null
+              done
+              # The layer's guidance reaches the materialized instructions, and
+              # the Nix config + CLI are present in both images.
+              for role in "$developer" "$tester"; do
+                grep -q 'devenv shell' "$role/AGENTS.md"
+                grep -q 'Do not hand-install' "$role/AGENTS.md"
+                [ -f "$role/.config/nix/nix.conf" ]
+                grep -q 'experimental-features = nix-command flakes' "$role/.config/nix/nix.conf"
+                grep -q 'cache.slopkit.dev/slopkit' "$role/.config/nix/nix.conf"
+                ! grep -q 'local-overlay-store' "$role/.config/nix/nix.conf"
+                test -x "$(jq -r .path "$role/runtime.json")/devenv"
+              done
               touch "$out"
             '';
           agency-documenter-write-tech = pkgs.runCommand "check-agency-documenter-write-tech"

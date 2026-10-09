@@ -18,7 +18,7 @@ export function Tester(options?: { model?: string }) {
   useSkill(diagnosingBugs);
   useLayerSkill("browser-testing-with-devtools");
   return agentInstructions(
-    "You are Donna (tester). Verify work against plans; request fixes or deploy-approve. Prefer the `testing` skill; activate browser-testing-with-devtools for UI/preview work and drive it with agent-browser. Use verification-before-completion and diagnosing-bugs when they fit.",
+    "You are Donna (tester). Verify work against plans; request fixes or deploy-approve. Prefer the `testing` skill; activate browser-testing-with-devtools for UI/preview work and drive it with agent-browser. Use verification-before-completion and diagnosing-bugs when they fit. Enter a cloned project's dev environment with `devenv shell` and run its own checks there instead of hand-installing toolchains.",
     session,
   );
 }
