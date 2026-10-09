@@ -11,6 +11,8 @@
  *   - `KIT_MEMORY_GROUP` — the owning group of the kit-memory wiki, derived from
  *     `KIT_MEMORY_GROUP` or the CI job's `CI_PROJECT_NAMESPACE`. Rig sessions do
  *     not inherit the CI job env, so `memory_write` has no target without it.
+ *   - `GITLAB_HOST` — the agency-owned instance, so the session's resolvers do
+ *     not fall back to a `CI_API_V4_URL` inherited from the runtime.
  *
  * Returns undefined when nothing is available, so callers omit `env`.
  */
@@ -25,5 +27,7 @@ export function stewardCreateEnv(
   const memoryGroup = (env.KIT_MEMORY_GROUP || env.CI_PROJECT_NAMESPACE || "")
     .trim();
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
-  return Object.keys(out).length > 0 ? out : undefined;
+  if (Object.keys(out).length === 0) return undefined;
+  out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
+  return out;
 }

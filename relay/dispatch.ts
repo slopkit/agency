@@ -7,6 +7,7 @@ import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { resolveJobClone } from "../src/relay/clone.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
+import { memoryGroupFromEnv } from "../src/memory/gitlab-api.ts";
 import { stewardCreateEnv } from "../src/runtime/steward-env.ts";
 import { getRelayObservability } from "./observability.ts";
 
@@ -120,13 +121,26 @@ export function agencyLeaf(role: string): string {
  * Session env for a role. The relay holds the group `KIT_TOKEN_<ROLE>` and
  * forwards it as the session's `GITLAB_TOKEN`, so the credential lives on the
  * session rather than the shared Rig runtime.
+ *
+ * `GITLAB_HOST` is always forwarded (defaulting to the agency-owned instance)
+ * so the resolvers pick this instance even when the session inherits a
+ * `CI_API_V4_URL` from gitlab.com; `KIT_MEMORY_GROUP` is forwarded when it can
+ * be resolved, so `memory_*` tools target the wiki without depending on the
+ * layer's env mapping.
  */
 export function roleSessionEnv(
   role: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {
   const token = (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
-  return token ? { GITLAB_TOKEN: token } : undefined;
+  if (!token) return undefined;
+  const out: Record<string, string> = {
+    GITLAB_TOKEN: token,
+    GITLAB_HOST: (env.GITLAB_HOST || "gitlab.techtailors.net").trim(),
+  };
+  const memoryGroup = memoryGroupFromEnv(env);
+  if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
+  return out;
 }
 
 /** Structured context for a non-steward role — becomes the session `context`. */
@@ -595,8 +609,10 @@ export async function resolveCloneFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ cloneUrl: string; branch: string }> {
   const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
-  const apiUrl = env.CI_API_V4_URL ||
-    `https://${env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
+  const host = env.GITLAB_HOST?.trim();
+  const apiUrl = host
+    ? `https://${host}/api/v4`
+    : (env.CI_API_V4_URL || "https://gitlab.techtailors.net/api/v4");
   if (!token) {
     throw new Error("GITLAB_TOKEN required to resolve MR clone URL");
   }

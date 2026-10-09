@@ -40,6 +40,16 @@ describe("memoryConfigFromEnv", () => {
     expect(c?.groupPath).toBe("slopkit/agency");
   });
 
+  it("prefers GITLAB_HOST over an inherited CI_API_V4_URL", () => {
+    const c = memoryConfigFromEnv({
+      GITLAB_TOKEN: "p",
+      CI_PROJECT_NAMESPACE: "slopkit",
+      GITLAB_HOST: "gitlab.techtailors.net",
+      CI_API_V4_URL: "https://gitlab.com/api/v4",
+    });
+    expect(c?.apiUrl).toBe("https://gitlab.techtailors.net/api/v4");
+  });
+
   it("prefers group token and kit overrides", () => {
     const c = memoryConfigFromEnv({
       GITLAB_GROUP_ACCESS_TOKEN: "g",
