@@ -29,8 +29,11 @@ PROJECT_PATH="${PROJECT_PATH%.git}"
 PROJECT_ENCODED="${PROJECT_PATH//\//%2F}"
 
 # `glab` prints a version notice on stdout; drop it before `jq` sees the JSON.
+# `|| true` matches `stop-and-archive-test-projects.sh`: grep exits 1 when it
+# filters every line, which is not an error (this script has no `set -e`, so
+# the status is only for symmetry).
 strip_glab_notice() {
-  grep -v -e '^A new version of glab' -e '^https://gitlab.com/gitlab-org/cli'
+  grep -v -e '^A new version of glab' -e '^https://gitlab.com/gitlab-org/cli' || true
 }
 
 echo "Waiting for CI pipeline for commit: $COMMIT_SHA"

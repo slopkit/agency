@@ -3,11 +3,53 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appendRoleTimeline } from "./append-timeline.ts";
+import { memoryConfigFromEnv } from "./gitlab-api.ts";
 import type { RunGit } from "./repo.ts";
-import { recordRunTimeline, resetRunTimeline } from "./run-timeline.ts";
+import {
+  recordRunTimeline,
+  resetRunTimeline,
+  timelineEnv,
+} from "./run-timeline.ts";
 
 beforeEach(() => {
   resetRunTimeline();
+});
+
+/** What a live Rig session's process env looks like: token, no group vars. */
+const SESSION_ENV = {
+  GITLAB_TOKEN: "tok",
+  CI_PROJECT_PATH: "",
+  CI_PROJECT_NAMESPACE: "",
+  KIT_MEMORY_GROUP: "",
+  CI_MERGE_REQUEST_IID: "12",
+  CI_PROJECT_DIR: "/workspace/agency",
+  GITLAB_HOST: "gitlab.techtailors.net",
+};
+
+describe("timelineEnv", () => {
+  it("takes the memory group from the session context, not the empty process env", () => {
+    // The pre-fix state: no group anywhere, so the writer bails out.
+    expect(memoryConfigFromEnv(SESSION_ENV)).toBeNull();
+
+    const env = timelineEnv({
+      projectPath: "slopkit/agency",
+      namespace: "slopkit",
+      base: SESSION_ENV,
+    });
+
+    expect(memoryConfigFromEnv(env)).toEqual(
+      expect.objectContaining({ groupPath: "slopkit" }),
+    );
+    expect(env.CI_PROJECT_PATH).toBe("slopkit/agency");
+    // The token and the rest of the session env survive.
+    expect(env.GITLAB_TOKEN).toBe("tok");
+  });
+
+  it("leaves env values alone when the context has nothing to add", () => {
+    const env = timelineEnv({ base: { CI_PROJECT_PATH: "slopkit/agency" } });
+    expect(env.CI_PROJECT_PATH).toBe("slopkit/agency");
+    expect(env.CI_PROJECT_NAMESPACE).toBeUndefined();
+  });
 });
 
 describe("recordRunTimeline", () => {
@@ -15,22 +57,60 @@ describe("recordRunTimeline", () => {
     const append = vi.fn(async () => {});
 
     expect(
-      await recordRunTimeline({ role: "developer", commitSha: "abc1234", append }),
+      await recordRunTimeline({
+        role: "developer",
+        commitSha: "abc1234",
+        append,
+      }),
     ).toBe(true);
     expect(
-      await recordRunTimeline({ role: "developer", commitSha: "abc1234", append }),
+      await recordRunTimeline({
+        role: "developer",
+        commitSha: "abc1234",
+        append,
+      }),
     ).toBe(false);
     expect(append).toHaveBeenCalledTimes(1);
 
     // A new commit in the same session, or another role on the same commit,
     // is a different run and gets its own entry.
     expect(
-      await recordRunTimeline({ role: "developer", commitSha: "def5678", append }),
+      await recordRunTimeline({
+        role: "developer",
+        commitSha: "def5678",
+        append,
+      }),
     ).toBe(true);
     expect(
-      await recordRunTimeline({ role: "reviewer", commitSha: "abc1234", append }),
+      await recordRunTimeline({
+        role: "reviewer",
+        commitSha: "abc1234",
+        append,
+      }),
     ).toBe(true);
     expect(append).toHaveBeenCalledTimes(3);
+  });
+
+  it("keys the guard by the checkout HEAD when the session has no commit sha", async () => {
+    const append = vi.fn(async () => {});
+    let head = "aaa1111";
+    const resolveCommitSha = async () => head;
+
+    // Live sessions carry neither `commitSha` nor `KIT_COMMIT_SHA`, so an
+    // "unknown" key would let the first run of a session block every later
+    // commit from ever reaching the wiki.
+    expect(
+      await recordRunTimeline({ role: "planner", resolveCommitSha, append }),
+    ).toBe(true);
+    expect(
+      await recordRunTimeline({ role: "planner", resolveCommitSha, append }),
+    ).toBe(false);
+
+    head = "bbb2222";
+    expect(
+      await recordRunTimeline({ role: "planner", resolveCommitSha, append }),
+    ).toBe(true);
+    expect(append).toHaveBeenCalledTimes(2);
   });
 
   it("writes exactly one timeline entry for a repeated finish", async () => {
@@ -48,7 +128,11 @@ describe("recordRunTimeline", () => {
         return { code: 0, stdout: "Implement auth\n", stderr: "" };
       }
       if (args[0] === "status") {
-        return { code: 0, stdout: " M roles/developer/timeline.md\n", stderr: "" };
+        return {
+          code: 0,
+          stdout: " M roles/developer/timeline.md\n",
+          stderr: "",
+        };
       }
       return { code: 0, stdout: "", stderr: "" };
     };
@@ -57,8 +141,9 @@ describe("recordRunTimeline", () => {
         return new Response(
           JSON.stringify({
             id: 9,
-            path_with_namespace: "dev-agency/kit-memory",
-            http_url_to_repo: "https://gitlab.example/dev-agency/kit-memory.git",
+            path_with_namespace: "slopkit/kit-memory",
+            http_url_to_repo:
+              "https://gitlab.example/slopkit/kit-memory.git",
             default_branch: "main",
           }),
           { status: 200 },
@@ -67,18 +152,16 @@ describe("recordRunTimeline", () => {
       return new Response("no", { status: 404 });
     });
 
-    // Same seam as production: the real writer, with git/HTTP stubbed.
+    // Same seam as production: the real writer, with git/HTTP stubbed, fed the
+    // env `mountAgentBase` builds from the session context.
     const append: typeof appendRoleTimeline = (opts) =>
       appendRoleTimeline({ ...opts, runGit, fetchFn: fetchFn as typeof fetch });
-    const env = {
-      GITLAB_GROUP_ACCESS_TOKEN: "tok",
-      CI_PROJECT_NAMESPACE: "dev-agency",
-      CI_PROJECT_DIR: root,
-      CI_PROJECT_PATH: "dev-agency/foo",
-      CI_MERGE_REQUEST_IID: "12",
-      CI_PROJECT_URL: "https://gitlab.example/dev-agency/foo",
-      CI_API_V4_URL: "https://gitlab.example/api/v4",
-    };
+    const env = timelineEnv({
+      projectPath: "slopkit/agency",
+      namespace: "slopkit",
+      projectRoot: root,
+      base: SESSION_ENV,
+    });
 
     expect(
       await recordRunTimeline({
@@ -97,9 +180,13 @@ describe("recordRunTimeline", () => {
       }),
     ).toBe(false);
 
-    const body = await readFile(join(mem, "roles/developer/timeline.md"), "utf8");
+    const body = await readFile(
+      join(mem, "roles/developer/timeline.md"),
+      "utf8",
+    );
     expect(body.match(/^- \*\*/gm) ?? []).toHaveLength(1);
     expect(body).toContain("`abcdef1`");
+    expect(body).toContain("`slopkit/agency`");
   });
 
   it("logs a failed wiki push and swallows it", async () => {

@@ -3,6 +3,7 @@ import {
   appendRoleTimeline,
   type TimelineRunSummary,
 } from "./append-timeline.ts";
+import { defaultRunGit } from "./repo.ts";
 
 /**
  * Roles that must not write a timeline yet. The steward's wiki push rights
@@ -29,6 +30,37 @@ export function resetRunTimeline(): void {
   recorded.clear();
 }
 
+/**
+ * Session env for the timeline writer.
+ *
+ * Rig resolves a layer's `contextEnv` once, when the session services start,
+ * which is before the trigger's work context lands. So `CI_PROJECT_PATH` and
+ * `CI_PROJECT_NAMESPACE` are present-but-empty in the agent-server process even
+ * though the session context (`~/context.json`) carries both — and
+ * `appendRoleTimeline` needs the group to find `kit-memory` at all, plus the
+ * path for the entry it writes. The values have to come from the context, not
+ * from `process.env`.
+ */
+export function timelineEnv(opts: {
+  projectPath?: string;
+  namespace?: string;
+  projectRoot?: string;
+  base?: NodeJS.ProcessEnv;
+}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...(opts.base ?? process.env) };
+  if (opts.projectPath) env.CI_PROJECT_PATH = opts.projectPath;
+  if (opts.namespace) env.CI_PROJECT_NAMESPACE = opts.namespace;
+  if (opts.projectRoot) env.CI_PROJECT_DIR = opts.projectRoot;
+  return env;
+}
+
+/** HEAD of the session checkout, the sha the writer will record. */
+async function headSha(env?: NodeJS.ProcessEnv): Promise<string> {
+  const cwd = env?.CI_PROJECT_DIR || process.env.CI_PROJECT_DIR || process.cwd();
+  const res = await defaultRunGit(["rev-parse", "HEAD"], cwd);
+  return (res.stdout || "").trim();
+}
+
 export type RecordRunTimelineOptions = {
   role: KitRole;
   commitSha?: string;
@@ -36,6 +68,8 @@ export type RecordRunTimelineOptions = {
   env?: NodeJS.ProcessEnv;
   /** Injection seam for tests; defaults to the real writer. */
   append?: typeof appendRoleTimeline;
+  /** Injection seam for tests; defaults to `git rev-parse HEAD`. */
+  resolveCommitSha?: () => Promise<string>;
   /** Injection seam for tests; defaults to console.warn. */
   log?: (message: string) => void;
 };
@@ -48,10 +82,16 @@ export type RecordRunTimelineOptions = {
 export async function recordRunTimeline(
   opts: RecordRunTimelineOptions,
 ): Promise<boolean> {
-  const { role, commitSha } = opts;
+  const { role, commitSha, env } = opts;
   if (SKIPPED_ROLES.has(role)) return false;
 
-  const key = `${role}:${commitSha || "unknown"}`;
+  // Sessions usually carry no commit sha, and one session serves every run for
+  // its MR, so keying on the checkout's HEAD is what keeps the guard to "once
+  // per commit" instead of "once per session".
+  const sha = (commitSha || "").trim() ||
+    (await (opts.resolveCommitSha ?? (() => headSha(env)))()) ||
+    "unknown";
+  const key = `${role}:${sha}`;
   if (recorded.has(key)) return false;
   recorded.add(key);
 
@@ -62,7 +102,7 @@ export async function recordRunTimeline(
     await append({
       role,
       summary: opts.summary ?? { jobSuccess: true },
-      ...(opts.env ? { env: opts.env } : {}),
+      ...(env ? { env } : {}),
     });
     return true;
   } catch (err) {

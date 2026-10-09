@@ -15,7 +15,7 @@ import { getProjectModel } from "../config/model.ts";
 import { createGitLabClient, undraftTitle } from "../gitlab/client.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { peekMemoryDigest } from "../memory/peek.ts";
-import { recordRunTimeline } from "../memory/run-timeline.ts";
+import { recordRunTimeline, timelineEnv } from "../memory/run-timeline.ts";
 import unslop from "../skills/unslop/SKILL.md";
 import { createToolsForRole } from "../tools/create-tools.ts";
 import { attachSessionFooter } from "../tools/gitlab-actions.ts";
@@ -123,6 +123,15 @@ export function mountAgentBase(role: KitRole, options?: { model?: string }) {
   const commitSha = typeof initial?.commitSha === "string" && initial.commitSha
     ? initial.commitSha
     : process.env.KIT_COMMIT_SHA || "";
+  // The layer's `contextEnv` resolves before the trigger context arrives, so
+  // these two are empty in `process.env` while the session context carries
+  // them (see `timelineEnv`).
+  const projectPath = typeof initial?.projectPath === "string" && initial.projectPath
+    ? initial.projectPath
+    : process.env.CI_PROJECT_PATH || "";
+  const namespace = typeof initial?.namespace === "string" && initial.namespace
+    ? initial.namespace
+    : process.env.CI_PROJECT_NAMESPACE || "";
   useSandbox(
     local({
       // Prefer the child checkout when agency sources are copied elsewhere.
@@ -176,7 +185,11 @@ export function mountAgentBase(role: KitRole, options?: { model?: string }) {
   // `recordRunTimeline` swallows a failed wiki push (SPEC
   // steward-session-tooling item 2).
   useAgentFinish(async () => {
-    await recordRunTimeline({ role, commitSha });
+    await recordRunTimeline({
+      role,
+      commitSha,
+      env: timelineEnv({ projectPath, namespace, projectRoot }),
+    });
   });
 
   return { initial, projectId, mrIid, commitSha, round, notes, setNotes, role };
