@@ -145,10 +145,27 @@ describe("dispatchAgentWork", () => {
   it("builds session env from the role PAT", () => {
     expect(
       roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "doc-pat" }),
-    ).toEqual({ GITLAB_TOKEN: "doc-pat" });
+    ).toEqual({
+      GITLAB_TOKEN: "doc-pat",
+      GITLAB_HOST: "gitlab.techtailors.net",
+    });
     expect(roleSessionEnv("documenter", {})).toBeUndefined();
     expect(roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "  " }))
       .toBeUndefined();
+  });
+
+  it("forwards the agency host and the memory group", () => {
+    expect(
+      roleSessionEnv("developer", {
+        KIT_TOKEN_DEVELOPER: "pat",
+        GITLAB_HOST: "gitlab.example",
+        KIT_MEMORY_GROUP: "slopkit",
+      }),
+    ).toEqual({
+      GITLAB_TOKEN: "pat",
+      GITLAB_HOST: "gitlab.example",
+      KIT_MEMORY_GROUP: "slopkit",
+    });
   });
 
   it("triggers a session upsert when none exists", async () => {
@@ -186,7 +203,8 @@ describe("dispatchAgentWork", () => {
     try {
       const mock = mockClient();
       await dispatchAgentWork(work, { client: mock.client });
-      expect(mock.triggered[0]?.env).toEqual({ GITLAB_TOKEN: "dev-pat" });
+      expect(mock.triggered[0]?.env).toMatchObject({ GITLAB_TOKEN: "dev-pat" });
+      expect(mock.triggered[0]?.env?.GITLAB_HOST).toBeTruthy();
     } finally {
       if (saved === undefined) delete process.env.KIT_TOKEN_DEVELOPER;
       else process.env.KIT_TOKEN_DEVELOPER = saved;
@@ -676,5 +694,39 @@ describe("resolveCloneFromEnv", () => {
     } finally {
       globalThis.fetch = prev;
     }
+  });
+
+  it("prefers GITLAB_HOST over an inherited CI_API_V4_URL", async () => {
+    const urls: string[] = [];
+    const fetchFn = vi.fn(async (url: string) => {
+      urls.push(String(url));
+      if (String(url).includes("/merge_requests/")) {
+        return new Response(
+          JSON.stringify({ source_branch: "spec/demo", target_branch: "main" }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          http_url_to_repo: "https://gitlab.techtailors.net/g/p.git",
+        }),
+        { status: 200 },
+      );
+    });
+    const prev = globalThis.fetch;
+    globalThis.fetch = fetchFn as typeof fetch;
+    try {
+      await resolveCloneFromEnv({ ...work, mode: "agent" }, {
+        GITLAB_TOKEN: "tok",
+        GITLAB_HOST: "gitlab.techtailors.net",
+        CI_API_V4_URL: "https://gitlab.com/api/v4",
+      });
+    } finally {
+      globalThis.fetch = prev;
+    }
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls[0]?.startsWith("https://gitlab.techtailors.net/api/v4/"))
+      .toBe(true);
+    expect(urls.some((u) => u.includes("gitlab.com"))).toBe(false);
   });
 });

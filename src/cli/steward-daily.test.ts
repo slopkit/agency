@@ -148,7 +148,20 @@ describe("stewardCreateEnv", () => {
         BRAVE_API_KEY: "b",
         KIT_TOKEN_STEWARD: "pat",
       } as NodeJS.ProcessEnv),
-    ).toEqual({ BRAVE_API_KEY: "b", GITLAB_TOKEN: "pat" });
+    ).toEqual({
+      BRAVE_API_KEY: "b",
+      GITLAB_TOKEN: "pat",
+      GITLAB_HOST: "gitlab.techtailors.net",
+    });
+  });
+
+  it("forwards an explicit GITLAB_HOST", () => {
+    expect(
+      stewardCreateEnv({
+        KIT_TOKEN_STEWARD: "pat",
+        GITLAB_HOST: "gitlab.example",
+      } as NodeJS.ProcessEnv),
+    ).toEqual({ GITLAB_TOKEN: "pat", GITLAB_HOST: "gitlab.example" });
   });
 
   it("returns undefined when nothing is available", () => {
@@ -161,12 +174,20 @@ describe("stewardCreateEnv", () => {
         KIT_TOKEN_STEWARD: "pat",
         KIT_MEMORY_GROUP: "slopkit",
       } as NodeJS.ProcessEnv),
-    ).toEqual({ GITLAB_TOKEN: "pat", KIT_MEMORY_GROUP: "slopkit" });
+    ).toEqual({
+      GITLAB_TOKEN: "pat",
+      KIT_MEMORY_GROUP: "slopkit",
+      GITLAB_HOST: "gitlab.techtailors.net",
+    });
     expect(
       stewardCreateEnv({
         KIT_TOKEN_STEWARD: "pat",
         CI_PROJECT_NAMESPACE: "slopkit",
       } as NodeJS.ProcessEnv),
-    ).toEqual({ GITLAB_TOKEN: "pat", KIT_MEMORY_GROUP: "slopkit" });
+    ).toEqual({
+      GITLAB_TOKEN: "pat",
+      KIT_MEMORY_GROUP: "slopkit",
+      GITLAB_HOST: "gitlab.techtailors.net",
+    });
   });
 });

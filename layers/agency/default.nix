@@ -80,6 +80,7 @@ in
     KIT_MEMORY_GROUP = {
       description = "Group path for the kit-memory wiki";
       required = false;
+      default = "slopkit";
     };
     OPENAI_API_KEY = {
       description = "OpenAI API key when FLUE_MODEL uses openai/";

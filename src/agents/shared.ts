@@ -193,8 +193,10 @@ export function toolContextFromEnv(
   role: KitRole,
   opts?: { projectId?: string; mrIid?: number; commitSha?: string },
 ): ToolContext {
-  const apiUrl = process.env.CI_API_V4_URL ||
-    `https://${process.env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
+  const host = process.env.GITLAB_HOST?.trim();
+  const apiUrl = host
+    ? `https://${host}/api/v4`
+    : (process.env.CI_API_V4_URL || "https://gitlab.techtailors.net/api/v4");
   const token = process.env.GITLAB_TOKEN ||
     process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
   const projectId = opts?.projectId || process.env.CI_PROJECT_ID || "";

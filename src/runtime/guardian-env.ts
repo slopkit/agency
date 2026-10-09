@@ -15,6 +15,8 @@
  *   - `KIT_COMMIT_SHA` — the scheduled pipeline's commit (the project's
  *     default-branch tip). A daily run has no MR, so `mr_comment` needs a commit
  *     to fall back to; without it the guardian's only channel is the wiki.
+ *   - `GITLAB_HOST` — the agency-owned instance, so the session's resolvers do
+ *     not fall back to a `CI_API_V4_URL` inherited from the runtime.
  *
  * Returns undefined when nothing is available, so callers omit `env`.
  */
@@ -29,5 +31,7 @@ export function guardianCreateEnv(
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
   const commitSha = (env.KIT_COMMIT_SHA || env.CI_COMMIT_SHA || "").trim();
   if (commitSha) out.KIT_COMMIT_SHA = commitSha;
-  return Object.keys(out).length > 0 ? out : undefined;
+  if (Object.keys(out).length === 0) return undefined;
+  out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
+  return out;
 }

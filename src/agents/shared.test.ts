@@ -1,6 +1,11 @@
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
-import { agentInstructions, guardianInitialDataSchema, stewardInitialDataSchema } from "./shared.ts";
+import {
+  agentInstructions,
+  guardianInitialDataSchema,
+  stewardInitialDataSchema,
+  toolContextFromEnv,
+} from "./shared.ts";
 
 describe("stewardInitialDataSchema", () => {
   it("accepts a daily event", () => {
@@ -29,6 +34,41 @@ describe("guardianInitialDataSchema", () => {
   it("accepts a merge event with mr context", () => {
     const p = v.parse(guardianInitialDataSchema, { projectId: "12", role: "guardian", mrIid: 9 });
     expect(p.mrIid).toBe(9);
+  });
+});
+
+describe("toolContextFromEnv api url", () => {
+  it("prefers GITLAB_HOST over an inherited CI_API_V4_URL", async () => {
+    const saved = {
+      GITLAB_TOKEN: process.env.GITLAB_TOKEN,
+      GITLAB_HOST: process.env.GITLAB_HOST,
+      CI_API_V4_URL: process.env.CI_API_V4_URL,
+    };
+    process.env.GITLAB_TOKEN = "t";
+    process.env.GITLAB_HOST = "gitlab.techtailors.net";
+    process.env.CI_API_V4_URL = "https://gitlab.com/api/v4";
+    const urls: string[] = [];
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({ labels: [] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const ctx = toolContextFromEnv("developer", {
+        projectId: "1",
+        mrIid: 2,
+      });
+      await ctx.getCurrentLabels();
+    } finally {
+      globalThis.fetch = prevFetch;
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+    expect(urls[0]?.startsWith("https://gitlab.techtailors.net/api/v4/"))
+      .toBe(true);
+    expect(urls.some((u) => u.includes("gitlab.com"))).toBe(false);
   });
 });
 

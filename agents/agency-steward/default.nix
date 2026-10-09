@@ -7,5 +7,5 @@
       description = "Agency steward: daily agent review, propose kit::spec improvements.";
     })
   ];
-  agent.compose = [ layers.brave-search layers.gitlab ];
+  agent.compose = [ layers.gitlab layers.brave-search ];
 }

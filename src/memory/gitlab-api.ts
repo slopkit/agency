@@ -42,8 +42,10 @@ export function memoryConfigFromEnv(
   const token = env.GITLAB_GROUP_ACCESS_TOKEN || env.GITLAB_TOKEN || "";
   const groupPath = memoryGroupFromEnv(env);
   if (!token || !groupPath) return null;
-  const apiUrl = env.CI_API_V4_URL ||
-    `https://${env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
+  const host = env.GITLAB_HOST?.trim();
+  const apiUrl = host
+    ? `https://${host}/api/v4`
+    : (env.CI_API_V4_URL || "https://gitlab.techtailors.net/api/v4");
   return {
     apiUrl,
     token,
