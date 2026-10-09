@@ -28,6 +28,12 @@ export const kitAgentInitialDataSchema = v.optional(
     mrIid: v.number(),
     role: v.string(),
     commitSha: v.optional(v.string()),
+    // The runtime records `v.safeParse(schema, triggerContext).output` as the
+    // creation data, and `v.object` drops undeclared keys, so anything the
+    // agent module reads from `useInitialData()` has to be declared here. The
+    // timeline writer needs both to find `kit-memory` and to label its entry.
+    projectPath: v.optional(v.string()),
+    namespace: v.optional(v.string()),
   }),
 );
 
