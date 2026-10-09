@@ -446,6 +446,94 @@ describe("dispatchAgentWork", () => {
     }
   });
 
+  it("notes the MR and rethrows when a dispatch cannot be delivered", async () => {
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    await expect(
+      dispatchAgentWork(work, { client: mock.client, notifyFailure }),
+    ).rejects.toThrow("Rig 502");
+    expect(notifyFailure).toHaveBeenCalledWith({
+      projectId: "42",
+      mrIid: 3,
+      role: "developer",
+      message: "Dispatch to developer failed: Rig 502",
+    });
+  });
+
+  it("keeps the real error when the failure note itself fails", async () => {
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    await expect(
+      dispatchAgentWork(work, {
+        client: mock.client,
+        notifyFailure: async () => {
+          throw new Error("note api down");
+        },
+      }),
+    ).rejects.toThrow("Rig 502");
+  });
+
+  it("notes the MR when a create-ready session times out", async () => {
+    const saved = process.env.KIT_STEWARD_DATE;
+    process.env.KIT_STEWARD_DATE = "2026-10-03";
+    try {
+      const byName = new Map<string, RuntimeSession>();
+      const created: CreateSessionInputWithEnv[] = [];
+      const client: RuntimeApi = {
+        async getByName(name) {
+          return byName.get(name) ?? null;
+        },
+        async list() {
+          return [...byName.values()];
+        },
+        async create(input) {
+          created.push(input);
+          const next = session({
+            id: "sess-1",
+            name: input.name,
+            agent: input.agent,
+            status: "creating",
+          });
+          if (input.name) byName.set(input.name, next);
+          return next;
+        },
+        async prompt() {},
+        async trigger(input) {
+          return { ok: true, status: 202, session: input.sessionName };
+        },
+        async delete() {
+          throw new Error("must not delete a still-creating session");
+        },
+      };
+      const notifyFailure = vi.fn(async () => undefined);
+      const tasks: Promise<void>[] = [];
+      await dispatchAgentWork(stewardWork, {
+        client,
+        notifyFailure,
+        createReadyTimeoutMs: 0,
+        scheduleRecover: (task) => {
+          tasks.push(task());
+        },
+      });
+      await Promise.all(tasks);
+      expect(created).toHaveLength(1);
+      expect(notifyFailure).toHaveBeenCalledWith({
+        projectId: "99",
+        mrIid: 7,
+        role: "steward",
+        message: "Dispatch to steward failed: Flue service ready timeout",
+      });
+    } finally {
+      if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
+      else process.env.KIT_STEWARD_DATE = saved;
+    }
+  });
+
   it("recreates in the background when create stays creating then fails", async () => {
     const saved = process.env.KIT_STEWARD_DATE;
     process.env.KIT_STEWARD_DATE = "2026-10-03";

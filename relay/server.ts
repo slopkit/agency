@@ -7,6 +7,8 @@ import {
   type PreflightDecision,
 } from "../src/agent-ci/preflight.ts";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
+import { roleFromKitUsername } from "../src/dispatch/previous-agent.ts";
+import { isKitAgentUsername } from "../src/agents/identities.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { buildDocumentModeMessage } from "../src/relay/document-message.ts";
@@ -61,7 +63,10 @@ export type RelayDeps = {
     projectId: string;
     mrIid: number;
     body: string;
+    /** Author the note as this role's PAT (default: documenter). */
+    role?: string;
   }) => Promise<void>;
+  notifyFailure?: DispatchDeps["notifyFailure"];
   findMergedMrByCommit?: (opts: {
     projectId: string;
     sha: string;
@@ -581,14 +586,27 @@ async function dispatchDocumenterForDirectPush(opts: {
   }
 }
 
-async function defaultPostDocumenterNote(
-  opts: { projectId: string; mrIid: number; body: string },
+/**
+ * Post a relay failure note as the role that could not start, so the MR says
+ * who stalled without a pod log. The documenter merge path keeps the same
+ * function with its default role.
+ */
+async function defaultPostRelayNote(
+  opts: {
+    projectId: string;
+    mrIid: number;
+    body: string;
+    role?: string;
+  },
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
-  const token = (env.KIT_TOKEN_DOCUMENTER || gitlabToken(env)).trim();
+  const role = (opts.role || "documenter").trim();
+  const roleToken = (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
+  const token = roleToken ||
+    (env.KIT_TOKEN_DOCUMENTER || gitlabToken(env)).trim();
   if (!token) {
     console.error(
-      `relay: documenter failure note skipped project=${opts.projectId} mr=!${opts.mrIid} (no token)`,
+      `relay: ${role} failure note skipped project=${opts.projectId} mr=!${opts.mrIid} (no token)`,
     );
     return;
   }
@@ -842,6 +860,8 @@ export function createRelayHandler(
 
       // --- Agent / lifecycle: Rig create / prompt / wipe (no MR pipelines) ---
       const client = resolveClient(env, deps);
+      const postMrNote = deps.postMrNote ??
+        ((opts) => defaultPostRelayNote(opts, env));
       const dispatchDeps: DispatchDeps | null = client
         ? {
           client,
@@ -850,6 +870,14 @@ export function createRelayHandler(
           resolveClone: deps.resolveClone ??
             ((work) => resolveCloneFromEnv(work, env)),
           consumeColdStart: deps.consumeColdStart,
+          notifyFailure: deps.notifyFailure ??
+            ((opts) =>
+              postMrNote({
+                projectId: opts.projectId,
+                mrIid: opts.mrIid,
+                role: opts.role,
+                body: opts.message,
+              })),
         }
         : null;
       // Ack before the dispatch: preflight + clone + the Rig trigger routinely
@@ -866,8 +894,6 @@ export function createRelayHandler(
           dispatchDeps,
           fetchPrevNote,
           markColdStart,
-          postMrNote: deps.postMrNote ??
-            ((opts) => defaultPostDocumenterNote(opts, env)),
         });
         if (!handled) {
           console.log(`relay: ignore object_kind=${kind}`);
@@ -914,11 +940,6 @@ async function handleAgentWebhook(
     dispatchDeps: DispatchDeps | null;
     fetchPrevNote: FetchPreviousNoteAuthorFn;
     markColdStart: MarkColdStartHintFn;
-    postMrNote?: (opts: {
-      projectId: string;
-      mrIid: number;
-      body: string;
-    }) => Promise<void>;
   },
 ): Promise<AgentHandleResult> {
   const kind = event.object_kind;
@@ -1127,39 +1148,34 @@ async function handleAgentWebhook(
           });
           n += 1;
         } catch (error) {
+          // dispatchAgentWork already left a role-named failure note on the MR
+          // (SPEC Item 4: one note per undeliverable dispatch); only log here.
           const message = error instanceof Error ? error.message : String(error);
           console.error(
             `relay: documenter dispatch failed project=${ctx.projectId} mr=!${mrIid}: ${message}`,
           );
-          if (ctx.postMrNote) {
-            await ctx.postMrNote({
-              projectId: ctx.projectId,
-              mrIid,
-              body: `Documenter run failed: ${message}`,
-            });
-          }
         }
       }
       return { dispatched: n };
     }
 
     if (action === "open") {
-      // The relay normally ignores MR-open. Two cases must self-advance
-      // without a separate human follow-up, because no label-update event
-      // will arrive to wake the lane role:
-      //  - Guardian-initiated work (kit::protector): skip the human gate.
-      //  - A draft spec opened with kit::spec + status::draft already
-      //    attached: without this the scaffolder never runs.
-      // Other MRs stay human-driven.
-      const guardianOpen = labels.includes("kit::protector");
-      const draftSpecOpen = labels.includes("kit::spec") &&
-        labels.includes("status::draft");
-      if (!guardianOpen && !draftSpecOpen) return null;
+      // A kit-* agent opens an MR already labelled, so no label-update event
+      // follows and the lane role would never wake. Dispatch those; MRs opened
+      // by a human stay human-driven (the label kick path keeps coverage).
+      // The guardian is `kit-guardian`, so kit::protector self-advance flows
+      // through this same path — no separate branch.
+      const actor = (event.user as { username?: string } | undefined)?.username;
+      if (!isKitAgentUsername(actor)) return null;
       if (!ctx.dispatchDeps) return missingRuntime();
-      const roles = resolveDispatchRoles({ labels });
+      // The opener already acted; without this a scaffolder-opened draft spec
+      // would dispatch the scaffolder onto its own new MR.
+      const actingRole = roleFromKitUsername(actor);
+      const roles = resolveDispatchRoles({ labels })
+        .filter((role) => role !== actingRole);
       console.log(
         `relay: mr open project=${ctx.projectId} mr=!${mrIid} ` +
-          `roles=${roles.join(",") || "(none)"}`,
+          `roles=${roles.join(",") || "(none)"} (actor=${actor})`,
       );
       if (roles.length === 0) return { dispatched: 0 };
       let n = 0;
@@ -1170,9 +1186,7 @@ async function handleAgentWebhook(
           mrId,
           role,
           mode: "agent",
-          message: role === "scaffolder"
-            ? `MR !${mrIid} opened as a draft spec`
-            : `MR !${mrIid} opened (guardian-initiated)`,
+          message: `MR !${mrIid} opened by ${actor}`,
           reason: "mr_opened",
         });
         n += 1;

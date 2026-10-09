@@ -171,6 +171,16 @@ export type DispatchDeps = {
   resolveClone?: (work: AgentWork) => Promise<{ cloneUrl: string; branch: string }>;
   consumeColdStart?: (projectId: string, mrIid: number) => boolean;
   imageHost?: string;
+  /**
+   * Best-effort MR note when a dispatch cannot be delivered. `projectId` and
+   * `mrIid` come off the work item, so the body can name the role and reason.
+   */
+  notifyFailure?: (opts: {
+    projectId: string;
+    mrIid: number;
+    role: string;
+    message: string;
+  }) => Promise<void>;
   /** Default: fire-and-forget. Tests can collect the promise. */
   scheduleRecover?: (task: () => Promise<void>) => void;
   sleep?: (ms: number) => Promise<void>;
@@ -195,6 +205,32 @@ function isTransientTriggerStatus(status: number): boolean {
 
 function relayLog(message: string): void {
   console.log(`relay: ${message}`);
+}
+
+/**
+ * Note on the MR when a dispatch cannot be delivered. Best-effort: a note
+ * failure must not replace the real error.
+ */
+async function notifyDispatchFailure(
+  work: AgentWork,
+  deps: DispatchDeps,
+  detail: string,
+): Promise<void> {
+  const notify = deps.notifyFailure;
+  if (!notify) return;
+  try {
+    await notify({
+      projectId: work.projectId,
+      mrIid: work.mrIid,
+      role: work.role,
+      message: `Dispatch to ${work.role} failed: ${detail}`,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(
+      `relay: dispatch failure note failed role=${work.role} mr=!${work.mrIid}: ${message}`,
+    );
+  }
 }
 
 function promptMeta(prompt: string): string {
@@ -297,6 +333,7 @@ async function recoverIfCreateFails(
       relayLog(
         `create recover timeout name=${name} id=${session.id} still=creating`,
       );
+      await notifyDispatchFailure(work, deps, "Flue service ready timeout");
       return;
     }
     await sleep(intervalMs);
@@ -309,8 +346,14 @@ async function recoverIfCreateFails(
     `create recover recreate name=${name} id=${session.id} ` +
       `status=${session.status}${extra}`,
   );
-  await deps.client.delete(session.id);
-  await createStewardSession(work, prompt, deps);
+  try {
+    await deps.client.delete(session.id);
+    await createStewardSession(work, prompt, deps);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await notifyDispatchFailure(work, deps, message);
+    throw error;
+  }
 }
 
 export async function wipeMrSessions(
@@ -482,111 +525,121 @@ export async function dispatchAgentWork(
     ].join("\n");
   }
 
-  // The steward needs create-time env (role PAT + brave key) that a trigger
-  // cannot set, so it stays on the create/prompt API path.
-  if (work.role === "steward") {
-    const name = sessionNameFor(work, process.env);
-    const existing = await deps.client.getByName(name);
-    relayLog(
-      `dispatch lookup name=${name} existing=${
-        existing
-          ? `id=${existing.id} status=${existing.status}`
-          : "none"
-      }`,
-    );
-    if (!existing) {
-      const created = await createStewardSession(work, prompt, deps);
+  try {
+    // The steward needs create-time env (role PAT + brave key) that a trigger
+    // cannot set, so it stays on the create/prompt API path.
+    if (work.role === "steward") {
+      const name = sessionNameFor(work, process.env);
+      const existing = await deps.client.getByName(name);
       relayLog(
-        `dispatch done action=create name=${name} id=${created.id} status=${created.status}`,
+        `dispatch lookup name=${name} existing=${
+          existing
+            ? `id=${existing.id} status=${existing.status}`
+            : "none"
+        }`,
       );
-      obs.recordEvent({
-        ...baseEvent,
-        action: "create",
-        sessionName: name,
-        sessionId: created.id,
-        detail: `status=${created.status}`,
-        ok: true,
-      });
-      if (
-        created.status === "creating" || FAILED_STATUSES.has(created.status)
-      ) {
-        const schedule = deps.scheduleRecover ?? ((task) => {
-          void task();
-        });
-        schedule(() =>
-          recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
-            const message = error instanceof Error ? error.message : String(error);
-            console.error(
-              `relay: create recover failed name=${name} id=${created.id}: ${message}`,
-            );
-          })
-        );
-      }
-      return { id: created.id, action: "create" };
-    }
-    const mentionPrompt = stewardMentionPrompt(work, prompt);
-    relayLog(
-      `dispatch steward mention prompt name=${name} id=${existing.id} ` +
-        `mr=!${work.mrIid} ${promptMeta(mentionPrompt)}`,
-    );
-    try {
-      await deps.client.prompt(existing, mentionPrompt);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (FAILED_STATUSES.has(existing.status)) {
-        relayLog(
-          `dispatch recreate name=${name} prompt failed on ${existing.status} ` +
-            `id=${existing.id}: ${message}`,
-        );
-        await deps.client.delete(existing.id);
+      if (!existing) {
         const created = await createStewardSession(work, prompt, deps);
         relayLog(
-          `dispatch done action=create name=${name} id=${created.id} ` +
-            `status=${created.status} (recreated)`,
+          `dispatch done action=create name=${name} id=${created.id} status=${created.status}`,
         );
         obs.recordEvent({
           ...baseEvent,
           action: "create",
           sessionName: name,
           sessionId: created.id,
-          detail: `recreated after prompt fail status=${created.status}`,
+          detail: `status=${created.status}`,
           ok: true,
         });
+        if (
+          created.status === "creating" || FAILED_STATUSES.has(created.status)
+        ) {
+          const schedule = deps.scheduleRecover ?? ((task) => {
+            void task();
+          });
+          schedule(() =>
+            recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
+              const message = error instanceof Error
+                ? error.message
+                : String(error);
+              console.error(
+                `relay: create recover failed name=${name} id=${created.id}: ${message}`,
+              );
+            })
+          );
+        }
         return { id: created.id, action: "create" };
       }
-      console.error(`relay: prompt failed name=${name} id=${existing.id}: ${message}`);
+      const mentionPrompt = stewardMentionPrompt(work, prompt);
+      relayLog(
+        `dispatch steward mention prompt name=${name} id=${existing.id} ` +
+          `mr=!${work.mrIid} ${promptMeta(mentionPrompt)}`,
+      );
+      try {
+        await deps.client.prompt(existing, mentionPrompt);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (FAILED_STATUSES.has(existing.status)) {
+          relayLog(
+            `dispatch recreate name=${name} prompt failed on ${existing.status} ` +
+              `id=${existing.id}: ${message}`,
+          );
+          await deps.client.delete(existing.id);
+          const created = await createStewardSession(work, prompt, deps);
+          relayLog(
+            `dispatch done action=create name=${name} id=${created.id} ` +
+              `status=${created.status} (recreated)`,
+          );
+          obs.recordEvent({
+            ...baseEvent,
+            action: "create",
+            sessionName: name,
+            sessionId: created.id,
+            detail: `recreated after prompt fail status=${created.status}`,
+            ok: true,
+          });
+          return { id: created.id, action: "create" };
+        }
+        console.error(
+          `relay: prompt failed name=${name} id=${existing.id}: ${message}`,
+        );
+        obs.recordEvent({
+          ...baseEvent,
+          action: "prompt",
+          sessionName: name,
+          sessionId: existing.id,
+          detail: message,
+          ok: false,
+        });
+        throw error;
+      }
+      relayLog(`dispatch done action=prompt name=${name} id=${existing.id}`);
       obs.recordEvent({
         ...baseEvent,
         action: "prompt",
         sessionName: name,
         sessionId: existing.id,
-        detail: message,
-        ok: false,
+        ok: true,
       });
-      throw error;
+      return { id: existing.id, action: "prompt" };
     }
-    relayLog(`dispatch done action=prompt name=${name} id=${existing.id}`);
+
+    const triggered = await triggerWork(work, prompt, deps);
+    relayLog(
+      `dispatch done action=trigger name=${triggered.id}`,
+    );
     obs.recordEvent({
       ...baseEvent,
-      action: "prompt",
-      sessionName: name,
-      sessionId: existing.id,
+      action: "trigger",
+      sessionName: triggered.id,
       ok: true,
     });
-    return { id: existing.id, action: "prompt" };
+    return triggered;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await notifyDispatchFailure(work, deps, message);
+    throw error;
   }
-
-  const triggered = await triggerWork(work, prompt, deps);
-  relayLog(
-    `dispatch done action=trigger name=${triggered.id}`,
-  );
-  obs.recordEvent({
-    ...baseEvent,
-    action: "trigger",
-    sessionName: triggered.id,
-    ok: true,
-  });
-  return triggered;
 }
 
 /** Default clone resolver using RELAY_GITLAB_TOKEN / GITLAB_TOKEN. */

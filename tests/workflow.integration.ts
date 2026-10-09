@@ -150,10 +150,10 @@ async function ensureLabel(projectId: number, name: string, color: string) {
 }
 
 /**
- * Relay ignores MR `open` and notes from kit agents or group bots.
- * Prefer a single kit→status add when possible. If status is already set
- * (e.g. agent-opened MR), strip then restore once — callers should not
- * rely on both events.
+ * Human label-click path: agent-opened MRs dispatch on `open` by themselves,
+ * but an MR the test identity opens produces no dispatch, so this kick adds
+ * status::draft to wake the lane role. If status is already set, strip then
+ * restore once — callers should not rely on both events.
  */
 async function kickKitStatusDispatch(
   projectId: number,
@@ -206,15 +206,60 @@ type ListedMr = {
   state?: string;
 };
 
+/**
+ * Deadline dump for a stalled wait: print this project's relay events so a red
+ * run says what the relay saw. Best-effort — `/api/state` is an in-memory ring
+ * (last 80 events) that clears on pod restart; the durable artifact is the
+ * failure note the relay leaves on the MR.
+ */
+async function dumpRelayEvents(projectId: number): Promise<void> {
+  let origin: string;
+  try {
+    origin = new URL(resolveKitWebhookUrl()).origin;
+  } catch {
+    console.log("  relay state: could not parse KIT_WEBHOOK_URL");
+    return;
+  }
+  if (!origin) return;
+  try {
+    const res = await fetch(`${origin}/api/state`);
+    if (!res.ok) {
+      console.log(`  relay state: HTTP ${res.status}`);
+      return;
+    }
+    const state = await res.json() as {
+      commit?: string;
+      events?: Array<Record<string, unknown>>;
+    };
+    const events = state.events ?? [];
+    const mine = events.filter((e) =>
+      String(e.projectId) === String(projectId)
+    );
+    const shown = mine.length > 0 ? mine : events.slice(-10);
+    console.log(
+      `  relay state commit=${state.commit || "?"} events=${events.length} ` +
+        `for #${projectId}=${mine.length}`,
+    );
+    for (const event of shown) {
+      console.log(`    ${JSON.stringify(event)}`);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.log(`  relay state: fetch failed ${message}`);
+  }
+}
+
 async function waitFor<T>(
   label: string,
   probe: () => Promise<T | null | undefined>,
   timeoutMs = AGENT_WAIT_MS,
+  onTimeout?: (elapsedMs: number) => Promise<void> | void,
 ): Promise<T> {
   return pollUntil(probe, {
     timeoutMs,
     intervalMs: AGENT_POLL_MS,
     label,
+    ...(onTimeout ? { onTimeout } : {}),
     onTick: (elapsed) => {
       console.log(`  waiting for ${label}… ${Math.round(elapsed / 1000)}s`);
     },
@@ -247,9 +292,14 @@ async function waitForAgent(
   mrIid: number,
   role: string,
 ): Promise<void> {
-  await waitFor(`kit-${role} on !${mrIid}`, async () => {
-    return (await agentDidWork(projectId, mrIid, role)) ? true : null;
-  });
+  await waitFor(
+    `kit-${role} on !${mrIid}`,
+    async () => {
+      return (await agentDidWork(projectId, mrIid, role)) ? true : null;
+    },
+    AGENT_WAIT_MS,
+    () => dumpRelayEvents(projectId),
+  );
   await recordRigSessionIfConfigured(projectId, mrIid, role);
 }
 
@@ -259,12 +309,17 @@ async function waitForMrLabels(
   wanted: readonly string[],
   label: string,
 ): Promise<string[]> {
-  return waitFor(label, async () => {
-    const mr = await apiJson<ListedMr>(
-      `/projects/${projectId}/merge_requests/${mrIid}`,
-    );
-    return labelsIncludeAny(mr.labels, wanted) ? mr.labels : null;
-  });
+  return waitFor(
+    label,
+    async () => {
+      const mr = await apiJson<ListedMr>(
+        `/projects/${projectId}/merge_requests/${mrIid}`,
+      );
+      return labelsIncludeAny(mr.labels, wanted) ? mr.labels : null;
+    },
+    AGENT_WAIT_MS,
+    () => dumpRelayEvents(projectId),
+  );
 }
 
 async function listOpenedMrs(projectId: number): Promise<ListedMr[]> {
@@ -591,7 +646,8 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
           source_branch: "spec/demo",
           target_branch: "main",
           title: "SPEC: demo",
-          // kit only — kick adds status::draft once (relay ignores MR open).
+          // Opened by the test identity, so the relay stays silent on open;
+          // the kick below adds status::draft to wake the scaffolder.
           labels: "kit::spec",
         }),
       },
@@ -627,7 +683,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     );
     record("Push webhook upserted spec MR from .slopkit", true, syncMark);
 
-    console.log("  kicking label dispatch (relay ignores MR open)…");
+    console.log("  kicking label dispatch (spec MR is test-opened)…");
     await kickKitStatusDispatch(projectId, specMr.iid);
 
     console.log("\n[7] Waiting for kit-scaffolder on the draft spec…");
@@ -656,7 +712,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       `!${split.iid} ${(split.labels || []).join(",")}`,
     );
     console.log(`  !${split.iid} ${split.web_url ?? ""} ${split.title ?? ""}`);
-    await kickKitStatusDispatch(projectId, split.iid);
+    // Agent-opened: the relay dispatched the lane role on `open` (no kick).
 
     let taskMr = split;
     if (split.labels.includes("kit::epic") && !split.labels.includes("kit::task")) {
@@ -671,12 +727,21 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       );
       await mergeMr(projectId, split.iid);
       record("Epic MR merged", true);
-      taskMr = await waitFor("task MR after epic split", async () => {
-        const mrs = await listOpenedMrs(projectId);
-        return mrs.find((mr) => mr.labels.includes("kit::task")) ?? null;
-      });
-      record("Scaffolder/planner opened kit::task after epic", true, `!${taskMr.iid}`);
-      await kickKitStatusDispatch(projectId, taskMr.iid);
+      taskMr = await waitFor(
+        "task MR after epic split",
+        async () => {
+          const mrs = await listOpenedMrs(projectId);
+          return mrs.find((mr) => mr.labels.includes("kit::task")) ?? null;
+        },
+        AGENT_WAIT_MS,
+        () => dumpRelayEvents(projectId),
+      );
+      record(
+        "Scaffolder/planner opened kit::task after epic",
+        true,
+        `!${taskMr.iid}`,
+      );
+      // Agent-opened: the relay dispatched the planner on `open` (no kick).
     }
 
     console.log("\n[8b] Waiting for kit-planner on the draft task…");
@@ -746,6 +811,8 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
             );
             return mr.state === "merged" ? mr : null;
           },
+          AGENT_WAIT_MS,
+          () => dumpRelayEvents(projectId),
         );
         record(
           "kit-developer merged after deploy-approved",

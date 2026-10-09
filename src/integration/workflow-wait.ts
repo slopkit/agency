@@ -93,6 +93,8 @@ export type PollUntilOpts = {
   label: string;
   onTick?: (elapsedMs: number) => void;
   onError?: (error: unknown, elapsedMs: number) => void;
+  /** Called once, just before the deadline throw. Keep it I/O-free here. */
+  onTimeout?: (elapsedMs: number) => Promise<void> | void;
   sleep?: (ms: number) => Promise<void>;
 };
 
@@ -116,6 +118,7 @@ export async function pollUntil<T>(
     const elapsed = Date.now() - start;
     if (elapsed >= opts.timeoutMs) {
       const extra = lastError instanceof Error ? `: ${lastError.message}` : "";
+      await opts.onTimeout?.(elapsed);
       throw new Error(`${opts.label} timed out after ${opts.timeoutMs}ms${extra}`);
     }
     opts.onTick?.(elapsed);
