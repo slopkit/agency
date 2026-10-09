@@ -47,11 +47,11 @@ reuses that day's steward session and is given the mentioning MR's details.
 | Output shape | Spec-only: `.slopkit/specs/<slug>/SPEC.md` with proposed diffs as text; no code edits on the branch. |
 | Session | Fresh session per run, `agency-steward-<YYYY-MM-DD>`, prune >7 days, continuity via kit-memory. |
 | Mention | `@kit-steward` reuses the day's session; the prompt carries the specific MR details. Routing stays in the relay (not a Rig-native trigger). |
-| Permissions | Steward identity: group **Reporter** (read all) + direct **Maintainer** on `slopkit/agency` and **Developer** on `slopkit/kit-memory` (both required: the spec MR in agency, the wiki digest in kit-memory); PAT scope `api`. Owned by `ensure-agent-identities.ts` via a per-role access map. |
+| Permissions | Steward identity: group **Reporter** (read all) + direct **Maintainer** on `slopkit/agency` and `slopkit/kit-memory` (both required: the spec MR in agency, the wiki digest in kit-memory); PAT scope `api`. Owned by `ensure-agent-identities.ts` via a per-role access map. Changed 2026-10-09 in !22: kit-memory went from Developer (30) to Maintainer (40), because `memory_write` pushes straight to the protected default branch. |
 | GitLab access | Full `glab` in the steward image (depends on the existing `kit.layers.gitlab` layer); no bespoke bounded read tool. Mention replies go through `glab mr note`. |
 | Writes | Keep the mounted agency tools for the structured artifact (`mr_open_draft` with `kind: "spec"`) and the wiki (`memory_*`); `glab` is used freely for reads and replies. No `mr_comment` (its context is pinned to the agency project, not the mentioned child project). |
 | Research | A dedicated, publishable `layers/brave-search` (secret + network + skill); the `web_search` Flue tool lives in agency and reads the key. Steward-only. |
-| Transcripts | `session_transcripts` tool reads Flue history directly from Postgres; aggregates over a 7-day window plus excerpts for flagged sessions; prefers a read-only DSN when configured. |
+| Transcripts | `session_transcripts` tool reads Flue history directly from Postgres; aggregates over a 7-day window plus excerpts for flagged sessions; prefers a read-only DSN when configured. The submissions ledger holds `accepted_at` and `settled_at` as epoch milliseconds in `BIGINT` columns, so the window comparison happens in milliseconds (corrected in !22, 2026-10-09). |
 | Failure | Daily dispatch failure → red CI job + a wiki message. |
 | Hardening | Verify inbound `X-Gitlab-Token` against `KIT_WEBHOOK_TOKEN` on `/hooks/gitlab`. |
 
@@ -188,8 +188,10 @@ instance id and resolving the global MR id through GitLab.
 - `ensure-agent-identities.ts` gains a per-role access map:
   - default roles stay group Maintainer (unchanged);
   - steward is group **Reporter** (`access_level: 20`) plus direct project
-    memberships: **Maintainer** on `slopkit/agency` (spec MRs) and **Developer**
-    on `slopkit/kit-memory` (wiki digest).
+    memberships: **Maintainer** on `slopkit/agency` (spec MRs) and
+    **Maintainer** on `slopkit/kit-memory` (wiki digest). kit-memory became
+    Maintainer in !22 (2026-10-09); Developer (30) could not push the protected
+    `main`.
 - PAT scope stays `api`; write is constrained by project membership, since
   GitLab PAT scopes are instance-wide.
 
