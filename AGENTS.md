@@ -74,7 +74,7 @@ prompts named Rig sessions. Flue runs inside those sessions.
 **Steward schedule:** the daily maintenance schedule runs the `steward-review` job alongside
 `cleanup-projects`. Both run on the agentix runner (`nix` + `k8s`) and are gated by
 `KIT_RUN_MAINTENANCE=1` on that schedule. The steward identity is `kit-steward`, a group Reporter
-with direct Maintainer on `slopkit/agency` and Developer on `slopkit/kit-memory`.
+with direct Maintainer on `slopkit/agency` and `slopkit/kit-memory`.
 
 **Guardian schedule:** each enrolled project runs `kit:ensure-guardian-schedule` once (manual,
 default branch) to create its daily cron, which triggers `kit:guardian-review`. The job runs on the

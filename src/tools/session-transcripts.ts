@@ -47,11 +47,15 @@ const AGG_SQL = `
   LIMIT $2
 `;
 
+// `accepted_at` / `settled_at` are BIGINT epoch milliseconds in the Flue
+// schema (`@flue/postgres` ensureTables), so the window must be computed in
+// milliseconds too.
 const SUBMISSIONS_SQL = `
   SELECT session_key, status, count(*) AS total,
          max(coalesce(settled_at, accepted_at)) AS last_at
   FROM flue_agent_submissions
-  WHERE coalesce(settled_at, accepted_at) >= now() - ($1 || ' days')::interval
+  WHERE coalesce(settled_at, accepted_at) >= (extract(epoch from now()) * 1000)::bigint
+                                            - $1::bigint * 86400000
   GROUP BY session_key, status
 `;
 
@@ -89,7 +93,7 @@ export async function collectTranscriptSummary(
   for (const row of subs.rows) {
     const path = streamPathFromSessionKey(String(row.session_key));
     if (!path) continue;
-    const at = row.last_at ? new Date(String(row.last_at)).getTime() : 0;
+    const at = row.last_at == null ? 0 : Number(row.last_at);
     const previous = lastAt.get(path);
     if (previous === undefined || at > previous) lastAt.set(path, at);
   }
