@@ -97,7 +97,20 @@ in
     };
   };
 
-  packages = [ pkgs.nodejs_26 agencyNpm ];
+  # Tools the shipped agent docs and scripts call: `scripts/wait-ci.sh` needs
+  # `glab` and `grep`, `memory_search` takes its `rg` path, and `sed`/`awk`/
+  # `diff` are table stakes for a shell an agent is told to work in. Keep
+  # `glab` here (not via `layers.gitlab`) so only the steward composes that
+  # layer; see the flake `agency-session-tools` check for the pinned list.
+  packages = [
+    pkgs.nodejs_26
+    agencyNpm
+    pkgs.gnused
+    pkgs.gawk
+    pkgs.diffutils
+    pkgs.ripgrep
+    pkgs.glab
+  ];
 
   # Agency owns its webhook ingress, not the generic `gitlab` provider. The
   # kit-relay resolves roles/preflight/clone, then POSTs the normalized work

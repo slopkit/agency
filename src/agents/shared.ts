@@ -1,5 +1,6 @@
 "use agent";
 import {
+  useAgentFinish,
   useAgentStart,
   useInitialData,
   useModel,
@@ -14,6 +15,7 @@ import { getProjectModel } from "../config/model.ts";
 import { createGitLabClient, undraftTitle } from "../gitlab/client.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { peekMemoryDigest } from "../memory/peek.ts";
+import { recordRunTimeline } from "../memory/run-timeline.ts";
 import unslop from "../skills/unslop/SKILL.md";
 import { createToolsForRole } from "../tools/create-tools.ts";
 import { attachSessionFooter } from "../tools/gitlab-actions.ts";
@@ -167,6 +169,14 @@ export function mountAgentBase(role: KitRole, options?: { model?: string }) {
       ]);
       setBootstrapped(true);
     }
+  });
+
+  // The role timeline the session digest reads is written here, once per run
+  // and never at the cost of the run: the hook fires at every would-stop and
+  // `recordRunTimeline` swallows a failed wiki push (SPEC
+  // steward-session-tooling item 2).
+  useAgentFinish(async () => {
+    await recordRunTimeline({ role, commitSha });
   });
 
   return { initial, projectId, mrIid, commitSha, round, notes, setNotes, role };
