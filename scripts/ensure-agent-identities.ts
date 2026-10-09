@@ -20,7 +20,8 @@ const rotate = process.argv.includes("--rotate");
 /**
  * GitLab access level per role: group membership plus any direct project
  * memberships. Steward is a group Reporter (read-only everywhere) with direct
- * Maintainer on `slopkit/agency` and Developer on `slopkit/kit-memory`.
+ * Maintainer on `slopkit/agency` and `slopkit/kit-memory` (it pushes its daily
+ * page there).
  */
 export function accessForRole(
   role: string,
@@ -28,7 +29,7 @@ export function accessForRole(
   if (role === "steward") {
     return {
       group: 20,
-      projects: { "slopkit/agency": 40, "slopkit/kit-memory": 30 },
+      projects: { "slopkit/agency": 40, "slopkit/kit-memory": 40 },
     };
   }
   return { group: MAINTAINER, projects: {} };

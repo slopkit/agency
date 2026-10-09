@@ -44,8 +44,14 @@ If the Developer or Reviewer judges the Developer level deliberate, the alternat
 
 - `session_transcripts` returns rows against the installed BIGINT Flue schema, in time order and inside the requested window, with a fixture that uses epoch ms.
 - The steward's `slopkit/kit-memory` level is `MAINTAINER` and pinned by a test.
-- The MR body states that `kit:ensure-identities` (`.gitlab-ci.yml:290`, runs `scripts/ensure-agent-identities.ts`) is rerun manually on the default branch after merge — the change has no effect until then.
+- The MR body states that `kit:ensure-identities` (`.gitlab-ci.yml:297`, runs `scripts/ensure-agent-identities.ts`) is rerun manually on the default branch after merge — the change has no effect until then.
 - `npm run check:types`, `npm test`, `npm run lint` pass.
+
+## Merge note
+
+`kit:ensure-identities` is manual and default-branch-only, so the steward keeps Developer on
+`slopkit/kit-memory` until someone runs that job after this merges. Nothing else about the
+steward's membership changes.
 
 ## Risks
 

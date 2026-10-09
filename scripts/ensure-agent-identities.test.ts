@@ -8,7 +8,7 @@ describe("accessForRole", () => {
   it("gives steward read-all and targeted writes", () => {
     expect(accessForRole("steward")).toEqual({
       group: 20,
-      projects: { "slopkit/agency": 40, "slopkit/kit-memory": 30 },
+      projects: { "slopkit/agency": 40, "slopkit/kit-memory": 40 },
     });
   });
 });

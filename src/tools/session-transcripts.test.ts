@@ -71,7 +71,7 @@ describe("collectTranscriptSummary", () => {
             session_key: 'agent-session:["developer","kit-mr-9-developer"]',
             status: "success",
             total: 1,
-            last_at: "2026-10-02T00:00:00.000Z",
+            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
           }],
         };
       }
@@ -98,11 +98,11 @@ describe("collectTranscriptSummary", () => {
     // maxSessions=2 a naive pre-slice would keep only planners and the role
     // filter would then return nothing.
     const sessions = [
-      { role: "planner", instance: "kit-mr-1-planner", at: "2026-10-02T05:00:00.000Z" },
-      { role: "planner", instance: "kit-mr-2-planner", at: "2026-10-02T04:00:00.000Z" },
-      { role: "planner", instance: "kit-mr-3-planner", at: "2026-10-02T03:00:00.000Z" },
-      { role: "developer", instance: "kit-mr-4-developer", at: "2026-10-02T02:00:00.000Z" },
-      { role: "developer", instance: "kit-mr-5-developer", at: "2026-10-02T01:00:00.000Z" },
+      { role: "planner", instance: "kit-mr-1-planner", at: Date.parse("2026-10-02T05:00:00.000Z") },
+      { role: "planner", instance: "kit-mr-2-planner", at: Date.parse("2026-10-02T04:00:00.000Z") },
+      { role: "planner", instance: "kit-mr-3-planner", at: Date.parse("2026-10-02T03:00:00.000Z") },
+      { role: "developer", instance: "kit-mr-4-developer", at: Date.parse("2026-10-02T02:00:00.000Z") },
+      { role: "developer", instance: "kit-mr-5-developer", at: Date.parse("2026-10-02T01:00:00.000Z") },
     ];
     const pathOf = (s: (typeof sessions)[number]) =>
       `agents/${s.role}/${s.instance}`;
@@ -148,6 +148,67 @@ describe("collectTranscriptSummary", () => {
       "agents/developer/kit-mr-4-developer",
       "agents/developer/kit-mr-5-developer",
     ]);
+  });
+
+  it("treats a null last_at as epoch zero instead of NaN", async () => {
+    // Real rows carry epoch milliseconds; a settled submission may leave the
+    // value null. NaN would break both ordering and the maxSessions slice.
+    const subsRows = [
+      {
+        session_key: 'agent-session:["planner","kit-mr-1-planner"]',
+        status: "success",
+        total: 1,
+        last_at: null,
+      },
+      {
+        session_key: 'agent-session:["developer","kit-mr-2-developer"]',
+        status: "success",
+        total: 1,
+        last_at: Date.parse("2026-10-02T05:00:00.000Z"),
+      },
+    ];
+    let aggPaths: string[] = [];
+    const query = async (sql: string, params: unknown[]) => {
+      if (sql.includes("flue_agent_submissions")) return { rows: subsRows };
+      if (sql.includes("flue_conversation_streams")) {
+        aggPaths = params[2] as string[];
+        return {
+          rows: aggPaths.map((path) => ({
+            path,
+            batches: 1,
+            tool_calls: 0,
+            tool_errors: 0,
+          })),
+        };
+      }
+      return { rows: [] };
+    };
+    const out = await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: false,
+    });
+    expect(aggPaths).toEqual([
+      "agents/developer/kit-mr-2-developer",
+      "agents/planner/kit-mr-1-planner",
+    ]);
+    expect(out.sessions.map((s) => s.path)).toEqual(aggPaths);
+  });
+
+  it("compares the submissions window in epoch milliseconds", async () => {
+    let subsSql = "";
+    const query = async (sql: string) => {
+      if (sql.includes("flue_agent_submissions")) subsSql = sql;
+      return { rows: [] };
+    };
+    await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: false,
+    });
+    expect(subsSql).toContain("(extract(epoch from now()) * 1000)::bigint");
+    expect(subsSql).toContain("$1::bigint * 86400000");
+    expect(subsSql).not.toContain("now() - (");
   });
 
   it("counts a fanned-out batch once via DISTINCT", async () => {
