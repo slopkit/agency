@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   commitFromKitRole,
   isKitAgentNote,
@@ -143,6 +143,40 @@ describe("pollUntil", () => {
         sleep: async () => {},
       }),
     ).rejects.toThrow(/never timed out/);
+  });
+
+  it("fires onTimeout once, before throwing", async () => {
+    const order: string[] = [];
+    const onTimeout = vi.fn(async () => {
+      order.push("timeout");
+    });
+    let atThrow: string[] | null = null;
+    try {
+      await pollUntil(async () => null, {
+        timeoutMs: 5,
+        intervalMs: 1,
+        label: "never",
+        onTimeout,
+        sleep: async () => {},
+      });
+    } catch {
+      atThrow = [...order];
+    }
+    expect(atThrow).toEqual(["timeout"]);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call onTimeout when the probe succeeds", async () => {
+    const onTimeout = vi.fn();
+    const value = await pollUntil(async () => "ok", {
+      timeoutMs: 1000,
+      intervalMs: 1,
+      label: "ok",
+      onTimeout,
+      sleep: async () => {},
+    });
+    expect(value).toBe("ok");
+    expect(onTimeout).not.toHaveBeenCalled();
   });
 
   it("retries when the probe throws and returns once it succeeds", async () => {

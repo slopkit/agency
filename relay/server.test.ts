@@ -944,7 +944,75 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(postMrNote).toHaveBeenCalledWith({
       projectId: "42",
       mrIid: 21,
-      body: "Documenter run failed: Flue service ready timeout",
+      role: "documenter",
+      body: "Dispatch to documenter failed: Flue service ready timeout",
+    });
+  });
+
+  it("posts a role-named failure note when an agent dispatch fails", async () => {
+    const postMrNote = vi.fn(async () => undefined);
+    const mock = mockRuntimeClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const handler = createRelayHandler(
+      {
+        GITLAB_TOKEN: "test-token",
+        GITLAB_HOST: "gitlab.example",
+        RIG_RUNTIME_URL: "https://rig.example",
+        RIG_RUNTIME_TOKEN: "rig-token",
+        KIT_WEBHOOK_TOKEN: "test-token",
+      },
+      {
+        client: mock.client,
+        preflight: async (work) => ({
+          skip: false,
+          message: work.message,
+          priorSuccessAt: null,
+        }),
+        resolveClone: async () => ({
+          cloneUrl: "https://gitlab.example/g/p.git",
+          branch: "main",
+        }),
+        postMrNote,
+      },
+    );
+    const { req, res, done } = mockReqRes(
+      {
+        object_kind: "merge_request",
+        project,
+        object_attributes: {
+          action: "update",
+          id: 2012,
+          iid: 22,
+          labels: [
+            { title: "kit::task" },
+            { title: "status::draft" },
+          ],
+        },
+        changes: {
+          labels: {
+            previous: [{ title: "kit::task" }],
+            current: [
+              { title: "kit::task" },
+              { title: "status::draft" },
+            ],
+          },
+        },
+      },
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "test-token" },
+    );
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(204);
+    expect(postMrNote).toHaveBeenCalledWith({
+      projectId: "42",
+      mrIid: 22,
+      role: "planner",
+      body: "Dispatch to planner failed: Rig 502",
     });
   });
 
@@ -1024,9 +1092,10 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(listCalls).toBe(0);
   });
 
-  it("dispatches the scaffolder when a draft spec MR opens with labels already set", async () => {
+  it("does not dispatch when the scaffolder opens its own draft spec MR", async () => {
     const { status, triggered } = await postHook({
       object_kind: "merge_request",
+      user: { username: "kit-scaffolder" },
       project,
       object_attributes: {
         action: "open",
@@ -1039,14 +1108,52 @@ describe("createRelayHandler — Rig dispatch", () => {
       },
     });
     expect(status).toBe(204);
+    expect(triggered).toEqual([]);
+  });
+
+  it("dispatches the lane role when a kit-* agent opens a labelled MR", async () => {
+    const { status, triggered } = await postHook({
+      object_kind: "merge_request",
+      user: { username: "kit-scaffolder" },
+      project,
+      object_attributes: {
+        action: "open",
+        id: 1009,
+        iid: 17,
+        labels: [
+          { title: "kit::task" },
+          { title: "status::draft" },
+        ],
+      },
+    });
+    expect(status).toBe(204);
     expect(triggered).toHaveLength(1);
-    expect(triggered[0]?.sessionName).toBe("agency-42-15-scaffolder");
-    expect(triggered[0]?.payload.message).toContain("draft spec");
+    expect(triggered[0]?.sessionName).toBe("agency-42-17-planner");
+    expect(triggered[0]?.payload.message).toContain("opened by kit-scaffolder");
+  });
+
+  it("does not dispatch when a human opens the same labelled MR", async () => {
+    const { triggered } = await postHook({
+      object_kind: "merge_request",
+      user: { username: "alice" },
+      project,
+      object_attributes: {
+        action: "open",
+        id: 1010,
+        iid: 18,
+        labels: [
+          { title: "kit::task" },
+          { title: "status::draft" },
+        ],
+      },
+    });
+    expect(triggered).toEqual([]);
   });
 
   it("does not dispatch a guardian spec MR open (kit::spec + kit::protector)", async () => {
     const { triggered } = await postHook({
       object_kind: "merge_request",
+      user: { username: "kit-guardian" },
       project,
       object_attributes: {
         action: "open",
@@ -1065,6 +1172,7 @@ describe("createRelayHandler — Rig dispatch", () => {
   it("dispatches the lane role when a kit::protector MR opens (guardian self-approving)", async () => {
     const { status, triggered } = await postHook({
       object_kind: "merge_request",
+      user: { username: "kit-guardian" },
       project,
       object_attributes: {
         action: "open",
@@ -1080,7 +1188,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(status).toBe(204);
     expect(triggered).toHaveLength(1);
     expect(triggered[0]?.sessionName).toBe("agency-42-14-planner");
-    expect(triggered[0]?.payload.message).toContain("guardian-initiated");
+    expect(triggered[0]?.payload.message).toContain("opened by kit-guardian");
   });
 
   it("ensures the project webhook on first contact and keeps going if that fails", async () => {
