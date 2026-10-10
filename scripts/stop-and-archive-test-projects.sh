@@ -50,8 +50,11 @@ if ! command -v jq >/dev/null; then
   exit 1
 fi
 
+# `glab` prints a version notice on stdout; drop it before `jq` sees the JSON.
+# `|| true` keeps `pipefail` + `set -e` happy: grep exits 1 when it filters
+# every line (or the input is empty), which is not an error here.
 strip_glab() {
-  sed '/^A new version of glab/d; /^https:\/\/gitlab.com\/gitlab-org\/cli/d'
+  grep -v -e '^A new version of glab' -e '^https://gitlab.com/gitlab-org/cli' || true
 }
 
 glab_api() {

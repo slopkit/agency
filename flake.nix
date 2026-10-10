@@ -124,6 +124,8 @@
           documenter = self.packages.${system}.agents-agency-documenter;
           steward = self.packages.${system}.agents-agency-steward;
           guardian = self.packages.${system}.agents-agency-guardian;
+          developerRoot = self.packages.${system}.agents-agency-developer-root;
+          stewardRoot = self.packages.${system}.agents-agency-steward-root;
         in
         {
           agency-fetched-skills = pkgs.runCommand "check-agency-fetched-skills"
@@ -276,6 +278,27 @@
               jq -e '.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/tester.ts")' \
                 "$tester/services.json" >/dev/null
               jq -e '.mode == "service"' "$developer/harness.json" >/dev/null
+              touch "$out"
+            '';
+          # The tools an agent shell is told to use must resolve in every role
+          # root: `scripts/wait-ci.sh` (glab/bash/grep), `memory_search` (rg),
+          # and the usual text tools. Losing one should fail here, not a live
+          # session that then burns turns rediscovering the gap. Check both a
+          # plain MR role and the steward, which composes `layers.gitlab`.
+          agency-session-tools = pkgs.runCommand "check-agency-session-tools"
+            {
+              inherit developerRoot stewardRoot;
+            }
+            ''
+              set -euo pipefail
+              for root in "$developerRoot" "$stewardRoot"; do
+                for tool in sed awk diff rg glab; do
+                  if [ ! -x "$root/bin/$tool" ]; then
+                    echo "missing '$tool' in $root/bin" >&2
+                    exit 1
+                  fi
+                done
+              done
               touch "$out"
             '';
         }

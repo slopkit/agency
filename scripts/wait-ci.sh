@@ -11,16 +11,30 @@ if [ -z "$REMOTE_URL" ]; then
   exit 1
 fi
 
-# Extract project path from remote URL
-if [[ "$REMOTE_URL" == https://* ]]; then
-  PROJECT_PATH=$(echo "$REMOTE_URL" | sed 's|https://[^/]*/||' | sed 's|\.git$||')
-elif [[ "$REMOTE_URL" == git@* ]]; then
-  PROJECT_PATH=$(echo "$REMOTE_URL" | sed 's|git@[^:]*:||' | sed 's|\.git$||')
-else
-  echo "ERROR: Unable to parse remote URL: $REMOTE_URL"
-  exit 1
-fi
-PROJECT_ENCODED=$(echo "$PROJECT_PATH" | sed 's|/|%2F|g')
+# Extract project path from remote URL. Plain bash: the role image carries no
+# `sed` (the tools are pinned in the flake `agency-session-tools` check).
+case "$REMOTE_URL" in
+  https://*)
+    PROJECT_PATH="${REMOTE_URL#https://*/}"
+    ;;
+  git@*)
+    PROJECT_PATH="${REMOTE_URL#*:}"
+    ;;
+  *)
+    echo "ERROR: Unable to parse remote URL: $REMOTE_URL"
+    exit 1
+    ;;
+esac
+PROJECT_PATH="${PROJECT_PATH%.git}"
+PROJECT_ENCODED="${PROJECT_PATH//\//%2F}"
+
+# `glab` prints a version notice on stdout; drop it before `jq` sees the JSON.
+# `|| true` matches `stop-and-archive-test-projects.sh`: grep exits 1 when it
+# filters every line, which is not an error (this script has no `set -e`, so
+# the status is only for symmetry).
+strip_glab_notice() {
+  grep -v -e '^A new version of glab' -e '^https://gitlab.com/gitlab-org/cli' || true
+}
 
 echo "Waiting for CI pipeline for commit: $COMMIT_SHA"
 echo "Project: $PROJECT_PATH"
@@ -28,7 +42,7 @@ echo "Project: $PROJECT_PATH"
 # Wait for pipeline to be created (poll every 2 seconds, max 30 tries)
 PIPELINE_ID=""
 for i in $(seq 1 30); do
-  PIPELINE_ID=$(glab api "projects/$PROJECT_ENCODED/pipelines?sha=$COMMIT_SHA" 2>/dev/null | sed '/^A new version of glab/d' | sed '/^https:\/\/gitlab.com\/gitlab-org\/cli/d' | jq -r '.[0].id // empty' 2>/dev/null)
+  PIPELINE_ID=$(glab api "projects/$PROJECT_ENCODED/pipelines?sha=$COMMIT_SHA" 2>/dev/null | strip_glab_notice | jq -r '.[0].id // empty' 2>/dev/null)
   if [ -n "$PIPELINE_ID" ] && [ "$PIPELINE_ID" != "null" ] && [ "$PIPELINE_ID" != "" ]; then
     break
   fi
@@ -47,7 +61,7 @@ echo ""
 # Wait for pipeline to complete
 PREV_STATUS=""
 while true; do
-  STATUS=$(glab api "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID" 2>/dev/null | sed '/^A new version of glab/d' | sed '/^https:\/\/gitlab.com\/gitlab-org\/cli/d' | jq -r '.status')
+  STATUS=$(glab api "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID" 2>/dev/null | strip_glab_notice | jq -r '.status')
   
   if [ "$STATUS" != "$PREV_STATUS" ]; then
     echo "Pipeline status: $STATUS"
@@ -74,7 +88,7 @@ LOG_DIR="/tmp/ci-logs-$PIPELINE_ID"
 mkdir -p "$LOG_DIR"
 
 # Get all jobs and save their logs
-JOBS=$(glab api "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID/jobs" 2>/dev/null | sed '/^A new version of glab/d' | sed '/^https:\/\/gitlab.com\/gitlab-org\/cli/d' | jq -r '.[] | "\(.id)\t\(.name)\t\(.status)"')
+JOBS=$(glab api "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID/jobs" 2>/dev/null | strip_glab_notice | jq -r '.[] | "\(.id)\t\(.name)\t\(.status)"')
 
 echo "Job Summary:"
 echo "----------------------------------------"

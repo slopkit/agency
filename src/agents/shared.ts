@@ -1,5 +1,6 @@
 "use agent";
 import {
+  useAgentFinish,
   useAgentStart,
   useInitialData,
   useModel,
@@ -14,6 +15,7 @@ import { getProjectModel } from "../config/model.ts";
 import { createGitLabClient, undraftTitle } from "../gitlab/client.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { peekMemoryDigest } from "../memory/peek.ts";
+import { recordRunTimeline, timelineEnv } from "../memory/run-timeline.ts";
 import unslop from "../skills/unslop/SKILL.md";
 import { createToolsForRole } from "../tools/create-tools.ts";
 import { attachSessionFooter } from "../tools/gitlab-actions.ts";
@@ -26,6 +28,12 @@ export const kitAgentInitialDataSchema = v.optional(
     mrIid: v.number(),
     role: v.string(),
     commitSha: v.optional(v.string()),
+    // The runtime records `v.safeParse(schema, triggerContext).output` as the
+    // creation data, and `v.object` drops undeclared keys, so anything the
+    // agent module reads from `useInitialData()` has to be declared here. The
+    // timeline writer needs both to find `kit-memory` and to label its entry.
+    projectPath: v.optional(v.string()),
+    namespace: v.optional(v.string()),
   }),
 );
 
@@ -121,6 +129,15 @@ export function mountAgentBase(role: KitRole, options?: { model?: string }) {
   const commitSha = typeof initial?.commitSha === "string" && initial.commitSha
     ? initial.commitSha
     : process.env.KIT_COMMIT_SHA || "";
+  // The layer's `contextEnv` resolves before the trigger context arrives, so
+  // these two are empty in `process.env` while the session context carries
+  // them (see `timelineEnv`).
+  const projectPath = typeof initial?.projectPath === "string" && initial.projectPath
+    ? initial.projectPath
+    : process.env.CI_PROJECT_PATH || "";
+  const namespace = typeof initial?.namespace === "string" && initial.namespace
+    ? initial.namespace
+    : process.env.CI_PROJECT_NAMESPACE || "";
   useSandbox(
     local({
       // Prefer the child checkout when agency sources are copied elsewhere.
@@ -167,6 +184,18 @@ export function mountAgentBase(role: KitRole, options?: { model?: string }) {
       ]);
       setBootstrapped(true);
     }
+  });
+
+  // The role timeline the session digest reads is written here, once per run
+  // and never at the cost of the run: the hook fires at every would-stop and
+  // `recordRunTimeline` swallows a failed wiki push (SPEC
+  // steward-session-tooling item 2).
+  useAgentFinish(async () => {
+    await recordRunTimeline({
+      role,
+      commitSha,
+      env: timelineEnv({ projectPath, namespace, projectRoot }),
+    });
   });
 
   return { initial, projectId, mrIid, commitSha, round, notes, setNotes, role };

@@ -16,4 +16,21 @@ describe("agency layer secrets", () => {
     expect(nix).toContain("ANTHROPIC_API_KEY");
     expect(nix).toMatch(/secret\s*=\s*true/);
   });
+
+  // The real guard is the flake `agency-session-tools` check (binary
+  // resolution in a built root); this keeps a dropped tool visible in the
+  // package pipeline too, which is what every MR runs.
+  it("ships the text tools the agent scripts call", () => {
+    for (
+      const pkg of [
+        "pkgs.gnused",
+        "pkgs.gawk",
+        "pkgs.diffutils",
+        "pkgs.ripgrep",
+        "pkgs.glab",
+      ]
+    ) {
+      expect(nix).toContain(pkg);
+    }
+  });
 });
