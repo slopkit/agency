@@ -56,14 +56,16 @@ green because it only creates the Rig session; the stale code only shows up insi
   - `session_transcripts` returns `operator does not exist: bigint >= timestamp with time zone`,
     which is the exact pre-`!22` `SUBMISSIONS_SQL`. The fixed query cannot raise it.
   - `sed`, `awk`, `diff` and `rg` are absent from this session's sandbox, i.e. the pre-`!23` layer.
+    The 2026-10-11 scaffolding session reproduces this: `sed` is not on PATH here.
 
 **Proposed change.** Two parts: stop one heavy image from blocking the rest, and give the runner
 enough headroom to finish at all.
 
 1. `scripts/ci-publish-agents.sh` — publish roles one at a time, cheapest first, and collect
    garbage between them, so the chromium closure is built last and its failure leaves the other
-   images pushed. Verify the CLI accepts a role list before wiring this; `rig publish --all` today
-   is the whole reason one failure is total:
+   images pushed. Today the last line is `./rig publish --all "$HOST" --tag latest --tag "$TAG"
+   --system "$SYSTEM"`, and the CLI's role-list support is unverified from this session (no `rig`
+   binary here), so confirm it against `./rig help` before wiring the loop:
 
 ```bash
   echo "disk before: $(df -h /nix/store | tail -1)"
@@ -79,10 +81,14 @@ enough headroom to finish at all.
   [ -z "$FAILED" ] || { echo "ERROR: roles failed:$FAILED"; exit 1; }
 ```
 
-   If the CLI only speaks `--all`, split the CI job instead: one `publish-agents` job that excludes
-   the tester and one `publish-agents-tester` job, both `resource_group: kit-publish`, with the
-   tester job not in the other's `needs`. Either way the point is that a chromium disk failure
-   stops being a blocker for `agency-steward`, `agency-planner` and the rest.
+   Keep the `.env` S3-credential block (`secretspec.toml` needs it for `rig publish`) and the
+   `RIG_PUBLISH_DRY_RUN` early exit ahead of the loop. If the CLI only speaks `--all`, split the CI
+   job instead: one `publish-agents` job that excludes the tester and one `publish-agents-tester`
+   job, both `resource_group: kit-publish` (the existing lock; the publish is disk-heavy and must
+   stay serialized), with the tester job not in the other's `needs`. Either way the point is that a
+   chromium disk failure stops being a blocker for `agency-steward`, `agency-planner` and the rest.
+   `src/ci/publish-agents.test.ts` asserts the exact `rig publish --all ... ` string (line 20) and
+   `rig agent build agency-developer`, so the test changes with the script.
 
 2. Give the build auto-GC headroom so it can finish, and fail with a readable message when it
    cannot. In `scripts/ci-publish-agents.sh` before the publish loop:
@@ -101,13 +107,18 @@ enough headroom to finish at all.
    Pass `${NIX_GC_OPTS[@]}` to the build. The `df` line is deliberate: the next failure prints the
    disk, not a copy error from `webgl/sdk/tests`.
 
-3. Make staleness visible instead of silent. `test-integration-main` already exists for this, so
-   the cheap addition is a check in `src/cli/steward-daily.ts` (and `guardian`) that reads the
-   running session image's revision — `KIT_COMMIT_SHA` or the image tag — and posts one MR-comment-
-   free line in the daily log when it is older than the deployed `KIT_COMMIT_SHA`. Today the daily
-   job reports `success` while the session runs five-day-old code, which is why this recurred
-   uncaught. Alternatively make `test-integration-main` non-optional on `publish-agents`, so a
-   failed publish fails the pipeline loudly; that is the simplest version and needs no new code.
+3. Make staleness visible instead of silent. A correction to the first draft of this item: making
+   `test-integration-main` non-optional does not do it. `.gitlab-ci.yml` already lists
+   `publish-agents` under that job's `needs` with `optional: true`; when a `needs` job *fails*, the
+   dependent job is *skipped* — a skip is not a louder signal than the red publish job that is
+   already there. The drift that goes unreported is the one the daily job creates: `steward-review`
+   reports `success` while the session it just started boots five-day-old code. So put the check
+   where that happens, in the daily dispatch (`src/cli/steward-daily.ts`, `src/cli/guardian-daily.ts`):
+   resolve `repo.slopkit.dev/agency-<role>:latest` before dispatching, and fail the job with one
+   readable line when it predates the current default-branch tip. Open decision (planner's call,
+   both are cheap): compare the `:latest` manifest against the immutable `:<CI_COMMIT_SHORT_SHA>`
+   tag, or read a revision baked into the image and compare against `KIT_COMMIT_SHA`. The acceptance
+   test is the same either way: a stale `:latest` makes the daily job fail loudly.
 
 **Priority:** P1. Everything merged since 2026-10-08 is unreachable until a publish completes.
 
@@ -147,10 +158,16 @@ schedule:
   allow_failure: true
 ```
 
-Then rerun it once now to apply `!22`. If a per-run wiki commit is unwanted, the alternative half
-of that task is still open: on a protected-branch push rejection, `commitAndPush`
-(`src/memory/repo.ts:124`) should push `HEAD:refs/heads/kit-memory/<role>/<ts>` and open an MR,
-so a daily page is never silently lost. Pick one; the schedule is the smaller change.
+Then rerun it once now to apply `!22`. Two details the task must respect: the job reads
+`GITLAB_TOKEN: $GITLAB_TOKEN` (the admin PAT) and `node scripts/ensure-agent-identities.ts` is
+idempotent, so a scheduled re-run is safe but must keep `allow_failure: true` — an identity hiccup
+must not fail the daily maintenance. `src/ci/integration-changes.test.ts` counts occurrences of the
+default-branch-non-schedule rule string, so keep the second rule verbatim.
+
+If a per-run wiki commit is unwanted, the alternative half of that task is still open: on a
+protected-branch push rejection, `commitAndPush` (`src/memory/repo.ts:124`) should push
+`HEAD:refs/heads/kit-memory/<role>/<ts>` and open an MR, so a daily page is never silently lost.
+Pick one; the schedule is the smaller change.
 
 **Priority:** P2. Blocks the steward's own wiki write path and leaves the group wiki with week-old
 role history.
@@ -174,11 +191,24 @@ zero notes forever.
 
 **Proposed change.** Add a one-shot backfill the relay runs at startup, guarded so it never
 double-dispatches: for each open MR in the configured projects that carries a dispatchable
-`kit::*` label set, has no `kit-*` note, and was last updated before the relay's deploy time, run
+`kit::*` label set, has no `kit-*` note, and was last updated before the relay's start time, run
 the existing `resolveDispatchRoles` path once. Reuse the preflight latch (`src/agent-ci/preflight.ts`)
 for the "already handled" test rather than a new store. Keep it behind an env flag
-(`KIT_BACKFILL_ON_START=1`) so it runs once and can be turned off. If a startup pass is judged too
-broad, a `kit:dispatch-backlog` manual job that shells the same function is acceptable.
+(`KIT_BACKFILL_ON_START=1`) so it runs once and can be turned off.
+
+Two implementation facts the task has to settle, both visible in the repo:
+
+- The relay has no project list. It is event-driven and derives `projectId` from each webhook
+  (`relay/server.ts`), so the backfill needs an explicit scope — `KIT_BACKFILL_PROJECTS`
+  (comma-separated paths or IDs, default empty = disabled) is the lean. Do not enumerate every
+  project the relay token can read.
+- The entry point is the startup hook at `relay/server.ts:1245`
+  (`createServer(createRelayHandler()).listen(port, …)`), which today only logs. Run the backfill
+  detached after `listen` resolves so a slow API pass never delays webhook serving, and log one
+  line per dispatched MR plus a total.
+
+If a startup pass is judged too broad, a `kit:dispatch-backlog` manual job that shells the same
+function is acceptable.
 
 **Priority:** P2. Ten merged-intent docs MRs are one label-click from a human each, and the
 documenter's work is invisible until they land.
@@ -202,18 +232,65 @@ documenter's work is invisible until they land.
 - Atharva Unde, "Stop Using `latest` Tags" — a mutable `latest` hides deployment drift and makes a
   stale roll-out indistinguishable from a fresh one. Basis for Item 1.3.
   https://www.atharvaunde.com/blogs/stop-using-docker-latest-tag
-- NixOS Wiki / NixOS Discourse on `min-free` and `max-free` — let Nix run its own GC during a build
-  instead of failing on a full store mid-unpack; the same class of failure seen in job `73482`.
+- NixOS Wiki / NixOS Discourse on `min-free` and `max-free` — let Nix run its own GC during a
+  build instead of failing on a full store mid-unpack; the same class of failure seen in job `73482`.
   https://nixos.wiki/wiki/Storage_optimization
   https://discourse.nixos.org/t/no-space-left-on-device-error-when-rebuilding-but-plenty-of-storage-available/43862
 - GitLab Docs, "Control how jobs run" and `needs` — independent jobs in one stage should not be
-  serialized behind an unrelated heavy one. Basis for the per-role publish split.
+  serialized behind an unrelated heavy one, and a failed `needs` job skips its dependents rather
+  than failing them. Basis for the per-role publish split and the Item 1.3 correction.
   https://docs.gitlab.com/ci/jobs/job_control/
 
 ## Delivery shape
 
 - Size: medium
 - Shape: epic + tasks (2) when this MR merges
-- Rationale: Item 1 is a CI/publish change plus an infra ask; Item 2 is a `.gitlab-ci.yml` rule and
-  one rerun; Item 3 touches the relay. They ship independently. If the human wants only the
-  unblock, Item 1 alone is a single task and the other two can wait.
+- Split: one epic, two tasks —
+  1. **A merged fix has to reach the runner.** Item 1 (per-role publish + disk headroom) and
+     Item 2 (the `kit:ensure-identities` schedule rule) in one task. Both are `.gitlab-ci.yml` plus
+     one script, both are the same bug class — a green default-branch pipeline that never applies
+     what merged — and Items 1 and 2 as separate MRs would edit the same file concurrently for a
+     five-line rule change. Item 1 is the P1 unblock, so the developer lands that half first and
+     the staleness check (Item 1.3) last.
+  2. **Relay startup backfill.** Item 3, a different subsystem (`relay/`, `src/relay/`) with its
+     own tests.
+- Rationale: Item 3 is genuinely independent and is not worth folding into a CI task; the runner
+  disk ask in Item 1 is a human/infra action, not a deliverable, so it does not get a task.
+
+## Acceptance criteria
+
+Item 1.
+
+- A role build that fails leaves the other roles' `:latest` and `:<sha>` tags pushed; the job exits
+  non-zero and names the failed roles.
+- `df` output on `/nix/store` is printed before publishing, and a store under the floor fails with
+  that message instead of a `cp: No space left on device` from a chromium test asset.
+- The chromium closure is built last, with a GC pass between roles.
+- The tester's failure cannot skip the lightweight roles' publish (loop or split job; either is
+  fine, but a single `--all` failure mode is not).
+- The daily dispatch fails loudly when `agency-<role>:latest` predates the default-branch tip; a
+  session booting stale code is no longer reported as `success`.
+- `npm test` passes with `src/ci/publish-agents.test.ts` updated to the new publish invocation;
+  `flake-checks` stays green if image inputs change.
+
+Item 2.
+
+- On the maintenance schedule (`KIT_PIPELINE_SOURCE == "schedule" && KIT_RUN_MAINTENANCE == "1"`)
+  `kit:ensure-identities` runs `when: always`; on a default-branch push it stays `manual`.
+- `allow_failure: true` is unchanged, and `src/ci/integration-changes.test.ts` still passes.
+- After one rerun, `GET /projects/345/members/all` shows `kit-steward` at 40 (Maintainer), and the
+  next steward daily page commits to `roles/steward/daily/<date>.md` on `main` with no new
+  `memory:` MR in `slopkit/kit-memory`.
+- Either the schedule rule or the push-to-`kit-memory/<role>/<ts>` MR fallback lands; a daily page
+  is never silently lost again.
+
+Item 3.
+
+- With `KIT_BACKFILL_ON_START=1`, one relay start dispatches exactly one session per open `kit::*`
+  MR that has no `kit-*` note and predates the relay's start time; a second start dispatches none.
+- The stranded docs MRs (`slopkit/agency` `!24`, `!25`, `!26`, `!16`, `!14`, `!13`, plus the
+  `group_365_bot` `!6`–`!10`) gain a `kit-*` note without a human label click.
+- With the flag unset, startup behaviour and API traffic are unchanged; existing relay tests pass.
+- Scope comes from `KIT_BACKFILL_PROJECTS`, not a scan of everything the relay token can see.
+- The pass runs after `listen` resolves and cannot delay webhook serving; failures log and do not
+  crash the relay.
