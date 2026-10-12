@@ -275,11 +275,151 @@ describe("collectTranscriptSummary", () => {
     expect(excerptsSql).toContain(
       "coalesce(r->>'delta', r->>'content', r->>'output') AS body",
     );
+    expect(excerptsSql).toContain("r->>'output'");
     // A jsonb arm would raise `COALESCE types text and jsonb cannot be matched`.
     expect(excerptsSql).not.toContain("'output'::text");
     for (const arm of excerptsSql.matchAll(/coalesce\(([^)]*)\)/g)) {
       expect(arm[1]).not.toContain("'::text'");
     }
+  });
+
+  it("threads excerpt rows onto the session as `type: body`", async () => {
+    // First coverage of the includeExcerpts branch: the excerpt query's rows
+    // must land on sessions[*].excerpts, not just be emitted.
+    const query = async (sql: string, params: unknown[]) => {
+      if (sql.includes("flue_agent_submissions")) {
+        return {
+          rows: [{
+            session_key: 'agent-session:["developer","kit-mr-9-developer"]',
+            status: "success",
+            total: 1,
+            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
+          }],
+        };
+      }
+      if (sql.includes("flue_conversation_streams")) {
+        return {
+          rows: [{
+            path: "agents/developer/kit-mr-9-developer",
+            batches: 1,
+            tool_calls: 0,
+            tool_errors: 0,
+          }],
+        };
+      }
+      expect(params).toEqual(["agents/developer/kit-mr-9-developer"]);
+      return {
+        rows: [
+          { path: "agents/developer/kit-mr-9-developer", type: "tool_outcome", body: "boom error" },
+          { path: "agents/developer/kit-mr-9-developer", type: "assistant_text_delta", body: "hi" },
+        ],
+      };
+    };
+    const out = await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: true,
+    });
+    expect(out.sessions[0].excerpts).toEqual([
+      "tool_outcome: boom error",
+      "assistant_text_delta: hi",
+    ]);
+  });
+
+  it("returns output-based excerpt bodies now that the arm is text", async () => {
+    // The old `r->'output'::text` arm raised at query time, so no excerpt row
+    // ever came back. A tool_outcome with only `output` must now render.
+    const query = async (sql: string) => {
+      if (sql.includes("flue_agent_submissions")) {
+        return {
+          rows: [{
+            session_key: 'agent-session:["developer","kit-mr-9-developer"]',
+            status: "success",
+            total: 1,
+            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
+          }],
+        };
+      }
+      if (sql.includes("flue_conversation_streams")) {
+        return {
+          rows: [{
+            path: "agents/developer/kit-mr-9-developer",
+            batches: 1,
+            tool_calls: 0,
+            tool_errors: 0,
+          }],
+        };
+      }
+      return {
+        rows: [{
+          path: "agents/developer/kit-mr-9-developer",
+          type: "tool_outcome",
+          body: "exit 1",
+        }],
+      };
+    };
+    const out = await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: true,
+    });
+    expect(out.sessions[0].excerpts).toContain("tool_outcome: exit 1");
+  });
+
+  it("leaves a \\u0000-free window unchanged", async () => {
+    // Happy path: no guard hits, so the aggregate reports the same rows it
+    // would without the guard.
+    const batches = [
+      { seq: 1, data: '[{"type":"assistant_tool_call","name":"Read"}]' },
+      { seq: 2, data: '[{"type":"tool_outcome","output":"boom error"}]' },
+    ];
+    const query = async (sql: string, params: unknown[]) => {
+      if (sql.includes("flue_agent_submissions")) {
+        return {
+          rows: [{
+            session_key: 'agent-session:["developer","kit-mr-9-developer"]',
+            status: "success",
+            total: 3,
+            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
+          }],
+        };
+      }
+      if (sql.includes("flue_conversation_streams")) {
+        const paths = params[2] as string[];
+        return {
+          rows: paths.map((path) => {
+            const records = batches.flatMap((b) =>
+              JSON.parse(b.data) as Array<{ type: string; output?: string }>
+            );
+            return {
+              path,
+              batches: batches.length,
+              tool_calls:
+                records.filter((r) => r.type === "assistant_tool_call").length,
+              tool_errors:
+                records.filter((r) =>
+                  r.type === "tool_outcome" &&
+                  (r.output ?? "").includes("error")
+                ).length,
+            };
+          }),
+        };
+      }
+      return { rows: [] };
+    };
+    const out = await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: false,
+    });
+    expect(out.error).toBe("");
+    expect(out.sessions[0]).toMatchObject({
+      path: "agents/developer/kit-mr-9-developer",
+      batches: 2,
+      toolCalls: 1,
+      toolErrors: 1,
+      submissions: 3,
+    });
   });
 
   it("drops \\u0000-bearing batches from both queries", async () => {
