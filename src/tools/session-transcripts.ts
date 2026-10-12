@@ -37,6 +37,7 @@ const AGG_SQL = `
          count(*) FILTER (WHERE r->>'type' = 'tool_outcome' AND coalesce(r->>'output','') ILIKE '%error%') AS tool_errors
   FROM flue_conversation_streams s
   LEFT JOIN flue_conversation_stream_batches b ON b.path = s.path
+    AND b.data NOT LIKE '%\\u0000%'
   LEFT JOIN LATERAL jsonb_array_elements(coalesce(b.data::jsonb, '[]'::jsonb)) r ON true
   WHERE s.path LIKE 'agents/%'
     AND ($1::text IS NULL OR s.path LIKE 'agents/' || $1 || '/%')
@@ -61,11 +62,12 @@ const SUBMISSIONS_SQL = `
 
 const EXCERPTS_SQL = `
   SELECT b.path, r->>'type' AS type,
-         coalesce(r->>'delta', r->>'content', r->'output'::text) AS body
+         coalesce(r->>'delta', r->>'content', r->>'output') AS body
   FROM flue_conversation_stream_batches b
   CROSS JOIN LATERAL jsonb_array_elements(b.data::jsonb) r
   WHERE b.path = $1
     AND r->>'type' IN ('assistant_text_delta', 'tool_outcome')
+    AND b.data NOT LIKE '%\\u0000%'
   ORDER BY b.seq DESC
   LIMIT 40
 `;
