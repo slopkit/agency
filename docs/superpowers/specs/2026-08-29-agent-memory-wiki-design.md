@@ -85,8 +85,26 @@ Mounted for every role:
 | `memory_search` | `scope` (`shared` \| `role` \| `both`), `query` | ripgrep over allowed trees |
 | `memory_list` | `scope`, `prefix?` | List markdown pages |
 
-Path rules: no `..`, no absolute paths, must stay under the scope prefix. Role scope always
-uses the running agent’s role directory.
+Path rules. `path` accepts two forms for the same file:
+
+- scope-relative — `notes.md`, `daily/2026-10-04.md`
+- root-carrying — `shared/index.md`, `roles/<role>/daily/2026-10-04.md`
+
+The second form is what `memory_list` and `memory_search` return: both walk from the repo root
+and emit `relative(repo.dir, abs)`, so a path handed straight back to `memory_read` /
+`memory_write` must resolve, not double-root to `roles/<role>/roles/<role>/…`. A path whose
+first segment is a known root is honored rather than re-prefixed; a path that only shares a
+prefix with a root (`special/foo.md`) stays relative to the requested scope. A bare scope root
+(`shared`, `roles/<role>`) maps to that scope’s `index.md`.
+
+Reachability. `shared` is readable and writable from either scope. Role directories are private:
+`role` scope reaches only the running agent’s directory (`roles/<running-role>/`), and `shared`
+scope reaches no role directory at all. A path naming another role’s directory is rejected with
+`Memory path escapes scope` instead of being read or written.
+
+Rejections. No `..`, no absolute paths, and no path outside the reachable roots. Invalid input
+(`..`, absolute, empty after normalization) throws `Invalid memory path`; a cross-scope or
+unknown-root join throws `Memory path escapes scope`.
 
 Timeline is **not** written through these tools (framework appends). Agents may
 `memory_read` `timeline.md`.
