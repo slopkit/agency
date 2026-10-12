@@ -90,21 +90,25 @@ Path rules. `path` accepts two forms for the same file:
 - scope-relative — `notes.md`, `daily/2026-10-04.md`
 - root-carrying — `shared/index.md`, `roles/<role>/daily/2026-10-04.md`
 
-The second form is what `memory_list` and `memory_search` return: both walk from the repo root
-and emit `relative(repo.dir, abs)`, so a path handed straight back to `memory_read` /
-`memory_write` must resolve, not double-root to `roles/<role>/roles/<role>/…`. A path whose
-first segment is a known root is honored rather than re-prefixed; a path that only shares a
-prefix with a root (`special/foo.md`) stays relative to the requested scope. A bare scope root
-(`shared`, `roles/<role>`) maps to that scope’s `index.md`.
+The second form is what `memory_list` and `memory_search` return: both emit repo-rooted paths
+(`relative(repo.dir, abs)`), so a path handed straight back to `memory_read` / `memory_write`
+must resolve, not double-root to `roles/<role>/roles/<role>/…`. A path whose first segment is a
+known root is honored rather than re-prefixed; a path that only shares a prefix with a root
+(`special/foo.md`) stays relative to the requested scope. A bare scope root (`shared`,
+`roles/<role>`) resolves to that scope’s `index.md` for both reads and writes — matched by exact
+string, so it holds whether or not `index.md` already exists.
 
 Reachability. `shared` is readable and writable from either scope. Role directories are private:
 `role` scope reaches only the running agent’s directory (`roles/<running-role>/`), and `shared`
 scope reaches no role directory at all. A path naming another role’s directory is rejected with
 `Memory path escapes scope` instead of being read or written.
 
-Rejections. No `..`, no absolute paths, and no path outside the reachable roots. Invalid input
-(`..`, absolute, empty after normalization) throws `Invalid memory path`; a cross-scope or
-unknown-root join throws `Memory path escapes scope`.
+Rejections. No `..` segments and no absolute paths. A *root-carrying* path is only accepted when
+it names a reachable root; a carried root outside the caller’s reach throws
+`Memory path escapes scope`, and everything else malformed (`..`, absolute, `/`) throws
+`Invalid memory path`. A path that merely shares a prefix with a root (`roles/shared/x.md` under
+`shared`, `roles/developer-notes/x.md` under `role`) is not a carried root at all and stays
+scope-relative, as Reachability describes.
 
 Timeline is **not** written through these tools (framework appends). Agents may
 `memory_read` `timeline.md`.
