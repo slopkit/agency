@@ -143,6 +143,21 @@ service throws). So the operator gets its own layer.
 - [ ] A session from the image runs OpenCode and answers a prompt (needs the sibling tool task for
       the tool surface; the chat path alone proves the runtime).
 
+## 6. SPEC and epic correction
+
+The human asked to keep this as a task here rather than split it off: the SPEC's M1 wording and the
+epic's service note on !38 contradict this lane and the sibling tool task, and the correction is
+tracked as this small item in the operator plan set, not as an !38 edit.
+
+- [ ] Update `.slopkit/specs/operator-agent/SPEC.md` M1: replace "Flue remains the agent module;
+      OpenCode is a tool the session can drive, not a second runtime" with "OpenCode is the operator's
+      runtime and work service; the operator's tools are shared between the Flue and OpenCode
+      harnesses."
+- [ ] Update the epic plan's service decision from "preferred: `services.opencode` beside
+      `services.flue`" to "`opencode` is the work service; no Flue service in the operator session".
+- [ ] Note on epic lane B: the operator is a `KitRole`, its tools reach OpenCode through the shared
+      core, and its ACL row is the operator's M1 list.
+
 ## Notes on files the scaffolder listed
 
 - `agents/avatars.nix` — add `operator` if the avatar URL is ready; the lane module reads
