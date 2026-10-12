@@ -296,39 +296,64 @@
             }
             ''
               set -euo pipefail
+              # Each assertion echoes on success so a failure names the check
+              # that failed and the file it read, instead of just exit code 1.
+              assert() {
+                local label="$1"; shift
+                if "$@"; then
+                  echo "ok: $label"
+                else
+                  echo "FAIL: $label" >&2
+                  echo "  args: $*" >&2
+                  exit 1
+                fi
+              }
+
               # Operator composes OpenCode + its own toolkit; developer does not
               # gain OpenCode from a shared layer. `compose` is the resolved list
               # (dependencies included), so this also proves no `flue` sneaks in
               # through a transitive compose.
-              jq -e '.compose | index("opencode")' "$operator/compose.json" >/dev/null
-              jq -e '.compose | index("operator-kit")' "$operator/compose.json" >/dev/null
-              jq -e '.compose | index("flue") | not' "$operator/compose.json" >/dev/null
-              jq -e '.compose | index("agency") | not' "$operator/compose.json" >/dev/null
-              jq -e '.compose | index("opencode") | not' "$developer/compose.json" >/dev/null
+              assert "operator composes opencode" \
+                jq -e '.compose | index("opencode")' "$operator/compose.json"
+              assert "operator composes operator-kit" \
+                jq -e '.compose | index("operator-kit")' "$operator/compose.json"
+              assert "operator does not compose flue" \
+                jq -e '.compose | index("flue") | not' "$operator/compose.json"
+              assert "operator does not compose agency" \
+                jq -e '.compose | index("agency") | not' "$operator/compose.json"
+              assert "developer does not compose opencode" \
+                jq -e '.compose | index("opencode") | not' "$developer/compose.json"
 
               # No Flue service on the operator; OpenCode's ACP block is the work
               # service. `services.json` omits `work` when it is null, so assert
               # presence on opencode and absence of the whole flue entry.
-              jq -e '.services | has("flue") | not' "$operator/services.json" >/dev/null
-              jq -e '.services.opencode.work.kind == "acp"' "$operator/services.json" >/dev/null
-
-              # Exactly one work service, and it is OpenCode's.
-              jq -e '[.services[] | select(.work)] | length == 1' "$operator/services.json" >/dev/null
-
-              # Service-mode harness comes from having a work service, not from Flue.
-              jq -e '.mode == "service"' "$operator/harness.json" >/dev/null
+              assert "operator has no flue service" \
+                jq -e '.services | has("flue") | not' "$operator/services.json"
+              assert "operator opencode service is acp work" \
+                jq -e '.services.opencode.work.kind == "acp"' "$operator/services.json"
+              assert "operator has exactly one work service" \
+                jq -e '[.services[] | select(.work)] | length == 1' "$operator/services.json"
+              assert "operator harness is service mode" \
+                jq -e '.mode == "service"' "$operator/harness.json"
 
               # No Flue module pointer anywhere in the operator root. `grep -r`
               # walks the root's regular files (the runtime `bin`/`lib` trees are
               # symlinks and are not followed), so this is the whole artifact.
-              ! grep -rq FLUE_AGENT_MODULE "$operatorRoot/"
+              if grep -rlq FLUE_AGENT_MODULE "$operatorRoot/"; then
+                echo "FAIL: operator root has FLUE_AGENT_MODULE" >&2
+                grep -rl FLUE_AGENT_MODULE "$operatorRoot/" >&2 || true
+                exit 1
+              fi
+              echo "ok: operator root has no FLUE_AGENT_MODULE"
+              assert "developer root has FLUE_AGENT_MODULE" \
+                grep -rlq FLUE_AGENT_MODULE "$developerRoot/"
 
               # Guard the shared layers: the developer lane keeps its Flue service.
-              jq -e '.services.flue.command == ["flue-agent-server"]' \
-                "$developer/services.json" >/dev/null
-              jq -e '.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/developer.ts")' \
-                "$developer/services.json" >/dev/null
-              grep -rq FLUE_AGENT_MODULE "$developerRoot/"
+              assert "developer keeps the flue service" \
+                jq -e '.services.flue.command == ["flue-agent-server"]' "$developer/services.json"
+              assert "developer flue service resolves its agent module" \
+                jq -e '.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/developer.ts")' \
+                "$developer/services.json"
               touch "$out"
             '';
           # The tools an agent shell is told to use must resolve in every role
