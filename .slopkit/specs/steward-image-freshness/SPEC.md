@@ -107,18 +107,40 @@ enough headroom to finish at all.
    Pass `${NIX_GC_OPTS[@]}` to the build. The `df` line is deliberate: the next failure prints the
    disk, not a copy error from `webgl/sdk/tests`.
 
-3. Make staleness visible instead of silent. A correction to the first draft of this item: making
-   `test-integration-main` non-optional does not do it. `.gitlab-ci.yml` already lists
-   `publish-agents` under that job's `needs` with `optional: true`; when a `needs` job *fails*, the
-   dependent job is *skipped* — a skip is not a louder signal than the red publish job that is
-   already there. The drift that goes unreported is the one the daily job creates: `steward-review`
-   reports `success` while the session it just started boots five-day-old code. So put the check
-   where that happens, in the daily dispatch (`src/cli/steward-daily.ts`, `src/cli/guardian-daily.ts`):
-   resolve `repo.slopkit.dev/agency-<role>:latest` before dispatching, and fail the job with one
-   readable line when it predates the current default-branch tip. Open decision (planner's call,
-   both are cheap): compare the `:latest` manifest against the immutable `:<CI_COMMIT_SHORT_SHA>`
-   tag, or read a revision baked into the image and compare against `KIT_COMMIT_SHA`. The acceptance
-   test is the same either way: a stale `:latest` makes the daily job fail loudly.
+3. Make the image's age visible **to the agent that is running in it**, instead of failing a job
+   somewhere. (Replaces an earlier draft of this item that made a daily job check staleness; a CI
+   check cannot see the drift that matters, and `test-integration-main` is the wrong lever anyway —
+   it already lists `publish-agents` under `needs` with `optional: true`, and a failing `needs` job
+   *skips* its dependent, so flipping `optional` only changes what happens when the publish job is
+   absent from the pipeline.)
+
+   Every agent session should carry, in its context, the revision it is actually running and whether
+   that revision is behind:
+   - `imageBuildDate` — when the image was built,
+   - `imageCommitSha` — the `slopkit/agency` commit baked into that image,
+   - `staleImage` — `true` when `main` has moved past `imageCommitSha`.
+
+   Two halves, and they land in different tasks because they touch different trees:
+   - **Bake it at publish** (Task 1): `scripts/ci-publish-agents.sh` has `CI_COMMIT_SHA` and can
+     stamp it, so the published image carries its own revision and build date as env. This is what
+     makes the value *true* rather than *assumed*.
+   - **Surface it at dispatch** (Task 2): the agency layer already maps context keys into session
+     env via `contextEnv` (`layers/agency/default.nix:45-50`), and the relay builds the agent's
+     context in `mrEvent`/`mrPayload` (`relay/dispatch.ts:147-180`). Add the three keys to both, so
+     the agent sees them in its prompt context and its env. Steward and guardian create paths
+     (`relay/dispatch.ts:274`, `src/cli/steward-daily.ts`, `src/cli/guardian-daily.ts`) carry the
+     same three keys — the daily runs are the ones that boot the stalest images.
+
+   Open decision (planner's call). Lean: compute `staleImage` in-session at agent start, comparing
+   the baked `imageCommitSha` against the current default-branch tip of `slopkit/agency` fetched over
+   the GitLab API with the session's own token. The alternative — computing it in the relay — is the
+   weaker fit: the relay knows the deployed tip but not the image's revision unless it queries
+   `repo.slopkit.dev` for the `:latest` manifest, and it cannot describe a session whose image
+   predates the relay. Define staleness as "the image revision is not the current tip of
+   `slopkit/agency`", not "the tip touched image inputs": it is a hint in the prompt, not a gate, and
+   `main`-tip drift is the honest reading of `!22`/`!23` sitting unpublished for two days. If the tip
+   moves without touching image inputs, a `staleImage: true` is a false positive the agent can ignore
+   — the reverse (a stale image reported as fresh) is the bug being fixed here.
 
 **Priority:** P1. Everything merged since 2026-10-08 is unreachable until a publish completes.
 
@@ -210,6 +232,26 @@ Two implementation facts the task has to settle, both visible in the repo:
 If a startup pass is judged too broad, a `kit:dispatch-backlog` manual job that shells the same
 function is acceptable.
 
+**Which of the two, and why.** The startup pass is the recommendation, for four reasons:
+
+- The failure is a *deploy-time* gap. The MRs were skipped because `!19` landed after they were
+  opened; the correct fix is for the acceptor to notice its own backlog the first time it runs with
+  the fix, which is exactly a startup pass. A manual job re-introduces the "someone must remember"
+  step that caused the ten stranded MRs, and the next relay deploy will not have a human attached.
+- Cost is one pass over a bounded list. Scope is explicit (`KIT_BACKFILL_PROJECTS`), and the preflight
+  latch means every subsequent start is a cheap no-op, so the flag is a one-way door opened once.
+- The blast radius is the same either way. Both options call the same `resolveDispatchRoles` path
+  against the same MRs; the only difference is who triggers it. A manual job is not safer, it is just
+  later.
+- The flag is the escape hatch. If a pass turns out to dispatch something unwanted, `KIT_BACKFILL_ON_START=0`
+  on the relay deployment (and a restart) stops it without a code revert, which a manual job does not
+  give you without deleting the job.
+
+What the manual job buys, and when it is the better call: the scope is visible in one place before it
+runs. If the human would rather see the dispatch list in a pipeline log and click once, the manual
+job is right; that is a one-time cost for a one-time backlog. The tasks may ship either, and the
+acceptance criteria below are written so either shape passes.
+
 **Priority:** P2. Ten merged-intent docs MRs are one label-click from a human each, and the
 documenter's work is invisible until they land.
 
@@ -246,16 +288,21 @@ documenter's work is invisible until they land.
 - Size: medium
 - Shape: epic + tasks (2) when this MR merges
 - Split: one epic, two tasks —
-  1. **A merged fix has to reach the runner.** Item 1 (per-role publish + disk headroom) and
-     Item 2 (the `kit:ensure-identities` schedule rule) in one task. Both are `.gitlab-ci.yml` plus
-     one script, both are the same bug class — a green default-branch pipeline that never applies
+  1. **A merged fix has to reach the runner.** Item 1.1/1.2 (per-role publish + disk headroom),
+     Item 1.3's publish half (stamp `imageBuildDate`/`imageCommitSha` into the published image), and
+     Item 2 (the `kit:ensure-identities` schedule rule). All of it is `.gitlab-ci.yml` plus one
+     script, all of it is the same bug class — a green default-branch pipeline that never applies
      what merged — and Items 1 and 2 as separate MRs would edit the same file concurrently for a
-     five-line rule change. Item 1 is the P1 unblock, so the developer lands that half first and
-     the staleness check (Item 1.3) last.
-  2. **Relay startup backfill.** Item 3, a different subsystem (`relay/`, `src/relay/`) with its
-     own tests.
-- Rationale: Item 3 is genuinely independent and is not worth folding into a CI task; the runner
-  disk ask in Item 1 is a human/infra action, not a deliverable, so it does not get a task.
+     five-line rule change. Item 1.1 is the P1 unblock, so the developer lands that first.
+  2. **Say what the session is running.** Item 1.3's dispatch half (the three keys in the session
+     context and env, for MR dispatches and for the steward/guardian daily runs) plus Item 3 (the
+     relay startup backfill). Both are `relay/` and `src/relay/` changes with their own tests, and
+     neither is worth a third MR against the same files.
+- Rationale: the human asked for Items 1 and 2 folded (done) and for staleness to reach the agent
+  instead of failing a job (done). The runner disk ask in Item 1 is a human/infra action, not a
+  deliverable, so it does not get a task. Two tasks is the floor: the CI tree and the relay tree do
+  not overlap, and Task 2 depends on Task 1 only for the env var names, which it can tolerate being
+  absent (`staleImage` omitted, not `false`).
 
 ## Acceptance criteria
 
@@ -268,8 +315,13 @@ Item 1.
 - The chromium closure is built last, with a GC pass between roles.
 - The tester's failure cannot skip the lightweight roles' publish (loop or split job; either is
   fine, but a single `--all` failure mode is not).
-- The daily dispatch fails loudly when `agency-<role>:latest` predates the default-branch tip; a
-  session booting stale code is no longer reported as `success`.
+- A published image reports its own build date and the `slopkit/agency` commit baked into it
+  (`KIT_IMAGE_BUILD_DATE`, `KIT_IMAGE_COMMIT_SHA` or the names Task 2 settles on) with no network
+  access at build time beyond what the publish already does.
+- A session started from that image sees all three keys — `imageBuildDate`, `imageCommitSha`,
+  `staleImage` — in its context and in its env, and `staleImage` is `true` after a merge that the
+  publish did not reach and `false` on the image built from the current tip.
+- The steward and guardian daily dispatches carry the same three keys.
 - `npm test` passes with `src/ci/publish-agents.test.ts` updated to the new publish invocation;
   `flake-checks` stays green if image inputs change.
 
@@ -286,11 +338,13 @@ Item 2.
 
 Item 3.
 
-- With `KIT_BACKFILL_ON_START=1`, one relay start dispatches exactly one session per open `kit::*`
-  MR that has no `kit-*` note and predates the relay's start time; a second start dispatches none.
+- With the backfill enabled (`KIT_BACKFILL_ON_START=1`, or the manual `kit:dispatch-backlog` job),
+  exactly one session is dispatched per open `kit::*` MR that has no `kit-*` note and predates the
+  pass; a second run dispatches none.
 - The stranded docs MRs (`slopkit/agency` `!24`, `!25`, `!26`, `!16`, `!14`, `!13`, plus the
   `group_365_bot` `!6`–`!10`) gain a `kit-*` note without a human label click.
-- With the flag unset, startup behaviour and API traffic are unchanged; existing relay tests pass.
+- With the feature disabled, startup behaviour and API traffic are unchanged; existing relay tests
+  pass.
 - Scope comes from `KIT_BACKFILL_PROJECTS`, not a scan of everything the relay token can see.
-- The pass runs after `listen` resolves and cannot delay webhook serving; failures log and do not
-  crash the relay.
+- On the startup path the pass runs after `listen` resolves and cannot delay webhook serving;
+  failures log and do not crash the relay.
