@@ -71,10 +71,10 @@ describe("resolveMemoryPath", () => {
     ).toBe("shared/special/foo.md");
   });
 
-  it("resolves a cross-scope path to the root it names", () => {
+  it("reads a shared path under either scope", () => {
     // A `scope: "both"` memory_search returns shared/... and roles/<role>/...
-    // hits together, and memory_read takes one scope. The path has to describe
-    // its own scope, so a carried root wins over the requested one.
+    // hits together, and memory_read takes one scope. Shared is readable from
+    // both scopes, so a carried `shared/` root wins over the requested one.
     for (const scope of ["role", "shared"] as const) {
       expect(
         resolveMemoryPath({
@@ -87,10 +87,49 @@ describe("resolveMemoryPath", () => {
         resolveMemoryPath({
           scope,
           role: "developer",
-          path: "roles/documenter/docs-inventory.md",
+          path: "shared",
         }),
-      ).toBe("roles/documenter/docs-inventory.md");
+      ).toBe("shared/index.md");
     }
+  });
+
+  it("rejects another role's directory", () => {
+    // Role directories are private ("roles/<running-role>/ only"). Letting a
+    // carried root through unchecked would grant cross-role read *and write*,
+    // so a foreign role root is an escape, not a hint.
+    for (const scope of ["role", "shared"] as const) {
+      expect(() =>
+        resolveMemoryPath({
+          scope,
+          role: "developer",
+          path: "roles/guardian/daily/2026-10-12.md",
+        })
+      ).toThrow(/escape/i);
+      expect(() =>
+        resolveMemoryPath({
+          scope,
+          role: "developer",
+          path: "roles/steward/index.md",
+        })
+      ).toThrow(/escape/i);
+    }
+    // Under `shared` even the caller's own role directory is unreachable:
+    // memory_list / memory_search never emit a roles/ path for that scope.
+    expect(() =>
+      resolveMemoryPath({
+        scope: "shared",
+        role: "developer",
+        path: "roles/developer/notes.md",
+      })
+    ).toThrow(/escape/i);
+    // Same-scope cross-role under `role`: the caller may reach only its own.
+    expect(() =>
+      resolveMemoryPath({
+        scope: "role",
+        role: "developer",
+        path: "roles/documenter/docs-inventory.md",
+      })
+    ).toThrow(/escape/i);
   });
 
   it("does not strip a root that is not a known scope", () => {
@@ -110,6 +149,23 @@ describe("resolveMemoryPath", () => {
         path: "roles/developer-notes/x.md",
       }),
     ).toBe("roles/developer/roles/developer-notes/x.md");
+  });
+
+  it("normalizes dot segments", () => {
+    expect(
+      resolveMemoryPath({
+        scope: "role",
+        role: "developer",
+        path: "./index.md",
+      }),
+    ).toBe("roles/developer/index.md");
+    expect(
+      resolveMemoryPath({
+        scope: "role",
+        role: "developer",
+        path: "shared/./notes.md",
+      }),
+    ).toBe("shared/notes.md");
   });
 
   it("rejects absolute, parent, and escaping paths", () => {

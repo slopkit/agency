@@ -61,9 +61,10 @@ Add to the `resolveMemoryPath` describe:
 - Bare scope root: `{scope:"shared", path:"shared"}` → `shared/index.md`.
 - Escape cases still throw: `../x.md`, `/etc/passwd`.
 - Boundary: in scope `shared`, `special/foo.md` → `shared/special/foo.md` (not stripped).
-- Cross-scope: a carried root wins. `{scope:"role", path:"shared/notes.md"}` → `shared/notes.md` and
-  `{scope:"shared", path:"roles/documenter/x.md"}` → `roles/documenter/x.md`, so a `scope: "both"`
-  search hit reads back under either scope.
+- Shared-cross-scope: `{scope:"role", path:"shared/notes.md"}` → `shared/notes.md` under either scope, so a
+  `scope: "both"` search's `shared/...` hit reads back.
+- Role privacy: `roles/<other>/...` throws `Memory path escapes scope` from any scope, and `shared` scope
+  cannot reach any `roles/...` path at all. `role` scope reaches only `roles/<running-role>/`.
 
 ## 3. Round-trip test (`src/memory/store.test.ts`)
 
@@ -97,10 +98,13 @@ passes a full path (`grep resolveMemoryPath|scopeRoot` shows `store.ts` read/wri
 ## Acceptance
 
 - [ ] `memory_read` succeeds for every path `memory_list` returns, in `role` and `shared`, asserted by a round-trip test.
-- [ ] `memory_read` succeeds for every path `memory_search` returns, including `scope: "both"` hits — a
-      carried root (`shared/...`, `roles/<role>/...`) resolves to the file it names, not the requested scope.
-      (Superseded the original AC2 "`roles/shared/x.md` cross-scope join must still throw": the spec chose
-      tolerant input, and a path carrying a real, known root is not an escape. Reviewer's C3.)
+- [ ] `memory_read` succeeds for every path `memory_search` returns: a `shared/...` hit from a
+      `scope: "both"` search reads under either scope, and an own-role `roles/<role>/...` hit reads under
+      `role`. (Superseded the original AC2 "`roles/shared/x.md` cross-scope join must still throw": the spec
+      chose tolerant input for shared, so a `shared/`-carrying path is not an escape. Reviewer's C3.)
+- [ ] Role directories stay private: `roles/<other-role>/...` is rejected from every scope, and `shared`
+      scope reaches no `roles/...` path. `role` scope reaches only its own directory — the approved design's
+      "`role` → `roles/<running-role>/` only" (reviewer's C4).
 - [ ] Path escape / `..` / absolute inputs are still rejected.
 - [ ] `npm run check:types`, `npm test`, `npm run lint` pass.
 
@@ -108,9 +112,13 @@ passes a full path (`grep resolveMemoryPath|scopeRoot` shows `store.ts` read/wri
 
 Stale pre-fix write artefacts in the live wiki — `roles/scaffolder/roles/scaffolder/...`,
 `roles/planner/planner/...`, `roles/documenter/documenter/...`. They are *data*, not code: the resolver
-now returns the doubled path unchanged, so `memory_write` would faithfully recreate it rather than
+returns the doubled path unchanged, so `memory_write` would faithfully recreate it rather than
 repair it. Nothing can rewrite them today (no tool writes outside `memory_write`); they need a one-off
 cleanup, and the scaffolder one holds a real refinement note, so it must be moved, not deleted.
+
+The role-privacy rule makes one of them surface differently: `scope: "shared"` + `roles/<role>/...` now
+throws `Memory path escapes scope` instead of silently reading another role's notes. That is the better
+failure, and it makes the stale files visible rather than re-homed.
 
 ## Verify
 

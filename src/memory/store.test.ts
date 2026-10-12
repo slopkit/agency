@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import type { MemoryScope } from "./paths.ts";
 import {
   memoryList,
   memoryRead,
@@ -60,7 +61,7 @@ describe("memory store", () => {
     }
   });
 
-  it("reads a scope-both search hit with either scope argument", async () => {
+  it("reads every scope-both search hit with a scope that can reach it", async () => {
     const repo = await fixture();
     const hits = await memorySearch(repo, {
       scope: "both",
@@ -73,15 +74,31 @@ describe("memory store", () => {
       "shared/index.md",
       "roles/developer/notes.md",
     ]);
-    // memory_read takes a single scope, but the returned paths are already
-    // repo-rooted, so both open the file each hit names.
-    for (const scope of ["role", "shared"] as const) {
-      for (const hit of hits) {
-        await expect(
-          memoryRead(repo, { scope, role: "developer", path: hit.path }),
-        ).resolves.toBe(await readFile(join(repo.dir, hit.path), "utf8"));
-      }
+    // A `both` search mixes both roots. `shared/...` is readable from either
+    // scope; `roles/<own>/...` needs `role`. Both paths are repo-rooted, so the
+    // caller reads back exactly what was listed, without translation.
+    const readable: Array<[MemoryScope, string]> = [
+      ["role", "shared/index.md"],
+      ["shared", "shared/index.md"],
+      ["role", "roles/developer/notes.md"],
+    ];
+    for (const [scope, path] of readable) {
+      await expect(
+        memoryRead(repo, {
+          scope,
+          role: "developer",
+          path: hits.find((h) => h.path === path)?.path ?? path,
+        }),
+      ).resolves.toBe(await readFile(join(repo.dir, path), "utf8"));
     }
+    // `shared` scope cannot reach a role directory — that is the privacy rule.
+    await expect(
+      memoryRead(repo, {
+        scope: "shared",
+        role: "developer",
+        path: "roles/developer/notes.md",
+      }),
+    ).rejects.toThrow(/escape/i);
   });
 
   it("resolves the repo-rooted and scope-relative forms to the same body", async () => {
