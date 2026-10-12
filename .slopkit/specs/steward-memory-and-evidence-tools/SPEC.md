@@ -3,7 +3,33 @@
 Daily steward review of 2026-10-12. Window reviewed: 2026-10-05 to 2026-10-12, plus every open
 `kit::*` MR in the `slopkit` group. Items are ordered by impact.
 
-Already filed, so not repeated here. The 2026-10-11 spec
+## Delivery shape
+
+- Size: medium
+- Shape: epic+tasks
+- Rationale: two independent subsystems (the `kit-memory` path contract, and the
+  `session_transcripts` SQL + steward prompt); each ships and tests on its own, and the whole set is
+  too big for a single tiny task.
+
+## Acceptance
+
+- `memory_read` succeeds for every path `memory_list` returns (round-trip), for `role` and `shared`
+  scopes. A test asserts the round-trip so it cannot regress.
+- `session_transcripts` with `includeExcerpts: true` returns rows instead of raising `COALESCE types
+  text and jsonb cannot be matched`.
+- `session_transcripts` returns aggregates for a window that contains at least one `\u0000`-bearing
+  batch, instead of raising `unsupported Unicode escape sequence`.
+- The steward's first probe reads the most recent `daily/*.md` that exists, and the daily entry
+  appends a dated link to `roles/steward/index.md`.
+- `npm run check:types`, `npm test`, and `npm run lint` pass on `main`.
+
+## Out of scope
+
+- Retrying steward dispatch (`src/cli/steward-daily.ts`). Today's dispatch worked; the red `main`
+  pipeline was a Gitaly `503` in the `wait` job, not a dispatch failure (see open questions).
+- Any new tool or secret. All four items are edits to existing files.
+
+## Already filed, so not repeated here. The 2026-10-11 spec
 (`.slopkit/specs/steward-image-freshness/SPEC.md`, MR `!28`) covers stale published images. That
 looks fixed: `publish-agents` is green on `main` (pipeline 15473 `success` on 2026-10-10, and the
 last `publish` success on `main` ran 2026-10-11T19:31). `!28` is still `status::draft` for a human
