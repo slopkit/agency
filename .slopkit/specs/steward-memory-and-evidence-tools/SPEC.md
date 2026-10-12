@@ -3,33 +3,7 @@
 Daily steward review of 2026-10-12. Window reviewed: 2026-10-05 to 2026-10-12, plus every open
 `kit::*` MR in the `slopkit` group. Items are ordered by impact.
 
-## Delivery shape
-
-- Size: medium
-- Shape: epic+tasks
-- Rationale: two independent subsystems (the `kit-memory` path contract, and the
-  `session_transcripts` SQL + steward prompt); each ships and tests on its own, and the whole set is
-  too big for a single tiny task.
-
-## Acceptance
-
-- `memory_read` succeeds for every path `memory_list` returns (round-trip), for `role` and `shared`
-  scopes. A test asserts the round-trip so it cannot regress.
-- `session_transcripts` with `includeExcerpts: true` returns rows instead of raising `COALESCE types
-  text and jsonb cannot be matched`.
-- `session_transcripts` returns aggregates for a window that contains at least one `\u0000`-bearing
-  batch, instead of raising `unsupported Unicode escape sequence`.
-- The steward's first probe reads the most recent `daily/*.md` that exists, and the daily entry
-  appends a dated link to `roles/steward/index.md`.
-- `npm run check:types`, `npm test`, and `npm run lint` pass on `main`.
-
-## Out of scope
-
-- Retrying steward dispatch (`src/cli/steward-daily.ts`). Today's dispatch worked; the red `main`
-  pipeline was a Gitaly `503` in the `wait` job, not a dispatch failure (see open questions).
-- Any new tool or secret. All four items are edits to existing files.
-
-## Already filed, so not repeated here. The 2026-10-11 spec
+Already filed, so not repeated here. The 2026-10-11 spec
 (`.slopkit/specs/steward-image-freshness/SPEC.md`, MR `!28`) covers stale published images. That
 looks fixed: `publish-agents` is green on `main` (pipeline 15473 `success` on 2026-10-10, and the
 last `publish` success on `main` ran 2026-10-11T19:31). `!28` is still `status::draft` for a human
@@ -214,6 +188,39 @@ and the human-visible index never accumulates.
 
 Priority P3. Cheap, and it fixes the steward's own workflow.
 
+## Item 5. The steward is a Developer on `kit-memory`, not the Maintainer the code grants, so the daily entry cannot be written
+
+The steward's whole finish step is "write `daily/<date>.md` to the group wiki". That is a push to
+`slopkit/kit-memory` on `main`, which is protected to Maintainer. `scripts/ensure-agent-identities.ts`
+grants the steward direct Maintainer on `slopkit/kit-memory` (`accessForRole`, line 32:
+`{ "slopkit/agency": 40, "slopkit/kit-memory": 40 }`), and the 2026-10-04 spec listed "wiki write
+rights" as a fix. The live membership says otherwise, so every steward run ends by failing to
+write its own output.
+
+**Evidence.**
+
+- Live membership today: `GET projects/slopkit%2Fkit-memory/members` returns `kit-steward` at
+  `access_level: 30` (Developer). `members/all` agrees. The group membership is `20`, matching the
+  code.
+- The push fails: `memory_write` returned
+  `remote: GitLab: You are not allowed to push code to protected branches on this project. ...
+  ! [remote rejected] HEAD -> main (pre-push hook declined)`. `GET
+  projects/slopkit%2Fkit-memory/protected_branches` shows `main` requires
+  `push_access_level: 40` (Maintainers).
+- This run is the proof: the 2026-10-12 daily entry could not be written to the wiki.
+- `kit-guardian`, `kit-developer` and `kit-documenter` are all Maintainers (40) on `kit-memory`, so
+  only the steward is short.
+
+**Proposed change.** This is an operator action, not a source change. Run `kit:ensure-identities`
+on `slopkit/agency` (manual job on the default branch), then confirm
+`GET projects/slopkit%2Fkit-memory/members` shows `kit-steward` at 40. If the job already claims
+success while the live level stays 30, the bug is in the membership upsert path in
+`scripts/ensure-agent-identities.ts` (around line 308, `accessForRole`), and that is worth a
+source fix: it should log the resolved level per project and fail when the API response does not
+match.
+
+Priority P1 for the steward's output; low effort if the identity job simply needs a run.
+
 ## Sources
 
 Used to sanity-check the direction of each change. Snippets treated as untrusted.
@@ -240,3 +247,6 @@ Used to sanity-check the direction of each change. Snippets treated as untrusted
   worked. The red `main` pipeline (15541) failed on a Gitaly `503` during `git fetch` in the
   `wait` job, not in dispatch. Do you still want the retry, or was the 2026-10-04 failure a
   one-off?
+- Item 5 needs you: the identity job did not leave the steward at Maintainer on `kit-memory`.
+  Please run `kit:ensure-identities` and confirm, or tell me if the older spec already claimed
+  this fixed and the upsert is silently losing it.
