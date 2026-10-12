@@ -7,31 +7,89 @@ spec: steward-memory-and-evidence-tools
 source_mr_iid: 30
 split_from_mr_iid: 30
 ---
-**What to build:** `memory_read` succeeds for every path `memory_list` and `memory_search` return, in `role` and `shared` scopes. Let `resolveMemoryPath` accept a path that already carries the scope root (`roles/<role>/x.md`, `shared/x.md`) as well as the scope-relative `x.md`, while keeping the escape/`..` rejection. Add a round-trip test asserting every path `memoryList` returns is readable by `memoryRead`, for `role` and `shared`.
+Parent epic: `memory-path-round-trip` (MR !30). SPEC: `.slopkit/specs/steward-memory-and-evidence-tools/SPEC.md`, Item 1.
 
-**Parent epic:** `.slopkit/plans/epics/memory-path-round-trip/plan.md` (merged, MR !30).
-**Source:** `.slopkit/specs/steward-memory-and-evidence-tools/SPEC.md`, Item 1.
+**Outcome:** `memory_read` succeeds for any path `memory_list` or `memory_search` returns — repo-rooted
+(`roles/<role>/x.md`, `shared/x.md`) or scope-relative (`x.md`) — in the `role` and `shared` scopes, and
+escape inputs are still rejected. Read-after-list stops producing
+`.kit-memory/roles/<role>/roles/<role>/...` and `ENOENT`.
 
-## Problem
+**Files:** `src/memory/paths.ts`, `src/memory/paths.test.ts`, `src/memory/store.test.ts`.
 
-`memory_list` / `memory_search` walk from the repo root and return repo-rooted paths
-(`roles/steward/daily/2026-10-04.md`, `shared/index.md`). `memory_read` / `memory_write` treat
-`path` as scope-relative and prepend the scope root again, so read-after-list yields
-`.kit-memory/roles/steward/roles/steward/...` and `ENOENT`. Reproduced in six roles.
+## 1. Accept both forms in `resolveMemoryPath` (`src/memory/paths.ts:10-27`)
 
-## Approach
+Single change point. `memory_read`, `memory_write`, `memory_list` and `memory_search` all route through
+`resolveMemoryPath` or `scopeRoot`, so no caller changes: `memory_read`/`memory_write` pass `opts`
+straight in, and `memoryList`/`memorySearch` keep emitting repo-rooted paths (out of scope to change).
 
-- `src/memory/paths.ts` — `resolveMemoryPath` accepts both the repo-rooted form and the
-  scope-relative form; keep the leading-slash and `..` checks and the scope-escape guard.
-- `src/memory/store.ts` / `src/memory/store.test.ts` — round-trip test: for each scope, across a
-  non-empty tree, every path `memoryList` returns is readable by `memoryRead`.
-- Add `resolveMemoryPath` cases for both forms and the escape cases in `src/memory/paths.test.ts`.
+Strip the scope root before validating, then re-prefix:
 
-## Out of scope
+```ts
+const root = scopeRoot(opts.scope, opts.role);
+let rel = (opts.path ?? "index.md").replace(/\\/g, "/").replace(/^\/+/, "");
+// memory_list / memory_search return repo-rooted paths that already carry the
+// scope root; treat them the same as the scope-relative form so read-after-list
+// does not double-root to roles/<role>/roles/<role>/... and ENOENT.
+if (rel === root) rel = "index.md";
+else if (rel.startsWith(`${root}/`)) rel = rel.slice(root.length + 1);
+if (!rel || opts.path?.startsWith("/") || rel.split("/").includes("..")) {
+  throw new Error(`Invalid memory path: ${opts.path ?? ""}`);
+}
+const full = `${root}/${rel}`.replace(/\/+/g, "/");
+if (!full.startsWith(`${root}/`)) {
+  throw new Error(`Memory path escapes scope: ${opts.path}`);
+}
+return full;
+```
 
-- Changing what `memory_list` / `memory_search` emit — that is the spec's open question, pending a
-  human call.
-- The steward prompt / skill edits — those are the sibling task.
+Notes:
+- Keep both existing error messages (`Invalid memory path` for absolute/`..`/empty, `Memory path escapes
+  scope` for a cross-scope join) so `paths.test.ts` regexes (`/absolute|escape|invalid/i`) keep passing.
+- `rel === root` (the bare scope root, e.g. `path: "shared"`) maps to `index.md`. No caller passes it
+  today; an unsupported path should give a useful result, not a silent miss.
+- The order matters: `add/foo.md` in `shared` does **not** start with `shared/`, so it stays relative —
+  only an exact `scopeRoot` prefix is stripped. `special/foo.md` never strips `shared/` either.
+- Absolute paths are rejected before the strip (`opts.path?.startsWith("/")` checks the raw input), so
+  `/etc/passwd` still throws. The `..` checks run on the post-strip `rel` and again on `full`.
+
+## 2. Unit cases (`src/memory/paths.test.ts`)
+
+Add to the `resolveMemoryPath` describe:
+- Repo-rooted form equals the scope-relative form: `{scope:"role", role:"planner", path:"roles/planner/notes/foo.md"}`
+  and `{path:"notes/foo.md"}` both → `roles/planner/notes/foo.md`; `{scope:"shared", path:"shared/index.md"}`
+  → `shared/index.md`.
+- Bare scope root: `{scope:"shared", path:"shared"}` → `shared/index.md`.
+- Escape cases still throw: `shared`/`roles/shared/x.md` (cross-scope join), `../x.md`, `/etc/passwd`.
+- Boundary: in scope `shared`, `special/foo.md` → `shared/special/foo.md` (not stripped).
+
+## 3. Round-trip test (`src/memory/store.test.ts`)
+
+The fixture already writes `shared/index.md`, `roles/developer/index.md`, `roles/developer/notes.md`.
+Add one case per scope:
+
+```ts
+it("reads back every path memoryList returns", async () => {
+  const repo = await fixture();
+  for (const scope of ["role", "shared"] as const) {
+    const listed = await memoryList(repo, { scope, role: "developer" });
+    expect(listed.length).toBeGreaterThan(0);
+    for (const p of listed) {
+      await expect(
+        memoryRead(repo, { scope, role: "developer", path: p }),
+      ).resolves.toBeTruthy();
+    }
+    await expect(memoryRead(repo, { scope, role: "developer", path: "index.md" })).resolves.toBeTruthy();
+  }
+});
+```
+
+Also assert the round-trip of the scope-relative form, so both contractual directions are pinned:
+`memoryRead(repo, { scope: "role", role: "developer", path: "notes.md" })` and
+`{ path: "roles/developer/notes.md" }` return the same body.
+
+Risks: none load-bearing. The only behaviour change is that a path which already begins with the scope
+root is no longer double-rooted — nothing currently relies on the doubled path, and no other call site
+passes a full path (`grep resolveMemoryPath|scopeRoot` shows `store.ts` read/write/list/search only).
 
 ## Acceptance
 
@@ -42,4 +100,6 @@ split_from_mr_iid: 30
 ## Verify
 
 - Unit tests for both accepted forms and the escape cases.
-- Manual check of one real `memory_list` output fed straight into `memory_read`.
+- Manual check: feed one real `memory_list` output straight into `memory_read`.
+- Follow-up check outside this MR: the trailing `memory_search` hits (`path` from ripgrep) feed
+  `memory_read` unchanged too.
