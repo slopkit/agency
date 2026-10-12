@@ -9,123 +9,120 @@ split_from_mr_iid: 38
 ---
 Parent epic: `operator-role` (MR !38). SPEC: `.slopkit/specs/operator-agent/SPEC.md`, M1 (source MR !36).
 
-**Outcome:** `agents/agency-operator/` exists with the `opencode` layer composed onto `role.nix`'s
-`unslop` + `agency` (+ `devenv` + `gitlab`), the root flake exposes the operator package/check with
-no special-casing, and `publish-agents` publishes `repo.slopkit.dev/agency-operator:latest`.
+**Human decision (2026-10-12, MR note):** Flue must not run in the operator session. OpenCode is
+the session runtime, not a tool the operator drives. This overturns the epic plan's "Flue stays the
+agent module" note on !38 and the SPEC's M1 wording; the epic/SPEC must be corrected in the same
+pass, not just this task.
+
+**Outcome:** `agents/agency-operator/` composes `opencode` so the session runs OpenCode's ACP as its
+work service, with no `flue-agent-server` process; the root flake exposes the operator package/check
+with no special-casing; `publish-agents` publishes `repo.slopkit.dev/agency-operator:latest`.
 
 **Files:** `agents/agency-operator/flake.nix` (new), `agents/agency-operator/default.nix` (new),
-`flake.nix` (root). `agents/role-outputs.nix` and `scripts/ci-publish-agents.sh` need no change
-(verified below).
+`flake.nix` (root). `agents/role-outputs.nix` and `scripts/ci-publish-agents.sh` need no change.
 
-## 1. Lane files
+## 1. What the runtime actually does with two services (verified, not guessed)
+
+Traced in the pinned `slopkit/rig` (`modules/agent/lib.nix`, `materialize.nix`,
+`runtime-rs/…/session_services.rs`, `harness_runner.rs`):
+
+- `collectServices` keeps exactly one work service: `lastWork` = the last service with `work` in
+  resolved compose order, and it sets `work = null` on all others. `resolveCompose` emits
+  dependencies before the layer that declares them, and the module system concatenates the two
+  `agent.compose` lists, so the operator's effective order ends `… flue … agency … opencode devenv
+  gitlab`. **OpenCode is last, so OpenCode's ACP block already wins and `services.flue.work` is
+  stripped — with no override needed.** My first draft had this backwards; the human's note settles
+  it in the direction the runtime picks by default.
+- `harness.json` `{ mode = "service" }` is written by `materialize.nix` whenever *any* composed
+  service has `work`. It is not Flue-specific. An OpenCode-only session needs no Flue harness.
+- `harness_runner` then reads `services.json`, finds the ACP work service, `connect_acp_work`s to
+  it, and posts the prompt there. The ACP client is registered only for the work service.
+- Stripping `work` does **not** stop a service. `services.flue` still runs as a sidecar with the
+  flue layer's `ready` probe, and `start_session_services` rolls back **every** service (including
+  OpenCode) if any one fails its ready probe or exits. So leaving `services.flue` in place is both a
+  pointless Flue process and a startup failure mode for the whole session.
+
+## 2. The blocker: `agency` forces `flue`, and compose cannot drop a service
+
+`role.nix` composes `unslop` + `agency`. The `agency` layer (`layers/agency/default.nix`) declares
+`compose = [ layers.flue layers.git ]`, injects `services.flue.env.FLUE_DB_MODULE`, and installs
+`@slopkit/agency` with `--omit=peer`, so `@flue/cli`, `@flue/runtime`, `@flue/postgres` and `nodejs`
+resolve from `/lib/node_modules`, supplied **only** by the `flue` layer. Every `@slopkit/agency`
+tool and agent imports `@flue/runtime` (`defineTool`, `useSkill`).
+
+There is no supported way to compose a layer for its packages but drop its `services` block:
+`mergeService` overrides fields, and a service whose `command` resolves to null throws. So "Flue
+does not run" and "the shared `agency` layer loads" pull against each other. Two ways out:
+
+- **A. OpenCode-native operator tools (no Flue at all).** Give the operator its own lane module
+  that does not compose `flue` and does not depend on `@slopkit/agency`'s Flue tools. Tools become
+  OpenCode tools (`agent.tools` → generated `opencode.json`), and any repo access the operator needs
+  is a plain Node/glab script, not `defineTool`. This is the only reading that truly means "no Flue
+  here," and it moves the operator's tool surface out of `src/tools/` — a real change to the epic's
+  lane B and the SPEC, not a Nix tweak.
+- **B. Keep `flue` composed for its packages, accept that it declares a service.** Not acceptable
+  as-is: the flue service still starts and still risks the rollback in §1. Suppressing it cleanly
+  needs a rig-side affordance (compose a layer's packages without its services, or
+  `services.<name>.enable = false`), which does not exist today. Asking rig for it is the honest
+  path if A is too large for this milestone.
+
+The repo's own preference is to import kit layers from `slopkit/rig` rather than vendor them, so a
+local "flue packages minus its service" module is not the answer — that would copy rig internals.
+
+**This is the one open decision.** Everything else in the task is independent of it.
+
+## 3. Lane files (independent of the §2 decision)
 
 - `agents/agency-operator/flake.nix` (new) — copy `agents/agency-developer/flake.nix`: inputs
-  `nixpkgs`, `kit`; `role = "operator"`; one-line `description`; `extraLayerModules`:
-  ```nix
-  {
-    inherit (kit.layers) opencode;
-    gitlab = kit.layers.gitlab;
-    devenv = import ../../layers/devenv/default.nix;
-  }
-  ```
-  `devenv` is repo-local; `opencode` and `gitlab` come from `kit.layers`. This is the only place a
-  role declares its layers — `role-outputs.nix` merges `extraLayerModules` over its base map
-  (`base flue git unslop agency`), so no `role-outputs.nix` edit is needed.
+  `nixpkgs`, `kit`; `role = "operator"`; one-line `description`; `extraLayerModules` with
+  `inherit (kit.layers) opencode;` (`gitlab`, `devenv` as the other roles do). `role-outputs.nix`
+  merges `extraLayerModules` over its base map, so no edit there.
+- `agents/agency-operator/default.nix` (new) — **do not** use the shared `role.nix` unchanged if §2
+  chooses A, because `role.nix` composes `agency` (hence `flue`). A's module composes
+  `opencode` + `devenv` + `gitlab` + `unslop` and sets `agent.name = "agency-operator"` itself.
+  If the decision is B-plus-a-rig-ask, keep `role.nix` and drop nothing, awaiting the rig change.
+- Keep the directory name `agency-operator`; the workspace catalog and `rig publish` key on the
+  agent card name. No `src/agent/opencode.ts`.
+- No `services.flue.work` override, and no `agent.services.flue` at all under A.
 
-- `agents/agency-operator/default.nix` (new) — `imports` `../role.nix` with
-  `role = "operator"`, then `agent.compose = [ layers.opencode layers.devenv layers.gitlab ];`
-  plus the Flue-work override from §3.
+## 4. Root flake wiring
 
-- Keep `agent.name = "agency-${role}"` (from `role.nix`). The directory **must** stay
-  `agency-operator`; the workspace catalog and `rig publish` key on the agent card name.
-- A one-line comment at the `services.flue.work` override recording the §3 decision.
-- No `src/agent/opencode.ts`. Flue stays the agent module; OpenCode is composed as a layer the
-  same way the tester composes `agent-browser`.
+- `flake.nix` — add `operator = "Agency operator: chat-driven multi-repo orchestrator.";` to `roles`.
+  That alone yields `packages.agents-agency-operator{,-root}`, the `catalogAgents` entry, and the
+  published image.
+- Adding `opencode` to the root `layerModules` map is optional. The operator image gets the layer
+  from its own `extraLayerModules`; the root map only buys a `layers-opencode-root` package and a
+  `rig.layers` catalog entry.
+- New check `agency-operator-opencode`: `opencode`, `devenv`, `gitlab` in `operator/compose.json`;
+  `opencode` absent from `developer/compose.json`; `services.flue` **absent** from
+  `operator/services.json` (this is the assertion that pins the human's decision); and
+  `services.opencode` present with `work.kind == "acp"`. Under decision B the last two assertions
+  invert, and the check's comment must say the rig affordance is still pending.
 
-## 2. Root flake wiring
-
-- `flake.nix` — add `operator = "Agency operator: chat-driven multi-repo orchestrator.";` to the
-  `roles` attrset. That is all that is required: it yields
-  `packages.agents-agency-operator{,-root}`, the `catalogAgents` entry, and the `publish-agents`
-  image, with no branching.
-- **Optional, not required:** adding `opencode = kit.layers.opencode;` to the root `layerModules`
-  map only produces a `layers-opencode-root` package and a `rig.layers` catalog entry. The operator
-  image gets `opencode` from its own `extraLayerModules` either way. Add it only if a layer-root
-  package is wanted; skip otherwise. (The scaffolder's claim that `opencode` is absent from root
-  `layerModules` is true, but it is harmless — the agent flake supplies its own.)
-- New `checks` entry `agency-operator-opencode` (assert against `compose.json` / `services.json`
-  like the existing checks): `opencode`, `devenv`, `gitlab` in `operator/compose.json`; `opencode`
-  absent from `developer/compose.json`; and the two Flue assertions from §3.
-- `agents/role-outputs.nix`, `scripts/ci-publish-agents.sh` — no change.
-
-## 3. The OpenCode service question — settled from the runtime source, not guessed
-
-`layers.opencode` (pinned `slopkit/rig`) declares `services.opencode` **with a `work` block**:
-`work.kind = "acp"`, `ready = { tcp = "127.0.0.1:4096"; timeoutMs = 60000; }`. `services.flue`
-declares `work = { kind = "http"; url = "…/v1/prompt"; replay = true; }`. These are the only two
-work services any layer declares today, so the operator is the first agent with two.
-
-The materializer (`slopkit/rig`, `modules/agent/lib.nix`, `collectServices`) resolves this
-deterministically: it computes `lastWork` = the **last work-service in resolved compose order**,
-then sets `work = null` on every other service. `resolveCompose` emits dependencies before the
-layer that declares them, and the module system concatenates the two `agent.compose` lists, so the
-effective order ends `… flue … agency … opencode devenv gitlab`. **`opencode` is last, so with a
-naive compose its ACP block wins and `services.flue.work` is stripped** — the session would post
-prompts to OpenCode's ACP loop, not Flue. That contradicts the spec ("Flue remains the agent
-module; OpenCode is a tool").
-
-There is no way to drop a composed layer's service: `mergeService` overrides fields but a service
-whose `command` resolves to null throws. So the decision is:
-
-- **Chosen: keep Flue as the work service and compose OpenCode for its CLI/config/plugin.** In the
-  operator's agent overlay set
-  ```nix
-  agent.services.flue.work = { kind = "http"; url = "http://127.0.0.1:3583/v1/prompt"; replay = true; };
-  ```
-  Agent-level overlay is folded last and non-null `work` wins, so `lastWork = flue`; OpenCode's
-  `work` is stripped while `services.opencode` still runs *without* a work role (its
-  `ready.tcp` probe still applies). Mirror the exact url/`replay` from the pinned `layers/flue`;
-  if the pin changes that url the check below catches a drift indirectly, so also assert the
-  composed `services.json` shows `services.flue.work.kind == "http"`.
-- **Fallback, only if the sidecar proves hostile in a live session:** stop composing the `opencode`
-  layer and instead compose only its packages/config (e.g. a thin local module that takes
-  `pkgs.opencode` + the generated `~/.config/opencode`). This drops `services.opencode` entirely.
-  This is the single renegotiation point and it changes nothing else in the epic.
-
-DeepSeek is already `models.default` in `layers/agency/default.nix`; no model override.
-
-### Sidecar risk to record (do not paper over)
-
-When `services.opencode` keeps its `ready.tcp` probe, `start_session_services` waits on it during
-startup; if the ACP process exits or never binds within 60s, the whole start **rolls back and the
-operator session fails to start even though Flue is healthy**. `services.opencode` also gets an
-ephemeral-port rebind at start (the declared `4096` is not a fixed contract), so anything reading
-`4096` is reading a stale field. If this bites in practice, take the fallback above. Note it in the
-check's comment so a future reader knows why the override exists.
-
-## 4. Acceptance
+## 5. Acceptance
 
 - [ ] `nix build --no-link --print-out-paths --inputs-from . '.#checks.x86_64-linux.agency-operator-opencode'` passes.
 - [ ] `nix build --no-link --print-out-paths '.#packages.x86_64-linux.agents-agency-operator'` and
       `…-root` both evaluate.
-- [ ] Operator `compose.json` contains `opencode`, `devenv`, `gitlab`; developer `compose.json`
-      does not gain `opencode`.
-- [ ] Operator `services.json` has `services.opencode` present and
-      `services.flue.work.kind == "http"` with `FLUE_AGENT_MODULE` still ending
-      `/src/agents/operator.ts`.
-- [ ] `publish-agents` publishes `repo.slopkit.dev/agency-operator:latest` with no
+- [ ] Operator `compose.json` has `opencode`, `devenv`, `gitlab`; developer does not gain `opencode`.
+- [ ] Operator `services.json` has no `services.flue`, and `services.opencode` is the work service.
+- [ ] A session started from the image runs OpenCode's ACP and answers a prompt (needs the §2
+      decision plus lane B's `src/agents/operator.ts` / OpenCode tool surface).
+- [ ] `publish-agents` publishes `repo.slopkit.dev/agency-operator:latest`, no
       `scripts/ci-publish-agents.sh` edit.
 
 ## Notes on files the scaffolder listed
 
 - `agents/avatars.nix` — optional here. `role.nix` reads `avatars.${role} or ""`, so a missing
-  `operator` entry yields an empty avatar, not a failure. The avatar URL is the TS lane's concern
-  (`src/agents/identities.ts` + `scripts/fetch-agent-avatars.ts`); add the `avatars.nix` line in
-  whichever lane lands the avatar, not necessarily this one.
+  entry gives an empty avatar, not a failure. If §2 chooses A and this task stops using `role.nix`,
+  the avatar line and the `agent.name`/description move into the operator module.
+- `agents/role-outputs.nix` — no change unless A drops `role.nix` and needs a different outputs
+  shape; prefer keeping `role-outputs.nix` and only replacing the module it imports.
+- `agents/avatars.nix` / `flake.nix` root input — no new `kit` input needed; `opencode` is already
+  in `kit.layers`.
 
 ## Sequencing note
 
-The operator image only *runs* once the TypeScript lane (task `operator-role-and-acl`) provides
-`src/agents/operator.ts`, because `role.nix` resolves `FLUE_AGENT_MODULE` under `src/agents/`.
-Land this task and the TS task on the same branch, or land the TS task first — do not
-publish-and-run this alone.
+The image only runs correctly once the operator's runtime surface exists (`src/agents/operator.ts`
+under B, or the OpenCode tool config under A). Land this task and the TS lane on the same branch, or
+land the TS lane first. Do not publish-and-run this alone.
