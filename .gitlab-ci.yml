@@ -119,10 +119,11 @@ test-node:
       changes: *code_changes
 
 # Flake checks are otherwise unrun: `publish-agents` (dry-run on MRs) builds
-# agency-developer only, and nothing builds a steward root. These two checks
-# prove every role root still resolves the tools the shipped docs call, and
-# that the steward root — the one that also composes `layers.gitlab` — still
-# builds. Without this a dropped package only shows up in a live session.
+# agency-developer only, and nothing builds a steward root. These checks prove
+# every role root still resolves the tools the shipped docs call, that the
+# steward root — the one that also composes `layers.gitlab` — still builds, and
+# that the operator lane runs OpenCode with no Flue. Without this a dropped
+# package or a shared-layer regression only shows up in a live session.
 flake-checks:
   extends: .test_node
   stage: test
@@ -130,7 +131,8 @@ flake-checks:
     - |
       nix build --no-link --print-out-paths --inputs-from . \
         '.#checks.x86_64-linux.agency-session-tools' \
-        '.#checks.x86_64-linux.agency-steward-layers'
+        '.#checks.x86_64-linux.agency-steward-layers' \
+        '.#checks.x86_64-linux.agency-operator-opencode'
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: &flake_check_paths

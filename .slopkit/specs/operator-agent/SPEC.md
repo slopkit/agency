@@ -93,10 +93,13 @@ needed, `scripts/ci-publish-agents.sh` picks the new role up from the directory 
   session root, the same way the tester composes `chromium`/`agent-browser`. This repo does not
   vendor an OpenCode harness and must not revive `src/agent/opencode.ts`. The planner confirms the
   layer name against `slopkit/rig` and adds it to `extraLayerModules` in
-  `agents/agency-operator/flake.nix`. Flue remains the agent module; OpenCode is a tool the
-  session can drive, not a second runtime.
-- Layer compose: `devenv`, `gitlab`, and the OpenCode layer, on top of `role.nix`'s
-  `unslop` + `agency`. DeepSeek is already the default model; no override.
+  `agents/agency-operator/flake.nix`. OpenCode is the operator's runtime and work
+  service; the operator's tools are shared between the Flue and OpenCode harnesses
+  (see the module below).
+- Layer compose: `devenv`, `gitlab`, `opencode`, and the operator's own toolkit
+  layer, on top of `unslop`. The operator composes **no** `flue` layer and runs no
+  `flue-agent-server`; `layers/agency` cannot be reused because it composes `flue`.
+  DeepSeek is already the default model; no override.
 - New session name helper `agencyOperatorSessionName(conversationId)` in
   `src/runtime/session.ts`, prefix `agency-operator-`.
 
