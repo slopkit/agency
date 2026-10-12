@@ -238,6 +238,142 @@ describe("collectTranscriptSummary", () => {
     expect(aggSql).toContain("count(DISTINCT b.seq) AS batches");
     expect(aggSql).not.toContain("count(b.seq) AS batches");
   });
+
+  it("emits text-typed coalesce arms in the excerpts query", async () => {
+    const calls: string[] = [];
+    const query = async (sql: string) => {
+      calls.push(sql);
+      if (sql.includes("flue_agent_submissions")) {
+        return {
+          rows: [{
+            session_key: 'agent-session:["developer","kit-mr-9-developer"]',
+            status: "success",
+            total: 1,
+            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
+          }],
+        };
+      }
+      if (sql.includes("flue_conversation_streams")) {
+        return {
+          rows: [{
+            path: "agents/developer/kit-mr-9-developer",
+            batches: 1,
+            tool_calls: 0,
+            tool_errors: 0,
+          }],
+        };
+      }
+      return { rows: [] };
+    };
+    await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: true,
+    });
+    const excerptsSql =
+      calls.find((sql) => sql.includes("AS body")) ?? "";
+    expect(excerptsSql).toContain(
+      "coalesce(r->>'delta', r->>'content', r->>'output') AS body",
+    );
+    // A jsonb arm would raise `COALESCE types text and jsonb cannot be matched`.
+    expect(excerptsSql).not.toContain("'output'::text");
+    for (const arm of excerptsSql.matchAll(/coalesce\(([^)]*)\)/g)) {
+      expect(arm[1]).not.toContain("'::text'");
+    }
+  });
+
+  it("drops \\u0000-bearing batches from both queries", async () => {
+    const calls: string[] = [];
+    const query = async (sql: string) => {
+      calls.push(sql);
+      if (sql.includes("flue_agent_submissions")) {
+        return {
+          rows: [{
+            session_key: 'agent-session:["developer","kit-mr-9-developer"]',
+            status: "success",
+            total: 1,
+            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
+          }],
+        };
+      }
+      if (sql.includes("flue_conversation_streams")) {
+        return {
+          rows: [{
+            path: "agents/developer/kit-mr-9-developer",
+            batches: 2,
+            tool_calls: 1,
+            tool_errors: 0,
+          }],
+        };
+      }
+      return { rows: [] };
+    };
+    await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: true,
+    });
+    const aggSql =
+      calls.find((sql) => sql.includes("flue_conversation_streams")) ?? "";
+    const excerptsSql = calls.find((sql) => sql.includes("AS body")) ?? "";
+    const guard = "b.data NOT LIKE '%\\u0000%'";
+    expect(aggSql).toContain(guard);
+    expect(excerptsSql).toContain(guard);
+  });
+
+  it("keeps the session's other batches when one carries \\u0000", async () => {
+    // The guard drops the poisoned batch at the join; the remaining batches
+    // still aggregate instead of the window erroring out.
+    const batches = [
+      { seq: 1, data: '[{"type":"tool_outcome","output":"boom"}]' },
+      { seq: 2, data: '[{"type":"tool_outcome","output":"\\u0000"}]' },
+    ];
+    const query = async (sql: string, params: unknown[]) => {
+      if (sql.includes("flue_agent_submissions")) {
+        return {
+          rows: [{
+            session_key: 'agent-session:["developer","kit-mr-9-developer"]',
+            status: "success",
+            total: 1,
+            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
+          }],
+        };
+      }
+      if (sql.includes("flue_conversation_streams")) {
+        const paths = params[2] as string[];
+        return {
+          rows: paths.map((path) => {
+            const clean = batches.filter((b) => !b.data.includes("\\u0000"));
+            const records = clean.flatMap((b) =>
+              JSON.parse(b.data) as Array<{ type: string; output: string }>
+            );
+            return {
+              path,
+              batches: clean.length,
+              tool_calls:
+                records.filter((r) => r.type === "assistant_tool_call").length,
+              tool_errors:
+                records.filter((r) =>
+                  r.type === "tool_outcome" && r.output.includes("error")
+                ).length,
+            };
+          }),
+        };
+      }
+      return { rows: [] };
+    };
+    const out = await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: false,
+    });
+    expect(out.error).toBe("");
+    expect(out.sessions[0]).toMatchObject({
+      path: "agents/developer/kit-mr-9-developer",
+      batches: 1,
+      toolCalls: 0,
+    });
+  });
 });
 
 describe("createSessionTranscriptsTool", () => {
