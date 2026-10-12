@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -47,13 +47,40 @@ describe("memory store", () => {
       const listed = await memoryList(repo, { scope, role: "developer" });
       expect(listed.length).toBeGreaterThan(0);
       for (const p of listed) {
+        // Assert against the file on disk, not just "the resolver returned
+        // something": a double-rooted path would still resolve and then ENOENT.
+        const expected = await readFile(join(repo.dir, p), "utf8");
         await expect(
           memoryRead(repo, { scope, role: "developer", path: p }),
-        ).resolves.toBeTruthy();
+        ).resolves.toBe(expected);
       }
       await expect(
         memoryRead(repo, { scope, role: "developer", path: "index.md" }),
-      ).resolves.toBeTruthy();
+      ).resolves.toBe(await readFile(join(repo.dir, listed[0]), "utf8"));
+    }
+  });
+
+  it("reads a scope-both search hit with either scope argument", async () => {
+    const repo = await fixture();
+    const hits = await memorySearch(repo, {
+      scope: "both",
+      role: "developer",
+      query: "shared",
+      runRg: async () =>
+        "shared/index.md:1:# shared\nroles/developer/notes.md:1:alpha beta",
+    });
+    expect(hits.map((h) => h.path)).toEqual([
+      "shared/index.md",
+      "roles/developer/notes.md",
+    ]);
+    // memory_read takes a single scope, but the returned paths are already
+    // repo-rooted, so both open the file each hit names.
+    for (const scope of ["role", "shared"] as const) {
+      for (const hit of hits) {
+        await expect(
+          memoryRead(repo, { scope, role: "developer", path: hit.path }),
+        ).resolves.toBe(await readFile(join(repo.dir, hit.path), "utf8"));
+      }
     }
   });
 

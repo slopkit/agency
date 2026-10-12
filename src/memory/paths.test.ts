@@ -69,18 +69,33 @@ describe("resolveMemoryPath", () => {
         path: "special/foo.md",
       }),
     ).toBe("shared/special/foo.md");
-    expect(
-      resolveMemoryPath({
-        scope: "role",
-        role: "developer",
-        path: "roles/developer-notes/x.md",
-      }),
-    ).toBe("roles/developer/roles/developer-notes/x.md");
   });
 
-  it("does not strip another scope's root (it stays inside scope)", () => {
-    // `roles/shared/x.md` is not `shared/...`, so it is a relative name inside
-    // `shared`; the join cannot escape, and it must not be rejected.
+  it("resolves a cross-scope path to the root it names", () => {
+    // A `scope: "both"` memory_search returns shared/... and roles/<role>/...
+    // hits together, and memory_read takes one scope. The path has to describe
+    // its own scope, so a carried root wins over the requested one.
+    for (const scope of ["role", "shared"] as const) {
+      expect(
+        resolveMemoryPath({
+          scope,
+          role: "developer",
+          path: "shared/notes.md",
+        }),
+      ).toBe("shared/notes.md");
+      expect(
+        resolveMemoryPath({
+          scope,
+          role: "developer",
+          path: "roles/documenter/docs-inventory.md",
+        }),
+      ).toBe("roles/documenter/docs-inventory.md");
+    }
+  });
+
+  it("does not strip a root that is not a known scope", () => {
+    // `roles/shared` is not `shared` and not a real role, so this is a relative
+    // name inside the requested scope; `roles/developer-notes` likewise.
     expect(
       resolveMemoryPath({
         scope: "shared",
@@ -88,6 +103,13 @@ describe("resolveMemoryPath", () => {
         path: "roles/shared/x.md",
       }),
     ).toBe("shared/roles/shared/x.md");
+    expect(
+      resolveMemoryPath({
+        scope: "role",
+        role: "developer",
+        path: "roles/developer-notes/x.md",
+      }),
+    ).toBe("roles/developer/roles/developer-notes/x.md");
   });
 
   it("rejects absolute, parent, and escaping paths", () => {
