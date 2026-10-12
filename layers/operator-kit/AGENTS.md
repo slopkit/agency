@@ -11,7 +11,3 @@ projects from one session.
 - `GITLAB_HOST` defaults to `gitlab.techtailors.net`. Your token is `KIT_TOKEN_OPERATOR`.
 - Your GitLab authority is the token, not a state machine: you may set any status
   on any MR, but say so in a note when you do it on another agent's behalf.
-
-Your agency tools (`mr_comment`, `mr_set_status`, `git_push_branch`, `memory_*`,
-…) are provided by the operator kit layer and reach you as OpenCode tools. Until
-that tool surface lands, you can read and reason but cannot write to GitLab.

@@ -127,7 +127,6 @@
           steward = self.packages.${system}.agents-agency-steward;
           guardian = self.packages.${system}.agents-agency-guardian;
           operator = self.packages.${system}.agents-agency-operator;
-          operatorRoot = self.packages.${system}.agents-agency-operator-root;
           developerRoot = self.packages.${system}.agents-agency-developer-root;
           stewardRoot = self.packages.${system}.agents-agency-steward-root;
         in
@@ -289,7 +288,11 @@
           # the work service, should fail here rather than in a live session.
           agency-operator-opencode = pkgs.runCommand "check-agency-operator-opencode"
             {
-              inherit operator operatorRoot developerRoot;
+              inherit operator;
+              # `-root` is the session root the runtime boots; realizing it here
+              # is what makes "operator root builds" a real CI guarantee rather
+              # than an eval-only claim.
+              operatorRoot = self.packages.${system}.agents-agency-operator-root;
               # Developer still composes Flue; the operator must not.
               developer = self.packages.${system}.agents-agency-developer;
               nativeBuildInputs = [ pkgs.jq ];
@@ -336,17 +339,41 @@
               assert "operator harness is service mode" \
                 jq -e '.mode == "service"' "$operator/harness.json"
 
-              # No Flue module pointer anywhere in the operator root. `grep -r`
-              # walks the root's regular files (the runtime `bin`/`lib` trees are
-              # symlinks and are not followed), so this is the whole artifact.
-              if grep -rlq FLUE_AGENT_MODULE "$operatorRoot/"; then
-                echo "FAIL: operator root has FLUE_AGENT_MODULE" >&2
-                grep -rl FLUE_AGENT_MODULE "$operatorRoot/" >&2 || true
+              # No Flue wiring on the operator. Assert against named artifacts
+              # rather than a recursive tree grep — a future operator-kit doc
+              # that merely mentions `FLUE_AGENT_MODULE` must not fail a correct
+              # image. The service map already has no `flue` entry (asserted
+              # above); here the secretspec's `extends` chain and the scope files.
+              if grep -q 'secrets/flue\.secretspec\.toml' "$operator/secretspec.toml"; then
+                echo "FAIL: operator secretspec extends the flue layer" >&2
+                cat "$operator/secretspec.toml" >&2
                 exit 1
               fi
-              echo "ok: operator root has no FLUE_AGENT_MODULE"
-              assert "developer root has FLUE_AGENT_MODULE" \
-                grep -rlq FLUE_AGENT_MODULE "$developerRoot/"
+              echo "ok: operator secretspec extends no flue layer"
+              # The per-layer scopes: no flue scope file, and no Flue secret in
+              # the operator-kit scope (`FLUE_DATABASE_URL` lived in
+              # `layers/agency`, which this lane replaces).
+              assert "operator has no flue secret scope" \
+                test ! -e "$operator/secrets/flue.secretspec.toml"
+              [ -f "$operator/secrets/operator-kit.secretspec.toml" ] || {
+                echo "FAIL: operator-kit secret scope missing" >&2
+                ls -la "$operator/secrets" >&2 || true
+                exit 1
+              }
+              if grep -qE "FLUE_DATABASE_URL|FLUE_MODEL" \
+                "$operator/secrets/operator-kit.secretspec.toml"; then
+                echo "FAIL: Flue secret in the operator-kit scope" >&2
+                exit 1
+              fi
+              echo "ok: operator-kit scope has no Flue secret"
+              # Positive control: the developer lane keeps its Flue wiring, so a
+              # shared-layer regression that strips Flue from everyone fails
+              # here. `FLUE_AGENT_MODULE` lives in the materialized tree's
+              # `services.json` (`$developer`), not in the session root
+              # (`$developerRoot` is `bin`/`lib` symlinks and runtime files) —
+              # assert on the artifact, as the operator assertions do.
+              assert "developer services carry FLUE_AGENT_MODULE" \
+                grep -q FLUE_AGENT_MODULE "$developer/services.json"
 
               # Guard the shared layers: the developer lane keeps its Flue service.
               assert "developer keeps the flue service" \

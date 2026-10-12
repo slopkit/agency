@@ -96,15 +96,19 @@ service throws). So the operator gets its own layer.
   { layers, ... }:
   let avatars = import ../avatars.nix;
   in {
+    # Dotted option names (`agent.compose`), not `agent = { … }` — a role module
+    # passed directly as `agentModules` must not define `agent.agent`.
     agent.name = "agency-operator";
     agent.description = "Agency operator: chat-driven multi-repo orchestrator.";
     agent.avatar = avatars.operator or "";
+    # `operator-kit` is last so its `GITLAB_HOST` default wins over
+    # `layers.gitlab`'s: `secretspecExtends` follows resolved compose order.
     agent.compose = [
       layers.unslop
-      layers.operator-kit
       layers.gitlab
       layers.opencode
       layers.devenv
+      layers.operator-kit
     ];
   }
   ```
@@ -180,15 +184,44 @@ Implemented in `agents/agency-operator/{flake,default}.nix`, `layers/operator-ki
   plan's "optional" note and would have failed: `catalogAgents` (`flake.nix`) evaluates every role's
   `default.nix` against the root `layerModules`, so `layers.opencode` must resolve there or the whole
   root flake fails to evaluate. Plan and epic corrected.
+- **Role modules must use dotted `agent.*` option names.** My first pass wrote
+  `agent = { name = …; compose = …; }`, which defines the non-existent option `agent.agent`; CI's
+  check caught it. `role.nix`'s nested form works only because it is consumed through `imports`.
 - **Compose order puts `operator-kit` last** so its `GITLAB_HOST` default (`gitlab.techtailors.net`)
   wins over `layers.gitlab`'s `gitlab.com`: `secretspecExtends` follows resolved compose order, and
-  `gitlab` would otherwise override `operator-kit`.
+  `gitlab` would otherwise override `operator-kit`. Plan updated to match the code.
 - **The check was added to the `flake-checks` CI job.** A check that no job builds is not a check;
   the job previously ran only `agency-session-tools` and `agency-steward-layers`.
-- **Verification gap — CI must confirm.** This sandbox has no nix evaluator (`devenv shell` fails with
-  `the group 'nixbld' specified in 'build-users-group' does not exist`), so the acceptance builds were
-  **not** run locally. Verified by source review against pinned `slopkit/rig@8e8d34f` instead: agent
-  option names (`modules/agent/options.nix`), layer option names (`modules/agent/layer.nix`),
-  `resolveCompose` producing the resolved list in `compose.json`, `services.json` omitting null
-  `work` (`modules/agent/materialize.nix`), and `layers/opencode` declaring the only work service. CI's
-  `flake-checks` + `publish-agents` dry-run are the first real execution.
+- **The "no Flue" assertion reads artifacts, not the tree.** A recursive `grep FLUE_AGENT_MODULE` over
+  the root matches any doc that merely *mentions* the variable, so the check asserts `services.json` /
+  `compose.json` / `harness.json` via jq plus the secretspec `extends` chain and the `operator-kit`
+  scope. (`skills/flue/SKILL.md` is absent from the operator root anyway: the lane composes no `flue`.)
+
+### Deferred, called out rather than absorbed
+
+- **Operator session state has no Flue DB.** Dropping `flue` also drops `FLUE_DB_MODULE` and the
+  Postgres session store the other roles use. Where operator conversation state lives is an M2
+  question (`agencyOperatorSessionName`); "no Flue" must not read as "DB state for free".
+- **The published image has no avatar.** `agents/avatars.nix` has no `operator` key yet, so
+  `avatars.operator or ""` yields a blank avatar. The Micah pin is lane B's
+  (`src/agents/identities.ts` + `scripts/fetch-agent-avatars.ts`).
+- **`opencode` compiling `.opencode/tools/*.ts`.** `layers/opencode` copies the plugin's
+  `node_modules` into `.opencode/node_modules` and relies on OpenCode's loader to resolve
+  `@opencode-ai/plugin` imports in the generated tool files. The sibling tool task should confirm
+  whether a `bun install`/`npm install` step is needed in the tools dir at session init (the shape
+  `slopkit/rig`'s own `scripts/run-deepwriter.sh` uses) rather than discover it live.
+
+### Verification
+
+This sandbox has no nix evaluator (`devenv shell` fails with `the group 'nixbld' specified in
+'build-users-group' does not exist`), so the acceptance builds were **not** run locally. Verified by
+source review against pinned `slopkit/rig@8e8d34f` (agent and layer option names, `resolveCompose`
+landing the resolved list in `compose.json`, `services.json` omitting null `work`, `layers/opencode`
+declaring the only work service), plus the check's jq/shell assertions run against simulated
+materialized artifacts — including negative cases (Flue reappears in compose, `opencode` missing, a
+second work service, a Flue secret in the `operator-kit` scope, Flue in the `extends` chain).
+
+CI is the executing gate. Pipeline #15604 built every operator derivation
+(`kit-agent-agency-operator{,-root,-packages,-init-home}`) and failed only on this MR's own check,
+which is how the `agent.agent` bug was found — `publish-agents`' MR dry-run builds
+`agency-developer` only, so nothing else would have evaluated this module.
