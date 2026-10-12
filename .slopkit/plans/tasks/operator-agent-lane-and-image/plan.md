@@ -117,10 +117,10 @@ service throws). So the operator gets its own layer.
 
 - `flake.nix` — add `operator = "Agency operator: chat-driven multi-repo orchestrator.";` to `roles`.
   That yields `packages.agents-agency-operator{,-root}`, the `catalogAgents` entry, and the image.
-- Add `operator-kit = import ./layers/operator-kit/default.nix;` to the root `layerModules` map so a
-  `layers-operator-kit-root` package and catalog entry exist.
-- Adding `opencode` to the root `layerModules` map is optional; the operator image gets it from its
-  own `extraLayerModules`.
+- Add `operator-kit = import ./layers/operator-kit/default.nix;` and `opencode` to the root
+  `layerModules` map, so a `layers-operator-kit-root` package and catalog entry exist. `opencode` is
+  **required**, not optional: `catalogAgents` evaluates every role's `default.nix` against the root
+  `layerModules`, so `layers.opencode` must resolve there or the whole root flake fails to evaluate.
 - New check `agency-operator-opencode` (assert against `compose.json` / `services.json`):
   - `opencode`, `operator-kit` in `operator/compose.json`; `opencode` absent in `developer/compose.json`.
   - `services.flue` **absent** from `operator/services.json`; `services.opencode.work.kind == "acp"`.
@@ -171,3 +171,24 @@ tracked as this small item in the operator plan set, not as an !38 edit.
 This lane produces a runnable OpenCode operator with no agency tools until the sibling task lands.
 The identity/ACL work (epic lane B) must also land for the operator's `KitRole` to exist. Do not
 describe the image as feature-complete before those land.
+
+## Implementation notes (developer, 2026-10-12)
+
+Implemented in `agents/agency-operator/{flake,default}.nix`, `layers/operator-kit/{flake.nix,default.nix,AGENTS.md}`, root `flake.nix`, and `.gitlab-ci.yml`.
+
+- **`opencode` in the root `layerModules` map is required, not optional.** My first pass followed the
+  plan's "optional" note and would have failed: `catalogAgents` (`flake.nix`) evaluates every role's
+  `default.nix` against the root `layerModules`, so `layers.opencode` must resolve there or the whole
+  root flake fails to evaluate. Plan and epic corrected.
+- **Compose order puts `operator-kit` last** so its `GITLAB_HOST` default (`gitlab.techtailors.net`)
+  wins over `layers.gitlab`'s `gitlab.com`: `secretspecExtends` follows resolved compose order, and
+  `gitlab` would otherwise override `operator-kit`.
+- **The check was added to the `flake-checks` CI job.** A check that no job builds is not a check;
+  the job previously ran only `agency-session-tools` and `agency-steward-layers`.
+- **Verification gap — CI must confirm.** This sandbox has no nix evaluator (`devenv shell` fails with
+  `the group 'nixbld' specified in 'build-users-group' does not exist`), so the acceptance builds were
+  **not** run locally. Verified by source review against pinned `slopkit/rig@8e8d34f` instead: agent
+  option names (`modules/agent/options.nix`), layer option names (`modules/agent/layer.nix`),
+  `resolveCompose` producing the resolved list in `compose.json`, `services.json` omitting null
+  `work` (`modules/agent/materialize.nix`), and `layers/opencode` declaring the only work service. CI's
+  `flake-checks` + `publish-agents` dry-run are the first real execution.

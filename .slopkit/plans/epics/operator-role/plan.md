@@ -30,10 +30,11 @@ The spec and the draft plan already settled the hard calls. They are repeated on
 
 ## The OpenCode service question (settle before task A is written)
 
-The layer declares `services.opencode` unconditionally in `compose`. Two outcomes are possible and the developer must confirm which, rather than discover it live:
+The layer declares `services.opencode` unconditionally in `compose`. **Settled (2026-10-12, MR !42 notes):** `opencode` **is** the operator's work service and there is no Flue service in the operator's session at all. This overturns the earlier "preferred" note below and the SPEC's M1 line; both were corrected. The operator composes its own toolkit layer (`layers/operator-kit`) instead of `layers/agency`, because the latter composes `flue` and there is no way to take a layer's packages while dropping its services.
 
-- **Preferred:** `services.opencode` starts alongside `services.flue` — the `acp` service is a *tool the operator drives*, and the operator's Flue module stays the agent. This matches the spec note ("OpenCode is a tool the session can drive, not a second runtime"). Task A adds a `flake.nix` check (see below) that asserts `.services.flue.env.FLUE_AGENT_MODULE` still points at `src/agents/operator.ts` **and** that `.services.opencode` is present, so a silent second-runtime regression fails CI instead of a session.
-- **Fallback, only if the runtime refuses two services or ACP steals the session:** compose only the layer's *tools* — i.e. add `opencode` to `extraLayerModules` but pass whatever the layer exposes for tool-only use, or repackage the layer's packages without its `services` block. This is the one thing to renegotiate with a human; it does not change any other decision in this epic.
+- **Decided:** no `flue` in the operator's compose; `services.opencode` (`work.kind = "acp"`) is the only work service. Task A's `flake.nix` check asserts `services.flue` is absent, `services.opencode.work.kind == "acp"`, and no `FLUE_AGENT_MODULE` anywhere in the operator root, so a regression fails CI instead of a session.
+- **Superseded:** the old "preferred: `services.opencode` beside `services.flue`" outcome. The runtime supports two services (a `BTreeMap`, so only one keeps `work`, but both run), so this was a product choice, not a runtime limit. The human chose OpenCode-only.
+- **Tool surface:** the operator's tools reach OpenCode through a shared core module, split out into a sibling task. See the operator plan set.
 
 Record the outcome as a one-line comment in `agents/agency-operator/default.nix` so the choice is visible at the call site.
 
@@ -51,10 +52,10 @@ Nix only. No TypeScript behaviour change beyond what is needed to resolve.
   }
   ```
   `role = "operator"`, a one-line `description`.
-- `agents/agency-operator/default.nix` (new) — `imports = [ (import ../role.nix { role = "operator"; description = …; }) ]` and `agent.compose = [ layers.opencode layers.devenv layers.gitlab ];`, plus the one-line service-decision comment.
+- `agents/agency-operator/default.nix` (new) — does **not** import `../role.nix` (that composes `layers.agency` → `flue`). Sets `agent.name`/`description`/`avatar` directly, with `agent.compose = [ layers.unslop layers.operator-kit layers.gitlab layers.opencode layers.devenv ];`.
 - `agents/avatars.nix` — add `operator = "https://agency.slopkit.dev/avatars/<name>.png";`.
-- `flake.nix` (repo root) — add `operator = "…"` to the `roles` attrset (line ~26) so `packages.agents-agency-operator{,-root}`, the `catalogAgents` workspace entry, and `publish-agents` all pick it up with **no special-casing**. Add `opencode = kit.layers.opencode;` to the root `layerModules` map (it already inherits several `kit.layers`, but `opencode` is not among them) and a new `checks` entry:
-  - `agency-operator-opencode`: `jq -e '.compose | index("opencode")' operator/compose.json`, `jq -e '.compose | index("devenv")' operator/compose.json`, `jq -e '.compose | index("gitlab")' operator/compose.json`, `jq -e '.compose | index("opencode") | not' developer/compose.json`, assert `services.opencode` present (or absent, per the decision above) and `.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/operator.ts")`.
+- `flake.nix` (repo root) — add `operator = "…"` to the `roles` attrset (line ~26) so `packages.agents-agency-operator{,-root}`, the `catalogAgents` workspace entry, and `publish-agents` all pick it up with **no special-casing**. Add `operator-kit = import ./layers/operator-kit/default.nix;` and `opencode` to the root `layerModules` map — `opencode` is **required**, because `catalogAgents` evaluates each role's `default.nix` against the root `layerModules`. New `checks` entry:
+  - `agency-operator-opencode`: `jq -e '.compose | index("opencode")' operator/compose.json`, `jq -e '.compose | index("operator-kit")' operator/compose.json`, `jq -e '.compose | index("opencode") | not' developer/compose.json`; assert `services.flue` is **absent** from `operator/services.json` and `.services.opencode.work.kind == "acp"`; assert `harness.json` `mode == "service"`; assert no `FLUE_AGENT_MODULE` in the operator root; and assert the developer root still has `services.flue.command == ["flue-agent-server"]`.
 - `agents/role-outputs.nix` — **no change expected**; `opencode` arrives through `extraLayerModules`. Touch it only if the root `flake.nix` needs a new input (it should not: `opencode` is already in `kit.layers`).
 - `scripts/ci-publish-agents.sh` — **no change.** `./rig publish --all` walks every `agency-*` directory and the root catalog; the new dir is picked up by name.
 
@@ -71,6 +72,8 @@ Nix only. No TypeScript behaviour change beyond what is needed to resolve.
 ## Task B — Identity, role, ACL, operator setStatus, session-name helper
 
 TypeScript only.
+
+**Correction (2026-10-12, MR !42):** the operator is a `KitRole`, its tools reach OpenCode through the shared core module (sibling task to the lane task), and its ACL row is the operator's M1 list. There is **no** `src/agents/operator.ts` and no `FLUE_AGENT_MODULE` for the operator — the lane runs OpenCode as its work service (see "The OpenCode service question"). Anything below that assumes a Flue agent module for the operator is stale.
 
 **Files.**
 
@@ -117,8 +120,8 @@ The rest of the spec is M2–M4 and is not planned here: the global session and 
 
 ## Risks
 
-- **Two services, one session.** `layers.opencode` declares `services.opencode` (ACP). If the runtime cannot run it beside `services.flue`, the fallback in "The OpenCode service question" applies and is the single renegotiation point. The A check pins whichever outcome is chosen.
+- **Two services, one session.** Superseded: the human chose OpenCode-only, so the operator composes no `flue`. The runtime could run both (services are a `BTreeMap`; only one keeps `work`), so this was a product choice, not a runtime limit.
 - **`isAgentRole` gates.** The draft plan's ACL list is *not* sufficient on its own: without the `create-tools.ts` change the operator mounts almost nothing and the bug would only show in a live session. The exact-list ACL test plus a `createToolsForRole` test are what catch it.
 - **A new operator bypasses the state machine.** That is the spec's intent, but it means `mr_set_status` for the operator has no budget guard. Keep the operator variant's description explicit so a reviewer sees it as a decision.
 - **Identity test churn.** `identities.test.ts` and `roles.test.ts` assert exact arrays; both need the operator added or CI fails for an unrelated-looking reason.
-- **Image run before B.** Publishing the operator image before `src/agents/operator.ts` exists produces a session that cannot resolve its Flue module. Sequence B with A.
+- **Image run before the tool surface.** Publishing the operator image before the shared tool core and its OpenCode adapters land produces a session that can chat but holds no agency tools. That is the sequencing note on the lane task; the image itself is correct.

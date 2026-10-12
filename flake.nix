@@ -30,6 +30,7 @@
         documenter = "Agency documenter: inventory docs after merge, write or skip, one source-MR note.";
         steward = "Agency steward: daily review of agents, propose improved setups.";
         guardian = "Agency guardian: daily protector-backlog review.";
+        operator = "Agency operator: chat-driven multi-repo orchestrator.";
       };
 
       agentOut = role: (import (./agents + "/agency-${role}/flake.nix")).outputs {
@@ -38,11 +39,12 @@
       };
 
       layerModules = {
-        inherit (kit.layers) base flue git unslop chromium agent-browser gitlab;
+        inherit (kit.layers) base flue git unslop chromium agent-browser gitlab opencode;
         agency = import ./layers/agency/default.nix;
         inherit (fetchedSkills) superpowers osmani-browser osmani-security;
         persona-documenter = import ./layers/persona-documenter/default.nix;
         brave-search = import ./layers/brave-search/default.nix;
+        operator-kit = import ./layers/operator-kit/default.nix;
         devenv = import ./layers/devenv/default.nix;
         protector = import ./layers/protector/default.nix { inherit protector; };
       };
@@ -124,6 +126,8 @@
           documenter = self.packages.${system}.agents-agency-documenter;
           steward = self.packages.${system}.agents-agency-steward;
           guardian = self.packages.${system}.agents-agency-guardian;
+          operator = self.packages.${system}.agents-agency-operator;
+          operatorRoot = self.packages.${system}.agents-agency-operator-root;
           developerRoot = self.packages.${system}.agents-agency-developer-root;
           stewardRoot = self.packages.${system}.agents-agency-steward-root;
         in
@@ -278,6 +282,53 @@
               jq -e '.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/tester.ts")' \
                 "$tester/services.json" >/dev/null
               jq -e '.mode == "service"' "$developer/harness.json" >/dev/null
+              touch "$out"
+            '';
+          # The operator runs OpenCode's ACP and no Flue. A shared-layer
+          # regression that quietly re-adds Flue to the operator lane, or drops
+          # the work service, should fail here rather than in a live session.
+          agency-operator-opencode = pkgs.runCommand "check-agency-operator-opencode"
+            {
+              inherit operator operatorRoot developerRoot;
+              # Developer still composes Flue; the operator must not.
+              developer = self.packages.${system}.agents-agency-developer;
+              nativeBuildInputs = [ pkgs.jq ];
+            }
+            ''
+              set -euo pipefail
+              # Operator composes OpenCode + its own toolkit; developer does not
+              # gain OpenCode from a shared layer. `compose` is the resolved list
+              # (dependencies included), so this also proves no `flue` sneaks in
+              # through a transitive compose.
+              jq -e '.compose | index("opencode")' "$operator/compose.json" >/dev/null
+              jq -e '.compose | index("operator-kit")' "$operator/compose.json" >/dev/null
+              jq -e '.compose | index("flue") | not' "$operator/compose.json" >/dev/null
+              jq -e '.compose | index("agency") | not' "$operator/compose.json" >/dev/null
+              jq -e '.compose | index("opencode") | not' "$developer/compose.json" >/dev/null
+
+              # No Flue service on the operator; OpenCode's ACP block is the work
+              # service. `services.json` omits `work` when it is null, so assert
+              # presence on opencode and absence of the whole flue entry.
+              jq -e '.services | has("flue") | not' "$operator/services.json" >/dev/null
+              jq -e '.services.opencode.work.kind == "acp"' "$operator/services.json" >/dev/null
+
+              # Exactly one work service, and it is OpenCode's.
+              jq -e '[.services[] | select(.work)] | length == 1' "$operator/services.json" >/dev/null
+
+              # Service-mode harness comes from having a work service, not from Flue.
+              jq -e '.mode == "service"' "$operator/harness.json" >/dev/null
+
+              # No Flue module pointer anywhere in the operator root. `grep -r`
+              # walks the root's regular files (the runtime `bin`/`lib` trees are
+              # symlinks and are not followed), so this is the whole artifact.
+              ! grep -rq FLUE_AGENT_MODULE "$operatorRoot/"
+
+              # Guard the shared layers: the developer lane keeps its Flue service.
+              jq -e '.services.flue.command == ["flue-agent-server"]' \
+                "$developer/services.json" >/dev/null
+              jq -e '.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/developer.ts")' \
+                "$developer/services.json" >/dev/null
+              grep -rq FLUE_AGENT_MODULE "$developerRoot/"
               touch "$out"
             '';
           # The tools an agent shell is told to use must resolve in every role
