@@ -41,6 +41,38 @@ describe("memory store", () => {
     expect(listed).toContain("roles/developer/notes.md");
   });
 
+  it("reads back every path memoryList returns, in both scopes", async () => {
+    const repo = await fixture();
+    for (const scope of ["role", "shared"] as const) {
+      const listed = await memoryList(repo, { scope, role: "developer" });
+      expect(listed.length).toBeGreaterThan(0);
+      for (const p of listed) {
+        await expect(
+          memoryRead(repo, { scope, role: "developer", path: p }),
+        ).resolves.toBeTruthy();
+      }
+      await expect(
+        memoryRead(repo, { scope, role: "developer", path: "index.md" }),
+      ).resolves.toBeTruthy();
+    }
+  });
+
+  it("resolves the repo-rooted and scope-relative forms to the same body", async () => {
+    const repo = await fixture();
+    const relative = await memoryRead(repo, {
+      scope: "role",
+      role: "developer",
+      path: "notes.md",
+    });
+    const rooted = await memoryRead(repo, {
+      scope: "role",
+      role: "developer",
+      path: "roles/developer/notes.md",
+    });
+    expect(relative).toBe("alpha beta\n");
+    expect(rooted).toBe(relative);
+  });
+
   it("writes then commits via injected push", async () => {
     const repo = await fixture();
     const commitAndPush = vi.fn(async () => {});

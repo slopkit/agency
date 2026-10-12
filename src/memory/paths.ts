@@ -12,12 +12,17 @@ export function resolveMemoryPath(opts: {
   role: KitRole;
   path?: string;
 }): string {
+  const root = scopeRoot(opts.scope, opts.role);
   const raw = opts.path ?? "index.md";
-  const rel = raw.replace(/\\/g, "/").replace(/^\/+/, "");
+  let rel = raw.replace(/\\/g, "/").replace(/^\/+/, "");
+  // memory_list / memory_search return repo-rooted paths that already carry the
+  // scope root; treat them the same as the scope-relative form so read-after-list
+  // does not double-root to roles/<role>/roles/<role>/... and ENOENT.
+  if (rel === root) rel = "index.md";
+  else if (rel.startsWith(`${root}/`)) rel = rel.slice(root.length + 1);
   if (!rel || raw.startsWith("/") || rel.split("/").includes("..")) {
     throw new Error(`Invalid memory path: ${opts.path ?? ""}`);
   }
-  const root = scopeRoot(opts.scope, opts.role);
   const full = `${root}/${rel}`.replace(/\/+/g, "/");
   const normalized = full.split("/").filter(Boolean);
   if (normalized.includes("..") || !full.startsWith(`${root}/`)) {
