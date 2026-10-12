@@ -1,7 +1,7 @@
 # Steward review 2026-10-12: the wiki path contract is broken in both directions, and the steward's own evidence tool throws on real data
 
 Daily steward review of 2026-10-12. Window reviewed: 2026-10-05 to 2026-10-12, plus every open
-`kit::*` MR in the `slopkit` group. Items are ordered by impact.
+`kit::*` MR in the `slopkit` group. Six items, ordered by impact. Items 1, 2, 5 and 6 are P1.
 
 Already filed, so not repeated here. The 2026-10-11 spec
 (`.slopkit/specs/steward-image-freshness/SPEC.md`, MR `!28`) covers stale published images. That
@@ -220,6 +220,41 @@ source fix: it should log the resolved level per project and fail when the API r
 match.
 
 Priority P1 for the steward's output; low effort if the identity job simply needs a run.
+
+## Item 6. `memory_write` fails on the push race path because the memory checkout has no git committer identity
+
+`commitAndPush` passes `-c user.email=... -c user.name=...` to the `git commit` call only
+(`src/memory/repo.ts:110`). When the first push races a concurrent writer and fails, the recovery
+path runs `git pull --rebase origin <branch>` (`src/memory/repo.ts:122`) with no identity. The
+rebase replays the local commit and git aborts with `Committer identity unknown`, so the
+`memory_write` fails even though the original push rejection was recoverable. This is the exact
+failure this run hit while writing the daily entry: the protected-branch rejection went away, then
+the rebase could not commit.
+
+**Evidence.**
+
+- `memory_write` today returned `memory push conflict; rebase failed: ... Rebasing (1/2) Committer
+  identity unknown ... fatal: unable to auto-detect email address (got 'unknown@relay-...')`.
+- Source: `src/memory/repo.ts:108-128`. The identity flags are on the `commit` call only; the
+  `pull --rebase` and its replay use bare `git`.
+- The suite can catch this. `src/memory/repo.test.ts` injects a fake `runGit`, so a test can
+  assert that the checkout's config (or every git invocation) carries `user.email` / `user.name`.
+
+**Proposed change.** Set the identity once in the checkout, right after clone/init, so every later
+command inherits it. In `ensureMemoryCheckout` (`src/memory/repo.ts:180-208`), after the clone or
+`checkout`, run:
+
+```ts
+await runGit(["config", "user.email", "kit@slopkit.dev"], dir);
+await runGit(["config", "user.name", "kit-memory"], dir);
+```
+
+The `-c` flags on the commit can stay or go; with the repo config set they are no longer load
+bearing for the rebase. This makes concurrent writes from several agents on the same checkout
+survive the rebase instead of throwing.
+
+Priority P1. It is on the steward's own finish path and hits any two agents writing the wiki at
+once.
 
 ## Sources
 
