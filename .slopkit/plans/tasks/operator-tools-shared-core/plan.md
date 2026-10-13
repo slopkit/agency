@@ -134,9 +134,10 @@ export default tool({
   context from `src/tools/context.ts` (§3), the bodies from `src/tools/core/` (§2), the step from
   `src/tools/step.ts` (§1). The guard test in §6 asserts this transitively, not just for `core/`.
 - The operator's `mr_set_status` adapter calls `setStatusAny` (core §2), not `setStatus`.
-- `@opencode-ai/plugin` needs a **`devDependency`** (so `tsc` resolves it under `src/**/*.ts`), and
-  no `peerDependency`: the `opencode` layer symlinks it into `.opencode/node_modules` at materialize.
-  Pin the devDependency to the version the layer ships.
+- `@opencode-ai/plugin` needs a `tsc`-visible type source under `src/**/*.ts`; the repo supplies it
+  through `src/opencode-plugin-shim.d.ts` rather than a `devDependency` (see the Resolved note in
+  §5). The `opencode` layer symlinks the real package into `.opencode/node_modules` at materialize.
+  Keep the shim's version comment in step with the layer.
 
 ## 5. `layers/agency/default.nix` — declare the adapters
 
@@ -148,6 +149,27 @@ Add `tools."<name>" = { description = …; source = ./…/opencode/<name>.ts; };
 also need to be declared on `operator-kit`, or `operator-kit` must re-export `agency`'s `tools`.
 The wrong placement silently yields an empty surface again — the exact bug this task fixes. State
 the choice in a one-line comment at the call site.
+
+**Resolved (developer, 2026-10-13) — read before re-deriving this.** The adapters are declared on
+`layers/operator-kit`. Reading the pinned rig settles it:
+
+- `layers/opencode/files.nix` emits `sourceFiles = .opencode/tools/<name>.ts`, and
+  `modules/agent/materialize.nix` writes each one with `printf '%s' <content>` — a **standalone
+  file**, not a copied tree. So an adapter cannot import a sibling source file by relative path;
+  the `slack-chat/send-message.ts` reference works only because it imports nothing but
+  `@opencode-ai/plugin` from `.opencode/node_modules`.
+- The operator never composes `layers/agency` (CI asserts it in `check-agency-operator-opencode`),
+  so a `tools.*` block there would never reach the session. Declaring on `operator-kit` is the only
+  placement that works.
+- The adapters therefore import the shared bodies through the bare specifier
+  `@slopkit/agency/...` (resolved from `$HOME/.opencode/node_modules`), and `operator-kit` adds a
+  `copies.".opencode/node_modules/@slopkit"` generator entry plus a `buildNpmPackage` installing
+  the Flue-free source tree there. `operator-kit` is last in the operator's compose list, so its
+  copy runs after the opencode layer's and merges into `node_modules` rather than replacing it.
+- `@opencode-ai/plugin` is **not** added as a devDependency: it would pull `@opencode-ai/sdk` and
+  `@ai-sdk/*` into `package-lock.json`, changing the `npmDepsHash` of every `buildNpmPackage`
+  derivation in the repo. `src/opencode-plugin-shim.d.ts` is the type-only equivalent (structural,
+  no `zod` dependency), pinned to the layer's `1.18.25`.
 
 ## 6. Guard tests
 
@@ -177,7 +199,9 @@ the choice in a one-line comment at the call site.
 - [ ] `setStatusAny` skips the state machine and the round budget and still applies
   `sideEffectsFor(from, to)`.
 - [ ] An operator session's materialized root contains `.opencode/tools/<name>.ts` for each adapter.
-- [ ] `package.json` gains `@opencode-ai/plugin` as a `devDependency`, pinned to the layer's version.
+- [ ] `@opencode-ai/plugin` resolves for `tsc` via `src/opencode-plugin-shim.d.ts` (pinned to the
+      layer's `1.18.25`), **not** as a `devDependency` — see the Resolved note in §5 on why the
+      dependency was rejected (`npmDepsHash` churn across every `buildNpmPackage`).
 
 ## Verification for the developer
 
@@ -198,8 +222,8 @@ the choice in a one-line comment at the call site.
   the transitive guard test in §6 is what proves it.
 - **Durability boundary.** The `StepRunner` change is the only behavior-bearing move. Keep core
   functions pure and side-effect-through-`step`; do not let replay ordering depend on OpenCode.
-- **Plugin version drift.** `tsc` passes against the devDependency, the session resolves against the
-  layer's copy. Pin them together.
+- **Plugin version drift.** `tsc` passes against the shim's structural types; the session resolves
+  against the layer's real copy. Keep the shim's version comment in step with the layer.
 
 ## Out of scope
 

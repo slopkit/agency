@@ -149,14 +149,17 @@ installed is `.opencode/tools/<name>.ts`.
 
 ## Risks
 
-- **Where the adapters are declared.** The operator composes `layers/operator-kit` (a Flue-free copy
-  of `layers/agency`), not `layers/agency`. Declaring the adapters on `layers/agency` alone may not
-  reach the operator session; `operator-kit` may need the same `tools.*` block or to re-export
-  `agency`'s. Resolve this by reading `layers/operator-kit/default.nix` and the opencode layer's
-  tool collection before writing the layer edit; it is a one-line placement, but the wrong one
-  silently yields an empty surface again.
-- **`@opencode-ai/plugin` version.** The adapters type-check against whatever the layer symlinks. Pin
-  the `devDependency` to the version the layer ships, or `tsc` and runtime disagree.
+- **Where the adapters are declared.** Resolved on implementation (2026-10-13): declared on
+  `layers/operator-kit`, not `layers/agency`. The pinned rig shows `layers/opencode/files.nix`
+  writes each `tools.<name>.source` as a standalone `.opencode/tools/<name>.ts` file, so adapters
+  import the shared bodies through the bare `@slopkit/agency/...` specifier; `operator-kit` copies
+  the Flue-free source tree into `$HOME/.opencode/node_modules/@slopkit`. The operator never
+  composes `layers/agency` (CI asserts it), so a declaration there would never reach the session.
+  See the sibling task plan for the full reasoning.
+- **`@opencode-ai/plugin` version.** The adapters type-check against the layer's copy. Adding it as
+  a `devDependency` pulls `@opencode-ai/sdk`/`@ai-sdk/*` into `package-lock.json` and changes every
+  `buildNpmPackage` `npmDepsHash`, so the repo carries a type-only structural shim
+  (`src/opencode-plugin-shim.d.ts`) pinned to the layer's `1.18.25` instead. Bump it with the layer.
 - **Durability boundary.** Moving `step.do` behind `StepRunner` is the only behavior-bearing change.
   If a core function starts relying on replay ordering, the Flue path changes. Keep core functions
   pure and side-effect-through-`step`.
