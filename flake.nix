@@ -395,17 +395,30 @@
                 assert "operator OpenCode tool '$adapter' is materialized" \
                   test -f "$operator/.opencode/tools/$adapter.ts"
               done
+              # The twelve adapters plus their shared helper.
               assert "operator has no unlisted OpenCode tool" \
-                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 12
-              # The adapters' imports are bare (`@slopkit/agency/...`); the
-              # package must be resolvable from `$HOME/.opencode/tools/`.
-              assert "operator carries @slopkit/agency for its adapters" \
+                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 13
+              # The layer copies the mirrored tool core and the one runtime
+              # dependency to the session home; the adapters resolve `../kit/`
+              # from there. Both are plain dirs, not read-only store paths.
+              assert "operator carries the mirrored tool kit" \
                 test -f "$operator/copies.json"
-              jq -e 'has(".opencode/node_modules/@slopkit")' \
+              jq -e 'has(".opencode/kit") and has("node_modules")' \
                 "$operator/copies.json"
+              # The bare specifiers are rewritten at install time; a leftover one
+              # would fail at runtime in the session, not here.
+              if grep -rqE '"@slopkit/agency/' "$operator/.opencode/tools"; then
+                echo "FAIL: an adapter kept a bare @slopkit/agency specifier" >&2
+                grep -rlE '"@slopkit/agency/' "$operator/.opencode/tools" >&2
+                exit 1
+              fi
+              assert "operator adapters import the mirrored kit" \
+                grep -q '"../kit/tools/core/gitlab-actions"' \
+                "$operator/.opencode/tools/mr-comment.ts"
               # The adapters and the Flue-free core they reach must not drag
               # Flue into the OpenCode session.
-              if grep -rlE '"@flue/runtime' "$operator/.opencode/tools"; then
+              if grep -rlE '"@flue/runtime' "$operator/.opencode/tools" \
+                "$operator/copies" 2>/dev/null; then
                 echo "FAIL: an operator OpenCode tool imports @flue/runtime" >&2
                 exit 1
               fi

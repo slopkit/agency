@@ -11,39 +11,29 @@
 # operator gets its own layer. Do not edit `layers/agency`; the eight MR roles keep Flue.
 { lib, layers, pkgs, ... }:
 let
-  # Flue-free agency sources for the operator's OpenCode tool adapters.
-  #
-  # `layers/opencode` installs each `tools.<name>.source` as a standalone file
-  # at `$HOME/.opencode/tools/<name>.ts` (rig `layers/opencode/files.nix`), so an
-  # adapter cannot import a sibling source file by relative path. Its imports
-  # are bare (`@slopkit/agency/...`), resolved from `$HOME/.opencode/node_modules`;
-  # this package provides them.
-  #
-  # Same npm derivation as `layers/agency`, but it does not compose `flue`:
-  # `--omit=dev --omit=peer` drops the `@flue/*` peers, and the Flue-free tool
-  # core imports only `pg` plus `node:*`.
-  agencySrc = lib.fileset.toSource {
-    root = ../..;
-    fileset = lib.fileset.unions [
-      ../../package.json
-      ../../package-lock.json
-      ../../.npmrc
-      ../../src
-    ];
-  };
+  # The Flue-free runtime dependencies the shared tool bodies import. Same npm
+  # derivation as `layers/agency`, but it composes no `flue`: `--omit=dev
+  # --omit=peer` drops the `@flue/*` peers, leaving just `pg` and the agency
+  # runtime deps. The repo sources come from `agencyKit` below, not from here.
   agencyTools = pkgs.buildNpmPackage {
     pname = "slopkit-agency-operator-tools";
     version = "0.1.0";
-    src = agencySrc;
+    src = lib.fileset.toSource {
+      root = ../..;
+      fileset = lib.fileset.unions [
+        ../../package.json
+        ../../package-lock.json
+        ../../.npmrc
+      ];
+    };
     npmDepsHash = "sha256-kQUgv5wv6SdXUSpB1b+ZuylX6lhsHYVA0HT4rxvX1ZY=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
     npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
     installPhase = ''
       runHook preInstall
-      mkdir -p $out/lib/node_modules/@slopkit/agency
-      cp -a package.json package-lock.json src node_modules \
-        $out/lib/node_modules/@slopkit/agency/
+      mkdir -p $out/lib/node_modules
+      cp -a node_modules/. $out/lib/node_modules/
       runHook postInstall
     '';
   };
@@ -136,20 +126,31 @@ in
     mergeable = true;
   };
 
-  # The adapters import `@slopkit/agency/...` as bare specifiers, so the package
-  # must be resolvable from `$HOME/.opencode/tools/`. Node walks up to
-  # `$HOME/.opencode/node_modules`; the opencode layer copies its own
-  # `node_modules` there, and this `copies` entry adds `@slopkit` beside it.
-  # `operator-kit` is last in the operator's compose list, so its copy runs
-  # after the opencode layer's and merges into the existing tree rather than
-  # replacing it.
-  materializeGenerator = _: {
-    copies.".opencode/node_modules/@slopkit" =
-      pkgs.runCommand "kit-operator-opencode-node-modules" { } ''
-        mkdir -p "$out"
-        cp -a ${agencyTools}/lib/node_modules/@slopkit/. "$out/"
-      '';
-  };
+  # The shared Flue-free tool bodies, installed where the adapters can reach
+  # them. They cannot sit under `node_modules`: each adapter is copied to
+  # `$HOME/.opencode/tools/` as a standalone source, and Node's type stripping
+  # refuses files under `node_modules`. `$HOME/.opencode/kit` is a plain
+  # directory, so its sources are stripped like any other.
+  #
+  # The adapters import `../kit/...` after `rewriteTool` repoints the bare
+  # `@slopkit/agency/...` specifiers in the repo source. In-repo the bare form
+  # stays, so `tsc` resolves it through `package.json` `exports`.
+  agencyKit = pkgs.runCommand "kit-operator-agency-kit" { } ''
+    mkdir -p "$out/kit" "$out/node_modules"
+    cp -a ${../..}/src/. "$out/kit/"
+    cp -a ${../..}/package.json "$out/kit/package.json"
+    cp -a ${agencyTools}/lib/node_modules/. "$out/node_modules/"
+  '';
+
+  # Repoint one adapter's bare specifiers at the mirrored `kit` tree. Every
+  # bare specifier targets a `.ts` file, so the rewrite appends the extension
+  # the repo sources omit.
+  rewriteTool = name: src:
+    pkgs.runCommand "kit-operator-tool-${name}" { } ''
+      mkdir -p "$out"
+      sed -e 's|"@slopkit/agency/\([^"]*\)"|"../kit/\1.ts"|g' ${src} \
+        > "$out/${name}.ts"
+    '';
 
   # The operator's agency tools, reached through OpenCode's `tool({...})`
   # adapters. Declared *here*, on the layer the operator composes, not on
@@ -163,51 +164,59 @@ in
   tools = {
     "mr-comment" = {
       description = "Post a comment on a merge request.";
-      source = ../../src/tools/opencode/mr-comment.ts;
+      source = rewriteTool "mr-comment" ../../src/tools/opencode/mr-comment.ts;
     };
     "mr-set-status" = {
       description = "Set any status on a merge request (operator authority, not a state-machine edge).";
-      source = ../../src/tools/opencode/mr-set-status.ts;
+      source = rewriteTool "mr-set-status" ../../src/tools/opencode/mr-set-status.ts;
     };
     "mr-open-draft" = {
       description = "Create a draft merge request from plan/spec/docs files.";
-      source = ../../src/tools/opencode/mr-open-draft.ts;
+      source = rewriteTool "mr-open-draft" ../../src/tools/opencode/mr-open-draft.ts;
     };
     "mr-merge" = {
       description = "Merge a merge request when its pipeline is green (or there is none).";
-      source = ../../src/tools/opencode/mr-merge.ts;
+      source = rewriteTool "mr-merge" ../../src/tools/opencode/mr-merge.ts;
     };
     "git-push-branch" = {
       description = "Commit local file changes and push them to a branch via the GitLab API.";
-      source = ../../src/tools/opencode/git-push-branch.ts;
+      source = rewriteTool "git-push-branch" ../../src/tools/opencode/git-push-branch.ts;
     };
     "spec-split-to-plans" = {
       description = "Write milestone/epic/task plan files under .slopkit/plans/.";
-      source = ../../src/tools/opencode/spec-split-to-plans.ts;
+      source = rewriteTool "spec-split-to-plans" ../../src/tools/opencode/spec-split-to-plans.ts;
     };
     "session-transcripts" = {
       description = "Read other agents' Flue session history (Postgres).";
-      source = ../../src/tools/opencode/session-transcripts.ts;
+      source = rewriteTool "session-transcripts" ../../src/tools/opencode/session-transcripts.ts;
     };
     "web-search" = {
       description = "Search the public web with Brave.";
-      source = ../../src/tools/opencode/web-search.ts;
+      source = rewriteTool "web-search" ../../src/tools/opencode/web-search.ts;
     };
     "memory-read" = {
       description = "Read one page from the group memory wiki.";
-      source = ../../src/tools/opencode/memory-read.ts;
+      source = rewriteTool "memory-read" ../../src/tools/opencode/memory-read.ts;
     };
     "memory-write" = {
       description = "Create or update a page in the group memory wiki.";
-      source = ../../src/tools/opencode/memory-write.ts;
+      source = rewriteTool "memory-write" ../../src/tools/opencode/memory-write.ts;
     };
     "memory-search" = {
       description = "Search the group memory wiki.";
-      source = ../../src/tools/opencode/memory-search.ts;
+      source = rewriteTool "memory-search" ../../src/tools/opencode/memory-search.ts;
     };
     "memory-list" = {
       description = "List pages under a memory wiki scope.";
-      source = ../../src/tools/opencode/memory-list.ts;
+      source = rewriteTool "memory-list" ../../src/tools/opencode/memory-list.ts;
     };
+  };
+
+  # `$HOME/.opencode/kit` holds the mirrored tool core, and `node_modules` the
+  # one runtime dependency (`pg`). Both are plain writable dirs at the session
+  # home, so nothing lands under a read-only opencode store path.
+  materializeGenerator = _: {
+    copies.".opencode/kit" = "${agencyKit}/kit";
+    copies."node_modules" = "${agencyKit}/node_modules";
   };
 }
