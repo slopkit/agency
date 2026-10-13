@@ -39,6 +39,12 @@ Optional: deploy `relay/` to forward GitLab webhooks into `kit:sync-webhook`.
 Scaffolder → Planner → Developer → Reviewer → Tester → Documenter. Status is a state machine;
 `mr_set_status` applies labels plus draft/review side effects. See `AGENTS.md`.
 
+Two roles are outside that MR chain and are reachable by `@kit-<role>` mention only, never by a
+label: the **steward** (`@kit-steward`, daily maintenance review) and the **operator**
+(`@kit-operator`). The operator composes OpenCode as its work service rather than Flue, so it has
+no agent module and no status-machine edges; its tools reach it through the OpenCode adapters
+scoped by its row in `src/tools/acl.ts`.
+
 ## Role images
 
 Every `agency-<role>` image composes the agency layer, which ships the text tools the agent
