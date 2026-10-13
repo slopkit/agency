@@ -400,18 +400,19 @@
               # not told about (the shared helper lives in the mirrored kit).
               assert "operator has no unlisted OpenCode tool" \
                 test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 12
-              # The layer copies the mirrored tool core and the one runtime
-              # dependency to the session home; the adapters resolve `../kit/`
-              # from there. Both are plain dirs, not read-only store paths.
-              assert "operator carries the mirrored tool kit" \
-                test -f "$operator/copies.json"
-              # Print the manifest so a missing key names itself instead of
-              # surfacing as a bare exit code.
-              echo "copies.json: $(cat "$operator/copies.json")"
-              assert "copies manifest carries .opencode/kit" \
-                jq -e 'has(".opencode/kit")' "$operator/copies.json"
-              assert "copies manifest carries node_modules" \
-                jq -e 'has("node_modules")' "$operator/copies.json"
+              # The layer installs the mirrored tool core beside the adapters as
+              # `files`, so their `../kit/...` resolves. A missing member is the
+              # "empty surface again" failure this task exists to close, so check
+              # the core entry points, not just the directory.
+              for kitfile in tools/core/gitlab-actions.ts tools/core/set-status.ts \
+                tools/core/session-transcripts.ts tools/core/web-search.ts \
+                tools/step.ts tools/context.ts tools/opencode/shared.ts \
+                memory/core.ts gitlab/labels.ts; do
+                assert "operator kit has $kitfile" \
+                  test -f "$operator/.opencode/kit/$kitfile"
+              done
+              assert "operator kit carries pg for the transcripts body" \
+                test -d "$operator/.opencode/node_modules/pg"
               # The bare specifiers are rewritten at install time; a leftover one
               # would fail at runtime in the session, not here.
               if grep -rqE '"@slopkit/agency/' "$operator/.opencode/tools"; then

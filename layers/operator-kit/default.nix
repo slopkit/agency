@@ -14,7 +14,7 @@ let
   # The Flue-free runtime dependencies the shared tool bodies import. Same npm
   # derivation as `layers/agency`, but it composes no `flue`: `--omit=dev
   # `--omit=peer` drops the `@flue/*` peers, leaving just `pg` and the agency
-  # runtime deps. The repo sources come from `agencyKit` below, not from here.
+  # runtime deps. The tool sources come from the `files` entries at the bottom.
   agencyTools = pkgs.buildNpmPackage {
     pname = "slopkit-agency-operator-tools";
     version = "0.1.0";
@@ -38,35 +38,8 @@ let
     '';
   };
 
-  # The shared Flue-free tool bodies, installed where the adapters can reach
-  # them. They cannot sit under `node_modules`: each adapter is copied to
-  # `$HOME/.opencode/tools/` as a standalone source, and Node's type stripping
-  # refuses files under `node_modules`. `$HOME/.opencode/kit` is a plain
-  # directory, so its sources are stripped like any other.
-  #
-  # `kitSrc` is a scoped source, not `${../..}`: interpolating the repo root
-  # would copy `flake.nix`, which references this layer, into this derivation's
-  # input and recurse (`error: stack overflow; max-call-depth exceeded`).
-  #
-  # The adapters read `@slopkit/agency/<path>.ts`; `rewriteTool` below repoints
-  # those specifiers at `$HOME/.opencode/kit`, which this derivation installs.
-  kitSrc = lib.fileset.toSource {
-    root = ../..;
-    fileset = lib.fileset.unions [
-      ../../package.json
-      ../../src
-    ];
-  };
-  agencyKit = pkgs.runCommand "kit-operator-agency-kit" { } ''
-    mkdir -p "$out/kit" "$out/node_modules"
-    cp -a ${kitSrc}/src/. "$out/kit/"
-    # `lib.fileset.toSource` yields a read-only store tree, so the copy keeps
-    # read-only modes and the next `cp` into `$out/kit` fails (`Permission
-    # denied`). Make the copy writable first.
-    chmod -R u+w "$out/kit"
-    cp -a ${kitSrc}/package.json "$out/kit/package.json"
-    cp -a ${agencyTools}/lib/node_modules/. "$out/node_modules/"
-  '';
+  # The tool bodies the adapters import are installed as `files` under
+  # `$HOME/.opencode/kit/`; see the bottom of this layer.
 
   # The adapters read `@slopkit/agency/<path>.ts`; in the session they must
   # read `$HOME/.opencode/kit/<path>.ts`. The swap is a literal prefix
@@ -234,8 +207,44 @@ in
   # `$HOME/.opencode/kit` holds the mirrored tool core, and `node_modules` the
   # one runtime dependency (`pg`). Both are plain writable dirs at the session
   # home, so nothing lands under a read-only opencode store path.
+  # The tool bodies the adapters import, installed at `$HOME/.opencode/kit/` so
+  # each adapter's `../kit/...` resolves. One `files` entry per file.
+  #
+  # `files`, not `copies`: the opencode layer `initCapture`s `.opencode`
+  # wholesale, and that capture replaces any `copies` entry beneath it, so a
+  # `copies."\.opencode/kit"` entry never reaches the session (it is absent from
+  # `copies.json`, which lists `.opencode` pointing at the init-home). `files`
+  # are written into the materialized tree, which is what gets captured.
+  #
+  # The list is the adapters' transitive local imports; `flake-checks` loads
+  # every adapter, so a missing file fails there rather than in a live session.
+  files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
+  files.".opencode/kit/gitlab/labels.ts".source = ../../src/gitlab/labels.ts;
+  files.".opencode/kit/gitlab/mr-history.ts".source = ../../src/gitlab/mr-history.ts;
+  files.".opencode/kit/gitlab/status-machine.ts".source = ../../src/gitlab/status-machine.ts;
+  files.".opencode/kit/memory/core.ts".source = ../../src/memory/core.ts;
+  files.".opencode/kit/memory/gitlab-api.ts".source = ../../src/memory/gitlab-api.ts;
+  files.".opencode/kit/memory/paths.ts".source = ../../src/memory/paths.ts;
+  files.".opencode/kit/memory/repo.ts".source = ../../src/memory/repo.ts;
+  files.".opencode/kit/memory/store.ts".source = ../../src/memory/store.ts;
+  files.".opencode/kit/roles.ts".source = ../../src/roles.ts;
+  files.".opencode/kit/runtime/session.ts".source = ../../src/runtime/session.ts;
+  files.".opencode/kit/sync/frontmatter.ts".source = ../../src/sync/frontmatter.ts;
+  files.".opencode/kit/tools/acl.ts".source = ../../src/tools/acl.ts;
+  files.".opencode/kit/tools/context.ts".source = ../../src/tools/context.ts;
+  files.".opencode/kit/tools/core/acl.ts".source = ../../src/tools/core/acl.ts;
+  files.".opencode/kit/tools/core/gitlab-actions.ts".source = ../../src/tools/core/gitlab-actions.ts;
+  files.".opencode/kit/tools/core/session-transcripts.ts".source = ../../src/tools/core/session-transcripts.ts;
+  files.".opencode/kit/tools/core/set-status.ts".source = ../../src/tools/core/set-status.ts;
+  files.".opencode/kit/tools/core/web-search.ts".source = ../../src/tools/core/web-search.ts;
+  files.".opencode/kit/tools/step.ts".source = ../../src/tools/step.ts;
+  files.".opencode/kit/tools/opencode/shared.ts".source = ../../src/tools/opencode/shared.ts;
+  files.".opencode/kit/tools/types.ts".source = ../../src/tools/types.ts;
+
+  # `pg` backs the transcripts body and needs a store *tree*, so it goes
+  # through the generator's `links` (a `files` entry is a single file). The
+  # opencode layer owns `.opencode/node_modules`; the link merges into it.
   materializeGenerator = _: {
-    copies.".opencode/kit" = "${agencyKit}/kit";
-    copies."node_modules" = "${agencyKit}/node_modules";
+    links.".opencode/node_modules/pg" = "${agencyTools}/lib/node_modules/pg";
   };
 }
