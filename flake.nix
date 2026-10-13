@@ -421,12 +421,13 @@
                 exit 1
               fi
               assert "operator adapters import the mirrored kit" \
-                grep -q '"../kit/tools/core/gitlab-actions"' \
+                grep -q '"../kit/tools/core/gitlab-actions.ts"' \
                 "$operator/.opencode/tools/mr-comment.ts"
               # The adapters and the Flue-free core they reach must not drag
-              # Flue into the OpenCode session.
+              # Flue into the OpenCode session. The kit is the real risk: it is
+              # a copy of the repo source tree.
               if grep -rlE '"@flue/runtime' "$operator/.opencode/tools" \
-                "$operator/copies" 2>/dev/null; then
+                "$operator/.opencode/kit" 2>/dev/null; then
                 echo "FAIL: an operator OpenCode tool imports @flue/runtime" >&2
                 exit 1
               fi
