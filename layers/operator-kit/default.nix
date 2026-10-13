@@ -13,7 +13,7 @@
 let
   # The Flue-free runtime dependencies the shared tool bodies import. Same npm
   # derivation as `layers/agency`, but it composes no `flue`: `--omit=dev
-  # --omit=peer` drops the `@flue/*` peers, leaving just `pg` and the agency
+  # `--omit=peer` drops the `@flue/*` peers, leaving just `pg` and the agency
   # runtime deps. The repo sources come from `agencyKit` below, not from here.
   agencyTools = pkgs.buildNpmPackage {
     pname = "slopkit-agency-operator-tools";
@@ -37,6 +37,32 @@ let
       runHook postInstall
     '';
   };
+
+  # The shared Flue-free tool bodies, installed where the adapters can reach
+  # them. They cannot sit under `node_modules`: each adapter is copied to
+  # `$HOME/.opencode/tools/` as a standalone source, and Node's type stripping
+  # refuses files under `node_modules`. `$HOME/.opencode/kit` is a plain
+  # directory, so its sources are stripped like any other.
+  #
+  # The adapters import `../kit/...` after `rewriteTool` repoints the bare
+  # `@slopkit/agency/...` specifiers in the repo source. In-repo the bare form
+  # stays, so `tsc` resolves it through `package.json` `exports`.
+  agencyKit = pkgs.runCommand "kit-operator-agency-kit" { } ''
+    mkdir -p "$out/kit" "$out/node_modules"
+    cp -a ${../..}/src/. "$out/kit/"
+    cp -a ${../..}/package.json "$out/kit/package.json"
+    cp -a ${agencyTools}/lib/node_modules/. "$out/node_modules/"
+  '';
+
+  # Repoint one adapter's bare specifiers at the mirrored `kit` tree. Every
+  # bare specifier targets a `.ts` file, so the rewrite appends the extension
+  # the repo sources omit.
+  rewriteTool = name: src:
+    pkgs.runCommand "kit-operator-tool-${name}" { } ''
+      mkdir -p "$out"
+      sed -e 's|"@slopkit/agency/\([^"]*\)"|"../kit/\1.ts"|g' ${src} \
+        > "$out/${name}.ts"
+    '';
 in
 {
   description = "Operator toolkit: GitLab host/token, DeepSeek model, shell tools. No Flue, no MCP.";
@@ -125,32 +151,6 @@ in
     source = ./AGENTS.md;
     mergeable = true;
   };
-
-  # The shared Flue-free tool bodies, installed where the adapters can reach
-  # them. They cannot sit under `node_modules`: each adapter is copied to
-  # `$HOME/.opencode/tools/` as a standalone source, and Node's type stripping
-  # refuses files under `node_modules`. `$HOME/.opencode/kit` is a plain
-  # directory, so its sources are stripped like any other.
-  #
-  # The adapters import `../kit/...` after `rewriteTool` repoints the bare
-  # `@slopkit/agency/...` specifiers in the repo source. In-repo the bare form
-  # stays, so `tsc` resolves it through `package.json` `exports`.
-  agencyKit = pkgs.runCommand "kit-operator-agency-kit" { } ''
-    mkdir -p "$out/kit" "$out/node_modules"
-    cp -a ${../..}/src/. "$out/kit/"
-    cp -a ${../..}/package.json "$out/kit/package.json"
-    cp -a ${agencyTools}/lib/node_modules/. "$out/node_modules/"
-  '';
-
-  # Repoint one adapter's bare specifiers at the mirrored `kit` tree. Every
-  # bare specifier targets a `.ts` file, so the rewrite appends the extension
-  # the repo sources omit.
-  rewriteTool = name: src:
-    pkgs.runCommand "kit-operator-tool-${name}" { } ''
-      mkdir -p "$out"
-      sed -e 's|"@slopkit/agency/\([^"]*\)"|"../kit/\1.ts"|g' ${src} \
-        > "$out/${name}.ts"
-    '';
 
   # The operator's agency tools, reached through OpenCode's `tool({...})`
   # adapters. Declared *here*, on the layer the operator composes, not on
