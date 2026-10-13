@@ -1,6 +1,6 @@
 ---
 title: Operator role, identity, ACL, and operator setStatus
-status: "status::draft"
+status: "status::ready"
 kind: task
 parent: operator-role
 spec: operator-agent
@@ -18,8 +18,13 @@ Parent epic: `operator-role` (MR !38), task B. SPEC: `.slopkit/specs/operator-ag
 - **So the ACL row this task writes has no runtime consumer yet.** It is the authoritative statement of what the operator may do, and the sibling task scopes the OpenCode adapters to exactly this list. Write it as the contract; do not build a Flue mounting path for the operator to "make it live". That path cannot exist without a Flue agent.
 - **`create-tools.ts` still needs the operator untouched-safe fix**, but for a different reason than the draft plan gave: not "so the operator mounts three tools", but "so no future Flue-composed role or a mistaken `mountAgentRuntime("operator")` silently drops tools, and so the ACL row is not a lie." See §4.
 
+**Decisions locked with the human (2026-10-13):** the persona is **Mycroft**, name only (no
+surname); the operator keeps the default group membership path (see "Group membership", no
+`accessForRole` change); and the operator's gate-skipping `mr_set_status` requirement is tracked in
+**this** plan and handed to the sibling task in the MR note (see §4c).
+
 **Files.** Source: `src/roles.ts`, `src/agents/identities.ts`,
-`src/identities/avatars/<name>.png` (generated), `src/runtime/session.ts`,
+`src/identities/avatars/mycroft.png` (generated), `src/runtime/session.ts`,
 `src/tools/acl.ts`, `src/tools/create-tools.ts`, `src/tools/set-status.ts`,
 `agents/avatars.nix`, `AGENTS.md`. Tests: `src/roles.test.ts`,
 `src/agents/identities.test.ts`, `src/runtime/session.test.ts`, `src/tools/acl.test.ts`,
@@ -44,40 +49,45 @@ Do **not** touch: `src/gitlab/labels.ts`, `src/tools/types.ts`, `src/dispatch/`,
 
 ## 2. Identity (`src/agents/identities.ts`)
 
-Add the entry by hand (the last entry, `debugger`, is not spread from `cleanFace` — mirror that):
+Add the entry by hand (the last entry, `debugger`, is not spread from `cleanFace` — mirror that).
+**The persona is decided: Mycroft, name only** (human, 2026-10-13). The display name is `"Mycroft"`,
+so `name` becomes `Mycroft (operator)` and the avatar file is `mycroft.png`:
 
 ```ts
-// <display> — <look note that matches the pin below>
-identity(OPERATOR_ROLE, "<Display>", "<name>.png", {
+// Mycroft Holmes — the older Holmes brother: greying side-parted hair, grey collared shirt.
+// Runs the network and delegates; no collision with Sherlock's black hair and dark collared coat.
+identity(OPERATOR_ROLE, "Mycroft", "mycroft.png", {
   ...cleanFace,
-  hair: "...", hairProbability: 100, hairColor: "...",
-  eyebrows: "...", eyes: "...", mouth: "...", nose: "...",
-  shirt: "...", shirtColor: "...",
+  hair: "fonze",          // side-parted, matches the greying steward/house pin family
+  hairProbability: 100,
+  hairColor: "8b7d6b",    // grey-brown, distinct from Alfred's 4a312c
+  eyebrows: "up",
+  eyes: "eyes",
+  mouth: "smirk",
+  nose: "pointed",
+  shirt: "collared",
+  shirtColor: "6b7280",   // grey, distinct from Sherlock's 2c3e50
   baseColor: "f9c9b6",
-  backgroundColor: "<light>",
+  backgroundColor: "eef2f5",
 }),
 ```
 
-- The shared `identity()` helper derives `username` = `kit-operator`, `name` = `<Display> (operator)`,
-  `email`, `avatar` = `https://agency.slopkit.dev/avatars/<name>.png`, and `tokenVar` = `KIT_TOKEN_OPERATOR`
-  — nothing else to write there.
-- **Ask: the persona.** Task A already ships the lane reading `agent.avatar` from `agents/avatars.nix`
-  (`avatar = avatars.operator or ""`), so the missing entry currently renders an empty avatar. Sticking with
-  the cast's TV characters, the pin options below leave exactly one clean candidate: **Mycroft Holmes — the
-  older Holmes brother, greying side-parted hair, grey collared shirt.** He keeps the family in the cast (no
-  appearance collision with Sherlock's black hair and dark collared coat) and he runs the network and
-  delegates rather than doing the fieldwork — the operator's job. If you prefer another face, only the pin
-  lines, the display name, the avatar filename, the `agents/avatars.nix` string, and the avatar test change.
+- The shared `identity()` helper derives `username` = `kit-operator`, `name` = `Mycroft (operator)`,
+  `email`, `avatar` = `https://agency.slopkit.dev/avatars/mycroft.png`, and `tokenVar` =
+  `KIT_TOKEN_OPERATOR` — nothing else to write there.
+- The pin values above are a starting point, not a contract: vary them if the rendered Mycroft
+  collides with Alfred or House, but keep the greying side-part and grey collared shirt so the
+  silhouette stays readable, and keep the exact traits pinned (no seed).
 - Import `OPERATOR_ROLE` next to `STEWARD_ROLE`.
 - `IdentityRole` already covers it through `KitRole`; `identityForRole("operator")` then resolves, and
   `@kit-operator` (`parseKitMentions` → `roleFromKitUsername` → `identityForRole` → `isKitRole`) works with
   **no** code change in `src/dispatch/`. Verified: `roleFromKitUsername("kit-debugger")` stays `null` because
   `debugger` is not a `KitRole`, so the same guard keeps the operator honest.
-- `src/identities/avatars/<name>.png` is produced by `node scripts/fetch-agent-avatars.ts` (it writes every
+- `src/identities/avatars/mycroft.png` is produced by `node scripts/fetch-agent-avatars.ts` (it writes every
   `AGENT_IDENTITIES` entry; no script change). Commit the PNG.
-- `agents/avatars.nix` — add `operator = "https://agency.slopkit.dev/avatars/<name>.png";`. This file is the
-  only reason the operator's image has a face at all; it is this task's, not task A's (task A already merged
-  and left it out on purpose — see its review).
+- `agents/avatars.nix` — add `operator = "https://agency.slopkit.dev/avatars/mycroft.png";`. This file
+  is the only reason the operator's image has a face at all; it is this task's, not task A's (task A
+  already merged and left it out on purpose — see its review).
 - `AGENTS.md` — add the operator row to the agent table with the "not label-dispatched" note, and one line
   in the facts section: OpenCode is the operator's work service, no Flue, tools via the shared core.
 
@@ -128,11 +138,9 @@ behavior-preserving for the eight MR roles:
   ```
 
 - Do **not** add `createOperatorTools` / an operator branch to this file, and do **not** add
-  `createOperatorSetStatusTool` wiring here. There is nothing to wire it into.
-
-If the human prefers the draft plan's `mountsStatusMachine(role) = isAgentRole(role) || role === OPERATOR_ROLE`
-helper, it is harmless (the extra branch is dead) but it implies a live path that does not exist. Prefer the
-comment. **Ask below.**
+  `createOperatorSetStatusTool` wiring here. There is nothing to wire it into. The human chose the
+  comment over a `mountsStatusMachine(role) = isAgentRole(role) || role === OPERATOR_ROLE` helper
+  (2026-10-13): the extra branch would be dead and would imply a live path the operator does not have.
 
 ### 4c. `src/tools/set-status.ts` — **deferred to the sibling task; do not write it here**
 
@@ -142,11 +150,18 @@ not a Flue role, and the OpenCode adapters live in `src/tools/opencode/` and are
 would make the ACL test pass against a tool no session ever calls.
 
 What matters here instead: the ACL row says the operator holds `mr.setStatus`, and the sibling task's
-`mr_set_status` adapter must skip the state-machine gate and use `sideEffectsFor(from, to)`. **Record that
-requirement in this plan and hand it to the sibling task** (it is already written into the sibling plan body
-the planner handed the scaffolder on !42; re-state it in the MR note so it is not lost while that task is
-unopened). If the human wants the gate logic owned here, the honest home for it is a Flue-free core function
-under `src/tools/core/`, which is the sibling task's directory — so it stays there.
+`mr_set_status` adapter must skip the state-machine gate and use `sideEffectsFor(from, to)`. **The
+human's call (2026-10-13) is that this requirement is tracked here and mentioned in the MR note**, so
+it survives while the sibling task is unopened. Concrete requirement to carry:
+
+> `mr_set_status` for the operator: same tool name, a `to` picklist over every `STATUS` value, no
+> `canTransition` check, no round-budget check, and `ctx.applyStatusChange({ from, to, sideEffects:
+> sideEffectsFor(from, to) })`. `from` still comes from a recognizable `status::*` label (the apply is
+> a read-modify-write). The description states the operator may set any status: its authority is the
+> token, not a state-machine edge.
+
+Do not write the implementation here. Its honest home is a Flue-free core function under
+`src/tools/core/` (the sibling task's directory) plus the OpenCode adapter in `src/tools/opencode/`.
 
 ### 4d. The identity → tool wiring gap (say it out loud in the MR note)
 
@@ -172,7 +187,7 @@ and their `layers/agency` `tools.<name>.source` entries are that task's. That is
 - `src/roles.test.ts` — operator-vs-`AgentRole` assertions, mirroring the steward case.
 - `src/agents/identities.test.ts` — append `"operator"` to the exact ordered array (before `"debugger"`,
   matching `AGENT_IDENTITIES` order) and add a `kit-operator` lookup (`username`, `tokenVar`,
-  `avatarPath.endsWith("/<name>.png")`).
+  `avatarPath.endsWith("/mycroft.png")`).
 - `src/dispatch/resolve-roles.test.ts` — `resolveDispatchRoles({ labels: [], noteBody: "@kit-operator look" })`
   → `["operator"]`; a loop over the label sets already exercised in the file returns lists that never contain
   `operator`.
@@ -182,8 +197,8 @@ and their `layers/agency` `tools.<name>.source` entries are that task's. That is
   returns **no** `mr_set_status` (it must not mount a state-machine tool for the operator) while still
   mounting `mr_comment`, `mr_open_draft`, `git_push_branch` and the memory tools if it is ever called — that
   is the one behavior `create-tools.ts` actually decides for the operator today.
-- `scripts/ensure-agent-members.test.ts` — the `operator` negative (and the `accessForRole` case if you take
-  the alternative in the Ask below).
+- `scripts/ensure-agent-members.test.ts` — the `operator` negative. No `accessForRole` change is made
+  (see "Group membership").
 
 ## Acceptance
 
@@ -193,7 +208,8 @@ and their `layers/agency` `tools.<name>.source` entries are that task's. That is
       `resolveDispatchRoles({ labels: [], noteBody: "@kit-operator look" })` returns `["operator"]`.
 - [ ] `identityForRole("operator")` has username `kit-operator`, tokenVar `KIT_TOKEN_OPERATOR`, and an avatar
       URL under `agency.slopkit.dev/avatars/`; `agents/avatars.nix` carries the same URL; the PNG exists at
-      `src/identities/avatars/<name>.png` and is committed.
+      `src/identities/avatars/mycroft.png` and is committed.
+- [ ] The operator identity is named `Mycroft` (`identityForRole("operator")?.name === "Mycroft (operator)"`).
 - [ ] `agencyOperatorSessionName("abc")` is `agency-operator-abc`; `agencyOperatorSessionPrefix()` is
       `agency-operator-`.
 - [ ] `toolsAllowedForRole("operator")` equals the exact M1 list (asserted as a set, not membership).
@@ -220,29 +236,28 @@ Task A (!42) is merged. This task has **no** dependency on a Flue operator modul
 unblock task A (which already publishes `agency-operator:latest`). The remaining dependency is the other
 direction: the operator session holds no agency tools until `operator-tools-shared-core` lands its OpenCode
 adapters and the `layers/agency` `tools.<name>.source` entries. That task was handed to the scaffolder on !42
-and **has no MR yet** — mention it in the MR note so a human re-raises it rather than waiting.
+and **has no MR yet** — mention it in the MR note so a human re-raises it rather than waiting. The
+operator's gate-skipping `mr_set_status` requirement is tracked in this plan (§4c) and repeated in
+the MR note, per the human's 2026-10-13 call.
 
 `kit:ensure-identities` (manual, default-branch only) creates the `kit-operator` user, avatar, group
 membership, and PAT once `AGENT_IDENTITIES` carries it. The epic's "a PAT CI var" acceptance is satisfied by
 `KIT_TOKEN_OPERATOR` existing after that job runs; the value never lands in this repo.
 
-## Ask: group membership this task implies
+## Group membership this task implies (decided: keep the default)
 
-`ensure-agent-members` filters `isAgentRole`, so the operator gets no direct Maintainer on enrolled projects
-— intended. But `ensure-agent-identities` loops over **all** `AGENT_IDENTITIES` and defaults to
-`{ group: 40 (Maintainer), projects: {} }`. The moment the identity exists, the manual default-branch
-`kit:ensure-agent-identities` job makes `kit-operator` a **group Maintainer on `slopkit`**, and group
-membership cascades to every enrolled child project — write access arriving in M1 when the spec places the
-grant in M2. Two ways:
+`ensure-agent-members` filters `isAgentRole`, so the operator gets no direct Maintainer on enrolled
+projects — intended, and asserted.
 
-- **(a) Default, no code change:** keep group Maintainer (40) and say so in the MR note; M2 raises it to 50
-  (Owner). The operator still cannot run a tool until the sibling task and M2 land, so it is not a capability
-  the epic does not already need.
-- **(b) Carve it out like the steward:** `if (role === "operator") return { group: 20, projects: {} };` in
-  `accessForRole` (plus its test); M2 changes that one number to 50. The privilege step is then visible in one
-  line instead of implicit in a default.
+`ensure-agent-identities` loops over **all** `AGENT_IDENTITIES` and defaults to
+`{ group: 40 (Maintainer), projects: {} }`. So the manual default-branch `kit:ensure-agent-identities`
+job makes `kit-operator` a **group Maintainer on `slopkit`**, and group membership cascades to every
+enrolled child project. **The human chose (a) on 2026-10-13: keep the default, change nothing in
+`accessForRole`.** M2 raises it to 50 (Owner). The operator cannot use a tool until the sibling task
+and M2 land, so this is not a capability the epic does not already need.
 
-Default to **(a)** unless the human says otherwise; the test file gets a case for whichever is chosen.
+Say this out loud in the MR note: `kit:ensure-identities` will grant the operator group Maintainer,
+and M2 owns the Owner grant. Do **not** add an `if (role === "operator")` carve-out.
 
 ## Out of scope (do not build here)
 
