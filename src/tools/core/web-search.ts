@@ -3,6 +3,7 @@
  * and re-exports `braveSearch` so existing importers are unchanged.
  */
 import type { ToolContext } from "../types.ts";
+import { assertAllowed } from "./acl.ts";
 
 export type BraveResult = { title: string; url: string; description: string };
 
@@ -48,6 +49,7 @@ export async function webSearch(
   _ctx: ToolContext,
   data: { query: string; count?: number },
 ): Promise<WebSearchOutput> {
+  assertAllowed(_ctx, "web.search");
   const apiKey = process.env.BRAVE_API_KEY || "";
   if (!apiKey) {
     return { results: [], error: "BRAVE_API_KEY not configured" };

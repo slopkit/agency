@@ -22,6 +22,7 @@ import {
   shouldBlockForBudget,
 } from "../../gitlab/mr-history.ts";
 import type { StepRunner } from "../step.ts";
+import { assertAllowed } from "./acl.ts";
 import {
   BudgetExceededError,
   InvalidTransitionError,
@@ -87,6 +88,7 @@ export async function setStatus(
   data: { to: MrStatus },
   step: StepRunner,
 ): Promise<SetStatusOutput> {
+  assertAllowed(ctx, "mr.setStatus");
   const labels = await step.do("labels", () => ctx.getCurrentLabels());
   const from = parseMrStatus(labels);
   if (!from) {
@@ -132,6 +134,7 @@ export async function setStatusAny(
   data: { to: MrStatus },
   step: StepRunner,
 ): Promise<SetStatusOutput> {
+  assertAllowed(ctx, "mr.setStatus");
   const labels = await step.do("labels", () => ctx.getCurrentLabels());
   const from = parseMrStatus(labels);
   if (!from) {

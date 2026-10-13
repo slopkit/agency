@@ -533,7 +533,7 @@ describe("createSessionTranscriptsTool", () => {
 
   it("errors without a DSN", async () => {
     for (const k of keys) delete process.env[k];
-    const tool = createSessionTranscriptsTool({} as never);
+    const tool = createSessionTranscriptsTool({ role: "steward" } as never);
     const result = await (tool as { run: (a: unknown) => Promise<unknown> })
       .run({ data: {}, ...runOpts }) as { output: { error: string } };
     expect(result.output.error).toContain("no database DSN");

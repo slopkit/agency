@@ -15,20 +15,15 @@ import { undraftTitle } from "../../gitlab/client.ts";
 import { KIT, STATUS, parseMrStatus } from "../../gitlab/labels.ts";
 import { agencySessionUrl, withSessionFooter } from "../../runtime/session.ts";
 import { serializeFrontmatter } from "../../sync/frontmatter.ts";
-import { isToolAllowed } from "../acl.ts";
+import { assertAllowed } from "./acl.ts";
 import type { StepRunner } from "../step.ts";
-import type { ToolContext, ToolName } from "../types.ts";
-import { ToolNotAllowedError } from "../types.ts";
+import type { ToolContext } from "../types.ts";
 
 function projectRoot(): string {
   return process.env.CI_PROJECT_DIR || process.cwd();
 }
 
-export function assertAllowed(ctx: ToolContext, tool: ToolName): void {
-  if (!isToolAllowed(ctx.role, tool)) {
-    throw new ToolNotAllowedError(ctx.role, tool);
-  }
-}
+export { assertAllowed };
 
 export function attachSessionFooter(
   body: string,

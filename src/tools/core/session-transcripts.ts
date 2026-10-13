@@ -5,6 +5,7 @@
 import { Pool } from "pg";
 
 import type { ToolContext } from "../types.ts";
+import { assertAllowed } from "./acl.ts";
 
 export type QueryFn = (
   sql: string,
@@ -164,6 +165,7 @@ export async function sessionTranscripts(
     maxSessions?: number;
   },
 ): Promise<TranscriptsOutput> {
+  assertAllowed(_ctx, "session.transcripts");
   const dsn = process.env.STEWARD_FLUE_DATABASE_URL ||
     process.env.FLUE_DATABASE_URL || process.env.DATABASE_URL;
   if (!dsn) {

@@ -71,6 +71,16 @@ describe("setStatusAny", () => {
     ).rejects.toThrow(/no recognizable status/);
   });
 
+  it("enforces the ACL row: a role without mr.setStatus is rejected", async () => {
+    // `setStatusAny` is reached directly by the operator adapter, so the body
+    // must gate on the ACL rather than trusting the caller. The steward holds
+    // no `mr.setStatus` (see acl.ts).
+    const ctx = mockCtx({ role: "steward" });
+    await expect(
+      setStatusAny(ctx, { to: STATUS.approved }, noStep),
+    ).rejects.toThrow(/not allowed/);
+  });
+
   it("still applies undraft side effects on → ready-for-review", async () => {
     const applyStatusChange = vi.fn(() => Promise.resolve());
     const ctx = mockCtx({

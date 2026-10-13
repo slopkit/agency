@@ -4,10 +4,9 @@
  * with `noStep`.
  */
 import type { KitRole } from "../roles.ts";
-import { isToolAllowed } from "../tools/acl.ts";
+import { assertAllowed } from "../tools/core/acl.ts";
 import type { StepRunner } from "../tools/step.ts";
-import type { ToolContext, ToolName } from "../tools/types.ts";
-import { ToolNotAllowedError } from "../tools/types.ts";
+import type { ToolContext } from "../tools/types.ts";
 import { memoryConfigFromEnv } from "./gitlab-api.ts";
 import { ensureMemoryRepo, type MemoryRepo } from "./repo.ts";
 import {
@@ -19,11 +18,6 @@ import {
 
 type Bound = ToolContext & { role: KitRole };
 
-function assertAllowed(ctx: Bound, tool: ToolName): void {
-  if (!isToolAllowed(ctx.role, tool)) {
-    throw new ToolNotAllowedError(ctx.role, tool);
-  }
-}
 
 let cachedRepo: MemoryRepo | null = null;
 
