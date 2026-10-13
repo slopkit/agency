@@ -405,8 +405,13 @@
               # from there. Both are plain dirs, not read-only store paths.
               assert "operator carries the mirrored tool kit" \
                 test -f "$operator/copies.json"
-              jq -e 'has(".opencode/kit") and has("node_modules")' \
-                "$operator/copies.json"
+              # Print the manifest so a missing key names itself instead of
+              # surfacing as a bare exit code.
+              echo "copies.json: $(cat "$operator/copies.json")"
+              assert "copies manifest carries .opencode/kit" \
+                jq -e 'has(".opencode/kit")' "$operator/copies.json"
+              assert "copies manifest carries node_modules" \
+                jq -e 'has("node_modules")' "$operator/copies.json"
               # The bare specifiers are rewritten at install time; a leftover one
               # would fail at runtime in the session, not here.
               if grep -rqE '"@slopkit/agency/' "$operator/.opencode/tools"; then
