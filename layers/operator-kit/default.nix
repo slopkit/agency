@@ -60,6 +60,10 @@ let
   agencyKit = pkgs.runCommand "kit-operator-agency-kit" { } ''
     mkdir -p "$out/kit" "$out/node_modules"
     cp -a ${kitSrc}/src/. "$out/kit/"
+    # `lib.fileset.toSource` yields a read-only store tree, so the copy keeps
+    # read-only modes and the next `cp` into `$out/kit` fails (`Permission
+    # denied`). Make the copy writable first.
+    chmod -R u+w "$out/kit"
     cp -a ${kitSrc}/package.json "$out/kit/package.json"
     cp -a ${agencyTools}/lib/node_modules/. "$out/node_modules/"
   '';
