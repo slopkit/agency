@@ -65,15 +65,28 @@ let
     cp -a ${agencyTools}/lib/node_modules/. "$out/node_modules/"
   '';
 
-  # Repoint one adapter's bare specifiers at the mirrored `kit` tree. Every
-  # bare specifier targets a `.ts` file, so the rewrite appends the extension
-  # the repo sources omit.
-  rewriteTool = name: src:
-    pkgs.runCommand "kit-operator-tool-${name}" { } ''
-      mkdir -p "$out"
-      sed -e 's|"@slopkit/agency/\([^"]*\)"|"../kit/\1.ts"|g' ${src} \
-        > "$out/${name}.ts"
-    '';
+  # Repoint one adapter's bare specifiers at the mirrored `kit` tree:
+  # `"@slopkit/agency/<p>"` becomes `"../kit/<p>.ts"`. Every bare specifier
+  # targets a `.ts` file, so the rewrite appends the extension the repo source
+  # omits.
+  #
+  # `rewriteTool` returns a store *path* (`builtins.toFile`), not a derivation:
+  # `tools.<name>.source` is typed `lib.types.path` and materialize `cp`s it,
+  # so a derivation here fails evaluation.
+  #
+  # `builtins.split` alternates literal strings with each match's group list:
+  # `[ "before" [ whole group1 ] "after" ]`.
+  rewriteSpecifiers = text:
+    builtins.foldl' (
+      acc: part:
+      if builtins.isString part then
+        acc + part
+      else
+        acc + "../kit/" + builtins.elemAt part 1 + ".ts\""
+    ) "" (builtins.split "@slopkit/agency/([^\"]*)\"" text);
+  rewriteTool = src:
+    builtins.toFile "kit-operator-tool-${baseNameOf src}"
+      (rewriteSpecifiers (builtins.readFile src));
 in
 {
   description = "Operator toolkit: GitLab host/token, DeepSeek model, shell tools. No Flue, no MCP.";
@@ -175,51 +188,51 @@ in
   tools = {
     "mr-comment" = {
       description = "Post a comment on a merge request.";
-      source = rewriteTool "mr-comment" ../../src/tools/opencode/mr-comment.ts;
+      source = rewriteTool ../../src/tools/opencode/mr-comment.ts;
     };
     "mr-set-status" = {
       description = "Set any status on a merge request (operator authority, not a state-machine edge).";
-      source = rewriteTool "mr-set-status" ../../src/tools/opencode/mr-set-status.ts;
+      source = rewriteTool ../../src/tools/opencode/mr-set-status.ts;
     };
     "mr-open-draft" = {
       description = "Create a draft merge request from plan/spec/docs files.";
-      source = rewriteTool "mr-open-draft" ../../src/tools/opencode/mr-open-draft.ts;
+      source = rewriteTool ../../src/tools/opencode/mr-open-draft.ts;
     };
     "mr-merge" = {
       description = "Merge a merge request when its pipeline is green (or there is none).";
-      source = rewriteTool "mr-merge" ../../src/tools/opencode/mr-merge.ts;
+      source = rewriteTool ../../src/tools/opencode/mr-merge.ts;
     };
     "git-push-branch" = {
       description = "Commit local file changes and push them to a branch via the GitLab API.";
-      source = rewriteTool "git-push-branch" ../../src/tools/opencode/git-push-branch.ts;
+      source = rewriteTool ../../src/tools/opencode/git-push-branch.ts;
     };
     "spec-split-to-plans" = {
       description = "Write milestone/epic/task plan files under .slopkit/plans/.";
-      source = rewriteTool "spec-split-to-plans" ../../src/tools/opencode/spec-split-to-plans.ts;
+      source = rewriteTool ../../src/tools/opencode/spec-split-to-plans.ts;
     };
     "session-transcripts" = {
       description = "Read other agents' Flue session history (Postgres).";
-      source = rewriteTool "session-transcripts" ../../src/tools/opencode/session-transcripts.ts;
+      source = rewriteTool ../../src/tools/opencode/session-transcripts.ts;
     };
     "web-search" = {
       description = "Search the public web with Brave.";
-      source = rewriteTool "web-search" ../../src/tools/opencode/web-search.ts;
+      source = rewriteTool ../../src/tools/opencode/web-search.ts;
     };
     "memory-read" = {
       description = "Read one page from the group memory wiki.";
-      source = rewriteTool "memory-read" ../../src/tools/opencode/memory-read.ts;
+      source = rewriteTool ../../src/tools/opencode/memory-read.ts;
     };
     "memory-write" = {
       description = "Create or update a page in the group memory wiki.";
-      source = rewriteTool "memory-write" ../../src/tools/opencode/memory-write.ts;
+      source = rewriteTool ../../src/tools/opencode/memory-write.ts;
     };
     "memory-search" = {
       description = "Search the group memory wiki.";
-      source = rewriteTool "memory-search" ../../src/tools/opencode/memory-search.ts;
+      source = rewriteTool ../../src/tools/opencode/memory-search.ts;
     };
     "memory-list" = {
       description = "List pages under a memory wiki scope.";
-      source = rewriteTool "memory-list" ../../src/tools/opencode/memory-list.ts;
+      source = rewriteTool ../../src/tools/opencode/memory-list.ts;
     };
   };
 
