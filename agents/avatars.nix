@@ -8,5 +8,6 @@
   documenter = "https://agency.slopkit.dev/avatars/barbara.png";
   guardian = "https://agency.slopkit.dev/avatars/house.png";
   steward = "https://agency.slopkit.dev/avatars/alfred.png";
+  operator = "https://agency.slopkit.dev/avatars/mycroft.png";
   debugger = "https://agency.slopkit.dev/avatars/sherlock.png";
 }

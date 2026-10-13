@@ -48,6 +48,22 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
     "web.search",
     ...MEMORY_TOOLS,
   ],
+  // The operator is not a Flue role, so `createToolsForRole` never reads this
+  // row at runtime: its tools reach it through the OpenCode adapters in
+  // layers/agency (`tools.<name>.source`), written by the sibling task
+  // `operator-tools-shared-core`. This row is the contract those adapters are
+  // scoped to — do not delete it as "dead code".
+  operator: [
+    "mr.comment",
+    "mr.setStatus",
+    "mr.openDraft",
+    "mr.merge",
+    "git.pushBranch",
+    "spec.splitToPlans",
+    "session.transcripts",
+    "web.search",
+    ...MEMORY_TOOLS,
+  ],
 };
 
 export function isToolAllowed(role: KitRole, tool: ToolName): boolean {

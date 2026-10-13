@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   agencyGuardianSessionName,
   agencyGuardianSessionPrefix,
+  agencyOperatorSessionName,
+  agencyOperatorSessionPrefix,
   agencySessionName,
   agencySessionUrl,
   agencyStewardSessionName,
@@ -64,6 +66,13 @@ describe("agencyGuardianSessionName", () => {
       "agency-guardian-42-2026-10-04",
     );
     expect(agencyGuardianSessionPrefix("42")).toBe("agency-guardian-42-");
+  });
+});
+
+describe("agencyOperatorSessionName", () => {
+  it("names the operator conversation session", () => {
+    expect(agencyOperatorSessionName("abc")).toBe("agency-operator-abc");
+    expect(agencyOperatorSessionPrefix()).toBe("agency-operator-");
   });
 });
 

@@ -120,4 +120,33 @@ describe("resolveDispatchRoles", () => {
       }),
     ).toEqual(["steward"]);
   });
+
+  it("dispatches the operator on @kit-operator mention", () => {
+    expect(
+      resolveDispatchRoles({
+        labels: [],
+        noteBody: "@kit-operator look at this",
+      }),
+    ).toEqual(["operator"]);
+  });
+
+  it("never derives the operator from labels", () => {
+    const labelSets = [
+      [KIT.task, STATUS.draft],
+      [KIT.task, STATUS.ready],
+      [KIT.task, STATUS.inProgress],
+      [KIT.task, STATUS.readyForReview],
+      [KIT.task, STATUS.testing],
+      [KIT.task, STATUS.approved],
+      [KIT.task, STATUS.deployApproved],
+      [KIT.docs, STATUS.approved],
+      [KIT.spec, STATUS.draft],
+      [KIT.protector, STATUS.approved],
+      ["next::operator"],
+      [],
+    ];
+    for (const labels of labelSets) {
+      expect(resolveDispatchRoles({ labels })).not.toContain("operator");
+    }
+  });
 });

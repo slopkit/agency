@@ -5,7 +5,7 @@ import {
   STATUS,
   type AgentRole,
 } from "../gitlab/labels.ts";
-import { type KitRole, STEWARD_ROLE } from "../roles.ts";
+import { type KitRole, OPERATOR_ROLE, STEWARD_ROLE } from "../roles.ts";
 
 const avatarsDir = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -204,6 +204,22 @@ export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
     shirtColor: "2c3e50",
     baseColor: "f9c9b6",
     backgroundColor: "e8f0f2",
+  }),
+  // Mycroft Holmes — the older Holmes brother: greying side-parted hair, grey collared shirt.
+  // Runs the network and delegates; no collision with Sherlock's black hair and dark collared coat.
+  identity(OPERATOR_ROLE, "Mycroft", "mycroft.png", {
+    ...cleanFace,
+    hair: "fonze",
+    hairProbability: 100,
+    hairColor: "8b7d6b",
+    eyebrows: "up",
+    eyes: "eyes",
+    mouth: "smirk",
+    nose: "pointed",
+    shirt: "collared",
+    shirtColor: "6b7280",
+    baseColor: "f9c9b6",
+    backgroundColor: "eef2f5",
   }),
   // Sherlock Holmes — dark hair, pointed features, collared coat, smirk
   identity("debugger", "Sherlock", "sherlock.png", {

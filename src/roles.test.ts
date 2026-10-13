@@ -25,4 +25,19 @@ describe("roles", () => {
       "kit-guardian",
     );
   });
+
+  it("operator is a KitRole but not an MR AgentRole", () => {
+    expect(ALL_KIT_ROLES).toContain("operator");
+    expect(ALL_AGENT_ROLES).not.toContain("operator");
+    expect(isKitRole("operator")).toBe(true);
+    expect(isAgentRole("operator")).toBe(false);
+  });
+
+  it("has a kit-operator identity named Mycroft", () => {
+    const id = AGENT_IDENTITIES.find((i) => i.role === "operator");
+    expect(id?.username).toBe("kit-operator");
+    expect(id?.name).toBe("Mycroft (operator)");
+    expect(id?.tokenVar).toBe("KIT_TOKEN_OPERATOR");
+    expect(id?.avatarPath.endsWith("/mycroft.png")).toBe(true);
+  });
 });
