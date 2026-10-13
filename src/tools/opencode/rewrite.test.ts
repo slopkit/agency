@@ -53,11 +53,14 @@ describe("operator adapter rewrite", () => {
     // which is where `agencyKit` installs the mirrored `src`.
     expect(out).toContain('from "../kit/tools/core/gitlab-actions.ts"');
     expect(out).toContain('from "../kit/tools/step.ts"');
-    expect(out).toContain('from "./shared.ts"');
+    expect(out).toContain('from "../kit/tools/opencode/shared.ts"');
   });
 
-  it("rewrites the shared helper's context import too", () => {
-    const out = rewrite(readFileSync(join(OPENCODE_DIR, "shared.ts"), "utf8"));
-    expect(out).toContain('from "../kit/tools/context.ts"');
+  it("leaves the shared helper free of bare specifiers", () => {
+    // The helper is installed inside the mirrored kit, so it uses a relative
+    // import that needs no rewriting in either world.
+    const text = readFileSync(join(OPENCODE_DIR, "shared.ts"), "utf8");
+    expect(text).not.toContain("@slopkit/agency/");
+    expect(text).toContain('from "../context.ts"');
   });
 });

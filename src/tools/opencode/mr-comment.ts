@@ -1,7 +1,7 @@
 import { tool } from "@opencode-ai/plugin";
 import { comment } from "@slopkit/agency/tools/core/gitlab-actions.ts";
 import { noStep } from "@slopkit/agency/tools/step.ts";
-import { jsonResult, operatorContext } from "./shared.ts";
+import { jsonResult, operatorContext } from "@slopkit/agency/tools/opencode/shared.ts";
 
 export default tool({
   description:

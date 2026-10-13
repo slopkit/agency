@@ -8,7 +8,7 @@
  *
  * Nothing in this directory may reach `@flue/runtime` through its import graph.
  */
-import { toolContextFromEnv } from "@slopkit/agency/tools/context.ts";
+import { toolContextFromEnv } from "../context.ts";
 
 /** The operator's ToolContext, built from the session env. */
 export function operatorContext() {

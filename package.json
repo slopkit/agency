@@ -47,7 +47,8 @@
     "./memory/core.ts": "./src/memory/core.ts",
     "./roles.ts": "./src/roles.ts",
     "./runtime/session.ts": "./src/runtime/session.ts",
-    "./sync/frontmatter.ts": "./src/sync/frontmatter.ts"
+    "./sync/frontmatter.ts": "./src/sync/frontmatter.ts",
+    "./tools/opencode/shared.ts": "./src/tools/opencode/shared.ts"
   },
   "scripts": {
     "test": "vitest run",

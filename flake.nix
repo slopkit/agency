@@ -395,9 +395,11 @@
                 assert "operator OpenCode tool '$adapter' is materialized" \
                   test -f "$operator/.opencode/tools/$adapter.ts"
               done
-              # The twelve adapters plus their shared helper.
+              # Exactly the twelve declared adapters; the layer installs only
+              # declared tools, so a stray file would mean a tool OpenCode is
+              # not told about (the shared helper lives in the mirrored kit).
               assert "operator has no unlisted OpenCode tool" \
-                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 13
+                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 12
               # The layer copies the mirrored tool core and the one runtime
               # dependency to the session home; the adapters resolve `../kit/`
               # from there. Both are plain dirs, not read-only store paths.

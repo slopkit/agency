@@ -1,6 +1,6 @@
 import { tool } from "@opencode-ai/plugin";
 import { webSearch } from "@slopkit/agency/tools/core/web-search.ts";
-import { jsonResult, operatorContext } from "./shared.ts";
+import { jsonResult, operatorContext } from "@slopkit/agency/tools/opencode/shared.ts";
 
 export default tool({
   description:

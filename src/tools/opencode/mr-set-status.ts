@@ -6,7 +6,7 @@ import {
   setStatusAny,
 } from "@slopkit/agency/tools/core/set-status.ts";
 import { noStep } from "@slopkit/agency/tools/step.ts";
-import { jsonResult, operatorContext } from "./shared.ts";
+import { jsonResult, operatorContext } from "@slopkit/agency/tools/opencode/shared.ts";
 
 const targets = allStatusTargets();
 
