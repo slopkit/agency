@@ -412,7 +412,7 @@
                   test -f "$operator/.opencode/kit/$kitfile"
               done
               assert "operator kit carries pg for the transcripts body" \
-                test -d "$operator/.opencode/node_modules/pg"
+                test -d "$operator/node_modules/pg"
               # The bare specifiers are rewritten at install time; a leftover one
               # would fail at runtime in the session, not here.
               if grep -rqE '"@slopkit/agency/' "$operator/.opencode/tools"; then

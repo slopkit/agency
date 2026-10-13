@@ -242,9 +242,13 @@ in
   files.".opencode/kit/tools/types.ts".source = ../../src/tools/types.ts;
 
   # `pg` backs the transcripts body and needs a store *tree*, so it goes
-  # through the generator's `links` (a `files` entry is a single file). The
-  # opencode layer owns `.opencode/node_modules`; the link merges into it.
+  # through the generator's `links` (a `files` entry is a single file).
+  #
+  # At `$HOME/node_modules/pg`, not `.opencode/node_modules/pg`: the opencode
+  # layer `initCapture`s `.opencode/node_modules` wholesale, which replaces
+  # anything a layer puts there (the same reason the kit is `files`). Node still
+  # finds it — resolution walks up from `.opencode/tools/` to `$HOME/node_modules`.
   materializeGenerator = _: {
-    links.".opencode/node_modules/pg" = "${agencyTools}/lib/node_modules/pg";
+    links."node_modules/pg" = "${agencyTools}/lib/node_modules/pg";
   };
 }
