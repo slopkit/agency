@@ -138,21 +138,27 @@ async function ensureUser(
  * The committed avatar must be a real PNG. A binary checked into git is easy to
  * mangle on the way in (a lossy text re-encode turns `89504e47…` into
  * `efbfbd…`), and nothing else notices: the identity tests assert only the path.
- * Fall back to the pinned Micah URL when the local file is not a valid PNG, so
- * a bad blob degrades to "one extra fetch", not "upload garbage to GitLab".
- * `src/agents/avatars.test.ts` makes the bad blob visible in CI.
+ * Prefer a `<avatarPath>.b64` sidecar when present — text survives any channel —
+ * then the PNG itself, then the pinned Micah URL. `src/agents/avatars.test.ts`
+ * makes a bad blob visible in CI.
  */
 async function avatarBytes(id: AgentIdentity): Promise<Buffer> {
+  const isPng = (b: Buffer) =>
+    b.length > 2000 &&
+    b.subarray(0, 8).equals(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    );
+  try {
+    const text = await readFile(`${id.avatarPath}.b64`, "utf8");
+    const buf = Buffer.from(text.trim(), "base64");
+    if (isPng(buf)) return buf;
+    console.warn(`avatar ${id.username}: ${id.avatarPath}.b64 is not a valid PNG`);
+  } catch {
+    // No sidecar; fall through to the committed PNG.
+  }
   try {
     const buf = await readFile(id.avatarPath);
-    if (
-      buf.length > 2000 &&
-      buf.subarray(0, 8).equals(
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      )
-    ) {
-      return buf;
-    }
+    if (isPng(buf)) return buf;
     console.warn(
       `avatar ${id.username}: ${id.avatarPath} is not a valid PNG; fetching from Micah`,
     );
