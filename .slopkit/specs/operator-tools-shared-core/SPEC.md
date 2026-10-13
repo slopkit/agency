@@ -97,8 +97,10 @@ export default tool({
   every OpenCode-composed role everything — and only the operator runs OpenCode today, so this is
   latent, but the ACL exists to scope tools and the split must not route around it. Widening later is
   adding rows.
-- Reuse `toolContextFromEnv(role, opts)` from `src/agents/shared.ts`. Do not write a new env→context
-  builder.
+- Reuse `toolContextFromEnv(role, opts)` as `toolContextFromEnv("operator")`; do not write a new
+  env→context builder. It currently lives in `src/agents/shared.ts`, which is a Flue module, so move
+  it (and only it) into a Flue-free `src/tools/context.ts` and re-export it from `shared.ts` — an
+  adapter that imports it from `shared.ts` would drag `@flue/runtime` into the OpenCode session.
 - `@opencode-ai/plugin` needs no `peerDependency`: the `opencode` layer symlinks it into
   `.opencode/node_modules` at materialize (that is how `slack-chat` resolves it with no
   `package.json` change). It **does** need a `devDependency`, because `src/tools/opencode/*.ts` is
