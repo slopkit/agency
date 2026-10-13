@@ -44,13 +44,24 @@ let
   # refuses files under `node_modules`. `$HOME/.opencode/kit` is a plain
   # directory, so its sources are stripped like any other.
   #
+  # `kitSrc` is a scoped source, not `${../..}`: interpolating the repo root
+  # would copy `flake.nix`, which references this layer, into this derivation's
+  # input and recurse (`error: stack overflow; max-call-depth exceeded`).
+  #
   # The adapters import `../kit/...` after `rewriteTool` repoints the bare
   # `@slopkit/agency/...` specifiers in the repo source. In-repo the bare form
   # stays, so `tsc` resolves it through `package.json` `exports`.
+  kitSrc = lib.fileset.toSource {
+    root = ../..;
+    fileset = lib.fileset.unions [
+      ../../package.json
+      ../../src
+    ];
+  };
   agencyKit = pkgs.runCommand "kit-operator-agency-kit" { } ''
     mkdir -p "$out/kit" "$out/node_modules"
-    cp -a ${../..}/src/. "$out/kit/"
-    cp -a ${../..}/package.json "$out/kit/package.json"
+    cp -a ${kitSrc}/src/. "$out/kit/"
+    cp -a ${kitSrc}/package.json "$out/kit/package.json"
     cp -a ${agencyTools}/lib/node_modules/. "$out/node_modules/"
   '';
 
