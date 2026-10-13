@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin";
-import { memorySearchTool } from "@slopkit/agency/memory/core";
+import { memorySearchTool } from "@slopkit/agency/memory/core.ts";
 import { jsonResult, operatorContext } from "./shared.ts";
 
 export default tool({

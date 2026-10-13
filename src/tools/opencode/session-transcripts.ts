@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin";
-import { sessionTranscripts } from "@slopkit/agency/tools/core/session-transcripts";
+import { sessionTranscripts } from "@slopkit/agency/tools/core/session-transcripts.ts";
 import { jsonResult, operatorContext } from "./shared.ts";
 
 export default tool({

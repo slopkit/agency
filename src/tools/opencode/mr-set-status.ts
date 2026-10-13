@@ -1,11 +1,11 @@
 import { tool } from "@opencode-ai/plugin";
-import { STATUS } from "@slopkit/agency/gitlab/labels";
+import { STATUS } from "@slopkit/agency/gitlab/labels.ts";
 import {
   allStatusTargets,
   OPERATOR_SET_STATUS_DESCRIPTION,
   setStatusAny,
-} from "@slopkit/agency/tools/core/set-status";
-import { noStep } from "@slopkit/agency/tools/step";
+} from "@slopkit/agency/tools/core/set-status.ts";
+import { noStep } from "@slopkit/agency/tools/step.ts";
 import { jsonResult, operatorContext } from "./shared.ts";
 
 const targets = allStatusTargets();

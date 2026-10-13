@@ -1,6 +1,6 @@
 import { tool } from "@opencode-ai/plugin";
-import { memoryWriteTool } from "@slopkit/agency/memory/core";
-import { noStep } from "@slopkit/agency/tools/step";
+import { memoryWriteTool } from "@slopkit/agency/memory/core.ts";
+import { noStep } from "@slopkit/agency/tools/step.ts";
 import { jsonResult, operatorContext } from "./shared.ts";
 
 export default tool({

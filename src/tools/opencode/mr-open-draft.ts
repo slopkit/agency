@@ -1,6 +1,6 @@
 import { tool } from "@opencode-ai/plugin";
-import { openDraft } from "@slopkit/agency/tools/core/gitlab-actions";
-import { noStep } from "@slopkit/agency/tools/step";
+import { openDraft } from "@slopkit/agency/tools/core/gitlab-actions.ts";
+import { noStep } from "@slopkit/agency/tools/step.ts";
 import { jsonResult, operatorContext } from "./shared.ts";
 
 export default tool({

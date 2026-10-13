@@ -48,9 +48,8 @@ let
   # would copy `flake.nix`, which references this layer, into this derivation's
   # input and recurse (`error: stack overflow; max-call-depth exceeded`).
   #
-  # The adapters import `../kit/...` after `rewriteTool` repoints the bare
-  # `@slopkit/agency/...` specifiers in the repo source. In-repo the bare form
-  # stays, so `tsc` resolves it through `package.json` `exports`.
+  # The adapters read `@slopkit/agency/<path>.ts`; `rewriteTool` below repoints
+  # those specifiers at `$HOME/.opencode/kit`, which this derivation installs.
   kitSrc = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
@@ -65,28 +64,20 @@ let
     cp -a ${agencyTools}/lib/node_modules/. "$out/node_modules/"
   '';
 
-  # Repoint one adapter's bare specifiers at the mirrored `kit` tree:
-  # `"@slopkit/agency/<p>"` becomes `"../kit/<p>.ts"`. Every bare specifier
-  # targets a `.ts` file, so the rewrite appends the extension the repo source
-  # omits.
+  # The adapters read `@slopkit/agency/<path>.ts`; in the session they must
+  # read `$HOME/.opencode/kit/<path>.ts`. The swap is a literal prefix
+  # replacement — no regex, so nothing to get wrong. The repo sources keep the
+  # bare form and resolve for `tsc` through `package.json` `exports`.
   #
-  # `rewriteTool` returns a store *path* (`builtins.toFile`), not a derivation:
-  # `tools.<name>.source` is typed `lib.types.path` and materialize `cp`s it,
-  # so a derivation here fails evaluation.
-  #
-  # `builtins.split` alternates literal strings with each match's group list:
-  # `[ "before" [ whole group1 ] "after" ]`.
-  rewriteSpecifiers = text:
-    builtins.foldl' (
-      acc: part:
-      if builtins.isString part then
-        acc + part
-      else
-        acc + "../kit/" + builtins.elemAt part 1 + ".ts\""
-    ) "" (builtins.split "@slopkit/agency/([^\"]*)\"" text);
+  # `builtins.toFile` returns a store *path*, which is what
+  # `tools.<name>.source` is typed as; a derivation here fails evaluation.
   rewriteTool = src:
     builtins.toFile "kit-operator-tool-${baseNameOf src}"
-      (rewriteSpecifiers (builtins.readFile src));
+      (builtins.replaceStrings
+        [ "\"@slopkit/agency/" ]
+        [ "\"../kit/" ]
+        (builtins.readFile src));
+
 in
 {
   description = "Operator toolkit: GitLab host/token, DeepSeek model, shell tools. No Flue, no MCP.";
