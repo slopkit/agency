@@ -381,6 +381,35 @@
               assert "developer flue service resolves its agent module" \
                 jq -e '.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/developer.ts")' \
                 "$developer/services.json"
+
+              # The operator's agency tools reach OpenCode through the layer's
+              # `tools.*` sources. Assert they were collected into the
+              # materialized tree and that the set is the operator ACL row (not
+              # all eighteen, and none missing) — a wrong layer placement
+              # silently yields an empty surface, which is the bug this task
+              # exists to close. `.opencode/tools/` is home-relative, so it is
+              # in the materialized package (`$operator`), not the FHS root.
+              for adapter in mr-comment mr-set-status mr-open-draft mr-merge \
+                git-push-branch spec-split-to-plans session-transcripts \
+                web-search memory-read memory-write memory-search memory-list; do
+                assert "operator OpenCode tool '$adapter' is materialized" \
+                  test -f "$operator/.opencode/tools/$adapter.ts"
+              done
+              assert "operator has no unlisted OpenCode tool" \
+                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 12
+              # The adapters' imports are bare (`@slopkit/agency/...`); the
+              # package must be resolvable from `$HOME/.opencode/tools/`.
+              assert "operator carries @slopkit/agency for its adapters" \
+                test -f "$operator/copies.json"
+              jq -e 'has(".opencode/node_modules/@slopkit")' \
+                "$operator/copies.json"
+              # The adapters and the Flue-free core they reach must not drag
+              # Flue into the OpenCode session.
+              if grep -rlE '"@flue/runtime' "$operator/.opencode/tools"; then
+                echo "FAIL: an operator OpenCode tool imports @flue/runtime" >&2
+                exit 1
+              fi
+              echo "ok: operator OpenCode tools are Flue-free"
               touch "$out"
             '';
           # The tools an agent shell is told to use must resolve in every role
