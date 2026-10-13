@@ -12,14 +12,12 @@ import {
 import { local } from "@flue/runtime/node";
 import * as v from "valibot";
 import { getProjectModel } from "../config/model.ts";
-import { createGitLabClient, undraftTitle } from "../gitlab/client.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { peekMemoryDigest } from "../memory/peek.ts";
 import { recordRunTimeline, timelineEnv } from "../memory/run-timeline.ts";
 import unslop from "../skills/unslop/SKILL.md";
 import { createToolsForRole } from "../tools/create-tools.ts";
-import { attachSessionFooter } from "../tools/gitlab-actions.ts";
-import type { ToolContext } from "../tools/types.ts";
+import { toolContextFromEnv } from "../tools/context.ts";
 import type { KitRole } from "../roles.ts";
 
 export const kitAgentInitialDataSchema = v.optional(
@@ -218,98 +216,10 @@ export function mountAgentRuntime(role: AgentRole, options?: { model?: string })
   return base;
 }
 
-export function toolContextFromEnv(
-  role: KitRole,
-  opts?: { projectId?: string; mrIid?: number; commitSha?: string },
-): ToolContext {
-  const host = process.env.GITLAB_HOST?.trim();
-  const apiUrl = host
-    ? `https://${host}/api/v4`
-    : (process.env.CI_API_V4_URL || "https://gitlab.techtailors.net/api/v4");
-  const token = process.env.GITLAB_TOKEN ||
-    process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
-  const projectId = opts?.projectId || process.env.CI_PROJECT_ID || "";
-  const mrIid = opts?.mrIid && opts.mrIid > 0
-    ? opts.mrIid
-    : Number(process.env.CI_MERGE_REQUEST_IID || "0");
-  const gitlab = createGitLabClient({ apiUrl, projectId, token });
-
-  return {
-    role,
-    projectId,
-    mrIid,
-    ...(opts?.commitSha || process.env.KIT_COMMIT_SHA
-      ? { commitSha: opts?.commitSha || process.env.KIT_COMMIT_SHA }
-      : {}),
-    gitlab,
-    getCurrentLabels: async () => {
-      if (!token || !projectId || !mrIid) return [];
-      const url = `${apiUrl}/projects/${
-        encodeURIComponent(projectId)
-      }/merge_requests/${mrIid}`;
-      const res = await fetch(url, { headers: { "PRIVATE-TOKEN": token } });
-      if (!res.ok) return [];
-      const data = await res.json() as { labels?: string[] };
-      return data.labels ?? [];
-    },
-    getLabelEvents: () => {
-      if (!token || !projectId || !mrIid) return Promise.resolve([]);
-      return gitlab.fetchMrLabelEvents(mrIid);
-    },
-    applyStatusChange: async ({ from, to, sideEffects }) => {
-      if (!token || !projectId || !mrIid) {
-        console.log(
-          `[setStatus] dry-run ${from} → ${to} effects=${
-            sideEffects.join(",")
-          }`,
-        );
-        return;
-      }
-      const mr = await gitlab.getMergeRequest(mrIid);
-      const next = mr.labels.filter((l) => !l.startsWith("status::")).concat([
-        to,
-      ]);
-      // Combined labels+draft PUT left GitLab `Draft:` titles in place.
-      await gitlab.updateMergeRequest(mrIid, { labels: next.join(",") });
-      if (
-        sideEffects.includes("ensure_draft") ||
-        sideEffects.includes("undraft")
-      ) {
-        const draft = sideEffects.includes("ensure_draft");
-        const stripped = undraftTitle(mr.title);
-        await gitlab.updateMergeRequest(mrIid, {
-          draft,
-          title: draft ? `Draft: ${stripped}` : stripped,
-        });
-      }
-      if (sideEffects.includes("gitlab_approve")) {
-        await gitlab.approveMergeRequest(mrIid);
-      }
-      if (sideEffects.includes("gitlab_request_changes")) {
-        await gitlab.unapproveMergeRequest(mrIid);
-        await gitlab.createMrNote(
-          mrIid,
-          attachSessionFooter(
-            `**SlopKit Reviewer:** changes requested (\`${from}\` → \`${to}\`).`,
-            { role, projectId, mrIid },
-          ),
-        );
-      }
-      if (sideEffects.includes("post_block_summary")) {
-        await gitlab.createMrNote(
-          mrIid,
-          attachSessionFooter(
-            `**SlopKit:** MR moved to \`${to}\` (from \`${from}\`). Round budget exhausted or agent blocked — a human must set the next status.`,
-            { role, projectId, mrIid },
-          ),
-        );
-      }
-      console.log(
-        `[setStatus] ${from} → ${to} sideEffects=${sideEffects.join(",")}`,
-      );
-    },
-  };
-}
+// The context builder lives in the Flue-free `src/tools/context.ts` so the
+// OpenCode adapters can import it without pulling `@flue/runtime` in. Re-export
+// keeps every existing importer unchanged.
+export { toolContextFromEnv };
 
 export function agentInstructions(
   roleBlurb: string,

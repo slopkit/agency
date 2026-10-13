@@ -6,7 +6,11 @@
  * Flags: --dry-run  --rotate
  */
 import { readFile } from "node:fs/promises";
-import { AGENT_IDENTITIES, type AgentIdentity } from "../src/agents/identities.ts";
+import {
+  AGENT_IDENTITIES,
+  type AgentIdentity,
+  micahAvatarUrl,
+} from "../src/agents/identities.ts";
 
 const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
 const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
@@ -130,12 +134,50 @@ async function ensureUser(
   return { id: userId, created: true };
 }
 
+/**
+ * The committed avatar must be a real PNG. A binary checked into git is easy to
+ * mangle on the way in (a lossy text re-encode turns `89504e47…` into
+ * `efbfbd…`), and nothing else notices: the identity tests assert only the path.
+ * Prefer a `<avatarPath>.b64` sidecar when present — text survives any channel —
+ * then the PNG itself, then the pinned Micah URL. `src/agents/avatars.test.ts`
+ * makes a bad blob visible in CI.
+ */
+async function avatarBytes(id: AgentIdentity): Promise<Buffer> {
+  const isPng = (b: Buffer) =>
+    b.length > 2000 &&
+    b.subarray(0, 8).equals(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    );
+  try {
+    const text = await readFile(`${id.avatarPath}.b64`, "utf8");
+    const buf = Buffer.from(text.trim(), "base64");
+    if (isPng(buf)) return buf;
+    console.warn(`avatar ${id.username}: ${id.avatarPath}.b64 is not a valid PNG`);
+  } catch {
+    // No sidecar; fall through to the committed PNG.
+  }
+  try {
+    const buf = await readFile(id.avatarPath);
+    if (isPng(buf)) return buf;
+    console.warn(
+      `avatar ${id.username}: ${id.avatarPath} is not a valid PNG; fetching from Micah`,
+    );
+  } catch {
+    console.warn(
+      `avatar ${id.username}: ${id.avatarPath} missing; fetching from Micah`,
+    );
+  }
+  const res = await fetch(micahAvatarUrl(id.micah));
+  if (!res.ok) throw new Error(`fetch avatar ${id.role}: ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
 async function ensureAvatar(userId: number, id: AgentIdentity): Promise<void> {
   if (dryRun || !userId) {
     console.log(`avatar ${id.username}: ${dryRun ? "would upload" : "skip"}`);
     return;
   }
-  const buf = await readFile(id.avatarPath);
+  const buf = await avatarBytes(id);
   const form = new FormData();
   form.append(
     "avatar",

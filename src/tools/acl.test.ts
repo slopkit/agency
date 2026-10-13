@@ -106,6 +106,46 @@ describe("steward acl", () => {
   });
 });
 
+describe("operator acl", () => {
+  const names = (tools: unknown[]) =>
+    tools.map((t) => (t as { name: string }).name);
+
+  it("is exactly the M1 list — nothing early, nothing missing", () => {
+    expect(new Set(toolsAllowedForRole("operator"))).toEqual(new Set([
+      "mr.comment",
+      "mr.setStatus",
+      "mr.openDraft",
+      "mr.merge",
+      "git.pushBranch",
+      "spec.splitToPlans",
+      "session.transcripts",
+      "web.search",
+      "memory.read",
+      "memory.write",
+      "memory.search",
+      "memory.list",
+    ]));
+  });
+
+  it("keeps session.stop (M4) and session.subscribe (M3) out", () => {
+    expect(toolsAllowedForRole("operator")).not.toContain(
+      "session.stop" as never,
+    );
+    expect(toolsAllowedForRole("operator")).not.toContain(
+      "session.subscribe" as never,
+    );
+  });
+
+  it("mounts mr_comment, mr_open_draft, git_push_branch, and the memory tools", () => {
+    const tools = createToolsForRole("operator", mockCtx({ role: "operator" }));
+    expect(names(tools)).toContain("mr_comment");
+    expect(names(tools)).toContain("mr_open_draft");
+    expect(names(tools)).toContain("git_push_branch");
+    expect(names(tools)).toContain("memory_read");
+    expect(names(tools)).not.toContain("mr_set_status");
+  });
+});
+
 describe("createSetStatusTool", () => {
   it("does not offer tester a transition to approved (only from approved)", () => {
     const description = setStatusToolDescription("tester");

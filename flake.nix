@@ -381,6 +381,57 @@
               assert "developer flue service resolves its agent module" \
                 jq -e '.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/developer.ts")' \
                 "$developer/services.json"
+
+              # The operator's agency tools reach OpenCode through the layer's
+              # `tools.*` sources. Assert they were collected into the
+              # materialized tree and that the set is the operator ACL row (not
+              # all eighteen, and none missing) — a wrong layer placement
+              # silently yields an empty surface, which is the bug this task
+              # exists to close. `.opencode/tools/` is home-relative, so it is
+              # in the materialized package (`$operator`), not the FHS root.
+              for adapter in mr-comment mr-set-status mr-open-draft mr-merge \
+                git-push-branch spec-split-to-plans session-transcripts \
+                web-search memory-read memory-write memory-search memory-list; do
+                assert "operator OpenCode tool '$adapter' is materialized" \
+                  test -f "$operator/.opencode/tools/$adapter.ts"
+              done
+              # Exactly the twelve declared adapters; the layer installs only
+              # declared tools, so a stray file would mean a tool OpenCode is
+              # not told about (the shared helper lives in the mirrored kit).
+              assert "operator has no unlisted OpenCode tool" \
+                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 12
+              # The layer installs the mirrored tool core beside the adapters as
+              # `files`, so their `../kit/...` resolves. A missing member is the
+              # "empty surface again" failure this task exists to close, so check
+              # the core entry points, not just the directory.
+              for kitfile in tools/core/gitlab-actions.ts tools/core/set-status.ts \
+                tools/core/session-transcripts.ts tools/core/web-search.ts \
+                tools/step.ts tools/context.ts tools/opencode/shared.ts \
+                memory/core.ts gitlab/labels.ts; do
+                assert "operator kit has $kitfile" \
+                  test -f "$operator/.opencode/kit/$kitfile"
+              done
+              assert "operator kit carries pg for the transcripts body" \
+                test -d "$operator/node_modules/pg"
+              # The bare specifiers are rewritten at install time; a leftover one
+              # would fail at runtime in the session, not here.
+              if grep -rqE '"@slopkit/agency/' "$operator/.opencode/tools"; then
+                echo "FAIL: an adapter kept a bare @slopkit/agency specifier" >&2
+                grep -rlE '"@slopkit/agency/' "$operator/.opencode/tools" >&2
+                exit 1
+              fi
+              assert "operator adapters import the mirrored kit" \
+                grep -q '"../kit/tools/core/gitlab-actions.ts"' \
+                "$operator/.opencode/tools/mr-comment.ts"
+              # The adapters and the Flue-free core they reach must not drag
+              # Flue into the OpenCode session. The kit is the real risk: it is
+              # a copy of the repo source tree.
+              if grep -rlE '"@flue/runtime' "$operator/.opencode/tools" \
+                "$operator/.opencode/kit" 2>/dev/null; then
+                echo "FAIL: an operator OpenCode tool imports @flue/runtime" >&2
+                exit 1
+              fi
+              echo "ok: operator OpenCode tools are Flue-free"
               touch "$out"
             '';
           # The tools an agent shell is told to use must resolve in every role

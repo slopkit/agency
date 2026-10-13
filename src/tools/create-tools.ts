@@ -22,6 +22,10 @@ export function createToolsForRole(role: KitRole, ctx: ToolContext) {
   const tools = [];
   const bound = { ...ctx, role };
 
+  // Flue-composed roles only: the operator is an OpenCode role (see roles.ts) and
+  // gets its tools from layers/agency's `tools.<name>.source` adapters, not here.
+  // Keep this gate on isAgentRole so a mistaken mountAgentRuntime("operator") fails
+  // loudly instead of mounting a state-machine tool the operator must not have.
   if (isToolAllowed(role, "mr.setStatus") && isAgentRole(role)) {
     tools.push(createSetStatusTool(role as AgentRole, bound));
   }

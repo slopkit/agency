@@ -18,6 +18,7 @@ describe("AGENT_IDENTITIES", () => {
       "documenter",
       "guardian",
       "steward",
+      "operator",
       "debugger",
     ]);
     expect(identityForRole("scaffolder")?.name).toBe("Richard (scaffolder)");
@@ -34,6 +35,14 @@ describe("AGENT_IDENTITIES", () => {
     expect(identityForRole("documenter")?.avatar).toBe(
       "https://agency.slopkit.dev/avatars/barbara.png",
     );
+    expect(identityForRole("operator")?.name).toBe("Mycroft (operator)");
+    expect(identityForRole("operator")?.username).toBe("kit-operator");
+    expect(identityForRole("operator")?.tokenVar).toBe("KIT_TOKEN_OPERATOR");
+    expect(identityForRole("operator")?.avatar).toBe(
+      "https://agency.slopkit.dev/avatars/mycroft.png",
+    );
+    expect(identityForRole("operator")?.avatarPath.endsWith("/mycroft.png"))
+      .toBe(true);
   });
 });
 

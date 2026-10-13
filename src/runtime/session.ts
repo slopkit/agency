@@ -27,6 +27,21 @@ export function agencyStewardSessionPrefix(): string {
   return "agency-steward-";
 }
 
+/**
+ * The operator session is conversation-scoped, not MR-scoped (M1 helper only;
+ * the session itself is M2). The relay's generic path would build
+ * `agency-<projectId>-<iid>-operator` and `flueConversationId` would build
+ * `kit-mr-<id>-operator` — neither can be reached, because the operator is not
+ * an `AgentRole` and is never label-dispatched.
+ */
+export function agencyOperatorSessionName(conversationId: string): string {
+  return `agency-operator-${conversationId}`;
+}
+
+export function agencyOperatorSessionPrefix(): string {
+  return "agency-operator-";
+}
+
 export function agencyGuardianSessionName(
   projectId: string,
   date: string,
