@@ -12,6 +12,18 @@ delta. The UI just never renders it in place.
 Everything below is read from the shipped code, not inferred: `@flue/runtime` 2.0.3's published
 tarball (docs **and** `dist/`) and the `rig` CLI release `0.4.141` the CI template downloads.
 
+**Decisions taken by the human on 2026-10-14** (this MR, note after the first draft):
+
+1. **Every wake is visible.** Not just human-initiated ones — machine fan-out (wipe, split,
+   documenter) is visible in the chat lane too. The earlier "keep signals for machine-to-machine
+   fan-out" split is dropped; the "guard that replaces the old split" paragraph in Item 1 carries the
+   consequence.
+2. **The session-name/conversation-id mismatch is a bug.** Align the two identifiers rather than
+   document the assumption. That work is in the companion `slopkit/rig` spec, not here.
+3. **The `slopkit/rig` half is a separate spec, tracked by the operator.** Its text is posted as a
+   comment on this MR and the operator is asked to land it in `slopkit/rig` and sequence the two
+   MRs.
+
 ## Root cause
 
 Three independent facts compose into the symptom.
@@ -74,8 +86,8 @@ would report the opposite of what the report says.
 
 ## Secondary finding: the session name and the conversation id are different things
 
-Worth stating because the report's own premise — "it might require looking into rig and its
-internals" — rests on it, and because two artifacts disagree about what the login actually is.
+Confirmed as a **bug** by the human on 2026-10-14 — "Align them." Fixing it is part of the
+companion `slopkit/rig` spec (Item 2 below), not this repo: the mapping is runtime code.
 
 - Flue keys a conversation by `(agent identity, conversation id)` → stream path
   `agents/<identity>/<conversationId>` (`agentStreamPath`). The conversation id is the `<id>` the
@@ -94,27 +106,40 @@ internals" — rests on it, and because two artifacts disagree about what the lo
   currently assumed, not verified. What the transcripts really join on is the **agent identity**
   (`agents/<role>/…`, which *is* `Scaffolder.agentName = "scaffolder"`), so the digest is
   trustworthy; only the "which MR" half is unverified.
+- Human decision: one identifier, or a checked bijection. The companion spec proposes the latter
+  (a runtime assertion plus a relay-side test), because the session name is a Rig API surface that
+  operators and dashboards already use, while the conversation id is baked into the durable
+  transcript paths and the steward's SQL. Renaming either is a data migration; proving they agree is
+  a test.
 
 ## Proposed change
 
 Do not try to change Flue's classification — the reporter's premise is that the runtime UI is right
 and wakes are wrong, and `display: 'diagnostic'` for a dispatched signal is deliberate framework
-behavior, not a bug we should patch around. Split the fix by what each half can actually see.
+behavior, not a bug we should patch around. Instead: deliver wakes as chat, and make the runtime
+that renders them live. Everything delivered is visible (decision 1).
 
-### 1. This repo: every human-facing wake is a user turn (`relay/`)
+### 1. This repo: relay wakes are user turns (`relay/`)
 
 A webhook is an event the *application* received, which is why Flue classifies triggers as dispatch.
-But a human comment that mentions `@kit-scaffolder` is genuinely a 1:1 turn addressed to that agent,
-and so is a label transition that hands the MR to the next role. Those want chat semantics: the
-agent's reply belongs in the visible lane and the wake belongs there with it.
+But from the agent's point of view every wake on this MR is a turn addressed to it — a human note, a
+`status::*` transition, a split prompt, a documenter run. All of them belong in the primary chat
+lane, and decision 1 says put them there.
 
-Make the relay deliver a `kind: 'user'` message on the trigger payload when the wake came from a
-human (a note, a label change, a mention), and keep signals for genuinely machine-to-machine
-fan-out (wipe, split bookkeeping) where diagnostic is the honest lane. The payload is merged into
-the session context (`contextOverrides` default), so this is a payload-shape change in
-`mrPayload`/`mrEvent` (`relay/dispatch.ts`) plus a documented switch — confirm against
-`slopkit/rig` what the trigger route's default `contextOverrides` does with the body before
-committing to it, since a payload key the runtime ignores is a silent no-op.
+Make the relay deliver a `kind: 'user'` message on the trigger payload for every dispatched wake.
+The payload is merged into the session context (`contextOverrides` default), so this is a
+payload-shape change in `mrPayload`/`mrEvent` (`relay/dispatch.ts`) plus a documented switch —
+confirm against `slopkit/rig` what the trigger route's default `contextOverrides` does with the body
+before committing to it, since a payload key the runtime ignores is a silent no-op. If the runtime
+can only render a trigger as a signal, the fallback is the client-side classification in the
+companion spec (Item 2), and Task 1 must record which side won.
+
+**The guard that replaces the old split.** Sending fan-out into the chat lane has a cost: a wipe or a
+split prompt becomes a visible turn, and `flue run`-style presenters and the transcripts will show
+machinery as conversation. Keep it honest instead of hidden — mark machine-originated turns in the
+delivered metadata (the `attributes` map on a signal, or response metadata on the relay side) and
+have the presenter render them as system/activity entries rather than as a human's question. The
+wake is visible; it is not pretending to be a person.
 
 Also make **the failure visible when the chat lane is expected and empty**: a relay wake that expects
 a user-visible reply and produces no `display: 'visible'` message within the preflight window should
@@ -124,31 +149,36 @@ human report to find.
 The catalog check in `flake.nix` (`agency-flue-env`) pins `services.flue.env.FLUE_AGENT_MODULE` and
 `FLUE_DB_MODULE`, so a trigger-shape change must keep that check green.
 
-### 2. `slopkit/rig`: a live subscription for a conversation the UI did not open (other repo)
+### 2. Cross-repo: the live subscription and the identifier alignment
 
-This is the other half and it cannot land here. The constraint is not a lack of a streaming API —
-Flue's wire protocol has everything needed (`?view=updates&offset=…&live=sse`, `control` events
-carrying `streamNextOffset`/`upToDate`, `: heartbeat` every 15s, `POST /:id/abort`, and
-`observe()`/`wait()`/`read()` in the SDK):
+Both halves are `slopkit/rig` work and are specified separately, as a comment on this MR (decision
+3). The operator is asked to land that spec in `slopkit/rig` and orchestrate the sequencing with
+this repo's Task 1. Summary:
 
-- **Subscribe when the conversation changes under the viewer.** When the list/history call reports a
-  root conversation the UI did not create or send to, `observe()` it (resume from the snapshot's
+- **A live subscription for a conversation the UI did not open.** The streaming API is complete
+  already (`?view=updates&offset=…&live=sse`, `control` events carrying
+  `streamNextOffset`/`upToDate`, `: heartbeat` every 15s, `POST /:id/abort`, and
+  `observe()`/`wait()`/`read()` in the SDK). What is missing is the decision to *use* it: when the
+  active conversation changes under a mounted viewer, `observe()` it (resume from the snapshot's
   `offset`) instead of leaving the page as a one-shot snapshot. `@flue/react`'s `refresh()`
-  re-runs history catch-up and resumes live updates, and the docs say deciding when to re-check is
-  the application's responsibility — "to observe a conversation that may be created out-of-band
-  after mount — by a server-side wakeup, queue worker, or webhook — call `refresh()`". This is that
-  exact case.
-- **Or keep a conversation warm for the session's life.** A conversation that has never received a
+  re-runs history catch-up and resumes live updates; the docs say deciding when to re-check is the
+  application's responsibility — "to observe a conversation that may be created out-of-band after
+  mount — by a server-side wakeup, queue worker, or webhook — call `refresh()`". This is that case.
+- **Keep a conversation warm for the session's life.** A conversation that has never received a
   message returns `stream_not_found` on every read route and is created by the first admitted
-  `POST`. A session that was created but has not been prompted yet may have no stream at all.
+  `POST`. A session that was created but not yet prompted may have no stream at all, so the first
+  wake has nothing to subscribe to.
+- **Align the session name and the conversation id** (decision 2, "Sounds like a bug"). The runtime
+  maps the trigger's `session` to a Flue conversation id; nothing asserts the two agree with the
+  `kit-mr-…` spelling the transcripts SQL assumes. Prove the bijection (or make one identifier the
+  only one), rather than leaving it inferred.
 - **Artifact from the same tarball:** the docs in `@flue/runtime` 2.0.3 still describe the removed
-  `harness: true` tool contract and pre-rename paths (`docs/guide/migration.md` discusses it as
-  already gone), so the docs and `dist/` in that release are out of sync. Read `dist/` when a
-  behavior matters, and do not treat the packaged docs as current API.
+  `harness: true` tool contract (`docs/guide/migration.md` calls it already gone), so `docs/` and
+  `dist/` in that release disagree. Read `dist/` when a behavior matters.
 
-Sequencing matters more than either fix in isolation: the visible-lane fix in this repo makes old
-wakes *readable on refresh*, and the subscription fix makes new wakes *live*. The report asks for
-both; a fix that only reclassifies still needs a refresh for a wake the viewer did not trigger.
+Sequencing matters more than either fix in isolation: Task 1 makes a wake land in a lane the UI
+*can* render, and the companion spec makes the UI render it *live*. A fix that only reclassifies
+still needs a refresh for a wake the viewer did not trigger — which is the literal complaint.
 
 ### 3. Evidence tooling that can answer "was it streaming?" (this repo, optional)
 
@@ -161,52 +191,73 @@ into a query. Not required to close the bug; it is what keeps the next one from 
 
 ## Delivery shape
 
-- Size: medium (one repo's relay payload path, one cross-repo runtime fix)
+- Size: medium (one repo's relay payload path; the runtime half is a separate spec)
 - Shape: epic + tasks (2) when this MR merges
 - Split:
-  1. **A wake a human can watch.** The relay half: deliver user turns for human-initiated wakes,
-     keep signals for machine fan-out, comment on the MR when a visible reply never arrives, and
-     update `relay/README.md` + `AGENTS.md`. One MR, `relay/` + `src/relay/` + docs, with the
+  1. **Every relay wake is a visible chat turn.** The relay work: deliver `kind: 'user'` for all
+     dispatched wakes, mark machine-originated turns in metadata so presenters and transcripts do not
+     show machinery as a person's question, comment on the MR when a visible reply never arrives,
+     and update `relay/README.md` + `AGENTS.md`. One MR, `relay/` + `src/relay/` + docs, with the
      payload-shape tests in `relay/dispatch.test.ts` / `relay/server.test.ts`.
-  2. **`slopkit/rig`: subscribe to wakes you did not send.** The runtime half, opened against
-     `slopkit/rig` (not this repo): re-read and `observe()` when the active conversation changes
-     under a mounted viewer, keep the session's conversation warm so a first wake has a stream, and
-     a regression test that a wake with no UI-side send still renders without a page reload.
-- Rationale: the two halves live in different repositories with different owners, and Task 2 is the
-  one that satisfies the literal complaint ("a full page refresh is needed"). Folding them would
-  make one MR that no single reviewer can run end to end. Two tasks is the floor; the evidence tool
-  (Item 3) is not worth a third MR and can ride with Task 1 or be dropped.
+  2. **Hook the CLI/transcript presenters up to the new lane.** `flue run`'s presenter and the
+     `session_transcripts` projection both key off the chunk stream; once wakes are user turns they
+     must render machine-originated turns as activity, not as conversation, and the transcripts SQL
+     should carry the origin so the steward's digest stays readable. Small, but it is a different
+     tree from Task 1 and it is the difference between "visible" and "noisy".
+- The companion `slopkit/rig` spec (Item 2) is **not** a task MR here — it is posted as a comment and
+  owned by the operator (decision 3).
+- Rationale: the remaining work after the runtime half is split out is two coherent changes in
+  different trees — the relay payload path and the presenters that read it. Pooling them into one MR
+  would mix a wire-shape change with its consumers, and the consumers are what make the visibility
+  decision safe. Two is the floor; the evidence tool (Item 3) folds into whichever task needs it.
 
 ## Acceptance
 
-- A human note on an MR that dispatches a role produces a reply in the Rig UI's **primary chat
-  lane** without a page reload, and the same is true for a `status::*` label transition.
-- The agent's own transcript (`session_transcripts`) records the wake as a chat turn
-  (`purpose: 'user'`, `display: 'visible'`) for human-initiated wakes, and as a dispatch signal for
-  machine fan-out (wipe, split).
+Task 1 — relay wakes are visible chat turns.
+
+- A human note, a `status::*` label transition, a merge-time dispatch, and a documenter run each
+  produce their reply in the Rig UI's **primary chat lane** without a page reload.
+- The relay's trigger payload delivers a chat-shaped message for every dispatched wake; no wake
+  depends on Flue's signal classification to appear.
+- Machine-originated wakes are still distinguishable: the delivered turn carries an origin marker,
+  and a presenter that wants the old compact rendering can find it.
 - `relay/dispatch.test.ts` and `relay/server.test.ts` pin the delivered payload shape for note,
-  label-update, merge, and document modes; `npm test`, `npm run check:types`, `npm run lint` pass,
-  and `flake-checks` (`agency-flue-env`) stays green.
+  label-update, merge, and document modes; `npm test`, `npm run check:types`, `npm run lint` pass;
+  `flake-checks` (`agency-flue-env`) stays green.
 - A relay wake that fails to produce a visible reply within its preflight window leaves exactly one
   MR note naming the role and the reason — not silence.
-- In `slopkit/rig`: opening a session whose conversation was driven by a webhook (never by the
-  viewer) renders the streaming reply in place, with no reload; the UI resumes from the snapshot
-  `offset` and reconnects from the last `control` event's `streamNextOffset`.
-- `relay/README.md` and `AGENTS.md` describe the wake→lane mapping and no longer imply that the
-  runtime's chat lane is the only place a wake appears.
+
+Task 2 — the presenters agree with the new lane.
+
+- `session_transcripts` reports the origin of a turn, so a mechanical wake no longer reads as a
+  human question in the steward's digest.
+- The `flue run` / CLI-style presenter renders machine-originated turns as activity entries rather
+  than as an assistant reply to a person.
+- `npm test` passes with the projection changes covered by `src/tools/session-transcripts.test.ts`.
+
+Companion spec (`slopkit/rig`, operator-owned — proved there, not here).
+
+- Opening a session whose conversation was driven by a webhook (never by the viewer) renders the
+  streaming reply in place, with no reload; the UI resumes from the snapshot `offset` and reconnects
+  from the last `control` event's `streamNextOffset`.
+- A newly created, not-yet-prompted session has a conversation to subscribe to.
+- The Rig session name and the Flue conversation id are provably the same wake — asserted in the
+  runtime and covered by a test — so `kit-mr-<mrId>-<role>` in the transcripts is trustworthy.
 
 ## Risks and open questions
 
-- **Confirm before building.** The trigger-route payload handling (`contextOverrides`) and the
-  session-name → conversation-id mapping both live in `slopkit/rig` and were not readable from this
-  session. Task 1 must confirm the first by reading the pinned rig; Task 2 must not assume the
-  second.
+- **Confirm before building.** The trigger route's payload handling (`contextOverrides`) lives in
+  `slopkit/rig` and was not readable from this session. Task 1 must confirm it by reading the pinned
+  rig before committing to a payload key; a key the runtime ignores is a silent no-op, and that is
+  the most likely way this fix ships looking done while doing nothing.
 - **`display` is a hint, not a contract.** Nothing guarantees a first-party presenter routes strictly
-  on `display`. Task 2's regression test is what pins the actual behavior, so write it against the
-  UI, not the projection.
-- **Signals are load-bearing.** Reclassifying everything as `user` would put machine fan-out (wipes,
-  split prompts, documenter runs) in the chat lane and inflate transcripts. The split by "human
-  initiated" is the design decision to review here.
+  on `display`, and we are now asking it to show things it was built to hide. Task 1's acceptance
+  run must be against the real UI, not against the projection.
+- **Everything visible is a real trade.** Decision 1 puts wipes, split prompts, and documenter runs
+  in the chat lane. The origin marker in Task 1 and the presenter work in Task 2 are what keep that
+  from becoming noise; if the UI ends up unreadable, the fallback is presenter-side filtering, not
+  reverting to a hidden lane.
 - **Docs drift in the pinned Flue release.** `@flue/runtime` 2.0.3's `docs/` describe a tool
   contract (`harness: true`) its own `dist/` has already removed. An implementer who reads the docs
   instead of `dist/` will build against the wrong API.
+
