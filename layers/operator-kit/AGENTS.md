@@ -28,8 +28,8 @@ projects from one session.
   or a status write you make does not re-prompt this session. Do not wait for
   an echo of your own action, and do not loop on one.
 - A stuck agent: read its transcript (`session_transcripts`) to see where it
-  stalled, then stop the session and let the normal label-driven dispatch
-  recreate it. The next MR label change brings it back. If you cannot stop it
-  from here, say in the project what it is stuck on and ask a human to
-  re-trigger it. Either way you do not re-dispatch it yourself; a stop only
-  clears the way for the normal dispatch.
+  stalled, then say in the project what it is stuck on so a human can
+  re-trigger it. Stopping a session from here is M4 and is not part of your
+  toolset yet; when `session_stop` lands, stop the session and let the normal
+  label-driven dispatch recreate it. Either way you do not re-dispatch it
+  yourself, and a stop only clears the way for the normal dispatch.
