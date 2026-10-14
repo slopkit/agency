@@ -5,7 +5,7 @@ import { sessionControlClientFromEnv } from "@slopkit/agency/runtime/session-con
 
 export default tool({
   description:
-    "Stop a Rig agent session by name (or projectId + role). Deleting the session aborts the run and wipes it. Refuses the operator's own conversation session. Never writes a status label on another MR and never re-dispatches: a stopped session returns through the next normal label event, or from a fresh operator prompt.",
+    "Stop a Rig agent session by name (or projectId + role). Deleting the session aborts the run and wipes it. Refuses this session and any other operator conversation session. Never writes a status label on another MR and never re-dispatches: a stopped session returns through the next normal label event, or from a fresh operator prompt.",
   args: {
     sessionName: tool.schema.string().optional(),
     projectId: tool.schema.string().optional(),

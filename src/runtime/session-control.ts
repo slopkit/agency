@@ -22,12 +22,14 @@ export type SessionControlClient = {
 /**
  * Build a session-control client from the runtime env.
  *
- * Returns `null` when the runtime is not configured (`fromEnv` throws when
- * `RIG_RUNTIME_URL` / `RIG_RUNTIME_TOKEN` are absent) so callers return a
- * "runtime client not configured" result instead of throwing at the model.
+ * Returns `null` when the runtime is not configured: `fromEnv` throws when
+ * `RIG_RUNTIME_URL` or `RIG_RUNTIME_TOKEN` is falsy (empty string included), so
+ * a half-set pair lands here too. Callers then return a "runtime client not
+ * configured" result instead of throwing at the model.
  *
- * The operator session receives those variables through `operatorCreateEnv`;
- * a hand-started session that passes no runtime env still lands here.
+ * The operator session receives both variables through `operatorCreateEnv`,
+ * forwarded as a pair for exactly this reason; a hand-started session that
+ * passes no runtime env still lands here.
  */
 export function sessionControlClientFromEnv(
   env: NodeJS.ProcessEnv = process.env,

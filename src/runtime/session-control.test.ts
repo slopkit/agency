@@ -2,18 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sessionControlClientFromEnv } from "./session-control.ts";
 
 describe("sessionControlClientFromEnv", () => {
-  const saved = {
-    url: process.env.RIG_RUNTIME_URL,
-    token: process.env.RIG_RUNTIME_TOKEN,
-  };
+  // Every test passes an explicit env object, so nothing here mutates
+  // `process.env`; only the stubbed `fetch` needs restoring.
   afterEach(() => {
-    for (const [key, value] of [
-      ["RIG_RUNTIME_URL", saved.url],
-      ["RIG_RUNTIME_TOKEN", saved.token],
-    ] as const) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
     vi.unstubAllGlobals();
   });
 
@@ -32,12 +23,16 @@ describe("sessionControlClientFromEnv", () => {
         RIG_RUNTIME_TOKEN: "rt",
       } as NodeJS.ProcessEnv),
     ).toBeNull();
-    // `fromEnv` treats empty strings as absent (it does not trim, but an
-    // omitted var reads as `""`).
     expect(
       sessionControlClientFromEnv({
         RIG_RUNTIME_URL: "",
         RIG_RUNTIME_TOKEN: "rt",
+      } as NodeJS.ProcessEnv),
+    ).toBeNull();
+    expect(
+      sessionControlClientFromEnv({
+        RIG_RUNTIME_URL: "https://rig.example",
+        RIG_RUNTIME_TOKEN: "",
       } as NodeJS.ProcessEnv),
     ).toBeNull();
   });

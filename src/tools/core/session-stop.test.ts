@@ -110,13 +110,58 @@ describe("sessionStop", () => {
     const exact = await sessionStop(ctx(), { sessionName: "agency-operator-abc" }, client);
     expect(exact.stopped).toBe(false);
     expect(exact.error).toMatch(/refusing to stop the operator's own session/);
-    // A triple that happens to name an operator session is refused too, and the
-    // client is never consulted for it.
-    const triple = await sessionStop(ctx(), {
-      sessionName: "agency-operator-abc",
-    }, client);
-    expect(triple.stopped).toBe(false);
+    // A peer conversation's session shares the prefix and is refused too, so
+    // "stop a stuck agent" can never become "delete the other chat".
+    const peer = await sessionStop(
+      ctx(),
+      { sessionName: "agency-operator-other" },
+      client,
+      { RIG_SESSION_NAME: "agency-operator-mine" } as NodeJS.ProcessEnv,
+    );
+    expect(peer.stopped).toBe(false);
+    expect(peer.error).toMatch(/refusing to stop the operator's own session/);
     expect(client.delete).not.toHaveBeenCalled();
+  });
+
+  it("refuses the caller's own session by RIG_SESSION_NAME", async () => {
+    const client = stubClient([
+      { id: "o1", name: "agency-406-12-developer", status: "ready" },
+    ]);
+    const out = await sessionStop(
+      ctx(),
+      { sessionName: "agency-406-12-developer" },
+      client,
+      { RIG_SESSION_NAME: "agency-406-12-developer" } as NodeJS.ProcessEnv,
+    );
+    expect(out.stopped).toBe(false);
+    expect(out.error).toMatch(/refusing to stop this session/);
+    expect(client.list).not.toHaveBeenCalled();
+    expect(client.delete).not.toHaveBeenCalled();
+  });
+
+  it("stops a peer MR session when RIG_SESSION_NAME is a different session", async () => {
+    // The M4 fix must not over-refuse: a live operator session stopping a
+    // developer session still works.
+    const client = stubClient([DEVELOPER]);
+    const out = await sessionStop(
+      ctx(),
+      { sessionName: DEVELOPER.name },
+      client,
+      { RIG_SESSION_NAME: "agency-operator-mine" } as NodeJS.ProcessEnv,
+    );
+    expect(out).toEqual({ stopped: true, name: DEVELOPER.name });
+    expect(client.delete).toHaveBeenCalledWith("s1");
+  });
+
+  it("ignores a blank RIG_SESSION_NAME", async () => {
+    const client = stubClient([DEVELOPER]);
+    const out = await sessionStop(
+      ctx(),
+      { sessionName: DEVELOPER.name },
+      client,
+      { RIG_SESSION_NAME: "  " } as NodeJS.ProcessEnv,
+    );
+    expect(out).toEqual({ stopped: true, name: DEVELOPER.name });
   });
 
   it("returns the not-configured result when there is no client", async () => {
@@ -132,6 +177,16 @@ describe("sessionStop", () => {
     const out = await sessionStop(ctx(), {}, client);
     expect(out.stopped).toBe(false);
     expect(out.error).toMatch(/needs sessionName or projectId \+ role/);
+    expect(client.list).not.toHaveBeenCalled();
+  });
+
+  it("rejects an empty role rather than building a truncated name", async () => {
+    const client = stubClient([]);
+    for (const role of ["", "  "]) {
+      const out = await sessionStop(ctx(), { projectId: "406", role }, client);
+      expect(out.stopped).toBe(false);
+      expect(out.error).toMatch(/needs sessionName or projectId \+ role/);
+    }
     expect(client.list).not.toHaveBeenCalled();
   });
 

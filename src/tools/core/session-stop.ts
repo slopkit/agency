@@ -39,6 +39,33 @@ export type SessionStopOutput = {
   candidates?: string[];
 };
 
+/** The operator's own session, as the Rig runtime exports it. */
+function currentSessionName(env: NodeJS.ProcessEnv): string {
+  return (env.RIG_SESSION_NAME || "").trim();
+}
+
+/**
+ * Whether `name` is an operator session we must not stop.
+ *
+ * Two rules, both needed:
+ *   - The caller's own session, compared against `RIG_SESSION_NAME` (the Rig
+ *     runtime exports it; see `runtime-rs/crates/rig-runtime/src/ws.rs`).
+ *     Prefix-only refusal is not enough: the operator is conversation-scoped,
+ *     so a second chat's session shares the `agency-operator-` prefix and
+ *     stopping it would delete someone else's conversation.
+ *   - Any other name under `agencyOperatorSessionPrefix()`, because the
+ *     operator's tool must never stop operator sessions even when it cannot
+ *     tell whose they are.
+ */
+function isSelfOrOperator(
+  name: string,
+  env: NodeJS.ProcessEnv,
+): "self" | "operator" | null {
+  if (currentSessionName(env) && name === currentSessionName(env)) return "self";
+  if (name.startsWith(agencyOperatorSessionPrefix())) return "operator";
+  return null;
+}
+
 /**
  * The name the triple form resolves to. Goes through `agencySessionName`, whose
  * `mrIid <= 0` branch yields the `push-` slot — so a triple resolves to exactly
@@ -59,7 +86,9 @@ function nameForTriple(data: SessionStopData): string {
 function resolveName(data: SessionStopData): string | null {
   const exact = data.sessionName?.trim();
   if (exact) return exact;
-  if (data.projectId && data.role !== undefined) {
+  // A triple needs a non-empty projectId and role; an empty role would build a
+  // truncated `agency-<project>-<iid>-` name that matches nothing real.
+  if (data.projectId && (data.role || "").trim()) {
     return nameForTriple(data);
   }
   return null;
@@ -69,6 +98,7 @@ export async function sessionStop(
   ctx: ToolContext,
   data: SessionStopData,
   client: SessionControlClient | null,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<SessionStopOutput> {
   assertAllowed(ctx, "session.stop");
 
@@ -80,15 +110,16 @@ export async function sessionStop(
     };
   }
 
-  // Prefix-based self-refusal. The operator's conversation session is
-  // `agency-operator-<conversationId>` and has no derivable `projectId` to
-  // compare against, and the supervisor has no "current session" endpoint — so
-  // the rule is the name prefix, not an identity comparison.
-  if (name.startsWith(agencyOperatorSessionPrefix())) {
+  // Deny rule, checked before the runtime call: one supervisor call saved, and
+  // an operator session can never be deleted even if `list()` later disagrees.
+  const refusal = isSelfOrOperator(name, env);
+  if (refusal) {
     return {
       stopped: false,
       name,
-      error: `refusing to stop the operator's own session: ${name}`,
+      error: refusal === "self"
+        ? `refusing to stop this session (session_stop is for other sessions)`
+        : `refusing to stop the operator's own session: ${name}`,
     };
   }
 
