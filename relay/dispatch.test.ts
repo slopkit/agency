@@ -24,6 +24,31 @@ function session(
   };
 }
 
+/**
+ * Run `fn` with exactly `vars` applied to `process.env`, restoring every prior
+ * value afterwards. A key mapped to `undefined` is deleted (the "absent" case);
+ * a key omitted from the map is left untouched.
+ */
+async function withEnv<T>(
+  vars: Record<string, string | undefined>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const saved = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(vars)) {
+    saved.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 function mockClient(existing: RuntimeSession[] = []): {
   client: RuntimeApi;
   getByName: string[];
@@ -602,38 +627,60 @@ describe("dispatchAgentWork", () => {
     expect(mock.created[0]?.name).toBe("agency-operator-3-7");
   });
 
+  it("forwards the runtime pair so the operator's session_stop has a client", async () => {
+    await withEnv(
+      {
+        KIT_TOKEN_OPERATOR: "operator-pat",
+        RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev",
+        RIG_RUNTIME_TOKEN: "runtime-token",
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(operatorWork, { client: mock.client });
+        expect(mock.created[0]?.env).toMatchObject({
+          RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev",
+          RIG_RUNTIME_TOKEN: "runtime-token",
+        });
+      },
+    );
+  });
+
+  it("forwards KIT_SESSION_NAME so self-refusal and subscriptions can identify the session", async () => {
+    await withEnv(
+      {
+        KIT_TOKEN_OPERATOR: "operator-pat",
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(operatorWork, { client: mock.client });
+        // The same name the relay used to create the session, so
+        // `session_stop` can refuse it and the subscription tools can key on it.
+        expect(mock.created[0]?.name).toBe("agency-operator-47-102");
+        expect(mock.created[0]?.env).toMatchObject({
+          KIT_SESSION_NAME: "agency-operator-47-102",
+        });
+      },
+    );
+  });
+
   it("omits the operator env when the token is absent", async () => {
-    const saved = {
-      token: process.env.KIT_TOKEN_OPERATOR,
-      memory: process.env.KIT_MEMORY_GROUP,
-      namespace: process.env.CI_PROJECT_NAMESPACE,
-      dsn: process.env.FLUE_DATABASE_URL,
-    };
-    delete process.env.KIT_TOKEN_OPERATOR;
-    delete process.env.KIT_MEMORY_GROUP;
-    delete process.env.CI_PROJECT_NAMESPACE;
-    delete process.env.FLUE_DATABASE_URL;
-    try {
-      const mock = mockClient();
-      await dispatchAgentWork(operatorWork, { client: mock.client });
-      expect(mock.created[0]?.env).toBeUndefined();
-    } finally {
-      for (
-        const [key, value] of Object.entries(saved) as Array<
-          [keyof typeof saved, string | undefined]
-        >
-      ) {
-        const envKey = key === "token"
-          ? "KIT_TOKEN_OPERATOR"
-          : key === "memory"
-          ? "KIT_MEMORY_GROUP"
-          : key === "namespace"
-          ? "CI_PROJECT_NAMESPACE"
-          : "FLUE_DATABASE_URL";
-        if (value === undefined) delete process.env[envKey];
-        else process.env[envKey] = value;
-      }
-    }
+    // The runtime pair is forwarded too (session_stop's client), so the
+    // "nothing available" case has to clear it as well.
+    await withEnv(
+      {
+        KIT_TOKEN_OPERATOR: undefined,
+        KIT_MEMORY_GROUP: undefined,
+        CI_PROJECT_NAMESPACE: undefined,
+        FLUE_DATABASE_URL: undefined,
+        RIG_RUNTIME_URL: undefined,
+        RIG_RUNTIME_TOKEN: undefined,
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(operatorWork, { client: mock.client });
+        expect(mock.created[0]?.env).toBeUndefined();
+      },
+    );
   });
 
   it("prompts a live operator session with the mentioning MR's context", async () => {

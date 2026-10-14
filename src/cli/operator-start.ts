@@ -119,7 +119,9 @@ async function main(): Promise<void> {
     repoUrl: process.env.KIT_OPERATOR_REPO_URL || OPERATOR_REPO_URL_DEFAULT,
     defaultBranch: process.env.CI_DEFAULT_BRANCH || "main",
     prompt: buildStartPrompt(conversationId),
-    env: operatorCreateEnv(process.env),
+    env: operatorCreateEnv(process.env, {
+      ownerSession: agencyOperatorSessionName(conversationId),
+    }),
   });
   console.log(`operator-start ${result.action} id=${result.id}`);
 }

@@ -438,7 +438,7 @@ async function createOperatorSession(
     mrTitle: work.mrTitle,
     mrUrl: work.mrUrl,
   };
-  const createEnv = operatorCreateEnv(process.env);
+  const createEnv = operatorCreateEnv(process.env, { ownerSession: name });
   try {
     const created = await deps.client.create({
       name,

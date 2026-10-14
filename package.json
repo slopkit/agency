@@ -41,6 +41,7 @@
     "./tools/core/gitlab-actions.ts": "./src/tools/core/gitlab-actions.ts",
     "./tools/core/set-status.ts": "./src/tools/core/set-status.ts",
     "./tools/core/session-transcripts.ts": "./src/tools/core/session-transcripts.ts",
+    "./tools/core/session-stop.ts": "./src/tools/core/session-stop.ts",
     "./tools/core/subscriptions.ts": "./src/tools/core/subscriptions.ts",
     "./subscriptions/store.ts": "./src/subscriptions/store.ts",
     "./subscriptions/types.ts": "./src/subscriptions/types.ts",
@@ -52,6 +53,7 @@
     "./roles.ts": "./src/roles.ts",
     "./agent-ci/conversation-id.ts": "./src/agent-ci/conversation-id.ts",
     "./runtime/session.ts": "./src/runtime/session.ts",
+    "./runtime/session-control.ts": "./src/runtime/session-control.ts",
     "./sync/frontmatter.ts": "./src/sync/frontmatter.ts",
     "./tools/opencode/shared.ts": "./src/tools/opencode/shared.ts"
   },

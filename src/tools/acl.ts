@@ -63,6 +63,7 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
     "session.transcripts",
     "session.subscribe",
     "session.unsubscribe",
+    "session.stop",
     "web.search",
     ...MEMORY_TOOLS,
   ],
