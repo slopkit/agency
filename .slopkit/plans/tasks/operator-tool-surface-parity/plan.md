@@ -123,7 +123,39 @@ link needed" reading was wrong. Link it at `$HOME/node_modules/...` (not
 `.opencode/node_modules/...`) for the same reason `pg` is: the opencode layer `initCapture`s
 `.opencode/node_modules` wholesale and would replace anything there.
 
-**Runtime env the session may not carry.** `RuntimeClient.fromEnv` reads a runtime URL and token that `operatorCreateEnv` does not forward, so on a Rig-created operator session the factory may legitimately return `null` and `session_stop` becomes a no-op with a clear error. Do not widen `operatorCreateEnv` speculatively: the stop tool has no automated verifier this round, and a half-configured client that "stops nothing quickly" is worse than an honest error. This is the named unknown for the human in the MR note. If they want stop usable in a live session, that is a one-line env addition plus a note — ask; do not guess.
+**Forward the runtime env so stop works in the session (human decision, 2026-10-14).** The human
+confirmed stop must work on a live operator session, so this task also forwards the runtime
+credentials through `operatorCreateEnv`. `RuntimeClient.fromEnv` reads exactly
+`RIG_RUNTIME_URL` and `RIG_RUNTIME_TOKEN` and throws when either is empty (verified against
+`@slopkit/runtime-client@0.4.2`'s compiled `fromEnv`). `operatorCreateEnv` forwards neither today,
+so the factory would return `null` on every Rig-created operator session.
+
+- `src/runtime/operator-env.ts` — in `operatorCreateEnv`, forward both when present, in the same
+  trim-and-omit blanks style as the existing fields:
+  ```ts
+  const runtimeUrl = (env.RIG_RUNTIME_URL || "").trim();
+  if (runtimeUrl) out.RIG_RUNTIME_URL = runtimeUrl;
+  const runtimeToken = (env.RIG_RUNTIME_TOKEN || "").trim();
+  if (runtimeToken) out.RIG_RUNTIME_TOKEN = runtimeToken;
+  ```
+  Callers already pass their own env: the relay (`relay/dispatch.ts:441`, which holds both from
+  `deploy.nix` secrets) and the CLI (`src/cli/operator-start.ts:122`). No caller changes.
+- `src/runtime/operator-env.test.ts` — extend: both vars forwarded when present; either omitted (not
+  blank-forwarded) when absent; the `RIG_RUNTIME_*` pair alone still returns an object (it must not
+  be swallowed by the "nothing available → undefined" guard, which keys off `Object.keys(out)`).
+  Because `fromEnv` throws without both, forwarding them together is the honest unit: do not forward
+  a URL without a token.
+- **Blast radius, state it in the MR note.** `RIG_RUNTIME_TOKEN` is the relay's bearer token for the
+  whole Rig supervisor API, so the operator session gains full supervisor authority (list/create/
+  prompt/delete any session). That is the surface `session_stop` needs and the operator's authority
+  is explicitly "the token, not a state-machine edge" (SPEC), so this is intended — but it is a real
+  widening, not a small one. A scoped/limited runtime token would be the tighter design; it is out of
+  scope here unless the human asks. Alternatively the operator could point at the **in-cluster**
+  service URL via a distinct variable, but `fromEnv` reads the two names above only, so no new knob.
+
+The factory still returns `null` (and the body returns `runtime client not configured`) when the env
+is genuinely absent — e.g. a hand-started session or a caller that passes no runtime env. That path
+stays as the defensive fallback; it is no longer the *expected* outcome for a Rig-created session.
 
 ### 2d. Output and behavior
 
@@ -163,7 +195,7 @@ Order matters: the adapter-set guard test (`src/tools/opencode/adapters.test.ts`
 ## Files (starting points)
 
 - New: `src/tools/core/session-stop.ts`, `src/tools/core/session-stop.test.ts`, `src/tools/opencode/session-stop.ts`, `src/runtime/session-control.ts` (+ test).
-- Changed: `src/tools/types.ts`, `src/tools/acl.ts`, `src/tools/acl.test.ts`, `src/tools/opencode/adapters.test.ts`, `layers/operator-kit/default.nix` (one `tools` key, two `files` mirrors, one `links` entry).
+- Changed: `src/tools/types.ts`, `src/tools/acl.ts`, `src/tools/acl.test.ts`, `src/tools/opencode/adapters.test.ts`, `src/runtime/operator-env.ts` (+ `operator-env.test.ts`), `layers/operator-kit/default.nix` (one `tools` key, two `files` mirrors, one `links` entry).
 - Do **not** touch: `src/tools/create-tools.ts`, `src/agents/shared.ts`, `relay/**`, `layers/agency/**`, `src/dispatch/**`, the eight Flue roles' wrappers.
 
 ## Acceptance
@@ -173,7 +205,8 @@ Order matters: the adapter-set guard test (`src/tools/opencode/adapters.test.ts`
 - [ ] `session_stop` refuses every name under `agencyOperatorSessionPrefix()` and stops nothing.
 - [ ] Zero matches and multiple matches return the documented errors and delete nothing.
 - [ ] `session_stop` never calls `applyStatusChange` and never re-dispatches (asserted: no `mr.*`/`create` call on the client).
-- [ ] A missing runtime client returns `{ stopped: false, error: "runtime client not configured" }` rather than throwing.
+- [ ] A missing runtime client returns `{ stopped: false, error: "runtime client not configured" }` rather than throwing (defensive path, not the live-session outcome).
+- [ ] `operatorCreateEnv` forwards `RIG_RUNTIME_URL` and `RIG_RUNTIME_TOKEN` when present (both or neither), so `RuntimeClient.fromEnv` succeeds in a Rig-created operator session; `operator-env.test.ts` covers present/absent.
 - [ ] `session.stop` is in `toolsAllowedForRole("operator")`; the steward's exact set does not contain it.
 - [ ] The adapter set, the layer `tools` keys, and the ACL row are equal (the `adapters.test.ts` coverage test passes, with the `session-stop.ts` negative flipped).
 - [ ] `layers/operator-kit` mirrors every new file the adapter's graph reaches and links `@slopkit/runtime-client` at `$HOME/node_modules` (§2c); a live session can `import` the package (note the result — do not assume).
@@ -182,8 +215,8 @@ Order matters: the adapter-set guard test (`src/tools/opencode/adapters.test.ts`
 
 ## Verify
 
-- Unit: target resolution (bare name, triple, push form), prefix disambiguation, zero/many matches, self-refusal, the no-client path, and the no-status/no-redispatch assertions. ACL table and adapter/layer equality.
-- Manual (human, optional): stop a real session and watch the next label event recreate it. There is no automated stop verifier this round — say so rather than implying it passed.
+- Unit: target resolution (bare name, triple, push form), prefix disambiguation, zero/many matches, self-refusal, the no-client path, and the no-status/no-redispatch assertions. ACL table and adapter/layer equality. `operatorCreateEnv` forwards the runtime env pair.
+- Manual (human, optional): stop a real session from a live operator conversation and watch the next label event recreate it. The env is now forwarded, so the live stop is expected to work — but there is still no automated end-to-end verifier this round, so report the manual result as a human check, not a CI pass.
 
 ## Risks
 
@@ -193,4 +226,6 @@ Order matters: the adapter-set guard test (`src/tools/opencode/adapters.test.ts`
 - **Module not linked.** The factory's `@slopkit/runtime-client` import resolves only if the layer links it into `$HOME/node_modules` (§2c). Installed in the derivation is not the same as linked into the session; a missing `links` entry fails at session load, not in unit tests.
 - **Import-form trap.** The layer rewrites only the bare `"@slopkit/agency/` prefix. An adapter that reaches a body via a relative path (or a helper import added to `shared.ts` without a mirror) resolves in `tsc` but not in the installed session. Keep adapter imports bare + `.ts`, keep intrakit imports relative, and add the mirror for every new target.
 - **Name drift.** Resolution must go through `agencySessionName`/`agencySessionPrefix`. A hand-built string stops the wrong session or none, silently.
-- **The runtime env gap** in §2c: stop may be honest-but-unusable in a live Rig session until someone decides to forward the runtime URL/token. It must be a named unknown in the MR note, not a silent widening.
+- **Runtime authority widening.** Forwarding `RIG_RUNTIME_TOKEN` gives the operator session the relay's full supervisor authority (any session, not just stop). Intended per the SPEC ("authority is the token, not a state-machine edge") and required for live stop, but name it in the MR note; a scoped token is the tighter follow-up, out of scope here.
+- **Env consistency.** `fromEnv` needs both vars; forwarding one without the other still throws and the factory returns `null`. Forward them as a pair and assert that in `operator-env.test.ts`.
+- **The runtime env gap** is now **closed by decision** (2026-10-14): `operatorCreateEnv` forwards `RIG_RUNTIME_URL`/`RIG_RUNTIME_TOKEN`, so a Rig-created session's factory returns a real client. The "not configured" path remains only for sessions started without that env.
