@@ -36,6 +36,9 @@
 export const OPERATOR_REPO_URL_DEFAULT =
   "https://gitlab.techtailors.net/slopkit/chat-stack.git";
 
+/** Operator agent image; the image name is shared by the relay and the CLI. */
+export const OPERATOR_AGENT = "repo.slopkit.dev/agency-operator:latest";
+
 export function operatorCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {

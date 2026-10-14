@@ -702,6 +702,109 @@ describe("createRelayHandler — Rig dispatch", () => {
     }
   });
 
+  it("routes @kit-operator mentions to the conversation session, never an MR-scoped one", async () => {
+    const saved = { token: process.env.KIT_TOKEN_OPERATOR };
+    process.env.KIT_TOKEN_OPERATOR = "operator-pat";
+    try {
+      const resolveClone = vi.fn(async () => {
+        throw new Error("resolveClone must not run for the operator");
+      });
+      const { status, created, getByName } = await postHook(
+        {
+          object_kind: "note",
+          user: { username: "alice" },
+          project: {
+            id: 42,
+            default_branch: "main",
+            path_with_namespace: "slopkit/child",
+          },
+          object_attributes: { id: 10, note: "@kit-operator have a look" },
+          merge_request: {
+            id: 1001,
+            iid: 3,
+            title: "Add auth",
+            web_url: "https://gitlab.example/g/p/-/merge_requests/3",
+            labels: [{ title: "kit::spec" }, { title: "status::blocked" }],
+          },
+        },
+        {
+          // Labels map to no state role, so the operator is the only dispatch.
+          // The spy proves the operator path never calls resolveClone.
+          resolveClone: async (work) =>
+            work.role === "operator"
+              ? await resolveClone()
+              : { cloneUrl: "https://gitlab.example/g/p.git", branch: "main" },
+        },
+      );
+      expect(status).toBe(204);
+      expect(created).toHaveLength(1);
+      expect(created[0]?.name).toBe("agency-operator-3-42");
+      expect(created[0]?.agent).toBe(
+        "repo.slopkit.dev/agency-operator:latest",
+      );
+      expect(created[0]?.workdir).toEqual({
+        kind: "clone",
+        url: "https://gitlab.techtailors.net/slopkit/chat-stack.git",
+        ref: "main",
+      });
+      expect(created[0]?.env).toMatchObject({ GITLAB_TOKEN: "operator-pat" });
+      expect(created[0]?.work?.context).toMatchObject({
+        conversationId: "kit-operator-3-42",
+        role: "operator",
+        mode: "mention",
+        mentionProjectId: "42",
+        mentionProjectPath: "slopkit/child",
+        mrIid: 3,
+        noteId: 10,
+        author: "alice",
+      });
+      for (const name of getByName) {
+        expect(name).not.toBe("agency-42-3-operator");
+      }
+    } finally {
+      if (saved.token === undefined) delete process.env.KIT_TOKEN_OPERATOR;
+      else process.env.KIT_TOKEN_OPERATOR = saved.token;
+    }
+  });
+
+  it("prompts a live operator conversation again on a second mention", async () => {
+    const existing = session({
+      id: "op-live",
+      name: "agency-operator-3-42",
+      agent: "repo.slopkit.dev/agency-operator:latest",
+      status: "running",
+    });
+    const { created, prompted, triggered } = await postHook(
+      {
+        object_kind: "note",
+        user: { username: "alice" },
+        project: {
+          id: 42,
+          default_branch: "main",
+          path_with_namespace: "slopkit/child",
+        },
+        object_attributes: { id: 12, note: "@kit-operator one more thing" },
+        merge_request: {
+          id: 1001,
+          iid: 3,
+          title: "Add auth",
+          labels: [{ title: "kit::spec" }, { title: "status::blocked" }],
+        },
+      },
+      {
+        // Default deps would also wake the previous note author; isolate the
+        // operator here so the prompt assertion is about the conversation.
+        fetchPreviousNoteAuthor: async () => null,
+      },
+      undefined,
+      [existing],
+    );
+    expect(created).toEqual([]);
+    expect(triggered).toEqual([]);
+    expect(prompted.map((p) => p.id)).toEqual(["op-live"]);
+    expect(prompted[0]?.prompt).toContain("one more thing");
+  });
+
   it("ignores kit-* agent notes", async () => {
     const { status, created, getByName } = await postHook({
       object_kind: "note",

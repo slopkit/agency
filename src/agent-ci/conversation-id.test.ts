@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assertConversationId,
   flueConversationId,
   guardianConversationId,
   operatorConversationId,
@@ -91,6 +92,9 @@ describe("guardianConversationId", () => {
 describe("operatorConversationId", () => {
   it("prefixes the human-chosen conversation id", () => {
     expect(operatorConversationId("x")).toBe("kit-operator-x");
+    expect(operatorConversationId("design-review")).toBe(
+      "kit-operator-design-review",
+    );
   });
 
   it("round-trips a multi-word id", () => {
@@ -105,9 +109,17 @@ describe("operatorConversationId", () => {
     );
   });
 
+  it("accepts the relay's MR-derived key", () => {
+    expect(operatorConversationId("7-99")).toBe("kit-operator-7-99");
+  });
+
   it("rejects empty, whitespace, and unsafe ids", () => {
     for (const bad of ["", "   ", "a/b", "a b", "-a", "a:b", "é"]) {
       expect(() => operatorConversationId(bad)).toThrow(/operatorConversationId/);
     }
+  });
+
+  it("trims a padded id through the shared guard", () => {
+    expect(assertConversationId("  x  ")).toBe("x");
   });
 });

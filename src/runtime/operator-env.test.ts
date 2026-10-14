@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  OPERATOR_AGENT,
   OPERATOR_REPO_URL_DEFAULT,
   operatorCreateEnv,
 } from "./operator-env.ts";
@@ -81,5 +82,11 @@ describe("OPERATOR_REPO_URL_DEFAULT", () => {
     expect(OPERATOR_REPO_URL_DEFAULT).toBe(
       "https://gitlab.techtailors.net/slopkit/chat-stack.git",
     );
+  });
+});
+
+describe("OPERATOR_AGENT", () => {
+  it("names the published operator image", () => {
+    expect(OPERATOR_AGENT).toBe("repo.slopkit.dev/agency-operator:latest");
   });
 });

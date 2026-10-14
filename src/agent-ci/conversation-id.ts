@@ -34,28 +34,36 @@ export function stewardConversationId(date: string): string {
   return `kit-cron-steward-${date}`;
 }
 
-/**
- * Long-lived operator thread: one per human conversation.
- *
- * The human picks the id when starting a conversation, so the same id always
- * maps to the same session and a second prompt reuses it. It becomes both a Rig
- * session-name segment and a `kit-operator-` suffix, so it must be
- * non-empty and free of `/`, `:`, spaces, and other unsafe characters.
- */
-export function operatorConversationId(conversationId: string): string {
-  const id = (conversationId || "").trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) {
-    throw new Error(
-      `operatorConversationId: id must be non-empty and match [A-Za-z0-9._-] (got "${id}")`,
-    );
-  }
-  return `kit-operator-${id}`;
-}
-
 /** Daily guardian cron thread, scoped by project and calendar date. */
 export function guardianConversationId(projectId: string, date: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error(`guardianConversationId: date must be YYYY-MM-DD (got ${date})`);
   }
   return `kit-cron-guardian-${projectId}-${date}`;
+}
+
+/**
+ * One operator thread per human conversation. The human picks the id when
+ * starting a conversation, so the same id always maps to the same session and a
+ * second prompt reuses it. It becomes both a Rig session-name segment and a
+ * `kit-operator-` suffix, so it must be non-empty and free of `/`, `:`, spaces,
+ * and other unsafe characters.
+ *
+ * `assertConversationId` is exported separately because the relay derives the
+ * id from a mentioning MR (`${mrIid}-${projectId}`) and must validate the same
+ * way before it names a session.
+ */
+export function operatorConversationId(conversationId: string): string {
+  return `kit-operator-${assertConversationId(conversationId)}`;
+}
+
+/** Shared guard for `operatorConversationId` and the relay's MR-derived key. */
+export function assertConversationId(id: string): string {
+  const trimmed = (id || "").trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed)) {
+    throw new Error(
+      `operatorConversationId: id must be non-empty and match [A-Za-z0-9._-] (got "${trimmed}")`,
+    );
+  }
+  return trimmed;
 }
