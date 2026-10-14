@@ -13,5 +13,8 @@ include:
 # Required CI/CD variables:
 #   DEEPSEEK_API_KEY (or provider key for FLUE_MODEL)
 #   GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN
+#   KIT_WEBHOOK_URL — the relay's /hooks/gitlab URL (needed by the nightly
+#     kit:refresh-webhooks sweep; inherited from the slopkit group when set there)
+#   GITLAB_WEBHOOK_TOKEN — shared webhook secret (same inheritance)
 # Optional:
 #   FLUE_MODEL

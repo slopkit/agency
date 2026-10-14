@@ -1765,6 +1765,37 @@ describe("createRelayHandler — operator subscriptions", () => {
     expect(promptOperator).not.toHaveBeenCalled();
   });
 
+  it("never prompts for GitLab's access-token bot user", async () => {
+    // The actor a relay-API-driven push actually re-delivers as: the trailing
+    // token hash defeats the bare `group_\d+_bot` form.
+    const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
+    const { status } = await postHook(
+      pipelineEvent("group_365_bot_1127881aa895c717af87862a9d5226c2"),
+      {
+        readSubscriptions: async () => [subscription],
+        promptOperator,
+      },
+    );
+    expect(status).toBe(204);
+    expect(promptOperator).not.toHaveBeenCalled();
+  });
+
+  it("prompts each matched session even when one prompt fails", async () => {
+    const promptOperator = vi.fn(async (opts: { session: string; prompt: string }) => {
+      if (opts.session === "agency-operator-bad") throw new Error("boom");
+      return true;
+    });
+    const { status } = await postHook(pipelineEvent("alice"), {
+      readSubscriptions: async () => [
+        { ...subscription, ownerSession: "agency-operator-bad" },
+        { ...subscription, ownerSession: "agency-operator-chat1" },
+      ],
+      promptOperator,
+    });
+    expect(status).toBe(204);
+    expect(promptOperator).toHaveBeenCalledTimes(2);
+  });
+
   it("prompts for a human actor (the guard is the actor, not the kind)", async () => {
     const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
     await postHook(pipelineEvent("alice"), {
@@ -1785,6 +1816,7 @@ describe("createRelayHandler — operator subscriptions", () => {
           action: "update",
           id: 3001,
           iid: 12,
+          target_branch: "main",
           labels: [{ title: "kit::task" }, { title: "status::ready" }],
           url: "https://gitlab.example/g/p/-/merge_requests/12",
         },
@@ -1810,9 +1842,18 @@ describe("createRelayHandler — operator subscriptions", () => {
     expect(triggered.map((t) => t.sessionName)).toEqual(["agency-42-12-developer"]);
     expect(String(triggered[0]?.payload.message)).toContain("Subscribed event:");
     expect(String(triggered[0]?.payload.message)).toContain("MR !12");
+    // The operator's own prompt carries the facts, not (unknown) placeholders.
+    const opPrompt = promptOperator.mock.calls[0]?.[0].prompt ?? "";
+    expect(opPrompt).toContain("MR !12");
+    expect(opPrompt).toContain("update");
+    expect(opPrompt).toContain("Ref: main");
+    expect(opPrompt).not.toContain("Ref: (unknown)");
   });
 
-  it("rides the MR wipe/documenter dispatch for a subscribed merge", async () => {
+  it("prompts the operator on a subscribed merge without touching the mechanical dispatch", async () => {
+    // The human asked for a merge to still produce a line. It does, as the
+    // operator's own prompt; the wipe/documenter dispatch stays mechanical and
+    // does not carry a "decide whether to act" block.
     const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
     const { status, triggered } = await postHook(
       {
@@ -1834,10 +1875,45 @@ describe("createRelayHandler — operator subscriptions", () => {
     );
     expect(status).toBe(204);
     expect(promptOperator).toHaveBeenCalledTimes(1);
-    // Existing merge path: wipe then documenter, unchanged.
+    expect(promptOperator.mock.calls[0]?.[0].prompt).toContain("MR !13");
+    // Existing merge path: wipe then documenter, unchanged and un-enriched.
     expect(triggered.map((t) => t.sessionName)).toEqual([
       "agency-42-13-documenter",
     ]);
-    expect(String(triggered[0]?.payload.message)).toContain("Subscribed event:");
+    const docTrigger = triggered.find((t) =>
+      t.sessionName?.endsWith("documenter")
+    );
+    expect(String(docTrigger?.payload.message)).not.toContain(
+      "Subscribed event:",
+    );
+  });
+
+  it("does not prepend the subscription block to a scaffolder split prompt", async () => {
+    const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
+    const { triggered } = await postHook(
+      {
+        object_kind: "merge_request",
+        project,
+        user: { username: "alice" },
+        object_attributes: {
+          action: "merge",
+          id: 3003,
+          iid: 14,
+          title: "spec: thing",
+          labels: [{ title: "kit::spec" }],
+        },
+      },
+      {
+        readSubscriptions: async () => [{ ...subscription, object: "mr" }],
+        promptOperator,
+      },
+    );
+    expect(promptOperator).toHaveBeenCalledTimes(1);
+    const split = triggered.find((t) =>
+      t.sessionName?.endsWith("scaffolder")
+    );
+    // A scripted instruction must not open with "decide whether to act".
+    expect(String(split?.payload.message)).not.toContain("Subscribed event:");
+    expect(String(split?.payload.message)).toContain("spec_split_to_plans");
   });
 });

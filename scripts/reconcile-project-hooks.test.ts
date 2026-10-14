@@ -33,6 +33,15 @@ describe("selectEnrollableProjects", () => {
     );
     expect(selected.map((p) => p.id)).toEqual([1]);
   });
+
+  it("excludes test projects when given the bare namespace name", () => {
+    // `session-opener.ts` resolves the test namespace as `dev-agency`.
+    const selected = selectEnrollableProjects(
+      [project(1, "slopkit/agency"), project(2, "slopkit/dev-agency/test-x")],
+      { testNamespace: "dev-agency" },
+    );
+    expect(selected.map((p) => p.id)).toEqual([1]);
+  });
 });
 
 describe("refreshHooks", () => {

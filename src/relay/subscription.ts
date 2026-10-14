@@ -40,7 +40,10 @@ export function subscriptionFacts(
   if (kind !== "pipeline" && kind !== "merge_request") return null;
   const attrs = recordOf(event.object_attributes);
   if (!attrs) return null;
-  const actor = recordOf(event.user)?.username;
+  // MR payloads do not always carry a top-level `user`; fall back to the MR's
+  // own author so the subscription's bot guard still has an actor to check.
+  const actor = recordOf(event.user)?.username ??
+    recordOf(recordOf(event.merge_request)?.author)?.username;
   const actorName = typeof actor === "string" && actor ? actor : undefined;
 
   if (kind === "pipeline") {
@@ -65,9 +68,13 @@ export function subscriptionFacts(
 
   const mrIid = Number(attrs.iid ?? 0);
   const action = String(attrs.action ?? "").trim();
+  const mr = recordOf(event.merge_request);
+  // The URL lives on the top-level `merge_request` object; `target_branch` on
+  // the attributes, exactly as the agent MR branch reads them.
   const url = String(
-    attrs.url ?? (recordOf(event.project)?.web_url ?? ""),
+    attrs.url ?? mr?.web_url ?? mr?.url ?? attrs.web_url ?? "",
   ).trim();
+  const ref = String(attrs.target_branch ?? "").trim();
   const subscriptionEvent: SubscriptionEvent = {
     object_kind: "merge_request",
     projectId,
@@ -78,6 +85,7 @@ export function subscriptionFacts(
     object: `MR !${mrIid}`,
     status: action || "(unknown)",
     url: url || "(unknown)",
+    ...(ref ? { ref } : {}),
     ...(actorName ? { actor: actorName } : {}),
   };
 }

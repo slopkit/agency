@@ -43,10 +43,16 @@ export function selectEnrollableProjects(
 ): EnrollableProject[] {
   const testNamespace = opts.testNamespace ?? "slopkit/dev-agency";
   const excludePaths = opts.excludePaths ?? ["slopkit/kit-memory"];
+  // Accept either the full path (`slopkit/dev-agency`) or the bare namespace
+  // (`dev-agency`, as `session-opener.ts` resolves it) so the exclusion does not
+  // silently miss when the caller passes the short form.
+  const testPrefixes = new Set([testNamespace, `slopkit/${testNamespace}`]);
   return projects.filter((p) => {
     if (p.archived) return false;
     const path = p.path_with_namespace;
-    if (path.startsWith(`${testNamespace}/`)) return false;
+    for (const prefix of testPrefixes) {
+      if (path.startsWith(`${prefix}/`)) return false;
+    }
     if (excludePaths.includes(path)) return false;
     return true;
   });

@@ -930,7 +930,17 @@ export function createRelayHandler(
               // is reported once, not twice.
               const sessions = new Set(matched.map((sub) => sub.ownerSession));
               for (const session of sessions) {
-                await promptOperator({ session, prompt });
+                try {
+                  await promptOperator({ session, prompt });
+                } catch (error) {
+                  // One unreachable session must not swallow the others.
+                  const message = error instanceof Error
+                    ? error.message
+                    : String(error);
+                  console.error(
+                    `relay: subscription prompt failed session=${session}: ${message}`,
+                  );
+                }
               }
               subscriptionLine = prompt;
             }
@@ -1083,9 +1093,14 @@ async function handleAgentWebhook(
   const kind = event.object_kind;
   const run = (work: AgentWork) => {
     if (!ctx.dispatchDeps) return Promise.reject(new Error(MISSING_RUNTIME));
-    // Enrich, do not re-dispatch: a subscribed MR rides this same dispatch
-    // table, and the message carries the subscription line.
-    const message = ctx.subscriptionLine && work.message
+    // Enrich, do not re-dispatch: a subscribed MR that has an agent-facing
+    // dispatch (a label-flip wake) carries the subscription line in that same
+    // message. Mechanical runs are deliberately left alone — the scaffolder
+    // split prompt is a scripted instruction where "decide whether to act"
+    // invites deliberation, and `wipe` has no message at all.
+    const enrich = ctx.subscriptionLine && work.mode === "agent" &&
+      work.message;
+    const message = enrich
       ? `${ctx.subscriptionLine}\n\n${work.message}`
       : work.message;
     return dispatchAgentWork(
