@@ -42,7 +42,9 @@ function ownerSession(): string | undefined {
   return name ? name : undefined;
 }
 
-const NO_SESSION = "error: no session name in env (KIT_SESSION_NAME)";
+const NO_SESSION =
+  "error: no session name in env (KIT_SESSION_NAME): this session was not " +
+  "started through an operator entry point";
 
 /** The factual tail of the output: `slopkit/agency pipeline (id 12)`. */
 function describeTarget(

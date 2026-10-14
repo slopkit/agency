@@ -207,7 +207,9 @@ describe("sessionStop", () => {
     const out = await sessionStop(ctx(), { sessionName: "agency-406-12-developer" }, null);
     expect(out).toEqual({
       stopped: false,
-      error: "runtime client not configured",
+      error:
+        "runtime client not configured (RIG_RUNTIME_TOKEN): this session was " +
+        "not started through an operator entry point",
     });
   });
 

@@ -127,7 +127,12 @@ export async function sessionStop(
   }
 
   if (!client) {
-    return { stopped: false, error: "runtime client not configured" };
+    return {
+      stopped: false,
+      error:
+        "runtime client not configured (RIG_RUNTIME_TOKEN): this session was " +
+        "not started through an operator entry point",
+    };
   }
 
   // One `list()` snapshot, matched on exact name. The name is the identity the

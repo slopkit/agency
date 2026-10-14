@@ -115,7 +115,10 @@ describe("session_subscribe", () => {
         project: "slopkit/agency",
         object: "pipeline",
       }, noStep),
-    ).toBe("error: no session name in env (KIT_SESSION_NAME)");
+    ).toBe(
+      "error: no session name in env (KIT_SESSION_NAME): this session was not " +
+        "started through an operator entry point",
+    );
   });
 
   it("surfaces the store's error text", async () => {
@@ -231,7 +234,8 @@ describe("session_unsubscribe", () => {
     delete process.env.KIT_SESSION_NAME;
     setSubscriptionStore(fakeStore());
     expect(await sessionUnsubscribeTool(ctx, { all: true }, noStep)).toBe(
-      "error: no session name in env (KIT_SESSION_NAME)",
+      "error: no session name in env (KIT_SESSION_NAME): this session was not " +
+        "started through an operator entry point",
     );
   });
 });
