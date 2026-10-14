@@ -11,6 +11,7 @@ import {
   type AgentIdentity,
   micahAvatarUrl,
 } from "../src/agents/identities.ts";
+import { OPERATOR_ROLE } from "../src/roles.ts";
 
 const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
 const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
@@ -18,6 +19,7 @@ const TOKEN = process.env.GITLAB_TOKEN ||
   process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
 const GROUP = process.env.KIT_IDENTITIES_GROUP || "slopkit";
 const MAINTAINER = 40;
+const OWNER = 50;
 const dryRun = process.argv.includes("--dry-run");
 const rotate = process.argv.includes("--rotate");
 
@@ -25,7 +27,11 @@ const rotate = process.argv.includes("--rotate");
  * GitLab access level per role: group membership plus any direct project
  * memberships. Steward is a group Reporter (read-only everywhere) with direct
  * Maintainer on `slopkit/agency` and `slopkit/kit-memory` (it pushes its daily
- * page there).
+ * page there). The operator is the opposite end: a group Owner, because it
+ * must edit protected branches and change group membership. That is wider than
+ * the MR agents' project Maintainer and deliberately runs against the
+ * direction of epic `relay-and-token-hardening`; the narrowing, if it ever
+ * comes, is this branch plus the operator grant in `ensure-agent-members.ts`.
  */
 export function accessForRole(
   role: string,
@@ -35,6 +41,11 @@ export function accessForRole(
       group: 20,
       projects: { "slopkit/agency": 40, "slopkit/kit-memory": 40 },
     };
+  }
+  if (role === OPERATOR_ROLE) {
+    // No per-project entries: the group Owner grant already covers every
+    // enrolled project, and a hand-kept project list would drift.
+    return { group: OWNER, projects: {} };
   }
   return { group: MAINTAINER, projects: {} };
 }
@@ -345,6 +356,9 @@ async function main() {
   console.log(
     `ensure-agent-identities group=${GROUP} dryRun=${dryRun} rotate=${rotate}`,
   );
+  // Every identity in the list gets the same treatment — user, avatar, group
+  // membership, per-role project grants, PAT. The operator is no exception:
+  // its PAT is what `KIT_TOKEN_OPERATOR` ends up copying.
   for (const id of AGENT_IDENTITIES) {
     console.log(`\n--- ${id.name} ---`);
     const access = accessForRole(id.role);

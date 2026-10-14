@@ -228,6 +228,23 @@ describe("decidePreflight", () => {
     }
   });
 
+  it("skips a re-mention when the last note is from kit-operator", () => {
+    // Locks decision 3: the operator bypasses preflight in the relay, so this
+    // latch is what would otherwise drop a second @kit-operator dispatch.
+    const decision = decidePreflight({
+      ...base,
+      role: "operator",
+      notes: [{
+        id: 1,
+        body: "handled the mention",
+        createdAt: "2026-01-02T10:00:00Z",
+        author: "kit-operator",
+      }],
+    });
+    expect(decision.skip).toBe(true);
+    if (decision.skip) expect(decision.reason).toMatch(/already posted/);
+  });
+
   it("re-runs developer when another agent advances status to deploy-approved", () => {
     const decision = decidePreflight({
       role: "developer",
