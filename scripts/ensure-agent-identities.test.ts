@@ -11,4 +11,10 @@ describe("accessForRole", () => {
       projects: { "slopkit/agency": 40, "slopkit/kit-memory": 40 },
     });
   });
+  it("gives the operator group owner and no project entries", () => {
+    expect(accessForRole("operator")).toEqual({ group: 50, projects: {} });
+  });
+  it("leaves guardian on the maintainer default", () => {
+    expect(accessForRole("guardian")).toEqual({ group: 40, projects: {} });
+  });
 });

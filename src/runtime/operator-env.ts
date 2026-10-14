@@ -1,26 +1,44 @@
 /**
- * Create-time env for an operator session.
+ * Create-time env for an operator conversation session.
  *
- * The caller (the deployed relay on a mention, or the `operator-start` CLI)
- * holds the operator's per-role PAT, the memory group, and the transcripts DSN,
- * so it forwards them on session create instead of relying on the shared Rig
- * runtime env:
- *   - `KIT_TOKEN_OPERATOR` → `GITLAB_TOKEN` — the operator PAT (the runtime maps
- *     `KIT_TOKEN_<ROLE>` only when the var is present in the runtime env, which
- *     it is not for the operator). Without it every GitLab tool the operator
- *     uses (`glab`, `mr_open_draft`, `mr_merge`) fails.
+ * The caller (the operator entry point, or a hand-started session) holds the
+ * operator's per-role PAT, the memory group, and the transcripts DSN, so it
+ * forwards them on session create instead of relying on the shared Rig runtime
+ * env (which maps `KIT_TOKEN_<ROLE>` only when the var is present there, which
+ * it is not for the operator):
+ *   - `KIT_TOKEN_OPERATOR` → `GITLAB_TOKEN` — the operator PAT. Without it
+ *     every tool that needs GitLab fails with "No GitLab token".
  *   - `KIT_MEMORY_GROUP` — the owning group of the kit-memory wiki, derived from
  *     `KIT_MEMORY_GROUP` or the CI job's `CI_PROJECT_NAMESPACE`. Rig sessions do
- *     not inherit the CI job env, so `memory_*` has no target without it.
- *   - `FLUE_DATABASE_URL` — the transcripts DSN, so the operator reads session
- *     transcripts in-cluster instead of through a kubectl tunnel. The
- *     operator-kit layer deliberately does not declare it (it composes no `flue`
- *     layer), so it only ever travels in this `env` payload.
+ *     not inherit the CI job env, so `memory_*` tools have no wiki target
+ *     without it.
+ *   - `FLUE_DATABASE_URL` — the transcripts DSN, so transcripts work without a
+ *     kubectl tunnel. It must not be declared in the operator-kit layer
+ *     (`flake.nix` asserts the operator-kit secretspec has no
+ *     `FLUE_DATABASE_URL`: the operator composes no flue layer); it travels
+ *     only in this create `env` payload.
  *   - `GITLAB_HOST` — the agency-owned instance, so the session's resolvers do
  *     not fall back to a `CI_API_V4_URL` inherited from the runtime.
  *
  * Returns undefined when nothing is available, so callers omit `env`.
  */
+
+/**
+ * Default clone URL for the operator's conversation workdir.
+ *
+ * The session workdir is a scratch clone of `slopkit/chat-stack` (not
+ * `slopkit/agency`, not a single target project): the operator works out of
+ * chat-stack and clones another project lazily when it decides to work there.
+ * The entry point reads `KIT_OPERATOR_REPO_URL || OPERATOR_REPO_URL_DEFAULT`,
+ * matching the per-role env-knob convention (`KIT_GUARDIAN_REPO_URL`,
+ * `KIT_AGENCY_REPO_URL`). This constant is the single home for the literal.
+ */
+export const OPERATOR_REPO_URL_DEFAULT =
+  "https://gitlab.techtailors.net/slopkit/chat-stack.git";
+
+/** Operator agent image; the image name is shared by the relay and the CLI. */
+export const OPERATOR_AGENT = "repo.slopkit.dev/agency-operator:latest";
+
 export function operatorCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {
@@ -36,20 +54,3 @@ export function operatorCreateEnv(
   out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
   return out;
 }
-
-/**
- * The operator's scratch checkout is `slopkit/chat-stack` — one conversation
- * workspace it can clone other projects into, never the agency repo and never a
- * single target project.
- *
- * The clone URL has exactly one home (this constant). Entry points resolve the
- * override themselves at the CLI/webhook boundary, in the house style of
- * `KIT_GUARDIAN_REPO_URL` (see `src/cli/guardian-daily.ts`) and
- * `KIT_AGENCY_REPO_URL` (see `src/cli/steward-daily.ts`):
- * `KIT_OPERATOR_REPO_URL || OPERATOR_REPO_URL_DEFAULT`.
- */
-export const OPERATOR_REPO_URL_DEFAULT =
-  "https://gitlab.techtailors.net/slopkit/chat-stack.git";
-
-/** Same shape, in session-name form (`agency-operator:latest`). */
-export const OPERATOR_AGENT = "repo.slopkit.dev/agency-operator:latest";

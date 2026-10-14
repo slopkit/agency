@@ -43,25 +43,26 @@ export function guardianConversationId(projectId: string, date: string): string 
 }
 
 /**
- * One operator thread per human conversation; the human picks the id.
+ * One operator thread per human conversation. The human picks the id when
+ * starting a conversation, so the same id always maps to the same session and a
+ * second prompt reuses it. It becomes both a Rig session-name segment and a
+ * `kit-operator-` suffix, so it must be non-empty and free of `/`, `:`, spaces,
+ * and other unsafe characters.
+ *
  * `assertConversationId` is exported separately because the relay derives the
  * id from a mentioning MR (`${mrIid}-${projectId}`) and must validate the same
  * way before it names a session.
  */
-export function operatorConversationId(id: string): string {
-  return `kit-operator-${assertConversationId(id)}`;
+export function operatorConversationId(conversationId: string): string {
+  return `kit-operator-${assertConversationId(conversationId)}`;
 }
 
-/**
- * The id becomes a Rig session name segment (`agency-operator-<id>`) and
- * travels in a query param, so keep it to a URL-safe allowlist: no `/`, `:`,
- * or spaces.
- */
+/** Shared guard for `operatorConversationId` and the relay's MR-derived key. */
 export function assertConversationId(id: string): string {
   const trimmed = (id || "").trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed)) {
     throw new Error(
-      `operatorConversationId: id must be non-empty and match [A-Za-z0-9._-] (got "${id}")`,
+      `operatorConversationId: id must be non-empty and match [A-Za-z0-9._-] (got "${trimmed}")`,
     );
   }
   return trimmed;

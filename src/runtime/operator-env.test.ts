@@ -24,17 +24,22 @@ describe("operatorCreateEnv", () => {
     ).toEqual({ GITLAB_TOKEN: "pat", GITLAB_HOST: "gitlab.example" });
   });
 
-  it("forwards the transcripts DSN", () => {
+  it("ignores blank values", () => {
     expect(
       operatorCreateEnv({
-        KIT_TOKEN_OPERATOR: "pat",
-        FLUE_DATABASE_URL: "postgres://kit@db:5432/kit",
+        KIT_TOKEN_OPERATOR: "  ",
+        FLUE_DATABASE_URL: " ",
       } as NodeJS.ProcessEnv),
-    ).toEqual({
-      GITLAB_TOKEN: "pat",
-      FLUE_DATABASE_URL: "postgres://kit@db:5432/kit",
-      GITLAB_HOST: "gitlab.techtailors.net",
-    });
+    ).toBeUndefined();
+  });
+
+  it("returns undefined when neither token nor DSN is present", () => {
+    expect(operatorCreateEnv({} as NodeJS.ProcessEnv)).toBeUndefined();
+    expect(
+      operatorCreateEnv({
+        GITLAB_HOST: "gitlab.example",
+      } as NodeJS.ProcessEnv),
+    ).toBeUndefined();
   });
 
   it("forwards the memory group from KIT_MEMORY_GROUP or CI_PROJECT_NAMESPACE", () => {
@@ -60,36 +65,28 @@ describe("operatorCreateEnv", () => {
     });
   });
 
-  it("ignores blank values", () => {
+  it("forwards the transcripts DSN even without a token", () => {
     expect(
       operatorCreateEnv({
-        KIT_TOKEN_OPERATOR: "  ",
-        FLUE_DATABASE_URL: "",
-      } as NodeJS.ProcessEnv),
-    ).toBeUndefined();
-  });
-
-  it("returns undefined when neither token nor DSN is present", () => {
-    expect(
-      operatorCreateEnv({
-        KIT_MEMORY_GROUP: "slopkit",
+        FLUE_DATABASE_URL: "postgres://kit@db/flue",
       } as NodeJS.ProcessEnv),
     ).toEqual({
-      KIT_MEMORY_GROUP: "slopkit",
+      FLUE_DATABASE_URL: "postgres://kit@db/flue",
       GITLAB_HOST: "gitlab.techtailors.net",
     });
-    expect(operatorCreateEnv({} as NodeJS.ProcessEnv)).toBeUndefined();
-    expect(operatorCreateEnv({ GITLAB_HOST: "x" } as NodeJS.ProcessEnv))
-      .toBeUndefined();
   });
 });
 
-describe("operator constants", () => {
-  it("has one home for the chat-stack clone URL and the image ref", () => {
+describe("OPERATOR_REPO_URL_DEFAULT", () => {
+  it("names the chat-stack clone URL that is the operator workdir", () => {
     expect(OPERATOR_REPO_URL_DEFAULT).toBe(
       "https://gitlab.techtailors.net/slopkit/chat-stack.git",
     );
-    expect(OPERATOR_REPO_URL_DEFAULT.endsWith(".git")).toBe(true);
+  });
+});
+
+describe("OPERATOR_AGENT", () => {
+  it("names the published operator image", () => {
     expect(OPERATOR_AGENT).toBe("repo.slopkit.dev/agency-operator:latest");
   });
 });

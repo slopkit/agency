@@ -90,15 +90,23 @@ describe("guardianConversationId", () => {
 });
 
 describe("operatorConversationId", () => {
-  it("prefixes the human-picked id", () => {
+  it("prefixes the human-chosen conversation id", () => {
     expect(operatorConversationId("x")).toBe("kit-operator-x");
     expect(operatorConversationId("design-review")).toBe(
       "kit-operator-design-review",
     );
   });
 
-  it("is stable for the same id (so a second prompt reuses the session)", () => {
-    expect(operatorConversationId("x")).toBe(operatorConversationId("x"));
+  it("round-trips a multi-word id", () => {
+    expect(operatorConversationId("ship_clickup-2026.10")).toBe(
+      "kit-operator-ship_clickup-2026.10",
+    );
+  });
+
+  it("is stable across calls, so a second prompt reuses the session", () => {
+    expect(operatorConversationId("topic")).toBe(
+      operatorConversationId("topic"),
+    );
   });
 
   it("accepts the relay's MR-derived key", () => {
@@ -106,12 +114,12 @@ describe("operatorConversationId", () => {
   });
 
   it("rejects empty, whitespace, and unsafe ids", () => {
-    for (const bad of ["", "   ", "a/b", "a b", "-lead", ":x"]) {
+    for (const bad of ["", "   ", "a/b", "a b", "-a", "a:b", "é"]) {
       expect(() => operatorConversationId(bad)).toThrow(/operatorConversationId/);
     }
   });
 
-  it("trims a padded id", () => {
+  it("trims a padded id through the shared guard", () => {
     expect(assertConversationId("  x  ")).toBe("x");
   });
 });
