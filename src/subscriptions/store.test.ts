@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSubscriptionStore } from "./store.ts";
+import { createSubscriptionStore, type SubscriptionStore } from "./store.ts";
 import type { Subscription } from "./types.ts";
 
 let dir: string;
@@ -161,11 +161,27 @@ describe("subscription store (JSON adapter)", () => {
   });
 });
 
-describe.skipIf(!process.env.FLUE_DATABASE_URL)(
-  "subscription store (Postgres adapter)",
-  () => {
-    it("round-trips add/list/remove and the unique index makes a repeat add non-created", async () => {
-      const store = createSubscriptionStore(process.env);
+/**
+ * The Postgres round-trip is the only test that proves the unique index makes a
+ * repeat `add` non-created, so it runs whenever a DSN is present *and
+ * reachable*. Presence alone is not enough: `FLUE_DATABASE_URL` is set in CI
+ * jobs whose Postgres is not up (the tunnel DSN travels in the job env), and a
+ * skipped test beats a red suite that says nothing about this code.
+ */
+async function postgresStoreOrNull(): Promise<SubscriptionStore | null> {
+  if (!process.env.FLUE_DATABASE_URL && !process.env.DATABASE_URL) return null;
+  const store = createSubscriptionStore(process.env);
+  const probe = await store.list(`probe-${process.pid}`);
+  return probe.ok ? store : null;
+}
+
+const pgStore = await postgresStoreOrNull();
+
+describe("subscription store (Postgres adapter)", () => {
+  it.skipIf(pgStore === null)(
+    "round-trips add/list/remove and the unique index makes a repeat add non-created",
+    async () => {
+      const store = pgStore!;
       const row = sub({ ownerSession: `agency-operator-test-${process.pid}` });
       try {
         const first = await store.add(row);
@@ -187,6 +203,6 @@ describe.skipIf(!process.env.FLUE_DATABASE_URL)(
       } finally {
         await store.removeAll(row.ownerSession);
       }
-    });
-  },
-);
+    },
+  );
+});
