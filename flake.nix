@@ -213,6 +213,9 @@
                 [ -f "$role/.config/nix/nix.conf" ]
                 grep -q 'experimental-features = nix-command flakes' "$role/.config/nix/nix.conf"
                 grep -q 'cache.slopkit.dev/slopkit' "$role/.config/nix/nix.conf"
+                # No `nixbld` group in the sandbox, so the build-user default
+                # would break every `devenv` build. The empty setting disables it.
+                grep -q '^build-users-group =$' "$role/.config/nix/nix.conf"
                 ! grep -q 'local-overlay-store' "$role/.config/nix/nix.conf"
                 test -x "$(jq -r .path "$role/runtime.json")/devenv"
               done
