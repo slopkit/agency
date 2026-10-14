@@ -132,6 +132,38 @@ describe("session_subscribe", () => {
     ).toBe("error: boom");
   });
 
+  it("rejects a pin alongside object: all", async () => {
+    setSubscriptionStore(fakeStore());
+    expect(
+      await sessionSubscribeTool(ctx, {
+        project: "slopkit/agency",
+        object: "all",
+        mrIid: 12,
+      }, noStep),
+    ).toContain("takes no mrIid or ref");
+    expect(
+      await sessionSubscribeTool(ctx, {
+        project: "slopkit/agency",
+        object: "all",
+        ref: "main",
+      }, noStep),
+    ).toContain("takes no mrIid or ref");
+  });
+
+  it("stores the canonical conversation id from the session name", async () => {
+    const store = fakeStore();
+    setSubscriptionStore(store);
+    await sessionSubscribeTool(ctx, {
+      project: "slopkit/agency",
+      object: "pipeline",
+    }, noStep);
+    const list = await store.list("agency-operator-c1");
+    if (!list.ok) throw new Error(list.reason);
+    // `agency-operator-c1` is the Rig session; `kit-operator-c1` is the thread
+    // id the relay reads. Both spellings come from one mapping.
+    expect(list.value[0].conversationId).toBe("kit-operator-c1");
+  });
+
   it("rejects a non-operator role through the ACL", async () => {
     setSubscriptionStore(fakeStore());
     await expect(

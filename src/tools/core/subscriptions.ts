@@ -9,6 +9,9 @@
  * someone else's rows.
  */
 import {
+  conversationIdFromSession,
+} from "../../agent-ci/conversation-id.ts";
+import {
   createSubscriptionStore,
   type SubscriptionStore,
 } from "../../subscriptions/store.ts";
@@ -67,13 +70,25 @@ export async function sessionSubscribeTool(
   assertAllowed(ctx, "session.subscribe");
   const owner = ownerSession();
   if (!owner) return NO_SESSION;
+  if (data.object === "all" && (data.mrIid !== undefined || data.ref !== undefined)) {
+    return "error: object \"all\" takes no mrIid or ref — it is every MR and pipeline on the project";
+  }
+
+  // The canonical conversation id comes from the repo's own mapping, not a
+  // hand-rolled prefix strip: `agency-operator-c1` is the Rig session name and
+  // `kit-operator-c1` is the conversation/thread id. Deriving one from the
+  // other keeps the two spellings in sync for the relay that reads this column.
+  let conversationId: string;
+  try {
+    conversationId = conversationIdFromSession(owner);
+  } catch (err) {
+    return `error: ${err instanceof Error ? err.message : String(err)}`;
+  }
 
   const target = describeTarget(data.project, data.object, data.mrIid, data.ref);
   const sub: Subscription = {
     ownerSession: owner,
-    // The conversation id is the owner session's tail; M2's entry point names
-    // the session `agency-operator-<conversationId>`.
-    conversationId: owner.replace(/^agency-operator-/, ""),
+    conversationId,
     projectId: data.project,
     object: data.object,
     createdAt: new Date().toISOString(),

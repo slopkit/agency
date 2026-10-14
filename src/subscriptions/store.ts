@@ -10,6 +10,7 @@
  * thrown driver error becomes `{ ok: false, reason }`; an unreachable store is
  * never treated as "no subscriptions".
  */
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Pool } from "pg";
@@ -209,7 +210,9 @@ function createJsonStore(path: string): SubscriptionStore {
   /** Write through a temp file + rename so a crash cannot truncate the store. */
   async function writeAll(rows: Subscription[]): Promise<void> {
     await mkdir(dirname(path), { recursive: true });
-    const tmp = `${path}.${process.pid}.tmp`;
+    // A unique temp name per write: two overlapping writes in one process would
+    // otherwise race on a pid-based name and lose a row to ENOENT.
+    const tmp = `${path}.${randomUUID()}.tmp`;
     await writeFile(tmp, `${JSON.stringify({ subscriptions: rows }, null, 2)}\n`);
     await rename(tmp, path);
   }

@@ -75,4 +75,20 @@ describe("matchSubscription", () => {
       ).toBe(false);
     }
   });
+
+  it("all means every MR and pipeline on the project, with no pin applied", () => {
+    // `all` is by definition unpinned, and `session_subscribe` refuses a
+    // mrIid/ref alongside it, so the matcher treats the whole project as in
+    // scope. These cases pin that: an `all` row must not pretend to be
+    // selective, because the store would hold one row per pin that each
+    // matched everything.
+    const sub = pipeline({ object: "all" });
+    expect(
+      matchSubscription(sub, ev({ object_kind: "merge_request", mrIid: 13 })),
+    ).toBe(true);
+    expect(matchSubscription(sub, ev({ ref: "release" }))).toBe(true);
+    expect(
+      matchSubscription(sub, ev({ object_kind: "merge_request", projectId: "99" })),
+    ).toBe(false);
+  });
 });

@@ -52,6 +52,31 @@ export function operatorConversationId(conversationId: string): string {
   return `kit-operator-${id}`;
 }
 
+/** Prefix of the Rig session name that carries an operator conversation. */
+export const OPERATOR_SESSION_PREFIX = "agency-operator-";
+
+/**
+ * The inverse of the session-name half of `operatorConversationId`: the `<id>`
+ * in the Rig session `agency-operator-<id>`.
+ *
+ * A subscription row stores the conversation id (`kit-operator-<id>`) and the
+ * relay prompts by it, while the tool only has the session name in its env, so
+ * this is the join between the two. It lives here, beside the forward mapping,
+ * so the two spellings cannot drift.
+ */
+export function conversationIdFromSession(sessionName: string): string {
+  const name = (sessionName || "").trim();
+  const id = name.startsWith(OPERATOR_SESSION_PREFIX)
+    ? name.slice(OPERATOR_SESSION_PREFIX.length)
+    : "";
+  if (!id) {
+    throw new Error(
+      `conversationIdFromSession: "${sessionName}" is not an operator session (${OPERATOR_SESSION_PREFIX}<id>)`,
+    );
+  }
+  return operatorConversationId(id);
+}
+
 /** Daily guardian cron thread, scoped by project and calendar date. */
 export function guardianConversationId(projectId: string, date: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {

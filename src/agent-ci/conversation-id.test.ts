@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  conversationIdFromSession,
   flueConversationId,
   guardianConversationId,
   operatorConversationId,
@@ -108,6 +109,26 @@ describe("operatorConversationId", () => {
   it("rejects empty, whitespace, and unsafe ids", () => {
     for (const bad of ["", "   ", "a/b", "a b", "-a", "a:b", "é"]) {
       expect(() => operatorConversationId(bad)).toThrow(/operatorConversationId/);
+    }
+  });
+
+  it("round-trips the id through the Rig session name", () => {
+    // The operator's Rig session is `agency-operator-<id>` and its conversation
+    // thread is `kit-operator-<id>`. A subscription row stores the conversation
+    // id and the relay prompts by it, so the two spellings have to meet: this
+    // is the join that a hand-rolled prefix strip would silently break.
+    for (const id of ["c1", "ship_clickup-2026.10"]) {
+      expect(conversationIdFromSession(`agency-operator-${id}`)).toBe(
+        `kit-operator-${id}`,
+      );
+    }
+  });
+
+  it("refuses a session name that is not an operator session", () => {
+    for (const bad of ["agency-102-50-developer", "kit-developer", "c1", ""]) {
+      expect(() => conversationIdFromSession(bad)).toThrow(
+        /conversationIdFromSession/,
+      );
     }
   });
 });
