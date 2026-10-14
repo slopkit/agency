@@ -79,6 +79,13 @@ workdir a clone of `slopkit/chat-stack`) and prompts it on the next. A create th
 folded into a prompt of whichever session won, which is the only guard against two sessions per
 conversation.
 
+A subscription hit is the one other path onto a session the relay did not create: it prompts the
+session already stored on the subscription row, which is the name the operator's own tools wrote when
+the subscription was made. When that session is gone the hit is logged and dropped, because the relay
+has no name of its own to recreate it with. A `KIT_SESSION_NAME` the tools never receive is inert in
+both directions: the subscription tools store no owner to prompt, and `session_stop` cannot tell the
+caller from its target.
+
 A Flue session keeps the `initialData` of its create. The operator session outlives the mention that
 started it, so a mention prompt carries its own MR context (`operatorMentionPrompt`): project, title,
 URL, author, note, and the `glab mr note -R <project>` reminder. The MR being mentioned need not be
