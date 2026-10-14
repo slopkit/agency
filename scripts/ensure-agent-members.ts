@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 /**
- * Add kit-* agent users as Maintainer on the current CI project (idempotent).
+ * Add kit-* agent users to the current CI project (idempotent): the seven MR
+ * roles as Maintainer, the operator as Owner.
  *
  * Env: GITLAB_TOKEN, CI_PROJECT_ID, GITLAB_HOST
  * Flags: --dry-run
  */
-import { AGENT_IDENTITIES, type AgentIdentity } from "../src/agents/identities.ts";
-import { isAgentRole } from "../src/roles.ts";
+import {
+  AGENT_IDENTITIES,
+  type AgentIdentity,
+} from "../src/agents/identities.ts";
+import { isAgentRole, OPERATOR_ROLE } from "../src/roles.ts";
 
 /**
  * Identities that get Maintainer on the current CI project. Non-MR roles
@@ -19,6 +23,39 @@ export function memberRoles(
   return identities.filter((id) => isAgentRole(id.role));
 }
 
+/**
+ * The operator is deliberately granted **Owner** (50) here, wider than the MR
+ * roles' Maintainer. This runs against the direction of epic
+ * `relay-and-token-hardening`, but the spec asks the operator to edit
+ * protected branches and change group membership, so it is the decision
+ * (confirmed with the human on `relay-and-token-hardening`), not an accident.
+ * Narrowing it later is this constant plus `accessForRole("operator")` in
+ * `ensure-agent-identities.ts`.
+ */
+export const OWNER = 50;
+
+/**
+ * `{ identity, accessLevel }` pairs the job applies to the current CI project.
+ * Kept pure and exported so the 40-vs-50 split is testable without `main()`.
+ * The operator is resolved separately: `memberRoles()` means "MR roles only"
+ * and asserts that contract, and the operator is an `IdentityRole`, not an
+ * `AgentRole`. A list without the operator simply produces no operator grant —
+ * the job stays runnable if the identity has not been created yet.
+ */
+export function memberGrants(
+  identities: readonly AgentIdentity[] = AGENT_IDENTITIES,
+): Array<{ identity: AgentIdentity; accessLevel: number }> {
+  const grants = memberRoles(identities).map((identity) => ({
+    identity,
+    accessLevel: MAINTAINER,
+  }));
+  const operator = identities.find((id) => id.role === OPERATOR_ROLE);
+  if (operator) {
+    grants.push({ identity: operator, accessLevel: OWNER });
+  }
+  return grants;
+}
+
 const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
 const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
 const TOKEN = process.env.GITLAB_TOKEN ||
@@ -26,6 +63,10 @@ const TOKEN = process.env.GITLAB_TOKEN ||
 const PROJECT = process.env.CI_PROJECT_ID || "";
 const MAINTAINER = 40;
 const dryRun = process.argv.includes("--dry-run");
+
+function accessLabel(level: number): string {
+  return level === OWNER ? "owner" : level === MAINTAINER ? "maintainer" : `${level}`;
+}
 
 function headers(): Record<string, string> {
   return {
@@ -48,21 +89,23 @@ async function findUserId(username: string): Promise<number | null> {
 async function ensureProjectMember(
   userId: number,
   username: string,
+  accessLevel: number,
 ): Promise<void> {
   const path =
     `${API}/projects/${encodeURIComponent(PROJECT)}/members`;
+  const label = accessLabel(accessLevel);
   if (dryRun) {
-    console.log(`would add ${username} (#${userId}) as maintainer`);
+    console.log(`would add ${username} (#${userId}) as ${label}`);
     return;
   }
   const res = await fetch(path, {
     method: "POST",
     headers: headers(),
-    body: JSON.stringify({ user_id: userId, access_level: MAINTAINER }),
+    body: JSON.stringify({ user_id: userId, access_level: accessLevel }),
   });
   const text = await res.text();
   if (res.status === 201) {
-    console.log(`added ${username} (#${userId}) as maintainer`);
+    console.log(`added ${username} (#${userId}) as ${label}`);
     return;
   }
   if (
@@ -72,7 +115,7 @@ async function ensureProjectMember(
     const put = await fetch(`${path}/${userId}`, {
       method: "PUT",
       headers: headers(),
-      body: JSON.stringify({ access_level: MAINTAINER }),
+      body: JSON.stringify({ access_level: accessLevel }),
     });
     console.log(
       `${username} already member (access update ${put.status})`,
@@ -88,13 +131,15 @@ async function main() {
   console.log(
     `ensure-agent-members project=${PROJECT} dryRun=${dryRun}`,
   );
-  for (const id of memberRoles()) {
-    const userId = await findUserId(id.username);
+  for (const { identity, accessLevel } of memberGrants()) {
+    const userId = await findUserId(identity.username);
     if (!userId) {
-      console.log(`skip ${id.username}: user not found (run kit:ensure-identities)`);
+      console.log(
+        `skip ${identity.username}: user not found (run kit:ensure-identities)`,
+      );
       continue;
     }
-    await ensureProjectMember(userId, id.username);
+    await ensureProjectMember(userId, identity.username, accessLevel);
   }
   console.log("done");
 }

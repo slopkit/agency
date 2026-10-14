@@ -104,6 +104,11 @@ describe("steward acl", () => {
     expect(isToolAllowed("steward", "mr.comment")).toBe(false);
     expect(isToolAllowed("steward", "git.pushBranch")).toBe(false);
   });
+  it("does not get session.stop (operator-only, M4)", () => {
+    expect(isToolAllowed("steward", "session.stop")).toBe(false);
+    expect(isToolAllowed("reviewer", "session.stop")).toBe(false);
+    expect(isToolAllowed("reviewer", "session.transcripts")).toBe(false);
+  });
 });
 
 describe("operator acl", () => {
@@ -119,6 +124,9 @@ describe("operator acl", () => {
       "git.pushBranch",
       "spec.splitToPlans",
       "session.transcripts",
+      "session.subscribe",
+      "session.unsubscribe",
+      "session.stop",
       "web.search",
       "memory.read",
       "memory.write",
@@ -127,13 +135,8 @@ describe("operator acl", () => {
     ]));
   });
 
-  it("keeps session.stop (M4) and session.subscribe (M3) out", () => {
-    expect(toolsAllowedForRole("operator")).not.toContain(
-      "session.stop" as never,
-    );
-    expect(toolsAllowedForRole("operator")).not.toContain(
-      "session.subscribe" as never,
-    );
+  it("grants session.stop (M4) now that it is delivered", () => {
+    expect(toolsAllowedForRole("operator")).toContain("session.stop");
   });
 
   it("mounts mr_comment, mr_open_draft, git_push_branch, and the memory tools", () => {

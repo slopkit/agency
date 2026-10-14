@@ -179,3 +179,31 @@ kit:ensure-guardian-schedule:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual
   allow_failure: true
+
+# Daily relay webhook refresh: re-run `ensureProjectWebhook` on every enrolled
+# project so a hook created before `pipeline_events` learns about it. Gated by
+# the KIT_RUN_WEBHOOK_REFRESH variable that `ensure-webhook-schedule` sets on the
+# per-project cron (so the maintenance/guardian schedules do not fire it).
+kit:refresh-webhooks:
+  extends: .kit_node
+  stage: sync
+  tags:
+    - nix
+    - k8s
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/reconcile-project-hooks.ts"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_WEBHOOK_REFRESH == "1"
+      when: always
+    - when: never
+  allow_failure: false
+
+kit:ensure-webhook-daily:
+  extends: .kit_node
+  stage: sync
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-webhook-schedule.ts"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true

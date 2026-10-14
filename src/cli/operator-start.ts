@@ -1,0 +1,134 @@
+#!/usr/bin/env node
+import { RuntimeClient } from "@slopkit/runtime-client";
+import {
+  assertConversationId,
+  operatorConversationId,
+} from "../agent-ci/conversation-id.ts";
+import {
+  OPERATOR_AGENT,
+  OPERATOR_REPO_URL_DEFAULT,
+  operatorCreateEnv,
+} from "../runtime/operator-env.ts";
+import { agencyOperatorSessionName } from "../runtime/session.ts";
+
+/**
+ * A convenience for scripting a conversation start. The happy path is the Rig
+ * runtime UI (start a conversation) or an `@kit-operator` mention — there is no
+ * CI job, and nothing here is required for the operator lane to work.
+ */
+
+export type OperatorRuntimeClient = {
+  getByName: (
+    name: string,
+  ) => Promise<
+    { id: string; name?: string; agent: string; status: string } | null
+  >;
+  create: (input: {
+    name?: string;
+    agent: string;
+    backend?: "nix";
+    work?: { prompt?: string; context?: unknown };
+    workdir?: { kind: "clone"; url: string; ref?: string };
+    /** Extra create-time env (see `operatorCreateEnv`). */
+    env?: Record<string, string>;
+  }) => Promise<{ id: string; name?: string; agent: string; status: string }>;
+  prompt: (session: { id: string }, prompt: string) => Promise<unknown>;
+  delete: (id: string) => Promise<void>;
+};
+
+const LIVE_STATUSES = new Set(["running", "idle", "creating"]);
+
+export function buildStartPrompt(conversationId: string): string {
+  return [
+    `Start or continue the operator conversation "${conversationId}".`,
+    "You are one long-lived conversation session with a single `slopkit/chat-stack` checkout.",
+    "Clone another project into your workdir when you decide to work on it, and reuse that checkout on later turns instead of re-cloning.",
+  ].join(" ");
+}
+
+export async function dispatchOperatorStart(opts: {
+  client: OperatorRuntimeClient;
+  conversationId: string;
+  repoUrl: string;
+  defaultBranch: string;
+  prompt: string;
+  /** Extra create-time env (see `operatorCreateEnv`). */
+  env?: Record<string, string>;
+}): Promise<{ action: "create" | "prompt"; id: string }> {
+  const id = assertConversationId(opts.conversationId);
+  const name = agencyOperatorSessionName(id);
+  const existing = await opts.client.getByName(name);
+  if (existing && LIVE_STATUSES.has(existing.status)) {
+    await opts.client.prompt(existing, opts.prompt);
+    return { action: "prompt", id: existing.id };
+  }
+  // A dead session keeps its name, so clear it before recreating.
+  if (existing) await opts.client.delete(existing.id);
+  const created = await opts.client.create({
+    name,
+    agent: OPERATOR_AGENT,
+    backend: "nix",
+    work: {
+      prompt: opts.prompt,
+      context: {
+        conversationId: operatorConversationId(id),
+        role: "operator",
+        mode: "start",
+      },
+    },
+    workdir: {
+      kind: "clone",
+      url: opts.repoUrl,
+      ref: opts.defaultBranch,
+    },
+    ...(opts.env ? { env: opts.env } : {}),
+  });
+  return { action: "create", id: created.id };
+}
+
+/** `--conversation-id <id>` (space- or `=`-separated), else undefined. */
+export function conversationIdFromArgv(
+  argv: string[] = process.argv.slice(2),
+): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    if (arg === "--conversation-id") {
+      return (argv[i + 1] ?? "").trim() || undefined;
+    }
+    if (arg.startsWith("--conversation-id=")) {
+      return arg.slice("--conversation-id=".length).trim() || undefined;
+    }
+  }
+  return undefined;
+}
+
+async function main(): Promise<void> {
+  const conversationId = conversationIdFromArgv() ||
+    (process.env.KIT_OPERATOR_CONVERSATION || "").trim();
+  if (!conversationId) {
+    console.error(
+      "operator-start: a conversation id is required (--conversation-id <id> or KIT_OPERATOR_CONVERSATION)",
+    );
+    process.exit(2);
+  }
+  assertConversationId(conversationId);
+  const client = RuntimeClient.fromEnv(process.env);
+  const result = await dispatchOperatorStart({
+    client: client as unknown as OperatorRuntimeClient,
+    conversationId,
+    repoUrl: process.env.KIT_OPERATOR_REPO_URL || OPERATOR_REPO_URL_DEFAULT,
+    defaultBranch: process.env.CI_DEFAULT_BRANCH || "main",
+    prompt: buildStartPrompt(conversationId),
+    env: operatorCreateEnv(process.env, {
+      ownerSession: agencyOperatorSessionName(conversationId),
+    }),
+  });
+  console.log(`operator-start ${result.action} id=${result.id}`);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

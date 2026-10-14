@@ -182,6 +182,18 @@ in
       description = "Read other agents' Flue session history (Postgres).";
       source = rewriteTool ../../src/tools/opencode/session-transcripts.ts;
     };
+    "session-stop" = {
+      description = "Stop a Rig agent session by deleting it (aborts the run and wipes it). Never re-dispatches.";
+      source = rewriteTool ../../src/tools/opencode/session-stop.ts;
+    };
+    "session-subscribe" = {
+      description = "Subscribe this session to a project's pipeline or merge-request events.";
+      source = rewriteTool ../../src/tools/opencode/session-subscribe.ts;
+    };
+    "session-unsubscribe" = {
+      description = "Clear this session's subscriptions: one exact target, or all of them.";
+      source = rewriteTool ../../src/tools/opencode/session-unsubscribe.ts;
+    };
     "web-search" = {
       description = "Search the public web with Brave.";
       source = rewriteTool ../../src/tools/opencode/web-search.ts;
@@ -218,6 +230,7 @@ in
   #
   # The list is the adapters' transitive local imports; `flake-checks` loads
   # every adapter, so a missing file fails there rather than in a live session.
+  files.".opencode/kit/agent-ci/conversation-id.ts".source = ../../src/agent-ci/conversation-id.ts;
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
   files.".opencode/kit/gitlab/labels.ts".source = ../../src/gitlab/labels.ts;
   files.".opencode/kit/gitlab/mr-history.ts".source = ../../src/gitlab/mr-history.ts;
@@ -229,13 +242,19 @@ in
   files.".opencode/kit/memory/store.ts".source = ../../src/memory/store.ts;
   files.".opencode/kit/roles.ts".source = ../../src/roles.ts;
   files.".opencode/kit/runtime/session.ts".source = ../../src/runtime/session.ts;
+  files.".opencode/kit/runtime/session-control.ts".source = ../../src/runtime/session-control.ts;
+  files.".opencode/kit/subscriptions/match.ts".source = ../../src/subscriptions/match.ts;
+  files.".opencode/kit/subscriptions/store.ts".source = ../../src/subscriptions/store.ts;
+  files.".opencode/kit/subscriptions/types.ts".source = ../../src/subscriptions/types.ts;
   files.".opencode/kit/sync/frontmatter.ts".source = ../../src/sync/frontmatter.ts;
   files.".opencode/kit/tools/acl.ts".source = ../../src/tools/acl.ts;
   files.".opencode/kit/tools/context.ts".source = ../../src/tools/context.ts;
   files.".opencode/kit/tools/core/acl.ts".source = ../../src/tools/core/acl.ts;
   files.".opencode/kit/tools/core/gitlab-actions.ts".source = ../../src/tools/core/gitlab-actions.ts;
   files.".opencode/kit/tools/core/session-transcripts.ts".source = ../../src/tools/core/session-transcripts.ts;
+  files.".opencode/kit/tools/core/session-stop.ts".source = ../../src/tools/core/session-stop.ts;
   files.".opencode/kit/tools/core/set-status.ts".source = ../../src/tools/core/set-status.ts;
+  files.".opencode/kit/tools/core/subscriptions.ts".source = ../../src/tools/core/subscriptions.ts;
   files.".opencode/kit/tools/core/web-search.ts".source = ../../src/tools/core/web-search.ts;
   files.".opencode/kit/tools/step.ts".source = ../../src/tools/step.ts;
   files.".opencode/kit/tools/opencode/shared.ts".source = ../../src/tools/opencode/shared.ts;
@@ -244,11 +263,20 @@ in
   # `pg` backs the transcripts body and needs a store *tree*, so it goes
   # through the generator's `links` (a `files` entry is a single file).
   #
-  # At `$HOME/node_modules/pg`, not `.opencode/node_modules/pg`: the opencode
-  # layer `initCapture`s `.opencode/node_modules` wholesale, which replaces
-  # anything a layer puts there (the same reason the kit is `files`). Node still
-  # finds it — resolution walks up from `.opencode/tools/` to `$HOME/node_modules`.
+  # `@slopkit/runtime-client` backs `session_stop`'s client factory and is the
+  # same kind of thing: a production dependency already inside `agencyTools`,
+  # reachable only if linked. `@slopkit/runtime-client@0.4.2` declares no
+  # dependencies, so this one directory is the whole package — there is no
+  # subtree to link.
+  #
+  # Both at `$HOME/node_modules/...`, not `.opencode/node_modules/...`: the
+  # opencode layer `initCapture`s `.opencode/node_modules` wholesale, which
+  # replaces anything a layer puts there (the same reason the kit is `files`).
+  # Node still finds them — resolution walks up from `.opencode/tools/` to
+  # `$HOME/node_modules`.
   materializeGenerator = _: {
     links."node_modules/pg" = "${agencyTools}/lib/node_modules/pg";
+    links."node_modules/@slopkit/runtime-client" =
+      "${agencyTools}/lib/node_modules/@slopkit/runtime-client";
   };
 }

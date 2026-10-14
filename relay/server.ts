@@ -14,6 +14,13 @@ import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { buildDocumentModeMessage } from "../src/relay/document-message.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import {
+  buildSubscriptionPrompt,
+  matchingSubscriptions,
+  subscriptionFacts,
+} from "../src/relay/subscription.ts";
+import { createSubscriptionStore } from "../src/subscriptions/store.ts";
+import type { Subscription } from "../src/subscriptions/types.ts";
 import { runPushSync } from "../src/sync/run-push.ts";
 import {
   dispatchAgentWork,
@@ -76,6 +83,21 @@ export type RelayDeps = {
     sha: string;
     body: string;
   }) => Promise<void>;
+  /**
+   * Subscriptions for a project, for the subscription branch. Defaults to the
+   * operator's store (one indexed query per event).
+   */
+  readSubscriptions?: (opts: {
+    projectId: string;
+  }) => Promise<Subscription[]>;
+  /**
+   * Prompt the operator's conversation session. Resolves `false` when the
+   * session does not exist, so the relay only logs the skip.
+   */
+  promptOperator?: (opts: {
+    session: string;
+    prompt: string;
+  }) => Promise<boolean>;
 };
 
 const DELETED_SHA = "0000000000000000000000000000000000000000";
@@ -443,6 +465,51 @@ async function defaultEnsureWebhook(
     `relay: ensure-webhook ${result.action} id=${result.id} ` +
       `project=${opts.projectId} url=${opts.hookUrl}`,
   );
+}
+
+/**
+ * Read the operator's subscriptions for a project. An unreachable store is
+ * logged and treated as "no subscriptions": a broken store must not turn a
+ * webhook into a 500 (same failure policy as the push/documenter paths).
+ */
+async function defaultReadSubscriptions(
+  opts: { projectId: string },
+): Promise<Subscription[]> {
+  const store = createSubscriptionStore();
+  const result = await store.listByProject(opts.projectId);
+  if (!result.ok) {
+    console.error(
+      `relay: subscription store read failed project=${opts.projectId}: ${result.reason}`,
+    );
+    return [];
+  }
+  return result.value;
+}
+
+/**
+ * Prompt the operator session by name. Returns `false` when the session was
+ * never created — a pipeline event has no conversation id, so the relay must
+ * never invent one (`agency-operator-<conversationId>` is the contract).
+ */
+async function defaultPromptOperator(
+  opts: { session: string; prompt: string },
+  env: NodeJS.ProcessEnv,
+  deps: RelayDeps,
+): Promise<boolean> {
+  const client = resolveClient(env, deps);
+  if (!client) {
+    console.error(`relay: subscription skipped (${MISSING_RUNTIME})`);
+    return false;
+  }
+  const existing = await client.getByName(opts.session);
+  if (!existing) {
+    console.log(
+      `relay: subscription skipped session=${opts.session} (not created)`,
+    );
+    return false;
+  }
+  await client.prompt(existing, opts.prompt);
+  return true;
 }
 
 async function defaultSyncPushFromRef(
@@ -815,6 +882,69 @@ export function createRelayHandler(
         return;
       }
 
+      // --- Subscriptions: prompt the operator on a subscribed pipeline / MR ---
+      // A `merge_request` matched by a subscription still rides the agent
+      // branch below (one dispatch table, no second dispatcher); only the
+      // `pipeline` kind goes no further.
+      const facts = subscriptionFacts(event, projectId);
+      let subscriptionLine: string | undefined;
+      if (facts) {
+        // Ack before the store read and the prompt: both are network calls that
+        // can outlive GitLab's ~10s webhook timeout, and four timeouts in a row
+        // auto-disable the hook (same reason as the push branch above).
+        res.writeHead(204).end();
+        try {
+          // Not redundant with the note path: a pipeline the operator pushed
+          // re-delivers with the operator as actor; prompting would loop it on
+          // its own work.
+          if (isBotUsername(facts.actor)) {
+            console.log(
+              `relay: subscription ignored (bot actor ${facts.actor}) project=${projectId}`,
+            );
+          } else {
+            const readSubscriptions = deps.readSubscriptions ??
+              ((args: { projectId: string }) => defaultReadSubscriptions(args));
+            const promptOperator = deps.promptOperator ??
+              ((args: { session: string; prompt: string }) =>
+                defaultPromptOperator(args, env, deps));
+            const subscriptions = await readSubscriptions({ projectId });
+            const matched = matchingSubscriptions(
+              subscriptions,
+              facts.subscriptionEvent,
+            );
+            if (matched.length === 0) {
+              console.log(
+                `relay: subscription no match project=${projectId} object=${facts.object} kind=${kind}`,
+              );
+            } else {
+              const prompt = buildSubscriptionPrompt({
+                projectPath: fromHook?.pathWithNamespace,
+                projectId,
+                object: facts.object,
+                status: facts.status,
+                url: facts.url,
+                ref: facts.ref,
+              });
+              // One prompt per matched subscription's own session. The line is
+              // also reused to enrich the MR dispatch below, so a subscribed MR
+              // is reported once, not twice.
+              const sessions = new Set(matched.map((sub) => sub.ownerSession));
+              for (const session of sessions) {
+                await promptOperator({ session, prompt });
+              }
+              subscriptionLine = prompt;
+            }
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error(
+            `relay: subscription dispatch failed project=${projectId}: ${message}`,
+          );
+        }
+        if (kind === "pipeline") return;
+        // merge_request: fall through to the agent branch with the extra line.
+      }
+
       // --- Issue sync: still create a project pipeline ---
       const syncVars = mapWebhookToTriggerVars(event);
       if (syncVars) {
@@ -884,7 +1014,8 @@ export function createRelayHandler(
       // outlive GitLab's ~10s webhook timeout, which is recorded as a delivery
       // failure (and can auto-disable the hook after 4 in a row). The handler
       // still awaits the dispatch so the promise resolves after the work.
-      res.writeHead(204).end();
+      // A matched `merge_request` subscription already acked above.
+      if (!res.headersSent) res.writeHead(204).end();
       try {
         const handled = await handleAgentWebhook(event, {
           projectId,
@@ -894,6 +1025,7 @@ export function createRelayHandler(
           dispatchDeps,
           fetchPrevNote,
           markColdStart,
+          subscriptionLine,
         });
         if (!handled) {
           console.log(`relay: ignore object_kind=${kind}`);
@@ -940,14 +1072,26 @@ async function handleAgentWebhook(
     dispatchDeps: DispatchDeps | null;
     fetchPrevNote: FetchPreviousNoteAuthorFn;
     markColdStart: MarkColdStartHintFn;
+    /**
+     * Set when a stored subscription matched this event, so the operator does
+     * not get a second session for its own MR. Prepended to the MR dispatch
+     * message; the MR path itself is unchanged.
+     */
+    subscriptionLine?: string;
   },
 ): Promise<AgentHandleResult> {
   const kind = event.object_kind;
   const run = (work: AgentWork) => {
     if (!ctx.dispatchDeps) return Promise.reject(new Error(MISSING_RUNTIME));
+    // Enrich, do not re-dispatch: a subscribed MR rides this same dispatch
+    // table, and the message carries the subscription line.
+    const message = ctx.subscriptionLine && work.message
+      ? `${ctx.subscriptionLine}\n\n${work.message}`
+      : work.message;
     return dispatchAgentWork(
       {
         ...work,
+        message,
         projectPath: work.projectPath ?? ctx.projectPath,
       },
       ctx.dispatchDeps,

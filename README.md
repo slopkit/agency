@@ -39,30 +39,50 @@ Optional: deploy `relay/` to forward GitLab webhooks into `kit:sync-webhook`.
 Scaffolder → Planner → Developer → Reviewer → Tester → Documenter. Status is a state machine;
 `mr_set_status` applies labels plus draft/review side effects. See `AGENTS.md`.
 
-Two roles are outside that MR chain and are reachable by `@kit-<role>` mention only, never by a
-label: the **steward** (`@kit-steward`, daily maintenance review) and the **operator**
-(`@kit-operator`). The operator composes OpenCode as its work service rather than Flue, so it has
-no agent module and no status-machine edges; its tools reach it through the OpenCode adapters
-scoped by its row in `src/tools/acl.ts`.
+Two roles are outside that MR chain and are never resolved from a label: the **steward**
+(`@kit-steward`, daily maintenance review) and the **operator** (`@kit-operator`, a chat session
+across projects). The operator composes OpenCode as its work service rather than Flue, so it has no
+agent module and no status-machine edges; its tools reach it through the OpenCode adapters scoped by
+its row in `src/tools/acl.ts`. See [The operator session](#the-operator-session) for how it starts
+and [Session control](#session-control-transcripts-and-stop) for the transcripts and stop tools.
 
 ## The operator session
 
-The operator is not tied to one MR or one project. It is meant to be one long-lived conversation
-that works out of a scratch clone of `slopkit/chat-stack`, cloning another project only when it
-decides to work there.
+The operator is not tied to one MR or one project. It is one long-lived conversation that works out
+of a scratch clone of `slopkit/chat-stack`, cloning another project only when it decides to work
+there.
 
-That start path is not wired yet. The pieces on `main` today are the ids, the URL constant, and the
-create-env shaper. The routing that would create the session is the epic's M2 Task 3, and this repo
-has no `relay/` change for it. So a `@kit-operator` mention does not reach the operator. `relay/`
-never dispatches the role, and the generic MR path would build `agency-<projectId>-<iid>-operator`
-with thread `kit-mr-<iid>-operator`, the two ids `src/runtime/session.ts` rules out. Nothing
-constructs `agency-operator-<id>` yet, so no operator session can be started, from the Rig runtime
-UI or anywhere else.
+There are three ways to reach the conversation, all of them producing the same session name:
 
-You pick the conversation id, and the same id always maps to the same session
-(`agency-operator-<id>`, conversation thread `kit-operator-<id>`), so a second prompt continues the
-thread instead of starting a new one. Ids are trimmed and must match `[A-Za-z0-9][A-Za-z0-9._-]*`:
-they become a session-name segment, so `/`, `:`, and spaces are rejected.
+| Start | Conversation id | Where the id comes from |
+|---|---|---|
+| Rig runtime UI | You pick it | The conversation you open |
+| `npm run operator:start -- --conversation-id <id>` | You pick it (`KIT_OPERATOR_CONVERSATION` also works) | The flag, for scripting a start; no CI job |
+| `@kit-operator` mention on an MR | Derived | `` `${mrIid}-${projectId}` ``, so no human has to choose one |
+
+The same id always maps to the same session (`agency-operator-<id>`, conversation thread
+`kit-operator-<id>`), so a second prompt continues the thread instead of starting a new one. Ids are
+trimmed and must match `[A-Za-z0-9][A-Za-z0-9._-]*`: they become a session-name segment, so `/`,
+`:`, and spaces are rejected.
+
+A mention is the case with no human to pick an id. The relay derives one from the mentioning MR
+(`mentionConversationKey` in `relay/dispatch.ts`), so two mentions on the same MR reach the same
+session and a mention on another MR gets another. The operator is never an MR-scoped session: the
+generic path's `agency-<projectId>-<iid>-operator` and its `kit-mr-<iid>-operator` thread stay
+unused.
+
+The operator has no MR clone, so the relay takes the same structural exception it takes for the
+steward: `getByName` then `create` or `prompt` on the runtime API, with `resolveClone` and the
+trigger route never applied. The trigger route carries no create-time env, and the operator needs
+it. The relay creates a session on the first mention (agent `repo.slopkit.dev/agency-operator:latest`,
+workdir a clone of `slopkit/chat-stack`) and prompts it on the next. A create that races another is
+folded into a prompt of whichever session won, which is the only guard against two sessions per
+conversation.
+
+A Flue session keeps the `initialData` of its create. The operator session outlives the mention that
+started it, so a mention prompt carries its own MR context (`operatorMentionPrompt`): project, title,
+URL, author, note, and the `glab mr note -R <project>` reminder. The MR being mentioned need not be
+the directory the session is working in.
 
 The session's env comes from the create call (`operatorCreateEnv` in `src/runtime/operator-env.ts`),
 which returns `undefined` when it would be empty so callers can omit `env`:
@@ -72,11 +92,39 @@ which returns `undefined` when it would be empty so callers can omit `env`:
 | `KIT_TOKEN_OPERATOR` | `GITLAB_TOKEN` | The operator PAT. Without it every GitLab tool fails with "No GitLab token". |
 | `KIT_MEMORY_GROUP` (or `CI_PROJECT_NAMESPACE`) | `KIT_MEMORY_GROUP` | The kit-memory wiki target. Rig sessions do not inherit the CI job env, so `memory_*` has no target without it. |
 | `FLUE_DATABASE_URL` | `FLUE_DATABASE_URL` | The transcripts DSN, so transcripts do not need a kubectl tunnel. It travels only in this create payload. The operator composes no flue layer, and the operator-kit secretspec must not declare it. |
+| `RIG_RUNTIME_URL` + `RIG_RUNTIME_TOKEN` | `RIG_RUNTIME_URL` + `RIG_RUNTIME_TOKEN` | The Rig supervisor URL and bearer token, forwarded as a pair so `session_stop` can reach the runtime. `RuntimeClient.fromEnv` throws unless both are set, so the helper forwards one only when the other is present and non-blank. |
+| `KIT_SESSION_NAME` (from the caller's `ownerSession`) | `KIT_SESSION_NAME` | This session's own name, so `session_stop` and the subscription tools can refuse a call that names themselves. Both entry points supply it (`agencyOperatorSessionName`). |
 | `GITLAB_HOST` | `GITLAB_HOST` | Always set last, defaulting to `gitlab.techtailors.net`, so resolvers do not fall back to an inherited `CI_API_V4_URL`. |
 
-The workdir URL has one named home, `OPERATOR_REPO_URL_DEFAULT`. The knob that will override it is
-`KIT_OPERATOR_REPO_URL`, and nothing reads that knob yet. It is reserved for the entry point M2
-Task 3 adds.
+The workdir URL has one named home, `OPERATOR_REPO_URL_DEFAULT` in
+`src/runtime/operator-env.ts`. `KIT_OPERATOR_REPO_URL` overrides it, and both entry points read it
+through `operatorChatStackUrl` (`relay/dispatch.ts`) or inline (`src/cli/operator-start.ts`).
+
+## Session control: transcripts and stop
+
+The operator reads the Flue transcript of any agent and stops a session that is stuck, through the
+same OpenCode adapters as its other tools (`layers/operator-kit`).
+
+`session_stop` names its target two ways: an exact `sessionName`, or `projectId` plus `role` with an
+optional `mrIid`. The triple goes through `agencySessionName`, the same helper the relay builds
+session names with, so a triple resolves to the name the relay actually dispatched, including the
+`push-` slot when `mrIid` is `0` or absent. It matches one entry from `RuntimeClient.list()` on exact
+name; zero matches and multiple matches both return an error and stop nothing.
+
+Stop means delete. `RuntimeClient` exposes no stop route, and Rig's delete aborts the run and wipes
+the session. The tool never writes a `status::` label on another MR (its authority is the runtime
+token, not a state-machine edge) and never re-dispatches: a stopped session comes back through the
+next label-driven relay event, or from a fresh operator prompt.
+
+Two refusals, both returned as an error rather than thrown, and both before the runtime call: the
+caller's own session, compared against `KIT_SESSION_NAME`, and any name under the operator's session
+prefix, so the operator cannot stop an operator session even when it cannot tell whose it is.
+
+When `RIG_RUNTIME_URL` and `RIG_RUNTIME_TOKEN` are not both set in the session, the client factory in
+`src/runtime/session-control.ts` returns `null` and the tool answers `runtime client not configured`
+instead of throwing at the model. A session created by the relay or by `operator:start` gets the pair
+from `operatorCreateEnv`. A session started without that env, or with only one half of the pair,
+lands on the not-configured path.
 
 ## Role images
 

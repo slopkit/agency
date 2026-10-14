@@ -1,5 +1,7 @@
 import {
+  assertConversationId,
   flueConversationId,
+  operatorConversationId,
   stewardConversationId,
 } from "../src/agent-ci/conversation-id.ts";
 import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
@@ -8,6 +10,11 @@ import { resolveJobClone } from "../src/relay/clone.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import { memoryGroupFromEnv } from "../src/memory/gitlab-api.ts";
+import {
+  OPERATOR_AGENT,
+  OPERATOR_REPO_URL_DEFAULT,
+  operatorCreateEnv,
+} from "../src/runtime/operator-env.ts";
 import { stewardCreateEnv } from "../src/runtime/steward-env.ts";
 import { getRelayObservability } from "./observability.ts";
 
@@ -58,12 +65,25 @@ export type RuntimeApi = {
 const FAILED_STATUSES = new Set(["failed", "stopped", "suspended"]);
 
 import {
+  agencyOperatorSessionName,
   agencySessionName,
   agencySessionPrefix,
   agencyStewardSessionName,
 } from "../src/runtime/session.ts";
 
-export { agencySessionName, agencySessionPrefix, agencyStewardSessionName };
+export { agencyOperatorSessionName, agencySessionName, agencySessionPrefix, agencyStewardSessionName };
+
+/**
+ * The operator's chat-stack clone URL. The default literal lives once, in
+ * `src/runtime/operator-env.ts`; `KIT_OPERATOR_REPO_URL` overrides it at the
+ * entry points, in the house per-role style (`KIT_GUARDIAN_REPO_URL`,
+ * `KIT_AGENCY_REPO_URL`).
+ */
+export function operatorChatStackUrl(
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return (env.KIT_OPERATOR_REPO_URL || "").trim() || OPERATOR_REPO_URL_DEFAULT;
+}
 
 function todayUtc(): string {
   return new Date().toISOString().slice(0, 10);
@@ -82,11 +102,55 @@ function stewardSessionParts(work: AgentWork, env: NodeJS.ProcessEnv) {
   };
 }
 
+/**
+ * Conversation key for a mention-driven operator session.
+ *
+ * The operator has no project scope, and a webhook has no human to pick a
+ * conversation id, so derive it from the mentioning MR: two mentions on the same
+ * MR reach the same long-lived session, a mention on another MR gets another.
+ * Both halves are digits, so the key is URL-safe in a Rig session name.
+ */
+export function mentionConversationKey(
+  work: Pick<AgentWork, "mrIid" | "projectId">,
+): string {
+  return assertConversationId(`${work.mrIid}-${work.projectId}`);
+}
+
 function sessionNameFor(work: AgentWork, env: NodeJS.ProcessEnv): string {
   if (work.role === "steward") {
     return stewardSessionParts(work, env).name;
   }
+  if (work.role === "operator") {
+    return agencyOperatorSessionName(mentionConversationKey(work));
+  }
   return agencySessionName(work.projectId, work.mrIid, work.role);
+}
+
+/**
+ * Shared MR/note lines for a long-lived session prompt. These sessions keep the
+ * `initialData` of their create, so a later mention must carry its MR context in
+ * the prompt itself.
+ */
+function mentionContextLines(work: AgentWork): string[] {
+  const project = work.projectPath ?? "(unknown)";
+  return [
+    "Project: " + project,
+    "MR title: " + (work.mrTitle ?? "(unknown)"),
+    "MR URL: " + (work.mrUrl ?? "(unknown)"),
+    "Author: " + (work.author ?? "unknown"),
+    "Note id: " + (work.noteId ?? "unknown"),
+    "Note: " + (work.noteBody ?? work.message),
+  ];
+}
+
+/** Where to reply for this mention; the `-R` is required off-clone. */
+function mrReplyLine(work: AgentWork): string {
+  const project = work.projectPath ?? "(unknown)";
+  return (
+    `Reply on MR !${work.mrIid} (id ${work.mrId}) via ` +
+    `\`glab mr note -R ${project} ${work.mrIid}\` (the checkout is not this ` +
+    "project, so -R is required)."
+  );
 }
 
 /**
@@ -98,15 +162,27 @@ function stewardMentionPrompt(work: AgentWork, prompt: string): string {
   const context = [
     "Steward mention override: ignore the daily review mode and act on this MR mention.",
     `Reply on MR !${work.mrIid} (id ${work.mrId}) via \`glab mr note -R ${mentionProject} ${work.mrIid}\` (the checkout is slopkit/agency, so -R is required).`,
-    `Project: ${mentionProject}`,
-    `MR title: ${work.mrTitle ?? "(unknown)"}`,
-    `MR URL: ${work.mrUrl ?? "(unknown)"}`,
-    `Author: ${work.author ?? "unknown"}`,
-    `Note id: ${work.noteId ?? "unknown"}`,
-    `Note: ${work.noteBody ?? work.message}`,
+    ...mentionContextLines(work),
   ];
   return `${context.join("\n")}\n\n${prompt}`;
 }
+
+/**
+ * The operator session is long-lived and conversation-scoped, so a mention
+ * cannot rely on its original `initialData`: the prompt carries this MR's
+ * context. The checkout is one chat-stack scratch clone, not this MR's project.
+ */
+function operatorMentionPrompt(work: AgentWork, prompt: string): string {
+  const context = [
+    "Operator mention: a human mentioned @kit-operator on this MR.",
+    "You are one conversation-scoped session with a single slopkit/chat-stack checkout — the MR below is not your clone, and this conversation may already be mid-work on another project. Do not treat it as the current directory.",
+    mrReplyLine(work),
+    ...mentionContextLines(work),
+  ];
+  return `${context.join("\n")}\n\n${prompt}`;
+}
+
+export { operatorMentionPrompt, stewardMentionPrompt };
 
 export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string {
   return `${host}/agency-${role}:latest`;
@@ -325,6 +401,93 @@ async function createStewardSession(
   }
 }
 
+/**
+ * The operator joins the steward on the explicit create/prompt API path: Rig's
+ * trigger carries no create-time `env` (only `x-kit-session-env`), and the
+ * operator must carry its PAT plus the memory group and the transcripts DSN. It
+ * has no MR clone, so `resolveClone` is not applied here.
+ *
+ * The conversation key comes off the mentioning MR (`mentionConversationKey`),
+ * so this never produces `agency-<projectId>-<iid>-operator`.
+ */
+async function createOperatorSession(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+): Promise<RuntimeSession> {
+  const key = mentionConversationKey(work);
+  const name = agencyOperatorSessionName(key);
+  const agent = OPERATOR_AGENT;
+  const repoUrl = operatorChatStackUrl();
+  const branch = work.defaultBranch || "main";
+  relayLog(
+    `create begin name=${name} agent=${agent} mode=${work.mode ?? "agent"} ` +
+      `reason=${work.reason} (operator) ${promptMeta(prompt)}`,
+  );
+  const context = {
+    conversationId: operatorConversationId(key),
+    role: "operator",
+    mode: "mention",
+    mentionProjectId: work.projectId,
+    ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
+    mrIid: work.mrIid,
+    mrId: work.mrId,
+    noteId: work.noteId,
+    noteBody: work.noteBody,
+    author: work.author,
+    mrTitle: work.mrTitle,
+    mrUrl: work.mrUrl,
+  };
+  const createEnv = operatorCreateEnv(process.env, { ownerSession: name });
+  try {
+    const created = await deps.client.create({
+      name,
+      agent,
+      backend: "nix",
+      work: { prompt, context },
+      workdir: { kind: "clone", url: repoUrl, ref: branch },
+      ...(createEnv ? { env: createEnv } : {}),
+    });
+    relayLog(
+      `create accepted name=${name} id=${created.id} status=${created.status} (operator)`,
+    );
+    return created;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // A duplicate name is the only guard against two sessions per conversation:
+    // Rig rejects it, so fold it into a prompt of whichever session won.
+    if (/session name already exists/i.test(message)) {
+      const existing = await deps.client.getByName(name);
+      if (existing) {
+        if (existing.status === "creating") {
+          relayLog(
+            `create raced name=${name} → skip prompt id=${existing.id} (still creating)`,
+          );
+          return existing;
+        }
+        relayLog(
+          `create raced name=${name} → prompt id=${existing.id} status=${existing.status}`,
+        );
+        await deps.client.prompt(existing, prompt);
+        return existing;
+      }
+    }
+    console.error(`relay: create failed name=${name}: ${message}`);
+    throw error;
+  }
+}
+
+/** The two roles on the create/prompt path share their recreate step. */
+function createRoleSession(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+): Promise<RuntimeSession> {
+  return work.role === "operator"
+    ? createOperatorSession(work, prompt, deps)
+    : createStewardSession(work, prompt, deps);
+}
+
 async function recoverIfCreateFails(
   work: AgentWork,
   prompt: string,
@@ -362,7 +525,7 @@ async function recoverIfCreateFails(
   );
   try {
     await deps.client.delete(session.id);
-    await createStewardSession(work, prompt, deps);
+    await createRoleSession(work, prompt, deps);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await notifyDispatchFailure(work, deps, message);
@@ -495,8 +658,13 @@ export async function dispatchAgentWork(
 
   let prompt = work.message;
   const preflight = deps.preflight;
+  // The steward and the operator are not MR-scoped: a re-mention is the normal
+  // way to hand them more work, so the `kit-<role>`-note latch must not skip it.
+  // (That latch is about dispatch loops; `resolve-roles.ts`'s "never
+  // label-driven" is a separate rule about how the role is resolved.)
   if (
-    preflight && work.role !== "steward" && work.mode !== "split" &&
+    preflight && work.role !== "steward" && work.role !== "operator" &&
+    work.mode !== "split" &&
     work.mode !== "epic-split"
   ) {
     const decision = await preflight(work);
@@ -523,6 +691,11 @@ export async function dispatchAgentWork(
   } else if (work.mode === "split" || work.mode === "epic-split") {
     relayLog(
       `dispatch preflight bypassed mode=${work.mode} role=${work.role}`,
+    );
+  } else if (work.role === "steward" || work.role === "operator") {
+    relayLog(
+      `dispatch preflight bypassed role=${work.role} ` +
+        `(conversation-scoped; a re-mention must not latch)`,
     );
   }
 
@@ -628,6 +801,107 @@ export async function dispatchAgentWork(
         throw error;
       }
       relayLog(`dispatch done action=prompt name=${name} id=${existing.id}`);
+      obs.recordEvent({
+        ...baseEvent,
+        action: "prompt",
+        sessionName: name,
+        sessionId: existing.id,
+        ok: true,
+      });
+      return { id: existing.id, action: "prompt" };
+    }
+
+    // The operator is conversation-scoped and needs create-time env, so it takes
+    // the same structural exception as the steward. `resolveClone` is never
+    // called here: the MR has no operator session to clone for.
+    if (work.role === "operator") {
+      const name = sessionNameFor(work, process.env);
+      const existing = await deps.client.getByName(name);
+      relayLog(
+        `dispatch lookup name=${name} existing=${
+          existing
+            ? `id=${existing.id} status=${existing.status}`
+            : "none"
+        } (operator)`,
+      );
+      if (!existing) {
+        const created = await createOperatorSession(work, prompt, deps);
+        relayLog(
+          `dispatch done action=create name=${name} id=${created.id} status=${created.status} (operator)`,
+        );
+        obs.recordEvent({
+          ...baseEvent,
+          action: "create",
+          sessionName: name,
+          sessionId: created.id,
+          detail: `status=${created.status}`,
+          ok: true,
+        });
+        if (
+          created.status === "creating" || FAILED_STATUSES.has(created.status)
+        ) {
+          const schedule = deps.scheduleRecover ?? ((task) => {
+            void task();
+          });
+          schedule(() =>
+            recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
+              const message = error instanceof Error
+                ? error.message
+                : String(error);
+              console.error(
+                `relay: create recover failed name=${name} id=${created.id}: ${message}`,
+              );
+            })
+          );
+        }
+        return { id: created.id, action: "create" };
+      }
+      const mentionPrompt = operatorMentionPrompt(work, prompt);
+      relayLog(
+        `dispatch operator mention prompt name=${name} id=${existing.id} ` +
+          `mr=!${work.mrIid} ${promptMeta(mentionPrompt)}`,
+      );
+      try {
+        await deps.client.prompt(existing, mentionPrompt);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (FAILED_STATUSES.has(existing.status)) {
+          relayLog(
+            `dispatch recreate name=${name} prompt failed on ${existing.status} ` +
+              `id=${existing.id}: ${message}`,
+          );
+          await deps.client.delete(existing.id);
+          const created = await createOperatorSession(work, prompt, deps);
+          relayLog(
+            `dispatch done action=create name=${name} id=${created.id} ` +
+              `status=${created.status} (recreated)`,
+          );
+          obs.recordEvent({
+            ...baseEvent,
+            action: "create",
+            sessionName: name,
+            sessionId: created.id,
+            detail: `recreated after prompt fail status=${created.status}`,
+            ok: true,
+          });
+          return { id: created.id, action: "create" };
+        }
+        console.error(
+          `relay: prompt failed name=${name} id=${existing.id}: ${message}`,
+        );
+        obs.recordEvent({
+          ...baseEvent,
+          action: "prompt",
+          sessionName: name,
+          sessionId: existing.id,
+          detail: message,
+          ok: false,
+        });
+        throw error;
+      }
+      relayLog(
+        `dispatch done action=prompt name=${name} id=${existing.id} (operator)`,
+      );
       obs.recordEvent({
         ...baseEvent,
         action: "prompt",

@@ -35,6 +35,32 @@ export function undraftTitle(title: string): string {
 }
 
 /**
+ * Hook body for `ensureProjectWebhook`. Exported because the create (POST) and
+ * the update (PUT) path share it verbatim — a future refactor that builds the
+ * update body separately would silently drop a newly added event from every
+ * already-registered hook, so the tests assert the same keys twice.
+ *
+ * `pipeline_events` is what lets the relay prompt a subscribed operator on a
+ * pipeline result (the store and the branch landed with the operator
+ * subscriptions epic).
+ */
+export function webhookBody(input: {
+  url: string;
+  token?: string;
+}): Record<string, unknown> {
+  return {
+    url: input.url,
+    token: input.token,
+    push_events: true,
+    issues_events: true,
+    merge_requests_events: true,
+    note_events: true,
+    pipeline_events: true,
+    enable_ssl_verification: true,
+  };
+}
+
+/**
  * Minimal GitLab REST helper for agency tools and CI.
  */
 export class GitLabClient {
@@ -424,15 +450,7 @@ export class GitLabClient {
   }): Promise<{ id: number; action: "created" | "updated" | "exists" }> {
     const hooks = await this.listProjectHooks();
     const existing = hooks.find((h) => h.url === input.url);
-    const body = {
-      url: input.url,
-      token: input.token,
-      push_events: true,
-      issues_events: true,
-      merge_requests_events: true,
-      note_events: true,
-      enable_ssl_verification: true,
-    };
+    const body = webhookBody(input);
     if (existing) {
       const res = await fetch(this.projectPath(`/hooks/${existing.id}`), {
         method: "PUT",

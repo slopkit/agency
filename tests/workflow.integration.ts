@@ -519,7 +519,7 @@ async function main() {
     if (!hook.ok) throw new Error(`ensure-webhook: ${hook.out}`);
     record("Register relay webhook on child", true, hook.out.trim());
     const hooks = await apiJson<
-      Array<{ url: string; push_events?: boolean }>
+      Array<{ url: string; push_events?: boolean; pipeline_events?: boolean }>
     >(`/projects/${projectId}/hooks`);
     const relayHook = hooks.find((h) => h.url.includes("/hooks/gitlab"));
     record(
@@ -527,6 +527,15 @@ async function main() {
       !!relayHook?.push_events,
       relayHook
         ? `url=${relayHook.url} push_events=${relayHook.push_events}`
+        : "hook missing",
+    );
+    // The operator prompt itself stays a manual step; the real hook's event set
+    // is what a pipeline subscription depends on, so prove it here.
+    record(
+      "Relay hook listens for pipeline_events",
+      !!relayHook?.pipeline_events,
+      relayHook
+        ? `url=${relayHook.url} pipeline_events=${relayHook.pipeline_events}`
         : "hook missing",
     );
 

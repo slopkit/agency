@@ -4,6 +4,8 @@ import {
   agencyImageRef,
   agencySessionName,
   dispatchAgentWork,
+  mentionConversationKey,
+  operatorMentionPrompt,
   resolveCloneFromEnv,
   roleSessionEnv,
   wipeMrSessions,
@@ -20,6 +22,31 @@ function session(
     status: "running",
     ...partial,
   };
+}
+
+/**
+ * Run `fn` with exactly `vars` applied to `process.env`, restoring every prior
+ * value afterwards. A key mapped to `undefined` is deleted (the "absent" case);
+ * a key omitted from the map is left untouched.
+ */
+async function withEnv<T>(
+  vars: Record<string, string | undefined>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const saved = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(vars)) {
+    saved.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 }
 
 function mockClient(existing: RuntimeSession[] = []): {
@@ -108,6 +135,49 @@ const stewardWork: AgentWork = {
   reason: "human_note",
   mode: "agent",
 };
+
+const operatorWork: AgentWork = {
+  projectId: "102",
+  projectPath: "slopkit/agency",
+  mrIid: 47,
+  mrId: 4711,
+  role: "operator",
+  message: "@kit-operator have a look at this MR",
+  reason: "human_note",
+  mode: "agent",
+  noteId: 61,
+  noteBody: "@kit-operator have a look at this MR",
+  author: "alice",
+  mrTitle: "Add auth",
+  mrUrl: "https://gitlab.example/slopkit/agency/-/merge_requests/47",
+};
+
+describe("mentionConversationKey / operatorMentionPrompt", () => {
+  it("derives a URL-safe key from the mentioning MR", () => {
+    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toBe(
+      "47-102",
+    );
+    // No `/` or `:` can reach a session name.
+    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toMatch(
+      /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+    );
+  });
+
+  it("carries the MR context and the chat-stack checkout note", () => {
+    const prompt = operatorMentionPrompt(operatorWork, "please look");
+    expect(prompt).toContain("Project: slopkit/agency");
+    expect(prompt).toContain("MR title: Add auth");
+    expect(prompt).toContain(
+      "MR URL: https://gitlab.example/slopkit/agency/-/merge_requests/47",
+    );
+    expect(prompt).toContain("Author: alice");
+    expect(prompt).toContain("Note id: 61");
+    expect(prompt).toContain("Note: @kit-operator have a look at this MR");
+    expect(prompt).toContain("glab mr note -R slopkit/agency 47");
+    expect(prompt).toContain("slopkit/chat-stack");
+    expect(prompt.trimEnd().endsWith("please look")).toBe(true);
+  });
+});
 
 describe("agencySessionName / agencyImageRef", () => {
   it("names sessions agency-{project}-{mr}-{role}", () => {
@@ -462,6 +532,303 @@ describe("dispatchAgentWork", () => {
       if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
       else process.env.KIT_STEWARD_DATE = saved;
     }
+  });
+
+  it("routes an operator mention to the conversation-scoped session", async () => {
+    const saved = {
+      token: process.env.KIT_TOKEN_OPERATOR,
+      memory: process.env.KIT_MEMORY_GROUP,
+      host: process.env.GITLAB_HOST,
+    };
+    process.env.KIT_TOKEN_OPERATOR = "operator-pat";
+    process.env.KIT_MEMORY_GROUP = "slopkit";
+    delete process.env.GITLAB_HOST;
+    try {
+      const mock = mockClient();
+      const preflight = vi.fn(async () => {
+        throw new Error("preflight must not run for the operator");
+      });
+      const resolveClone = vi.fn(async () => {
+        throw new Error("resolveClone must not run for the operator");
+      });
+      const result = await dispatchAgentWork(operatorWork, {
+        client: mock.client,
+        preflight,
+        resolveClone,
+      });
+      expect(preflight).not.toHaveBeenCalled();
+      expect(resolveClone).not.toHaveBeenCalled();
+      expect(mock.triggered).toEqual([]);
+      expect(result.action).toBe("create");
+      expect(mock.created).toHaveLength(1);
+      expect(mock.created[0]).toMatchObject({
+        name: "agency-operator-47-102",
+        agent: "repo.slopkit.dev/agency-operator:latest",
+        backend: "nix",
+        workdir: {
+          kind: "clone",
+          url: "https://gitlab.techtailors.net/slopkit/chat-stack.git",
+          ref: "main",
+        },
+        env: {
+          GITLAB_TOKEN: "operator-pat",
+          KIT_MEMORY_GROUP: "slopkit",
+          GITLAB_HOST: "gitlab.techtailors.net",
+        },
+      });
+      expect(mock.created[0]?.work?.context).toMatchObject({
+        conversationId: "kit-operator-47-102",
+        role: "operator",
+        mode: "mention",
+        mentionProjectId: "102",
+        mentionProjectPath: "slopkit/agency",
+        mrIid: 47,
+        mrId: 4711,
+        noteId: 61,
+        author: "alice",
+      });
+      // The failure mode this task exists to prevent.
+      for (const name of mock.getByName) {
+        expect(name).not.toMatch(/^agency-102-47-operator$/);
+      }
+      expect(mock.created[0]?.name).not.toBe("agency-102-47-operator");
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        const envKey = key === "token"
+          ? "KIT_TOKEN_OPERATOR"
+          : key === "memory"
+          ? "KIT_MEMORY_GROUP"
+          : "GITLAB_HOST";
+        if (value === undefined) delete process.env[envKey];
+        else process.env[envKey] = value;
+      }
+    }
+  });
+
+  it("reaches the same session for two mentions on the same MR", async () => {
+    const a = mockClient();
+    const b = mockClient();
+    await dispatchAgentWork(operatorWork, { client: a.client });
+    await dispatchAgentWork(
+      { ...operatorWork, noteId: 62 },
+      { client: b.client },
+    );
+    expect(a.created[0]?.name).toBe("agency-operator-47-102");
+    expect(b.created[0]?.name).toBe("agency-operator-47-102");
+  });
+
+  it("gives another MR another operator conversation", async () => {
+    const mock = mockClient();
+    await dispatchAgentWork(
+      { ...operatorWork, projectId: "7", mrIid: 3 },
+      { client: mock.client },
+    );
+    expect(mentionConversationKey(operatorWork)).toBe("47-102");
+    expect(mock.created[0]?.name).toBe("agency-operator-3-7");
+  });
+
+  it("forwards the runtime pair so the operator's session_stop has a client", async () => {
+    await withEnv(
+      {
+        KIT_TOKEN_OPERATOR: "operator-pat",
+        RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev",
+        RIG_RUNTIME_TOKEN: "runtime-token",
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(operatorWork, { client: mock.client });
+        expect(mock.created[0]?.env).toMatchObject({
+          RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev",
+          RIG_RUNTIME_TOKEN: "runtime-token",
+        });
+      },
+    );
+  });
+
+  it("forwards KIT_SESSION_NAME so self-refusal and subscriptions can identify the session", async () => {
+    await withEnv(
+      {
+        KIT_TOKEN_OPERATOR: "operator-pat",
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(operatorWork, { client: mock.client });
+        // The same name the relay used to create the session, so
+        // `session_stop` can refuse it and the subscription tools can key on it.
+        expect(mock.created[0]?.name).toBe("agency-operator-47-102");
+        expect(mock.created[0]?.env).toMatchObject({
+          KIT_SESSION_NAME: "agency-operator-47-102",
+        });
+      },
+    );
+  });
+
+  it("omits the operator env when the token is absent", async () => {
+    // The runtime pair is forwarded too (session_stop's client), so the
+    // "nothing available" case has to clear it as well.
+    await withEnv(
+      {
+        KIT_TOKEN_OPERATOR: undefined,
+        KIT_MEMORY_GROUP: undefined,
+        CI_PROJECT_NAMESPACE: undefined,
+        FLUE_DATABASE_URL: undefined,
+        RIG_RUNTIME_URL: undefined,
+        RIG_RUNTIME_TOKEN: undefined,
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(operatorWork, { client: mock.client });
+        expect(mock.created[0]?.env).toBeUndefined();
+      },
+    );
+  });
+
+  it("prompts a live operator session with the mentioning MR's context", async () => {
+    const existing = session({
+      id: "op-live",
+      name: "agency-operator-47-102",
+      status: "running",
+    });
+    const mock = mockClient([existing]);
+    const result = await dispatchAgentWork(operatorWork, {
+      client: mock.client,
+    });
+    expect(result).toEqual({ id: "op-live", action: "prompt" });
+    expect(mock.created).toEqual([]);
+    expect(mock.prompted).toHaveLength(1);
+    const prompt = mock.prompted[0]?.prompt ?? "";
+    expect(prompt).toContain("!47");
+    expect(prompt).toContain(
+      "https://gitlab.example/slopkit/agency/-/merge_requests/47",
+    );
+    expect(prompt).toContain("glab mr note -R slopkit/agency 47");
+    expect(prompt).toContain("@kit-operator have a look at this MR");
+    expect(prompt).toContain("slopkit/chat-stack");
+    // The session keeps its original initialData, so the prompt carries the MR.
+    expect(prompt).toContain("Author: alice");
+    expect(prompt).toContain("Note id: 61");
+  });
+
+  it("delegates the create race to the existing session", async () => {
+    const mock = mockClient();
+    const existing = session({
+      id: "op-raced",
+      name: "agency-operator-47-102",
+      status: "running",
+    });
+    // First lookup (dispatch) misses; the racing session appears before create.
+    let lookups = 0;
+    mock.client.getByName = async (name) => {
+      mock.getByName.push(name);
+      lookups += 1;
+      return lookups === 1 ? null : existing;
+    };
+    mock.client.create = async (input) => {
+      mock.created.push(input);
+      throw new Error("session name already exists");
+    };
+    const result = await dispatchAgentWork(operatorWork, {
+      client: mock.client,
+    });
+    // The race winner is reused, exactly as the steward path folds it in.
+    expect(result).toEqual({ id: "op-raced", action: "create" });
+    expect(mock.prompted).toHaveLength(1);
+    expect(mock.prompted[0]?.id).toBe("op-raced");
+  });
+
+  it("skips the prompt when the raced session is still creating", async () => {
+    const mock = mockClient();
+    let lookups = 0;
+    mock.client.getByName = async (name) => {
+      mock.getByName.push(name);
+      lookups += 1;
+      return lookups === 1
+        ? null
+        : session({
+          id: "op-creating",
+          name: "agency-operator-47-102",
+          status: "creating",
+        });
+    };
+    mock.client.create = async (input) => {
+      mock.created.push(input);
+      throw new Error("session name already exists");
+    };
+    const result = await dispatchAgentWork(operatorWork, {
+      client: mock.client,
+    });
+    expect(result).toEqual({ id: "op-creating", action: "create" });
+    expect(mock.prompted).toEqual([]);
+  });
+
+  it("recreates when a prompt fails on a failed operator session", async () => {
+    const existing = session({
+      id: "op-dead",
+      name: "agency-operator-47-102",
+      status: "failed",
+    });
+    const mock = mockClient([existing]);
+    mock.client.prompt = async () => {
+      throw new Error("session is failed");
+    };
+    const result = await dispatchAgentWork(operatorWork, {
+      client: mock.client,
+    });
+    expect(result.action).toBe("create");
+    expect(mock.deleted).toEqual(["op-dead"]);
+    expect(mock.created).toHaveLength(1);
+    expect(mock.created[0]?.agent).toBe(
+      "repo.slopkit.dev/agency-operator:latest",
+    );
+  });
+
+  it("recovers the operator create in the background when it stays creating", async () => {
+    const byName = new Map<string, RuntimeSession>();
+    const created: CreateSessionInputWithEnv[] = [];
+    const client: RuntimeApi = {
+      async getByName(name) {
+        return byName.get(name) ?? null;
+      },
+      async list() {
+        return [...byName.values()];
+      },
+      async create(input) {
+        created.push(input);
+        const next = session({
+          id: `sess-${created.length}`,
+          name: input.name,
+          agent: input.agent,
+          status: created.length === 1 ? "creating" : "running",
+        });
+        if (input.name) byName.set(input.name, next);
+        return next;
+      },
+      async prompt() {},
+      async trigger(input) {
+        return { ok: true, status: 202, session: input.sessionName };
+      },
+      async delete(id) {
+        for (const [name, s] of byName) if (s.id === id) byName.delete(name);
+      },
+    };
+    const tasks: Promise<void>[] = [];
+    const result = await dispatchAgentWork(operatorWork, {
+      client,
+      sleep: async () => {
+        const current = [...byName.values()][0];
+        if (current?.status === "creating") {
+          byName.set(current.name as string, { ...current, status: "failed" });
+        }
+      },
+      createReadyTimeoutMs: 50,
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    expect(result.action).toBe("create");
+    await Promise.all(tasks);
+    expect(created).toHaveLength(2);
+    expect(created[1]?.agent).toBe("repo.slopkit.dev/agency-operator:latest");
   });
 
   it("notes the MR and rethrows when a dispatch cannot be delivered", async () => {
