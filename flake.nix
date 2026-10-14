@@ -391,21 +391,25 @@
               # in the materialized package (`$operator`), not the FHS root.
               for adapter in mr-comment mr-set-status mr-open-draft mr-merge \
                 git-push-branch spec-split-to-plans session-transcripts \
+                session-subscribe session-unsubscribe \
                 web-search memory-read memory-write memory-search memory-list; do
                 assert "operator OpenCode tool '$adapter' is materialized" \
                   test -f "$operator/.opencode/tools/$adapter.ts"
               done
-              # Exactly the twelve declared adapters; the layer installs only
+              # Exactly the fourteen declared adapters; the layer installs only
               # declared tools, so a stray file would mean a tool OpenCode is
               # not told about (the shared helper lives in the mirrored kit).
               assert "operator has no unlisted OpenCode tool" \
-                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 12
+                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 14
               # The layer installs the mirrored tool core beside the adapters as
               # `files`, so their `../kit/...` resolves. A missing member is the
               # "empty surface again" failure this task exists to close, so check
               # the core entry points, not just the directory.
               for kitfile in tools/core/gitlab-actions.ts tools/core/set-status.ts \
-                tools/core/session-transcripts.ts tools/core/web-search.ts \
+                tools/core/session-transcripts.ts tools/core/subscriptions.ts \
+                tools/core/web-search.ts \
+                subscriptions/match.ts subscriptions/store.ts subscriptions/types.ts \
+                agent-ci/conversation-id.ts \
                 tools/step.ts tools/context.ts tools/opencode/shared.ts \
                 memory/core.ts gitlab/labels.ts; do
                 assert "operator kit has $kitfile" \

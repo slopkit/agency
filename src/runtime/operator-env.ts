@@ -41,6 +41,7 @@ export const OPERATOR_AGENT = "repo.slopkit.dev/agency-operator:latest";
 
 export function operatorCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
+  opts: { ownerSession?: string } = {},
 ): Record<string, string> | undefined {
   const out: Record<string, string> = {};
   const roleToken = (env.KIT_TOKEN_OPERATOR || "").trim();
@@ -50,7 +51,15 @@ export function operatorCreateEnv(
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
   const dsn = (env.FLUE_DATABASE_URL || "").trim();
   if (dsn) out.FLUE_DATABASE_URL = dsn;
-  if (Object.keys(out).length === 0) return undefined;
+  // The subscription tools read `ownerSession` from `KIT_SESSION_NAME` so a tool
+  // call can never name another session. Forwarded only when the caller (M2's
+  // entry point) supplies it; on its own it is not enough to be useful.
+  const ownerSession = (opts.ownerSession || "").trim();
+  if (ownerSession) out.KIT_SESSION_NAME = ownerSession;
+  // The session name alone is not enough to be useful, so it does not count
+  // toward "there is something to forward".
+  const substantive = Object.keys(out).filter((k) => k !== "KIT_SESSION_NAME");
+  if (substantive.length === 0) return undefined;
   out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
   return out;
 }
