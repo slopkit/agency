@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   flueConversationId,
   guardianConversationId,
+  operatorConversationId,
   stewardConversationId,
 } from "./conversation-id.ts";
 
@@ -84,5 +85,29 @@ describe("guardianConversationId", () => {
       "kit-cron-guardian-42-2026-10-04",
     );
     expect(() => guardianConversationId("42", "nope")).toThrow();
+  });
+});
+
+describe("operatorConversationId", () => {
+  it("prefixes the human-chosen conversation id", () => {
+    expect(operatorConversationId("x")).toBe("kit-operator-x");
+  });
+
+  it("round-trips a multi-word id", () => {
+    expect(operatorConversationId("ship_clickup-2026.10")).toBe(
+      "kit-operator-ship_clickup-2026.10",
+    );
+  });
+
+  it("is stable across calls, so a second prompt reuses the session", () => {
+    expect(operatorConversationId("topic")).toBe(
+      operatorConversationId("topic"),
+    );
+  });
+
+  it("rejects empty, whitespace, and unsafe ids", () => {
+    for (const bad of ["", "   ", "a/b", "a b", "-a", "a:b", "é"]) {
+      expect(() => operatorConversationId(bad)).toThrow(/operatorConversationId/);
+    }
   });
 });
