@@ -34,6 +34,24 @@ export function stewardConversationId(date: string): string {
   return `kit-cron-steward-${date}`;
 }
 
+/**
+ * Long-lived operator thread: one per human conversation.
+ *
+ * The human picks the id when starting a conversation, so the same id always
+ * maps to the same session and a second prompt reuses it. It becomes both a Rig
+ * session-name segment and a `kit-operator-` suffix, so it must be
+ * non-empty and free of `/`, `:`, spaces, and other unsafe characters.
+ */
+export function operatorConversationId(conversationId: string): string {
+  const id = (conversationId || "").trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) {
+    throw new Error(
+      `operatorConversationId: id must be non-empty and match [A-Za-z0-9._-] (got "${id}")`,
+    );
+  }
+  return `kit-operator-${id}`;
+}
+
 /** Daily guardian cron thread, scoped by project and calendar date. */
 export function guardianConversationId(projectId: string, date: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
