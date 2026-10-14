@@ -61,12 +61,16 @@ points and may have moved; re-locate before editing.
    scheme — extend or keep `mode` and make the consumers read it. `attributes` exist only on
    signals; if Task 1 settles on the user-turn shape, the marker rides in the payload/response
    metadata, not in `attributes`.
-3. **The failure note needs a seam that does not exist yet.** `relay/dispatch.ts` has no
-   `notifyFailure`-style hook, and `DispatchDeps` is built in `relay/server.ts` where `postMrNote`
-   lives. Add the dependency (as `relay-and-token-hardening`/`agent-lane-plumbing` did for its
-   failure note), wrap the create/prompt/`triggerWork` path, and wrap the note call itself in
-   `try/catch` so a note failure never replaces the real error. Exactly **one** note per failed
-   wake: guard the recover-timeout path so the throw path and the recover path cannot both post.
+3. **The failure note seam exists; the *meaning* is what is missing.** `notifyFailure` is already in
+   `DispatchDeps` (`relay/dispatch.ts:268`), with the `notifyDispatchFailure` helper (`:300`) and
+   call sites on the dispatch throw path (`:927`) and the create-ready timeout (`:511`). Do **not**
+   re-add it. The open problem is that the relay's `RuntimeApi` (`:56`) can read only sessions
+   (`getByName`/`list`/`create`/`prompt`/`delete`/`trigger`) — it cannot see that a dispatched wake
+   produced no *visible* reply. Task 1 must pick and record one of two readings: (a) add a server-side
+   stream/transcript read (crosses into Task 2's `session-transcripts` tree — keep the join in one
+   place), or (b) narrow "expects a reply and got none" to "dispatch failed / session never became
+   ready", which the existing paths already cover. Whichever is chosen, the note fires **at most
+   once** per wake and is wrapped in `try/catch` so a note failure never replaces the real error.
 4. **`flue run` is not a live presenter in this repo.** No production presenter here reads the
    chunk stream — `flue run` is mentioned only in `README.md:18` and old design docs. Task 2's
    presenter half is therefore either a small module that renders the chunk stream (and is used by
@@ -113,14 +117,13 @@ where the route wiring is asserted) so the delivered payload for note, label-upd
 document modes is pinned, with the origin marker asserted per mode. A payload key the runtime
 ignores must fail a test here, not in the UI.
 
-**1d. Failure is visible when the chat lane is expected and silent.** Add a `notifyFailure`-style
-seam to `DispatchDeps` and wire it in `relay/server.ts` where the other deps are built, authoring
-the note as the role that failed when its token is available (fall back to the documenter token or
-the relay token). Post it when a wake that expects a visible reply produces none:
-- the create/prompt/`triggerWork` throw path, then rethrow so today's HTTP behavior is unchanged;
-- the create-ready timeout / recreate path.
-Wrap the note itself in `try/catch` and log; make it fire **at most once** per wake (planning note
-3). The MR body must name the window used and how it was chosen.
+**1d. Failure is visible when the chat lane is expected and silent.** Use the existing
+`DispatchDeps.notifyFailure` seam (`relay/dispatch.ts:268`; helper `:300`, call sites `:927` and
+`:511`) — do not re-add it — and make it fire **at most once** per wake even when the throw path and
+the recover-timeout path both run. Then resolve the part that is genuinely open: `RuntimeApi` (`:56`)
+cannot see that an accepted wake produced no visible reply, so pick and record (a) a server-side
+stream/transcript read, or (b) a narrowed definition ("dispatch failed / session never became
+ready"), and say on the MR which and why (planning note 3).
 
 **1e. Docs.** Update `relay/README.md` (trigger payload shape, what a wake delivers, the origin
 marker) and `AGENTS.md` (the "every wake is visible" decision replaces any "signals are hidden"
@@ -200,7 +203,8 @@ of one is stated on the MR with evidence and a testable deterministic check name
 - [ ] `relay/dispatch.test.ts` / `relay/server.test.ts` pin the payload for note, label-update,
       merge, and document modes.
 - [ ] A wake that produces no visible reply within its preflight window leaves exactly one MR note
-      naming the role and the reason — never silence and never two notes.
+      naming the role and the reason — never silence and never two notes; the MR body says whether
+      that is detected server-side or narrowed to the existing dispatch/readiness failure paths.
 - [ ] `session_transcripts` reports the origin of a turn; a mechanical wake does not read as a human
       question in the steward digest, and old streams without the marker still query cleanly.
 - [ ] A machine-originated turn renders as activity rather than a reply to a person in the shipped
@@ -226,6 +230,10 @@ of one is stated on the MR with evidence and a testable deterministic check name
 
 - **The payload key is the whole risk.** Until the pinned rig is read, "deliver a user turn" is a
   hypothesis. A silent no-op here is indistinguishable from success in every projection we own.
+- **"No visible reply" may not be observable from the relay.** `RuntimeApi` reads sessions only, so
+  the note for a wake that was *accepted but silent* needs either a new stream read (crossing into
+  Task 2's tree) or a narrowed definition. Resolve it in the plan, not during implementation, or the
+  acceptance line cannot be checked.
 - **`display` is a hint, not a contract.** Nothing guarantees a first-party presenter routes
   strictly on `display`, and we are asking it to show what it was built to hide. The acceptance run
   is the real UI.
