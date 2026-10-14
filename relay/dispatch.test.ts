@@ -7,12 +7,18 @@ import {
   mentionConversationKey,
   operatorMentionPrompt,
   resolveCloneFromEnv,
+  resetFailureNotes,
   roleSessionEnv,
   wipeMrSessions,
   type CreateSessionInputWithEnv,
   type RuntimeApi,
 } from "./dispatch.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import {
+  WAKE_EXPECTS_REPLY_KEY,
+  WAKE_ORIGIN_KEY,
+  wakeExpectsReply,
+} from "../src/relay/wake-delivery.ts";
 
 function session(
   partial: Partial<RuntimeSession> & Pick<RuntimeSession, "id" | "name">,
@@ -152,6 +158,25 @@ const operatorWork: AgentWork = {
   mrUrl: "https://gitlab.example/slopkit/agency/-/merge_requests/47",
 };
 
+describe("wake delivery markers", () => {
+  it("marks a human-note wake as reply-expecting", () => {
+    expect(wakeExpectsReply({ role: "developer", mode: "agent" })).toBe(true);
+    expect(wakeExpectsReply({ role: "developer" })).toBe(true);
+  });
+
+  it("does not expect a reply from the fan-out modes or a wipe", () => {
+    expect(wakeExpectsReply({ role: "scaffolder", mode: "split" })).toBe(false);
+    expect(wakeExpectsReply({ role: "scaffolder", mode: "epic-split" })).toBe(false);
+    expect(wakeExpectsReply({ role: "documenter", mode: "document" })).toBe(false);
+    expect(wakeExpectsReply({ role: "wipe", mode: "wipe" })).toBe(false);
+  });
+
+  it("does not expect a reply from the conversation-scoped mentions", () => {
+    expect(wakeExpectsReply({ role: "steward", mode: "agent" })).toBe(false);
+    expect(wakeExpectsReply({ role: "operator", mode: "agent" })).toBe(false);
+  });
+});
+
 describe("mentionConversationKey / operatorMentionPrompt", () => {
   it("derives a URL-safe key from the mentioning MR", () => {
     expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toBe(
@@ -290,6 +315,66 @@ describe("dispatchAgentWork", () => {
     expect(mock.triggered[0]?.payload).toMatchObject({
       projectPath: "slopkit/child-app",
     });
+  });
+
+  it("delivers a chat-shaped payload with the wake markers per mode", async () => {
+    // The prompt key is `message` and the turn is a user turn by construction
+    // (`agent.dispatch()` in the warm Flue service): the prompt template is
+    // `{{{payload.message}}}` and the whole payload deep-merges into
+    // `context.json`. A key the runtime ignored would be a silent no-op, so
+    // every mode's delivered payload is pinned here.
+    const cases: Array<{
+      label: string;
+      work: AgentWork;
+      origin: string;
+      expectsReply: boolean;
+    }> = [
+      {
+        label: "human note",
+        work: { ...work, mode: "agent" },
+        origin: "agent",
+        expectsReply: true,
+      },
+      {
+        label: "label transition",
+        work: { ...work, reason: "label_transition", mode: "agent" },
+        origin: "agent",
+        expectsReply: true,
+      },
+      {
+        label: "merge-time split",
+        work: { ...work, role: "scaffolder", mode: "split" },
+        origin: "split",
+        expectsReply: false,
+      },
+      {
+        label: "merge-time epic split",
+        work: { ...work, role: "scaffolder", mode: "epic-split" },
+        origin: "epic-split",
+        expectsReply: false,
+      },
+      {
+        label: "documenter run",
+        work: { ...work, role: "documenter", mode: "document" },
+        origin: "document",
+        expectsReply: false,
+      },
+    ];
+    for (const testCase of cases) {
+      const mock = mockClient();
+      await dispatchAgentWork(testCase.work, { client: mock.client });
+      const payload = mock.triggered[0]?.payload;
+      expect(payload, testCase.label).toMatchObject({
+        message: testCase.work.message,
+        [WAKE_ORIGIN_KEY]: testCase.origin,
+        [WAKE_EXPECTS_REPLY_KEY]: testCase.expectsReply,
+      });
+      // The turn the runtime renders is the human-facing text, never a marker.
+      expect(typeof payload?.message, testCase.label).toBe("string");
+      expect(String(payload?.message), testCase.label).not.toContain(
+        WAKE_ORIGIN_KEY,
+      );
+    }
   });
 
   it("triggers an existing running session", async () => {
@@ -832,6 +917,7 @@ describe("dispatchAgentWork", () => {
   });
 
   it("notes the MR and rethrows when a dispatch cannot be delivered", async () => {
+    resetFailureNotes();
     const mock = mockClient();
     mock.client.trigger = async () => {
       throw new Error("Rig 502");
@@ -840,12 +926,61 @@ describe("dispatchAgentWork", () => {
     await expect(
       dispatchAgentWork(work, { client: mock.client, notifyFailure }),
     ).rejects.toThrow("Rig 502");
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
     expect(notifyFailure).toHaveBeenCalledWith({
       projectId: "42",
       mrIid: 3,
       role: "developer",
       message: "Dispatch to developer failed: Rig 502",
     });
+  });
+
+  it("posts at most one failure note per wake", async () => {
+    // The dispatch throw path and the background create-ready timeout can both
+    // run for one wake; the note is the plan's at-most-once guard.
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    const deps = { client: mock.client, notifyFailure };
+    for (let round = 0; round < 2; round++) {
+      await expect(dispatchAgentWork(work, deps)).rejects.toThrow("Rig 502");
+    }
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not note the MR when the note itself fails", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    await expect(
+      dispatchAgentWork(work, {
+        client: mock.client,
+        notifyFailure: async () => {
+          throw new Error("note api down");
+        },
+      }),
+    ).rejects.toThrow("Rig 502");
+  });
+
+  it("does not note the MR for a wake that owes it nothing", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    await expect(
+      dispatchAgentWork(
+        { ...work, role: "scaffolder", mode: "split" },
+        { client: mock.client, notifyFailure },
+      ),
+    ).rejects.toThrow("Rig 502");
+    expect(notifyFailure).not.toHaveBeenCalled();
   });
 
   it("keeps the real error when the failure note itself fails", async () => {
@@ -863,7 +998,11 @@ describe("dispatchAgentWork", () => {
     ).rejects.toThrow("Rig 502");
   });
 
-  it("notes the MR when a create-ready session times out", async () => {
+  it("does not note the merged MR when a create-ready steward session times out", async () => {
+    // A steward mention is conversation-scoped and owes the mentioning MR no
+    // note of its own: the failure note only exists for wake modes that expect
+    // a visible reply on this MR.
+    resetFailureNotes();
     const saved = process.env.KIT_STEWARD_DATE;
     process.env.KIT_STEWARD_DATE = "2026-10-03";
     try {
@@ -907,12 +1046,7 @@ describe("dispatchAgentWork", () => {
       });
       await Promise.all(tasks);
       expect(created).toHaveLength(1);
-      expect(notifyFailure).toHaveBeenCalledWith({
-        projectId: "99",
-        mrIid: 7,
-        role: "steward",
-        message: "Dispatch to steward failed: Flue service ready timeout",
-      });
+      expect(notifyFailure).not.toHaveBeenCalled();
     } finally {
       if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
       else process.env.KIT_STEWARD_DATE = saved;

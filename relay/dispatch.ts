@@ -8,6 +8,11 @@ import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { resolveJobClone } from "../src/relay/clone.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import {
+  isConversationRole,
+  shouldNotifyMissingReply,
+  wakeMarker,
+} from "../src/relay/wake-delivery.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import { memoryGroupFromEnv } from "../src/memory/gitlab-api.ts";
 import {
@@ -246,6 +251,7 @@ function mrEvent(work: AgentWork): Record<string, unknown> {
 function mrPayload(work: AgentWork, prompt: string): Record<string, unknown> {
   return {
     ...mrEvent(work),
+    ...wakeMarker(work),
     message: prompt,
     ...(work.noteId != null ? { noteId: work.noteId } : {}),
     ...(work.noteBody ? { noteBody: work.noteBody } : {}),
@@ -298,8 +304,37 @@ function relayLog(message: string): void {
 }
 
 /**
+ * Wake keys whose dispatch-failure note already went out.
+ *
+ * The throw path in `dispatchAgentWork` and the background create-timeout path
+ * in `recoverIfCreateFails` can both run for one wake (the create is accepted,
+ * then times out, then the caller's own path also fails). The plan requires at
+ * most one note per wake, so the first poster wins and the second stays silent.
+ * Module-lifetime is the right scope: the key is unique per wake
+ * (`projectId:mrIid:role:mode:reason`), so a later wake on the same MR is a
+ * different key and still gets its note.
+ */
+const notedFailureKeys = new Set<string>();
+
+/** Test helper: forget which wakes already posted a failure note. */
+export function resetFailureNotes(): void {
+  notedFailureKeys.clear();
+}
+
+function failureNoteKey(work: AgentWork): string {
+  return [
+    work.projectId,
+    work.mrIid,
+    work.role,
+    work.mode ?? "agent",
+    work.reason,
+  ].join(":");
+}
+
+/**
  * Note on the MR when a dispatch cannot be delivered. Best-effort: a note
- * failure must not replace the real error.
+ * failure must not replace the real error. At most once per wake, and never for
+ * a wake that owes the MR nothing (split / epic-split / document / wipe).
  */
 async function notifyDispatchFailure(
   work: AgentWork,
@@ -307,7 +342,13 @@ async function notifyDispatchFailure(
   detail: string,
 ): Promise<void> {
   const notify = deps.notifyFailure;
-  if (!notify) return;
+  if (!notify || !shouldNotifyMissingReply(work)) return;
+  const key = failureNoteKey(work);
+  if (notedFailureKeys.has(key)) {
+    relayLog(`dispatch failure note skipped (already sent) key=${key}`);
+    return;
+  }
+  notedFailureKeys.add(key);
   try {
     await notify({
       projectId: work.projectId,
@@ -354,6 +395,7 @@ async function createStewardSession(
     role: "steward",
     date: steward.date,
     mode: "mention",
+    ...wakeMarker(work),
     mentionProjectId: work.projectId,
     ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
     mrIid: work.mrIid,
@@ -428,6 +470,7 @@ async function createOperatorSession(
     conversationId: operatorConversationId(key),
     role: "operator",
     mode: "mention",
+    ...wakeMarker(work),
     mentionProjectId: work.projectId,
     ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
     mrIid: work.mrIid,
@@ -663,7 +706,7 @@ export async function dispatchAgentWork(
   // (That latch is about dispatch loops; `resolve-roles.ts`'s "never
   // label-driven" is a separate rule about how the role is resolved.)
   if (
-    preflight && work.role !== "steward" && work.role !== "operator" &&
+    preflight && !isConversationRole(work.role) &&
     work.mode !== "split" &&
     work.mode !== "epic-split"
   ) {
@@ -692,7 +735,7 @@ export async function dispatchAgentWork(
     relayLog(
       `dispatch preflight bypassed mode=${work.mode} role=${work.role}`,
     );
-  } else if (work.role === "steward" || work.role === "operator") {
+  } else if (isConversationRole(work.role)) {
     relayLog(
       `dispatch preflight bypassed role=${work.role} ` +
         `(conversation-scoped; a re-mention must not latch)`,

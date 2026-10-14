@@ -995,7 +995,9 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(listCalls).toBe(1);
   });
 
-  it("posts a documenter failure note when create/prompt fails", async () => {
+  it("does not post a failure note for a document-mode wake", async () => {
+    // `mode=document` replies on the source MR, not the merged one, so a failed
+    // default-branch dispatch leaves the merged MR silent by design.
     const postMrNote = vi.fn(async () => undefined);
     const mock = mockRuntimeClient();
     mock.client.trigger = async () => {
@@ -1044,12 +1046,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     const result = await done;
     await handlerPromise;
     expect(result.status).toBe(204);
-    expect(postMrNote).toHaveBeenCalledWith({
-      projectId: "42",
-      mrIid: 21,
-      role: "documenter",
-      body: "Dispatch to documenter failed: Flue service ready timeout",
-    });
+    expect(postMrNote).not.toHaveBeenCalled();
   });
 
   it("posts a role-named failure note when an agent dispatch fails", async () => {

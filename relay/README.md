@@ -34,6 +34,65 @@ If Rig is down, the acceptor returns 5xx so GitLab retries the webhook.
 
 Without the acceptor, MR comments and label-only status changes never wake agents.
 
+## Wakes and the chat lane
+
+Every wake the relay dispatches is delivered as a **chat-shaped turn** in the
+Rig UI's primary chat lane — a human note, a `status::*` transition, a merge-time
+split, a documenter run. No wake waits on Flue's signal classification to
+appear, and none of them is hidden.
+
+The rendering path (read from the pinned `slopkit/rig`) is:
+
+1. `makeTrigger` POSTs the payload to
+   `/v1/agents/<agent>/webhooks/gitlab-agency/work`, with `x-gitlab-event: work`.
+2. The runtime's trigger route renders `triggers/prompts/<name>.md` (the agency
+   layer's `prompts/work.md` = `{{{payload.message}}}`) for the turn **prompt**,
+   and deep-merges the entire payload into the session context
+   (`context_overrides_from_payload` → `context.json`).
+3. The warm Flue session service posts `{ prompt, context }` to
+   `@flue/runtime`'s `agent.dispatch()`. `dispatch()` writes a durable
+   **`user_message`** record, which Flue projects as
+   `{ role: "user", purpose: "user", display: "visible" }` — the primary chat
+   lane — and renders it as a `user_message_chunk`.
+
+The prompt **key** is `message`; the *shape* (user turn, not signal) is chosen by
+`agent.dispatch()`, not by a payload key. A payload key the runtime ignored would
+be a silent no-op, which is why `relay/dispatch.test.ts` and
+`relay/server.test.ts` pin the delivered payload per mode.
+
+### Origin and expectation
+
+Two payload fields say what a wake is, so a presenter or projection never has to
+guess from the prompt text:
+
+| Field | Meaning |
+|--------|---------|
+| `wakeOrigin` | Who sent it — mirrors the `mode` on the wire (`agent`, `split`, `epic-split`, `document`); `agent` is the default |
+| `wakeExpectsReply` | Whether this wake owes the MR a visible reply |
+
+Origin and expectation are different axes: a human note and a documenter run are
+both dispatched wakes, but only the note replies on that MR. Split / epic-split
+and document fan-outs point at other MRs, and the wipe never prompts at all.
+Both fields ride the payload → `context.json`, so a lane that wants the old
+compact "activity" rendering can read them without re-deriving the wake.
+
+### When a wake goes silent
+
+`DispatchDeps.notifyFailure` posts one MR note naming the role and the reason
+when a reply-expecting wake cannot be delivered. Two paths can fail for one wake
+— the dispatch throw and the background create-ready timeout — so the note is
+gated **at most once per wake** by a `projectId:mrIid:role:mode:reason` key, and
+wakes that owe the MR nothing (`mode=split` / `epic-split` / `document`, a wipe,
+a steward or operator mention) never post one.
+
+What is **not** covered, and why: "the runtime accepted the wake but produced no
+visible reply" is not observable from the relay. `RuntimeApi` reads and mutates
+sessions only (`getByName` / `list` / `create` / `prompt` / `delete` / `trigger`)
+— there is no stream, transcript, or message read — so the definition here is the
+narrowed one: *the dispatch failed, or the session never became ready*. Detecting
+an accepted-but-silent wake needs a server-side stream read, which belongs to the
+transcript projection, not the relay.
+
 ## Dashboard
 
 | Path | Purpose |
