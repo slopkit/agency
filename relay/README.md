@@ -91,6 +91,13 @@ Pipeline events only reach a project’s hook once `kit:ensure-webhook` has re-r
 change; the registration is a PUT, so re-running updates the existing hook instead of duplicating
 it. Until then a pipeline subscription on that project looks broken without being broken.
 
+A daily cron does that re-run for you. `kit:ensure-webhook-daily` (manual, default branch) creates
+one schedule per project that runs `kit:refresh-webhooks`, which walks the `slopkit` group and calls
+`ensureProjectWebhook` on every enrolled project — archived projects, `slopkit/dev-agency/test-*`,
+and `slopkit/kit-memory` are skipped. Create the cron once with `kit:ensure-webhook-daily` instead of
+re-running `kit:ensure-webhook` by hand; the job is gated on `KIT_RUN_WEBHOOK_REFRESH`, so the
+maintenance and guardian schedules do not fire it.
+
 ## Health
 
 `GET /health` → `ok`
