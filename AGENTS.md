@@ -77,6 +77,13 @@ prompts named Rig sessions. Flue runs inside those sessions.
 `KIT_RUN_MAINTENANCE=1` on that schedule. The steward identity is `kit-steward`, a group Reporter
 with direct Maintainer on `slopkit/agency` and `slopkit/kit-memory`.
 
+**Operator access:** the `kit-operator` identity is a group **Owner** on `slopkit`
+(`accessForRole("operator")` in `scripts/ensure-agent-identities.ts`), and
+`scripts/ensure-agent-members.ts` additionally grants it project **Owner** on each enrolled project.
+That is deliberately wider than the MR roles' Maintainer — the operator edits protected branches and
+changes group membership — and it is the opposite direction from `relay-and-token-hardening`, so
+recorded as a decision rather than an oversight.
+
 **Guardian schedule:** each enrolled project runs `kit:ensure-guardian-schedule` once (manual,
 default branch) to create its daily cron, which triggers `kit:guardian-review`. The job runs on the
 agentix runner and is gated by `KIT_RUN_GUARDIAN=1`, which the bootstrap sets on the cron. The
