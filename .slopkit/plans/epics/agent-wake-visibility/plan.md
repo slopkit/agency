@@ -66,11 +66,18 @@ points and may have moved; re-locate before editing.
    call sites on the dispatch throw path (`:927`) and the create-ready timeout (`:511`). Do **not**
    re-add it. The open problem is that the relay's `RuntimeApi` (`:56`) can read only sessions
    (`getByName`/`list`/`create`/`prompt`/`delete`/`trigger`) — it cannot see that a dispatched wake
-   produced no *visible* reply. Task 1 must pick and record one of two readings: (a) add a server-side
+   produced no *visible* reply. Two readings were on the table: (a) add a server-side
    stream/transcript read (crosses into Task 2's `session-transcripts` tree — keep the join in one
    place), or (b) narrow "expects a reply and got none" to "dispatch failed / session never became
-   ready", which the existing paths already cover. Whichever is chosen, the note fires **at most
-   once** per wake and is wrapped in `try/catch` so a note failure never replaces the real error.
+   ready", which the existing paths already cover.
+   **Human decision 2026-10-14 (MR !58 note, "1.a."): option (a).** "Accepted but silently empty"
+   must be observable from the relay; the narrowed definition is not acceptable as the end state.
+   The note fires **at most once** per wake and is wrapped in `try/catch` so a note failure never
+   replaces the real error — those parts of `479dd6e` stand.
+   **State at 2026-10-14, `479dd6e`:** the developer shipped option **(b)** and documented it in
+   `relay/README.md` as the narrowed definition. The plan now records **(a)** as the target; the
+   remaining work is the server-side read, and the (b) wording in `relay/README.md` must be replaced,
+   not left standing beside it.
 4. **`flue run` is not a live presenter in this repo.** No production presenter here reads the
    chunk stream — `flue run` is mentioned only in `README.md:18` and old design docs. Task 2's
    presenter half is therefore either a small module that renders the chunk stream (and is used by
@@ -203,8 +210,10 @@ of one is stated on the MR with evidence and a testable deterministic check name
 - [ ] `relay/dispatch.test.ts` / `relay/server.test.ts` pin the payload for note, label-update,
       merge, and document modes.
 - [ ] A wake that produces no visible reply within its preflight window leaves exactly one MR note
-      naming the role and the reason — never silence and never two notes; the MR body says whether
-      that is detected server-side or narrowed to the existing dispatch/readiness failure paths.
+      naming the role and the reason — never silence and never two notes. Detection is server-side
+      (option a, human decision 2026-10-14): the relay reads the runtime's stream/batches and notices
+      a wake the runtime *accepted* but left silent, not only a dispatch call that failed. The
+      narrowed (b) wording in `relay/README.md` at `479dd6e` is replaced.
 - [ ] `session_transcripts` reports the origin of a turn; a mechanical wake does not read as a human
       question in the steward digest, and old streams without the marker still query cleanly.
 - [ ] A machine-originated turn renders as activity rather than a reply to a person in the shipped
@@ -228,12 +237,14 @@ of one is stated on the MR with evidence and a testable deterministic check name
 
 ## Risks / open questions
 
-- **The payload key is the whole risk.** Until the pinned rig is read, "deliver a user turn" is a
-  hypothesis. A silent no-op here is indistinguishable from success in every projection we own.
-- **"No visible reply" may not be observable from the relay.** `RuntimeApi` reads sessions only, so
-  the note for a wake that was *accepted but silent* needs either a new stream read (crossing into
-  Task 2's tree) or a narrowed definition. Resolve it in the plan, not during implementation, or the
-  acceptance line cannot be checked.
+- **The payload key risk is retired for the relay half.** `479dd6e` read the pinned rig (kit rev
+  `8e8d34f8`, runtime `0.4.141`) and recorded the chain: payload key `message` → `prompts/work.md` →
+  `agent.dispatch()` → `user_message` → `display: 'visible'`. What is still unproven is the **UI**
+  rendering without the companion `slopkit/rig` subscription; the real-UI run is the check.
+- **"No visible reply" needed a new read, and it is decided.** `RuntimeApi` reads sessions only. The
+  human chose (a) — a server-side stream/batch read — over the (b) narrowing the developer shipped at
+  `479dd6e`. Until (a) lands, the shipped note still means "dispatch failed / never became ready",
+  and the acceptance line cannot be checked.
 - **`display` is a hint, not a contract.** Nothing guarantees a first-party presenter routes
   strictly on `display`, and we are asking it to show what it was built to hide. The acceptance run
   is the real UI.
