@@ -17,7 +17,9 @@ not exist on `main` yet. Do not start the relay branch before `!50` merges; the 
 
 Size: medium. Files: `src/gitlab/client.ts` (+ test), `src/cli/ensure-webhook.ts` (test only if it
 asserts the body), `relay/server.ts`, `relay/server.test.ts`, `src/relay/types.ts` (one `JobMode`
-value), and `src/runtime/session.ts` only if a prefix helper is missing.
+value), `src/runtime/session.ts` only if a prefix helper is missing, and the daily-refresh trio
+`scripts/reconcile-project-hooks.ts` (+ test), `scripts/ensure-webhook-schedule.ts` (+ test),
+`templates/gitlab-ci/agentic.yml` (§6).
 
 ## 1. Register the event — `src/gitlab/client.ts` (`ensureProjectWebhook`)
 
@@ -67,9 +69,10 @@ Notes that keep this small:
   and let the existing `run()` calls keep their behavior otherwise. If that touches more than a few
   lines, stop: a helper that returns the same `AgentWork[]` by **calling** the existing branch is
   acceptable, a duplicated dispatch table is not.
-- **Exclude `action === "merge"` from the MR subscription path** with a comment. Merging an MR
-  already wipes the MR-scoped sessions and starts the documenter; a subscription line on top of that
-  prompts the operator about an object that is gone.
+- **`action === "merge"` is included, not excluded** (human decision, 2026-10-14: the operator works
+  across repositories, so a merge it subscribed to is still worth a line even though the MR is gone).
+  It rides the existing merge branch like any other MR event: one wipe/documenter path, plus the
+  subscription line. Do not add a `merge` skip.
 
 ## 3. The seams on `RelayDeps` (tests must not need Postgres)
 
@@ -120,14 +123,61 @@ You are subscribed to this object. Decide whether to act; you may ignore it.
 - `Status:` is `object_attributes.status` (pipeline) / `object_attributes.action` (MR).
 - A missing `Project`/`URL` prints `(unknown)` rather than is omitted, so the block keeps one shape.
 
-## 6. `kit:ensure-webhook` re-run — the operator-visible step
+## 6. Retire the manual re-run — the hook refresh moves to the daily maintenance schedule
 
-`ensureProjectWebhook` only runs from the relay's delivery path. An **idle** project (no webhooks
-arriving) keeps a hook row without `pipeline_events` until something else delivers, and a project
-whose hook is only refreshed by CI sees it on the next default-branch pipeline in that project.
-**After this merges, a human must run `kit:ensure-webhook` once in every enrolled project** — the MR
-note for this task says so. No acceptance item depends on a hook that was never re-registered; every
-test drives the handler with a payload and a fake store.
+`ensureProjectWebhook` only runs when the relay handles a delivery, so an **idle** project keeps a
+hook row without `pipeline_events` until something else arrives. Waiting on a human to run
+`kit:ensure-webhook` per project leaves the feature quietly broken (human decision, 2026-10-14:
+**change the ensure-webhook to run daily**).
+
+Three small pieces. The first two are mirror images of the guardian's daily machinery — read
+`scripts/ensure-guardian-schedule.ts` **in full** and mirror it (`kit:ensure-webhook-daily` in
+`templates/gitlab-ci/agentic.yml` is the `kit:ensure-guardian-schedule` pattern; `kit:ensure-webhook`
+stays the manual escape hatch).
+
+1. **Enumerate the enrolled projects — `scripts/reconcile-project-hooks.ts` (new).** Enrollments are
+   not recorded anywhere; they are the group projects wired to the relay. All three of these already
+   exist in the tree: `CLEANUP_GROUP`/`CLEANUP_EXCLUDE` (`scripts/cleanup-projects.ts` — exact-path
+   namespace resolve, archived filtering), the group-projects pagination in
+   `scripts/ensure-agent-members.ts`, and the GitLab client factory (`createGitLabClient`). Reuse
+   them; do not invent a config file or an enrolled-projects list.
+   - For each project: `ensureProjectWebhook({ url: KIT_WEBHOOK_URL, token: GITLAB_WEBHOOK_TOKEN })`,
+     so the PUT path in §1 refreshes the row and the new hook gets the secret (the relay rejects a
+     tokenless delivery, and the CLI refuses to register one).
+   - The scope: **the group's own projects, not `slopkit/dev-agency`'s generated `test-*` throwaways**
+     — enroll every real project, skip the tests, exactly as the enrollment convention says.
+   - Log one line per project (`hook updated id=… project=…` / `created` / `skipped (archived)`).
+     Count failures and exit non-zero if any project failed; a partial sweep must not look like a
+     clean run. Refuse to run without `KIT_WEBHOOK_URL` and the webhook secret rather than
+     registering half of them.
+2. **The daily cron — `scripts/ensure-webhook-schedule.ts` (new).** `ensure-guardian-schedule.ts` is
+   the template down to the shape: `pipeline_schedules` on the **current CI project**, description
+   `"Daily relay webhook refresh (kit:refresh-webhooks)"`, cron `0 5 * * *` (one hour before the
+   guardian's `0 6 * * *`, no collision), `active: true`, `variables: [{ key: "KIT_RUN_WEBHOOK_REFRESH", value: "1" }]`,
+   minus `GITLAB_HOST`. Reconcile like the guardian: reuse the matching schedule by description,
+   PUT its variable, delete duplicates, `--dry-run` support. Unlike the guardian there is nothing
+   per-project to bootstrap, so no per-project job and no per-project enroll step.
+3. **The scheduled job — `templates/gitlab-ci/agentic.yml`.** A `kit:refresh-webhooks` job beside
+   `kit:ensure-guardian-schedule`, on the child-project template (the cron lives in each enrolled
+   project, which is where the `KIT_WEBHOOK_URL` and `GITLAB_WEBHOOK_TOKEN` CI vars already are).
+   Rule: `if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_WEBHOOK_REFRESH == "1"`, plus a manual
+   rule on the default branch gated `when: never` for schedules. `allow_failure: false` — a nightly
+   refresh that silently stops running is the exact failure this replaces. The gate var is what keeps
+   the maintenance and guardian schedules from also firing it.
+4. **`kit:ensure-webhook` itself is unchanged.** It is the manual one-project escape hatch and the
+   integration test's step (`tests/workflow.integration.ts:504` shells out to it). Leave its
+   `--project-id=` and `when: manual` alone.
+5. **Reconciliation is the operator-visible step now.** After this merges, a human runs
+   `kit:ensure-webhook-daily` once per enrolled project (in `slopkit/agency` for the reference
+   cron) to create the cron. That is one command for the whole group project, not one per project —
+   and the same shape as `kit:ensure-guardian-schedule`. The MR note names it, and it is the only
+   manual step left.
+
+**Scope check.** This is one script that loops projects it already knows how to find, one schedule
+script that is a copy of an existing one, and two job blocks. It does not add an enrollment registry,
+does not touch `kit:ensure-webhook`, and does not add a CI variable to any child project beyond the
+one gate var the cron sets on itself. If you would rather ship §1–§5 alone and split the daily
+refresh into its own task, say so — the relay branch and its tests do not depend on §6.
 
 ## 7. Tests — `relay/server.test.ts` (extend the existing harness)
 
@@ -143,12 +193,23 @@ the deps it already passes. Cases:
 5. `pipeline` + `user.username = "alice"` → prompt (the guard is the actor, not the event kind).
 6. `merge_request` `update` + subscription → the existing MR dispatch **and** the operator prompt,
    one dispatch table, and the MR session still only gets one prompt.
-7. `merge_request` `merge` + subscription → no operator prompt.
+7. `merge_request` `merge` + subscription → the existing wipe/documenter dispatch **and** the
+   operator prompt (§2: merge is included, not excluded).
 8. `src/gitlab/client.test.ts`: `pipeline_events: true` in the create body and in the update body.
+9. **`scripts/reconcile-project-hooks.test.ts` (new).** Keep the project selection and the per-project
+   error accounting in exported pure functions (mirroring `guardianSchedulePayload` /
+   `selectGuardianSchedules`): the group includes a real project and excludes `dev-agency/test-*` and
+   an archived project; one failing `ensureProjectWebhook` still attempts the rest and makes the run
+   exit non-zero. No live GitLab call — this is `tests/*.test.ts`, not the integration suite.
+10. **`scripts/ensure-webhook-schedule.test.ts` (new).** `webhookSchedulePayload()` returns the gate
+    var and the `0 5 * * *` cron; `selectWebhookSchedules()` keeps the first and reports duplicates —
+    the same cases `ensure-guardian-schedule` is covered by (check its test first and mirror it).
 
 Integration (`tests/workflow.integration.ts`) is **not** extended here: a real pipeline plus a real
 subscription row plus a real operator session is the epic's manual step, and the existing MR flow
-must stay green. Say so in the MR note rather than half-building it.
+must stay green. Its `[2b]` step already exercises `ensure-webhook` on the child; assert
+`pipeline_events === true` next to the existing `push_events` assertion (`:527-535`) so the flag is
+proven on a real hook, and say in the MR note that the operator prompt itself stays manual.
 
 ## Acceptance
 
@@ -157,19 +218,31 @@ must stay green. Say so in the MR note rather than half-building it.
       `ownerSession` with the §5 block; with no subscription, no prompt.
 - [ ] Missing operator session → skip + log line, no `create`, `204` still returned.
 - [ ] Bot actor → no prompt, in a test that fails if the guard is removed.
-- [ ] A matched `merge_request` event rides the existing MR dispatch (one session per role) and adds
-      the subscription line; it never dispatches a second session.
+- [ ] A matched `merge_request` event (including `action === "merge"`) rides the existing MR
+      dispatch (one session per role) and adds the subscription line; never a second dispatcher.
 - [ ] No new copy of the dispatch/preflight/steward-env path; no `DispatchDeps` use on this branch.
+- [ ] `scripts/reconcile-project-hooks.ts` refreshes every enrolled project's hook and exits
+      non-zero when any project fails; `dev-agency` `test-*` projects are skipped.
+- [ ] `scripts/ensure-webhook-schedule.ts` reconciles one daily cron carrying
+      `KIT_RUN_WEBHOOK_REFRESH=1`, and `kit:refresh-webhooks` fires only on that gate.
+- [ ] The integration suite asserts `pipeline_events` on the real child hook next to `push_events`.
 - [ ] `npm run check:types`, `npm test`, `npm run lint` pass.
 
 ## Risks
 
 - **Feedback loop.** The bot guard is the only thing between "watched pipeline" and "operator talks
   to itself". Test 4 exists for that; keep the reason comment at the call site.
-- **Hook staleness (§6).** The feature looks broken in a project that was never re-registered.
+- **Daily refresh silently stops.** A cron that quietly disappears or loses its gate var is worse
+  than the manual step it replaced. `allow_failure: false`, the gate var asserted by the schedule
+  test, and the per-project failure exit are the three guards; do not weaken them to make a run
+  green.
+- **Sweep breadth.** A daily loop over every project with a group token is a wider blast radius than
+  the rest of the relay. Keep it to `ensureProjectWebhook` — no project writes, no membership, no
+  variable changes — and keep the `dev-agency`/archived exclusions tested.
 - **Store API drift.** This plan names `readSubscriptions` and it is the developer's job to bind it
   to `!50`'s exported function; if `!50` shipped a different shape, bind to it and note the change
   in the MR rather than adding a shim.
 
-**The MR must name the per-project `kit:ensure-webhook` re-run step** — an idle project's hook row
-stays stale until then, and no acceptance item may depend on a hook that was never re-registered.
+**The MR must name the bootstrap step for the daily refresh** — `kit:ensure-webhook-daily` run once
+in `slopkit/agency` to create the cron, the same shape as `kit:ensure-guardian-schedule`. Until then
+the hook rows stay stale and the feature looks broken in a project that was never refreshed.
