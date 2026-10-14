@@ -1,0 +1,23 @@
+import { tool } from "@opencode-ai/plugin";
+import { sessionStop } from "@slopkit/agency/tools/core/session-stop.ts";
+import { jsonResult, operatorContext } from "@slopkit/agency/tools/opencode/shared.ts";
+import { sessionControlClientFromEnv } from "@slopkit/agency/runtime/session-control.ts";
+
+export default tool({
+  description:
+    "Stop a Rig agent session by name (or projectId + role). Deleting the session aborts the run and wipes it. Refuses the operator's own conversation session. Never writes a status label on another MR and never re-dispatches: a stopped session returns through the next normal label event, or from a fresh operator prompt.",
+  args: {
+    sessionName: tool.schema.string().optional(),
+    projectId: tool.schema.string().optional(),
+    mrIid: tool.schema.number().optional(),
+    role: tool.schema.string().optional(),
+  },
+  async execute(args) {
+    const out = await sessionStop(
+      operatorContext(),
+      args,
+      sessionControlClientFromEnv(),
+    );
+    return jsonResult(out);
+  },
+});

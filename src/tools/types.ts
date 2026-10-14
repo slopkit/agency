@@ -11,6 +11,7 @@ export type ToolName =
   | "spec.splitToPlans"
   | "git.pushBranch"
   | "session.transcripts"
+  | "session.stop"
   | "web.search"
   | "memory.read"
   | "memory.write"

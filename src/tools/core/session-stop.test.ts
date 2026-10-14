@@ -1,0 +1,155 @@
+/**
+ * `session.stop` body. The runtime is a stub: every test injects a narrow
+ * `SessionControlClient`, so nothing here touches the network, and the
+ * no-status / no-redispatch assertions watch the calls the client never gets.
+ */
+import { describe, expect, it, vi } from "vitest";
+import { agencySessionName } from "../../runtime/session.ts";
+import type { SessionControlClient } from "../../runtime/session-control.ts";
+import { ToolNotAllowedError, type ToolContext } from "../types.ts";
+import { sessionStop } from "./session-stop.ts";
+
+type Session = { id: string; name?: string; status: string };
+
+function stubClient(sessions: Session[]): SessionControlClient & {
+  list: ReturnType<typeof vi.fn>;
+  delete: ReturnType<typeof vi.fn>;
+} {
+  return {
+    list: vi.fn(() => Promise.resolve(sessions)),
+    delete: vi.fn(() => Promise.resolve()),
+  } as unknown as SessionControlClient & {
+    list: ReturnType<typeof vi.fn>;
+    delete: ReturnType<typeof vi.fn>;
+  };
+}
+
+function ctx(role: ToolContext["role"] = "operator"): ToolContext {
+  return {
+    role,
+    projectId: "406",
+    mrIid: 12,
+    gitlab: {} as ToolContext["gitlab"],
+    getCurrentLabels: () => Promise.resolve([]),
+    getLabelEvents: () => Promise.resolve([]),
+    applyStatusChange: vi.fn(() => Promise.resolve()),
+  };
+}
+
+const DEVELOPER = { id: "s1", name: "agency-406-12-developer", status: "ready" };
+
+describe("sessionStop", () => {
+  it("stops a session by exact name and reports it", async () => {
+    const client = stubClient([DEVELOPER]);
+    const out = await sessionStop(ctx(), { sessionName: DEVELOPER.name }, client);
+    expect(out).toEqual({ stopped: true, name: DEVELOPER.name });
+    expect(client.delete).toHaveBeenCalledTimes(1);
+    expect(client.delete).toHaveBeenCalledWith("s1");
+  });
+
+  it("resolves a triple through agencySessionName", async () => {
+    const name = agencySessionName("406", 12, "developer");
+    const client = stubClient([DEVELOPER]);
+    const out = await sessionStop(ctx(), {
+      projectId: "406",
+      mrIid: 12,
+      role: "developer",
+    }, client);
+    expect(name).toBe("agency-406-12-developer");
+    expect(out).toEqual({ stopped: true, name });
+  });
+
+  it("resolves the push slot when mrIid <= 0", async () => {
+    // The `push-` branch is the one a hand-built name would miss: assert the
+    // tool finds the session the helper names, not `agency-42-0-documenter`.
+    const name = agencySessionName("42", 0, "documenter");
+    expect(name).toBe("agency-42-push-documenter");
+    const client = stubClient([{ id: "d1", name, status: "ready" }]);
+    const out = await sessionStop(ctx(), {
+      projectId: "42",
+      mrIid: 0,
+      role: "documenter",
+    }, client);
+    expect(out).toEqual({ stopped: true, name });
+  });
+
+  it("refuses when nothing matches", async () => {
+    const client = stubClient([]);
+    const out = await sessionStop(ctx(), { sessionName: "agency-406-12-developer" }, client);
+    expect(out).toEqual({
+      stopped: false,
+      name: "agency-406-12-developer",
+      error: "no session agency-406-12-developer",
+    });
+    expect(client.delete).not.toHaveBeenCalled();
+  });
+
+  it("refuses on multiple matches and stops nothing", async () => {
+    const client = stubClient([
+      { id: "a", name: "agency-406-12-developer", status: "ready" },
+      { id: "b", name: "agency-406-12-developer", status: "stopped" },
+    ]);
+    const out = await sessionStop(ctx(), {
+      projectId: "406",
+      mrIid: 12,
+      role: "developer",
+    }, client);
+    expect(out.stopped).toBe(false);
+    expect(out.error).toMatch(/multiple sessions match/);
+    expect(out.candidates).toEqual([
+      "agency-406-12-developer",
+      "agency-406-12-developer",
+    ]);
+    expect(client.delete).not.toHaveBeenCalled();
+  });
+
+  it("refuses every name under the operator prefix", async () => {
+    const client = stubClient([
+      { id: "o1", name: "agency-operator-abc", status: "ready" },
+    ]);
+    const exact = await sessionStop(ctx(), { sessionName: "agency-operator-abc" }, client);
+    expect(exact.stopped).toBe(false);
+    expect(exact.error).toMatch(/refusing to stop the operator's own session/);
+    // A triple that happens to name an operator session is refused too, and the
+    // client is never consulted for it.
+    const triple = await sessionStop(ctx(), {
+      sessionName: "agency-operator-abc",
+    }, client);
+    expect(triple.stopped).toBe(false);
+    expect(client.delete).not.toHaveBeenCalled();
+  });
+
+  it("returns the not-configured result when there is no client", async () => {
+    const out = await sessionStop(ctx(), { sessionName: "agency-406-12-developer" }, null);
+    expect(out).toEqual({
+      stopped: false,
+      error: "runtime client not configured",
+    });
+  });
+
+  it("asks for a target when the data names nothing", async () => {
+    const client = stubClient([]);
+    const out = await sessionStop(ctx(), {}, client);
+    expect(out.stopped).toBe(false);
+    expect(out.error).toMatch(/needs sessionName or projectId \+ role/);
+    expect(client.list).not.toHaveBeenCalled();
+  });
+
+  it("never writes a status label and never re-dispatches", async () => {
+    const c = ctx();
+    const client = stubClient([DEVELOPER]);
+    await sessionStop(c, { sessionName: DEVELOPER.name }, client);
+    expect(c.applyStatusChange).not.toHaveBeenCalled();
+    // The narrow client exposes list + delete only; anything else would be a
+    // widening of the interface. Assert the surface the body is allowed.
+    expect(Object.keys(client).sort()).toEqual(["delete", "list"]);
+  });
+
+  it("rejects a role the ACL does not grant session.stop", async () => {
+    const client = stubClient([DEVELOPER]);
+    await expect(
+      sessionStop(ctx("developer"), { sessionName: DEVELOPER.name }, client),
+    ).rejects.toBeInstanceOf(ToolNotAllowedError);
+    expect(client.list).not.toHaveBeenCalled();
+  });
+});

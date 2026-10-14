@@ -75,6 +75,53 @@ describe("operatorCreateEnv", () => {
       GITLAB_HOST: "gitlab.techtailors.net",
     });
   });
+
+  it("forwards the runtime URL and token as a pair when present", () => {
+    expect(
+      operatorCreateEnv({
+        RIG_RUNTIME_URL: "https://rig-runtime.example",
+        RIG_RUNTIME_TOKEN: "rt",
+      } as NodeJS.ProcessEnv),
+    ).toEqual({
+      RIG_RUNTIME_URL: "https://rig-runtime.example",
+      RIG_RUNTIME_TOKEN: "rt",
+      GITLAB_HOST: "gitlab.techtailors.net",
+    });
+  });
+
+  it("does not forward only one half of the runtime pair", () => {
+    // `fromEnv` throws unless both are set, so a half-forwarded pair would
+    // still leave session_stop with "runtime client not configured".
+    expect(
+      operatorCreateEnv({
+        RIG_RUNTIME_URL: "https://rig-runtime.example",
+      } as NodeJS.ProcessEnv),
+    ).toBeUndefined();
+    expect(
+      operatorCreateEnv({
+        RIG_RUNTIME_TOKEN: "rt",
+      } as NodeJS.ProcessEnv),
+    ).toBeUndefined();
+  });
+
+  it("ignores blank runtime values", () => {
+    expect(
+      operatorCreateEnv({
+        RIG_RUNTIME_URL: "  ",
+        RIG_RUNTIME_TOKEN: " ",
+      } as NodeJS.ProcessEnv),
+    ).toBeUndefined();
+    expect(
+      operatorCreateEnv({
+        KIT_TOKEN_OPERATOR: "pat",
+        RIG_RUNTIME_URL: "https://rig.example",
+        RIG_RUNTIME_TOKEN: "  ",
+      } as NodeJS.ProcessEnv),
+    ).toEqual({
+      GITLAB_TOKEN: "pat",
+      GITLAB_HOST: "gitlab.techtailors.net",
+    });
+  });
 });
 
 describe("OPERATOR_REPO_URL_DEFAULT", () => {
