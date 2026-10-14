@@ -52,8 +52,8 @@ that works out of a scratch clone of `slopkit/chat-stack`, cloning another proje
 decides to work there.
 
 That start path is not wired yet. The pieces on `main` today are the ids, the URL constant, and the
-create-env shaper; the routing that would create the session is the epic's M2 Task 3, and this repo
-has no `relay/` change for it. So a `@kit-operator` mention does not reach the operator: `relay/`
+create-env shaper. The routing that would create the session is the epic's M2 Task 3, and this repo
+has no `relay/` change for it. So a `@kit-operator` mention does not reach the operator. `relay/`
 never dispatches the role, and the generic MR path would build `agency-<projectId>-<iid>-operator`
 with thread `kit-mr-<iid>-operator`, the two ids `src/runtime/session.ts` rules out. Nothing
 constructs `agency-operator-<id>` yet, so no operator session can be started, from the Rig runtime
