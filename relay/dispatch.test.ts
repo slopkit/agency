@@ -602,17 +602,52 @@ describe("dispatchAgentWork", () => {
     expect(mock.created[0]?.name).toBe("agency-operator-3-7");
   });
 
+  it("forwards the runtime pair so the operator's session_stop has a client", async () => {
+    const saved = {
+      token: process.env.KIT_TOKEN_OPERATOR,
+      runtimeUrl: process.env.RIG_RUNTIME_URL,
+      runtimeToken: process.env.RIG_RUNTIME_TOKEN,
+    };
+    process.env.KIT_TOKEN_OPERATOR = "operator-pat";
+    process.env.RIG_RUNTIME_URL = "https://rig-runtime.slopkit.dev";
+    process.env.RIG_RUNTIME_TOKEN = "runtime-token";
+    try {
+      const mock = mockClient();
+      await dispatchAgentWork(operatorWork, { client: mock.client });
+      expect(mock.created[0]?.env).toMatchObject({
+        RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev",
+        RIG_RUNTIME_TOKEN: "runtime-token",
+      });
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        const envKey = key === "token"
+          ? "KIT_TOKEN_OPERATOR"
+          : key === "runtimeUrl"
+          ? "RIG_RUNTIME_URL"
+          : "RIG_RUNTIME_TOKEN";
+        if (value === undefined) delete process.env[envKey];
+        else process.env[envKey] = value;
+      }
+    }
+  });
+
   it("omits the operator env when the token is absent", async () => {
     const saved = {
       token: process.env.KIT_TOKEN_OPERATOR,
       memory: process.env.KIT_MEMORY_GROUP,
       namespace: process.env.CI_PROJECT_NAMESPACE,
       dsn: process.env.FLUE_DATABASE_URL,
+      runtimeUrl: process.env.RIG_RUNTIME_URL,
+      runtimeToken: process.env.RIG_RUNTIME_TOKEN,
     };
     delete process.env.KIT_TOKEN_OPERATOR;
     delete process.env.KIT_MEMORY_GROUP;
     delete process.env.CI_PROJECT_NAMESPACE;
     delete process.env.FLUE_DATABASE_URL;
+    // The runtime pair is forwarded too (session_stop's client), so the
+    // "nothing available" case has to clear it as well.
+    delete process.env.RIG_RUNTIME_URL;
+    delete process.env.RIG_RUNTIME_TOKEN;
     try {
       const mock = mockClient();
       await dispatchAgentWork(operatorWork, { client: mock.client });
@@ -629,7 +664,11 @@ describe("dispatchAgentWork", () => {
           ? "KIT_MEMORY_GROUP"
           : key === "namespace"
           ? "CI_PROJECT_NAMESPACE"
-          : "FLUE_DATABASE_URL";
+          : key === "dsn"
+          ? "FLUE_DATABASE_URL"
+          : key === "runtimeUrl"
+          ? "RIG_RUNTIME_URL"
+          : "RIG_RUNTIME_TOKEN";
         if (value === undefined) delete process.env[envKey];
         else process.env[envKey] = value;
       }
