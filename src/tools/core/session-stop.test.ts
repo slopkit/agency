@@ -116,14 +116,14 @@ describe("sessionStop", () => {
       ctx(),
       { sessionName: "agency-operator-other" },
       client,
-      { RIG_SESSION_NAME: "agency-operator-mine" } as NodeJS.ProcessEnv,
+      { KIT_SESSION_NAME: "agency-operator-mine" } as NodeJS.ProcessEnv,
     );
     expect(peer.stopped).toBe(false);
     expect(peer.error).toMatch(/refusing to stop the operator's own session/);
     expect(client.delete).not.toHaveBeenCalled();
   });
 
-  it("refuses the caller's own session by RIG_SESSION_NAME", async () => {
+  it("refuses the caller's own session by KIT_SESSION_NAME", async () => {
     const client = stubClient([
       { id: "o1", name: "agency-406-12-developer", status: "ready" },
     ]);
@@ -131,7 +131,7 @@ describe("sessionStop", () => {
       ctx(),
       { sessionName: "agency-406-12-developer" },
       client,
-      { RIG_SESSION_NAME: "agency-406-12-developer" } as NodeJS.ProcessEnv,
+      { KIT_SESSION_NAME: "agency-406-12-developer" } as NodeJS.ProcessEnv,
     );
     expect(out.stopped).toBe(false);
     expect(out.error).toMatch(/refusing to stop this session/);
@@ -139,7 +139,46 @@ describe("sessionStop", () => {
     expect(client.delete).not.toHaveBeenCalled();
   });
 
-  it("stops a peer MR session when RIG_SESSION_NAME is a different session", async () => {
+  it("refuses the caller's own session with no env argument (live path)", async () => {
+    // The live session supplies KIT_SESSION_NAME on `process.env`; passing no
+    // `env` exercises the real default, so a wrong variable name fails here.
+    const client = stubClient([
+      { id: "o1", name: "agency-operator-mine", status: "ready" },
+    ]);
+    const saved = process.env.KIT_SESSION_NAME;
+    process.env.KIT_SESSION_NAME = "agency-operator-mine";
+    try {
+      const out = await sessionStop(
+        ctx(),
+        { sessionName: "agency-operator-mine" },
+        client,
+      );
+      expect(out.stopped).toBe(false);
+      expect(out.error).toMatch(/refusing to stop this session/);
+      expect(client.delete).not.toHaveBeenCalled();
+    } finally {
+      if (saved === undefined) delete process.env.KIT_SESSION_NAME;
+      else process.env.KIT_SESSION_NAME = saved;
+    }
+  });
+
+  it("does not refuse the caller's own session from RIG_SESSION_NAME", async () => {
+    // The attach-shell variable is not the contract; reading it would leave the
+    // gate inert in the ACP work service, where tools actually run.
+    const client = stubClient([DEVELOPER]);
+    const out = await sessionStop(
+      ctx(),
+      { sessionName: DEVELOPER.name },
+      client,
+      {
+        KIT_SESSION_NAME: "",
+        RIG_SESSION_NAME: DEVELOPER.name,
+      } as NodeJS.ProcessEnv,
+    );
+    expect(out).toEqual({ stopped: true, name: DEVELOPER.name });
+  });
+
+  it("stops a peer MR session when KIT_SESSION_NAME is a different session", async () => {
     // The M4 fix must not over-refuse: a live operator session stopping a
     // developer session still works.
     const client = stubClient([DEVELOPER]);
@@ -147,19 +186,19 @@ describe("sessionStop", () => {
       ctx(),
       { sessionName: DEVELOPER.name },
       client,
-      { RIG_SESSION_NAME: "agency-operator-mine" } as NodeJS.ProcessEnv,
+      { KIT_SESSION_NAME: "agency-operator-mine" } as NodeJS.ProcessEnv,
     );
     expect(out).toEqual({ stopped: true, name: DEVELOPER.name });
     expect(client.delete).toHaveBeenCalledWith("s1");
   });
 
-  it("ignores a blank RIG_SESSION_NAME", async () => {
+  it("ignores a blank KIT_SESSION_NAME", async () => {
     const client = stubClient([DEVELOPER]);
     const out = await sessionStop(
       ctx(),
       { sessionName: DEVELOPER.name },
       client,
-      { RIG_SESSION_NAME: "  " } as NodeJS.ProcessEnv,
+      { KIT_SESSION_NAME: "  " } as NodeJS.ProcessEnv,
     );
     expect(out).toEqual({ stopped: true, name: DEVELOPER.name });
   });

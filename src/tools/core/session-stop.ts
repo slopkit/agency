@@ -12,6 +12,10 @@
  *   - It never re-dispatches. A stopped session comes back through the normal
  *     label-driven relay dispatch, or from a fresh operator prompt; "restart
  *     inline" is not this tool's job.
+ *
+ * Self-refusal reads `KIT_SESSION_NAME`, the same session-identity contract the
+ * subscription tools use (`operatorCreateEnv`'s `ownerSession` fills it), plus
+ * the operator name prefix.
  */
 import type { SessionControlClient } from "../../runtime/session-control.ts";
 import {
@@ -39,29 +43,28 @@ export type SessionStopOutput = {
   candidates?: string[];
 };
 
-/** The operator's own session, as the Rig runtime exports it. */
+/** The session's own name, as the entry point exports it. */
 function currentSessionName(env: NodeJS.ProcessEnv): string {
-  return (env.RIG_SESSION_NAME || "").trim();
+  return (env.KIT_SESSION_NAME || "").trim();
 }
 
 /**
  * Whether `name` is an operator session we must not stop.
  *
  * Two rules, both needed:
- *   - The caller's own session, compared against `RIG_SESSION_NAME` (the Rig
- *     runtime exports it; see `runtime-rs/crates/rig-runtime/src/ws.rs`).
- *     Prefix-only refusal is not enough: the operator is conversation-scoped,
- *     so a second chat's session shares the `agency-operator-` prefix and
- *     stopping it would delete someone else's conversation.
- *   - Any other name under `agencyOperatorSessionPrefix()`, because the
- *     operator's tool must never stop operator sessions even when it cannot
- *     tell whose they are.
+ *   - The caller's own session, compared against `KIT_SESSION_NAME`. The entry
+ *     point supplies it on create (`operatorCreateEnv`'s `ownerSession`), the
+ *     same contract the subscription tools read, so a tool call can never name
+ *     the session it is running in.
+ *   - Any name under `agencyOperatorSessionPrefix()`, because the operator must
+ *     never stop an operator session even when it cannot tell whose it is.
  */
 function isSelfOrOperator(
   name: string,
   env: NodeJS.ProcessEnv,
 ): "self" | "operator" | null {
-  if (currentSessionName(env) && name === currentSessionName(env)) return "self";
+  const own = currentSessionName(env);
+  if (own && name === own) return "self";
   if (name.startsWith(agencyOperatorSessionPrefix())) return "operator";
   return null;
 }

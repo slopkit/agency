@@ -75,8 +75,20 @@ describe("operatorCreateEnv", () => {
       GITLAB_HOST: "gitlab.techtailors.net",
     });
   });
+  it("forwards the session name when the entry point supplies it", () => {
+    expect(
+      operatorCreateEnv(
+        { KIT_TOKEN_OPERATOR: "pat" } as NodeJS.ProcessEnv,
+        { ownerSession: "agency-operator-c1" },
+      ),
+    ).toEqual({
+      GITLAB_TOKEN: "pat",
+      KIT_SESSION_NAME: "agency-operator-c1",
+      GITLAB_HOST: "gitlab.techtailors.net",
+    });
+  });
 
-  it("forwards the runtime URL and token as a pair when present", () => {
+  it("forwards the runtime pair as a pair when present", () => {
     expect(
       operatorCreateEnv({
         RIG_RUNTIME_URL: "https://rig-runtime.example",
@@ -121,6 +133,14 @@ describe("operatorCreateEnv", () => {
       GITLAB_TOKEN: "pat",
       GITLAB_HOST: "gitlab.techtailors.net",
     });
+  });
+
+  it("returns undefined when the session name is the only thing available", () => {
+    expect(
+      operatorCreateEnv({} as NodeJS.ProcessEnv, {
+        ownerSession: "agency-operator-c1",
+      }),
+    ).toBeUndefined();
   });
 });
 

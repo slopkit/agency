@@ -86,7 +86,24 @@ Ambiguity outcome (asserted in tests below):
 
 ### 2b. Self-refusal
 
-The operator session is conversation-scoped: its name starts with `agencyOperatorSessionPrefix()` (`agency-operator-`) and there is no derivable `projectId` to compare against. So the refusal rule is **prefix-based**: refuse any resolved name that starts with that prefix, and say so in the returned error. Do not invent a runtime endpoint that reports "the current session" — nothing in this repo has one.
+Two rules, and the prefix rule is the one that covers the operator's own session:
+
+- **Prefix.** Refuse any resolved name that starts with
+  `agencyOperatorSessionPrefix()` (`agency-operator-`), and say so in the
+  returned error. The operator is conversation-scoped, and every operator
+  session — the caller's own and any peer's — carries that prefix.
+- **Owner name.** Also refuse the resolved name when it equals
+  `KIT_SESSION_NAME`, the session-identity contract `main` established for the
+  subscription tools (`operatorCreateEnv`'s `ownerSession` fills it, and both
+  entry points now supply the name they created the session with). This makes
+  "this session" identifiable without inventing a runtime endpoint.
+
+Do not read `RIG_SESSION_NAME`: `slopkit/rig` sets it only in the interactive
+attach shell (`runtime-rs/crates/rig-runtime/src/ws.rs`, `shell_loop`), not in
+the ACP work service where the operator's tools run, so it is empty in a live
+session and the check would be inert. The regression test must call
+`sessionStop` **without** an `env` argument so the default path is exercised;
+injecting `env` by hand hides exactly this failure.
 
 ### 2c. Abort + wipe, and where the client comes from
 

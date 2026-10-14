@@ -36,9 +36,8 @@ describe("opencode adapters", () => {
     expect(adapters()).toEqual(expected);
   });
 
-  it("never declare session.subscribe (M3)", () => {
+  it("declares session.stop now that M4 has landed", () => {
     expect(adapters()).toContain("session-stop.ts");
-    expect(adapters()).not.toContain("session-subscribe.ts");
   });
 
   it("are all declared as layer tools on operator-kit", () => {
@@ -58,7 +57,6 @@ describe("opencode adapters", () => {
  * would pass unit CI and fail at session load. This walks each adapter's
  * rewritten graph against the layer's mirror list.
  */
-
 function mirroredPaths(layer: string): Set<string> {
   const out = new Set<string>();
   const re = /files\."\.opencode\/kit\/([^"]+)"\.source = /g;

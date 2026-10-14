@@ -645,6 +645,24 @@ describe("dispatchAgentWork", () => {
     );
   });
 
+  it("forwards KIT_SESSION_NAME so self-refusal and subscriptions can identify the session", async () => {
+    await withEnv(
+      {
+        KIT_TOKEN_OPERATOR: "operator-pat",
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(operatorWork, { client: mock.client });
+        // The same name the relay used to create the session, so
+        // `session_stop` can refuse it and the subscription tools can key on it.
+        expect(mock.created[0]?.name).toBe("agency-operator-47-102");
+        expect(mock.created[0]?.env).toMatchObject({
+          KIT_SESSION_NAME: "agency-operator-47-102",
+        });
+      },
+    );
+  });
+
   it("omits the operator env when the token is absent", async () => {
     // The runtime pair is forwarded too (session_stop's client), so the
     // "nothing available" case has to clear it as well.

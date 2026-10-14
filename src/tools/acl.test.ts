@@ -124,6 +124,8 @@ describe("operator acl", () => {
       "git.pushBranch",
       "spec.splitToPlans",
       "session.transcripts",
+      "session.subscribe",
+      "session.unsubscribe",
       "session.stop",
       "web.search",
       "memory.read",
@@ -133,11 +135,8 @@ describe("operator acl", () => {
     ]));
   });
 
-  it("keeps session.subscribe (M3) out", () => {
+  it("grants session.stop (M4) now that it is delivered", () => {
     expect(toolsAllowedForRole("operator")).toContain("session.stop");
-    expect(toolsAllowedForRole("operator")).not.toContain(
-      "session.subscribe" as never,
-    );
   });
 
   it("mounts mr_comment, mr_open_draft, git_push_branch, and the memory tools", () => {
