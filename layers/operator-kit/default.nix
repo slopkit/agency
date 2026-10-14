@@ -226,6 +226,7 @@ in
   #
   # The list is the adapters' transitive local imports; `flake-checks` loads
   # every adapter, so a missing file fails there rather than in a live session.
+  files.".opencode/kit/agent-ci/conversation-id.ts".source = ../../src/agent-ci/conversation-id.ts;
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
   files.".opencode/kit/gitlab/labels.ts".source = ../../src/gitlab/labels.ts;
   files.".opencode/kit/gitlab/mr-history.ts".source = ../../src/gitlab/mr-history.ts;

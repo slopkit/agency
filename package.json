@@ -50,6 +50,7 @@
     "./gitlab/client.ts": "./src/gitlab/client.ts",
     "./memory/core.ts": "./src/memory/core.ts",
     "./roles.ts": "./src/roles.ts",
+    "./agent-ci/conversation-id.ts": "./src/agent-ci/conversation-id.ts",
     "./runtime/session.ts": "./src/runtime/session.ts",
     "./sync/frontmatter.ts": "./src/sync/frontmatter.ts",
     "./tools/opencode/shared.ts": "./src/tools/opencode/shared.ts"

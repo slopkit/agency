@@ -409,6 +409,7 @@
                 tools/core/session-transcripts.ts tools/core/subscriptions.ts \
                 tools/core/web-search.ts \
                 subscriptions/match.ts subscriptions/store.ts subscriptions/types.ts \
+                agent-ci/conversation-id.ts \
                 tools/step.ts tools/context.ts tools/opencode/shared.ts \
                 memory/core.ts gitlab/labels.ts; do
                 assert "operator kit has $kitfile" \
