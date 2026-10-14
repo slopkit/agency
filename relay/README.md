@@ -62,9 +62,9 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 | `RELAY_GITLAB_TOKEN` (or `GITLAB_GROUP_ACCESS_TOKEN`) | Webhook auth, issue sync, preflight, clone URL lookup |
 | `RIG_RUNTIME_URL` | Rig supervisor base URL (set in `deploy.nix`) |
 | `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API |
+| `KIT_TOKEN_OPERATOR` | Operator PAT, forwarded as `GITLAB_TOKEN` on an operator session create (`operatorCreateEnv`) |
 
-The acceptor must **not** receive model API keys or per-agent PATs. Those stay
-on the Rig runtime.
+The acceptor must **not** receive model API keys. Per-agent PATs (`KIT_TOKEN_OPERATOR`, `KIT_TOKEN_STEWARD`, …) *are* set here, because the relay forwards the matching one as each session's `GITLAB_TOKEN` at dispatch: the steward via `stewardCreateEnv`, the operator via `operatorCreateEnv`, every other role in the trigger request's session env. Without `KIT_TOKEN_OPERATOR` the operator session has no GitLab credential.
 
 Fallback for issue sync only: `PIPELINE_TRIGGER_TOKEN`.
 

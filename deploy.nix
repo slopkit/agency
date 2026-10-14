@@ -29,6 +29,10 @@
       # `GITLAB_TOKEN` (steward on create via stewardCreateEnv, every other role
       # in the trigger request's session env). They live here, not on the Rig
       # runtime, so each session carries only its own credential.
+      # The operator is no exception: `KIT_TOKEN_OPERATOR` is what
+      # `operatorCreateEnv` copies into the operator session's `GITLAB_TOKEN`,
+      # so without it here the operator session has no GitLab credential.
+      KIT_TOKEN_OPERATOR = variables.KIT_TOKEN_OPERATOR or "";
       KIT_TOKEN_STEWARD = variables.KIT_TOKEN_STEWARD or "";
       KIT_TOKEN_SCAFFOLDER = variables.KIT_TOKEN_SCAFFOLDER or "";
       KIT_TOKEN_PLANNER = variables.KIT_TOKEN_PLANNER or "";

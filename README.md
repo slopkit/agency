@@ -82,9 +82,17 @@ conversation.
 A subscription hit is the one other path onto a session the relay did not create: it prompts the
 session already stored on the subscription row, which is the name the operator's own tools wrote when
 the subscription was made. When that session is gone the hit is logged and dropped, because the relay
-has no name of its own to recreate it with. A `KIT_SESSION_NAME` the tools never receive is inert in
-both directions: the subscription tools store no owner to prompt, and `session_stop` cannot tell the
-caller from its target.
+has no name of its own to recreate it with.
+
+Both entry points start a session with its `KIT_SESSION_NAME`, and the relay
+forwards the operator's PAT and the runtime pair from its own env. The Rig
+runtime UI opens a conversation directly and passes no create env, so the
+session gets the operator-kit layer secrets (its `GITLAB_TOKEN`, the model key)
+but not the three create-env extras. Such a session has no name to subscribe
+under and no runtime token to stop another session with. The tools say so rather
+than guessing an identity: the subscription tools return "no session name in
+env", and `session_stop` returns "runtime client not configured". Start those
+sessions through `operator-start` or an `@kit-operator` mention.
 
 A Flue session keeps the `initialData` of its create. The operator session outlives the mention that
 started it, so a mention prompt carries its own MR context (`operatorMentionPrompt`): project, title,
