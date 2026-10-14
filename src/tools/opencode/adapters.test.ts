@@ -36,9 +36,8 @@ describe("opencode adapters", () => {
     expect(adapters()).toEqual(expected);
   });
 
-  it("never declare session.stop (M4) or session.subscribe (M3)", () => {
+  it("never declare session.stop (M4)", () => {
     expect(adapters()).not.toContain("session-stop.ts");
-    expect(adapters()).not.toContain("session-subscribe.ts");
   });
 
   it("are all declared as layer tools on operator-kit", () => {

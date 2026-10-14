@@ -119,6 +119,8 @@ describe("operator acl", () => {
       "git.pushBranch",
       "spec.splitToPlans",
       "session.transcripts",
+      "session.subscribe",
+      "session.unsubscribe",
       "web.search",
       "memory.read",
       "memory.write",
@@ -127,12 +129,9 @@ describe("operator acl", () => {
     ]));
   });
 
-  it("keeps session.stop (M4) and session.subscribe (M3) out", () => {
+  it("keeps session.stop (M4) out", () => {
     expect(toolsAllowedForRole("operator")).not.toContain(
       "session.stop" as never,
-    );
-    expect(toolsAllowedForRole("operator")).not.toContain(
-      "session.subscribe" as never,
     );
   });
 

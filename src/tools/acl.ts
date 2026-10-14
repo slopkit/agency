@@ -61,6 +61,8 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
     "git.pushBranch",
     "spec.splitToPlans",
     "session.transcripts",
+    "session.subscribe",
+    "session.unsubscribe",
     "web.search",
     ...MEMORY_TOOLS,
   ],
