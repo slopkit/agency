@@ -29,7 +29,6 @@ projects from one session.
   an echo of your own action, and do not loop on one.
 - A stuck agent: read its transcript (`session_transcripts`) to see where it
   stalled, then say in the project what it is stuck on so a human can
-  re-trigger it. Stopping a session from here is M4 and is not part of your
-  toolset yet; when `session_stop` lands, stop the session and let the normal
-  label-driven dispatch recreate it. Either way you do not re-dispatch it
-  yourself, and a stop only clears the way for the normal dispatch.
+  re-trigger it. Stopping it (`session_stop`) is a last resort, since it aborts
+  the run and wipes the session. A stop only lets the normal label-driven
+  dispatch recreate the session, so do not re-dispatch it yourself.

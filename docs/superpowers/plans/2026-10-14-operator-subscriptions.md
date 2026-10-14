@@ -24,8 +24,14 @@ lands. Until then that project's hook carries no pipeline events, and a
 pipeline subscription there looks broken without being broken. The hook
 registration is a PUT, so re-running is an update, not a duplicate.
 
+**The session tools.** The loop turns on `session_subscribe` and
+`session_unsubscribe`. The operator also carries `session_transcripts` (read
+another session's Flue history, aggregates for a window with excerpts on
+request) and `session_stop` (delete a session to abort its run and wipe it).
+These reach the session as OpenCode adapters declared in
+`layers/operator-kit/default.nix`, one per tool in the `operator` row of
+`src/tools/acl.ts`, and the set is asserted in
+`src/tools/opencode/adapters.test.ts`.
+
 To the operator itself, this loop is its standing instructions, not this page:
 see `layers/operator-kit/AGENTS.md`, section `## Subscriptions`.
-
-The end-to-end case (a subscription hit prompting a live operator session)
-lands with the relay routing task; this page documents the contract only.
