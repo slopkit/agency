@@ -29,6 +29,7 @@ note’s agent when that differs from state.
 | `kit::docs` merge | Wipe only |
 | MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
 | MR reopen | Cold-start marker for the next wake |
+| Pipeline / matched MR (operator subscription) | Prompt the operator session that owns the matching subscription; never create one |
 
 If Rig is down, the acceptor returns 5xx so GitLab retries the webhook.
 
@@ -82,8 +83,13 @@ node --experimental-strip-types relay/server.ts
 Set `KIT_WEBHOOK_URL` to this instance’s `/hooks/gitlab` path. Provide the
 relay’s `KIT_WEBHOOK_TOKEN` (or the group `GITLAB_WEBHOOK_TOKEN`); `ensure-webhook`
 refuses to register a hook without it.
-`ensure-webhook` (CLI at setup, or first inbound webhook) registers Push / Issue / MR / Comment hooks.
+`ensure-webhook` (CLI at setup, or first inbound webhook) registers Push / Issue / MR / Comment /
+Pipeline hooks.
 A branch push walks `.slopkit/specs` and `.slopkit/plans` at that SHA and updates existing issues/MRs.
+
+Pipeline events only reach a project’s hook once `kit:ensure-webhook` has re-run there after this
+change; the registration is a PUT, so re-running updates the existing hook instead of duplicating
+it. Until then a pipeline subscription on that project looks broken without being broken.
 
 ## Health
 
