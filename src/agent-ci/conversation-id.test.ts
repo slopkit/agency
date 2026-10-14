@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  assertConversationId,
   flueConversationId,
   guardianConversationId,
+  operatorConversationId,
   stewardConversationId,
 } from "./conversation-id.ts";
 
@@ -84,5 +86,32 @@ describe("guardianConversationId", () => {
       "kit-cron-guardian-42-2026-10-04",
     );
     expect(() => guardianConversationId("42", "nope")).toThrow();
+  });
+});
+
+describe("operatorConversationId", () => {
+  it("prefixes the human-picked id", () => {
+    expect(operatorConversationId("x")).toBe("kit-operator-x");
+    expect(operatorConversationId("design-review")).toBe(
+      "kit-operator-design-review",
+    );
+  });
+
+  it("is stable for the same id (so a second prompt reuses the session)", () => {
+    expect(operatorConversationId("x")).toBe(operatorConversationId("x"));
+  });
+
+  it("accepts the relay's MR-derived key", () => {
+    expect(operatorConversationId("7-99")).toBe("kit-operator-7-99");
+  });
+
+  it("rejects empty, whitespace, and unsafe ids", () => {
+    for (const bad of ["", "   ", "a/b", "a b", "-lead", ":x"]) {
+      expect(() => operatorConversationId(bad)).toThrow(/operatorConversationId/);
+    }
+  });
+
+  it("trims a padded id", () => {
+    expect(assertConversationId("  x  ")).toBe("x");
   });
 });

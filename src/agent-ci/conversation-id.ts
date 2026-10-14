@@ -41,3 +41,28 @@ export function guardianConversationId(projectId: string, date: string): string 
   }
   return `kit-cron-guardian-${projectId}-${date}`;
 }
+
+/**
+ * One operator thread per human conversation; the human picks the id.
+ * `assertConversationId` is exported separately because the relay derives the
+ * id from a mentioning MR (`${mrIid}-${projectId}`) and must validate the same
+ * way before it names a session.
+ */
+export function operatorConversationId(id: string): string {
+  return `kit-operator-${assertConversationId(id)}`;
+}
+
+/**
+ * The id becomes a Rig session name segment (`agency-operator-<id>`) and
+ * travels in a query param, so keep it to a URL-safe allowlist: no `/`, `:`,
+ * or spaces.
+ */
+export function assertConversationId(id: string): string {
+  const trimmed = (id || "").trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed)) {
+    throw new Error(
+      `operatorConversationId: id must be non-empty and match [A-Za-z0-9._-] (got "${id}")`,
+    );
+  }
+  return trimmed;
+}
