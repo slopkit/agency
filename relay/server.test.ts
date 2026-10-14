@@ -140,16 +140,25 @@ function mockReqRes(
   });
   const state = { status: 0, body: "" };
   const res = {
+    headersSent: false,
     writeHead(status: number) {
+      // Mirror Node: a second writeHead after end() is a real error, not a
+      // silent no-op (a matched MR subscription acks in the subscription branch
+      // and must not ack again on the agent path).
+      if (res.headersSent) {
+        throw Object.assign(new Error("Cannot write headers after they are sent"),
+          { code: "ERR_HTTP_HEADERS_SENT" });
+      }
       state.status = status;
       return res;
     },
     end(chunk?: string) {
       state.body = chunk ?? "";
+      res.headersSent = true;
       resolveDone({ status: state.status, body: state.body });
       return res;
     },
-  } as unknown as ServerResponse;
+  } as unknown as ServerResponse & { headersSent: boolean };
 
   return { req, res, done };
 }
@@ -1670,5 +1679,241 @@ describe("makeTrigger", () => {
       payload: { message: "hi" },
     });
     expect(headers["x-kit-session-env"]).toBeUndefined();
+  });
+});
+
+describe("createRelayHandler — operator subscriptions", () => {
+  const project = { id: 42, default_branch: "main" };
+  const subscription = {
+    ownerSession: "agency-operator-chat1",
+    conversationId: "chat1",
+    projectId: "42",
+    object: "pipeline" as const,
+    createdAt: "2026-10-14T00:00:00Z",
+  };
+
+  function pipelineEvent(username?: string) {
+    return {
+      object_kind: "pipeline",
+      project,
+      ...(username ? { user: { username } } : {}),
+      object_attributes: {
+        id: 1234,
+        pipeline_id: 1234,
+        status: "failed",
+        ref: "main",
+        url: "https://gitlab.example/slopkit/g/pipelines/1234",
+      },
+    };
+  }
+
+  it("prompts the subscribed session on a matching pipeline", async () => {
+    const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
+    const { status, created } = await postHook(pipelineEvent("alice"), {
+      readSubscriptions: async () => [subscription],
+      promptOperator,
+    });
+    expect(status).toBe(204);
+    expect(created).toEqual([]);
+    expect(promptOperator).toHaveBeenCalledTimes(1);
+    const call = promptOperator.mock.calls[0]?.[0];
+    expect(call.session).toBe("agency-operator-chat1");
+    expect(call.prompt).toContain("pipeline #1234");
+    expect(call.prompt).toContain("failed");
+    expect(call.prompt).toContain("https://gitlab.example/slopkit/g/pipelines/1234");
+    expect(call.prompt).toContain("(42)");
+    expect(call.prompt).toContain("Ref: main");
+  });
+
+  it("does not prompt when no subscription matches", async () => {
+    const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
+    const { status } = await postHook(pipelineEvent("alice"), {
+      readSubscriptions: async () => [{ ...subscription, projectId: "99" }],
+      promptOperator,
+    });
+    expect(status).toBe(204);
+    expect(promptOperator).not.toHaveBeenCalled();
+  });
+
+  it("skips with a log and no create when the session is absent", async () => {
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args) => {
+      logs.push(args.map(String).join(" "));
+    });
+    try {
+      const { status, created, getByName } = await postHook(pipelineEvent("alice"), {
+        readSubscriptions: async () => [subscription],
+      });
+      expect(status).toBe(204);
+      expect(created).toEqual([]);
+      expect(getByName).toEqual(["agency-operator-chat1"]);
+      expect(logs.join("\n")).toContain(
+        "subscription skipped session=agency-operator-chat1 (not created)",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("never prompts for a bot actor", async () => {
+    const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
+    const { status } = await postHook(pipelineEvent("kit-operator"), {
+      readSubscriptions: async () => [subscription],
+      promptOperator,
+    });
+    expect(status).toBe(204);
+    expect(promptOperator).not.toHaveBeenCalled();
+  });
+
+  it("never prompts for GitLab's access-token bot user", async () => {
+    // The actor a relay-API-driven push actually re-delivers as: the trailing
+    // token hash defeats the bare `group_\d+_bot` form.
+    const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
+    const { status } = await postHook(
+      pipelineEvent("group_365_bot_1127881aa895c717af87862a9d5226c2"),
+      {
+        readSubscriptions: async () => [subscription],
+        promptOperator,
+      },
+    );
+    expect(status).toBe(204);
+    expect(promptOperator).not.toHaveBeenCalled();
+  });
+
+  it("prompts each matched session even when one prompt fails", async () => {
+    const promptOperator = vi.fn(async (opts: { session: string; prompt: string }) => {
+      if (opts.session === "agency-operator-bad") throw new Error("boom");
+      return true;
+    });
+    const { status } = await postHook(pipelineEvent("alice"), {
+      readSubscriptions: async () => [
+        { ...subscription, ownerSession: "agency-operator-bad" },
+        { ...subscription, ownerSession: "agency-operator-chat1" },
+      ],
+      promptOperator,
+    });
+    expect(status).toBe(204);
+    expect(promptOperator).toHaveBeenCalledTimes(2);
+  });
+
+  it("prompts for a human actor (the guard is the actor, not the kind)", async () => {
+    const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
+    await postHook(pipelineEvent("alice"), {
+      readSubscriptions: async () => [subscription],
+      promptOperator,
+    });
+    expect(promptOperator).toHaveBeenCalledTimes(1);
+  });
+
+  it("rides the MR dispatch for a subscribed merge_request update", async () => {
+    const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
+    const { status, created, triggered } = await postHook(
+      {
+        object_kind: "merge_request",
+        project,
+        user: { username: "alice" },
+        object_attributes: {
+          action: "update",
+          id: 3001,
+          iid: 12,
+          target_branch: "main",
+          labels: [{ title: "kit::task" }, { title: "status::ready" }],
+          url: "https://gitlab.example/g/p/-/merge_requests/12",
+        },
+        changes: {
+          labels: {
+            previous: [{ title: "status::draft" }],
+            current: [
+              { title: "kit::task" },
+              { title: "status::ready" },
+            ],
+          },
+        },
+      },
+      {
+        readSubscriptions: async () => [{ ...subscription, object: "mr" }],
+        promptOperator,
+      },
+    );
+    expect(status).toBe(204);
+    // One operator prompt, and the MR path still dispatches one session.
+    expect(promptOperator).toHaveBeenCalledTimes(1);
+    expect(created).toEqual([]);
+    expect(triggered.map((t) => t.sessionName)).toEqual(["agency-42-12-developer"]);
+    expect(String(triggered[0]?.payload.message)).toContain("Subscribed event:");
+    expect(String(triggered[0]?.payload.message)).toContain("MR !12");
+    // The operator's own prompt carries the facts, not (unknown) placeholders.
+    const opPrompt = promptOperator.mock.calls[0]?.[0].prompt ?? "";
+    expect(opPrompt).toContain("MR !12");
+    expect(opPrompt).toContain("update");
+    expect(opPrompt).toContain("Ref: main");
+    expect(opPrompt).not.toContain("Ref: (unknown)");
+  });
+
+  it("prompts the operator on a subscribed merge without touching the mechanical dispatch", async () => {
+    // The human asked for a merge to still produce a line. It does, as the
+    // operator's own prompt; the wipe/documenter dispatch stays mechanical and
+    // does not carry a "decide whether to act" block.
+    const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
+    const { status, triggered } = await postHook(
+      {
+        object_kind: "merge_request",
+        project,
+        user: { username: "alice" },
+        object_attributes: {
+          action: "merge",
+          id: 3002,
+          iid: 13,
+          title: "task: demo",
+          labels: [{ title: "kit::task" }],
+        },
+      },
+      {
+        readSubscriptions: async () => [{ ...subscription, object: "mr" }],
+        promptOperator,
+      },
+    );
+    expect(status).toBe(204);
+    expect(promptOperator).toHaveBeenCalledTimes(1);
+    expect(promptOperator.mock.calls[0]?.[0].prompt).toContain("MR !13");
+    // Existing merge path: wipe then documenter, unchanged and un-enriched.
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-13-documenter",
+    ]);
+    const docTrigger = triggered.find((t) =>
+      t.sessionName?.endsWith("documenter")
+    );
+    expect(String(docTrigger?.payload.message)).not.toContain(
+      "Subscribed event:",
+    );
+  });
+
+  it("does not prepend the subscription block to a scaffolder split prompt", async () => {
+    const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
+    const { triggered } = await postHook(
+      {
+        object_kind: "merge_request",
+        project,
+        user: { username: "alice" },
+        object_attributes: {
+          action: "merge",
+          id: 3003,
+          iid: 14,
+          title: "spec: thing",
+          labels: [{ title: "kit::spec" }],
+        },
+      },
+      {
+        readSubscriptions: async () => [{ ...subscription, object: "mr" }],
+        promptOperator,
+      },
+    );
+    expect(promptOperator).toHaveBeenCalledTimes(1);
+    const split = triggered.find((t) =>
+      t.sessionName?.endsWith("scaffolder")
+    );
+    // A scripted instruction must not open with "decide whether to act".
+    expect(String(split?.payload.message)).not.toContain("Subscribed event:");
+    expect(String(split?.payload.message)).toContain("spec_split_to_plans");
   });
 });
