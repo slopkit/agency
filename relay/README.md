@@ -80,18 +80,32 @@ compact "activity" rendering can read them without re-deriving the wake.
 
 `DispatchDeps.notifyFailure` posts one MR note naming the role and the reason
 when a reply-expecting wake cannot be delivered. Two paths can fail for one wake
-— the dispatch throw and the background create-ready timeout — so the note is
-gated **at most once per wake** by a `projectId:mrIid:role:mode:reason` key, and
-wakes that owe the MR nothing (`mode=split` / `epic-split` / `document`, a wipe,
-a steward or operator mention) never post one.
+(the dispatch throw and the background create-ready timeout), so the note is
+gated **at most once per wake** by a `projectId:mrIid:role:mode:reason` key.
 
-What is **not** covered, and why: "the runtime accepted the wake but produced no
-visible reply" is not observable from the relay. `RuntimeApi` reads and mutates
-sessions only (`getByName` / `list` / `create` / `prompt` / `delete` / `trigger`)
-— there is no stream, transcript, or message read — so the definition here is the
-narrowed one: *the dispatch failed, or the session never became ready*. Detecting
-an accepted-but-silent wake needs a server-side stream read, which belongs to the
-transcript projection, not the relay.
+Which wakes expect a reply (`shouldNotifyMissingReply`, `src/relay/wake-delivery.ts`):
+
+| Wake | `wakeExpectsReply` | Failure note |
+|------|--------------------|--------------|
+| Human note, `status::*` transition, MR opened (`mode=agent`) | true | yes |
+| `kit::spec` / `kit::epic` merge (`mode=split` / `epic-split`) | false | no, the MR is already merged and this wake opens other MRs |
+| Documenter run (`mode=document`) | false | no, it replies on the MR the merge came from, not the merged one |
+| MR close / `kit::docs` merge (wipe) | false | no, a wipe never prompts |
+| Steward / operator mention | false | no, those are conversation-scoped |
+
+What is **not** covered yet: "the runtime accepted the wake but produced no
+visible reply" is not observable from the relay today. `RuntimeApi` reads and
+mutates sessions only (`getByName` / `list` / `create` / `prompt` / `delete` /
+`trigger`), with no stream, transcript, or message read, so the note above fires
+only when the dispatch failed or the session never became ready.
+
+The human decided on 2026-10-14 that this is not the end state: the relay should
+detect an accepted-but-silent wake server-side, by reading the Flue stream and
+batches (`agents/<role>/<instanceId>`, the join
+`src/tools/core/session-transcripts.ts` already owns) and posting when the
+preflight window closes with no `assistant_text_delta` for the wake's
+conversation. Share that join rather than copying it. The status of that work is
+in `.slopkit/plans/tasks/relay-wake-visible-chat-turn/plan.md`, step 5.
 
 ## Dashboard
 

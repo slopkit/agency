@@ -36,6 +36,18 @@ dispatched payload; that value is the origin marker, not a new scheme to invent.
    which payload key becomes a `kind: 'user'` turn and whether a trigger can carry one at all.
    Write the answer in the MR body, with the rig revision you read. Nothing below is valid until
    this is answered.
+
+   **Answered 2026-10-14** against the pinned rig (flake.lock kit rev `8e8d34f8`, runtime
+   `0.4.141`): the prompt key is `message`, and the turn shape is not a payload key at all. The
+   `agency` layer's `layers/agency/prompts/work.md` is `{{{payload.message}}}` and the route
+   deep-merges the whole payload into the session context. The warm Flue session then posts
+   `{ prompt, context }` to `agent.dispatch()`, whose bare-string message is shorthand for
+   `{ kind: 'user' }`; that writes a canonical `user_message` record projected as
+   `{ purpose: 'user', display: 'visible' }`, the primary chat lane. So the relay needs no new
+   payload key to become chat, which is why the shipped change is the markers plus the tests that
+   pin them, not a wire-shape change. Read the pinned tree before trusting this: `layers/` in this
+   repo does not carry `agent/default.nix`, so the pre-cutover `prompts/work.md` path the original
+   step named may not be the one the runtime renders.
 2. **Deliver a chat-shaped message for every dispatched wake** in `mrPayload` (`relay/dispatch.ts`),
    covering note, label-update, merge-time dispatch, and document modes. No wake may rely on Flue's
    signal classification to appear.
