@@ -319,11 +319,14 @@ steward-review:
     - when: never
 
 # Manual: create/update kit-* users, avatars, group membership, PAT CI vars.
+# Needs the group access token (admin-capable), same as the other maintenance
+# jobs: the user/group-management API calls this script makes are not available
+# to a plain project token.
 kit:ensure-identities:
   extends: .test_node
   stage: maintenance
   variables:
-    GITLAB_TOKEN: $GITLAB_TOKEN
+    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
     KIT_IDENTITIES_GROUP: slopkit
   script:
