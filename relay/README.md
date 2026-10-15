@@ -35,6 +35,130 @@ If Rig is down, the acceptor returns 5xx so GitLab retries the webhook.
 
 Without the acceptor, MR comments and label-only status changes never wake agents.
 
+## Wakes and the chat lane
+
+Every wake the relay dispatches is delivered as a **chat-shaped turn** in the
+Rig UI's primary chat lane — a human note, a `status::*` transition, a merge-time
+split, a documenter run. No wake waits on Flue's signal classification to
+appear, and none of them is hidden.
+
+The rendering path (read from the pinned `slopkit/rig`) is:
+
+1. `makeTrigger` POSTs the payload to
+   `/v1/agents/<agent>/webhooks/gitlab-agency/work`, with `x-gitlab-event: work`.
+2. The runtime's trigger route renders `triggers/prompts/<name>.md` (the agency
+   layer's `prompts/work.md` = `{{{payload.message}}}`) for the turn **prompt**,
+   and deep-merges the entire payload into the session context
+   (`context_overrides_from_payload` → `context.json`).
+3. The warm Flue session service posts `{ prompt, context }` to
+   `@flue/runtime`'s `agent.dispatch()`. `dispatch()` writes a durable
+   **`user_message`** record, which Flue projects as
+   `{ role: "user", purpose: "user", display: "visible" }` — the primary chat
+   lane — and renders it as a `user_message_chunk`.
+
+The prompt **key** is `message`; the *shape* (user turn, not signal) is chosen by
+`agent.dispatch()`, not by a payload key. A payload key the runtime ignored would
+be a silent no-op, which is why `relay/dispatch.test.ts` and
+`relay/server.test.ts` pin the delivered payload per mode.
+
+### Origin and expectation
+
+Two payload fields say what a wake is, so a presenter or projection never has to
+guess from the prompt text:
+
+| Field | Meaning |
+|--------|---------|
+| `wakeOrigin` | Who sent it — mirrors the `mode` on the wire (`agent`, `split`, `epic-split`, `document`); `agent` is the default |
+| `wakeExpectsReply` | Whether this wake owes the MR a visible reply |
+
+Origin and expectation are different axes: a human note and a documenter run are
+both dispatched wakes, but only the note replies on that MR. Split / epic-split
+and document fan-outs point at other MRs, and the wipe never prompts at all.
+Both fields ride the payload → `context.json`, so a lane that wants the old
+compact "activity" rendering can read them without re-deriving the wake.
+
+### How a presenter tells the two apart
+
+`src/relay/turn-lane.ts` is the one place that decision lives (`turnLane`,
+`formatTurnLine`), so the next presenter does not re-derive it from the prompt
+text: a human note is chat, a `split` / `epic-split` / `document` wake is
+**activity** — visible, labelled with its origin, but not pretending to be
+somebody's question.
+
+There is **no production CLI presenter in this repo** to hook: `flue run` appears
+only in `README.md` and old design docs, and `flue-agent-server` hands its stream
+to `@flue/runtime`'s own projector. That is why the rule ships as a tested helper
+instead of a patch to a presenter that does not exist.
+
+### Origin in the transcript projection
+
+The steward's `session_transcripts` digest reports each turn's origin, so a
+mechanical wake no longer reads as a person asking a question. The marker is
+durable and not text-derived: Flue namespaces a turn's input entry by its
+delivery kind (`submissionEntryId(kind, id)`), so a relay wake arrives as
+`entry_dispatch_<submissionId>` and a turn typed into the runtime UI as
+`entry_direct_<submissionId>`. The excerpt query joins a turn's assistant rows to
+its input entry on `submissionId` and reports `human` / `wake`.
+
+- An excerpt from a matching turn renders as `assistant_text_delta: hi [origin: wake]`.
+- A stream written before the marker existed (or whose input row was pruned)
+  reports `unknown` and renders exactly as it did before — the `LEFT JOIN` keeps
+  the excerpt, and absence never hides it.
+
+### When a wake goes silent
+
+A wake that expects a visible reply leaves **exactly one** MR note naming the
+role and the reason. Three things can leave it silent, and all three post:
+
+1. **The dispatch failed** — `triggerWork` threw, or the create/prompt path
+   threw (`Dispatch to <role> failed: <reason>`).
+2. **The session never became ready** — the background create-ready timeout
+   fires while the session is still `creating`.
+3. **The runtime accepted the wake and the conversation stayed silent** — the
+   detector below.
+
+Two of those can run for one wake (the throw path and the background timeout),
+so the note is gated **at most once per wake** — never at most once per
+`(MR, role, mode, reason)`. The key is
+`projectId:mrIid:role:mode:reason:<wake discriminator>`, where the discriminator
+is the note id when the wake came from one, else the dispatch timestamp it was
+stamped with. Without that last component the first silent wake on an MR would
+suppress every later one, since `reason` is a small fixed set.
+
+Which wakes expect a reply (`shouldNotifyMissingReply`, `src/relay/wake-delivery.ts`):
+
+| Wake | `wakeExpectsReply` | Failure note |
+|------|--------------------|--------------|
+| Human note, `status::*` transition, MR opened (`mode=agent`) | true | yes |
+| `kit::spec` / `kit::epic` merge (`mode=split` / `epic-split`) | false | no, the MR is already merged and this wake opens other MRs |
+| Documenter run (`mode=document`) | false | no, it replies on the MR the merge came from, not the merged one |
+| MR close / `kit::docs` merge (wipe) | false | no, a wipe never prompts |
+| Steward / operator mention | false | no, those are conversation-scoped |
+
+#### The silent-wake detector
+
+The relay's `RuntimeApi` speaks Rig sessions only (`getByName` / `list` /
+`create` / `prompt` / `delete` / `trigger`) — it cannot see that a wake it
+handed to the runtime produced nothing. So after a successful trigger the relay
+watches the conversation's durable Flue stream through `DispatchDeps.transcripts`
+and posts the note if no `assistant_text_delta` arrives.
+
+- **Where.** `agents/<role>/<conversationId>` — the path Flue's `agentStreamPath`
+  writes, and the same join `src/tools/core/session-transcripts.ts` owns
+  (`countTextDeltas`, shared, not copied).
+- **Window.** `SILENT_WAKE_WINDOW_MS` (120s), polled every 5s. Long enough for a
+  cold session's first model call to start streaming, short enough that the note
+  lands while the MR is still being worked.
+- **Scope.** Only reply-expecting wakes: a split / epic-split / document wake,
+  a wipe, and the conversation-scoped mentions are never checked.
+- **Failure is not silence.** A stream read that fails (no DSN, query error)
+  returns `null` and the check stands down. Only a `0` delta count — a stream
+  that exists and stayed empty — posts a note. `FLUE_DATABASE_URL` must be set
+  on the relay for the detector to run at all; unset turns it off rather than
+  fabricating a note.
+- **At most once.** The check shares the failure-note key, so a wake whose
+  dispatch already posted cannot post a second note.
+
 ## Dashboard
 
 | Path | Purpose |

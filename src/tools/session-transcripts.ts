@@ -10,12 +10,17 @@ import type { ToolContext } from "./types.ts";
 
 export {
   collectTranscriptSummary,
+  countTextDeltas,
+  formatExcerpt,
+  streamPathForConversation,
+  turnOriginFrom,
 } from "./core/session-transcripts.ts";
 export type {
   QueryFn,
   TranscriptOpts,
   TranscriptSession,
   TranscriptSummary,
+  TurnOrigin,
 } from "./core/session-transcripts.ts";
 
 export function createSessionTranscriptsTool(ctx: ToolContext) {

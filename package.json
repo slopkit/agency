@@ -51,6 +51,8 @@
     "./gitlab/client.ts": "./src/gitlab/client.ts",
     "./memory/core.ts": "./src/memory/core.ts",
     "./roles.ts": "./src/roles.ts",
+    "./relay/turn-lane.ts": "./src/relay/turn-lane.ts",
+    "./relay/wake-delivery.ts": "./src/relay/wake-delivery.ts",
     "./agent-ci/conversation-id.ts": "./src/agent-ci/conversation-id.ts",
     "./runtime/session.ts": "./src/runtime/session.ts",
     "./runtime/session-control.ts": "./src/runtime/session-control.ts",

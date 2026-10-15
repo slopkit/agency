@@ -25,6 +25,10 @@
       # hook (ensure-webhook / defaultEnsureWebhook). The relay fails closed
       # when this is unset.
       KIT_WEBHOOK_TOKEN = variables.KIT_WEBHOOK_TOKEN or "";
+      # Flue Postgres DSN (group CI var). The silent-wake detector reads the
+      # durable stream through it; unset turns the detector off rather than
+      # fabricating a note.
+      FLUE_DATABASE_URL = variables.FLUE_DATABASE_URL or "";
       # Per-role PATs. The relay forwards the matching one as the session's
       # `GITLAB_TOKEN` (steward on create via stewardCreateEnv, every other role
       # in the trigger request's session env). They live here, not on the Rig

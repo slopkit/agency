@@ -25,8 +25,10 @@ import { runPushSync } from "../src/sync/run-push.ts";
 import {
   dispatchAgentWork,
   resolveCloneFromEnv,
+  transcriptReaderFromEnv,
   type DispatchDeps,
   type RuntimeApi,
+  type TranscriptReader,
   type TriggerInput,
   type TriggerResult,
 } from "./dispatch.ts";
@@ -74,6 +76,12 @@ export type RelayDeps = {
     role?: string;
   }) => Promise<void>;
   notifyFailure?: DispatchDeps["notifyFailure"];
+  /** Durable stream read for the silent-wake detector (SPEC Item 1, option a). */
+  transcripts?: TranscriptReader;
+  /** Silence window override for the detector (tests). */
+  silentWakeWindowMs?: number;
+  /** Sleep override for the detector's poll loop (tests). */
+  sleep?: DispatchDeps["sleep"];
   findMergedMrByCommit?: (opts: {
     projectId: string;
     sha: string;
@@ -613,6 +621,9 @@ async function dispatchDocumenterForDirectPush(opts: {
     resolveClone: opts.deps.resolveClone ??
       ((work) => resolveCloneFromEnv(work, opts.env)),
     consumeColdStart: opts.deps.consumeColdStart,
+    ...(opts.deps.transcripts
+      ? { transcripts: opts.deps.transcripts }
+      : {}),
   };
   console.log(
     `relay: push → documenter project=${opts.projectId} ` +
@@ -1002,6 +1013,7 @@ export function createRelayHandler(
       const client = resolveClient(env, deps);
       const postMrNote = deps.postMrNote ??
         ((opts) => defaultPostRelayNote(opts, env));
+      const transcripts = deps.transcripts ?? transcriptReaderFromEnv(env);
       const dispatchDeps: DispatchDeps | null = client
         ? {
           client,
@@ -1010,6 +1022,11 @@ export function createRelayHandler(
           resolveClone: deps.resolveClone ??
             ((work) => resolveCloneFromEnv(work, env)),
           consumeColdStart: deps.consumeColdStart,
+          ...(transcripts ? { transcripts } : {}),
+          ...(deps.silentWakeWindowMs !== undefined
+            ? { silentWakeWindowMs: deps.silentWakeWindowMs }
+            : {}),
+          ...(deps.sleep ? { sleep: deps.sleep } : {}),
           notifyFailure: deps.notifyFailure ??
             ((opts) =>
               postMrNote({

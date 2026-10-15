@@ -64,17 +64,140 @@ const SUBMISSIONS_SQL = `
   GROUP BY session_key, status
 `;
 
+/**
+ * Excerpt rows for one stream path, with the origin of the turn they belong to.
+ *
+ * Origin rides on the **input entry** for a turn, not on its assistant rows: a
+ * relay wake is delivered by `agent.dispatch()` and Flue namespaces that entry
+ * `entry_dispatch_<submissionId>`, while a message typed into the runtime UI is
+ * `entry_direct_<submissionId>` (both from `submissionEntryId(kind, id)`, and
+ * every canonical record carries the `submissionId` it belongs to). So the
+ * origin is a lookup on the turn's own input row, not a guess from prompt text.
+ *
+ * `LEFT JOIN` on purpose: a turn whose input predates this query (or whose rows
+ * were pruned) keeps its excerpt and reports `NULL` origin, which the caller
+ * renders as human/unknown. Absence must never hide an excerpt.
+ *
+ * Known gap, deliberate: a delivery that *joins* an in-flight turn diverges —
+ * `buildSubmissionInputRecord` stamps the input record with the **joined
+ * delivery's** `submissionId`, while the assistant rows carry the active host
+ * submission's. That turn's assistant rows therefore find no input entry and
+ * report `unknown`. `unknown` is tolerated by the contract (it means "not
+ * provable from this stream"), and chasing the join chain would mean reading
+ * Flue's `joining`/`joined` claims, which is more coupling than the digest is
+ * worth. If the steward's digest shows `unknown` for turns that are visibly
+ * machinery, this is why.
+ */
 const EXCERPTS_SQL = `
   SELECT b.path, r->>'type' AS type,
-         coalesce(r->>'delta', r->>'content', r->>'output') AS body
+         coalesce(r->>'delta', r->>'content', r->>'output') AS body,
+         origin.origin
   FROM flue_conversation_stream_batches b
   CROSS JOIN LATERAL jsonb_array_elements(b.data::jsonb) r
+  LEFT JOIN LATERAL (
+    SELECT CASE
+             WHEN i->>'type' <> 'user_message' THEN NULL
+             WHEN i->>'messageId' LIKE 'entry_dispatch_%' THEN 'wake'
+             WHEN i->>'messageId' LIKE 'entry_direct_%' THEN 'human'
+             ELSE NULL
+           END AS origin
+    FROM flue_conversation_stream_batches ib
+    CROSS JOIN LATERAL jsonb_array_elements(ib.data::jsonb) i
+    WHERE ib.path = b.path
+      AND i->>'type' = 'user_message'
+      AND i->>'submissionId' = r->>'submissionId'
+      AND ib.data NOT LIKE '%\\u0000%'
+    LIMIT 1
+  ) origin ON true
   WHERE b.path = $1
     AND r->>'type' IN ('assistant_text_delta', 'tool_outcome')
     AND b.data NOT LIKE '%\\u0000%'
   ORDER BY b.seq DESC
   LIMIT 40
 `;
+
+/**
+ * The origin of a turn, as `session_transcripts` reports it. `unknown` is the
+ * honest answer for a turn whose input row is absent (old streams, pruned
+ * rows): the digest must not claim a machine wake it cannot prove.
+ */
+export type TurnOrigin = "human" | "wake" | "unknown";
+
+export function turnOriginFrom(value: unknown): TurnOrigin {
+  return value === "human" || value === "wake" ? value : "unknown";
+}
+
+/**
+ * One excerpt line. `unknown` is rendered plainly (the pre-origin shape) so a
+ * stream written before the marker existed reads exactly as it did before.
+ */
+export function formatExcerpt(
+  type: string,
+  body: string,
+  origin: TurnOrigin,
+): string {
+  const suffix = origin === "unknown" ? "" : ` [origin: ${origin}]`;
+  return `${type}: ${body}${suffix}`;
+}
+
+/**
+ * Did the wake's conversation emit an assistant text delta after the dispatch?
+ *
+ * The relay needs one boolean from the same join this module owns — "the
+ * runtime was handed this wake and the conversation produced nothing visible" —
+ * so the SQL lives here and is shared rather than copied. Scope is the
+ * conversation's stream path (`agents/<role>/<conversationId>`, the path Flue's
+ * `agentStreamPath` writes) and the window starts at the wake's dispatch time.
+ *
+ * There is no timestamp column on `flue_conversation_stream_batches`: every
+ * canonical record carries its own ISO-8601 `timestamp` inside the `data`
+ * array, which is what this reads. The cast is guarded per row, so one
+ * malformed record cannot raise for the whole conversation (which the caller
+ * would read as a detector failure and stand down on).
+ *
+ * Returns the number of matching deltas: 0 means the conversation stayed silent
+ * for the window, so the caller posts the failure note. A stream the runtime
+ * never created has no rows, which is the same answer for the caller's purpose.
+ */
+const TEXT_DELTA_SQL = `
+  SELECT count(*) AS deltas
+  FROM flue_conversation_stream_batches b
+  CROSS JOIN LATERAL jsonb_array_elements(b.data::jsonb) r
+  WHERE b.path = $1
+    AND r->>'type' = 'assistant_text_delta'
+    AND b.data NOT LIKE '%\\u0000%'
+    AND r->>'timestamp' ~ '^\\d{4}-\\d{2}-\\d{2}T'
+    AND (r->>'timestamp')::timestamptz >= $2::timestamptz
+`;
+
+/** The stream path a Flue conversation id writes to (`agents/<role>/<id>`). */
+export function streamPathForConversation(
+  agentName: string,
+  conversationId: string,
+): string {
+  return `agents/${agentName}/${conversationId}`;
+}
+
+/**
+ * Count assistant text deltas for one conversation at or after `sinceIso`.
+ *
+ * Best-effort: a query failure returns `null` so the caller can tell "no
+ * database" from "the conversation is silent" and never posts a note on a
+ * detector error.
+ */
+export async function countTextDeltas(
+  query: QueryFn,
+  path: string,
+  sinceIso: string,
+): Promise<number | null> {
+  try {
+    const result = await query(TEXT_DELTA_SQL, [path, sinceIso]);
+    const row = result.rows[0];
+    return row ? Number(row.deltas ?? 0) : 0;
+  } catch {
+    return null;
+  }
+}
 
 function streamPathFromSessionKey(key: string): string {
   try {
@@ -146,7 +269,11 @@ export async function collectTranscriptSummary(
     for (const entry of sessions) {
       const ex = await query(EXCERPTS_SQL, [entry.path]);
       entry.excerpts = ex.rows.map((r) =>
-        `${String(r.type)}: ${String(r.body ?? "").slice(0, 500)}`
+        formatExcerpt(
+          String(r.type),
+          String(r.body ?? "").slice(0, 500),
+          turnOriginFrom(r.origin),
+        )
       );
     }
   }

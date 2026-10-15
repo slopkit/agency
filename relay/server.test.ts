@@ -1004,7 +1004,9 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(listCalls).toBe(1);
   });
 
-  it("posts a documenter failure note when create/prompt fails", async () => {
+  it("does not post a failure note for a document-mode wake", async () => {
+    // `mode=document` replies on the source MR, not the merged one, so a failed
+    // default-branch dispatch leaves the merged MR silent by design.
     const postMrNote = vi.fn(async () => undefined);
     const mock = mockRuntimeClient();
     mock.client.trigger = async () => {
@@ -1053,12 +1055,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     const result = await done;
     await handlerPromise;
     expect(result.status).toBe(204);
-    expect(postMrNote).toHaveBeenCalledWith({
-      projectId: "42",
-      mrIid: 21,
-      role: "documenter",
-      body: "Dispatch to documenter failed: Flue service ready timeout",
-    });
+    expect(postMrNote).not.toHaveBeenCalled();
   });
 
   it("posts a role-named failure note when an agent dispatch fails", async () => {
@@ -1125,6 +1122,79 @@ describe("createRelayHandler — Rig dispatch", () => {
       mrIid: 22,
       role: "planner",
       body: "Dispatch to planner failed: Rig 502",
+    });
+  });
+
+  it("posts the failure note when an accepted wake stays silent", async () => {
+    // SPEC Item 1 option (a) end to end: the trigger succeeds, and the note
+    // comes from the durable stream read, not from a thrown dispatch.
+    const postMrNote = vi.fn(async () => undefined);
+    const mock = mockRuntimeClient();
+    const textDeltasSince = vi.fn(async () => 0);
+    const handler = createRelayHandler(
+      {
+        GITLAB_TOKEN: "test-token",
+        GITLAB_HOST: "gitlab.example",
+        RIG_RUNTIME_URL: "https://rig.example",
+        RIG_RUNTIME_TOKEN: "rig-token",
+        KIT_WEBHOOK_TOKEN: "test-token",
+      },
+      {
+        client: mock.client,
+        transcripts: { textDeltasSince },
+        silentWakeWindowMs: 0,
+        sleep: async () => {},
+        preflight: async (work) => ({
+          skip: false,
+          message: work.message,
+          priorSuccessAt: null,
+        }),
+        resolveClone: async () => ({
+          cloneUrl: "https://gitlab.example/g/p.git",
+          branch: "main",
+        }),
+        postMrNote,
+      },
+    );
+    const { req, res, done } = mockReqRes(
+      {
+        object_kind: "merge_request",
+        project,
+        object_attributes: {
+          action: "update",
+          id: 2013,
+          iid: 23,
+          labels: [
+            { title: "kit::task" },
+            { title: "status::draft" },
+          ],
+        },
+        changes: {
+          labels: {
+            previous: [{ title: "kit::task" }],
+            current: [
+              { title: "kit::task" },
+              { title: "status::draft" },
+            ],
+          },
+        },
+      },
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "test-token" },
+    );
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(204);
+    // The check is scheduled; let the microtask queue drain it.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(textDeltasSince).toHaveBeenCalled();
+    expect(postMrNote).toHaveBeenCalledWith({
+      projectId: "42",
+      mrIid: 23,
+      role: "planner",
+      body: "Dispatch to planner failed: no visible reply within 0s (conversation kit-mr-2013-planner)",
     });
   });
 

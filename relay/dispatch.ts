@@ -4,10 +4,17 @@ import {
   operatorConversationId,
   stewardConversationId,
 } from "../src/agent-ci/conversation-id.ts";
+import { Pool } from "pg";
+import { countTextDeltas, streamPathForConversation, type QueryFn } from "../src/tools/core/session-transcripts.ts";
 import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { resolveJobClone } from "../src/relay/clone.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import {
+  isConversationRole,
+  shouldNotifyMissingReply,
+  wakeMarker,
+} from "../src/relay/wake-delivery.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import { memoryGroupFromEnv } from "../src/memory/gitlab-api.ts";
 import {
@@ -60,6 +67,23 @@ export type RuntimeApi = {
   prompt: (session: RuntimeSession, prompt: string) => Promise<unknown>;
   delete: (id: string) => Promise<void>;
   trigger: (input: TriggerInput) => Promise<TriggerResult>;
+};
+
+/**
+ * Read-only view of a conversation's durable Flue stream.
+ *
+ * The relay's `RuntimeApi` speaks Rig sessions only, so "the runtime took the
+ * wake and produced nothing visible" is not answerable from it. This seam is
+ * that answer: `textDeltasSince` counts assistant text deltas for the wake's
+ * conversation at or after the dispatch, and returns `null` when the read
+ * itself failed (no DSN, query error) so a detector outage never fabricates a
+ * silent-wake note.
+ */
+export type TranscriptReader = {
+  textDeltasSince: (
+    streamPath: string,
+    sinceIso: string,
+  ) => Promise<number | null>;
 };
 
 const FAILED_STATUSES = new Set(["failed", "stopped", "suspended"]);
@@ -246,6 +270,7 @@ function mrEvent(work: AgentWork): Record<string, unknown> {
 function mrPayload(work: AgentWork, prompt: string): Record<string, unknown> {
   return {
     ...mrEvent(work),
+    ...wakeMarker(work),
     message: prompt,
     ...(work.noteId != null ? { noteId: work.noteId } : {}),
     ...(work.noteBody ? { noteBody: work.noteBody } : {}),
@@ -277,6 +302,17 @@ export type DispatchDeps = {
   now?: () => number;
   createReadyTimeoutMs?: number;
   createReadyIntervalMs?: number;
+  /**
+   * Durable stream read, so a wake the runtime accepted but left silent still
+   * posts its note (SPEC Item 1, option (a)). Absent means the detector is off:
+   * only a failed dispatch or an unready session posts.
+   */
+  transcripts?: TranscriptReader;
+  /**
+   * How long to watch the conversation for a visible reply before calling the
+   * wake silent. Defaults to `SILENT_WAKE_WINDOW_MS`.
+   */
+  silentWakeWindowMs?: number;
 };
 
 const CREATE_READY_TIMEOUT_MS = 90_000;
@@ -298,16 +334,199 @@ function relayLog(message: string): void {
 }
 
 /**
+ * Wake keys whose dispatch-failure note already went out.
+ *
+ * The throw path in `dispatchAgentWork` and the background create-timeout path
+ * in `recoverIfCreateFails` can both run for one wake (the create is accepted,
+ * then times out, then the caller's own path also fails). The plan requires at
+ * most one note per wake, so the first poster wins and the second stays silent.
+ * Module-lifetime is the right scope: the key is unique per wake
+ * (`projectId:mrIid:role:mode:reason`), so a later wake on the same MR is a
+ * different key and still gets its note.
+ */
+const notedFailureKeys = new Set<string>();
+
+/**
+ * The relay's shared Flue read pool, created on first use. `transcriptReaderFromEnv`
+ * runs on every webhook, so building a pool per call would leak connections on
+ * a busy hook; the reader closes over this instead.
+ */
+let relayPool: Pool | undefined;
+
+/** Test helper: forget which wakes already posted a failure note. */
+export function resetFailureNotes(): void {
+  notedFailureKeys.clear();
+}
+
+/**
+ * A per-wake discriminator, so "at most once per wake" means the wake, not the
+ * `(MR, role, mode, reason)` tuple it happens to share with its neighbours.
+ *
+ * `reason` is a small fixed set (`human_note`, `label_update`, …), so keying on
+ * it alone would let the first silent wake on an MR suppress every later one —
+ * the exact bug this note class exists to report.
+ *
+ * Candidates in order: the note id (a human note is one wake per note), the
+ * dispatch timestamp the caller stamps, then the commit sha. Two wakes that
+ * genuinely share all of those are the same wake as far as the relay can tell.
+ */
+function wakeDiscriminator(work: AgentWork, dispatchedAt?: string): string {
+  if (work.noteId != null) return `note-${work.noteId}`;
+  if (dispatchedAt) return `at-${dispatchedAt}`;
+  if (work.commitSha) return `sha-${work.commitSha}`;
+  return "wake";
+}
+
+/**
+ * Failure-note key for one **wake**, not one `(MR, role, mode, reason)`.
+ *
+ * The throw path and the background silence check must agree for the same wake
+ * (the plan's at-most-once), and must not collide across wakes. Both call sites
+ * pass the same discriminator: the note id when there is one, else the dispatch
+ * timestamp computed before the dispatch.
+ */
+function failureNoteKey(work: AgentWork, dispatchedAt?: string): string {
+  return [
+    work.projectId,
+    work.mrIid,
+    work.role,
+    work.mode ?? "agent",
+    work.reason,
+    wakeDiscriminator(work, dispatchedAt),
+  ].join(":");
+}
+
+/**
+ * How long the relay watches a conversation for a visible reply before calling
+ * the wake silent. Long enough that a normal turn has started streaming (the
+ * Flue client flush is 1s, and a cold session's first model call dominates the
+ * window), short enough that a silent wake still lands the note while the MR is
+ * being worked. The plan requires the window be named on the MR.
+ */
+const SILENT_WAKE_WINDOW_MS = 120_000;
+const SILENT_WAKE_POLL_MS = 5_000;
+
+/**
+ * The Flue conversation a dispatched wake writes into.
+ *
+ * The warm session service derives it from `context.conversationId`, falling
+ * back to the Rig session id; `mrEvent` and the mention contexts always set it,
+ * so the fallback only matters for a payload built elsewhere. The stream path
+ * Flue uses is `agents/<agentName>/<conversationId>` — the agent's `agentName`
+ * (`developer`), not its image name (`agency-developer`).
+ */
+export function wakeConversationId(work: AgentWork): string {
+  return flueConversationId({
+    mrId: work.mrId,
+    role: work.role,
+    mode: work.mode,
+    commitSha: work.commitSha,
+  });
+}
+
+/** The durable stream path a wake's conversation writes to. */
+export function wakeStreamPath(work: AgentWork): string {
+  return streamPathForConversation(work.role, wakeConversationId(work));
+}
+
+/**
+ * Post the note when the runtime accepted a wake and the conversation stayed
+ * silent past the window (SPEC Item 1, option (a)).
+ *
+ * The reader returns `null` on a failed read, and `null` is deliberately *not*
+ * silence: a detector outage must never produce a note. A `0` count is silence.
+ * The check shares `notedFailureKeys`, so a wake that already posted (its
+ * dispatch threw) cannot also post here.
+ */
+async function notifyIfWakeStaysSilent(
+  work: AgentWork,
+  deps: DispatchDeps,
+  dispatchedAt: string,
+): Promise<void> {
+  const transcripts = deps.transcripts;
+  const notify = deps.notifyFailure;
+  if (!transcripts || !notify) return;
+  if (!shouldNotifyMissingReply(work)) return;
+  const key = failureNoteKey(work, dispatchedAt);
+  if (notedFailureKeys.has(key)) return;
+  const path = wakeStreamPath(work);
+  const windowMs = deps.silentWakeWindowMs ?? SILENT_WAKE_WINDOW_MS;
+  const sleep = deps.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = deps.now ?? Date.now;
+  const deadline = now() + windowMs;
+  for (;;) {
+    const deltas = await transcripts.textDeltasSince(path, dispatchedAt);
+    if (deltas === null) {
+      relayLog(
+        `silent-wake check skipped (stream read failed) path=${path}`,
+      );
+      return;
+    }
+    if (deltas > 0) {
+      relayLog(`wake visible path=${path} deltas=${deltas}`);
+      return;
+    }
+    if (now() >= deadline) {
+      relayLog(
+        `wake silent path=${path} windowMs=${windowMs} → note`,
+      );
+      await notifyDispatchFailure(
+        work,
+        deps,
+        `no visible reply within ${Math.round(windowMs / 1000)}s ` +
+          `(conversation ${wakeConversationId(work)})`,
+        dispatchedAt,
+      );
+      return;
+    }
+    await sleep(Math.min(SILENT_WAKE_POLL_MS, Math.max(0, deadline - now())));
+  }
+}
+
+/**
+ * Run the silence check in the background. Failures are logged, never thrown:
+ * a detector problem must not fail a dispatch that succeeded.
+ */
+function scheduleSilenceCheck(
+  work: AgentWork,
+  deps: DispatchDeps,
+  dispatchedAt: string,
+): void {
+  if (!deps.transcripts || !deps.notifyFailure) return;
+  const schedule = deps.scheduleRecover ?? ((task) => {
+    void task();
+  });
+  schedule(() =>
+    notifyIfWakeStaysSilent(work, deps, dispatchedAt).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(
+        `relay: silent-wake check failed role=${work.role} mr=!${work.mrIid}: ${message}`,
+      );
+    })
+  );
+}
+
+/**
  * Note on the MR when a dispatch cannot be delivered. Best-effort: a note
- * failure must not replace the real error.
+ * failure must not replace the real error. At most once per **wake** (see
+ * `failureNoteKey`), and never for a wake that owes the MR nothing (split /
+ * epic-split / document / wipe).
  */
 async function notifyDispatchFailure(
   work: AgentWork,
   deps: DispatchDeps,
   detail: string,
+  dispatchedAt?: string,
 ): Promise<void> {
   const notify = deps.notifyFailure;
-  if (!notify) return;
+  if (!notify || !shouldNotifyMissingReply(work)) return;
+  const key = failureNoteKey(work, dispatchedAt);
+  if (notedFailureKeys.has(key)) {
+    relayLog(`dispatch failure note skipped (already sent) key=${key}`);
+    return;
+  }
+  notedFailureKeys.add(key);
   try {
     await notify({
       projectId: work.projectId,
@@ -354,6 +573,7 @@ async function createStewardSession(
     role: "steward",
     date: steward.date,
     mode: "mention",
+    ...wakeMarker(work),
     mentionProjectId: work.projectId,
     ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
     mrIid: work.mrIid,
@@ -428,6 +648,7 @@ async function createOperatorSession(
     conversationId: operatorConversationId(key),
     role: "operator",
     mode: "mention",
+    ...wakeMarker(work),
     mentionProjectId: work.projectId,
     ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
     mrIid: work.mrIid,
@@ -663,7 +884,7 @@ export async function dispatchAgentWork(
   // (That latch is about dispatch loops; `resolve-roles.ts`'s "never
   // label-driven" is a separate rule about how the role is resolved.)
   if (
-    preflight && work.role !== "steward" && work.role !== "operator" &&
+    preflight && !isConversationRole(work.role) &&
     work.mode !== "split" &&
     work.mode !== "epic-split"
   ) {
@@ -692,7 +913,7 @@ export async function dispatchAgentWork(
     relayLog(
       `dispatch preflight bypassed mode=${work.mode} role=${work.role}`,
     );
-  } else if (work.role === "steward" || work.role === "operator") {
+  } else if (isConversationRole(work.role)) {
     relayLog(
       `dispatch preflight bypassed role=${work.role} ` +
         `(conversation-scoped; a re-mention must not latch)`,
@@ -712,6 +933,10 @@ export async function dispatchAgentWork(
     ].join("\n");
   }
 
+  // Stamped once per wake, before the dispatch attempt: it seeds the silence
+  // window *and* the failure-note key, so the throw path and the detector agree
+  // on which wake they are talking about (and two wakes on one MR differ).
+  const dispatchedAt = new Date(deps.now?.() ?? Date.now()).toISOString();
   try {
     // The steward needs create-time env (role PAT + brave key) that a trigger
     // cannot set, so it stays on the create/prompt API path.
@@ -922,12 +1147,51 @@ export async function dispatchAgentWork(
       sessionName: triggered.id,
       ok: true,
     });
+    // Watch the conversation for the visible reply: a wake the runtime took and
+    // left silent posts its note (option (a)). Scheduled, not awaited — the
+    // webhook must not hold the connection for the window.
+    scheduleSilenceCheck(work, deps, dispatchedAt);
     return triggered;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await notifyDispatchFailure(work, deps, message);
+    await notifyDispatchFailure(work, deps, message, dispatchedAt);
     throw error;
   }
+}
+
+/**
+ * A `TranscriptReader` backed by the Flue Postgres DSN the group already ships
+ * (`FLUE_DATABASE_URL`). One pool for the process: reads are small counts on an
+ * indexed path, and creating a pool per wake would leak connections on a busy
+ * webhook.
+ *
+ * Returns `undefined` when no DSN is configured — the detector is then simply
+ * off, and only a failed dispatch or an unready session posts a note.
+ */
+export function transcriptReaderFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  queryFn?: QueryFn,
+): TranscriptReader | undefined {
+  if (queryFn) {
+    return {
+      textDeltasSince: (path, sinceIso) =>
+        countTextDeltas(queryFn, path, sinceIso),
+    };
+  }
+  const dsn = (env.FLUE_DATABASE_URL || env.DATABASE_URL || "").trim();
+  if (!dsn) return undefined;
+  const pool = () => {
+    relayPool ??= new Pool({ connectionString: dsn, max: 2 });
+    return relayPool;
+  };
+  return {
+    textDeltasSince: (path, sinceIso) =>
+      countTextDeltas(
+        (sql, params) => pool().query(sql, params as never[]),
+        path,
+        sinceIso,
+      ),
+  };
 }
 
 /** Default clone resolver using RELAY_GITLAB_TOKEN / GITLAB_TOKEN. */
