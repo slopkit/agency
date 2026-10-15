@@ -72,6 +72,29 @@ prompts named Rig sessions. Flue runs inside those sessions.
 | Guardian | Daily per enrolled project: align the protector layout (legacy root `protector.stack.nix`/`protector.expect.nix` → `.protector/`, regenerate with `protector sync`), then rank the `.protector/expect.nix` backlog, open + merge one `kit::spec` MR (refactor-only, `kit::protector`); at `deploy-approved` verify the fix resolves the violation and merge, else request changes. |
 | Operator | Chat session that orchestrates many repositories: reads any enrolled project, opens MRs, watches subscribed MRs/pipelines, reads other agents' transcripts, stops a stuck agent. **Not label-dispatched** — no `kit/status` set maps to it; it is reached by `@kit-operator` mention only, or by starting a conversation in the Rig runtime UI (`operator:start` is the scripting wrapper). One conversation-scoped session `agency-operator-<conversationId>` per conversation — never `agency-<projectId>-<iid>-operator` — whose workdir is a single `slopkit/chat-stack` clone the operator clones other projects into on demand. OpenCode is its work service (no Flue agent module); its tools arrive through the shared core + OpenCode adapters, not `createToolsForRole`. |
 
+### The operator's conversation control
+
+Two tools are specific to the operator, declared as adapters on `layers/operator-kit`
+alongside its other tools. `session_transcripts` reads other agents' Flue session
+history out of Postgres — per-session aggregates over a bounded window, with
+excerpts on request — so the operator can say where a session stalled instead of
+guessing. `session_stop` aborts a run and wipes the session by deleting it through
+the Rig runtime API; the supervisor exposes no separate stop route.
+
+**Stop does not restart anything.** After the delete, the session comes back
+through the normal label-driven relay dispatch on the next event, or from a fresh
+operator prompt. The tool never re-dispatches and never writes a `status::`
+label: its authority is the runtime token, not a state-machine edge. That is why
+stopping a stuck agent is safe to try.
+
+**Two refusals, both returned as errors rather than thrown.** The operator never
+stops its own conversation session (`agency-operator-*`), matched against its
+`KIT_SESSION_NAME` and against the operator name prefix. And a stop must name one
+unambiguous session: zero matches and multiple matches both stop nothing. When
+the session has no `RIG_RUNTIME_URL`/`RIG_RUNTIME_TOKEN` pair, the tool answers
+`runtime client not configured` rather than throwing. The full contract lives in
+`README.md` § Session control.
+
 **Steward schedule:** the daily maintenance schedule runs the `steward-review` job alongside
 `cleanup-projects`. Both run on the agentix runner (`nix` + `k8s`) and are gated by
 `KIT_RUN_MAINTENANCE=1` on that schedule. The steward identity is `kit-steward`, a group Reporter
