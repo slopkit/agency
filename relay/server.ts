@@ -24,6 +24,7 @@ import type { Subscription } from "../src/subscriptions/types.ts";
 import { runPushSync } from "../src/sync/run-push.ts";
 import {
   dispatchAgentWork,
+  isResumableStatus,
   resolveCloneFromEnv,
   type DispatchDeps,
   type RuntimeApi,
@@ -392,6 +393,7 @@ function resolveClient(
     list: () => client.list(),
     create: (input) => client.create(input as unknown as CreateSessionInput),
     prompt: (session, prompt) => client.prompt(session, prompt),
+    resume: (id) => client.resume(id),
     delete: (id) => client.delete(id),
     trigger,
   };
@@ -490,6 +492,11 @@ async function defaultReadSubscriptions(
  * Prompt the operator session by name. Returns `false` when the session was
  * never created — a pipeline event has no conversation id, so the relay must
  * never invent one (`agency-operator-<conversationId>` is the contract).
+ *
+ * A parked session (`stopped` / `suspended` / `archived`) is resumed on its
+ * existing home first, so a subscription hit keeps the operator's context
+ * instead of failing the prompt. `failed` is terminal: the prompt is attempted
+ * as-is and its error surfaces to the caller.
  */
 async function defaultPromptOperator(
   opts: { session: string; prompt: string },
@@ -501,12 +508,19 @@ async function defaultPromptOperator(
     console.error(`relay: subscription skipped (${MISSING_RUNTIME})`);
     return false;
   }
-  const existing = await client.getByName(opts.session);
+  let existing = await client.getByName(opts.session);
   if (!existing) {
     console.log(
       `relay: subscription skipped session=${opts.session} (not created)`,
     );
     return false;
+  }
+  if (isResumableStatus(existing.status)) {
+    console.log(
+      `relay: subscription resume session=${opts.session} id=${existing.id} ` +
+        `status=${existing.status}`,
+    );
+    existing = await client.resume(existing.id);
   }
   await client.prompt(existing, opts.prompt);
   return true;

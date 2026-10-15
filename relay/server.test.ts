@@ -38,6 +38,7 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
   prompted: Array<{ id: string; prompt: string }>;
   triggered: Array<import("./dispatch.ts").TriggerInput>;
   deleted: string[];
+  resumed: string[];
   getByName: string[];
   listCalls: number;
   order: string[];
@@ -49,6 +50,7 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
   const prompted: Array<{ id: string; prompt: string }> = [];
   const triggered: Array<import("./dispatch.ts").TriggerInput> = [];
   const deleted: string[] = [];
+  const resumed: string[] = [];
   const getByName: string[] = [];
   const order: string[] = [];
   const counters = { listCalls: 0 };
@@ -80,6 +82,15 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
       prompted.push({ id: s.id, prompt });
       order.push("prompt");
     },
+    async resume(id: string) {
+      resumed.push(id);
+      order.push("resume");
+      const found = [...byName.values()].find((s) => s.id === id);
+      if (!found) throw new Error(`resume ${id}: not found`);
+      const next = { ...found, status: "idle" };
+      if (next.name) byName.set(next.name, next);
+      return next;
+    },
     async trigger(input: import("./dispatch.ts").TriggerInput) {
       triggered.push(input);
       order.push("trigger");
@@ -100,6 +111,7 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
     prompted,
     triggered,
     deleted,
+    resumed,
     getByName,
     order,
     get listCalls() {
@@ -170,6 +182,7 @@ type HookResult = {
   prompted: Array<{ id: string; prompt: string }>;
   triggered: TriggerInput[];
   deleted: string[];
+  resumed: string[];
   getByName: string[];
   listCalls: number;
   order: string[];
@@ -1753,6 +1766,25 @@ describe("createRelayHandler — operator subscriptions", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("resumes a stopped session before prompting it", async () => {
+    const existing = session({
+      id: "sess-op",
+      name: "agency-operator-chat1",
+      agent: "agency-operator",
+      status: "stopped",
+    });
+    const { status, resumed, prompted } = await postHook(
+      pipelineEvent("alice"),
+      { readSubscriptions: async () => [subscription] },
+      undefined,
+      [existing],
+    );
+    expect(status).toBe(204);
+    expect(resumed).toEqual(["sess-op"]);
+    expect(prompted).toHaveLength(1);
+    expect(prompted[0]?.id).toBe("sess-op");
   });
 
   it("never prompts for a bot actor", async () => {

@@ -56,6 +56,7 @@ function mockClient(existing: RuntimeSession[] = []): {
   prompted: Array<{ id: string; prompt: string }>;
   triggered: Array<import("./dispatch.ts").TriggerInput>;
   deleted: string[];
+  resumed: string[];
   listCalls: number;
 } {
   const byName = new Map(
@@ -66,6 +67,7 @@ function mockClient(existing: RuntimeSession[] = []): {
   const prompted: Array<{ id: string; prompt: string }> = [];
   const triggered: Array<import("./dispatch.ts").TriggerInput> = [];
   const deleted: string[] = [];
+  const resumed: string[] = [];
   const counters = { listCalls: 0 };
 
   const client = {
@@ -91,6 +93,14 @@ function mockClient(existing: RuntimeSession[] = []): {
     async prompt(s: RuntimeSession, prompt: string) {
       prompted.push({ id: s.id, prompt });
     },
+    async resume(id: string) {
+      resumed.push(id);
+      const found = [...byName.values()].find((s) => s.id === id);
+      if (!found) throw new Error(`resume ${id}: not found`);
+      const next = { ...found, status: "idle" };
+      if (next.name) byName.set(next.name, next);
+      return next;
+    },
     async trigger(input: import("./dispatch.ts").TriggerInput) {
       triggered.push(input);
       return { ok: true, status: 202, session: input.sessionName };
@@ -110,6 +120,7 @@ function mockClient(existing: RuntimeSession[] = []): {
     prompted,
     triggered,
     deleted,
+    resumed,
     get listCalls() {
       return counters.listCalls;
     },
@@ -617,6 +628,25 @@ describe("dispatchAgentWork", () => {
     expect(b.created[0]?.name).toBe("agency-operator-47-102");
   });
 
+  it("resumes a stopped operator session and keeps its context", async () => {
+    const existing = session({
+      id: "sess-op",
+      name: "agency-operator-47-102",
+      agent: "repo.slopkit.dev/agency-operator:latest",
+      status: "stopped",
+    });
+    const mock = mockClient([existing]);
+    const result = await dispatchAgentWork(operatorWork, {
+      client: mock.client,
+    });
+    expect(result).toEqual({ id: "sess-op", action: "prompt" });
+    expect(mock.resumed).toEqual(["sess-op"]);
+    expect(mock.prompted).toHaveLength(1);
+    expect(mock.prompted[0]?.id).toBe("sess-op");
+    expect(mock.created).toEqual([]);
+    expect(mock.deleted).toEqual([]);
+  });
+
   it("gives another MR another operator conversation", async () => {
     const mock = mockClient();
     await dispatchAgentWork(
@@ -804,6 +834,11 @@ describe("dispatchAgentWork", () => {
         return next;
       },
       async prompt() {},
+      async resume(id) {
+        const found = [...byName.values()].find((s) => s.id === id);
+        if (!found) throw new Error(`resume ${id}: not found`);
+        return { ...found, status: "idle" };
+      },
       async trigger(input) {
         return { ok: true, status: 202, session: input.sessionName };
       },
@@ -888,6 +923,11 @@ describe("dispatchAgentWork", () => {
           return next;
         },
         async prompt() {},
+        async resume(id) {
+        const found = [...byName.values()].find((s) => s.id === id);
+        if (!found) throw new Error(`resume ${id}: not found`);
+        return { ...found, status: "idle" };
+      },
         async trigger(input) {
           return { ok: true, status: 202, session: input.sessionName };
         },
@@ -945,6 +985,11 @@ describe("dispatchAgentWork", () => {
           return next;
         },
         async prompt() {},
+        async resume(id) {
+        const found = [...byName.values()].find((s) => s.id === id);
+        if (!found) throw new Error(`resume ${id}: not found`);
+        return { ...found, status: "idle" };
+      },
         async trigger(input) {
           return { ok: true, status: 202, session: input.sessionName };
         },
@@ -1005,6 +1050,11 @@ describe("dispatchAgentWork", () => {
           return next;
         },
         async prompt() {},
+        async resume(id) {
+        const found = [...byName.values()].find((s) => s.id === id);
+        if (!found) throw new Error(`resume ${id}: not found`);
+        return { ...found, status: "idle" };
+      },
         async trigger(input) {
           return { ok: true, status: 202, session: input.sessionName };
         },
