@@ -117,8 +117,12 @@ role and the reason. Three things can leave it silent, and all three post:
    detector below.
 
 Two of those can run for one wake (the throw path and the background timeout),
-so the note is gated **at most once per wake** by a
-`projectId:mrIid:role:mode:reason` key.
+so the note is gated **at most once per wake** — never at most once per
+`(MR, role, mode, reason)`. The key is
+`projectId:mrIid:role:mode:reason:<wake discriminator>`, where the discriminator
+is the note id when the wake came from one, else the dispatch timestamp it was
+stamped with. Without that last component the first silent wake on an MR would
+suppress every later one, since `reason` is a small fixed set.
 
 Which wakes expect a reply (`shouldNotifyMissingReply`, `src/relay/wake-delivery.ts`):
 

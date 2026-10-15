@@ -77,6 +77,16 @@ const SUBMISSIONS_SQL = `
  * `LEFT JOIN` on purpose: a turn whose input predates this query (or whose rows
  * were pruned) keeps its excerpt and reports `NULL` origin, which the caller
  * renders as human/unknown. Absence must never hide an excerpt.
+ *
+ * Known gap, deliberate: a delivery that *joins* an in-flight turn diverges —
+ * `buildSubmissionInputRecord` stamps the input record with the **joined
+ * delivery's** `submissionId`, while the assistant rows carry the active host
+ * submission's. That turn's assistant rows therefore find no input entry and
+ * report `unknown`. `unknown` is tolerated by the contract (it means "not
+ * provable from this stream"), and chasing the join chain would mean reading
+ * Flue's `joining`/`joined` claims, which is more coupling than the digest is
+ * worth. If the steward's digest shows `unknown` for turns that are visibly
+ * machinery, this is why.
  */
 const EXCERPTS_SQL = `
   SELECT b.path, r->>'type' AS type,

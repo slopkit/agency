@@ -358,13 +358,41 @@ export function resetFailureNotes(): void {
   notedFailureKeys.clear();
 }
 
-function failureNoteKey(work: AgentWork): string {
+/**
+ * A per-wake discriminator, so "at most once per wake" means the wake, not the
+ * `(MR, role, mode, reason)` tuple it happens to share with its neighbours.
+ *
+ * `reason` is a small fixed set (`human_note`, `label_update`, …), so keying on
+ * it alone would let the first silent wake on an MR suppress every later one —
+ * the exact bug this note class exists to report.
+ *
+ * Candidates in order: the note id (a human note is one wake per note), the
+ * dispatch timestamp the caller stamps, then the commit sha. Two wakes that
+ * genuinely share all of those are the same wake as far as the relay can tell.
+ */
+function wakeDiscriminator(work: AgentWork, dispatchedAt?: string): string {
+  if (work.noteId != null) return `note-${work.noteId}`;
+  if (dispatchedAt) return `at-${dispatchedAt}`;
+  if (work.commitSha) return `sha-${work.commitSha}`;
+  return "wake";
+}
+
+/**
+ * Failure-note key for one **wake**, not one `(MR, role, mode, reason)`.
+ *
+ * The throw path and the background silence check must agree for the same wake
+ * (the plan's at-most-once), and must not collide across wakes. Both call sites
+ * pass the same discriminator: the note id when there is one, else the dispatch
+ * timestamp computed before the dispatch.
+ */
+function failureNoteKey(work: AgentWork, dispatchedAt?: string): string {
   return [
     work.projectId,
     work.mrIid,
     work.role,
     work.mode ?? "agent",
     work.reason,
+    wakeDiscriminator(work, dispatchedAt),
   ].join(":");
 }
 
@@ -419,7 +447,7 @@ async function notifyIfWakeStaysSilent(
   const notify = deps.notifyFailure;
   if (!transcripts || !notify) return;
   if (!shouldNotifyMissingReply(work)) return;
-  const key = failureNoteKey(work);
+  const key = failureNoteKey(work, dispatchedAt);
   if (notedFailureKeys.has(key)) return;
   const path = wakeStreamPath(work);
   const windowMs = deps.silentWakeWindowMs ?? SILENT_WAKE_WINDOW_MS;
@@ -448,6 +476,7 @@ async function notifyIfWakeStaysSilent(
         deps,
         `no visible reply within ${Math.round(windowMs / 1000)}s ` +
           `(conversation ${wakeConversationId(work)})`,
+        dispatchedAt,
       );
       return;
     }
@@ -480,17 +509,19 @@ function scheduleSilenceCheck(
 
 /**
  * Note on the MR when a dispatch cannot be delivered. Best-effort: a note
- * failure must not replace the real error. At most once per wake, and never for
- * a wake that owes the MR nothing (split / epic-split / document / wipe).
+ * failure must not replace the real error. At most once per **wake** (see
+ * `failureNoteKey`), and never for a wake that owes the MR nothing (split /
+ * epic-split / document / wipe).
  */
 async function notifyDispatchFailure(
   work: AgentWork,
   deps: DispatchDeps,
   detail: string,
+  dispatchedAt?: string,
 ): Promise<void> {
   const notify = deps.notifyFailure;
   if (!notify || !shouldNotifyMissingReply(work)) return;
-  const key = failureNoteKey(work);
+  const key = failureNoteKey(work, dispatchedAt);
   if (notedFailureKeys.has(key)) {
     relayLog(`dispatch failure note skipped (already sent) key=${key}`);
     return;
@@ -902,6 +933,10 @@ export async function dispatchAgentWork(
     ].join("\n");
   }
 
+  // Stamped once per wake, before the dispatch attempt: it seeds the silence
+  // window *and* the failure-note key, so the throw path and the detector agree
+  // on which wake they are talking about (and two wakes on one MR differ).
+  const dispatchedAt = new Date(deps.now?.() ?? Date.now()).toISOString();
   try {
     // The steward needs create-time env (role PAT + brave key) that a trigger
     // cannot set, so it stays on the create/prompt API path.
@@ -1102,7 +1137,6 @@ export async function dispatchAgentWork(
       return { id: existing.id, action: "prompt" };
     }
 
-    const dispatchedAt = new Date(deps.now?.() ?? Date.now()).toISOString();
     const triggered = await triggerWork(work, prompt, deps);
     relayLog(
       `dispatch done action=trigger name=${triggered.id}`,
@@ -1120,7 +1154,7 @@ export async function dispatchAgentWork(
     return triggered;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await notifyDispatchFailure(work, deps, message);
+    await notifyDispatchFailure(work, deps, message, dispatchedAt);
     throw error;
   }
 }

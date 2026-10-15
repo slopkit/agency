@@ -935,19 +935,83 @@ describe("dispatchAgentWork", () => {
     });
   });
 
-  it("posts at most one failure note per wake", async () => {
-    // The dispatch throw path and the background create-ready timeout can both
-    // run for one wake; the note is the plan's at-most-once guard.
+  it("gives each distinct wake its own failure note", async () => {
+    // The reviewer's reproduction: two human notes on one MR, same role, same
+    // mode, same reason, both silent. The first must not suppress the second —
+    // `reason` is a fixed set, so a key without a per-wake discriminator would
+    // hide every later silent wake behind the first note.
     resetFailureNotes();
     const mock = mockClient();
     mock.client.trigger = async () => {
       throw new Error("Rig 502");
     };
     const notifyFailure = vi.fn(async () => undefined);
-    const deps = { client: mock.client, notifyFailure };
-    for (let round = 0; round < 2; round++) {
-      await expect(dispatchAgentWork(work, deps)).rejects.toThrow("Rig 502");
-    }
+    let clock = 1_000_000;
+    const deps = {
+      client: mock.client,
+      notifyFailure,
+      now: () => clock,
+    };
+    const noteA = { ...work, noteId: 9001 };
+    const noteB = { ...work, noteId: 9002 };
+    await expect(dispatchAgentWork(noteA, deps)).rejects.toThrow("Rig 502");
+    clock += 1_000;
+    await expect(dispatchAgentWork(noteB, deps)).rejects.toThrow("Rig 502");
+    expect(notifyFailure).toHaveBeenCalledTimes(2);
+  });
+
+  it("distinguishes two timestamped wakes with no note id", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    let clock = 1_000_000;
+    const deps = {
+      client: mock.client,
+      notifyFailure,
+      now: () => clock,
+    };
+    await expect(
+      dispatchAgentWork({ ...work, noteId: undefined }, deps),
+    ).rejects.toThrow("Rig 502");
+    clock += 1_000;
+    await expect(
+      dispatchAgentWork({ ...work, noteId: undefined }, deps),
+    ).rejects.toThrow("Rig 502");
+    expect(notifyFailure).toHaveBeenCalledTimes(2);
+  });
+
+  it("still posts at most one note for a single wake", async () => {
+    // The throw path and the background silence check share the wake's key: a
+    // wake whose dispatch already posted must not post again.
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    const deps = {
+      client: mock.client,
+      notifyFailure,
+      transcripts: { textDeltasSince: async () => 0 },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+    };
+    const scheduled: Promise<void>[] = [];
+    await expect(
+      dispatchAgentWork(
+        { ...work, noteId: 11 },
+        {
+          ...deps,
+          scheduleRecover: (task) => {
+            scheduled.push(task());
+          },
+        },
+      ),
+    ).rejects.toThrow("Rig 502");
+    await Promise.all(scheduled);
     expect(notifyFailure).toHaveBeenCalledTimes(1);
   });
 
