@@ -3,12 +3,63 @@ import {
   collectTranscriptSummary,
   createSessionTranscriptsTool,
 } from "./session-transcripts.ts";
+import {
+  countTextDeltas,
+  streamPathForConversation,
+} from "./core/session-transcripts.ts";
 
 const runOpts = {
   signal: new AbortController().signal,
   log: { info() {}, warn() {}, error() {} },
   toolCallId: "t1",
 };
+
+describe("countTextDeltas / streamPathForConversation", () => {
+  it("builds the stream path Flue writes for a conversation", () => {
+    expect(streamPathForConversation("developer", "kit-mr-1001-developer")).toBe(
+      "agents/developer/kit-mr-1001-developer",
+    );
+  });
+
+  it("counts the deltas the join returns", async () => {
+    const seen: Array<{ sql: string; params: unknown[] }> = [];
+    const query = async (sql: string, params: unknown[]) => {
+      seen.push({ sql, params });
+      return { rows: [{ deltas: "3" }] };
+    };
+    const count = await countTextDeltas(
+      query as never,
+      "agents/developer/kit-mr-1001-developer",
+      "2026-10-15T07:00:00.000Z",
+    );
+    expect(count).toBe(3);
+    expect(seen[0]?.params).toEqual([
+      "agents/developer/kit-mr-1001-developer",
+      "2026-10-15T07:00:00.000Z",
+    ]);
+    // Reads the record's own ISO timestamp: the batches table has no time column.
+    expect(seen[0]?.sql).toContain("assistant_text_delta");
+    expect(seen[0]?.sql).toContain("r->>'timestamp'");
+    // Guarded per row: one malformed record must not raise for the whole read.
+    expect(seen[0]?.sql).toContain("~ '^\\d{4}-\\d{2}-\\d{2}T'");
+  });
+
+  it("reads a zero count as silence, not an error", async () => {
+    const query = async () => ({ rows: [{ deltas: 0 }] });
+    expect(
+      await countTextDeltas(query as never, "agents/tester/p", "2026-01-01T00:00:00Z"),
+    ).toBe(0);
+  });
+
+  it("returns null (not silence) when the read fails", async () => {
+    const query = async () => {
+      throw new Error("no such table");
+    };
+    expect(
+      await countTextDeltas(query as never, "agents/tester/p", "2026-01-01T00:00:00Z"),
+    ).toBeNull();
+  });
+});
 
 describe("collectTranscriptSummary", () => {
   it("aggregates sessions and flattens errors", async () => {
@@ -324,6 +375,135 @@ describe("collectTranscriptSummary", () => {
       "tool_outcome: boom error",
       "assistant_text_delta: hi",
     ]);
+  });
+
+  it("reports the origin of a turn so a wake does not read as a person", async () => {
+    const query = async (sql: string) => {
+      if (sql.includes("flue_agent_submissions")) {
+        return {
+          rows: [{
+            session_key: 'agent-session:["developer","kit-mr-9-developer"]',
+            status: "success",
+            total: 1,
+            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
+          }],
+        };
+      }
+      if (sql.includes("flue_conversation_streams")) {
+        return {
+          rows: [{
+            path: "agents/developer/kit-mr-9-developer",
+            batches: 2,
+            tool_calls: 0,
+            tool_errors: 0,
+          }],
+        };
+      }
+      return {
+        rows: [
+          {
+            path: "agents/developer/kit-mr-9-developer",
+            type: "assistant_text_delta",
+            body: "on it",
+            origin: "human",
+          },
+          {
+            path: "agents/developer/kit-mr-9-developer",
+            type: "assistant_text_delta",
+            body: "wiping sessions",
+            origin: "wake",
+          },
+        ],
+      };
+    };
+    const out = await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: true,
+    });
+    expect(out.sessions[0].excerpts).toEqual([
+      "assistant_text_delta: on it [origin: human]",
+      "assistant_text_delta: wiping sessions [origin: wake]",
+    ]);
+  });
+
+  it("reports unknown (not an error) for a stream with no origin marker", async () => {
+    const query = async (sql: string) => {
+      if (sql.includes("flue_agent_submissions")) {
+        return {
+          rows: [{
+            session_key: 'agent-session:["developer","kit-mr-9-developer"]',
+            status: "success",
+            total: 1,
+            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
+          }],
+        };
+      }
+      if (sql.includes("flue_conversation_streams")) {
+        return {
+          rows: [{
+            path: "agents/developer/kit-mr-9-developer",
+            batches: 1,
+            tool_calls: 0,
+            tool_errors: 0,
+          }],
+        };
+      }
+      // Old batch: the LEFT JOIN finds no input entry, so `origin` is absent.
+      return {
+        rows: [{
+          path: "agents/developer/kit-mr-9-developer",
+          type: "tool_outcome",
+          body: "exit 1",
+        }],
+      };
+    };
+    const out = await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: true,
+    });
+    // No marker appended: the pre-origin excerpt shape is preserved exactly.
+    expect(out.sessions[0].excerpts).toEqual(["tool_outcome: exit 1"]);
+  });
+
+  it("joins origin on the turn's input entry, not on prompt text", async () => {
+    const calls: string[] = [];
+    const query = async (sql: string) => {
+      calls.push(sql);
+      if (sql.includes("flue_agent_submissions")) {
+        return {
+          rows: [{
+            session_key: 'agent-session:["developer","kit-mr-9-developer"]',
+            status: "success",
+            total: 1,
+            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
+          }],
+        };
+      }
+      if (sql.includes("flue_conversation_streams")) {
+        return {
+          rows: [{
+            path: "agents/developer/kit-mr-9-developer",
+            batches: 1,
+            tool_calls: 0,
+            tool_errors: 0,
+          }],
+        };
+      }
+      return { rows: [] };
+    };
+    await collectTranscriptSummary(query as never, {
+      sinceDays: 7,
+      maxSessions: 10,
+      includeExcerpts: true,
+    });
+    const excerptsSql = calls.find((sql) => sql.includes("AS body")) ?? "";
+    // The two Flue delivery kinds: `dispatch` is the relay, `direct` is the UI.
+    expect(excerptsSql).toContain("entry_dispatch_%");
+    expect(excerptsSql).toContain("entry_direct_%");
+    // Absence of an input row must not drop the excerpt.
+    expect(excerptsSql).toContain("LEFT JOIN LATERAL");
   });
 
   it("returns output-based excerpt bodies now that the arm is text", async () => {

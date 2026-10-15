@@ -983,6 +983,173 @@ describe("dispatchAgentWork", () => {
     expect(notifyFailure).not.toHaveBeenCalled();
   });
 
+  it("notes the MR when the runtime accepted the wake and stayed silent", async () => {
+    // SPEC Item 1, option (a): the dispatch succeeds, so the throw path never
+    // runs — the note comes from the durable stream read finding no delta.
+    resetFailureNotes();
+    const mock = mockClient();
+    const notifyFailure = vi.fn(async () => undefined);
+    const textDeltasSince = vi.fn(async () => 0);
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: { textDeltasSince },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    // The dispatch itself never throws; the check runs in the background.
+    await Promise.all(tasks);
+    expect(textDeltasSince).toHaveBeenCalledWith(
+      "agents/developer/kit-mr-1001-developer",
+      expect.any(String),
+    );
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+    expect(notifyFailure).toHaveBeenCalledWith({
+      projectId: "42",
+      mrIid: 3,
+      role: "developer",
+      message:
+        "Dispatch to developer failed: no visible reply within 0s " +
+        "(conversation kit-mr-1001-developer)",
+    });
+  });
+
+  it("does not note the MR when the wake produced a visible reply", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    const notifyFailure = vi.fn(async () => undefined);
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: { textDeltasSince: async () => 4 },
+      silentWakeWindowMs: 60_000,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(notifyFailure).not.toHaveBeenCalled();
+  });
+
+  it("does not note the MR when the stream read itself fails", async () => {
+    // A detector outage is not silence: null must never become a note.
+    resetFailureNotes();
+    const mock = mockClient();
+    const notifyFailure = vi.fn(async () => undefined);
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: { textDeltasSince: async () => null },
+      silentWakeWindowMs: 60_000,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(notifyFailure).not.toHaveBeenCalled();
+  });
+
+  it("waits out the window before calling a wake silent", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    const notifyFailure = vi.fn(async () => undefined);
+    let clock = 1_000_000;
+    const calls: number[] = [];
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: {
+        textDeltasSince: async () => {
+          calls.push(clock);
+          return 0;
+        },
+      },
+      silentWakeWindowMs: 3_000,
+      now: () => clock,
+      // Each poll advances the clock; the third crosses the deadline.
+      sleep: async () => {
+        clock += 1_000;
+      },
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(calls.length).toBeGreaterThan(1);
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not start the silence check without a reader", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    const notifyFailure = vi.fn(async () => undefined);
+    const scheduleRecover = vi.fn();
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      silentWakeWindowMs: 0,
+      scheduleRecover,
+    });
+    expect(scheduleRecover).not.toHaveBeenCalled();
+  });
+
+  it("does not check a wake that owes the MR nothing", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    const notifyFailure = vi.fn(async () => undefined);
+    const textDeltasSince = vi.fn(async () => 0);
+    const scheduleRecover = vi.fn((task: () => Promise<void>) => {
+      void task();
+    });
+    await dispatchAgentWork(
+      { ...work, role: "documenter", mode: "document" },
+      {
+        client: mock.client,
+        notifyFailure,
+        transcripts: { textDeltasSince },
+        silentWakeWindowMs: 0,
+        sleep: async () => {},
+        scheduleRecover,
+      },
+    );
+    expect(textDeltasSince).not.toHaveBeenCalled();
+    expect(notifyFailure).not.toHaveBeenCalled();
+  });
+
+  it("posts only one note when the dispatch also failed", async () => {
+    // The throw path wins: the silence check must not add a second note for the
+    // same wake.
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    const scheduleRecover = vi.fn((task: () => Promise<void>) => {
+      void task();
+    });
+    await expect(
+      dispatchAgentWork(work, {
+        client: mock.client,
+        notifyFailure,
+        transcripts: { textDeltasSince: async () => 0 },
+        silentWakeWindowMs: 0,
+        sleep: async () => {},
+        scheduleRecover,
+      }),
+    ).rejects.toThrow("Rig 502");
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the real error when the failure note itself fails", async () => {
     const mock = mockClient();
     mock.client.trigger = async () => {

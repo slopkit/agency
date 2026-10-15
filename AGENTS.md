@@ -90,8 +90,16 @@ transition, merge-time split, documenter run — as a *user turn*, so the Rig UI
 renders it; no wake relies on Flue's signal classification, which projects a dispatched signal as
 `display: 'diagnostic'` (an activity pane, not chat). The delivered payload also carries an origin
 marker (`wakeOrigin`, mirroring `mode`) and an expectation flag (`wakeExpectsReply`) so a presenter
-can render a machine wake as activity rather than as somebody's question. The live-subscription half
-(a wake the viewer never triggered needs a refresh) lives in `slopkit/rig`, not here.
+can render a machine wake as activity rather than as somebody's question: `src/relay/turn-lane.ts`
+holds that rule, and the steward's `session_transcripts` digest reports the same origin (Flue names
+a relay turn's input entry `entry_dispatch_…` and a UI turn's `entry_direct_…`). The live-subscription
+half (a wake the viewer never triggered needs a refresh) lives in `slopkit/rig`, not here.
+
+**A silent wake is not silence.** A reply-expecting wake that fails to dispatch, whose session never
+becomes ready, *or* that the runtime accepted but left without an `assistant_text_delta` within the
+silent-wake window (120s; the relay reads the conversation's durable stream via `FLUE_DATABASE_URL`)
+leaves exactly one MR note naming the role and the reason. A detector read failure stands down rather
+than posting — only a stream that exists and stayed empty counts as silent.
 
 **Staged split on merge:** `kit::spec` merge → scaffolder `split` (epics, or one task if tiny).
 `kit::epic` merge → scaffolder `epic-split` (tasks for that epic). Then planners/developers on the
