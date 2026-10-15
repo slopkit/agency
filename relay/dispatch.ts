@@ -65,6 +65,8 @@ export type RuntimeApi = {
   list: () => Promise<RuntimeSession[]>;
   create: (input: CreateSessionInputWithEnv) => Promise<RuntimeSession>;
   prompt: (session: RuntimeSession, prompt: string) => Promise<unknown>;
+  /** Wake a parked session (`idle` / `archived` / `stopped`) on its home. */
+  resume: (id: string) => Promise<RuntimeSession>;
   delete: (id: string) => Promise<void>;
   trigger: (input: TriggerInput) => Promise<TriggerResult>;
 };
@@ -96,6 +98,16 @@ import {
 } from "../src/runtime/session.ts";
 
 export { agencyOperatorSessionName, agencySessionName, agencySessionPrefix, agencyStewardSessionName };
+
+/**
+ * Statuses whose home survives and that the runtime can wake in place: the
+ * harness transcript is kept and the next turn continues the same conversation.
+ * `failed` is excluded — there is nothing to wake.
+ */
+export function isResumableStatus(status: string): boolean {
+  return status === "stopped" || status === "suspended" ||
+    status === "archived";
+}
 
 /**
  * The operator's chat-stack clone URL. The default literal lives once, in
@@ -612,8 +624,9 @@ async function createStewardSession(
         relayLog(
           `create raced name=${name} → prompt id=${existing.id} status=${existing.status}`,
         );
-        await deps.client.prompt(existing, prompt);
-        return existing;
+        const session = await resumeIfParked(work, existing, deps);
+        await deps.client.prompt(session, prompt);
+        return session;
       }
     }
     console.error(`relay: create failed name=${name}: ${message}`);
@@ -689,8 +702,9 @@ async function createOperatorSession(
         relayLog(
           `create raced name=${name} → prompt id=${existing.id} status=${existing.status}`,
         );
-        await deps.client.prompt(existing, prompt);
-        return existing;
+        const session = await resumeIfParked(work, existing, deps);
+        await deps.client.prompt(session, prompt);
+        return session;
       }
     }
     console.error(`relay: create failed name=${name}: ${message}`);
@@ -707,6 +721,34 @@ function createRoleSession(
   return work.role === "operator"
     ? createOperatorSession(work, prompt, deps)
     : createStewardSession(work, prompt, deps);
+}
+
+/**
+ * Wake a parked session (`stopped` / `suspended` / `archived`) on its existing
+ * home before a mention prompt. The harness transcript lives in that home, so
+ * resuming continues the same conversation; recreating the session would drop
+ * it. A resume failure is logged and the caller prompts the parked session
+ * anyway, so the original error is what surfaces.
+ */
+async function resumeIfParked(
+  work: AgentWork,
+  session: RuntimeSession,
+  deps: DispatchDeps,
+): Promise<RuntimeSession> {
+  if (!isResumableStatus(session.status)) return session;
+  relayLog(
+    `dispatch resume name=${session.name ?? session.id} id=${session.id} ` +
+      `status=${session.status} role=${work.role}`,
+  );
+  try {
+    return await deps.client.resume(session.id);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(
+      `relay: resume failed name=${session.name ?? session.id} id=${session.id}: ${message}`,
+    );
+    return session;
+  }
 }
 
 async function recoverIfCreateFails(
@@ -740,6 +782,24 @@ async function recoverIfCreateFails(
   const extra = "error" in session && typeof session.error === "string"
     ? ` error=${session.error}`
     : "";
+  // A parked session keeps its home: resume it rather than delete and recreate.
+  if (isResumableStatus(session.status)) {
+    relayLog(
+      `create recover resume name=${name} id=${session.id} ` +
+        `status=${session.status}${extra}`,
+    );
+    try {
+      const resumed = await deps.client.resume(session.id);
+      await deps.client.prompt(resumed, prompt);
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      relayLog(
+        `create recover resume failed name=${name} id=${session.id}: ${message}`,
+      );
+      // Fall through to recreate.
+    }
+  }
   relayLog(
     `create recover recreate name=${name} id=${session.id} ` +
       `status=${session.status}${extra}`,
@@ -982,21 +1042,24 @@ export async function dispatchAgentWork(
         }
         return { id: created.id, action: "create" };
       }
+      // Wake a parked session on its own home first, so a re-mention continues
+      // the same conversation instead of failing the prompt and recreating.
+      const session = await resumeIfParked(work, existing, deps);
       const mentionPrompt = stewardMentionPrompt(work, prompt);
       relayLog(
-        `dispatch steward mention prompt name=${name} id=${existing.id} ` +
+        `dispatch steward mention prompt name=${name} id=${session.id} ` +
           `mr=!${work.mrIid} ${promptMeta(mentionPrompt)}`,
       );
       try {
-        await deps.client.prompt(existing, mentionPrompt);
+        await deps.client.prompt(session, mentionPrompt);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (FAILED_STATUSES.has(existing.status)) {
+        if (FAILED_STATUSES.has(session.status)) {
           relayLog(
-            `dispatch recreate name=${name} prompt failed on ${existing.status} ` +
-              `id=${existing.id}: ${message}`,
+            `dispatch recreate name=${name} prompt failed on ${session.status} ` +
+              `id=${session.id}: ${message}`,
           );
-          await deps.client.delete(existing.id);
+          await deps.client.delete(session.id);
           const created = await createStewardSession(work, prompt, deps);
           relayLog(
             `dispatch done action=create name=${name} id=${created.id} ` +
@@ -1013,27 +1076,27 @@ export async function dispatchAgentWork(
           return { id: created.id, action: "create" };
         }
         console.error(
-          `relay: prompt failed name=${name} id=${existing.id}: ${message}`,
+          `relay: prompt failed name=${name} id=${session.id}: ${message}`,
         );
         obs.recordEvent({
           ...baseEvent,
           action: "prompt",
           sessionName: name,
-          sessionId: existing.id,
+          sessionId: session.id,
           detail: message,
           ok: false,
         });
         throw error;
       }
-      relayLog(`dispatch done action=prompt name=${name} id=${existing.id}`);
+      relayLog(`dispatch done action=prompt name=${name} id=${session.id}`);
       obs.recordEvent({
         ...baseEvent,
         action: "prompt",
         sessionName: name,
-        sessionId: existing.id,
+        sessionId: session.id,
         ok: true,
       });
-      return { id: existing.id, action: "prompt" };
+      return { id: session.id, action: "prompt" };
     }
 
     // The operator is conversation-scoped and needs create-time env, so it takes
@@ -1081,21 +1144,25 @@ export async function dispatchAgentWork(
         }
         return { id: created.id, action: "create" };
       }
+      // A parked operator session is woken on its home first. This is the fix
+      // for context loss: a stopped session resumes with its transcript, so the
+      // mention joins the existing conversation instead of a fresh one.
+      const session = await resumeIfParked(work, existing, deps);
       const mentionPrompt = operatorMentionPrompt(work, prompt);
       relayLog(
-        `dispatch operator mention prompt name=${name} id=${existing.id} ` +
+        `dispatch operator mention prompt name=${name} id=${session.id} ` +
           `mr=!${work.mrIid} ${promptMeta(mentionPrompt)}`,
       );
       try {
-        await deps.client.prompt(existing, mentionPrompt);
+        await deps.client.prompt(session, mentionPrompt);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (FAILED_STATUSES.has(existing.status)) {
+        if (FAILED_STATUSES.has(session.status)) {
           relayLog(
-            `dispatch recreate name=${name} prompt failed on ${existing.status} ` +
-              `id=${existing.id}: ${message}`,
+            `dispatch recreate name=${name} prompt failed on ${session.status} ` +
+              `id=${session.id}: ${message}`,
           );
-          await deps.client.delete(existing.id);
+          await deps.client.delete(session.id);
           const created = await createOperatorSession(work, prompt, deps);
           relayLog(
             `dispatch done action=create name=${name} id=${created.id} ` +
@@ -1112,29 +1179,29 @@ export async function dispatchAgentWork(
           return { id: created.id, action: "create" };
         }
         console.error(
-          `relay: prompt failed name=${name} id=${existing.id}: ${message}`,
+          `relay: prompt failed name=${name} id=${session.id}: ${message}`,
         );
         obs.recordEvent({
           ...baseEvent,
           action: "prompt",
           sessionName: name,
-          sessionId: existing.id,
+          sessionId: session.id,
           detail: message,
           ok: false,
         });
         throw error;
       }
       relayLog(
-        `dispatch done action=prompt name=${name} id=${existing.id} (operator)`,
+        `dispatch done action=prompt name=${name} id=${session.id} (operator)`,
       );
       obs.recordEvent({
         ...baseEvent,
         action: "prompt",
         sessionName: name,
-        sessionId: existing.id,
+        sessionId: session.id,
         ok: true,
       });
-      return { id: existing.id, action: "prompt" };
+      return { id: session.id, action: "prompt" };
     }
 
     const triggered = await triggerWork(work, prompt, deps);
