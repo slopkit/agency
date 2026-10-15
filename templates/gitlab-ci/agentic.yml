@@ -65,15 +65,22 @@ variables:
         fi
       } > "$NPM_USERCONFIG"
       export npm_config_userconfig="$NPM_USERCONFIG"
+      # `@slopkit/runtime-client` is a dependency of the agency git checkout.
+      # A fresh install hoists it to `node_modules/`, but when the restored
+      # cache already holds the same agency commit npm leaves its subtree
+      # untouched and never adds the dep — the guardian/steward/operator CLIs
+      # then fail to import it from `.kit-agency-run`. Name it in the same
+      # install so a stale cache cannot strand the daily jobs.
+      SDK="@slopkit/runtime-client@^0.4.2"
       if [ -f package.json ] && grep -q "\"$KIT_AGENCY_PKG\"" package.json 2>/dev/null && [ -f package-lock.json ]; then
         npm ci
-        npm install @flue/cli@2.0.3 --no-save
+        npm install @flue/cli@2.0.3 "$SDK" --no-save
       elif [ -n "${GITLAB_TOKEN:-}" ]; then
-        npm install "git+https://oauth2:${GITLAB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" @flue/cli@2.0.3 --no-save
+        npm install "git+https://oauth2:${GITLAB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" @flue/cli@2.0.3 "$SDK" --no-save
       elif [ -n "${CI_JOB_TOKEN:-}" ]; then
-        npm install "git+https://gitlab-ci-token:${CI_JOB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" @flue/cli@2.0.3 --no-save
+        npm install "git+https://gitlab-ci-token:${CI_JOB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" @flue/cli@2.0.3 "$SDK" --no-save
       else
-        npm install "$KIT_AGENCY_PKG@$[[ inputs.agency_version ]]" @flue/cli@2.0.3 --no-save
+        npm install "$KIT_AGENCY_PKG@$[[ inputs.agency_version ]]" @flue/cli@2.0.3 "$SDK" --no-save
       fi
       if [ -d node_modules/@slopkit/agency ]; then
         AGENCY_PKG="$PWD/node_modules/@slopkit/agency"
