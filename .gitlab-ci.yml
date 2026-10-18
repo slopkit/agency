@@ -250,6 +250,14 @@ deploy:
   needs:
     - job: test-node
       optional: true
+  # Gitaly and the registry intermittently answer 503 during an outage; the
+  # deploy (kubectl apply) is idempotent, so retry instead of failing main.
+  retry:
+    max: 2
+    when:
+      - script_failure
+      - runner_system_failure
+      - stuck_or_timeout_failure
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   environment:
@@ -262,6 +270,14 @@ deploy_review:
   needs:
     - job: test-node
       optional: true
+  # Gitaly and the registry intermittently answer 503 during an outage; the
+  # preview deploy is idempotent, so retry instead of failing the MR pipeline.
+  retry:
+    max: 2
+    when:
+      - script_failure
+      - runner_system_failure
+      - stuck_or_timeout_failure
   # Docs-only MRs (docs/, .slopkit/, *.md) do not stand up a review env.
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
