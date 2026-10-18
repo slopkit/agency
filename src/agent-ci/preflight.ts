@@ -1,5 +1,6 @@
 import { roleFromLabels } from "../agents/identities.ts";
 import { parseMrStatus } from "../gitlab/labels.ts";
+import { withRetry } from "../gitlab/retry.ts";
 
 /**
  * Preflight for agent runs — skip re-entry loops and build MR context
@@ -350,16 +351,26 @@ async function apiJson<T>(
   env: GitLabFetchEnv,
   path: string,
 ): Promise<T> {
-  const res = await fetch(`${env.apiUrl}${path}`, {
-    headers: {
-      "PRIVATE-TOKEN": env.token,
-      Accept: "application/json",
+  return await withRetry(
+    async () => {
+      const res = await fetch(`${env.apiUrl}${path}`, {
+        headers: {
+          "PRIVATE-TOKEN": env.token,
+          Accept: "application/json",
+        },
+      });
+      if (!res.ok) {
+        throw new Error(`GET ${path} → ${res.status}: ${await res.text()}`);
+      }
+      return await res.json() as T;
     },
-  });
-  if (!res.ok) {
-    throw new Error(`GET ${path} → ${res.status}: ${await res.text()}`);
-  }
-  return await res.json() as T;
+    {
+      attempts: 60,
+      baseDelayMs: 1_000,
+      maxDelayMs: 15_000,
+      maxElapsedMs: 10 * 60 * 1000,
+    },
+  );
 }
 
 export async function fetchMrLabelEventsWithUsers(

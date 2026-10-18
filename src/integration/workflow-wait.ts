@@ -91,12 +91,22 @@ export type PollUntilOpts = {
   timeoutMs: number;
   intervalMs: number;
   label: string;
-  onTick?: (elapsedMs: number) => void;
+  /**
+   * Errors for which wall time does not count toward the timeout. A GitLab
+   * outage should not eat the agent's work budget.
+   */
+  isTransient?: (error: unknown) => boolean;
+  /** Cap on excluded outage time; beyond this the timeout applies again. */
+  maxTransientMs?: number;
+  onTick?: (elapsedMs: number) => Promise<void> | void;
   onError?: (error: unknown, elapsedMs: number) => void;
   /** Called once, just before the deadline throw. Keep it I/O-free here. */
   onTimeout?: (elapsedMs: number) => Promise<void> | void;
   sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 };
+
+const DEFAULT_MAX_TRANSIENT_MS = 30 * 60 * 1000;
 
 export async function pollUntil<T>(
   probe: () => Promise<T | null | undefined>,
@@ -104,24 +114,46 @@ export async function pollUntil<T>(
 ): Promise<T> {
   const sleep = opts.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const start = Date.now();
+  const now = opts.now ?? Date.now;
+  const maxTransientMs = opts.maxTransientMs ?? DEFAULT_MAX_TRANSIENT_MS;
+  const start = now();
   let lastError: unknown;
+  let outageStart: number | null = null;
+  let ignoredMs = 0;
+
+  const effectiveElapsed = (): number => {
+    const currentOutage = outageStart == null ? 0 : now() - outageStart;
+    if (ignoredMs + currentOutage > maxTransientMs) {
+      return now() - start;
+    }
+    return Math.max(0, now() - start - ignoredMs - currentOutage);
+  };
+
   for (;;) {
     try {
       const value = await probe();
+      if (outageStart != null) {
+        ignoredMs += now() - outageStart;
+        outageStart = null;
+      }
       if (value != null) return value;
       lastError = undefined;
     } catch (error) {
       lastError = error;
-      opts.onError?.(error, Date.now() - start);
+      if (opts.isTransient?.(error)) {
+        outageStart ??= now();
+      } else {
+        outageStart = null;
+      }
+      opts.onError?.(error, effectiveElapsed());
     }
-    const elapsed = Date.now() - start;
+    const elapsed = effectiveElapsed();
     if (elapsed >= opts.timeoutMs) {
       const extra = lastError instanceof Error ? `: ${lastError.message}` : "";
       await opts.onTimeout?.(elapsed);
       throw new Error(`${opts.label} timed out after ${opts.timeoutMs}ms${extra}`);
     }
-    opts.onTick?.(elapsed);
+    await opts.onTick?.(elapsed);
     await sleep(opts.intervalMs);
   }
 }

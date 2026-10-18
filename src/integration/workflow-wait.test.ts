@@ -226,6 +226,53 @@ describe("missingNamespaceMessage", () => {
   });
 });
 
+describe("pollUntil transient outages", () => {
+  it("does not spend the timeout budget while GitLab is down", async () => {
+    let clock = 0;
+    const result = await pollUntil(
+      async () => {
+        if (clock < 60_000) throw new Error("GET notes → 503: no available server");
+        return "ok";
+      },
+      {
+        timeoutMs: 1_000,
+        intervalMs: 1_000,
+        label: "notes",
+        isTransient: () => true,
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      },
+    );
+    expect(result).toBe("ok");
+    expect(clock).toBeGreaterThan(1_000);
+  });
+
+  it("reapplies the timeout after maxTransientMs", async () => {
+    let clock = 0;
+    await expect(
+      pollUntil(
+        async () => {
+          throw new Error("GET notes → 503: no available server");
+        },
+        {
+          timeoutMs: 1_000,
+          intervalMs: 1_000,
+          maxTransientMs: 2_000,
+          label: "notes",
+          isTransient: () => true,
+          now: () => clock,
+          sleep: async (ms) => {
+            clock += ms;
+          },
+        },
+      ),
+    ).rejects.toThrow(/notes timed out/);
+    expect(clock).toBeGreaterThanOrEqual(3_000);
+  });
+});
+
 describe("pollUntil last error", () => {
   it("includes the last probe error when it keeps failing until timeout", async () => {
     await expect(
