@@ -14,6 +14,9 @@
  *   KIT_WEBHOOK_URL | PUSH_ENVIRONMENT_URL | CI_COMMIT_REF_SLUG — preview/prod relay
  *   AGENT_WAIT_MS — per-stage wait (default 15m)
  *   AGENT_POLL_MS — how often to re-check notes/labels (default 2s)
+ *   AGENT_KICK_MS — re-kick after an observed GitLab outage (default 3m)
+ *   AGENT_KICK_FALLBACK_MS — re-kick when no work appears (default 10m)
+ *   API_RETRY_MS — how long to retry a transient GitLab API error (default 5m)
  *   RIG_RUNTIME_URL + RIG_RUNTIME_TOKEN — optional session existence checks
  */
 import { spawn } from "node:child_process";
@@ -22,6 +25,11 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LABEL_CATALOG, STATUS } from "../src/gitlab/labels.ts";
+import {
+  isTransientGitLabError,
+  isTransientHttpStatus,
+  withRetry,
+} from "../src/gitlab/retry.ts";
 import { parseFrontmatter, serializeFrontmatter } from "../src/sync/frontmatter.ts";
 import {
   commitFromKitRole,
@@ -58,6 +66,12 @@ const AGENCY_REF = process.env.CI_COMMIT_SHA ||
 const CLEANUP = !process.argv.includes("--no-cleanup");
 const AGENT_WAIT_MS = Number(process.env.AGENT_WAIT_MS || 15 * 60 * 1000);
 const AGENT_POLL_MS = Number(process.env.AGENT_POLL_MS || 2_000);
+/** Re-send the label update when a webhook was lost during a GitLab outage. */
+const AGENT_KICK_MS = Number(process.env.AGENT_KICK_MS || 3 * 60 * 1000);
+const AGENT_KICK_FALLBACK_MS = Number(
+  process.env.AGENT_KICK_FALLBACK_MS || 10 * 60 * 1000,
+);
+const API_RETRY_MS = Number(process.env.API_RETRY_MS || 5 * 60 * 1000);
 
 /** Webhook URL for child projects — MR previews use that MR's kit-relay review app. */
 function resolveKitWebhookUrl(): string {
@@ -88,16 +102,44 @@ function generateProjectName(): string {
   return `test-${timestamp}-${random}`;
 }
 
+/**
+ * GitLab occasionally answers 503 ("no available server") for a few minutes.
+ * Retry the request instead of failing the whole workflow.
+ */
 async function api(
   path: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  const headers = new Headers(init.headers);
-  headers.set("PRIVATE-TOKEN", TOKEN);
-  if (init.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-  return fetch(`${API}${path}`, { ...init, headers });
+  const method = (init.method || "GET").toUpperCase();
+  return withRetry(
+    async () => {
+      const headers = new Headers(init.headers);
+      headers.set("PRIVATE-TOKEN", TOKEN);
+      if (init.body && !headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
+      const res = await fetch(`${API}${path}`, { ...init, headers });
+      if (isTransientHttpStatus(res.status)) {
+        const text = await res.text();
+        throw new Error(`${method} ${path} → ${res.status}: ${text.slice(0, 200)}`);
+      }
+      return res;
+    },
+    {
+      attempts: 40,
+      baseDelayMs: 1_000,
+      maxDelayMs: 15_000,
+      maxElapsedMs: API_RETRY_MS,
+      onRetry: (error, attempt, delayMs) => {
+        const message = error instanceof Error ? error.message : String(error);
+        console.log(
+          `  GitLab transient error, retry ${attempt} in ${
+            Math.round(delayMs / 1000)
+          }s: ${message.slice(0, 160)}`,
+        );
+      },
+    },
+  );
 }
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -249,25 +291,36 @@ async function dumpRelayEvents(projectId: number): Promise<void> {
   }
 }
 
+type WaitOptions = {
+  onTimeout?: (elapsedMs: number) => Promise<void> | void;
+  onTick?: (elapsedMs: number) => Promise<void> | void;
+  onTransientError?: (error: unknown, elapsedMs: number) => void;
+};
+
 async function waitFor<T>(
   label: string,
   probe: () => Promise<T | null | undefined>,
   timeoutMs = AGENT_WAIT_MS,
-  onTimeout?: (elapsedMs: number) => Promise<void> | void,
+  options: WaitOptions = {},
 ): Promise<T> {
   return pollUntil(probe, {
     timeoutMs,
     intervalMs: AGENT_POLL_MS,
     label,
-    ...(onTimeout ? { onTimeout } : {}),
+    isTransient: isTransientGitLabError,
+    ...(options.onTimeout ? { onTimeout: options.onTimeout } : {}),
     onTick: (elapsed) => {
       console.log(`  waiting for ${label}… ${Math.round(elapsed / 1000)}s`);
+      return options.onTick?.(elapsed);
     },
     onError: (error, elapsed) => {
       const message = error instanceof Error ? error.message : String(error);
       console.log(
         `  ${label}: transient ${message} (${Math.round(elapsed / 1000)}s)`,
       );
+      if (isTransientGitLabError(error)) {
+        options.onTransientError?.(error, elapsed);
+      }
     },
   });
 }
@@ -292,13 +345,37 @@ async function waitForAgent(
   mrIid: number,
   role: string,
 ): Promise<void> {
+  let lastKickAt = Date.now();
+  let sawTransient = false;
   await waitFor(
     `kit-${role} on !${mrIid}`,
-    async () => {
-      return (await agentDidWork(projectId, mrIid, role)) ? true : null;
-    },
+    async () => (await agentDidWork(projectId, mrIid, role)) ? true : null,
     AGENT_WAIT_MS,
-    () => dumpRelayEvents(projectId),
+    {
+      onTimeout: () => dumpRelayEvents(projectId),
+      onTransientError: () => {
+        sawTransient = true;
+      },
+      // After an outage the webhook may already be lost (the relay acks
+      // before dispatch), so resend the label update. Without an outage,
+      // wait longer to avoid prompting a working agent twice.
+      onTick: async () => {
+        const waitMs = sawTransient ? AGENT_KICK_MS : AGENT_KICK_FALLBACK_MS;
+        if (Date.now() - lastKickAt < waitMs) return;
+        lastKickAt = Date.now();
+        sawTransient = false;
+        console.log(
+          `  re-kicking label dispatch for kit-${role} on !${mrIid} ` +
+            "(no agent work yet)",
+        );
+        try {
+          await kickKitStatusDispatch(projectId, mrIid);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.log(`  re-kick failed: ${message.slice(0, 160)}`);
+        }
+      },
+    },
   );
   await recordRigSessionIfConfigured(projectId, mrIid, role);
 }
@@ -318,7 +395,7 @@ async function waitForMrLabels(
       return labelsIncludeAny(mr.labels, wanted) ? mr.labels : null;
     },
     AGENT_WAIT_MS,
-    () => dumpRelayEvents(projectId),
+    { onTimeout: () => dumpRelayEvents(projectId) },
   );
 }
 
@@ -332,35 +409,42 @@ async function mergeMr(projectId: number, mrIid: number): Promise<void> {
   const start = Date.now();
   const timeoutMs = 10 * 60 * 1000;
   while (Date.now() - start < timeoutMs) {
-    const latest = await apiJson<ListedMr>(
-      `/projects/${projectId}/merge_requests/${mrIid}`,
-    );
-    if (latest.state === "merged") return;
-    const res = await api(
-      `/projects/${projectId}/merge_requests/${mrIid}/merge`,
-      {
-        method: "PUT",
-        body: JSON.stringify({
-          should_remove_source_branch: false,
-          sha: latest.sha,
-        }),
-      },
-    );
-    const text = await res.text();
-    if (res.ok) {
-      const merged = JSON.parse(text) as { state?: string };
-      if (merged.state === "merged") return;
-    }
-    const retryable = res.status === 405 || res.status === 406 ||
-      res.status === 409 || res.status === 422;
-    if (retryable || text.toLowerCase().includes("merge_when_pipeline")) {
-      console.log(
-        `  merge !${mrIid} ${res.status} — waiting… ${text.slice(0, 160)}`,
+    try {
+      const latest = await apiJson<ListedMr>(
+        `/projects/${projectId}/merge_requests/${mrIid}`,
       );
+      if (latest.state === "merged") return;
+      const res = await api(
+        `/projects/${projectId}/merge_requests/${mrIid}/merge`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            should_remove_source_branch: false,
+            sha: latest.sha,
+          }),
+        },
+      );
+      const text = await res.text();
+      if (res.ok) {
+        const merged = JSON.parse(text) as { state?: string };
+        if (merged.state === "merged") return;
+      }
+      const retryable = res.status === 405 || res.status === 406 ||
+        res.status === 409 || res.status === 422;
+      if (retryable || text.toLowerCase().includes("merge_when_pipeline")) {
+        console.log(
+          `  merge !${mrIid} ${res.status} — waiting… ${text.slice(0, 160)}`,
+        );
+        await sleep(5000);
+        continue;
+      }
+      throw new Error(`merge !${mrIid}: ${res.status} ${text}`);
+    } catch (error) {
+      if (!isTransientGitLabError(error)) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      console.log(`  merge !${mrIid} transient — waiting… ${message.slice(0, 160)}`);
       await sleep(5000);
-      continue;
     }
-    throw new Error(`merge !${mrIid}: ${res.status} ${text}`);
   }
   const final = await apiJson<ListedMr>(
     `/projects/${projectId}/merge_requests/${mrIid}`,
@@ -743,7 +827,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
           return mrs.find((mr) => mr.labels.includes("kit::task")) ?? null;
         },
         AGENT_WAIT_MS,
-        () => dumpRelayEvents(projectId),
+        { onTimeout: () => dumpRelayEvents(projectId) },
       );
       record(
         "Scaffolder/planner opened kit::task after epic",
@@ -821,7 +905,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
             return mr.state === "merged" ? mr : null;
           },
           AGENT_WAIT_MS,
-          () => dumpRelayEvents(projectId),
+          { onTimeout: () => dumpRelayEvents(projectId) },
         );
         record(
           "kit-developer merged after deploy-approved",
