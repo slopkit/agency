@@ -300,7 +300,9 @@ cleanup-projects:
     - nix
     - k8s
   variables:
-    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    # Needs an Owner-capable token with api scope on CLEANUP_GROUP; the
+    # general group access token cannot archive projects (it returns 403).
+    GITLAB_TOKEN: $GITLAB_CLEANUP_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
     CLEANUP_GROUP: slopkit/dev-agency
   script:

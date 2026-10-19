@@ -2,11 +2,15 @@
 /**
  * Archive old integration-test projects (name prefix test-).
  *
- *   GITLAB_TOKEN=… node --experimental-strip-types scripts/cleanup-projects.ts [--older-than-days 3] [--dry-run]
+ *   GITLAB_CLEANUP_TOKEN=… node --experimental-strip-types scripts/cleanup-projects.ts [--older-than-days 3] [--dry-run]
+ *
+ * The token must be allowed to archive projects in CLEANUP_GROUP (an Owner
+ * token). The job exits non-zero if any archive request fails.
  */
 const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
 const API = `https://${HOST}/api/v4`;
-const TOKEN = process.env.GITLAB_TOKEN ||
+const TOKEN = process.env.GITLAB_CLEANUP_TOKEN ||
+  process.env.GITLAB_TOKEN ||
   process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
 const GROUP = process.env.CLEANUP_GROUP || "slopkit/dev-agency";
 
@@ -53,7 +57,10 @@ async function main() {
         `&include_subgroups=true&archived=false`,
       { headers: { "PRIVATE-TOKEN": TOKEN } },
     );
-    if (!res.ok) break;
+    if (!res.ok) {
+      console.error(`Failed to list projects: ${res.status} ${await res.text()}`);
+      process.exit(1);
+    }
     const batch = await res.json() as Project[];
     if (!batch.length) break;
     projects.push(...batch);
@@ -71,7 +78,12 @@ async function main() {
       method: "POST",
       headers: { "PRIVATE-TOKEN": TOKEN },
     });
-    console.log(`  → ${res.status}`);
+    if (!res.ok) {
+      console.error(`  → ${res.status} ${await res.text()}`);
+      process.exitCode = 1;
+    } else {
+      console.log(`  → ${res.status}`);
+    }
   }
 }
 
