@@ -61,7 +61,7 @@
   },
   "scripts": {
     "test": "vitest run",
-    "check:types": "tsrs -p . --noEmit",
+    "check:types": "oxlint --type-aware --type-check",
     "lint": "oxlint --type-aware",
     "flue:scaffolder": "flue run src/agents/scaffolder.ts",
     "steward:daily": "node --experimental-strip-types src/cli/steward-daily.ts",
@@ -88,7 +88,6 @@
     "@types/pg": "^8.23.1",
     "oxlint": "^1.89.0",
     "oxlint-tsgolint": "^7.0.2004",
-    "tsrs": "0.18.0-ts7.1.0-dev.20260929",
     "vitest": "^3.0.0"
   }
 }
