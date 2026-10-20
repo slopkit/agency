@@ -171,20 +171,6 @@ function labelDelta(event: unknown): { added: string[]; removed: string[] } {
   };
 }
 
-/** Stale `next::*` labels from the old CI dispatch path — ignore if alone. */
-const LEGACY_NEXT_PREFIX = "next::";
-
-/**
- * True when an MR update's label delta is only legacy next::* add/remove.
- * Those must not enqueue agent work.
- */
-export function isOnlyNextLabelChange(event: unknown): boolean {
-  const { added, removed } = labelDelta(event);
-  const delta = [...added, ...removed];
-  if (delta.length === 0) return false;
-  return delta.every((l) => l.startsWith(LEGACY_NEXT_PREFIX));
-}
-
 /** True when kit:: or status:: labels were added/removed (not next:: alone). */
 export function hasKitOrStatusLabelChange(event: unknown): boolean {
   const { added, removed } = labelDelta(event);
@@ -195,10 +181,7 @@ export function hasKitOrStatusLabelChange(event: unknown): boolean {
 
 function labelsFrom(source: unknown): string[] {
   if (!source || typeof source !== "object") return [];
-  const obj = source as Record<string, unknown>;
-  const fromAttr = labelTitles(obj.labels);
-  if (fromAttr.length > 0) return fromAttr;
-  return [];
+  return labelTitles((source as Record<string, unknown>).labels);
 }
 
 /**
@@ -272,29 +255,6 @@ export async function createProjectPipeline(opts: {
     body: JSON.stringify({
       ref: opts.ref,
       variables,
-    }),
-  });
-}
-
-/** @deprecated Prefer createProjectPipeline with a group access token. */
-export async function triggerPipeline(opts: {
-  gitlabUrl: string;
-  projectId: string;
-  token: string;
-  ref: string;
-  variables: TriggerVars;
-}): Promise<Response> {
-  const url =
-    `${opts.gitlabUrl}/api/v4/projects/${
-      encodeURIComponent(opts.projectId)
-    }/trigger/pipeline`;
-  return fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      token: opts.token,
-      ref: opts.ref,
-      variables: opts.variables,
     }),
   });
 }
@@ -835,7 +795,6 @@ export function createRelayHandler(
       const projectId = fromHook?.id || env.GITLAB_PROJECT_ID || "";
       const ref = fromHook?.defaultBranch || env.KIT_TRIGGER_REF || "main";
       const apiToken = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
-      const triggerToken = env.PIPELINE_TRIGGER_TOKEN || "";
 
       if (!projectId) {
         console.error(`relay: project id missing object_kind=${kind}`);
@@ -986,30 +945,18 @@ export function createRelayHandler(
         console.log(
           `relay: create sync pipeline project=${projectId} event=${syncVars.KIT_EVENT} action=${syncVars.KIT_ACTION || ""}`,
         );
-        let upstream: Response;
-        if (apiToken) {
-          upstream = await runProjectPipeline({
-            gitlabUrl,
-            projectId,
-            token: apiToken,
-            ref,
-            variables: syncVars,
-          });
-        } else if (triggerToken) {
-          upstream = await triggerPipeline({
-            gitlabUrl,
-            projectId,
-            token: triggerToken,
-            ref,
-            variables: syncVars,
-          });
-        } else {
-          console.error("relay: no GITLAB_TOKEN or PIPELINE_TRIGGER_TOKEN");
-          res.writeHead(500).end(
-            "GITLAB_TOKEN (preferred) or PIPELINE_TRIGGER_TOKEN required",
-          );
+        if (!apiToken) {
+          console.error("relay: no GITLAB_TOKEN");
+          res.writeHead(500).end("GITLAB_TOKEN required");
           return;
         }
+        const upstream = await runProjectPipeline({
+          gitlabUrl,
+          projectId,
+          token: apiToken,
+          ref,
+          variables: syncVars,
+        });
         const text = await upstream.text();
         if (!upstream.ok) {
           console.error(
@@ -1224,9 +1171,8 @@ async function handleAgentWebhook(
     const action = String(attrs.action ?? "");
     const mrIid = Number(attrs.iid);
     const mrId = Number(attrs.id ?? 0);
-    const labels = labelsFrom(attrs).length > 0
-      ? labelsFrom(attrs)
-      : labelTitles(event.labels);
+    const attrLabels = labelsFrom(attrs);
+    const labels = attrLabels.length > 0 ? attrLabels : labelTitles(event.labels);
 
     console.log(
       `relay: mr project=${ctx.projectId} mr=!${mrIid} action=${action} ` +
@@ -1385,12 +1331,6 @@ async function handleAgentWebhook(
     }
 
     if (action === "update") {
-      if (isOnlyNextLabelChange(event)) {
-        console.log(
-          `relay: mr update ignored (next::-only) project=${ctx.projectId} mr=!${mrIid}`,
-        );
-        return null;
-      }
       if (!hasKitOrStatusLabelChange(event)) {
         console.log(
           `relay: mr update ignored (no kit/status label change) ` +

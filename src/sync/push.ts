@@ -11,8 +11,6 @@ export type SyncPushItem = {
 
 export type SyncPushResult = {
   items: SyncPushItem[];
-  /** Paths that need a sync MR instead of overwrite (reserved for pull conflicts). */
-  conflicts: string[];
 };
 
 async function walkMarkdownFiles(dir: string): Promise<string[]> {
@@ -53,7 +51,7 @@ export async function collectPushItems(
       items.push({ path, frontmatter, body });
     }
   }
-  return { items, conflicts: [] };
+  return { items };
 }
 
 export function syncPush(projectRoot: string): Promise<SyncPushResult> {

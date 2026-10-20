@@ -8,8 +8,6 @@ import * as v from "valibot";
 import { webSearch } from "./core/web-search.ts";
 import type { ToolContext } from "./types.ts";
 
-export { braveSearch } from "./core/web-search.ts";
-export type { BraveResult } from "./core/web-search.ts";
 
 export function createWebSearchTool(ctx: ToolContext) {
   return defineTool({

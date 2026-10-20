@@ -12,32 +12,6 @@ export type BuildSplitMessageOpts = {
   defaultBranch?: string;
 };
 
-/** True when the string already looks like a full split instruction set. */
-export function isFullSplitMessage(message: string): boolean {
-  return message.includes("spec_split_to_plans") &&
-    message.includes("mr_open_draft");
-}
-
-/**
- * Prefer an existing full message; otherwise build one for the mode.
- * Used when the webhook message is a short stub.
- */
-export function messageForSplitJob(
-  job: { mode: string; mrIid: number; message: string },
-  opts?: { defaultBranch?: string; title?: string },
-): string {
-  if (job.mode !== "split" && job.mode !== "epic-split") {
-    return job.message;
-  }
-  if (isFullSplitMessage(job.message)) return job.message;
-  return buildSplitModeMessage({
-    mode: job.mode,
-    mrIid: job.mrIid,
-    title: opts?.title,
-    defaultBranch: opts?.defaultBranch,
-  });
-}
-
 export function buildSplitModeMessage(opts: BuildSplitMessageOpts): string {
   if (opts.mode === "epic-split") {
     return buildEpicSplitMessage(opts);

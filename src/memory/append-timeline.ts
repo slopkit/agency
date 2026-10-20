@@ -93,7 +93,6 @@ export async function appendRoleTimeline(opts: {
   await commitAndPush({
     repo,
     message: `chore(memory): timeline ${opts.role} ${sha.slice(0, 7)}`,
-    token: cfg.token,
     runGit,
   });
 }

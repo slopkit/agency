@@ -97,7 +97,6 @@ async function ensureStubsOnDisk(
 export async function commitAndPush(opts: {
   repo: MemoryRepo;
   message: string;
-  token: string;
   runGit?: RunGit;
 }): Promise<void> {
   const runGit = opts.runGit ?? defaultRunGit;
@@ -209,7 +208,6 @@ async function ensureMemoryRepoOnce(opts: {
     await commitAndPush({
       repo,
       message: `chore(memory): seed stubs for ${opts.role}`,
-      token: opts.cfg.token,
       runGit,
     });
   }

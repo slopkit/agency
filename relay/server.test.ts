@@ -8,7 +8,6 @@ import {
 import {
   createRelayHandler,
   hasKitOrStatusLabelChange,
-  isOnlyNextLabelChange,
   makeTrigger,
   mapWebhookToTriggerVars,
   projectFromWebhook,
@@ -350,36 +349,7 @@ describe("mapWebhookToTriggerVars", () => {
   });
 });
 
-describe("isOnlyNextLabelChange / hasKitOrStatusLabelChange", () => {
-  it("detects next:: add/remove only", () => {
-    expect(
-      isOnlyNextLabelChange({
-        changes: {
-          labels: {
-            previous: [{ title: "kit::task" }, { title: "next::developer" }],
-            current: [{ title: "kit::task" }],
-          },
-        },
-      }),
-    ).toBe(true);
-  });
-
-  it("is false when status also changes", () => {
-    expect(
-      isOnlyNextLabelChange({
-        changes: {
-          labels: {
-            previous: [{ title: "status::ready" }],
-            current: [
-              { title: "status::ready-for-review" },
-              { title: "next::reviewer" },
-            ],
-          },
-        },
-      }),
-    ).toBe(false);
-  });
-
+describe("hasKitOrStatusLabelChange", () => {
   it("detects status:: changes", () => {
     expect(
       hasKitOrStatusLabelChange({

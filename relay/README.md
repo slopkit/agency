@@ -190,8 +190,6 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 
 The acceptor must **not** receive model API keys. Per-agent PATs (`KIT_TOKEN_OPERATOR`, `KIT_TOKEN_STEWARD`, …) *are* set here, because the relay forwards the matching one as each session's `GITLAB_TOKEN` at dispatch: the steward via `stewardCreateEnv`, the operator via `operatorCreateEnv`, every other role in the trigger request's session env. Without `KIT_TOKEN_OPERATOR` the operator session has no GitLab credential.
 
-Fallback for issue sync only: `PIPELINE_TRIGGER_TOKEN`.
-
 ## Local run
 
 ```bash

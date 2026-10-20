@@ -5,7 +5,7 @@ const root = process.cwd();
 const result = await syncPush(root);
 console.log(
   JSON.stringify(
-    { itemCount: result.items.length, conflicts: result.conflicts },
+    { itemCount: result.items.length },
     null,
     2,
   ),

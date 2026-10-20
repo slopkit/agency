@@ -52,6 +52,6 @@ export {
   createSetStatusTool,
   setStatusToolDescription,
 } from "./tools/set-status.ts";
-export { assertToolAllowed, createToolsForRole } from "./tools/create-tools.ts";
+export { createToolsForRole } from "./tools/create-tools.ts";
 export { isToolAllowed, toolsAllowedForRole } from "./tools/acl.ts";
 export type { ToolContext, ToolName } from "./tools/types.ts";

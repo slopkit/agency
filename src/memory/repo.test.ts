@@ -269,7 +269,6 @@ describe("commitAndPush", () => {
     await commitAndPush({
       repo,
       message: "memory: update",
-      token: "t",
       runGit,
     });
     expect(pushes).toBe(2);

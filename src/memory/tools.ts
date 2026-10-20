@@ -12,8 +12,6 @@ import {
 } from "./core.ts";
 import type { ToolContext } from "../tools/types.ts";
 
-export { resetMemoryRepoCache } from "./core.ts";
-
 export function createMemoryTools(ctx: ToolContext) {
   const read = defineTool({
     name: "memory_read",

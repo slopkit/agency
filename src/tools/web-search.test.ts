@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { braveSearch } from "./web-search.ts";
+import { braveSearch } from "./core/web-search.ts";
 
 describe("braveSearch", () => {
   it("maps Brave API results", async () => {

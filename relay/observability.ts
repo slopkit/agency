@@ -36,7 +36,6 @@ export type RelayObservability = {
     role?: string;
     lastAt: string;
   }>;
-  clear: () => void;
 };
 
 const DEFAULT_MAX_EVENTS = 500;
@@ -111,11 +110,6 @@ export function createRelayObservability(
       return [...byName.values()].sort((a, b) =>
         b.lastAt.localeCompare(a.lastAt)
       );
-    },
-    clear() {
-      eventBuf.length = 0;
-      logBuf.length = 0;
-      logBytes = 0;
     },
   };
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { STATUS } from "../gitlab/labels.ts";
 import type { ToolContext } from "../tools/types.ts";
-import { createMemoryTools, resetMemoryRepoCache } from "./tools.ts";
+import { createMemoryTools } from "./tools.ts";
+import { resetMemoryRepoCache } from "./core.ts";
 
 function mockCtx(overrides: Partial<ToolContext> = {}): ToolContext {
   return {

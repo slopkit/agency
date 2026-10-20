@@ -125,7 +125,6 @@ describe("memory store", () => {
       role: "developer",
       path: "new.md",
       content: "hi",
-      token: "t",
       commitAndPush,
     });
     expect(out.path).toBe("roles/developer/new.md");

@@ -33,5 +33,5 @@ export async function collectPushItemsFromRepo(
       });
     }
   }
-  return { items, conflicts: [] };
+  return { items };
 }

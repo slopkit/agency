@@ -23,7 +23,6 @@ function projectRoot(): string {
   return process.env.CI_PROJECT_DIR || process.cwd();
 }
 
-export { assertAllowed };
 
 export function attachSessionFooter(
   body: string,

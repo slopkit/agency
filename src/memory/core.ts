@@ -3,7 +3,6 @@
  * `src/memory/tools.ts` and re-export these; the OpenCode adapters call them
  * with `noStep`.
  */
-import type { KitRole } from "../roles.ts";
 import { assertAllowed } from "../tools/core/acl.ts";
 import type { StepRunner } from "../tools/step.ts";
 import type { ToolContext } from "../tools/types.ts";
@@ -16,12 +15,9 @@ import {
   memoryWrite,
 } from "./store.ts";
 
-type Bound = ToolContext & { role: KitRole };
-
-
 let cachedRepo: MemoryRepo | null = null;
 
-async function repoFor(ctx: Bound): Promise<MemoryRepo | { error: string }> {
+async function repoFor(ctx: ToolContext): Promise<MemoryRepo | { error: string }> {
   const cfg = memoryConfigFromEnv();
   if (!cfg) {
     return {
@@ -58,16 +54,15 @@ export async function memoryReadTool(
   ctx: ToolContext,
   data: { scope: "shared" | "role"; path?: string },
 ): Promise<MemoryReadOutput> {
-  const bound: Bound = { ...ctx, role: ctx.role };
-  assertAllowed(bound, "memory.read");
-  const repo = await repoFor(bound);
+  assertAllowed(ctx, "memory.read");
+  const repo = await repoFor(ctx);
   if ("error" in repo) {
     return { content: "", error: repo.error };
   }
   try {
     const content = await memoryRead(repo, {
       scope: data.scope,
-      role: bound.role,
+      role: ctx.role,
       ...(data.path !== undefined ? { path: data.path } : {}),
     });
     return { content, error: "" };
@@ -84,16 +79,8 @@ export async function memoryWriteTool(
   data: { scope: "shared" | "role"; path: string; content: string },
   step: StepRunner,
 ): Promise<MemoryWriteOutput> {
-  const bound: Bound = { ...ctx, role: ctx.role };
-  assertAllowed(bound, "memory.write");
-  const cfg = memoryConfigFromEnv();
-  if (!cfg) {
-    return {
-      path: "",
-      error: "No GitLab token or memory group configured for memory_write",
-    };
-  }
-  const repo = await repoFor(bound);
+  assertAllowed(ctx, "memory.write");
+  const repo = await repoFor(ctx);
   if ("error" in repo) {
     return { path: "", error: repo.error };
   }
@@ -101,10 +88,9 @@ export async function memoryWriteTool(
     const out = await step.do("write", () =>
       memoryWrite(repo, {
         scope: data.scope,
-        role: bound.role,
+        role: ctx.role,
         path: data.path,
         content: data.content,
-        token: cfg.token,
       }),
     );
     return { path: out.path, error: "" };
@@ -120,14 +106,13 @@ export async function memorySearchTool(
   ctx: ToolContext,
   data: { scope: "shared" | "role" | "both"; query: string },
 ): Promise<MemorySearchOutput> {
-  const bound: Bound = { ...ctx, role: ctx.role };
-  assertAllowed(bound, "memory.search");
-  const repo = await repoFor(bound);
+  assertAllowed(ctx, "memory.search");
+  const repo = await repoFor(ctx);
   if ("error" in repo) return { error: repo.error, hits: [] };
   try {
     const hits = await memorySearch(repo, {
       scope: data.scope,
-      role: bound.role,
+      role: ctx.role,
       query: data.query,
     });
     return { hits, error: "" };
@@ -143,14 +128,13 @@ export async function memoryListTool(
   ctx: ToolContext,
   data: { scope: "shared" | "role"; prefix?: string },
 ): Promise<MemoryListOutput> {
-  const bound: Bound = { ...ctx, role: ctx.role };
-  assertAllowed(bound, "memory.list");
-  const repo = await repoFor(bound);
+  assertAllowed(ctx, "memory.list");
+  const repo = await repoFor(ctx);
   if ("error" in repo) return { error: repo.error, paths: [] };
   try {
     const paths = await memoryList(repo, {
       scope: data.scope,
-      role: bound.role,
+      role: ctx.role,
       ...(data.prefix !== undefined ? { prefix: data.prefix } : {}),
     });
     return { paths, error: "" };
