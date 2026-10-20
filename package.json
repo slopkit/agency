@@ -61,8 +61,8 @@
   },
   "scripts": {
     "test": "vitest run",
-    "check:types": "tsc --noEmit",
-    "lint": "eslint .",
+    "check:types": "tsrs -p . --noEmit",
+    "lint": "oxlint --type-aware",
     "flue:scaffolder": "flue run src/agents/scaffolder.ts",
     "steward:daily": "node --experimental-strip-types src/cli/steward-daily.ts",
     "guardian:daily": "node --experimental-strip-types src/cli/guardian-daily.ts",
@@ -74,7 +74,7 @@
     "cleanup:archived": "node --experimental-strip-types scripts/remove-archived-projects.ts"
   },
   "dependencies": {
-    "@slopkit/runtime-client": "^0.4.2",
+    "@slopkit/runtime-client": "^0.4.145",
     "pg": "^8.23.0",
     "valibot": "^1.0.0"
   },
@@ -84,12 +84,11 @@
     "@flue/runtime": "2.0.3"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
-    "eslint": "^10.9.1",
-    "typescript": "^5.8.0",
-    "typescript-eslint": "^8.68.0",
+    "oxlint": "^1.89.0",
+    "oxlint-tsgolint": "^7.0.2004",
+    "tsrs": "0.18.0-ts7.1.0-dev.20260929",
     "vitest": "^3.0.0"
   }
 }

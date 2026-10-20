@@ -51,7 +51,7 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
-async function loadConfigModule(projectRoot: string): Promise<unknown | null> {
+async function loadConfigModule(projectRoot: string): Promise<unknown> {
   const dir = join(projectRoot, ".slopkit");
   for (const name of CONFIG_CANDIDATES) {
     const path = join(dir, name);

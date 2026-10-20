@@ -173,7 +173,7 @@ export function mountAgentBase(role: KitRole, options?: { model?: string }) {
     false,
   );
 
-  useAgentStart(async () => {
+  useAgentStart(() => {
     setRound((previous) => previous + 1);
     if (!bootstrapped) {
       setNotes((previous) => [
