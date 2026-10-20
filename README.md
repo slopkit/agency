@@ -153,7 +153,10 @@ or the flake. Dropping one fails CI, not a live session.
 ## Layout
 
 - `src/` — Flue agents, tools, sync, GitLab helpers
-- `templates/gitlab-ci/agentic.yml` — child CI include
+- `templates/gitlab-ci/agentic.yml` — child CI include; `.kit_node` installs the agency git
+  checkout plus `@flue/cli` and an explicit `@slopkit/runtime-client` version in every install
+  call, so a restored `node_modules` cache that already holds the same agency commit cannot leave
+  the daily steward/guardian/operator CLIs without their runtime client
 - `templates/child/` / `project-template/` — minimal child example
 - `relay/` — webhook → pipeline trigger
 
