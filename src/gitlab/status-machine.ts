@@ -19,16 +19,9 @@ export type StatusTransition = {
   sideEffects: readonly StatusSideEffect[];
 };
 
-const NON_BLOCKED: MrStatus[] = [
-  STATUS.draft,
-  STATUS.ready,
-  STATUS.inProgress,
-  STATUS.readyForReview,
-  STATUS.changesRequested,
-  STATUS.approved,
-  STATUS.testing,
-  STATUS.deployApproved,
-];
+const NON_BLOCKED: MrStatus[] = Object.values(STATUS).filter(
+  (status) => status !== STATUS.blocked,
+);
 
 const baseTransitions: StatusTransition[] = [
   {

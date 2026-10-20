@@ -11,7 +11,6 @@ export type SyncPullFile = {
 
 export type SyncPullResult = {
   written: string[];
-  conflicts: string[];
 };
 
 /**
@@ -38,5 +37,5 @@ export async function syncPull(
       written.push(notesPath);
     }
   }
-  return { written, conflicts: [] };
+  return { written };
 }

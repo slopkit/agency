@@ -27,7 +27,6 @@ export async function memoryWrite(
     role: KitRole;
     path: string;
     content: string;
-    token: string;
     commitAndPush?: typeof commitAndPush;
     runGit?: RunGit;
   },
@@ -40,7 +39,6 @@ export async function memoryWrite(
   await push({
     repo,
     message: `memory: update ${rel}`,
-    token: opts.token,
     runGit: opts.runGit,
   });
   return { path: rel };

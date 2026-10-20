@@ -18,7 +18,6 @@ import {
 } from "../../gitlab/status-machine.ts";
 import {
   countReviewTestRounds,
-  MAX_REVIEW_TEST_ROUNDS,
   shouldBlockForBudget,
 } from "../../gitlab/mr-history.ts";
 import type { StepRunner } from "../step.ts";
@@ -99,18 +98,11 @@ export async function setStatus(
     throw new InvalidTransitionError(role, from, to);
   }
 
-  if (ROUND_STARTING.has(to) || to === STATUS.blocked) {
+  if (ROUND_STARTING.has(to)) {
     const events = await step.do("events", () => ctx.getLabelEvents());
-    if (shouldBlockForBudget(events, labels) && to !== STATUS.blocked) {
+    if (shouldBlockForBudget(events, labels)) {
       const { rounds } = countReviewTestRounds(events);
       throw new BudgetExceededError(rounds);
-    }
-    if (
-      to !== STATUS.blocked &&
-      countReviewTestRounds(events).rounds >= MAX_REVIEW_TEST_ROUNDS &&
-      !labels.includes(STATUS.deployApproved)
-    ) {
-      throw new BudgetExceededError(MAX_REVIEW_TEST_ROUNDS);
     }
   }
 

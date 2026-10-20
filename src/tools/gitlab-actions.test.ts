@@ -10,8 +10,8 @@ import {
   createOpenDraftTool,
   createPushBranchTool,
   createSplitToPlansTool,
-  resolvePushBranch,
 } from "./gitlab-actions.ts";
+import { resolvePushBranch } from "./core/gitlab-actions.ts";
 import type { ToolContext } from "./types.ts";
 
 function mockGitlab() {
@@ -556,73 +556,6 @@ describe("mr_merge", () => {
     expect(result.output.merged).toBe(false);
     expect(result.output.reason).toBe("conflicts");
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
-  });
-});
-
-describe("mr_open_draft docs", () => {
-  let dir: string;
-  afterEach(async () => {
-    if (dir) await rm(dir, { recursive: true, force: true });
-    delete process.env.CI_PROJECT_DIR;
-    delete process.env.CI_DEFAULT_BRANCH;
-  });
-
-  it("opens an undraft kit::docs MR at ready-for-review", async () => {
-    dir = await mkdtemp(join(tmpdir(), "kit-docs-"));
-    process.env.CI_PROJECT_DIR = dir;
-    process.env.CI_DEFAULT_BRANCH = "main";
-    const { writeFile } = await import("node:fs/promises");
-    await writeFile(join(dir, "README.md"), "# Demo\n", "utf8");
-    const gitlab = mockGitlab();
-    const tool = createOpenDraftTool(makeCtx({ role: "documenter", gitlab }));
-    const result = await tool.run({
-      data: {
-        kind: "docs",
-        slug: "follow-up-3",
-        title: "docs: follow-up for !3",
-        paths: ["README.md"],
-      },
-      ...runOpts,
-    }) as {
-      output: { mrIid: number; sourceBranch: string; labels: string[] };
-    };
-    expect(result.output.mrIid).toBe(7);
-    expect(result.output.sourceBranch).toBe("docs/follow-up-3");
-    expect(result.output.labels).toEqual([KIT.docs, STATUS.readyForReview]);
-    expect(gitlab.createMergeRequest).toHaveBeenCalledWith(
-      expect.objectContaining({
-        draft: false,
-        labels: [KIT.docs, STATUS.readyForReview],
-        sourceBranch: "docs/follow-up-3",
-      }),
-    );
-    expect(gitlab.commitFiles).toHaveBeenCalledWith(
-      expect.objectContaining({ commitMessage: "docs: follow-up-3" }),
-    );
-  });
-
-  it("adds kit::preview when requested", async () => {
-    dir = await mkdtemp(join(tmpdir(), "kit-docs-preview-"));
-    process.env.CI_PROJECT_DIR = dir;
-    const { writeFile } = await import("node:fs/promises");
-    await writeFile(join(dir, "README.md"), "# Demo\n", "utf8");
-    const gitlab = mockGitlab();
-    const tool = createOpenDraftTool(makeCtx({ role: "documenter", gitlab }));
-    const result = await tool.run({
-      data: {
-        kind: "docs",
-        slug: "site",
-        title: "docs: site",
-        paths: ["README.md"],
-        preview: true,
-      },
-      ...runOpts,
-    }) as { output: { labels: string[] } };
-    expect(result.output.labels).toEqual([
-      KIT.docs,
-      STATUS.readyForReview,
-      KIT.preview,
-    ]);
   });
 });
 

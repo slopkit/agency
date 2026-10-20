@@ -12,11 +12,7 @@ import {
 import { createSetStatusTool } from "./set-status.ts";
 import { createSessionTranscriptsTool } from "./session-transcripts.ts";
 import { createWebSearchTool } from "./web-search.ts";
-import {
-  type ToolContext,
-  type ToolName,
-  ToolNotAllowedError,
-} from "./types.ts";
+import type { ToolContext } from "./types.ts";
 
 export function createToolsForRole(role: KitRole, ctx: ToolContext) {
   const tools = [];
@@ -59,10 +55,4 @@ export function createToolsForRole(role: KitRole, ctx: ToolContext) {
 
 export function createStewardTools(ctx: ToolContext & { role: "steward" }) {
   return createToolsForRole("steward", ctx);
-}
-
-export function assertToolAllowed(role: KitRole, tool: ToolName): void {
-  if (!isToolAllowed(role, tool)) {
-    throw new ToolNotAllowedError(role, tool);
-  }
 }

@@ -2,8 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { KitRole } from "../roles.ts";
 import { formatMemoryDigest } from "./digest.ts";
-import { memoryConfigFromEnv } from "./gitlab-api.ts";
-import { ensureMemoryRepo, memoryCheckoutDir } from "./repo.ts";
+import { memoryCheckoutDir } from "./repo.ts";
 
 function readIfExistsSync(path: string): string {
   try {
@@ -24,11 +23,4 @@ export function peekMemoryDigest(
     roleIndex: readIfExistsSync(join(dir, `roles/${role}/index.md`)),
     timeline: readIfExistsSync(join(dir, `roles/${role}/timeline.md`)),
   });
-}
-
-/** Ensure/pull kit-memory before Flue so peekMemoryDigest can see pages. */
-export async function prewarmMemoryRepo(role: KitRole): Promise<void> {
-  const cfg = memoryConfigFromEnv();
-  if (!cfg) return;
-  await ensureMemoryRepo({ cfg, role });
 }

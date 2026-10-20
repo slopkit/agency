@@ -77,4 +77,3 @@ export function toolsAllowedForRole(role: KitRole): readonly ToolName[] {
   return ALLOWED[role];
 }
 
-export const STEWARD_ALLOWED: readonly ToolName[] = ALLOWED.steward;

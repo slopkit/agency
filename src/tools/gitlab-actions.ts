@@ -15,7 +15,6 @@ import {
 } from "./core/gitlab-actions.ts";
 import type { ToolContext } from "./types.ts";
 
-export { attachSessionFooter, resolvePushBranch } from "./core/gitlab-actions.ts";
 
 export function createCommentTool(ctx: ToolContext) {
   return defineTool({

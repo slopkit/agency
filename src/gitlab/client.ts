@@ -447,7 +447,7 @@ export class GitLabClient {
   async ensureProjectWebhook(input: {
     url: string;
     token?: string;
-  }): Promise<{ id: number; action: "created" | "updated" | "exists" }> {
+  }): Promise<{ id: number; action: "created" | "updated" }> {
     const hooks = await this.listProjectHooks();
     const existing = hooks.find((h) => h.url === input.url);
     const body = webhookBody(input);
