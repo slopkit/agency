@@ -89,3 +89,21 @@ describe("ensureProjectWebhook", () => {
     expect(updated).toEqual(created);
   });
 });
+
+describe("GitLabClient fetch injection", () => {
+  it("uses the configured fetch for project requests", async () => {
+    const fetchFn = vi.fn(async () =>
+      new Response(JSON.stringify({ id: 1, iid: 2, labels: [] }), {
+        status: 200,
+      })
+    );
+    const client = createGitLabClient({ ...CONFIG, fetchFn });
+    await client.getMergeRequest(2);
+    expect(fetchFn).toHaveBeenCalledWith(
+      "https://gitlab.example/api/v4/projects/102/merge_requests/2",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "PRIVATE-TOKEN": "api-token" }),
+      }),
+    );
+  });
+});

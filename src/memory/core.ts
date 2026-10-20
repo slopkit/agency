@@ -3,6 +3,7 @@
  * `src/memory/tools.ts` and re-export these; the OpenCode adapters call them
  * with `noStep`.
  */
+import { errorMessage } from "../errors.ts";
 import { assertAllowed } from "../tools/core/acl.ts";
 import type { StepRunner } from "../tools/step.ts";
 import type { ToolContext } from "../tools/types.ts";
@@ -32,7 +33,7 @@ async function repoFor(ctx: ToolContext): Promise<MemoryRepo | { error: string }
     return cachedRepo;
   } catch (err) {
     return {
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
     };
   }
 }
@@ -69,7 +70,7 @@ export async function memoryReadTool(
   } catch (err) {
     return {
       content: "",
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
     };
   }
 }
@@ -97,7 +98,7 @@ export async function memoryWriteTool(
   } catch (err) {
     return {
       path: "",
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
     };
   }
 }
@@ -119,7 +120,7 @@ export async function memorySearchTool(
   } catch (err) {
     return {
       hits: [],
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
     };
   }
 }
@@ -141,7 +142,7 @@ export async function memoryListTool(
   } catch (err) {
     return {
       paths: [],
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
     };
   }
 }

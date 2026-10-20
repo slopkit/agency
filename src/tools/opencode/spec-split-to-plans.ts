@@ -2,14 +2,17 @@ import { tool } from "@opencode-ai/plugin";
 import { splitToPlans } from "@slopkit/agency/tools/core/gitlab-actions.ts";
 import { noStep } from "@slopkit/agency/tools/step.ts";
 import { jsonResult, operatorContext } from "@slopkit/agency/tools/opencode/shared.ts";
+import {
+  PLAN_ITEM_KINDS,
+  SPLIT_TO_PLANS_DESCRIPTION,
+} from "@slopkit/agency/tools/metadata.ts";
 
 export default tool({
-  description:
-    "Write milestone/epic/task plan files under `.slopkit/plans/`. Mode=split (merged kit::spec): epics (+ optional milestone files) or one tiny task — never epic+tasks together. Mode=epic-split (merged kit::epic): task items only under that epic. Prefer fewer items; never emit verify-already-done work or per-file fan-out. Writes `.kit-split-mr-{iid}` or `.kit-split-epic-mr-{iid}` marker. Does not open MRs — use mr_open_draft for that.",
+  description: SPLIT_TO_PLANS_DESCRIPTION,
   args: {
     items: tool.schema.array(
       tool.schema.object({
-        kind: tool.schema.enum(["milestone", "epic", "task"]),
+        kind: tool.schema.enum([...PLAN_ITEM_KINDS]),
         slug: tool.schema.string(),
         title: tool.schema.string(),
         body: tool.schema.string(),

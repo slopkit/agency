@@ -1,3 +1,4 @@
+import { errorMessage } from "../errors.ts";
 import type { KitRole } from "../roles.ts";
 import {
   appendRoleTimeline,
@@ -109,7 +110,7 @@ export async function recordRunTimeline(
     const log = opts.log ?? ((message: string) => console.warn(message));
     log(
       `memory timeline: ${key} not written: ${
-        err instanceof Error ? err.message : String(err)
+        errorMessage(err)
       }`,
     );
     return false;

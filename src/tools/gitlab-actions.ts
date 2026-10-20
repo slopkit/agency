@@ -14,13 +14,20 @@ import {
   splitToPlans,
 } from "./core/gitlab-actions.ts";
 import type { ToolContext } from "./types.ts";
-
+import {
+  MERGE_DESCRIPTION,
+  MR_COMMENT_DESCRIPTION,
+  OPEN_DRAFT_DESCRIPTION,
+  OPEN_DRAFT_KINDS,
+  PLAN_ITEM_KINDS,
+  PUSH_BRANCH_DESCRIPTION,
+  SPLIT_TO_PLANS_DESCRIPTION,
+} from "./metadata.ts";
 
 export function createCommentTool(ctx: ToolContext) {
   return defineTool({
     name: "mr_comment",
-    description:
-      "Post a comment on the current merge request so the human can read and reply. On a direct default-branch push (no source MR), this posts a commit comment instead. Use this to ask questions, summarize progress, and talk to the user.",
+    description: MR_COMMENT_DESCRIPTION,
     input: v.object({ body: v.string() }),
     durable: true,
     async run({ data, step }) {
@@ -30,7 +37,7 @@ export function createCommentTool(ctx: ToolContext) {
 }
 
 const planItemSchema = v.object({
-  kind: v.picklist(["milestone", "epic", "task"]),
+  kind: v.picklist(PLAN_ITEM_KINDS),
   slug: v.string(),
   title: v.string(),
   body: v.string(),
@@ -40,8 +47,7 @@ const planItemSchema = v.object({
 export function createSplitToPlansTool(ctx: ToolContext) {
   return defineTool({
     name: "spec_split_to_plans",
-    description:
-      "Write milestone/epic/task plan files under `.slopkit/plans/`. Mode=split (merged kit::spec): epics (+ optional milestone files) or one tiny task — never epic+tasks together. Mode=epic-split (merged kit::epic): task items only under that epic. Prefer fewer items; never emit verify-already-done work or per-file fan-out. Writes `.kit-split-mr-{iid}` or `.kit-split-epic-mr-{iid}` marker. Does not open MRs — use mr_open_draft for that.",
+    description: SPLIT_TO_PLANS_DESCRIPTION,
     input: v.object({
       items: v.array(planItemSchema),
       specSlug: v.optional(v.string()),
@@ -71,10 +77,9 @@ export function createSplitToPlansTool(ctx: ToolContext) {
 export function createOpenDraftTool(ctx: ToolContext) {
   return defineTool({
     name: "mr_open_draft",
-    description:
-      "Create a merge request. Epic/task plans: draft kit::epic / kit::task. Spec: draft kit::spec on a spec/ branch. Docs: kit::docs + status::ready-for-review (undraft), optional kit::preview. Commits files onto a new branch via the GitLab API.",
+    description: OPEN_DRAFT_DESCRIPTION,
     input: v.object({
-      kind: v.picklist(["epic", "task", "docs", "spec"]),
+      kind: v.picklist(OPEN_DRAFT_KINDS),
       slug: v.string(),
       title: v.string(),
       planPath: v.optional(v.string()),
@@ -114,8 +119,7 @@ export function createOpenDraftTool(ctx: ToolContext) {
 export function createPushBranchTool(ctx: ToolContext) {
   return defineTool({
     name: "git_push_branch",
-    description:
-      "Commit local file changes and push them to this MR's source branch via the GitLab commits API (no raw git credentials). Omit `branch` to resolve the MR source branch automatically. After `mr_open_draft`, pass `branch` (the docs/plan branch) — detached HEAD in document mode is the default branch, not the docs branch. Do not shell out to discover the branch.",
+    description: PUSH_BRANCH_DESCRIPTION,
     input: v.object({
       commitMessage: v.string(),
       paths: v.array(v.string()),
@@ -141,13 +145,7 @@ export function createPushBranchTool(ctx: ToolContext) {
 export function createMergeTool(ctx: ToolContext) {
   return defineTool({
     name: "mr_merge",
-    description:
-      "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline. " +
-      "Documenter may also merge kit::docs from status::approved when kit::preview is absent. " +
-      "Guardian may also merge its own kit::spec (pass mrIid when the session has no MR context); a spec is documentation-only so its merge is not gated on the project pipeline. " +
-      "If the pipeline failed, fix CI, push, and call again. " +
-      "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
-      "Do not use raw glab.",
+    description: MERGE_DESCRIPTION,
     input: v.object({ mrIid: v.optional(v.number()) }),
     durable: true,
     async run({ data, step }) {

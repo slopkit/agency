@@ -11,6 +11,7 @@
  *      GITLAB_HOST, KIT_GROUP (default slopkit)
  * Flags: --dry-run
  */
+import { errorMessage } from "../src/errors.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
 import { resolveWebhookToken } from "../src/cli/ensure-webhook.ts";
 
@@ -75,7 +76,7 @@ export async function refreshHooks(
       updated += 1;
       log(`hook refreshed id=${project.id} project=${project.path_with_namespace}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       failed.push(project);
       log(`hook refresh FAILED project=${project.path_with_namespace}: ${message}`);
     }

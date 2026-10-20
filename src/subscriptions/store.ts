@@ -10,6 +10,7 @@
  * thrown driver error becomes `{ ok: false, reason }`; an unreachable store is
  * never treated as "no subscriptions".
  */
+import { errorMessage } from "../errors.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -65,7 +66,7 @@ const CREATE_TABLE = `
 `;
 
 function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return errorMessage(err);
 }
 
 function ok<T>(value: T): StoreResult<T> {

@@ -1,3 +1,6 @@
+import { gitlabEnvConfig } from "../gitlab/env.ts";
+import { gitlabRequest } from "../gitlab/http.ts";
+
 export type MemoryGitlabConfig = {
   apiUrl: string;
   token: string;
@@ -39,13 +42,10 @@ export function memoryGroupFromEnv(
 export function memoryConfigFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): MemoryGitlabConfig | null {
-  const token = env.GITLAB_GROUP_ACCESS_TOKEN || env.GITLAB_TOKEN || "";
   const groupPath = memoryGroupFromEnv(env);
-  if (!token || !groupPath) return null;
-  const host = env.GITLAB_HOST?.trim();
-  const apiUrl = host
-    ? `https://${host}/api/v4`
-    : (env.CI_API_V4_URL || "https://gitlab.techtailors.net/api/v4");
+  if (!groupPath) return null;
+  const { apiUrl, token } = gitlabEnvConfig(env, { preferGroupToken: true });
+  if (!token) return null;
   return {
     apiUrl,
     token,
@@ -63,41 +63,35 @@ function mapProject(data: ProjectJson): MemoryProject {
   };
 }
 
-function headers(token: string, json = false): Record<string, string> {
-  const h: Record<string, string> = { "PRIVATE-TOKEN": token };
-  if (json) h["Content-Type"] = "application/json";
-  return h;
-}
-
 export async function getMemoryProject(
   cfg: MemoryGitlabConfig,
   fetchFn: typeof fetch = fetch,
 ): Promise<MemoryProject | null> {
   const full = memoryProjectFullPath(cfg);
-  const url = `${cfg.apiUrl}/projects/${encodeURIComponent(full)}`;
-  const res = await fetchFn(url, { headers: headers(cfg.token) });
-  if (res.status === 404) return null;
-  if (!res.ok) {
-    throw new Error(`get memory project ${full}: ${res.status} ${await res.text()}`);
-  }
-  return mapProject(await res.json() as ProjectJson);
+  const data = await gitlabRequest<ProjectJson>({
+    apiUrl: cfg.apiUrl,
+    token: cfg.token,
+    path: `/projects/${encodeURIComponent(full)}`,
+    allowStatus: [404],
+    error: `get memory project ${full}`,
+    fetchFn,
+  });
+  return data ? mapProject(data) : null;
 }
 
 async function resolveNamespaceId(
   cfg: MemoryGitlabConfig,
   fetchFn: typeof fetch,
 ): Promise<number> {
-  const url =
-    `${cfg.apiUrl}/namespaces?search=${encodeURIComponent(cfg.groupPath)}`;
-  const res = await fetchFn(url, { headers: headers(cfg.token) });
-  if (!res.ok) {
-    throw new Error(
-      `resolve namespace ${cfg.groupPath}: ${res.status} ${await res.text()}`,
-    );
-  }
-  const list = await res.json() as Array<
+  const list = await gitlabRequest<Array<
     { id: number; path: string; full_path?: string }
-  >;
+  >>({
+    apiUrl: cfg.apiUrl,
+    token: cfg.token,
+    path: `/namespaces?search=${encodeURIComponent(cfg.groupPath)}`,
+    error: `resolve namespace ${cfg.groupPath}`,
+    fetchFn,
+  }) ?? [];
   const match = list.find((n) =>
     n.full_path === cfg.groupPath || n.path === cfg.groupPath
   ) ?? list[0];
@@ -112,24 +106,23 @@ export async function createMemoryProject(
   fetchFn: typeof fetch = fetch,
 ): Promise<MemoryProject> {
   const namespaceId = await resolveNamespaceId(cfg, fetchFn);
-  const res = await fetchFn(`${cfg.apiUrl}/projects`, {
+  const data = await gitlabRequest<ProjectJson>({
+    apiUrl: cfg.apiUrl,
+    token: cfg.token,
+    path: `/projects`,
     method: "POST",
-    headers: headers(cfg.token, true),
-    body: JSON.stringify({
+    body: {
       name: cfg.projectPath,
       path: cfg.projectPath,
       namespace_id: namespaceId,
       visibility: "private",
       initialize_with_readme: true,
       default_branch: "main",
-    }),
+    },
+    error: "create memory project",
+    fetchFn,
   });
-  if (!res.ok) {
-    throw new Error(
-      `create memory project: ${res.status} ${await res.text()}`,
-    );
-  }
-  return mapProject(await res.json() as ProjectJson);
+  return mapProject(data!);
 }
 
 export async function ensureMemoryProject(

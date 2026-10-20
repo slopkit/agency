@@ -19,6 +19,7 @@
     "./agents/identities": "./src/agents/identities.ts",
     "./runtime": "./src/agents/shared.ts",
     "./tools": "./src/tools/create-tools.ts",
+    "./tools/metadata.ts": "./src/tools/metadata.ts",
     "./gitlab": "./src/gitlab/client.ts",
     "./memory": "./src/memory/tools.ts",
     "./config": "./src/config/load.ts",

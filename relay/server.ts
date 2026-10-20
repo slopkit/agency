@@ -1,3 +1,4 @@
+import { errorMessage } from "../src/errors.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
@@ -13,6 +14,7 @@ import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { buildDocumentModeMessage } from "../src/relay/document-message.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
+import { gitlabApiUrl, gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
   buildSubscriptionPrompt,
@@ -405,17 +407,6 @@ export function makeTrigger(
   };
 }
 
-function gitlabApiUrl(env: NodeJS.ProcessEnv): string {
-  return (
-    env.CI_API_V4_URL ||
-    `https://${env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`
-  );
-}
-
-function gitlabToken(env: NodeJS.ProcessEnv): string {
-  return env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
-}
-
 async function defaultEnsureWebhook(
   opts: { projectId: string; hookUrl: string },
   env: NodeJS.ProcessEnv,
@@ -567,7 +558,7 @@ async function dispatchDocumenterForDirectPush(opts: {
   try {
     merged = await findMerged({ projectId: opts.projectId, sha: opts.sha });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     console.error(
       `relay: push merge-lookup failed project=${opts.projectId} sha=${opts.sha.slice(0, 8)}: ${message}`,
     );
@@ -623,7 +614,7 @@ async function dispatchDocumenterForDirectPush(opts: {
       dispatchDeps,
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     console.error(
       `relay: documenter dispatch failed project=${opts.projectId} sha=${opts.sha.slice(0, 8)}: ${message}`,
     );
@@ -674,7 +665,7 @@ async function defaultPreflight(
   work: AgentWork,
   env: NodeJS.ProcessEnv,
 ): Promise<PreflightDecision> {
-  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const token = gitlabToken(env);
   if (!token || !work.projectId || !work.mrIid) {
     return { skip: false, message: work.message, priorSuccessAt: null };
   }
@@ -789,12 +780,11 @@ export function createRelayHandler(
       const raw = await readBody(req);
       const event = JSON.parse(raw) as Record<string, unknown>;
       const kind = String(event.object_kind ?? "?");
-      const gitlabUrl = env.GITLAB_URL ||
-        `https://${env.GITLAB_HOST || "gitlab.techtailors.net"}`;
+      const gitlabUrl = gitlabBaseUrl(env);
       const fromHook = projectFromWebhook(event);
       const projectId = fromHook?.id || env.GITLAB_PROJECT_ID || "";
       const ref = fromHook?.defaultBranch || env.KIT_TRIGGER_REF || "main";
-      const apiToken = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+      const apiToken = gitlabToken(env);
 
       if (!projectId) {
         console.error(`relay: project id missing object_kind=${kind}`);
@@ -806,7 +796,7 @@ export function createRelayHandler(
       try {
         await ensureWebhook({ projectId, hookUrl });
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorMessage(error);
         console.error(
           `relay: ensure-webhook failed project=${projectId}: ${message}`,
         );
@@ -826,7 +816,7 @@ export function createRelayHandler(
         try {
           await syncPushFromRef({ projectId, sha: pushSha });
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
+          const message = errorMessage(error);
           console.error(
             `relay: push sync failed project=${projectId}: ${message}`,
           );
@@ -855,9 +845,7 @@ export function createRelayHandler(
               defaultBranch,
             });
           } catch (error) {
-            const message = error instanceof Error
-              ? error.message
-              : String(error);
+            const message = errorMessage(error);
             console.error(
               `relay: documenter dispatch failed project=${projectId}: ${message}`,
             );
@@ -918,9 +906,7 @@ export function createRelayHandler(
                   await promptOperator({ session, prompt });
                 } catch (error) {
                   // One unreachable session must not swallow the others.
-                  const message = error instanceof Error
-                    ? error.message
-                    : String(error);
+                  const message = errorMessage(error);
                   console.error(
                     `relay: subscription prompt failed session=${session}: ${message}`,
                   );
@@ -930,7 +916,7 @@ export function createRelayHandler(
             }
           }
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
+          const message = errorMessage(error);
           console.error(
             `relay: subscription dispatch failed project=${projectId}: ${message}`,
           );
@@ -1027,14 +1013,14 @@ export function createRelayHandler(
           `relay: dispatched ${handled.dispatched} session(s) project=${projectId} kind=${kind}`,
         );
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorMessage(error);
         console.error(`relay: ${message}`);
       }
     } catch (error) {
       console.error("relay: handler error", error);
       if (!res.headersSent) {
         res.writeHead(400).end(
-          error instanceof Error ? error.message : String(error),
+          errorMessage(error),
         );
       }
     }
@@ -1286,7 +1272,7 @@ async function handleAgentWebhook(
         } catch (error) {
           // dispatchAgentWork already left a role-named failure note on the MR
           // (SPEC Item 4: one note per undeliverable dispatch); only log here.
-          const message = error instanceof Error ? error.message : String(error);
+          const message = errorMessage(error);
           console.error(
             `relay: documenter dispatch failed project=${ctx.projectId} mr=!${mrIid}: ${message}`,
           );
