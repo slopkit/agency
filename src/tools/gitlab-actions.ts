@@ -154,7 +154,7 @@ export function createMergeTool(ctx: ToolContext) {
       return {
         output: await merge(
           ctx,
-          { ...(data.mrIid !== undefined ? { mrIid: data.mrIid } : {}) },
+          data.mrIid !== undefined ? { mrIid: data.mrIid } : {},
           step,
         ),
       };

@@ -201,7 +201,7 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
       KIT_EVENT: "issue",
       KIT_ACTION: String(attrs.action ?? ""),
       KIT_IID: String(attrs.iid ?? ""),
-      KIT_MESSAGE: `Sync issue #${attrs.iid} (${attrs.action})`,
+      KIT_MESSAGE: `Sync issue #${String(attrs.iid)} (${String(attrs.action)})`,
     };
   }
 
@@ -223,7 +223,7 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
       KIT_ACTION: "note",
       KIT_IID: String(issue.iid ?? ""),
       KIT_NOTE_BODY: noteBody,
-      KIT_MESSAGE: `Issue note on #${issue.iid}`,
+      KIT_MESSAGE: `Issue note on #${String(issue.iid)}`,
     };
   }
 
@@ -1372,7 +1372,16 @@ if (
 ) {
   installRelayConsoleTee();
   const port = Number(process.env.PORT || 8787);
-  createServer(createRelayHandler()).listen(port, () => {
+  const handler = createRelayHandler();
+  createServer((req, res) => {
+    handler(req, res).catch((error) => {
+      console.error("relay handler failed", error);
+      if (!res.headersSent) {
+        res.writeHead(500, { "Content-Type": "text/plain" });
+      }
+      res.end();
+    });
+  }).listen(port, () => {
     console.log(`slopkit webhook relay on :${port}`);
   });
 }

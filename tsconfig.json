@@ -17,7 +17,8 @@
     "scripts/**/*.ts",
     "db.ts",
     "flue.config.ts",
-    "vitest.config.ts"
+    "vitest.config.ts",
+    "tests/**/*.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }
