@@ -12,6 +12,8 @@ npm test
 npm run check:types
 ```
 
+Lint and typecheck both run through oxlint; see `docs/checks.md` for what each command covers.
+
 Run an agent (needs provider API key, e.g. `DEEPSEEK_API_KEY`):
 
 ```bash
