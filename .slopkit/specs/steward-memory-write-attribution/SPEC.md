@@ -4,7 +4,9 @@ Three of the eleven `kit-*` identities can write to the group wiki. Every page i
 `kit-memory <kit@slopkit.dev>`, so the history answers "a bot did it" for a memory that belongs to one
 named agent. The same code path clones the wiki with the session's PAT inside the origin URL and never
 takes it back out, so a reused workdir leaves a readable token on disk. Both are small and local to
-`src/memory/`. Neither is filed anywhere else.
+`src/memory/`. Neither is filed anywhere else. A third thread — the job that reconciles the
+agents’ grants cannot read the token it needs — came out of item 3’s evidence and is carried here as
+item 4, so the fix and the reason it is blocked ship together.
 
 This spec continues the steward review of **2026-10-21** (`!75`) and **2026-10-20** (`!69`). It does
 not repeat them: no stalled-merge report, no `npmDepsHash` check, no CI guard.
@@ -144,30 +146,81 @@ rebase then a retry; anything else (5xx, timeout, connection reset, a lockfile e
 retry with the backoff. A 403/401 is retried too — it is cheap and the message names the count — but
 three failures of it still throw.
 
-## 3. The instance and the code disagree about the steward's grant
+## 3. A ladder that is read as a list is a check, and the instance disagrees with the code
 
 What I saw. `scripts/ensure-agent-identities.ts:36-45` says the steward is Maintainer on
 `slopkit/kit-memory`. The instance says Reporter. The job that would fix it fails at the first PAT
 read, and `kit:ensure-identities` is `when: manual` with `allow_failure: true`, so it has no lane
-that notices.
+that notices. Item 4 repairs the job; this item is the lane that notices.
 
-What I propose. No new script and no new job. One table in the task plan, recorded once, not built.
+What I propose. One read-only check, no grants:
 
-1. Re-read the ladder at the start of the task, as a list (the per-member form answers
-   `user_id is invalid`): `GET /groups/slopkit/members/all?per_page=100` for group levels and
-   `GET /projects/<path>/members/all/<user_id>` per project, with the token the task's session
-   already holds. Compare each row against `accessForRole` and write the mismatch table into
-   `.slopkit/notes/` beside the spec.
-2. Hand that table to the human in the task's closing comment. Fixing the grant is a run of
-   `kit:ensure-identities` against a token that can read the group variables, which this spec does not
-   own — the 403 is the real blocker and it is a credential, not code.
+1. New `scripts/check-agent-access.ts`, mirroring the existing scripts’ shape
+   (`GITLAB_TOKEN`, `GITLAB_HOST`, `--dry-run` no-op), exported `diffAccess` for the test:
 
-Done when the task's comment carries the table and names every mismatch the instance has that day.
-Why not a `scripts/check-agent-access.ts` plus a CI job: a check that is red until someone fixes the
-grant, in a repo where the fixing job is a one-off manual run, is a standing failure that nobody
-reads. The table is the same information at a fraction of the upkeep. If the grant drifts a second
-time, that is when the script earns its keep — and the shape in the previous draft of this spec
-(`src/memory/`-adjacent, list endpoint, exit non-zero on mismatch) is the one to build then.
+   ```ts
+   const members = await api("GET", `/groups/${GROUP}/members/all?per_page=100&page=${page}`);
+   const byUser = new Map(members.map((m) => [m.id, m.access_level]));
+   // AgentIdentity carries no numeric id; `GET /users?username=…` is the one lookup.
+   const userId = new Map(await Promise.all(AGENT_IDENTITIES.map(async (id) =>
+     [id.username, (await api("GET", `/users?username=${id.username}`))[0]?.id ?? -1] as const)));
+   // Per-project grants are only meaningful where accessForRole declares one.
+   for (const id of AGENT_IDENTITIES) {
+     const want = accessForRole(id.role);
+     const got = byUser.get(userId.get(id.username) ?? -1) ?? 0; // missing → 0, not a throw
+     if (got !== want.group) report(id, "group", got, want.group);
+     for (const [project, level] of Object.entries(want.projects)) {
+       const got = await projectMemberLevel(project, userId.get(id.username)); // 404 → 0
+       if (got !== level) report(id, project, got, level);
+     }
+   }
+   ```
+
+   It reads the ladder from the list endpoint, because the per-member form answers
+   `user_id is invalid` (see Evidence base). It exits non-zero when any row mismatches.
+
+2. `.gitlab-ci.yml`, in `stage: maintenance` beside `cleanup-projects`, manual on the default branch
+   like the other `kit:ensure-*` jobs, `allow_failure: true`, `GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN`
+   — reading members is all it needs, so it does not take item 4’s stronger token.
+
+3. One sentence in `src/skills/steward/SKILL.md` under *Gather evidence*: "Read the group access
+   ladder with `GET /groups/<group>/members/all` and the per-project level with
+   `GET /projects/<path>/members/all/<user_id>`; do not expect the per-member group form to answer."
+
+Done when, run against today’s instance, the script reports exactly one mismatch (`kit-steward`
+group 20 is expected 20 and passes; `slopkit/kit-memory` 30 ≠ 40 fails) and exits 1; after item 4’s
+job runs once, it exits 0. The check changes no membership.
+
+## 4. The grant reconciler cannot read the group variables it is meant to check
+
+What I saw. `kit:ensure-identities` (`.gitlab-ci.yml:343-354`) runs as
+`GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN` and dies at `get var KIT_TOKEN_SCAFFOLDER: 403`
+(`76018`, `76004`, `76016`). `getGroupVar` (`scripts/ensure-agent-identities.ts:274-288`) is the first
+call that needs group Owner or Maintainer on the group; everything before it — users, avatars, group
+membership — passes with a lesser token. So the ladder in `accessForRole` (`:36-45`) has not been
+applied since 2026-10-20, which is exactly the drift item 3 records.
+
+The second half is a design seam, not a permission. `ensurePat` (`:314-350`) deliberately refuses to
+rotate an existing `KIT_TOKEN_<ROLE>` unless `--rotate` is passed, and `deploy.nix:36-47` reads those
+nine variables to build the relay env. So a re-run of the job keeps today’s PATs — that part is
+already right.
+
+What I propose. No new secret and no token re-scope.
+
+1. Give the job a token that can actually read the group variables, and say why in the job:
+   `GITLAB_TOKEN: $KIT_ADMIN_TOKEN` (a group access token with `api` + `owner` on `slopkit`), with a
+   comment naming the 403 as the reason. If the human would rather not mint one, the item’s fallback is
+   the existing `$GITLAB_CLEANUP_TOKEN` — same shape, already used by `cleanup-projects` — and the task
+   plan picks one and writes down which.
+2. Make the failure legible instead of silent: `main()` wraps the per-identity loop so a 403 on
+   `get var` prints the variable name and the token variable in use before exiting non-zero. Today the
+   message names only the key.
+3. Nothing else. No PAT rotation, no new grant, no change to `accessForRole`.
+
+Done when a manual run of `kit:ensure-identities` on the default branch completes the identity loop
+without a 403, and item 3’s check exits 0 — `kit-steward` 40 on `slopkit/kit-memory`,
+matching `accessForRole`. If the token cannot be minted, the item is done when the 403 message names
+the variable and the token, and the spec records that the grant stays at 30.
 
 ## Research
 
@@ -189,21 +242,24 @@ time, that is when the script earns its keep — and the shape in the previous d
 
 ## Delivery shape
 
-- Size: tiny. Two files in `src/memory/` (one shared module and its store caller), their tests, and
-  the tool output type in `src/memory/core.ts`.
-- Shape: one `kit::task` when this MR merges. Items 1 and 2 both rewrite `src/memory/repo.ts`; item 3
-  produces a table for the task comment, not code.
-- Priority: item 2 **P1** (a PAT in a reused workdir, and a single-failure write loss), item 1 **P2**
-  (provenance; today's writes are correct, only unattributed), item 3 **P2** (evidence for a grant
-  nobody can currently reconcile).
+- Size: small. Three files in `src/memory/` (`repo.ts`, `store.ts`, `core.ts`) plus their tests, one
+  new read-only script `scripts/check-agent-access.ts`, one manual `maintenance` job, and a token on
+  `kit:ensure-identities`.
+- Shape: one `kit::task` when this MR merges. Items 1 and 2 rewrite the same module and cannot be
+  separated without two agent loops for one file; item 3 is a small read-only script whose job is a
+  copy of the `kit:ensure-*` jobs around it; item 4 is two lines of `.gitlab-ci.yml` plus an error
+  message. Four items, one ship.
+- Priority: item 2 **P1** (a PAT in a reused workdir, and a single-failure write loss), item 4 **P1**
+  (the reconciler is dead, so every grant in `accessForRole` is unverified), item 1 **P2**
+  (provenance), item 3 **P2** (the check that shows item 4 working).
 
 ## Decisions (answered 2026-10-23)
 
-1. **Item 3 gets a follow-up spec.** This one records the ladder and fixes nothing; the token that
-   would let `kit:ensure-identities` read the group variables is its own spec, filed separately so it
-   is not buried under a memory-write task. That spec is not part of this split.
-2. **`slopkit/kit-memory` keeps direct push.** No protected branch, no push rule. A push ruleset is not
-   added by the task and is not tracked anywhere else; if the PAT-in-origin problem (item 2) ever
-   recurs, that is the moment to reopen it.
+1. **The token problem is part of this spec, as item 4.** Not a follow-up. Fixing the reconciler and
+   the drift it failed to catch ship in the same task, and item 3’s check is what proves it worked.
+2. **`slopkit/kit-memory` keeps direct push.** No protected branch, no push rule, nothing added by the
+   task. If a token-in-origin problem recurs after item 2, that is when to reopen it.
 3. **Old commits stay `kit-memory`.** Attribution applies to new writes only; no history rewrite and
    no note in `shared/index.md`.
+4. **No PAT rotation.** Item 4 restores the job’s ability to read and reconcile grants; it does not
+   mint new tokens. `--rotate` stays a human decision.
