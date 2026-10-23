@@ -34,8 +34,13 @@ not repeat them: no stalled-merge report, no `npmDepsHash` check, no CI guard.
   nothing retries a 5xx.
 - `src/memory/store.ts:35-46` writes the file and calls `commitAndPush`; the only caller-visible
   result is `{ path }`. `repo.ts:104-106` returns silently when `git status --porcelain` is empty.
-- Scope: no ACL change, no new role, no new secret, no CI job. `!69` item 2 owns the cleanup token
+- Scope: no ACL change, no new role, no new secret, no new CI job. `!69` item 2 owns the cleanup token
   and the archived test projects; this spec does not touch either.
+- Call sites that must keep compiling: `commitAndPush` is called from `src/memory/store.ts:35-46`,
+  from the stub seed in `src/memory/repo.ts:208`, and from `src/memory/append-timeline.ts:93` (timeline
+  entries, which belong to a role and should be attributed too). `memoryWrite` is reached from
+  `memoryWriteTool` (`src/memory/core.ts:77-103`), whose `MemoryWriteOutput` is
+  `{ path, error }` (`:46`) — the receipt fields travel through that type, not around it.
 
 ## 1. A memory write should be attributed to the agent that asked for it
 
@@ -60,22 +65,27 @@ What I propose.
    );
    ```
 
-   with a pure `memoryCommitIdentity(role: KitRole): { name: string; email: string }` in the same
-   module: `kit-<role>` / `kit-<role>@slopkit.dev`. Keep the existing `user.name`/`user.email`
-   fallback when `role` is undefined so every current call site still compiles.
+   with a pure `memoryCommitIdentity(role?: KitRole): { name: string; email: string }` in the same
+   module: `kit-<role>` / `kit-<role>@slopkit.dev`, falling back to `kit-memory <kit@slopkit.dev>`
+   when `role` is undefined so every current call site still compiles.
 
 2. Thread the role from `memoryWrite` (`src/memory/store.ts:23-47`): `commitAndPush` gains an
-   optional `role`, and `memoryWrite` already has `opts.role`. Shared-scope writes keep
-   `kit-memory`, because a shared page has no single owner.
+   optional `role`, and `memoryWrite` passes `opts.scope === "role" ? opts.role : undefined` — a
+   shared page has no single owner and stays `kit-memory`. `append-timeline.ts` passes its existing
+   `opts.role` too. The stub seed in `ensureMemoryRepoOnce` passes `opts.role`.
 
 3. `memoryWrite` returns what `commitAndPush` did, not just the path:
-   `{ path, committed: boolean, sha?: string }`. `commitAndPush` returns the short SHA it read back
-   with `git rev-parse --short HEAD`, and `false` when the working tree was already clean.
+   `{ path, committed: boolean, sha?: string, attempts: number }` (the last field is item 2's).
+   `commitAndPush` gains the same return type: `{ committed: false, attempts: 0 }` when the working
+   tree was already clean, otherwise the short SHA it read back with `git rev-parse --short HEAD`.
+   `memoryWriteTool` (`src/memory/core.ts:77`) forwards them into `MemoryWriteOutput`, so a daily
+   entry can name its own commit.
 
 Done when a `memoryWrite` to `roles/steward/daily/<date>.md` produces a commit whose author is
-`kit-steward <kit-steward@slopkit.dev>`; a second identical write returns `committed: false`; the
-tool result carries the SHA so a daily entry can name it. Unit tests in `src/memory/repo.test.ts` and
-`src/memory/store.test.ts` cover both branches through the injected `runGit`.
+`kit-steward <kit-steward@slopkit.dev>`; a `memoryWrite` to `shared/index.md` stays `kit-memory`; a
+second identical write returns `committed: false`; the tool result carries the SHA. Unit tests in
+`src/memory/repo.test.ts` and `src/memory/store.test.ts` cover both branches through the injected
+`runGit`, and `src/memory/tools.test.ts` covers the forwarded fields.
 
 ## 2. The wiki URL should not outlive the session, and a lost write should not be silent
 
@@ -125,49 +135,39 @@ segment after `ensureMemoryRepo`, and `git -C .kit-memory config --list` contain
 line; a push that fails twice with a 503 and succeeds on the third returns normally with
 `attempts: 3`; a permanent 403 still throws after three attempts.
 
-## 3. A ladder that is read as a list is a check, and the instance disagrees with the code
+A workdir cloned before this change still holds the token, and the refresh path only reaches it when
+`ensureMemoryRepo` runs. So the same rewrite has to run unconditionally in `ensureMemoryRepoOnce`
+before the fetch, not only inside the `else` (existing checkout) branch.
+
+Classification for the retry: an exit whose stderr carries `non-fast-forward` or `rejected` is a
+rebase then a retry; anything else (5xx, timeout, connection reset, a lockfile error) is a plain
+retry with the backoff. A 403/401 is retried too — it is cheap and the message names the count — but
+three failures of it still throw.
+
+## 3. The instance and the code disagree about the steward's grant
 
 What I saw. `scripts/ensure-agent-identities.ts:36-45` says the steward is Maintainer on
 `slopkit/kit-memory`. The instance says Reporter. The job that would fix it fails at the first PAT
 read, and `kit:ensure-identities` is `when: manual` with `allow_failure: true`, so it has no lane
 that notices.
 
-What I propose. One read-only check, no grants:
+What I propose. No new script and no new job. One table in the task plan, recorded once, not built.
 
-1. New `scripts/check-agent-access.ts`, mirroring the existing scripts' shape
-   (`GITLAB_TOKEN`, `GITLAB_HOST`, `--dry-run` no-op):
+1. Re-read the ladder at the start of the task, as a list (the per-member form answers
+   `user_id is invalid`): `GET /groups/slopkit/members/all?per_page=100` for group levels and
+   `GET /projects/<path>/members/all/<user_id>` per project, with the token the task's session
+   already holds. Compare each row against `accessForRole` and write the mismatch table into
+   `.slopkit/notes/` beside the spec.
+2. Hand that table to the human in the task's closing comment. Fixing the grant is a run of
+   `kit:ensure-identities` against a token that can read the group variables, which this spec does not
+   own — the 403 is the real blocker and it is a credential, not code.
 
-   ```ts
-   const members = await api("GET", `/groups/${GROUP}/members/all?per_page=100&page=${page}`);
-   const byUser = new Map(members.map((m) => [m.id, m.access_level]));
-   // AgentIdentity carries no numeric id; `GET /users?username=…` is the one lookup.
-   const userId = new Map(await Promise.all(AGENT_IDENTITIES.map(async (id) =>
-     [id.username, (await api("GET", `/users?username=${id.username}`))[0]?.id ?? -1] as const)));
-   // Per-project grants are only meaningful where accessForRole declares one.
-   for (const id of AGENT_IDENTITIES) {
-     const want = accessForRole(id.role);
-     const got = byUser.get(userId.get(id.username) ?? -1) ?? 0; // missing → 0, not a throw
-     if (got !== want.group) report(id, "group", got, want.group);
-     for (const [project, level] of Object.entries(want.projects)) {
-       const got = await projectMemberLevel(project, userId.get(id.username)); // 404 → 0
-       if (got !== level) report(id, project, got, level);
-     }
-   }
-   ```
-
-   It reads the ladder from the list endpoint, because the per-member form answers
-   `user_id is invalid` (see Evidence base). It exits non-zero when any row mismatches.
-
-2. `.gitlab-ci.yml`, in `stage: maintenance` beside `cleanup-projects`, manual on the default branch
-   like the other `kit:ensure-*` jobs, `allow_failure: true`, `GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN`.
-
-3. One sentence in `src/skills/steward/SKILL.md` under *Gather evidence*: "Read the group access
-   ladder with `GET /groups/<group>/members/all` and the per-project level with
-   `GET /projects/<path>/members/all/<user_id>`; do not expect the per-member group form to answer."
-
-Done when Run against today's instance, the script reports exactly one mismatch
-(`kit-steward` group 20 = expected 20 passes; `slopkit/kit-memory` 30 ≠ 40 fails) and exits 1; after
-`ensure-identities` succeeds once, it exits 0. The check changes no membership.
+Done when the task's comment carries the table and names every mismatch the instance has that day.
+Why not a `scripts/check-agent-access.ts` plus a CI job: a check that is red until someone fixes the
+grant, in a repo where the fixing job is a one-off manual run, is a standing failure that nobody
+reads. The table is the same information at a fraction of the upkeep. If the grant drifts a second
+time, that is when the script earns its keep — and the shape in the previous draft of this spec
+(`src/memory/`-adjacent, list endpoint, exit non-zero on mismatch) is the one to build then.
 
 ## Research
 
@@ -189,22 +189,22 @@ Done when Run against today's instance, the script reports exactly one mismatch
 
 ## Delivery shape
 
-- Size: small; one module gains a role-aware identity and a credential-free origin, one new
-  read-only script plus one manual job, one skill sentence.
-- Shape: one `kit::task` when this MR merges. Items 1 and 2 share `src/memory/repo.ts`, so
-  splitting them would cost two agent loops for one file.
-- Priority: item 1 **P2** (provenance; today's writes are correct, only unattributed), item 2
-  **P1** (a PAT in a reused workdir, and a single-failure write loss), item 3 **P2** (it is the check
-  that would have caught the grant the code expects and the instance does not have).
+- Size: tiny. Two files in `src/memory/` (one shared module and its store caller), their tests, and
+  the tool output type in `src/memory/core.ts`.
+- Shape: one `kit::task` when this MR merges. Items 1 and 2 both rewrite `src/memory/repo.ts`; item 3
+  produces a table for the task comment, not code.
+- Priority: item 2 **P1** (a PAT in a reused workdir, and a single-failure write loss), item 1 **P2**
+  (provenance; today's writes are correct, only unattributed), item 3 **P2** (evidence for a grant
+  nobody can currently reconcile).
 
 ## Open questions for the human
 
-- Item 1 changes the author on every new memory commit and nothing else. Existing commits cannot be
-  rewritten without a history rewrite; is leaving the old ones as `kit-memory` acceptable, or should
-  the task add a one-line note in `shared/index.md` recording when attribution changed?
-- Item 3's job will be red until `kit:ensure-identities` runs successfully again, and that run is
-  blocked on `GET /groups/slopkit/variables` answering 403 for `$GITLAB_GROUP_ACCESS_TOKEN`. Is a
-  token with `api` scope on the group acceptable for that job, or should the check only warn?
-- `slopkit/kit-memory` has no protected branch and no push rules (`GET
-  /projects/345/protected_branches` is `[]`). Should the wiki protect `main` so a mis-scoped token
-  cannot rewrite history, or is direct-push simplicity the point?
+1. Item 1 changes the author on every new memory commit and nothing else; old commits stay
+   `kit-memory` without a history rewrite. Is that acceptable, or should the task add a one-line note
+   in `shared/index.md` recording when attribution changed? (I would skip the note.)
+2. Item 3 records the ladder but fixes nothing, because the fixing job is blocked on
+   `GET /groups/slopkit/variables` answering 403 — a credential, not code. Table only, or should a
+   follow-up spec cover the token that would let `kit:ensure-identities` run?
+3. `slopkit/kit-memory` has no protected branch and no push rules (`GET
+   /projects/345/protected_branches` is `[]`). Out of scope here, but worth a yes/no: protect `main`
+   so a mis-scoped token cannot rewrite the wiki history, or keep direct push?
