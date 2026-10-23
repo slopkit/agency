@@ -39,21 +39,33 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Concern | One home | Enforced by |
 | --- | --- | --- |
 | Caught-value text | `src/errors.ts` — `errorMessage` | Review |
-| GitLab URL and token precedence | `src/gitlab/env.ts` | Review |
+| GitLab endpoint and token rules | `src/gitlab/env.ts` — `gitlabApiUrl`, `gitlabToken` | Review |
 | GitLab REST call shape | `src/gitlab/http.ts` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 
-Reach for the shared module before writing the `instanceof Error ? x.message : String(x)` chain, a
-second `https://${GITLAB_HOST}/api/v4` fallback, or a copy of a tool description. Tool text in two
-frameworks is the common case: the Flue wrappers and the OpenCode adapters build their own schemas
-but import the same strings, and the OpenCode side reaches them through the
-`@slopkit/agency/tools/metadata.ts` export.
+A new `src/` module starts from the shared one: read `src/errors.ts` before writing the
+`instanceof Error ? x.message : String(x)` chain, `src/gitlab/env.ts` before a
+`CI_API_V4_URL || https://${GITLAB_HOST}/api/v4` fallback, and `src/tools/metadata.ts` before a copy
+of a tool description. Tool text in two frameworks is the common case: the Flue wrappers and the
+OpenCode adapters build their own schemas but import the same strings, and the OpenCode side reaches
+them through the `@slopkit/agency/tools/metadata.ts` export.
 
-The operator's OpenCode process also needs some of these files. It loads a copied tree rather than
-`src/`. `layers/operator-kit/default.nix` lists each file under
-`.opencode/kit/…`, and its flake check fails when an adapter imports a file that is not there. A new
-shared module imported by an adapter needs an entry in that list in the same commit.
+Not everything reaches these files. The `scripts/` helpers build their own
+`CI_API_V4_URL || https://${HOST}/api/v4` string, so a change to endpoint precedence there is a
+second edit. The relay imports `src/gitlab/env.ts` but then appends `/api/v4` to the base URL itself.
+
+`src/gitlab/env.ts` holds two rules. `GITLAB_HOST` wins over `CI_API_V4_URL`, and a missing
+`CI_API_V4_URL` falls back to the default instance; `GITLAB_TOKEN` wins over
+`GITLAB_GROUP_ACCESS_TOKEN` unless the caller passes `preferGroupToken`, which the memory wiki does
+so every role can read the shared store with a project-scoped PAT.
+
+The operator's OpenCode process loads a copied tree rather than `src/`, so
+`layers/operator-kit/default.nix` lists each file the adapters and the ACL row in
+`src/tools/acl.ts` reach under `.opencode/kit/…`. The `flake-checks` loop asserts that fixed list, so
+it cannot notice a new file. The gate is the `test-node` unit test "mirrors every file an adapter
+reaches into the operator kit", which walks the real import graph: a shared module imported by an
+adapter needs its layer entry in the same commit or that test fails.
 
 `runProcess` rejects on a spawn failure, so a missing binary surfaces as a rejected promise instead
 of an unhandled `error` event. Callers see the rejection; nothing crashes the process.
