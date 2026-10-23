@@ -40,6 +40,11 @@ Agency package checks run on Node 26 (`npm ci`, `npm run check:types`, `npm test
 include `templates/gitlab-ci/agentic.yml` (sync only) and need `GITLAB_TOKEN` plus a model provider
 key on the Rig runtime.
 
+A CI job must prove it did the work, not just that it exited. Every ref `deploy` feeds into
+`deploy.nix` is proven present by `kit:assert-secrets` (a named red job) and again by the first step
+of `deploy` itself; a nightly cleanup that fails any deletion exits non-zero and ends its trace with
+`deleted=… failed=…` (or `archived=… failed=…`).
+
 ---
 
 # SlopKit Agentic Workflow

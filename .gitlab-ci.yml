@@ -36,6 +36,12 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "schedule"
 
 variables:
+  # Extent of the deploy guard, used by both places it runs (kit:assert-secrets
+  # and deploy's first script step). A role PAT joins the list when its
+  # consumer lands; a name nothing reads would only red the nightly.
+  GUARD_REQUIRED_REFS: >-
+    RELAY_GITLAB_TOKEN RIG_RUNTIME_TOKEN KIT_WEBHOOK_TOKEN FLUE_DATABASE_URL
+    KIT_TOKEN_OPERATOR KIT_TOKEN_STEWARD
   # Child projects: point webhooks here (ensure-webhook / KIT_WEBHOOK_URL).
   KIT_WEBHOOK_URL: https://relay.slopkit.dev/hooks/gitlab
   # Compiled `rig` from slopkit/rig generic packages (no Rig checkout).
@@ -250,6 +256,14 @@ deploy:
   needs:
     - job: test-node
       optional: true
+  # Prove the refs this deploy feeds into deploy.nix are actually here, before
+  # anything ships. deploy.nix's `or ""` fallback is evaluation-only: an unset
+  # CI variable would otherwise reach the manifest as a silent empty string.
+  # This is a script prepend, not before_script: .push:deploy's inherited
+  # before_script clones Push, and a job-level before_script would replace it.
+  script:
+    - node --experimental-strip-types scripts/assert-required-env.ts
+      --require $GUARD_REQUIRED_REFS
   # Gitaly and the registry intermittently answer 503 during an outage; the
   # deploy (kubectl apply) is idempotent, so retry instead of failing main.
   retry:
@@ -313,6 +327,42 @@ cleanup-projects:
       when: always
     - when: never
 
+# Named red job for a deploy ref that is not configured. It asserts the
+# refs `deploy` feeds into deploy.nix, on the same pipeline input the deploy
+# receives them on. It cannot gate `deploy` with `needs` (maintenance is the
+# last stage), which is why `deploy` also runs the same check first in its
+# script.
+# Never on MR pipelines: production refs are neither present nor needed there.
+kit:assert-secrets:
+  extends: .test_node
+  stage: maintenance
+  needs: []
+  tags:
+    - nix
+    - k8s
+  variables:
+    # Same names the deploy job passes to deploy.nix.
+    RELAY_GITLAB_TOKEN: $RELAY_GITLAB_TOKEN
+    RIG_RUNTIME_TOKEN: $RIG_RUNTIME_TOKEN
+    KIT_WEBHOOK_TOKEN: $KIT_WEBHOOK_TOKEN
+    FLUE_DATABASE_URL: $FLUE_DATABASE_URL
+    KIT_TOKEN_OPERATOR: $KIT_TOKEN_OPERATOR
+    KIT_TOKEN_STEWARD: $KIT_TOKEN_STEWARD
+  script:
+    - node --experimental-strip-types scripts/assert-required-env.ts
+      --require $GUARD_REQUIRED_REFS
+  # Reading CI variables is idempotent; a dropped runner is not a missing secret.
+  retry:
+    max: 2
+    when:
+      - runner_system_failure
+      - stuck_or_timeout_failure
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
+      when: always
+    - when: never
+
 # Daily steward review: dispatch the agency-steward Rig session. Runs on the
 # agentix runner; gated by the maintenance schedule variable.
 steward-review:
@@ -331,6 +381,26 @@ steward-review:
     - chmod +x scripts/install-latest-runtime-client.sh
     - scripts/install-latest-runtime-client.sh
     - node --experimental-strip-types src/cli/steward-daily.ts
+  # The session is the work; this proves it landed. A run that exits 0 without
+  # writing today's page is exactly the green-but-idle pipeline this task is
+  # about. Snapshot only, and it never turns a failed session green: GitLab
+  # keeps the job failed when the main script failed, whatever this exits.
+  after_script:
+    - |
+      set -u
+      P="roles/steward/daily/$(date -u +%F).md"
+      F="$(printf %s "$P" | sed 's|/|%2F|g')"
+      URL="$CI_API_V4_URL/projects/slopkit%2Fkit-memory/repository/files/$F/raw?ref=main"
+      CODE="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
+        -H "PRIVATE-TOKEN: ${GITLAB_TOKEN:-}" "$URL" 2>/dev/null || true)"
+      CODE="${CODE:-000}"
+      case "$CODE" in
+        2??) echo "steward page present: $P" ;;
+        *)
+          echo "ERROR: MISSING $P (slopkit/kit-memory answered $CODE)"
+          exit 1
+          ;;
+      esac
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always

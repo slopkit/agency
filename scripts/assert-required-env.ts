@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+/**
+ * Fail when a CI variable a deploy needs is absent.
+ *
+ *   node --experimental-strip-types scripts/assert-required-env.ts \
+ *     --require "RELAY_GITLAB_TOKEN KIT_WEBHOOK_TOKEN …"
+ *
+ * CI passes one space-separated list (`--require $GUARD_REQUIRED_REFS`);
+ * repeating `--require NAME` works too.
+ *
+ * Exit codes: 0 every required ref is set, 1 at least one is missing,
+ * 2 the guard itself is misconfigured (no `--require`, unknown flag, bad name).
+ *
+ * "Absent" means unset or empty: an unset CI variable reaches the job as an
+ * empty string, so a `variables.X or ""` fallback would otherwise look
+ * satisfied. Never print a value, a length, or a prefix of one — only names.
+ */
+
+/**
+ * Refs the deploy actually reads — the same set as `GUARD_REQUIRED_REFS` in
+ * .gitlab-ci.yml, which supplies the flags in both guard invocations.
+ * `assert-required-env.test.ts` fails when the two lists drift.
+ */
+export const REQUIRED = [
+  "RELAY_GITLAB_TOKEN",
+  "RIG_RUNTIME_TOKEN",
+  "KIT_WEBHOOK_TOKEN",
+  "FLUE_DATABASE_URL",
+  "KIT_TOKEN_OPERATOR",
+  "KIT_TOKEN_STEWARD",
+] as const;
+
+const NAME_SHAPE = /^[A-Z][A-Z0-9_]*$/;
+
+export const USAGE =
+  "usage: assert-required-env.ts --require NAME [--require NAME …]";
+
+export type GuardResult =
+  | { kind: "usage"; message: string }
+  | { kind: "checked"; missing: string[]; required: number };
+
+export function parseRequireArgs(argv: string[]): string[] | { error: string } {
+  const names: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    // `--require "A B C"` (one CI variable) and `--require A --require B` are
+    // both accepted; whitespace is the only separator either way.
+    const arg = argv[i];
+    let name: string | undefined;
+    if (arg === "--require") {
+      name = argv[++i];
+      if (name === undefined) return { error: "--require needs a name" };
+    } else if (arg.startsWith("--require=")) {
+      name = arg.slice("--require=".length);
+    } else {
+      return { error: `unknown argument: ${arg}` };
+    }
+    // Space-separated only: a stray newline in a CI variable must not silently
+    // widen the list, it must be a usage error.
+    const parts = name.trim().split(" ").filter(Boolean);
+    if (!parts.length || !parts.every((n) => NAME_SHAPE.test(n))) {
+      return { error: `invalid variable name: ${JSON.stringify(name)}` };
+    }
+    names.push(...parts);
+  }
+  if (!names.length) return { error: "at least one --require NAME is needed" };
+  return names;
+}
+
+/** Pure: argv + env in, a result the CLI turns into an exit code. */
+export function checkRequired(
+  argv: string[],
+  env: Record<string, string | undefined>,
+): GuardResult {
+  const parsed = parseRequireArgs(argv);
+  if (!Array.isArray(parsed)) return { kind: "usage", message: parsed.error };
+
+  const present = new Set(parsed);
+  const missing: string[] = [];
+  for (const name of [...present].sort()) {
+    // Shape already validated for every name that got here.
+    if (!env[name]) missing.push(name);
+  }
+  return { kind: "checked", missing, required: present.size };
+}
+
+export function run(
+  argv: string[],
+  env: Record<string, string | undefined>,
+): number {
+  const result = checkRequired(argv, env);
+  if (result.kind === "usage") {
+    console.error(`assert-required-env: ${result.message}`);
+    console.error(USAGE);
+    return 2;
+  }
+  for (const name of result.missing) console.log(`MISSING ${name}`);
+  if (result.missing.length) {
+    console.log(
+      `missing=${result.missing.length} required=${result.required}`,
+    );
+    return 1;
+  }
+  console.log(`ok required=${result.required}`);
+  return 0;
+}
+
+if (import.meta.main) {
+  process.exitCode = run(process.argv.slice(2), process.env);
+}
