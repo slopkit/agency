@@ -32,6 +32,32 @@ for probes where failing is the answer.
 
 `ignorePatterns` skips `node_modules/`, `dist/` and the built `gitlab-overlay/overlay/`.
 
+## Rules the linter cannot check
+
+Some duplicates pass every rule, so they are kept in one file by hand rather than by CI.
+
+| Concern | One home | Enforced by |
+| --- | --- | --- |
+| Caught-value text | `src/errors.ts` — `errorMessage` | Review |
+| GitLab URL and token precedence | `src/gitlab/env.ts` | Review |
+| GitLab REST call shape | `src/gitlab/http.ts` | Review |
+| Running a child process | `src/util/process.ts` — `runProcess` | Review |
+| Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
+
+Reach for the shared module before writing the `instanceof Error ? x.message : String(x)` chain, a
+second `https://${GITLAB_HOST}/api/v4` fallback, or a copy of a tool description. Tool text in two
+frameworks is the common case: the Flue wrappers and the OpenCode adapters build their own schemas
+but import the same strings, and the OpenCode side reaches them through the
+`@slopkit/agency/tools/metadata.ts` export.
+
+The operator's OpenCode process also needs some of these files. It loads a copied tree rather than
+`src/`. `layers/operator-kit/default.nix` lists each file under
+`.opencode/kit/…`, and its flake check fails when an adapter imports a file that is not there. A new
+shared module imported by an adapter needs an entry in that list in the same commit.
+
+`runProcess` rejects on a spawn failure, so a missing binary surfaces as a rejected promise instead
+of an unhandled `error` event. Callers see the rejection; nothing crashes the process.
+
 ## Typecheck scope
 
 oxlint's type-aware mode resolves the project through `tsconfig.json`. Its `include` list is the
