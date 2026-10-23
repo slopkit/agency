@@ -14,7 +14,9 @@ describe("appendRoleTimeline", () => {
     await writeFile(join(mem, "roles/developer/timeline.md"), "# Timeline\n\n");
 
     const commits: string[] = [];
+    const commitCommands: string[][] = [];
     const runGit: RunGit = async (args, _cwd) => {
+      if (args.includes("commit")) commitCommands.push(args);
       if (args[0] === "rev-parse") {
         return { code: 0, stdout: "abcdef1234567890\n", stderr: "" };
       }
@@ -73,5 +75,9 @@ describe("appendRoleTimeline", () => {
     expect(body).toContain("pushed 2 commits");
     expect(body).toContain("job success");
     expect(commits.length).toBeGreaterThan(0);
+    // The timeline commit is authored by the role that owns the entry.
+    const timelineCommit = commitCommands[commitCommands.length - 1] ?? [];
+    expect(timelineCommit).toContain("user.name=kit-developer");
+    expect(timelineCommit).toContain("user.email=kit-developer@slopkit.dev");
   });
 });

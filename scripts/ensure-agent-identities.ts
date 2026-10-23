@@ -18,6 +18,12 @@ const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
 const TOKEN = process.env.GITLAB_TOKEN ||
   process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
 const GROUP = process.env.KIT_IDENTITIES_GROUP || "slopkit";
+/** Which env var supplied TOKEN — named in a 403 so the fix is obvious. */
+const TOKEN_VAR = process.env.GITLAB_TOKEN
+  ? "GITLAB_TOKEN"
+  : process.env.GITLAB_GROUP_ACCESS_TOKEN
+  ? "GITLAB_GROUP_ACCESS_TOKEN"
+  : "GITLAB_TOKEN";
 const MAINTAINER = 40;
 const OWNER = 50;
 const dryRun = process.argv.includes("--dry-run");
@@ -278,7 +284,13 @@ async function getGroupVar(key: string): Promise<string | null> {
   );
   if (status === 404) return null;
   if (status !== 200 || !json || typeof json !== "object") {
-    throw new Error(`get var ${key}: ${status}`);
+    // Prefix stays greppable (`get var <key>: <status>`); the tail names the
+    // credential so a 403 does not send someone hunting. Reading group
+    // variables needs Owner/Maintainer on the group — the general group access
+    // token is not enough, which is the 403 this used to report opaquely.
+    throw new Error(
+      `get var ${key}: ${status} (token variable: ${TOKEN_VAR}; needs Owner or Maintainer on the group to read group variables)`,
+    );
   }
   return (json as { value?: string }).value ?? null;
 }
@@ -300,7 +312,11 @@ async function setGroupVar(key: string, value: string): Promise<void> {
   }
   if (existing === null) {
     const { status, text } = await api("POST", `/groups/${enc}/variables`, body);
-    if (status !== 201) throw new Error(`create var ${key}: ${status} ${text}`);
+    if (status !== 201) {
+      throw new Error(
+        `create var ${key}: ${status} (token variable: ${TOKEN_VAR}; needs Owner or Maintainer on the group to write group variables) ${text}`,
+      );
+    }
     console.log(`var ${key}: created (masked)`);
   } else {
     const { status, text } = await api(
@@ -308,7 +324,11 @@ async function setGroupVar(key: string, value: string): Promise<void> {
       `/groups/${enc}/variables/${encodeURIComponent(key)}`,
       body,
     );
-    if (status !== 200) throw new Error(`update var ${key}: ${status} ${text}`);
+    if (status !== 200) {
+      throw new Error(
+        `update var ${key}: ${status} (token variable: ${TOKEN_VAR}; needs Owner or Maintainer on the group to write group variables) ${text}`,
+      );
+    }
     console.log(`var ${key}: updated (masked)`);
   }
 }

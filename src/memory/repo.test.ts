@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   commitAndPush,
   ensureMemoryRepo,
@@ -232,45 +235,387 @@ describe("ensureMemoryRepo", () => {
   });
 });
 
+// commitAndPush writes its askpass helper under `<dir>/.git`, so the fixture
+// dir has to be real. Created once for the describe block below.
+let FAKE_DIR = "";
+beforeAll(async () => {
+  FAKE_DIR = await mkdtemp(join(tmpdir(), "kit-mem-unit-"));
+  await mkdir(join(FAKE_DIR, ".git"), { recursive: true });
+});
+
+const repo: MemoryRepo = {
+  dir: FAKE_DIR,
+  project: {
+    id: 1,
+    pathWithNamespace: "g/m",
+    httpUrlToRepo: "https://example/g/m.git",
+    defaultBranch: "main",
+  },
+  branch: "main",
+  token: "tok",
+};
+
+const noWait = async () => {};
+
+function fakeRunGit(opts: {
+  dirty?: boolean;
+  push?: (attempt: number) => { code: number; stdout: string; stderr: string };
+  calls?: string[][];
+  rebase?: { code: number; stdout: string; stderr: string };
+}): RunGit {
+  let pushes = 0;
+  return async (args) => {
+    opts.calls?.push(args);
+    if (args[0] === "status") {
+      return {
+        code: 0,
+        stdout: opts.dirty === false ? "" : "M shared/index.md\n",
+        stderr: "",
+      };
+    }
+    // Pushes are prefixed with `-c credential.helper= -c core.askPass=…`.
+    if (args[args.length - 1] === "HEAD:main" || args[0] === "push") {
+      pushes += 1;
+      return (opts.push ?? (() => ({ code: 0, stdout: "", stderr: "" })))(
+        pushes,
+      );
+    }
+    if (args[0] === "pull") {
+      return opts.rebase ?? { code: 0, stdout: "", stderr: "" };
+    }
+    if (args[0] === "rev-parse") {
+      return { code: 0, stdout: "abc1234\n", stderr: "" };
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+}
+
 describe("commitAndPush", () => {
   it("retries push once after rebase", async () => {
-    let pushes = 0;
-    const runGit: RunGit = async (args) => {
+    const calls: string[][] = [];
+    const runGit = fakeRunGit({
+      calls,
+      push: (n) =>
+        n === 1
+          ? { code: 1, stdout: "", stderr: "rejected" }
+          : { code: 0, stdout: "", stderr: "" },
+    });
+
+    const result = await commitAndPush({
+      repo,
+      message: "memory: update",
+      runGit,
+      sleep: noWait,
+    });
+    expect(result).toEqual({ committed: true, sha: "abc1234", attempts: 2 });
+    expect(calls.filter((a) => a.includes("HEAD:main"))).toHaveLength(2);
+    expect(calls.some((a) => a[0] === "pull")).toBe(true);
+  });
+
+  it("rebases on a rejected push but not on a 503", async () => {
+    const rebaseCalls: string[][] = [];
+    const rejected = fakeRunGit({
+      calls: rebaseCalls,
+      push: (n) =>
+        n === 1
+          ? { code: 1, stdout: "", stderr: " ! [rejected] main -> main (fetch first)" }
+          : { code: 0, stdout: "", stderr: "" },
+    });
+    await commitAndPush({
+      repo,
+      message: "m",
+      runGit: rejected,
+      sleep: noWait,
+    });
+    expect(rebaseCalls.some((a) => a[0] === "pull")).toBe(true);
+
+    const transient: string[][] = [];
+    const flaky = fakeRunGit({
+      calls: transient,
+      push: (n) =>
+        n === 1
+          ? { code: 1, stdout: "", stderr: "HTTP 503" }
+          : { code: 0, stdout: "", stderr: "" },
+    });
+    await commitAndPush({
+      repo,
+      message: "m",
+      runGit: flaky,
+      sleep: noWait,
+    });
+    expect(transient.some((a) => a[0] === "pull")).toBe(false);
+  });
+
+  it("returns committed=false with no attempt for a clean tree", async () => {
+    const calls: string[][] = [];
+    const runGit = fakeRunGit({ dirty: false, calls });
+    const result = await commitAndPush({
+      repo,
+      message: "m",
+      runGit,
+      sleep: noWait,
+    });
+    expect(result).toEqual({ committed: false, attempts: 0 });
+    expect(result.sha).toBeUndefined();
+    expect(calls.some((a) => a[0] === "push")).toBe(false);
+  });
+
+  it("returns the short SHA and one attempt on a clean push", async () => {
+    const result = await commitAndPush({
+      repo,
+      message: "m",
+      runGit: fakeRunGit({}),
+      sleep: noWait,
+    });
+    expect(result).toEqual({ committed: true, sha: "abc1234", attempts: 1 });
+  });
+
+  it("retries a transient failure and reports three attempts", async () => {
+    const result = await commitAndPush({
+      repo,
+      message: "m",
+      runGit: fakeRunGit({
+        push: (n) =>
+          n < 3
+            ? { code: 1, stdout: "", stderr: "HTTP 503" }
+            : { code: 0, stdout: "", stderr: "" },
+      }),
+      sleep: noWait,
+    });
+    expect(result.attempts).toBe(3);
+    expect(result.committed).toBe(true);
+  });
+
+  it("throws naming the attempt count after three failures", async () => {
+    const runGit = fakeRunGit({
+      push: () => ({ code: 1, stdout: "", stderr: "HTTP 403 forbidden" }),
+    });
+    await expect(
+      commitAndPush({ repo, message: "m", runGit, sleep: noWait }),
+    ).rejects.toThrow(/3 attempts/);
+  });
+
+  it("throws immediately when the rebase itself conflicts", async () => {
+    const runGit = fakeRunGit({
+      push: () => ({ code: 1, stdout: "", stderr: "rejected" }),
+      rebase: { code: 1, stdout: "", stderr: "CONFLICT" },
+    });
+    await expect(
+      commitAndPush({ repo, message: "m", runGit, sleep: noWait }),
+    ).rejects.toThrow(/rebase failed/);
+  });
+
+  it("commits as the asking role, or as kit-memory when none is given", async () => {
+    const roleCalls: string[][] = [];
+    await commitAndPush({
+      repo,
+      message: "m",
+      role: "steward",
+      runGit: fakeRunGit({ calls: roleCalls }),
+      sleep: noWait,
+    });
+    const roleArgs = roleCalls.find((a) => a.includes("commit")) ?? [];
+    expect(roleArgs).toContain("user.name=kit-steward");
+    expect(roleArgs).toContain("user.email=kit-steward@slopkit.dev");
+
+    const sharedCalls: string[][] = [];
+    await commitAndPush({
+      repo,
+      message: "m",
+      runGit: fakeRunGit({ calls: sharedCalls }),
+      sleep: noWait,
+    });
+    const sharedArgs = sharedCalls.find((a) => a.includes("commit")) ?? [];
+    expect(sharedArgs).toContain("user.name=kit-memory");
+    expect(sharedArgs).toContain("user.email=kit@slopkit.dev");
+  });
+
+  it("authenticates through a per-call askpass helper that does not survive", async () => {
+    const { mkdtemp, mkdir } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = await mkdtemp(join(tmpdir(), "kit-mem-push-"));
+    await mkdir(join(dir, ".git"), { recursive: true });
+
+    const seen: Array<{ args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    const helpers: string[] = [];
+    const base: RunGit = async (args, _cwd, env) => {
+      seen.push({ args, ...(env ? { env } : {}) });
       if (args[0] === "status") {
-        return { code: 0, stdout: "M shared/index.md\n", stderr: "" };
+        return { code: 0, stdout: "M x\n", stderr: "" };
       }
-      if (args[0] === "add" || args.includes("commit")) {
-        return { code: 0, stdout: "", stderr: "" };
+      if (args[0] === "rev-parse") {
+        return { code: 0, stdout: "abc1234\n", stderr: "" };
       }
-      if (args[0] === "push") {
-        pushes += 1;
-        if (pushes === 1) {
-          return { code: 1, stdout: "", stderr: "rejected" };
-        }
-        return { code: 0, stdout: "", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    // Wrap the askpass helper's own mode/lifetime: record it while pushing.
+    const runGit: RunGit = async (args, cwd, env) => {
+      if (args[0] === "-c" && args.includes("HEAD:main")) {
+        const askPass = args.find((a) => a.startsWith("core.askPass=")) ?? "";
+        const helper = askPass.slice("core.askPass=".length);
+        helpers.push(helper);
+        const { stat } = await import("node:fs/promises");
+        const st = await stat(helper);
+        expect(st.mode & 0o777).toBe(0o700);
+        const { readFile } = await import("node:fs/promises");
+        expect(await readFile(helper, "utf8")).toContain("$KIT_MEMORY_PAT");
+        // Stripped down to what the real helper would need from env.
+        expect(env?.KIT_MEMORY_PAT).toBe("tok");
+        expect(env?.GIT_TERMINAL_PROMPT).toBe("0");
+        expect(args).toContain("credential.helper=");
+        // The token never appears in argv.
+        expect(args.join(" ")).not.toContain("tok");
       }
-      if (args[0] === "pull") {
+      return base(args, cwd, env);
+    };
+
+    const out = await commitAndPush({
+      repo: { ...repo, dir },
+      message: "m",
+      runGit,
+      sleep: noWait,
+    });
+    expect(out.attempts).toBe(1);
+    expect(helpers).toHaveLength(1);
+    const { access } = await import("node:fs/promises");
+    await expect(access(helpers[0])).rejects.toThrow();
+  });
+});
+
+function defaultRunGitSpy(calls: string[][]): RunGit {
+  return async (args) => {
+    calls.push(args);
+    return { code: 0, stdout: "", stderr: "" };
+  };
+}
+
+const memoryFetch = (httpUrl: string) =>
+  vi.fn(async (url: string, init?: RequestInit) => {
+    const u = String(url);
+    if (u.includes("/projects/") && (!init || !init.method || init.method === "GET")) {
+      return new Response("{}", { status: 404 });
+    }
+    if (u.includes("/namespaces")) {
+      return new Response(
+        JSON.stringify([{ id: 3, path: "dev-agency", full_path: "dev-agency" }]),
+        { status: 200 },
+      );
+    }
+    if (u.endsWith("/projects") && init?.method === "POST") {
+      return new Response(
+        JSON.stringify({
+          id: 11,
+          path_with_namespace: "dev-agency/kit-memory",
+          http_url_to_repo: httpUrl,
+          default_branch: "main",
+        }),
+        { status: 201 },
+      );
+    }
+    return new Response("bad", { status: 500 });
+  });
+
+describe("ensureMemoryRepo remote hygiene", () => {
+  it("rewrites origin to the plain URL after a fresh clone", async () => {
+    const { mkdtemp } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const root = await mkdtemp(join(tmpdir(), "kit-mem-plain-"));
+    const calls: string[][] = [];
+    const runGit: RunGit = async (args, cwd) => {
+      calls.push(args);
+      if (args[0] === "clone") {
+        const cloneDest = join(cwd, args[args.length - 1]);
+        await (await import("node:fs/promises")).mkdir(join(cloneDest, ".git"), {
+          recursive: true,
+        });
+        // Stub files then exist? No — seeding writes them and commits.
         return { code: 0, stdout: "", stderr: "" };
       }
       return { code: 0, stdout: "", stderr: "" };
     };
-
-    const repo: MemoryRepo = {
-      dir: "/tmp/fake",
-      project: {
-        id: 1,
-        pathWithNamespace: "g/m",
-        httpUrlToRepo: "https://example/g/m.git",
-        defaultBranch: "main",
-      },
-      branch: "main",
-    };
-
-    await commitAndPush({
-      repo,
-      message: "memory: update",
+    await ensureMemoryRepo({
+      cfg,
+      role: "developer",
+      projectRoot: root,
+      fetchFn: memoryFetch("https://gitlab.example/dev-agency/kit-memory.git") as typeof fetch,
       runGit,
     });
-    expect(pushes).toBe(2);
+    const setUrl = calls.find((a) => a[0] === "remote" && a[1] === "set-url");
+    expect(setUrl).toEqual([
+      "remote",
+      "set-url",
+      "origin",
+      "https://gitlab.example/dev-agency/kit-memory.git",
+    ]);
+    expect(calls.some((a) => a.some((arg) => arg.includes("oauth2:")) && a[0] !== "clone"))
+      .toBe(false);
+  });
+
+  it("rewrites a pre-existing oauth2 origin on the existing-checkout path", async () => {
+    const { mkdtemp, mkdir, access, readdir } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const root = await mkdtemp(join(tmpdir(), "kit-mem-existing-"));
+    const dest = join(root, ".kit-memory");
+    await mkdir(join(dest, ".git"), { recursive: true });
+    const calls: string[][] = [];
+    const runGit = defaultRunGitSpy(calls);
+    await ensureMemoryRepo({
+      cfg,
+      role: "developer",
+      projectRoot: root,
+      fetchFn: memoryFetch("https://gitlab.example/dev-agency/kit-memory.git") as typeof fetch,
+      runGit,
+    });
+    const setUrl = calls.find((a) => a[0] === "remote" && a[1] === "set-url");
+    expect(setUrl).toEqual([
+      "remote",
+      "set-url",
+      "origin",
+      "https://gitlab.example/dev-agency/kit-memory.git",
+    ]);
+    // The rewrite precedes the fetch that would otherwise use the token.
+    const idxSetUrl = calls.findIndex((a) => a[0] === "remote");
+    const idxFetch = calls.findIndex((a) => a[0] === "fetch");
+    expect(idxSetUrl).toBeGreaterThanOrEqual(0);
+    expect(idxSetUrl).toBeLessThan(idxFetch);
+    // No askpass helper survives either path.
+    const gitEntries = await readdir(join(dest, ".git"));
+    expect(gitEntries).not.toContain("kit-askpass.sh");
+    await expect(access(join(dest, ".git", "kit-askpass.sh"))).rejects.toThrow();
+  });
+});
+
+describe("ensureMemoryRepo seeding", () => {
+  it("pushes the seeded stubs with the configured token, not anonymously", async () => {
+    const { mkdtemp, mkdir } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const root = await mkdtemp(join(tmpdir(), "kit-mem-seed-"));
+    await mkdir(join(root, ".kit-memory", ".git"), { recursive: true });
+
+    const pushEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+    const runGit: RunGit = async (args, _cwd, env) => {
+      if (args[0] === "status") {
+        return { code: 0, stdout: "A shared/index.md\n", stderr: "" };
+      }
+      if (args.includes("HEAD:main")) pushEnvs.push(env);
+      if (args[0] === "rev-parse") {
+        return { code: 0, stdout: "deadbee\n", stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    await ensureMemoryRepo({
+      cfg,
+      role: "developer",
+      projectRoot: root,
+      fetchFn: memoryFetch("https://gitlab.example/dev-agency/kit-memory.git") as typeof fetch,
+      runGit,
+    });
+    // The seed commit reached the network, and it carried the PAT.
+    expect(pushEnvs).toHaveLength(1);
+    expect(pushEnvs[0]?.KIT_MEMORY_PAT).toBe(cfg.token);
   });
 });

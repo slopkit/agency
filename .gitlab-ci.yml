@@ -337,10 +337,32 @@ steward-review:
     - when: never
 
 # Manual: create/update kit-* users, avatars, group membership, PAT CI vars.
-# Needs the group access token (admin-capable), same as the other maintenance
-# jobs: the user/group-management API calls this script makes are not available
-# to a plain project token.
+# Needs a token that can read and write **group** variables, which is Owner or
+# Maintainer on the group: the general group access token is not enough and made
+# this job fail with a bare `get var KIT_TOKEN_SCAFFOLDER: 403` on runs
+# 76004/76016/76018. `$GITLAB_CLEANUP_TOKEN` already exists and is Owner-capable
+# on `slopkit` (cleanup-projects relies on that), so it is reused rather than
+# minting a second Owner-capable secret for one manual job. A dedicated
+# `KIT_ADMIN_TOKEN` is a one-line swap if a human prefers one.
 kit:ensure-identities:
+  extends: .test_node
+  stage: maintenance
+  variables:
+    GITLAB_TOKEN: $GITLAB_CLEANUP_TOKEN
+    GITLAB_HOST: gitlab.techtailors.net
+    KIT_IDENTITIES_GROUP: slopkit
+  script:
+    - npm ci
+    - node --experimental-strip-types scripts/ensure-agent-identities.ts
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true
+
+# Manual, read-only: compare the live group/project access ladder against
+# `accessForRole` and exit 1 on drift. Reading members only needs a Reporter
+# token, so this takes the general group token, not the reconciler's stronger one.
+kit:check-agent-access:
   extends: .test_node
   stage: maintenance
   variables:
@@ -349,7 +371,7 @@ kit:ensure-identities:
     KIT_IDENTITIES_GROUP: slopkit
   script:
     - npm ci
-    - node --experimental-strip-types scripts/ensure-agent-identities.ts
+    - node --experimental-strip-types scripts/check-agent-access.ts
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual
