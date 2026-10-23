@@ -89,32 +89,41 @@ been lost: `command failed; retrying in 0s (1/2)` with no retry loop.
 
 What I propose.
 
-1. `src/memory/repo.ts`, in `ensureMemoryRepoOnce`, drop the credential as soon as the checkout is in
-   place:
+1. Stop putting the token in `origin`. `src/memory/repo.ts`, in `ensureMemoryRepoOnce`, rewrite the
+   remote right after the clone and after the existing `remote set-url` refresh:
 
    ```ts
-   // Clone with the PAT, then rewrite origin without it. Pushes re-inject the
-   // credential per call (`git -c http.extraheader=…`) instead of storing it.
+   // The clone URL carries the PAT; the stored remote must not. The token is
+   // handed to each network call instead (see commitAndPush/fetch below).
    await runGit(["remote", "set-url", "origin", project.httpUrlToRepo], dir);
    ```
 
-   and in `commitAndPush` pass the token per invocation:
-   `["-c", `http.https://${host}/.extraheader=PRIVATE-TOKEN: ${token}`, "push", …]`; or, if
-   `MemoryRepo` should stay token-free, `GIT_ASKPASS`-free `-c credential.helper=` with the URL
-   supplied on the command line only. Pick one and say which in the task plan; do not store it in
-   `.git/config` on either path.
+   `MemoryRepo` then needs the credential only for the duration of a call. Two ways, pick one in the
+   task plan and say which in the commit message:
+
+   - **Per-call askpass.** Write a 0700 script to the repo's own temp dir that prints
+     `process.env.GIT_MEMORY_PAT`, and run every network command as
+     `git -c credential.helper= -c core.askPass=<script> pull|push origin <branch>` with
+     `GIT_TERMINAL_PROMPT=0`. The token never appears in argv or in `.git/config`.
+   - **Per-call remote argument.** `git push <authed-url> HEAD:<branch>` with the authed URL built by
+     the existing `oauthCloneUrl`. Shorter, but the PAT is visible in `ps` for the life of the push.
+
+   The first is the one I would take; the second is named so the plan does not have to rediscover it.
+   Both have to be applied to the `fetch` in `ensureMemoryRepoOnce` as well, or the refresh silently
+   becomes anonymous.
 
 2. Retry a transient push up to three times with a short backoff (`1s`, `3s`, `9s`), re-running
    `pull --rebase` between attempts, and only then throw. A non-fast-forward stays a rebase, a 5xx or
    a timeout becomes a retry, and the error message names the attempt count.
 
-3. `memory_write` reports failure as data too: the existing throw stays, and the tool result gains
-   `attempts: number`. A daily entry that says "wrote `daily/…`" should be able to cite the SHA from
-   item 1 and the attempt count from here.
+3. `memory_write` reports the outcome, not just the path: the result gains `attempts: number`. A daily
+   entry that says "wrote `daily/…`" should be able to cite the SHA from item 1 and the attempt count
+   from here.
 
-Done when, after `ensureMemoryRepo`,, `git -C .kit-memory config --get remote.origin.url` is the
-plain HTTPS URL with no `oauth2:` segment; a push that fails twice with a 503 and succeeds on the
-third returns normally with `attempts: 3`; a permanent 403 still throws after three attempts.
+Done when `git -C .kit-memory config --get remote.origin.url` is the plain HTTPS URL with no `oauth2:`
+segment after `ensureMemoryRepo`, and `git -C .kit-memory config --list` contains the token on no
+line; a push that fails twice with a 503 and succeeds on the third returns normally with
+`attempts: 3`; a permanent 403 still throws after three attempts.
 
 ## 3. A ladder that is read as a list is a check, and the instance disagrees with the code
 
@@ -131,19 +140,22 @@ What I propose. One read-only check, no grants:
    ```ts
    const members = await api("GET", `/groups/${GROUP}/members/all?per_page=100&page=${page}`);
    const byUser = new Map(members.map((m) => [m.id, m.access_level]));
+   // AgentIdentity carries no numeric id; `GET /users?username=…` is the one lookup.
+   const userId = new Map(await Promise.all(AGENT_IDENTITIES.map(async (id) =>
+     [id.username, (await api("GET", `/users?username=${id.username}`))[0]?.id ?? -1] as const)));
    // Per-project grants are only meaningful where accessForRole declares one.
    for (const id of AGENT_IDENTITIES) {
      const want = accessForRole(id.role);
-     const got = byUser.get(id.userId) ?? 0;             // missing → 0, not a throw
+     const got = byUser.get(userId.get(id.username) ?? -1) ?? 0; // missing → 0, not a throw
      if (got !== want.group) report(id, "group", got, want.group);
      for (const [project, level] of Object.entries(want.projects)) {
-       const got = await projectMemberLevel(project, id.userId); // 404 → 0
+       const got = await projectMemberLevel(project, userId.get(id.username)); // 404 → 0
        if (got !== level) report(id, project, got, level);
      }
    }
    ```
 
-   It reads the ladder from the **list** endpoint, exactly because the per-member form answers
+   It reads the ladder from the list endpoint, because the per-member form answers
    `user_id is invalid` (see Evidence base). It exits non-zero when any row mismatches.
 
 2. `.gitlab-ci.yml`, in `stage: maintenance` beside `cleanup-projects`, manual on the default branch
