@@ -32,6 +32,44 @@ for probes where failing is the answer.
 
 `ignorePatterns` skips `node_modules/`, `dist/` and the built `gitlab-overlay/overlay/`.
 
+## Rules the linter cannot check
+
+Some duplicates pass every rule, so they are kept in one file by hand rather than by CI.
+
+| Concern | One home | Enforced by |
+| --- | --- | --- |
+| Caught-value text | `src/errors.ts` — `errorMessage` | Review |
+| GitLab endpoint and token rules | `src/gitlab/env.ts` — `gitlabApiUrl`, `gitlabToken` | Review |
+| GitLab REST call shape | `src/gitlab/http.ts` | Review |
+| Running a child process | `src/util/process.ts` — `runProcess` | Review |
+| Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
+
+A new `src/` module starts from the shared one: read `src/errors.ts` before writing the
+`instanceof Error ? x.message : String(x)` chain, `src/gitlab/env.ts` before a
+`CI_API_V4_URL || https://${GITLAB_HOST}/api/v4` fallback, and `src/tools/metadata.ts` before a copy
+of a tool description. Tool text in two frameworks is the common case: the Flue wrappers and the
+OpenCode adapters build their own schemas but import the same strings, and the OpenCode side reaches
+them through the `@slopkit/agency/tools/metadata.ts` export.
+
+Not everything reaches these files. The `scripts/` helpers build their own
+`CI_API_V4_URL || https://${HOST}/api/v4` string, so a change to endpoint precedence there is a
+second edit. The relay imports `src/gitlab/env.ts` but then appends `/api/v4` to the base URL itself.
+
+`src/gitlab/env.ts` holds two rules. `GITLAB_HOST` wins over `CI_API_V4_URL`, and a missing
+`CI_API_V4_URL` falls back to the default instance; `GITLAB_TOKEN` wins over
+`GITLAB_GROUP_ACCESS_TOKEN` unless the caller passes `preferGroupToken`, which the memory wiki does
+so every role can read the shared store with a project-scoped PAT.
+
+The operator's OpenCode process loads a copied tree rather than `src/`, so
+`layers/operator-kit/default.nix` lists each file the adapters and the ACL row in
+`src/tools/acl.ts` reach under `.opencode/kit/…`. The `flake-checks` loop asserts that fixed list, so
+it cannot notice a new file. The gate is the `test-node` unit test "mirrors every file an adapter
+reaches into the operator kit", which walks the real import graph: a shared module imported by an
+adapter needs its layer entry in the same commit or that test fails.
+
+`runProcess` rejects on a spawn failure, so a missing binary surfaces as a rejected promise instead
+of an unhandled `error` event. Callers see the rejection; nothing crashes the process.
+
 ## Typecheck scope
 
 oxlint's type-aware mode resolves the project through `tsconfig.json`. Its `include` list is the
