@@ -349,6 +349,8 @@ kit:ensure-identities:
   stage: maintenance
   variables:
     GITLAB_TOKEN: $GITLAB_CLEANUP_TOKEN
+    # Named in a 403 message; the expanded value cannot say where it came from.
+    KIT_TOKEN_SOURCE: GITLAB_CLEANUP_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
     KIT_IDENTITIES_GROUP: slopkit
   script:
@@ -367,6 +369,7 @@ kit:check-agent-access:
   stage: maintenance
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    KIT_TOKEN_SOURCE: GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
     KIT_IDENTITIES_GROUP: slopkit
   script:

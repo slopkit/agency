@@ -144,6 +144,14 @@ async function ensureStubsOnDisk(
 }
 
 /**
+ * Bind a `RunGit` to one env overlay, so the token is scoped to the call that
+ * needs it instead of mutating the process environment.
+ */
+function runGitWithEnv(base: RunGit, env: NodeJS.ProcessEnv): RunGit {
+  return (args, cwd) => base(args, cwd, env);
+}
+
+/**
  * Run one git command with the PAT reachable only through the child's
  * environment, via a throwaway askpass helper.
  *
@@ -191,10 +199,8 @@ export async function commitAndPush(opts: {
   /** Injectable backoff (tests). */
   sleep?: (ms: number) => Promise<void>;
 }): Promise<CommitResult> {
-  const runGitEnv = (env: NodeJS.ProcessEnv): RunGit => {
-    const base = opts.runGit ?? defaultRunGit;
-    return (args, cwd) => base(args, cwd, env);
-  };
+  const runGitEnv = (env: NodeJS.ProcessEnv): RunGit =>
+    runGitWithEnv(opts.runGit ?? defaultRunGit, env);
   const runGit = runGitEnv({});
   const { dir, branch } = opts.repo;
   const pushToken = opts.token ?? opts.repo.token;
@@ -335,9 +341,15 @@ async function ensureMemoryRepoOnce(opts: {
     // A fresh clone already has the branch checked out and current enough.
     return seedIfNeeded(repo, opts.role, runGit);
   }
-  await runGit(["fetch", "origin"], dir);
+  // These reach the network with the origin URL, so they authenticate the same
+  // way a push does — otherwise an authenticated fetch would not authenticate.
+  const netGit = runGitWithEnv(runGit, {
+    KIT_MEMORY_PAT: opts.cfg.token,
+    GIT_TERMINAL_PROMPT: "0",
+  });
+  await netGit(["fetch", "origin"], dir);
   await runGit(["checkout", branch], dir);
-  await runGit(["pull", "--ff-only", "origin", branch], dir);
+  await netGit(["pull", "--ff-only", "origin", branch], dir);
   return seedIfNeeded(repo, opts.role, runGit);
 }
 

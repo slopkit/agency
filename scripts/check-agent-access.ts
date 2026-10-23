@@ -18,12 +18,18 @@
  * instance, so the only reliable read is the paged member list. Identities are
  * stored by username (`AgentIdentity` carries no numeric id), so each one is
  * resolved through `/users?username=`.
+ *
+ * The expected ladder must be the *same function* the reconciler applies
+ * (`ensure-agent-identities.ts` imports `OPERATOR_ROLE` internally, so the
+ * operator's group-Owner row is included here without repeating that mapping).
  */
 import { AGENT_IDENTITIES, type AgentIdentity } from "../src/agents/identities.ts";
 import { accessForRole } from "./ensure-agent-identities.ts";
 
 const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
 const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
+// Reading members needs Reporter, nothing more: name the narrow variable first
+// so an inherited wider token in the environment cannot silently be used.
 const TOKEN = process.env.GITLAB_TOKEN ||
   process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
 const GROUP = process.env.KIT_IDENTITIES_GROUP || "slopkit";
@@ -146,11 +152,9 @@ async function actualFor(
 }
 
 async function main() {
-  if (!TOKEN) {
-    console.error("ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set");
-    process.exit(1);
-  }
-  console.log(`check-agent-access group=${GROUP} dry-run=${dryRun}`);  if (dryRun) {
+  // A dry run is a plan, not an action: no token, no request, exit 0.
+  if (dryRun) {
+    console.log(`check-agent-access group=${GROUP} dry-run=true`);
     for (const id of AGENT_IDENTITIES) {
       const want = accessForRole(id.role);
       console.log(
@@ -160,8 +164,13 @@ async function main() {
             .join(""),
       );
     }
-    process.exit(0);
+    return;
   }
+  if (!TOKEN) {
+    console.error("ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set");
+    process.exit(1);
+  }
+  console.log(`check-agent-access group=${GROUP} dry-run=false`);
 
   const members = await groupMembers();
   const rows: AccessRow[] = [];

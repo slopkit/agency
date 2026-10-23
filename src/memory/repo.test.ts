@@ -561,7 +561,12 @@ describe("ensureMemoryRepo remote hygiene", () => {
     const dest = join(root, ".kit-memory");
     await mkdir(join(dest, ".git"), { recursive: true });
     const calls: string[][] = [];
-    const runGit = defaultRunGitSpy(calls);
+    const envs: Array<{ args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    const spy = defaultRunGitSpy(calls);
+    const runGit: RunGit = async (args, cwd, env) => {
+      envs.push({ args, ...(env ? { env } : {}) });
+      return spy(args, cwd);
+    };
     await ensureMemoryRepo({
       cfg,
       role: "developer",
@@ -581,6 +586,13 @@ describe("ensureMemoryRepo remote hygiene", () => {
     const idxFetch = calls.findIndex((a) => a[0] === "fetch");
     expect(idxSetUrl).toBeGreaterThanOrEqual(0);
     expect(idxSetUrl).toBeLessThan(idxFetch);
+    // The network commands on this path carry the PAT in the child env, so
+    // an authenticated fetch actually authenticates.
+    for (const name of ["fetch", "pull"]) {
+      const hit = envs.find((e) => e.args[0] === name);
+      expect(hit?.env?.KIT_MEMORY_PAT).toBe(cfg.token);
+      expect(hit?.env?.GIT_TERMINAL_PROMPT).toBe("0");
+    }
     // No askpass helper survives either path.
     const gitEntries = await readdir(join(dest, ".git"));
     expect(gitEntries).not.toContain("kit-askpass.sh");
