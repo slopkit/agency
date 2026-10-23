@@ -415,7 +415,9 @@
                 subscriptions/match.ts subscriptions/store.ts subscriptions/types.ts \
                 agent-ci/conversation-id.ts \
                 tools/step.ts tools/context.ts tools/opencode/shared.ts \
-                memory/core.ts gitlab/labels.ts; do
+                tools/metadata.ts errors.ts util/process.ts \
+                gitlab/labels.ts gitlab/client.ts gitlab/env.ts gitlab/http.ts \
+                memory/core.ts; do
                 assert "operator kit has $kitfile" \
                   test -f "$operator/.opencode/kit/$kitfile"
               done

@@ -1,3 +1,4 @@
+import { errorMessage } from "../src/errors.ts";
 import {
   assertConversationId,
   flueConversationId,
@@ -8,6 +9,7 @@ import { Pool } from "pg";
 import { countTextDeltas, streamPathForConversation, type QueryFn } from "../src/tools/core/session-transcripts.ts";
 import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
+import { gitlabEnvConfig } from "../src/gitlab/env.ts";
 import { resolveJobClone } from "../src/relay/clone.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
@@ -511,7 +513,7 @@ function scheduleSilenceCheck(
   });
   schedule(() =>
     notifyIfWakeStaysSilent(work, deps, dispatchedAt).catch((error) => {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       console.error(
         `relay: silent-wake check failed role=${work.role} mr=!${work.mrIid}: ${message}`,
       );
@@ -547,7 +549,7 @@ async function notifyDispatchFailure(
       message: `Dispatch to ${work.role} failed: ${detail}`,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     console.error(
       `relay: dispatch failure note failed role=${work.role} mr=!${work.mrIid}: ${message}`,
     );
@@ -611,7 +613,7 @@ async function createStewardSession(
     );
     return created;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     if (/session name already exists/i.test(message)) {
       const existing = await deps.client.getByName(name);
       if (existing) {
@@ -687,7 +689,7 @@ async function createOperatorSession(
     );
     return created;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     // A duplicate name is the only guard against two sessions per conversation:
     // Rig rejects it, so fold it into a prompt of whichever session won.
     if (/session name already exists/i.test(message)) {
@@ -743,7 +745,7 @@ async function resumeIfParked(
   try {
     return await deps.client.resume(session.id);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     console.error(
       `relay: resume failed name=${session.name ?? session.id} id=${session.id}: ${message}`,
     );
@@ -793,7 +795,7 @@ async function recoverIfCreateFails(
       await deps.client.prompt(resumed, prompt);
       return;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       relayLog(
         `create recover resume failed name=${name} id=${session.id}: ${message}`,
       );
@@ -808,7 +810,7 @@ async function recoverIfCreateFails(
     await deps.client.delete(session.id);
     await createRoleSession(work, prompt, deps);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     await notifyDispatchFailure(work, deps, message);
     throw error;
   }
@@ -857,7 +859,7 @@ async function triggerWork(
         `trigger clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch}`,
       );
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       console.error(`relay: trigger clone failed name=${name}: ${message}`);
       throw error;
     }
@@ -1031,9 +1033,7 @@ export async function dispatchAgentWork(
           });
           schedule(() =>
             recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
-              const message = error instanceof Error
-                ? error.message
-                : String(error);
+              const message = errorMessage(error);
               console.error(
                 `relay: create recover failed name=${name} id=${created.id}: ${message}`,
               );
@@ -1053,7 +1053,7 @@ export async function dispatchAgentWork(
       try {
         await deps.client.prompt(session, mentionPrompt);
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorMessage(error);
         if (FAILED_STATUSES.has(session.status)) {
           relayLog(
             `dispatch recreate name=${name} prompt failed on ${session.status} ` +
@@ -1133,9 +1133,7 @@ export async function dispatchAgentWork(
           });
           schedule(() =>
             recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
-              const message = error instanceof Error
-                ? error.message
-                : String(error);
+              const message = errorMessage(error);
               console.error(
                 `relay: create recover failed name=${name} id=${created.id}: ${message}`,
               );
@@ -1156,7 +1154,7 @@ export async function dispatchAgentWork(
       try {
         await deps.client.prompt(session, mentionPrompt);
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorMessage(error);
         if (FAILED_STATUSES.has(session.status)) {
           relayLog(
             `dispatch recreate name=${name} prompt failed on ${session.status} ` +
@@ -1220,7 +1218,7 @@ export async function dispatchAgentWork(
     scheduleSilenceCheck(work, deps, dispatchedAt);
     return triggered;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     await notifyDispatchFailure(work, deps, message, dispatchedAt);
     throw error;
   }
@@ -1266,11 +1264,7 @@ export async function resolveCloneFromEnv(
   work: AgentWork,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ cloneUrl: string; branch: string }> {
-  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
-  const host = env.GITLAB_HOST?.trim();
-  const apiUrl = host
-    ? `https://${host}/api/v4`
-    : (env.CI_API_V4_URL || "https://gitlab.techtailors.net/api/v4");
+  const { apiUrl, token } = gitlabEnvConfig(env);
   if (!token) {
     throw new Error("GITLAB_TOKEN required to resolve MR clone URL");
   }

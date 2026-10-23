@@ -1,6 +1,6 @@
 import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { spawn } from "node:child_process";
+import { runProcess } from "../util/process.ts";
 import type { KitRole } from "../roles.ts";
 import {
   ensureMemoryProject,
@@ -40,27 +40,11 @@ export function stubFilesForRole(
   ];
 }
 
-export async function defaultRunGit(
+export function defaultRunGit(
   args: string[],
   cwd: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn("git", args, {
-      cwd,
-      env: process.env,
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    child.on("close", (code) => {
-      resolve({ code: code ?? 1, stdout, stderr });
-    });
-  });
+  return runProcess("git", args, cwd);
 }
 
 function oauthCloneUrl(httpUrlToRepo: string, token: string): string {
