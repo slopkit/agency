@@ -197,14 +197,13 @@ time, that is when the script earns its keep — and the shape in the previous d
   (provenance; today's writes are correct, only unattributed), item 3 **P2** (evidence for a grant
   nobody can currently reconcile).
 
-## Open questions for the human
+## Decisions (answered 2026-10-23)
 
-1. Item 1 changes the author on every new memory commit and nothing else; old commits stay
-   `kit-memory` without a history rewrite. Is that acceptable, or should the task add a one-line note
-   in `shared/index.md` recording when attribution changed? (I would skip the note.)
-2. Item 3 records the ladder but fixes nothing, because the fixing job is blocked on
-   `GET /groups/slopkit/variables` answering 403 — a credential, not code. Table only, or should a
-   follow-up spec cover the token that would let `kit:ensure-identities` run?
-3. `slopkit/kit-memory` has no protected branch and no push rules (`GET
-   /projects/345/protected_branches` is `[]`). Out of scope here, but worth a yes/no: protect `main`
-   so a mis-scoped token cannot rewrite the wiki history, or keep direct push?
+1. **Item 3 gets a follow-up spec.** This one records the ladder and fixes nothing; the token that
+   would let `kit:ensure-identities` read the group variables is its own spec, filed separately so it
+   is not buried under a memory-write task. That spec is not part of this split.
+2. **`slopkit/kit-memory` keeps direct push.** No protected branch, no push rule. A push ruleset is not
+   added by the task and is not tracked anywhere else; if the PAT-in-origin problem (item 2) ever
+   recurs, that is the moment to reopen it.
+3. **Old commits stay `kit-memory`.** Attribution applies to new writes only; no history rewrite and
+   no note in `shared/index.md`.
