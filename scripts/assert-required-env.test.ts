@@ -1,0 +1,327 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { checkRequired, REQUIRED, run, USAGE } from "./assert-required-env.ts";
+
+const CI = readFileSync(new URL("../.gitlab-ci.yml", import.meta.url), "utf8");
+const DEPLOY_NIX = readFileSync(
+  new URL("../deploy.nix", import.meta.url),
+  "utf8",
+);
+
+/** Body of a top-level job block, from its key to the next line at column 0. */
+function jobBlock(name: string): string {
+  const lines = CI.split("\n");
+  const start = lines.findIndex((l) => l === `${name}:`);
+  if (start < 0) throw new Error(`job ${name} not found`);
+  const rest = lines.slice(start + 1);
+  // A job ends at the next line that starts in column 0 — a new top-level key
+  // or a comment *at that column*. An indented comment still belongs to the job.
+  const end = rest.findIndex((l) => /^[^\s#]/.test(l) || l.startsWith("#"));
+  return (end < 0 ? rest : rest.slice(0, end)).join("\n");
+}
+
+/** The folded GUARD_REQUIRED_REFS value, as one space-separated line. */
+function guardList(): string {
+  const lines = CI.split("\n");
+  const at = lines.findIndex((l) => l.trim() === "GUARD_REQUIRED_REFS: >-");
+  if (at < 0) throw new Error("GUARD_REQUIRED_REFS not found");
+  const indent = (lines[at + 1] ?? "").match(/^\s*/)![0].length;
+  const names: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    if (!line.trim() || !line.startsWith(" ".repeat(indent))) break;
+    if (line.trim().startsWith("#")) continue;
+    names.push(...line.trim().split(/\s+/));
+  }
+  return names.join(" ");
+}
+
+/**
+ * One script item from a job body, folded the way YAML folds a plain scalar:
+ * the "- " line plus every more-indented continuation, joined by spaces.
+ */
+function scriptItem(job: string): string {
+  const rows = job.split("\n");
+  const at = rows.findIndex((l) =>
+    /^\s+- node --experimental-strip-types/.test(l)
+  );
+  if (at < 0) throw new Error("no guard item");
+  const indent = rows[at].match(/^\s*/)![0].length;
+  const parts = [rows[at].trim().replace(/^- /, "")];
+  for (const row of rows.slice(at + 1)) {
+    if (!row.trim()) break;
+    if (row.match(/^\s*/)![0].length <= indent) break;
+    parts.push(row.trim());
+  }
+  return parts.join(" ");
+}
+
+/** Shell-ish tokeniser: whitespace splits, double quotes group. */
+function tokenise(command: string): string[] {
+  return command.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
+}
+
+function capture(argv: string[], env: Record<string, string | undefined>) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const log = console.log;
+  const error = console.error;
+  console.log = (...a: unknown[]) => {
+    out.push(a.join(" "));
+  };
+  console.error = (...a: unknown[]) => {
+    err.push(a.join(" "));
+  };
+  try {
+    return { code: run(argv, env), out: out.join("\n"), err: err.join("\n") };
+  } finally {
+    console.log = log;
+    console.error = error;
+  }
+}
+
+describe("assert-required-env", () => {
+  it("names the absent ref and exits 1 without leaking the value", () => {
+    const value = "glpat-verysecret-value";
+    const { code, out } = capture(
+      ["--require", "RELAY_GITLAB_TOKEN", "--require", "KIT_TOKEN_OPERATOR"],
+      { RELAY_GITLAB_TOKEN: value, FLUE_DATABASE_URL: "postgres://x" },
+    );
+    expect(code).toBe(1);
+    expect(out).toContain("MISSING KIT_TOKEN_OPERATOR");
+    expect(out).not.toContain("MISSING RELAY_GITLAB_TOKEN");
+    expect(out).toContain("missing=1 required=2");
+    expect(out).not.toContain(value);
+    expect(out).not.toContain("glpat");
+    expect(out).not.toContain(String(value.length));
+  });
+
+  it("treats an empty string as absent", () => {
+    const result = checkRequired(["--require=KIT_TOKEN_STEWARD"], {
+      KIT_TOKEN_STEWARD: "",
+    });
+    expect(result).toEqual({
+      kind: "checked",
+      missing: ["KIT_TOKEN_STEWARD"],
+      required: 1,
+    });
+  });
+
+  it("errors with usage when no --require is given", () => {
+    const { code, err } = capture([], {});
+    expect(code).toBe(2);
+    expect(err).toContain(USAGE);
+  });
+
+  it("errors instead of passing on an empty or newline-widened name", () => {
+    // An empty name splits to [""] and a vacuous every() would accept it.
+    expect(capture(["--require", ""], {}).code).toBe(2);
+    expect(capture(["--require", "   "], {}).code).toBe(2);
+    expect(capture(["--require", "A_B\nC_D"], {}).code).toBe(2);
+  });
+
+  it("exits 2 for an unknown flag", () => {
+    expect(capture(["--require", "A_B", "--verbose"], {}).code).toBe(2);
+    expect(capture(["--require", "lower_case"], {}).code).toBe(2);
+  });
+
+  it("exits 0 and sorts names when everything is present", () => {
+    const env = Object.fromEntries(REQUIRED.map((n) => [n, "x"]));
+    const argv = REQUIRED.flatMap((n) => ["--require", n]);
+    const { code, out } = capture(argv, env);
+    expect(code).toBe(0);
+    expect(out).toBe(`ok required=${REQUIRED.length}`);
+  });
+
+  it("exits 2 from a real subprocess for the usage error", () => {
+    const res = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "scripts/assert-required-env.ts"],
+      { cwd: new URL("..", import.meta.url), encoding: "utf8" },
+    );
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain(USAGE);
+  });
+});
+
+describe(".gitlab-ci.yml guards", () => {
+  it("kit:assert-secrets is a named maintenance job with no dependencies", () => {
+    const job = jobBlock("kit:assert-secrets");
+    expect(job).toContain("stage: maintenance");
+    expect(job).toContain("needs: []");
+    expect(job).toContain("scripts/assert-required-env.ts");
+  });
+
+  it("GUARD_REQUIRED_REFS matches the exported requirement list", () => {
+    const lines = CI.split("\n");
+    const at = lines.findIndex((l) => l.trim() === "GUARD_REQUIRED_REFS: >-");
+    expect(at).toBeGreaterThan(-1);
+    // A folded scalar: indented continuation lines, blank line terminated.
+    const indent = (lines[at + 1] ?? "").match(/^\s*/)![0].length;
+    expect(indent).toBeGreaterThan(0);
+    const names: string[] = [];
+    for (const line of lines.slice(at + 1)) {
+      if (!line.trim() || !line.startsWith(" ".repeat(indent))) break;
+      if (line.trim().startsWith("#")) continue;
+      names.push(...line.trim().split(/\s+/));
+    }
+    expect(names.sort()).toEqual([...REQUIRED].sort());
+  });
+
+  it("the guard job receives every ref by the name deploy reads", () => {
+    const job = jobBlock("kit:assert-secrets");
+    for (const name of REQUIRED) {
+      expect(new RegExp(`^\\s+${name}: `, "m").test(job)).toBe(true);
+    }
+  });
+
+  it("deploy keeps the component's ship and its setup, and adds the guard", () => {
+    const job = jobBlock("deploy");
+    // Both keys are replaced, not merged, by GitLab: a guard put in `script`
+    // would drop `bash ci/run-deploy.sh` and the job would go green without
+    // shipping; one put in `before_script` would drop the Push clone.
+    expect(job).toMatch(/^\s+extends:\s*$/m);
+    expect(job).toContain("- .push:deploy");
+    expect(job).toContain("- .deploy_guard");
+    expect(job).not.toMatch(/^\s+script:/m);
+    expect(job).not.toMatch(/^\s+before_script:/m);
+    // ...push:deploy's retry list has script_failure, so the guard must be in
+    // before_script, where a failure is not retried.
+    expect(job).toContain("script_failure");
+  });
+
+  it("the guard step reuses the component's setup, then checks", () => {
+    const guard = jobBlock(".deploy_guard");
+    expect(guard).toMatch(/^\s+before_script:/m);
+    // A copy of the component's before_script drifts on the next push bump and
+    // silently drops its `export PUSH_CLONE_DIR`s, which the ship step needs.
+    expect(guard).toContain("- !reference [.push:ci-before, before_script]");
+    expect(guard).not.toContain("gitlab-ci-before.sh");
+    // The guard is the last entry, so the setup has already run.
+    const entries = guard.split("\n").filter((l) => /^\s+- /.test(l));
+    expect(entries.at(-1)?.trim()).toBe(
+      "- node --experimental-strip-types scripts/assert-required-env.ts",
+    );
+  });
+
+  it("the guard step leaves PUSH_CLONE_DIR live for the ship step", () => {
+    // Every before_script item runs in the same shell, so the component's
+    // `export PUSH_CLONE_DIR` reaches .push:deploy's script — but only if we
+    // take its before_script as a reference. A copy that runs it through
+    // prefix assignments (`VAR=x . file`) drops the export and the ship step
+    // runs ".push/ci/run-deploy.sh", which does not exist.
+    const guard = jobBlock(".deploy_guard");
+    expect(guard).toContain("!reference [.push:ci-before, before_script]");
+    expect(guard).not.toMatch(/PUSH_CLONE_DIR=\S+ \.\s/);
+    expect(guard).not.toContain("export PUSH_CLONE_DIR");
+  });
+
+  it("both guard invocations quote the list so the shell keeps it one arg", () => {
+    // Unquoted, `--require $GUARD_REQUIRED_REFS` word-splits: the shell hands
+    // over seven args and every one after the first is "unknown argument",
+    // exit 2, forever. This is the assertion that would have caught it.
+    expect(CI.split('--require "$GUARD_REQUIRED_REFS"').length - 1).toBe(2);
+    expect(CI).not.toMatch(/--require \$GUARD_REQUIRED_REFS/);
+    for (const name of ["kit:assert-secrets", ".deploy_guard"]) {
+      expect(jobBlock(name)).toContain('--require "$GUARD_REQUIRED_REFS"');
+    }
+  });
+
+  it("runs the argv each guard job builds, with every ref set", () => {
+    // The regression this guards: `--require $GUARD_REQUIRED_REFS` unquoted
+    // hands the script seven args, and all but the first are "unknown
+    // argument" — exit 2, red on every pipeline, forever. So: rebuild the
+    // command from the YAML, tokenise it like the shell does (the quotes are
+    // what keep the list together), substitute the variable, and run it.
+    const list = guardList();
+    expect(list.split(" ")).toEqual([...REQUIRED]);
+
+    for (const name of ["kit:assert-secrets", ".deploy_guard"]) {
+      // Substitute *before* tokenising, the way the shell does: it expands the
+      // variable, then splits on whitespace unless the value is quoted. A
+      // quoted token stays one argument; an unquoted one becomes seven and
+      // every one after the first is an "unknown argument".
+      const tokens = tokenise(
+        scriptItem(jobBlock(name)).replace(/\$GUARD_REQUIRED_REFS/, list),
+      ).map((t) => t.replace(/^"|"$/g, ""));
+      // "node", "--experimental-strip-types", the script path, then flags.
+      const argv = tokens
+        .slice(2)
+        .filter((t) => !t.endsWith("assert-required-env.ts"));
+
+      const env = Object.fromEntries(list.split(" ").map((n) => [n, "set"]));
+      const { code, out } = capture(argv, env);
+      expect(out, name).not.toContain("unknown argument");
+      expect(code, `${name}: ${JSON.stringify(argv)} -> ${out}`).toBe(0);
+    }
+  });
+
+  it("no job declares the same key twice", () => {
+    // YAML keeps the last duplicate and drops the rest silently. A second
+    // `extends:` on deploy would drop .deploy_guard and the guard would stop
+    // running without any job going red — exactly the failure this task is
+    // about.
+    const lines = CI.split("\n");
+    let job = "";
+    const seen = new Map<string, Set<string>>();
+    const dupes: string[] = [];
+    for (const line of lines) {
+      const top = line.match(/^(\S[^#]*):$/);
+      if (top) {
+        job = top[1];
+        seen.set(job, new Set());
+        continue;
+      }
+      const key = line.match(/^ {2}([A-Za-z_.][\w.-]*):/);
+      if (!key || !job) continue;
+      const set = seen.get(job)!;
+      if (set.has(key[1])) dupes.push(`${job}.${key[1]}`);
+      set.add(key[1]);
+    }
+    expect(dupes).toEqual([]);
+  });
+
+  it("deploy declares the refs its own variables list hides", () => {
+    // A job-level `variables.GITLAB_TOKEN` does not set RELAY_GITLAB_TOKEN from
+    // it; deploy.nix happens to accept both. So the two refs that feed that
+    // fallback must reach the job under their own names, or the guard inside
+    // deploy and kit:assert-secrets disagree about the same pipeline.
+    const job = jobBlock("deploy");
+    for (const name of ["RELAY_GITLAB_TOKEN", "GITLAB_GROUP_ACCESS_TOKEN"]) {
+      expect(REQUIRED as readonly string[]).toContain(name);
+      expect(new RegExp(`^\\s+${name}: `, "m").test(job)).toBe(true);
+    }
+  });
+
+  it("covers every ref deploy.nix reads from variables", () => {
+    const refs = [...DEPLOY_NIX.matchAll(/variables\.([A-Z][A-Z0-9_]*)/g)].map(
+      (m) => m[1],
+    );
+    // Refs still waiting for their guard entry. Each joins
+    // GUARD_REQUIRED_REFS when its consumer needs a proven-present check, so a
+    // brand-new ref here is a deliberate edit rather than a silent omission.
+    const notYetGuarded = [
+      "CI_COMMIT_SHA",
+      "KIT_TOKEN_SCAFFOLDER",
+      "KIT_TOKEN_PLANNER",
+      "KIT_TOKEN_DEVELOPER",
+      "KIT_TOKEN_REVIEWER",
+      "KIT_TOKEN_TESTER",
+      "KIT_TOKEN_DOCUMENTER",
+      "KIT_TOKEN_GUARDIAN",
+    ];
+    const unexpected = [...new Set(refs)].filter(
+      (r) =>
+        !(REQUIRED as readonly string[]).includes(r) &&
+        !notYetGuarded.includes(r),
+    );
+    expect(unexpected).toEqual([]);
+  });
+
+  it("steward-review checks today's page after the session", () => {
+    const job = jobBlock("steward-review");
+    expect(job).toContain("after_script:");
+    expect(job).toContain("roles/steward/daily/");
+    expect(job).toContain("kit-memory");
+  });
+});

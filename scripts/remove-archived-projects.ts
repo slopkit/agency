@@ -5,22 +5,17 @@
  *   GITLAB_TOKEN=… node --experimental-strip-types scripts/remove-archived-projects.ts [--older-than-days 3] [--dry-run]
  *
  * Age uses last_activity_at, then created_at (GitLab simple listings have no archived_at).
+ * Exits 1 when any DELETE failed; a `--dry-run` makes no requests and exits 0.
  */
-const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
-const API = `https://${HOST}/api/v4`;
-const TOKEN = process.env.GITLAB_TOKEN ||
-  process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
-const GROUP = process.env.CLEANUP_GROUP || "slopkit/dev-agency";
 
-const olderArg = process.argv.find((a) => a.startsWith("--older-than-days"));
-const olderThanDays = Number(
-  olderArg?.split("=")[1] ||
-    process.argv[process.argv.indexOf("--older-than-days") + 1] ||
-    3,
-);
-const dryRun = process.argv.includes("--dry-run");
+type FetchImpl = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<Response>;
 
-type Project = {
+const REQUEST_TIMEOUT_MS = 30_000;
+
+export type Project = {
   id: number;
   name: string;
   path_with_namespace: string;
@@ -29,52 +24,82 @@ type Project = {
   last_activity_at?: string;
 };
 
-function projectAgeAt(p: Project): Date {
+export type RunOptions = {
+  args: string[];
+  env: Record<string, string | undefined>;
+  fetchImpl: FetchImpl;
+  log?: (...args: unknown[]) => void;
+  logError?: (...args: unknown[]) => void;
+};
+
+export function projectAgeAt(p: Project): Date {
   return new Date(p.last_activity_at || p.created_at);
 }
 
-async function main() {
-  if (!TOKEN) {
-    console.error("ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set");
-    process.exit(1);
+export function parseOlderThanDays(args: string[], fallback = 3): number {
+  const eq = args.find((a) => a.startsWith("--older-than-days="));
+  if (eq) return Number(eq.slice("--older-than-days=".length));
+  const i = args.indexOf("--older-than-days");
+  if (i >= 0 && i + 1 < args.length) return Number(args[i + 1]);
+  return fallback;
+}
+
+export type Summary = { deleted: number; failed: number; dryRun: boolean };
+
+export async function main({
+  args,
+  env,
+  fetchImpl,
+  log = console.log,
+  logError = console.error,
+}: RunOptions): Promise<Summary | null> {
+  const host = env.GITLAB_HOST || "gitlab.techtailors.net";
+  const api = `https://${host}/api/v4`;
+  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const groupPath = env.CLEANUP_GROUP || "slopkit/dev-agency";
+  const olderThanDays = parseOlderThanDays(args);
+  const dryRun = args.includes("--dry-run");
+
+  if (!token) {
+    logError("ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set");
+    return null;
   }
   if (!Number.isFinite(olderThanDays) || olderThanDays < 0) {
-    console.error("ERROR: --older-than-days must be a number >= 0");
-    process.exit(1);
+    logError("ERROR: --older-than-days must be a number >= 0");
+    return null;
   }
 
+  const headers = { "PRIVATE-TOKEN": token };
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - olderThanDays);
-  console.log(
-    `Removing archived projects older than ${olderThanDays}d in ${GROUP}`,
-  );
-  console.log(`Cutoff: ${cutoff.toISOString()} dry-run=${dryRun}`);
+  log(`Removing archived projects older than ${olderThanDays}d in ${groupPath}`);
+  log(`Cutoff: ${cutoff.toISOString()} dry-run=${dryRun}`);
 
-  const groupRes = await fetch(`${API}/groups/${encodeURIComponent(GROUP)}`, {
-    headers: { "PRIVATE-TOKEN": TOKEN },
-  });
+  const groupRes = await fetchImpl(
+    `${api}/groups/${encodeURIComponent(groupPath)}`,
+    { headers },
+  );
   if (!groupRes.ok) {
-    console.error(
-      `Failed to get group: ${groupRes.status} ${await groupRes.text()}`,
-    );
-    process.exit(1);
+    logError(`Failed to get group: ${groupRes.status} ${await groupRes.text()}`);
+    return null;
   }
   const group = await groupRes.json() as { id: number };
 
   const projects: Project[] = [];
   for (let page = 1; ; page++) {
-    const res = await fetch(
-      `${API}/groups/${group.id}/projects?per_page=100&page=${page}` +
+    const res = await fetchImpl(
+      `${api}/groups/${group.id}/projects?per_page=100&page=${page}` +
         `&include_subgroups=true&archived=true`,
-      { headers: { "PRIVATE-TOKEN": TOKEN } },
+      { headers },
     );
     if (!res.ok) {
-      console.error(
+      logError(
         `Failed to list archived projects: ${res.status} ${await res.text()}`,
       );
-      process.exit(1);
+      return null;
     }
     const batch = await res.json() as Project[];
+    // GitLab pages are finite: stop on an empty page or a short page.
     if (!batch.length) break;
     projects.push(...batch);
     if (batch.length < 100) break;
@@ -84,25 +109,52 @@ async function main() {
     projectAgeAt(p) < cutoff &&
     !p.path_with_namespace.includes("-deletion_scheduled-")
   );
-  console.log(`Found ${targets.length} / ${projects.length} archived to delete`);
+  log(`Found ${targets.length} / ${projects.length} archived to delete`);
 
   let deleted = 0;
+  let failed = 0;
+  let hinted = false;
   for (const p of targets) {
-    console.log(`- ${p.path_with_namespace} (${projectAgeAt(p).toISOString()})`);
+    log(`- ${p.path_with_namespace} (${projectAgeAt(p).toISOString()})`);
     if (dryRun) continue;
-    const res = await fetch(`${API}/projects/${p.id}`, {
-      method: "DELETE",
-      headers: { "PRIVATE-TOKEN": TOKEN },
-    });
+    let res: Response;
+    try {
+      res = await fetchImpl(`${api}/projects/${p.id}`, {
+        method: "DELETE",
+        headers,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (e) {
+      failed += 1;
+      logError(`  → aborted: ${e instanceof Error ? e.message : String(e)}`);
+      continue;
+    }
     const body = await res.text();
-    console.log(`  → ${res.status}${body ? ` ${body}` : ""}`);
-    if (res.ok || res.status === 202) deleted += 1;
+    log(`  → ${res.status}${body ? ` ${body}` : ""}`);
+    // 202: GitLab accepted the deletion and will finish it in the background.
+    if (res.ok) {
+      deleted += 1;
+      continue;
+    }
+    failed += 1;
+    if (res.status === 403 && !hinted) {
+      hinted = true;
+      logError(
+        `hint: token lacks Owner on ${groupPath} — grants are a human action`,
+      );
+    }
   }
 
-  console.log(`Done. deleted=${deleted} dry-run=${dryRun}`);
+  log(`deleted=${deleted} failed=${failed} dry-run=${dryRun}`);
+  return { deleted, failed, dryRun };
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+if (import.meta.main) {
+  const summary = await main({
+    args: process.argv.slice(2),
+    env: process.env,
+    fetchImpl: fetch,
+  });
+  // null means the run never got as far as counting (bad token, bad flag).
+  process.exitCode = summary !== null && summary.failed === 0 ? 0 : 1;
+}

@@ -36,6 +36,12 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "schedule"
 
 variables:
+  # Extent of the deploy guard, used by both places it runs (kit:assert-secrets
+  # and deploy's guard step). A role PAT joins the list when its consumer
+  # lands; a name nothing reads would only red the nightly.
+  GUARD_REQUIRED_REFS: >-
+    RELAY_GITLAB_TOKEN GITLAB_GROUP_ACCESS_TOKEN RIG_RUNTIME_TOKEN
+    KIT_WEBHOOK_TOKEN FLUE_DATABASE_URL KIT_TOKEN_OPERATOR KIT_TOKEN_STEWARD
   # Child projects: point webhooks here (ensure-webhook / KIT_WEBHOOK_URL).
   KIT_WEBHOOK_URL: https://relay.slopkit.dev/hooks/gitlab
   # Compiled `rig` from slopkit/rig generic packages (no Rig checkout).
@@ -248,14 +254,44 @@ test-integration-main:
       changes: *code_changes
 
 # Name must stay `deploy`: slopkit/push instantiates `wait` with needs: [deploy].
+# The deploy guard runs after the component's setup, in the one slot a failure
+# is not retried by script_failure. Composition is the whole difficulty:
+#
+#   .push:ci-before  before_script: prefetches Push, exports PUSH_CLONE_DIR and
+#                    PUSH_FLAKE, sources gitlab-ci-before.sh (nix.conf,
+#                    podman/kubectl/regctl on PATH). Overriding it breaks the
+#                    ship step.
+#   .push:deploy     script: bash "$PUSH_CLONE_DIR/ci/run-deploy.sh".
+#   Here             GitLab replaces both keys rather than merging them.
+#
+# So this job takes the component's before_script by `!reference` — not a copy,
+# which would drift on the next push bump and silently drop its `export`s — and
+# puts the guard after it. A before_script failure is not retried by
+# script_failure, so a misconfigured guard (exit 2) fails once instead of
+# burning three attempts on the production ship.
+.deploy_guard:
+  before_script:
+    - !reference [.push:ci-before, before_script]
+    - node --experimental-strip-types scripts/assert-required-env.ts
+      --require "$GUARD_REQUIRED_REFS"
+
 deploy:
-  extends: .push:deploy
+  extends:
+    - .push:deploy
+    - .deploy_guard
   stage: deploy
   # TEMP: see test-integration-main — shares kit-relay-2 to sidestep 71628.
   resource_group: kit-relay-2
   needs:
     - job: test-node
       optional: true
+  variables:
+    # The guard checks these by name. deploy.nix reads RELAY_GITLAB_TOKEN with a
+    # GITLAB_GROUP_ACCESS_TOKEN fallback; declaring both means a pipeline where
+    # only the fallback exists reds this guard instead of leaving it to evaluate
+    # the primary ref as an empty string.
+    RELAY_GITLAB_TOKEN: $RELAY_GITLAB_TOKEN
+    GITLAB_GROUP_ACCESS_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
   # Gitaly and the registry intermittently answer 503 during an outage; the
   # deploy (kubectl apply) is idempotent, so retry instead of failing main.
   retry:
@@ -345,6 +381,43 @@ stalled-merges:
       when: always
     - when: never
 
+# Named red job for a deploy ref that is not configured. It asserts the
+# refs `deploy` feeds into deploy.nix, on the same pipeline input the deploy
+# receives them on. It cannot gate `deploy` with `needs` (maintenance is the
+# last stage), which is why `deploy` also runs the same check first in its
+# before_script.
+# Never on MR pipelines: production refs are neither present nor needed there.
+kit:assert-secrets:
+  extends: .test_node
+  stage: maintenance
+  needs: []
+  tags:
+    - nix
+    - k8s
+  variables:
+    # Same names the deploy job passes to deploy.nix.
+    RELAY_GITLAB_TOKEN: $RELAY_GITLAB_TOKEN
+    GITLAB_GROUP_ACCESS_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    RIG_RUNTIME_TOKEN: $RIG_RUNTIME_TOKEN
+    KIT_WEBHOOK_TOKEN: $KIT_WEBHOOK_TOKEN
+    FLUE_DATABASE_URL: $FLUE_DATABASE_URL
+    KIT_TOKEN_OPERATOR: $KIT_TOKEN_OPERATOR
+    KIT_TOKEN_STEWARD: $KIT_TOKEN_STEWARD
+  script:
+    - node --experimental-strip-types scripts/assert-required-env.ts
+      --require "$GUARD_REQUIRED_REFS"
+  # Reading CI variables is idempotent; a dropped runner is not a missing secret.
+  retry:
+    max: 2
+    when:
+      - runner_system_failure
+      - stuck_or_timeout_failure
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
+      when: always
+    - when: never
+
 # Daily steward review: dispatch the agency-steward Rig session. Runs on the
 # agentix runner; gated by the maintenance schedule variable.
 steward-review:
@@ -363,6 +436,28 @@ steward-review:
     - chmod +x scripts/install-latest-runtime-client.sh
     - scripts/install-latest-runtime-client.sh
     - node --experimental-strip-types src/cli/steward-daily.ts
+  # The session is the work; this proves it landed. A run that exits 0 without
+  # writing today's page is exactly the green-but-idle pipeline this task is
+  # about. Snapshot only, and it never turns a failed session green: GitLab
+  # keeps the job failed when the main script failed, whatever this exits.
+  after_script:
+    - |
+      set -u
+      P="roles/steward/daily/$(date -u +%F).md"
+      F="$(printf %s "$P" | sed 's|/|%2F|g')"
+      # The memory project, spelled once in this file. A schedule override that
+      # moves it moves this line with it.
+      URL="$CI_API_V4_URL/projects/slopkit%2Fkit-memory/repository/files/$F/raw?ref=main"
+      CODE="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
+        -H "PRIVATE-TOKEN: ${GITLAB_TOKEN:-}" "$URL" 2>/dev/null || true)"
+      CODE="${CODE:-000}"
+      case "$CODE" in
+        2??) echo "steward page present: $P" ;;
+        *)
+          echo "ERROR: MISSING $P (slopkit/kit-memory answered $CODE)"
+          exit 1
+          ;;
+      esac
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always

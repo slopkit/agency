@@ -1,3 +1,10 @@
+# kit-relay: the acceptor's manifest.
+#
+# Every ref below is a group CI variable. `or ""` exists so `nix eval` works
+# locally and is evaluation-only — CI proves the refs are present before this
+# file ships: `kit:assert-secrets` (named red job) and the first script step of
+# `deploy` in .gitlab-ci.yml both run scripts/assert-required-env.ts. Adding a
+# `variables.<NAME>` here means adding NAME to `GUARD_REQUIRED_REFS`.
 { variables, ... }:
 {
   app = {

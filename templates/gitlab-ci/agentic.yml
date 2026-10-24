@@ -199,6 +199,14 @@ kit:refresh-webhooks:
     - k8s
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/reconcile-project-hooks.ts"
+  # Upserting a hook is idempotent; a dropped runner or a hung clone is not
+  # evidence that a hook is wrong. Takes effect in child projects after the
+  # next `agency_ref` bump.
+  retry:
+    max: 2
+    when:
+      - runner_system_failure
+      - stuck_or_timeout_failure
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_WEBHOOK_REFRESH == "1"
       when: always
