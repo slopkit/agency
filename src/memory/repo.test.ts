@@ -244,8 +244,11 @@ beforeAll(async () => {
   await mkdir(join(FAKE_DIR, ".git"), { recursive: true });
 });
 
-const repo: MemoryRepo = {
-  dir: FAKE_DIR,
+/** Read `dir` at call time: `beforeAll` has not run when this module loads. */
+const repo = {
+  get dir(): string {
+    return FAKE_DIR;
+  },
   project: {
     id: 1,
     pathWithNamespace: "g/m",
@@ -254,7 +257,7 @@ const repo: MemoryRepo = {
   },
   branch: "main",
   token: "tok",
-};
+} as MemoryRepo;
 
 const noWait = async () => {};
 
@@ -684,10 +687,12 @@ describe("ensureMemoryRepo remote hygiene", () => {
       expect(hit?.env?.KIT_MEMORY_PAT).toBe(cfg.token);
       expect(hit?.env?.GIT_TERMINAL_PROMPT).toBe("0");
     }
-    // No askpass helper survives either path.
-    const gitEntries = await readdir(join(dest, ".git"));
-    expect(gitEntries).not.toContain("kit-askpass.sh");
+    // No askpass helper survives either path. The fake runGit writes nothing,
+    // so an empty helper directory is cleaned up too — either way the file is
+    // gone, which is the property that matters.
     await expect(access(join(dest, ".git", "kit-askpass.sh"))).rejects.toThrow();
+    const gitEntries = await readdir(join(dest, ".git")).catch(() => [] as string[]);
+    expect(gitEntries).not.toContain("kit-askpass.sh");
   });
 });
 
