@@ -707,8 +707,14 @@ describe("createRelayHandler — Rig dispatch", () => {
   });
 
   it("routes @kit-operator mentions to the conversation session, never an MR-scoped one", async () => {
-    const saved = { token: process.env.KIT_TOKEN_OPERATOR };
+    const saved = {
+      token: process.env.KIT_TOKEN_OPERATOR,
+      repoUrl: process.env.KIT_OPERATOR_REPO_URL,
+    };
     process.env.KIT_TOKEN_OPERATOR = "operator-pat";
+    // The clone URL assertion below is about the default; a runner that
+    // overrides the knob must not decide the expected value.
+    delete process.env.KIT_OPERATOR_REPO_URL;
     try {
       const resolveClone = vi.fn(async () => {
         throw new Error("resolveClone must not run for the operator");
@@ -768,6 +774,8 @@ describe("createRelayHandler — Rig dispatch", () => {
     } finally {
       if (saved.token === undefined) delete process.env.KIT_TOKEN_OPERATOR;
       else process.env.KIT_TOKEN_OPERATOR = saved.token;
+      if (saved.repoUrl === undefined) delete process.env.KIT_OPERATOR_REPO_URL;
+      else process.env.KIT_OPERATOR_REPO_URL = saved.repoUrl;
     }
   });
 

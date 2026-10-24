@@ -637,10 +637,14 @@ describe("dispatchAgentWork", () => {
       token: process.env.KIT_TOKEN_OPERATOR,
       memory: process.env.KIT_MEMORY_GROUP,
       host: process.env.GITLAB_HOST,
+      repoUrl: process.env.KIT_OPERATOR_REPO_URL,
     };
     process.env.KIT_TOKEN_OPERATOR = "operator-pat";
     process.env.KIT_MEMORY_GROUP = "slopkit";
     delete process.env.GITLAB_HOST;
+    // The clone URL assertion below is about the default; a runner (or a shell)
+    // that overrides the knob must not decide the expected value.
+    delete process.env.KIT_OPERATOR_REPO_URL;
     try {
       const mock = mockClient();
       const preflight = vi.fn(async () => {
@@ -696,6 +700,8 @@ describe("dispatchAgentWork", () => {
           ? "KIT_TOKEN_OPERATOR"
           : key === "memory"
           ? "KIT_MEMORY_GROUP"
+          : key === "repoUrl"
+          ? "KIT_OPERATOR_REPO_URL"
           : "GITLAB_HOST";
         if (value === undefined) delete process.env[envKey];
         else process.env[envKey] = value;
@@ -780,9 +786,11 @@ describe("dispatchAgentWork", () => {
     );
   });
 
-  it("omits the operator env when the token is absent", async () => {
-    // The runtime pair is forwarded too (session_stop's client), so the
-    // "nothing available" case has to clear it as well.
+  it("omits the operator env when there is nothing to forward", async () => {
+    // Every name operatorCreateEnv forwards is cleared, not just the PAT: the
+    // model, search, webhook and repo values are each forwarded on their own, so
+    // a CI runner that has them set (it does) would otherwise produce an env
+    // and this would stop testing the "nothing available" path.
     await withEnv(
       {
         KIT_TOKEN_OPERATOR: undefined,
@@ -791,6 +799,13 @@ describe("dispatchAgentWork", () => {
         FLUE_DATABASE_URL: undefined,
         RIG_RUNTIME_URL: undefined,
         RIG_RUNTIME_TOKEN: undefined,
+        DEEPSEEK_API_KEY: undefined,
+        BRAVE_API_KEY: undefined,
+        KIT_WEBHOOK_TOKEN: undefined,
+        GITLAB_WEBHOOK_TOKEN: undefined,
+        KIT_OPERATOR_REPO_URL: undefined,
+        ANTHROPIC_API_KEY: undefined,
+        OPENAI_API_KEY: undefined,
       },
       async () => {
         const mock = mockClient();
