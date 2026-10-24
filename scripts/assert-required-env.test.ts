@@ -133,19 +133,47 @@ describe(".gitlab-ci.yml guards", () => {
     }
   });
 
-  it("deploy runs the guard first in its own script", () => {
+  it("deploy keeps the component's ship and its setup, and adds the guard", () => {
     const job = jobBlock("deploy");
-    const calls = job.split("scripts/assert-required-env.ts").length - 1;
-    expect(calls).toBe(1);
-    // ...push:deploy already owns before_script (it clones Push), so the guard
-    // is a script prepend: the first entry of deploy's own script list.
-    expect(job).not.toMatch(/^\s*before_script:/m);
-    const script = job.slice(job.indexOf("\n  script:") + 1);
-    const first = script.split("\n").slice(1).find((l) => l.trim() && !l.trim().startsWith("#"));
-    expect(first?.trim()).toBe(
-      "- node --experimental-strip-types scripts/assert-required-env.ts",
+    // Both keys are replaced, not merged, by GitLab: a guard put in `script`
+    // would drop `bash ci/run-deploy.sh` and the job would go green without
+    // shipping; one put in `before_script` would drop the Push clone.
+    expect(job).toMatch(/^\s+extends:\s*$/m);
+    expect(job).toContain("- .push:deploy");
+    expect(job).toContain("- .deploy_guard");
+    expect(job).not.toMatch(/^\s+script:/m);
+    expect(job).not.toMatch(/^\s+before_script:/m);
+    // ...push:deploy's retry list has script_failure, so the guard must be in
+    // before_script, where a failure is not retried.
+    expect(job).toContain("script_failure");
+  });
+
+  it("the guard step chains the component's before_script, then checks", () => {
+    const guard = jobBlock(".deploy_guard");
+    expect(guard).toMatch(/^\s+before_script:/m);
+    // First entry re-enters the component's entrypoint; dropping it would leave
+    // podman/kubectl/regctl off PATH for the ship step.
+    expect(guard).toContain("ci/gitlab-ci-before.sh");
+    expect(guard).toContain("nix flake prefetch");
+    // Second entry is the guard itself, and the flag list has a single home.
+    expect(guard.indexOf("assert-required-env.ts")).toBeGreaterThan(
+      guard.indexOf("ci/gitlab-ci-before.sh"),
     );
-    expect(script).toContain("--require $GUARD_REQUIRED_REFS");
+    expect(guard).toContain("--require $GUARD_REQUIRED_REFS");
+    expect(guard).not.toContain("--require RELAY_GITLAB_TOKEN");
+    expect(CI.split("--require $GUARD_REQUIRED_REFS").length - 1).toBe(2);
+  });
+
+  it("deploy declares the refs its own variables list hides", () => {
+    // A job-level `variables.GITLAB_TOKEN` does not set RELAY_GITLAB_TOKEN from
+    // it; deploy.nix happens to accept both. So the two refs that feed that
+    // fallback must reach the job under their own names, or the guard inside
+    // deploy and kit:assert-secrets disagree about the same pipeline.
+    const job = jobBlock("deploy");
+    for (const name of ["RELAY_GITLAB_TOKEN", "GITLAB_GROUP_ACCESS_TOKEN"]) {
+      expect(REQUIRED as readonly string[]).toContain(name);
+      expect(new RegExp(`^\\s+${name}: `, "m").test(job)).toBe(true);
+    }
   });
 
   it("covers every ref deploy.nix reads from variables", () => {
@@ -156,7 +184,6 @@ describe(".gitlab-ci.yml guards", () => {
     // GUARD_REQUIRED_REFS when its consumer needs a proven-present check, so a
     // brand-new ref here is a deliberate edit rather than a silent omission.
     const notYetGuarded = [
-      "GITLAB_GROUP_ACCESS_TOKEN",
       "CI_COMMIT_SHA",
       "KIT_TOKEN_SCAFFOLDER",
       "KIT_TOKEN_PLANNER",

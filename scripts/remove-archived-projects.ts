@@ -103,7 +103,6 @@ export async function main({
     if (!batch.length) break;
     projects.push(...batch);
     if (batch.length < 100) break;
-    if (batch.length < 100) break;
   }
 
   const targets = projects.filter((p) =>

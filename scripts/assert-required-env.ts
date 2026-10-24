@@ -23,6 +23,7 @@
  */
 export const REQUIRED = [
   "RELAY_GITLAB_TOKEN",
+  "GITLAB_GROUP_ACCESS_TOKEN",
   "RIG_RUNTIME_TOKEN",
   "KIT_WEBHOOK_TOKEN",
   "FLUE_DATABASE_URL",
@@ -54,8 +55,11 @@ export function parseRequireArgs(argv: string[]): string[] | { error: string } {
     } else {
       return { error: `unknown argument: ${arg}` };
     }
-    // Space-separated only: a stray newline in a CI variable must not silently
-    // widen the list, it must be a usage error.
+    // Space-separated only. A newline is rejected on purpose: a CI variable
+    // edited across lines comes back as a usage error naming the bad value's
+    // shape (never its content), which is louder than silently reading a name
+    // nobody meant. The list constant is the one source of truth, so a broken
+    // copy is caught in review, not at 02:00.
     const parts = name.trim().split(" ").filter(Boolean);
     if (!parts.length || !parts.every((n) => NAME_SHAPE.test(n))) {
       return { error: `invalid variable name: ${JSON.stringify(name)}` };

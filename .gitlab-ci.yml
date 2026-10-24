@@ -40,8 +40,8 @@ variables:
   # and deploy's first script step). A role PAT joins the list when its
   # consumer lands; a name nothing reads would only red the nightly.
   GUARD_REQUIRED_REFS: >-
-    RELAY_GITLAB_TOKEN RIG_RUNTIME_TOKEN KIT_WEBHOOK_TOKEN FLUE_DATABASE_URL
-    KIT_TOKEN_OPERATOR KIT_TOKEN_STEWARD
+    RELAY_GITLAB_TOKEN GITLAB_GROUP_ACCESS_TOKEN RIG_RUNTIME_TOKEN
+    KIT_WEBHOOK_TOKEN FLUE_DATABASE_URL KIT_TOKEN_OPERATOR KIT_TOKEN_STEWARD
   # Child projects: point webhooks here (ensure-webhook / KIT_WEBHOOK_URL).
   KIT_WEBHOOK_URL: https://relay.slopkit.dev/hooks/gitlab
   # Compiled `rig` from slopkit/rig generic packages (no Rig checkout).
@@ -248,22 +248,61 @@ test-integration-main:
       changes: *code_changes
 
 # Name must stay `deploy`: slopkit/push instantiates `wait` with needs: [deploy].
+# The deploy guard, in the one slot that is not retried by script_failure but
+# still runs after the component's setup. Composition is the whole difficulty:
+#
+#   .push:ci-before  before_script: clones Push, writes nix.conf, puts
+#                    podman/kubectl/regctl on PATH (nix_ci_setup,
+#                    nix_ci_ensure_tools). Overriding it would break the ship.
+#   .push:deploy     script: bash ci/run-deploy.sh.
+#   Here             GitLab replaces both keys rather than merging them.
+#
+# So: deploy keeps .push:deploy's script untouched and this step re-runs the
+# component's before_script by hand, then the guard. A before_script failure is
+# not retried by script_failure, so a misconfigured guard (exit 2) fails once
+# instead of burning three attempts on the production ship. A step inside
+# `script` could not have that property, and a job-level before_script that
+# only ran the guard would drop the Push setup.
+.deploy_guard:
+  before_script:
+    - |
+      set -euo pipefail
+      if [ -f ci/gitlab-ci-before.sh ]; then
+        # The component's own entrypoint, when the tree is already here.
+        . ci/gitlab-ci-before.sh
+      else
+        # Same clone .push:ci-before performs, then its entrypoint.
+        clone_dir="${PUSH_FLAKE:-${PUSH_CLONE_DIR:-.push}}"
+        : "${CI_SERVER_HOST:?CI_SERVER_HOST unset}"
+        if [ ! -f "${clone_dir}/ci/gitlab-ci-before.sh" ]; then
+          url="git+https://${CI_SERVER_HOST}/${PUSH_PROJECT_PATH:-slopkit/push}"
+          mkdir -p "${HOME}/.config/nix"
+          printf 'experimental-features = nix-command flakes\naccess-tokens = %s=%s\n' \
+            "${CI_SERVER_HOST}" "${CI_JOB_TOKEN:-}" >> "${HOME}/.config/nix/nix.conf"
+          clone_dir="$(nix flake prefetch --json "${url}?ref=${PUSH_REF:-main}" | jq -r .storePath)"
+        fi
+        PUSH_CLONE_DIR="$clone_dir" PUSH_FLAKE="$clone_dir" . "${clone_dir}/ci/gitlab-ci-before.sh"
+      fi
+    - node --experimental-strip-types scripts/assert-required-env.ts
+      --require $GUARD_REQUIRED_REFS
+
 deploy:
-  extends: .push:deploy
+  extends:
+    - .push:deploy
+    - .deploy_guard
   stage: deploy
   # TEMP: see test-integration-main — shares kit-relay-2 to sidestep 71628.
   resource_group: kit-relay-2
   needs:
     - job: test-node
       optional: true
-  # Prove the refs this deploy feeds into deploy.nix are actually here, before
-  # anything ships. deploy.nix's `or ""` fallback is evaluation-only: an unset
-  # CI variable would otherwise reach the manifest as a silent empty string.
-  # This is a script prepend, not before_script: .push:deploy's inherited
-  # before_script clones Push, and a job-level before_script would replace it.
-  script:
-    - node --experimental-strip-types scripts/assert-required-env.ts
-      --require $GUARD_REQUIRED_REFS
+  variables:
+    # The guard checks these by name. deploy.nix reads RELAY_GITLAB_TOKEN with a
+    # GITLAB_GROUP_ACCESS_TOKEN fallback; declaring both means a pipeline where
+    # only the fallback exists reds this guard instead of leaving it to evaluate
+    # the primary ref as an empty string.
+    RELAY_GITLAB_TOKEN: $RELAY_GITLAB_TOKEN
+    GITLAB_GROUP_ACCESS_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
   # Gitaly and the registry intermittently answer 503 during an outage; the
   # deploy (kubectl apply) is idempotent, so retry instead of failing main.
   retry:
@@ -343,6 +382,7 @@ kit:assert-secrets:
   variables:
     # Same names the deploy job passes to deploy.nix.
     RELAY_GITLAB_TOKEN: $RELAY_GITLAB_TOKEN
+    GITLAB_GROUP_ACCESS_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     RIG_RUNTIME_TOKEN: $RIG_RUNTIME_TOKEN
     KIT_WEBHOOK_TOKEN: $KIT_WEBHOOK_TOKEN
     FLUE_DATABASE_URL: $FLUE_DATABASE_URL
@@ -390,6 +430,8 @@ steward-review:
       set -u
       P="roles/steward/daily/$(date -u +%F).md"
       F="$(printf %s "$P" | sed 's|/|%2F|g')"
+      # The memory project, spelled once in this file. A schedule override that
+      # moves it moves this line with it.
       URL="$CI_API_V4_URL/projects/slopkit%2Fkit-memory/repository/files/$F/raw?ref=main"
       CODE="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
         -H "PRIVATE-TOKEN: ${GITLAB_TOKEN:-}" "$URL" 2>/dev/null || true)"
