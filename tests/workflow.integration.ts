@@ -32,6 +32,10 @@ import {
 } from "../src/gitlab/retry.ts";
 import { parseFrontmatter, serializeFrontmatter } from "../src/sync/frontmatter.ts";
 import {
+  didWork,
+  probeSessionTurns,
+} from "../src/integration/agent-work.ts";
+import {
   commitFromKitRole,
   isKitAgentNote,
   labelsIncludeAny,
@@ -240,6 +244,8 @@ async function approveToReady(projectId: number, mrIid: number): Promise<string[
 }
 
 type ListedMr = {
+  /** Global MR id — what the Flue conversation id is built from. */
+  id: number;
   iid: number;
   labels: string[];
   web_url?: string;
@@ -325,31 +331,59 @@ async function waitFor<T>(
   });
 }
 
+/**
+ * Has kit-<role> done anything on this MR?
+ *
+ * A note or a commit settles it. Only when neither exists does the Rig session
+ * decide: it is created before the first turn, so "the session answered" is not
+ * work — a session with no turn leaves the wait running and lets `onTick`
+ * re-kick the label dispatch. With no runtime configured `didWork` keeps the
+ * old answer, so this stays the probe it always was.
+ */
 async function agentDidWork(
   projectId: number,
   mrIid: number,
   role: string,
+  mrId: number,
 ): Promise<boolean> {
   const notes = await apiJson<NoteLike[]>(
     `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=20`,
   );
-  if (notes.some((note) => isKitAgentNote(note, role))) return true;
+  const note = notes.some((n) => isKitAgentNote(n, role));
   const commits = await apiJson<CommitLike[]>(
     `/projects/${projectId}/merge_requests/${mrIid}/commits?per_page=50`,
   );
-  return commits.some((commit) => commitFromKitRole(commit, role));
+  const commit = commits.some((c) => commitFromKitRole(c, role));
+  if (note || commit) return true;
+  const probe = await probeSessionTurns(
+    {
+      runtimeUrl: process.env.RIG_RUNTIME_URL || "",
+      runtimeToken: process.env.RIG_RUNTIME_TOKEN || "",
+      databaseUrl: process.env.FLUE_DATABASE_URL ||
+        process.env.DATABASE_URL || "",
+      log: (line) => console.log(`  ${line}`),
+    },
+    {
+      name: agencySessionName(String(projectId), mrIid, role),
+      agent: role,
+      role,
+      mrId,
+    },
+  );
+  return didWork({ note, commit, session: probe.session });
 }
 
 async function waitForAgent(
   projectId: number,
   mrIid: number,
   role: string,
+  mrId: number,
 ): Promise<void> {
   let lastKickAt = Date.now();
   let sawTransient = false;
   await waitFor(
     `kit-${role} on !${mrIid}`,
-    async () => (await agentDidWork(projectId, mrIid, role)) ? true : null,
+    async () => (await agentDidWork(projectId, mrIid, role, mrId)) ? true : null,
     AGENT_WAIT_MS,
     {
       onTimeout: () => dumpRelayEvents(projectId),
@@ -377,7 +411,7 @@ async function waitForAgent(
       },
     },
   );
-  await recordRigSessionIfConfigured(projectId, mrIid, role);
+  await recordRigSessionIfConfigured(projectId, mrIid, role, mrId);
 }
 
 async function waitForMrLabels(
@@ -453,34 +487,42 @@ async function mergeMr(projectId: number, mrIid: number): Promise<void> {
   throw new Error(`merge !${mrIid} timed out (state=${final.state})`);
 }
 
+/**
+ * What the report says about the Rig session, in two claims.
+ *
+ * "Answered by-name" is what a /v1/sessions/by-name lookup proves and nothing
+ * more. "Has turns" comes from the same reader `agentDidWork` consults, so the
+ * report cannot be read as "the agent worked" when the session never ran.
+ */
 async function recordRigSessionIfConfigured(
   projectId: number,
   mrIid: number,
   role: string,
+  mrId: number,
 ): Promise<void> {
   const base = (process.env.RIG_RUNTIME_URL || "").trim();
   const token = (process.env.RIG_RUNTIME_TOKEN || "").trim();
   if (!base || !token) return;
   const name = agencySessionName(String(projectId), mrIid, role);
-  try {
-    const res = await fetch(
-      `${base.replace(/\/$/, "")}/v1/sessions/by-name/${
-        encodeURIComponent(name)
-      }`,
-      { headers: { Authorization: `Bearer ${token}` } },
-    );
-    record(
-      `Rig session ${name} exists`,
-      res.ok,
-      res.ok ? undefined : `HTTP ${res.status}`,
-    );
-  } catch (e) {
-    record(
-      `Rig session ${name} exists`,
-      false,
-      e instanceof Error ? e.message : String(e),
-    );
-  }
+  const answer = await probeSessionTurns(
+    {
+      runtimeUrl: base,
+      runtimeToken: token,
+      databaseUrl: process.env.FLUE_DATABASE_URL ||
+        process.env.DATABASE_URL || "",
+      log: (line) => console.log(`  ${line}`),
+    },
+    { name, agent: role, role, mrId },
+  );
+  record(
+    `Rig session ${name} answered by-name`,
+    answer.session === "turns" || answer.session === "empty",
+  );
+  record(
+    `Rig session ${name} has turns`,
+    answer.session === "turns",
+    answer.noEvidence ? "no evidence source; treated as worked" : undefined,
+  );
 }
 
 async function resolveCleanupNamespace(): Promise<{
@@ -731,7 +773,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     r = await run("git", ["push", "-u", "origin", "spec/demo"], work);
     if (!r.ok) throw new Error(`push spec branch: ${r.out}`);
 
-    const specMr = await apiJson<{ iid: number; web_url: string }>(
+    const specMr = await apiJson<{ id: number; iid: number; web_url: string }>(
       `/projects/${projectId}/merge_requests`,
       {
         method: "POST",
@@ -780,7 +822,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     await kickKitStatusDispatch(projectId, specMr.iid);
 
     console.log("\n[7] Waiting for kit-scaffolder on the draft spec…");
-    await waitForAgent(projectId, specMr.iid, "scaffolder");
+    await waitForAgent(projectId, specMr.iid, "scaffolder", specMr.id);
     record("kit-scaffolder worked on draft spec", true);
 
     console.log("\n[7c] Approving kit::spec plan → status::ready…");
@@ -810,7 +852,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     let taskMr = split;
     if (split.labels.includes("kit::epic") && !split.labels.includes("kit::task")) {
       console.log("\n[8-epic] Waiting for kit-planner on epic, then merge…");
-      await waitForAgent(projectId, split.iid, "planner");
+      await waitForAgent(projectId, split.iid, "planner", split.id);
       record("kit-planner worked on epic", true);
       const epicLabels = await approveToReady(projectId, split.iid);
       record(
@@ -838,7 +880,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     }
 
     console.log("\n[8b] Waiting for kit-planner on the draft task…");
-    await waitForAgent(projectId, taskMr.iid, "planner");
+    await waitForAgent(projectId, taskMr.iid, "planner", taskMr.id);
     record("kit-planner worked on draft task", true);
 
     console.log("\n[8d] Approving kit::task plan → status::ready…");
@@ -861,7 +903,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       afterDev.includes(STATUS.readyForReview),
       afterDev.join(","),
     );
-    await recordRigSessionIfConfigured(projectId, taskMr.iid, "developer");
+    await recordRigSessionIfConfigured(projectId, taskMr.iid, "developer", taskMr.id);
 
     console.log("\n[10] Waiting for kit-reviewer…");
     const afterReview = await waitForMrLabels(
@@ -875,7 +917,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       labelsIncludeAny(afterReview, [STATUS.approved, STATUS.changesRequested]),
       afterReview.join(","),
     );
-    await recordRigSessionIfConfigured(projectId, taskMr.iid, "reviewer");
+    await recordRigSessionIfConfigured(projectId, taskMr.iid, "reviewer", taskMr.id);
 
     if (afterReview.includes(STATUS.approved)) {
       console.log("\n[11] Waiting for kit-tester…");
@@ -893,7 +935,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
         ]),
         afterTest.join(","),
       );
-      await recordRigSessionIfConfigured(projectId, taskMr.iid, "tester");
+      await recordRigSessionIfConfigured(projectId, taskMr.iid, "tester", taskMr.id);
       if (afterTest.includes(STATUS.deployApproved)) {
         console.log("\n[12] Waiting for kit-developer to merge…");
         const merged = await waitFor(
@@ -912,7 +954,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
           merged.state === "merged",
           merged.labels?.join(","),
         );
-        await recordRigSessionIfConfigured(projectId, taskMr.iid, "developer");
+        await recordRigSessionIfConfigured(projectId, taskMr.iid, "developer", taskMr.id);
       }
     } else {
       record(

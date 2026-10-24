@@ -12,6 +12,11 @@ DRY="${RIG_PUBLISH_DRY_RUN:-}"
 RIG_CLI_URL="${RIG_CLI_URL:?set RIG_CLI_URL to the compiled rig download}"
 KIT_FLAKE="${KIT_FLAKE:-git+https://gitlab.techtailors.net/slopkit/rig?ref=main}"
 
+# First line of the trace: which ref, which commit, dry-run or publish. The
+# dry-run exit sits several dozen lines into the log, so without this a green
+# MR job and a real publish read the same at the top.
+echo "publish-agents ref=${CI_COMMIT_REF_NAME:-?} sha=${CI_COMMIT_SHA:-?} mode=$([[ -n "$DRY" ]] && echo dry-run || echo publish)"
+
 export RIG_ROOT="${RIG_ROOT:-$PWD}"
 
 echo "download rig from $RIG_CLI_URL"
