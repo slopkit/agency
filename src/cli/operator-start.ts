@@ -9,7 +9,7 @@ import {
   OPERATOR_REPO_URL_DEFAULT,
   operatorCreateEnv,
 } from "../runtime/operator-env.ts";
-import { agencyOperatorSessionName } from "../runtime/session.ts";
+import { agencyOperatorSessionName, isLiveStatus } from "../runtime/session.ts";
 
 /**
  * A convenience for scripting a conversation start. The happy path is the Rig
@@ -33,10 +33,17 @@ export type OperatorRuntimeClient = {
     env?: Record<string, string>;
   }) => Promise<{ id: string; name?: string; agent: string; status: string }>;
   prompt: (session: { id: string }, prompt: string) => Promise<unknown>;
+  /** Wake a parked session on its home so its transcript survives. */
+  resume?: (id: string) => Promise<{ id: string; status: string }>;
   delete: (id: string) => Promise<void>;
 };
 
-const LIVE_STATUSES = new Set(["running", "idle", "creating"]);
+/**
+ * Statuses whose home survives and that the runtime can wake in place, so the
+ * next turn continues the same conversation. A start must resume one of these
+ * rather than delete it: the transcript is the conversation.
+ */
+const PARKED_STATUSES = new Set(["stopped", "suspended", "archived"]);
 
 export function buildStartPrompt(conversationId: string): string {
   return [
@@ -54,13 +61,35 @@ export async function dispatchOperatorStart(opts: {
   prompt: string;
   /** Extra create-time env (see `operatorCreateEnv`). */
   env?: Record<string, string>;
+  /**
+   * Extra `work.context` merged over the default (`conversationId`, `role`,
+   * `mode: "start"`). The relay's start panel adds the picked project and MR so
+   * a start is distinguishable from a hand-started CLI session.
+   */
+  context?: Record<string, unknown>;
 }): Promise<{ action: "create" | "prompt"; id: string }> {
   const id = assertConversationId(opts.conversationId);
   const name = agencyOperatorSessionName(id);
   const existing = await opts.client.getByName(name);
-  if (existing && LIVE_STATUSES.has(existing.status)) {
+  if (existing && isLiveStatus(existing.status)) {
     await opts.client.prompt(existing, opts.prompt);
     return { action: "prompt", id: existing.id };
+  }
+  // A parked session is woken where it lives, so the conversation continues
+  // instead of starting over. A failed resume falls through to the recreate.
+  if (existing && PARKED_STATUSES.has(existing.status) && opts.client.resume) {
+    try {
+      const woken = await opts.client.resume(existing.id);
+      if (isLiveStatus(woken.status)) {
+        await opts.client.prompt(woken, opts.prompt);
+        return { action: "prompt", id: woken.id };
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(
+        `operator-start: resume failed id=${existing.id}: ${message}`,
+      );
+    }
   }
   // A dead session keeps its name, so clear it before recreating.
   if (existing) await opts.client.delete(existing.id);
@@ -74,6 +103,7 @@ export async function dispatchOperatorStart(opts: {
         conversationId: operatorConversationId(id),
         role: "operator",
         mode: "start",
+        ...opts.context,
       },
     },
     workdir: {

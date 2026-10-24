@@ -45,6 +45,7 @@ variables:
     KIT_TOKEN_OPERATOR KIT_TOKEN_STEWARD
     KIT_CONSOLE_OAUTH_CLIENT_ID KIT_CONSOLE_OAUTH_CLIENT_SECRET
     KIT_CONSOLE_SECRET RELAY_PUBLIC_ORIGIN
+    DEEPSEEK_API_KEY
   # Child projects: point webhooks here (ensure-webhook / KIT_WEBHOOK_URL).
   KIT_WEBHOOK_URL: https://relay.slopkit.dev/hooks/gitlab
   # Compiled `rig` from slopkit/rig generic packages (no Rig checkout).
@@ -309,6 +310,8 @@ deploy:
     GITLAB_GROUP_ACCESS_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     # Production answers on its own host. The preview job sets the review one.
     RELAY_PUBLIC_ORIGIN: https://relay.slopkit.dev
+    # Guarded: without the operator's model key a started session cannot run.
+    DEEPSEEK_API_KEY: $DEEPSEEK_API_KEY
   # Gitaly and the registry intermittently answer 503 during an outage; the
   # deploy (kubectl apply) is idempotent, so retry instead of failing main.
   retry:
@@ -434,6 +437,7 @@ kit:assert-secrets:
     KIT_CONSOLE_OAUTH_CLIENT_SECRET: $KIT_CONSOLE_OAUTH_CLIENT_SECRET
     KIT_CONSOLE_SECRET: $KIT_CONSOLE_SECRET
     RELAY_PUBLIC_ORIGIN: $RELAY_PUBLIC_ORIGIN
+    DEEPSEEK_API_KEY: $DEEPSEEK_API_KEY
   script:
     - node --experimental-strip-types scripts/assert-required-env.ts
       --require "$GUARD_REQUIRED_REFS"

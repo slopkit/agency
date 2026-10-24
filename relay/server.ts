@@ -39,13 +39,23 @@ import {
   getRelayObservability,
   installRelayConsoleTee,
 } from "./observability.ts";
-import { renderRelayDashboard } from "./web.ts";
+import { renderLogin, renderRelayDashboard, renderStartResult } from "./web.ts";
 import { createConsoleHandler } from "./console/app.ts";
 import { collectInbox, type CollectResult } from "./console/collect.ts";
 import { createLiveDeps, createTtlCache } from "./console/live.ts";
 import { oauthConfigFromEnv } from "./console/oauth.ts";
 import { sessionStoreFromEnv } from "./console/store-from-env.ts";
+import {
+  cookieHeader,
+  createOperatorListRoutes,
+  handleOperatorStart,
+  requireStartAuth,
+} from "./operator-api.ts";
+import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
 export type TriggerVars = Record<string, string>;
+
+/** Shape the dashboard needs from the project list. */
+type DashboardProjects = Array<{ id: string; path: string; name: string }>;
 
 export type FetchPreviousNoteAuthorFn = (opts: {
   gitlabUrl: string;
@@ -120,6 +130,15 @@ export type RelayDeps = {
     session: string;
     prompt: string;
   }) => Promise<boolean>;
+  /** Runtime fetch for the login token check (tests inject a fake). */
+  verifyRuntimeToken?: (
+    token: string,
+    env: NodeJS.ProcessEnv,
+  ) => Promise<boolean>;
+  /** GitLab read for the operator start panel (tests inject a fake). */
+  gitlabRead?: (path: string) => Promise<unknown>;
+  /** Clock for the panel list caches (tests). */
+  now?: () => number;
 };
 
 const DELETED_SHA = "0000000000000000000000000000000000000000";
@@ -721,6 +740,56 @@ function wipeWork(
   };
 }
 
+/**
+ * The token a login form or fetch sent. Accepts `application/x-www-form-urlencoded`
+ * (the form, and the only shape a browser sends without JS) and JSON (tests and
+ * scripts). Anything else is no token at all, never a parse error.
+ */
+export function loginToken(
+  contentType: string | undefined,
+  raw: string,
+): string {
+  const type = String(contentType ?? "").toLowerCase();
+  if (type.includes("application/x-www-form-urlencoded")) {
+    return (new URLSearchParams(raw).get("token") ?? "").trim();
+  }
+  if (type.includes("json")) {
+    try {
+      const parsed = JSON.parse(raw || "{}") as Record<string, unknown>;
+      return String(parsed.token ?? "").trim();
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+/**
+ * Ask the runtime whether it accepts this token before storing it in a cookie.
+ * A relay with no `RIG_RUNTIME_URL` cannot verify anything, so it refuses —
+ * storing a token it cannot check would only move the failure to the next call.
+ */
+async function verifyRuntimeToken(
+  token: string,
+  env: NodeJS.ProcessEnv,
+  fetchFn: typeof fetch = fetch,
+): Promise<boolean> {
+  const base = (env.RIG_RUNTIME_URL || "").replace(/\/$/, "");
+  if (!base) return false;
+  try {
+    const res = await fetchFn(`${base}/v1/sessions`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    // 401/403 is a wrong token; any other answer means the token got past auth.
+    return res.status !== 401 && res.status !== 403;
+  } catch (error) {
+    console.error(
+      `relay: login token check failed: ${errorMessage(error)}`,
+    );
+    return false;
+  }
+}
+
 export function createRelayHandler(
   env: NodeJS.ProcessEnv = process.env,
   deps: RelayDeps = {},
@@ -779,6 +848,18 @@ export function createRelayHandler(
       allowedOrigins: (env.RELAY_ALLOWED_ORIGINS || "").trim(),
     });
 
+  // One instance, so the dashboard's first paint and the panel's JSON polls
+  // share the project/MR caches instead of each warming their own.
+  const operatorLists = createOperatorListRoutes(
+    {
+      ...(deps.gitlabRead
+        ? { gitlab: (read) => deps.gitlabRead!(read.path) }
+        : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+    },
+    env,
+  );
+
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
     const path = url.pathname;
@@ -793,6 +874,194 @@ export function createRelayHandler(
     // Everything except /health and the webhook belongs to the console, which
     // owns `/` and gates `/debug` and `/api/*` on a GitLab session.
     if (await handleConsole(req, res, url)) return;
+    // ---- the operator start panel's routes --------------------------------
+    // A browser with the cookie and curl with a bearer token are the two
+    // callers. Everything else on this prefix answers 401 rather than 404, so a
+    // misconfigured dashboard says "unauthorized" instead of "not found".
+    const operatorPrefix = "/api/operator/";
+    const isLoginRoute = path === "/api/session";
+    const isOperatorRoute = path.startsWith(operatorPrefix) || isLoginRoute;
+    // The login route is reachable without a cookie by definition; everything
+    // under /api/operator/ is not.
+    if (isOperatorRoute && !isLoginRoute && !requireStartAuth(req.headers, env)) {
+      res.writeHead(401, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          error: (env.RIG_RUNTIME_TOKEN || "").trim()
+            ? "missing or wrong token (Authorization: Bearer, or the dashboard cookie)"
+            : "the relay has no RIG_RUNTIME_TOKEN, so the start panel is closed",
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/session") {
+      // The login form: it stores the typed token in an HttpOnly cookie, so it
+      // cannot itself require that token (nobody would reach it). The token is
+      // checked against the runtime before it is stored, so a typo answers 401
+      // here instead of a confusing 401 on the next panel call.
+      const raw = await readBody(req).catch(() => "");
+      const token = loginToken(req.headers["content-type"], raw);
+      if (!token) {
+        res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" }).end(
+          renderLogin({ error: "a token is required", runtimeUrl: "" }),
+        );
+        return;
+      }
+      const verify = deps.verifyRuntimeToken ??
+        ((got, e) => verifyRuntimeToken(got, e));
+      const accepted = await verify(token, env);
+      if (!accepted) {
+        res.writeHead(401, { "Content-Type": "text/html; charset=utf-8" }).end(
+          renderLogin({
+            error: "the runtime did not accept that token",
+            runtimeUrl: "",
+          }),
+        );
+        return;
+      }
+      res.writeHead(303, {
+        "Set-Cookie": cookieHeader(token),
+        Location: "/",
+        "Content-Type": "text/html; charset=utf-8",
+      }).end();
+      return;
+    }
+
+    if (isLoginRoute && req.method !== "POST") {
+      res.writeHead(303, { Location: "/", "Content-Type": "text/plain" }).end();
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/operator/env") {
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({ names: operatorEnvAudit(env) }),
+      );
+      return;
+    }
+
+    const lists = operatorLists;
+
+    if (req.method === "GET" && path === "/api/operator/projects") {
+      const result = await lists.projects();
+      res.writeHead(result.status, { "Content-Type": "application/json" })
+        .end(JSON.stringify(result.json));
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/operator/mrs") {
+      // Only ids the project list just served are offered to the picker, so an
+      // unknown one is a 400 here rather than a GitLab read the picker never
+      // asked for.
+      const known = await lists.projects();
+      const knownIds = known.status === 200
+        ? (known.json as { projects: Array<{ id: string }> }).projects.map((x) =>
+          x.id
+        )
+        : undefined;
+      const result = await lists.mrs(url.searchParams.get("projectId"), knownIds);
+      res.writeHead(result.status, { "Content-Type": "application/json" })
+        .end(JSON.stringify(result.json));
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/operator/start") {
+      const raw = await readBody(req).catch(() => "");
+      let body: unknown;
+      try {
+        body = JSON.parse(raw || "{}");
+      } catch {
+        res.writeHead(400, { "Content-Type": "application/json" }).end(
+          JSON.stringify({ error: "body must be JSON" }),
+        );
+        return;
+      }
+      // A form POST sends Accept: text/html (or nothing); fetch() sends
+      // application/json. Anything that names text/html gets the page.
+      const accept = String(req.headers.accept ?? "").toLowerCase();
+      const acceptsJson = !accept.includes("text/html");
+      const result = await handleOperatorStart(
+        body,
+        {
+          ...(resolveClient(env, deps) ? { client: resolveClient(env, deps)! } : {}),
+          ...(deps.gitlabRead
+            ? { gitlab: (read) => deps.gitlabRead!(read.path) }
+            : {}),
+          ...(deps.now ? { now: deps.now } : {}),
+        },
+        { acceptsJson, env },
+      );
+      if (acceptsJson || result.status !== 200) {
+        res.writeHead(result.status, { "Content-Type": "application/json" })
+          .end(JSON.stringify(result.json));
+        return;
+      }
+      // No-JS fallback: the form POST lands here and gets a small page back
+      // that links the session and returns to the dashboard.
+      const data = result.json as {
+        action: string;
+        name: string;
+        id: string;
+        sessionUrl: string;
+      };
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
+        renderStartResult(data),
+      );
+      return;
+    }
+
+    if (isOperatorRoute) {
+      res.writeHead(404, { "Content-Type": "application/json" }).end(
+        JSON.stringify({ error: "not found" }),
+      );
+      return;
+    }
+
+    if (req.method === "GET" && path === "/login") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
+        renderLogin({ runtimeUrl: (env.RIG_RUNTIME_URL || "").replace(/\/$/, "") }),
+      );
+      return;
+    }
+
+    if (req.method === "GET" && (path === "/" || path === "")) {
+      const obs = getRelayObservability();
+      const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
+        .replace(/\/$/, "");
+      // The panel's first paint: projects and readiness when they can be read
+      // without holding up the dashboard. The page refills both from the JSON
+      // routes, so a GitLab outage costs a warning, not the page.
+      const listRoutes = operatorLists;
+      const projectsResult = await listRoutes.projects().catch(() => null);
+      const operator = {
+        projects: projectsResult?.status === 200
+          ? (projectsResult.json as { projects: DashboardProjects }).projects
+          : [],
+        env: operatorEnvAudit(env),
+        ...(projectsResult && projectsResult.status !== 200
+          ? {
+            error: String(
+              (projectsResult.json as { error?: string }).error ?? "unavailable",
+            ),
+          }
+          : {}),
+      };
+      // The cookie check is advisory: it only picks between the panel and the
+    // login card, and every route re-checks the token itself.
+    const signedIn = requireStartAuth(req.headers, env);
+    const html = renderRelayDashboard({
+      commit: (env.RELAY_GIT_COMMIT || "").trim(),
+      runtimeUrl,
+      sessions: obs.sessions(),
+      events: obs.events(40),
+      logs: obs.logs(200),
+      operator: signedIn ? operator : undefined,
+      signedIn,
+    });
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
+        html,
+      );
+      return;
+    }
 
     if (req.method !== "POST" || path !== "/hooks/gitlab") {
       res.writeHead(404).end("not found");

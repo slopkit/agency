@@ -37,6 +37,7 @@ export const REQUIRED = [
   "KIT_CONSOLE_OAUTH_CLIENT_SECRET",
   "KIT_CONSOLE_SECRET",
   "RELAY_PUBLIC_ORIGIN",
+  "DEEPSEEK_API_KEY",
 ] as const;
 
 const NAME_SHAPE = /^[A-Z][A-Z0-9_]*$/;

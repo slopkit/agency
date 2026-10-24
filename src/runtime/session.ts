@@ -79,3 +79,19 @@ export function withSessionFooter(body: string, sessionUrl: string): string {
     `[Runtime session](${sessionUrl})\n`
   );
 }
+
+/**
+ * Statuses whose session can take another prompt where it stands. The CLI start
+ * (`dispatchOperatorStart`) and the relay start (`startOperatorSession`) share
+ * this one set: a second copy would let one path delete a live session the
+ * other was about to prompt.
+ */
+const LIVE_STATUSES: ReadonlySet<string> = new Set([
+  "running",
+  "idle",
+  "creating",
+]);
+
+export function isLiveStatus(status: string): boolean {
+  return LIVE_STATUSES.has(status);
+}

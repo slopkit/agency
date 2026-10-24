@@ -27,6 +27,17 @@
  *     which is the surface stop needs and is intended per the SPEC ("authority
  *     is the token, not a state-machine edge"). A scoped token would be tighter;
  *     out of scope here.
+ *   - `DEEPSEEK_API_KEY` — the model key. Rig sessions do not inherit the
+ *     runtime's env, so without it the operator's first model call fails.
+ *     `BRAVE_API_KEY` is the same for `web_search`, and `ANTHROPIC_API_KEY` /
+ *     `OPENAI_API_KEY` ride along when the human configured another provider.
+ *   - `KIT_WEBHOOK_TOKEN` (from `KIT_WEBHOOK_TOKEN` or the child-project
+ *     spelling `GITLAB_WEBHOOK_TOKEN`, normalised to the name the operator-kit
+ *     layer declares) and `KIT_OPERATOR_REPO_URL` — what a relay-started
+ *     session needs to address projects and its own workdir.
+ *
+ * `operatorEnvAudit` reports which of those are present, by name only, so the
+ * dashboard can warn before a start produces a session that cannot work.
  *
  * Returns undefined when nothing is available, so callers omit `env`.
  */
@@ -47,27 +58,100 @@ export const OPERATOR_REPO_URL_DEFAULT =
 /** Operator agent image; the image name is shared by the relay and the CLI. */
 export const OPERATOR_AGENT = "repo.slopkit.dev/agency-operator:latest";
 
+/**
+ * The forward rule for one name: trimmed when set, `undefined` when empty or
+ * whitespace. Every forward below and `operatorEnvAudit` go through it, so a
+ * name cannot be forwarded without being reported (or the other way round).
+ */
+function nonEmpty(value: string | undefined): string | undefined {
+  const trimmed = (value ?? "").trim();
+  return trimmed || undefined;
+}
+
+/**
+ * The secret and wiring names the operator session needs to talk to its model
+ * and to GitLab. Nine entries: the runtime pair counts once, because half a
+ * pair is the same as none.
+ */
+export function operatorEnvAudit(
+  env: NodeJS.ProcessEnv = process.env,
+): Array<{ name: string; present: boolean }> {
+  // Both or neither: half a pair leaves the client unbuildable, so it is absent.
+  const pair = !!nonEmpty(env.RIG_RUNTIME_URL) && !!nonEmpty(env.RIG_RUNTIME_TOKEN);
+  return [
+    { name: "GITLAB_TOKEN", present: !!nonEmpty(env.KIT_TOKEN_OPERATOR) },
+    { name: "KIT_MEMORY_GROUP", present: !!memoryGroupOf(env) },
+    { name: "FLUE_DATABASE_URL", present: !!nonEmpty(env.FLUE_DATABASE_URL) },
+    { name: "RIG_RUNTIME_URL+RIG_RUNTIME_TOKEN", present: pair },
+    { name: "DEEPSEEK_API_KEY", present: !!nonEmpty(env.DEEPSEEK_API_KEY) },
+    { name: "BRAVE_API_KEY", present: !!nonEmpty(env.BRAVE_API_KEY) },
+    { name: "KIT_WEBHOOK_TOKEN", present: !!webhookTokenOf(env) },
+    { name: "KIT_OPERATOR_REPO_URL", present: !!nonEmpty(env.KIT_OPERATOR_REPO_URL) },
+    { name: "ANTHROPIC_API_KEY+OPENAI_API_KEY", present: !!anthropicOrOpenai(env) },
+  ];
+}
+
+function memoryGroupOf(env: NodeJS.ProcessEnv): string | undefined {
+  return nonEmpty(env.KIT_MEMORY_GROUP) ?? nonEmpty(env.CI_PROJECT_NAMESPACE);
+}
+
+/**
+ * The inbound webhook token, under the name the operator-kit layer declares.
+ * `GITLAB_WEBHOOK_TOKEN` is the child-project spelling of the same secret, so it
+ * is normalised rather than forwarded a second time.
+ */
+function webhookTokenOf(env: NodeJS.ProcessEnv): string | undefined {
+  return nonEmpty(env.KIT_WEBHOOK_TOKEN) ?? nonEmpty(env.GITLAB_WEBHOOK_TOKEN);
+}
+
+function anthropicOrOpenai(
+  env: NodeJS.ProcessEnv,
+): { anthropic?: string; openai?: string } | undefined {
+  const anthropic = nonEmpty(env.ANTHROPIC_API_KEY);
+  const openai = nonEmpty(env.OPENAI_API_KEY);
+  if (!anthropic && !openai) return undefined;
+  return {
+    ...(anthropic ? { anthropic } : {}),
+    ...(openai ? { openai } : {}),
+  };
+}
+
 export function operatorCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
   opts: { ownerSession?: string } = {},
 ): Record<string, string> | undefined {
   const out: Record<string, string> = {};
-  const roleToken = (env.KIT_TOKEN_OPERATOR || "").trim();
+  // Each forward below is one input to one output, through the same predicate
+  // `operatorEnvAudit` reports on.
+  const roleToken = nonEmpty(env.KIT_TOKEN_OPERATOR);
   if (roleToken) out.GITLAB_TOKEN = roleToken;
-  const memoryGroup = (env.KIT_MEMORY_GROUP || env.CI_PROJECT_NAMESPACE || "")
-    .trim();
+  const memoryGroup = memoryGroupOf(env);
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
-  const dsn = (env.FLUE_DATABASE_URL || "").trim();
+  const dsn = nonEmpty(env.FLUE_DATABASE_URL);
   if (dsn) out.FLUE_DATABASE_URL = dsn;
   // Both or neither: `RuntimeClient.fromEnv` throws unless both are set, so
   // forwarding one alone would create a session whose `session_stop` still
-  // can't reach the runtime. Omitting the pair keeps the "not configured" path.
-  const runtimeUrl = (env.RIG_RUNTIME_URL || "").trim();
-  const runtimeToken = (env.RIG_RUNTIME_TOKEN || "").trim();
+  // cannot reach the runtime. Omitting the pair keeps the "not configured" path.
+  const runtimeUrl = nonEmpty(env.RIG_RUNTIME_URL);
+  const runtimeToken = nonEmpty(env.RIG_RUNTIME_TOKEN);
   if (runtimeUrl && runtimeToken) {
     out.RIG_RUNTIME_URL = runtimeUrl;
     out.RIG_RUNTIME_TOKEN = runtimeToken;
   }
+  // The operator talks to its model and searches the web from its own session,
+  // so it carries this key rather than the shared Rig runtime. No legacy-name
+  // fallback: one input, one output.
+  const deepseek = nonEmpty(env.DEEPSEEK_API_KEY);
+  if (deepseek) out.DEEPSEEK_API_KEY = deepseek;
+  const brave = nonEmpty(env.BRAVE_API_KEY);
+  if (brave) out.BRAVE_API_KEY = brave;
+  const webhookToken = webhookTokenOf(env);
+  if (webhookToken) out.KIT_WEBHOOK_TOKEN = webhookToken;
+  const repoUrl = nonEmpty(env.KIT_OPERATOR_REPO_URL);
+  if (repoUrl) out.KIT_OPERATOR_REPO_URL = repoUrl;
+  const other = anthropicOrOpenai(env);
+  if (other?.anthropic) out.ANTHROPIC_API_KEY = other.anthropic;
+  if (other?.openai) out.OPENAI_API_KEY = other.openai;
   // The subscription tools read `ownerSession` from `KIT_SESSION_NAME` so a tool
   // call can never name another session. Forwarded only when the caller (M2's
   // entry point) supplies it; on its own it is not enough to be useful.

@@ -25,6 +25,10 @@ import {
   operatorCreateEnv,
 } from "../src/runtime/operator-env.ts";
 import { stewardCreateEnv } from "../src/runtime/steward-env.ts";
+import {
+  buildStartPrompt,
+  dispatchOperatorStart,
+} from "../src/cli/operator-start.ts";
 import { getRelayObservability } from "./observability.ts";
 
 export type DispatchAction = "create" | "prompt" | "trigger" | "wipe" | "skip";
@@ -123,6 +127,32 @@ export function operatorChatStackUrl(
   return (env.KIT_OPERATOR_REPO_URL || "").trim() || OPERATOR_REPO_URL_DEFAULT;
 }
 
+/**
+ * The conversation id a relay start uses when the human did not type one.
+ *
+ * With an MR it is `<mrIid>-<projectId>` — the same key `mentionConversationKey`
+ * derives, so a start on an MR that was already mentioned joins that
+ * conversation instead of starting a second one for the same work. Intended.
+ * Without an MR there is nothing stable to key on, so the UTC start timestamp
+ * fills in. Both halves are URL-safe (no colons), because the id becomes a Rig
+ * session name.
+ */
+export function defaultConversationId(
+  opts: { projectId: string; mrIid?: number; now?: Date },
+): string {
+  const projectId = (opts.projectId || "").trim();
+  const mrIid = opts.mrIid ?? 0;
+  if (!Number.isFinite(mrIid) || mrIid <= 0) {
+    // 2026-10-24T15:12:00.000Z → 2026-10-24T15-12-00.
+    const stamp = (opts.now ?? new Date())
+      .toISOString()
+      .slice(0, 19)
+      .replaceAll(":", "-");
+    return assertConversationId(`${stamp}-${projectId}`);
+  }
+  return assertConversationId(`${mrIid}-${projectId}`);
+}
+
 function todayUtc(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -181,14 +211,29 @@ function mentionContextLines(work: AgentWork): string[] {
   ];
 }
 
-/** Where to reply for this mention; the `-R` is required off-clone. */
-function mrReplyLine(work: AgentWork): string {
-  const project = work.projectPath ?? "(unknown)";
-  return (
-    `Reply on MR !${work.mrIid} (id ${work.mrId}) via ` +
-    `\`glab mr note -R ${project} ${work.mrIid}\` (the checkout is not this ` +
-    "project, so -R is required)."
-  );
+/**
+ * The MR block an operator prompt carries: a mention on a live conversation,
+ * and a relay start that picked an MR. It lives once so the two cannot drift.
+ */
+export function operatorMrContextLines(input: {
+  projectPath?: string;
+  mrIid: number;
+  mrId?: number;
+  mrTitle?: string;
+  mrUrl?: string;
+  author?: string;
+}): string[] {
+  const project = input.projectPath ?? "(unknown)";
+  const id = input.mrId != null ? ` (id ${input.mrId})` : "";
+  return [
+    "Project: " + project,
+    "MR title: " + (input.mrTitle ?? "(unknown)"),
+    "MR URL: " + (input.mrUrl ?? "(unknown)"),
+    "Author: " + (input.author ?? "unknown"),
+    `Reply on MR !${input.mrIid}${id} via ` +
+    `\`glab mr note -R ${project} ${input.mrIid}\` (the checkout is not this ` +
+    "project, so -R is required).",
+  ];
 }
 
 /**
@@ -214,8 +259,17 @@ function operatorMentionPrompt(work: AgentWork, prompt: string): string {
   const context = [
     "Operator mention: a human mentioned @kit-operator on this MR.",
     "You are one conversation-scoped session with a single slopkit/chat-stack checkout — the MR below is not your clone, and this conversation may already be mid-work on another project. Do not treat it as the current directory.",
-    mrReplyLine(work),
-    ...mentionContextLines(work),
+    ...operatorMrContextLines({
+      projectPath: work.projectPath,
+      mrIid: work.mrIid,
+      mrId: work.mrId,
+      mrTitle: work.mrTitle,
+      mrUrl: work.mrUrl,
+      author: work.author,
+    }),
+    // Same order the mention carried before the shared block: the note lines
+    // follow the MR lines, so an existing conversation sees an unchanged prompt.
+    ...mentionContextLines(work).slice(-2),
   ];
   return `${context.join("\n")}\n\n${prompt}`;
 }
@@ -712,6 +766,135 @@ async function createOperatorSession(
     console.error(`relay: create failed name=${name}: ${message}`);
     throw error;
   }
+}
+
+/** What a human picked in the relay's start panel. */
+export type OperatorStartInput = {
+  projectId: string;
+  /** Project path with namespace, when the panel knows it (the reply hint). */
+  mrProjectPath?: string;
+  /** MR iid when the start is about one MR; absent for a project-only start. */
+  mrIid?: number;
+  /** The picked MR as the panel already fetched it, so no second read is needed. */
+  mr?: {
+    title?: string;
+    url?: string;
+    author?: string;
+    branch?: string;
+    labels?: string[];
+  };
+  conversationId: string;
+  /** The human's opening message; the start prompt is prepended to it. */
+  prompt?: string;
+};
+
+export type OperatorStartResult = {
+  action: "create" | "prompt";
+  id: string;
+  name: string;
+};
+
+/**
+ * The prompt a relay start sends. `buildStartPrompt` is the CLI's text, taken
+ * from its one home rather than re-declared here; this adds what the panel
+ * knows and the CLI does not — the picked project, the picked MR, and the one
+ * thing a project-only start cannot do.
+ */
+export function operatorStartPrompt(
+  input: OperatorStartInput,
+  conversationId: string,
+): string {
+  const lines = [
+    buildStartPrompt(conversationId),
+    `The human picked project id ${input.projectId} in the relay dashboard.`,
+  ];
+  if (input.mrIid && input.mrIid > 0) {
+    lines.push(
+      "The start picked one of its MRs; work on that MR and reply on it.",
+      ...operatorMrContextLines({
+        projectPath: input.mrProjectPath ?? input.projectId,
+        mrIid: input.mrIid,
+        mrTitle: input.mr?.title,
+        mrUrl: input.mr?.url,
+        author: input.mr?.author,
+      }),
+    );
+    if (input.mr?.labels?.length) {
+      lines.push(`Labels: ${input.mr.labels.join(", ")}`);
+    }
+    if (input.mr?.branch) lines.push(`Branch: ${input.mr.branch}`);
+  } else {
+    // `toolContextFromEnv` needs an MR iid, so this is the UI warning in words:
+    // the session is live, but it has no MR to reply on until a mention or a
+    // later start with an MR picks one.
+    lines.push(
+      "No MR was picked, so this session cannot reply on an MR: mr_comment has " +
+        "no merge-request iid. Pick an MR the next time you start it, or wait " +
+        "for an @kit-operator mention on one.",
+    );
+  }
+  const opening = (input.prompt ?? "").trim();
+  if (opening) lines.push("", opening);
+  return lines.join("\n");
+}
+
+/**
+ * Start (or continue) the conversation session from the relay dashboard.
+ *
+ * Shares `createOperatorSession`'s env, clone URL and MR context lines, and the
+ * CLI's live-session rule (`isLiveStatus`): a live session is prompted, a parked
+ * one is resumed on its home first so its transcript survives, and a dead one is
+ * deleted before the recreate. Unlike the mention path it adds `CI_PROJECT_ID`
+ * (and `CI_MERGE_REQUEST_IID` with an MR), because a relay-started session has
+ * no webhook to inherit them from and `mr_comment` would otherwise address
+ * whatever project the runtime defaulted to.
+ */
+export async function startOperatorSession(
+  input: OperatorStartInput,
+  deps: { client: RuntimeApi },
+): Promise<OperatorStartResult> {
+  const id = assertConversationId(input.conversationId);
+  const name = agencyOperatorSessionName(id);
+  const prompt = operatorStartPrompt(input, id);
+  // The env is the mention path's helper output plus the two CI vars, applied
+  // after it: the helper sets no `CI_*` var today, so this overrides nothing,
+  // and staying second means a future forward there cannot silently redirect
+  // `mr_comment`.
+  const env: Record<string, string> = {
+    ...operatorCreateEnv(process.env, { ownerSession: name }),
+    CI_PROJECT_ID: input.projectId,
+  };
+  if (input.mrIid && input.mrIid > 0) {
+    env.CI_MERGE_REQUEST_IID = String(input.mrIid);
+  }
+  relayLog(
+    `start name=${name} project=${input.projectId} mr=${input.mrIid ?? "none"} ` +
+      `${promptMeta(prompt)}`,
+  );
+  // The live / parked / dead rule is the CLI's, shared rather than copied: a
+  // live session is prompted, a parked one resumed on its home (transcript
+  // survives), a dead one deleted before the recreate.
+  const result = await dispatchOperatorStart({
+    client: deps.client as unknown as Parameters<
+      typeof dispatchOperatorStart
+    >[0]["client"],
+    conversationId: id,
+    repoUrl: operatorChatStackUrl(),
+    defaultBranch: "main",
+    prompt,
+    env,
+    context: {
+      conversationId: operatorConversationId(id),
+      role: "operator",
+      mode: "start",
+      projectId: input.projectId,
+      ...(input.mrIid && input.mrIid > 0 ? { mrIid: input.mrIid } : {}),
+    },
+  });
+  relayLog(
+    `start accepted action=${result.action} name=${name} id=${result.id}`,
+  );
+  return { action: result.action, id: result.id, name };
 }
 
 /** The two roles on the create/prompt path share their recreate step. */

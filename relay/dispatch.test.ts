@@ -3,6 +3,8 @@ import type { RuntimeSession } from "@slopkit/runtime-client";
 import {
   agencyImageRef,
   agencySessionName,
+  defaultConversationId,
+  startOperatorSession,
   dispatchAgentWork,
   mentionConversationKey,
   operatorMentionPrompt,
@@ -1598,5 +1600,199 @@ describe("resolveCloneFromEnv", () => {
     expect(urls[0]?.startsWith("https://gitlab.techtailors.net/api/v4/"))
       .toBe(true);
     expect(urls.some((u) => u.includes("gitlab.com"))).toBe(false);
+  });
+});
+
+describe("defaultConversationId", () => {
+  it("uses the mention key for an MR, so a start joins that conversation", () => {
+    const id = defaultConversationId({ projectId: "102", mrIid: 47 });
+    expect(id).toBe("47-102");
+    expect(id).toBe(mentionConversationKey({ projectId: "102", mrIid: 47 }));
+  });
+
+  it("stamps a project-only start with the UTC time, without colons", () => {
+    const id = defaultConversationId({
+      projectId: "102",
+      now: new Date("2026-10-24T15:12:09.000Z"),
+    });
+    expect(id).toBe("2026-10-24T15-12-09-102");
+    expect(id).toMatch(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
+    expect(id).not.toContain(":");
+  });
+
+  it("refuses an id a session name cannot carry", () => {
+    expect(() => defaultConversationId({ projectId: "a/b" })).toThrow();
+  });
+});
+
+describe("startOperatorSession", () => {
+  const startEnv = {
+    KIT_TOKEN_OPERATOR: "operator-pat",
+    DEEPSEEK_API_KEY: "sk-deepseek",
+    KIT_OPERATOR_REPO_URL: undefined,
+    RIG_RUNTIME_URL: undefined,
+    RIG_RUNTIME_TOKEN: undefined,
+    FLUE_DATABASE_URL: undefined,
+    KIT_MEMORY_GROUP: undefined,
+    CI_PROJECT_NAMESPACE: undefined,
+  };
+
+  it("creates a project-only session that can address its project", async () => {
+    await withEnv(startEnv, async () => {
+      const mock = mockClient();
+      const result = await startOperatorSession(
+        {
+          projectId: "102",
+          conversationId: defaultConversationId({
+            projectId: "102",
+            now: new Date("2026-10-24T15:12:09.000Z"),
+          }),
+        },
+        { client: mock.client },
+      );
+      expect(result.action).toBe("create");
+      expect(result.name).toBe("agency-operator-2026-10-24T15-12-09-102");
+      const created = mock.created[0]!;
+      expect(created.name).toBe(result.name);
+      expect(created.agent).toBe("repo.slopkit.dev/agency-operator:latest");
+      expect(created.workdir).toEqual({
+        kind: "clone",
+        url: "https://gitlab.techtailors.net/slopkit/chat-stack.git",
+        ref: "main",
+      });
+      expect(created.env).toMatchObject({
+        GITLAB_TOKEN: "operator-pat",
+        DEEPSEEK_API_KEY: "sk-deepseek",
+        CI_PROJECT_ID: "102",
+        KIT_SESSION_NAME: result.name,
+      });
+      expect(created.env).not.toHaveProperty("CI_MERGE_REQUEST_IID");
+      expect(created.work?.context).toMatchObject({
+        role: "operator",
+        mode: "start",
+        projectId: "102",
+      });
+      // The project-only warning is in the prompt, in words.
+      expect(created.work?.prompt).toContain(
+        "No MR was picked, so this session cannot reply on an MR",
+      );
+    });
+  });
+
+  it("adds the MR context and both CI vars when an MR is picked", async () => {
+    await withEnv(startEnv, async () => {
+      const mock = mockClient();
+      const result = await startOperatorSession(
+        {
+          projectId: "102",
+          mrProjectPath: "slopkit/agency",
+          mrIid: 47,
+          mr: {
+            title: "Add auth",
+            url: "https://gitlab.example/slopkit/agency/-/merge_requests/47",
+            author: "alice",
+            branch: "feat/auth",
+            labels: ["kit::task"],
+          },
+          conversationId: "47-102",
+          prompt: "look at the failing test",
+        },
+        { client: mock.client },
+      );
+      expect(result.name).toBe("agency-operator-47-102");
+      const created = mock.created[0]!;
+      expect(created.env).toMatchObject({
+        CI_PROJECT_ID: "102",
+        CI_MERGE_REQUEST_IID: "47",
+      });
+      const prompt = created.work?.prompt ?? "";
+      expect(prompt).toContain("Project: slopkit/agency");
+      expect(prompt).toContain("MR title: Add auth");
+      expect(prompt).toContain("Author: alice");
+      expect(prompt).toContain("Branch: feat/auth");
+      expect(prompt).toContain("Labels: kit::task");
+      expect(prompt).toContain("glab mr note -R slopkit/agency 47");
+      expect(prompt).not.toContain("No MR was picked");
+      expect(prompt.trimEnd().endsWith("look at the failing test")).toBe(true);
+    });
+  });
+
+  it("prompts a live session instead of creating a second one", async () => {
+    await withEnv(startEnv, async () => {
+      const mock = mockClient([
+        session({
+          id: "sess-live",
+          name: "agency-operator-47-102",
+          status: "running",
+        }),
+      ]);
+      const result = await startOperatorSession(
+        { projectId: "102", mrIid: 47, conversationId: "47-102" },
+        { client: mock.client },
+      );
+      expect(result).toEqual({
+        action: "prompt",
+        id: "sess-live",
+        name: "agency-operator-47-102",
+      });
+      expect(mock.created).toEqual([]);
+      expect(mock.deleted).toEqual([]);
+      expect(mock.prompted.map((p) => p.id)).toEqual(["sess-live"]);
+    });
+  });
+
+  it("resumes a parked session on its home, then prompts it", async () => {
+    await withEnv(startEnv, async () => {
+      const mock = mockClient([
+        session({
+          id: "sess-parked",
+          name: "agency-operator-47-102",
+          status: "stopped",
+        }),
+      ]);
+      const result = await startOperatorSession(
+        { projectId: "102", mrIid: 47, conversationId: "47-102" },
+        { client: mock.client },
+      );
+      expect(mock.resumed).toEqual(["sess-parked"]);
+      expect(mock.deleted).toEqual([]);
+      expect(result.action).toBe("prompt");
+      expect(mock.prompted.map((p) => p.id)).toEqual(["sess-parked"]);
+    });
+  });
+
+  it("deletes a dead session before recreating under the same name", async () => {
+    await withEnv(startEnv, async () => {
+      const mock = mockClient([
+        session({
+          id: "sess-dead",
+          name: "agency-operator-47-102",
+          status: "failed",
+        }),
+      ]);
+      const result = await startOperatorSession(
+        { projectId: "102", mrIid: 47, conversationId: "47-102" },
+        { client: mock.client },
+      );
+      expect(mock.deleted).toEqual(["sess-dead"]);
+      expect(result.action).toBe("create");
+      expect(mock.created[0]?.name).toBe("agency-operator-47-102");
+    });
+  });
+
+  it("surfaces a refused create as a rejection and creates nothing else", async () => {
+    await withEnv(startEnv, async () => {
+      const mock = mockClient();
+      mock.client.create = async () => {
+        throw new Error("runtime said no");
+      };
+      await expect(
+        startOperatorSession(
+          { projectId: "102", conversationId: "c1-102" },
+          { client: mock.client },
+        ),
+      ).rejects.toThrow("runtime said no");
+      expect(mock.created).toEqual([]);
+    });
   });
 });

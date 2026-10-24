@@ -29,7 +29,8 @@ note’s agent when that differs from state.
 | `kit::docs` merge | Wipe only |
 | MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
 | MR reopen | Cold-start marker for the next wake |
-| Pipeline / matched MR (operator subscription) | Prompt the operator session that owns the matching subscription; never create one |
+| Pipeline / matched MR (operator subscription) | Prompt the operator session that owns the matching subscription; a subscription never creates one |
+| Start panel (`POST /api/operator/start`) | Create or prompt `agency-operator-<conversationId>` for a project, optionally with one of its MRs |
 
 If Rig is down, the acceptor returns 5xx so GitLab retries the webhook.
 
@@ -168,9 +169,13 @@ The relay serves a signed-in console at `/` and keeps the machine routes public.
 | `GET /` | Console (inbox, specs, tasks). Login screen without a session |
 | `/auth/login`, `/auth/callback`, `POST /auth/logout` | GitLab OAuth with PKCE |
 | `GET /api/session`, `/api/inbox`, `/api/projects`, `/api/state` | JSON for the console; 401 without a session |
-| `GET /debug` | The old dashboard: Rig session links, recent events, teed `relay:` logs (in-memory), signed-in like the console |
+| `GET /debug` | The old dashboard, now signed in like the console: Rig session links, recent events, teed `relay:` logs (in-memory), and the operator start panel |
 | `GET /health` | Probe (`ok` / `ok <commit>`) — Push health checks, public |
 | `POST /hooks/gitlab` | GitLab webhook, public |
+| `GET /api/operator/projects` | `{ projects: [{ id, path, name }] }`, 60s cache |
+| `GET /api/operator/mrs?projectId=` | `{ mrs: [{ iid, title, url, author, branch, labels }] }`, 25s cache per project |
+| `GET /api/operator/env` | `{ names: [{ name, present }] }` — nine names, never a value |
+| `POST /api/operator/start` | Start or continue an operator session (below) |
 
 The console needs `KIT_CONSOLE_OAUTH_CLIENT_ID`, `KIT_CONSOLE_OAUTH_CLIENT_SECRET`,
 `KIT_CONSOLE_SECRET`, and `RELAY_PUBLIC_ORIGIN` (see [Secrets](#secrets-push--k8s-secret)). Without
@@ -226,6 +231,61 @@ guess.
 The `/debug` page's state clears when the pod restarts. Paste a Rig API token in the page Settings
 field (browser `localStorage`) before opening session Logs on the runtime.
 
+### Starting an operator session
+
+Pick a project in the start panel, optionally one of its open MRs, and press
+Start. The relay creates or prompts `agency-operator-<conversationId>` and the
+session is live in the Rig UI within a few seconds.
+
+- **Conversation id.** With an MR the id is `<mrIid>-<projectId>`, the same key a
+  mention on that MR derives, so a start joins the conversation an
+  `@kit-operator` mention already opened. Without an MR it is
+  `<yyyy-mm-ddThhmmss>-<projectId>` (UTC, no colons, because the id becomes a
+  session name). The field is read-only unless you click "Customize id".
+- **What the session gets.** The chat-stack clone, the forwarded secrets
+  (`operatorCreateEnv`), `CI_PROJECT_ID`, and — with an MR —
+  `CI_MERGE_REQUEST_IID`. Without those two the session's `mr_comment` would
+  address whatever project the runtime defaulted to.
+- **A project-only start cannot reply on an MR.** `mr_comment` needs a
+  merge-request iid, so the panel says so in words. Start again with an MR.
+- **Same session, not a second one.** The rule lives once, in
+  `dispatchOperatorStart` (the CLI and the panel share it): a live session is
+  prompted, a parked one (`stopped` / `suspended` / `archived`) is resumed on its
+  home so its transcript survives, and a dead one is deleted before the recreate.
+- **Readiness is a warning, not a blocker.** The list under the form reports which
+  of the nine names are present (PAT, memory group, transcripts DSN, runtime
+  pair, DeepSeek key, Brave key, webhook token, operator repo URL, extra provider
+  key). A missing model key means the session starts and its first turn fails, so
+  the warning is the thing to read before pressing Start.
+
+`POST /api/operator/start` takes `{ projectId, mrIid?, conversationId?, prompt? }`
+(`prompt` capped at 8000 characters) and answers
+`{ action, name, id, sessionUrl }`. Errors are `400` (non-numeric `projectId`,
+`mrIid <= 0`, an id a session name cannot carry, an MR that does not belong to the
+project — checked with one GitLab read before anything is created), `401` (no or
+wrong token), and `502` (the runtime is not configured or refused the create).
+None of them is a `500`. A browser that is not `Accept: application/json` gets the
+HTML result page instead, so the form works without JavaScript.
+
+### Who may start one
+
+The routes behind `/api/operator/` accept `Authorization: Bearer <RIG_RUNTIME_TOKEN>`
+(curl, tests) or the `kit_relay_token` cookie, which `POST /api/session` sets as
+`HttpOnly; Secure; SameSite=Strict` and compares in constant time. With no
+`RIG_RUNTIME_TOKEN` the relay accepts nothing.
+
+Signing in is `GET /login` → the sign-in form → `POST /api/session`. That route is
+the one place reachable without a cookie (there is none yet), so it cannot
+authenticate with the token it stores. Instead it asks the runtime
+(`GET <RIG_RUNTIME_URL>/v1/sessions` with the token) before writing the cookie, so
+a typo answers 401 on the form rather than on the next panel call. The token is
+never rendered back into a page.
+
+SSO stays off on the relay (`sso.enable = false` in `deploy.nix`), because GitLab
+must reach `/hooks/*` without Authelia. So `/api/operator/*` is reachable by
+anyone holding the token, over the public relay host. Putting the panel behind
+Authelia needs an SSO exemption for the webhook path and is a separate change.
+
 ## Deploy
 
 One Push app (`deploy.nix`): **`kit-relay`**. Used for prod and MR review apps.
@@ -241,14 +301,23 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 |----------|---------|
 | `RELAY_GITLAB_TOKEN` (or `GITLAB_GROUP_ACCESS_TOKEN`) | Webhook auth, issue sync, preflight, clone URL lookup |
 | `RIG_RUNTIME_URL` | Rig supervisor base URL (set in `deploy.nix`) |
-| `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API |
+| `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API, and the start panel's credential |
+| `KIT_WEBHOOK_TOKEN` | Inbound webhook auth; forwarded to the operator session |
+| `KIT_MEMORY_GROUP` | Forwarded, so `memory_*` has a wiki target |
 | `KIT_TOKEN_OPERATOR` | Operator PAT, forwarded as `GITLAB_TOKEN` on an operator session create (`operatorCreateEnv`) |
 | `KIT_CONSOLE_OAUTH_CLIENT_ID` / `KIT_CONSOLE_OAUTH_CLIENT_SECRET` | GitLab OAuth application the console signs users in with |
 | `KIT_CONSOLE_SECRET` | Seals console sessions' GitLab tokens (AES-256-GCM) and hashes session ids. Unset refuses sign-in |
 | `RELAY_PUBLIC_ORIGIN` | Console origin: OAuth redirect base and the CSRF `Origin` check. Set per deploy job: `https://relay.slopkit.dev` in production, the review host in `deploy_review` |
 | `FLUE_DATABASE_URL` | Postgres for the console session table and the silent-wake stream check. The relay's copy is **composed in `deploy.nix`** from `FLUE_PG_USER` / `FLUE_PG_PASSWORD` / `FLUE_PG_DATABASE` at `postgresql.postgresql.svc.cluster.local:5432`: the group `FLUE_DATABASE_URL` stays on `127.0.0.1` for discworld's `kubectl-postgres-tunnel`, and inside a pod that address is the pod itself (sign-in then dies with `ECONNREFUSED`). Same composition as `slopkit/rig`'s `deploy.nix` |
+| `KIT_TOKEN_STEWARD` (and the other roles) | Forwarded as that session's `GITLAB_TOKEN` at dispatch |
+| `DEEPSEEK_API_KEY` | **Required.** The operator's model key; a started session cannot run without it. Guarded by `kit:assert-secrets` |
+| `BRAVE_API_KEY` | `web_search` for the operator session. Not guarded: missing only disables search |
 
-The acceptor must **not** receive model API keys. Per-agent PATs (`KIT_TOKEN_OPERATOR`, `KIT_TOKEN_STEWARD`, …) *are* set here, because the relay forwards the matching one as each session's `GITLAB_TOKEN` at dispatch: the steward via `stewardCreateEnv`, the operator via `operatorCreateEnv`, every other role in the trigger request's session env. Without `KIT_TOKEN_OPERATOR` the operator session has no GitLab credential.
+The relay is a secret holder now: it holds the operator's model key and that one only, plus the per-role PATs and the tokens it already needed. It forwards the model key to the operator session on create and uses the rest itself. The other agents' model keys stay off the relay entirely. Per-agent PATs (`KIT_TOKEN_OPERATOR`, `KIT_TOKEN_STEWARD`, …) *are* set here, because the relay forwards the matching one as each session's `GITLAB_TOKEN` at dispatch: the steward via `stewardCreateEnv`, the operator via `operatorCreateEnv`, every other role in the trigger request's session env. Without `KIT_TOKEN_OPERATOR` the operator session has no GitLab credential.
+
+`DEEPSEEK_API_KEY` is in `REQUIRED` (`scripts/assert-required-env.ts`) and in
+`GUARD_REQUIRED_REFS`. Adding a `variables.<NAME>` to `deploy.nix` means adding
+the name there too; the drift test fails the build otherwise.
 
 ## Session env
 
@@ -283,6 +352,8 @@ export GITLAB_HOST=gitlab.techtailors.net
 export GITLAB_TOKEN=glpat-…
 export RIG_RUNTIME_URL=https://rig-runtime.slopkit.dev
 export RIG_RUNTIME_TOKEN=…
+export KIT_TOKEN_OPERATOR=glpat-…   # the operator session's GitLab credential
+export DEEPSEEK_API_KEY=sk-…        # the operator session's model key
 node --experimental-strip-types relay/server.ts
 ```
 
