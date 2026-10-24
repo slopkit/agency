@@ -25,6 +25,12 @@ export type GitLabMr = {
   merge_commit_sha?: string | null;
   sha?: string;
   has_conflicts?: boolean;
+  /**
+   * GitLab 15.6+ merge status: `mergeable`, `conflict`, `checking`, `blocked`,
+   * `pipeline`, `not_approved`, `draft`, `ci_must_pass`, … Absent on hosts old
+   * enough to predate it, which the stalled-merge report reads as "unknown".
+   */
+  detailed_merge_status?: string | null;
 };
 
 export type GitLabPipeline = {
@@ -273,6 +279,154 @@ export class GitLabClient {
     }) as { iid: number };
   }
 
+  /**
+   * Create a project label if it is missing. Exists only because GitLab drops
+   * unknown labels silently when applied to an issue: the report labels the
+   * issue it maintains and finds it by that label, and a dropped label would
+   * make every run think no issue was open.
+   */
+  async ensureLabel(
+    name: string,
+    color: string,
+    description?: string,
+  ): Promise<void> {
+    const existing = await this.fetchFn(
+      this.projectPath(`/labels/${encodeURIComponent(name)}`),
+      { headers: this.headers() },
+    );
+    if (existing.ok) return;
+    if (existing.status !== 404) {
+      throw new Error(
+        `get label ${name}: ${existing.status} ${await existing.text()}`,
+      );
+    }
+    const res = await this.fetchFn(this.projectPath(`/labels`), {
+      method: "POST",
+      headers: this.headers(true),
+      body: JSON.stringify({ name, color, ...(description ? { description } : {}) }),
+    });
+    // 409 is a concurrent create by the previous run's sibling job.
+    if (!res.ok && res.status !== 409) {
+      throw new Error(`create label ${name}: ${res.status} ${await res.text()}`);
+    }
+  }
+
+  /**
+   * Open issues carrying any of `labels`, newest first.
+   *
+   * The stalled-merge report keeps exactly one open issue and finds it by
+   * label rather than by title, so retitling it by hand does not spawn a
+   * duplicate on the next run.
+   */
+  async listOpenIssuesByLabels(
+    labels: readonly string[],
+  ): Promise<Array<{ iid: number; description: string | null }>> {
+    if (labels.length === 0) return [];
+    const query = labels.map((label) => encodeURIComponent(label)).join(",");
+    const out: Array<{ iid: number; description: string | null }> = [];
+    let page = 1;
+    for (;;) {
+      const res = await this.fetchFn(
+        this.projectPath(
+          `/issues?state=opened&labels=${query}&per_page=100&page=${page}` +
+            `&order_by=created_at&sort=desc`,
+        ),
+        { headers: this.headers() },
+      );
+      if (!res.ok) {
+        throw new Error(`list open issues: ${res.status} ${await res.text()}`);
+      }
+      const batch = await res.json() as Array<{
+        iid: number;
+        description?: string | null;
+      }>;
+      out.push(
+        ...batch.map((issue) => ({
+          iid: issue.iid,
+          description: issue.description ?? null,
+        })),
+      );
+      const next = res.headers.get("x-next-page");
+      if (!next) break;
+      const nextPage = Number(next);
+      if (!Number.isFinite(nextPage) || nextPage < 1) break;
+      page = nextPage;
+    }
+    return out;
+  }
+
+  /**
+   * Create an issue. `labels` are sent as a comma-joined list — GitLab drops
+   * unknown labels silently, so the caller's labels must already exist (the
+   * report creates its own on first use).
+   */
+  async createIssue(input: {
+    title: string;
+    description: string;
+    labels?: readonly string[];
+  }): Promise<{ iid: number; web_url?: string }> {
+    const res = await this.fetchFn(this.projectPath(`/issues`), {
+      method: "POST",
+      headers: this.headers(true),
+      body: JSON.stringify({
+        title: input.title,
+        description: input.description,
+        labels: (input.labels ?? []).join(","),
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`create issue: ${res.status} ${await res.text()}`);
+    }
+    return await res.json() as { iid: number; web_url?: string };
+  }
+
+  async createIssueNote(
+    issueIid: number,
+    body: string,
+  ): Promise<{ id?: number }> {
+    const res = await this.fetchFn(this.projectPath(`/issues/${issueIid}/notes`), {
+      method: "POST",
+      headers: this.headers(true),
+      body: JSON.stringify({ body }),
+    });
+    if (!res.ok) {
+      throw new Error(
+        `create note on #${issueIid}: ${res.status} ${await res.text()}`,
+      );
+    }
+    return await res.json() as { id?: number };
+  }
+
+  /** Every member who can see this project — human or bot — as usernames. */
+  async listProjectMemberUsernames(): Promise<string[]> {
+    const out: string[] = [];
+    let page = 1;
+    for (;;) {
+      const res = await this.fetchFn(
+        this.projectPath(`/members/all?per_page=100&page=${page}`),
+        { headers: this.headers() },
+      );
+      if (!res.ok) {
+        throw new Error(`list members: ${res.status} ${await res.text()}`);
+      }
+      const batch = await res.json() as Array<{
+        username?: string;
+        state?: string;
+      }>;
+      for (const member of batch) {
+        if (member.username && member.state === "active") {
+          out.push(member.username);
+        }
+      }
+      const next = res.headers.get("x-next-page");
+      if (!next) break;
+      const nextPage = Number(next);
+      if (!Number.isFinite(nextPage) || nextPage < 1) break;
+      page = nextPage;
+    }
+    return out;
+  }
+
   async getFile(
     filePath: string,
     ref: string,
@@ -289,6 +443,48 @@ export class GitLabClient {
       return Buffer.from(data.content, "base64").toString("utf8");
     }
     return data.content;
+  }
+
+  /**
+   * Open merge requests for this project, all pages.
+   *
+   * Unlike the rest of this client the caller is often the whole project, not
+   * one MR (the stalled-merge report), so it follows `x-next-page` the way
+   * `listTree` does rather than taking a single page.
+   *
+   * `with_merge_status_recheck` is not optional here. Without it GitLab returns
+   * `detailed_merge_status: "unchecked"` for MRs on the **first page** of a
+   * listing — the page every caller reads — so a real `conflict` is invisible
+   * unless `has_conflicts` happens to be true. It costs a merge-ref recompute
+   * per MR, which is the price of the status being worth reading; a single-MR
+   * GET recomputes anyway, so the list and the GET now agree.
+   */
+  async listOpenMergeRequests(): Promise<GitLabMr[]> {
+    const out: GitLabMr[] = [];
+    let page = 1;
+    for (;;) {
+      const res = await this.fetchFn(
+        this.projectPath(
+          `/merge_requests?state=opened&per_page=100&page=${page}` +
+            `&with_merge_status_recheck=true`,
+        ),
+        { headers: this.headers() },
+      );
+      if (!res.ok) {
+        throw new Error(`list open MRs: ${res.status} ${await res.text()}`);
+      }
+      // Deliberately no `with_labels_details`: that would return label
+      // objects, and every caller here filters on label *names*. Adding it
+      // later would silently empty those filters.
+      const batch = await res.json() as GitLabMr[];
+      out.push(...batch.map((mr) => ({ ...mr, labels: mr.labels ?? [] })));
+      const next = res.headers.get("x-next-page");
+      if (!next) break;
+      const nextPage = Number(next);
+      if (!Number.isFinite(nextPage) || nextPage < 1) break;
+      page = nextPage;
+    }
+    return out;
   }
 
   /** Find an MR whose merge commit (or squash) matches this SHA. */

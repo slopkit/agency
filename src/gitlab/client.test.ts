@@ -107,3 +107,152 @@ describe("GitLabClient fetch injection", () => {
     );
   });
 });
+
+describe("listOpenMergeRequests", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("follows x-next-page and defaults labels to an empty list", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      urls.push(String(url));
+      if (urls.length === 1) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([{ iid: 53, title: "a", labels: ["kit::docs"] }]),
+            { status: 200, headers: { "x-next-page": "2" } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify([{ iid: 59, title: "b" }]), {
+          status: 200,
+          headers: { "x-next-page": "" },
+        }),
+      );
+    });
+    const mrs = await createGitLabClient(CONFIG).listOpenMergeRequests();
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain("state=opened");
+    expect(urls[1]).toContain("page=2");
+    expect(mrs.map((m) => m.iid)).toEqual([53, 59]);
+    expect(mrs[0]?.labels).toEqual(["kit::docs"]);
+    // A host that omits labels must not make the caller's filter throw.
+    expect(mrs[1]?.labels).toEqual([]);
+  });
+
+  it("surfaces a non-OK response instead of an empty list", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("nope", { status: 403 })));
+    await expect(
+      createGitLabClient(CONFIG).listOpenMergeRequests(),
+    ).rejects.toThrow(/list open MRs: 403/);
+  });
+});
+
+describe("stall-issue surface", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("lists open issues by label, URL-encoded, following pages", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      urls.push(String(url));
+      if (urls.length === 1) {
+        return Promise.resolve(
+          new Response(JSON.stringify([{ iid: 42, description: "a" }]), {
+            status: 200,
+            headers: { "x-next-page": "2" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify([{ iid: 43, description: null }]), {
+          status: 200,
+        }),
+      );
+    });
+    const issues = await createGitLabClient(CONFIG)
+      .listOpenIssuesByLabels(["kit::stalled-merges"]);
+    expect(issues).toEqual([
+      { iid: 42, description: "a" },
+      // A missing description must not become `undefined` and crash a compare.
+      { iid: 43, description: null },
+    ]);
+    expect(urls[0]).toContain("state=opened");
+    expect(urls[0]).toContain("kit%3A%3Astalled-merges");
+    expect(urls[1]).toContain("page=2");
+  });
+
+  it("sends no request when there are no labels to filter by", async () => {
+    vi.stubGlobal("fetch", () => {
+      throw new Error("should not fetch");
+    });
+    expect(
+      await createGitLabClient(CONFIG).listOpenIssuesByLabels([]),
+    ).toEqual([]);
+  });
+
+  it("creates the label only when it is missing", async () => {
+    const methods: string[] = [];
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit = {}) => {
+      const method = (init.method || "GET").toUpperCase();
+      methods.push(method);
+      if (method === "GET") {
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      }
+      throw new Error("should not create an existing label");
+    });
+    await createGitLabClient(CONFIG).ensureLabel("kit::stalled-merges", "#B60205");
+    expect(methods).toEqual(["GET"]);
+  });
+
+  it("creates a missing label and tolerates a concurrent create", async () => {
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit = {}) => {
+      const method = (init.method || "GET").toUpperCase();
+      if (method === "GET") {
+        return Promise.resolve(new Response("not found", { status: 404 }));
+      }
+      return Promise.resolve(new Response("exists", { status: 409 }));
+    });
+    await expect(
+      createGitLabClient(CONFIG).ensureLabel("kit::stalled-merges", "#B60205"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("posts an issue with its labels as a comma-joined list", async () => {
+    let body: Record<string, unknown> = {};
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit = {}) => {
+      body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return Promise.resolve(
+        new Response(JSON.stringify({ iid: 7, web_url: "u" }), { status: 201 }),
+      );
+    });
+    const issue = await createGitLabClient(CONFIG).createIssue({
+      title: "t",
+      description: "d",
+      labels: ["kit::stalled-merges"],
+    });
+    expect(issue.iid).toBe(7);
+    expect(body).toMatchObject({ title: "t", labels: "kit::stalled-merges" });
+  });
+
+  it("lists active project members as usernames", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify([
+            { username: "wsosnowski", state: "active" },
+            { username: "kit-developer", state: "active" },
+            { username: "gone", state: "blocked" },
+          ]),
+          { status: 200 },
+        ),
+      ));
+    expect(
+      await createGitLabClient(CONFIG).listProjectMemberUsernames(),
+    ).toEqual(["wsosnowski", "kit-developer"]);
+  });
+});
