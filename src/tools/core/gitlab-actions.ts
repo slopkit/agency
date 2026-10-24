@@ -8,6 +8,7 @@
  * Durability is injected: `step` is Flue's replay runner in the Flue path and
  * `noStep` in the OpenCode path. Keep the `step` parameter last.
  */
+import { errorMessage } from "../../errors.ts";
 import { constants } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -426,7 +427,7 @@ export async function merge(
     });
     return { merged: merged.state === "merged", webUrl: merged.web_url };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     if (/409|cannot be merged|conflict/i.test(message)) {
       return {
         merged: false,

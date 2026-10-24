@@ -1,9 +1,13 @@
+import { errorMessage } from "../errors.ts";
+import { gitlabHeaders, gitlabRequest } from "./http.ts";
 import type { LabelEvent } from "./mr-history.ts";
 
 export type GitLabClientConfig = {
   apiUrl: string;
   projectId: string;
   token: string;
+  /** Inject a fake/retrying fetch in tests or callers. */
+  fetchFn?: typeof fetch;
 };
 
 export type GitLabMr = {
@@ -21,6 +25,12 @@ export type GitLabMr = {
   merge_commit_sha?: string | null;
   sha?: string;
   has_conflicts?: boolean;
+  /**
+   * GitLab 15.6+ merge status: `mergeable`, `conflict`, `checking`, `blocked`,
+   * `pipeline`, `not_approved`, `draft`, `ci_must_pass`, … Absent on hosts old
+   * enough to predate it, which the stalled-merge report reads as "unknown".
+   */
+  detailed_merge_status?: string | null;
 };
 
 export type GitLabPipeline = {
@@ -65,44 +75,51 @@ export function webhookBody(input: {
  */
 export class GitLabClient {
   private readonly config: GitLabClientConfig;
+  private readonly fetchFn: typeof fetch;
 
   constructor(config: GitLabClientConfig) {
     this.config = config;
+    this.fetchFn = config.fetchFn ?? fetch;
   }
 
   private headers(json = false): Record<string, string> {
-    const h: Record<string, string> = {
-      "PRIVATE-TOKEN": this.config.token,
-      Accept: "application/json",
-    };
-    if (json) h["Content-Type"] = "application/json";
-    return h;
+    return gitlabHeaders(this.config.token, json);
   }
 
   private projectPath(suffix: string): string {
-    return `${this.config.apiUrl}/projects/${
-      encodeURIComponent(this.config.projectId)
-    }${suffix}`;
+    return `/projects/${encodeURIComponent(this.config.projectId)}${suffix}`;
+  }
+
+  private request<T>(
+    method: string,
+    suffix: string,
+    opts: {
+      body?: unknown;
+      error: string;
+      allowStatus?: readonly number[];
+      parse?: "json" | "none";
+    },
+  ): Promise<T | null> {
+    return gitlabRequest<T>({
+      apiUrl: this.config.apiUrl,
+      token: this.config.token,
+      path: this.projectPath(suffix),
+      method,
+      fetchFn: this.fetchFn,
+      ...opts,
+    });
   }
 
   async fetchMrLabelEvents(mrIid: number): Promise<LabelEvent[]> {
-    const response = await fetch(
-      this.projectPath(
-        `/merge_requests/${mrIid}/resource_label_events?per_page=100`,
-      ),
-      { headers: this.headers() },
-    );
-    if (!response.ok) {
-      throw new Error(
-        `GitLab label events failed: ${response.status} ${await response
-          .text()}`,
-      );
-    }
-    const raw = await response.json() as Array<{
+    const raw = await this.request<Array<{
       action: string;
       created_at: string;
       label?: { name?: string } | null;
-    }>;
+    }>>(
+      "GET",
+      `/merge_requests/${mrIid}/resource_label_events?per_page=100`,
+      { error: "GitLab label events failed" },
+    ) ?? [];
     return raw
       .filter((e) =>
         e.label?.name && (e.action === "add" || e.action === "remove")
@@ -115,71 +132,41 @@ export class GitLabClient {
   }
 
   async getMergeRequest(mrIid: number): Promise<GitLabMr> {
-    const res = await fetch(this.projectPath(`/merge_requests/${mrIid}`), {
-      headers: this.headers(),
-    });
-    if (!res.ok) {
-      throw new Error(`get MR !${mrIid}: ${res.status} ${await res.text()}`);
-    }
-    const mr = await res.json() as GitLabMr & { labels?: string[] };
-    return { ...mr, labels: mr.labels ?? [] };
+    const mr = await this.request<GitLabMr & { labels?: string[] }>(
+      "GET",
+      `/merge_requests/${mrIid}`,
+      { error: `get MR !${mrIid}` },
+    );
+    return { ...mr!, labels: mr!.labels ?? [] };
   }
 
   async updateMergeRequest(
     mrIid: number,
     body: Record<string, unknown>,
   ): Promise<GitLabMr> {
-    const res = await fetch(this.projectPath(`/merge_requests/${mrIid}`), {
-      method: "PUT",
-      headers: this.headers(true),
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      throw new Error(
-        `update MR !${mrIid}: ${res.status} ${await res.text()}`,
-      );
-    }
-    return await res.json() as GitLabMr;
+    return await this.request<GitLabMr>("PUT", `/merge_requests/${mrIid}`, {
+      body,
+      error: `update MR !${mrIid}`,
+    }) as GitLabMr;
   }
 
   async createCommitComment(
     sha: string,
     body: string,
   ): Promise<{ id?: number; note?: string }> {
-    const res = await fetch(
-      this.projectPath(
-        `/repository/commits/${encodeURIComponent(sha)}/comments`,
-      ),
-      {
-        method: "POST",
-        headers: this.headers(true),
-        body: JSON.stringify({ note: body }),
-      },
-    );
-    if (!res.ok) {
-      throw new Error(
-        `create comment on ${sha.slice(0, 12)}: ${res.status} ${await res
-          .text()}`,
-      );
-    }
-    return await res.json() as { id?: number; note?: string };
+    return await this.request<{ id?: number; note?: string }>(
+      "POST",
+      `/repository/commits/${encodeURIComponent(sha)}/comments`,
+      { body: { note: body }, error: `create comment on ${sha.slice(0, 12)}` },
+    ) as { id?: number; note?: string };
   }
 
   async createMrNote(mrIid: number, body: string): Promise<{ id: number }> {
-    const res = await fetch(
-      this.projectPath(`/merge_requests/${mrIid}/notes`),
-      {
-        method: "POST",
-        headers: this.headers(true),
-        body: JSON.stringify({ body }),
-      },
-    );
-    if (!res.ok) {
-      throw new Error(
-        `create note on !${mrIid}: ${res.status} ${await res.text()}`,
-      );
-    }
-    return await res.json() as { id: number };
+    return await this.request<{ id: number }>(
+      "POST",
+      `/merge_requests/${mrIid}/notes`,
+      { body: { body }, error: `create note on !${mrIid}` },
+    ) as { id: number };
   }
 
   async createMergeRequest(input: {
@@ -190,10 +177,8 @@ export class GitLabClient {
     labels?: string[];
     draft?: boolean;
   }): Promise<GitLabMr> {
-    const res = await fetch(this.projectPath(`/merge_requests`), {
-      method: "POST",
-      headers: this.headers(true),
-      body: JSON.stringify({
+    return await this.request<GitLabMr>("POST", `/merge_requests`, {
+      body: {
         source_branch: input.sourceBranch,
         target_branch: input.targetBranch,
         title: input.draft ? `Draft: ${input.title}` : input.title,
@@ -201,31 +186,19 @@ export class GitLabClient {
         labels: (input.labels ?? []).join(","),
         // GitLab 16+: draft boolean; title prefix also works on older.
         draft: input.draft ?? true,
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(
-        `create MR: ${res.status} ${await res.text()}`,
-      );
-    }
-    return await res.json() as GitLabMr;
+      },
+      error: "create MR",
+    }) as GitLabMr;
   }
 
   async createBranch(branch: string, ref: string): Promise<void> {
-    const res = await fetch(this.projectPath(`/repository/branches`), {
-      method: "POST",
-      headers: this.headers(true),
-      body: JSON.stringify({ branch, ref }),
+    // 400/409 = already exists — ok.
+    await this.request("POST", `/repository/branches`, {
+      body: { branch, ref },
+      allowStatus: [400, 409],
+      parse: "none",
+      error: `create branch ${branch}`,
     });
-    if (res.status === 400 || res.status === 409) {
-      // already exists — ok
-      return;
-    }
-    if (!res.ok) {
-      throw new Error(
-        `create branch ${branch}: ${res.status} ${await res.text()}`,
-      );
-    }
   }
 
   async commitFiles(input: {
@@ -252,16 +225,11 @@ export class GitLabClient {
     const authorEmail = input.authorEmail || process.env.GIT_AUTHOR_EMAIL;
     if (authorName) payload.author_name = authorName;
     if (authorEmail) payload.author_email = authorEmail;
-    const res = await fetch(this.projectPath(`/repository/commits`), {
-      method: "POST",
-      headers: this.headers(true),
-      body: JSON.stringify(payload),
+    await this.request("POST", `/repository/commits`, {
+      body: payload,
+      parse: "none",
+      error: `commit on ${input.branch}`,
     });
-    if (!res.ok) {
-      throw new Error(
-        `commit on ${input.branch}: ${res.status} ${await res.text()}`,
-      );
-    }
   }
 
   async listTree(
@@ -271,12 +239,14 @@ export class GitLabClient {
     const out: Array<{ path: string; type: string; name?: string }> = [];
     let page = 1;
     for (;;) {
-      const res = await fetch(
-        this.projectPath(
-          `/repository/tree?path=${encodeURIComponent(path)}` +
-            `&ref=${encodeURIComponent(ref)}&recursive=true&per_page=100` +
-            `&page=${page}`,
-        ),
+      const res = await this.fetchFn(
+        `${this.config.apiUrl}${
+          this.projectPath(
+            `/repository/tree?path=${encodeURIComponent(path)}` +
+              `&ref=${encodeURIComponent(ref)}&recursive=true&per_page=100` +
+              `&page=${page}`,
+          )
+        }`,
         { headers: this.headers() },
       );
       if (res.status === 404) return out;
@@ -303,54 +273,239 @@ export class GitLabClient {
     issueIid: number,
     body: Record<string, unknown>,
   ): Promise<{ iid: number }> {
-    const res = await fetch(this.projectPath(`/issues/${issueIid}`), {
-      method: "PUT",
+    return await this.request<{ iid: number }>("PUT", `/issues/${issueIid}`, {
+      body,
+      error: `update issue #${issueIid}`,
+    }) as { iid: number };
+  }
+
+  /**
+   * Create a project label if it is missing. Exists only because GitLab drops
+   * unknown labels silently when applied to an issue: the report labels the
+   * issue it maintains and finds it by that label, and a dropped label would
+   * make every run think no issue was open.
+   */
+  async ensureLabel(
+    name: string,
+    color: string,
+    description?: string,
+  ): Promise<void> {
+    const existing = await this.fetchFn(
+      `${this.config.apiUrl}${this.projectPath(`/labels/${encodeURIComponent(name)}`)}`,
+      { headers: this.headers() },
+    );
+    if (existing.ok) return;
+    if (existing.status !== 404) {
+      throw new Error(
+        `get label ${name}: ${existing.status} ${await existing.text()}`,
+      );
+    }
+    const res = await this.fetchFn(
+      `${this.config.apiUrl}${this.projectPath(`/labels`)}`,
+      {
+      method: "POST",
       headers: this.headers(true),
-      body: JSON.stringify(body),
+      body: JSON.stringify({ name, color, ...(description ? { description } : {}) }),
+    });
+    // 409 is a concurrent create by the previous run's sibling job.
+    if (!res.ok && res.status !== 409) {
+      throw new Error(`create label ${name}: ${res.status} ${await res.text()}`);
+    }
+  }
+
+  /**
+   * Open issues carrying any of `labels`, newest first.
+   *
+   * The stalled-merge report keeps exactly one open issue and finds it by
+   * label rather than by title, so retitling it by hand does not spawn a
+   * duplicate on the next run.
+   */
+  async listOpenIssuesByLabels(
+    labels: readonly string[],
+  ): Promise<Array<{ iid: number; description: string | null }>> {
+    if (labels.length === 0) return [];
+    const query = labels.map((label) => encodeURIComponent(label)).join(",");
+    const out: Array<{ iid: number; description: string | null }> = [];
+    let page = 1;
+    for (;;) {
+      const res = await this.fetchFn(
+        `${this.config.apiUrl}${
+          this.projectPath(
+            `/issues?state=opened&labels=${query}&per_page=100&page=${page}` +
+              `&order_by=created_at&sort=desc`,
+          )
+        }`,
+        { headers: this.headers() },
+      );
+      if (!res.ok) {
+        throw new Error(`list open issues: ${res.status} ${await res.text()}`);
+      }
+      const batch = await res.json() as Array<{
+        iid: number;
+        description?: string | null;
+      }>;
+      out.push(
+        ...batch.map((issue) => ({
+          iid: issue.iid,
+          description: issue.description ?? null,
+        })),
+      );
+      const next = res.headers.get("x-next-page");
+      if (!next) break;
+      const nextPage = Number(next);
+      if (!Number.isFinite(nextPage) || nextPage < 1) break;
+      page = nextPage;
+    }
+    return out;
+  }
+
+  /**
+   * Create an issue. `labels` are sent as a comma-joined list — GitLab drops
+   * unknown labels silently, so the caller's labels must already exist (the
+   * report creates its own on first use).
+   */
+  async createIssue(input: {
+    title: string;
+    description: string;
+    labels?: readonly string[];
+  }): Promise<{ iid: number; web_url?: string }> {
+    const res = await this.fetchFn(
+      `${this.config.apiUrl}${this.projectPath(`/issues`)}`,
+      {
+      method: "POST",
+      headers: this.headers(true),
+      body: JSON.stringify({
+        title: input.title,
+        description: input.description,
+        labels: (input.labels ?? []).join(","),
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`create issue: ${res.status} ${await res.text()}`);
+    }
+    return await res.json() as { iid: number; web_url?: string };
+  }
+
+  async createIssueNote(
+    issueIid: number,
+    body: string,
+  ): Promise<{ id?: number }> {
+    const res = await this.fetchFn(
+      `${this.config.apiUrl}${this.projectPath(`/issues/${issueIid}/notes`)}`,
+      {
+      method: "POST",
+      headers: this.headers(true),
+      body: JSON.stringify({ body }),
     });
     if (!res.ok) {
       throw new Error(
-        `update issue #${issueIid}: ${res.status} ${await res.text()}`,
+        `create note on #${issueIid}: ${res.status} ${await res.text()}`,
       );
     }
-    return await res.json() as { iid: number };
+    return await res.json() as { id?: number };
+  }
+
+  /** Every member who can see this project — human or bot — as usernames. */
+  async listProjectMemberUsernames(): Promise<string[]> {
+    const out: string[] = [];
+    let page = 1;
+    for (;;) {
+      const res = await this.fetchFn(
+        `${this.config.apiUrl}${
+          this.projectPath(`/members/all?per_page=100&page=${page}`)
+        }`,
+        { headers: this.headers() },
+      );
+      if (!res.ok) {
+        throw new Error(`list members: ${res.status} ${await res.text()}`);
+      }
+      const batch = await res.json() as Array<{
+        username?: string;
+        state?: string;
+      }>;
+      for (const member of batch) {
+        if (member.username && member.state === "active") {
+          out.push(member.username);
+        }
+      }
+      const next = res.headers.get("x-next-page");
+      if (!next) break;
+      const nextPage = Number(next);
+      if (!Number.isFinite(nextPage) || nextPage < 1) break;
+      page = nextPage;
+    }
+    return out;
   }
 
   async getFile(
     filePath: string,
     ref: string,
   ): Promise<string | null> {
-    const res = await fetch(
-      this.projectPath(
-        `/repository/files/${
-          encodeURIComponent(filePath)
-        }?ref=${encodeURIComponent(ref)}`,
-      ),
-      { headers: this.headers() },
+    const data = await this.request<{ content: string; encoding: string }>(
+      "GET",
+      `/repository/files/${encodeURIComponent(filePath)}?ref=${
+        encodeURIComponent(ref)
+      }`,
+      { allowStatus: [404], error: `get file ${filePath}` },
     );
-    if (res.status === 404) return null;
-    if (!res.ok) {
-      throw new Error(`get file ${filePath}: ${res.status}`);
-    }
-    const data = await res.json() as { content: string; encoding: string };
+    if (!data) return null;
     if (data.encoding === "base64") {
       return Buffer.from(data.content, "base64").toString("utf8");
     }
     return data.content;
   }
 
+  /**
+   * Open merge requests for this project, all pages.
+   *
+   * Unlike the rest of this client the caller is often the whole project, not
+   * one MR (the stalled-merge report), so it follows `x-next-page` the way
+   * `listTree` does rather than taking a single page.
+   *
+   * `with_merge_status_recheck` is not optional here. Without it GitLab returns
+   * `detailed_merge_status: "unchecked"` for MRs on the **first page** of a
+   * listing — the page every caller reads — so a real `conflict` is invisible
+   * unless `has_conflicts` happens to be true. It costs a merge-ref recompute
+   * per MR, which is the price of the status being worth reading; a single-MR
+   * GET recomputes anyway, so the list and the GET now agree.
+   */
+  async listOpenMergeRequests(): Promise<GitLabMr[]> {
+    const out: GitLabMr[] = [];
+    let page = 1;
+    for (;;) {
+      const res = await this.fetchFn(
+        `${this.config.apiUrl}${
+          this.projectPath(
+            `/merge_requests?state=opened&per_page=100&page=${page}` +
+              `&with_merge_status_recheck=true`,
+          )
+        }`,
+        { headers: this.headers() },
+      );
+      if (!res.ok) {
+        throw new Error(`list open MRs: ${res.status} ${await res.text()}`);
+      }
+      // Deliberately no `with_labels_details`: that would return label
+      // objects, and every caller here filters on label *names*. Adding it
+      // later would silently empty those filters.
+      const batch = await res.json() as GitLabMr[];
+      out.push(...batch.map((mr) => ({ ...mr, labels: mr.labels ?? [] })));
+      const next = res.headers.get("x-next-page");
+      if (!next) break;
+      const nextPage = Number(next);
+      if (!Number.isFinite(nextPage) || nextPage < 1) break;
+      page = nextPage;
+    }
+    return out;
+  }
+
   /** Find an MR whose merge commit (or squash) matches this SHA. */
   async findMergedMrByCommit(sha: string): Promise<GitLabMr | null> {
-    const res = await fetch(
-      this.projectPath(
-        `/merge_requests?state=merged&per_page=20&order_by=updated_at&sort=desc`,
-      ),
-      { headers: this.headers() },
-    );
-    if (!res.ok) {
-      throw new Error(`list merged MRs: ${res.status} ${await res.text()}`);
-    }
-    const mrs = await res.json() as GitLabMr[];
+    const mrs = await this.request<GitLabMr[]>(
+      "GET",
+      `/merge_requests?state=merged&per_page=20&order_by=updated_at&sort=desc`,
+      { error: "list merged MRs" },
+    ) ?? [];
     for (const mr of mrs) {
       if (mr.merge_commit_sha === sha || mr.sha === sha) return mr;
       // merge commit parents often include the MR head
@@ -360,10 +515,12 @@ export class GitLabClient {
     }
     // Fallback: commits API on each recent MR is heavy; try merge-base via
     // commit MR refs endpoint when available.
-    const commitMrs = await fetch(
-      this.projectPath(
-        `/repository/commits/${encodeURIComponent(sha)}/merge_requests`,
-      ),
+    const commitMrs = await this.fetchFn(
+      `${this.config.apiUrl}${
+        this.projectPath(
+          `/repository/commits/${encodeURIComponent(sha)}/merge_requests`,
+        )
+      }`,
       { headers: this.headers() },
     );
     if (commitMrs.ok) {
@@ -377,71 +534,63 @@ export class GitLabClient {
   async listMergeRequestPipelines(
     mrIid: number,
   ): Promise<GitLabPipeline[]> {
-    const res = await fetch(
-      this.projectPath(`/merge_requests/${mrIid}/pipelines?per_page=5`),
-      { headers: this.headers() },
-    );
-    if (!res.ok) {
-      throw new Error(
-        `list pipelines for !${mrIid}: ${res.status} ${await res.text()}`,
-      );
-    }
-    return await res.json() as GitLabPipeline[];
+    return await this.request<GitLabPipeline[]>(
+      "GET",
+      `/merge_requests/${mrIid}/pipelines?per_page=5`,
+      { error: `list pipelines for !${mrIid}` },
+    ) ?? [];
   }
 
   async mergeMergeRequest(
     mrIid: number,
     opts?: { sha?: string },
   ): Promise<GitLabMr> {
-    const res = await fetch(
-      this.projectPath(`/merge_requests/${mrIid}/merge`),
+    return await this.request<GitLabMr>(
+      "PUT",
+      `/merge_requests/${mrIid}/merge`,
       {
-        method: "PUT",
-        headers: this.headers(true),
-        body: JSON.stringify({
+        body: {
           should_remove_source_branch: false,
           ...(opts?.sha ? { sha: opts.sha } : {}),
-        }),
+        },
+        error: `merge !${mrIid}`,
       },
-    );
-    if (!res.ok) {
-      throw new Error(`merge !${mrIid}: ${res.status} ${await res.text()}`);
-    }
-    return await res.json() as GitLabMr;
+    ) as GitLabMr;
   }
 
   async approveMergeRequest(mrIid: number): Promise<void> {
-    const res = await fetch(
-      this.projectPath(`/merge_requests/${mrIid}/approve`),
-      { method: "POST", headers: this.headers(true), body: "{}" },
-    );
-    if (!res.ok && res.status !== 401) {
-      // 401 often means approvals not configured — log soft
-      const text = await res.text();
-      if (res.status !== 404) {
-        console.warn(`approve !${mrIid}: ${res.status} ${text}`);
-      }
+    try {
+      // 401 often means approvals are not configured; 404 means no endpoint.
+      await this.request("POST", `/merge_requests/${mrIid}/approve`, {
+        body: {},
+        allowStatus: [401, 404],
+        parse: "none",
+        error: `approve !${mrIid}`,
+      });
+    } catch (error) {
+      console.warn(errorMessage(error));
     }
   }
 
   async unapproveMergeRequest(mrIid: number): Promise<void> {
-    const res = await fetch(
-      this.projectPath(`/merge_requests/${mrIid}/unapprove`),
-      { method: "POST", headers: this.headers(true), body: "{}" },
-    );
-    if (!res.ok && res.status !== 404 && res.status !== 401) {
-      console.warn(`unapprove !${mrIid}: ${res.status} ${await res.text()}`);
+    try {
+      await this.request("POST", `/merge_requests/${mrIid}/unapprove`, {
+        body: {},
+        allowStatus: [401, 404],
+        parse: "none",
+        error: `unapprove !${mrIid}`,
+      });
+    } catch (error) {
+      console.warn(errorMessage(error));
     }
   }
 
   async listProjectHooks(): Promise<Array<{ id: number; url: string }>> {
-    const res = await fetch(this.projectPath(`/hooks?per_page=100`), {
-      headers: this.headers(),
-    });
-    if (!res.ok) {
-      throw new Error(`list hooks: ${res.status} ${await res.text()}`);
-    }
-    return await res.json() as Array<{ id: number; url: string }>;
+    return await this.request<Array<{ id: number; url: string }>>(
+      "GET",
+      `/hooks?per_page=100`,
+      { error: "list hooks" },
+    ) ?? [];
   }
 
   async ensureProjectWebhook(input: {
@@ -452,26 +601,18 @@ export class GitLabClient {
     const existing = hooks.find((h) => h.url === input.url);
     const body = webhookBody(input);
     if (existing) {
-      const res = await fetch(this.projectPath(`/hooks/${existing.id}`), {
-        method: "PUT",
-        headers: this.headers(true),
-        body: JSON.stringify(body),
+      await this.request("PUT", `/hooks/${existing.id}`, {
+        body,
+        parse: "none",
+        error: "update hook",
       });
-      if (!res.ok) {
-        throw new Error(`update hook: ${res.status} ${await res.text()}`);
-      }
       return { id: existing.id, action: "updated" };
     }
-    const res = await fetch(this.projectPath(`/hooks`), {
-      method: "POST",
-      headers: this.headers(true),
-      body: JSON.stringify(body),
+    const created = await this.request<{ id: number }>("POST", `/hooks`, {
+      body,
+      error: "create hook",
     });
-    if (!res.ok) {
-      throw new Error(`create hook: ${res.status} ${await res.text()}`);
-    }
-    const created = await res.json() as { id: number };
-    return { id: created.id, action: "created" };
+    return { id: created!.id, action: "created" };
   }
 }
 

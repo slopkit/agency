@@ -11,14 +11,21 @@ import {
   memoryWriteTool,
 } from "./core.ts";
 import type { ToolContext } from "../tools/types.ts";
+import {
+  MEMORY_LIST_DESCRIPTION,
+  MEMORY_READ_DESCRIPTION,
+  MEMORY_READ_SCOPES,
+  MEMORY_SEARCH_DESCRIPTION,
+  MEMORY_SEARCH_SCOPES,
+  MEMORY_WRITE_DESCRIPTION,
+} from "../tools/metadata.ts";
 
 export function createMemoryTools(ctx: ToolContext) {
   const read = defineTool({
     name: "memory_read",
-    description:
-      "Read one markdown page from the group memory wiki (shared/ or this role's notes).",
+    description: MEMORY_READ_DESCRIPTION,
     input: v.object({
-      scope: v.picklist(["shared", "role"]),
+      scope: v.picklist(MEMORY_READ_SCOPES),
       path: v.optional(v.string()),
     }),
     async run({ data }) {
@@ -33,10 +40,9 @@ export function createMemoryTools(ctx: ToolContext) {
 
   const write = defineTool({
     name: "memory_write",
-    description:
-      "Create or update a markdown page in the group memory wiki and push it.",
+    description: MEMORY_WRITE_DESCRIPTION,
     input: v.object({
-      scope: v.picklist(["shared", "role"]),
+      scope: v.picklist(MEMORY_READ_SCOPES),
       path: v.string(),
       content: v.string(),
     }),
@@ -54,10 +60,9 @@ export function createMemoryTools(ctx: ToolContext) {
 
   const search = defineTool({
     name: "memory_search",
-    description:
-      "Search markdown pages in the group memory wiki (shared, role, or both). Uses ripgrep when available.",
+    description: MEMORY_SEARCH_DESCRIPTION,
     input: v.object({
-      scope: v.picklist(["shared", "role", "both"]),
+      scope: v.picklist(MEMORY_SEARCH_SCOPES),
       query: v.string(),
     }),
     async run({ data }) {
@@ -72,9 +77,9 @@ export function createMemoryTools(ctx: ToolContext) {
 
   const list = defineTool({
     name: "memory_list",
-    description: "List markdown pages under a memory wiki scope.",
+    description: MEMORY_LIST_DESCRIPTION,
     input: v.object({
-      scope: v.picklist(["shared", "role"]),
+      scope: v.picklist(MEMORY_READ_SCOPES),
       prefix: v.optional(v.string()),
     }),
     async run({ data }) {

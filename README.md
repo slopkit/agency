@@ -12,7 +12,9 @@ npm test
 npm run check:types
 ```
 
-Lint and typecheck both run through oxlint; see `docs/checks.md` for what each command covers.
+Lint and typecheck both run through oxlint; see `docs/checks.md` for what each command covers, and
+`docs/maintenance-checks.md` for the scheduled jobs and the flake check that fails by name on a stale
+`npmDepsHash`.
 
 Run an agent (needs provider API key, e.g. `DEEPSEEK_API_KEY`):
 
@@ -47,6 +49,10 @@ across projects). The operator composes OpenCode as its work service rather than
 agent module and no status-machine edges; its tools reach it through the OpenCode adapters scoped by
 its row in `src/tools/acl.ts`. See [The operator session](#the-operator-session) for how it starts
 and [Session control](#session-control-transcripts-and-stop) for the transcripts and stop tools.
+
+Approved work merge requests whose merge cannot run are named by the daily `stalled-merges` job,
+which files one issue labelled `kit::stalled-merges` per project. See
+`docs/maintenance-checks.md`.
 
 ## The operator session
 
@@ -154,7 +160,11 @@ or the flake. Dropping one fails CI, not a live session.
 
 ## Layout
 
-- `src/` — Flue agents, tools, sync, GitLab helpers
+- `src/` — Flue agents, tools, sync, GitLab helpers. The shared pieces worth knowing before adding
+  a module: `src/errors.ts` (`errorMessage`), `src/gitlab/env.ts` (`gitlabApiUrl` and `gitlabToken`
+  rules), `src/gitlab/http.ts` (`gitlabRequest`), `src/util/process.ts` (`runProcess`), and
+  `src/tools/metadata.ts` (tool text and enums for both the Flue wrappers and the OpenCode
+  adapters). `docs/checks.md` says which of them a new module should reuse.
 - `templates/gitlab-ci/agentic.yml` — child CI include; `.kit_node` installs the agency git
   checkout plus `@flue/cli` and an explicit `@slopkit/runtime-client` version in every install
   call, so a restored `node_modules` cache that already holds the same agency commit cannot leave

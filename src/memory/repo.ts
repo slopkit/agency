@@ -1,7 +1,7 @@
 import { access, chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { spawn } from "node:child_process";
+import { runProcess } from "../util/process.ts";
 import type { KitRole } from "../roles.ts";
 import {
   ensureMemoryProject,
