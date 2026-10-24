@@ -1,7 +1,7 @@
-import { access, chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { spawn } from "node:child_process";
+import { runProcess } from "../util/process.ts";
 import type { KitRole } from "../roles.ts";
 import {
   ensureMemoryProject,
@@ -79,28 +79,18 @@ export function memoryCommitIdentity(
   return { name: `kit-${role}`, email: `kit-${role}@slopkit.dev` };
 }
 
-export async function defaultRunGit(
+export function defaultRunGit(
   args: string[],
   cwd: string,
   envOverlay?: NodeJS.ProcessEnv,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn("git", args, {
-      cwd,
-      env: envOverlay ? { ...process.env, ...envOverlay } : process.env,
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    child.on("close", (code) => {
-      resolve({ code: code ?? 1, stdout, stderr });
-    });
-  });
+  // The overlay is merged, not substituted: git still needs PATH and HOME.
+  return runProcess(
+    "git",
+    args,
+    cwd,
+    envOverlay ? { env: { ...process.env, ...envOverlay } } : {},
+  );
 }
 
 function sleep(ms: number): Promise<void> {
@@ -180,9 +170,16 @@ export async function withAskpass(
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   if (!token) return runGit(args, dir);
   const gitDir = join(dir, ".git");
-  const createdDir = !(await pathExists(gitDir));
   const helper = join(gitDir, "kit-askpass.sh");
-  await mkdir(gitDir, { recursive: true });
+  // recursive: true tolerates an existing directory, but a concurrent call can
+  // still win the race and surface EEXIST. We only need somewhere to write.
+  try {
+    await mkdir(gitDir, { recursive: true });
+  } catch (err) {
+    if (!(err instanceof Error) || !("code" in err) || err.code !== "EEXIST") {
+      throw err;
+    }
+  }
   // 0700: only this user can read the helper while it exists.
   await writeFile(helper, ASKPASS_BODY, { encoding: "utf8", mode: 0o700 });
   await chmod(helper, 0o700);
@@ -198,10 +195,15 @@ export async function withAskpass(
     // With an unknown helper chain, assume something may have persisted a
     // credential. Removing it is cheap; leaving a PAT on disk is not.
     await rm(join(homedir(), ".git-credentials"), { force: true });
-    // A clone points this at the parent dir, which usually is not a repo. Do
-    // not leave an empty `.git` behind that makes git treat it as one.
-    if (createdDir) {
-      await rm(gitDir, { recursive: true, force: true });
+    // A clone points this at the parent dir, which usually is not a repo, and
+    // an empty `.git` there makes git treat it as one. Remove it only when the
+    // helper was its sole entry: if a concurrent call has put something back,
+    // deleting the directory would destroy its working state.
+    try {
+      const left = await readdir(gitDir);
+      if (left.length === 0) await rm(gitDir, { recursive: true, force: true });
+    } catch {
+      // Directory already gone — nothing to clean up.
     }
   }
 }
