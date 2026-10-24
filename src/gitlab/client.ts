@@ -291,7 +291,7 @@ export class GitLabClient {
     description?: string,
   ): Promise<void> {
     const existing = await this.fetchFn(
-      this.projectPath(`/labels/${encodeURIComponent(name)}`),
+      `${this.config.apiUrl}${this.projectPath(`/labels/${encodeURIComponent(name)}`)}`,
       { headers: this.headers() },
     );
     if (existing.ok) return;
@@ -300,7 +300,9 @@ export class GitLabClient {
         `get label ${name}: ${existing.status} ${await existing.text()}`,
       );
     }
-    const res = await this.fetchFn(this.projectPath(`/labels`), {
+    const res = await this.fetchFn(
+      `${this.config.apiUrl}${this.projectPath(`/labels`)}`,
+      {
       method: "POST",
       headers: this.headers(true),
       body: JSON.stringify({ name, color, ...(description ? { description } : {}) }),
@@ -327,10 +329,12 @@ export class GitLabClient {
     let page = 1;
     for (;;) {
       const res = await this.fetchFn(
-        this.projectPath(
-          `/issues?state=opened&labels=${query}&per_page=100&page=${page}` +
-            `&order_by=created_at&sort=desc`,
-        ),
+        `${this.config.apiUrl}${
+          this.projectPath(
+            `/issues?state=opened&labels=${query}&per_page=100&page=${page}` +
+              `&order_by=created_at&sort=desc`,
+          )
+        }`,
         { headers: this.headers() },
       );
       if (!res.ok) {
@@ -365,7 +369,9 @@ export class GitLabClient {
     description: string;
     labels?: readonly string[];
   }): Promise<{ iid: number; web_url?: string }> {
-    const res = await this.fetchFn(this.projectPath(`/issues`), {
+    const res = await this.fetchFn(
+      `${this.config.apiUrl}${this.projectPath(`/issues`)}`,
+      {
       method: "POST",
       headers: this.headers(true),
       body: JSON.stringify({
@@ -384,7 +390,9 @@ export class GitLabClient {
     issueIid: number,
     body: string,
   ): Promise<{ id?: number }> {
-    const res = await this.fetchFn(this.projectPath(`/issues/${issueIid}/notes`), {
+    const res = await this.fetchFn(
+      `${this.config.apiUrl}${this.projectPath(`/issues/${issueIid}/notes`)}`,
+      {
       method: "POST",
       headers: this.headers(true),
       body: JSON.stringify({ body }),
@@ -403,7 +411,9 @@ export class GitLabClient {
     let page = 1;
     for (;;) {
       const res = await this.fetchFn(
-        this.projectPath(`/members/all?per_page=100&page=${page}`),
+        `${this.config.apiUrl}${
+          this.projectPath(`/members/all?per_page=100&page=${page}`)
+        }`,
         { headers: this.headers() },
       );
       if (!res.ok) {
@@ -464,10 +474,12 @@ export class GitLabClient {
     let page = 1;
     for (;;) {
       const res = await this.fetchFn(
-        this.projectPath(
-          `/merge_requests?state=opened&per_page=100&page=${page}` +
-            `&with_merge_status_recheck=true`,
-        ),
+        `${this.config.apiUrl}${
+          this.projectPath(
+            `/merge_requests?state=opened&per_page=100&page=${page}` +
+              `&with_merge_status_recheck=true`,
+          )
+        }`,
         { headers: this.headers() },
       );
       if (!res.ok) {
