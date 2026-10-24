@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
-import { spawn } from "node:child_process";
+import { runProcess } from "../util/process.ts";
 import type { KitRole } from "../roles.ts";
 import {
   type MemoryScope,
@@ -90,25 +90,10 @@ export async function defaultRunRg(
   args: string[],
   cwd: string,
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn("rg", args, { cwd, env: process.env });
-    let stdout = "";
-    let stderr = "";
-    child.stdout?.on("data", (c: Buffer) => {
-      stdout += c.toString();
-    });
-    child.stderr?.on("data", (c: Buffer) => {
-      stderr += c.toString();
-    });
-    // Without this, missing `rg` (ENOENT) crashes the process via unhandled
-    // 'error' instead of rejecting — which killed flue agent jobs in CI.
-    child.on("error", (err) => reject(err));
-    child.on("close", (code) => {
-      // rg exits 1 when no matches
-      if (code === 0 || code === 1) resolve(stdout);
-      else reject(new Error(stderr || `rg exited ${code}`));
-    });
-  });
+  const { code, stdout, stderr } = await runProcess("rg", args, cwd);
+  // rg exits 1 when no matches.
+  if (code === 0 || code === 1) return stdout;
+  throw new Error(stderr || `rg exited ${code}`);
 }
 
 function isRgMissing(err: unknown): boolean {

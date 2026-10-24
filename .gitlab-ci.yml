@@ -37,8 +37,8 @@ workflow:
 
 variables:
   # Extent of the deploy guard, used by both places it runs (kit:assert-secrets
-  # and deploy's first script step). A role PAT joins the list when its
-  # consumer lands; a name nothing reads would only red the nightly.
+  # and deploy's guard step). A role PAT joins the list when its consumer
+  # lands; a name nothing reads would only red the nightly.
   GUARD_REQUIRED_REFS: >-
     RELAY_GITLAB_TOKEN GITLAB_GROUP_ACCESS_TOKEN RIG_RUNTIME_TOKEN
     KIT_WEBHOOK_TOKEN FLUE_DATABASE_URL KIT_TOKEN_OPERATOR KIT_TOKEN_STEWARD
@@ -128,8 +128,10 @@ test-node:
 # agency-developer only, and nothing builds a steward root. These checks prove
 # every role root still resolves the tools the shipped docs call, that the
 # steward root — the one that also composes `layers.gitlab` — still builds, and
-# that the operator lane runs OpenCode with no Flue. Without this a dropped
-# package or a shared-layer regression only shows up in a live session.
+# that the operator lane runs OpenCode with no Flue, and that both npmDepsHash
+# pins still match package-lock.json (a stale one otherwise fails a ten-minute
+# image build with no name attached). Without this a dropped package or a
+# shared-layer regression only shows up in a live session.
 flake-checks:
   extends: .test_node
   stage: test
@@ -138,7 +140,8 @@ flake-checks:
       nix build --no-link --print-out-paths --inputs-from . \
         '.#checks.x86_64-linux.agency-session-tools' \
         '.#checks.x86_64-linux.agency-steward-layers' \
-        '.#checks.x86_64-linux.agency-operator-opencode'
+        '.#checks.x86_64-linux.agency-operator-opencode' \
+        '.#checks.x86_64-linux.agency-layer-npm'
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: &flake_check_paths
@@ -146,6 +149,9 @@ flake-checks:
         - agents/**/*
         - flake.nix
         - flake.lock
+        # agency-layer-npm exists for a lockfile bump; without this a
+        # lockfile-only MR skips the check that would catch it.
+        - package-lock.json
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       changes: *flake_check_paths
 
@@ -349,11 +355,37 @@ cleanup-projects:
       when: always
     - when: never
 
+# Daily stalled-merge report: approved MRs (status::approved or
+# status::deploy-approved) whose merge status says no merge step will run.
+#
+# The job is green by design. Stalls go to one GitLab issue per project instead
+# (created on the first bad run with a member mention, commented on when the set
+# changes, closed by the first clean run); a job that is red every night is a
+# job people mute. The job exits non-zero only when the report could not run.
+# It never merges, comments on an MR, or relabels an MR; the issue is its only
+# write. `GITLAB_MENTIONS=false` (or `--no-mentions`) skips the member mention.
+stalled-merges:
+  extends: .test_node
+  stage: maintenance
+  # Nothing to wait for: the report reads GitLab, not this pipeline.
+  needs: []
+  variables:
+    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    GITLAB_HOST: gitlab.techtailors.net
+  script:
+    - node --experimental-strip-types scripts/report-stalled-merges.ts --min-age-hours 24
+  rules:
+    # The maintenance gate matters: the guardian's per-project schedule would
+    # otherwise run this report against the wrong project.
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
+      when: always
+    - when: never
+
 # Named red job for a deploy ref that is not configured. It asserts the
 # refs `deploy` feeds into deploy.nix, on the same pipeline input the deploy
 # receives them on. It cannot gate `deploy` with `needs` (maintenance is the
 # last stage), which is why `deploy` also runs the same check first in its
-# script.
+# before_script.
 # Never on MR pipelines: production refs are neither present nor needed there.
 kit:assert-secrets:
   extends: .test_node

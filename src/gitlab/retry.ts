@@ -1,3 +1,4 @@
+import { errorMessage } from "../errors.ts";
 /**
  * Retry helpers for GitLab HTTP calls and network blips.
  * Keep this module free of I/O so unit tests stay local.
@@ -33,7 +34,7 @@ export function isTransientHttpStatus(status: number): boolean {
  * connection-level failures. HTTP 4xx (other than 408/425/429) is permanent.
  */
 export function isTransientGitLabError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? "");
+  const message = errorMessage(error);
   if (!message) return false;
   if (STATUS_IN_MESSAGE.test(message)) return true;
   return TRANSIENT_NETWORK.test(message);

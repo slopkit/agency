@@ -256,6 +256,31 @@ describe(".gitlab-ci.yml guards", () => {
     }
   });
 
+  it("no job declares the same key twice", () => {
+    // YAML keeps the last duplicate and drops the rest silently. A second
+    // `extends:` on deploy would drop .deploy_guard and the guard would stop
+    // running without any job going red — exactly the failure this task is
+    // about.
+    const lines = CI.split("\n");
+    let job = "";
+    const seen = new Map<string, Set<string>>();
+    const dupes: string[] = [];
+    for (const line of lines) {
+      const top = line.match(/^(\S[^#]*):$/);
+      if (top) {
+        job = top[1];
+        seen.set(job, new Set());
+        continue;
+      }
+      const key = line.match(/^ {2}([A-Za-z_.][\w.-]*):/);
+      if (!key || !job) continue;
+      const set = seen.get(job)!;
+      if (set.has(key[1])) dupes.push(`${job}.${key[1]}`);
+      set.add(key[1]);
+    }
+    expect(dupes).toEqual([]);
+  });
+
   it("deploy declares the refs its own variables list hides", () => {
     // A job-level `variables.GITLAB_TOKEN` does not set RELAY_GITLAB_TOKEN from
     // it; deploy.nix happens to accept both. So the two refs that feed that

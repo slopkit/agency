@@ -228,10 +228,15 @@ in
   # `copies.json`, which lists `.opencode` pointing at the init-home). `files`
   # are written into the materialized tree, which is what gets captured.
   #
-  # The list is the adapters' transitive local imports; `flake-checks` loads
-  # every adapter, so a missing file fails there rather than in a live session.
+  # The list is the adapters' transitive local imports plus the ones the ACL row
+  # in `src/tools/acl.ts` needs. `flake-checks` only asserts this fixed list, so
+  # the gate is the `test-node` unit test "mirrors every file an adapter reaches
+  # into the operator kit", which walks the real import graph.
   files.".opencode/kit/agent-ci/conversation-id.ts".source = ../../src/agent-ci/conversation-id.ts;
+  files.".opencode/kit/errors.ts".source = ../../src/errors.ts;
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
+  files.".opencode/kit/gitlab/env.ts".source = ../../src/gitlab/env.ts;
+  files.".opencode/kit/gitlab/http.ts".source = ../../src/gitlab/http.ts;
   files.".opencode/kit/gitlab/labels.ts".source = ../../src/gitlab/labels.ts;
   files.".opencode/kit/gitlab/mr-history.ts".source = ../../src/gitlab/mr-history.ts;
   files.".opencode/kit/gitlab/status-machine.ts".source = ../../src/gitlab/status-machine.ts;
@@ -249,6 +254,7 @@ in
   files.".opencode/kit/sync/frontmatter.ts".source = ../../src/sync/frontmatter.ts;
   files.".opencode/kit/tools/acl.ts".source = ../../src/tools/acl.ts;
   files.".opencode/kit/tools/context.ts".source = ../../src/tools/context.ts;
+  files.".opencode/kit/tools/metadata.ts".source = ../../src/tools/metadata.ts;
   files.".opencode/kit/tools/core/acl.ts".source = ../../src/tools/core/acl.ts;
   files.".opencode/kit/tools/core/gitlab-actions.ts".source = ../../src/tools/core/gitlab-actions.ts;
   files.".opencode/kit/tools/core/session-transcripts.ts".source = ../../src/tools/core/session-transcripts.ts;
@@ -259,6 +265,7 @@ in
   files.".opencode/kit/tools/step.ts".source = ../../src/tools/step.ts;
   files.".opencode/kit/tools/opencode/shared.ts".source = ../../src/tools/opencode/shared.ts;
   files.".opencode/kit/tools/types.ts".source = ../../src/tools/types.ts;
+  files.".opencode/kit/util/process.ts".source = ../../src/util/process.ts;
 
   # `pg` backs the transcripts body and needs a store *tree*, so it goes
   # through the generator's `links` (a `files` entry is a single file).

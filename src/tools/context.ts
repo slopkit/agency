@@ -8,6 +8,7 @@
  * tests are unchanged.
  */
 import { createGitLabClient, undraftTitle } from "../gitlab/client.ts";
+import { gitlabEnvConfig } from "../gitlab/env.ts";
 import type { KitRole } from "../roles.ts";
 import { attachSessionFooter } from "./core/gitlab-actions.ts";
 import type { ToolContext } from "./types.ts";
@@ -16,12 +17,7 @@ export function toolContextFromEnv(
   role: KitRole,
   opts?: { projectId?: string; mrIid?: number; commitSha?: string },
 ): ToolContext {
-  const host = process.env.GITLAB_HOST?.trim();
-  const apiUrl = host
-    ? `https://${host}/api/v4`
-    : (process.env.CI_API_V4_URL || "https://gitlab.techtailors.net/api/v4");
-  const token = process.env.GITLAB_TOKEN ||
-    process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const { apiUrl, token } = gitlabEnvConfig();
   const projectId = opts?.projectId || process.env.CI_PROJECT_ID || "";
   const mrIid = opts?.mrIid && opts.mrIid > 0
     ? opts.mrIid
@@ -38,13 +34,11 @@ export function toolContextFromEnv(
     gitlab,
     getCurrentLabels: async () => {
       if (!token || !projectId || !mrIid) return [];
-      const url = `${apiUrl}/projects/${
-        encodeURIComponent(projectId)
-      }/merge_requests/${mrIid}`;
-      const res = await fetch(url, { headers: { "PRIVATE-TOKEN": token } });
-      if (!res.ok) return [];
-      const data = await res.json() as { labels?: string[] };
-      return data.labels ?? [];
+      try {
+        return (await gitlab.getMergeRequest(mrIid)).labels;
+      } catch {
+        return [];
+      }
     },
     getLabelEvents: () => {
       if (!token || !projectId || !mrIid) return Promise.resolve([]);

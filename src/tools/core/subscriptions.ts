@@ -8,6 +8,7 @@
  * tool argument, so a session cannot subscribe another session or clear
  * someone else's rows.
  */
+import { errorMessage } from "../../errors.ts";
 import {
   conversationIdFromSession,
 } from "../../agent-ci/conversation-id.ts";
@@ -84,7 +85,7 @@ export async function sessionSubscribeTool(
   try {
     conversationId = conversationIdFromSession(owner);
   } catch (err) {
-    return `error: ${err instanceof Error ? err.message : String(err)}`;
+    return `error: ${errorMessage(err)}`;
   }
 
   const target = describeTarget(data.project, data.object, data.mrIid, data.ref);

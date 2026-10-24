@@ -11,6 +11,7 @@
  *     hook that does not carry it.
  */
 import { createGitLabClient } from "../gitlab/client.ts";
+import { gitlabEnvConfig } from "../gitlab/env.ts";
 
 /** Shared webhook secret. `KIT_WEBHOOK_TOKEN` wins; child projects inherit
  * `GITLAB_WEBHOOK_TOKEN` from the slopkit group. */
@@ -24,16 +25,13 @@ async function main() {
     console.log("ensure-webhook: KIT_WEBHOOK_URL unset — skip");
     process.exit(0);
   }
-  const token = process.env.GITLAB_TOKEN ||
-    process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const { apiUrl, token } = gitlabEnvConfig();
   // Prefer an explicit --project-id= (integration tests target a child while
   // CI_PROJECT_ID is still the agency job's project).
   const projectId =
     process.argv.find((a) => a.startsWith("--project-id="))?.slice(13) ||
     process.env.CI_PROJECT_ID ||
     "";
-  const apiUrl = process.env.CI_API_V4_URL ||
-    `https://${process.env.GITLAB_HOST || "gitlab.techtailors.net"}/api/v4`;
   if (!projectId) {
     throw new Error("CI_PROJECT_ID required (or --project-id=)");
   }

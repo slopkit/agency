@@ -286,6 +286,31 @@
               jq -e '.mode == "service"' "$developer/harness.json" >/dev/null
               touch "$out"
             '';
+          # One check for both npmDepsHash pins. `buildNpmPackage` fails when
+          # package-lock.json moved and the hash did not, but it fails inside a
+          # ten-minute image build with no name attached; realizing the two
+          # composing roots here makes it a named flake check instead. They are
+          # separate pins (`layers/agency`, `layers/operator-kit`), so both
+          # roots are built — one check, two hashes.
+          agency-layer-npm = pkgs.runCommand "check-agency-layer-npm"
+            {
+              developer = self.packages.${system}.agents-agency-developer;
+              operatorRoot = self.packages.${system}.agents-agency-operator-root;
+            }
+            ''
+              set -euo pipefail
+              test -d "$developer" || {
+                echo "FAIL: layers/agency npmDepsHash does not match package-lock.json (agents-agency-developer)" >&2
+                exit 1
+              }
+              echo "ok: layers/agency npmDepsHash matches package-lock.json"
+              test -d "$operatorRoot" || {
+                echo "FAIL: layers/operator-kit npmDepsHash does not match package-lock.json (agents-agency-operator-root)" >&2
+                exit 1
+              }
+              echo "ok: layers/operator-kit npmDepsHash matches package-lock.json"
+              touch "$out"
+            '';
           # The operator runs OpenCode's ACP and no Flue. A shared-layer
           # regression that quietly re-adds Flue to the operator lane, or drops
           # the work service, should fail here rather than in a live session.
@@ -415,7 +440,9 @@
                 subscriptions/match.ts subscriptions/store.ts subscriptions/types.ts \
                 agent-ci/conversation-id.ts \
                 tools/step.ts tools/context.ts tools/opencode/shared.ts \
-                memory/core.ts gitlab/labels.ts; do
+                tools/metadata.ts errors.ts util/process.ts \
+                gitlab/labels.ts gitlab/client.ts gitlab/env.ts gitlab/http.ts \
+                memory/core.ts; do
                 assert "operator kit has $kitfile" \
                   test -f "$operator/.opencode/kit/$kitfile"
               done
