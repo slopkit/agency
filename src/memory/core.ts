@@ -44,7 +44,13 @@ export function resetMemoryRepoCache(): void {
 }
 
 export type MemoryReadOutput = { content: string; error: string };
-export type MemoryWriteOutput = { path: string; error: string };
+export type MemoryWriteOutput = {
+  path: string;
+  committed: boolean;
+  sha?: string;
+  attempts: number;
+  error: string;
+};
 export type MemorySearchOutput = {
   hits: Array<{ path: string; line: number; text: string }>;
   error: string;
@@ -83,7 +89,7 @@ export async function memoryWriteTool(
   assertAllowed(ctx, "memory.write");
   const repo = await repoFor(ctx);
   if ("error" in repo) {
-    return { path: "", error: repo.error };
+    return { path: "", committed: false, attempts: 0, error: repo.error };
   }
   try {
     const out = await step.do("write", () =>
@@ -94,10 +100,18 @@ export async function memoryWriteTool(
         content: data.content,
       }),
     );
-    return { path: out.path, error: "" };
+    return {
+      path: out.path,
+      committed: out.committed,
+      ...(out.sha !== undefined ? { sha: out.sha } : {}),
+      attempts: out.attempts,
+      error: "",
+    };
   } catch (err) {
     return {
       path: "",
+      committed: false,
+      attempts: 0,
       error: errorMessage(err),
     };
   }

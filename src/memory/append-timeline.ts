@@ -93,6 +93,8 @@ export async function appendRoleTimeline(opts: {
   await commitAndPush({
     repo,
     message: `chore(memory): timeline ${opts.role} ${sha.slice(0, 7)}`,
+    // Timeline entries belong to a role, so the commit is authored by it.
+    role: opts.role,
     runGit,
   });
 }

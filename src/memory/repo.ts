@@ -1,4 +1,5 @@
-import { access, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { runProcess } from "../util/process.ts";
 import type { KitRole } from "../roles.ts";
@@ -11,13 +12,39 @@ import {
 export type RunGit = (
   args: string[],
   cwd: string,
+  /**
+   * Env overlay for this call only. Real implementations merge it over
+   * `process.env`; a two-argument fake ignores it.
+   */
+  env?: NodeJS.ProcessEnv,
 ) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 export type MemoryRepo = {
   dir: string;
   project: MemoryProject;
   branch: string;
+  /**
+   * The token `commitAndPush` authenticates with. It lives here, in memory,
+   * rather than in `.git/config`, so a reused workdir on disk holds no secret.
+   */
+  token?: string;
 };
+
+export type CommitResult = {
+  /** False when the tree was already clean (nothing to push). */
+  committed: boolean;
+  /** Short SHA of the pushed commit; absent on a clean tree. */
+  sha?: string;
+  /** Pushes attempted; 0 when the tree was already clean. */
+  attempts: number;
+};
+
+/** Backoff before retries 2 and 3 (1s, 3s); the last attempt has none. */
+const PUSH_BACKOFF_MS = [1000, 3000, 9000];
+const MAX_PUSH_ATTEMPTS = 3;
+
+/** stderr shapes that mean another writer landed first: rebase, then retry. */
+const REBASE_RE = /non-fast-forward|rejected|fetch first/i;
 
 const SHARED_INDEX_STUB =
   "# Shared memory\n\nFacts and notes shared by all kit agents.\n";
@@ -40,18 +67,34 @@ export function stubFilesForRole(
   ];
 }
 
+/**
+ * Who a memory commit is authored by. A role page belongs to the agent that
+ * wrote it; a shared page has no single owner and stays `kit-memory`.
+ * Old commits keep their original author — this is not a history rewrite.
+ */
+export function memoryCommitIdentity(
+  role?: KitRole,
+): { name: string; email: string } {
+  if (!role) return { name: "kit-memory", email: "kit@slopkit.dev" };
+  return { name: `kit-${role}`, email: `kit-${role}@slopkit.dev` };
+}
+
 export function defaultRunGit(
   args: string[],
   cwd: string,
+  envOverlay?: NodeJS.ProcessEnv,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
-  return runProcess("git", args, cwd);
+  // The overlay is merged, not substituted: git still needs PATH and HOME.
+  return runProcess(
+    "git",
+    args,
+    cwd,
+    envOverlay ? { env: { ...process.env, ...envOverlay } } : {},
+  );
 }
 
-function oauthCloneUrl(httpUrlToRepo: string, token: string): string {
-  const url = new URL(httpUrlToRepo);
-  url.username = "oauth2";
-  url.password = token;
-  return url.toString();
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -78,19 +121,124 @@ async function ensureStubsOnDisk(
   return wrote;
 }
 
+/**
+ * The askpass helper body.
+ *
+ * Git calls it with the full **prompt text** as `$1` — not with a
+ * `get`/`create` verb: `Username for 'https://host': ` and then
+ * `Password for 'https://oauth2@host': `. Answering both with the PAT is
+ * what turns the token into URL userinfo (`https://<PAT>@host`), which is the
+ * `oauth2:<PAT>@` shape this task exists to remove — rebuilt in memory on
+ * every call, and rejected by GitLab as `HTTP Basic: Access denied`.
+ *
+ * So the username prompt gets `oauth2` and everything else gets the token.
+ * Matching on the prompt rather than an argument verb keeps this correct for
+ * every call form git uses here (verified with `git credential fill`).
+ */
+const ASKPASS_BODY = `#!/bin/sh
+case "$1" in
+  Username*) printf '%s\\n' "oauth2" ;;
+  *) printf '%s\\n' "$KIT_MEMORY_PAT" ;;
+esac
+`;
+
+/**
+ * Run one network git command with the PAT reachable only through the child's
+ * environment, via a throwaway askpass helper.
+ *
+ * The env var alone authenticates nothing. Git only reads `KIT_MEMORY_PAT`
+ * because this helper answers the credential prompt — a bare `runGit` with the
+ * token in env fails with `could not read Username` on a private project. So
+ * this function is the **only** way this module talks to the remote; nothing
+ * else may call `git fetch|pull|push` directly.
+ *
+ * Why not the token in the remote URL: git writes that URL into
+ * `.git/config`, so every reused workdir kept the PAT forever. Why not the
+ * token as an argv remote: it shows in `ps` for the life of the push.
+ *
+ * `-c credential.helper=` clears any inherited helper (a store could answer
+ * with the wrong credential); `GIT_TERMINAL_PROMPT=0` turns a missing answer
+ * into a loud failure instead of a hang on a tty-less session.
+ *
+ * Exported for the test that drives the helper body directly.
+ */
+export async function withAskpass(
+  dir: string,
+  token: string | undefined,
+  runGit: RunGit,
+  args: string[],
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  if (!token) return runGit(args, dir);
+  const gitDir = join(dir, ".git");
+  const helper = join(gitDir, "kit-askpass.sh");
+  // recursive: true tolerates an existing directory, but a concurrent call can
+  // still win the race and surface EEXIST. We only need somewhere to write.
+  try {
+    await mkdir(gitDir, { recursive: true });
+  } catch (err) {
+    if (!(err instanceof Error) || !("code" in err) || err.code !== "EEXIST") {
+      throw err;
+    }
+  }
+  // 0700: only this user can read the helper while it exists.
+  await writeFile(helper, ASKPASS_BODY, { encoding: "utf8", mode: 0o700 });
+  await chmod(helper, 0o700);
+  try {
+    return await runGit(
+      ["-c", "credential.helper=", "-c", `core.askPass=${helper}`, ...args],
+      dir,
+      { KIT_MEMORY_PAT: token, GIT_TERMINAL_PROMPT: "0" },
+    );
+  } finally {
+    // A helper left on disk on a reused workdir recreates the leak.
+    await rm(helper, { force: true });
+    // With an unknown helper chain, assume something may have persisted a
+    // credential. Removing it is cheap; leaving a PAT on disk is not.
+    await rm(join(homedir(), ".git-credentials"), { force: true });
+    // A clone points this at the parent dir, which usually is not a repo, and
+    // an empty `.git` there makes git treat it as one. Remove it only when the
+    // helper was its sole entry: if a concurrent call has put something back,
+    // deleting the directory would destroy its working state.
+    try {
+      const left = await readdir(gitDir);
+      if (left.length === 0) await rm(gitDir, { recursive: true, force: true });
+    } catch {
+      // Directory already gone — nothing to clean up.
+    }
+  }
+}
+
 export async function commitAndPush(opts: {
   repo: MemoryRepo;
   message: string;
+  /** The agent that asked; omitted for a shared page. */
+  role?: KitRole;
+  /** Token for the push. Defaults to `repo.token`; absent means anonymous. */
+  token?: string;
   runGit?: RunGit;
-}): Promise<void> {
+  /** Injectable backoff (tests). */
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<CommitResult> {
   const runGit = opts.runGit ?? defaultRunGit;
   const { dir, branch } = opts.repo;
+  const pushToken = opts.token ?? opts.repo.token;
   await runGit(["add", "-A"], dir);
   const status = await runGit(["status", "--porcelain"], dir);
-  if (!status.stdout.trim()) return;
+  if (!status.stdout.trim()) {
+    return { committed: false, attempts: 0 };
+  }
 
+  const author = memoryCommitIdentity(opts.role);
   const commit = await runGit(
-    ["-c", "user.email=kit@slopkit.dev", "-c", "user.name=kit-memory", "commit", "-m", opts.message],
+    [
+      "-c",
+      `user.email=${author.email}`,
+      "-c",
+      `user.name=${author.name}`,
+      "commit",
+      "-m",
+      opts.message,
+    ],
     dir,
   );
   if (commit.code !== 0) {
@@ -98,24 +246,41 @@ export async function commitAndPush(opts: {
   }
 
   const pushArgs = ["push", "origin", `HEAD:${branch}`];
-  let push = await runGit(pushArgs, dir);
-  if (push.code === 0) return;
-
-  const pull = await runGit(
-    ["pull", "--rebase", "origin", branch],
-    dir,
+  const wait = opts.sleep ?? sleep;
+  let lastError = "";
+  for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
+    const push = await withAskpass(dir, pushToken, runGit, pushArgs);
+    if (push.code === 0) {
+      const head = await runGit(["rev-parse", "--short", "HEAD"], dir);
+      const sha = head.stdout.trim() || undefined;
+      return sha
+        ? { committed: true, sha, attempts: attempt }
+        : { committed: true, attempts: attempt };
+    }
+    lastError = push.stderr || push.stdout;
+    if (REBASE_RE.test(lastError)) {
+      // The rebase fetches, so it needs the credential too — without it a
+      // rejected push reads as a conflict on a private project.
+      const pull = await withAskpass(
+        dir,
+        pushToken,
+        runGit,
+        ["pull", "--rebase", "origin", branch],
+      );
+      if (pull.code !== 0) {
+        // A rebase that fails is a real conflict, not something a retry fixes.
+        throw new Error(
+          `memory push conflict; rebase failed: ${pull.stderr || pull.stdout}`,
+        );
+      }
+    }
+    if (attempt < MAX_PUSH_ATTEMPTS) {
+      await wait(PUSH_BACKOFF_MS[attempt - 1]);
+    }
+  }
+  throw new Error(
+    `memory push failed after ${MAX_PUSH_ATTEMPTS} attempts: ${lastError}`,
   );
-  if (pull.code !== 0) {
-    throw new Error(
-      `memory push conflict; rebase failed: ${pull.stderr || pull.stdout}`,
-    );
-  }
-  push = await runGit(pushArgs, dir);
-  if (push.code !== 0) {
-    throw new Error(
-      `memory push failed after rebase: ${push.stderr || push.stdout}`,
-    );
-  }
 }
 
 const inflightByDir = new Map<string, Promise<MemoryRepo>>();
@@ -158,40 +323,89 @@ async function ensureMemoryRepoOnce(opts: {
   const project = await ensureMemoryProject(opts.cfg, opts.fetchFn);
   const dir = opts.checkoutDir ?? memoryCheckoutDir(opts.projectRoot);
   const branch = project.defaultBranch || "main";
-  const cloneUrl = oauthCloneUrl(project.httpUrlToRepo, opts.cfg.token);
+  const plainUrl = project.httpUrlToRepo;
 
-  if (!(await pathExists(join(dir, ".git")))) {
+  const cloned = !(await pathExists(join(dir, ".git")));
+  if (cloned) {
     // Leftovers from a failed clone, or a non-git dump, make git clone refuse.
     await wipeCheckout(dir);
     const parent = join(dir, "..");
     const name = dir.split(/[/\\]/).pop() || ".kit-memory";
-    const clone = await runGit(
-      ["clone", "--branch", branch, cloneUrl, name],
-      parent,
-    );
+    // Clone with the plain URL and answer the prompt from askpass, so the PAT
+    // is never an argv entry here either. The helper lives in the parent dir
+    // because the clone destination does not exist yet.
+    const clone = await withAskpass(parent, opts.cfg.token, runGit, [
+      "clone",
+      "--branch",
+      branch,
+      plainUrl,
+      name,
+    ]);
     if (clone.code !== 0) {
       // Fresh project may lack the named branch; drop a partial dest and retry.
       await wipeCheckout(dir);
-      const retry = await runGit(["clone", cloneUrl, name], parent);
+      const retry = await withAskpass(parent, opts.cfg.token, runGit, [
+        "clone",
+        plainUrl,
+        name,
+      ]);
       if (retry.code !== 0) {
         throw new Error(
           `memory clone failed: ${retry.stderr || clone.stderr}`,
         );
       }
     }
-  } else {
-    await runGit(["remote", "set-url", "origin", cloneUrl], dir);
-    await runGit(["fetch", "origin"], dir);
-    await runGit(["checkout", branch], dir);
-    await runGit(["pull", "--ff-only", "origin", branch], dir);
   }
+  // Both paths: drop the authed clone URL (and any older `oauth2:<PAT>@`
+  // origin written by a previous version) before anything fetches through it.
+  // On the existing-checkout path this is the only rewrite that ever happens,
+  // so a workdir cloned before the askpass change is cleaned up here too.
+  await runGit(["remote", "set-url", "origin", plainUrl], dir);
+  // The token travels with the repo object, in memory only.
+  const repo: MemoryRepo = { dir, project, branch, token: opts.cfg.token };
+  if (cloned) {
+    // A fresh clone already has the branch checked out and current enough.
+    return seedIfNeeded(repo, opts.role, runGit);
+  }
+  // These hit the private project through the sanitised origin, so they take
+  // the same askpass credential a push does. A bare env var would fetch
+  // anonymously and fail, and both exit codes used to be discarded — leaving
+  // a warm workdir that silently never refreshes.
+  const fetched = await withAskpass(dir, opts.cfg.token, runGit, [
+    "fetch",
+    "origin",
+  ]);
+  if (fetched.code !== 0) {
+    throw new Error(
+      `memory refresh failed: ${fetched.stderr || fetched.stdout}`,
+    );
+  }
+  await runGit(["checkout", branch], dir);
+  const pulled = await withAskpass(dir, opts.cfg.token, runGit, [
+    "pull",
+    "--ff-only",
+    "origin",
+    branch,
+  ]);
+  if (pulled.code !== 0) {
+    throw new Error(
+      `memory refresh failed: ${pulled.stderr || pulled.stdout}`,
+    );
+  }
+  return seedIfNeeded(repo, opts.role, runGit);
+}
 
-  const repo: MemoryRepo = { dir, project, branch };
-  const wrote = await ensureStubsOnDisk(dir, opts.role);
+async function seedIfNeeded(
+  repo: MemoryRepo,
+  role: KitRole,
+  runGit: RunGit,
+): Promise<MemoryRepo> {
+  const wrote = await ensureStubsOnDisk(repo.dir, role);
   if (wrote) {
     await commitAndPush({
       repo,
-      message: `chore(memory): seed stubs for ${opts.role}`,
+      message: `chore(memory): seed stubs for ${role}`,
+      role,
       runGit,
     });
   }

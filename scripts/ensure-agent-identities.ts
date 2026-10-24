@@ -18,6 +18,18 @@ const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
 const TOKEN = process.env.GITLAB_TOKEN ||
   process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
 const GROUP = process.env.KIT_IDENTITIES_GROUP || "slopkit";
+/** Which env var supplied TOKEN — named in a 403 so the fix is obvious. */
+const TOKEN_VAR = process.env.GITLAB_TOKEN
+  ? "GITLAB_TOKEN"
+  : process.env.GITLAB_GROUP_ACCESS_TOKEN
+  ? "GITLAB_GROUP_ACCESS_TOKEN"
+  : "GITLAB_TOKEN";
+/**
+ * The CI variable a job expands *into* `GITLAB_TOKEN`. Its value is not visible
+ * here (it arrives already expanded), so each job sets `KIT_TOKEN_SOURCE` to
+ * name the group variable an operator should go and check.
+ */
+const TOKEN_SOURCE = process.env.KIT_TOKEN_SOURCE || TOKEN_VAR;
 const MAINTAINER = 40;
 const OWNER = 50;
 const dryRun = process.argv.includes("--dry-run");
@@ -59,12 +71,18 @@ function headers(json = false, multipart = false): Record<string, string> {
   return h;
 }
 
+/** Test seam: one fetch for every API call, so a test can stub the instance. */
+let apiFetch: typeof fetch = (...args) => fetch(...args);
+export function setApiFetch(fn: typeof fetch): void {
+  apiFetch = fn;
+}
+
 async function api(
   method: string,
   path: string,
   body?: unknown,
 ): Promise<{ status: number; json: unknown; text: string }> {
-  const res = await fetch(`${API}${path}`, {
+  const res = await apiFetch(`${API}${path}`, {
     method,
     headers: headers(body !== undefined && !(body instanceof FormData)),
     body: body instanceof FormData
@@ -270,7 +288,7 @@ async function ensureProjectMember(
   throw new Error(`project member ${projectPath} #${userId}: ${status} ${text}`);
 }
 
-async function getGroupVar(key: string): Promise<string | null> {
+export async function getGroupVar(key: string): Promise<string | null> {
   const enc = encodeURIComponent(GROUP);
   const { status, json } = await api(
     "GET",
@@ -278,12 +296,18 @@ async function getGroupVar(key: string): Promise<string | null> {
   );
   if (status === 404) return null;
   if (status !== 200 || !json || typeof json !== "object") {
-    throw new Error(`get var ${key}: ${status}`);
+    // Prefix stays greppable (`get var <key>: <status>`); the tail names the
+    // credential so a 403 does not send someone hunting. Reading group
+    // variables needs Owner/Maintainer on the group — the general group access
+    // token is not enough, which is the 403 this used to report opaquely.
+    throw new Error(
+      `get var ${key}: ${status} (token: GITLAB_TOKEN from ${TOKEN_SOURCE}; needs Owner or Maintainer on the group to read group variables)`,
+    );
   }
   return (json as { value?: string }).value ?? null;
 }
 
-async function setGroupVar(key: string, value: string): Promise<void> {
+export async function setGroupVar(key: string, value: string): Promise<void> {
   const enc = encodeURIComponent(GROUP);
   const existing = await getGroupVar(key);
   const body = {
@@ -300,7 +324,11 @@ async function setGroupVar(key: string, value: string): Promise<void> {
   }
   if (existing === null) {
     const { status, text } = await api("POST", `/groups/${enc}/variables`, body);
-    if (status !== 201) throw new Error(`create var ${key}: ${status} ${text}`);
+    if (status !== 201) {
+      throw new Error(
+        `create var ${key}: ${status} (token: GITLAB_TOKEN from ${TOKEN_SOURCE}; needs Owner or Maintainer on the group to write group variables) ${text}`,
+      );
+    }
     console.log(`var ${key}: created (masked)`);
   } else {
     const { status, text } = await api(
@@ -308,27 +336,54 @@ async function setGroupVar(key: string, value: string): Promise<void> {
       `/groups/${enc}/variables/${encodeURIComponent(key)}`,
       body,
     );
-    if (status !== 200) throw new Error(`update var ${key}: ${status} ${text}`);
+    if (status !== 200) {
+      throw new Error(
+        `update var ${key}: ${status} (token: GITLAB_TOKEN from ${TOKEN_SOURCE}; needs Owner or Maintainer on the group to write group variables) ${text}`,
+      );
+    }
     console.log(`var ${key}: updated (masked)`);
   }
 }
 
-async function ensurePat(
+/**
+ * Mint/refresh a role's PAT CI variable.
+ *
+ * Fail closed when the variable is absent and `--rotate` was not passed. This
+ * used to fall straight through to `POST /users/:id/personal_access_tokens`,
+ * which means "a token that cannot read group variables" silently rotated
+ * every role's PAT — the exact failure this job was meant to report, not
+ * commit. Reading a variable and minting one are different privileges: absent
+ * could be a 403 masking a 404, and we cannot tell them apart from here.
+ */
+export async function ensurePat(
   userId: number,
   id: AgentIdentity,
 ): Promise<void> {
-  const existing = dryRun ? null : await getGroupVar(id.tokenVar);
+  if (dryRun) {
+    console.log(
+      rotate
+        ? `pat ${id.username}: would rotate + set ${id.tokenVar}`
+        : `pat ${id.username}: would keep ${id.tokenVar} (skips minting if absent; use --rotate)`,
+    );
+    return;
+  }
+  const existing = await getGroupVar(id.tokenVar);
   if (existing && !rotate) {
     // Still refresh flags (e.g. protected → false) without rotating the secret.
-    if (!dryRun) {
-      await setGroupVar(id.tokenVar, existing);
-    }
+    await setGroupVar(id.tokenVar, existing);
     console.log(
       `pat ${id.username}: ${id.tokenVar} already set (flags refreshed; use --rotate to mint a new PAT)`,
     );
     return;
   }
-  if (dryRun || !userId) {
+  if (!rotate) {
+    throw new Error(
+      `${id.tokenVar} is missing and --rotate was not passed; refusing to mint a PAT. ` +
+        `Fix group-variable access first (token: GITLAB_TOKEN from ${TOKEN_SOURCE}), ` +
+        `then re-run; or pass --rotate to mint a new one deliberately.`,
+    );
+  }
+  if (!userId) {
     console.log(`pat ${id.username}: would create + set ${id.tokenVar}`);
     return;
   }

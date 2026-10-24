@@ -119,7 +119,13 @@ describe("memory store", () => {
 
   it("writes then commits via injected push", async () => {
     const repo = await fixture();
-    const commitAndPush = vi.fn(async () => {});
+    const commitAndPush = vi.fn(
+      async (_opts: { role?: string }) => ({
+        committed: true,
+        sha: "abc1234",
+        attempts: 1,
+      }),
+    );
     const out = await memoryWrite(repo, {
       scope: "role",
       role: "developer",
@@ -136,6 +142,61 @@ describe("memory store", () => {
       }),
     ).toBe("hi");
     expect(commitAndPush).toHaveBeenCalled();
+    expect(out).toEqual({
+      path: "roles/developer/new.md",
+      committed: true,
+      sha: "abc1234",
+      attempts: 1,
+    });
+  });
+
+  it("attributes a role write to the agent and a shared write to kit-memory", async () => {
+    const repo = await fixture();
+    const commitAndPush = vi.fn(
+      async (_opts: { role?: string }) => ({
+        committed: true,
+        sha: "abc1234",
+        attempts: 1,
+      }),
+    );
+    await memoryWrite(repo, {
+      scope: "role",
+      role: "developer",
+      path: "roles/developer/daily.md",
+      content: "x",
+      commitAndPush,
+    });
+    expect(commitAndPush.mock.calls[0][0]).toMatchObject({ role: "developer" });
+
+    await memoryWrite(repo, {
+      scope: "shared",
+      role: "developer",
+      path: "shared/index.md",
+      content: "y",
+      commitAndPush,
+    });
+    expect(commitAndPush.mock.calls[1][0]).toMatchObject({ role: undefined });
+  });
+
+  it("forwards a clean-tree result unchanged", async () => {
+    const repo = await fixture();
+    const commitAndPush = vi.fn(async (_opts: { role?: string }) => ({
+      committed: false,
+      attempts: 0,
+    }));
+    const out = await memoryWrite(repo, {
+      scope: "role",
+      role: "developer",
+      path: "roles/developer/same.md",
+      content: "same",
+      commitAndPush,
+    });
+    expect(out).toEqual({
+      path: "roles/developer/same.md",
+      committed: false,
+      attempts: 0,
+    });
+    expect(out.sha).toBeUndefined();
   });
 
   it("searches via rg adapter", async () => {

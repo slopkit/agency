@@ -8,7 +8,7 @@ import {
   resolveMemoryPath,
   scopeRoot,
 } from "./paths.ts";
-import { commitAndPush, type MemoryRepo, type RunGit } from "./repo.ts";
+import { commitAndPush, type CommitResult, type MemoryRepo, type RunGit } from "./repo.ts";
 
 export type RunRg = (args: string[], cwd: string) => Promise<string>;
 
@@ -30,18 +30,21 @@ export async function memoryWrite(
     commitAndPush?: typeof commitAndPush;
     runGit?: RunGit;
   },
-): Promise<{ path: string }> {
+): Promise<{ path: string } & CommitResult> {
   const rel = resolveMemoryPath(opts);
   const abs = join(repo.dir, rel);
   await mkdir(dirname(abs), { recursive: true });
   await writeFile(abs, opts.content, "utf8");
   const push = opts.commitAndPush ?? commitAndPush;
-  await push({
+  // The scope is the authority for authorship: a role page belongs to this
+  // agent, a shared page has no single owner and stays `kit-memory`.
+  const result = await push({
     repo,
     message: `memory: update ${rel}`,
+    role: opts.scope === "role" ? opts.role : undefined,
     runGit: opts.runGit,
   });
-  return { path: rel };
+  return { path: rel, ...result };
 }
 
 async function listMarkdown(
