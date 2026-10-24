@@ -1,0 +1,137 @@
+# Maintenance checks: what runs on a schedule, and what a red build means
+
+Four checks on `main` exist to name a condition instead of leaving it in a log or a slow build. None
+of them can be run from the pre-push loop in `docs/checks.md`; three of them never run on a merge
+request at all.
+
+| Check | Runs when | Where | What it notices |
+| --- | --- | --- | --- |
+| `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left |
+| `cleanup-projects` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | leftover `dev-agency/test-*` projects |
+| `steward-review` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the steward's own review of this repo |
+| `agency-layer-npm` | MR or `main` push that touches `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a stale `npmDepsHash` |
+
+## The schedule gate
+
+All three scheduled jobs run only when `$CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"`.
+`stalled-merges` and `steward-review` carry `needs: []`, so a job that reads GitLab does not queue
+behind deploy or the live integration run; `cleanup-projects` still waits for the earlier stages.
+
+The `KIT_RUN_MAINTENANCE` half is not bookkeeping. Every enrolled project has its own guardian cron;
+without the gate, a project's scheduled pipeline would run this report against that project with the
+agency grouped token, and file its findings in the wrong place. The gate distinguishes the agency's
+own maintenance schedule from every other scheduled pipeline.
+
+## Stalled merges
+
+`stalled-merges` runs `node --experimental-strip-types scripts/report-stalled-merges.ts
+--min-age-hours 24`. It reads the project's open merge requests and looks for one thing: a work MR
+(`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `kit::protector`) sitting at `status::approved`
+or `status::deploy-approved` where the merge cannot proceed.
+
+**It does not go red.** A red nightly job is a job people mute. The findings go into one GitLab issue
+labelled `kit::stalled-merges`, maintained by the runs that follow:
+
+| Last state | This run | Result |
+| --- | --- | --- |
+| no issue | nothing stalled | nothing |
+| no issue | stalls found | issue created, project members mentioned once |
+| issue open | same stalls | no comment |
+| issue open | stalls changed | one comment, description rewritten |
+| issue open | nothing stalled | issue closed |
+
+The job exits non-zero only when the report itself could not run — a missing token, a missing project,
+a bad `--min-age-hours`. A finding is not a failure; a broken check is.
+
+The mention goes out once, at creation, and only to people who can act on it: group and project
+access-token bots, `kit-*` agent identities, and `kit-relay` are filtered out. Agent issues are
+reached by MR labels and comments, not by issue mentions, because the relay maps issue events to sync
+only.
+
+### What counts as a stall
+
+A merge request is stalled when it carries an approval label, carries a work label, and one of these
+holds:
+
+- it has a conflict — either GitLab's `has_conflicts`, or `detailedMergeStatus: "conflict"`;
+- its newest pipeline is `failed`, `canceled`, `manual` or `skipped`;
+- `detailedMergeStatus` is `conflict`, `checking`, `blocked` or `pipeline`.
+
+The listing is the only way in, so nothing else is a stall. `mergeable` merges this second;
+`ci_must_pass` means the pipeline is green and only the button is missing; a null status means the
+host did not say. New GitLab status strings are ignored rather than silently widening the report.
+
+Two readings are deliberate, because both were seen on this project:
+
+- **A failed pipeline outranks `detailedMergeStatus`.** `checking` is a real, moving state only while
+  GitLab is recomputing the merge ref. A host that never recomputes reports it forever: an MR sat on
+  `checking` for eight days with a failed pipeline.
+- **A missing approval time does not make an MR young.** `--min-age-hours` skips an MR approved
+  minutes ago, and such an MR always has a recorded label event. No event means no evidence, not a
+  recent approval, so the MR is counted at age 0 and reported.
+
+`--min-age-hours 0` reports every stall. `--no-issue` prints without writing to GitLab, which is the
+form to use locally:
+
+```bash
+node --experimental-strip-types scripts/report-stalled-merges.ts --project slopkit/agency --no-issue
+```
+
+The script never touches a merge request: no merge, no MR comment, no relabel. The only writes are
+the issue it owns, and the `kit::stalled-merges` label it creates on first use. It runs as the group
+token, not as a `kit-*` identity.
+
+## A stale `npmDepsHash`
+
+`layers/agency/default.nix` and `layers/operator-kit/default.nix` each pin an `npmDepsHash` that must
+match `package-lock.json`. When the lockfile moves and a hash does not, every `agents-agency-*` image
+build fails deep inside `buildNpmPackage`, minutes in, with nothing in the message naming the file.
+
+`agency-layer-npm` in `flake.nix` turns that into a named check. It realizes the two derivations that
+carry the pins (`agents-agency-developer` for `layers/agency`, `agents-agency-operator-root` for
+`layers/operator-kit`), so a stale hash fails within seconds and the message names which layer is
+wrong:
+
+```
+FAIL: layers/agency npmDepsHash does not match package-lock.json (agents-agency-developer)
+```
+
+Both hashes live in Nix files while the lockfile lives in a third, so both roots are built from one
+check. `flake-checks` selects its jobs on `layers/**`, `agents/**`, `flake.nix`, `flake.lock` and
+`package-lock.json`; the lockfile entry is there so a lockfile-only MR still runs the check.
+
+The fix is one edit per stale pin: `nix build .#agents-agency-developer` or
+`nix build .#agents-agency-operator-root`, then copy the hash Nix prints into the matching
+`default.nix`.
+
+This is the same rule `docs/checks.md` states for a dependency bump, now enforced instead of
+reviewed. Its companion is the first line `scripts/ci-publish-agents.sh` writes: `publish-agents
+ref=… sha=… mode=dry-run|publish`. A green MR job and a real publish no longer read the same at the
+top of the trace.
+
+## The integration test's "did the agent work" probe
+
+`tests/workflow.integration.ts` waits for a `kit-*` role to act on an MR. A Rig session existing is
+not acting — the session is created before the first turn — so the wait only stops when one of these
+is true:
+
+- a non-system MR note authored by that role's `kit-*` identity;
+- a commit authored or committed by it;
+- the session exists and its durable Flue stream holds at least one assistant turn.
+
+A session that is absent, or present with no recorded turn, does not stop the wait; the test re-kicks
+the label dispatch instead. Missing evidence is not quiet failure: with no runtime configured, a
+session lookup that errors, or a stream that cannot be read, the probe answers "worked" with a warning
+on the trace. The point is to stop counting a *known-empty* session as work, not to add a way for the
+test to fail.
+
+The turn count comes from `countTextDeltas`, the same reader the relay uses to decide whether a wake
+stayed silent, so the two cannot disagree about what a turn is.
+
+## Why these live here and not in `docs/checks.md`
+
+`docs/checks.md` covers the commands an author runs before pushing: `npm run lint`,
+`npm run check:types`, `npm test`. Nothing on this page runs in that loop. `agency-layer-npm` runs in
+CI and needs Nix; the three maintenance jobs run on a schedule and read GitLab. The shared rule is the
+same, though: a condition that can be named should be named by a check, close to the change, rather
+than discovered in a build trace or a week later by a person reading MR lists.

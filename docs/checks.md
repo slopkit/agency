@@ -93,3 +93,11 @@ wrong and the Nix build of the agent images fails long before a check runs.
 The native binary replaces ESLint plus `typescript-eslint`, and `oxlint-tsgolint` adds the
 type-sensitive half. Locally, lint and typecheck went from about three seconds combined to under
 one. `node_modules` has fewer files but takes more disk, because both tools ship native binaries.
+
+## Checks outside this loop
+
+Three checks on `main` name a condition that `lint`, `check:types` and `test` cannot see: the
+scheduled `stalled-merges` report, the daily maintenance jobs, and the `agency-layer-npm` flake check
+that fails by name on a stale `npmDepsHash` before an agent image build does. See
+[`maintenance-checks.md`](maintenance-checks.md) for what each one runs on, what it reports, and why a
+finding does not turn the job red.
