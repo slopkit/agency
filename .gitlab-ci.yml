@@ -248,43 +248,26 @@ test-integration-main:
       changes: *code_changes
 
 # Name must stay `deploy`: slopkit/push instantiates `wait` with needs: [deploy].
-# The deploy guard, in the one slot that is not retried by script_failure but
-# still runs after the component's setup. Composition is the whole difficulty:
+# The deploy guard runs after the component's setup, in the one slot a failure
+# is not retried by script_failure. Composition is the whole difficulty:
 #
-#   .push:ci-before  before_script: clones Push, writes nix.conf, puts
-#                    podman/kubectl/regctl on PATH (nix_ci_setup,
-#                    nix_ci_ensure_tools). Overriding it would break the ship.
-#   .push:deploy     script: bash ci/run-deploy.sh.
+#   .push:ci-before  before_script: prefetches Push, exports PUSH_CLONE_DIR and
+#                    PUSH_FLAKE, sources gitlab-ci-before.sh (nix.conf,
+#                    podman/kubectl/regctl on PATH). Overriding it breaks the
+#                    ship step.
+#   .push:deploy     script: bash "$PUSH_CLONE_DIR/ci/run-deploy.sh".
 #   Here             GitLab replaces both keys rather than merging them.
 #
-# So: deploy keeps .push:deploy's script untouched and this step re-runs the
-# component's before_script by hand, then the guard. A before_script failure is
-# not retried by script_failure, so a misconfigured guard (exit 2) fails once
-# instead of burning three attempts on the production ship. A step inside
-# `script` could not have that property, and a job-level before_script that
-# only ran the guard would drop the Push setup.
+# So this job takes the component's before_script by `!reference` — not a copy,
+# which would drift on the next push bump and silently drop its `export`s — and
+# puts the guard after it. A before_script failure is not retried by
+# script_failure, so a misconfigured guard (exit 2) fails once instead of
+# burning three attempts on the production ship.
 .deploy_guard:
   before_script:
-    - |
-      set -euo pipefail
-      if [ -f ci/gitlab-ci-before.sh ]; then
-        # The component's own entrypoint, when the tree is already here.
-        . ci/gitlab-ci-before.sh
-      else
-        # Same clone .push:ci-before performs, then its entrypoint.
-        clone_dir="${PUSH_FLAKE:-${PUSH_CLONE_DIR:-.push}}"
-        : "${CI_SERVER_HOST:?CI_SERVER_HOST unset}"
-        if [ ! -f "${clone_dir}/ci/gitlab-ci-before.sh" ]; then
-          url="git+https://${CI_SERVER_HOST}/${PUSH_PROJECT_PATH:-slopkit/push}"
-          mkdir -p "${HOME}/.config/nix"
-          printf 'experimental-features = nix-command flakes\naccess-tokens = %s=%s\n' \
-            "${CI_SERVER_HOST}" "${CI_JOB_TOKEN:-}" >> "${HOME}/.config/nix/nix.conf"
-          clone_dir="$(nix flake prefetch --json "${url}?ref=${PUSH_REF:-main}" | jq -r .storePath)"
-        fi
-        PUSH_CLONE_DIR="$clone_dir" PUSH_FLAKE="$clone_dir" . "${clone_dir}/ci/gitlab-ci-before.sh"
-      fi
+    - !reference [.push:ci-before, before_script]
     - node --experimental-strip-types scripts/assert-required-env.ts
-      --require $GUARD_REQUIRED_REFS
+      --require "$GUARD_REQUIRED_REFS"
 
 deploy:
   extends:
@@ -390,7 +373,7 @@ kit:assert-secrets:
     KIT_TOKEN_STEWARD: $KIT_TOKEN_STEWARD
   script:
     - node --experimental-strip-types scripts/assert-required-env.ts
-      --require $GUARD_REQUIRED_REFS
+      --require "$GUARD_REQUIRED_REFS"
   # Reading CI variables is idempotent; a dropped runner is not a missing secret.
   retry:
     max: 2

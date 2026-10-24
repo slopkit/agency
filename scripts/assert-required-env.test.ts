@@ -15,8 +15,50 @@ function jobBlock(name: string): string {
   const start = lines.findIndex((l) => l === `${name}:`);
   if (start < 0) throw new Error(`job ${name} not found`);
   const rest = lines.slice(start + 1);
-  const end = rest.findIndex((l) => /^[^\s#]/.test(l));
+  // A job ends at the next line that starts in column 0 — a new top-level key
+  // or a comment *at that column*. An indented comment still belongs to the job.
+  const end = rest.findIndex((l) => /^[^\s#]/.test(l) || l.startsWith("#"));
   return (end < 0 ? rest : rest.slice(0, end)).join("\n");
+}
+
+/** The folded GUARD_REQUIRED_REFS value, as one space-separated line. */
+function guardList(): string {
+  const lines = CI.split("\n");
+  const at = lines.findIndex((l) => l.trim() === "GUARD_REQUIRED_REFS: >-");
+  if (at < 0) throw new Error("GUARD_REQUIRED_REFS not found");
+  const indent = (lines[at + 1] ?? "").match(/^\s*/)![0].length;
+  const names: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    if (!line.trim() || !line.startsWith(" ".repeat(indent))) break;
+    if (line.trim().startsWith("#")) continue;
+    names.push(...line.trim().split(/\s+/));
+  }
+  return names.join(" ");
+}
+
+/**
+ * One script item from a job body, folded the way YAML folds a plain scalar:
+ * the "- " line plus every more-indented continuation, joined by spaces.
+ */
+function scriptItem(job: string): string {
+  const rows = job.split("\n");
+  const at = rows.findIndex((l) =>
+    /^\s+- node --experimental-strip-types/.test(l)
+  );
+  if (at < 0) throw new Error("no guard item");
+  const indent = rows[at].match(/^\s*/)![0].length;
+  const parts = [rows[at].trim().replace(/^- /, "")];
+  for (const row of rows.slice(at + 1)) {
+    if (!row.trim()) break;
+    if (row.match(/^\s*/)![0].length <= indent) break;
+    parts.push(row.trim());
+  }
+  return parts.join(" ");
+}
+
+/** Shell-ish tokeniser: whitespace splits, double quotes group. */
+function tokenise(command: string): string[] {
+  return command.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
 }
 
 function capture(argv: string[], env: Record<string, string | undefined>) {
@@ -148,20 +190,70 @@ describe(".gitlab-ci.yml guards", () => {
     expect(job).toContain("script_failure");
   });
 
-  it("the guard step chains the component's before_script, then checks", () => {
+  it("the guard step reuses the component's setup, then checks", () => {
     const guard = jobBlock(".deploy_guard");
     expect(guard).toMatch(/^\s+before_script:/m);
-    // First entry re-enters the component's entrypoint; dropping it would leave
-    // podman/kubectl/regctl off PATH for the ship step.
-    expect(guard).toContain("ci/gitlab-ci-before.sh");
-    expect(guard).toContain("nix flake prefetch");
-    // Second entry is the guard itself, and the flag list has a single home.
-    expect(guard.indexOf("assert-required-env.ts")).toBeGreaterThan(
-      guard.indexOf("ci/gitlab-ci-before.sh"),
+    // A copy of the component's before_script drifts on the next push bump and
+    // silently drops its `export PUSH_CLONE_DIR`s, which the ship step needs.
+    expect(guard).toContain("- !reference [.push:ci-before, before_script]");
+    expect(guard).not.toContain("gitlab-ci-before.sh");
+    // The guard is the last entry, so the setup has already run.
+    const entries = guard.split("\n").filter((l) => /^\s+- /.test(l));
+    expect(entries.at(-1)?.trim()).toBe(
+      "- node --experimental-strip-types scripts/assert-required-env.ts",
     );
-    expect(guard).toContain("--require $GUARD_REQUIRED_REFS");
-    expect(guard).not.toContain("--require RELAY_GITLAB_TOKEN");
-    expect(CI.split("--require $GUARD_REQUIRED_REFS").length - 1).toBe(2);
+  });
+
+  it("the guard step leaves PUSH_CLONE_DIR live for the ship step", () => {
+    // Every before_script item runs in the same shell, so the component's
+    // `export PUSH_CLONE_DIR` reaches .push:deploy's script — but only if we
+    // take its before_script as a reference. A copy that runs it through
+    // prefix assignments (`VAR=x . file`) drops the export and the ship step
+    // runs ".push/ci/run-deploy.sh", which does not exist.
+    const guard = jobBlock(".deploy_guard");
+    expect(guard).toContain("!reference [.push:ci-before, before_script]");
+    expect(guard).not.toMatch(/PUSH_CLONE_DIR=\S+ \.\s/);
+    expect(guard).not.toContain("export PUSH_CLONE_DIR");
+  });
+
+  it("both guard invocations quote the list so the shell keeps it one arg", () => {
+    // Unquoted, `--require $GUARD_REQUIRED_REFS` word-splits: the shell hands
+    // over seven args and every one after the first is "unknown argument",
+    // exit 2, forever. This is the assertion that would have caught it.
+    expect(CI.split('--require "$GUARD_REQUIRED_REFS"').length - 1).toBe(2);
+    expect(CI).not.toMatch(/--require \$GUARD_REQUIRED_REFS/);
+    for (const name of ["kit:assert-secrets", ".deploy_guard"]) {
+      expect(jobBlock(name)).toContain('--require "$GUARD_REQUIRED_REFS"');
+    }
+  });
+
+  it("runs the argv each guard job builds, with every ref set", () => {
+    // The regression this guards: `--require $GUARD_REQUIRED_REFS` unquoted
+    // hands the script seven args, and all but the first are "unknown
+    // argument" — exit 2, red on every pipeline, forever. So: rebuild the
+    // command from the YAML, tokenise it like the shell does (the quotes are
+    // what keep the list together), substitute the variable, and run it.
+    const list = guardList();
+    expect(list.split(" ")).toEqual([...REQUIRED]);
+
+    for (const name of ["kit:assert-secrets", ".deploy_guard"]) {
+      // Substitute *before* tokenising, the way the shell does: it expands the
+      // variable, then splits on whitespace unless the value is quoted. A
+      // quoted token stays one argument; an unquoted one becomes seven and
+      // every one after the first is an "unknown argument".
+      const tokens = tokenise(
+        scriptItem(jobBlock(name)).replace(/\$GUARD_REQUIRED_REFS/, list),
+      ).map((t) => t.replace(/^"|"$/g, ""));
+      // "node", "--experimental-strip-types", the script path, then flags.
+      const argv = tokens
+        .slice(2)
+        .filter((t) => !t.endsWith("assert-required-env.ts"));
+
+      const env = Object.fromEntries(list.split(" ").map((n) => [n, "set"]));
+      const { code, out } = capture(argv, env);
+      expect(out, name).not.toContain("unknown argument");
+      expect(code, `${name}: ${JSON.stringify(argv)} -> ${out}`).toBe(0);
+    }
   });
 
   it("deploy declares the refs its own variables list hides", () => {
