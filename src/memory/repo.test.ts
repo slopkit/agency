@@ -6,6 +6,7 @@ import {
   commitAndPush,
   ensureMemoryRepo,
   stubFilesForRole,
+  withAskpass,
   type MemoryRepo,
   type RunGit,
 } from "./repo.ts";
@@ -730,5 +731,56 @@ describe("ensureMemoryRepo seeding", () => {
       const hit = netCalls.find((c) => c.verb === name);
       expect(hit?.args.some((a) => a.startsWith("core.askPass="))).toBe(true);
     }
+  });
+});
+
+describe("askpass helper body", () => {
+  it("gives oauth2 for the username prompt and the PAT for the password", async () => {
+    const { mkdtemp, mkdir, readFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { spawnSync } = await import("node:child_process");
+    const dir = await mkdtemp(join(tmpdir(), "kit-askpass-"));
+    await mkdir(join(dir, ".git"), { recursive: true });
+
+    let helperPath = "";
+    let written = "";
+    const runGit: RunGit = async (args, _cwd, env) => {
+      const askPass = args.find((a) => a.startsWith("core.askPass=")) ?? "";
+      helperPath = askPass.slice("core.askPass=".length);
+      written = await readFile(helperPath, "utf8");
+      // git passes the full prompt text as the argument.
+      const ask = (prompt: string) => {
+        const out = spawnSync("sh", [helperPath, prompt], {
+          encoding: "utf8",
+          env: { ...env, KIT_MEMORY_PAT: "s3cret" },
+        });
+        return out.stdout.trim();
+      };
+      expect(ask("Username for 'https://gitlab.example': ")).toBe("oauth2");
+      expect(ask("Password for 'https://oauth2@gitlab.example': ")).toBe(
+        "s3cret",
+      );
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    await withAskpass(dir, "s3cret", runGit, ["push", "origin", "HEAD:main"]);
+
+    // The PAT must not be offered for the username slot.
+    expect(written).toContain("oauth2");
+    expect(written).not.toMatch(/^printf '%s\\n' "\$KIT_MEMORY_PAT"$/m);
+  });
+
+  it("does not leave an empty .git behind when it had to create one", async () => {
+    const { mkdtemp, access } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const parent = await mkdtemp(join(tmpdir(), "kit-askpass-parent-"));
+    const runGit: RunGit = async () => ({
+      code: 0,
+      stdout: "",
+      stderr: "",
+    });
+    await withAskpass(parent, "s3cret", runGit, ["clone", "u", "dest"]);
+    await expect(access(join(parent, ".git"))).rejects.toThrow();
   });
 });

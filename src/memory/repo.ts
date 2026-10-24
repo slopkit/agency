@@ -1,4 +1,5 @@
 import { access, chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import type { KitRole } from "../roles.ts";
@@ -131,6 +132,27 @@ async function ensureStubsOnDisk(
 }
 
 /**
+ * The askpass helper body.
+ *
+ * Git calls it with the full **prompt text** as `$1` — not with a
+ * `get`/`create` verb: `Username for 'https://host': ` and then
+ * `Password for 'https://oauth2@host': `. Answering both with the PAT is
+ * what turns the token into URL userinfo (`https://<PAT>@host`), which is the
+ * `oauth2:<PAT>@` shape this task exists to remove — rebuilt in memory on
+ * every call, and rejected by GitLab as `HTTP Basic: Access denied`.
+ *
+ * So the username prompt gets `oauth2` and everything else gets the token.
+ * Matching on the prompt rather than an argument verb keeps this correct for
+ * every call form git uses here (verified with `git credential fill`).
+ */
+const ASKPASS_BODY = `#!/bin/sh
+case "$1" in
+  Username*) printf '%s\\n' "oauth2" ;;
+  *) printf '%s\\n' "$KIT_MEMORY_PAT" ;;
+esac
+`;
+
+/**
  * Run one network git command with the PAT reachable only through the child's
  * environment, via a throwaway askpass helper.
  *
@@ -147,21 +169,22 @@ async function ensureStubsOnDisk(
  * `-c credential.helper=` clears any inherited helper (a store could answer
  * with the wrong credential); `GIT_TERMINAL_PROMPT=0` turns a missing answer
  * into a loud failure instead of a hang on a tty-less session.
+ *
+ * Exported for the test that drives the helper body directly.
  */
-async function withAskpass(
+export async function withAskpass(
   dir: string,
   token: string | undefined,
   runGit: RunGit,
   args: string[],
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   if (!token) return runGit(args, dir);
-  const helper = join(dir, ".git", "kit-askpass.sh");
-  await mkdir(dirname(helper), { recursive: true });
-  // printf, not echo: no trailing-flag surprises on odd values.
-  await writeFile(helper, "#!/bin/sh\nprintf '%s\\n' \"$KIT_MEMORY_PAT\"\n", {
-    encoding: "utf8",
-    mode: 0o700,
-  });
+  const gitDir = join(dir, ".git");
+  const createdDir = !(await pathExists(gitDir));
+  const helper = join(gitDir, "kit-askpass.sh");
+  await mkdir(gitDir, { recursive: true });
+  // 0700: only this user can read the helper while it exists.
+  await writeFile(helper, ASKPASS_BODY, { encoding: "utf8", mode: 0o700 });
   await chmod(helper, 0o700);
   try {
     return await runGit(
@@ -172,6 +195,14 @@ async function withAskpass(
   } finally {
     // A helper left on disk on a reused workdir recreates the leak.
     await rm(helper, { force: true });
+    // With an unknown helper chain, assume something may have persisted a
+    // credential. Removing it is cheap; leaving a PAT on disk is not.
+    await rm(join(homedir(), ".git-credentials"), { force: true });
+    // A clone points this at the parent dir, which usually is not a repo. Do
+    // not leave an empty `.git` behind that makes git treat it as one.
+    if (createdDir) {
+      await rm(gitDir, { recursive: true, force: true });
+    }
   }
 }
 

@@ -63,6 +63,29 @@ variant puts the PAT in `ps` for the life of the push. Write the helper per netw
 
 - `join(dir, ".git", "kit-askpass.sh")`, mode `0o700`, body `#!/bin/sh\nprintf '%s\\n'
   "$KIT_MEMORY_PAT"` (`printf`, not `echo`, so no trailing-flag surprises).
+- **That one-line body is wrong, and the first implementation shipped it.** Git calls the helper
+  more than once and the answers differ: prompt one is `Username for '<host>':`, prompt two is
+  `Password for 'https://oauth2@<host>':`. Handing the PAT to both makes the token the URL userinfo —
+  `https://<PAT>@host` — which is the `oauth2:<PAT>@` shape this task exists to remove, rebuilt in
+  memory on every call. On `slopkit/kit-memory` that is a coin flip across accounts; one live
+  `git ls-remote` failed with `HTTP Basic: Access denied` while a group-Reporter PAT happened to pass.
+  The helper dispatches on the **prompt text** (not on a `get`/`create` verb — git does not pass one
+  here):
+
+  ```sh
+  case "$1" in
+    Username*) printf '%s\n' "oauth2" ;;
+    *) printf '%s\n' "$KIT_MEMORY_PAT" ;;
+  esac
+  ```
+
+  Verified with `git credential fill`, which prints `username=oauth2` / `password=<token>`, and
+  with an `ls-remote` against the private repo that now exits 0. A test drives the helper body the
+  way git does; one that only checks the file exists would not catch it.
+- Also remove `~/.git-credentials` in the `finally`, beside the helper: with an unknown helper chain
+  there is no reason to assume nothing persisted a credential.
+- When the helper's directory had to be created (the clone points it at the parent dir), remove that
+  empty `.git` afterwards too — leaving it makes git treat the parent as a bare repo root.
 - Delete it after the call (success or throw) — a helper script left behind on a reused workdir with
   the token in it would recreate the problem in a different file.
 - Prefix every network command with `-c credential.helper= -c core.askPass=<helper>` and run it with
