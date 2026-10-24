@@ -78,7 +78,7 @@ describe("ensureMemoryRepo", () => {
     });
 
     expect(repo.project.id).toBe(11);
-    expect(calls.some((a) => a[0] === "clone")).toBe(true);
+    expect(calls.some((a) => verb(a) === "clone")).toBe(true);
   });
 
   it("clones when .kit-memory exists but is not a git checkout", async () => {
@@ -93,7 +93,7 @@ describe("ensureMemoryRepo", () => {
     const calls: string[][] = [];
     const runGit: RunGit = async (args, cwd) => {
       calls.push(args);
-      if (args[0] === "clone") {
+      if (verb(args) === "clone") {
         const name = args[args.length - 1];
         const cloneDest = join(cwd, name);
         try {
@@ -151,7 +151,7 @@ describe("ensureMemoryRepo", () => {
     });
 
     expect(repo.project.id).toBe(11);
-    expect(calls.some((a) => a[0] === "clone")).toBe(true);
+    expect(calls.some((a) => verb(a) === "clone")).toBe(true);
   });
 
   it("does not rmdir .git when two ensures race a leftover checkout", async () => {
@@ -171,7 +171,7 @@ describe("ensureMemoryRepo", () => {
     });
 
     const runGit: RunGit = async (args, cwd) => {
-      if (args[0] === "clone") {
+      if (verb(args) === "clone") {
         clones += 1;
         const name = args[args.length - 1] ?? ".kit-memory";
         const cloneDest = join(cwd, name);
@@ -257,6 +257,13 @@ const repo: MemoryRepo = {
 
 const noWait = async () => {};
 
+/** The command git actually runs, after the credential prefix. */
+function verb(args: string[]): string {
+  const i = args.indexOf("-c");
+  // Network calls are `-c credential.helper= -c core.askPass=… fetch|pull|push`.
+  return i >= 0 ? args[i + 4] ?? "" : args[0];
+}
+
 function fakeRunGit(opts: {
   dirty?: boolean;
   push?: (attempt: number) => { code: number; stdout: string; stderr: string };
@@ -266,24 +273,60 @@ function fakeRunGit(opts: {
   let pushes = 0;
   return async (args) => {
     opts.calls?.push(args);
-    if (args[0] === "status") {
-      return {
-        code: 0,
-        stdout: opts.dirty === false ? "" : "M shared/index.md\n",
-        stderr: "",
-      };
+    switch (verb(args)) {
+      case "status":
+        return {
+          code: 0,
+          stdout: opts.dirty === false ? "" : "M shared/index.md\n",
+          stderr: "",
+        };
+      case "push":
+        pushes += 1;
+        return (opts.push ?? (() => ({ code: 0, stdout: "", stderr: "" })))(
+          pushes,
+        );
+      case "pull":
+        return opts.rebase ?? { code: 0, stdout: "", stderr: "" };
+      case "rev-parse":
+        return { code: 0, stdout: "abc1234\n", stderr: "" };
+      case "commit":
+        // Commits are `-c user.email=… -c user.name=… commit -m …`.
+        return { code: 0, stdout: "", stderr: "" };
+      default:
+        return { code: 0, stdout: "", stderr: "" };
     }
-    // Pushes are prefixed with `-c credential.helper= -c core.askPass=…`.
-    if (args[args.length - 1] === "HEAD:main" || args[0] === "push") {
-      pushes += 1;
-      return (opts.push ?? (() => ({ code: 0, stdout: "", stderr: "" })))(
-        pushes,
-      );
+  };
+}
+
+/**
+ * A `RunGit` that refuses every network command which is not properly
+ * credentialed — the thing the real git does on a private project. A call with
+ * the bare env var and no askpass prefix fails here exactly as it fails there.
+ */
+function credentialEnforcingRunGit(opts: {
+  token: string;
+  calls?: Array<{ verb: string; args: string[]; env?: NodeJS.ProcessEnv }>;
+}): RunGit {
+  return async (args, _cwd, env) => {
+    opts.calls?.push({ verb: verb(args), args, ...(env ? { env } : {}) });
+    const isNetwork = ["fetch", "pull", "push"].includes(verb(args));
+    if (isNetwork) {
+      const prefixed =
+        args.includes("credential.helper=") &&
+        args.some((a) => a.startsWith("core.askPass="));
+      if (!prefixed || env?.KIT_MEMORY_PAT !== opts.token) {
+        return {
+          code: 128,
+          stdout: "",
+          stderr:
+            "fatal: could not read Username for 'https://gitlab.example': terminal prompts disabled",
+        };
+      }
     }
-    if (args[0] === "pull") {
-      return opts.rebase ?? { code: 0, stdout: "", stderr: "" };
+    if (verb(args) === "status") {
+      return { code: 0, stdout: "A shared/index.md\n", stderr: "" };
     }
-    if (args[0] === "rev-parse") {
+    if (verb(args) === "rev-parse") {
       return { code: 0, stdout: "abc1234\n", stderr: "" };
     }
     return { code: 0, stdout: "", stderr: "" };
@@ -308,8 +351,42 @@ describe("commitAndPush", () => {
       sleep: noWait,
     });
     expect(result).toEqual({ committed: true, sha: "abc1234", attempts: 2 });
-    expect(calls.filter((a) => a.includes("HEAD:main"))).toHaveLength(2);
-    expect(calls.some((a) => a[0] === "pull")).toBe(true);
+    expect(calls.filter((a) => verb(a) === "push")).toHaveLength(2);
+    expect(calls.some((a) => verb(a) === "pull")).toBe(true);
+  });
+
+  it("rebases with the credential, so a rejected push is not reported as a conflict", async () => {
+    const netCalls: Array<{ verb: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    // This fake fails the rebase pull unless it is credentialed — the real
+    // failure mode on a private project. A bare-env pull would throw here.
+    const enforcing = credentialEnforcingRunGit({ token: repo.token ?? "", calls: netCalls });
+    const pushOnce = fakeRunGit({
+      push: (n) =>
+        n === 1
+          ? { code: 1, stdout: "", stderr: "! [rejected] main -> main (fetch first)" }
+          : { code: 0, stdout: "", stderr: "" },
+    });
+    const runGit: RunGit = async (args, cwd, env) => {
+      if (["pull", "push"].includes(verb(args))) {
+        // Credential check only; the rejection verdict comes from pushOnce.
+        const refused = await enforcing(args, cwd, env);
+        if (refused.code !== 0) return refused;
+        return pushOnce(args, cwd, env);
+      }
+      return pushOnce(args, cwd, env);
+    };
+
+    const result = await commitAndPush({
+      repo,
+      message: "m",
+      runGit,
+      sleep: noWait,
+    });
+    expect(result).toEqual({ committed: true, sha: "abc1234", attempts: 2 });
+    const rebase = netCalls.find((c) => c.verb === "pull");
+    expect(rebase?.args).toContain("credential.helper=");
+    expect(rebase?.args.some((a) => a.startsWith("core.askPass="))).toBe(true);
+    expect(rebase?.env?.KIT_MEMORY_PAT).toBe(repo.token);
   });
 
   it("rebases on a rejected push but not on a 503", async () => {
@@ -327,7 +404,7 @@ describe("commitAndPush", () => {
       runGit: rejected,
       sleep: noWait,
     });
-    expect(rebaseCalls.some((a) => a[0] === "pull")).toBe(true);
+    expect(rebaseCalls.some((a) => verb(a) === "pull")).toBe(true);
 
     const transient: string[][] = [];
     const flaky = fakeRunGit({
@@ -343,7 +420,7 @@ describe("commitAndPush", () => {
       runGit: flaky,
       sleep: noWait,
     });
-    expect(transient.some((a) => a[0] === "pull")).toBe(false);
+    expect(transient.some((a) => verb(a) === "pull")).toBe(false);
   });
 
   it("returns committed=false with no attempt for a clean tree", async () => {
@@ -357,7 +434,7 @@ describe("commitAndPush", () => {
     });
     expect(result).toEqual({ committed: false, attempts: 0 });
     expect(result.sha).toBeUndefined();
-    expect(calls.some((a) => a[0] === "push")).toBe(false);
+    expect(calls.some((a) => verb(a) === "push")).toBe(false);
   });
 
   it("returns the short SHA and one attempt on a clean push", async () => {
@@ -414,7 +491,7 @@ describe("commitAndPush", () => {
       runGit: fakeRunGit({ calls: roleCalls }),
       sleep: noWait,
     });
-    const roleArgs = roleCalls.find((a) => a.includes("commit")) ?? [];
+    const roleArgs = roleCalls.find((a) => verb(a) === "commit") ?? [];
     expect(roleArgs).toContain("user.name=kit-steward");
     expect(roleArgs).toContain("user.email=kit-steward@slopkit.dev");
 
@@ -425,7 +502,7 @@ describe("commitAndPush", () => {
       runGit: fakeRunGit({ calls: sharedCalls }),
       sleep: noWait,
     });
-    const sharedArgs = sharedCalls.find((a) => a.includes("commit")) ?? [];
+    const sharedArgs = sharedCalls.find((a) => verb(a) === "commit") ?? [];
     expect(sharedArgs).toContain("user.name=kit-memory");
     expect(sharedArgs).toContain("user.email=kit@slopkit.dev");
   });
@@ -523,15 +600,19 @@ describe("ensureMemoryRepo remote hygiene", () => {
     const { join } = await import("node:path");
     const root = await mkdtemp(join(tmpdir(), "kit-mem-plain-"));
     const calls: string[][] = [];
-    const runGit: RunGit = async (args, cwd) => {
+    const netCalls: Array<{ verb: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    const enforcing = credentialEnforcingRunGit({ token: cfg.token, calls: netCalls });
+    const runGit: RunGit = async (args, cwd, env) => {
       calls.push(args);
-      if (args[0] === "clone") {
+      if (verb(args) === "clone") {
+        // Refuse an uncredentialed clone, as the real server would.
+        const refused = await enforcing(args, cwd, env);
+        if (refused.code !== 0) return refused;
         const cloneDest = join(cwd, args[args.length - 1]);
         await (await import("node:fs/promises")).mkdir(join(cloneDest, ".git"), {
           recursive: true,
         });
-        // Stub files then exist? No — seeding writes them and commits.
-        return { code: 0, stdout: "", stderr: "" };
+        return refused;
       }
       return { code: 0, stdout: "", stderr: "" };
     };
@@ -542,7 +623,7 @@ describe("ensureMemoryRepo remote hygiene", () => {
       fetchFn: memoryFetch("https://gitlab.example/dev-agency/kit-memory.git") as typeof fetch,
       runGit,
     });
-    const setUrl = calls.find((a) => a[0] === "remote" && a[1] === "set-url");
+    const setUrl = calls.find((a) => verb(a) === "remote" && a[1] === "set-url");
     expect(setUrl).toEqual([
       "remote",
       "set-url",
@@ -561,10 +642,16 @@ describe("ensureMemoryRepo remote hygiene", () => {
     const dest = join(root, ".kit-memory");
     await mkdir(join(dest, ".git"), { recursive: true });
     const calls: string[][] = [];
-    const envs: Array<{ args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    const netCalls: Array<{ verb: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
     const spy = defaultRunGitSpy(calls);
+    // Fails any network command that is not credentialed, so a missing askpass
+    // shows up as a failed refresh instead of an invisible success.
+    const enforcing = credentialEnforcingRunGit({ token: cfg.token, calls: netCalls });
     const runGit: RunGit = async (args, cwd, env) => {
-      envs.push({ args, ...(env ? { env } : {}) });
+      if (["fetch", "pull", "push"].includes(verb(args))) {
+        calls.push(args);
+        return enforcing(args, cwd, env);
+      }
       return spy(args, cwd);
     };
     await ensureMemoryRepo({
@@ -574,7 +661,7 @@ describe("ensureMemoryRepo remote hygiene", () => {
       fetchFn: memoryFetch("https://gitlab.example/dev-agency/kit-memory.git") as typeof fetch,
       runGit,
     });
-    const setUrl = calls.find((a) => a[0] === "remote" && a[1] === "set-url");
+    const setUrl = calls.find((a) => verb(a) === "remote" && a[1] === "set-url");
     expect(setUrl).toEqual([
       "remote",
       "set-url",
@@ -582,14 +669,17 @@ describe("ensureMemoryRepo remote hygiene", () => {
       "https://gitlab.example/dev-agency/kit-memory.git",
     ]);
     // The rewrite precedes the fetch that would otherwise use the token.
-    const idxSetUrl = calls.findIndex((a) => a[0] === "remote");
-    const idxFetch = calls.findIndex((a) => a[0] === "fetch");
+    const idxSetUrl = calls.findIndex((a) => verb(a) === "remote");
+    const idxFetch = calls.findIndex((a) => verb(a) === "fetch");
     expect(idxSetUrl).toBeGreaterThanOrEqual(0);
     expect(idxSetUrl).toBeLessThan(idxFetch);
-    // The network commands on this path carry the PAT in the child env, so
-    // an authenticated fetch actually authenticates.
+    // Both network commands on this path answer the credential prompt: the
+    // askpass prefix is present AND the token is in the child env.
     for (const name of ["fetch", "pull"]) {
-      const hit = envs.find((e) => e.args[0] === name);
+      const hit = netCalls.find((e) => e.verb === name);
+      expect(hit).toBeDefined();
+      expect(hit?.args).toContain("credential.helper=");
+      expect(hit?.args.some((a) => a.startsWith("core.askPass="))).toBe(true);
       expect(hit?.env?.KIT_MEMORY_PAT).toBe(cfg.token);
       expect(hit?.env?.GIT_TERMINAL_PROMPT).toBe("0");
     }
@@ -608,14 +698,19 @@ describe("ensureMemoryRepo seeding", () => {
     const root = await mkdtemp(join(tmpdir(), "kit-mem-seed-"));
     await mkdir(join(root, ".kit-memory", ".git"), { recursive: true });
 
-    const pushEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+    const netCalls: Array<{ verb: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
+    // Refuses an uncredentialed push, so "the push carried the PAT" is a
+    // property of the fake, not something the assertion alone can fake.
+    const enforcing = credentialEnforcingRunGit({ token: cfg.token, calls: netCalls });
     const runGit: RunGit = async (args, _cwd, env) => {
-      if (args[0] === "status") {
+      if (verb(args) === "status") {
         return { code: 0, stdout: "A shared/index.md\n", stderr: "" };
       }
-      if (args.includes("HEAD:main")) pushEnvs.push(env);
-      if (args[0] === "rev-parse") {
+      if (verb(args) === "rev-parse") {
         return { code: 0, stdout: "deadbee\n", stderr: "" };
+      }
+      if (["fetch", "pull", "push"].includes(verb(args))) {
+        return enforcing(args, _cwd, env);
       }
       return { code: 0, stdout: "", stderr: "" };
     };
@@ -626,8 +721,14 @@ describe("ensureMemoryRepo seeding", () => {
       fetchFn: memoryFetch("https://gitlab.example/dev-agency/kit-memory.git") as typeof fetch,
       runGit,
     });
-    // The seed commit reached the network, and it carried the PAT.
-    expect(pushEnvs).toHaveLength(1);
-    expect(pushEnvs[0]?.KIT_MEMORY_PAT).toBe(cfg.token);
+    // The seed commit reached the network, credentialed, and the refresh
+    // before it did too.
+    const pushes = netCalls.filter((c) => c.verb === "push");
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]?.env?.KIT_MEMORY_PAT).toBe(cfg.token);
+    for (const name of ["fetch", "pull"]) {
+      const hit = netCalls.find((c) => c.verb === name);
+      expect(hit?.args.some((a) => a.startsWith("core.askPass="))).toBe(true);
+    }
   });
 });

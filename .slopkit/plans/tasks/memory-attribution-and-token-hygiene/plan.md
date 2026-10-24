@@ -72,6 +72,12 @@ variant puts the PAT in `ps` for the life of the push. Write the helper per netw
 - Token reaches git through `process.env` (`KIT_MEMORY_PAT`, set in the child env for that call), never
   through argv. `defaultRunGit` already passes `process.env`; add an optional env overlay to it so the
   token is scoped to the call.
+- **The prefix is what authenticates; the env var alone does nothing.** Git joins a URL's username and
+  password slots only from *some* credential source, and `GIT_TERMINAL_PROMPT=0` makes its own prompt
+  fail *before* any helper runs. So a bare `runGit` with `KIT_MEMORY_PAT` in env still answers
+  `could not read Username`. Every network command must go through the one askpass wrapper — the
+  rebase `pull`, the ensure-path `fetch`/`pull`, and the initial `clone` included. A test that only
+  returns exit 0 cannot tell the difference; assert the `-c` prefix and the env on each call.
 
 **Retry.** Replace the single rebase-and-retry with a loop over `attempts = 1..3` and backoff
 `1s`, `3s`, `9s` between attempts:
@@ -189,9 +195,12 @@ repo, which is the cheapest place to assert the shape.
   succeeding third returns `attempts: 3`; a permanent 403 throws after three attempts.
 - `kit:ensure-identities` on the default branch either completes the identity loop without a 403, or
   fails naming the variable and the token variable in use.
-- `scripts/check-agent-access.ts` against today's instance reports exactly one mismatch
-  (`slopkit/kit-memory` 30 ≠ 40) and exits 1; after one `kit:ensure-identities` run it exits 0 with
-  `kit-steward` at 40.
+- `scripts/check-agent-access.ts` against today's instance reports the drift it finds and exits 1;
+  after one `kit:ensure-identities` run it exits 0. Today that is **two** rows, not one: the planned
+  `slopkit/kit-memory` 30 ≠ 40 for `kit-steward`, plus `kit-operator slopkit: have 0, want 50` —
+  `GET /users?username=kit-operator` answers `[]`, so that identity was never created. That second
+  row is the same dead reconciler from a different angle and disappears when `kit:ensure-identities`
+  runs; it is not a new problem.
 - `npm run check:types`, `npm run lint`, `npm test` pass.
 
 ## Risks
