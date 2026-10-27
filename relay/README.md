@@ -159,15 +159,45 @@ and posts the note if no `assistant_text_delta` arrives.
 - **At most once.** The check shares the failure-note key, so a wake whose
   dispatch already posted cannot post a second note.
 
-## Dashboard
+## Surfaces
+
+The relay serves a signed-in console at `/` and keeps the machine routes public.
 
 | Path | Purpose |
 |------|---------|
-| `GET /` | HTML: Rig session links, recent events, teed `relay:` logs (in-memory) |
-| `GET /api/state` | JSON snapshot for the page poller |
-| `GET /health` | Probe (`ok` / `ok <commit>`) — Push health checks |
+| `GET /` | Console (inbox, specs, tasks). Login screen without a session |
+| `/auth/login`, `/auth/callback`, `POST /auth/logout` | GitLab OAuth with PKCE |
+| `GET /api/session`, `/api/inbox`, `/api/projects`, `/api/state` | JSON for the console; 401 without a session |
+| `GET /debug` | The old dashboard: Rig session links, recent events, teed `relay:` logs (in-memory), signed-in like the console |
+| `GET /health` | Probe (`ok` / `ok <commit>`) — Push health checks, public |
+| `POST /hooks/gitlab` | GitLab webhook, public |
 
-State clears when the pod restarts. Paste a Rig API token in the page Settings
+The console needs `KIT_CONSOLE_OAUTH_CLIENT_ID`, `KIT_CONSOLE_OAUTH_CLIENT_SECRET`,
+`KIT_CONSOLE_SECRET`, and `RELAY_PUBLIC_ORIGIN` (see [Secrets](#secrets-push--k8s-secret)). Without
+`KIT_CONSOLE_SECRET` the session store is a null store, sign-in is refused, and nothing else about
+the relay changes.
+
+**Auth.** `/auth/login` starts GitLab OAuth with PKCE; the callback stores the session id in an
+HttpOnly `kit_console` cookie and keeps only the SHA-256 hash of that id in Postgres
+(`kit_console_sessions`, created on first use in the `FLUE_DATABASE_URL` database). The GitLab
+access and refresh tokens are sealed with AES-256-GCM under `KIT_CONSOLE_SECRET`. Every GitLab read
+and write the console makes uses the signed-in user's token, so a person sees exactly what their
+account can see.
+
+**Origin check.** A mutating request must carry an `Origin` equal to `RELAY_PUBLIC_ORIGIN`; a
+request without one is allowed only when `Sec-Fetch-Site: same-origin`, i.e. a top-level same-origin
+navigation. Unauthenticated `/api/*` answers 401, and a bad origin answers 403.
+
+Register `https://relay.slopkit.dev/auth/callback` as the OAuth application's redirect URI (the
+deploy sets `RELAY_PUBLIC_ORIGIN=https://relay.slopkit.dev` in `deploy.nix`).
+
+**Inbox.** The needs-you band is a pure classifier over `status::*` labels plus runtime session
+state: `status::blocked`, `kit::docs` at ready-for-review, unmerged `status::deploy-approved`, and
+in-progress with no live turn — the four cases no agent resolves on its own. Rounds come from label
+events, capped at 12 lookups per request; a round it could not read renders as no pips rather than a
+guess.
+
+The `/debug` page's state clears when the pod restarts. Paste a Rig API token in the page Settings
 field (browser `localStorage`) before opening session Logs on the runtime.
 
 ## Deploy
@@ -187,6 +217,10 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 | `RIG_RUNTIME_URL` | Rig supervisor base URL (set in `deploy.nix`) |
 | `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API |
 | `KIT_TOKEN_OPERATOR` | Operator PAT, forwarded as `GITLAB_TOKEN` on an operator session create (`operatorCreateEnv`) |
+| `KIT_CONSOLE_OAUTH_CLIENT_ID` / `KIT_CONSOLE_OAUTH_CLIENT_SECRET` | GitLab OAuth application the console signs users in with |
+| `KIT_CONSOLE_SECRET` | Seals console sessions' GitLab tokens (AES-256-GCM) and hashes session ids. Unset refuses sign-in |
+| `RELAY_PUBLIC_ORIGIN` | Console origin: OAuth redirect base and the CSRF `Origin` check (`https://relay.slopkit.dev`, set in `deploy.nix`) |
+| `FLUE_DATABASE_URL` | Postgres for the console session table and the silent-wake stream check |
 
 The acceptor must **not** receive model API keys. Per-agent PATs (`KIT_TOKEN_OPERATOR`, `KIT_TOKEN_STEWARD`, …) *are* set here, because the relay forwards the matching one as each session's `GITLAB_TOKEN` at dispatch: the steward via `stewardCreateEnv`, the operator via `operatorCreateEnv`, every other role in the trigger request's session env. Without `KIT_TOKEN_OPERATOR` the operator session has no GitLab credential.
 
@@ -199,6 +233,34 @@ export RIG_RUNTIME_URL=https://rig-runtime.slopkit.dev
 export RIG_RUNTIME_TOKEN=…
 node --experimental-strip-types relay/server.ts
 ```
+
+The console routes need the OAuth variables above plus `RELAY_PUBLIC_ORIGIN`; without them `/`
+still renders, but sign-in fails with the missing names. `GET /health` and `POST /hooks/gitlab` run
+either way.
+
+## Plans carry their own MR
+
+`mr_open_draft` commits `mr_iid: <iid>` into the plan frontmatter on the MR's branch right after
+the MR exists (commit message `plan: link <slug> to !<iid>`). That line is the only durable
+plan → MR edge: `kit::spec` / `kit::epic` / `kit::task` labels carry the kind and no field carries
+the parent, so a plan file without its own iid cannot be joined to its MR.
+
+`mr_iid` also makes the file eligible for the push webhook's description sync
+(`applyPushSync`), which is otherwise dormant. That sync reads the remote description first and
+skips the PUT when it already matches the plan body, so a no-op push does not rewrite 35+ MR
+descriptions.
+
+Backfill for plans that predate the write-back:
+
+```bash
+node --experimental-strip-types scripts/link-plan-mrs.ts            # dry run
+node --experimental-strip-types scripts/link-plan-mrs.ts --apply    # write
+```
+
+It matches branch first and title second, never guesses: a branch with two MRs is `ambiguous` and
+gets nothing. The last line counts everything (`linked=N branch_only=N unchanged=N unmatched=N
+ambiguous=N`) and the script exits 1 when a plan is unmatched or ambiguous, so a CI run cannot look
+green with orphans in it.
 
 ## Child projects
 
