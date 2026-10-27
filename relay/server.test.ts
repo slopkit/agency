@@ -249,7 +249,7 @@ describe("createRelayHandler — health", () => {
     expect(result.body).toBe("ok\n");
   });
 
-  it("GET / serves the HTML dashboard", async () => {
+  it("GET / serves the console app shell", async () => {
     const handler = createRelayHandler(
       { RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev" },
       {},
@@ -259,26 +259,13 @@ describe("createRelayHandler — health", () => {
     const result = await done;
     await handlerPromise;
     expect(result.status).toBe(200);
-    expect(result.body).toContain("kit-relay");
-    expect(result.body).toContain("Sessions");
-    expect(result.body).toContain("Recent events");
-    expect(result.body).toContain("/api/state");
+    // The console owns `/`; the old dashboard moved to `/debug`.
+    const body = String(result.body);
+    expect(body).toContain("app.js");
+    expect(body).not.toContain("Recent events");
   });
 
-  it("GET /api/state returns JSON snapshot", async () => {
-    const {
-      createRelayObservability,
-      setRelayObservability,
-    } = await import("./observability.ts");
-    const obs = createRelayObservability();
-    setRelayObservability(obs);
-    obs.recordEvent({
-      kind: "dispatch",
-      action: "create",
-      sessionName: "agency-1-2-scaffolder",
-      sessionId: "s1",
-      ok: true,
-    });
+  it("gates /api/state behind a console session", async () => {
     const handler = createRelayHandler(
       { RIG_RUNTIME_URL: "https://rig.example/" },
       {},
@@ -287,15 +274,21 @@ describe("createRelayHandler — health", () => {
     const handlerPromise = handler(req, res);
     const result = await done;
     await handlerPromise;
-    expect(result.status).toBe(200);
-    const body = JSON.parse(result.body) as {
-      runtimeUrl: string;
-      sessions: Array<{ name: string }>;
-    };
-    expect(body.runtimeUrl).toBe("https://rig.example");
-    expect(body.sessions.map((s) => s.name)).toContain(
-      "agency-1-2-scaffolder",
+    // It used to be a public JSON snapshot; the console now owns it and the
+    // debug page reads it with the session cookie.
+    expect(result.status).toBe(401);
+  });
+
+  it("gates /debug behind a console session", async () => {
+    const handler = createRelayHandler(
+      { RIG_RUNTIME_URL: "https://rig.example/" },
+      {},
     );
+    const { req, res, done } = mockReqRes("", "GET", "/debug");
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(401);
   });
 });
 

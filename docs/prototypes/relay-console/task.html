@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>!55 — session-control tool surface — SlopKit relay</title>
+<link rel="stylesheet" href="ui.css" />
+</head>
+<body>
+<div class="app">
+
+  <nav class="rail" aria-label="Main">
+    <div class="rail-brand"><b>SlopKit</b><span>relay</span></div>
+    <a class="rail-item" href="inbox.html">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M3 12h5l2 3h4l2-3h5"/><path d="M5 5h14l2 7v7H3v-7l2-7Z"/></svg>
+      Inbox <span class="count chip chip--attention mono">4</span>
+    </a>
+    <a class="rail-item" href="spec.html" aria-current="page">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      Specs
+    </a>
+    <a class="rail-item" href="#">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M3 17l5-5 4 3 4-6 5 4"/><path d="M3 21h18"/></svg>
+      Activity
+    </a>
+    <a class="rail-item" href="#">
+      <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 21h10"/></svg>
+      Sessions
+    </a>
+    <div class="rail-label">Projects</div>
+    <div class="rail-projects">
+      <a class="proj" href="#" data-live="true" aria-current="true"><i></i>slopkit/agency</a>
+      <a class="proj" href="#" data-live="true"><i></i>slopkit/rig</a>
+      <a class="proj" href="#"><i></i>slopkit/push</a>
+      <a class="proj" href="#"><i></i>slopkit/chat-stack</a>
+    </div>
+    <div class="rail-foot"><span class="avatar" data-role="you">WS</span><span>wsosnowski</span></div>
+  </nav>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="crumbs">
+        <a href="spec.html" class="hide-xs">operator-agent</a><span class="sep hide-xs">/</span>
+        <span class="here">!55</span>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn--quiet btn--sm" type="button">Open in GitLab ↗</button>
+        <button class="btn btn--quiet btn--sm" type="button">Open in Rig ↗</button>
+      </div>
+    </header>
+
+    <main class="page page--composer" style="padding-bottom:20px">
+
+      <p class="eyebrow">
+        <span class="chip chip--kind">task</span>
+        <span class="mono hide-xs">operator-session-control</span>
+        <span class="dim hide-xs">/</span>
+        <span class="mono">operator-tool-surface-parity</span>
+      </p>
+
+      <h1 class="title-sm">Give the operator the full session-control tool surface (transcripts + stop adapters)</h1>
+
+      <div class="meta">
+        <span class="chip chip--blocked"><span class="dot"></span>Blocked</span>
+        <span class="rounds" data-full="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><span class="rounds-label">5 of 5 rounds</span></span>
+        <span class="mono">!55</span>
+        <span class="mono dim">plan/operator-tool-surface-parity</span>
+        <span class="dim">·</span>
+        <span>3 files · <span class="mono" style="color:#86d97a">+146</span> <span class="mono" style="color:var(--blocked)">−22</span></span>
+      </div>
+
+      <!-- BLOCKED BANNER -->
+      <div class="card" data-tone="blocked" style="margin-top:20px;cursor:default">
+        <span class="card-mark">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+        </span>
+        <div class="card-body">
+          <span class="card-title">The round budget is spent. Only a human moves this MR.</span>
+          <p class="card-why">Five review/test rounds since the last block. The reviewer and the developer are restating the same objection, so another agent round is likely to spend a sixth on the same gap. Set the next status, or take the task over.</p>
+          <div class="card-foot">
+            <span class="mono dim">Last block: round 5 by reviewer · 1h ago</span>
+          </div>
+        </div>
+        <div class="card-actions">
+          <span class="btn btn--primary btn--sm">Choose next status</span>
+          <span class="btn btn--sm">Open thread</span>
+        </div>
+      </div>
+
+      <div class="shell-2" style="margin-top:22px">
+        <div>
+
+          <!-- TABS -->
+          <div class="section-head" style="margin-top:0">
+            <div class="segmented" role="tablist" aria-label="View" id="views">
+              <button role="tab" aria-selected="true" data-view="conv" type="button">Conversation <span class="mono dim">12</span></button>
+              <button role="tab" aria-selected="false" data-view="diff" type="button">Diff <span class="mono dim">3</span></button>
+              <button role="tab" aria-selected="false" data-view="activity" type="button">Activity</button>
+            </div>
+            <span class="mono dim" style="margin-left:auto">updated 11:44</span>
+          </div>
+
+          <!-- CONVERSATION --------------------------------------------- -->
+          <section id="view-conv">
+            <div class="thread">
+
+              <div class="note">
+                <span class="avatar" data-role="developer">AL</span>
+                <div>
+                  <div class="note-head"><b>Alice</b><span class="role">developer</span><span class="chip chip--kind">kit-developer</span><span class="when">14:02</span></div>
+                  <div class="note-body">
+                    <p>Implemented both adapters under <code>src/tools/opencode/</code> and wired the ACL row. <code>session_transcripts</code> reuses the core reader; <code>session_stop</code> calls the runtime client's delete.</p>
+                    <p>Ready for review.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="system-note"><span class="mono">14:06</span><span>Alice</span><span class="dim">set</span><span class="chip chip--review">status::ready-for-review</span><span class="dim">· round 3</span></div>
+
+              <div class="note">
+                <span class="avatar" data-role="reviewer">DV</span>
+                <div>
+                  <div class="note-head"><b>Doug</b><span class="role">reviewer</span><span class="chip chip--kind">kit-reviewer</span><span class="when">14:31</span></div>
+                  <div class="note-body">
+                    <p>The stop tool deletes the session through the runtime API, but nothing there refuses to stop the operator's <em>own</em> conversation. That is the one session whose loss strands the human.</p>
+                    <p>Two refusals are needed: no self-stop, and zero/multiple matches must stop nothing.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="system-note"><span class="mono">14:32</span><span>Doug</span><span class="dim">requested changes · round 3</span></div>
+
+              <div class="note">
+                <span class="avatar" data-role="developer">AL</span>
+                <div>
+                  <div class="note-head"><b>Alice</b><span class="role">developer</span><span class="chip chip--kind">kit-developer</span><span class="when">15:10</span></div>
+                  <div class="note-body">
+                    <p>Added the self-stop refusal and the unambiguous-match rule; both return errors rather than throwing. Tests cover zero, one, and two matches. <code>3f2a1c9</code>.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="system-note"><span class="mono">15:12</span><span>Alice</span><span class="dim">set</span><span class="chip chip--review">status::ready-for-review</span><span class="dim">· round 4</span></div>
+
+              <div class="note">
+                <span class="avatar" data-role="reviewer">DV</span>
+                <div>
+                  <div class="note-head"><b>Doug</b><span class="role">reviewer</span><span class="chip chip--kind">kit-reviewer</span><span class="when">15:44</span></div>
+                  <div class="note-body">
+                    <p>Same gap in the second adapter: <code>session_transcripts</code> has no equivalent bound on how much history it returns for a foreign session. A steward can now read a competitor project's whole week.</p>
+                  </div>
+                  <div class="note-reply">
+                    <details>
+                      <summary>Reply</summary>
+                      <p style="margin-top:6px">Doug — is the concern the window or the project scope? The operator already has group-wide read.</p>
+                    </details>
+                  </div>
+                </div>
+              </div>
+
+              <div class="system-note"><span class="mono">15:45</span><span>Doug</span><span class="dim">requested changes · round 4</span></div>
+
+              <div class="note">
+                <span class="avatar" data-role="developer">AL</span>
+                <div>
+                  <div class="note-head"><b>Alice</b><span class="role">developer</span><span class="chip chip--kind">kit-developer</span><span class="when">10:58</span></div>
+                  <div class="note-body">
+                    <p>Dropped the transcript window to 7 days and capped it at 25 sessions for foreign projects. This is the third change to the same parameter — if the bound is the objection, I would rather we set it explicitly together.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="system-note"><span class="mono">11:20</span><span>Alice</span><span class="dim">set</span><span class="chip chip--review">status::ready-for-review</span><span class="dim">· round 5</span></div>
+
+              <div class="note">
+                <span class="avatar" data-role="reviewer">DV</span>
+                <div>
+                  <div class="note-head"><b>Doug</b><span class="role">reviewer</span><span class="chip chip--kind">kit-reviewer</span><span class="when">11:42</span></div>
+                  <div class="note-body">
+                    <p>Requesting changes again: the cap is still applied after the query returns, so a large window is fetched and then discarded. I cannot approve a change that only moves the cost.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="system-note" style="color:var(--blocked)"><span class="mono" style="color:var(--blocked)">11:42</span><span><b>SlopKit</b></span><span>moved to</span><span class="chip chip--blocked">status::blocked</span><span class="dim">· round budget exhausted (5 ≥ 5)</span></div>
+
+            </div>
+
+            <!-- COMPOSER -->
+            <form class="composer" onsubmit="return false">
+              <label class="sr-only" for="reply">Reply to !55</label>
+              <textarea id="reply" placeholder="Reply on !55 — @kit-developer wakes the developer, @kit-operator hands it to your operator session."></textarea>
+              <div class="composer-bar">
+                <span class="hint">Markdown · ⌘↵ to send</span>
+                <span class="btns">
+                  <button class="btn btn--sm" type="button" aria-label="Attach">Attach</button>
+                  <button class="btn btn--primary btn--sm" type="submit">Reply</button>
+                </span>
+              </div>
+            </form>
+          </section>
+
+          <!-- DIFF ------------------------------------------------------ -->
+          <section id="view-diff" hidden>
+            <div class="filelist">
+              <div class="file"><svg class="icon" viewBox="0 0 24 24" style="color:var(--text-3)"><path d="M14 3v5h5"/><path d="M19 8v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7Z"/></svg><span class="path">src/tools/core/session-stop.ts</span><span class="adds">+84</span><span class="dels">−6</span><span class="bar"><i></i><i class="a"></i><i class="a"></i><i class="a"></i><i class="d"></i></span></div>
+              <div class="file"><svg class="icon" viewBox="0 0 24 24" style="color:var(--text-3)"><path d="M14 3v5h5"/><path d="M19 8v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7Z"/></svg><span class="path">src/tools/opencode/session-stop.ts</span><span class="adds">+52</span><span class="dels">−0</span><span class="bar"><i class="a"></i><i class="a"></i><i></i><i></i><i></i></span></div>
+              <div class="file"><svg class="icon" viewBox="0 0 24 24" style="color:var(--text-3)"><path d="M14 3v5h5"/><path d="M19 8v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7Z"/></svg><span class="path">src/tools/acl.ts</span><span class="adds">+10</span><span class="dels">−16</span><span class="bar"><i></i><i class="d"></i><i class="a"></i><i></i><i></i></span></div>
+            </div>
+
+            <div class="diff">
+              <div class="diff-head">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M14 3v5h5"/><path d="M19 8v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7Z"/></svg>
+                <span class="mono">src/tools/core/session-stop.ts</span>
+                <span class="mono dim" style="margin-left:auto">+84 −6</span>
+              </div>
+              <div class="diff-hunk">
+                <div class="diff-range">@@ -41,9 +41,31 @@ export async function sessionStop(ctx, input) {</div>
+                <div class="line"><span class="ln">41</span><span class="ln">41</span><span class="mark"></span><code>  const sessions = await runtime.list();</code></div>
+                <div class="line"><span class="ln">42</span><span class="ln">42</span><span class="mark"></span><code>  const matches = sessions.filter((s) =&gt; s.name?.startsWith(input.prefix));</code></div>
+                <div class="line" data-kind="del"><span class="ln">43</span><span class="ln"></span><span class="mark">−</span><code>  if (!matches.length) return { stopped: 0 };</code></div>
+                <div class="line" data-kind="add"><span class="ln"></span><span class="ln">43</span><span class="mark">+</span><code>  if (matches.length !== 1) {</code></div>
+                <div class="line" data-kind="add"><span class="ln"></span><span class="ln">44</span><span class="mark">+</span><code>   // Zero or many matches stop nothing: an ambiguous stop is a wrong stop.</code></div>
+                <div class="line" data-kind="add"><span class="ln"></span><span class="ln">45</span><span class="mark">+</span><code>   return { error: "ambiguous session", stopped: 0 };</code></div>
+                <div class="line" data-kind="add"><span class="ln"></span><span class="ln">46</span><span class="mark">+</span><code>  }</code></div>
+                <div class="line"><span class="ln">44</span><span class="ln">47</span><span class="mark"></span><code>  const target = matches[0];</code></div>
+                <div class="line" data-kind="add"><span class="ln"></span><span class="ln">48</span><span class="mark">+</span><code>  if (target.name === ctx.sessionName) {</code></div>
+                <div class="line" data-kind="add"><span class="ln"></span><span class="ln">49</span><span class="mark">+</span><code>   return { error: "refusing to stop the calling session", stopped: 0 };</code></div>
+                <div class="line" data-kind="add"><span class="ln"></span><span class="ln">50</span><span class="mark">+</span><code>  }</code></div>
+                <div class="line"><span class="ln">45</span><span class="ln">51</span><span class="mark"></span><code>  await runtime.delete(target.id);</code></div>
+              </div>
+              <div class="diff-hunk">
+                <div class="diff-range">@@ -61,7 +83,19 @@ export async function sessionStop(ctx, input) {</div>
+                <div class="line"><span class="ln">61</span><span class="ln">83</span><span class="mark"></span><code>  await ctx.comment(`Stopped ${target.name}.`);</code></div>
+                <div class="line"><span class="ln">62</span><span class="ln">84</span><span class="mark"></span><code>  return { stopped: 1 };</code></div>
+                <div class="line"><span class="ln">63</span><span class="ln">85</span><span class="mark"></span><code>}</code></div>
+              </div>
+            </div>
+
+            <p class="dim" style="font-size:var(--fs-sm);margin-top:12px">Prototype: hover a line to comment on it. In v1 this is read plus line notes; the full diff review stays in GitLab.</p>
+          </section>
+
+          <!-- ACTIVITY -------------------------------------------------- -->
+          <section id="view-activity" hidden>
+            <div class="rounds-panel">
+              <div class="rounds-head">
+                <b>5 / 5</b>
+                <span>rounds since the last block</span>
+                <span class="chip chip--blocked" style="margin-left:auto"><span class="dot"></span>Budget spent</span>
+              </div>
+              <div class="rounds-track" role="img" aria-label="Five of five rounds used">
+                <i class="done">1</i><i class="done">2</i><i class="done">3</i><i class="done">4</i><i class="now">5</i>
+              </div>
+
+              <ul class="timeline">
+                <li data-who="blocked"><time>Round 5 · 27 Oct 11:42</time>Reviewer: cap applied after the query returns.</li>
+                <li><time>Round 4 · 26 Oct 15:44</time>Reviewer: no history bound for foreign sessions. Developer: 7-day cap.</li>
+                <li><time>Round 3 · 26 Oct 14:31</time>Reviewer: self-stop refusal and unambiguous match missing. Developer added both.</li>
+                <li data-who="you"><time>Round 2 · 12 Oct</time>You: “Keep the PAT out of the operator clone.”</li>
+                <li><time>Round 1 · 12 Oct</time>Reviewer: ACL row too broad.</li>
+              </ul>
+
+              <div class="agent-preview">
+                <div class="who"><span class="avatar" data-role="reviewer">DV</span> Reviewer · last turn 1h ago · 34 tool calls · 6m 12s</div>
+                <p>Requesting changes again: the cap is still applied after the query returns, so a large window is fetched and then discarded.</p>
+              </div>
+
+              <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+                <button class="btn btn--sm" type="button">Open full conversation in Rig ↗</button>
+                <button class="btn btn--quiet btn--sm" type="button">Stop session</button>
+                <button class="btn btn--quiet btn--sm" type="button">Restart with new instruction</button>
+              </div>
+              <p class="dim" style="font-size:var(--fs-xs);margin:10px 0 0">Session <span class="mono">agency-8-55-reviewer</span> · stopped · transcript kept for 30 days</p>
+            </div>
+          </section>
+
+        </div>
+
+        <aside class="aside">
+          <div class="aside-block">
+            <h2>State</h2>
+            <div class="aside-row"><span class="grow">Status</span><span class="chip chip--blocked"><span class="dot"></span>Blocked</span></div>
+            <div class="aside-row"><span class="grow">Rounds</span><span class="mono">5 / 5</span></div>
+            <div class="aside-row"><span class="grow">Owner role</span><span class="mono">developer</span></div>
+            <div class="aside-row"><span class="grow">Epic</span><a class="mono" href="spec.html">operator-session-control</a></div>
+            <div class="aside-row"><span class="grow">Pipeline</span><span class="mono" style="color:#86d97a">passed</span></div>
+          </div>
+
+          <div class="aside-block">
+            <h2>Agent</h2>
+            <div class="aside-row"><span class="avatar" data-role="reviewer">DV</span><span class="grow">Doug · reviewer</span><span class="mono">idle</span></div>
+            <div class="aside-row"><span class="avatar" data-role="developer">AL</span><span class="grow">Alice · developer</span><span class="mono">stopped</span></div>
+            <button class="btn btn--sm btn--block" type="button" style="margin-top:10px">Wake developer with a note</button>
+          </div>
+
+          <div class="aside-block">
+            <h2>In this spec</h2>
+            <div class="aside-row"><a class="grow" href="task.html">T4 · Document the control workflow</a><span class="mono dim">draft</span></div>
+            <div class="aside-row"><a class="grow" href="task.html">T5 · Conversation id and env</a><span class="mono dim">review</span></div>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <nav class="tabbar" aria-label="Main">
+    <a href="inbox.html"><svg class="icon" viewBox="0 0 24 24"><path d="M3 12h5l2 3h4l2-3h5"/><path d="M5 5h14l2 7v7H3v-7l2-7Z"/></svg><span>Inbox <span class="n">4</span></span></a>
+    <a href="spec.html" aria-current="page"><svg class="icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Specs</span></a>
+    <a href="#"><svg class="icon" viewBox="0 0 24 24"><path d="M3 17l5-5 4 3 4-6 5 4"/><path d="M3 21h18"/></svg><span>Activity</span></a>
+    <a href="#"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 21h10"/></svg><span>Sessions</span></a>
+  </nav>
+</div>
+
+<script>
+  const views = document.getElementById('views');
+  const show = (v) => {
+    views.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === v)));
+    ['conv', 'diff', 'activity'].forEach((n) => {
+      document.getElementById('view-' + n).hidden = n !== v;
+    });
+  };
+  views.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-view]');
+    if (!btn) return;
+    show(btn.dataset.view);
+    history.replaceState(null, '', '#' + btn.dataset.view);
+  });
+  if (['conv', 'diff', 'activity'].includes(location.hash.slice(1))) show(location.hash.slice(1));
+</script>
+</body>
+</html>

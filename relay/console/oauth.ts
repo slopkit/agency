@@ -1,0 +1,177 @@
+/**
+ * GitLab OAuth (authorization code + PKCE) for the relay console.
+ *
+ * The console acts as the signed-in human: every GitLab read and write uses
+ * their token, so visibility and permissions come from GitLab itself.
+ */
+import { pkcePair, randomState } from "./crypto.ts";
+
+export type OAuthConfig = {
+  /** e.g. https://gitlab.techtailors.net */
+  baseUrl: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+};
+
+export class OAuthConfigError extends Error {
+  constructor(missing: string[]) {
+    super(`console oauth not configured: missing ${missing.join(", ")}`);
+    this.name = "OAuthConfigError";
+  }
+}
+
+export const OAUTH_SCOPES = ["api", "read_user"] as const;
+
+export function oauthConfigFromEnv(
+  env: NodeJS.ProcessEnv,
+): OAuthConfig | null {
+  const baseUrl = (env.GITLAB_HOST || env.GITLAB_URL || "").trim().replace(
+    /\/$/,
+    "",
+  );
+  const clientId = (env.KIT_CONSOLE_OAUTH_CLIENT_ID || "").trim();
+  const clientSecret = (env.KIT_CONSOLE_OAUTH_CLIENT_SECRET || "").trim();
+  const origin = (env.RELAY_PUBLIC_ORIGIN || "").trim().replace(/\/$/, "");
+  const missing: string[] = [];
+  if (!baseUrl) missing.push("GITLAB_HOST");
+  if (!clientId) missing.push("KIT_CONSOLE_OAUTH_CLIENT_ID");
+  if (!clientSecret) missing.push("KIT_CONSOLE_OAUTH_CLIENT_SECRET");
+  if (!origin) missing.push("RELAY_PUBLIC_ORIGIN");
+  if (missing.length) return null;
+  return {
+    baseUrl: baseUrl.startsWith("http") ? baseUrl : `https://${baseUrl}`,
+    clientId,
+    clientSecret,
+    redirectUri: `${origin}/auth/callback`,
+  };
+}
+
+export function requireOAuthConfig(env: NodeJS.ProcessEnv): OAuthConfig {
+  const config = oauthConfigFromEnv(env);
+  if (config) return config;
+  const missing = (["GITLAB_HOST", "KIT_CONSOLE_OAUTH_CLIENT_ID",
+    "KIT_CONSOLE_OAUTH_CLIENT_SECRET", "RELAY_PUBLIC_ORIGIN"] as const)
+    .filter((name) => !String(env[name] ?? "").trim());
+  throw new OAuthConfigError([...missing]);
+}
+
+export type OAuthChallenge = {
+  state: string;
+  verifier: string;
+};
+
+export function beginAuthorization(
+  config: OAuthConfig,
+): { url: string; challenge: OAuthChallenge } {
+  const { verifier, challenge } = pkcePair();
+  const state = randomState();
+  const url = new URL(`${config.baseUrl}/oauth/authorize`);
+  url.searchParams.set("client_id", config.clientId);
+  url.searchParams.set("redirect_uri", config.redirectUri);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", OAUTH_SCOPES.join(" "));
+  url.searchParams.set("state", state);
+  url.searchParams.set("code_challenge", challenge);
+  url.searchParams.set("code_challenge_method", "S256");
+  return { url: url.toString(), challenge: { state, verifier } };
+}
+
+export type GitLabTokens = {
+  accessToken: string;
+  refreshToken?: string;
+  /** Epoch ms. */
+  accessExpiresAt: number;
+};
+
+type TokenResponse = {
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+  token_type?: string;
+  error?: string;
+  error_description?: string;
+};
+
+function tokensFromResponse(body: TokenResponse): GitLabTokens {
+  if (!body.access_token) {
+    throw new Error(
+      `gitlab oauth: ${body.error || "no access_token"}${
+        body.error_description ? ` (${body.error_description})` : ""
+      }`,
+    );
+  }
+  const ttlSeconds = Number(body.expires_in ?? 7200);
+  return {
+    accessToken: body.access_token,
+    refreshToken: body.refresh_token,
+    // Refresh a minute early so a request never races the expiry.
+    accessExpiresAt: Date.now() + Math.max(60, ttlSeconds - 60) * 1000,
+  };
+}
+
+async function postToken(
+  config: OAuthConfig,
+  form: Record<string, string>,
+  fetchImpl: typeof fetch,
+): Promise<GitLabTokens> {
+  const res = await fetchImpl(`${config.baseUrl}/oauth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form).toString(),
+  });
+  const body = await res.json() as TokenResponse;
+  return tokensFromResponse(body);
+}
+
+export function exchangeCode(
+  config: OAuthConfig,
+  input: { code: string; verifier: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<GitLabTokens> {
+  return postToken(config, {
+    client_id: config.clientId,
+    client_secret: config.clientSecret,
+    code: input.code,
+    grant_type: "authorization_code",
+    redirect_uri: config.redirectUri,
+    code_verifier: input.verifier,
+  }, fetchImpl);
+}
+
+export function refreshAccessToken(
+  config: OAuthConfig,
+  refreshToken: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<GitLabTokens> {
+  return postToken(config, {
+    client_id: config.clientId,
+    client_secret: config.clientSecret,
+    grant_type: "refresh_token",
+    refresh_token: refreshToken,
+  }, fetchImpl);
+}
+
+export type GitLabUser = { id: number; username: string; name: string };
+
+export async function fetchCurrentUser(
+  config: OAuthConfig,
+  accessToken: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<GitLabUser> {
+  const res = await fetchImpl(`${config.baseUrl}/api/v4/user`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) {
+    throw new Error(`gitlab user lookup failed: ${res.status}`);
+  }
+  const body = await res.json() as Partial<GitLabUser>;
+  if (typeof body.id !== "number" || !body.username) {
+    throw new Error("gitlab user lookup returned an unexpected body");
+  }
+  return {
+    id: body.id,
+    username: body.username,
+    name: body.name || body.username,
+  };
+}

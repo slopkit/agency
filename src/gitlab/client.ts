@@ -16,6 +16,7 @@ export type GitLabMr = {
   /** Project-scoped MR number (!N). */
   iid: number;
   title: string;
+  description?: string | null;
   state: string;
   labels: string[];
   draft: boolean;
@@ -497,6 +498,25 @@ export class GitLabClient {
       page = nextPage;
     }
     return out;
+  }
+
+  /**
+   * Merge requests whose source branch is exactly `branch`, in any state.
+   *
+   * The one-time plan backfill uses it: a plan file knows its kind and slug, so
+   * the branch `mr_open_draft` would have used is a candidate, and the MR on it
+   * is the only exact join available.
+   */
+  async listMergeRequestsBySourceBranch(
+    branch: string,
+  ): Promise<GitLabMr[]> {
+    const data = await this.request<GitLabMr[]>(
+      "GET",
+      `/merge_requests?source_branch=${encodeURIComponent(branch)}` +
+        "&state=all&per_page=20",
+      { error: `list MRs for branch ${branch}` },
+    );
+    return (data ?? []).map((mr) => ({ ...mr, labels: mr.labels ?? [] }));
   }
 
   /** Find an MR whose merge commit (or squash) matches this SHA. */

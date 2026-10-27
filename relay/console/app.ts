@@ -1,0 +1,451 @@
+/**
+ * Console HTTP surface.
+ *
+ * Routes: `/` (the app shell), `/debug` (the old relay dashboard, now gated),
+ * `/auth/login`, `/auth/callback`, `/auth/logout`, and `/api/*`. Webhooks and
+ * `/health` are handled by `relay/server.ts` before this module sees the
+ * request, so this module never has to reason about them.
+ *
+ * Returns `false` for any path it does not own, so the caller keeps its 404.
+ */
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  decrypt,
+  encrypt,
+  keyFromSecret,
+  sameSecret,
+} from "./crypto.ts";
+import type { ConsoleSession, SessionStore } from "./sessions.ts";
+import {
+  beginAuthorization,
+  exchangeCode,
+  fetchCurrentUser,
+  refreshAccessToken,
+} from "./oauth.ts";
+import type { OAuthChallenge, OAuthConfig } from "./oauth.ts";
+import type { CollectResult } from "./collect.ts";
+
+export type ConsoleDeps = {
+  env: NodeJS.ProcessEnv;
+  store: SessionStore;
+  /** null when the OAuth app is not configured; the gate then fails closed. */
+  oauth: OAuthConfig | null;
+  collect(options: { token: string; sessionId: string }): Promise<CollectResult>;
+  /** Renders `/debug`. Injected so tests do not need the relay modules. */
+  debugPage(): string;
+  /** Payload behind `/api/state`, kept for the debug page's poller. */
+  stateJson(): unknown;
+  runtimeUrl: string;
+  publicOrigin: string;
+  fetchFn?: typeof fetch;
+  /** Directory holding the app files; defaults to `relay/ui`. */
+  uiDir?: string;
+  now?: () => number;
+};
+
+const SESSION_COOKIE = "kit_console";
+const STATE_COOKIE = "kit_console_oauth";
+const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+const STATE_TTL_SECONDS = 10 * 60;
+
+type ConsoleContext = {
+  deps: ConsoleDeps;
+  key: Buffer | null;
+  url: URL;
+  req: IncomingMessage;
+  res: ServerResponse;
+};
+
+export function createConsoleHandler(deps: ConsoleDeps) {
+  let key: Buffer | null = null;
+  const secret = (deps.env.KIT_CONSOLE_SECRET || "").trim();
+  if (secret) {
+    try {
+      key = keyFromSecret(secret);
+    } catch {
+      key = null;
+    }
+  }
+
+  const ctxBase = { deps, key };
+
+  return async function handleConsole(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+  ): Promise<boolean> {
+    const path = url.pathname;
+    const ctx: ConsoleContext = { ...ctxBase, url, req, res };
+
+    if (path === "/auth/login" && req.method === "GET") {
+      login(ctx);
+      return true;
+    }
+    if (path === "/auth/callback" && req.method === "GET") {
+      await callback(ctx);
+      return true;
+    }
+    if (path === "/auth/logout" && req.method === "POST") {
+      await logout(ctx);
+      return true;
+    }
+    if (path === "/api/session" && req.method === "GET") {
+      await apiSession(ctx);
+      return true;
+    }
+    if (path === "/api/inbox" && req.method === "GET") {
+      await withSession(ctx, (session) => apiInbox(ctx, session));
+      return true;
+    }
+    if (path === "/api/projects" && req.method === "GET") {
+      await withSession(ctx, (session) => apiProjects(ctx, session));
+      return true;
+    }
+    if (path === "/api/state" && req.method === "GET") {
+      await withSession(ctx, () => {
+        sendJson(res, 200, deps.stateJson());
+      });
+      return true;
+    }
+    if (path === "/debug" && req.method === "GET") {
+      await withSession(ctx, () => {
+        sendHtml(res, deps.debugPage());
+      });
+      return true;
+    }
+    if (path === "/" && req.method === "GET") {
+      await serveApp(ctx, "index.html");
+      return true;
+    }
+    if (req.method === "GET" && ASSETS[path]) {
+      await serveApp(ctx, ASSETS[path]);
+      return true;
+    }
+    return false;
+  };
+}
+
+const ASSETS: Record<string, string> = {
+  "/app.js": "app.js",
+  "/styles.css": "styles.css",
+  "/fonts/bricolage.woff2": "fonts/bricolage.woff2",
+  "/fonts/geist-mono.woff2": "fonts/geist-mono.woff2",
+};
+
+const CONTENT_TYPES: Record<string, string> = {
+  html: "text/html; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  woff2: "font/woff2",
+};
+
+async function serveApp(ctx: ConsoleContext, file: string): Promise<void> {
+  const dir = ctx.deps.uiDir || join(import.meta.dirname, "..", "ui");
+  const ext = file.split(".").pop() || "";
+  try {
+    const body = await readFile(join(dir, file));
+    ctx.res.writeHead(200, {
+      "Content-Type": CONTENT_TYPES[ext] || "application/octet-stream",
+      "Cache-Control": ext === "html" ? "no-cache" : "public, max-age=300",
+      "X-Content-Type-Options": "nosniff",
+    }).end(body);
+  } catch {
+    ctx.res.writeHead(404, { "Content-Type": "text/plain" }).end("not found");
+  }
+}
+
+/* ── auth ──────────────────────────────────────────────────────────────── */
+
+function login(ctx: ConsoleContext): void {
+  const { deps } = ctx;
+  if (!deps.oauth || !ctx.key) {
+    sendLoginUnavailable(ctx);
+    return;
+  }
+  const { url, challenge } = beginAuthorization(deps.oauth);
+  const payload = encrypt(
+    ctx.key,
+    JSON.stringify({ ...challenge, at: Date.now() }),
+  );
+  ctx.res.writeHead(302, {
+    Location: url,
+    "Set-Cookie": cookie(STATE_COOKIE, payload, {
+      maxAge: STATE_TTL_SECONDS,
+      secure: deps.publicOrigin.startsWith("https://"),
+    }),
+    "Cache-Control": "no-store",
+  }).end();
+}
+
+function sendLoginUnavailable(ctx: ConsoleContext): void {
+  sendHtml(
+    ctx.res,
+    503,
+    `<!doctype html><meta charset="utf-8"><title>kit-relay</title>
+     <body style="font:16px system-ui;background:#0a0c0f;color:#e8ecf0;padding:2rem">
+     <h1 style="font-size:20px">Console sign-in is not configured</h1>
+     <p style="color:#919ba8">The relay is missing KIT_CONSOLE_OAUTH_CLIENT_ID,
+     KIT_CONSOLE_OAUTH_CLIENT_SECRET, KIT_CONSOLE_SECRET, or RELAY_PUBLIC_ORIGIN.
+     Webhooks and /health are unaffected.</p></body>`,
+  );
+}
+
+async function callback(ctx: ConsoleContext): Promise<void> {
+  const { deps, url, req, res } = ctx;
+  if (!deps.oauth || !ctx.key) return sendLoginUnavailable(ctx);
+
+  const state = url.searchParams.get("state") || "";
+  const code = url.searchParams.get("code") || "";
+  const raw = readCookie(req, STATE_COOKIE);
+  if (!raw || !code || !state) return fail(ctx, "sign-in expired; try again");
+
+  let challenge: OAuthChallenge & { at?: number };
+  try {
+    challenge = JSON.parse(decrypt(ctx.key, raw));
+  } catch {
+    return fail(ctx, "sign-in state is unreadable; try again");
+  }
+  if (!sameSecret(challenge.state, state)) {
+    return fail(ctx, "sign-in state did not match; try again");
+  }
+  if (challenge.at && Date.now() - challenge.at > STATE_TTL_SECONDS * 1000) {
+    return fail(ctx, "sign-in took too long; try again");
+  }
+
+  try {
+    const tokens = await exchangeCode(
+      deps.oauth,
+      { code, verifier: challenge.verifier },
+      deps.fetchFn ?? fetch,
+    );
+    const user = await fetchCurrentUser(
+      deps.oauth,
+      tokens.accessToken,
+      deps.fetchFn ?? fetch,
+    );
+    const session = await deps.store.create({
+      userId: user.id,
+      username: user.username,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      accessExpiresAt: tokens.accessExpiresAt,
+    });
+    res.writeHead(302, {
+      Location: "/",
+      "Set-Cookie": [
+        cookie(SESSION_COOKIE, session.id, {
+          maxAge: SESSION_TTL_SECONDS,
+          secure: deps.publicOrigin.startsWith("https://"),
+        }),
+        cookie(STATE_COOKIE, "", { maxAge: 0 }),
+      ],
+      "Cache-Control": "no-store",
+    }).end();
+  } catch (error) {
+    console.error(`relay: console sign-in failed: ${String(error)}`);
+    fail(ctx, "GitLab refused the sign-in; try again");
+  }
+}
+
+async function logout(ctx: ConsoleContext): Promise<void> {
+  if (!originAllowed(ctx)) return sendJson(ctx.res, 403, { error: "bad origin" });
+  const raw = readCookie(ctx.req, SESSION_COOKIE);
+  if (raw) await ctx.deps.store.destroy(raw);
+  ctx.res.writeHead(204, {
+    "Set-Cookie": cookie(SESSION_COOKIE, "", { maxAge: 0 }),
+  }).end();
+}
+
+function fail(ctx: ConsoleContext, message: string): void {
+  sendHtml(
+    ctx.res,
+    400,
+    `<!doctype html><meta charset="utf-8"><title>kit-relay</title>
+     <body style="font:16px system-ui;background:#0a0c0f;color:#e8ecf0;padding:2rem">
+     <h1 style="font-size:20px">Could not sign you in</h1>
+     <p style="color:#919ba8">${escapeHtml(message)}</p>
+     <p><a href="/" style="color:#b6f04a">Back to the console</a></p></body>`,
+  );
+}
+
+/* ── session resolution ────────────────────────────────────────────────── */
+
+export async function resolveSession(
+  req: IncomingMessage,
+  deps: ConsoleDeps,
+): Promise<ConsoleSession | null> {
+  const raw = readCookie(req, SESSION_COOKIE);
+  if (!raw) return null;
+  const session = await deps.store.get(raw);
+  if (!session) return null;
+  if (session.accessExpiresAt > Date.now() + 5_000) return session;
+
+  // Expired or about to expire: refresh once, and drop the session if GitLab
+  // says the grant is gone.
+  if (!deps.oauth || !session.refreshToken) {
+    await deps.store.destroy(raw);
+    return null;
+  }
+  try {
+    const tokens = await refreshAccessToken(
+      deps.oauth,
+      session.refreshToken,
+      deps.fetchFn ?? fetch,
+    );
+    await deps.store.updateTokens(raw, {
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken ?? session.refreshToken,
+      accessExpiresAt: tokens.accessExpiresAt,
+    });
+    return {
+      ...session,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken ?? session.refreshToken,
+      accessExpiresAt: tokens.accessExpiresAt,
+    };
+  } catch {
+    await deps.store.destroy(raw);
+    return null;
+  }
+}
+
+async function withSession(
+  ctx: ConsoleContext,
+  run: (session: ConsoleSession) => Promise<void> | void,
+): Promise<void> {
+  const session = await resolveSession(ctx.req, ctx.deps);
+  if (!session) {
+    sendJson(ctx.res, 401, { error: "sign in required" });
+    return;
+  }
+  if (!originAllowed(ctx)) {
+    sendJson(ctx.res, 403, { error: "bad origin" });
+    return;
+  }
+  await run(session);
+}
+
+function originAllowed(ctx: ConsoleContext): boolean {
+  const method = (ctx.req.method || "GET").toUpperCase();
+  if (method === "GET" || method === "HEAD") return true;
+  const origin = String(ctx.req.headers.origin || "");
+  const expected = ctx.deps.publicOrigin.replace(/\/$/, "");
+  if (origin && expected) return origin.replace(/\/$/, "") === expected;
+  // No Origin header: allow only a top-level same-origin navigation, which the
+  // Sec-Fetch-Site header reports. Everything else is refused.
+  return String(ctx.req.headers["sec-fetch-site"] || "") === "same-origin";
+}
+
+/* ── api ───────────────────────────────────────────────────────────────── */
+
+async function apiSession(ctx: ConsoleContext): Promise<void> {
+  const session = await resolveSession(ctx.req, ctx.deps);
+  if (!session) {
+    sendJson(ctx.res, 401, { error: "sign in required" });
+    return;
+  }
+  sendJson(ctx.res, 200, {
+    user: { id: session.userId, username: session.username },
+    runtimeUrl: ctx.deps.runtimeUrl,
+  });
+}
+
+async function apiInbox(
+  ctx: ConsoleContext,
+  session: ConsoleSession,
+): Promise<void> {
+  try {
+    const result = await ctx.deps.collect({
+      token: session.accessToken,
+      sessionId: session.id,
+    });
+    sendJson(ctx.res, 200, result);
+  } catch (error) {
+    console.error(`relay: console inbox failed: ${String(error)}`);
+    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+  }
+}
+
+async function apiProjects(
+  ctx: ConsoleContext,
+  session: ConsoleSession,
+): Promise<void> {
+  try {
+    const result = await ctx.deps.collect({
+      token: session.accessToken,
+      sessionId: session.id,
+    });
+    sendJson(ctx.res, 200, { projects: result.projects });
+  } catch {
+    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+  }
+}
+
+/* ── http helpers ──────────────────────────────────────────────────────── */
+
+export function readCookie(
+  req: IncomingMessage,
+  name: string,
+): string | null {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  for (const part of String(header).split(";")) {
+    const index = part.indexOf("=");
+    if (index === -1) continue;
+    if (part.slice(0, index).trim() === name) {
+      return decodeURIComponent(part.slice(index + 1).trim());
+    }
+  }
+  return null;
+}
+
+export function cookie(
+  name: string,
+  value: string,
+  options: { maxAge: number; secure?: boolean },
+): string {
+  const parts = [
+    `${name}=${encodeURIComponent(value)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${options.maxAge}`,
+  ];
+  if (options.secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+): void {
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  }).end(JSON.stringify(body));
+}
+
+function sendHtml(
+  res: ServerResponse,
+  statusOrBody: number | string,
+  maybeBody?: string,
+): void {
+  const status = typeof statusOrBody === "number" ? statusOrBody : 200;
+  const body = typeof statusOrBody === "number" ? maybeBody ?? "" : statusOrBody;
+  res.writeHead(status, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  }).end(body);
+}
+
+function escapeHtml(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(
+    ">",
+    "&gt;",
+  );
+}

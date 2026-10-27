@@ -52,6 +52,14 @@
       KIT_TOKEN_TESTER = variables.KIT_TOKEN_TESTER or "";
       KIT_TOKEN_DOCUMENTER = variables.KIT_TOKEN_DOCUMENTER or "";
       KIT_TOKEN_GUARDIAN = variables.KIT_TOKEN_GUARDIAN or "";
+      # Relay console. `KIT_CONSOLE_SECRET` encrypts the per-user GitLab tokens
+      # the console stores; without it the console refuses sign-in and nothing
+      # else is affected.
+      KIT_CONSOLE_OAUTH_CLIENT_ID = variables.KIT_CONSOLE_OAUTH_CLIENT_ID or "";
+      KIT_CONSOLE_OAUTH_CLIENT_SECRET = variables.KIT_CONSOLE_OAUTH_CLIENT_SECRET or "";
+      KIT_CONSOLE_SECRET = variables.KIT_CONSOLE_SECRET or "";
+      # Public origin, used for the OAuth redirect and the CSRF origin check.
+      RELAY_PUBLIC_ORIGIN = "https://relay.slopkit.dev";
       # Full SHA so integration can wait for this revision (not an old Ready pod).
       RELAY_GIT_COMMIT = variables.CI_COMMIT_SHA;
     };
