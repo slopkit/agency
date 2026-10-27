@@ -5,15 +5,7 @@
 # file ships: `kit:assert-secrets` (named red job) and the first script step of
 # `deploy` in .gitlab-ci.yml both run scripts/assert-required-env.ts. Adding a
 # `variables.<NAME>` here means adding NAME to `GUARD_REQUIRED_REFS`.
-{ variables, preview ? false, previewName ? "", ... }:
-let
-  # Push names a review app `<app>-rev-<branch-slug>` and serves it under the
-  # same root domain. Sign-in has to redirect there, not to production: a cookie
-  # set on relay.slopkit.dev would never reach the host being reviewed.
-  publicOrigin =
-    if preview then "https://${previewName}.slopkit.dev"
-    else "https://relay.slopkit.dev";
-in
+{ variables, ... }:
 {
   app = {
     name = "kit-relay";
@@ -67,9 +59,12 @@ in
       KIT_CONSOLE_OAUTH_CLIENT_SECRET = variables.KIT_CONSOLE_OAUTH_CLIENT_SECRET or "";
       KIT_CONSOLE_SECRET = variables.KIT_CONSOLE_SECRET or "";
       # Public origin, used for the OAuth redirect and the CSRF origin check.
-      # Review apps get their own; the pattern keeps the same image usable on any
-      # of them without a redeploy.
-      RELAY_PUBLIC_ORIGIN = publicOrigin;
+      # The job sets it: production and a review app each answer on their own
+      # host, and Push evaluates this file with nothing but `variables`, so it
+      # cannot derive the review URL itself.
+      RELAY_PUBLIC_ORIGIN = variables.RELAY_PUBLIC_ORIGIN;
+      # The same image may be served from any review app; the handler trusts a
+      # forwarded host only when it matches this pattern.
       RELAY_ALLOWED_ORIGINS = "https://kit-relay-rev-*.slopkit.dev";
       # Full SHA so integration can wait for this revision (not an old Ready pod).
       RELAY_GIT_COMMIT = variables.CI_COMMIT_SHA;

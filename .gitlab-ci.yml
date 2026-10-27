@@ -43,7 +43,7 @@ variables:
     RELAY_GITLAB_TOKEN GITLAB_GROUP_ACCESS_TOKEN RIG_RUNTIME_TOKEN
     KIT_WEBHOOK_TOKEN FLUE_DATABASE_URL KIT_TOKEN_OPERATOR KIT_TOKEN_STEWARD
     KIT_CONSOLE_OAUTH_CLIENT_ID KIT_CONSOLE_OAUTH_CLIENT_SECRET
-    KIT_CONSOLE_SECRET
+    KIT_CONSOLE_SECRET RELAY_PUBLIC_ORIGIN
   # Child projects: point webhooks here (ensure-webhook / KIT_WEBHOOK_URL).
   KIT_WEBHOOK_URL: https://relay.slopkit.dev/hooks/gitlab
   # Compiled `rig` from slopkit/rig generic packages (no Rig checkout).
@@ -306,6 +306,8 @@ deploy:
     # the primary ref as an empty string.
     RELAY_GITLAB_TOKEN: $RELAY_GITLAB_TOKEN
     GITLAB_GROUP_ACCESS_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    # Production answers on its own host. The preview job sets the review one.
+    RELAY_PUBLIC_ORIGIN: https://relay.slopkit.dev
   # Gitaly and the registry intermittently answer 503 during an outage; the
   # deploy (kubectl apply) is idempotent, so retry instead of failing main.
   retry:
@@ -322,6 +324,11 @@ deploy:
 
 deploy_review:
   extends: .push:review
+  variables:
+    # Push names the app `kit-relay-rev-<branch-slug>`; sign-in has to come back
+    # to that host, or the cookie lands on production and the preview stays
+    # signed out.
+    RELAY_PUBLIC_ORIGIN: "https://kit-relay-rev-${CI_COMMIT_REF_SLUG}.slopkit.dev"
   resource_group: kit-relay-review
   needs:
     - job: test-node
@@ -420,6 +427,7 @@ kit:assert-secrets:
     KIT_CONSOLE_OAUTH_CLIENT_ID: $KIT_CONSOLE_OAUTH_CLIENT_ID
     KIT_CONSOLE_OAUTH_CLIENT_SECRET: $KIT_CONSOLE_OAUTH_CLIENT_SECRET
     KIT_CONSOLE_SECRET: $KIT_CONSOLE_SECRET
+    RELAY_PUBLIC_ORIGIN: $RELAY_PUBLIC_ORIGIN
   script:
     - node --experimental-strip-types scripts/assert-required-env.ts
       --require "$GUARD_REQUIRED_REFS"
