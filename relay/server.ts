@@ -40,6 +40,11 @@ import {
   installRelayConsoleTee,
 } from "./observability.ts";
 import { renderRelayDashboard } from "./web.ts";
+import { createConsoleHandler } from "./console/app.ts";
+import { collectInbox, type CollectResult } from "./console/collect.ts";
+import { createLiveDeps, createTtlCache } from "./console/live.ts";
+import { oauthConfigFromEnv } from "./console/oauth.ts";
+import { sessionStoreFromEnv } from "./console/store-from-env.ts";
 export type TriggerVars = Record<string, string>;
 
 export type FetchPreviousNoteAuthorFn = (opts: {
@@ -71,6 +76,12 @@ export type RelayDeps = {
     projectId: string;
     sha: string;
   }) => Promise<void>;
+  /** Replaces the console handler in tests. */
+  consoleHandler?: (
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+  ) => Promise<boolean>;
   postMrNote?: (opts: {
     projectId: string;
     mrIid: number;
@@ -501,10 +512,20 @@ async function defaultSyncPushFromRef(
     projectId: opts.projectId,
     token,
   });
-  const result = await runPushSync(opts.sha, gitlab);
+  const result = await runPushSync(opts.sha, {
+    // Explicit bindings: spreading the client would drop its prototype methods.
+    listTree: (path, ref) => gitlab.listTree(path, ref),
+    getFile: (filePath, ref) => gitlab.getFile(filePath, ref),
+    updateMergeRequest: (iid, body) => gitlab.updateMergeRequest(iid, body),
+    updateIssue: (iid, body) => gitlab.updateIssue(iid, body),
+    // Read before write: with `mr_iid` now on every plan, an unguarded push
+    // rewrites every plan MR's description, including the ones nobody touched.
+    getMergeRequest: (iid) => gitlab.getMergeRequest(iid),
+  });
   console.log(
     `relay: push sync project=${opts.projectId} sha=${opts.sha.slice(0, 8)} ` +
-      `updated=${result.updated.length} skipped=${result.skipped.length}`,
+      `updated=${result.updated.length} unchanged=${result.unchanged.length} ` +
+      `skipped=${result.skipped.length}`,
   );
 }
 
@@ -714,6 +735,49 @@ export function createRelayHandler(
   const syncPushFromRef = deps.syncPushFromRef ??
     ((opts) => defaultSyncPushFromRef(opts, env));
 
+  const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
+    .replace(/\/$/, "");
+  const inboxCache = createTtlCache<CollectResult>(20_000);
+  const consoleDeps = createLiveDeps({ env });
+  const handleConsole = deps.consoleHandler ??
+    createConsoleHandler({
+      env,
+      store: sessionStoreFromEnv(env),
+      oauth: oauthConfigFromEnv(env),
+      collect: async ({ token, sessionId }) => {
+        const cached = inboxCache.get(sessionId);
+        if (cached) return cached;
+        const result = await collectInbox(consoleDeps, {
+          token,
+          maxProjects: 12,
+        });
+        inboxCache.set(sessionId, result);
+        return result;
+      },
+      debugPage: () => {
+        const obs = getRelayObservability();
+        return renderRelayDashboard({
+          commit: (env.RELAY_GIT_COMMIT || "").trim(),
+          runtimeUrl,
+          sessions: obs.sessions(),
+          events: obs.events(40),
+          logs: obs.logs(200),
+        });
+      },
+      stateJson: () => {
+        const obs = getRelayObservability();
+        return {
+          commit: (env.RELAY_GIT_COMMIT || "").trim(),
+          runtimeUrl,
+          sessions: obs.sessions(),
+          events: obs.events(80),
+          logs: obs.logs(400),
+        };
+      },
+      runtimeUrl,
+      publicOrigin: (env.RELAY_PUBLIC_ORIGIN || "").trim(),
+    });
+
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
     const path = url.pathname;
@@ -725,38 +789,9 @@ export function createRelayHandler(
       return;
     }
 
-    if (req.method === "GET" && path === "/api/state") {
-      const obs = getRelayObservability();
-      const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
-        .replace(/\/$/, "");
-      res.writeHead(200, { "Content-Type": "application/json" }).end(
-        JSON.stringify({
-          commit: (env.RELAY_GIT_COMMIT || "").trim(),
-          runtimeUrl,
-          sessions: obs.sessions(),
-          events: obs.events(80),
-          logs: obs.logs(400),
-        }),
-      );
-      return;
-    }
-
-    if (req.method === "GET" && (path === "/" || path === "")) {
-      const obs = getRelayObservability();
-      const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
-        .replace(/\/$/, "");
-      const html = renderRelayDashboard({
-        commit: (env.RELAY_GIT_COMMIT || "").trim(),
-        runtimeUrl,
-        sessions: obs.sessions(),
-        events: obs.events(40),
-        logs: obs.logs(200),
-      });
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
-        html,
-      );
-      return;
-    }
+    // Everything except /health and the webhook belongs to the console, which
+    // owns `/` and gates `/debug` and `/api/*` on a GitLab session.
+    if (await handleConsole(req, res, url)) return;
 
     if (req.method !== "POST" || path !== "/hooks/gitlab") {
       res.writeHead(404).end("not found");

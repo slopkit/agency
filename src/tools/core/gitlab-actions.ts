@@ -15,7 +15,10 @@ import { dirname, join } from "node:path";
 import { undraftTitle } from "../../gitlab/client.ts";
 import { KIT, STATUS, parseMrStatus } from "../../gitlab/labels.ts";
 import { agencySessionUrl, withSessionFooter } from "../../runtime/session.ts";
-import { serializeFrontmatter } from "../../sync/frontmatter.ts";
+import {
+  parseFrontmatter,
+  serializeFrontmatter,
+} from "../../sync/frontmatter.ts";
 import { assertAllowed } from "./acl.ts";
 import type { StepRunner } from "../step.ts";
 import type { ToolContext } from "../types.ts";
@@ -280,6 +283,35 @@ export async function openDraft(
     // Record only the small identity, not the whole MR payload.
     return { iid: created.iid, web_url: created.web_url };
   });
+
+  // Record the MR on the plan file itself.
+  //
+  // This is the only durable spec → epic → task edge: labels carry the kind and
+  // nothing carries the parent, so a plan without its own iid cannot be joined
+  // to the MR it describes. The link is committed to the same branch (so the MR
+  // shows it) and written to the workdir copy (so a later agent commit does not
+  // revert it).
+  //
+  // Docs are skipped: they commit a list of files and are not part of the tree.
+  if (data.kind !== "docs" && data.planPath) {
+    const planPath = data.planPath;
+    await step.do("link-plan", async () => {
+      const content = await readFile(join(root, planPath), "utf8");
+      const existing = parseFrontmatter(content);
+      if (existing.frontmatter.mr_iid === mr.iid) return null;
+      const next = serializeFrontmatter(
+        { ...existing.frontmatter, mr_iid: mr.iid },
+        existing.body,
+      );
+      await ctx.gitlab.commitFiles({
+        branch,
+        commitMessage: `plan: link ${data.slug} to !${mr.iid}`,
+        actions: [{ action: "update", filePath: planPath, content: next }],
+      });
+      await writeFile(join(root, planPath), next, "utf8");
+      return null;
+    });
+  }
 
   return {
     mrIid: mr.iid,

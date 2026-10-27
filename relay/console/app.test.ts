@@ -1,0 +1,351 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { describe, expect, it } from "vitest";
+import { createConsoleHandler, type ConsoleDeps } from "./app.ts";
+import { createMemorySessionStore } from "./sessions.ts";
+import type { CollectResult } from "./collect.ts";
+import type { OAuthConfig } from "./oauth.ts";
+
+const ORIGIN = "https://relay.example";
+const OAUTH: OAuthConfig = {
+  baseUrl: "https://gitlab.example",
+  clientId: "client-id",
+  clientSecret: "client-secret",
+  redirectUri: `${ORIGIN}/auth/callback`,
+};
+
+const EMPTY_INBOX: CollectResult = {
+  projects: [{ id: 8, path: "slopkit/agency", name: "agency" }],
+  inbox: {
+    needs: [],
+    flight: [],
+    quiet: [],
+    counts: { needs: 0, flight: 0, quiet: 0, projects: 1 },
+  },
+};
+
+type Call = {
+  method?: string;
+  url: string;
+  headers?: Record<string, string>;
+  body?: string;
+};
+
+type Result = {
+  handled: boolean;
+  status: number;
+  body: string;
+  headers: Record<string, string | string[]>;
+};
+
+function makeCall() {
+  let resolveDone!: (value: { status: number; body: string }) => void;
+  const done = new Promise<{ status: number; body: string }>((resolve) => {
+    resolveDone = resolve;
+  });
+  return { done, resolveDone };
+}
+
+async function call(deps: ConsoleDeps, input: Call): Promise<Result> {
+  const handler = createConsoleHandler(deps);
+  const payload = input.body ?? "";
+  const headers: Record<string, string | string[]> = {};
+  const req = {
+    method: input.method ?? "GET",
+    url: input.url,
+    headers: input.headers ?? {},
+    on(event: string, cb: (chunk?: Buffer) => void) {
+      if (event === "data") queueMicrotask(() => cb(Buffer.from(payload)));
+      if (event === "end") queueMicrotask(() => cb());
+      return req;
+    },
+  } as unknown as IncomingMessage;
+
+  const { done, resolveDone } = makeCall();
+  let status = 0;
+  let body = "";
+  const res = {
+    headersSent: false,
+    writeHead(next: number, nextHeaders?: Record<string, string | string[]>) {
+      status = next;
+      for (const [key, value] of Object.entries(nextHeaders ?? {})) {
+        headers[key.toLowerCase()] = value;
+      }
+      return res;
+    },
+    end(chunk?: string | Buffer) {
+      body = chunk == null
+        ? ""
+        : Buffer.isBuffer(chunk)
+        ? chunk.toString("utf8")
+        : String(chunk);
+      resolveDone({ status, body });
+      return res;
+    },
+  } as unknown as ServerResponse;
+
+  const handled = await handler(
+    req,
+    res,
+    new URL(input.url, ORIGIN),
+  );
+  if (!handled) return { handled, status: 404, body: "", headers };
+  const finished = await done;
+  return { handled, status: finished.status, body: finished.body, headers };
+}
+
+function baseDeps(overrides: Partial<ConsoleDeps> = {}): ConsoleDeps {
+  return {
+    env: {
+      KIT_CONSOLE_SECRET: "a-test-secret-that-is-long-enough",
+      RELAY_PUBLIC_ORIGIN: ORIGIN,
+    },
+    store: createMemorySessionStore(),
+    oauth: OAUTH,
+    collect: async () => EMPTY_INBOX,
+    debugPage: () => "<html>debug</html>",
+    stateJson: () => ({ ok: true }),
+    runtimeUrl: "https://runtime.example",
+    publicOrigin: ORIGIN,
+    ...overrides,
+  };
+}
+
+async function seedSession(deps: ConsoleDeps, ttlMs = 60_000) {
+  const session = await deps.store.create({
+    userId: 7,
+    username: "wsosnowski",
+    accessToken: "access-1",
+    accessExpiresAt: Date.now() + ttlMs,
+  });
+  return session;
+}
+
+describe("route gate", () => {
+  it("answers 401 for /api/inbox without a session", async () => {
+    const result = await call(baseDeps(), { url: "/api/inbox" });
+    expect(result.status).toBe(401);
+    expect(JSON.parse(result.body)).toEqual({ error: "sign in required" });
+  });
+
+  it("answers 401 for the old /api/state without a session", async () => {
+    const result = await call(baseDeps(), { url: "/api/state" });
+    expect(result.status).toBe(401);
+  });
+
+  it("answers 401 for /debug without a session", async () => {
+    const result = await call(baseDeps(), { url: "/debug" });
+    expect(result.status).toBe(401);
+  });
+
+  it("serves the app shell at / without a session", async () => {
+    const result = await call(baseDeps(), { url: "/" });
+    expect(result.status).toBe(200);
+    expect(String(result.headers["content-type"])).toContain("text/html");
+    expect(result.body).toContain("app.js");
+  });
+
+  it("leaves unknown paths to the caller", async () => {
+    const result = await call(baseDeps(), { url: "/hooks/gitlab" });
+    expect(result.handled).toBe(false);
+  });
+});
+
+describe("authenticated requests", () => {
+  it("returns the session and the inbox for a valid cookie", async () => {
+    const deps = baseDeps();
+    const session = await seedSession(deps);
+    const cookie = `kit_console=${session.id}`;
+
+    const who = await call(deps, {
+      url: "/api/session",
+      headers: { cookie },
+    });
+    expect(who.status).toBe(200);
+    expect(JSON.parse(who.body).user).toEqual({
+      id: 7,
+      username: "wsosnowski",
+    });
+
+    const inbox = await call(deps, { url: "/api/inbox", headers: { cookie } });
+    expect(inbox.status).toBe(200);
+    expect(JSON.parse(inbox.body).projects[0].path).toBe("slopkit/agency");
+  });
+
+  it("passes the user's token to the collector, never the relay's", async () => {
+    const seen: string[] = [];
+    const deps = baseDeps({
+      collect: async ({ token }) => {
+        seen.push(token);
+        return EMPTY_INBOX;
+      },
+    });
+    const session = await seedSession(deps);
+    await call(deps, {
+      url: "/api/inbox",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(seen).toEqual(["access-1"]);
+  });
+
+  it("reports a GitLab failure as 502 rather than an empty inbox", async () => {
+    const deps = baseDeps({
+      collect: async () => {
+        throw new Error("boom");
+      },
+    });
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/api/inbox",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(502);
+  });
+});
+
+describe("token refresh", () => {
+  it("refreshes an expired access token and serves the request", async () => {
+    const deps = baseDeps({
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({ access_token: "access-2", expires_in: 7200 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )) as unknown as typeof fetch,
+    });
+    const session = await deps.store.create({
+      userId: 7,
+      username: "wsosnowski",
+      accessToken: "access-1",
+      refreshToken: "refresh-1",
+      accessExpiresAt: Date.now() - 1000,
+    });
+    const seen: string[] = [];
+    deps.collect = async ({ token }) => {
+      seen.push(token);
+      return EMPTY_INBOX;
+    };
+
+    const result = await call(deps, {
+      url: "/api/inbox",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(200);
+    expect(seen).toEqual(["access-2"]);
+    expect((await deps.store.get(session.id))?.accessToken).toBe("access-2");
+  });
+
+  it("destroys the session when the refresh is refused", async () => {
+    const deps = baseDeps({
+      fetchFn: (async () =>
+        new Response(JSON.stringify({ error: "invalid_grant" }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        })) as unknown as typeof fetch,
+    });
+    const session = await deps.store.create({
+      userId: 7,
+      username: "wsosnowski",
+      accessToken: "access-1",
+      refreshToken: "refresh-1",
+      accessExpiresAt: Date.now() - 1000,
+    });
+
+    const result = await call(deps, {
+      url: "/api/inbox",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(401);
+    expect(await deps.store.get(session.id)).toBeNull();
+  });
+
+  it("destroys a session with an expired token and no refresh token", async () => {
+    const deps = baseDeps();
+    const session = await deps.store.create({
+      userId: 7,
+      username: "wsosnowski",
+      accessToken: "access-1",
+      accessExpiresAt: Date.now() - 1000,
+    });
+    const result = await call(deps, {
+      url: "/api/inbox",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(401);
+    expect(await deps.store.get(session.id)).toBeNull();
+  });
+});
+
+describe("origin check", () => {
+  it("refuses a POST from another origin", async () => {
+    const deps = baseDeps();
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      method: "POST",
+      url: "/auth/logout",
+      headers: { cookie: `kit_console=${session.id}`, origin: "https://evil.example" },
+    });
+    expect(result.status).toBe(403);
+    expect(await deps.store.get(session.id)).toBeTruthy();
+  });
+
+  it("refuses a POST with no origin and no same-origin hint", async () => {
+    const deps = baseDeps();
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      method: "POST",
+      url: "/auth/logout",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(403);
+  });
+
+  it("accepts a same-origin logout and clears the cookie", async () => {
+    const deps = baseDeps();
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      method: "POST",
+      url: "/auth/logout",
+      headers: { cookie: `kit_console=${session.id}`, origin: ORIGIN },
+    });
+    expect(result.status).toBe(204);
+    expect(await deps.store.get(session.id)).toBeNull();
+    expect(String(result.headers["set-cookie"])).toContain("Max-Age=0");
+  });
+});
+
+describe("login", () => {
+  it("redirects to GitLab with a PKCE challenge and a short-lived state cookie", async () => {
+    const result = await call(baseDeps(), { url: "/auth/login" });
+    expect(result.status).toBe(302);
+    const location = new URL(String(result.headers.location));
+    expect(location.origin).toBe("https://gitlab.example");
+    expect(location.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(location.searchParams.get("scope")).toContain("api");
+    const cookie = String(result.headers["set-cookie"]);
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("Secure");
+    expect(cookie).toContain("Max-Age=600");
+    expect(cookie).not.toContain("code_challenge");
+  });
+
+  it("fails closed when the OAuth app is not configured", async () => {
+    const deps = baseDeps({ oauth: null });
+    const result = await call(deps, { url: "/auth/login" });
+    expect(result.status).toBe(503);
+    expect(result.body).toContain("not configured");
+  });
+
+  it("rejects a callback whose state does not match", async () => {
+    const result = await call(baseDeps(), {
+      url: "/auth/callback?code=abc&state=wrong",
+    });
+    expect(result.status).toBe(400);
+    expect(result.body).toContain("sign-in expired");
+  });
+
+  it("rejects a callback with no state cookie", async () => {
+    const result = await call(baseDeps(), {
+      url: "/auth/callback?code=abc&state=whatever",
+    });
+    expect(result.status).toBe(400);
+  });
+});

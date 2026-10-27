@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import {
+  matchPlan,
+  planBranches,
+  type CandidateMr,
+  type PlanFile,
+} from "./link-plan.ts";
+
+function plan(overrides: Partial<PlanFile> = {}): PlanFile {
+  return {
+    path: ".slopkit/plans/tasks/demo/plan.md",
+    slug: "demo",
+    kind: "task",
+    title: "Do the thing",
+    ...overrides,
+  };
+}
+
+function mr(overrides: Partial<CandidateMr> = {}): CandidateMr {
+  return {
+    iid: 12,
+    title: "Do the thing",
+    source_branch: "plan/demo",
+    ...overrides,
+  };
+}
+
+describe("planBranches", () => {
+  it("puts the branch mr_open_draft would pick first", () => {
+    expect(planBranches("epic", "e")[0]).toBe("plan/epic/e");
+    expect(planBranches("task", "t")[0]).toBe("plan/t");
+    expect(planBranches("spec", "s")[0]).toBe("spec/s");
+    expect(planBranches("milestone", "m")).toContain("plan/m");
+  });
+});
+
+describe("matchPlan", () => {
+  it("links an exact branch and confirms the title", () => {
+    expect(matchPlan(plan(), [mr()])).toEqual({
+      kind: "linked",
+      mrIid: 12,
+      branch: "plan/demo",
+      confirmedByTitle: true,
+    });
+  });
+
+  it("links by branch when the title was edited, and says so", () => {
+    expect(matchPlan(plan(), [mr({ title: "Draft: something else" })])).toEqual({
+      kind: "linked",
+      mrIid: 12,
+      branch: "plan/demo",
+      confirmedByTitle: false,
+    });
+  });
+
+  it("ignores a kind prefix that repeats the plan's own kind", () => {
+    expect(matchPlan(plan(), [mr({ title: "epic: Do the thing" })])).toMatchObject({
+      kind: "linked",
+      mrIid: 12,
+      confirmedByTitle: false,
+    });
+    expect(
+      matchPlan(plan({ kind: "epic" }), [
+        mr({ title: "epic: Do the thing", source_branch: "plan/epic/demo" }),
+      ]),
+    ).toMatchObject({ kind: "linked", confirmedByTitle: true });
+  });
+
+  it("ignores a Draft: prefix when comparing titles", () => {
+    expect(
+      matchPlan(plan(), [mr({ title: "Draft: Do the thing" })].map((m) => ({
+        ...m,
+        title: m.title,
+      }))),
+    ).toMatchObject({ kind: "linked", confirmedByTitle: true });
+  });
+
+  it("reports an unmatched plan instead of borrowing a neighbour", () => {
+    expect(matchPlan(plan(), [mr({ source_branch: "plan/other" })])).toEqual({
+      kind: "unmatched",
+      branches: ["plan/demo", "task/demo"],
+    });
+  });
+
+  it("refuses to pick one of two MRs on a candidate branch", () => {
+    expect(
+      matchPlan(plan(), [mr({ iid: 1 }), mr({ iid: 2 })]),
+    ).toEqual({
+      kind: "ambiguous",
+      branches: ["plan/demo", "task/demo"],
+      iids: [1, 2],
+    });
+  });
+
+  it("accepts the alternate branch an agent chose", () => {
+    expect(
+      matchPlan(plan(), [mr({ source_branch: "task/demo" })]),
+    ).toMatchObject({ kind: "linked", mrIid: 12 });
+  });
+});

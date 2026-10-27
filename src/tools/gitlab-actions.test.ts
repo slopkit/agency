@@ -626,6 +626,86 @@ describe("mr_open_draft docs", () => {
   });
 });
 
+describe("mr_open_draft links the plan to its MR", () => {
+  let dir: string;
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+    delete process.env.CI_PROJECT_DIR;
+    delete process.env.CI_DEFAULT_BRANCH;
+  });
+
+  it("writes the new iid into the plan frontmatter and the workdir copy", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-link-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_DEFAULT_BRANCH = "main";
+    const { mkdir, readFile, writeFile } = await import("node:fs/promises");
+    const rel = ".slopkit/plans/tasks/demo-task/plan.md";
+    await mkdir(join(dir, ".slopkit/plans/tasks/demo-task"), { recursive: true });
+    await writeFile(
+      join(dir, rel),
+      "---\ntitle: Demo\nkind: task\nspec: demo\n---\nBody.\n",
+      "utf8",
+    );
+    const gitlab = mockGitlab();
+    const tool = createOpenDraftTool(makeCtx({ gitlab }));
+    await tool.run({
+      data: { kind: "task", slug: "demo", title: "Task: demo", planPath: rel },
+      ...runOpts,
+    });
+
+    const calls = vi.mocked(gitlab.commitFiles).mock.calls;
+    expect(calls).toHaveLength(2);
+    const link = calls[1][0] as {
+      commitMessage: string;
+      actions: Array<{ action: string; filePath: string; content: string }>;
+    };
+    expect(link.commitMessage).toBe("plan: link demo to !7");
+    expect(link.actions[0].action).toBe("update");
+    expect(link.actions[0].content).toContain("mr_iid: 7");
+
+    const local = await readFile(join(dir, rel), "utf8");
+    expect(local).toContain("mr_iid: 7");
+    expect(local).toContain("spec: demo"); // other keys survive the round trip
+    expect(local).not.toContain("mr_iid: 7\nmr_iid");
+  });
+
+  it("keeps an existing mr_iid when it already matches", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-link-same-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_DEFAULT_BRANCH = "main";
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const rel = ".slopkit/plans/tasks/same/plan.md";
+    await mkdir(join(dir, ".slopkit/plans/tasks/same"), { recursive: true });
+    await writeFile(
+      join(dir, rel),
+      "---\ntitle: Same\nmr_iid: 7\n---\nBody.\n",
+      "utf8",
+    );
+    const gitlab = mockGitlab();
+    const tool = createOpenDraftTool(makeCtx({ gitlab }));
+    await tool.run({
+      data: { kind: "task", slug: "same", title: "Task: same", planPath: rel },
+      ...runOpts,
+    });
+    // One commit for the file, none for the link.
+    expect(vi.mocked(gitlab.commitFiles).mock.calls).toHaveLength(1);
+  });
+
+  it("does not touch docs MRs", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-link-docs-"));
+    process.env.CI_PROJECT_DIR = dir;
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(dir, "README.md"), "# Demo\n", "utf8");
+    const gitlab = mockGitlab();
+    const tool = createOpenDraftTool(makeCtx({ role: "documenter", gitlab }));
+    await tool.run({
+      data: { kind: "docs", slug: "d", title: "docs", paths: ["README.md"] },
+      ...runOpts,
+    });
+    expect(vi.mocked(gitlab.commitFiles).mock.calls).toHaveLength(1);
+  });
+});
+
 describe("mr_open_draft spec", () => {
   let dir: string;
   afterEach(async () => {
