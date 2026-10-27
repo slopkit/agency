@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Relay console — prototypes</title>
+<link rel="stylesheet" href="ui.css" />
+<style>
+  .cover { max-width: 780px; margin: 0 auto; padding: 48px 20px 80px; }
+  .cover h1 { font-family: var(--display); font-size: 44px; line-height: 1.2; letter-spacing: -.038em; margin: 14px 0 0; font-weight: 750; }
+  .cover .lede { margin: 16px 0 0; color: var(--text-2); font-size: 17px; max-width: 54ch; }
+  .shots { display: grid; gap: 10px; margin-top: 34px; }
+  .shot { display: grid; grid-template-columns: 40px minmax(0,1fr) auto; gap: 14px; align-items: center;
+          padding: 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+  .shot:hover { border-color: var(--line-strong); background: var(--surface-2); }
+  .shot .n { font-family: var(--mono); font-size: 11px; color: var(--text-4); }
+  .shot b { display: block; font-size: 16px; letter-spacing: -.012em; }
+  .shot span { display: block; margin-top: 3px; font-size: 13px; color: var(--text-3); }
+  .judge { margin-top: 38px; padding-top: 22px; border-top: 1px solid var(--line-soft); }
+  .judge h2 { font-size: 13px; font-family: var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-4); margin: 0 0 12px; }
+  .judge ol { margin: 0; padding-left: 20px; color: var(--text-2); font-size: 14px; }
+  .judge li { margin: 7px 0; }
+  .judge li b { color: var(--text); font-weight: 600; }
+  .fine { margin-top: 30px; font-size: 12px; color: var(--text-4); }
+  .fine code { font-family: var(--mono); }
+</style>
+</head>
+<body>
+<div class="cover">
+  <p class="eyebrow"><span class="pulse"></span> Prototype set · mock data</p>
+  <h1>SlopKit relay console</h1>
+  <p class="lede">One surface for a spec's execution: what the agents are doing, what is blocked, and what needs you. Three screens, desktop and phone.</p>
+
+  <div class="shots">
+    <a class="shot" href="inbox.html">
+      <span class="n">01</span>
+      <span><b>Inbox</b><span>Cross-project. Four things that need a human, then what is in flight, then what is quiet.</span></span>
+      <svg class="icon" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+    </a>
+    <a class="shot" href="spec.html">
+      <span class="n">02</span>
+      <span><b>Spec run</b><span>Epics and tasks as one object. Run sheet, lanes, and activity views.</span></span>
+      <svg class="icon" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+    </a>
+    <a class="shot" href="task.html">
+      <span class="n">03</span>
+      <span><b>Task / MR</b><span>The blocked case: conversation, reply, diff, round ledger, and the way out.</span></span>
+      <svg class="icon" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
+    </a>
+  </div>
+
+  <div class="judge">
+    <h2>Judge these three</h2>
+    <ol>
+      <li><b>Is "needs you" the right home?</b> The inbox leads with the four cases only a human can resolve — blocked, agent question, silent wake, docs nobody approves.</li>
+      <li><b>Does the run sheet read as one execution?</b> Tasks carry the status, the round count, the agent, and an explicit next action. Epics are containers, not separate pages.</li>
+      <li><b>Is blocked a dead end or a door?</b> The task page treats the spent round budget as a decision with named exits, not an error.</li>
+    </ol>
+  </div>
+
+  <p class="fine">Mock data uses real specs, epics, and task slugs from <code>slopkit/agency</code>. Nothing here is wired to an API. Resize to 390px to see the phone treatment.</p>
+</div>
+</body>
+</html>
