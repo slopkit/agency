@@ -170,7 +170,9 @@ or the flake. Dropping one fails CI, not a live session.
   call, so a restored `node_modules` cache that already holds the same agency commit cannot leave
   the daily steward/guardian/operator CLIs without their runtime client
 - `templates/child/` / `project-template/` — minimal child example
-- `relay/` — webhook → pipeline trigger
+- `relay/` — webhook acceptor, plus the signed-in console it serves at `/` (`relay/console/`;
+  `relay/README.md` covers auth, the inbox rules and the routes). Design rationale and the
+  prototype set live in `.slopkit/specs/relay-console/SPEC.md` and `docs/prototypes/relay-console/`
 
 ## License
 
