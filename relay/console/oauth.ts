@@ -11,8 +11,18 @@ export type OAuthConfig = {
   baseUrl: string;
   clientId: string;
   clientSecret: string;
-  redirectUri: string;
+  /**
+   * Canonical public origin of this deployment, e.g. https://relay.slopkit.dev.
+   * A review app overrides it per request (its own host), so the redirect and
+   * the session cookie land on the host the person is actually looking at.
+   */
+  origin: string;
 };
+
+/** The redirect GitLab must send the browser back to. */
+export function redirectUriFor(origin: string): string {
+  return `${origin.replace(/\/$/, "")}/auth/callback`;
+}
 
 export class OAuthConfigError extends Error {
   constructor(missing: string[]) {
@@ -43,7 +53,7 @@ export function oauthConfigFromEnv(
     baseUrl: baseUrl.startsWith("http") ? baseUrl : `https://${baseUrl}`,
     clientId,
     clientSecret,
-    redirectUri: `${origin}/auth/callback`,
+    origin,
   };
 }
 
@@ -63,12 +73,13 @@ export type OAuthChallenge = {
 
 export function beginAuthorization(
   config: OAuthConfig,
+  origin: string = config.origin,
 ): { url: string; challenge: OAuthChallenge } {
   const { verifier, challenge } = pkcePair();
   const state = randomState();
   const url = new URL(`${config.baseUrl}/oauth/authorize`);
   url.searchParams.set("client_id", config.clientId);
-  url.searchParams.set("redirect_uri", config.redirectUri);
+  url.searchParams.set("redirect_uri", redirectUriFor(origin));
   url.searchParams.set("response_type", "code");
   url.searchParams.set("scope", OAUTH_SCOPES.join(" "));
   url.searchParams.set("state", state);
@@ -126,7 +137,7 @@ async function postToken(
 
 export function exchangeCode(
   config: OAuthConfig,
-  input: { code: string; verifier: string },
+  input: { code: string; verifier: string; origin?: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<GitLabTokens> {
   return postToken(config, {
@@ -134,7 +145,8 @@ export function exchangeCode(
     client_secret: config.clientSecret,
     code: input.code,
     grant_type: "authorization_code",
-    redirect_uri: config.redirectUri,
+    // Must be byte-identical to the one the browser was sent with.
+    redirect_uri: redirectUriFor(input.origin || config.origin),
     code_verifier: input.verifier,
   }, fetchImpl);
 }

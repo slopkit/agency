@@ -92,6 +92,15 @@ Prototype and component list: `docs/prototypes/relay-console/` (`index.html`, `i
 - `deploy.nix` gains the OAuth client id and secret, `KIT_CONSOLE_SECRET`, and
   `RELAY_PUBLIC_ORIGIN`. The Postgres table lives in the same DSN the relay already reads
   (`FLUE_DATABASE_URL`): `postgres.enable` and `storage.enable` stay false.
+- **Origin is per environment.** `deploy.nix` computes `RELAY_PUBLIC_ORIGIN` from Push's
+  `preview`/`previewName` (`https://<previewName>.slopkit.dev`), and `RELAY_ALLOWED_ORIGINS`
+  (`https://kit-relay-rev-*.slopkit.dev`) lets one image serve any review app. The handler trusts a
+  request's forwarded host only when it matches that allowlist, so sign-in cannot be turned into an
+  open redirect with a forged `Host` header.
+- A review app therefore needs its own callback registered on the GitLab application
+  (`https://kit-relay-rev-<branch-slug>.slopkit.dev/auth/callback`). GitLab accepts several redirect
+  URIs, one per line. This is the one manual step a review app costs; a stable per-branch preview
+  domain or a callback handoff would remove it and is left as an open question.
 
 Consequence to state in the plan: `/` is no longer public. This satisfies one acceptance item of
 `relay-and-token-hardening` ("`GET /` and `GET /api/state` are not world-readable"); that epic keeps

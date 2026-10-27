@@ -38,7 +38,14 @@ export type ConsoleDeps = {
   /** Payload behind `/api/state`, kept for the debug page's poller. */
   stateJson(): unknown;
   runtimeUrl: string;
+  /** Canonical origin; the fallback when a request's host is not allowed. */
   publicOrigin: string;
+  /**
+   * Extra origins this deployment may be served from, comma separated, `*`
+   * allowed in the host (`https://kit-relay-rev-*.slopkit.dev`). Review apps use
+   * it so the redirect and the cookie stay on the host being reviewed.
+   */
+  allowedOrigins?: string;
   fetchFn?: typeof fetch;
   /** Directory holding the app files; defaults to `relay/ui`. */
   uiDir?: string;
@@ -156,6 +163,48 @@ async function serveApp(ctx: ConsoleContext, file: string): Promise<void> {
   }
 }
 
+/* ── origin ────────────────────────────────────────────────────────────── */
+
+function patternToRegExp(pattern: string): RegExp {
+  const escaped = pattern.trim().replace(/\/$/, "").replace(
+    /[.*+?^${}()|[\]\\]/g,
+    "\\$&",
+  );
+  return new RegExp(`^${escaped.replaceAll("\\*", "[a-z0-9-]+")}$`, "i");
+}
+
+/**
+ * The origin this request is being served from, if we are allowed to trust it.
+ *
+ * A review app has its own host, and a cookie or redirect pointing at production
+ * would strand the person on the wrong site. Only hosts we name are trusted;
+ * anything else falls back to the canonical origin, so a forged Host header
+ * cannot turn sign-in into an open redirect.
+ */
+export function requestOrigin(
+  req: IncomingMessage,
+  deps: Pick<ConsoleDeps, "publicOrigin" | "allowedOrigins">,
+): string {
+  const canonical = deps.publicOrigin.replace(/\/$/, "");
+  const forwardedHost = String(
+    req.headers["x-forwarded-host"] || "",
+  ).split(",")[0].trim();
+  const host = forwardedHost || String(req.headers.host || "").trim();
+  if (!host) return canonical;
+  const proto = String(req.headers["x-forwarded-proto"] || "").split(",")[0]
+    .trim() || (canonical.startsWith("https://") ? "https" : "http");
+  const candidate = `${proto}://${host}`.replace(/\/$/, "");
+  if (candidate === canonical) return canonical;
+  const patterns = (deps.allowedOrigins || "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  for (const pattern of patterns) {
+    if (patternToRegExp(pattern).test(candidate)) return candidate;
+  }
+  return canonical;
+}
+
 /* ── auth ──────────────────────────────────────────────────────────────── */
 
 function login(ctx: ConsoleContext): void {
@@ -164,7 +213,10 @@ function login(ctx: ConsoleContext): void {
     sendLoginUnavailable(ctx);
     return;
   }
-  const { url, challenge } = beginAuthorization(deps.oauth);
+  const { url, challenge } = beginAuthorization(
+    deps.oauth,
+    requestOrigin(ctx.req, deps),
+  );
   const payload = encrypt(
     ctx.key,
     JSON.stringify({ ...challenge, at: Date.now() }),
@@ -217,7 +269,11 @@ async function callback(ctx: ConsoleContext): Promise<void> {
   try {
     const tokens = await exchangeCode(
       deps.oauth,
-      { code, verifier: challenge.verifier },
+      {
+        code,
+        verifier: challenge.verifier,
+        origin: requestOrigin(req, deps),
+      },
       deps.fetchFn ?? fetch,
     );
     const user = await fetchCurrentUser(
@@ -331,7 +387,7 @@ function originAllowed(ctx: ConsoleContext): boolean {
   const method = (ctx.req.method || "GET").toUpperCase();
   if (method === "GET" || method === "HEAD") return true;
   const origin = String(ctx.req.headers.origin || "");
-  const expected = ctx.deps.publicOrigin.replace(/\/$/, "");
+  const expected = requestOrigin(ctx.req, ctx.deps);
   if (origin && expected) return origin.replace(/\/$/, "") === expected;
   // No Origin header: allow only a top-level same-origin navigation, which the
   // Sec-Fetch-Site header reports. Everything else is refused.
