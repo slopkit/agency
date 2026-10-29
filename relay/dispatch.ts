@@ -200,12 +200,23 @@ function sessionNameFor(work: AgentWork, env: NodeJS.ProcessEnv): string {
  * the prompt itself.
  */
 function mentionContextLines(work: AgentWork): string[] {
+  return [...mrContextLines(work), ...noteContextLines(work)];
+}
+
+/** The MR half of a mention prompt. */
+function mrContextLines(work: AgentWork): string[] {
   const project = work.projectPath ?? "(unknown)";
   return [
     "Project: " + project,
     "MR title: " + (work.mrTitle ?? "(unknown)"),
     "MR URL: " + (work.mrUrl ?? "(unknown)"),
     "Author: " + (work.author ?? "unknown"),
+  ];
+}
+
+/** The note half: who said what, and the message when the wake came from one. */
+function noteContextLines(work: AgentWork): string[] {
+  return [
     "Note id: " + (work.noteId ?? "unknown"),
     "Note: " + (work.noteBody ?? work.message),
   ];
@@ -267,9 +278,9 @@ function operatorMentionPrompt(work: AgentWork, prompt: string): string {
       mrUrl: work.mrUrl,
       author: work.author,
     }),
-    // Same order the mention carried before the shared block: the note lines
-    // follow the MR lines, so an existing conversation sees an unchanged prompt.
-    ...mentionContextLines(work).slice(-2),
+    // Named, not sliced: the note lines follow the MR block, in the order the
+    // mention carried before that block was shared with the start prompt.
+    ...noteContextLines(work),
   ];
   return `${context.join("\n")}\n\n${prompt}`;
 }

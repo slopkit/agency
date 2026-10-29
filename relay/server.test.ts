@@ -6,6 +6,7 @@ import {
   markColdStartHint,
 } from "../src/relay/cold-start.ts";
 import {
+  createLoginThrottle,
   createRelayHandler,
   hasKitOrStatusLabelChange,
   makeTrigger,
@@ -2445,5 +2446,82 @@ describe("createRelayHandler — operator list and readiness routes", () => {
     });
     expect(res.body).not.toContain("sk-deepseek");
     expect(res.body).not.toContain("operator-pat");
+  });
+});
+
+describe("createRelayHandler — login hardening", () => {
+  it("refuses an oversized body with 413 instead of buffering it", async () => {
+    const res = await callPanel("POST", "/api/operator/start", {
+      body: JSON.stringify({ projectId: "102", prompt: "x".repeat(70_000) }),
+      headers: { ...AUTH, "content-type": "application/json" },
+    });
+    expect(res.status).toBe(413);
+    expect(JSON.parse(res.body)).toMatchObject({
+      error: expect.stringContaining("too large"),
+    });
+    expect(res.created).toEqual([]);
+  });
+
+  it("refuses an oversized login body the same way", async () => {
+    const res = await callPanel("POST", "/api/session", {
+      body: "token=" + "x".repeat(70_000),
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      deps: { verifyRuntimeToken: async () => true },
+    });
+    expect(res.status).toBe(413);
+    expect(res.headers["Set-Cookie"]).toBeUndefined();
+  });
+
+  it("answers 429 once the failed-login budget is spent", async () => {
+    const throttle = createLoginThrottle({ maxFailures: 2 });
+    const headers = {
+      "content-type": "application/json",
+      "x-forwarded-for": "203.0.113.9",
+    };
+    const deps = {
+      verifyRuntimeToken: async () => false,
+      loginThrottle: throttle,
+    };
+    const first = await callPanel("POST", "/api/session", {
+      body: { token: "guess-1" },
+      headers,
+      deps,
+    });
+    expect(first.status).toBe(401);
+    await callPanel("POST", "/api/session", {
+      body: { token: "guess-2" },
+      headers,
+      deps,
+    });
+    const third = await callPanel("POST", "/api/session", {
+      body: { token: "guess-3" },
+      headers,
+      deps,
+    });
+    // The oracle is closed: no cookie and a Retry-After.
+    expect(third.status).toBe(429);
+    expect(third.headers["Retry-After"]).toBeDefined();
+    expect(third.headers["Set-Cookie"]).toBeUndefined();
+  });
+
+  it("lets a good token through while another client is throttled", async () => {
+    const throttle = createLoginThrottle({ maxFailures: 1 });
+    await callPanel("POST", "/api/session", {
+      body: { token: "guess" },
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "203.0.113.9",
+      },
+      deps: { verifyRuntimeToken: async () => false, loginThrottle: throttle },
+    });
+    const res = await callPanel("POST", "/api/session", {
+      body: { token: "rig-token" },
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "198.51.100.4",
+      },
+      deps: { verifyRuntimeToken: async () => true, loginThrottle: throttle },
+    });
+    expect(res.status).toBe(303);
   });
 });

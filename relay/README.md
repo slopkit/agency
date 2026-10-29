@@ -228,8 +228,9 @@ in-progress with no live turn — the four cases no agent resolves on its own. R
 events, capped at 12 lookups per request; a round it could not read renders as no pips rather than a
 guess.
 
-The `/debug` page's state clears when the pod restarts. Paste a Rig API token in the page Settings
-field (browser `localStorage`) before opening session Logs on the runtime.
+The `/debug` page's state clears when the pod restarts. The operator start panel lives there too,
+behind the console sign-in; there is no second token to paste. The console cookie is sent to this
+host only, so opening a Rig session Logs page on the runtime UI still asks for the runtime token.
 
 ### Starting an operator session
 
@@ -285,6 +286,19 @@ SSO stays off on the relay (`sso.enable = false` in `deploy.nix`), because GitLa
 must reach `/hooks/*` without Authelia. So `/api/operator/*` is reachable by
 anyone holding the token, over the public relay host. Putting the panel behind
 Authelia needs an SSO exemption for the webhook path and is a separate change.
+
+What that means for sign-in, and what is not protected:
+
+- `POST /api/session` is the only route reachable without a cookie, and it is
+  the only place a token can be guessed. Failures are counted per client address
+  (`x-forwarded-for`) for five minutes; past ten, the route answers `429` with a
+  `Retry-After` until the window drains. The counter is in memory and per pod,
+  like the rest of the relay's state, so a restart clears it and a client spread
+  across pods gets the per-pod budget. That is a limit worth knowing, not a
+  guarantee — while SSO is off, the real control is that the token is one
+  high-entropy secret.
+- Request bodies over 64 KB are refused with `413` before they are buffered, on
+  the login and start routes.
 
 ## Deploy
 

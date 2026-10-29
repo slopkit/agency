@@ -139,6 +139,11 @@ export type RelayDeps = {
   gitlabRead?: (path: string) => Promise<unknown>;
   /** Clock for the panel list caches (tests). */
   now?: () => number;
+  /** Failed-login budget for `POST /api/session` (tests). */
+  loginThrottle?: {
+    allow: (key: string) => boolean;
+    fail: (key: string) => void;
+  };
 };
 
 const DELETED_SHA = "0000000000000000000000000000000000000000";
@@ -332,13 +337,65 @@ export async function fetchPreviousNoteAuthor(
   return null;
 }
 
+/** Largest request body the relay will buffer (a start prompt is 8k chars). */
+export const MAX_BODY_BYTES = 64 * 1024;
+
+/** Distinguishes an oversized body from a dropped connection. */
+export class BodyTooLarge extends Error {}
+
+/**
+ * Read a request body, refusing anything over `MAX_BODY_BYTES`.
+ *
+ * The start route caps its `prompt` field after this, which is too late for the
+ * memory the buffered body already used — so the cap belongs here, where the
+ * bytes arrive. A `Content-Length` over the limit is refused before reading; a
+ * chunked body is counted as it arrives. Both reject, and the caller answers
+ * 413 rather than buffering whatever a client sends.
+ */
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
+    const declared = Number(req.headers["content-length"] ?? "");
+    if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+      reject(new BodyTooLarge("body too large"));
+      return;
+    }
     const chunks: Buffer[] = [];
-    req.on("data", (c) => chunks.push(c));
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new BodyTooLarge("body too large"));
+        return;
+      }
+      chunks.push(c);
+    });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
   });
+}
+
+/**
+ * The request body, or `null` once a 413 has been sent. A body the relay will
+ * not buffer is a refusal, not an empty form: answering the login page again
+ * would hide that the client sent 64 KB of something.
+ */
+async function bodyOr413(
+  req: IncomingMessage,
+  res: ServerResponse,
+  json: boolean,
+): Promise<string | null> {
+  try {
+    return await readBody(req);
+  } catch (error) {
+    if (!(error instanceof BodyTooLarge)) return "";
+    const body = json
+      ? JSON.stringify({ error: "request body too large" })
+      : "<!DOCTYPE html><p>request body too large</p>";
+    res.writeHead(413, {
+      "Content-Type": json ? "application/json" : "text/html; charset=utf-8",
+    }).end(body);
+    return null;
+  }
 }
 
 export function projectFromWebhook(event: unknown): {
@@ -790,6 +847,52 @@ async function verifyRuntimeToken(
   }
 }
 
+/**
+ * Failed-login counter, so `POST /api/session` is not an unthrottled oracle for
+ * "is this the runtime token?". The route already refuses to store a token the
+ * runtime rejects, which stops blind writes but still answers 401 vs 303; this
+ * limits how many questions one client gets per window.
+ *
+ * In-memory and per-pod, like the rest of the relay's state: a restart clears
+ * it, and a client spread across pods gets the per-pod budget. That is the
+ * honest limit of it, and still a big step up from no limit while SSO is off.
+ */
+export const LOGIN_MAX_FAILURES = 10;
+export const LOGIN_WINDOW_MS = 5 * 60_000;
+
+export function createLoginThrottle(
+  opts: { maxFailures?: number; windowMs?: number; now?: () => number } = {},
+): { allow: (key: string) => boolean; fail: (key: string) => void } {
+  const max = opts.maxFailures ?? LOGIN_MAX_FAILURES;
+  const windowMs = opts.windowMs ?? LOGIN_WINDOW_MS;
+  const now = opts.now ?? Date.now;
+  const failures = new Map<string, number[]>();
+  const recent = (key: string): number[] => {
+    const cutoff = now() - windowMs;
+    const kept = (failures.get(key) ?? []).filter((at) => at > cutoff);
+    if (kept.length) failures.set(key, kept);
+    else failures.delete(key);
+    return kept;
+  };
+  return {
+    allow(key) {
+      return recent(key).length < max;
+    },
+    fail(key) {
+      // Bound the map: a client rotating addresses must not grow it forever.
+      if (failures.size > 10_000) failures.clear();
+      failures.set(key, [...recent(key), now()]);
+    },
+  };
+}
+
+/** The client address for the throttle. Behind the ingress, the forwarded one. */
+function clientKey(headers: IncomingMessage["headers"]): string {
+  const forwarded = String(headers["x-forwarded-for"] ?? "").split(",")[0];
+  return forwarded.trim() || String(headers["x-real-ip"] ?? "").trim() ||
+    "unknown";
+}
+
 export function createRelayHandler(
   env: NodeJS.ProcessEnv = process.env,
   deps: RelayDeps = {},
@@ -850,6 +953,8 @@ export function createRelayHandler(
 
   // One instance, so the dashboard's first paint and the panel's JSON polls
   // share the project/MR caches instead of each warming their own.
+  const loginThrottle = deps.loginThrottle ??
+    createLoginThrottle(deps.now ? { now: deps.now } : {});
   const operatorLists = createOperatorListRoutes(
     {
       ...(deps.gitlabRead
@@ -899,7 +1004,21 @@ export function createRelayHandler(
       // cannot itself require that token (nobody would reach it). The token is
       // checked against the runtime before it is stored, so a typo answers 401
       // here instead of a confusing 401 on the next panel call.
-      const raw = await readBody(req).catch(() => "");
+      const who = clientKey(req.headers);
+      if (!loginThrottle.allow(who)) {
+        res.writeHead(429, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Retry-After": String(Math.ceil(LOGIN_WINDOW_MS / 1000)),
+        }).end(
+          renderLogin({
+            error: "too many failed sign-ins; try again later",
+            runtimeUrl: "",
+          }),
+        );
+        return;
+      }
+      const raw = await bodyOr413(req, res, false);
+      if (raw === null) return;
       const token = loginToken(req.headers["content-type"], raw);
       if (!token) {
         res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" }).end(
@@ -911,6 +1030,7 @@ export function createRelayHandler(
         ((got, e) => verifyRuntimeToken(got, e));
       const accepted = await verify(token, env);
       if (!accepted) {
+        loginThrottle.fail(who);
         res.writeHead(401, { "Content-Type": "text/html; charset=utf-8" }).end(
           renderLogin({
             error: "the runtime did not accept that token",
@@ -965,7 +1085,8 @@ export function createRelayHandler(
     }
 
     if (req.method === "POST" && path === "/api/operator/start") {
-      const raw = await readBody(req).catch(() => "");
+      const raw = await bodyOr413(req, res, true);
+      if (raw === null) return;
       let body: unknown;
       try {
         body = JSON.parse(raw || "{}");

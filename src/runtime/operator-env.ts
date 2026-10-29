@@ -31,10 +31,13 @@
  *     runtime's env, so without it the operator's first model call fails.
  *     `BRAVE_API_KEY` is the same for `web_search`, and `ANTHROPIC_API_KEY` /
  *     `OPENAI_API_KEY` ride along when the human configured another provider.
- *   - `KIT_WEBHOOK_TOKEN` (from `KIT_WEBHOOK_TOKEN` or the child-project
- *     spelling `GITLAB_WEBHOOK_TOKEN`, normalised to the name the operator-kit
- *     layer declares) and `KIT_OPERATOR_REPO_URL` — what a relay-started
- *     session needs to address projects and its own workdir.
+ *   - `GITLAB_WEBHOOK_TOKEN` — the inbound webhook secret, forwarded under the
+ *     name the operator-kit layer declares (`layers/operator-kit/default.nix`)
+ *     and the one the agency layer's trigger auth reads. The relay accepts
+ *     either spelling, so it wins `KIT_WEBHOOK_TOKEN` first and falls back; the
+ *     session gets the declared name, because a name nothing resolves is as
+ *     good as no secret at all.
+ *   - `KIT_OPERATOR_REPO_URL` — the chat-stack clone a started session owns.
  *
  * `operatorEnvAudit` reports which of those are present, by name only, so the
  * dashboard can warn before a start produces a session that cannot work.
@@ -85,7 +88,7 @@ export function operatorEnvAudit(
     { name: "RIG_RUNTIME_URL+RIG_RUNTIME_TOKEN", present: pair },
     { name: "DEEPSEEK_API_KEY", present: !!nonEmpty(env.DEEPSEEK_API_KEY) },
     { name: "BRAVE_API_KEY", present: !!nonEmpty(env.BRAVE_API_KEY) },
-    { name: "KIT_WEBHOOK_TOKEN", present: !!webhookTokenOf(env) },
+    { name: WEBHOOK_TOKEN_NAME, present: !!webhookTokenOf(env) },
     { name: "KIT_OPERATOR_REPO_URL", present: !!nonEmpty(env.KIT_OPERATOR_REPO_URL) },
     { name: "ANTHROPIC_API_KEY+OPENAI_API_KEY", present: !!anthropicOrOpenai(env) },
   ];
@@ -96,13 +99,17 @@ function memoryGroupOf(env: NodeJS.ProcessEnv): string | undefined {
 }
 
 /**
- * The inbound webhook token, under the name the operator-kit layer declares.
- * `GITLAB_WEBHOOK_TOKEN` is the child-project spelling of the same secret, so it
- * is normalised rather than forwarded a second time.
+ * The inbound webhook token. One secret, two spellings: the relay's own name is
+ * `KIT_WEBHOOK_TOKEN` and child projects inherit `GITLAB_WEBHOOK_TOKEN`, so
+ * either input is accepted here. The output name is fixed — see
+ * `WEBHOOK_TOKEN_NAME` — because that is what the operator-kit layer declares.
  */
 function webhookTokenOf(env: NodeJS.ProcessEnv): string | undefined {
   return nonEmpty(env.KIT_WEBHOOK_TOKEN) ?? nonEmpty(env.GITLAB_WEBHOOK_TOKEN);
 }
+
+/** The name `webhookTokenOf`'s value is forwarded under. */
+const WEBHOOK_TOKEN_NAME = "GITLAB_WEBHOOK_TOKEN";
 
 function anthropicOrOpenai(
   env: NodeJS.ProcessEnv,
@@ -146,7 +153,7 @@ export function operatorCreateEnv(
   const brave = nonEmpty(env.BRAVE_API_KEY);
   if (brave) out.BRAVE_API_KEY = brave;
   const webhookToken = webhookTokenOf(env);
-  if (webhookToken) out.KIT_WEBHOOK_TOKEN = webhookToken;
+  if (webhookToken) out[WEBHOOK_TOKEN_NAME] = webhookToken;
   const repoUrl = nonEmpty(env.KIT_OPERATOR_REPO_URL);
   if (repoUrl) out.KIT_OPERATOR_REPO_URL = repoUrl;
   const other = anthropicOrOpenai(env);

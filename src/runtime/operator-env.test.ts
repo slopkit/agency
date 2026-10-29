@@ -157,7 +157,7 @@ describe("operatorCreateEnv", () => {
       GITLAB_TOKEN: "pat",
       DEEPSEEK_API_KEY: "sk-deepseek",
       BRAVE_API_KEY: "brave-key",
-      KIT_WEBHOOK_TOKEN: "hook-token",
+      GITLAB_WEBHOOK_TOKEN: "hook-token",
       KIT_OPERATOR_REPO_URL: "https://gitlab.example/slopkit/chat-stack.git",
       GITLAB_HOST: "gitlab.techtailors.net",
     });
@@ -176,13 +176,28 @@ describe("operatorCreateEnv", () => {
     });
   });
 
-  it("normalises the child-project webhook token spelling", () => {
+  it("forwards the webhook secret under the name the layer declares", () => {
+    // layers/operator-kit/default.nix declares GITLAB_WEBHOOK_TOKEN, and the
+    // agency layer's trigger auth reads it. A KIT_WEBHOOK_TOKEN in the session
+    // env would be a name nothing resolves.
     expect(
       operatorCreateEnv({
         KIT_TOKEN_OPERATOR: "pat",
         GITLAB_WEBHOOK_TOKEN: "hook-token",
       } as NodeJS.ProcessEnv),
-    ).toMatchObject({ KIT_WEBHOOK_TOKEN: "hook-token" });
+    ).toMatchObject({ GITLAB_WEBHOOK_TOKEN: "hook-token" });
+    // Either spelling on the relay side lands on that one name.
+    expect(
+      operatorCreateEnv({
+        KIT_TOKEN_OPERATOR: "pat",
+        KIT_WEBHOOK_TOKEN: "relay-token",
+      } as NodeJS.ProcessEnv),
+    ).toMatchObject({ GITLAB_WEBHOOK_TOKEN: "relay-token" });
+    const forwarded = operatorCreateEnv({
+      KIT_TOKEN_OPERATOR: "pat",
+      KIT_WEBHOOK_TOKEN: "relay-token",
+    } as NodeJS.ProcessEnv)!;
+    expect(forwarded).not.toHaveProperty("KIT_WEBHOOK_TOKEN");
   });
 
   it("forwards either extra provider key on its own", () => {
@@ -237,7 +252,7 @@ describe("operatorEnvAudit", () => {
       "RIG_RUNTIME_URL+RIG_RUNTIME_TOKEN",
       "DEEPSEEK_API_KEY",
       "BRAVE_API_KEY",
-      "KIT_WEBHOOK_TOKEN",
+      "GITLAB_WEBHOOK_TOKEN",
       "KIT_OPERATOR_REPO_URL",
       "ANTHROPIC_API_KEY+OPENAI_API_KEY",
     ]);

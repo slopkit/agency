@@ -215,6 +215,35 @@ describe("mentionConversationKey / operatorMentionPrompt", () => {
     expect(prompt).toContain("slopkit/chat-stack");
     expect(prompt.trimEnd().endsWith("please look")).toBe(true);
   });
+
+  it("carries the note lines exactly once, in the mention order", () => {
+    // The regression this pins: the MR block and the note lines come from two
+    // helpers, so neither may appear twice and neither may be dropped. The
+    // human's own words are the part a session cannot work without.
+    const prompt = operatorMentionPrompt(operatorWork, "please look");
+    const count = (needle: string) => prompt.split(needle).length - 1;
+    expect(count("Note id: 61")).toBe(1);
+    expect(count("Note: @kit-operator have a look at this MR")).toBe(1);
+    expect(count("Project: slopkit/agency")).toBe(1);
+    expect(count("Author: alice")).toBe(1);
+    const order = [
+      "MR title: Add auth",
+      "glab mr note -R slopkit/agency 47",
+      "Note id: 61",
+      "Note: @kit-operator",
+    ].map((needle) => prompt.indexOf(needle));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("keeps the note lines on a wake that has no note body", () => {
+    // A status::* transition reaches the operator without a note; the message
+    // is then the wake's own text, and it still has to be in the prompt.
+    const wake = { ...operatorWork, noteId: undefined, noteBody: undefined };
+    const prompt = operatorMentionPrompt(wake, "please look");
+    expect(prompt).toContain("Note id: unknown");
+    expect(prompt).toContain("Note: @kit-operator have a look at this MR");
+  });
 });
 
 describe("agencySessionName / agencyImageRef", () => {

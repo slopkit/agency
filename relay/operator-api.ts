@@ -10,7 +10,7 @@
  * booleans `operatorEnvAudit` produces.
  */
 
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { assertConversationId } from "../src/agent-ci/conversation-id.ts";
 import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
@@ -40,17 +40,19 @@ export type OperatorMr = {
 };
 
 /** Constant-time string compare that does not leak length through early exit. */
+/**
+ * Constant-time compare of two secrets.
+ *
+ * Both sides are hashed to a fixed width first, so the comparison reveals
+ * nothing about where two values differ — and nothing about their lengths
+ * either, because `timingSafeEqual` only ever sees two 32-byte digests. The
+ * length is not a kept secret here (one side is a constant the relay owns), but
+ * a digest compare costs nothing and removes the question.
+ */
 function safeEqual(got: string, expected: string): boolean {
-  const a = Buffer.from(got, "utf8");
-  const b = Buffer.from(expected, "utf8");
-  // timingSafeEqual throws on length mismatch, which is itself a leak-free
-  // answer, so compare the padded digest instead of the raw pair.
-  const len = Math.max(a.length, b.length, 1);
-  const pa = Buffer.alloc(len);
-  const pb = Buffer.alloc(len);
-  a.copy(pa);
-  b.copy(pb);
-  return a.length === b.length && timingSafeEqual(pa, pb);
+  const a = createHash("sha256").update(got, "utf8").digest();
+  const b = createHash("sha256").update(expected, "utf8").digest();
+  return timingSafeEqual(a, b);
 }
 
 /** `name=value` from a Cookie header. */
