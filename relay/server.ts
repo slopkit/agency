@@ -776,6 +776,7 @@ export function createRelayHandler(
       },
       runtimeUrl,
       publicOrigin: (env.RELAY_PUBLIC_ORIGIN || "").trim(),
+      allowedOrigins: (env.RELAY_ALLOWED_ORIGINS || "").trim(),
     });
 
   return async (req: IncomingMessage, res: ServerResponse) => {

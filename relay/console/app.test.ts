@@ -10,7 +10,7 @@ const OAUTH: OAuthConfig = {
   baseUrl: "https://gitlab.example",
   clientId: "client-id",
   clientSecret: "client-secret",
-  redirectUri: `${ORIGIN}/auth/callback`,
+  origin: ORIGIN,
 };
 
 const EMPTY_INBOX: CollectResult = {
@@ -325,6 +325,35 @@ describe("login", () => {
     expect(cookie).toContain("Secure");
     expect(cookie).toContain("Max-Age=600");
     expect(cookie).not.toContain("code_challenge");
+  });
+
+  it("redirects to the review host when the pattern allows it", async () => {
+    const deps = baseDeps({ allowedOrigins: "https://kit-relay-rev-*.slopkit.dev" });
+    const result = await call(deps, {
+      url: "/auth/login",
+      headers: {
+        host: "kit-relay-rev-plan-relay-console.slopkit.dev",
+        "x-forwarded-proto": "https",
+      },
+    });
+    expect(result.status).toBe(302);
+    const location = new URL(String(result.headers.location));
+    expect(location.searchParams.get("redirect_uri")).toBe(
+      "https://kit-relay-rev-plan-relay-console.slopkit.dev/auth/callback",
+    );
+    expect(String(result.headers["set-cookie"])).toContain("Secure");
+  });
+
+  it("refuses to redirect to a host nobody named", async () => {
+    const deps = baseDeps({ allowedOrigins: "https://kit-relay-rev-*.slopkit.dev" });
+    const result = await call(deps, {
+      url: "/auth/login",
+      headers: { host: "evil.example", "x-forwarded-proto": "https" },
+    });
+    const location = new URL(String(result.headers.location));
+    expect(location.searchParams.get("redirect_uri")).toBe(
+      `${ORIGIN}/auth/callback`,
+    );
   });
 
   it("fails closed when the OAuth app is not configured", async () => {

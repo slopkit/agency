@@ -59,7 +59,13 @@
       KIT_CONSOLE_OAUTH_CLIENT_SECRET = variables.KIT_CONSOLE_OAUTH_CLIENT_SECRET or "";
       KIT_CONSOLE_SECRET = variables.KIT_CONSOLE_SECRET or "";
       # Public origin, used for the OAuth redirect and the CSRF origin check.
-      RELAY_PUBLIC_ORIGIN = "https://relay.slopkit.dev";
+      # The job sets it: production and a review app each answer on their own
+      # host, and Push evaluates this file with nothing but `variables`, so it
+      # cannot derive the review URL itself.
+      RELAY_PUBLIC_ORIGIN = variables.RELAY_PUBLIC_ORIGIN;
+      # The same image may be served from any review app; the handler trusts a
+      # forwarded host only when it matches this pattern.
+      RELAY_ALLOWED_ORIGINS = "https://kit-relay-rev-*.slopkit.dev";
       # Full SHA so integration can wait for this revision (not an old Ready pod).
       RELAY_GIT_COMMIT = variables.CI_COMMIT_SHA;
     };
