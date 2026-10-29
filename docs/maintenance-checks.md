@@ -4,6 +4,9 @@ Four checks on `main` exist to name a condition instead of leaving it in a log o
 of them can be run from the pre-push loop in `docs/checks.md`; three of them never run on a merge
 request at all.
 
+The first section is the exception in kind: it is not a scheduled job but the deploy guard
+(`.deploy_guard`), and it returns to this page whenever a red `main` needs a name.
+
 | Check | Runs when | Where | What it notices |
 | --- | --- | --- | --- |
 | `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left |
@@ -108,6 +111,19 @@ This is the same rule `docs/checks.md` states for a dependency bump, now enforce
 reviewed. Its companion is the first line `scripts/ci-publish-agents.sh` writes: `publish-agents
 ref=… sha=… mode=dry-run|publish`. A green MR job and a real publish no longer read the same at the
 top of the trace.
+
+## A red `deploy` is exit 127 before it is a missing secret
+
+`.deploy_guard` runs `scripts/assert-required-env.ts` ahead of the ship step, so a missing ref fails
+`deploy` by name. That made a different failure look like the same one: the guard called `node`
+directly, the agentix shell runner has `nix` and no `node` on `PATH`, and the job died with exit 127
+before the guard could print anything. Two main pipelines were red that way with a "missing secret"
+reading. The guard now loads Node 26 the way `.test_node` does — `nix build --no-link
+--print-out-paths --inputs-from . nixpkgs#nodejs_26` into `PATH` — and exits 1 with
+`node not found and nix unavailable` only when neither exists.
+
+Read the trace's exit code before the variable names: exit 127 is a missing interpreter, exit 1 with
+`MISSING <name>` is the missing ref the guard is there to report.
 
 ## The integration test's "did the agent work" probe
 
