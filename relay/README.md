@@ -188,8 +188,20 @@ account can see.
 request without one is allowed only when `Sec-Fetch-Site: same-origin`, i.e. a top-level same-origin
 navigation. Unauthenticated `/api/*` answers 401, and a bad origin answers 403.
 
-Register `https://relay.slopkit.dev/auth/callback` as the OAuth application's redirect URI (the
-deploy sets `RELAY_PUBLIC_ORIGIN=https://relay.slopkit.dev` in `deploy.nix`).
+Register `https://relay.slopkit.dev/auth/callback` as the OAuth application's redirect URI.
+
+**Review apps have their own origin.** Each deploy job names it: the production job sets
+`RELAY_PUBLIC_ORIGIN=https://relay.slopkit.dev`, and `deploy_review` sets
+`https://kit-relay-rev-${CI_COMMIT_REF_SLUG}.slopkit.dev` — the host Push names the preview app, and
+the only host whose cookie the person will be carrying. Push evaluates `deploy.nix` with nothing but
+`variables`, so the origin cannot be derived there. `RELAY_ALLOWED_ORIGINS`
+(`https://kit-relay-rev-*.slopkit.dev`) lets one image serve any preview: the handler trusts a
+forwarded host only when it matches, so a forged `Host` header cannot turn sign-in into an open
+redirect.
+
+A review app therefore needs its own callback line on the GitLab application
+(`https://kit-relay-rev-<branch-slug>.slopkit.dev/auth/callback`); GitLab accepts several redirect
+URIs, one per line. That is the one manual step a preview costs.
 
 **Inbox.** The needs-you band is a pure classifier over `status::*` labels plus runtime session
 state: `status::blocked`, `kit::docs` at ready-for-review, unmerged `status::deploy-approved`, and
@@ -219,7 +231,7 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 | `KIT_TOKEN_OPERATOR` | Operator PAT, forwarded as `GITLAB_TOKEN` on an operator session create (`operatorCreateEnv`) |
 | `KIT_CONSOLE_OAUTH_CLIENT_ID` / `KIT_CONSOLE_OAUTH_CLIENT_SECRET` | GitLab OAuth application the console signs users in with |
 | `KIT_CONSOLE_SECRET` | Seals console sessions' GitLab tokens (AES-256-GCM) and hashes session ids. Unset refuses sign-in |
-| `RELAY_PUBLIC_ORIGIN` | Console origin: OAuth redirect base and the CSRF `Origin` check (`https://relay.slopkit.dev`, set in `deploy.nix`) |
+| `RELAY_PUBLIC_ORIGIN` | Console origin: OAuth redirect base and the CSRF `Origin` check. Set per deploy job: `https://relay.slopkit.dev` in production, the review host in `deploy_review` |
 | `FLUE_DATABASE_URL` | Postgres for the console session table and the silent-wake stream check |
 
 The acceptor must **not** receive model API keys. Per-agent PATs (`KIT_TOKEN_OPERATOR`, `KIT_TOKEN_STEWARD`, …) *are* set here, because the relay forwards the matching one as each session's `GITLAB_TOKEN` at dispatch: the steward via `stewardCreateEnv`, the operator via `operatorCreateEnv`, every other role in the trigger request's session env. Without `KIT_TOKEN_OPERATOR` the operator session has no GitLab credential.
@@ -234,7 +246,8 @@ export RIG_RUNTIME_TOKEN=…
 node --experimental-strip-types relay/server.ts
 ```
 
-The console routes need the OAuth variables above plus `RELAY_PUBLIC_ORIGIN`; without them `/`
+The console routes need the OAuth variables above plus `RELAY_PUBLIC_ORIGIN` and
+`RELAY_ALLOWED_ORIGINS` (the last one is a literal in `deploy.nix`); without them `/`
 still renders, but sign-in fails with the missing names. `GET /health` and `POST /hooks/gitlab` run
 either way.
 
