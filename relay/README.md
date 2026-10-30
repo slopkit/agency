@@ -190,14 +190,21 @@ navigation. Unauthenticated `/api/*` answers 401, and a bad origin answers 403.
 
 Register `https://relay.slopkit.dev/auth/callback` as the OAuth application's redirect URI.
 
-**Review apps have their own origin.** Each deploy job names it: the production job sets
+**Review apps have their own origin.** Each deploy job names it: `deploy` sets
 `RELAY_PUBLIC_ORIGIN=https://relay.slopkit.dev`, and `deploy_review` sets
 `https://kit-relay-rev-${CI_COMMIT_REF_SLUG}.slopkit.dev` — the host Push names the preview app, and
 the only host whose cookie the person will be carrying. Push evaluates `deploy.nix` with nothing but
-`variables`, so the origin cannot be derived there. `RELAY_ALLOWED_ORIGINS`
-(`https://kit-relay-rev-*.slopkit.dev`) lets one image serve any preview: the handler trusts a
-forwarded host only when it matches, so a forged `Host` header cannot turn sign-in into an open
-redirect.
+`variables`, so the origin cannot be derived there; it has to be a job variable. It is also in
+`GUARD_REQUIRED_REFS`, so a missing one reds the guard by name instead of shipping a console that
+signs people in on the wrong host.
+
+`RELAY_ALLOWED_ORIGINS` (`https://kit-relay-rev-*.slopkit.dev`) lets one image serve any preview: the
+handler trusts a forwarded host only when it matches, so a forged `Host` header cannot turn sign-in
+into an open redirect. A host outside the pattern falls back to `RELAY_PUBLIC_ORIGIN`.
+
+Authorize and token exchange must use the **same** origin byte for byte, or GitLab rejects the
+exchange as a mismatched `redirect_uri`. Both read it from `requestOrigin`; change the origin there
+and nowhere else.
 
 A review app therefore needs its own callback line on the GitLab application
 (`https://kit-relay-rev-<branch-slug>.slopkit.dev/auth/callback`); GitLab accepts several redirect
