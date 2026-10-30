@@ -243,6 +243,32 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 
 The acceptor must **not** receive model API keys. Per-agent PATs (`KIT_TOKEN_OPERATOR`, `KIT_TOKEN_STEWARD`, …) *are* set here, because the relay forwards the matching one as each session's `GITLAB_TOKEN` at dispatch: the steward via `stewardCreateEnv`, the operator via `operatorCreateEnv`, every other role in the trigger request's session env. Without `KIT_TOKEN_OPERATOR` the operator session has no GitLab credential.
 
+## Session env
+
+The relay puts a small env on each session it creates, so a session reaches
+this GitLab instance without relying on the shared Rig runtime env.
+
+| Variable | Value | When sent |
+|----------|-------|-----------|
+| `GITLAB_TOKEN` | `KIT_TOKEN_<ROLE>` from the relay env | When that role's PAT is set; otherwise the relay sends no env at all. |
+| `GITLAB_HOST` | `GITLAB_HOST` from the relay env, default `gitlab.techtailors.net` | Always. |
+| `KIT_MEMORY_GROUP` | `KIT_MEMORY_GROUP`, else `CI_PROJECT_NAMESPACE` | When the relay can resolve it. `memory_*` tools target this group's `kit-memory` wiki. |
+
+The steward and guardian daily lanes send the same `GITLAB_HOST` and
+`KIT_MEMORY_GROUP` on create. The guardian also sends `KIT_COMMIT_SHA`, which
+`mr_comment` needs on a run with no MR.
+
+Session resolvers (`toolContextFromEnv`, `memoryConfigFromEnv`, and the relay's
+`resolveCloneFromEnv`) build the API URL from `GITLAB_HOST` first, then
+`CI_API_V4_URL`, then `https://gitlab.techtailors.net/api/v4`. A session that
+inherits `CI_API_V4_URL=https://gitlab.com/api/v4` from the base layer still
+talks to the self-hosted instance.
+
+`layers/agency/default.nix` gives `KIT_MEMORY_GROUP` a default of `slopkit`.
+Because the resolver prefers it over `CI_PROJECT_NAMESPACE`, a session with no
+explicit value reads and writes the `slopkit` group's wiki even when the
+project sits in another group.
+
 ## Local run
 
 ```bash
