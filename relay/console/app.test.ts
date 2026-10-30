@@ -102,6 +102,7 @@ function baseDeps(overrides: Partial<ConsoleDeps> = {}): ConsoleDeps {
     store: createMemorySessionStore(),
     oauth: OAUTH,
     collect: async () => EMPTY_INBOX,
+    collectSpecs: async () => [],
     debugPage: () => "<html>debug</html>",
     stateJson: () => ({ ok: true }),
     runtimeUrl: "https://runtime.example",
@@ -289,6 +290,77 @@ describe("token refresh", () => {
     });
     expect(result.status).toBe(401);
     expect(await deps.store.get(session.id)).toBeNull();
+  });
+});
+
+describe("specs", () => {
+  it("requires a projectId", async () => {
+    const deps = baseDeps();
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/api/specs",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(400);
+  });
+
+  it("returns the list, then one run when a slug is named", async () => {
+    const run = {
+      slug: "operator-agent",
+      title: "Operator: a chat agent",
+      path: ".slopkit/specs/operator-agent/SPEC.md",
+      sourceMrIid: 36,
+      url: "https://gitlab.example/mr/36",
+      epics: [],
+      orphans: [],
+      counts: { merged: 1, active: 2, blocked: 0, total: 3 },
+    };
+    const deps = baseDeps({ collectSpecs: async () => [run] });
+    const session = await seedSession(deps);
+    const cookie = `kit_console=${session.id}`;
+
+    const list = await call(deps, {
+      url: "/api/specs?projectId=8",
+      headers: { cookie },
+    });
+    expect(list.status).toBe(200);
+    expect(JSON.parse(list.body).specs[0]).toMatchObject({
+      slug: "operator-agent",
+      counts: { total: 3 },
+    });
+
+    const one = await call(deps, {
+      url: "/api/specs?projectId=8&slug=operator-agent",
+      headers: { cookie },
+    });
+    expect(one.status).toBe(200);
+    expect(JSON.parse(one.body).spec.slug).toBe("operator-agent");
+  });
+
+  it("answers 404 for a slug it does not have", async () => {
+    const deps = baseDeps({ collectSpecs: async () => [] });
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/api/specs?projectId=8&slug=nope",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(404);
+  });
+
+  it("passes the user's token to the spec collector", async () => {
+    const seen: string[] = [];
+    const deps = baseDeps({
+      collectSpecs: async ({ token }) => {
+        seen.push(token);
+        return [];
+      },
+    });
+    const session = await seedSession(deps);
+    await call(deps, {
+      url: "/api/specs?projectId=8",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(seen).toEqual(["access-1"]);
   });
 });
 

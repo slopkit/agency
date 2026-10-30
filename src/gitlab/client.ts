@@ -469,14 +469,16 @@ export class GitLabClient {
    * per MR, which is the price of the status being worth reading; a single-MR
    * GET recomputes anyway, so the list and the GET now agree.
    */
-  async listOpenMergeRequests(): Promise<GitLabMr[]> {
+  async listOpenMergeRequests(
+    state: "opened" | "all" = "opened",
+  ): Promise<GitLabMr[]> {
     const out: GitLabMr[] = [];
     let page = 1;
     for (;;) {
       const res = await this.fetchFn(
         `${this.config.apiUrl}${
           this.projectPath(
-            `/merge_requests?state=opened&per_page=100&page=${page}` +
+            `/merge_requests?state=${state}&per_page=100&page=${page}` +
               `&with_merge_status_recheck=true`,
           )
         }`,
@@ -516,6 +518,24 @@ export class GitLabClient {
       { error: `list MRs for branch ${branch}` },
     );
     return (data ?? []).map((mr) => ({ ...mr, labels: mr.labels ?? [] }));
+  }
+
+  /** Every MR in any state, for the console's spec tree. */
+  listAllMergeRequests(): Promise<GitLabMr[]> {
+    return this.listOpenMergeRequests("all");
+  }
+
+  /** The project itself: the default branch decides which plans are merged. */
+  async getProject(): Promise<{
+    id: number;
+    path_with_namespace?: string;
+    default_branch?: string;
+  }> {
+    return await this.request<{
+      id: number;
+      path_with_namespace?: string;
+      default_branch?: string;
+    }>("GET", "", { error: "get project" }) ?? { id: Number(this.config.projectId) };
   }
 
   /** Find an MR whose merge commit (or squash) matches this SHA. */

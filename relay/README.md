@@ -171,7 +171,7 @@ The relay serves a signed-in console at `/` and keeps the machine routes public.
 |------|---------|
 | `GET /` | Console (inbox, specs, tasks). Login screen without a session |
 | `/auth/login`, `/auth/callback`, `POST /auth/logout` | GitLab OAuth with PKCE |
-| `GET /api/session`, `/api/inbox`, `/api/projects`, `/api/state` | JSON for the console; 401 without a session |
+| `GET /api/session`, `/api/inbox`, `/api/projects`, `/api/specs`, `/api/state` | JSON for the console; 401 without a session |
 | `GET /debug` | The old dashboard, now signed in like the console: Rig session links, recent events, teed `relay:` logs (in-memory), and the operator start panel |
 | `GET /health` | Probe (`ok` / `ok <commit>`) — Push health checks, public |
 | `POST /hooks/gitlab` | GitLab webhook, public |
@@ -289,6 +289,14 @@ must reach `/hooks/*` without Authelia. The console session is what keeps
 `/api/operator/*` to people who can sign in.
 
 Request bodies over 64 KB are refused with `413` before they are buffered.
+
+**Specs.** `GET /api/specs?projectId=<id>` lists the project's spec runs;
+`&slug=<slug>` returns one with its epics and tasks. The tree comes from plan frontmatter on the
+default branch — `kind`, `parent`, `spec`, and the `mr_iid` that `mr_open_draft` writes — joined to
+every MR in any state for status, so a merged task reads as merged rather than as its last label. A
+plan with no `mr_iid` renders as an unlinked row instead of borrowing a neighbour's status.
+The `/debug` page's state clears when the pod restarts. Paste a Rig API token in the page Settings
+field (browser `localStorage`) before opening session Logs on the runtime.
 
 ## Deploy
 
