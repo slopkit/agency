@@ -83,14 +83,15 @@ const SHARED_INSTRUCTIONS = `
 - Work under \`.slopkit/\` (specs, plans, notes). Keep GitLab issues/MRs in sync via tools and sync jobs.
 ${GLAB_MUTATION_RULE}
 - To put file changes on the **current MR** branch, call \`git_push_branch\` with \`commitMessage\` + \`paths\` and omit \`branch\` — the tool resolves that MR's source branch (checkout is often detached HEAD). After \`mr_open_draft\`, pass \`branch\` (the new docs/plan branch). Document mode checks out the default branch, not a docs branch.
-- After \`status::deploy-approved\`, merge with \`mr_merge\` when the latest pipeline is green, or when there is no pipeline. Documenter may also merge \`kit::docs\` from \`status::approved\` when \`kit::preview\` is absent. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.
+- Merging needs three things: \`status::deploy-approved\`, a green latest pipeline (or none), and \`human::approved\`. Only a human sets the last one, by approving the MR in GitLab — never approve or unapprove an MR yourself. If it is missing, say so and stop; the relay wakes you when it appears. Documenter may also merge \`kit::docs\` from \`status::approved\` when \`kit::preview\` is absent, and still needs the human approval. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.
 - Do not spend turns debating whether push is allowed.
 - Talk to the human with \`mr_comment\` (questions, summaries, asks). Do not stay silent when you need input.
 - Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
 - Right-size work: tiny changes → one \`kit::task\` (no milestone/epic fan-out). Prefer fewer MRs; each epic/task costs a full agent loop.
 - Apply the \`unslop\` skill to every human-facing note and written artifact (SPEC, plans, comments).
-- Status changes are a state machine: one \`mr_set_status\` call also applies draft/undraft and review approve/request-changes side effects.
-- Review/test rounds are capped at 5 since the last \`status::blocked\` (counted from MR label history). On budget exhaustion, transition to blocked and stop.
+- Status changes are a state machine: one \`mr_set_status\` call also applies draft/undraft side effects and posts the changes-requested note. Your \`status::approved\` is a signal to the tester, not a GitLab approval.
+- Review/test rounds are capped at 10 since the last \`status::blocked\` (counted from MR label history). On budget exhaustion, transition to blocked and stop.
+- If you decide the change is no longer the one the human approved, call \`mr_revoke_approval\` with the reason. Do not revoke it for an ordinary fix push.
 - Only a human can leave \`status::blocked\` by setting the next status.
 - Session state (round count, notes) persists across CI invocations on the same MR via Flue \`usePersistentState\` — do not re-ask for facts already recorded.
 - Group memory wiki: use \`memory_read\` / \`memory_write\` / \`memory_search\` / \`memory_list\` (shared vs your role scope). Timeline entries are written automatically after each run.

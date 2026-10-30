@@ -45,7 +45,6 @@
           add: [STATUS.ready],
           remove: [STATUS.draft],
           needNote: false,
-          callApproveApi: false,
         },
         {
           id: "request-changes",
@@ -53,27 +52,17 @@
           add: [],
           remove: [],
           needNote: true,
-          callApproveApi: false,
         },
       ];
     }
     if (status === STATUS.readyForReview) {
       return [
         {
-          id: "approve-review",
-          label: "Approve",
-          add: [STATUS.approved],
-          remove: [STATUS.readyForReview],
-          needNote: false,
-          callApproveApi: true,
-        },
-        {
           id: "request-changes",
           label: "Request changes",
           add: [STATUS.changesRequested],
           remove: [STATUS.readyForReview],
           needNote: true,
-          callApproveApi: false,
         },
       ];
     }
@@ -85,7 +74,6 @@
           add: [STATUS.draft],
           remove: [STATUS.blocked],
           needNote: false,
-          callApproveApi: false,
         },
       ];
     }
@@ -239,14 +227,6 @@
       if (action.remove.length) body.remove_labels = action.remove.join(",");
       if (body.add_labels || body.remove_labels) {
         return api(mrPath, { method: "PUT", body: body });
-      }
-    }).then(function () {
-      if (action.callApproveApi) {
-        return api(mrPath + "/approve", { method: "POST", body: {} }).catch(
-          function () {
-            return null;
-          },
-        );
       }
     });
   }

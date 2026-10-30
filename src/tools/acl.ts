@@ -23,10 +23,21 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
     "mr.setStatus",
     "git.pushBranch",
     "mr.merge",
+    "mr.revokeApproval",
     ...MEMORY_TOOLS,
   ],
-  reviewer: ["mr.comment", "mr.setStatus", ...MEMORY_TOOLS],
-  tester: ["mr.comment", "mr.setStatus", ...MEMORY_TOOLS],
+  reviewer: [
+    "mr.comment",
+    "mr.setStatus",
+    "mr.revokeApproval",
+    ...MEMORY_TOOLS,
+  ],
+  tester: [
+    "mr.comment",
+    "mr.setStatus",
+    "mr.revokeApproval",
+    ...MEMORY_TOOLS,
+  ],
   documenter: [
     "mr.comment",
     "mr.setStatus",

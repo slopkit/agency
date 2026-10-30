@@ -3,17 +3,23 @@ import { STATUS } from "./labels.ts";
 import {
   canTransition,
   sideEffectsFor,
+  STATUS_TRANSITIONS,
   transitionsForRole,
   transitionsFrom,
 } from "./status-machine.ts";
 
 describe("status machine", () => {
-  it("allows reviewer ready-for-review → approved with gitlab_approve", () => {
+  it("allows reviewer ready-for-review → approved without touching GitLab approval", () => {
     expect(canTransition("reviewer", STATUS.readyForReview, STATUS.approved))
       .toBe(true);
-    expect(sideEffectsFor(STATUS.readyForReview, STATUS.approved)).toContain(
-      "gitlab_approve",
-    );
+    // Only a human approves in GitLab; the reviewer's approval is a signal.
+    expect(sideEffectsFor(STATUS.readyForReview, STATUS.approved)).toEqual([]);
+  });
+
+  it("no transition approves the MR on GitLab", () => {
+    for (const transition of STATUS_TRANSITIONS) {
+      expect(transition.sideEffects).not.toContain("gitlab_approve");
+    }
   });
 
   it("denies tester → approved", () => {
@@ -81,7 +87,7 @@ describe("status machine", () => {
     expect(canTransition("tester", STATUS.deployApproved, STATUS.changesRequested))
       .toBe(false);
     expect(sideEffectsFor(STATUS.deployApproved, STATUS.changesRequested)).toContain(
-      "gitlab_request_changes",
+      "note_changes_requested",
     );
   });
 });

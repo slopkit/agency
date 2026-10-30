@@ -41,7 +41,9 @@ Optional: deploy `relay/` to forward GitLab webhooks into `kit:sync-webhook`.
 ## Agents
 
 Scaffolder → Planner → Developer → Reviewer → Tester → Documenter. Status is a state machine;
-`mr_set_status` applies labels plus draft/review side effects. See `AGENTS.md`.
+`mr_set_status` applies labels plus draft side effects. A merge needs `status::deploy-approved`, a
+green pipeline, and `human::approved` — a human's Approve in GitLab, mirrored into a label, because
+no agent may approve. See `AGENTS.md`.
 
 Two roles are outside that MR chain and are never resolved from a label: the **steward**
 (`@kit-steward`, daily maintenance review) and the **operator** (`@kit-operator`, a chat session

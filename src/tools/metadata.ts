@@ -16,8 +16,16 @@ export const OPEN_DRAFT_DESCRIPTION =
 export const PUSH_BRANCH_DESCRIPTION =
   "Commit local file changes and push them to this MR's source branch via the GitLab commits API (no raw git credentials). Omit `branch` to resolve the MR source branch automatically. After `mr_open_draft`, pass `branch` (the docs/plan branch) — detached HEAD in document mode is the default branch, not the docs branch. Do not shell out to discover the branch.";
 
+export const REVOKE_APPROVAL_DESCRIPTION =
+  "Revoke `human::approved` after deciding the change is no longer the one the human approved " +
+  "(a substantially different design, a rewritten plan, a scope change). Removes the label, " +
+  "unapproves the MR so GitLab re-requests review, and posts the reason you give. " +
+  "Do not call it for ordinary fix pushes: approval survives those by design, and re-asking " +
+  "a human for a decision they already made is the cost this gate exists to avoid.";
+
 export const MERGE_DESCRIPTION =
-  "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline. " +
+  "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline, " +
+  "and only when the human has approved it (`human::approved`) — approving an MR is the human's act, not yours. " +
   "Documenter may also merge kit::docs from status::approved when kit::preview is absent. " +
   "Guardian may also merge its own kit::spec (pass mrIid when the session has no MR context); a spec is documentation-only so its merge is not gated on the project pipeline. " +
   "If the pipeline failed, fix CI, push, and call again. " +

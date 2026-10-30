@@ -1,4 +1,3 @@
-import { errorMessage } from "../errors.ts";
 import { gitlabHeaders, gitlabRequest } from "./http.ts";
 import type { LabelEvent } from "./mr-history.ts";
 
@@ -578,31 +577,40 @@ export class GitLabClient {
     ) as GitLabMr;
   }
 
-  async approveMergeRequest(mrIid: number): Promise<void> {
-    try {
-      // 401 often means approvals are not configured; 404 means no endpoint.
-      await this.request("POST", `/merge_requests/${mrIid}/approve`, {
-        body: {},
-        allowStatus: [401, 404],
-        parse: "none",
-        error: `approve !${mrIid}`,
-      });
-    } catch (error) {
-      console.warn(errorMessage(error));
-    }
+  /**
+   * Read the MR's approvals. `approved_by` is the only place a human's vote
+   * lives; GitLab has no approval *rules* on this instance, so this is a plain
+   * read with no 401/404 tolerance — a broken read must fail loudly rather than
+   * report "not approved".
+   */
+  async getMergeRequestApprovals(
+    mrIid: number,
+  ): Promise<{ approved: boolean; approvedBy: string[] }> {
+    const data = await this.request<{
+      approved?: boolean;
+      approved_by?: Array<{ user?: { username?: string } }>;
+    }>("GET", `/merge_requests/${mrIid}/approvals`, {
+      error: `read approvals for !${mrIid}`,
+    });
+    return {
+      approved: data?.approved === true,
+      approvedBy: (data?.approved_by ?? [])
+        .map((entry) => entry.user?.username ?? "")
+        .filter(Boolean),
+    };
   }
 
+  /**
+   * Remove the MR's approval. Only `mr_revoke_approval` calls this: it is how
+   * an agent hands the MR back to review after deciding the change is no longer
+   * the one the human approved.
+   */
   async unapproveMergeRequest(mrIid: number): Promise<void> {
-    try {
-      await this.request("POST", `/merge_requests/${mrIid}/unapprove`, {
-        body: {},
-        allowStatus: [401, 404],
-        parse: "none",
-        error: `unapprove !${mrIid}`,
-      });
-    } catch (error) {
-      console.warn(errorMessage(error));
-    }
+    await this.request("POST", `/merge_requests/${mrIid}/unapprove`, {
+      body: {},
+      parse: "none",
+      error: `unapprove !${mrIid}`,
+    });
   }
 
   async listProjectHooks(): Promise<Array<{ id: number; url: string }>> {

@@ -54,12 +54,10 @@ describe("humanActions", () => {
     expect(ids).toContain("request-changes");
   });
 
-  it("exposes review approve on ready-for-review", () => {
-    const approve = humanActions(STATUS.readyForReview).find(
-      (a) => a.id === "approve-review",
-    );
-    expect(approve?.callApproveApi).toBe(true);
-    expect(approve?.add).toContain(STATUS.approved);
+  it("leaves approving to GitLab, not to an overlay button", () => {
+    const ids = humanActions(STATUS.readyForReview).map((a) => a.id);
+    expect(ids).not.toContain("approve-review");
+    expect(ids).toContain("request-changes");
   });
 
   it("only unblocks from blocked", () => {

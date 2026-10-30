@@ -116,6 +116,19 @@ describe("humanLabelChangeAfter", () => {
       .toBe("2026-01-03T08:00:00Z");
     expect(humanLabelChangeAfter(events, "2026-01-03T09:00:00Z")).toBeNull();
   });
+
+  it("counts a human approval as a label change worth a wake", () => {
+    // Without this the merge gate is invisible to the latch: the developer
+    // would be skipped at the one event it exists for.
+    expect(humanLabelChangeAfter([
+      {
+        action: "add",
+        label: "human::approved",
+        createdAt: "2026-01-04T10:00:00Z",
+        user: { username: "alice" },
+      },
+    ], "2026-01-04T09:00:00Z")?.label).toBe("human::approved");
+  });
 });
 
 describe("decidePreflight", () => {

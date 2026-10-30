@@ -8,8 +8,7 @@ import {
 export type StatusSideEffect =
   | "ensure_draft"
   | "undraft"
-  | "gitlab_request_changes"
-  | "gitlab_approve"
+  | "note_changes_requested"
   | "post_block_summary";
 
 export type StatusTransition = {
@@ -63,13 +62,15 @@ const baseTransitions: StatusTransition[] = [
     from: STATUS.readyForReview,
     to: STATUS.changesRequested,
     roles: ["reviewer"],
-    sideEffects: ["gitlab_request_changes"],
+    sideEffects: ["note_changes_requested"],
   },
   {
     from: STATUS.readyForReview,
     to: STATUS.approved,
+    // The reviewer's `approved` is a signal to the tester, not a GitLab
+    // approval: only a human approves in GitLab, and only that gates a merge.
     roles: ["reviewer"],
-    sideEffects: ["gitlab_approve"],
+    sideEffects: [],
   },
   {
     from: STATUS.changesRequested,
@@ -111,7 +112,7 @@ const baseTransitions: StatusTransition[] = [
     from: STATUS.deployApproved,
     to: STATUS.changesRequested,
     roles: ["guardian"],
-    sideEffects: ["gitlab_request_changes"],
+    sideEffects: ["note_changes_requested"],
   },
 ];
 

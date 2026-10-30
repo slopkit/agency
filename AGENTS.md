@@ -140,7 +140,18 @@ than posting — only a stream that exists and stayed empty counts as silent.
 `kit::epic` merge → scaffolder `epic-split` (tasks for that epic). Then planners/developers on the
 task MRs. Other default-branch merges wipe implementation sessions and start the documenter.
 
-Status is a **state machine**. Agents call **`mr_set_status` only** (role-scoped). That one call also undrafts / GitLab-approves / requests-changes as side effects. Do not use raw `glab` for mutations.
+Status is a **state machine**. Agents call **`mr_set_status` only** (role-scoped). That one call also undrafts and posts the changes-requested note as side effects. Do not use raw `glab` for mutations.
+
+**Only a human merges.** `mr_merge` requires `status::deploy-approved`, a green latest pipeline (or
+none), no conflicts, and `human::approved`. The reviewer's `status::approved` is a signal to the
+tester; no agent approves an MR in GitLab. GitLab's own Approve button writes the approval, and the
+relay mirrors it into `human::approved` — the label is the durable record (a push that resets
+GitLab's checkmark does not remove it), and the relay refuses to mirror an approval whose approver is
+`kit-*`. Approval is sticky by design: a fix push is not a new decision. An agent that decides the
+change is no longer the approved one calls `mr_revoke_approval` with a reason, which removes the
+label and re-requests review by unapproving. Agents are woken on the events that unblock a merge:
+`deploy-approved`, a human approval, a green pipeline, and any red pipeline (with a cap of three
+consecutive failures before the developer is told to block).
 
 **Round budget:** max 10 review/test cycle label events since the last `status::blocked` (from MR
 history API). `ROUND_STATUSES` in `src/gitlab/status-machine.ts` is the single list: the same set is
@@ -186,7 +197,7 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 - Kit-relay `GET /` is an ephemeral dashboard (sessions → Rig links, recent events, teed `relay:` logs); `GET /health` stays plain text for probes; state clears on pod restart.
 - Flue session/state persists in Postgres (db-operator / kubenix `slopkit-agency`); discworld reaches it via system `kubectl-postgres-tunnel` on `127.0.0.1:5432`; in-cluster Rig must use the cluster Postgres service (do not point it at the tunnel URL); do not expose Postgres on the LAN. The group `FLUE_DATABASE_URL` is the discworld tunnel, so every in-cluster consumer composes its own DSN in `deploy.nix` from `FLUE_PG_USER`/`FLUE_PG_PASSWORD`/`FLUE_PG_DATABASE` (rig and the relay both do) — a pod that inherits the group value dials itself and gets `ECONNREFUSED`
 - The acceptor runs preflight before create/prompt: skip when this role already posted a `kit-*` note unless a human changed `status::*`/`kit::*` labels or commented since, or another agent advanced status to a state that maps back to this role (tester `deploy-approved` → developer merge; reviewer `changes-requested`). Do not scan `kit:agent:*` CI jobs. Prompts include MR discussions (threads + DiffNotes with path:line, up to 50 user notes), commits, and labels. Split / epic-split ignore the refine-success latch and reuse the scaffolder session (checkout default branch; no wipe). Prompt a failed/stopped session before recreating. After create, if the session stays `creating` then fails (Flue service ready timeout), recreate once in the background so the GitLab webhook is not blocked.
-- Spec→epic→task is staged on merge webhooks (worker modes `split` / `epic-split`), not a default-branch CI split job; tools `spec_split_to_plans` + `mr_open_draft` write plans and open draft MRs; all agents use real `mr_comment` (notes append a Rig session footer); after tester `status::deploy-approved`, developer merges with `mr_merge` (undrafts if needed) when the latest pipeline is success or there is no pipeline
+- Spec→epic→task is staged on merge webhooks (worker modes `split` / `epic-split`), not a default-branch CI split job; tools `spec_split_to_plans` + `mr_open_draft` write plans and open draft MRs; all agents use real `mr_comment` (notes append a Rig session footer); after tester `status::deploy-approved`, developer merges with `mr_merge` (undrafts if needed) when the latest pipeline is success or there is no pipeline **and** `human::approved` is present
 - CLIs run under Node `--experimental-strip-types` (strip-only): no constructor parameter properties; oxlint `typescript/parameter-properties` enforces this (`npm run lint`, type-aware via `oxlint-tsgolint`). Typecheck is `oxlint --type-check` (`.oxlintrc.json` holds the lint config)
 - Human MR **comments** and **label/status** updates do not create agent MR pipelines; child projects need the webhook acceptor (`relay/`) + `KIT_WEBHOOK_URL` (`ensure-webhook` in project setup or on first relay contact, including `push_events`); the acceptor creates or prompts Rig sessions for notes, kit/status updates, and spec/epic merges, upserts existing issues/MRs on push, and starts Documenter on direct default-branch pushes (session `agency-{projectId}-push-documenter`; skip merge-induced pushes; commit comment when there is no source MR); `kit:sync-webhook` is for issue → filesystem sync only
 - `gitlab-overlay/` merges custom CE view partials onto `app/views` (ConfigMap/Helm init, or `scripts/kit-overlay-live.sh` for live pods): Design approval in `shared/issuable/sidebar_weight`, Agents transcripts in MR reports tab/pane slots

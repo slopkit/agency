@@ -7,6 +7,7 @@ import {
   createMergeTool,
   createOpenDraftTool,
   createPushBranchTool,
+  createRevokeApprovalTool,
   createSplitToPlansTool,
 } from "./gitlab-actions.ts";
 import { createSetStatusTool } from "./set-status.ts";
@@ -39,6 +40,9 @@ export function createToolsForRole(role: KitRole, ctx: ToolContext) {
   }
   if (isToolAllowed(role, "mr.merge") && isAgentRole(role)) {
     tools.push(createMergeTool(bound));
+  }
+  if (isToolAllowed(role, "mr.revokeApproval")) {
+    tools.push(createRevokeApprovalTool(bound));
   }
   if (isToolAllowed(role, "session.transcripts")) {
     tools.push(createSessionTranscriptsTool(bound));

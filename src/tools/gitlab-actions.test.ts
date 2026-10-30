@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolStep } from "@flue/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { KIT, STATUS } from "../gitlab/labels.ts";
+import { HUMAN, KIT, STATUS } from "../gitlab/labels.ts";
 import {
   createCommentTool,
   createMergeTool,
@@ -303,7 +303,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved],
+      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -321,7 +321,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved],
+      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -329,6 +329,21 @@ describe("mr_merge", () => {
     expect(result.output.merged).toBe(false);
     expect(result.output.reason).toBe("pipeline_not_green");
     expect(result.output.pipelineStatus).toBe("failed");
+    expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the human has not approved, even deploy-approved and green", async () => {
+    const gitlab = mergeGitlab();
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("not_human_approved");
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 
@@ -360,7 +375,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved],
+      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -376,7 +391,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved],
+      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -401,7 +416,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved],
+      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -428,7 +443,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved],
+      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -454,7 +469,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "documenter",
       gitlab,
-      getCurrentLabels: async () => [KIT.docs, STATUS.approved],
+      getCurrentLabels: async () => [KIT.docs, STATUS.approved, HUMAN.approved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -483,7 +498,12 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "documenter",
       gitlab,
-      getCurrentLabels: async () => [KIT.docs, KIT.preview, STATUS.deployApproved],
+      getCurrentLabels: async () => [
+        KIT.docs,
+        KIT.preview,
+        STATUS.deployApproved,
+        HUMAN.approved,
+      ],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;

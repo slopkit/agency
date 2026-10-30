@@ -6,6 +6,7 @@
  */
 import { defineTool } from "@flue/runtime";
 import * as v from "valibot";
+import { revokeApproval } from "./core/approval.ts";
 import {
   comment,
   merge,
@@ -21,6 +22,7 @@ import {
   OPEN_DRAFT_KINDS,
   PLAN_ITEM_KINDS,
   PUSH_BRANCH_DESCRIPTION,
+  REVOKE_APPROVAL_DESCRIPTION,
   SPLIT_TO_PLANS_DESCRIPTION,
 } from "./metadata.ts";
 
@@ -155,6 +157,20 @@ export function createMergeTool(ctx: ToolContext) {
           data.mrIid !== undefined ? { mrIid: data.mrIid } : {},
           step,
         ),
+      };
+    },
+  });
+}
+
+export function createRevokeApprovalTool(ctx: ToolContext) {
+  return defineTool({
+    name: "mr_revoke_approval",
+    description: REVOKE_APPROVAL_DESCRIPTION,
+    input: v.object({ reason: v.string() }),
+    durable: true,
+    async run({ data, step }) {
+      return {
+        output: await revokeApproval(ctx, { reason: data.reason }, step),
       };
     },
   });

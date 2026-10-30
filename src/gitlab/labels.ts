@@ -12,6 +12,17 @@ export const STATUS = {
 
 export type MrStatus = (typeof STATUS)[keyof typeof STATUS];
 
+/**
+ * What the human says, not what an agent says. No role's ACL can write these;
+ * the one agent-adjacent writer is the relay mirroring a native GitLab approval
+ * (`approved` webhook → `human::approved`), which is a recording, not a vote.
+ */
+export const HUMAN = {
+  approved: "human::approved",
+} as const;
+
+export type HumanLabel = (typeof HUMAN)[keyof typeof HUMAN];
+
 export const KIT = {
   spec: "kit::spec",
   epic: "kit::epic",
@@ -45,6 +56,11 @@ export const LABEL_CATALOG: readonly LabelDefinition[] = [
   { name: KIT.docs, color: "#5BC0DE", description: "Documentation work item" },
   { name: KIT.preview, color: "#E67E22", description: "Has a preview environment" },
   { name: KIT.protector, color: "#6F42C1", description: "Protector refactor-only change" },
+  {
+    name: HUMAN.approved,
+    color: "#0B6E4F",
+    description: "A human approved this MR — the only merge gate",
+  },
   { name: STATUS.draft, color: "#A8A8A8", description: "Draft — not started" },
   { name: STATUS.ready, color: "#1D76DB", description: "Ready to start" },
   { name: STATUS.inProgress, color: "#FBCA04", description: "An agent is working on it" },

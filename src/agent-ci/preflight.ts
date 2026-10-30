@@ -109,9 +109,17 @@ export function isBotUser(
   return BOT_USERNAME.test(name);
 }
 
-/** Label changes that mean a human wants another agent pass. */
+/**
+ * Label changes that mean a human wants another agent pass.
+ *
+ * `human::*` is here because it is the merge gate: approving an MR writes one,
+ * and a wake that ignored it would leave the developer asleep at the only
+ * moment it is needed.
+ */
 export function isAgentRelevantLabel(label: string): boolean {
-  return label.startsWith("status::") || label.startsWith("kit::");
+  return label.startsWith("status::") ||
+    label.startsWith("kit::") ||
+    label.startsWith("human::");
 }
 
 /** Latest non-system note from this role's kit-* identity. */

@@ -14,7 +14,7 @@ import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { buildDocumentModeMessage } from "../src/relay/document-message.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
-import { KIT } from "../src/gitlab/labels.ts";
+import { HUMAN, KIT, STATUS } from "../src/gitlab/labels.ts";
 import { gitlabApiUrl, gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
@@ -24,6 +24,13 @@ import {
 } from "../src/relay/subscription.ts";
 import { createSubscriptionStore } from "../src/subscriptions/store.ts";
 import type { Subscription } from "../src/subscriptions/types.ts";
+import {
+  ciWakeMessage,
+  decidePipelineWake,
+  leadingFailures,
+  pipelineMrIid,
+  pipelineStatus,
+} from "../src/relay/pipeline-wake.ts";
 import { runPushSync } from "../src/sync/run-push.ts";
 import {
   dispatchAgentWork,
@@ -126,6 +133,32 @@ export type RelayDeps = {
   readSubscriptions?: (opts: {
     projectId: string;
   }) => Promise<Subscription[]>;
+  /** Read an MR's global id, labels and state; tests replace it. */
+  readMr?: (opts: {
+    projectId: string;
+    mrIid: number;
+    token: string;
+  }) => Promise<{ id: number; labels: string[]; state: string } | null>;
+  /** Read `approved_by` usernames; tests replace it. */
+  readApprovals?: (opts: {
+    projectId: string;
+    mrIid: number;
+    token: string;
+  }) => Promise<string[]>;
+  /** Add or remove the `human::approved` mirror; tests replace it. */
+  setHumanApproval?: (opts: {
+    projectId: string;
+    mrIid: number;
+    labels: string[];
+    approved: boolean;
+    token: string;
+  }) => Promise<void>;
+  /** The MR's pipelines, newest first; tests replace it. */
+  readMrPipelines?: (opts: {
+    projectId: string;
+    mrIid: number;
+    token: string;
+  }) => Promise<Array<{ status: string }>>;
   /**
    * Prompt the operator's conversation session. Resolves `false` when the
    * session does not exist, so the relay only logs the skip.
@@ -758,6 +791,68 @@ async function defaultPostRelayNote(
   await gitlab.createMrNote(opts.mrIid, opts.body);
 }
 
+/**
+ * MRs whose CI-failure cap wake was already delivered. Module-lifetime, like
+ * the silent-wake keys: one process, one relay pod, reset on restart.
+ */
+const ciCapNotified = new Set<string>();
+
+function ciCapKey(projectId: string, mrIid: number): string {
+  return `${projectId}:${mrIid}`;
+}
+
+function gitlabForProject(projectId: string, token: string) {
+  return createGitLabClient({
+    apiUrl: gitlabApiUrl(),
+    projectId,
+    token,
+  });
+}
+
+async function defaultReadMr(opts: {
+  projectId: string;
+  mrIid: number;
+  token: string;
+}): Promise<{ id: number; labels: string[]; state: string } | null> {
+  const mr = await gitlabForProject(opts.projectId, opts.token)
+    .getMergeRequest(opts.mrIid);
+  return { id: mr.id, labels: mr.labels, state: mr.state };
+}
+
+async function defaultReadApprovals(opts: {
+  projectId: string;
+  mrIid: number;
+  token: string;
+}): Promise<string[]> {
+  const approvals = await gitlabForProject(opts.projectId, opts.token)
+    .getMergeRequestApprovals(opts.mrIid);
+  return approvals.approvedBy;
+}
+
+async function defaultSetHumanApproval(opts: {
+  projectId: string;
+  mrIid: number;
+  labels: string[];
+  approved: boolean;
+  token: string;
+}): Promise<void> {
+  const without = opts.labels.filter((label) => label !== HUMAN.approved);
+  const next = opts.approved ? [...without, HUMAN.approved] : without;
+  await gitlabForProject(opts.projectId, opts.token).updateMergeRequest(
+    opts.mrIid,
+    { labels: next.join(",") },
+  );
+}
+
+async function defaultReadMrPipelines(opts: {
+  projectId: string;
+  mrIid: number;
+  token: string;
+}): Promise<Array<{ status: string }>> {
+  return await gitlabForProject(opts.projectId, opts.token)
+    .listMergeRequestPipelines(opts.mrIid);
+}
+
 async function defaultPreflight(
   work: AgentWork,
   env: NodeJS.ProcessEnv,
@@ -1172,8 +1267,9 @@ export function createRelayHandler(
             `relay: subscription dispatch failed project=${projectId}: ${message}`,
           );
         }
-        if (kind === "pipeline") return;
-        // merge_request: fall through to the agent branch with the extra line.
+        // A pipeline falls through too: the operator prompt above is one
+        // consumer of the event, and the CI wake below is the other. It used to
+        // return here, so a red MR pipeline reached nobody.
       }
 
       // --- Issue sync: still create a project pipeline ---
@@ -1250,6 +1346,14 @@ export function createRelayHandler(
           dispatchDeps,
           fetchPrevNote,
           markColdStart,
+          ...(deps.readMr ? { readMr: deps.readMr } : {}),
+          ...(deps.readApprovals ? { readApprovals: deps.readApprovals } : {}),
+          ...(deps.setHumanApproval
+            ? { setHumanApproval: deps.setHumanApproval }
+            : {}),
+          ...(deps.readMrPipelines
+            ? { readMrPipelines: deps.readMrPipelines }
+            : {}),
           subscriptionLine,
         });
         if (!handled) {
@@ -1297,6 +1401,10 @@ async function handleAgentWebhook(
     dispatchDeps: DispatchDeps | null;
     fetchPrevNote: FetchPreviousNoteAuthorFn;
     markColdStart: MarkColdStartHintFn;
+    readMr?: RelayDeps["readMr"];
+    readApprovals?: RelayDeps["readApprovals"];
+    setHumanApproval?: RelayDeps["setHumanApproval"];
+    readMrPipelines?: RelayDeps["readMrPipelines"];
     /**
      * Set when a stored subscription matched this event, so the operator does
      * not get a second session for its own MR. Prepended to the MR dispatch
@@ -1400,6 +1508,52 @@ async function handleAgentWebhook(
       n += 1;
     }
     return { dispatched: n };
+  }
+
+  if (kind === "pipeline") {
+    const mrIid = pipelineMrIid(event);
+    const status = pipelineStatus(event);
+    if (!mrIid || !status) return null;
+    if (!ctx.apiToken) return null;
+    if (!ctx.dispatchDeps) return missingRuntime();
+    const readMr = ctx.readMr ?? defaultReadMr;
+    const readPipelines = ctx.readMrPipelines ?? defaultReadMrPipelines;
+    const mr = await readMr({
+      projectId: ctx.projectId,
+      mrIid,
+      token: ctx.apiToken,
+    });
+    if (!mr) return null;
+    const pipelines = await readPipelines({
+      projectId: ctx.projectId,
+      mrIid,
+      token: ctx.apiToken,
+    }).catch(() => []);
+    const decision = decidePipelineWake({
+      pipelineStatus: status,
+      labels: mr.labels,
+      mrState: mr.state,
+      consecutiveFailures: leadingFailures(pipelines),
+      capAlreadyNotified: ciCapNotified.has(ciCapKey(ctx.projectId, mrIid)),
+    });
+    console.log(
+      `relay: pipeline project=${ctx.projectId} mr=!${mrIid} status=${status} ` +
+        `wake=${decision.wake} reason=${decision.reason}`,
+    );
+    if (!decision.wake) return { dispatched: 0 };
+    if (decision.reason === "ci_failed_cap") {
+      ciCapNotified.add(ciCapKey(ctx.projectId, mrIid));
+    }
+    await run({
+      projectId: ctx.projectId,
+      mrIid,
+      mrId: mr.id,
+      role: decision.role,
+      mode: "agent",
+      message: ciWakeMessage(decision, mrIid),
+      reason: decision.reason,
+    });
+    return { dispatched: 1 };
   }
 
   if (kind === "merge_request") {
@@ -1600,6 +1754,70 @@ async function handleAgentWebhook(
         n += 1;
       }
       return { dispatched: n };
+    }
+
+    if (action === "approved" || action === "unapproved") {
+      // The human gate. GitLab's approval is the only vote that counts, so the
+      // relay mirrors it into `human::approved` — a durable label that a push
+      // cannot clear — and refuses to mirror an approval cast by a kit bot.
+      const actor = (event.user as { username?: string } | undefined)?.username;
+      const approved = action === "approved";
+      if (!actor || isBotUsername(actor)) {
+        console.log(
+          `relay: approval ignored (actor=${actor ?? "?"} is a bot) ` +
+            `project=${ctx.projectId} mr=!${mrIid}`,
+        );
+        return { dispatched: 0 };
+      }
+      if (!ctx.apiToken) return null;
+      const readApprovals = ctx.readApprovals ?? defaultReadApprovals;
+      const setHumanApproval = ctx.setHumanApproval ?? defaultSetHumanApproval;
+      const approvedBy = await readApprovals({
+        projectId: ctx.projectId,
+        mrIid,
+        token: ctx.apiToken,
+      }).catch(() => [] as string[]);
+      if (approved && !approvedBy.some((name) => !isBotUsername(name))) {
+        console.log(
+          `relay: approval ignored (approved_by has no human) ` +
+            `project=${ctx.projectId} mr=!${mrIid}`,
+        );
+        return { dispatched: 0 };
+      }
+      await setHumanApproval({
+        projectId: ctx.projectId,
+        mrIid,
+        labels,
+        approved,
+        token: ctx.apiToken,
+      });
+      console.log(
+        `relay: approval mirrored approved=${approved} actor=${actor} ` +
+          `project=${ctx.projectId} mr=!${mrIid}`,
+      );
+      if (!approved || !ctx.dispatchDeps) return { dispatched: 0 };
+      if (!labels.includes(STATUS.deployApproved)) {
+        // Approving early is allowed; the deploy-approved wake carries the merge.
+        console.log(
+          `relay: approval recorded, waiting for deploy-approved ` +
+            `project=${ctx.projectId} mr=!${mrIid}`,
+        );
+        return { dispatched: 0 };
+      }
+      await run({
+        projectId: ctx.projectId,
+        mrIid,
+        mrId,
+        role: "developer",
+        mode: "agent",
+        message: [
+          `MR !${mrIid} was approved by ${actor} and is deploy-approved.`,
+          "Call `mr_merge` now if the latest pipeline is green.",
+          "If the pipeline is still running, stop: you will be woken when it finishes.",
+        ].join(" "),
+        reason: "human_approved",
+      });
+      return { dispatched: 1 };
     }
 
     return null;

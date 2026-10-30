@@ -2410,3 +2410,177 @@ describe("createRelayHandler — body limits", () => {
     expect(res.created).toEqual([]);
   });
 });
+
+describe("createRelayHandler — the human approval gate", () => {
+  const project = {
+    id: 42,
+    path_with_namespace: "group/project",
+    default_branch: "main",
+  };
+
+  function approvalEvent(action: string, actor: string, labels: string[]) {
+    return {
+      object_kind: "merge_request",
+      user: { username: actor },
+      project,
+      object_attributes: {
+        action,
+        id: 7,
+        iid: 12,
+        labels: labels.map((title) => ({ title })),
+      },
+    };
+  }
+
+  function approvalDeps(approvedBy: string[]) {
+    const mirrored: Array<{ approved: boolean; labels: string[] }> = [];
+    return {
+      mirrored,
+      deps: {
+        readApprovals: async () => approvedBy,
+        setHumanApproval: async (opts: {
+          approved: boolean;
+          labels: string[];
+        }) => {
+          mirrored.push({ approved: opts.approved, labels: opts.labels });
+        },
+      } satisfies RelayDeps,
+    };
+  }
+
+  it("mirrors a human approval and wakes the developer once mergeable", async () => {
+    const { deps, mirrored } = approvalDeps(["wito"]);
+    const { status, triggered } = await postHook(
+      approvalEvent("approved", "wito", [
+        "kit::task",
+        "status::deploy-approved",
+      ]),
+      deps,
+    );
+    expect(status).toBe(204);
+    expect(mirrored).toEqual([
+      {
+        approved: true,
+        labels: ["kit::task", "status::deploy-approved"],
+      },
+    ]);
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-12-developer");
+    expect(String(triggered[0]?.payload.message)).toContain("approved by wito");
+  });
+
+  it("records an early approval without waking anyone", async () => {
+    const { deps, mirrored } = approvalDeps(["wito"]);
+    const { triggered } = await postHook(
+      approvalEvent("approved", "wito", ["kit::task", "status::ready-for-review"]),
+      deps,
+    );
+    expect(mirrored).toHaveLength(1);
+    expect(triggered).toEqual([]);
+  });
+
+  it("refuses to mirror an approval cast by a kit bot", async () => {
+    const { deps, mirrored } = approvalDeps(["kit-reviewer"]);
+    const { triggered } = await postHook(
+      approvalEvent("approved", "kit-reviewer", [
+        "kit::task",
+        "status::deploy-approved",
+      ]),
+      deps,
+    );
+    expect(mirrored).toEqual([]);
+    expect(triggered).toEqual([]);
+  });
+
+  it("removes the mirror on a human unapprove, and wakes nobody", async () => {
+    const { deps, mirrored } = approvalDeps(["wito"]);
+    const { triggered } = await postHook(
+      approvalEvent("unapproved", "wito", [
+        "kit::task",
+        "status::deploy-approved",
+        "human::approved",
+      ]),
+      deps,
+    );
+    expect(mirrored).toEqual([
+      {
+        approved: false,
+        labels: ["kit::task", "status::deploy-approved", "human::approved"],
+      },
+    ]);
+    expect(triggered).toEqual([]);
+  });
+});
+
+describe("createRelayHandler — pipeline wakes", () => {
+  const project = {
+    id: 42,
+    path_with_namespace: "group/project",
+    default_branch: "main",
+  };
+
+  function pipelineEvent(status: string) {
+    return {
+      object_kind: "pipeline",
+      project,
+      ref: "refs/merge-requests/12/head",
+      object_attributes: { id: 900, status },
+    };
+  }
+
+  function pipelineDeps(
+    labels: string[],
+    pipelines: Array<{ status: string }>,
+  ): RelayDeps {
+    return {
+      readMr: async () => ({ id: 7712, labels, state: "opened" }),
+      readMrPipelines: async () => pipelines,
+    };
+  }
+
+  it("wakes the developer to merge when green, approved and deploy-approved", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("success"),
+      pipelineDeps(
+        ["kit::task", "status::deploy-approved", "human::approved"],
+        [{ status: "success" }],
+      ),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-12-developer");
+    expect(String(triggered[0]?.payload.message)).toContain("is green");
+  });
+
+  it("does not wake on green without a human approval", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("success"),
+      pipelineDeps(["kit::task", "status::deploy-approved"], [
+        { status: "success" },
+      ]),
+    );
+    expect(triggered).toEqual([]);
+  });
+
+  it("wakes the developer on a failure", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(["kit::task", "status::in-progress"], [{ status: "failed" }]),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(String(triggered[0]?.payload.message)).toContain("pipeline failed");
+  });
+
+  it("stops the fix loop at the consecutive-failure cap", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(["kit::task", "status::in-progress"], [
+        { status: "failed" },
+        { status: "failed" },
+        { status: "failed" },
+      ]),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(String(triggered[0]?.payload.message)).toContain("status::blocked");
+    expect(String(triggered[0]?.payload.message)).not.toContain("Fix it");
+  });
+});

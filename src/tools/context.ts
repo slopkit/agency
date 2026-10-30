@@ -70,11 +70,7 @@ export function toolContextFromEnv(
           title: draft ? `Draft: ${stripped}` : stripped,
         });
       }
-      if (sideEffects.includes("gitlab_approve")) {
-        await gitlab.approveMergeRequest(mrIid);
-      }
-      if (sideEffects.includes("gitlab_request_changes")) {
-        await gitlab.unapproveMergeRequest(mrIid);
+      if (sideEffects.includes("note_changes_requested")) {
         await gitlab.createMrNote(
           mrIid,
           attachSessionFooter(

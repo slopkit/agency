@@ -12,7 +12,6 @@ export type HumanAction = {
   add: MrStatus[];
   remove: string[];
   needNote: boolean;
-  callApproveApi: boolean;
 };
 
 const STATUS_PREFIX = "status::";
@@ -57,7 +56,6 @@ export function humanActions(status: MrStatus | null): HumanAction[] {
         add: [STATUS.ready],
         remove: [STATUS.draft],
         needNote: false,
-        callApproveApi: false,
       },
       {
         id: "request-changes",
@@ -65,27 +63,20 @@ export function humanActions(status: MrStatus | null): HumanAction[] {
         add: [],
         remove: [],
         needNote: true,
-        callApproveApi: false,
       },
     ];
   }
   if (status === STATUS.readyForReview) {
+    // No "Approve" here: approving an MR is GitLab's own Approve button, and
+    // the relay mirrors that into `human::approved`. An overlay button that set
+    // `status::approved` would spend the reviewer's signal on the human's vote.
     return [
-      {
-        id: "approve-review",
-        label: "Approve",
-        add: [STATUS.approved],
-        remove: [STATUS.readyForReview],
-        needNote: false,
-        callApproveApi: true,
-      },
       {
         id: "request-changes",
         label: "Request changes",
         add: [STATUS.changesRequested],
         remove: [STATUS.readyForReview],
         needNote: true,
-        callApproveApi: false,
       },
     ];
   }
@@ -97,7 +88,6 @@ export function humanActions(status: MrStatus | null): HumanAction[] {
         add: [STATUS.draft],
         remove: [STATUS.blocked],
         needNote: false,
-        callApproveApi: false,
       },
     ];
   }

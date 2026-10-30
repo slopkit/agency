@@ -13,7 +13,7 @@ import { constants } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { undraftTitle } from "../../gitlab/client.ts";
-import { KIT, STATUS, parseMrStatus } from "../../gitlab/labels.ts";
+import { HUMAN, KIT, STATUS, parseMrStatus } from "../../gitlab/labels.ts";
 import { agencySessionUrl, withSessionFooter } from "../../runtime/session.ts";
 import {
   parseFrontmatter,
@@ -417,6 +417,16 @@ export async function merge(
     return {
       merged: false,
       reason: "not_deploy_approved",
+      status: status ?? "",
+    };
+  }
+  // The human gate. A guardian's protector spec is documentation only, so it
+  // keeps its own lane; everything else waits for `human::approved`, which the
+  // relay writes when a person approves the MR in GitLab. No agent can set it.
+  if (!specMerge && !labels.includes(HUMAN.approved)) {
+    return {
+      merged: false,
+      reason: "not_human_approved",
       status: status ?? "",
     };
   }

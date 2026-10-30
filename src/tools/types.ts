@@ -9,6 +9,7 @@ export type ToolName =
   | "mr.setStatus"
   | "mr.openDraft"
   | "mr.merge"
+  | "mr.revokeApproval"
   | "spec.splitToPlans"
   | "git.pushBranch"
   | "session.transcripts"

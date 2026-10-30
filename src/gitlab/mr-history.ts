@@ -11,6 +11,13 @@ const ROUND_LABELS = new Set<string>(ROUND_STATUSES);
 
 export const MAX_REVIEW_TEST_ROUNDS = 10;
 
+/**
+ * Consecutive failed pipelines on one MR before the relay stops re-waking the
+ * developer to fix them. The round budget cannot catch this: a pipeline event
+ * writes no label, so `countReviewTestRounds` never sees the loop.
+ */
+export const MAX_CONSECUTIVE_CI_FAILURES = 3;
+
 export function countReviewTestRounds(events: LabelEvent[]): {
   rounds: number;
   windowStart: string | null;
