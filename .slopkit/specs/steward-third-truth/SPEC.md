@@ -1,3 +1,6 @@
+---
+mr_iid: 95
+---
 # Three sources of truth, none of them checked against the other
 
 This repo has three places that report what happened: the merge request's `status::*` label, the
