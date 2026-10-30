@@ -263,42 +263,29 @@ session is live in the Rig UI within a few seconds.
 (`prompt` capped at 8000 characters) and answers
 `{ action, name, id, sessionUrl }`. Errors are `400` (non-numeric `projectId`,
 `mrIid <= 0`, an id a session name cannot carry, an MR that does not belong to the
-project — checked with one GitLab read before anything is created), `401` (no or
-wrong token), and `502` (the runtime is not configured or refused the create).
+project — checked with one GitLab read before anything is created), `401` (no
+console session and no bearer token), and `502` (the runtime is not configured or
+refused the create).
 None of them is a `500`. A browser that is not `Accept: application/json` gets the
 HTML result page instead, so the form works without JavaScript.
 
 ### Who may start one
 
-The routes behind `/api/operator/` accept `Authorization: Bearer <RIG_RUNTIME_TOKEN>`
-(curl, tests) or the `kit_relay_token` cookie, which `POST /api/session` sets as
-`HttpOnly; Secure; SameSite=Strict` and compares in constant time. With no
-`RIG_RUNTIME_TOKEN` the relay accepts nothing.
+The routes behind `/api/operator/` accept the console session cookie — the panel
+on `/debug`, where the browser is already signed in — or `Authorization: Bearer
+<RIG_RUNTIME_TOKEN>` for scripts and tests, compared in constant time. The bearer
+path fails closed when the relay has no `RIG_RUNTIME_TOKEN`; the console session
+does not, because the signed-in person is the authority there.
 
-Signing in is `GET /login` → the sign-in form → `POST /api/session`. That route is
-the one place reachable without a cookie (there is none yet), so it cannot
-authenticate with the token it stores. Instead it asks the runtime
-(`GET <RIG_RUNTIME_URL>/v1/sessions` with the token) before writing the cookie, so
-a typo answers 401 on the form rather than on the next panel call. The token is
-never rendered back into a page.
+There is no second sign-in. The console's GitLab OAuth (`/auth/login`) is the
+human gate, and every operator route re-checks that session before it answers
+401. Nothing needs to be pasted into the panel.
 
 SSO stays off on the relay (`sso.enable = false` in `deploy.nix`), because GitLab
-must reach `/hooks/*` without Authelia. So `/api/operator/*` is reachable by
-anyone holding the token, over the public relay host. Putting the panel behind
-Authelia needs an SSO exemption for the webhook path and is a separate change.
+must reach `/hooks/*` without Authelia. The console session is what keeps
+`/api/operator/*` to people who can sign in.
 
-What that means for sign-in, and what is not protected:
-
-- `POST /api/session` is the only route reachable without a cookie, and it is
-  the only place a token can be guessed. Failures are counted per client address
-  (`x-forwarded-for`) for five minutes; past ten, the route answers `429` with a
-  `Retry-After` until the window drains. The counter is in memory and per pod,
-  like the rest of the relay's state, so a restart clears it and a client spread
-  across pods gets the per-pod budget. That is a limit worth knowing, not a
-  guarantee — while SSO is off, the real control is that the token is one
-  high-entropy secret.
-- Request bodies over 64 KB are refused with `413` before they are buffered, on
-  the login and start routes.
+Request bodies over 64 KB are refused with `413` before they are buffered.
 
 ## Deploy
 
@@ -315,7 +302,7 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 |----------|---------|
 | `RELAY_GITLAB_TOKEN` (or `GITLAB_GROUP_ACCESS_TOKEN`) | Webhook auth, issue sync, preflight, clone URL lookup |
 | `RIG_RUNTIME_URL` | Rig supervisor base URL (set in `deploy.nix`) |
-| `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API, and the start panel's credential |
+| `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API, and the bearer scripts use for `/api/operator/*` |
 | `KIT_WEBHOOK_TOKEN` | Inbound webhook auth; forwarded to the operator session |
 | `KIT_MEMORY_GROUP` | Forwarded, so `memory_*` has a wiki target |
 | `KIT_TOKEN_OPERATOR` | Operator PAT, forwarded as `GITLAB_TOKEN` on an operator session create (`operatorCreateEnv`) |

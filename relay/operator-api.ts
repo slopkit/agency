@@ -3,11 +3,12 @@
  * MRs, report which operator secrets are present, and start a conversation
  * session.
  *
- * The relay is a secret holder for the operator's model key now, so every route
- * here sits behind `requireStartAuth`: an `Authorization: Bearer` header (curl,
- * tests) or the `kit_relay_token` cookie the dashboard sets through
- * `POST /api/session`. Nothing in this module returns a secret value, only the
- * booleans `operatorEnvAudit` produces.
+ * The relay is a secret holder for the operator's model key now, so the sign-in
+ * question belongs to the console: `relay/server.ts` accepts either the console
+ * session cookie (the panel on `/debug`, a browser) or the relay's runtime token
+ * as `Authorization: Bearer` (scripts and tests), and `requireStartAuth` is the
+ * bearer half. Nothing in this module returns a secret value, only the booleans
+ * `operatorEnvAudit` produces.
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -23,7 +24,6 @@ import {
 } from "./dispatch.ts";
 import { getRelayObservability } from "./observability.ts";
 
-export const START_COOKIE = "kit_relay_token";
 /** Guard for the free-text opening message; the API takes no larger body. */
 export const MAX_PROMPT_CHARS = 8000;
 const PROJECTS_TTL_MS = 60_000;
@@ -39,7 +39,6 @@ export type OperatorMr = {
   labels: string[];
 };
 
-/** Constant-time string compare that does not leak length through early exit. */
 /**
  * Constant-time compare of two secrets.
  *
@@ -55,42 +54,21 @@ function safeEqual(got: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-/** `name=value` from a Cookie header. */
-export function cookieValue(
-  header: string | string[] | undefined,
-  name: string,
-): string | undefined {
-  const raw = Array.isArray(header) ? header.join("; ") : header;
-  if (!raw) return undefined;
-  for (const part of raw.split(";")) {
-    const at = part.indexOf("=");
-    if (at < 0) continue;
-    if (part.slice(0, at).trim() !== name) continue;
-    return decodeURIComponent(part.slice(at + 1).trim());
-  }
-  return undefined;
-}
-
-export function cookieHeader(token: string): string {
-  return `${START_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; ` +
-    `SameSite=Strict; Secure; Max-Age=2592000`;
-}
-
 /**
- * True when the request carries the runtime token either as a bearer header or
- * as the dashboard cookie. A relay with no `RIG_RUNTIME_TOKEN` accepts nothing:
- * the same fail-closed rule the webhook token follows.
+ * True when the request carries the relay's runtime token as a bearer header. A
+ * relay with no `RIG_RUNTIME_TOKEN` accepts nothing: the same fail-closed rule
+ * the webhook token follows. The console session is checked by the caller, so a
+ * browser never needs this.
  */
 export function requireStartAuth(
-  headers: { authorization?: string; cookie?: string | string[] },
+  headers: { authorization?: string },
   env: NodeJS.ProcessEnv,
 ): boolean {
   const expected = (env.RIG_RUNTIME_TOKEN || "").trim();
   if (!expected) return false;
   const header = headers.authorization ?? "";
   const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  const got = bearer || cookieValue(headers.cookie, START_COOKIE) || "";
-  return !!got && safeEqual(got, expected);
+  return !!bearer && safeEqual(bearer, expected);
 }
 
 type GitLabRead = (opts: {

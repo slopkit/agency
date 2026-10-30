@@ -40,7 +40,7 @@ export type ConsoleDeps = {
   oauth: OAuthConfig | null;
   collect(options: { token: string; sessionId: string }): Promise<CollectResult>;
   /** Renders `/debug`. Injected so tests do not need the relay modules. */
-  debugPage(): string;
+  debugPage(): string | Promise<string>;
   /** Payload behind `/api/state`, kept for the debug page's poller. */
   stateJson(): unknown;
   runtimeUrl: string;
@@ -123,8 +123,8 @@ export function createConsoleHandler(deps: ConsoleDeps) {
       return true;
     }
     if (path === "/debug" && req.method === "GET") {
-      await withSession(ctx, () => {
-        sendHtml(res, deps.debugPage());
+      await withSession(ctx, async () => {
+        sendHtml(res, 200, await deps.debugPage());
       });
       return true;
     }

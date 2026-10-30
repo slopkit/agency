@@ -29,8 +29,6 @@ export type DashboardView = {
    * yet" (or unavailable): the panel then fills itself from the JSON routes
    * on load, which is also the path a JS-less client gets a plain form for.
    */
-  /** False when no start-panel cookie is present: the page shows login. */
-  signedIn?: boolean;
   operator?: {
     projects: Array<{ id: string; path: string; name: string }>;
     env: Array<{ name: string; present: boolean }>;
@@ -179,13 +177,6 @@ function projectOptions(
  * gets `renderStartResult` back instead of the dashboard.
  */
 function operatorPanel(view: DashboardView): string {
-  if (view.signedIn === false) {
-    return `<section class="panel logs-full" id="operator-start">
-        <h3>Start an operator session</h3>
-        <p class="empty">Sign in to start a session. The panel needs the runtime token once; it is stored as an HttpOnly cookie.</p>
-        <p><a class="btn" href="/login">Sign in</a></p>
-      </section>`;
-  }
   const projects = view.operator?.projects ?? [];
   const env = view.operator?.env ?? [];
   const error = view.operator?.error
@@ -229,40 +220,6 @@ function operatorPanel(view: DashboardView): string {
  * interpolated value went through `esc`, and no secret is ever in here — the
  * payload is the session's name, id and URL.
  */
-/**
- * The login form. Its own page because it is the one route reachable before the
- * cookie exists: a small form posting `token` to `/api/session`, which stores it
- * as an HttpOnly cookie and redirects back to the dashboard.
- */
-export function renderLogin(opts: {
-  error?: string;
-  runtimeUrl?: string;
-}): string {
-  const error = opts.error ? `<p class="warn">${esc(opts.error)}</p>` : "";
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>kit-relay — sign in</title>
-  <style>${CSS}</style>
-</head>
-<body>
-  <div class="page-shell">
-    <h2 class="hero-title">Sign in to the kit-relay panel</h2>
-    <p class="hero-lede">The panel starts operator sessions, so it asks for the runtime token once. It is stored as an HttpOnly cookie and never rendered back into the page.</p>
-    ${error}
-    <form class="start-form" method="post" action="/api/session" style="max-width:32rem">
-      <label>Rig runtime token
-        <input name="token" type="password" autocomplete="off" required />
-      </label>
-      <button type="submit" class="btn">Sign in</button>
-    </form>
-  </div>
-</body>
-</html>`;
-}
-
 export function renderStartResult(data: {
   action: string;
   name: string;
@@ -284,7 +241,7 @@ export function renderStartResult(data: {
     <h2 class="hero-title">Session ${esc(data.action)}</h2>
     <p class="row"><strong>${esc(data.name)}</strong> <span class="mono">${esc(data.id)}</span></p>
     ${link}
-    <p><a href="/">Back to the dashboard</a></p>
+    <p><a href="/debug">Back to the dashboard</a></p>
   </div>
 </body>
 </html>`;

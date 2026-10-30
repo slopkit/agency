@@ -137,6 +137,24 @@ describe("route gate", () => {
     expect(result.status).toBe(401);
   });
 
+  it("awaits an async /debug page before answering", async () => {
+    // The relay reads the operator panel's project list through this hook, so
+    // the page has to finish before the body is written.
+    const deps = baseDeps({
+      debugPage: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return "<html>panel</html>";
+      },
+    });
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/debug",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toContain("panel");
+  });
+
   it("serves the app shell at / without a session", async () => {
     const result = await call(baseDeps(), { url: "/" });
     expect(result.status).toBe(200);

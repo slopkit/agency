@@ -111,7 +111,7 @@ describe("renderStartResult", () => {
     expect(html).toContain(
       'href="https://rig.example/sessions/agency-operator-47-102"',
     );
-    expect(html).toContain('href="/"');
+    expect(html).toContain('href="/debug"');
   });
 
   it("escapes a script-shaped session name", () => {

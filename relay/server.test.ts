@@ -6,7 +6,6 @@ import {
   markColdStartHint,
 } from "../src/relay/cold-start.ts";
 import {
-  createLoginThrottle,
   createRelayHandler,
   hasKitOrStatusLabelChange,
   makeTrigger,
@@ -174,8 +173,8 @@ function mockReqRes(
           { code: "ERR_HTTP_HEADERS_SENT" });
       }
       state.status = status;
-      // Set-Cookie is recorded too: the dashboard login is the first route that
-      // writes one, and a test should see exactly what the browser would.
+      // Set-Cookie is recorded too, so a test sees exactly what the browser
+      // would.
       if (headerMap) state.headers = { ...headerMap };
       return res;
     },
@@ -2013,7 +2012,7 @@ describe("createRelayHandler — operator subscriptions", () => {
 
 
 // ---------------------------------------------------------------------------
-// The operator start panel's routes (login, start, lists, readiness).
+// The operator start panel's routes (auth, start, lists, readiness).
 // ---------------------------------------------------------------------------
 
 const START_ENV: NodeJS.ProcessEnv = {
@@ -2121,13 +2120,23 @@ describe("createRelayHandler — operator start auth", () => {
     expect(res.created).toEqual([]);
   });
 
-  it("accepts the dashboard cookie", async () => {
+  it("accepts the console session, with no bearer token", async () => {
     const res = await callPanel("POST", "/api/operator/start", {
       body: { projectId: "102", conversationId: "c1-102" },
-      headers: { cookie: "other=1; kit_relay_token=rig-token" },
+      deps: { consoleSession: async () => ({ username: "alice" }) },
     });
     expect(res.status).toBe(200);
     expect(res.created).toHaveLength(1);
+  });
+
+  it("accepts the console session when the relay has no runtime token", async () => {
+    // The panel is the human path: a signed-in console does not need the
+    // runtime token, which only scripts and tests send.
+    const res = await callPanel("GET", "/api/operator/env", {
+      env: { RIG_RUNTIME_TOKEN: "" },
+      deps: { consoleSession: async () => ({ username: "alice" }) },
+    });
+    expect(res.status).toBe(200);
   });
 
   it("fails closed when the relay has no runtime token", async () => {
@@ -2136,67 +2145,6 @@ describe("createRelayHandler — operator start auth", () => {
       headers: {},
     });
     expect(res.status).toBe(401);
-  });
-});
-
-describe("createRelayHandler — login", () => {
-  it("verifies the token, sets an HttpOnly cookie and redirects", async () => {
-    const res = await callPanel("POST", "/api/session", {
-      body: "token=rig-token",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      deps: { verifyRuntimeToken: async () => true },
-    });
-    expect(res.status).toBe(303);
-    expect(res.headers.Location).toBe("/");
-    const cookie = res.headers["Set-Cookie"] ?? "";
-    expect(cookie).toContain("kit_relay_token=rig-token");
-    expect(cookie).toContain("HttpOnly");
-    expect(cookie).toContain("Secure");
-    expect(cookie).toContain("SameSite=Strict");
-  });
-
-  it("does not require the token it is about to store", async () => {
-    // Nobody visiting /login has a cookie yet; the route must still be reachable.
-    const res = await callPanel("POST", "/api/session", {
-      body: { token: "rig-token" },
-      headers: { "content-type": "application/json" },
-      deps: { verifyRuntimeToken: async () => true },
-    });
-    expect(res.status).toBe(303);
-  });
-
-  it("refuses a token the runtime rejects, without setting a cookie", async () => {
-    const res = await callPanel("POST", "/api/session", {
-      body: { token: "wrong" },
-      headers: { "content-type": "application/json" },
-      deps: { verifyRuntimeToken: async () => false },
-    });
-    expect(res.status).toBe(401);
-    expect(res.headers["Set-Cookie"]).toBeUndefined();
-  });
-
-  it("refuses an empty token", async () => {
-    const res = await callPanel("POST", "/api/session", {
-      body: "token=",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      deps: { verifyRuntimeToken: async () => true },
-    });
-    expect(res.status).toBe(400);
-  });
-
-  it("serves the login form", async () => {
-    const res = await callPanel("GET", "/login", {});
-    // A GET of the dashboard route needs the cookie; /login itself must not.
-    expect([200, 303]).toContain(res.status);
-  });
-
-  it("shows the login card, not a dead start form, without the cookie", async () => {
-    const res = await callPanel("GET", "/", {
-      deps: { gitlabRead: fakeGitLab().read },
-    });
-    expect(res.status).toBe(200);
-    expect(res.body).toContain("Sign in to start a session");
-    expect(res.body).not.toContain('action="/api/operator/start"');
   });
 });
 
@@ -2449,7 +2397,7 @@ describe("createRelayHandler — operator list and readiness routes", () => {
   });
 });
 
-describe("createRelayHandler — login hardening", () => {
+describe("createRelayHandler — body limits", () => {
   it("refuses an oversized body with 413 instead of buffering it", async () => {
     const res = await callPanel("POST", "/api/operator/start", {
       body: JSON.stringify({ projectId: "102", prompt: "x".repeat(70_000) }),
@@ -2460,68 +2408,5 @@ describe("createRelayHandler — login hardening", () => {
       error: expect.stringContaining("too large"),
     });
     expect(res.created).toEqual([]);
-  });
-
-  it("refuses an oversized login body the same way", async () => {
-    const res = await callPanel("POST", "/api/session", {
-      body: "token=" + "x".repeat(70_000),
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      deps: { verifyRuntimeToken: async () => true },
-    });
-    expect(res.status).toBe(413);
-    expect(res.headers["Set-Cookie"]).toBeUndefined();
-  });
-
-  it("answers 429 once the failed-login budget is spent", async () => {
-    const throttle = createLoginThrottle({ maxFailures: 2 });
-    const headers = {
-      "content-type": "application/json",
-      "x-forwarded-for": "203.0.113.9",
-    };
-    const deps = {
-      verifyRuntimeToken: async () => false,
-      loginThrottle: throttle,
-    };
-    const first = await callPanel("POST", "/api/session", {
-      body: { token: "guess-1" },
-      headers,
-      deps,
-    });
-    expect(first.status).toBe(401);
-    await callPanel("POST", "/api/session", {
-      body: { token: "guess-2" },
-      headers,
-      deps,
-    });
-    const third = await callPanel("POST", "/api/session", {
-      body: { token: "guess-3" },
-      headers,
-      deps,
-    });
-    // The oracle is closed: no cookie and a Retry-After.
-    expect(third.status).toBe(429);
-    expect(third.headers["Retry-After"]).toBeDefined();
-    expect(third.headers["Set-Cookie"]).toBeUndefined();
-  });
-
-  it("lets a good token through while another client is throttled", async () => {
-    const throttle = createLoginThrottle({ maxFailures: 1 });
-    await callPanel("POST", "/api/session", {
-      body: { token: "guess" },
-      headers: {
-        "content-type": "application/json",
-        "x-forwarded-for": "203.0.113.9",
-      },
-      deps: { verifyRuntimeToken: async () => false, loginThrottle: throttle },
-    });
-    const res = await callPanel("POST", "/api/session", {
-      body: { token: "rig-token" },
-      headers: {
-        "content-type": "application/json",
-        "x-forwarded-for": "198.51.100.4",
-      },
-      deps: { verifyRuntimeToken: async () => true, loginThrottle: throttle },
-    });
-    expect(res.status).toBe(303);
   });
 });

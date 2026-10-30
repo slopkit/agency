@@ -39,14 +39,17 @@ import {
   getRelayObservability,
   installRelayConsoleTee,
 } from "./observability.ts";
-import { renderLogin, renderRelayDashboard, renderStartResult } from "./web.ts";
-import { createConsoleHandler } from "./console/app.ts";
+import { renderRelayDashboard, renderStartResult } from "./web.ts";
+import {
+  createConsoleHandler,
+  resolveSession,
+  type ConsoleDeps,
+} from "./console/app.ts";
 import { collectInbox, type CollectResult } from "./console/collect.ts";
 import { createLiveDeps, createTtlCache } from "./console/live.ts";
 import { oauthConfigFromEnv } from "./console/oauth.ts";
 import { sessionStoreFromEnv } from "./console/store-from-env.ts";
 import {
-  cookieHeader,
   createOperatorListRoutes,
   handleOperatorStart,
   requireStartAuth,
@@ -130,20 +133,16 @@ export type RelayDeps = {
     session: string;
     prompt: string;
   }) => Promise<boolean>;
-  /** Runtime fetch for the login token check (tests inject a fake). */
-  verifyRuntimeToken?: (
-    token: string,
-    env: NodeJS.ProcessEnv,
-  ) => Promise<boolean>;
   /** GitLab read for the operator start panel (tests inject a fake). */
   gitlabRead?: (path: string) => Promise<unknown>;
   /** Clock for the panel list caches (tests). */
   now?: () => number;
-  /** Failed-login budget for `POST /api/session` (tests). */
-  loginThrottle?: {
-    allow: (key: string) => boolean;
-    fail: (key: string) => void;
-  };
+  /**
+   * Console session lookup for the operator routes. The default reads the
+   * console's own store; tests inject one so they do not need a Postgres
+   * session table to exercise the signed-in path.
+   */
+  consoleSession?: (req: IncomingMessage) => Promise<unknown>;
 };
 
 const DELETED_SHA = "0000000000000000000000000000000000000000";
@@ -797,102 +796,6 @@ function wipeWork(
   };
 }
 
-/**
- * The token a login form or fetch sent. Accepts `application/x-www-form-urlencoded`
- * (the form, and the only shape a browser sends without JS) and JSON (tests and
- * scripts). Anything else is no token at all, never a parse error.
- */
-export function loginToken(
-  contentType: string | undefined,
-  raw: string,
-): string {
-  const type = String(contentType ?? "").toLowerCase();
-  if (type.includes("application/x-www-form-urlencoded")) {
-    return (new URLSearchParams(raw).get("token") ?? "").trim();
-  }
-  if (type.includes("json")) {
-    try {
-      const parsed = JSON.parse(raw || "{}") as Record<string, unknown>;
-      return String(parsed.token ?? "").trim();
-    } catch {
-      return "";
-    }
-  }
-  return "";
-}
-
-/**
- * Ask the runtime whether it accepts this token before storing it in a cookie.
- * A relay with no `RIG_RUNTIME_URL` cannot verify anything, so it refuses —
- * storing a token it cannot check would only move the failure to the next call.
- */
-async function verifyRuntimeToken(
-  token: string,
-  env: NodeJS.ProcessEnv,
-  fetchFn: typeof fetch = fetch,
-): Promise<boolean> {
-  const base = (env.RIG_RUNTIME_URL || "").replace(/\/$/, "");
-  if (!base) return false;
-  try {
-    const res = await fetchFn(`${base}/v1/sessions`, {
-      headers: { authorization: `Bearer ${token}` },
-    });
-    // 401/403 is a wrong token; any other answer means the token got past auth.
-    return res.status !== 401 && res.status !== 403;
-  } catch (error) {
-    console.error(
-      `relay: login token check failed: ${errorMessage(error)}`,
-    );
-    return false;
-  }
-}
-
-/**
- * Failed-login counter, so `POST /api/session` is not an unthrottled oracle for
- * "is this the runtime token?". The route already refuses to store a token the
- * runtime rejects, which stops blind writes but still answers 401 vs 303; this
- * limits how many questions one client gets per window.
- *
- * In-memory and per-pod, like the rest of the relay's state: a restart clears
- * it, and a client spread across pods gets the per-pod budget. That is the
- * honest limit of it, and still a big step up from no limit while SSO is off.
- */
-export const LOGIN_MAX_FAILURES = 10;
-export const LOGIN_WINDOW_MS = 5 * 60_000;
-
-export function createLoginThrottle(
-  opts: { maxFailures?: number; windowMs?: number; now?: () => number } = {},
-): { allow: (key: string) => boolean; fail: (key: string) => void } {
-  const max = opts.maxFailures ?? LOGIN_MAX_FAILURES;
-  const windowMs = opts.windowMs ?? LOGIN_WINDOW_MS;
-  const now = opts.now ?? Date.now;
-  const failures = new Map<string, number[]>();
-  const recent = (key: string): number[] => {
-    const cutoff = now() - windowMs;
-    const kept = (failures.get(key) ?? []).filter((at) => at > cutoff);
-    if (kept.length) failures.set(key, kept);
-    else failures.delete(key);
-    return kept;
-  };
-  return {
-    allow(key) {
-      return recent(key).length < max;
-    },
-    fail(key) {
-      // Bound the map: a client rotating addresses must not grow it forever.
-      if (failures.size > 10_000) failures.clear();
-      failures.set(key, [...recent(key), now()]);
-    },
-  };
-}
-
-/** The client address for the throttle. Behind the ingress, the forwarded one. */
-function clientKey(headers: IncomingMessage["headers"]): string {
-  const forwarded = String(headers["x-forwarded-for"] ?? "").split(",")[0];
-  return forwarded.trim() || String(headers["x-real-ip"] ?? "").trim() ||
-    "unknown";
-}
-
 export function createRelayHandler(
   env: NodeJS.ProcessEnv = process.env,
   deps: RelayDeps = {},
@@ -910,51 +813,10 @@ export function createRelayHandler(
   const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
     .replace(/\/$/, "");
   const inboxCache = createTtlCache<CollectResult>(20_000);
-  const consoleDeps = createLiveDeps({ env });
-  const handleConsole = deps.consoleHandler ??
-    createConsoleHandler({
-      env,
-      store: sessionStoreFromEnv(env),
-      oauth: oauthConfigFromEnv(env),
-      collect: async ({ token, sessionId }) => {
-        const cached = inboxCache.get(sessionId);
-        if (cached) return cached;
-        const result = await collectInbox(consoleDeps, {
-          token,
-          maxProjects: 12,
-        });
-        inboxCache.set(sessionId, result);
-        return result;
-      },
-      debugPage: () => {
-        const obs = getRelayObservability();
-        return renderRelayDashboard({
-          commit: (env.RELAY_GIT_COMMIT || "").trim(),
-          runtimeUrl,
-          sessions: obs.sessions(),
-          events: obs.events(40),
-          logs: obs.logs(200),
-        });
-      },
-      stateJson: () => {
-        const obs = getRelayObservability();
-        return {
-          commit: (env.RELAY_GIT_COMMIT || "").trim(),
-          runtimeUrl,
-          sessions: obs.sessions(),
-          events: obs.events(80),
-          logs: obs.logs(400),
-        };
-      },
-      runtimeUrl,
-      publicOrigin: (env.RELAY_PUBLIC_ORIGIN || "").trim(),
-      allowedOrigins: (env.RELAY_ALLOWED_ORIGINS || "").trim(),
-    });
+  const consoleLive = createLiveDeps({ env });
 
   // One instance, so the dashboard's first paint and the panel's JSON polls
   // share the project/MR caches instead of each warming their own.
-  const loginThrottle = deps.loginThrottle ??
-    createLoginThrottle(deps.now ? { now: deps.now } : {});
   const operatorLists = createOperatorListRoutes(
     {
       ...(deps.gitlabRead
@@ -964,6 +826,66 @@ export function createRelayHandler(
     },
     env,
   );
+
+  // The start panel lives on `/debug`, which the console already gates on a
+  // GitLab session, so its first paint is signed in. Projects are read here
+  // rather than in the browser; a GitLab outage costs a warning, not the page.
+  const consoleConfig: ConsoleDeps = {
+    env,
+    store: sessionStoreFromEnv(env),
+    oauth: oauthConfigFromEnv(env),
+    collect: async ({ token, sessionId }) => {
+      const cached = inboxCache.get(sessionId);
+      if (cached) return cached;
+      const result = await collectInbox(consoleLive, {
+        token,
+        maxProjects: 12,
+      });
+      inboxCache.set(sessionId, result);
+      return result;
+    },
+    debugPage: async () => {
+      const obs = getRelayObservability();
+      const projects = await operatorLists.projects().catch(() => null);
+      return renderRelayDashboard({
+        commit: (env.RELAY_GIT_COMMIT || "").trim(),
+        runtimeUrl,
+        sessions: obs.sessions(),
+        events: obs.events(40),
+        logs: obs.logs(200),
+        operator: {
+          projects: projects?.status === 200
+            ? (projects.json as { projects: DashboardProjects }).projects
+            : [],
+          env: operatorEnvAudit(env),
+          ...(projects && projects.status !== 200
+            ? {
+              error: String(
+                (projects.json as { error?: string }).error ?? "unavailable",
+              ),
+            }
+            : {}),
+        },
+      });
+    },
+    stateJson: () => {
+      const obs = getRelayObservability();
+      return {
+        commit: (env.RELAY_GIT_COMMIT || "").trim(),
+        runtimeUrl,
+        sessions: obs.sessions(),
+        events: obs.events(80),
+        logs: obs.logs(400),
+      };
+    },
+    runtimeUrl,
+    publicOrigin: (env.RELAY_PUBLIC_ORIGIN || "").trim(),
+    allowedOrigins: (env.RELAY_ALLOWED_ORIGINS || "").trim(),
+  };
+  const handleConsole = deps.consoleHandler ??
+    createConsoleHandler(consoleConfig);
+  const consoleSession = deps.consoleSession ??
+    ((req: IncomingMessage) => resolveSession(req, consoleConfig));
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
@@ -979,76 +901,23 @@ export function createRelayHandler(
     // Everything except /health and the webhook belongs to the console, which
     // owns `/` and gates `/debug` and `/api/*` on a GitLab session.
     if (await handleConsole(req, res, url)) return;
-    // ---- the operator start panel's routes --------------------------------
-    // A browser with the cookie and curl with a bearer token are the two
-    // callers. Everything else on this prefix answers 401 rather than 404, so a
-    // misconfigured dashboard says "unauthorized" instead of "not found".
+    // ---- the operator start routes ----------------------------------------
+    // The panel on `/debug` calls these with the console session; a script can
+    // send the relay's own runtime token as a bearer instead. Anything else on
+    // this prefix answers 401 rather than 404, so a misconfigured client says
+    // "unauthorized" instead of "not found".
     const operatorPrefix = "/api/operator/";
-    const isLoginRoute = path === "/api/session";
-    const isOperatorRoute = path.startsWith(operatorPrefix) || isLoginRoute;
-    // The login route is reachable without a cookie by definition; everything
-    // under /api/operator/ is not.
-    if (isOperatorRoute && !isLoginRoute && !requireStartAuth(req.headers, env)) {
+    const isOperatorRoute = path.startsWith(operatorPrefix);
+    if (
+      isOperatorRoute && !requireStartAuth(req.headers, env) &&
+      !(await consoleSession(req))
+    ) {
       res.writeHead(401, { "Content-Type": "application/json" }).end(
         JSON.stringify({
-          error: (env.RIG_RUNTIME_TOKEN || "").trim()
-            ? "missing or wrong token (Authorization: Bearer, or the dashboard cookie)"
-            : "the relay has no RIG_RUNTIME_TOKEN, so the start panel is closed",
+          error:
+            "sign in to the relay console, or send the relay's runtime token as Authorization: Bearer",
         }),
       );
-      return;
-    }
-
-    if (req.method === "POST" && path === "/api/session") {
-      // The login form: it stores the typed token in an HttpOnly cookie, so it
-      // cannot itself require that token (nobody would reach it). The token is
-      // checked against the runtime before it is stored, so a typo answers 401
-      // here instead of a confusing 401 on the next panel call.
-      const who = clientKey(req.headers);
-      if (!loginThrottle.allow(who)) {
-        res.writeHead(429, {
-          "Content-Type": "text/html; charset=utf-8",
-          "Retry-After": String(Math.ceil(LOGIN_WINDOW_MS / 1000)),
-        }).end(
-          renderLogin({
-            error: "too many failed sign-ins; try again later",
-            runtimeUrl: "",
-          }),
-        );
-        return;
-      }
-      const raw = await bodyOr413(req, res, false);
-      if (raw === null) return;
-      const token = loginToken(req.headers["content-type"], raw);
-      if (!token) {
-        res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" }).end(
-          renderLogin({ error: "a token is required", runtimeUrl: "" }),
-        );
-        return;
-      }
-      const verify = deps.verifyRuntimeToken ??
-        ((got, e) => verifyRuntimeToken(got, e));
-      const accepted = await verify(token, env);
-      if (!accepted) {
-        loginThrottle.fail(who);
-        res.writeHead(401, { "Content-Type": "text/html; charset=utf-8" }).end(
-          renderLogin({
-            error: "the runtime did not accept that token",
-            runtimeUrl: "",
-          }),
-        );
-        return;
-      }
-      res.writeHead(303, {
-        "Set-Cookie": cookieHeader(token),
-        Location: "/",
-        "Content-Type": "text/html; charset=utf-8",
-      }).end();
-      return;
-    }
-
-    if (isLoginRoute && req.method !== "POST") {
-      res.writeHead(303, { Location: "/", "Content-Type": "text/plain" }).end();
       return;
     }
 
@@ -1133,53 +1002,6 @@ export function createRelayHandler(
     if (isOperatorRoute) {
       res.writeHead(404, { "Content-Type": "application/json" }).end(
         JSON.stringify({ error: "not found" }),
-      );
-      return;
-    }
-
-    if (req.method === "GET" && path === "/login") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
-        renderLogin({ runtimeUrl: (env.RIG_RUNTIME_URL || "").replace(/\/$/, "") }),
-      );
-      return;
-    }
-
-    if (req.method === "GET" && (path === "/" || path === "")) {
-      const obs = getRelayObservability();
-      const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
-        .replace(/\/$/, "");
-      // The panel's first paint: projects and readiness when they can be read
-      // without holding up the dashboard. The page refills both from the JSON
-      // routes, so a GitLab outage costs a warning, not the page.
-      const listRoutes = operatorLists;
-      const projectsResult = await listRoutes.projects().catch(() => null);
-      const operator = {
-        projects: projectsResult?.status === 200
-          ? (projectsResult.json as { projects: DashboardProjects }).projects
-          : [],
-        env: operatorEnvAudit(env),
-        ...(projectsResult && projectsResult.status !== 200
-          ? {
-            error: String(
-              (projectsResult.json as { error?: string }).error ?? "unavailable",
-            ),
-          }
-          : {}),
-      };
-      // The cookie check is advisory: it only picks between the panel and the
-    // login card, and every route re-checks the token itself.
-    const signedIn = requireStartAuth(req.headers, env);
-    const html = renderRelayDashboard({
-      commit: (env.RELAY_GIT_COMMIT || "").trim(),
-      runtimeUrl,
-      sessions: obs.sessions(),
-      events: obs.events(40),
-      logs: obs.logs(200),
-      operator: signedIn ? operator : undefined,
-      signedIn,
-    });
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
-        html,
       );
       return;
     }
