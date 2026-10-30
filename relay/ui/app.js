@@ -15,12 +15,28 @@ const state = {
   projects: [],
   /** @type {number | null} */
   project: null,
+  /** @type {Array<any>} */
+  specs: [],
+  /** @type {any} */
+  spec: null,
+  /** @type {{ name: "inbox" | "specs" | "spec", projectId?: number, slug?: string }} */
+  view: { name: "inbox" },
   loading: true,
   /** @type {string | null} */
   error: null,
   /** @type {string | null} */
   updatedAt: null,
 };
+
+function parseRoute() {
+  const hash = location.hash.replace(/^#\/?/, "");
+  const parts = hash.split("/").filter(Boolean);
+  if (parts[0] === "specs" && parts[1] && parts[2]) {
+    return { name: "spec", projectId: Number(parts[1]), slug: parts[2] };
+  }
+  if (parts[0] === "specs") return { name: "specs" };
+  return { name: "inbox" };
+}
 
 const root = document.getElementById("root");
 let refreshing = null;
@@ -61,6 +77,7 @@ const ICONS = {
   bolt: '<path d="M13 2 4 14h6l-1 8 9-12h-6z"/>',
   pause: '<path d="M12 3v6M12 15v6"/><circle cx="12" cy="12" r="3"/>',
   check: '<path d="m4 12 5 5L20 6"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
 };
 
 function icon(name, cls = "icon") {
@@ -134,6 +151,84 @@ function visible(item) {
 
 function items(key) {
   return (state.inbox?.[key] || []).filter(visible);
+}
+
+const TONE_CHIPS = {
+  plan: "chip--plan",
+  build: "chip--build",
+  review: "chip--review",
+  ship: "chip--ship",
+  blocked: "chip--blocked",
+  unknown: "chip--plan",
+};
+
+function statusChipFrom(text, tone) {
+  const label = STATUS_LABELS[text] ?? (text || "No status");
+  return `<span class="chip ${TONE_CHIPS[tone] || "chip--plan"}"><span class="dot"></span>${esc(label)}</span>`;
+}
+
+function taskRow(task, index) {
+  const state = task.session && task.session.status === "running"
+    ? "live"
+    : task.status === "status::blocked"
+    ? "blocked"
+    : "";
+  const chip = task.state === "merged"
+    ? '<span class="chip chip--done"><span class="dot"></span>Merged</span>'
+    : statusChipFrom(
+      task.statusText === "not linked" ? "" : task.statusText,
+      task.tone,
+    );
+  const sub = [
+    chip,
+    task.mrIid ? `<span class="mono">!${esc(task.mrIid)}</span>` : "",
+    task.session
+      ? `<span class="agent">${
+        task.session.status === "running" ? '<span class="pulse"></span>' : ""
+      }${esc(task.session.role)} · ${esc(task.session.status)}</span>`
+      : "",
+    !task.mrIid ? '<span class="dim">no MR recorded</span>' : "",
+  ].filter(Boolean).join("");
+  return `<a class="task-row" href="${task.url ? esc(task.url) : "#"}"${
+    task.url ? ' target="_blank" rel="noopener"' : ""
+  } data-state="${state}">
+    <span class="row-index">${esc(index)}</span>
+    <span class="row-body">
+      <span class="row-title">${esc(task.title)}</span>
+      <span class="row-sub">${sub}</span>
+    </span>
+    <span class="row-tail"><span class="row-next dim">${
+    task.statusText === "not linked" ? "not linked" : ""
+  }</span></span>
+  </a>`;
+}
+
+function epicGroup(epic, index) {
+  const tasks = epic.tasks.map((task, i) =>
+    taskRow(task, `${index}.${i + 1}`)
+  ).join("");
+  return `<div class="epic" data-open="true">
+    <button class="epic-head" type="button">
+      <span class="caret">${icon("chevron")}</span>
+      <span class="epic-title">
+        <b>${esc(epic.title)}</b>
+        <span><span class="mono">${esc(epic.slug)}</span>${epic.mrIid ? ` · <span class="mono">!${esc(epic.mrIid)}</span>` : ""} · ${epic.merged} of ${epic.total} merged</span>
+      </span>
+      <span class="epic-tail">${statusChipFrom(epic.statusText === "not linked" ? "" : epic.statusText, epic.tone)}</span>
+    </button>
+    <div class="tasks">${tasks}</div>
+  </div>`;
+}
+
+function progressRail(counts) {
+  const merged = Math.max(0, counts.merged);
+  const active = Math.max(0, counts.active);
+  const blocked = Math.max(0, counts.blocked);
+  const rest = Math.max(0, counts.total - merged - active - blocked);
+  const seg = (n, cls) => `<i class="${cls}"></i>`.repeat(n);
+  return `<div class="progress" role="img" aria-label="${counts.merged} merged, ${counts.active} active, ${counts.blocked} blocked, of ${counts.total}">${
+    seg(merged, "m") + seg(active, "a") + seg(blocked, "b") + seg(rest, "")
+  }</div>`;
 }
 
 /* ── views ─────────────────────────────────────────────────────────────── */
@@ -237,12 +332,78 @@ function aside() {
   </aside>`;
 }
 
+function renderSpecs() {
+  const project = state.projects.find((p) => p.id === state.project) ??
+    state.projects[0];
+  if (!project) {
+    return `<div class="empty"><b>No projects.</b>Your GitLab account cannot see an enrolled project.</div>`;
+  }
+  if (!state.specs.length) {
+    return state.loading
+      ? `<div class="stack">${'<div class="skeleton"></div>'.repeat(3)}</div>`
+      : `<div class="empty"><b>No specs in ${esc(project.path)}.</b>A spec MR appears here once it is merged.</div>`;
+  }
+  return `<div class="section-head" style="margin-top:0">
+      <h2>${esc(project.path)}</h2>
+      <span class="mono dim" style="margin-left:auto">${state.specs.length} specs</span>
+    </div>
+    <div class="spec-grid">${state.specs.map((spec) => `
+      <a class="spec-card" href="#/specs/${project.id}/${spec.slug}">
+        <span>
+          <b>${esc(spec.title)}</b>
+          <span class="mono">${esc(spec.slug)}</span>
+        </span>
+        <span class="row-tail">
+          <span class="chip ${spec.counts.blocked ? "chip--blocked" : "chip--plan"}">
+            <span class="dot"></span>${spec.counts.merged}/${spec.counts.total} merged
+          </span>
+          ${spec.counts.blocked ? `<span class="chip chip--blocked"><span class="dot"></span>${spec.counts.blocked} blocked</span>` : ""}
+          ${spec.counts.active ? `<span class="chip chip--build"><span class="dot"></span>${spec.counts.active} in flight</span>` : ""}
+        </span>
+      </a>`).join("")}</div>`;
+}
+
+function renderSpec() {
+  const spec = state.spec;
+  if (!spec) {
+    return state.loading
+      ? `<div class="stack">${'<div class="skeleton"></div>'.repeat(3)}</div>`
+      : `<div class="empty"><b>No such spec.</b>It may have moved or you may not see it.</div>`;
+  }
+  const epics = spec.epics.map((epic, i) => epicGroup(epic, i + 1)).join("");
+  const orphans = spec.orphans.length
+    ? `<div class="section-head"><h2>Loose tasks</h2><span class="mono dim">${spec.orphans.length}</span></div>
+       <div class="tree">${spec.orphans.map((task, i) => taskRow(task, `·${i + 1}`)).join("")}</div>`
+    : "";
+  return `<p class="eyebrow"><span class="chip chip--kind">spec</span><span class="mono">${esc(spec.path)}</span></p>
+    <h1 class="title">${esc(spec.title)}</h1>
+    <div class="meta">
+      ${
+    spec.url
+      ? `<span>Spec MR <a href="${esc(spec.url)}" target="_blank" rel="noopener" class="mono">!${esc(spec.sourceMrIid)}</a></span><span class="dim">·</span>`
+      : ""
+  }
+      <span>${spec.epics.length} epics · ${spec.counts.total} tasks</span>
+    </div>
+    <div class="summary">
+      <div class="stat"><b>${spec.counts.merged}<span class="dim" style="font-size:14px"> / ${spec.counts.total}</span></b><span>tasks merged</span></div>
+      <div class="stat" data-tone="live"><b>${spec.counts.active}</b><span>in flight</span></div>
+      <div class="stat" data-tone="blocked"><b>${spec.counts.blocked}</b><span>blocked</span></div>
+      <div class="stat"><b>${spec.epics.length}</b><span>epics</span></div>
+    </div>
+    ${progressRail(spec.counts)}
+    <div class="section-head"><h2>Epics</h2><span class="mono dim" style="margin-left:auto">${spec.counts.total} tasks</span></div>
+    <div class="tree">${epics || `<div class="empty"><b>No epics yet.</b>The scaffolder splits a merged spec into epics.</div>`}</div>
+    ${orphans}`;
+}
+
 function renderApp() {
   const needs = items("needs").length;
   const flight = items("flight").length;
-  const projectName = state.project == null
+  const viewProject = state.view.projectId ?? state.project;
+  const projectName = viewProject == null
     ? "All projects"
-    : state.projects.find((p) => p.id === state.project)?.path || "Project";
+    : state.projects.find((p) => p.id === viewProject)?.path || "Project";
 
   const projects = state.projects.map((p) => {
     const live = (state.inbox?.flight || []).some((i) => i.projectId === p.id);
@@ -254,8 +415,8 @@ function renderApp() {
   return `<div class="app">
     <nav class="rail" aria-label="Main">
       <div class="rail-brand"><b>SlopKit</b><span>relay</span></div>
-      <a class="rail-item" href="/" aria-current="page">${icon("inbox")} Inbox <span class="count chip chip--attention mono">${needs}</span></a>
-      <span class="rail-item" aria-disabled="true">${icon("specs")} Specs <span class="soon">next</span></span>
+      <a class="rail-item" href="#/inbox" ${state.view.name === "inbox" ? 'aria-current="page"' : ""}>${icon("inbox")} Inbox <span class="count chip chip--attention mono">${needs}</span></a>
+      <a class="rail-item" href="#/specs" ${state.view.name !== "inbox" ? 'aria-current="page"' : ""}>${icon("specs")} Specs</a>
       <span class="rail-item" aria-disabled="true">${icon("activity")} Activity <span class="soon">next</span></span>
       <span class="rail-item" aria-disabled="true">${icon("sessions")} Sessions <span class="soon">next</span></span>
       <div class="rail-label">Projects</div>
@@ -275,13 +436,40 @@ function renderApp() {
 
     <div class="main">
       <header class="topbar">
-        <div class="crumbs"><span>${esc(projectName)}</span><span class="dim">/</span><span class="here">Inbox</span></div>
+        <div class="crumbs"><span>${esc(projectName)}</span><span class="dim">/</span><span class="here">${
+    state.view.name === "inbox"
+      ? "Inbox"
+      : state.view.name === "specs"
+      ? "Specs"
+      : esc(state.view.slug || "Spec")
+  }</span></div>
         <div class="topbar-actions">
           <button class="btn btn--quiet btn--sm" type="button" data-action="refresh">${icon("activity")} Refresh</button>
         </div>
       </header>
 
       <main class="page">
+        ${
+    state.view.name === "inbox"
+      ? inboxView(needs, flight)
+      : state.view.name === "specs"
+      ? renderSpecs()
+      : renderSpec()
+  }
+      </main>
+    </div>
+
+    <nav class="tabbar" aria-label="Main">
+      <a href="#/inbox" ${state.view.name === "inbox" ? 'aria-current="page"' : ""}>${icon("inbox")}<span>Inbox ${needs}</span></a>
+      <a href="#/specs" ${state.view.name !== "inbox" ? 'aria-current="page"' : ""}>${icon("specs")}<span>Specs</span></a>
+      <span>${icon("activity")}<span>Activity</span></span>
+      <span>${icon("sessions")}<span>Sessions</span></span>
+    </nav>
+  </div>`;
+}
+
+function inboxView(needs, flight) {
+  return `
         <p class="eyebrow">${
     flight
       ? '<span class="pulse"></span>' + flight + " running"
@@ -309,17 +497,7 @@ function renderApp() {
   }
           </div>
           ${aside()}
-        </div>
-      </main>
-    </div>
-
-    <nav class="tabbar" aria-label="Main">
-      <a href="/" aria-current="page">${icon("inbox")}<span>Inbox ${needs}</span></a>
-      <span>${icon("specs")}<span>Specs</span></span>
-      <span>${icon("activity")}<span>Activity</span></span>
-      <span>${icon("sessions")}<span>Sessions</span></span>
-    </nav>
-  </div>`;
+        </div>`;
 }
 
 function render() {
@@ -338,6 +516,10 @@ async function load() {
   try {
     const session = await pull("/api/session");
     state.user = session.user;
+    state.view = parseRoute();
+
+    // The rail and the inbox badge are part of every view, so the inbox is
+    // always read; the spec payload is the only view-specific request.
     const inbox = await pull("/api/inbox");
     state.inbox = inbox.inbox;
     state.projects = inbox.projects;
@@ -346,6 +528,22 @@ async function load() {
       state.project != null &&
       !state.projects.some((p) => p.id === state.project)
     ) state.project = null;
+
+    if (state.view.name === "specs" || state.view.name === "spec") {
+      const projectId = state.view.projectId || state.project ||
+        state.projects[0]?.id;
+      if (!projectId) throw new Error("no project to read specs from");
+      const query = new URLSearchParams({ projectId: String(projectId) });
+      if (state.view.name === "spec" && state.view.slug) {
+        query.set("slug", state.view.slug);
+        const body = await pull(`/api/specs?${query}`);
+        state.spec = body.spec;
+      } else {
+        state.view = { name: "specs", projectId };
+        const body = await pull(`/api/specs?${query}`);
+        state.specs = body.specs;
+      }
+    }
   } catch (error) {
     if (error.status === 401) {
       state.user = null;
@@ -376,7 +574,20 @@ root.addEventListener("click", (event) => {
   if (projectButton) {
     const value = projectButton.getAttribute("data-project");
     state.project = value === "all" ? null : Number(value);
-    render();
+    if (state.view.name !== "inbox" && state.project != null) {
+      state.view = { name: "specs", projectId: state.project };
+      state.spec = null;
+      void load();
+    } else {
+      render();
+    }
+    return;
+  }
+
+  const epicHead = event.target.closest(".epic-head");
+  if (epicHead) {
+    const epic = epicHead.closest(".epic");
+    epic.dataset.open = epic.dataset.open === "true" ? "false" : "true";
     return;
   }
   const action = event.target.closest("[data-action]")?.getAttribute(
@@ -396,6 +607,14 @@ async function logout() {
   state.inbox = null;
   render();
 }
+
+window.addEventListener("hashchange", () => {
+  state.view = parseRoute();
+  state.spec = null;
+  state.error = null;
+  render();
+  void load();
+});
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && state.user) void refresh();

@@ -32,6 +32,8 @@ import type {
   OAuthConfig,
 } from "./oauth.ts";
 import type { CollectResult } from "./collect.ts";
+import type { CollectSpecsOptions } from "./specs.ts";
+import type { SpecRun } from "./tree.ts";
 
 export type ConsoleDeps = {
   env: NodeJS.ProcessEnv;
@@ -39,6 +41,8 @@ export type ConsoleDeps = {
   /** null when the OAuth app is not configured; the gate then fails closed. */
   oauth: OAuthConfig | null;
   collect(options: { token: string; sessionId: string }): Promise<CollectResult>;
+  /** Spec runs for one project, optionally one slug. */
+  collectSpecs(options: CollectSpecsOptions & { sessionId: string }): Promise<SpecRun[]>;
   /** Renders `/debug`. Injected so tests do not need the relay modules. */
   debugPage(): string | Promise<string>;
   /** Payload behind `/api/state`, kept for the debug page's poller. */
@@ -110,6 +114,10 @@ export function createConsoleHandler(deps: ConsoleDeps) {
     }
     if (path === "/api/inbox" && req.method === "GET") {
       await withSession(ctx, (session) => apiInbox(ctx, session));
+      return true;
+    }
+    if (path === "/api/specs" && req.method === "GET") {
+      await withSession(ctx, (session) => apiSpecs(ctx, session));
       return true;
     }
     if (path === "/api/projects" && req.method === "GET") {
@@ -485,6 +493,47 @@ async function apiInbox(
     sendJson(ctx.res, 200, result);
   } catch (error) {
     console.error(`relay: console inbox failed: ${String(error)}`);
+    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+  }
+}
+
+async function apiSpecs(
+  ctx: ConsoleContext,
+  session: ConsoleSession,
+): Promise<void> {
+  const projectId = Number(ctx.url.searchParams.get("projectId"));
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    sendJson(ctx.res, 400, { error: "projectId is required" });
+    return;
+  }
+  const slug = (ctx.url.searchParams.get("slug") || "").trim();
+  try {
+    const runs = await ctx.deps.collectSpecs({
+      projectId,
+      token: session.accessToken,
+      sessionId: session.id,
+      ...(slug ? { slug } : {}),
+    });
+    if (slug) {
+      const found = runs[0];
+      if (!found) {
+        sendJson(ctx.res, 404, { error: "no such spec" });
+        return;
+      }
+      sendJson(ctx.res, 200, { spec: found });
+      return;
+    }
+    sendJson(ctx.res, 200, {
+      specs: runs.map((run) => ({
+        slug: run.slug,
+        title: run.title,
+        counts: run.counts,
+        url: run.url,
+        epics: run.epics.length,
+      })),
+    });
+  } catch (error) {
+    console.error(`relay: console specs failed: ${String(error)}`);
     sendJson(ctx.res, 502, { error: "gitlab read failed" });
   }
 }

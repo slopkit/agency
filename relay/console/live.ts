@@ -5,7 +5,11 @@
 import { createGitLabClient } from "../../src/gitlab/client.ts";
 import { gitlabApiUrl } from "../../src/gitlab/env.ts";
 import { RuntimeClient } from "@slopkit/runtime-client";
+import { collectPushItemsFromRepo } from "../../src/sync/collect-remote.ts";
 import type { CollectDeps, ProjectRef, RuntimeSessionRef } from "./collect.ts";
+import type { SpecDeps, SpecPlanFile } from "./specs.ts";
+import type { TreeMr } from "./tree.ts";
+import { parseMrStatus } from "../../src/gitlab/labels.ts";
 
 export type LiveDepsOptions = {
   env: NodeJS.ProcessEnv;
@@ -99,5 +103,68 @@ export function createTtlCache<T>(ttlMs: number) {
     clear(): void {
       entries.clear();
     },
+  };
+}
+
+
+/** Specs read from the default branch, plus every MR in any state. */
+export function createLiveSpecDeps(options: LiveDepsOptions): SpecDeps {
+  const { env } = options;
+  const fetchFn = options.fetchFn ?? fetch;
+  const apiUrl = gitlabApiUrl(env);
+  const runtime = options.runtime ??
+    (() => {
+      try {
+        const client = RuntimeClient.fromEnv(env);
+        return {
+          list: () =>
+            client.list().then((sessions) =>
+              sessions.map((s) => ({
+                name: s.name,
+                status: String(s.status),
+              }))
+            ),
+        };
+      } catch {
+        return { list: () => Promise.resolve([]) };
+      }
+    })();
+
+  const clientFor = (token: string, projectId: number) =>
+    createGitLabClient({
+      apiUrl,
+      projectId: String(projectId),
+      token,
+      fetchFn,
+    });
+
+  return {
+    async plans(projectId, token): Promise<SpecPlanFile[]> {
+      const client = clientFor(token, projectId);
+      const project = await client.getProject();
+      const ref = project.default_branch || "main";
+      const { items } = await collectPushItemsFromRepo({
+        ref,
+        listTree: (path, at) => client.listTree(path, at),
+        getFile: (filePath, at) => client.getFile(filePath, at),
+      });
+      return items.map((item) => ({
+        path: item.path,
+        frontmatter: item.frontmatter,
+      }));
+    },
+
+    async mrs(projectId, token): Promise<TreeMr[]> {
+      const list = await clientFor(token, projectId).listAllMergeRequests();
+      return list.map((mr) => ({
+        iid: mr.iid,
+        title: mr.title,
+        state: mr.state,
+        status: parseMrStatus(mr.labels || []) ?? "",
+        webUrl: mr.web_url,
+      }));
+    },
+
+    sessions: () => runtime.list(),
   };
 }

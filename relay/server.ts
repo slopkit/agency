@@ -46,7 +46,8 @@ import {
   type ConsoleDeps,
 } from "./console/app.ts";
 import { collectInbox, type CollectResult } from "./console/collect.ts";
-import { createLiveDeps, createTtlCache } from "./console/live.ts";
+import { collectSpecRuns } from "./console/specs.ts";
+import { createLiveDeps, createLiveSpecDeps, createTtlCache } from "./console/live.ts";
 import { oauthConfigFromEnv } from "./console/oauth.ts";
 import { sessionStoreFromEnv } from "./console/store-from-env.ts";
 import {
@@ -816,7 +817,11 @@ export function createRelayHandler(
   const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
     .replace(/\/$/, "");
   const inboxCache = createTtlCache<CollectResult>(20_000);
+  const specCache = createTtlCache<
+    Awaited<ReturnType<typeof collectSpecRuns>>
+  >(30_000);
   const consoleLive = createLiveDeps({ env });
+  const consoleSpecDeps = createLiveSpecDeps({ env });
 
   // One instance, so the dashboard's first paint and the panel's JSON polls
   // share the project/MR caches instead of each warming their own.
@@ -880,6 +885,18 @@ export function createRelayHandler(
         events: obs.events(80),
         logs: obs.logs(400),
       };
+    },
+    collectSpecs: async ({ projectId, token, sessionId, slug }) => {
+      const key = `${sessionId}:${projectId}:${slug ?? "*"}`;
+      const cached = specCache.get(key);
+      if (cached) return cached;
+      const runs = await collectSpecRuns(consoleSpecDeps, {
+        projectId,
+        token,
+        ...(slug ? { slug } : {}),
+      });
+      specCache.set(key, runs);
+      return runs;
     },
     runtimeUrl,
     publicOrigin: (env.RELAY_PUBLIC_ORIGIN || "").trim(),
