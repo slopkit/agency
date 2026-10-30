@@ -28,12 +28,19 @@ export type ApplyPushUpdate = {
   iid: number;
 };
 
+export type ApplyPushFailure = { path: string; message: string };
+
 export type ApplyPushResult = {
   updated: ApplyPushUpdate[];
   /** Files with no iid to write to. */
   skipped: string[];
   /** Files whose remote text already matched, so nothing was written. */
   unchanged: string[];
+  /**
+   * Files GitLab refused. One unreadable MR must not stop the other thirty-five
+   * from syncing, so a failure is recorded and the loop continues.
+   */
+  failed: ApplyPushFailure[];
 };
 
 function descriptionBody(item: SyncPushItem): Record<string, unknown> {
@@ -57,6 +64,65 @@ function sameText(
   return true;
 }
 
+async function syncOne(
+  item: SyncPushItem,
+  gitlab: ApplyPushGitlab,
+  result: ApplyPushResult,
+): Promise<void> {
+  const mrIid = item.frontmatter.mr_iid;
+  const issueIid = item.frontmatter.gitlab_iid;
+  const payload = descriptionBody(item);
+  let touched = false;
+
+  if (typeof mrIid === "number" && mrIid > 0) {
+    // A failed read must not swallow the write: we cannot prove the remote
+    // matches, and the previous behaviour was to write unconditionally.
+    let current: { description?: string | null; title?: string } | null = null;
+    if (gitlab.getMergeRequest) {
+      try {
+        current = await gitlab.getMergeRequest(mrIid);
+      } catch (error) {
+        console.warn(
+          `push sync: could not read MR !${mrIid} for ${item.path}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+    if (current && sameText(current, payload)) {
+      result.unchanged.push(item.path);
+    } else {
+      await gitlab.updateMergeRequest(mrIid, payload);
+      result.updated.push({ path: item.path, kind: "mr", iid: mrIid });
+    }
+    touched = true;
+  }
+
+  if (typeof issueIid === "number" && issueIid > 0) {
+    let current: { description?: string | null; title?: string } | null = null;
+    if (gitlab.getIssue) {
+      try {
+        current = await gitlab.getIssue(issueIid);
+      } catch (error) {
+        console.warn(
+          `push sync: could not read issue #${issueIid} for ${item.path}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+    if (current && sameText(current, payload)) {
+      result.unchanged.push(item.path);
+    } else {
+      await gitlab.updateIssue(issueIid, payload);
+      result.updated.push({ path: item.path, kind: "issue", iid: issueIid });
+    }
+    touched = true;
+  }
+
+  if (!touched) result.skipped.push(item.path);
+}
+
 /**
  * Upsert existing GitLab issues/MRs from collected .slopkit markdown.
  * Does not create new issues or MRs.
@@ -70,39 +136,21 @@ export async function applyPushSync(
   items: SyncPushItem[],
   gitlab: ApplyPushGitlab,
 ): Promise<ApplyPushResult> {
-  const updated: ApplyPushUpdate[] = [];
-  const skipped: string[] = [];
-  const unchanged: string[] = [];
+  const result: ApplyPushResult = {
+    updated: [],
+    skipped: [],
+    unchanged: [],
+    failed: [],
+  };
   for (const item of items) {
-    const mrIid = item.frontmatter.mr_iid;
-    const issueIid = item.frontmatter.gitlab_iid;
-    const payload = descriptionBody(item);
-    let touched = false;
-    if (typeof mrIid === "number" && mrIid > 0) {
-      const current = gitlab.getMergeRequest
-        ? await gitlab.getMergeRequest(mrIid)
-        : null;
-      if (current && sameText(current, payload)) {
-        unchanged.push(item.path);
-        touched = true;
-      } else {
-        await gitlab.updateMergeRequest(mrIid, payload);
-        updated.push({ path: item.path, kind: "mr", iid: mrIid });
-        touched = true;
-      }
+    try {
+      await syncOne(item, gitlab, result);
+    } catch (error) {
+      result.failed.push({
+        path: item.path,
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
-    if (typeof issueIid === "number" && issueIid > 0) {
-      const current = gitlab.getIssue ? await gitlab.getIssue(issueIid) : null;
-      if (current && sameText(current, payload)) {
-        unchanged.push(item.path);
-        touched = true;
-      } else {
-        await gitlab.updateIssue(issueIid, payload);
-        updated.push({ path: item.path, kind: "issue", iid: issueIid });
-        touched = true;
-      }
-    }
-    if (!touched) skipped.push(item.path);
   }
-  return { updated, skipped, unchanged };
+  return result;
 }

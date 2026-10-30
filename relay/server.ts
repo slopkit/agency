@@ -600,8 +600,11 @@ async function defaultSyncPushFromRef(
   console.log(
     `relay: push sync project=${opts.projectId} sha=${opts.sha.slice(0, 8)} ` +
       `updated=${result.updated.length} unchanged=${result.unchanged.length} ` +
-      `skipped=${result.skipped.length}`,
+      `skipped=${result.skipped.length} failed=${result.failed.length}`,
   );
+  for (const failure of result.failed.slice(0, 5)) {
+    console.error(`relay: push sync failed file=${failure.path}: ${failure.message}`);
+  }
 }
 
 async function defaultFindMergedMrByCommit(

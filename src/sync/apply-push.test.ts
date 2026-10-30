@@ -40,6 +40,7 @@ describe("applyPushSync", () => {
       ],
       skipped: [".slopkit/plans/orphan.md"],
       unchanged: [],
+      failed: [],
     });
   });
 
@@ -91,6 +92,61 @@ describe("applyPushSync", () => {
     expect(updateMergeRequest).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps going when one file's MR cannot be read", async () => {
+    const updateMergeRequest = vi.fn(async () => ({}));
+    const result = await applyPushSync(
+      [
+        {
+          path: ".slopkit/plans/tasks/broken/plan.md",
+          frontmatter: { title: "Broken", mr_iid: 1 },
+          body: "one\n",
+        },
+        {
+          path: ".slopkit/plans/tasks/fine/plan.md",
+          frontmatter: { title: "Fine", mr_iid: 2 },
+          body: "two\n",
+        },
+      ],
+      {
+        updateMergeRequest,
+        updateIssue: vi.fn(),
+        getMergeRequest: vi.fn(async (iid: number) => {
+          if (iid === 1) throw new Error("401 Unauthorized");
+          return { title: "Fine", description: "old\n" };
+        }),
+      },
+    );
+    expect(result.failed).toEqual([]);
+    // The unreadable one is written anyway; the other is updated because the
+    // text differs. Neither aborts the batch.
+    expect(updateMergeRequest).toHaveBeenCalledWith(1, expect.anything());
+    expect(updateMergeRequest).toHaveBeenCalledWith(2, expect.anything());
+    expect(result.updated.map((u) => u.iid)).toEqual([1, 2]);
+  });
+
+  it("records a write GitLab refused instead of throwing", async () => {
+    const result = await applyPushSync(
+      [{
+        path: ".slopkit/plans/tasks/t/plan.md",
+        frontmatter: { title: "Plan", mr_iid: 4 },
+        body: "body\n",
+      }],
+      {
+        updateMergeRequest: vi.fn(async () => {
+          throw new Error("update MR: 403 Forbidden");
+        }),
+        updateIssue: vi.fn(),
+      },
+    );
+    expect(result.updated).toEqual([]);
+    expect(result.failed).toEqual([
+      {
+        path: ".slopkit/plans/tasks/t/plan.md",
+        message: "update MR: 403 Forbidden",
+      },
+    ]);
+  });
+
   it("treats a missing remote as a write, not a skip", async () => {
     const updateMergeRequest = vi.fn(async () => ({}));
     const result = await applyPushSync(
@@ -106,9 +162,9 @@ describe("applyPushSync", () => {
           throw Object.assign(new Error("404"), { status: 404 });
         }),
       },
-    ).catch((error) => error as Error);
-    // A failed read must not silently skip the write: fail loudly instead.
-    expect(result).toBeInstanceOf(Error);
-    expect(updateMergeRequest).not.toHaveBeenCalled();
+    );
+    // A failed read must not swallow the write: we cannot prove it is unchanged.
+    expect(updateMergeRequest).toHaveBeenCalledTimes(1);
+    expect(result.failed).toEqual([]);
   });
 });
