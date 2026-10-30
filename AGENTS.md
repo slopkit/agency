@@ -138,7 +138,18 @@ than posting — only a stream that exists and stayed empty counts as silent.
 
 **Staged split on merge:** `kit::spec` merge → scaffolder `split` (epics, or one task if tiny).
 `kit::epic` merge → scaffolder `epic-split` (tasks for that epic). Then planners/developers on the
-task MRs. Other default-branch merges wipe implementation sessions and start the documenter.
+task MRs. Other default-branch merges start the documenter and then wipe the MR's other sessions.
+
+**The small lane.** A spec and a task are the same artifact at two sizes, so a spec that turns out
+trivial does not need a merge: `mr_retype` moves the MR to `kit::task` in place — same branch, same
+history — and the planner plans it next. That removes the spec merge, the split wake, and the second
+MR, and a tiny change costs seven wakes instead of ten. Retyping is bidirectional: a planner or
+developer that finds a task bigger than its description escalates it back to `kit::spec` for the
+scaffolder to size. It is refused on a human-approved MR, because an approval belongs to the artifact
+the human read.
+
+A human may also file the task directly: an MR opened by a person that carries a `kit::*` kind wakes
+the state role for that kind, and the relay adds `status::draft` when the MR has no status label.
 
 Status is a **state machine**. Agents call **`mr_set_status` only** (role-scoped). That one call also undrafts and posts the changes-requested note as side effects. Do not use raw `glab` for mutations.
 

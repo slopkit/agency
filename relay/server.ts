@@ -9,12 +9,12 @@ import {
 } from "../src/agent-ci/preflight.ts";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
 import { roleFromKitUsername } from "../src/dispatch/previous-agent.ts";
-import { isKitAgentUsername } from "../src/agents/identities.ts";
+import { isKitAgentUsername, roleFromLabels } from "../src/agents/identities.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { buildDocumentModeMessage } from "../src/relay/document-message.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
-import { HUMAN, KIT, STATUS } from "../src/gitlab/labels.ts";
+import { HUMAN, KIT, STATUS, parseMrStatus } from "../src/gitlab/labels.ts";
 import { gitlabApiUrl, gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
@@ -1391,6 +1391,71 @@ function missingRuntime(): AgentHandleResult {
   return { dispatched: 0, error: MISSING_RUNTIME };
 }
 
+/**
+ * A human opened an MR that already carries a `kit::*` kind.
+ *
+ * "Open a task and the planner picks it up" was false: human-opened MRs were
+ * deliberately silent, so the opener had to add and remove a label to kick the
+ * lane. A human who files work under a kit:: kind has said what they want, so
+ * the state role wakes — the same role a label flip would have chosen.
+ *
+ * When the MR carries no `status::*` label the relay adds `status::draft` and
+ * stops: that write arrives as a label-update webhook, which dispatches once.
+ * Dispatching here as well would prompt the same session twice.
+ */
+async function dispatchHumanOpenedMr(
+  ctx: { apiToken: string; dispatchDeps: DispatchDeps | null },
+  args: {
+    projectId: string;
+    mrIid: number;
+    mrId: number;
+    labels: string[];
+    actor: string | undefined;
+    run: (work: AgentWork) => Promise<unknown>;
+  },
+): Promise<AgentHandleResult> {
+  const kind = args.labels.find(
+    (label) =>
+      label === KIT.spec ||
+      label === KIT.epic ||
+      label === KIT.task ||
+      label === KIT.docs,
+  );
+  if (!kind) return null;
+  if (!ctx.dispatchDeps) return missingRuntime();
+  const status = parseMrStatus(args.labels);
+  if (!status) {
+    if (!ctx.apiToken) return null;
+    const next = [...args.labels, STATUS.draft];
+    await gitlabForProject(args.projectId, ctx.apiToken).updateMergeRequest(
+      args.mrIid,
+      { labels: next.join(",") },
+    );
+    console.log(
+      `relay: mr open by ${args.actor ?? "?"} added ${STATUS.draft} ` +
+        `project=${args.projectId} mr=!${args.mrIid}`,
+    );
+    return { dispatched: 0 };
+  }
+  const role = roleFromLabels(args.labels);
+  if (!role) return { dispatched: 0 };
+  await args.run({
+    projectId: args.projectId,
+    mrIid: args.mrIid,
+    mrId: args.mrId,
+    role,
+    mode: "agent",
+    message:
+      `MR !${args.mrIid} opened by ${args.actor ?? "a human"} with ${kind} and ${status}`,
+    reason: "mr_opened",
+  });
+  console.log(
+    `relay: mr open by human project=${args.projectId} mr=!${args.mrIid} ` +
+      `role=${role}`,
+  );
+  return { dispatched: 1 };
+}
+
 async function handleAgentWebhook(
   event: Record<string, unknown>,
   ctx: {
@@ -1692,12 +1757,20 @@ async function handleAgentWebhook(
 
     if (action === "open") {
       // A kit-* agent opens an MR already labelled, so no label-update event
-      // follows and the lane role would never wake. Dispatch those; MRs opened
-      // by a human stay human-driven (the label kick path keeps coverage).
+      // follows and the lane role would never wake. Dispatch those.
       // The guardian is `kit-guardian`, so kit::protector self-advance flows
       // through this same path — no separate branch.
       const actor = (event.user as { username?: string } | undefined)?.username;
-      if (!isKitAgentUsername(actor)) return null;
+      if (!isKitAgentUsername(actor)) {
+        return await dispatchHumanOpenedMr(ctx, {
+          projectId: ctx.projectId,
+          mrIid,
+          mrId,
+          labels,
+          actor,
+          run,
+        });
+      }
       if (!ctx.dispatchDeps) return missingRuntime();
       // The opener already acted; without this a scaffolder-opened draft spec
       // would dispatch the scaffolder onto its own new MR.

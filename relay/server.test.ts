@@ -1317,7 +1317,9 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(triggered[0]?.payload.message).toContain("opened by kit-scaffolder");
   });
 
-  it("does not dispatch when a human opens the same labelled MR", async () => {
+  it("wakes the state role when a human opens a labelled kit:: MR", async () => {
+    // "Open a task and the planner picks it up" used to be false: a human-open
+    // was silent, so the opener had to flip a label to kick the lane.
     const { triggered } = await postHook({
       object_kind: "merge_request",
       user: { username: "alice" },
@@ -1330,6 +1332,23 @@ describe("createRelayHandler — Rig dispatch", () => {
           { title: "kit::task" },
           { title: "status::draft" },
         ],
+      },
+    });
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-18-planner");
+    expect(String(triggered[0]?.payload.message)).toContain("opened by alice");
+  });
+
+  it("stays silent when a human opens an MR with no kit:: kind", async () => {
+    const { triggered } = await postHook({
+      object_kind: "merge_request",
+      user: { username: "alice" },
+      project,
+      object_attributes: {
+        action: "open",
+        id: 1011,
+        iid: 19,
+        labels: [{ title: "status::draft" }],
       },
     });
     expect(triggered).toEqual([]);

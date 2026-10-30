@@ -7,6 +7,7 @@ import {
   createMergeTool,
   createOpenDraftTool,
   createPushBranchTool,
+  createRetypeTool,
   createRevokeApprovalTool,
   createSplitToPlansTool,
 } from "./gitlab-actions.ts";
@@ -43,6 +44,9 @@ export function createToolsForRole(role: KitRole, ctx: ToolContext) {
   }
   if (isToolAllowed(role, "mr.revokeApproval")) {
     tools.push(createRevokeApprovalTool(bound));
+  }
+  if (isToolAllowed(role, "mr.retype")) {
+    tools.push(createRetypeTool(bound));
   }
   if (isToolAllowed(role, "session.transcripts")) {
     tools.push(createSessionTranscriptsTool(bound));

@@ -16,13 +16,16 @@ Classify the brief before expanding the SPEC or splitting:
 
 | Size | When | Delivery shape |
 |------|------|----------------|
-| **Tiny** | Hours of work, few files, one shippable change (copy, one card, one flag, a small bugfix) | **One `kit::task` only** — no milestone, no epic |
+| **Tiny** | Hours of work, few files, one shippable change (copy, one card, one flag, a small bugfix) | **Retype this MR to `kit::task`** with `mr_retype` — no spec merge, no split, no second MR |
 | **Medium** | One feature across related files; still one coherent ship | One epic from spec-split; **at most 3** tasks when that epic merges |
 | **Large** | Multi-subsystem or multi-week work | Milestone files + epic MRs from spec-split; tasks when each epic merges |
 
 **Hard rules**
 
 - Prefer **fewer MRs**. Each epic/task MR costs Planner → Developer → Reviewer → Tester.
+- A **tiny** brief does not need a merge: `mr_retype kind=task` turns this spec into the task that
+  implements it, keeping the branch and history. Status stays `draft`, so the planner plans it next.
+  Say in a note that you downgraded it and why; the human reads that instead of a split.
 - Do **not** invent a large product when the brief is small — keep scope tiny and explicit.
 - Do **not** open epic+task MRs together from a **spec** split (except tiny → one task, no epic).
 - Do **not** open an epic that will only ever have one child task; collapse to a single task MR at spec-split.
@@ -65,9 +68,10 @@ After a `kit::spec` MR merges:
 
 1. Read SPEC **Delivery shape** (and any human correction in notes).
 2. `spec_split_to_plans` with the **minimum** items for this stage:
-   - tiny → **one task** only
    - medium/large → **epic**(s) (+ optional milestone files); **no task plans/MRs**
-3. `mr_open_draft` only for those epics (or the one tiny task). Skip milestone MRs.
+3. `mr_open_draft` for those epics only. Skip milestone MRs.
+4. If the merged spec was sized **tiny** (it was meant to be retyped before merge), open **one**
+   `kit::task` MR — the split still owes exactly one work item.
 4. `mr_comment` on the merged spec MR with links to the new MRs.
 
 ### Epic split (`mode=epic-split`)

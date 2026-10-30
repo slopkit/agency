@@ -1,0 +1,100 @@
+import { describe, expect, it, vi } from "vitest";
+import type { ToolStep } from "@flue/runtime";
+import { HUMAN, KIT, STATUS } from "../../gitlab/labels.ts";
+import type { ToolContext } from "../types.ts";
+import { retypeMr } from "./retype.ts";
+
+const stepStub: ToolStep = {
+  async do(_name, fn) {
+    return await fn();
+  },
+};
+
+function ctx(
+  labels: string[],
+  title = "Draft: A small fix",
+  role: ToolContext["role"] = "scaffolder",
+) {
+  const updateMergeRequest = vi.fn(
+    async (_iid: number, _body: Record<string, unknown>) => ({}),
+  );
+  const gitlab = {
+    getMergeRequest: vi.fn(async () => ({
+      id: 1,
+      iid: 3,
+      state: "opened",
+      title,
+      labels,
+      source_branch: "spec/x",
+      target_branch: "main",
+      has_conflicts: false,
+    })),
+    updateMergeRequest,
+  };
+  return {
+    updateMergeRequest,
+    context: {
+      role,
+      projectId: "1",
+      mrIid: 3,
+      gitlab: gitlab as unknown as ToolContext["gitlab"],
+      getCurrentLabels: async () => labels,
+      getLabelEvents: async () => [],
+      applyStatusChange: async () => undefined,
+    } as ToolContext,
+  };
+}
+
+describe("retypeMr", () => {
+  it("downgrades a draft spec to a task and keeps it in draft", async () => {
+    const { context, updateMergeRequest } = ctx([KIT.spec, STATUS.draft]);
+    const result = await retypeMr(context, { kind: "task" }, stepStub);
+    expect(result).toMatchObject({
+      retyped: true,
+      reason: "downgraded",
+      kind: "task",
+    });
+    const labels = String(updateMergeRequest.mock.calls[0]?.[1]?.labels);
+    expect(labels).toContain(KIT.task);
+    expect(labels).toContain(STATUS.draft);
+    expect(labels).not.toContain(KIT.spec);
+    // Still draft, so the planner plans it next rather than the developer.
+    expect(updateMergeRequest.mock.calls[1]?.[1]).toMatchObject({
+      draft: true,
+      title: "Draft: A small fix",
+    });
+  });
+
+  it("escalates a ready task back to a draft spec", async () => {
+    const { context, updateMergeRequest } = ctx(
+      [KIT.task, STATUS.ready],
+      "Draft: Big thing",
+      "planner",
+    );
+    const result = await retypeMr(context, { kind: "spec" }, stepStub);
+    expect(result.reason).toBe("escalated");
+    const labels = String(updateMergeRequest.mock.calls[0]?.[1]?.labels);
+    expect(labels).toContain(KIT.spec);
+    expect(labels).toContain(STATUS.draft);
+    expect(labels).not.toContain(KIT.task);
+  });
+
+  it("refuses to downgrade an MR that already left draft", async () => {
+    const { context } = ctx([KIT.spec, STATUS.ready]);
+    await expect(retypeMr(context, { kind: "task" }, stepStub))
+      .rejects.toThrow(/only a draft spec can become a task/);
+  });
+
+  it("refuses to retype a human-approved MR", async () => {
+    const { context } = ctx([KIT.task, STATUS.draft, HUMAN.approved]);
+    await expect(retypeMr(context, { kind: "spec" }, stepStub))
+      .rejects.toThrow(/revoke the approval/);
+  });
+
+  it("is a no-op when the MR is already the target kind", async () => {
+    const { context, updateMergeRequest } = ctx([KIT.task, STATUS.draft]);
+    const result = await retypeMr(context, { kind: "task" }, stepStub);
+    expect(result.retyped).toBe(false);
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+  });
+});

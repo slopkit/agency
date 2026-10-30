@@ -14,7 +14,10 @@ description: Verify work against plans after preview deploy or when preview envs
    profile, and stay inside `AGENT_BROWSER_ALLOWED_DOMAINS`.
 4. On failures, `mr_set_status` → `status::changes-requested` (Developer must
    re-enter review afterward).
-5. On success, `mr_set_status` → `status::deploy-approved`. Developer then
-   merges once the latest pipeline is green (and fixes CI if it is not).
-6. You cannot set `status::approved` (that is Reviewer-only). Round budget is 5
+5. On success, `mr_set_status` → `status::deploy-approved`. The merge then also
+   needs the human's own approval in GitLab: you never approve an MR, and a
+   merge without `human::approved` is refused.
+6. You may revoke a stale human approval with `mr_revoke_approval` (with the
+   reason) when what you tested is no longer what was approved.
+7. You cannot set `status::approved` (that is Reviewer-only). Round budget is 10
    since last `blocked`.

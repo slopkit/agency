@@ -22,4 +22,8 @@ description: Deepen epic/task plans on draft kit::epic or kit::task MRs and conf
 6. When the user agrees (or asks you to) — or immediately, on a
    `kit::protector` MR — `mr_set_status` → `status::ready`.
 7. Stay on draft MRs until Developer undrafts via ready-for-review.
-8. You cannot approve MRs, deploy-approve, or clear `blocked`.
+8. If this task turned out bigger than its description — more than one shippable
+   change, several subsystems, or a plan you cannot fit in one MR — escalate it
+   with `mr_retype kind=spec` and say why in a note. The scaffolder sizes and
+   splits it; do not force a large change through one task MR.
+9. You cannot approve MRs, deploy-approve, or clear `blocked`.

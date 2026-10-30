@@ -16,6 +16,13 @@ export const OPEN_DRAFT_DESCRIPTION =
 export const PUSH_BRANCH_DESCRIPTION =
   "Commit local file changes and push them to this MR's source branch via the GitLab commits API (no raw git credentials). Omit `branch` to resolve the MR source branch automatically. After `mr_open_draft`, pass `branch` (the docs/plan branch) — detached HEAD in document mode is the default branch, not the docs branch. Do not shell out to discover the branch.";
 
+export const RETYPE_DESCRIPTION =
+  "Change this MR between `kit::spec` and `kit::task` in place, keeping its branch and history. " +
+  "Downgrade (scaffolder): a spec that turned out trivial becomes the task that implements it — no " +
+  "spec merge, no split, no second MR; status stays draft so the planner plans. " +
+  "Escalate (planner/developer): a task that turned out bigger than its description goes back to the " +
+  "scaffolder to size and split. Retyping always puts the MR back in draft. Refused on a human-approved MR.";
+
 export const REVOKE_APPROVAL_DESCRIPTION =
   "Revoke `human::approved` after deciding the change is no longer the one the human approved " +
   "(a substantially different design, a rewritten plan, a scope change). Removes the label, " +

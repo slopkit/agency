@@ -7,6 +7,7 @@
 import { defineTool } from "@flue/runtime";
 import * as v from "valibot";
 import { revokeApproval } from "./core/approval.ts";
+import { retypeMr } from "./core/retype.ts";
 import {
   comment,
   merge,
@@ -22,6 +23,7 @@ import {
   OPEN_DRAFT_KINDS,
   PLAN_ITEM_KINDS,
   PUSH_BRANCH_DESCRIPTION,
+  RETYPE_DESCRIPTION,
   REVOKE_APPROVAL_DESCRIPTION,
   SPLIT_TO_PLANS_DESCRIPTION,
 } from "./metadata.ts";
@@ -171,6 +173,34 @@ export function createRevokeApprovalTool(ctx: ToolContext) {
     async run({ data, step }) {
       return {
         output: await revokeApproval(ctx, { reason: data.reason }, step),
+      };
+    },
+  });
+}
+
+export function createRetypeTool(ctx: ToolContext) {
+  return defineTool({
+    name: "mr_retype",
+    description: RETYPE_DESCRIPTION,
+    input: v.object({
+      kind: v.picklist(["spec", "task"] as const),
+      title: v.optional(v.string()),
+      description: v.optional(v.string()),
+    }),
+    durable: true,
+    async run({ data, step }) {
+      return {
+        output: await retypeMr(
+          ctx,
+          {
+            kind: data.kind,
+            ...(data.title !== undefined ? { title: data.title } : {}),
+            ...(data.description !== undefined
+              ? { description: data.description }
+              : {}),
+          },
+          step,
+        ),
       };
     },
   });
