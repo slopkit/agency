@@ -289,7 +289,7 @@ on the MR.
   any future out-of-group project, worth one line in the MR body.
 - **Double dispatch.** An agent that opens an MR and then adds a status label in a second API call
   produces two events. Opening with the full label set (as the scaffolder did for this epic) avoids
-  it; if it happens, preflight's latch plus the 5-round budget contain it.
+  it; if it happens, preflight's latch plus the 10-round budget contain it.
 - **`/api/state` is ephemeral** (last 80 events, memory-only). The deadline dump helps the next red
   run only while the relay pod is up; the failure note is the durable signal.
 - **Flue column types** were read from the steward's evidence, not asserted here: confirm

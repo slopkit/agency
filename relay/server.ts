@@ -14,6 +14,7 @@ import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { buildDocumentModeMessage } from "../src/relay/document-message.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
+import { KIT } from "../src/gitlab/labels.ts";
 import { gitlabApiUrl, gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
@@ -783,6 +784,7 @@ function wipeWork(
     mrIid: number;
     mrId: number;
     reason: string;
+    keepRole?: string;
   },
 ): AgentWork {
   return {
@@ -793,6 +795,7 @@ function wipeWork(
     mode: "wipe",
     message: "",
     reason: opts.reason,
+    ...(opts.keepRole ? { keepRole: opts.keepRole } : {}),
   };
 }
 
@@ -1442,7 +1445,7 @@ async function handleAgentWebhook(
           process.env.KIT_TRIGGER_REF ||
           "main",
       );
-      if (labels.includes("kit::spec")) {
+      if (labels.includes(KIT.spec)) {
         console.log(
           `relay: mr merge → scaffolder split project=${ctx.projectId} mr=!${mrIid}`,
         );
@@ -1461,7 +1464,7 @@ async function handleAgentWebhook(
           reason: "mr_merged_spec",
         });
         n += 1;
-      } else if (labels.includes("kit::epic")) {
+      } else if (labels.includes(KIT.epic)) {
         console.log(
           `relay: mr merge → scaffolder epic-split project=${ctx.projectId} mr=!${mrIid}`,
         );
@@ -1480,7 +1483,7 @@ async function handleAgentWebhook(
           reason: "mr_merged_epic",
         });
         n += 1;
-      } else if (labels.includes("kit::docs")) {
+      } else if (labels.includes(KIT.docs)) {
         await run(wipeWork({
           projectId: ctx.projectId,
           mrIid,
@@ -1489,18 +1492,14 @@ async function handleAgentWebhook(
         }));
         n += 1;
         console.log(
-          `relay: mr merge wipe-only kit::docs project=${ctx.projectId} mr=!${mrIid}`,
+          `relay: mr merge wipe-only ${KIT.docs} project=${ctx.projectId} mr=!${mrIid}`,
         );
       } else {
-        await run(wipeWork({
-          projectId: ctx.projectId,
-          mrIid,
-          mrId,
-          reason: "mr_merged",
-        }));
-        n += 1;
+        // Wake the documenter first and wipe around it afterwards. The old
+        // order wiped first and dispatched second, so a lost dispatch left a
+        // merged MR with no session and nobody to retry from.
         console.log(
-          `relay: mr merge wipe then documenter project=${ctx.projectId} mr=!${mrIid}`,
+          `relay: mr merge documenter then wipe project=${ctx.projectId} mr=!${mrIid}`,
         );
         try {
           await run({
@@ -1525,6 +1524,14 @@ async function handleAgentWebhook(
             `relay: documenter dispatch failed project=${ctx.projectId} mr=!${mrIid}: ${message}`,
           );
         }
+        await run(wipeWork({
+          projectId: ctx.projectId,
+          mrIid,
+          mrId,
+          reason: "mr_merged",
+          keepRole: "documenter",
+        }));
+        n += 1;
       }
       return { dispatched: n };
     }

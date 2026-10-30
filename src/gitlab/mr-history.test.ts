@@ -6,6 +6,7 @@ import {
   MAX_REVIEW_TEST_ROUNDS,
   shouldBlockForBudget,
 } from "./mr-history.ts";
+import { ROUND_STATUSES } from "./status-machine.ts";
 
 function add(label: string, createdAt: string): LabelEvent {
   return { action: "add", label, createdAt };
@@ -47,5 +48,14 @@ describe("countReviewTestRounds", () => {
       events.push(add(STATUS.readyForReview, `2026-01-0${i + 1}T00:00:00Z`));
     }
     expect(shouldBlockForBudget(events, [STATUS.deployApproved])).toBe(false);
+  });
+
+  it("counts every gated status, so no gate is free", () => {
+    // The gate and the counter used to be two lists: `approved` and
+    // `deploy-approved` were gated but never counted.
+    for (const label of ROUND_STATUSES) {
+      expect(countReviewTestRounds([add(label, "2026-01-01T00:00:00Z")]).rounds)
+        .toBe(1);
+    }
   });
 });

@@ -58,7 +58,7 @@ describe("classify", () => {
     const item = classify(mr({ status: STATUS.blocked, rounds: 5 }));
     expect(item.bucket).toBe("needs");
     expect(item.severity).toBe(0);
-    expect(item.reason).toContain("5/5");
+    expect(item.reason).toContain("5/10");
     expect(item.reason).toContain("Agents cannot leave blocked");
     expect(item.nextAction).toBe("Set next status");
   });

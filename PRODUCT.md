@@ -33,7 +33,7 @@ action that the console does not cover is one tap away from GitLab.
 ## Positioning
 
 Agency work is a state machine over merge requests — `kit::spec` → `kit::epic` → `kit::task`, with
-nine statuses and a five-round review budget — and no existing tool renders that machine. GitLab
+nine statuses and a ten-round review budget — and no existing tool renders that machine. GitLab
 renders MRs as independent objects, so a spec's execution is invisible as a whole. The console's
 unique object is the **spec run**: one spec, its epics, its tasks, the agents on them, and the
 round counter, read live from GitLab labels, plan frontmatter, and the Flue durable stream.

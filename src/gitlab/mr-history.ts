@@ -1,4 +1,5 @@
 import { STATUS } from "./labels.ts";
+import { ROUND_STATUSES } from "./status-machine.ts";
 
 export type LabelEvent = {
   action: "add" | "remove";
@@ -6,13 +7,9 @@ export type LabelEvent = {
   createdAt: string;
 };
 
-const ROUND_LABELS = new Set<string>([
-  STATUS.readyForReview,
-  STATUS.testing,
-  STATUS.changesRequested,
-]);
+const ROUND_LABELS = new Set<string>(ROUND_STATUSES);
 
-export const MAX_REVIEW_TEST_ROUNDS = 5;
+export const MAX_REVIEW_TEST_ROUNDS = 10;
 
 export function countReviewTestRounds(events: LabelEvent[]): {
   rounds: number;

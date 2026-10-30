@@ -13,6 +13,7 @@ import {
 } from "../../gitlab/labels.ts";
 import {
   canTransition,
+  ROUND_STATUSES,
   sideEffectsFor,
   transitionsForRole,
 } from "../../gitlab/status-machine.ts";
@@ -28,13 +29,7 @@ import {
   type ToolContext,
 } from "../types.ts";
 
-const ROUND_STARTING: ReadonlySet<MrStatus> = new Set([
-  STATUS.readyForReview,
-  STATUS.changesRequested,
-  STATUS.testing,
-  STATUS.approved,
-  STATUS.deployApproved,
-]);
+const ROUND_STARTING: ReadonlySet<MrStatus> = new Set(ROUND_STATUSES);
 
 export type SetStatusOutput = {
   from: MrStatus;

@@ -10,6 +10,12 @@ export type AgentWork = {
   message: string;
   reason: string;
   mode?: JobMode;
+  /**
+   * Wipe only: keep sessions of this role. A merge wakes the documenter first
+   * and then wipes the MR's other sessions, so the fresh documenter session
+   * must survive the wipe that follows it.
+   */
+  keepRole?: string;
   /** Direct default-branch push (no source MR). */
   commitSha?: string;
   defaultBranch?: string;

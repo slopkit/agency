@@ -6,6 +6,7 @@
  * statement about the agency state machine, not about GitLab.
  */
 import { KIT, STATUS, parseMrStatus } from "../../src/gitlab/labels.ts";
+import { MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
 
 export type ConsoleMr = {
   projectId: number;
@@ -81,7 +82,9 @@ export function classify(mr: ConsoleMr): InboxItem {
   };
 
   if (mr.status === STATUS.blocked) {
-    const rounds = mr.rounds === null ? "The round budget is spent" : `Round budget spent (${mr.rounds}/5)`;
+    const rounds = mr.rounds === null
+      ? "The round budget is spent"
+      : `Round budget spent (${mr.rounds}/${MAX_REVIEW_TEST_ROUNDS})`;
     return {
       ...base,
       bucket: "needs",

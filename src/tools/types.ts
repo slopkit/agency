@@ -1,6 +1,7 @@
 import type { AgentRole, MrStatus } from "../gitlab/labels.ts";
 import type { GitLabClient } from "../gitlab/client.ts";
 import type { LabelEvent } from "../gitlab/mr-history.ts";
+import { MAX_REVIEW_TEST_ROUNDS } from "../gitlab/mr-history.ts";
 import type { KitRole } from "../roles.ts";
 
 export type ToolName =
@@ -53,7 +54,9 @@ export class InvalidTransitionError extends Error {
 
 export class BudgetExceededError extends Error {
   constructor(rounds: number) {
-    super(`Review/test round budget exceeded (${rounds} >= 5)`);
+    super(
+      `Review/test round budget exceeded (${rounds} >= ${MAX_REVIEW_TEST_ROUNDS})`,
+    );
     this.name = "BudgetExceededError";
   }
 }

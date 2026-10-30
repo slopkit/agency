@@ -23,6 +23,23 @@ const NON_BLOCKED: MrStatus[] = Object.values(STATUS).filter(
   (status) => status !== STATUS.blocked,
 );
 
+/**
+ * Statuses whose arrival starts a review/test round.
+ *
+ * One list, used by both the gate (`setStatus` checks the budget when the
+ * target is here) and the counter (`countReviewTestRounds` counts `add` events
+ * for exactly these). They used to be two lists, so `approved` and
+ * `deploy-approved` were gated but never counted — a gate that could not spend
+ * its budget.
+ */
+export const ROUND_STATUSES: readonly MrStatus[] = [
+  STATUS.readyForReview,
+  STATUS.changesRequested,
+  STATUS.testing,
+  STATUS.approved,
+  STATUS.deployApproved,
+];
+
 const baseTransitions: StatusTransition[] = [
   {
     from: STATUS.draft,

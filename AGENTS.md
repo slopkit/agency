@@ -142,7 +142,10 @@ task MRs. Other default-branch merges wipe implementation sessions and start the
 
 Status is a **state machine**. Agents call **`mr_set_status` only** (role-scoped). That one call also undrafts / GitLab-approves / requests-changes as side effects. Do not use raw `glab` for mutations.
 
-**Round budget:** max 5 review/test cycle label events since the last `status::blocked` (from MR history API). At the cap, go to `blocked`. Only a human leaves `blocked`.
+**Round budget:** max 10 review/test cycle label events since the last `status::blocked` (from MR
+history API). `ROUND_STATUSES` in `src/gitlab/status-machine.ts` is the single list: the same set is
+gated and counted, so a gate can never be free. At the cap, go to `blocked`. Only a human leaves
+`blocked`.
 
 ## Layout
 

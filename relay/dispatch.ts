@@ -1014,10 +1014,15 @@ export async function wipeMrSessions(
   client: RuntimeApi,
   projectId: string,
   mrIid: number,
+  opts?: { exceptRole?: string },
 ): Promise<number> {
   const prefix = agencySessionPrefix(projectId, mrIid);
+  const keep = opts?.exceptRole ? `${prefix}${opts.exceptRole}` : null;
   const sessions = await client.list();
-  const matches = sessions.filter((s) => (s.name ?? "").startsWith(prefix));
+  const matches = sessions.filter((s) => {
+    const name = s.name ?? "";
+    return name.startsWith(prefix) && (keep === null || !name.startsWith(keep));
+  });
   relayLog(
     `wipe begin project=${projectId} mr=!${mrIid} prefix=${prefix} ` +
       `matches=${matches.map((s) => s.name ?? s.id).join(",") || "(none)"}`,
@@ -1120,7 +1125,12 @@ export async function dispatchAgentWork(
       `role=${work.role} mode=${work.mode ?? "agent"} reason=${work.reason}`,
   );
   if (work.mode === "wipe" || work.role === "wipe") {
-    const n = await wipeMrSessions(deps.client, work.projectId, work.mrIid);
+    const n = await wipeMrSessions(
+      deps.client,
+      work.projectId,
+      work.mrIid,
+      work.keepRole ? { exceptRole: work.keepRole } : undefined,
+    );
     relayLog(
       `dispatch done action=wipe project=${work.projectId} mr=!${work.mrIid} deleted=${n}`,
     );
