@@ -378,3 +378,97 @@ describe("login", () => {
     expect(result.status).toBe(400);
   });
 });
+
+describe("callback failures", () => {
+  /** Start a sign-in and return the state cookie plus the state it carries. */
+  async function start(deps: ConsoleDeps) {
+    const login = await call(deps, { url: "/auth/login" });
+    const state = new URL(String(login.headers.location)).searchParams.get(
+      "state",
+    );
+    const setCookie = login.headers["set-cookie"];
+    const raw = String(Array.isArray(setCookie) ? setCookie[0] : setCookie);
+    const cookie = raw.split(";")[0];
+    return { cookie, state: state ?? "" };
+  }
+
+  function jsonResponse(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  it("names a spent sign-in code instead of blaming GitLab", async () => {
+    const deps = baseDeps({
+      fetchFn: (async () =>
+        jsonResponse(
+          { error: "invalid_grant", error_description: "grant is invalid" },
+          400,
+        )) as unknown as typeof fetch,
+    });
+    const { cookie, state } = await start(deps);
+    const result = await call(deps, {
+      url: `/auth/callback?code=abc&state=${state}`,
+      headers: { cookie },
+    });
+    expect(result.status).toBe(400);
+    expect(result.body).toContain("expired or was already used");
+    expect(result.body).not.toContain("refused the sign-in; try again");
+  });
+
+  it("names a rejected OAuth client as a configuration problem", async () => {
+    const deps = baseDeps({
+      fetchFn: (async () =>
+        jsonResponse({ error: "invalid_client" }, 401)) as unknown as typeof fetch,
+    });
+    const { cookie, state } = await start(deps);
+    const result = await call(deps, {
+      url: `/auth/callback?code=abc&state=${state}`,
+      headers: { cookie },
+    });
+    expect(result.status).toBe(400);
+    expect(result.body).toContain("client id and secret");
+  });
+
+  it("separates a profile lookup failure from a refused sign-in", async () => {
+    const deps = baseDeps({
+      fetchFn: (async (input: string | URL | Request) =>
+        String(input).endsWith("/oauth/token")
+          ? jsonResponse({ access_token: "tok", expires_in: 7200 })
+          : jsonResponse({ message: "401 Unauthorized" }, 401)) as unknown as
+          typeof fetch,
+    });
+    const { cookie, state } = await start(deps);
+    const result = await call(deps, {
+      url: `/auth/callback?code=abc&state=${state}`,
+      headers: { cookie },
+    });
+    expect(result.status).toBe(400);
+    expect(result.body).toContain("would not return your profile");
+  });
+
+  it("answers 500 when GitLab signed the person in but the store is down", async () => {
+    const store = createMemorySessionStore();
+    const deps = baseDeps({
+      store: {
+        ...store,
+        create: () =>
+          Promise.reject(new Error("connect ECONNREFUSED 127.0.0.1:5433")),
+      },
+      fetchFn: (async (input: string | URL | Request) =>
+        String(input).endsWith("/oauth/token")
+          ? jsonResponse({ access_token: "tok", expires_in: 7200 })
+          : jsonResponse({ id: 7, username: "wsosnowski", name: "W" })) as unknown as
+          typeof fetch,
+    });
+    const { cookie, state } = await start(deps);
+    const result = await call(deps, {
+      url: `/auth/callback?code=abc&state=${state}`,
+      headers: { cookie },
+    });
+    expect(result.status).toBe(500);
+    expect(result.body).toContain("Could not keep you signed in");
+    expect(result.body).toContain("could not save the session");
+  });
+});

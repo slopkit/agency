@@ -32,10 +32,21 @@
       # hook (ensure-webhook / defaultEnsureWebhook). The relay fails closed
       # when this is unset.
       KIT_WEBHOOK_TOKEN = variables.KIT_WEBHOOK_TOKEN or "";
-      # Flue Postgres DSN (group CI var). The silent-wake detector reads the
-      # durable stream through it; unset turns the detector off rather than
-      # fabricating a note.
-      FLUE_DATABASE_URL = variables.FLUE_DATABASE_URL or "";
+      # Flue Postgres DSN, composed for the cluster. The console session table
+      # and the silent-wake detector both read it, so it must be reachable from
+      # this pod: the group's FLUE_DATABASE_URL points at discworld's
+      # kubectl-postgres-tunnel (127.0.0.1), which inside a pod is the pod
+      # itself — that is why sign-in failed with ECONNREFUSED. Same composition
+      # as slopkit/rig's deploy.nix. Empty when the parts are unset, which turns
+      # the detector off rather than fabricating a note.
+      FLUE_DATABASE_URL =
+        let
+          user = variables.FLUE_PG_USER or "";
+          password = variables.FLUE_PG_PASSWORD or "";
+          database = variables.FLUE_PG_DATABASE or "";
+        in
+        if user == "" || password == "" || database == "" then ""
+        else "postgres://${user}:${password}@postgresql.postgresql.svc.cluster.local:5432/${database}?sslmode=disable";
       # Per-role PATs. The relay forwards the matching one as the session's
       # `GITLAB_TOKEN` (steward on create via stewardCreateEnv, every other role
       # in the trigger request's session env). They live here, not on the Rig

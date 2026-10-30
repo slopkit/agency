@@ -26,7 +26,11 @@ export const REQUIRED = [
   "GITLAB_GROUP_ACCESS_TOKEN",
   "RIG_RUNTIME_TOKEN",
   "KIT_WEBHOOK_TOKEN",
-  "FLUE_DATABASE_URL",
+  // deploy.nix composes FLUE_DATABASE_URL for the cluster from these parts: the
+  // group's FLUE_DATABASE_URL points at discworld's kubectl-postgres-tunnel.
+  "FLUE_PG_USER",
+  "FLUE_PG_PASSWORD",
+  "FLUE_PG_DATABASE",
   "KIT_TOKEN_OPERATOR",
   "KIT_TOKEN_STEWARD",
   "KIT_CONSOLE_OAUTH_CLIENT_ID",

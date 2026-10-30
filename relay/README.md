@@ -190,6 +190,13 @@ navigation. Unauthenticated `/api/*` answers 401, and a bad origin answers 403.
 
 Register `https://relay.slopkit.dev/auth/callback` as the OAuth application's redirect URI.
 
+**Sign-in failures say which step failed.** The callback names the stage in the
+relay log and on the page: a GitLab error code (`invalid_grant` means the code
+expired or was replayed by a reload — start again; `invalid_client` means the
+relay's client id/secret is wrong), a profile lookup that GitLab would not
+answer, or — as a 500 — a GitLab sign-in the relay could not store. That last
+one is always the relay's Postgres, never the person's GitLab account.
+
 **Review apps have their own origin.** Each deploy job names it: `deploy` sets
 `RELAY_PUBLIC_ORIGIN=https://relay.slopkit.dev`, and `deploy_review` sets
 `https://kit-relay-rev-${CI_COMMIT_REF_SLUG}.slopkit.dev` — the host Push names the preview app, and
@@ -239,7 +246,7 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 | `KIT_CONSOLE_OAUTH_CLIENT_ID` / `KIT_CONSOLE_OAUTH_CLIENT_SECRET` | GitLab OAuth application the console signs users in with |
 | `KIT_CONSOLE_SECRET` | Seals console sessions' GitLab tokens (AES-256-GCM) and hashes session ids. Unset refuses sign-in |
 | `RELAY_PUBLIC_ORIGIN` | Console origin: OAuth redirect base and the CSRF `Origin` check. Set per deploy job: `https://relay.slopkit.dev` in production, the review host in `deploy_review` |
-| `FLUE_DATABASE_URL` | Postgres for the console session table and the silent-wake stream check |
+| `FLUE_DATABASE_URL` | Postgres for the console session table and the silent-wake stream check. The relay's copy is **composed in `deploy.nix`** from `FLUE_PG_USER` / `FLUE_PG_PASSWORD` / `FLUE_PG_DATABASE` at `postgresql.postgresql.svc.cluster.local:5432`: the group `FLUE_DATABASE_URL` stays on `127.0.0.1` for discworld's `kubectl-postgres-tunnel`, and inside a pod that address is the pod itself (sign-in then dies with `ECONNREFUSED`). Same composition as `slopkit/rig`'s `deploy.nix` |
 
 The acceptor must **not** receive model API keys. Per-agent PATs (`KIT_TOKEN_OPERATOR`, `KIT_TOKEN_STEWARD`, …) *are* set here, because the relay forwards the matching one as each session's `GITLAB_TOKEN` at dispatch: the steward via `stewardCreateEnv`, the operator via `operatorCreateEnv`, every other role in the trigger request's session env. Without `KIT_TOKEN_OPERATOR` the operator session has no GitLab credential.
 
