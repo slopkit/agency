@@ -22,9 +22,15 @@ import {
   beginAuthorization,
   exchangeCode,
   fetchCurrentUser,
+  GitLabOAuthError,
   refreshAccessToken,
 } from "./oauth.ts";
-import type { OAuthChallenge, OAuthConfig } from "./oauth.ts";
+import type {
+  GitLabTokens,
+  GitLabUser,
+  OAuthChallenge,
+  OAuthConfig,
+} from "./oauth.ts";
 import type { CollectResult } from "./collect.ts";
 
 export type ConsoleDeps = {
@@ -266,8 +272,9 @@ async function callback(ctx: ConsoleContext): Promise<void> {
     return fail(ctx, "sign-in took too long; try again");
   }
 
+  let tokens: GitLabTokens;
   try {
-    const tokens = await exchangeCode(
+    tokens = await exchangeCode(
       deps.oauth,
       {
         code,
@@ -276,32 +283,86 @@ async function callback(ctx: ConsoleContext): Promise<void> {
       },
       deps.fetchFn ?? fetch,
     );
-    const user = await fetchCurrentUser(
+  } catch (error) {
+    console.error(`relay: console token exchange failed: ${String(error)}`);
+    return fail(ctx, describeOAuthError(error));
+  }
+
+  let user: GitLabUser;
+  try {
+    user = await fetchCurrentUser(
       deps.oauth,
       tokens.accessToken,
       deps.fetchFn ?? fetch,
     );
-    const session = await deps.store.create({
+  } catch (error) {
+    console.error(`relay: console user lookup failed: ${String(error)}`);
+    return fail(
+      ctx,
+      "GitLab accepted the sign-in but would not return your profile. " +
+        "The relay log has the status; try again.",
+    );
+  }
+
+  // The GitLab grant is spent by now, so a store failure is the relay's
+  // problem, not the person's: say so and answer 500 instead of blaming the
+  // OAuth exchange.
+  let session;
+  try {
+    session = await deps.store.create({
       userId: user.id,
       username: user.username,
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
       accessExpiresAt: tokens.accessExpiresAt,
     });
-    res.writeHead(302, {
-      Location: "/",
-      "Set-Cookie": [
-        cookie(SESSION_COOKIE, session.id, {
-          maxAge: SESSION_TTL_SECONDS,
-          secure: deps.publicOrigin.startsWith("https://"),
-        }),
-        cookie(STATE_COOKIE, "", { maxAge: 0 }),
-      ],
-      "Cache-Control": "no-store",
-    }).end();
   } catch (error) {
-    console.error(`relay: console sign-in failed: ${String(error)}`);
-    fail(ctx, "GitLab refused the sign-in; try again");
+    console.error(`relay: console session store failed: ${String(error)}`);
+    return fail(
+      ctx,
+      "You signed in to GitLab, but the relay could not save the session. " +
+        "The relay log has the detail; an operator has to fix the console " +
+        "database before sign-in works.",
+      { status: 500, title: "Could not keep you signed in" },
+    );
+  }
+
+  res.writeHead(302, {
+    Location: "/",
+    "Set-Cookie": [
+      cookie(SESSION_COOKIE, session.id, {
+        maxAge: SESSION_TTL_SECONDS,
+        secure: deps.publicOrigin.startsWith("https://"),
+      }),
+      cookie(STATE_COOKIE, "", { maxAge: 0 }),
+    ],
+    "Cache-Control": "no-store",
+  }).end();
+}
+
+/**
+ * What the person can act on. `invalid_grant` after a failed first attempt is
+ * the common one: the code was already spent (a reload of this URL replays it),
+ * so the fix is to start again rather than retry the same link.
+ */
+function describeOAuthError(error: unknown): string {
+  if (!(error instanceof GitLabOAuthError)) {
+    return "GitLab could not be reached for the token exchange. " +
+      "The relay log has the detail; try again.";
+  }
+  switch (error.code) {
+    case "invalid_grant":
+      return "The sign-in code expired or was already used. " +
+        "Start the sign-in again from the console.";
+    case "invalid_client":
+      return "GitLab rejected the relay's OAuth client. " +
+        "An operator has to check the console client id and secret.";
+    default: {
+      const reason = error.code || (error.status ? `HTTP ${error.status}` : "");
+      return reason
+        ? `GitLab refused the sign-in (${reason}). The relay log has the detail.`
+        : "GitLab refused the sign-in. The relay log has the detail.";
+    }
   }
 }
 
@@ -314,13 +375,17 @@ async function logout(ctx: ConsoleContext): Promise<void> {
   }).end();
 }
 
-function fail(ctx: ConsoleContext, message: string): void {
+function fail(
+  ctx: ConsoleContext,
+  message: string,
+  options: { status?: number; title?: string } = {},
+): void {
   sendHtml(
     ctx.res,
-    400,
+    options.status ?? 400,
     `<!doctype html><meta charset="utf-8"><title>kit-relay</title>
      <body style="font:16px system-ui;background:#0a0c0f;color:#e8ecf0;padding:2rem">
-     <h1 style="font-size:20px">Could not sign you in</h1>
+     <h1 style="font-size:20px">${escapeHtml(options.title ?? "Could not sign you in")}</h1>
      <p style="color:#919ba8">${escapeHtml(message)}</p>
      <p><a href="/" style="color:#b6f04a">Back to the console</a></p></body>`,
   );

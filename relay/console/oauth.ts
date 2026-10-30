@@ -104,12 +104,35 @@ type TokenResponse = {
   error_description?: string;
 };
 
-function tokensFromResponse(body: TokenResponse): GitLabTokens {
+/**
+ * GitLab answered and said no. `code` is GitLab's own OAuth error
+ * (`invalid_grant`, `invalid_client`, …), which is what the console shows the
+ * person: "GitLab refused the sign-in" is not actionable, the code is.
+ */
+export class GitLabOAuthError extends Error {
+  /** GitLab's OAuth error code, when the body carried one. */
+  readonly code?: string;
+  /** HTTP status of the failing call, when the body did not carry a code. */
+  readonly status?: number;
+
+  constructor(message: string, details: { code?: string; status?: number }) {
+    super(message);
+    this.name = "GitLabOAuthError";
+    this.code = details.code;
+    this.status = details.status;
+  }
+}
+
+function tokensFromResponse(
+  body: TokenResponse,
+  status: number,
+): GitLabTokens {
   if (!body.access_token) {
-    throw new Error(
+    throw new GitLabOAuthError(
       `gitlab oauth: ${body.error || "no access_token"}${
         body.error_description ? ` (${body.error_description})` : ""
       }`,
+      { code: body.error, status },
     );
   }
   const ttlSeconds = Number(body.expires_in ?? 7200);
@@ -132,7 +155,7 @@ async function postToken(
     body: new URLSearchParams(form).toString(),
   });
   const body = await res.json() as TokenResponse;
-  return tokensFromResponse(body);
+  return tokensFromResponse(body, res.status);
 }
 
 export function exchangeCode(
@@ -175,11 +198,16 @@ export async function fetchCurrentUser(
     headers: { authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) {
-    throw new Error(`gitlab user lookup failed: ${res.status}`);
+    throw new GitLabOAuthError(`gitlab user lookup failed: ${res.status}`, {
+      status: res.status,
+    });
   }
   const body = await res.json() as Partial<GitLabUser>;
   if (typeof body.id !== "number" || !body.username) {
-    throw new Error("gitlab user lookup returned an unexpected body");
+    throw new GitLabOAuthError(
+      "gitlab user lookup returned an unexpected body",
+      { status: res.status },
+    );
   }
   return {
     id: body.id,
