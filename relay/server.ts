@@ -39,13 +39,26 @@ import {
   getRelayObservability,
   installRelayConsoleTee,
 } from "./observability.ts";
-import { renderRelayDashboard } from "./web.ts";
-import { createConsoleHandler } from "./console/app.ts";
+import { renderRelayDashboard, renderStartResult } from "./web.ts";
+import {
+  createConsoleHandler,
+  resolveSession,
+  type ConsoleDeps,
+} from "./console/app.ts";
 import { collectInbox, type CollectResult } from "./console/collect.ts";
 import { createLiveDeps, createTtlCache } from "./console/live.ts";
 import { oauthConfigFromEnv } from "./console/oauth.ts";
 import { sessionStoreFromEnv } from "./console/store-from-env.ts";
+import {
+  createOperatorListRoutes,
+  handleOperatorStart,
+  requireStartAuth,
+} from "./operator-api.ts";
+import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
 export type TriggerVars = Record<string, string>;
+
+/** Shape the dashboard needs from the project list. */
+type DashboardProjects = Array<{ id: string; path: string; name: string }>;
 
 export type FetchPreviousNoteAuthorFn = (opts: {
   gitlabUrl: string;
@@ -120,6 +133,16 @@ export type RelayDeps = {
     session: string;
     prompt: string;
   }) => Promise<boolean>;
+  /** GitLab read for the operator start panel (tests inject a fake). */
+  gitlabRead?: (path: string) => Promise<unknown>;
+  /** Clock for the panel list caches (tests). */
+  now?: () => number;
+  /**
+   * Console session lookup for the operator routes. The default reads the
+   * console's own store; tests inject one so they do not need a Postgres
+   * session table to exercise the signed-in path.
+   */
+  consoleSession?: (req: IncomingMessage) => Promise<unknown>;
 };
 
 const DELETED_SHA = "0000000000000000000000000000000000000000";
@@ -313,13 +336,65 @@ export async function fetchPreviousNoteAuthor(
   return null;
 }
 
+/** Largest request body the relay will buffer (a start prompt is 8k chars). */
+export const MAX_BODY_BYTES = 64 * 1024;
+
+/** Distinguishes an oversized body from a dropped connection. */
+export class BodyTooLarge extends Error {}
+
+/**
+ * Read a request body, refusing anything over `MAX_BODY_BYTES`.
+ *
+ * The start route caps its `prompt` field after this, which is too late for the
+ * memory the buffered body already used — so the cap belongs here, where the
+ * bytes arrive. A `Content-Length` over the limit is refused before reading; a
+ * chunked body is counted as it arrives. Both reject, and the caller answers
+ * 413 rather than buffering whatever a client sends.
+ */
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
+    const declared = Number(req.headers["content-length"] ?? "");
+    if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+      reject(new BodyTooLarge("body too large"));
+      return;
+    }
     const chunks: Buffer[] = [];
-    req.on("data", (c) => chunks.push(c));
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new BodyTooLarge("body too large"));
+        return;
+      }
+      chunks.push(c);
+    });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
   });
+}
+
+/**
+ * The request body, or `null` once a 413 has been sent. A body the relay will
+ * not buffer is a refusal, not an empty form: answering the login page again
+ * would hide that the client sent 64 KB of something.
+ */
+async function bodyOr413(
+  req: IncomingMessage,
+  res: ServerResponse,
+  json: boolean,
+): Promise<string | null> {
+  try {
+    return await readBody(req);
+  } catch (error) {
+    if (!(error instanceof BodyTooLarge)) return "";
+    const body = json
+      ? JSON.stringify({ error: "request body too large" })
+      : "<!DOCTYPE html><p>request body too large</p>";
+    res.writeHead(413, {
+      "Content-Type": json ? "application/json" : "text/html; charset=utf-8",
+    }).end(body);
+    return null;
+  }
 }
 
 export function projectFromWebhook(event: unknown): {
@@ -738,46 +813,79 @@ export function createRelayHandler(
   const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
     .replace(/\/$/, "");
   const inboxCache = createTtlCache<CollectResult>(20_000);
-  const consoleDeps = createLiveDeps({ env });
+  const consoleLive = createLiveDeps({ env });
+
+  // One instance, so the dashboard's first paint and the panel's JSON polls
+  // share the project/MR caches instead of each warming their own.
+  const operatorLists = createOperatorListRoutes(
+    {
+      ...(deps.gitlabRead
+        ? { gitlab: (read) => deps.gitlabRead!(read.path) }
+        : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+    },
+    env,
+  );
+
+  // The start panel lives on `/debug`, which the console already gates on a
+  // GitLab session, so its first paint is signed in. Projects are read here
+  // rather than in the browser; a GitLab outage costs a warning, not the page.
+  const consoleConfig: ConsoleDeps = {
+    env,
+    store: sessionStoreFromEnv(env),
+    oauth: oauthConfigFromEnv(env),
+    collect: async ({ token, sessionId }) => {
+      const cached = inboxCache.get(sessionId);
+      if (cached) return cached;
+      const result = await collectInbox(consoleLive, {
+        token,
+        maxProjects: 12,
+      });
+      inboxCache.set(sessionId, result);
+      return result;
+    },
+    debugPage: async () => {
+      const obs = getRelayObservability();
+      const projects = await operatorLists.projects().catch(() => null);
+      return renderRelayDashboard({
+        commit: (env.RELAY_GIT_COMMIT || "").trim(),
+        runtimeUrl,
+        sessions: obs.sessions(),
+        events: obs.events(40),
+        logs: obs.logs(200),
+        operator: {
+          projects: projects?.status === 200
+            ? (projects.json as { projects: DashboardProjects }).projects
+            : [],
+          env: operatorEnvAudit(env),
+          ...(projects && projects.status !== 200
+            ? {
+              error: String(
+                (projects.json as { error?: string }).error ?? "unavailable",
+              ),
+            }
+            : {}),
+        },
+      });
+    },
+    stateJson: () => {
+      const obs = getRelayObservability();
+      return {
+        commit: (env.RELAY_GIT_COMMIT || "").trim(),
+        runtimeUrl,
+        sessions: obs.sessions(),
+        events: obs.events(80),
+        logs: obs.logs(400),
+      };
+    },
+    runtimeUrl,
+    publicOrigin: (env.RELAY_PUBLIC_ORIGIN || "").trim(),
+    allowedOrigins: (env.RELAY_ALLOWED_ORIGINS || "").trim(),
+  };
   const handleConsole = deps.consoleHandler ??
-    createConsoleHandler({
-      env,
-      store: sessionStoreFromEnv(env),
-      oauth: oauthConfigFromEnv(env),
-      collect: async ({ token, sessionId }) => {
-        const cached = inboxCache.get(sessionId);
-        if (cached) return cached;
-        const result = await collectInbox(consoleDeps, {
-          token,
-          maxProjects: 12,
-        });
-        inboxCache.set(sessionId, result);
-        return result;
-      },
-      debugPage: () => {
-        const obs = getRelayObservability();
-        return renderRelayDashboard({
-          commit: (env.RELAY_GIT_COMMIT || "").trim(),
-          runtimeUrl,
-          sessions: obs.sessions(),
-          events: obs.events(40),
-          logs: obs.logs(200),
-        });
-      },
-      stateJson: () => {
-        const obs = getRelayObservability();
-        return {
-          commit: (env.RELAY_GIT_COMMIT || "").trim(),
-          runtimeUrl,
-          sessions: obs.sessions(),
-          events: obs.events(80),
-          logs: obs.logs(400),
-        };
-      },
-      runtimeUrl,
-      publicOrigin: (env.RELAY_PUBLIC_ORIGIN || "").trim(),
-      allowedOrigins: (env.RELAY_ALLOWED_ORIGINS || "").trim(),
-    });
+    createConsoleHandler(consoleConfig);
+  const consoleSession = deps.consoleSession ??
+    ((req: IncomingMessage) => resolveSession(req, consoleConfig));
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
@@ -793,6 +901,110 @@ export function createRelayHandler(
     // Everything except /health and the webhook belongs to the console, which
     // owns `/` and gates `/debug` and `/api/*` on a GitLab session.
     if (await handleConsole(req, res, url)) return;
+    // ---- the operator start routes ----------------------------------------
+    // The panel on `/debug` calls these with the console session; a script can
+    // send the relay's own runtime token as a bearer instead. Anything else on
+    // this prefix answers 401 rather than 404, so a misconfigured client says
+    // "unauthorized" instead of "not found".
+    const operatorPrefix = "/api/operator/";
+    const isOperatorRoute = path.startsWith(operatorPrefix);
+    if (
+      isOperatorRoute && !requireStartAuth(req.headers, env) &&
+      !(await consoleSession(req))
+    ) {
+      res.writeHead(401, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          error:
+            "sign in to the relay console, or send the relay's runtime token as Authorization: Bearer",
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/operator/env") {
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({ names: operatorEnvAudit(env) }),
+      );
+      return;
+    }
+
+    const lists = operatorLists;
+
+    if (req.method === "GET" && path === "/api/operator/projects") {
+      const result = await lists.projects();
+      res.writeHead(result.status, { "Content-Type": "application/json" })
+        .end(JSON.stringify(result.json));
+      return;
+    }
+
+    if (req.method === "GET" && path === "/api/operator/mrs") {
+      // Only ids the project list just served are offered to the picker, so an
+      // unknown one is a 400 here rather than a GitLab read the picker never
+      // asked for.
+      const known = await lists.projects();
+      const knownIds = known.status === 200
+        ? (known.json as { projects: Array<{ id: string }> }).projects.map((x) =>
+          x.id
+        )
+        : undefined;
+      const result = await lists.mrs(url.searchParams.get("projectId"), knownIds);
+      res.writeHead(result.status, { "Content-Type": "application/json" })
+        .end(JSON.stringify(result.json));
+      return;
+    }
+
+    if (req.method === "POST" && path === "/api/operator/start") {
+      const raw = await bodyOr413(req, res, true);
+      if (raw === null) return;
+      let body: unknown;
+      try {
+        body = JSON.parse(raw || "{}");
+      } catch {
+        res.writeHead(400, { "Content-Type": "application/json" }).end(
+          JSON.stringify({ error: "body must be JSON" }),
+        );
+        return;
+      }
+      // A form POST sends Accept: text/html (or nothing); fetch() sends
+      // application/json. Anything that names text/html gets the page.
+      const accept = String(req.headers.accept ?? "").toLowerCase();
+      const acceptsJson = !accept.includes("text/html");
+      const result = await handleOperatorStart(
+        body,
+        {
+          ...(resolveClient(env, deps) ? { client: resolveClient(env, deps)! } : {}),
+          ...(deps.gitlabRead
+            ? { gitlab: (read) => deps.gitlabRead!(read.path) }
+            : {}),
+          ...(deps.now ? { now: deps.now } : {}),
+        },
+        { acceptsJson, env },
+      );
+      if (acceptsJson || result.status !== 200) {
+        res.writeHead(result.status, { "Content-Type": "application/json" })
+          .end(JSON.stringify(result.json));
+        return;
+      }
+      // No-JS fallback: the form POST lands here and gets a small page back
+      // that links the session and returns to the dashboard.
+      const data = result.json as {
+        action: string;
+        name: string;
+        id: string;
+        sessionUrl: string;
+      };
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
+        renderStartResult(data),
+      );
+      return;
+    }
+
+    if (isOperatorRoute) {
+      res.writeHead(404, { "Content-Type": "application/json" }).end(
+        JSON.stringify({ error: "not found" }),
+      );
+      return;
+    }
 
     if (req.method !== "POST" || path !== "/hooks/gitlab") {
       res.writeHead(404).end("not found");

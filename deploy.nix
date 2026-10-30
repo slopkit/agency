@@ -77,6 +77,12 @@
       # The same image may be served from any review app; the handler trusts a
       # forwarded host only when it matches this pattern.
       RELAY_ALLOWED_ORIGINS = "https://kit-relay-rev-*.slopkit.dev";
+      # The operator session's model and search keys. The relay forwards them
+      # on create (`operatorCreateEnv`), so they live here rather than on the
+      # shared Rig runtime. DEEPSEEK_API_KEY is guarded (no model, no session);
+      # BRAVE_API_KEY is not, because a missing one only disables web_search.
+      DEEPSEEK_API_KEY = variables.DEEPSEEK_API_KEY or "";
+      BRAVE_API_KEY = variables.BRAVE_API_KEY or "";
       # Full SHA so integration can wait for this revision (not an old Ready pod).
       RELAY_GIT_COMMIT = variables.CI_COMMIT_SHA;
     };

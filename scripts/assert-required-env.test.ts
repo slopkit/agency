@@ -309,6 +309,9 @@ describe(".gitlab-ci.yml guards", () => {
       "KIT_TOKEN_TESTER",
       "KIT_TOKEN_DOCUMENTER",
       "KIT_TOKEN_GUARDIAN",
+      // Forwarded to the operator session, but a missing one only disables
+      // web_search, so it is not a deploy-blocking ref.
+      "BRAVE_API_KEY",
     ];
     const unexpected = [...new Set(refs)].filter(
       (r) =>

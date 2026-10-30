@@ -6,7 +6,8 @@ COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev \
   && npm install --omit=dev --no-save @slopkit/runtime-client@latest
 
-COPY relay/server.ts relay/dispatch.ts relay/observability.ts relay/web.ts ./relay/
+COPY relay/server.ts relay/dispatch.ts relay/observability.ts relay/web.ts \
+  relay/operator-api.ts ./relay/
 COPY relay/console ./relay/console/
 COPY relay/ui ./relay/ui/
 COPY src ./src

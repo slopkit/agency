@@ -90,17 +90,70 @@ describe("dispatchOperatorStart", () => {
     expect(creates).toEqual([]);
   });
 
+  it("resumes a parked session on its home and prompts it", async () => {
+    // The transcript is the conversation: recreating a stopped session would
+    // start over, so a start wakes it in place.
+    for (const status of ["stopped", "suspended", "archived"]) {
+      const calls: string[] = [];
+      const prompts: string[] = [];
+      const client = {
+        getByName: async () => ({
+          id: "parked",
+          name: "agency-operator-design-review",
+          agent: OPERATOR_AGENT,
+          status,
+        }),
+        resume: async (id: string) => {
+          calls.push(`resume:${id}`);
+          return { id, status: "idle" };
+        },
+        prompt: async (s: { id: string }) => {
+          prompts.push(s.id);
+        },
+        delete: async (id: string) => {
+          calls.push(`delete:${id}`);
+        },
+        create: async () => {
+          calls.push("create");
+          return { id: "new", agent: OPERATOR_AGENT, status: "running" };
+        },
+      };
+      const out = await dispatchOperatorStart({ ...base, client: client as never });
+      expect(out).toEqual({ action: "prompt", id: "parked" });
+      expect(calls).toEqual(["resume:parked"]);
+      expect(prompts).toEqual(["parked"]);
+    }
+  });
+
   it("replaces a dead session instead of prompting it", async () => {
-    const { client, calls } = fakeClient({
-      id: "dead",
-      name: "agency-operator-design-review",
-      agent: OPERATOR_AGENT,
-      status: "stopped",
-    });
+    const calls: string[] = [];
+    const client = {
+      getByName: async () => ({
+        id: "dead",
+        name: "agency-operator-design-review",
+        agent: OPERATOR_AGENT,
+        status: "failed",
+      }),
+      resume: async () => {
+        throw new Error("a failed session has no home to wake");
+      },
+      prompt: async () => {
+        calls.push("prompt");
+      },
+      delete: async (id: string) => {
+        calls.push(`delete:${id}`);
+      },
+      create: async (i: { name?: string }) => {
+        calls.push(`create:${i.name}`);
+        return { id: "new", name: i.name, agent: OPERATOR_AGENT, status: "running" };
+      },
+    };
     const out = await dispatchOperatorStart({ ...base, client: client as never });
     expect(out.action).toBe("create");
-    expect(calls).toContain("delete:dead");
-    expect(calls).toContain("create:agency-operator-design-review");
+    expect(calls).toEqual([
+      "delete:dead",
+      "create:agency-operator-design-review",
+    ]);
   });
 
   it("rejects a missing or unsafe conversation id", async () => {

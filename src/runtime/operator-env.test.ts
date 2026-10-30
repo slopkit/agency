@@ -3,6 +3,7 @@ import {
   OPERATOR_AGENT,
   OPERATOR_REPO_URL_DEFAULT,
   operatorCreateEnv,
+  operatorEnvAudit,
 } from "./operator-env.ts";
 
 describe("operatorCreateEnv", () => {
@@ -141,6 +142,170 @@ describe("operatorCreateEnv", () => {
         ownerSession: "agency-operator-c1",
       }),
     ).toBeUndefined();
+  });
+
+  it("forwards the model, search and endpoint keys when present", () => {
+    expect(
+      operatorCreateEnv({
+        KIT_TOKEN_OPERATOR: "pat",
+        DEEPSEEK_API_KEY: "sk-deepseek",
+        BRAVE_API_KEY: "brave-key",
+        KIT_OPERATOR_REPO_URL: "https://gitlab.example/slopkit/chat-stack.git",
+        KIT_WEBHOOK_TOKEN: "hook-token",
+      } as NodeJS.ProcessEnv),
+    ).toEqual({
+      GITLAB_TOKEN: "pat",
+      DEEPSEEK_API_KEY: "sk-deepseek",
+      BRAVE_API_KEY: "brave-key",
+      GITLAB_WEBHOOK_TOKEN: "hook-token",
+      KIT_OPERATOR_REPO_URL: "https://gitlab.example/slopkit/chat-stack.git",
+      GITLAB_HOST: "gitlab.techtailors.net",
+    });
+  });
+
+  it("omits the new keys when absent or blank", () => {
+    expect(
+      operatorCreateEnv({
+        KIT_TOKEN_OPERATOR: "pat",
+        DEEPSEEK_API_KEY: "  ",
+        BRAVE_API_KEY: "",
+      } as NodeJS.ProcessEnv),
+    ).toEqual({
+      GITLAB_TOKEN: "pat",
+      GITLAB_HOST: "gitlab.techtailors.net",
+    });
+  });
+
+  it("forwards the webhook secret under the name the layer declares", () => {
+    // layers/operator-kit/default.nix declares GITLAB_WEBHOOK_TOKEN, and the
+    // agency layer's trigger auth reads it. A KIT_WEBHOOK_TOKEN in the session
+    // env would be a name nothing resolves.
+    expect(
+      operatorCreateEnv({
+        KIT_TOKEN_OPERATOR: "pat",
+        GITLAB_WEBHOOK_TOKEN: "hook-token",
+      } as NodeJS.ProcessEnv),
+    ).toMatchObject({ GITLAB_WEBHOOK_TOKEN: "hook-token" });
+    // Either spelling on the relay side lands on that one name.
+    expect(
+      operatorCreateEnv({
+        KIT_TOKEN_OPERATOR: "pat",
+        KIT_WEBHOOK_TOKEN: "relay-token",
+      } as NodeJS.ProcessEnv),
+    ).toMatchObject({ GITLAB_WEBHOOK_TOKEN: "relay-token" });
+    const forwarded = operatorCreateEnv({
+      KIT_TOKEN_OPERATOR: "pat",
+      KIT_WEBHOOK_TOKEN: "relay-token",
+    } as NodeJS.ProcessEnv)!;
+    expect(forwarded).not.toHaveProperty("KIT_WEBHOOK_TOKEN");
+  });
+
+  it("forwards either extra provider key on its own", () => {
+    expect(
+      operatorCreateEnv({
+        KIT_TOKEN_OPERATOR: "pat",
+        ANTHROPIC_API_KEY: "sk-ant",
+      } as NodeJS.ProcessEnv),
+    ).toMatchObject({ ANTHROPIC_API_KEY: "sk-ant" });
+    expect(
+      operatorCreateEnv({
+        KIT_TOKEN_OPERATOR: "pat",
+        OPENAI_API_KEY: "sk-oai",
+      } as NodeJS.ProcessEnv),
+    ).toMatchObject({ OPENAI_API_KEY: "sk-oai" });
+  });
+
+  it("counts a model key as substantive on its own", () => {
+    expect(
+      operatorCreateEnv({ DEEPSEEK_API_KEY: "sk-deepseek" } as NodeJS.ProcessEnv),
+    ).toEqual({
+      DEEPSEEK_API_KEY: "sk-deepseek",
+      GITLAB_HOST: "gitlab.techtailors.net",
+    });
+  });
+});
+
+describe("operatorEnvAudit", () => {
+  const full = {
+    KIT_TOKEN_OPERATOR: "pat",
+    KIT_MEMORY_GROUP: "slopkit",
+    FLUE_DATABASE_URL: "postgres://kit@db/flue",
+    RIG_RUNTIME_URL: "https://rig.example",
+    RIG_RUNTIME_TOKEN: "rt",
+    DEEPSEEK_API_KEY: "sk-deepseek",
+    BRAVE_API_KEY: "brave-key",
+    KIT_WEBHOOK_TOKEN: "hook-token",
+    KIT_OPERATOR_REPO_URL: "https://gitlab.example/slopkit/chat-stack.git",
+    // Either extra provider key satisfies the composite row.
+    ANTHROPIC_API_KEY: "sk-ant",
+  } as NodeJS.ProcessEnv;
+
+  it("lists exactly nine names, all present for a full env", () => {
+    const rows = operatorEnvAudit(full);
+    expect(rows).toHaveLength(9);
+    // The composite pair names are satisfied by the forwards, not absences.
+    expect(rows.filter((r) => !r.present).map((r) => r.name)).toEqual([]);
+    expect(rows.map((r) => r.name)).toEqual([
+      "GITLAB_TOKEN",
+      "KIT_MEMORY_GROUP",
+      "FLUE_DATABASE_URL",
+      "RIG_RUNTIME_URL+RIG_RUNTIME_TOKEN",
+      "DEEPSEEK_API_KEY",
+      "BRAVE_API_KEY",
+      "GITLAB_WEBHOOK_TOKEN",
+      "KIT_OPERATOR_REPO_URL",
+      "ANTHROPIC_API_KEY+OPENAI_API_KEY",
+    ]);
+  });
+
+  it("reports an empty env as all absent, without values", () => {
+    const rows = operatorEnvAudit({} as NodeJS.ProcessEnv);
+    expect(rows).toHaveLength(9);
+    expect(rows.every((r) => !r.present)).toBe(true);
+  });
+
+  it("counts half a runtime pair as absent", () => {
+    const rows = operatorEnvAudit({
+      ...full,
+      RIG_RUNTIME_TOKEN: "",
+    } as NodeJS.ProcessEnv);
+    expect(rows.find((r) => r.name.startsWith("RIG_RUNTIME_URL"))).toEqual({
+      name: "RIG_RUNTIME_URL+RIG_RUNTIME_TOKEN",
+      present: false,
+    });
+  });
+
+  it("never returns a value, only names and booleans", () => {
+    const planted = "sk-planted-secret-value";
+    const rows = operatorEnvAudit({
+      ...full,
+      DEEPSEEK_API_KEY: planted,
+    } as NodeJS.ProcessEnv);
+    expect(JSON.stringify(rows)).not.toContain(planted);
+    for (const row of rows) {
+      expect(Object.keys(row).sort()).toEqual(["name", "present"]);
+      expect(typeof row.present).toBe("boolean");
+    }
+  });
+
+  it("agrees with the forwards it reports on", () => {
+    const forwarded = operatorCreateEnv(full) ?? {};
+    const present = new Set(
+      operatorEnvAudit(full).filter((r) => r.present).map((r) => r.name),
+    );
+    for (const name of Object.keys(forwarded)) {
+      if (name === "GITLAB_HOST" || name === "KIT_SESSION_NAME") continue;
+      // The runtime pair is forwarded as two names but reported once.
+      const reported = name === "RIG_RUNTIME_URL" || name === "RIG_RUNTIME_TOKEN"
+        ? "RIG_RUNTIME_URL+RIG_RUNTIME_TOKEN"
+        : name === "ANTHROPIC_API_KEY" || name === "OPENAI_API_KEY"
+        ? "ANTHROPIC_API_KEY+OPENAI_API_KEY"
+        : name;
+      expect(present.has(reported)).toBe(true);
+    }
+    // The pair is reported once, under a composite name.
+    expect(present.has("RIG_RUNTIME_URL+RIG_RUNTIME_TOKEN")).toBe(true);
+    expect(present.has("RIG_RUNTIME_URL")).toBe(false);
   });
 });
 
