@@ -158,7 +158,10 @@ none), no conflicts, and `human::approved`. The reviewer's `status::approved` is
 tester; no agent approves an MR in GitLab. GitLab's own Approve button writes the approval, and the
 relay mirrors it into `human::approved` — the label is the durable record (a push that resets
 GitLab's checkmark does not remove it), and the relay refuses to mirror an approval whose approver is
-`kit-*`. Approval is sticky by design: a fix push is not a new decision. An agent that decides the
+`kit-*`. A merge reconciles the label too: it mirrors an approval GitLab already holds, so a merge
+that skipped the Approve button still leaves the record, and one nobody approved is logged as
+`relay: mr merged with no human approval` rather than labelled. Approval is sticky by design: a fix
+push is not a new decision. An agent that decides the
 change is no longer the approved one calls `mr_revoke_approval` with a reason, which removes the
 label and re-requests review by unapproving. Agents are woken on the events that unblock a merge:
 `deploy-approved`, a human approval, a green pipeline, and any red pipeline (with a cap of three
