@@ -1,3 +1,7 @@
+---
+mr_iid: 36
+---
+
 # Operator: a chat agent that orchestrates many repositories from one session
 
 A human plans and brainstorms with the operator in a chat session. The operator reads any

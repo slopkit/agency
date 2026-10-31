@@ -1,3 +1,7 @@
+---
+mr_iid: 89
+---
+
 # Relay console: one surface for a spec's execution
 
 An agency spec becomes four epics and a dozen merge requests, and nothing shows that as one object.
@@ -151,9 +155,11 @@ and still lets a genuine plan edit reach the MR.
 Backfill: `npm run link:plans` (`scripts/link-plan-mrs.ts`) walks `.slopkit/plans/**/plan.md` and
 `.slopkit/specs/*/SPEC.md`, queries the MRs on each candidate branch (`plan/epic/<slug>`,
 `plan/<slug>`, `spec/<slug>` and the agent-chosen alternates), confirms the title, and writes
-`mr_iid`. Dry run is the default; `--apply` writes. It prints one line per plan and closes with
-`linked=N branch_only=N unchanged=N unmatched=N ambiguous=N`, and it exits 1 when anything is
-unmatched so a CI run cannot look green with orphans in it.
+`mr_iid`. Dry run is the default; `--apply` writes. The write is a single inserted line, not a YAML
+rewrite, because a round trip re-quotes `status::draft` on every plan and buries the backfill in
+noise. It prints one line per plan and closes with `linked=N branch_only=N unchanged=N unmatched=N
+ambiguous=N failed=N`, and it exits 1 when anything is unmatched, ambiguous, or a lookup failed, so
+a CI run cannot look green with orphans in it.
 
 Title comparison ignores `Draft:`/`WIP:` and a kind prefix (`epic:`, `task:`, `spec:`) that repeats
 what the plan already knows. A branch with two MRs is ambiguous and gets nothing. An unmatched plan

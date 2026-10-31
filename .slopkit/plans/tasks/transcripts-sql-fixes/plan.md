@@ -6,6 +6,7 @@ parent: transcripts-sql-robustness
 spec: steward-memory-and-evidence-tools
 source_mr_iid: 31
 split_from_mr_iid: 31
+mr_iid: 32
 ---
 **What to build:** Fix both `session_transcripts` SQL failures in `src/tools/session-transcripts.ts` so `includeExcerpts: true` returns rows and aggregates over a `\u0000`-bearing window return normally.
 

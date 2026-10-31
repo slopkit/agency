@@ -1,3 +1,7 @@
+---
+mr_iid: 44
+---
+
 # Steward review 2026-10-14: merged role fixes never reach the live forge, and the integration gate waits on a revision that can never appear
 
 Daily steward review of 2026-10-14. Window reviewed: 2026-10-07 → 2026-10-14, plus every open

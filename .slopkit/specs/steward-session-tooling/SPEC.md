@@ -1,3 +1,7 @@
+---
+mr_iid: 17
+---
+
 # Steward review 2026-10-09: agent sessions lack the tools their own scripts call, and the role timeline has been dead since the cutover
 
 Daily steward review of 2026-10-09. Window reviewed: 2026-10-02 to 2026-10-09, plus every open

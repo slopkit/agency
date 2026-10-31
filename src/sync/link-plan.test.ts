@@ -32,6 +32,13 @@ describe("planBranches", () => {
     expect(planBranches("spec", "s")[0]).toBe("spec/s");
     expect(planBranches("milestone", "m")).toContain("plan/m");
   });
+
+  it("keeps the branches the real history used", () => {
+    // !45 was an epic on plan/<slug>, !91 a spec on plan/<slug>, !36 a spec on
+    // the bare slug: the branch was whoever opened the MR's choice.
+    expect(planBranches("epic", "e")).toEqual(["plan/epic/e", "epic/e", "plan/e"]);
+    expect(planBranches("spec", "s")).toEqual(["spec/s", "plan/s", "s"]);
+  });
 });
 
 describe("matchPlan", () => {
@@ -89,6 +96,38 @@ describe("matchPlan", () => {
       kind: "ambiguous",
       branches: ["plan/demo", "task/demo"],
       iids: [1, 2],
+    });
+  });
+
+  it("links an epic or spec that landed on plan/<slug>", () => {
+    expect(
+      matchPlan(plan({ kind: "epic", title: "Merge the gate" }), [
+        mr({ title: "epic: Merge the gate", source_branch: "plan/demo" }),
+      ]),
+    ).toMatchObject({ kind: "linked", mrIid: 12, branch: "plan/demo" });
+    expect(
+      matchPlan(plan({ kind: "spec", title: "Relay console" }), [
+        mr({ title: "Relay console", source_branch: "plan/demo" }),
+      ]),
+    ).toMatchObject({ kind: "linked", mrIid: 12, branch: "plan/demo" });
+    expect(
+      matchPlan(plan({ kind: "spec", title: "Operator agent" }), [
+        mr({ title: "Operator agent", source_branch: "demo" }),
+      ]),
+    ).toMatchObject({ kind: "linked", mrIid: 12, branch: "demo" });
+  });
+
+  it("settles two candidate branches by the plan's title", () => {
+    expect(
+      matchPlan(plan(), [
+        mr({ iid: 7, title: "Something else", source_branch: "plan/demo" }),
+        mr({ iid: 8, title: "Do the thing", source_branch: "task/demo" }),
+      ]),
+    ).toEqual({
+      kind: "linked",
+      mrIid: 8,
+      branch: "task/demo",
+      confirmedByTitle: true,
     });
   });
 

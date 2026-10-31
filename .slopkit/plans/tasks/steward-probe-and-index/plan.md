@@ -6,6 +6,7 @@ parent: memory-path-round-trip
 spec: steward-memory-and-evidence-tools
 source_mr_iid: 30
 split_from_mr_iid: 30
+mr_iid: 33
 ---
 **What to build:** the steward's first probe reads the most recent `daily/*.md` that exists instead of a fixed `daily/<yesterday>.md`, and its daily entry appends a dated one-line link to `roles/steward/index.md`.
 

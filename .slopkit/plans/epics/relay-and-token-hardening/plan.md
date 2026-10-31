@@ -2,6 +2,7 @@
 title: Harden kit-relay auth and shrink agent token blast radius
 status: status::draft
 kind: epic
+mr_iid: 4
 ---
 
 # Harden kit-relay auth and shrink agent token blast radius

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.ts";
+import {
+  addFrontmatterKey,
+  parseFrontmatter,
+  serializeFrontmatter,
+} from "./frontmatter.ts";
 import { plansRoot, slopkitRoot, specsRoot } from "./paths.ts";
 
 describe("paths", () => {
@@ -27,5 +31,35 @@ describe("frontmatter", () => {
     const { frontmatter, body } = parseFrontmatter("# just a title\n");
     expect(frontmatter).toEqual({});
     expect(body).toBe("# just a title\n");
+  });
+});
+
+describe("addFrontmatterKey", () => {
+  it("adds the line and leaves the rest of the block byte for byte", () => {
+    const md = "---\ntitle: Hello\nstatus: status::draft\n---\n\nBody\n";
+    expect(addFrontmatterKey(md, "mr_iid", 55)).toBe(
+      "---\ntitle: Hello\nstatus: status::draft\nmr_iid: 55\n---\n\nBody\n",
+    );
+  });
+
+  it("opens a block when the document has none", () => {
+    const md = "# A title\n\nBody\n";
+    expect(addFrontmatterKey(md, "mr_iid", 9)).toBe(
+      "---\nmr_iid: 9\n---\n\n# A title\n\nBody\n",
+    );
+    expect(parseFrontmatter(addFrontmatterKey(md, "mr_iid", 9)).frontmatter.mr_iid)
+      .toBe(9);
+  });
+
+  it("does nothing when the key is already there", () => {
+    const md = "---\nmr_iid: 12\n---\nBody\n";
+    expect(addFrontmatterKey(md, "mr_iid", 55)).toBe(md);
+  });
+
+  it("keeps CRLF line endings", () => {
+    const md = "---\r\ntitle: Hello\r\n---\r\nBody\r\n";
+    expect(addFrontmatterKey(md, "mr_iid", 3)).toBe(
+      "---\r\ntitle: Hello\r\nmr_iid: 3\r\n---\r\nBody\r\n",
+    );
   });
 });

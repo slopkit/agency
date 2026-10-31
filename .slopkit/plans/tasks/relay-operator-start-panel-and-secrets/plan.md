@@ -5,6 +5,7 @@ kind: task
 spec: relay-operator-session-start
 source_mr_iid: 84
 split_from_mr_iid: 84
+mr_iid: 85
 ---
 **Spec:** `.slopkit/specs/relay-operator-session-start/SPEC.md` (source MR !84). Medium, one task by design. The env helper, the endpoint, the dashboard panel and the docs share one contract and ship together.
 

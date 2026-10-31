@@ -5,6 +5,7 @@ kind: epic
 spec: operator-agent
 source_mr_iid: 36
 split_from_mr_iid: 36
+mr_iid: 41
 ---
 **What to build:** A `subscribe` tool that registers the session against a project + object, the relay learns to accept pipeline events and to route subscription hits back to the operator session as a prompt, and the operator's prompt explains the loop.
 

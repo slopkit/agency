@@ -13,14 +13,17 @@
  * cannot match is reported, never guessed. The last line is a count summary so
  * a CI run proves what it did:
  *
- *   linked=29 branch_only=3 unchanged=35 unmatched=3 ambiguous=0
+ *   linked=29 branch_only=3 unchanged=35 unmatched=3 ambiguous=0 failed=0
+ *
+ * A plan whose branch lookup fails (GitLab answered 500) is reported as
+ * `failed` and the rest still run.
  *
  * Exit codes: 0 when every plan is linked or already linked, 1 when some plan
- * could not be matched, 2 when the command line is wrong or GitLab is
- * unreachable.
+ * could not be matched or its lookup failed, 2 when the command line is wrong or
+ * GitLab is unreachable.
  */
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { createGitLabClient } from "../src/gitlab/client.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import {
@@ -29,11 +32,8 @@ import {
   type CandidateMr,
   type PlanKind,
 } from "../src/sync/link-plan.ts";
+import { addFrontmatterKey } from "../src/sync/frontmatter.ts";
 import { collectPushItems } from "../src/sync/push.ts";
-import {
-  parseFrontmatter,
-  serializeFrontmatter,
-} from "../src/sync/frontmatter.ts";
 
 type Options = { apply: boolean; projectId: string };
 
@@ -90,13 +90,18 @@ async function main(): Promise<number> {
   });
 
   const root = process.env.CI_PROJECT_DIR || process.cwd();
-  const { items } = await collectPushItems(root);
+  const { items: collected } = await collectPushItems(root);
+  const items = collected.map((item) => ({
+    ...item,
+    path: isAbsolute(item.path) ? relative(root, item.path) : item.path,
+  }));
 
   let linked = 0;
   let branchOnly = 0;
   let unchanged = 0;
   const unmatched: string[] = [];
   const ambiguous: string[] = [];
+  const failed: string[] = [];
 
   for (const item of items) {
     const identity = planIdentity(item.path);
@@ -109,14 +114,27 @@ async function main(): Promise<number> {
     const candidates = planBranches(identity.kind, identity.slug);
 
     const found: CandidateMr[] = [];
+    let lookupError: string | null = null;
     for (const branch of candidates) {
-      const mrs = await gitlab.listMergeRequestsBySourceBranch(branch);
-      found.push(...mrs.map((mr) => ({
-        iid: mr.iid,
-        title: mr.title,
-        source_branch: mr.source_branch,
-        state: mr.state,
-      })));
+      try {
+        const mrs = await gitlab.listMergeRequestsBySourceBranch(branch);
+        found.push(...mrs.map((mr) => ({
+          iid: mr.iid,
+          title: mr.title,
+          source_branch: mr.source_branch,
+          state: mr.state,
+        })));
+      } catch (error) {
+        // One flaky lookup must not cost the other forty links: record it and
+        // let the summary and the exit code carry the loss.
+        lookupError = `list MRs for branch ${branch}: ${String(error)}`;
+        break;
+      }
+    }
+    if (lookupError) {
+      failed.push(`${item.path}  (${lookupError})`);
+      console.log(`failed     ${item.path}  (${lookupError})`);
+      continue;
     }
 
     const match = matchPlan(
@@ -152,12 +170,15 @@ async function main(): Promise<number> {
     );
 
     if (!apply) continue;
-    const absolute = join(root, item.path);
+    // `collectPushItems` walks a root, so it hands back absolute paths; a
+    // relative one would double the root if we always joined.
+    const absolute = isAbsolute(item.path)
+      ? item.path
+      : join(root, item.path);
     const md = await readFile(absolute, "utf8");
-    const { frontmatter, body } = parseFrontmatter(md);
     await writeFile(
       absolute,
-      serializeFrontmatter({ ...frontmatter, mr_iid: match.mrIid }, body),
+      addFrontmatterKey(md, "mr_iid", match.mrIid),
       "utf8",
     );
   }
@@ -165,9 +186,10 @@ async function main(): Promise<number> {
   console.log(
     `\nlinked=${linked} branch_only=${branchOnly} unchanged=${unchanged} ` +
       `unmatched=${unmatched.length} ambiguous=${ambiguous.length}` +
+      ` failed=${failed.length}` +
       (apply ? "" : " (dry run: pass --apply to write)"),
   );
-  return unmatched.length + ambiguous.length === 0 ? 0 : 1;
+  return unmatched.length + ambiguous.length + failed.length === 0 ? 0 : 1;
 }
 
 main().then(

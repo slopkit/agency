@@ -5,6 +5,7 @@ kind: task
 spec: steward-stranded-merge-lanes
 source_mr_iid: 75
 split_from_mr_iid: 75
+mr_iid: 78
 ---
 **What to build:** Three named checks that turn a silent condition into one line. A stalled approved merge lands in one tracked issue that mentions the project members. A stale `npmDepsHash` fails `flake-checks` by name instead of a 350-second image build. The workflow test stops accepting a session that never acted as work.
 

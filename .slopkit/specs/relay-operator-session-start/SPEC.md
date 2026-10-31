@@ -1,3 +1,7 @@
+---
+mr_iid: 84
+---
+
 # Relay session start: launch an operator conversation from the relay, with every secret it needs
 
 Today an operator session only exists when a human mentions `@kit-operator` on an MR or runs
