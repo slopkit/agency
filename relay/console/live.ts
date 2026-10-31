@@ -8,6 +8,7 @@ import { RuntimeClient } from "@slopkit/runtime-client";
 import { collectPushItemsFromRepo } from "../../src/sync/collect-remote.ts";
 import type { CollectDeps, ProjectRef, RuntimeSessionRef } from "./collect.ts";
 import type { SpecDeps, SpecPlanFile } from "./specs.ts";
+import { buildTask, type TaskView } from "./task.ts";
 import type { TreeMr } from "./tree.ts";
 import { parseMrStatus } from "../../src/gitlab/labels.ts";
 
@@ -170,5 +171,77 @@ export function createLiveSpecDeps(options: LiveDepsOptions): SpecDeps {
     },
 
     sessions: () => runtime.list(),
+  };
+}
+
+
+export type TaskDeps = {
+  task(options: {
+    projectId: number;
+    iid: number;
+    token: string;
+    sessions: RuntimeSessionRef[];
+  }): Promise<TaskView>;
+  comment(options: {
+    projectId: number;
+    iid: number;
+    token: string;
+    body: string;
+  }): Promise<{ id: number }>;
+};
+
+/** One MR with its conversation, for the task screen. */
+export function createLiveTaskDeps(options: LiveDepsOptions): TaskDeps {
+  const { env } = options;
+  const fetchFn = options.fetchFn ?? fetch;
+  const apiUrl = gitlabApiUrl(env);
+  const clientFor = (token: string, projectId: number) =>
+    createGitLabClient({
+      apiUrl,
+      projectId: String(projectId),
+      token,
+      authScheme: "bearer",
+      fetchFn,
+    });
+
+  return {
+    async task({ projectId, iid, token, sessions }) {
+      const client = clientFor(token, projectId);
+      const [mr, notes, labelEvents] = await Promise.all([
+        client.getMergeRequest(iid),
+        client.listMrNotes(iid),
+        client.fetchMrLabelEvents(iid).catch(() => []),
+      ]);
+      const session = sessions.find((candidate) =>
+        candidate.name?.startsWith(`agency-${projectId}-${iid}-`)
+      );
+      return buildTask({
+        projectId,
+        mr: {
+          iid: mr.iid,
+          title: mr.title,
+          state: mr.state,
+          status: parseMrStatus(mr.labels || []) ?? "",
+          webUrl: mr.web_url,
+          sourceBranch: mr.source_branch,
+          targetBranch: mr.target_branch,
+          draft: Boolean(mr.draft),
+        },
+        notes,
+        labelEvents,
+        session: session?.name
+          ? {
+            name: session.name,
+            role: session.name.match(/^agency-[^-]+-\d+-(?<role>[a-z]+)$/)
+              ?.groups?.role ?? "agent",
+            status: session.status,
+          }
+          : null,
+      });
+    },
+
+    async comment({ projectId, iid, token, body }) {
+      return await clientFor(token, projectId).createMrNote(iid, body);
+    },
   };
 }

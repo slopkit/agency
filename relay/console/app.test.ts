@@ -103,6 +103,8 @@ function baseDeps(overrides: Partial<ConsoleDeps> = {}): ConsoleDeps {
     oauth: OAUTH,
     collect: async () => EMPTY_INBOX,
     collectSpecs: async () => [],
+    collectTask: async () => ({}) as never,
+    postComment: async () => ({ id: 1 }),
     debugPage: () => "<html>debug</html>",
     stateJson: () => ({ ok: true }),
     runtimeUrl: "https://runtime.example",
@@ -353,6 +355,8 @@ describe("specs", () => {
         inbox: EMPTY_INBOX.inbox,
       }),
       collectSpecs: async () => [],
+    collectTask: async () => ({}) as never,
+    postComment: async () => ({ id: 1 }),
     });
     const session = await seedSession(deps);
     const result = await call(deps, {
@@ -504,6 +508,94 @@ describe("specs", () => {
       headers: { cookie: `kit_console=${session.id}` },
     });
     expect(seen).toEqual(["access-1"]);
+  });
+});
+
+describe("task screen", () => {
+  it("requires a project and an MR", async () => {
+    const deps = baseDeps();
+    const session = await seedSession(deps);
+    const cookie = `kit_console=${session.id}`;
+    const noProject = await call(deps, {
+      url: "/api/task?iid=3",
+      headers: { cookie },
+    });
+    expect(noProject.status).toBe(400);
+    const noIid = await call(deps, {
+      url: "/api/task?projectId=8",
+      headers: { cookie },
+    });
+    expect(noIid.status).toBe(400);
+  });
+
+  it("passes the person's token to the task reader", async () => {
+    const seen: string[] = [];
+    const deps = baseDeps({
+      collectTask: async ({ token }) => {
+        seen.push(token);
+        return { iid: 3, conversation: [] } as never;
+      },
+    });
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/api/task?projectId=8&iid=3",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(200);
+    expect(seen).toEqual(["access-1"]);
+  });
+
+  it("posts a comment as the signed-in user", async () => {
+    const posted: Array<{ iid: number; body: string; token: string }> = [];
+    const deps = baseDeps({
+      postComment: async ({ iid, body, token }) => {
+        posted.push({ iid, body, token });
+        return { id: 91 };
+      },
+    });
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      method: "POST",
+      url: "/api/task/comment",
+      headers: {
+        cookie: `kit_console=${session.id}`,
+        origin: ORIGIN,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ projectId: 8, iid: 55, body: "  looks good  " }),
+    });
+    expect(result.status).toBe(201);
+    expect(JSON.parse(result.body)).toEqual({ id: 91 });
+    // Trimmed, so a stray newline does not become an empty-looking note.
+    expect(posted).toEqual([{ iid: 55, body: "looks good", token: "access-1" }]);
+  });
+
+  it("refuses an empty comment and a comment from another origin", async () => {
+    const deps = baseDeps();
+    const session = await seedSession(deps);
+    const empty = await call(deps, {
+      method: "POST",
+      url: "/api/task/comment",
+      headers: {
+        cookie: `kit_console=${session.id}`,
+        origin: ORIGIN,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ projectId: 8, iid: 55, body: "   " }),
+    });
+    expect(empty.status).toBe(400);
+
+    const foreign = await call(deps, {
+      method: "POST",
+      url: "/api/task/comment",
+      headers: {
+        cookie: `kit_console=${session.id}`,
+        origin: "https://evil.example",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ projectId: 8, iid: 55, body: "hi" }),
+    });
+    expect(foreign.status).toBe(403);
   });
 });
 

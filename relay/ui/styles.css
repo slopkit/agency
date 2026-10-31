@@ -811,3 +811,115 @@ h1.title {
 .proj--child i { width: 4px; height: 4px; }
 
 .group-children { display: flex; flex-direction: column; gap: 1px; }
+
+/* ── conversation ──────────────────────────────────────────────────────── */
+
+.thread { display: flex; flex-direction: column; }
+
+.note {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 11px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-sm);
+}
+
+.note-head b { font-weight: 650; }
+
+.note-head .role {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-4);
+}
+
+.note-head .when { margin-left: auto; color: var(--text-4); font-size: 10.5px; }
+
+.note-body {
+  margin: 6px 0 0;
+  font-size: var(--fs-md);
+  color: var(--text-2);
+  max-width: 74ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.system-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 9px;
+  padding: 7px 0 7px 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.system-note .mono { color: var(--text-4); }
+
+.composer {
+  position: relative;
+  margin-top: 18px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 74px;
+  resize: vertical;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-md);
+  line-height: 1.45;
+}
+
+.composer textarea::placeholder { color: var(--text-4); }
+.composer textarea:focus {
+  border-color: #7ea32f;
+  outline: none;
+  box-shadow: 0 0 0 3px var(--lime-wash);
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.composer-bar .hint { font-size: var(--fs-xs); color: var(--text-4); }
+.composer-bar .btns { margin-left: auto; display: flex; gap: 7px; }
+
+.title-sm {
+  margin: 8px 0 0;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  max-width: 46ch;
+}
+
+.meta .rounds i { width: 10px; height: 4px; }
+
+@media (max-width: 900px) {
+  .note { grid-template-columns: 26px minmax(0, 1fr); gap: 9px; }
+  .note-head .when { width: 100%; margin-left: 0; }
+  .composer { position: fixed; left: 12px; right: 12px; bottom: calc(58px + env(safe-area-inset-bottom, 0px)); z-index: 30; margin: 0; }
+  .page--composer { padding-bottom: 200px; }
+}

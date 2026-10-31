@@ -47,7 +47,12 @@ import {
 } from "./console/app.ts";
 import { collectInbox, type CollectResult } from "./console/collect.ts";
 import { collectSpecRuns } from "./console/specs.ts";
-import { createLiveDeps, createLiveSpecDeps, createTtlCache } from "./console/live.ts";
+import {
+  createLiveDeps,
+  createLiveSpecDeps,
+  createLiveTaskDeps,
+  createTtlCache,
+} from "./console/live.ts";
 import { oauthConfigFromEnv } from "./console/oauth.ts";
 import { sessionStoreFromEnv } from "./console/store-from-env.ts";
 import {
@@ -822,6 +827,7 @@ export function createRelayHandler(
   >(30_000);
   const consoleLive = createLiveDeps({ env });
   const consoleSpecDeps = createLiveSpecDeps({ env });
+  const consoleTaskDeps = createLiveTaskDeps({ env });
 
   // One instance, so the dashboard's first paint and the panel's JSON polls
   // share the project/MR caches instead of each warming their own.
@@ -886,6 +892,12 @@ export function createRelayHandler(
         logs: obs.logs(400),
       };
     },
+    collectTask: async ({ projectId, iid, token }) => {
+      const sessions = await consoleLive.sessions().catch(() => []);
+      return await consoleTaskDeps.task({ projectId, iid, token, sessions });
+    },
+    postComment: async ({ projectId, iid, token, body }) =>
+      await consoleTaskDeps.comment({ projectId, iid, token, body }),
     collectSpecs: async ({ projectId, token, sessionId, slug }) => {
       const key = `${sessionId}:${projectId}:${slug ?? "*"}`;
       const cached = specCache.get(key);
