@@ -20,6 +20,7 @@ function mr(partial: Partial<ConsoleMr> = {}): ConsoleMr {
     kind: "task",
     status: STATUS.readyForReview,
     rounds: 2,
+    roundBudget: 5,
     session: null,
     updatedAt: null,
     ...partial,
