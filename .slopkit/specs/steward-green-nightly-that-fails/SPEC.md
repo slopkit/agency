@@ -1,3 +1,6 @@
+---
+mr_iid: 99
+---
 # A green nightly that reports nothing, a test whose subject has no wake, and a journal that forgets
 
 Three checks ran on 2026-10-31 and each one answered "fine" without doing its job. In the same
