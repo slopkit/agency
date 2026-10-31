@@ -49,15 +49,19 @@ export type PlanMatch =
 /**
  * Branches `mr_open_draft` would have used, most likely first. Agents are free
  * to override the branch, so these are candidates, not proof.
+ *
+ * The alternates are not hypothetical: the real history has an epic on
+ * `plan/<slug>` (!45), a spec on `plan/<slug>` (!91) and a spec on the bare
+ * `<slug>` (!36), because whoever opened the MR chose the branch.
  */
 export function planBranches(kind: PlanKind, slug: string): string[] {
   switch (kind) {
     case "epic":
-      return [`plan/epic/${slug}`, `epic/${slug}`];
+      return [`plan/epic/${slug}`, `epic/${slug}`, `plan/${slug}`];
     case "task":
       return [`plan/${slug}`, `task/${slug}`];
     case "spec":
-      return [`spec/${slug}`];
+      return [`spec/${slug}`, `plan/${slug}`, slug];
     default:
       return [`plan/${slug}`, `spec/${slug}`];
   }
@@ -68,7 +72,28 @@ export function matchPlan(plan: PlanFile, mrs: CandidateMr[]): PlanMatch {
   const onBranch = mrs.filter((mr) => branches.includes(mr.source_branch));
   if (onBranch.length === 0) return { kind: "unmatched", branches };
   const iids = [...new Set(onBranch.map((mr) => mr.iid))];
-  if (iids.length > 1) return { kind: "ambiguous", branches, iids };
+  if (iids.length > 1) {
+    // Widening the candidates can put two MRs on the map (a spec on `plan/x`
+    // and a later task on the same name). The plan's own title still settles
+    // it: link when exactly one of them is titled like the plan, and refuse
+    // otherwise rather than pick.
+    const { title } = plan;
+    const titled = title
+      ? onBranch.filter(
+          (mr) =>
+            normalizeTitle(mr.title, plan.kind) ===
+            normalizeTitle(title, plan.kind),
+        )
+      : [];
+    const titledIids = [...new Set(titled.map((mr) => mr.iid))];
+    if (titledIids.length !== 1) return { kind: "ambiguous", branches, iids };
+    return {
+      kind: "linked",
+      mrIid: titledIids[0],
+      branch: titled[0].source_branch,
+      confirmedByTitle: true,
+    };
+  }
 
   const mr = onBranch[0];
   const confirmedByTitle = plan.title
