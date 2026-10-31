@@ -449,6 +449,7 @@ describe("git_push_branch project root", () => {
 type MergeOut = {
   merged: boolean;
   reason?: string;
+  detail?: string;
   pipelineStatus?: string;
   targetBranch?: string;
 };
@@ -532,6 +533,8 @@ describe("mr_merge", () => {
     };
     expect(result.output.merged).toBe(false);
     expect(result.output.reason).toBe("not_human_approved");
+    expect(result.output.detail).toContain("human::approved");
+    expect(result.output.detail).toContain("status::deploy-approved");
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 

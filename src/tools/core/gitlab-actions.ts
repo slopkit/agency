@@ -499,6 +499,10 @@ export async function merge(
     return {
       merged: false,
       reason: "not_human_approved",
+      // Name the missing approval and both doors that satisfy it: a developer
+      // that only repeats "not human approved" leaves the human guessing.
+      detail:
+        "approve the MR in GitLab (writes human::approved), or reach status::deploy-approved so the developer lane merges",
       status: status ?? "",
     };
   }

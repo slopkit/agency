@@ -1,4 +1,5 @@
 /** Ephemeral in-memory events + logs for the kit-relay dashboard. */
+import type { RelayEventLog } from "./event-log.ts";
 
 export type RelayEvent = {
   at: string;
@@ -36,19 +37,37 @@ export type RelayObservability = {
     role?: string;
     lastAt: string;
   }>;
+  /**
+   * The durable log this ring persists into — `null` when it has none, and
+   * `undefined` on a ring nobody built for the relay. That third state is what
+   * lets the handler recognise its own ring instead of replacing it.
+   */
+  persisted?: RelayEventLog | null;
 };
 
 const DEFAULT_MAX_EVENTS = 500;
 const DEFAULT_MAX_LOG_BYTES = 1_500_000;
 
 export function createRelayObservability(
-  opts: { maxEvents?: number; maxLogBytes?: number } = {},
+  opts: {
+    maxEvents?: number;
+    maxLogBytes?: number;
+    /**
+     * Durable copy of every event, called after the ring push. Construction-time
+     * only, so whatever swaps the singleton does not have to know about a
+     * database.
+     */
+    persist?: (event: RelayEvent) => void;
+    /** The log behind `persist`, reported so the handler can reuse its own ring. */
+    persisted?: RelayEventLog | null;
+  } = {},
 ): RelayObservability {
   const maxEvents = opts.maxEvents ?? DEFAULT_MAX_EVENTS;
   const maxLogBytes = opts.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES;
   const eventBuf: RelayEvent[] = [];
   const logBuf: RelayLogLine[] = [];
   let logBytes = 0;
+  let persistFailed = false;
 
   function trimLogs(): void {
     while (logBytes > maxLogBytes && logBuf.length > 0) {
@@ -58,6 +77,7 @@ export function createRelayObservability(
   }
 
   return {
+    persisted: opts.persisted,
     recordEvent(event) {
       const item: RelayEvent = {
         ...event,
@@ -65,6 +85,23 @@ export function createRelayObservability(
       };
       eventBuf.push(item);
       while (eventBuf.length > maxEvents) eventBuf.shift();
+      if (opts.persist) {
+        try {
+          opts.persist(item);
+        } catch (error) {
+          // Once, not per event: a dead database would otherwise bury the log
+          // ring under its own failure. A log line, not an event — an event
+          // would call persist again and recurse.
+          if (!persistFailed) {
+            persistFailed = true;
+            console.error(
+              `relay: event log append failed: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }
+      }
       return item;
     },
     recordLog(level, text, at) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRelayObservability } from "./observability.ts";
+import { createRelayObservability, type RelayEvent } from "./observability.ts";
 
 describe("relay observability", () => {
   it("keeps events and derives session links", () => {
@@ -32,6 +32,48 @@ describe("relay observability", () => {
         role: "scaffolder",
       }),
     ]);
+  });
+
+  it("hands the same event to persist and still returns it", () => {
+    const seen: RelayEvent[] = [];
+    const obs = createRelayObservability({
+      persist: (event) => {
+        seen.push(event);
+      },
+    });
+    const item = obs.recordEvent({
+      kind: "dispatch",
+      projectId: "42",
+      action: "create",
+      at: "2026-10-31T03:00:00.000Z",
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBe(item);
+    expect(seen[0]).toMatchObject({
+      kind: "dispatch",
+      projectId: "42",
+      at: "2026-10-31T03:00:00.000Z",
+    });
+  });
+
+  it("survives a persist that throws", () => {
+    const obs = createRelayObservability({
+      persist: () => {
+        throw new Error("db down");
+      },
+    });
+    // The ring is the product; a failed copy is not the caller's problem.
+    expect(obs.recordEvent({ kind: "dispatch", action: "create" })).toMatchObject(
+      { kind: "dispatch", action: "create" },
+    );
+    expect(obs.events()).toHaveLength(1);
+  });
+
+  it("does not persist log lines", () => {
+    const seen: RelayEvent[] = [];
+    const obs = createRelayObservability({ persist: (event) => seen.push(event) });
+    obs.recordLog("info", "relay: something");
+    expect(seen).toEqual([]);
   });
 
   it("trims log ring by bytes", () => {

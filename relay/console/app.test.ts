@@ -107,7 +107,7 @@ function baseDeps(overrides: Partial<ConsoleDeps> = {}): ConsoleDeps {
     postComment: async () => ({ id: 1 }),
     approveTask: async () => undefined,
     debugPage: () => "<html>debug</html>",
-    stateJson: () => ({ ok: true }),
+    stateJson: async () => ({ ok: true }),
     runtimeUrl: "https://runtime.example",
     publicOrigin: ORIGIN,
     ...overrides,

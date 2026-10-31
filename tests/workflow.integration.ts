@@ -297,6 +297,60 @@ async function dumpRelayEvents(projectId: number): Promise<void> {
   }
 }
 
+/**
+ * Deadline dump for a stalled push sync: what the relay's event log recorded.
+ *
+ * `/api/state` is behind a console session the job does not have, so this reads
+ * `/api/events`, which the relay gates on the webhook token the job already
+ * holds. Best-effort — a relay too old for the route prints that and falls back
+ * to the ring.
+ */
+async function dumpPushSyncLines(projectId: number): Promise<void> {
+  let origin: string;
+  try {
+    origin = new URL(resolveKitWebhookUrl()).origin;
+  } catch {
+    console.log("  relay events: could not parse KIT_WEBHOOK_URL");
+    return;
+  }
+  if (!origin) return;
+  try {
+    const res = await fetch(`${origin}/api/events?limit=200`, {
+      headers: { "x-gitlab-token": process.env.KIT_WEBHOOK_TOKEN || "" },
+    });
+    if (!res.ok) {
+      console.log(`  relay events: HTTP ${res.status}`);
+      await dumpRelayEvents(projectId);
+      return;
+    }
+    const payload = await res.json() as {
+      eventSource?: string;
+      events?: Array<Record<string, unknown>>;
+    };
+    const all = payload.events ?? [];
+    const mine = all.filter((e) =>
+      e.kind === "push-sync" && String(e.projectId) === String(projectId)
+    );
+    console.log(
+      `  relay events: source=${payload.eventSource || "?"} ` +
+        `events=${all.length} push-sync=${mine.length}`,
+    );
+    if (mine.length === 0) {
+      console.log(
+        `  relay events: no push-sync events for #${projectId} in the relay's record`,
+      );
+      return;
+    }
+    for (const event of mine.slice(0, 5)) {
+      console.log(`    ${JSON.stringify(event)}`);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.log(`  relay events: fetch failed ${message}`);
+    await dumpRelayEvents(projectId);
+  }
+}
+
 type WaitOptions = {
   onTimeout?: (elapsedMs: number) => Promise<void> | void;
   onTick?: (elapsedMs: number) => Promise<void> | void;
@@ -815,6 +869,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
         return (mr.description ?? "").includes(syncMark) ? true : null;
       },
       180_000,
+      { onTimeout: () => dumpPushSyncLines(projectId) },
     );
     record("Push webhook upserted spec MR from .slopkit", true, syncMark);
 

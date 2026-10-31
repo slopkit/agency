@@ -30,8 +30,9 @@ description: Implement a ready task on its plan MR/branch. Use when status is re
    why — a change that no longer fits one MR should not be forced through it.
 8. When `status::deploy-approved`, this is the **merge step**, not more feature
    work. Call `mr_merge` (green latest pipeline or none, and `human::approved`).
-   - `not_human_approved`: the human has not approved the MR yet. Say so once and
-     stop — the relay wakes you when they do.
+   - `not_human_approved`: the human has not approved the MR yet. Say so once,
+     quoting the `detail` the tool returned (it names both routes to a merge),
+     and stop — the relay wakes you when they do.
    - `pipeline_not_green` on a red pipeline: you are woken again when CI finishes;
      fix, push, and wait rather than polling.
    - `pipeline_not_green` and failed/canceled: fix CI, `git_push_branch`, wait

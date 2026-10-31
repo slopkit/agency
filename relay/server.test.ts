@@ -20,6 +20,13 @@ import type {
   RuntimeApi,
   TriggerInput,
 } from "./dispatch.ts";
+import type { RelayEventLog } from "./event-log.ts";
+import {
+  createRelayObservability,
+  getRelayObservability,
+  setRelayObservability,
+  type RelayEvent,
+} from "./observability.ts";
 
 function session(
   partial: Partial<RuntimeSession> & Pick<RuntimeSession, "id" | "name">,
@@ -243,6 +250,10 @@ async function postHook(
   await handlerPromise;
   return { ...result, ...mock };
 }
+
+afterEach(() => {
+  setRelayObservability(createRelayObservability());
+});
 
 describe("createRelayHandler — health", () => {
   it("returns ok with RELAY_GIT_COMMIT when set", async () => {
@@ -1557,9 +1568,111 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(syncPushFromRef).toHaveBeenCalledWith({
       projectId: "42",
       sha: "deadbeef0123456789",
+      recordEvent: expect.any(Function),
     });
     expect(createProjectPipeline).not.toHaveBeenCalled();
     expect(created).toEqual([]);
+  });
+
+  it("gates /api/events on the webhook token and returns the ring shape", async () => {
+    setRelayObservability(createRelayObservability());
+    // A ring built by an earlier handler is reused, so this test starts clean.
+    const fake: RelayEventLog = {
+      append: async () => undefined,
+      recent: async () => [
+        {
+          at: "2026-10-31T03:00:00.000Z",
+          kind: "dispatch",
+          projectId: "42",
+          role: "developer",
+          sessionName: "agency-42-3-developer",
+        },
+      ],
+    };
+    const handler = createRelayHandler(
+      { RIG_RUNTIME_URL: "https://rig.example/", KIT_WEBHOOK_TOKEN: "tok" },
+      { eventLog: fake },
+    );
+    const unauthorized = mockReqRes("", "GET", "/api/events");
+    const unauthorizedPromise = handler(unauthorized.req, unauthorized.res);
+    const denied = await unauthorized.done;
+    await unauthorizedPromise;
+    expect(denied.status).toBe(401);
+
+    const { req, res, done } = mockReqRes("", "GET", "/api/events", {
+      "x-gitlab-token": "tok",
+    });
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(200);
+    const body = JSON.parse(String(result.body)) as {
+      eventSource: string;
+      events: Array<{ kind: string }>;
+    };
+    expect(body.eventSource).toBe("postgres");
+    expect(body.events.map((e) => e.kind)).toEqual(["dispatch"]);
+  });
+
+  it("falls back to the in-memory ring when there is no event log", async () => {
+    const handler = createRelayHandler(
+      { RIG_RUNTIME_URL: "https://rig.example/", KIT_WEBHOOK_TOKEN: "tok" },
+      { eventLog: null },
+    );
+    const { req, res, done } = mockReqRes("", "GET", "/api/events", {
+      "x-gitlab-token": "tok",
+    });
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(200);
+    expect(JSON.parse(String(result.body))).toMatchObject({
+      eventSource: "memory",
+      events: [],
+    });
+  });
+
+  it("reuses the ring a previous handler built, log and all", async () => {
+    setRelayObservability(createRelayObservability());
+    const appended: RelayEvent[] = [];
+    const first: RelayEventLog = {
+      append: async (event) => {
+        appended.push(event);
+      },
+      recent: async () => appended.slice().reverse(),
+    };
+    const env = {
+      RIG_RUNTIME_URL: "https://rig.example/",
+      KIT_WEBHOOK_TOKEN: "tok",
+    };
+    // A second handler in the same process must not replace the ring the first
+    // one writes into — every event it recorded would leave the dashboard — and
+    // a disabled log must not blank it either.
+    const firstHandler = createRelayHandler(env, { eventLog: first });
+    expect(getRelayObservability().persisted).toBe(first);
+    const secondHandler = createRelayHandler(env, {
+      eventLog: { append: first.append, recent: first.recent },
+    });
+    expect(getRelayObservability().persisted).toBe(first);
+    createRelayHandler(env, { eventLog: null });
+    expect(getRelayObservability().persisted).toBe(first);
+
+    // Recording through the surviving ring still reaches the first log, which
+    // is what the second handler's /api/events read below depends on.
+    getRelayObservability().recordEvent({ kind: "dispatch", projectId: "42" });
+    expect(appended.map((e) => e.kind)).toEqual(["dispatch"]);
+
+    const { req, res, done } = mockReqRes("", "GET", "/api/events", {
+      "x-gitlab-token": "tok",
+    });
+    const handlerPromise = secondHandler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(JSON.parse(String(result.body))).toMatchObject({
+      eventSource: "postgres",
+      events: [{ kind: "dispatch", projectId: "42" }],
+    });
+    void firstHandler;
   });
 
   it("ignores tag and deleted-branch pushes", async () => {
