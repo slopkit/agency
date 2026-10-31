@@ -312,6 +312,10 @@ describe(".gitlab-ci.yml guards", () => {
       // Forwarded to the operator session, but a missing one only disables
       // web_search, so it is not a deploy-blocking ref.
       "BRAVE_API_KEY",
+      // Exported by Push while it evaluates deploy.nix, not a CI secret: no
+      // pipeline can prove it present, and deploy.nix falls back when it is
+      // absent.
+      "PUSH_POSTGRES_HOST",
     ];
     const unexpected = [...new Set(refs)].filter(
       (r) =>
