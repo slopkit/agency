@@ -3,6 +3,7 @@ import type { StalledMerge } from "./approved-merge-latency.ts";
 import {
   isMentionable,
   issueAlreadyRecords,
+  recordedScan,
   syncStallIssue,
   stallDigest,
   type StallIssueApi,
@@ -23,7 +24,16 @@ const OPTS = {
   now: "2026-10-24T05:00:00.000Z",
   mentions: ["wsosnowski", "someone-else", "kit-developer"],
   labels: ["kit::stalled-merges"],
+  // Required, not defaulted: a case that forgets to say how much it read would
+  // otherwise silently exercise the closing path with no evidence behind it.
+  scanned: 38,
+  mergedSince: 0,
 };
+
+/** A description recording a scan of `n` MRs at a fixed time. */
+function recorded(n: number): string {
+  return `<!-- stalls: -->\n<!-- scanned:${n} at:2026-10-29T02:03:39Z -->\nold body`;
+}
 
 /** In-memory stand-in, recording every call the sink makes. */
 function fakeApi(
@@ -96,6 +106,21 @@ describe("issueAlreadyRecords", () => {
   });
 });
 
+describe("recordedScan", () => {
+  it("reads the scan marker and its timestamp", () => {
+    expect(recordedScan(recorded(38))).toEqual({
+      scanned: 38,
+      at: "2026-10-29T02:03:39Z",
+    });
+  });
+
+  it("is null without a marker, for an empty body, or for a malformed one", () => {
+    expect(recordedScan("body only")).toBeNull();
+    expect(recordedScan(null)).toBeNull();
+    expect(recordedScan("<!-- scanned:many at:soon -->")).toBeNull();
+  });
+});
+
 describe("syncStallIssue", () => {
   it("creates one issue and mentions the members when none is open", async () => {
     const { api, calls } = fakeApi();
@@ -108,6 +133,10 @@ describe("syncStallIssue", () => {
     // The agent identity in the fixture must not survive into the line.
     expect(calls.created[0]?.description).not.toContain("@kit-developer");
     expect(calls.created[0]?.description).toContain("!59");
+    // The next run's guard reads its size from here.
+    expect(calls.created[0]?.description).toContain(
+      "<!-- scanned:38 at:2026-10-24T05:00:00.000Z -->",
+    );
     expect(calls.notes).toHaveLength(0);
   });
 
@@ -151,12 +180,65 @@ describe("syncStallIssue", () => {
     expect(calls.notes[0]?.body).toContain("2 approved merge request(s)");
   });
 
-  it("closes the issue when a run comes back clean", async () => {
-    const { api, calls } = fakeApi([{ iid: 42, description: "anything" }]);
+  it("closes the issue when a clean scan covered the last recorded one", async () => {
+    const { api, calls } = fakeApi([{ iid: 42, description: recorded(38) }]);
     const result = await syncStallIssue(api, OPTS, []);
     expect(result).toEqual({ action: "closed", issueIid: 42 });
     expect(calls.updates).toEqual([{ iid: 42, body: { state_event: "close" } }]);
     expect(calls.created).toHaveLength(0);
+  });
+
+  it("closes nothing on the first clean run, however much it read", async () => {
+    // A brand-new tracker records no scan, so no count can be "covered". The
+    // body here says nothing stalled and the run read 100 MRs — still no close,
+    // because there is no earlier read to compare against.
+    const { api, calls } = fakeApi([{ iid: 42, description: null }]);
+    const result = await syncStallIssue(api, { ...OPTS, scanned: 100 }, []);
+    expect(result.action).toBe("kept-open");
+    expect(calls.updates).toHaveLength(0);
+  });
+
+  it("keeps the issue open when the scan read less than the last one", async () => {
+    // The 02:03 run: 15 read, 38 before it, nothing stalled. Closing here
+    // throws away the only tracker on a read that could not look.
+    const { api, calls } = fakeApi([{ iid: 42, description: recorded(38) }]);
+    const result = await syncStallIssue(api, { ...OPTS, scanned: 15 }, []);
+    expect(result.action).toBe("kept-open");
+    expect(result.issueIid).toBe(42);
+    expect(result.reason).toContain("15");
+    expect(result.reason).toContain("38");
+    expect(calls.updates).toHaveLength(0);
+    expect(calls.notes).toHaveLength(0);
+  });
+
+  it("closes nothing on a first run, because there is no scan to compare", async () => {
+    const { api, calls } = fakeApi([{ iid: 42, description: "no marker here" }]);
+    const result = await syncStallIssue(api, OPTS, []);
+    expect(result.action).toBe("kept-open");
+    expect(result.reason).toContain("no recorded scan");
+    expect(calls.updates).toHaveLength(0);
+  });
+
+  it("allows a drop the merges since the last scan explain", async () => {
+    // 17 records the last scan, 2 merged since, 15 read: nothing unaccounted.
+    const { api } = fakeApi([{ iid: 42, description: recorded(17) }]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 15, mergedSince: 2 },
+      [],
+    );
+    expect(result.action).toBe("closed");
+  });
+
+  it("keeps the issue open for a drop of one merge nobody can explain", async () => {
+    const { api, calls } = fakeApi([{ iid: 42, description: recorded(16) }]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 15, mergedSince: 0 },
+      [],
+    );
+    expect(result.action).toBe("kept-open");
+    expect(calls.updates).toHaveLength(0);
   });
 
   it("does nothing on a clean run with no open issue", async () => {

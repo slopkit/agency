@@ -249,6 +249,13 @@ test-integration:
 test-integration-main:
   extends: .test_integration
   needs:
+    # Optional, like every other test-node consumer here (deploy,
+    # kit:assert-secrets, publish-agents): its rules rule the job out on a
+    # docs-only main pipeline, and a required need on an unschedulable job does
+    # not close a vacuous green — it reds that pipeline instead. 16353 was a
+    # rules shape, not a needs shape; nothing a need can express closes it.
+    - job: test-node
+      optional: true
     - job: deploy
     - job: publish-agents
       optional: true
