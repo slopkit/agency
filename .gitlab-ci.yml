@@ -39,8 +39,11 @@ variables:
   # Extent of the deploy guard, used by both places it runs (kit:assert-secrets
   # and deploy's guard step). A role PAT joins the list when its consumer
   # lands; a name nothing reads would only red the nightly.
+  # `A|B` means either name satisfies the guard: deploy.nix reads
+  # RELAY_GITLAB_TOKEN with a GITLAB_GROUP_ACCESS_TOKEN fallback, so demanding
+  # both made the fallback unreachable behind a stale project variable.
   GUARD_REQUIRED_REFS: >-
-    RELAY_GITLAB_TOKEN GITLAB_GROUP_ACCESS_TOKEN RIG_RUNTIME_TOKEN
+    RELAY_GITLAB_TOKEN|GITLAB_GROUP_ACCESS_TOKEN RIG_RUNTIME_TOKEN
     KIT_WEBHOOK_TOKEN FLUE_PG_USER FLUE_PG_PASSWORD FLUE_PG_DATABASE
     KIT_TOKEN_OPERATOR KIT_TOKEN_STEWARD
     KIT_CONSOLE_OAUTH_CLIENT_ID KIT_CONSOLE_OAUTH_CLIENT_SECRET

@@ -22,8 +22,6 @@
  * `assert-required-env.test.ts` fails when the two lists drift.
  */
 export const REQUIRED = [
-  "RELAY_GITLAB_TOKEN",
-  "GITLAB_GROUP_ACCESS_TOKEN",
   "RIG_RUNTIME_TOKEN",
   "KIT_WEBHOOK_TOKEN",
   // deploy.nix composes FLUE_DATABASE_URL for the cluster from these parts: the
@@ -39,6 +37,23 @@ export const REQUIRED = [
   "RELAY_PUBLIC_ORIGIN",
   "DEEPSEEK_API_KEY",
 ] as const;
+
+/**
+ * Groups where any one name is enough.
+ *
+ * `deploy.nix` reads `RELAY_GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN`, but the
+ * guard used to demand both, which made the fallback unreachable: a stale,
+ * unusable project variable always won over a working group token. Write the
+ * alternatives into one `--require` token with `|`.
+ */
+export const ANY_OF = [
+  ["RELAY_GITLAB_TOKEN", "GITLAB_GROUP_ACCESS_TOKEN"],
+] as const;
+
+/** How a group is spelled in the CI list and in a MISSING line. */
+export function anyOfToken(group: readonly string[]): string {
+  return group.join("|");
+}
 
 const NAME_SHAPE = /^[A-Z][A-Z0-9_]*$/;
 
@@ -70,8 +85,13 @@ export function parseRequireArgs(argv: string[]): string[] | { error: string } {
     // nobody meant. The list constant is the one source of truth, so a broken
     // copy is caught in review, not at 02:00.
     const parts = name.trim().split(" ").filter(Boolean);
-    if (!parts.length || !parts.every((n) => NAME_SHAPE.test(n))) {
-      return { error: `invalid variable name: ${JSON.stringify(name)}` };
+    for (const part of parts) {
+      const alternatives = part.split("|").filter(Boolean);
+      if (
+        !alternatives.length || !alternatives.every((n) => NAME_SHAPE.test(n))
+      ) {
+        return { error: `invalid variable name: ${JSON.stringify(name)}` };
+      }
     }
     names.push(...parts);
   }
@@ -89,11 +109,21 @@ export function checkRequired(
 
   const present = new Set(parsed);
   const missing: string[] = [];
+  let required = 0;
   for (const name of [...present].sort()) {
+    required += 1;
     // Shape already validated for every name that got here.
-    if (!env[name]) missing.push(name);
+    const alternatives = name.split("|");
+    if (alternatives.length === 1) {
+      if (!env[name]) missing.push(name);
+      continue;
+    }
+    // One of the group is enough; report the group as a single MISSING line.
+    if (!alternatives.some((candidate) => env[candidate])) {
+      missing.push(name);
+    }
   }
-  return { kind: "checked", missing, required: present.size };
+  return { kind: "checked", missing, required };
 }
 
 export function run(

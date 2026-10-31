@@ -1,7 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { checkRequired, REQUIRED, run, USAGE } from "./assert-required-env.ts";
+import {
+  ANY_OF,
+  anyOfToken,
+  checkRequired,
+  REQUIRED,
+  run,
+  USAGE,
+} from "./assert-required-env.ts";
 
 const CI = readFileSync(new URL("../.gitlab-ci.yml", import.meta.url), "utf8");
 const DEPLOY_NIX = readFileSync(
@@ -165,7 +172,9 @@ describe(".gitlab-ci.yml guards", () => {
       if (line.trim().startsWith("#")) continue;
       names.push(...line.trim().split(/\s+/));
     }
-    expect(names.sort()).toEqual([...REQUIRED].sort());
+    expect(names.sort()).toEqual(
+      [...REQUIRED, ...ANY_OF.map(anyOfToken)].sort(),
+    );
   });
 
   it("the guard job receives every ref by the name deploy reads", () => {
@@ -234,7 +243,9 @@ describe(".gitlab-ci.yml guards", () => {
     // command from the YAML, tokenise it like the shell does (the quotes are
     // what keep the list together), substitute the variable, and run it.
     const list = guardList();
-    expect(list.split(" ")).toEqual([...REQUIRED]);
+    expect(list.split(" ").sort()).toEqual(
+      [...REQUIRED, ...ANY_OF.map(anyOfToken)].sort(),
+    );
 
     for (const name of ["kit:assert-secrets", ".deploy_guard"]) {
       // Substitute *before* tokenising, the way the shell does: it expands the
@@ -249,7 +260,11 @@ describe(".gitlab-ci.yml guards", () => {
         .slice(2)
         .filter((t) => !t.endsWith("assert-required-env.ts"));
 
-      const env = Object.fromEntries(list.split(" ").map((n) => [n, "set"]));
+      // Every name behind an any-of group is set, the way CI would provide
+      // both spellings.
+      const env = Object.fromEntries(
+        list.split(" ").flatMap((n) => n.split("|")).map((n) => [n, "set"]),
+      );
       const { code, out } = capture(argv, env);
       expect(out, name).not.toContain("unknown argument");
       expect(code, `${name}: ${JSON.stringify(argv)} -> ${out}`).toBe(0);
@@ -288,9 +303,30 @@ describe(".gitlab-ci.yml guards", () => {
     // deploy and kit:assert-secrets disagree about the same pipeline.
     const job = jobBlock("deploy");
     for (const name of ["RELAY_GITLAB_TOKEN", "GITLAB_GROUP_ACCESS_TOKEN"]) {
-      expect(REQUIRED as readonly string[]).toContain(name);
+      // Either name satisfies the guard, but the job must expose both so the
+      // guard can see whichever one the project actually has.
+      expect(ANY_OF.flat()).toContain(name);
       expect(new RegExp(`^\\s+${name}: `, "m").test(job)).toBe(true);
     }
+  });
+
+  it("lets either token satisfy the guard", () => {
+    const group = anyOfToken(ANY_OF[0]);
+    const withGroupOnly = checkRequired(["--require", group], {
+      GITLAB_GROUP_ACCESS_TOKEN: "set",
+    });
+    expect(withGroupOnly).toEqual({
+      kind: "checked",
+      missing: [],
+      required: 1,
+    });
+
+    const withNeither = checkRequired(["--require", group], {});
+    expect(withNeither).toEqual({
+      kind: "checked",
+      missing: [group],
+      required: 1,
+    });
   });
 
   it("covers every ref deploy.nix reads from variables", () => {
@@ -317,9 +353,11 @@ describe(".gitlab-ci.yml guards", () => {
       // absent.
       "PUSH_POSTGRES_HOST",
     ];
+    const coveredByAnyOf: readonly string[] = ANY_OF.flat();
     const unexpected = [...new Set(refs)].filter(
       (r) =>
         !(REQUIRED as readonly string[]).includes(r) &&
+        !coveredByAnyOf.includes(r) &&
         !notYetGuarded.includes(r),
     );
     expect(unexpected).toEqual([]);

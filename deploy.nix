@@ -24,8 +24,16 @@
       GITLAB_HOST = "gitlab.techtailors.net";
       # Prefer RELAY_GITLAB_TOKEN (user with access to every child group).
       # Fall back to group GAT — often scoped to one group and 404s others.
-      GITLAB_TOKEN = variables.RELAY_GITLAB_TOKEN or
-        variables.GITLAB_GROUP_ACCESS_TOKEN;
+      # Push builds `variables` from the names this file mentions, so both are
+      # always present — as "" when unset — and `or` never falls through. Pick
+      # the first non-empty one instead, or the documented fallback is dead and
+      # a stale project variable wins over a working group token forever.
+      GITLAB_TOKEN =
+        let
+          relay = variables.RELAY_GITLAB_TOKEN or "";
+          group = variables.GITLAB_GROUP_ACCESS_TOKEN or "";
+        in
+        if relay != "" then relay else group;
       RIG_RUNTIME_URL = "https://rig-runtime.slopkit.dev";
       RIG_RUNTIME_TOKEN = variables.RIG_RUNTIME_TOKEN;
       # Inbound webhook auth. Must match the token registered on every project
