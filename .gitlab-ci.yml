@@ -249,11 +249,13 @@ test-integration:
 test-integration-main:
   extends: .test_integration
   needs:
-    # Required, not optional: pipeline 16353 ran deploy, wait and
-    # kit:assert-secrets and nothing else, and read as green because this job
-    # was never created. A required need on the test stage means this job cannot
-    # exist in a pipeline that never ran its tests.
+    # Optional, like every other test-node consumer here (deploy,
+    # kit:assert-secrets, publish-agents): its rules rule the job out on a
+    # docs-only main pipeline, and a required need on an unschedulable job does
+    # not close a vacuous green — it reds that pipeline instead. 16353 was a
+    # rules shape, not a needs shape; nothing a need can express closes it.
     - job: test-node
+      optional: true
     - job: deploy
     - job: publish-agents
       optional: true

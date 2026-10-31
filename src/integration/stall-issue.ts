@@ -203,6 +203,11 @@ export async function syncStallIssue(
         reason: "kept open: no recorded scan; a first run closes nothing",
       };
     }
+    // Known limit: the marker only moves when `bodyFor` writes a description,
+    // so a tracker kept open by this guard goes on comparing against the same
+    // count until stalls return. A drop is still caught — the number just
+    // cannot recover on its own, and the cost of that is a tracker open too
+    // long, never one closed too early.
     const floor = last.scanned - opts.mergedSince;
     if (opts.scanned >= floor) {
       await api.updateIssue(existing.iid, { state_event: "close" });
