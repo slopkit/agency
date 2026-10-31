@@ -255,12 +255,6 @@ type ListedMr = {
 };
 
 /**
- * Deadline dump for a stalled wait: print this project's relay events so a red
- * run says what the relay saw. Best-effort — `/api/state` is an in-memory ring
- * (last 80 events) that clears on pod restart; the durable artifact is the
- * failure note the relay leaves on the MR.
- */
-/**
  * Deadline dump for a stalled wait: print this project's relay events, whatever
  * their kind, so a red run says what the relay saw and never a bare timeout.
  *

@@ -5,6 +5,7 @@ kind: task
 spec: steward-session-tooling
 source_mr_iid: 17
 split_from_mr_iid: 17
+mr_iid: 23
 ---
 # Ship the text tools agent scripts call, and restart the role timeline
 

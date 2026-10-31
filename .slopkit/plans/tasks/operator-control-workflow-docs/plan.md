@@ -6,6 +6,7 @@ parent: operator-session-control
 spec: operator-agent
 source_mr_iid: 40
 split_from_mr_iid: 40
+mr_iid: 54
 ---
 Parent epic: `operator-session-control` (MR !40). SPEC: `.slopkit/specs/operator-agent/SPEC.md`, M4 + "Out of scope" (source MR !36).
 

@@ -1,3 +1,7 @@
+---
+mr_iid: 68
+---
+
 # A merged epic that loses its split stays lost: make merge fan-out durable, and un-strand `!45`
 
 A merged `kit::epic` (or `kit::spec`) is dispatched to the scaffolder exactly once, with no `try/catch`

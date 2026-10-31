@@ -6,6 +6,7 @@ parent: agent-lane-plumbing
 spec: steward-lane-plumbing
 source_mr_iid: 12
 split_from_mr_iid: 12
+mr_iid: 19
 ---
 Parent epic: `agent-lane-plumbing` (MR !12). SPEC: `.slopkit/specs/steward-lane-plumbing/SPEC.md`, Items 1 and 4.
 

@@ -5,6 +5,7 @@ kind: epic
 spec: steward-unsplit-epics
 source_mr_iid: 68
 split_from_mr_iid: 68
+mr_iid: 70
 ---
 **What to build:** When a `kit::spec` or `kit::epic` merges, the task set it owes is recorded before anything is dispatched, retried until it exists, and visible while it is pending. A dispatch that throws leaves one MR note and a persisted unresolved intent instead of silence. A replay of a split that already happened is a no-op, so retrying can never mint a second task set.
 

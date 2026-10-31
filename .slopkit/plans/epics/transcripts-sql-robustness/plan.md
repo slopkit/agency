@@ -5,6 +5,7 @@ kind: epic
 spec: steward-memory-and-evidence-tools
 source_mr_iid: 29
 split_from_mr_iid: 29
+mr_iid: 31
 ---
 **What to build:** `session_transcripts` returns rows for `includeExcerpts: true`, and returns aggregates for a window that contains a `\u0000`-bearing batch. The steward keeps its evidence channel.
 
