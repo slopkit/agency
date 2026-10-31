@@ -6,6 +6,7 @@ parent: checks-that-read-back-what-they-claim
 spec: steward-green-nightly-that-fails
 source_mr_iid: 105
 split_from_mr_iid: 105
+mr_iid: 109
 ---
 Spec: `.slopkit/specs/steward-green-nightly-that-fails/SPEC.md` items 1 and 2 (spec MR !99). Epic: `.slopkit/plans/epics/checks-that-read-back-what-they-claim/plan.md`, Task A. No relay deploy — this task changes only the report script, the GitLab client and CI.
 
