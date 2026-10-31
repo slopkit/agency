@@ -45,7 +45,8 @@ round counter, read live from GitLab labels, plan frontmatter, and the Flue dura
 - **Writes.** Human comments, approvals, and status changes are posted as the signed-in user via
   GitLab OAuth. Agent orchestration (start/stop session) uses the relay's own credentials. The
   merge gate is the human's GitLab approval, mirrored by the relay into `human::approved`; an
-  approval cast by a `kit-*` identity is refused.
+  approval cast by a `kit-*` identity is refused, and a merge reconciles the label from the approval
+  GitLab holds — logging a merge nobody approved rather than inventing one.
 - **Blocked is one-way for agents.** `status::blocked` has no outbound edge in the state machine;
   only a human can move an MR out of it. The console is the intended escape hatch.
 - **Activity is summary-first.** The console shows status, round count, and the last round's shape,

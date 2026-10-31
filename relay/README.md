@@ -26,6 +26,7 @@ note’s agent when that differs from state.
 | MR notes / kit/status changes | Preflight, then create or prompt the role session |
 | MR opened by a human with a `kit::*` kind | Add `status::draft` if absent (that write dispatches), else wake the state role |
 | MR approved / unapproved by a human | Mirror into `human::approved`; wake the developer when the MR is already deploy-approved |
+| Any MR merge | Mirror a human approval GitLab still holds into `human::approved`; with none, label nothing and log `relay: mr merged with no human approval` |
 | `kit::spec` / `kit::epic` merge | Prompt the warm scaffolder session (`split` / `epic-split`); do not wipe |
 | Other default-branch merge | Create documenter (`document`) on the merged MR, then wipe the MR's other sessions |
 | `kit::docs` merge | Wipe only |
