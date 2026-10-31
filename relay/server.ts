@@ -48,7 +48,7 @@ import {
   getRelayObservability,
   installRelayConsoleTee,
   setRelayObservability,
-  type RelayEvent,
+  type EventPersist,
   type RelayObservability,
 } from "./observability.ts";
 import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
@@ -60,12 +60,7 @@ import {
 } from "./console/app.ts";
 import { collectInbox, type CollectResult } from "./console/collect.ts";
 import { collectSpecRuns } from "./console/specs.ts";
-import {
-  createLiveDeps,
-  createLiveSpecDeps,
-  createLiveTaskDeps,
-  createTtlCache,
-} from "./console/live.ts";
+import { createLiveDeps, createLiveSpecDeps, createTtlCache } from "./console/live.ts";
 import { oauthConfigFromEnv } from "./console/oauth.ts";
 import { sessionStoreFromEnv } from "./console/store-from-env.ts";
 import {
@@ -200,17 +195,28 @@ const DELETED_SHA = "0000000000000000000000000000000000000000";
  *
  * `recordEvent` is synchronous and its callers are on the webhook ack, so the
  * append is fired and forgotten: a slow pool costs one line, never an ack. The
- * pool itself backpressures (`max: 2`) — there is deliberately no in-process
- * queue to grow instead.
+ * ring keeps the appends in recording order and reports the first failure (see
+ * `createRelayObservability`), so this stays a plain call. The pool itself
+ * backpressures (`max: 2`) — there is deliberately no in-process queue to grow
+ * instead.
  */
-function appendEvent(log: RelayEventLog, event: RelayEvent): void {
-  log.append(event).catch((error) => {
-    console.error(
-      `relay: event log append failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-  });
+function persistTo(log: RelayEventLog): EventPersist {
+  return (event) => log.append(event);
+}
+
+/**
+ * The dashboard's one-line answer to "where did these events come from".
+ *
+ * "Postgres, not caught up" means the newest events are still in the ring: the
+ * table answered, but the ring has events the table has not taken yet, so the
+ * two records disagree and the dashboard says which one it is showing.
+ */
+function describeEvents(
+  source: "postgres" | "memory",
+  caughtUp: boolean,
+): string {
+  if (source === "postgres") return "postgres";
+  return caughtUp ? "memory" : "memory (event log behind)";
 }
 
 /**
@@ -224,13 +230,19 @@ function relayObservability(
   injected: RelayEventLog | null | undefined,
 ): { log: RelayEventLog | null; obs: RelayObservability } {
   const current = getRelayObservability();
-  if (current.persisted !== undefined) {
+  // Reuse only the ring that matches what this handler asks for: an injected
+  // log (tests) must not be silently replaced by one built earlier, and a
+  // handler that wants no log must not inherit a persisting ring.
+  if (
+    current.persisted !== undefined &&
+    (injected === undefined || injected === current.persisted)
+  ) {
     return { log: current.persisted, obs: current };
   }
   const log = injected !== undefined ? injected : eventLogFromEnv(env);
   const obs = createRelayObservability({
     persisted: log,
-    ...(log ? { persist: (event: RelayEvent) => appendEvent(log, event) } : {}),
+    ...(log ? { persist: persistTo(log) } : {}),
   });
   setRelayObservability(obs);
   return { log, obs };
@@ -1003,29 +1015,11 @@ export function createRelayHandler(
   // process shares this one instead of replacing it (which would orphan every
   // event the first one recorded) and a disabled log (tests, no DSN) does not
   // swap the global ring out from under it.
-  const { log: eventLog, obs } = relayObservability(env, deps.eventLog);
-  /**
-   * Events for the routes below: the durable log when it answered and had
-   * rows, else the in-memory ring. The source travels with them, because a
-   * `postgres` source with zero rows is not evidence the relay did anything.
-   */
-  const readEvents = async (
-    limit: number,
-  ): Promise<{ eventSource: "postgres" | "memory"; events: RelayEvent[] }> => {
-    if (eventLog) {
-      try {
-        const events = await eventLog.recent(limit);
-        if (events.length > 0) return { eventSource: "postgres", events };
-      } catch (error) {
-        console.error(
-          `relay: event log read failed: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-      }
-    }
-    return { eventSource: "memory", events: obs.events(limit) };
-  };
+  // The ring owns the log from here on (`readEvents` below and `persist`).
+  const { obs } = relayObservability(env, deps.eventLog);
+  // The ring decides which record answers, and reports where it came from; see
+  // `readEvents` in observability.ts for why Postgres does not simply win.
+  const readEvents = (limit: number) => obs.readEvents(limit);
 
   const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
     .replace(/\/$/, "");
@@ -1035,7 +1029,6 @@ export function createRelayHandler(
   >(30_000);
   const consoleLive = createLiveDeps({ env });
   const consoleSpecDeps = createLiveSpecDeps({ env });
-  const consoleTaskDeps = createLiveTaskDeps({ env });
 
   // One instance, so the dashboard's first paint and the panel's JSON polls
   // share the project/MR caches instead of each warming their own.
@@ -1067,14 +1060,14 @@ export function createRelayHandler(
       return result;
     },
     debugPage: async () => {
-      const obs = getRelayObservability();
       const projects = await operatorLists.projects().catch(() => null);
-      const { events } = await readEvents(200);
+      const { events, eventSource, caughtUp } = await readEvents(200);
       return renderRelayDashboard({
         commit: (env.RELAY_GIT_COMMIT || "").trim(),
         runtimeUrl,
         sessions: obs.sessions(),
         events,
+        eventSource: describeEvents(eventSource, caughtUp),
         logs: obs.logs(200),
         operator: {
           projects: projects?.status === 200
@@ -1092,25 +1085,17 @@ export function createRelayHandler(
       });
     },
     stateJson: async () => {
-      const obs = getRelayObservability();
-      const { eventSource, events } = await readEvents(200);
+      const { eventSource, caughtUp, events } = await readEvents(200);
       return {
         commit: (env.RELAY_GIT_COMMIT || "").trim(),
         runtimeUrl,
         sessions: obs.sessions(),
         eventSource,
+        eventsCaughtUp: caughtUp,
         events,
         logs: obs.logs(400),
       };
     },
-    collectTask: async ({ projectId, iid, token }) => {
-      const sessions = await consoleLive.sessions().catch(() => []);
-      return await consoleTaskDeps.task({ projectId, iid, token, sessions });
-    },
-    postComment: async ({ projectId, iid, token, body }) =>
-      await consoleTaskDeps.comment({ projectId, iid, token, body }),
-    approveTask: async ({ projectId, iid, token }) =>
-      await consoleTaskDeps.approve({ projectId, iid, token }),
     collectSpecs: async ({ projectId, token, sessionId, slug }) => {
       const key = `${sessionId}:${projectId}:${slug ?? "*"}`;
       const cached = specCache.get(key);
@@ -1164,9 +1149,9 @@ export function createRelayHandler(
       const limit = Number.isFinite(rawLimit) && rawLimit > 0
         ? Math.min(Math.trunc(rawLimit), 200)
         : 100;
-      const payload = await readEvents(limit);
+      const { eventSource, caughtUp, events } = await readEvents(limit);
       res.writeHead(200, { "Content-Type": "application/json" }).end(
-        JSON.stringify(payload),
+        JSON.stringify({ eventSource, eventsCaughtUp: caughtUp, events }),
       );
       return;
     }

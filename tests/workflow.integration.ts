@@ -260,6 +260,14 @@ type ListedMr = {
  * (last 80 events) that clears on pod restart; the durable artifact is the
  * failure note the relay leaves on the MR.
  */
+/**
+ * Deadline dump for a stalled wait: print this project's relay events, whatever
+ * their kind, so a red run says what the relay saw and never a bare timeout.
+ *
+ * Reads `/api/events` — the route the integration job can actually open. The
+ * console's `/api/state` is behind a GitLab session the job does not have, and
+ * on that path this function used to print `HTTP 401` on every timeout.
+ */
 async function dumpRelayEvents(projectId: number): Promise<void> {
   let origin: string;
   try {
@@ -270,23 +278,27 @@ async function dumpRelayEvents(projectId: number): Promise<void> {
   }
   if (!origin) return;
   try {
-    const res = await fetch(`${origin}/api/state`);
+    const res = await fetch(`${origin}/api/events?limit=200`, {
+      headers: { "x-gitlab-token": process.env.KIT_WEBHOOK_TOKEN || "" },
+    });
     if (!res.ok) {
       console.log(`  relay state: HTTP ${res.status}`);
       return;
     }
     const state = await res.json() as {
-      commit?: string;
+      eventSource?: string;
+      eventsCaughtUp?: boolean;
       events?: Array<Record<string, unknown>>;
     };
     const events = state.events ?? [];
     const mine = events.filter((e) =>
       String(e.projectId) === String(projectId)
     );
-    const shown = mine.length > 0 ? mine : events.slice(-10);
+    const shown = mine.length > 0 ? mine : events.slice(0, 10);
     console.log(
-      `  relay state commit=${state.commit || "?"} events=${events.length} ` +
-        `for #${projectId}=${mine.length}`,
+      `  relay state source=${state.eventSource || "?"}${
+        state.eventsCaughtUp === false ? " (event log behind)" : ""
+      } events=${events.length} for #${projectId}=${mine.length}`,
     );
     for (const event of shown) {
       console.log(`    ${JSON.stringify(event)}`);
@@ -325,15 +337,19 @@ async function dumpPushSyncLines(projectId: number): Promise<void> {
     }
     const payload = await res.json() as {
       eventSource?: string;
+      eventsCaughtUp?: boolean;
       events?: Array<Record<string, unknown>>;
     };
     const all = payload.events ?? [];
     const mine = all.filter((e) =>
       e.kind === "push-sync" && String(e.projectId) === String(projectId)
     );
+    // A push on another branch writes a summary of its own, so the newest
+    // line for this project is not necessarily this wait's.
     console.log(
-      `  relay events: source=${payload.eventSource || "?"} ` +
-        `events=${all.length} push-sync=${mine.length}`,
+      `  relay events: source=${payload.eventSource || "?"}${
+        payload.eventsCaughtUp === false ? " (event log behind)" : ""
+      } events=${all.length} push-sync=${mine.length}`,
     );
     if (mine.length === 0) {
       console.log(
@@ -992,7 +1008,13 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       );
       await recordRigSessionIfConfigured(projectId, taskMr.iid, "tester", taskMr.id);
       if (afterTest.includes(STATUS.deployApproved)) {
-        console.log("\n[12] Waiting for kit-developer to merge…");
+        // A deploy-approved MR still needs the human's GitLab approval before
+        // `mr_merge` will take it (the gate's own answer names both routes), so
+        // a timeout here is a missing approval as often as a stuck developer.
+        console.log(
+          "\n[12] Waiting for kit-developer to merge (deploy-approved needs " +
+            "human::approved too)…",
+        );
         const merged = await waitFor(
           `developer merged !${taskMr.iid}`,
           async () => {
@@ -1002,6 +1024,8 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
             return mr.state === "merged" ? mr : null;
           },
           AGENT_WAIT_MS,
+          // Not `dumpPushSyncLines`: a merge gate that refused is one event of
+          // its own, not a push sync, so the wider dump is the right one here.
           { onTimeout: () => dumpRelayEvents(projectId) },
         );
         record(

@@ -115,6 +115,10 @@ export function createEventLog(pool: Pool): RelayEventLog {
  * logging burst starve the silent-wake detector. Two connections with a short
  * connect timeout mean a database that is down costs one logged line, not a
  * pending ack: a saturated pool fails the append instead of queueing it.
+ *
+ * Two is part of the relay's Postgres budget (~8 per pod across the three
+ * pools), so it is not a knob: `FLUE_PG_POOL_MAX` sizes the console store, and
+ * raising this one is a decision about the database, not a tuning tweak.
  */
 export function eventLogFromEnv(
   env: NodeJS.ProcessEnv = process.env,

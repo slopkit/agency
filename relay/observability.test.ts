@@ -34,10 +34,10 @@ describe("relay observability", () => {
     ]);
   });
 
-  it("hands the same event to persist and still returns it", () => {
+  it("hands the same event to persist and still returns it", async () => {
     const seen: RelayEvent[] = [];
     const obs = createRelayObservability({
-      persist: (event) => {
+      persist: async (event) => {
         seen.push(event);
       },
     });
@@ -47,33 +47,117 @@ describe("relay observability", () => {
       action: "create",
       at: "2026-10-31T03:00:00.000Z",
     });
-    expect(seen).toHaveLength(1);
-    expect(seen[0]).toBe(item);
-    expect(seen[0]).toMatchObject({
-      kind: "dispatch",
-      projectId: "42",
-      at: "2026-10-31T03:00:00.000Z",
-    });
+    await obs.flushed();
+    expect(seen).toEqual([item]);
+    expect(seen[0]).toMatchObject({ kind: "dispatch", projectId: "42" });
   });
 
-  it("survives a persist that throws", () => {
+  it("survives a persist that rejects and keeps writing the next event", async () => {
+    const seen: string[] = [];
     const obs = createRelayObservability({
-      persist: () => {
-        throw new Error("db down");
+      persist: async (event) => {
+        seen.push(event.kind);
+        if (event.kind === "first") throw new Error("db down");
       },
     });
     // The ring is the product; a failed copy is not the caller's problem.
-    expect(obs.recordEvent({ kind: "dispatch", action: "create" })).toMatchObject(
-      { kind: "dispatch", action: "create" },
-    );
-    expect(obs.events()).toHaveLength(1);
+    expect(obs.recordEvent({ kind: "first" })).toMatchObject({ kind: "first" });
+    obs.recordEvent({ kind: "second" });
+    await obs.flushed();
+    expect(obs.events().map((e) => e.kind)).toEqual(["second", "first"]);
+    // One failure does not open a gap: the next append still runs.
+    expect(seen).toEqual(["first", "second"]);
   });
 
-  it("does not persist log lines", () => {
+  it("writes events in recording order", async () => {
+    const order: string[] = [];
+    let release: (() => void) | undefined;
+    const obs = createRelayObservability({
+      persist: async (event) => {
+        if (event.kind === "slow") {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        order.push(event.kind);
+      },
+    });
+    obs.recordEvent({ kind: "slow" });
+    obs.recordEvent({ kind: "next" });
+    // Give the queue a turn: a broken chain (one append per event, each
+    // independent) would let "next" land while "slow" is still held.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(order).toEqual([]);
+    release?.();
+    await obs.flushed();
+    expect(order).toEqual(["slow", "next"]);
+  });
+
+  it("does not persist log lines", async () => {
     const seen: RelayEvent[] = [];
-    const obs = createRelayObservability({ persist: (event) => seen.push(event) });
+    const obs = createRelayObservability({
+      persist: async (event) => {
+        seen.push(event);
+      },
+    });
     obs.recordLog("info", "relay: something");
+    await obs.flushed();
     expect(seen).toEqual([]);
+  });
+
+  it("reads the log once it has caught up with the ring", async () => {
+    const stored: RelayEvent[] = [];
+    const obs = createRelayObservability({
+      persisted: {
+        append: async () => undefined,
+        recent: async (limit: number) => stored.slice(-limit).reverse(),
+      },
+      persist: async (event) => {
+        stored.push(event);
+      },
+    });
+    obs.recordEvent({ kind: "dispatch", at: "2026-10-31T03:00:00.000Z" });
+    await obs.flushed();
+    const read = await obs.readEvents(10);
+    // Caught up and non-empty: the durable record answers, in its order.
+    expect(read).toMatchObject({ eventSource: "postgres", caughtUp: true });
+    expect(read.events.map((e) => e.kind)).toEqual(["dispatch"]);
+  });
+
+  it("reads the ring while an append is still in flight", async () => {
+    let release: (() => void) | undefined;
+    const obs = createRelayObservability({
+      persisted: { append: async () => undefined, recent: async () => [] },
+      persist: async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    obs.recordEvent({ kind: "dispatch", action: "create" });
+    const read = await obs.readEvents(10);
+    // The table has not taken this event yet; the ring has. A read that
+    // preferred the table here would hide the event a post-mortem wants.
+    expect(read).toMatchObject({ eventSource: "memory", caughtUp: false });
+    expect(read.events.map((e) => e.kind)).toEqual(["dispatch"]);
+    release?.();
+  });
+
+  it("falls back to the ring when the log read rejects", async () => {
+    const obs = createRelayObservability({
+      persisted: {
+        append: async () => undefined,
+        recent: async () => {
+          throw new Error("db down");
+        },
+      },
+      persist: async () => undefined,
+    });
+    obs.recordEvent({ kind: "dispatch" });
+    await obs.flushed();
+    const read = await obs.readEvents(10);
+    expect(read).toMatchObject({ eventSource: "memory", caughtUp: false });
+    expect(read.events).toHaveLength(1);
   });
 
   it("trims log ring by bytes", () => {

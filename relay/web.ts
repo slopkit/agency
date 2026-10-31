@@ -25,6 +25,12 @@ export type DashboardView = {
   }>;
   logs: Array<{ at: string; level: string; text: string }>;
   /**
+   * Where the events above came from — `postgres`, `memory`, or `memory (event
+   * log behind)` — so "the log is unreachable" cannot read as "nothing
+   * happened". Shown in the events header on every paint.
+   */
+  eventSource?: string;
+  /**
    * The operator start panel's first paint. Absent values mean "not read
    * yet" (or unavailable): the panel then fills itself from the JSON routes
    * on load, which is also the path a JS-less client gets a plain form for.
@@ -321,7 +327,9 @@ export function renderRelayDashboard(view: DashboardView): string {
         ${sessions}
       </section>
       <section class="panel">
-        <h3>Recent events</h3>
+        <h3>Recent events <span class="chip" id="event-source">${
+    esc(view.eventSource || "?")
+  }</span></h3>
         ${events}
       </section>
       <section class="panel logs-full">
@@ -352,6 +360,13 @@ export function renderRelayDashboard(view: DashboardView): string {
           } else {
             location.reload();
           }
+        }
+        const src = document.getElementById("event-source");
+        // The poller replaces the list without repainting the page, so the
+        // source has to travel with the list or the label would go stale.
+        if (src && data.eventSource) {
+          src.textContent = String(data.eventSource) +
+            (data.eventsCaughtUp === false ? " (event log behind)" : "");
         }
         const ev = document.getElementById("events");
         if (ev && data.events && ev.tagName === "UL") {
