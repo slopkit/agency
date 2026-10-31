@@ -114,6 +114,10 @@ export class GitLabClient {
     return gitlabRequest<T>({
       apiUrl: this.config.apiUrl,
       token: this.config.token,
+      // The per-user console client holds an OAuth token, which GitLab only
+      // accepts as a bearer. Without this every request()-based call (get
+      // project, get/update MR, label events) kept sending PRIVATE-TOKEN.
+      authScheme: this.config.authScheme ?? "private-token",
       path: this.projectPath(suffix),
       method,
       fetchFn: this.fetchFn,
