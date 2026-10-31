@@ -674,6 +674,21 @@ export class GitLabClient {
   }
 
   /**
+   * Approve the MR.
+   *
+   * Console only: the caller holds the signed-in person's token, and the relay
+   * mirrors the resulting `approved` webhook into `human::approved`. No agent
+   * tool exposes this — an approval belongs to the human who read the MR.
+   */
+  async approveMergeRequest(mrIid: number): Promise<void> {
+    await this.request("POST", `/merge_requests/${mrIid}/approve`, {
+      body: {},
+      parse: "none",
+      error: `approve !${mrIid}`,
+    });
+  }
+
+  /**
    * Remove the MR's approval. Only `mr_revoke_approval` calls this: it is how
    * an agent hands the MR back to review after deciding the change is no longer
    * the one the human approved.

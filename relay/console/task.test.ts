@@ -6,7 +6,7 @@ import {
   roleFromUsername,
 } from "./task.ts";
 import type { GitLabNote } from "../../src/gitlab/client.ts";
-import { STATUS } from "../../src/gitlab/labels.ts";
+import { HUMAN, STATUS } from "../../src/gitlab/labels.ts";
 import {
   MAX_REVIEW_TEST_ROUNDS,
   type LabelEvent,
@@ -99,6 +99,41 @@ describe("buildTask", () => {
     expect(view.statusText).toBe("blocked");
     expect(view.tone).toBe("blocked");
     expect(view.kind).toBe("other");
+  });
+
+  it("offers approval until the human approves, and stops after", () => {
+    const open = buildTask({
+      projectId: 8,
+      mr: { ...mr, labels: [STATUS.readyForReview] },
+      notes: [],
+      labelEvents: [],
+      session: null,
+    });
+    expect(open.approved).toBe(false);
+    expect(open.canApprove).toBe(true);
+    expect(open.mergeGate.approved).toBe(false);
+
+    const approved = buildTask({
+      projectId: 8,
+      mr: { ...mr, labels: [STATUS.readyForReview, HUMAN.approved] },
+      notes: [],
+      labelEvents: [],
+      session: null,
+    });
+    expect(approved.approved).toBe(true);
+    expect(approved.canApprove).toBe(false);
+    expect(approved.mergeGate.approved).toBe(true);
+  });
+
+  it("never offers approval on a merged or closed MR", () => {
+    const merged = buildTask({
+      projectId: 8,
+      mr: { ...mr, state: "merged", labels: [STATUS.deployApproved] },
+      notes: [],
+      labelEvents: [],
+      session: null,
+    });
+    expect(merged.canApprove).toBe(false);
   });
 
   it("reads a merged MR as merged, not as its last label", () => {

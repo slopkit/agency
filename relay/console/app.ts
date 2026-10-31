@@ -50,6 +50,12 @@ export type ConsoleDeps = {
     iid: number;
     token: string;
   }): Promise<TaskView>;
+  /** Approve the MR as the signed-in person (the relay mirrors the label). */
+  approveTask(options: {
+    projectId: number;
+    iid: number;
+    token: string;
+  }): Promise<void>;
   /** Post a note as the signed-in person. */
   postComment(options: {
     projectId: number;
@@ -132,6 +138,10 @@ export function createConsoleHandler(deps: ConsoleDeps) {
     }
     if (path === "/api/task" && req.method === "GET") {
       await withSession(ctx, (session) => apiTask(ctx, session));
+      return true;
+    }
+    if (path === "/api/task/approve" && req.method === "POST") {
+      await withSession(ctx, (session) => apiApprove(ctx, session));
       return true;
     }
     if (path === "/api/task/comment" && req.method === "POST") {
@@ -753,6 +763,42 @@ async function apiComment(
     sendJson(ctx.res, 201, { id: note.id });
   } catch (error) {
     console.error(`relay: console comment failed: ${String(error)}`);
+    sendJson(ctx.res, 502, { error: "gitlab write failed" });
+  }
+}
+
+/**
+ * Approve as the person.
+ *
+ * Their GitLab account writes the approval; the relay's `approved` webhook
+ * mirrors it into `human::approved`, the label the merge gate reads. An agent
+ * cannot do this — `kit-*` approvals are refused — so it is the one action this
+ * console must not fake.
+ */
+async function apiApprove(
+  ctx: ConsoleContext,
+  session: ConsoleSession,
+): Promise<void> {
+  const body = await readJsonBody(ctx.req);
+  if (!body) {
+    sendJson(ctx.res, 400, { error: "expected a JSON body" });
+    return;
+  }
+  const projectId = Number(body.projectId);
+  const iid = Number(body.iid);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    sendJson(ctx.res, 400, { error: "projectId is required" });
+    return;
+  }
+  if (!Number.isInteger(iid) || iid <= 0) {
+    sendJson(ctx.res, 400, { error: "iid is required" });
+    return;
+  }
+  try {
+    await ctx.deps.approveTask({ projectId, iid, token: session.accessToken });
+    sendJson(ctx.res, 202, { approved: true });
+  } catch (error) {
+    console.error(`relay: console approve failed: ${String(error)}`);
     sendJson(ctx.res, 502, { error: "gitlab write failed" });
   }
 }

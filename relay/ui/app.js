@@ -507,6 +507,12 @@ function renderTask() {
       task.session.status === "running" ? '<span class="pulse"></span>' : ""
     }${esc(task.session.role)} · ${esc(task.session.status)}</span>`
     : "";
+  const approvedChip = task.approved
+    ? '<span class="chip chip--done"><span class="dot"></span>Human approved</span>'
+    : "";
+  const approveButton = task.canApprove
+    ? `<button class="btn btn--sm" type="button" data-approve data-project="${esc(task.projectId)}" data-iid="${esc(task.iid)}" style="margin-left:auto">Approve as you</button>`
+    : "";
   return `<p class="eyebrow">
       <span class="chip chip--kind">${esc(task.kind === "other" ? "mr" : task.kind)}</span>
       <span class="mono">!${esc(task.iid)}</span>
@@ -523,7 +529,9 @@ function renderTask() {
   }<span class="rounds-label">${task.rounds}/${task.roundBudget} rounds</span></span>
       ${session}
       <span class="mono dim">into ${esc(task.targetBranch)}</span>
+      ${approvedChip}
       ${task.draft ? '<span class="chip chip--plan"><span class="dot"></span>Draft</span>' : ""}
+      ${approveButton}
     </div>
 
     ${
@@ -838,7 +846,43 @@ async function sendReply(form) {
   }
 }
 
+async function approveTask(button) {
+  button.disabled = true;
+  const label = button.textContent;
+  button.textContent = "Approving…";
+  try {
+    const res = await fetch("/api/task/approve", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "content-type": "application/json",
+        origin: location.origin,
+      },
+      body: JSON.stringify({
+        projectId: Number(button.getAttribute("data-project")),
+        iid: Number(button.getAttribute("data-iid")),
+      }),
+    });
+    if (!res.ok) {
+      const detail = await res.json().catch(() => ({}));
+      throw new Error(detail.error || `approve failed: ${res.status}`);
+    }
+    await load();
+  } catch (error) {
+    state.error = `Could not approve: ${String(error.message || error)}`;
+    render();
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
 root.addEventListener("click", (event) => {
+  const approve = event.target.closest("[data-approve]");
+  if (approve) {
+    void approveTask(approve);
+    return;
+  }
   const toggle = event.target.closest("[data-toggle-group]");
   if (toggle) {
     const group = toggle.getAttribute("data-toggle-group");

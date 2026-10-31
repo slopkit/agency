@@ -11,7 +11,7 @@ import type { LabelEvent } from "../../src/gitlab/mr-history.ts";
 import { countReviewTestRounds, MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
 import { kindOf, statusLabel, statusTone, type ConsoleSessionRef } from "./inbox.ts";
 import type { TreeMr } from "./tree.ts";
-import { parseMrStatus } from "../../src/gitlab/labels.ts";
+import { HUMAN, parseMrStatus } from "../../src/gitlab/labels.ts";
 
 export type ConversationEntry = {
   id: number;
@@ -43,6 +43,12 @@ export type TaskView = {
   sourceBranch: string;
   targetBranch: string;
   draft: boolean;
+  /** `human::approved` — the only merge gate, set by a person. */
+  approved: boolean;
+  /** True when the console should offer the approve button. */
+  canApprove: boolean;
+  /** The merge gate, spelled out so the page can say what is missing. */
+  mergeGate: { approved: boolean; pipeline: string; status: string; open: boolean };
   session: ConsoleSessionRef | null;
   conversation: ConversationEntry[];
   counts: { notes: number; system: number; agents: number };
@@ -80,13 +86,15 @@ export function buildTask(input: {
     sourceBranch: string;
     targetBranch: string;
     draft: boolean;
+    labels?: string[];
   };
   notes: GitLabNote[];
   labelEvents: LabelEvent[];
   session: ConsoleSessionRef | null;
 }): TaskView {
   const { mr } = input;
-  const labels = [mr.status].filter(Boolean);
+  const labels = mr.labels ?? [mr.status].filter(Boolean);
+  const approved = labels.includes(HUMAN.approved);
   const { rounds } = countReviewTestRounds(input.labelEvents);
   const conversation = conversationFrom(input.notes);
   return {
@@ -105,6 +113,14 @@ export function buildTask(input: {
     sourceBranch: mr.sourceBranch,
     targetBranch: mr.targetBranch,
     draft: mr.draft,
+    approved,
+    canApprove: mr.state === "opened" && !approved,
+    mergeGate: {
+      approved,
+      pipeline: "unknown",
+      status: mr.state === "merged" ? "merged" : statusLabel(mr.status),
+      open: mr.state === "opened",
+    },
     session: input.session,
     conversation,
     counts: {
