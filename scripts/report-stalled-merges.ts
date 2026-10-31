@@ -39,6 +39,7 @@ import {
   WORK_LABELS,
 } from "../src/integration/approved-merge-latency.ts";
 import {
+  recordedScan,
   syncStallIssue,
   type StallIssueApi,
 } from "../src/integration/stall-issue.ts";
@@ -161,9 +162,40 @@ async function membersOrNone(client: GitLabClient): Promise<string[]> {
   }
 }
 
-/** The client, narrowed to what the issue sink needs. */function issueApi(client: GitLabClient): StallIssueApi {
+/**
+ * MRs merged since the last recorded scan, or 0 when that cannot be read.
+ *
+ * A shrink of the opened listing is only suspicious beyond what legitimate
+ * merges explain. A failed read returns 0, which makes the guard stricter —
+ * fewer drops allowed — and the safe direction is the one that keeps the
+ * tracker open.
+ */
+async function mergedSinceRead(
+  client: GitLabClient,
+  at: string,
+): Promise<number> {
+  try {
+    return await client.countMergeRequestsMergedSince(at) ?? 0;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.log(`merged-since unreadable (${message.slice(0, 160)}): treating as 0`);
+    return 0;
+  }
+}
+
+/**
+ * The client, narrowed to what the issue sink needs.
+ *
+ * `listOpenIssues` answers from the list read before the scan rather than
+ * listing a second time: the sink and `main` must see the same issue, and a
+ * create nobody expected would otherwise appear under the sink's feet.
+ */
+function issueApi(
+  client: GitLabClient,
+  openIssues: Array<{ iid: number; description: string | null }>,
+): StallIssueApi {
   return {
-    listOpenIssues: () => client.listOpenIssuesByLabels([STALL_LABEL]),
+    listOpenIssues: () => Promise.resolve(openIssues),
     createIssue: (input) => client.createIssue(input),
     createIssueNote: (iid, body) => client.createIssueNote(iid, body),
     updateIssue: (iid, body) => client.updateIssue(iid, body),
@@ -192,13 +224,20 @@ async function main(): Promise<number> {
     token: TOKEN,
   });
 
-  const open = await client.listOpenMergeRequests();
-  const candidates = open.filter((mr) =>
-    mr.labels.some((l) => APPROVAL_LABELS.includes(l)) &&
+  // Read the tracker first: merged-since needs the timestamp of the last scan
+  // that wrote it, and the sink needs the same list it will compare against.
+  const openIssues = await client.listOpenIssuesByLabels([STALL_LABEL]);
+  const lastScan = recordedScan(openIssues[0]?.description);
+  const mergedSince = lastScan ? await mergedSinceRead(client, lastScan.at) : 0;
+
+  // The approval labels are asked of GitLab, not filtered out of a listing:
+  // labels are state at read time, and the question is which MRs carry them now.
+  const { mrs, pages } = await client.listMergeRequestsByLabels(APPROVAL_LABELS);
+  const candidates = mrs.filter((mr) =>
     mr.labels.some((l) => WORK_LABELS.includes(l))
   );
   console.log(
-    `report-stalled-merges: ${open.length} open, ${candidates.length} approved`,
+    `report-stalled-merges: read=${mrs.length} approved=${candidates.length} pages=${pages}`,
   );
 
   const approved: ApprovedMr[] = [];
@@ -224,13 +263,18 @@ async function main(): Promise<number> {
   // be the noise this replaces. A failed member read files the issue with no
   // mention rather than failing the run — the finding matters more than the ping.
   const mentions = mentionMembers ? await membersOrNone(client) : [];
-  const result = await syncStallIssue(issueApi(client), {
+  const result = await syncStallIssue(issueApi(client, openIssues), {
     projectPath: project,
     now: new Date().toISOString(),
     mentions,
     labels: [STALL_LABEL],
+    scanned: mrs.length,
+    mergedSince,
   }, stalled);
-  console.log(`issue: ${result.action}${result.issueIid ? ` #${result.issueIid}` : ""}`);
+  console.log(
+    `issue: ${result.action}${result.issueIid ? ` #${result.issueIid}` : ""}` +
+      `${result.reason ? ` (${result.reason})` : ""}`,
+  );
   return 0;
 }
 

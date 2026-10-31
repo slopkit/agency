@@ -555,6 +555,84 @@ export class GitLabClient {
   }
 
   /**
+   * How many MRs of this project were merged since `since` (an ISO timestamp).
+   *
+   * `per_page=1` because only `x-total` is wanted: the stalled-merge report
+   * needs a count to explain a smaller scan, not a listing. A host that omits
+   * the header gets `undefined` back rather than a guess.
+   */
+  async countMergeRequestsMergedSince(since: string): Promise<number | undefined> {
+    const res = await this.fetchFn(
+      `${this.config.apiUrl}${
+        this.projectPath(
+          `/merge_requests?state=merged&updated_after=${encodeURIComponent(since)}` +
+            `&per_page=1&page=1`,
+        )
+      }`,
+      { headers: this.headers() },
+    );
+    if (!res.ok) {
+      throw new Error(
+        `count merged MRs: ${res.status} ${await res.text()}`,
+      );
+    }
+    const total = res.headers.get("x-total");
+    if (total === null) return undefined;
+    const n = Number(total);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  }
+
+  /**
+   * Open merge requests carrying every one of `labels`, all pages.
+   *
+   * GitLab ANDs the names within `labels`, so this answers "which open MRs
+   * carry these now" on the host that owns the mutable state, instead of
+   * filtering a listing's `labels` in memory after the fact. The stalled-merge
+   * report uses it for the approval status labels, where the difference is the
+   * point: an MR that arrived after a listing started is approved all along,
+   * and a filter over a stale snapshot reports it as absent.
+   *
+   * Also returns `pages`, how many pages this read consumed, so a caller can
+   * say how much it looked at — a short read has to be able to say it is short.
+   */
+  async listMergeRequestsByLabels(
+    labels: readonly string[],
+  ): Promise<{ mrs: GitLabMr[]; pages: number }> {
+    if (labels.length === 0) return { mrs: [], pages: 0 };
+    // Each name encoded on its own, joined with an encoded comma: a raw `,`
+    // works at GitLab but reads as two query parameters in a trace.
+    const query = labels.map((label) => encodeURIComponent(label)).join("%2C");
+    const out: GitLabMr[] = [];
+    let page = 1;
+    for (;;) {
+      const res = await this.fetchFn(
+        `${this.config.apiUrl}${
+          this.projectPath(
+            `/merge_requests?state=opened&labels=${query}&per_page=100&page=${page}` +
+              `&with_merge_status_recheck=true`,
+          )
+        }`,
+        { headers: this.headers() },
+      );
+      if (!res.ok) {
+        throw new Error(
+          `list MRs by labels: ${res.status} ${await res.text()}`,
+        );
+      }
+      // Same deliberate absence of `with_labels_details` as
+      // `listOpenMergeRequests`: every caller here filters on label names.
+      const batch = await res.json() as GitLabMr[];
+      out.push(...batch.map((mr) => ({ ...mr, labels: mr.labels ?? [] })));
+      const next = res.headers.get("x-next-page");
+      if (!next) break;
+      const nextPage = Number(next);
+      if (!Number.isFinite(nextPage) || nextPage < 1) break;
+      page = nextPage;
+    }
+    return { mrs: out, pages: page };
+  }
+
+  /**
    * Merge requests whose source branch is exactly `branch`, in any state.
    *
    * The one-time plan backfill uses it: a plan file knows its kind and slug, so

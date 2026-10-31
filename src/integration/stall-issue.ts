@@ -42,6 +42,22 @@ export type StallIssueOpts = {
   mentions: readonly string[];
   /** Labelling the issue is how the next run finds it. */
   labels: readonly string[];
+  /**
+   * MRs the label-filtered read returned this run.
+   *
+   * Written into the description beside the stall key, so the next run can tell
+   * a clean scan from a narrow one. A clean scan means nothing stalled; a
+   * narrow one means the question was not asked of enough MRs.
+   */
+  scanned: number;
+  /**
+   * MRs merged in this project since the recorded scan's `at`.
+   *
+   * The caller owns the clock read; this module stays I/O-free. A merge removes
+   * an MR from an `opened` listing without anything being wrong, so this much
+   * shrink is explained and the rest is not.
+   */
+  mergedSince: number;
 };
 
 /**
@@ -81,6 +97,24 @@ export function issueAlreadyRecords(
 }
 
 /**
+ * The size of the scan that wrote this description, if it recorded one.
+ *
+ * Reads `<!-- scanned:38 at:2026-10-29T02:03:39Z -->`. The timestamp is the
+ * caller's business: it comes back as a string so the caller decides what "since
+ * then" means, and this module never reads a clock.
+ */
+export function recordedScan(
+  description: string | null | undefined,
+): { scanned: number; at: string } | null {
+  if (!description) return null;
+  const match = /<!-- scanned:(\d+) at:(\S+) -->/.exec(description);
+  if (!match) return null;
+  const scanned = Number(match[1]);
+  if (!Number.isFinite(scanned)) return null;
+  return { scanned, at: match[2] };
+}
+
+/**
  * Whether a project member is somebody a mention means anything to.
  *
  * Three kinds of member appear in a project listing and cannot act on a ping:
@@ -113,6 +147,7 @@ function bodyFor(
 ): string {
   return [
     `<!-- stalls:${digest.key} -->`,
+    `<!-- scanned:${opts.scanned} at:${opts.now} -->`,
     `Approved merge requests on \`${opts.projectPath}\` with no merge step.`,
     "",
     ...digest.lines.map((line) => `- ${line}`),
@@ -125,14 +160,20 @@ function bodyFor(
 }
 
 export type StallIssueResult = {
-  action: "created" | "commented" | "unchanged" | "closed" | "none";
+  action: "created" | "commented" | "unchanged" | "closed" | "kept-open" | "none";
   issueIid?: number;
+  /** Why the issue stayed open on a clean run. Carried to the CI trace. */
+  reason?: string;
 };
 
 /**
  * Keep the project's stall issue in step with this run.
  *
- * - nothing stalled, issue open → close it (nothing to report is the goal).
+ * - nothing stalled, issue open, this scan covered the last recorded one →
+ *   close it (nothing to report is the goal).
+ * - nothing stalled, issue open, this scan read less than the last one did →
+ *   keep it open and say why: a read that could not look must not report itself
+ *   as a read that found nothing.
  * - nothing stalled, no issue → do nothing.
  * - stalled, no issue → create it and mention the members once.
  * - stalled, issue describes the same thing → no comment. A nightly "still
@@ -151,8 +192,30 @@ export async function syncStallIssue(
 
   if (stalled.length === 0) {
     if (!existing) return { action: "none" };
-    await api.updateIssue(existing.iid, { state_event: "close" });
-    return { action: "closed", issueIid: existing.iid };
+    const last = recordedScan(existing.description);
+    if (last === null) {
+      // A first run closes nothing: there is no earlier read to say this one
+      // saw as much. Closing the only tracker on an unverified read is the bug
+      // this guard exists for.
+      return {
+        action: "kept-open",
+        issueIid: existing.iid,
+        reason: "kept open: no recorded scan; a first run closes nothing",
+      };
+    }
+    const floor = last.scanned - opts.mergedSince;
+    if (opts.scanned >= floor) {
+      await api.updateIssue(existing.iid, { state_event: "close" });
+      return { action: "closed", issueIid: existing.iid };
+    }
+    // Silent on purpose: a nightly comment on a tracker nobody changed is the
+    // noise this issue replaces. The CI trace carries the number.
+    return {
+      action: "kept-open",
+      issueIid: existing.iid,
+      reason:
+        `kept open: scanned=${opts.scanned} < last-good ${last.scanned} - merged ${opts.mergedSince}; treat as read failure, not a fix`,
+    };
   }
 
   const digest = stallDigest(stalled);

@@ -151,6 +151,89 @@ describe("listOpenMergeRequests", () => {
   });
 });
 
+describe("listMergeRequestsByLabels", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks GitLab for the labels server-side and follows x-next-page", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      urls.push(String(url));
+      if (urls.length === 1) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([{ iid: 59, labels: ["status::approved"] }]),
+            { status: 200, headers: { "x-next-page": "2" } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify([{ iid: 65 }]), { status: 200 }),
+      );
+    });
+    const { mrs, pages } = await createGitLabClient(CONFIG)
+      .listMergeRequestsByLabels(["status::approved", "status::deploy-approved"]);
+    expect(urls).toHaveLength(2);
+    // Pinned exactly: a change to the query shape has to show up here.
+    for (const url of urls) {
+      expect(url).toContain(
+        "labels=status%3A%3Aapproved%2Cstatus%3A%3Adeploy-approved",
+      );
+      expect(url).toContain("with_merge_status_recheck=true");
+    }
+    expect(urls[1]).toContain("page=2");
+    expect(mrs.map((m) => m.iid)).toEqual([59, 65]);
+    expect(mrs[1]?.labels).toEqual([]);
+    expect(pages).toBe(2);
+  });
+
+  it("rejects on a refused read instead of returning an empty list", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("nope", { status: 403 })));
+    await expect(
+      createGitLabClient(CONFIG).listMergeRequestsByLabels(["status::approved"]),
+    ).rejects.toThrow(/list MRs by labels: 403/);
+  });
+
+  it("sends no request when there are no labels to filter by", async () => {
+    const fetchFn = vi.fn();
+    vi.stubGlobal("fetch", fetchFn);
+    const result = await createGitLabClient(CONFIG).listMergeRequestsByLabels([]);
+    expect(result).toEqual({ mrs: [], pages: 0 });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+});
+
+describe("countMergeRequestsMergedSince", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reads x-total for merged MRs updated since the timestamp", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      urls.push(String(url));
+      return Promise.resolve(
+        new Response("[]", { status: 200, headers: { "x-total": "3" } }),
+      );
+    });
+    const count = await createGitLabClient(CONFIG)
+      .countMergeRequestsMergedSince("2026-10-29T02:03:39Z");
+    expect(count).toBe(3);
+    expect(urls[0]).toContain("state=merged");
+    expect(urls[0]).toContain("updated_after=2026-10-29T02%3A03%3A39Z");
+    expect(urls[0]).toContain("per_page=1");
+  });
+
+  it("returns undefined when the host sends no x-total", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("[]", { status: 200 })));
+    expect(
+      await createGitLabClient(CONFIG).countMergeRequestsMergedSince("2026-10-29"),
+    ).toBeUndefined();
+  });
+});
+
 describe("stall-issue surface", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
