@@ -13,14 +13,18 @@ description: Implement a ready task on its plan MR/branch. Use when status is re
    When blocked, `mr_comment` and stop (or `status::blocked` if the round budget
    is exhausted).
 4. Implement on the **same branch/MR** as the plan. Push with `git_push_branch`
-   (`commitMessage` + `paths` only; omit `branch`) when available.
+   (`commitMessage`, `paths`, and `removals` for anything the change must delete;
+   omit `branch`) when available. `removals` deletes branch paths in the same
+   commit and needs no local copy — a review finding that names a file to drop
+   is a `removals` entry, never a blocker.
 5. Before handing off, activate `tdd` / `verification-before-completion` as they
    fit, then **REQUIRED SUB-SKILL:** `requesting-code-review`. Run that review
    in this session (no reviewer subagent). Use its `code-reviewer.md` template
    against the MR target / merge-base. Fix Critical and Important findings, then
    `mr_set_status` → `status::ready-for-review` (this undrafts the MR).
 6. After Reviewer/Tester `changes-requested`, fix and return to
-   `ready-for-review`.
+   `ready-for-review`. Do not set `status::blocked` because the review asked for
+   a deletion: `git_push_branch` carries `removals` for exactly that.
 7. You cannot approve or deploy-approve. Round budget is 10 since last `blocked`.
    If the task turned out much bigger than its plan, `mr_retype kind=spec` and say
    why — a change that no longer fits one MR should not be forced through it.

@@ -127,6 +127,7 @@ export function createPushBranchTool(ctx: ToolContext) {
     input: v.object({
       commitMessage: v.string(),
       paths: v.array(v.string()),
+      removals: v.optional(v.array(v.string())),
       branch: v.optional(v.string()),
     }),
     durable: true,
@@ -137,6 +138,9 @@ export function createPushBranchTool(ctx: ToolContext) {
           {
             commitMessage: data.commitMessage,
             paths: data.paths,
+            ...(data.removals !== undefined
+              ? { removals: data.removals }
+              : {}),
             ...(data.branch !== undefined ? { branch: data.branch } : {}),
           },
           step,

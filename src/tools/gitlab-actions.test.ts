@@ -256,6 +256,194 @@ describe("git_push_branch", () => {
     expect(result.output.reason).toBe("unchanged");
     expect(gitlab.commitFiles).not.toHaveBeenCalled();
   });
+
+  it("deletes a path that exists only on the branch", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-push-rm-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/hello-txt";
+    const gitlab = mockGitlab();
+    // The stray file is on the branch, not on disk: a delete needs no local
+    // copy, which is what blocked the developer session on !2.
+    gitlab.getFile = vi.fn(async (path: string) =>
+      path === "demo-project/hello.txt" ? "hello\n" : null
+    );
+    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const result = await tool.run({
+      data: {
+        commitMessage: "Remove stray nested workdir artifact",
+        paths: [],
+        removals: ["demo-project/hello.txt"],
+      },
+      ...runOpts,
+    }) as { output: { pushed: boolean; removed: string[] } };
+    expect(result.output.pushed).toBe(true);
+    expect(result.output.removed).toEqual(["demo-project/hello.txt"]);
+    expect(gitlab.commitFiles).toHaveBeenCalledWith({
+      branch: "plan/hello-txt",
+      commitMessage: "Remove stray nested workdir artifact",
+      actions: [{
+        action: "delete",
+        filePath: "demo-project/hello.txt",
+      }],
+    });
+  });
+
+  it("pushes a create and a removal in one commit", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-push-mixed-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/hello-txt";
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(dir, "hello.txt"), "hello\n", "utf8");
+    const gitlab = mockGitlab();
+    gitlab.getFile = vi.fn(async (path: string) =>
+      path === "demo-project/hello.txt" ? "hello\n" : null
+    );
+    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const result = await tool.run({
+      data: {
+        commitMessage: "hello.txt at the root, stray copy gone",
+        paths: ["hello.txt"],
+        removals: ["demo-project/hello.txt"],
+      },
+      ...runOpts,
+    }) as { output: { pushed: boolean; files: string[]; removed: string[] } };
+    expect(result.output.files).toEqual([
+      "hello.txt",
+      "demo-project/hello.txt",
+    ]);
+    expect(result.output.removed).toEqual(["demo-project/hello.txt"]);
+    expect(gitlab.commitFiles).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actions: [
+          { action: "create", filePath: "hello.txt", content: "hello\n" },
+          { action: "delete", filePath: "demo-project/hello.txt" },
+        ],
+      }),
+    );
+  });
+
+  it("skips a removal the branch no longer carries", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-push-rm-gone-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/hello-txt";
+    const gitlab = mockGitlab();
+    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const result = await tool.run({
+      data: {
+        commitMessage: "Remove stray nested workdir artifact",
+        paths: [],
+        removals: ["demo-project/hello.txt"],
+      },
+      ...runOpts,
+    }) as { output: { pushed: boolean; reason: string } };
+    expect(result.output.pushed).toBe(false);
+    expect(result.output.reason).toBe("unchanged");
+    expect(gitlab.commitFiles).not.toHaveBeenCalled();
+  });
+
+  it("refuses a path that escapes the repository", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-push-escape-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/hello-txt";
+    const gitlab = mockGitlab();
+    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    await expect(tool.run({
+      data: {
+        commitMessage: "escape",
+        paths: [],
+        removals: ["../secrets.txt"],
+      },
+      ...runOpts,
+    })).rejects.toThrow(/escapes the repository/);
+    expect(gitlab.commitFiles).not.toHaveBeenCalled();
+  });
+
+  it("refuses to push and remove the same path", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-push-both-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/hello-txt";
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(dir, "hello.txt"), "hello\n", "utf8");
+    const gitlab = mockGitlab();
+    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    await expect(tool.run({
+      data: {
+        commitMessage: "both",
+        paths: ["hello.txt"],
+        removals: ["hello.txt"],
+      },
+      ...runOpts,
+    })).rejects.toThrow(/Cannot push and remove the same path/);
+  });
+});
+
+describe("git_push_branch project root", () => {
+  let dir: string;
+  const cwd = process.cwd();
+  afterEach(async () => {
+    process.chdir(cwd);
+    if (dir) await rm(dir, { recursive: true, force: true });
+    delete process.env.CI_PROJECT_DIR;
+    delete process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME;
+  });
+
+  it("resolves the clone below the session workdir", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    dir = await mkdtemp(join(tmpdir(), "kit-root-"));
+    const clone = join(dir, "demo-project");
+    await mkdir(join(clone, ".git"), { recursive: true });
+    await writeFile(join(clone, "hello.txt"), "hello\n", "utf8");
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/hello-txt";
+    process.chdir(dir);
+    const gitlab = mockGitlab();
+    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const result = await tool.run({
+      data: {
+        commitMessage: "hello.txt at the root",
+        paths: ["hello.txt"],
+      },
+      ...runOpts,
+    }) as { output: { pushed: boolean } };
+    expect(result.output.pushed).toBe(true);
+    // Without the fix this was read as `<workdir>/hello.txt` (absent) and the
+    // agent pushed a nested `demo-project/hello.txt` instead.
+    expect(gitlab.commitFiles).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actions: [{
+          action: "create",
+          filePath: "hello.txt",
+          content: "hello\n",
+        }],
+      }),
+    );
+  });
+
+  it("resolves the enclosing clone from a subdirectory", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    dir = await mkdtemp(join(tmpdir(), "kit-root-sub-"));
+    const clone = join(dir, "demo-project");
+    await mkdir(join(clone, ".git"), { recursive: true });
+    await mkdir(join(clone, "src"), { recursive: true });
+    await writeFile(join(clone, "hello.txt"), "hello\n", "utf8");
+    process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/hello-txt";
+    process.chdir(join(clone, "src"));
+    const gitlab = mockGitlab();
+    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const result = await tool.run({
+      data: { commitMessage: "hello.txt", paths: ["hello.txt"] },
+      ...runOpts,
+    }) as { output: { pushed: boolean } };
+    expect(result.output.pushed).toBe(true);
+    expect(gitlab.commitFiles).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actions: [{
+          action: "create",
+          filePath: "hello.txt",
+          content: "hello\n",
+        }],
+      }),
+    );
+  });
 });
 
 type MergeOut = {

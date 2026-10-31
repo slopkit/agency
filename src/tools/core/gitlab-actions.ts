@@ -9,9 +9,9 @@
  * `noStep` in the OpenCode path. Keep the `step` parameter last.
  */
 import { errorMessage } from "../../errors.ts";
-import { constants } from "node:fs";
+import { constants, existsSync, readdirSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { undraftTitle } from "../../gitlab/client.ts";
 import { HUMAN, KIT, STATUS, parseMrStatus } from "../../gitlab/labels.ts";
 import { agencySessionUrl, withSessionFooter } from "../../runtime/session.ts";
@@ -23,8 +23,58 @@ import { assertAllowed } from "./acl.ts";
 import type { StepRunner } from "../step.ts";
 import type { ToolContext } from "../types.ts";
 
+/** The repository root containing `dir`, or `null` when there is none. */
+function enclosingGitRoot(dir: string): string | null {
+  let current = dir;
+  for (;;) {
+    if (existsSync(join(current, ".git"))) return current;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+/**
+ * Where pushed paths are read from.
+ *
+ * `CI_PROJECT_DIR` is authoritative inside a pipeline. Otherwise resolve the
+ * checkout instead of trusting the process cwd: a session that starts one
+ * directory above the clone (or inside a subdirectory) still pushes paths
+ * relative to the repository. Pushing from the bare workdir is how
+ * `test-…/hello.txt` landed on a branch next to the real `hello.txt`.
+ */
 function projectRoot(): string {
-  return process.env.CI_PROJECT_DIR || process.cwd();
+  const ci = (process.env.CI_PROJECT_DIR || "").trim();
+  if (ci) return ci;
+  const cwd = process.cwd();
+  const enclosing = enclosingGitRoot(cwd);
+  if (enclosing) return enclosing;
+  // An empty workdir that holds exactly one fresh clone: take it. Several
+  // candidates are ambiguous, and a wrong choice commits under the wrong root.
+  try {
+    const clones = readdirSync(cwd, { withFileTypes: true })
+      .filter((entry) =>
+        entry.isDirectory() && existsSync(join(cwd, entry.name, ".git"))
+      )
+      .map((entry) => join(cwd, entry.name));
+    if (clones.length === 1) return clones[0]!;
+  } catch {
+    // Unreadable cwd: fall through to it and let the caller's `access` fail.
+  }
+  return cwd;
+}
+
+/** Reject a path the commits API would resolve outside the repository. */
+function repoPath(value: string): string {
+  const path = value.trim();
+  if (!path) throw new Error("Empty path");
+  if (isAbsolute(path)) {
+    throw new Error(`Path must be repo-relative, not absolute: ${path}`);
+  }
+  if (path.split(/[\\/]+/).includes("..")) {
+    throw new Error(`Path escapes the repository: ${path}`);
+  }
+  return path;
 }
 
 
@@ -324,6 +374,8 @@ export async function openDraft(
 export type PushBranchInput = {
   commitMessage: string;
   paths: string[];
+  /** Repo-relative paths to delete on the branch, in the same commit. */
+  removals?: string[];
   branch?: string;
 };
 
@@ -332,6 +384,7 @@ export type PushBranchOutput = {
   reason: string;
   branch: string;
   files: string[];
+  removed: string[];
 };
 
 export async function pushBranch(
@@ -340,6 +393,12 @@ export async function pushBranch(
   step: StepRunner,
 ): Promise<PushBranchOutput> {
   assertAllowed(ctx, "git.pushBranch");
+  const paths = data.paths.map(repoPath);
+  const removals = (data.removals ?? []).map(repoPath);
+  const both = removals.filter((rel) => paths.includes(rel));
+  if (both.length > 0) {
+    throw new Error(`Cannot push and remove the same path: ${both.join(", ")}`);
+  }
   // The whole push is one durable step: recovery replays the recorded
   // outcome instead of re-reading files (which would report "unchanged"
   // and hide that the push already happened).
@@ -349,11 +408,11 @@ export async function pushBranch(
     if (!branch) throw new Error("No branch to push to");
 
     const actions: Array<{
-      action: "create" | "update";
+      action: "create" | "update" | "delete";
       filePath: string;
-      content: string;
+      content?: string;
     }> = [];
-    for (const rel of data.paths) {
+    for (const rel of paths) {
       const abs = join(root, rel);
       await access(abs, constants.R_OK);
       const content = await readFile(abs, "utf8");
@@ -367,12 +426,22 @@ export async function pushBranch(
         content,
       });
     }
+    // A removal needs no local file: it names what must be gone from the
+    // branch. Skipping an absent path keeps a retried push idempotent.
+    for (const rel of removals) {
+      const existing = await ctx.gitlab.getFile(rel, branch);
+      if (existing === null) continue;
+      actions.push({ action: "delete", filePath: rel });
+    }
     if (actions.length === 0) {
       return {
         pushed: false,
-        reason: data.paths.length === 0 ? "no paths" : "unchanged",
+        reason: paths.length === 0 && removals.length === 0
+          ? "no paths"
+          : "unchanged",
         branch,
         files: [],
+        removed: [],
       };
     }
     await ctx.gitlab.commitFiles({
@@ -385,6 +454,9 @@ export async function pushBranch(
       reason: "",
       branch,
       files: actions.map((a) => a.filePath),
+      removed: actions.filter((a) => a.action === "delete").map((a) =>
+        a.filePath
+      ),
     };
   });
 }

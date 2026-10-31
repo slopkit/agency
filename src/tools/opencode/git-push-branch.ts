@@ -12,6 +12,7 @@ export default tool({
   args: {
     commitMessage: tool.schema.string(),
     paths: tool.schema.array(tool.schema.string()),
+    removals: tool.schema.array(tool.schema.string()).optional(),
     branch: tool.schema
       .string()
       .optional()

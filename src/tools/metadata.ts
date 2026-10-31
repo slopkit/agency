@@ -14,7 +14,10 @@ export const OPEN_DRAFT_DESCRIPTION =
   "Create a merge request. Epic/task plans: draft kit::epic / kit::task. Spec: draft kit::spec on a spec/ branch. Docs: kit::docs + status::ready-for-review (undraft), optional kit::preview. Commits files onto a new branch via the GitLab API.";
 
 export const PUSH_BRANCH_DESCRIPTION =
-  "Commit local file changes and push them to this MR's source branch via the GitLab commits API (no raw git credentials). Omit `branch` to resolve the MR source branch automatically. After `mr_open_draft`, pass `branch` (the docs/plan branch) — detached HEAD in document mode is the default branch, not the docs branch. Do not shell out to discover the branch.";
+  "Commit local file changes and push them to this MR's source branch via the GitLab commits API (no raw git credentials). " +
+  "`paths` creates or updates files; `removals` deletes repo-relative paths on the branch in the same commit — use it to drop a file the review asked to remove, including one no longer present locally. " +
+  "Paths are resolved against the repository root, not the shell cwd. " +
+  "Omit `branch` to resolve the MR source branch automatically. After `mr_open_draft`, pass `branch` (the docs/plan branch) — detached HEAD in document mode is the default branch, not the docs branch. Do not shell out to discover the branch.";
 
 export const RETYPE_DESCRIPTION =
   "Change this MR between `kit::spec` and `kit::task` in place, keeping its branch and history. " +
