@@ -400,6 +400,86 @@ describe("specs", () => {
     expect(JSON.parse(one.body).spec.slug).toBe("operator-agent");
   });
 
+  it("lists several projects at once for a group selection", async () => {
+    const run = (slug: string) => ({
+      slug,
+      title: slug,
+      path: `p/${slug}`,
+      sourceMrIid: 1,
+      url: null,
+      epics: [],
+      orphans: [],
+      counts: { merged: 0, active: 0, blocked: 0, total: 0 },
+    });
+    const seen: number[] = [];
+    const deps = baseDeps({
+      collect: async () => ({
+        projects: [
+          { id: 8, path: "slopkit/agency", name: "agency" },
+          { id: 2, path: "slopkit/rig", name: "rig" },
+          { id: 9, path: "other/thing", name: "thing" },
+        ],
+        inbox: EMPTY_INBOX.inbox,
+      }),
+      collectSpecs: async ({ projectId }) => {
+        seen.push(projectId);
+        return projectId === 9 ? [] : [run(`spec-${projectId}`)];
+      },
+    });
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/api/specs?projectIds=8,2,9",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(200);
+    const body = JSON.parse(result.body);
+    expect([...seen].sort((a, b) => a - b)).toEqual([2, 8, 9]);
+    expect(body.specs.map((spec: { projectPath: string }) => spec.projectPath))
+      .toEqual(["slopkit/agency", "slopkit/rig"]);
+  });
+
+  it("keeps one unreadable project out of the list without emptying it", async () => {
+    const deps = baseDeps({
+      collect: async () => ({
+        projects: [
+          { id: 8, path: "slopkit/agency", name: "agency" },
+          { id: 2, path: "slopkit/rig", name: "rig" },
+        ],
+        inbox: EMPTY_INBOX.inbox,
+      }),
+      collectSpecs: async ({ projectId }) => {
+        if (projectId === 2) throw new Error("boom");
+        return [{
+          slug: "ok",
+          title: "ok",
+          path: "p",
+          sourceMrIid: 1,
+          url: null,
+          epics: [],
+          orphans: [],
+          counts: { merged: 0, active: 0, blocked: 0, total: 0 },
+        }];
+      },
+    });
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/api/specs?projectIds=8,2",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body).specs).toHaveLength(1);
+  });
+
+  it("refuses a slug that names more than one project", async () => {
+    const deps = baseDeps();
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/api/specs?projectIds=8,2&slug=operator-agent",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(400);
+  });
+
   it("answers 404 for a slug it does not have", async () => {
     const deps = baseDeps({ collectSpecs: async () => [] });
     const session = await seedSession(deps);

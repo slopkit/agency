@@ -500,13 +500,17 @@ async function apiInbox(
 /** How many projects `?auto=1` probes before giving up. */
 const AUTO_PROBE_LIMIT = 8;
 
-function summarise(runs: SpecRun[]) {
+/** A rail group selection may name several projects; keep the fan-out bounded. */
+const MAX_SPEC_PROJECTS = 12;
+
+function summarise(runs: SpecRun[], project?: { id: number; path?: string }) {
   return runs.map((run) => ({
     slug: run.slug,
     title: run.title,
     counts: run.counts,
     url: run.url,
     epics: run.epics.length,
+    ...(project ? { projectId: project.id, projectPath: project.path } : {}),
   }));
 }
 
@@ -514,18 +518,39 @@ async function apiSpecs(
   ctx: ConsoleContext,
   session: ConsoleSession,
 ): Promise<void> {
-  const requested = Number(ctx.url.searchParams.get("projectId"));
-  const auto = !Number.isInteger(requested) || requested <= 0;
-  if (auto && ctx.url.searchParams.get("auto") !== "1") {
-    sendJson(ctx.res, 400, { error: "projectId is required" });
-    return;
-  }
   const slug = (ctx.url.searchParams.get("slug") || "").trim();
-  if (auto) {
+  if (ctx.url.searchParams.get("auto") === "1") {
     await autoSpecs(ctx, session);
     return;
   }
-  const projectId = requested;
+
+  // A rail selection can be one project, or every project under a group.
+  const requestedIds = (ctx.url.searchParams.get("projectIds") || "")
+    .split(",")
+    .map((part) => Number(part.trim()))
+    .filter((id) => Number.isInteger(id) && id > 0);
+  const single = Number(ctx.url.searchParams.get("projectId"));
+  const ids = [...new Set(
+    requestedIds.length
+      ? requestedIds
+      : Number.isInteger(single) && single > 0
+      ? [single]
+      : [],
+  )];
+  if (!ids.length) {
+    sendJson(ctx.res, 400, { error: "projectId or projectIds is required" });
+    return;
+  }
+  if (slug && ids.length !== 1) {
+    sendJson(ctx.res, 400, { error: "slug needs exactly one project" });
+    return;
+  }
+  const selected = ids.slice(0, MAX_SPEC_PROJECTS);
+  const projectId = selected[0];
+  if (!slug && selected.length > 1) {
+    await listSpecsForProjects(ctx, session, selected);
+    return;
+  }
   try {
     const runs = await ctx.deps.collectSpecs({
       projectId,
@@ -545,6 +570,51 @@ async function apiSpecs(
     sendJson(ctx.res, 200, { projectId, specs: summarise(runs) });
   } catch (error) {
     console.error(`relay: console specs failed: ${String(error)}`);
+    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+  }
+}
+
+/**
+ * One spec list across several projects, for a group selection in the rail.
+ *
+ * Each project is read with the person's own token and a failure in one of them
+ * is a gap in the list, not an empty page: the runs are labelled with the
+ * project they came from so the list stays readable.
+ */
+async function listSpecsForProjects(
+  ctx: ConsoleContext,
+  session: ConsoleSession,
+  projectIds: number[],
+): Promise<void> {
+  try {
+    const { projects } = await ctx.deps.collect({
+      token: session.accessToken,
+      sessionId: session.id,
+    });
+    const pathById = new Map(projects.map((project) => [project.id, project.path]));
+    const perProject = await Promise.all(
+      projectIds.map((projectId) =>
+        ctx.deps.collectSpecs({
+          projectId,
+          token: session.accessToken,
+          sessionId: session.id,
+        }).catch((error) => {
+          console.error(
+            `relay: console specs failed project=${projectId}: ${String(error)}`,
+          );
+          return [];
+        })
+      ),
+    );
+    const specs = perProject.flatMap((runs, index) =>
+      summarise(runs, {
+        id: projectIds[index],
+        path: pathById.get(projectIds[index]),
+      })
+    );
+    sendJson(ctx.res, 200, { projectIds, specs });
+  } catch (error) {
+    console.error(`relay: console specs list failed: ${String(error)}`);
     sendJson(ctx.res, 502, { error: "gitlab read failed" });
   }
 }
@@ -577,7 +647,7 @@ async function autoSpecs(
         sendJson(ctx.res, 200, {
           projectId: project.id,
           probed: projects.slice(0, AUTO_PROBE_LIMIT).length,
-          specs: summarise(runs),
+          specs: summarise(runs, project),
         });
         return;
       }
