@@ -6,6 +6,12 @@ export type GitLabClientConfig = {
   apiUrl: string;
   projectId: string;
   token: string;
+  /**
+   * How `token` is presented. Agents hold PATs (`private-token`); the console
+   * holds the signed-in person's OAuth token, which GitLab only accepts as a
+   * bearer token.
+   */
+  authScheme?: "private-token" | "bearer";
   /** Inject a fake/retrying fetch in tests or callers. */
   fetchFn?: typeof fetch;
 };
@@ -84,7 +90,11 @@ export class GitLabClient {
   }
 
   private headers(json = false): Record<string, string> {
-    return gitlabHeaders(this.config.token, json);
+    return gitlabHeaders(
+      this.config.token,
+      json,
+      this.config.authScheme ?? "private-token",
+    );
   }
 
   private projectPath(suffix: string): string {

@@ -42,6 +42,8 @@ export function createLiveDeps(options: LiveDepsOptions): CollectDeps {
       apiUrl,
       projectId: String(projectId),
       token,
+      // A person's OAuth token, not a PAT: GitLab only accepts it as a bearer.
+      authScheme: "bearer",
       fetchFn,
     });
 
@@ -135,6 +137,8 @@ export function createLiveSpecDeps(options: LiveDepsOptions): SpecDeps {
       apiUrl,
       projectId: String(projectId),
       token,
+      // A person's OAuth token, not a PAT: GitLab only accepts it as a bearer.
+      authScheme: "bearer",
       fetchFn,
     });
 

@@ -497,16 +497,35 @@ async function apiInbox(
   }
 }
 
+/** How many projects `?auto=1` probes before giving up. */
+const AUTO_PROBE_LIMIT = 8;
+
+function summarise(runs: SpecRun[]) {
+  return runs.map((run) => ({
+    slug: run.slug,
+    title: run.title,
+    counts: run.counts,
+    url: run.url,
+    epics: run.epics.length,
+  }));
+}
+
 async function apiSpecs(
   ctx: ConsoleContext,
   session: ConsoleSession,
 ): Promise<void> {
-  const projectId = Number(ctx.url.searchParams.get("projectId"));
-  if (!Number.isInteger(projectId) || projectId <= 0) {
+  const requested = Number(ctx.url.searchParams.get("projectId"));
+  const auto = !Number.isInteger(requested) || requested <= 0;
+  if (auto && ctx.url.searchParams.get("auto") !== "1") {
     sendJson(ctx.res, 400, { error: "projectId is required" });
     return;
   }
   const slug = (ctx.url.searchParams.get("slug") || "").trim();
+  if (auto) {
+    await autoSpecs(ctx, session);
+    return;
+  }
+  const projectId = requested;
   try {
     const runs = await ctx.deps.collectSpecs({
       projectId,
@@ -523,17 +542,53 @@ async function apiSpecs(
       sendJson(ctx.res, 200, { spec: found });
       return;
     }
-    sendJson(ctx.res, 200, {
-      specs: runs.map((run) => ({
-        slug: run.slug,
-        title: run.title,
-        counts: run.counts,
-        url: run.url,
-        epics: run.epics.length,
-      })),
-    });
+    sendJson(ctx.res, 200, { projectId, specs: summarise(runs) });
   } catch (error) {
     console.error(`relay: console specs failed: ${String(error)}`);
+    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+  }
+}
+
+/**
+ * Pick a project that actually has specs.
+ *
+ * "All projects" is ordered by last activity, and the busiest project is not
+ * the one with a spec tree — scoping the page to the first one showed an empty
+ * list on a group with sixteen runs. Probe in order, cheapest call first (a
+ * project with no `.slopkit` plans costs two tree reads), and stop at the first
+ * project that has any.
+ */
+async function autoSpecs(
+  ctx: ConsoleContext,
+  session: ConsoleSession,
+): Promise<void> {
+  try {
+    const { projects } = await ctx.deps.collect({
+      token: session.accessToken,
+      sessionId: session.id,
+    });
+    for (const project of projects.slice(0, AUTO_PROBE_LIMIT)) {
+      const runs = await ctx.deps.collectSpecs({
+        projectId: project.id,
+        token: session.accessToken,
+        sessionId: session.id,
+      }).catch(() => []);
+      if (runs.length > 0) {
+        sendJson(ctx.res, 200, {
+          projectId: project.id,
+          probed: projects.slice(0, AUTO_PROBE_LIMIT).length,
+          specs: summarise(runs),
+        });
+        return;
+      }
+    }
+    sendJson(ctx.res, 200, {
+      projectId: null,
+      probed: Math.min(projects.length, AUTO_PROBE_LIMIT),
+      specs: [],
+    });
+  } catch (error) {
+    console.error(`relay: console specs probe failed: ${String(error)}`);
     sendJson(ctx.res, 502, { error: "gitlab read failed" });
   }
 }
