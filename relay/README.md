@@ -422,6 +422,21 @@ backfill and nothing else. The last line counts everything (`linked=N branch_onl
 unmatched=N ambiguous=N failed=N`) and the script exits 1 when a plan is unmatched, ambiguous, or a
 lookup failed, so a CI run cannot look green with orphans in it.
 
+Two details matter if you write a script of your own against this code:
+
+- **`collectPushItems` returns absolute paths.** Its caller passes the repo root to
+  `readFile`/`writeFile` directly. Joining the root onto `item.path` again produces
+  `<root>/<root>/.slopkit/…` and dies on the first file; relativise with
+  `relative(projectRoot, item.path)` for a report, and use the absolute path as-is for the write.
+- **The candidate branches are wider than `plan/<slug>`.** Real history has an epic on
+  `plan/<slug>` (!45), a spec on `plan/<slug>` (!91) and a spec on the bare `<slug>` (!36), because
+  the agent that opened the MR chose the branch. The alternates are candidates, not proof, so a slug
+  whose history reused one branch can match two MRs — that is `ambiguous`, and it stays unlinked
+  until a person picks the right one by hand.
+
+A single GitLab 500 on a branch lookup does not abort the run: that plan is counted `failed`, the
+rest still run, and the non-zero exit keeps the failure visible.
+
 ## Child projects
 
 Set `KIT_WEBHOOK_URL` to this instance’s `/hooks/gitlab` path. Provide the
