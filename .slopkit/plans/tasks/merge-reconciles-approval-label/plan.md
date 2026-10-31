@@ -6,6 +6,7 @@ parent: checks-that-read-back-what-they-claim
 spec: steward-green-nightly-that-fails
 source_mr_iid: 105
 split_from_mr_iid: 105
+mr_iid: 108
 ---
 Spec: `.slopkit/specs/steward-green-nightly-that-fails/SPEC.md` item 4 (spec MR !99), narrowed by human decision 2 on the epic MR. Epic: `.slopkit/plans/epics/checks-that-read-back-what-they-claim/plan.md`, Task C. Rides the same deploy as the sibling relay task but is independent of it; if that deploy already happened, this is one restart.
 
