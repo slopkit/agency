@@ -74,9 +74,21 @@ were open.
 
 - `src/gitlab/client.ts`: add `listMergeRequestsByLabels(labels: readonly string[])`
   beside `listOpenMergeRequests` (`:486-523`). Same paging loop over
-  `x-next-page`, same `with_merge_status_recheck=true`, plus
-  `&labels=${encodeURIComponent(labels.join(","))}` (GitLab ANDs label names
-  within the parameter). Do not pass `with_labels_details`.
+  `x-next-page`, same `with_merge_status_recheck=true`, one request per
+  label (`&labels=${encodeURIComponent(label)}`), results merged by iid. Do
+  not pass `with_labels_details`.
+
+  **Corrected 2026-10-31, measured on the live host.** The original instruction
+  here was one request with `encodeURIComponent(labels.join(","))`, on the
+  belief that GitLab ANDs the names in the parameter. Measured against
+  `slopkit/agency`: `labels=status::approved` returns the one approved MR,
+  `labels=status::deploy-approved` returns none, and both joined return none —
+  as does `status::approved,status::approved`. Cross-scope pairs do AND
+  (`status::approved,kit::docs` correctly returns only the MR carrying both).
+  Two names from the same scope return nothing. The two approval labels are
+  alternatives, so the joined form would have printed `read=0` on a night with
+  an approved MR open — the same class of lie this task removes. `pages` is
+  therefore the total across labels, not the length of one paging loop.
 - `scripts/report-stalled-merges.ts`: call it once with `APPROVAL_LABELS`, keep
   the `WORK_LABELS` predicate (that filter is semantics, not a read of mutable
   state), and log

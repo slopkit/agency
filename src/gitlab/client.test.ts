@@ -156,36 +156,48 @@ describe("listMergeRequestsByLabels", () => {
     vi.unstubAllGlobals();
   });
 
-  it("asks GitLab for the labels server-side and follows x-next-page", async () => {
+  it("asks for each label on its own and unions the pages", async () => {
+    // One request per label: that host reads two names from the same scope as
+    // a conjunction that matches nothing, so asking for both approval labels
+    // in one `labels=` would report zero approved MRs while one was open.
     const urls: string[] = [];
     vi.stubGlobal("fetch", (url: string) => {
       urls.push(String(url));
-      if (urls.length === 1) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify([{ iid: 59, labels: ["status::approved"] }]),
-            { status: 200, headers: { "x-next-page": "2" } },
-          ),
-        );
-      }
+      const page2 = urls.length % 2 === 0;
+      const approved = urls.length <= 2;
+      const body = approved
+        ? (page2
+          ? [{ iid: 59, labels: ["status::approved"] }]
+          : [{ iid: 57, labels: ["status::approved"] }])
+        : (page2
+          ? [{ iid: 65, labels: ["status::deploy-approved"] }, { iid: 59 }]
+          : []);
       return Promise.resolve(
-        new Response(JSON.stringify([{ iid: 65 }]), { status: 200 }),
+        new Response(JSON.stringify(body), {
+          status: 200,
+          // Only a first page points at a second one; page 2 is the last.
+          headers: page2 ? { "x-next-page": "" } : { "x-next-page": "2" },
+        }),
       );
     });
     const { mrs, pages } = await createGitLabClient(CONFIG)
       .listMergeRequestsByLabels(["status::approved", "status::deploy-approved"]);
-    expect(urls).toHaveLength(2);
-    // Pinned exactly: a change to the query shape has to show up here.
+    // Each label read two pages: four requests, and that is what `pages` says.
+    expect(urls).toHaveLength(4);
     for (const url of urls) {
-      expect(url).toContain(
-        "labels=status%3A%3Aapproved%2Cstatus%3A%3Adeploy-approved",
-      );
       expect(url).toContain("with_merge_status_recheck=true");
     }
+    // The query carries exactly one label name, encoded on its own.
+    expect(urls[0]).toContain("labels=status%3A%3Aapproved&");
+    expect(urls[2]).toContain("labels=status%3A%3Adeploy-approved&");
+    expect(urls[0]).not.toContain("%2C");
+    expect(urls[2]).not.toContain("%2C");
     expect(urls[1]).toContain("page=2");
-    expect(mrs.map((m) => m.iid)).toEqual([59, 65]);
-    expect(mrs[1]?.labels).toEqual([]);
-    expect(pages).toBe(2);
+    expect(pages).toBe(4);
+    // Both labels contribute, and MR 59 — returned by both reads — appears once.
+    expect(mrs.map((m) => m.iid).sort((a, b) => a - b)).toEqual([57, 59, 65]);
+    expect(mrs.filter((m) => m.iid === 59)).toHaveLength(1);
+    expect(mrs.find((m) => m.iid === 59)?.labels).toEqual([]);
   });
 
   it("rejects on a refused read instead of returning an empty list", async () => {

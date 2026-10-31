@@ -27,7 +27,8 @@ async listMergeRequestsByLabels(
 ```
 
 - Empty `labels` returns `{ mrs: [], pages: 0 }` with no request, the same guard `listOpenIssuesByLabels` has at `:340`.
-- Query: `state=opened`, `per_page=100`, `page=<n>`, `with_merge_status_recheck=true`, `labels=` where each name is encoded on its own and joined with a comma, `encodeURIComponent(labels.join(","))` if that encodes the same way. `status::approved,status::deploy-approved` encodes to `status%3A%3Aapproved%2Cstatus%3A%3Adeploy-approved`; commit to that exact string in the test so a later query change fails loudly.
+- Query: `state=opened`, `per_page=100`, `page=<n>`, `with_merge_status_recheck=true`, and `labels=<one encoded name>` — **one request per label**, results merged by iid and de-duplicated. The test pins that each request carries exactly one name and that `pages` counts every page across every label.
+- **Correction, measured 2026-10-31.** This line originally read "joined with a comma … commit to `labels=status%3A%3Aapproved%2Cstatus%3A%3Adeploy-approved`", on the belief that GitLab ANDs the names in that parameter. On the live host it does not for same-scope names: `status::approved` returns the open approved MR, `status::deploy-approved` returns none, and the two joined return none — as does `status::approved,status::approved`. Cross-scope pairs do AND. Joining would have reproduced the exact bug this task fixes. The test now pins one encoded name per request.
 - Same paging loop over `x-next-page`, same non-OK throw (`list MRs by labels: <status> <body>`), same `labels: mr.labels ?? []` normalisation. No `with_labels_details`: callers filter on names.
 - Returns the page count, not just the rows. This is where `pages` comes from: one request loop, one extra field.
 
