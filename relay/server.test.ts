@@ -233,6 +233,9 @@ async function postHook(
       branch: "main",
     }),
     fetchPreviousNoteAuthor: async () => null,
+    // These cases are about dispatch, not approvals; without this the merge
+    // path would reach a real GitLab approval read.
+    readApprovals: async () => [],
     ...deps,
   });
   const { req, res, done } = mockReqRes(event, "POST", "/hooks/gitlab", {
@@ -1035,6 +1038,7 @@ describe("createRelayHandler — Rig dispatch", () => {
           branch: "main",
         }),
         fetchPreviousNoteAuthor: async () => null,
+        readApprovals: async () => [],
         postMrNote,
       },
     );
@@ -2528,6 +2532,165 @@ describe("createRelayHandler — the human approval gate", () => {
       },
     ]);
     expect(triggered).toEqual([]);
+  });
+});
+
+describe("createRelayHandler — the merge reconciles the approval label", () => {
+  const project = {
+    id: 42,
+    path_with_namespace: "group/project",
+    default_branch: "main",
+  };
+
+  function mergeEvent(labels: string[]) {
+    return {
+      object_kind: "merge_request",
+      user: { username: "wito" },
+      project,
+      object_attributes: {
+        action: "merge",
+        id: 2003,
+        iid: 10,
+        title: "Lower timeout",
+        labels: labels.map((title) => ({ title })),
+      },
+    };
+  }
+
+  function mergeApprovalDeps(approvedBy: string[] | (() => Promise<string[]>)) {
+    const mirrored: Array<{ approved: boolean; labels: string[] }> = [];
+    const deps = {
+      readApprovals: async () =>
+        typeof approvedBy === "function" ? await approvedBy() : approvedBy,
+      setHumanApproval: async (opts: {
+        approved: boolean;
+        labels: string[];
+      }) => {
+        mirrored.push({ approved: opts.approved, labels: opts.labels });
+      },
+    } satisfies RelayDeps;
+    return { deps, mirrored };
+  }
+
+  it("mirrors a human approval GitLab holds when the MR is merged", async () => {
+    const { deps, mirrored } = mergeApprovalDeps(["wito"]);
+    const { status, triggered } = await postHook(
+      mergeEvent(["kit::task", "status::deploy-approved"]),
+      deps,
+    );
+    expect(status).toBe(204);
+    expect(mirrored).toEqual([
+      { approved: true, labels: ["kit::task", "status::deploy-approved"] },
+    ]);
+    const names = triggered.map((t) => t.sessionName);
+    expect(names).toContain("agency-42-10-documenter");
+  });
+
+  it("writes nothing when the label is already there", async () => {
+    const { deps, mirrored } = mergeApprovalDeps(["wito"]);
+    await postHook(
+      mergeEvent(["kit::task", "status::deploy-approved", "human::approved"]),
+      deps,
+    );
+    expect(mirrored).toEqual([]);
+  });
+
+  it("logs a merge nobody approved instead of inventing one", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const { deps, mirrored } = mergeApprovalDeps([]);
+      await postHook(mergeEvent(["kit::task", "status::deploy-approved"]), deps);
+      expect(mirrored).toEqual([]);
+      const logged = log.mock.calls.map((call) => call.join(" ")).join("\n");
+      expect(logged).toContain("mr merged with no human approval");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("does not count a kit bot's approval as a human's", async () => {
+    const { deps, mirrored } = mergeApprovalDeps(["kit-developer"]);
+    await postHook(mergeEvent(["kit::task", "status::deploy-approved"]), deps);
+    expect(mirrored).toEqual([]);
+  });
+
+  it("records the approval even when no runtime is configured", async () => {
+    const mirrored: Array<{ approved: boolean; labels: string[] }> = [];
+    const handler = createRelayHandler(
+      {
+        GITLAB_TOKEN: "test-token",
+        GITLAB_HOST: "gitlab.example",
+        KIT_WEBHOOK_TOKEN: "test-token",
+      },
+      {
+        readApprovals: async () => ["wito"],
+        setHumanApproval: async (opts: {
+          approved: boolean;
+          labels: string[];
+        }) => {
+          mirrored.push({ approved: opts.approved, labels: opts.labels });
+        },
+      },
+    );
+    const { req, res, done } = mockReqRes(
+      mergeEvent(["kit::task", "status::deploy-approved"]),
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "test-token" },
+    );
+    const handlerPromise = handler(req, res);
+    await done;
+    await handlerPromise;
+    expect(mirrored).toEqual([
+      { approved: true, labels: ["kit::task", "status::deploy-approved"] },
+    ]);
+  });
+
+  it("treats a failed read as no evidence, without writing or throwing", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const { deps, mirrored } = mergeApprovalDeps(async () => {
+        throw new Error("502 from GitLab");
+      });
+      const { status, triggered } = await postHook(
+        mergeEvent(["kit::task", "status::deploy-approved"]),
+        deps,
+      );
+      expect(status).toBe(204);
+      expect(mirrored).toEqual([]);
+      expect(triggered.map((t) => t.sessionName)).toContain(
+        "agency-42-10-documenter",
+      );
+      // A failed read is not an unapproved merge: it must not be counted as one.
+      const logged = log.mock.calls.map((call) => call.join(" ")).join("\n");
+      expect(logged).toContain("approval read failed");
+      expect(logged).not.toContain("mr merged with no human approval");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("keeps the merge delivered when the label write fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { status, triggered } = await postHook(
+        mergeEvent(["kit::task", "status::deploy-approved"]),
+        {
+          readApprovals: async () => ["wito"],
+          setHumanApproval: async () => {
+            throw new Error("403 from GitLab");
+          },
+        },
+      );
+      expect(status).toBe(204);
+      expect(triggered.map((t) => t.sessionName)).toContain(
+        "agency-42-10-documenter",
+      );
+      const logged = error.mock.calls.map((call) => call.join(" ")).join("\n");
+      expect(logged).toContain("merge approval reconcile failed");
+    } finally {
+      error.mockRestore();
+    }
   });
 });
 

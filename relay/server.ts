@@ -1490,6 +1490,66 @@ async function dispatchHumanOpenedMr(
   return { dispatched: 1 };
 }
 
+/**
+ * The merge path records the approval the Approve button did not. GitLab owns
+ * the vote; this mirrors one it already holds into `human::approved` and, when
+ * nobody approved, writes nothing and says so once — a merge is a fact, and an
+ * invented approval would be a lie about who decided.
+ *
+ * A failed read is not evidence of no approval: it is swallowed into `[]` like
+ * the button path, so an API blip never writes a label or throws into a webhook
+ * GitLab has already delivered.
+ */
+async function reconcileMergeApproval(
+  ctx: {
+    projectId: string;
+    apiToken: string;
+    readApprovals?: RelayDeps["readApprovals"];
+    setHumanApproval?: RelayDeps["setHumanApproval"];
+  },
+  args: { mrIid: number; labels: string[] },
+): Promise<void> {
+  if (args.labels.includes(HUMAN.approved)) return;
+  const readApprovals = ctx.readApprovals ?? defaultReadApprovals;
+  const setHumanApproval = ctx.setHumanApproval ?? defaultSetHumanApproval;
+  let readFailed = false;
+  const approvedBy = await readApprovals({
+    projectId: ctx.projectId,
+    mrIid: args.mrIid,
+    token: ctx.apiToken,
+  }).catch(() => {
+    readFailed = true;
+    return [] as string[];
+  });
+  if (readFailed) {
+    // Do not let a failed read masquerade as "nobody approved": the counted
+    // line below is the whole point of this path, so it must not lie.
+    console.log(
+      `relay: mr merged, approval read failed (not counted as unapproved) ` +
+        `project=${ctx.projectId} mr=!${args.mrIid}`,
+    );
+    return;
+  }
+  if (!approvedBy.some((name) => !isBotUsername(name))) {
+    console.log(
+      `relay: mr merged with no human approval ` +
+        `project=${ctx.projectId} mr=!${args.mrIid}`,
+    );
+    return;
+  }
+  await setHumanApproval({
+    projectId: ctx.projectId,
+    mrIid: args.mrIid,
+    labels: args.labels,
+    approved: true,
+    token: ctx.apiToken,
+  });
+  console.log(
+    `relay: approval mirrored approved=true actor=(merge) ` +
+      `project=${ctx.projectId} mr=!${args.mrIid}`,
+  );
+}
+
 async function handleAgentWebhook(
   event: Record<string, unknown>,
   ctx: {
@@ -1689,6 +1749,25 @@ async function handleAgentWebhook(
     }
 
     if (action === "merge") {
+      // Above the runtime guard: the label is a record about a merge that
+      // already happened, and a relay with no Rig still owes GitLab that
+      // record. The write is best-effort — a failed label must never turn a
+      // delivered merge into an error response, and it must not delay or skip
+      // the split/documenter wake below.
+      //
+      // The write produces a second `label_update` webhook. Today that resolves
+      // no state role (the MR is merged), so it dispatches nobody; if `merge`
+      // ever consults `hasKitOrStatusLabelChange`, this becomes a loop.
+      if (ctx.apiToken) {
+        try {
+          await reconcileMergeApproval(ctx, { mrIid, labels });
+        } catch (error) {
+          console.error(
+            `relay: merge approval reconcile failed ` +
+              `project=${ctx.projectId} mr=!${mrIid}: ${errorMessage(error)}`,
+          );
+        }
+      }
       if (!ctx.dispatchDeps) return missingRuntime();
       let n = 0;
       const title = String(attrs.title ?? "");
