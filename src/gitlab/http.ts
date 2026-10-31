@@ -2,6 +2,8 @@
 export type GitLabRequestOptions = {
   apiUrl: string;
   token: string;
+  /** How `token` is presented; see `gitlabHeaders`. */
+  authScheme?: GitLabAuthScheme;
   path: string;
   method?: string;
   body?: unknown;
@@ -44,7 +46,11 @@ export async function gitlabRequest<T>(
   const fetchFn = opts.fetchFn ?? fetch;
   const res = await fetchFn(`${opts.apiUrl}${opts.path}`, {
     method: opts.method ?? "GET",
-    headers: gitlabHeaders(opts.token, opts.body !== undefined),
+    headers: gitlabHeaders(
+      opts.token,
+      opts.body !== undefined,
+      opts.authScheme ?? "private-token",
+    ),
     ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
   });
   if (opts.allowStatus?.includes(res.status)) return null;
