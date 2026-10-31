@@ -17,6 +17,8 @@ const state = {
   project: null,
   /** @type {Array<any>} */
   specs: [],
+  /** @type {number | undefined} */
+  probed: undefined,
   /** @type {any} */
   spec: null,
   /** @type {{ name: "inbox" | "specs" | "spec", projectId?: number, slug?: string }} */
@@ -339,9 +341,13 @@ function renderSpecs() {
     return `<div class="empty"><b>No projects.</b>Your GitLab account cannot see an enrolled project.</div>`;
   }
   if (!state.specs.length) {
-    return state.loading
-      ? `<div class="stack">${'<div class="skeleton"></div>'.repeat(3)}</div>`
-      : `<div class="empty"><b>No specs in ${esc(project.path)}.</b>A spec MR appears here once it is merged.</div>`;
+    if (state.loading) {
+      return `<div class="stack">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
+    }
+    const looked = state.probed ? `the ${state.probed} busiest projects` : esc(project.path);
+    return `<div class="empty"><b>No specs found in ${looked}.</b>
+      Pick a project in the rail to look somewhere else. A spec appears here once its
+      <span class="mono">kit::spec</span> MR is merged.</div>`;
   }
   return `<div class="section-head" style="margin-top:0">
       <h2>${esc(project.path)}</h2>
@@ -450,6 +456,11 @@ function renderApp() {
 
       <main class="page">
         ${
+    state.error
+      ? `<div class="banner">${icon("alert")} ${esc(state.error)} <button class="btn btn--sm" type="button" data-action="refresh">Retry</button></div>`
+      : ""
+  }
+        ${
     state.view.name === "inbox"
       ? inboxView(needs, flight)
       : state.view.name === "specs"
@@ -480,8 +491,6 @@ function inboxView(needs, flight) {
       ? "Nothing needs you."
       : `${needs} thing${needs === 1 ? "" : "s"} need${needs === 1 ? "s" : ""} you.`
   }${flight ? ` <span class="dim">${flight} agent${flight === 1 ? "" : "s"} getting on with it.</span>` : ""}</h1>
-
-        ${state.error ? `<div class="banner">${icon("alert")} ${esc(state.error)} <button class="btn btn--sm" type="button" data-action="refresh">Retry</button></div>` : ""}
 
         ${summary()}
 
@@ -530,18 +539,32 @@ async function load() {
     ) state.project = null;
 
     if (state.view.name === "specs" || state.view.name === "spec") {
-      const projectId = state.view.projectId || state.project ||
-        state.projects[0]?.id;
-      if (!projectId) throw new Error("no project to read specs from");
-      const query = new URLSearchParams({ projectId: String(projectId) });
+      const chosen = state.view.projectId || state.project;
       if (state.view.name === "spec" && state.view.slug) {
-        query.set("slug", state.view.slug);
+        if (!chosen) throw new Error("no project to read the spec from");
+        const query = new URLSearchParams({
+          projectId: String(chosen),
+          slug: state.view.slug,
+        });
         const body = await pull(`/api/specs?${query}`);
         state.spec = body.spec;
-      } else {
-        state.view = { name: "specs", projectId };
-        const body = await pull(`/api/specs?${query}`);
+        state.view = { ...state.view, projectId: chosen };
+      } else if (chosen) {
+        const body = await pull(
+          `/api/specs?projectId=${encodeURIComponent(String(chosen))}`,
+        );
         state.specs = body.specs;
+        state.view = { name: "specs", projectId: chosen };
+      } else {
+        // No project picked: the server walks the list until it finds one with
+        // specs, because "most recently active" is rarely the one with a tree.
+        const body = await pull("/api/specs?auto=1");
+        state.specs = body.specs;
+        state.probed = body.probed;
+        if (body.projectId) {
+          state.project = body.projectId;
+          state.view = { name: "specs", projectId: body.projectId };
+        }
       }
     }
   } catch (error) {

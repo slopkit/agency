@@ -294,7 +294,7 @@ describe("token refresh", () => {
 });
 
 describe("specs", () => {
-  it("requires a projectId", async () => {
+  it("requires a projectId unless it is asked to choose one", async () => {
     const deps = baseDeps();
     const session = await seedSession(deps);
     const result = await call(deps, {
@@ -302,6 +302,69 @@ describe("specs", () => {
       headers: { cookie: `kit_console=${session.id}` },
     });
     expect(result.status).toBe(400);
+  });
+
+  it("?auto=1 picks the first project that has specs", async () => {
+    const run = {
+      slug: "operator-agent",
+      title: "Operator",
+      path: "p",
+      sourceMrIid: 36,
+      url: null,
+      epics: [],
+      orphans: [],
+      counts: { merged: 0, active: 1, blocked: 0, total: 1 },
+    };
+    const probed: number[] = [];
+    const deps = baseDeps({
+      collect: async () => ({
+        projects: [
+          { id: 364, path: "slopkit/rig", name: "rig" },
+          { id: 345, path: "slopkit/kit-memory", name: "kit-memory" },
+          { id: 102, path: "slopkit/agency", name: "agency" },
+        ],
+        inbox: EMPTY_INBOX.inbox,
+      }),
+      collectSpecs: async ({ projectId }) => {
+        probed.push(projectId);
+        return projectId === 102 ? [run] : [];
+      },
+    });
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/api/specs?auto=1",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(200);
+    const body = JSON.parse(result.body);
+    expect(body.projectId).toBe(102);
+    expect(body.specs).toHaveLength(1);
+    // Stopped at the first hit rather than reading every project.
+    expect(probed).toEqual([364, 345, 102]);
+  });
+
+  it("?auto=1 reports how far it looked when nothing has specs", async () => {
+    const deps = baseDeps({
+      collect: async () => ({
+        projects: [
+          { id: 364, path: "slopkit/rig", name: "rig" },
+          { id: 345, path: "slopkit/kit-memory", name: "kit-memory" },
+        ],
+        inbox: EMPTY_INBOX.inbox,
+      }),
+      collectSpecs: async () => [],
+    });
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/api/specs?auto=1",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body)).toMatchObject({
+      projectId: null,
+      probed: 2,
+      specs: [],
+    });
   });
 
   it("returns the list, then one run when a slug is named", async () => {

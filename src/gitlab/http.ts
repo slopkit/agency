@@ -14,13 +14,25 @@ export type GitLabRequestOptions = {
   fetchFn?: typeof fetch;
 };
 
+/**
+ * Two credential kinds, two headers.
+ *
+ * A personal or project access token goes in `PRIVATE-TOKEN`. An OAuth 2.0
+ * access token — what the console holds for the signed-in person — is only
+ * accepted as `Authorization: Bearer`; sending it as `PRIVATE-TOKEN` is a 401.
+ */
+export type GitLabAuthScheme = "private-token" | "bearer";
+
 export function gitlabHeaders(
   token: string,
   json = false,
+  scheme: GitLabAuthScheme = "private-token",
 ): Record<string, string> {
   const headers: Record<string, string> = {
-    "PRIVATE-TOKEN": token,
     Accept: "application/json",
+    ...(scheme === "bearer"
+      ? { Authorization: `Bearer ${token}` }
+      : { "PRIVATE-TOKEN": token }),
   };
   if (json) headers["Content-Type"] = "application/json";
   return headers;
