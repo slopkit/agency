@@ -996,6 +996,8 @@ export function createRelayHandler(
     },
     postComment: async ({ projectId, iid, token, body }) =>
       await consoleTaskDeps.comment({ projectId, iid, token, body }),
+    approveTask: async ({ projectId, iid, token }) =>
+      await consoleTaskDeps.approve({ projectId, iid, token }),
     collectSpecs: async ({ projectId, token, sessionId, slug }) => {
       const key = `${sessionId}:${projectId}:${slug ?? "*"}`;
       const cached = specCache.get(key);
