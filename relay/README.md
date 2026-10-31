@@ -26,6 +26,7 @@ note’s agent when that differs from state.
 | MR notes / kit/status changes | Preflight, then create or prompt the role session |
 | MR opened by a human with a `kit::*` kind | Add `status::draft` if absent (that write dispatches), else wake the state role |
 | MR approved / unapproved by a human | Mirror into `human::approved`; wake the developer when the MR is already deploy-approved |
+| Any MR merge | Mirror a human approval GitLab still holds into `human::approved`; with none, label nothing and log `relay: mr merged with no human approval` |
 | `kit::spec` / `kit::epic` merge | Prompt the warm scaffolder session (`split` / `epic-split`); do not wipe |
 | Other default-branch merge | Create documenter (`document`) on the merged MR, then wipe the MR's other sessions |
 | `kit::docs` merge | Wipe only |
@@ -420,6 +421,21 @@ gets nothing. It writes only the one line it adds, without a YAML round trip, so
 backfill and nothing else. The last line counts everything (`linked=N branch_only=N unchanged=N
 unmatched=N ambiguous=N failed=N`) and the script exits 1 when a plan is unmatched, ambiguous, or a
 lookup failed, so a CI run cannot look green with orphans in it.
+
+Two details matter if you write a script of your own against this code:
+
+- **`collectPushItems` returns absolute paths.** Its caller passes the repo root to
+  `readFile`/`writeFile` directly. Joining the root onto `item.path` again produces
+  `<root>/<root>/.slopkit/…` and dies on the first file; relativise with
+  `relative(projectRoot, item.path)` for a report, and use the absolute path as-is for the write.
+- **The candidate branches are wider than `plan/<slug>`.** Real history has an epic on
+  `plan/<slug>` (!45), a spec on `plan/<slug>` (!91) and a spec on the bare `<slug>` (!36), because
+  the agent that opened the MR chose the branch. The alternates are candidates, not proof, so a slug
+  whose history reused one branch can match two MRs — that is `ambiguous`, and it stays unlinked
+  until a person picks the right one by hand.
+
+A single GitLab 500 on a branch lookup does not abort the run: that plan is counted `failed`, the
+rest still run, and the non-zero exit keeps the failure visible.
 
 ## Child projects
 
