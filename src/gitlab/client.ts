@@ -39,6 +39,15 @@ export type GitLabMr = {
   detailed_merge_status?: string | null;
 };
 
+export type GitLabNote = {
+  id: number;
+  body: string;
+  /** GitLab's own activity notes (label changes, approvals, commits). */
+  system: boolean;
+  created_at: string;
+  author?: { id?: number; username?: string; name?: string };
+};
+
 export type GitLabPipeline = {
   id: number;
   status: string;
@@ -173,6 +182,36 @@ export class GitLabClient {
       `/repository/commits/${encodeURIComponent(sha)}/comments`,
       { body: { note: body }, error: `create comment on ${sha.slice(0, 12)}` },
     ) as { id?: number; note?: string };
+  }
+
+  /** Every note on an MR, oldest first, all pages. */
+  async listMrNotes(mrIid: number): Promise<GitLabNote[]> {
+    const out: GitLabNote[] = [];
+    let page = 1;
+    for (;;) {
+      const res = await this.fetchFn(
+        `${this.config.apiUrl}${
+          this.projectPath(
+            `/merge_requests/${mrIid}/notes?sort=asc&order_by=created_at` +
+              `&per_page=100&page=${page}`,
+          )
+        }`,
+        { headers: this.headers() },
+      );
+      if (!res.ok) {
+        throw new Error(
+          `list notes on !${mrIid}: ${res.status} ${await res.text()}`,
+        );
+      }
+      const batch = await res.json() as GitLabNote[];
+      out.push(...batch);
+      const next = res.headers.get("x-next-page");
+      if (!next) break;
+      const nextPage = Number(next);
+      if (!Number.isFinite(nextPage) || nextPage < 1) break;
+      page = nextPage;
+    }
+    return out;
   }
 
   async createMrNote(mrIid: number, body: string): Promise<{ id: number }> {
@@ -716,6 +755,21 @@ export class GitLabClient {
         .map((entry) => entry.user?.username ?? "")
         .filter(Boolean),
     };
+  }
+
+  /**
+   * Approve the MR.
+   *
+   * Console only: the caller holds the signed-in person's token, and the relay
+   * mirrors the resulting `approved` webhook into `human::approved`. No agent
+   * tool exposes this — an approval belongs to the human who read the MR.
+   */
+  async approveMergeRequest(mrIid: number): Promise<void> {
+    await this.request("POST", `/merge_requests/${mrIid}/approve`, {
+      body: {},
+      parse: "none",
+      error: `approve !${mrIid}`,
+    });
   }
 
   /**
