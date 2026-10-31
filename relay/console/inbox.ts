@@ -7,6 +7,7 @@
  */
 import { KIT, STATUS, parseMrStatus } from "../../src/gitlab/labels.ts";
 import { MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
+import { ROUND_STATUSES } from "../../src/gitlab/status-machine.ts";
 
 export type ConsoleMr = {
   projectId: number;
@@ -50,12 +51,14 @@ export type InboxItem = ConsoleMr & {
 };
 
 const LIVE = new Set(["creating", "running"]);
-const ROUND_STATUSES = new Set<string>([
-  STATUS.readyForReview,
-  STATUS.changesRequested,
-  STATUS.testing,
-  STATUS.blocked,
-]);
+/**
+ * Which statuses get their rounds read.
+ *
+ * The gate and the counter share `ROUND_STATUSES` in the state machine; a local
+ * copy here would let the console skip a status the counter still charges, so
+ * `blocked` is added explicitly (the counter resets its window on it).
+ */
+const WANTS_ROUNDS = new Set<string>([...ROUND_STATUSES, STATUS.blocked]);
 
 export function kindOf(labels: string[]): ConsoleMr["kind"] {
   if (labels.includes(KIT.protector)) return "protector";
@@ -67,7 +70,7 @@ export function kindOf(labels: string[]): ConsoleMr["kind"] {
 }
 
 export function wantsRounds(status: string): boolean {
-  return ROUND_STATUSES.has(status);
+  return WANTS_ROUNDS.has(status);
 }
 
 export function roleFromSessionName(name: string): string {
