@@ -34,6 +34,7 @@ import type {
 import type { CollectResult } from "./collect.ts";
 import type { CollectSpecsOptions } from "./specs.ts";
 import type { SpecRun } from "./tree.ts";
+import type { TaskView } from "./task.ts";
 
 export type ConsoleDeps = {
   env: NodeJS.ProcessEnv;
@@ -43,6 +44,19 @@ export type ConsoleDeps = {
   collect(options: { token: string; sessionId: string }): Promise<CollectResult>;
   /** Spec runs for one project, optionally one slug. */
   collectSpecs(options: CollectSpecsOptions & { sessionId: string }): Promise<SpecRun[]>;
+  /** One MR with its conversation, for the task screen. */
+  collectTask(options: {
+    projectId: number;
+    iid: number;
+    token: string;
+  }): Promise<TaskView>;
+  /** Post a note as the signed-in person. */
+  postComment(options: {
+    projectId: number;
+    iid: number;
+    token: string;
+    body: string;
+  }): Promise<{ id: number }>;
   /** Renders `/debug`. Injected so tests do not need the relay modules. */
   debugPage(): string | Promise<string>;
   /** Payload behind `/api/state`, kept for the debug page's poller. */
@@ -114,6 +128,14 @@ export function createConsoleHandler(deps: ConsoleDeps) {
     }
     if (path === "/api/inbox" && req.method === "GET") {
       await withSession(ctx, (session) => apiInbox(ctx, session));
+      return true;
+    }
+    if (path === "/api/task" && req.method === "GET") {
+      await withSession(ctx, (session) => apiTask(ctx, session));
+      return true;
+    }
+    if (path === "/api/task/comment" && req.method === "POST") {
+      await withSession(ctx, (session) => apiComment(ctx, session));
       return true;
     }
     if (path === "/api/specs" && req.method === "GET") {
@@ -661,6 +683,120 @@ async function autoSpecs(
     console.error(`relay: console specs probe failed: ${String(error)}`);
     sendJson(ctx.res, 502, { error: "gitlab read failed" });
   }
+}
+
+/** Largest note the console will post; GitLab accepts more, nobody reads it. */
+const MAX_COMMENT_BYTES = 60_000;
+
+async function apiTask(
+  ctx: ConsoleContext,
+  session: ConsoleSession,
+): Promise<void> {
+  const projectId = Number(ctx.url.searchParams.get("projectId"));
+  const iid = Number(ctx.url.searchParams.get("iid"));
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    sendJson(ctx.res, 400, { error: "projectId is required" });
+    return;
+  }
+  if (!Number.isInteger(iid) || iid <= 0) {
+    sendJson(ctx.res, 400, { error: "iid is required" });
+    return;
+  }
+  try {
+    const task = await ctx.deps.collectTask({
+      projectId,
+      iid,
+      token: session.accessToken,
+    });
+    sendJson(ctx.res, 200, { task });
+  } catch (error) {
+    console.error(`relay: console task failed: ${String(error)}`);
+    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+  }
+}
+
+async function apiComment(
+  ctx: ConsoleContext,
+  session: ConsoleSession,
+): Promise<void> {
+  const body = await readJsonBody(ctx.req);
+  if (!body) {
+    sendJson(ctx.res, 400, { error: "expected a JSON body" });
+    return;
+  }
+  const projectId = Number(body.projectId);
+  const iid = Number(body.iid);
+  const text = typeof body.body === "string" ? body.body.trim() : "";
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    sendJson(ctx.res, 400, { error: "projectId is required" });
+    return;
+  }
+  if (!Number.isInteger(iid) || iid <= 0) {
+    sendJson(ctx.res, 400, { error: "iid is required" });
+    return;
+  }
+  if (!text) {
+    sendJson(ctx.res, 400, { error: "a comment needs a body" });
+    return;
+  }
+  if (Buffer.byteLength(text, "utf8") > MAX_COMMENT_BYTES) {
+    sendJson(ctx.res, 413, { error: "comment is too long" });
+    return;
+  }
+  try {
+    const note = await ctx.deps.postComment({
+      projectId,
+      iid,
+      token: session.accessToken,
+      body: text,
+    });
+    sendJson(ctx.res, 201, { id: note.id });
+  } catch (error) {
+    console.error(`relay: console comment failed: ${String(error)}`);
+    sendJson(ctx.res, 502, { error: "gitlab write failed" });
+  }
+}
+
+/**
+ * Read and parse a JSON body, bounded.
+ *
+ * Event listeners rather than `for await`, to match how the rest of the relay
+ * reads bodies (and the fake request the tests drive it with).
+ */
+function readJsonBody(
+  req: IncomingMessage,
+): Promise<Record<string, unknown> | null> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    const finish = (value: Record<string, unknown> | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    req.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      size += chunk.length;
+      // A comment is text; anything past the cap is not our traffic.
+      if (size > MAX_COMMENT_BYTES + 1024) {
+        finish(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        finish(parsed && typeof parsed === "object"
+          ? parsed as Record<string, unknown>
+          : null);
+      } catch {
+        finish(null);
+      }
+    });
+    req.on("error", () => finish(null));
+  });
 }
 
 async function apiProjects(

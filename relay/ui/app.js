@@ -27,8 +27,10 @@ const state = {
   probed: undefined,
   /** @type {any} */
   spec: null,
-  /** @type {{ name: "inbox" | "specs" | "spec", projectId?: number, slug?: string }} */
+  /** @type {{ name: "inbox" | "specs" | "spec" | "task", projectId?: number, slug?: string, iid?: number }} */
   view: { name: "inbox" },
+  /** @type {any} */
+  task: null,
   loading: true,
   /** @type {string | null} */
   error: null,
@@ -39,6 +41,13 @@ const state = {
 function parseRoute() {
   const hash = location.hash.replace(/^#\/?/, "");
   const parts = hash.split("/").filter(Boolean);
+  if (parts[0] === "task" && parts[1] && parts[2]) {
+    return {
+      name: "task",
+      projectId: Number(parts[1]),
+      iid: Number(parts[2]),
+    };
+  }
   if (parts[0] === "specs" && parts[1] && parts[2]) {
     return { name: "spec", projectId: Number(parts[1]), slug: parts[2] };
   }
@@ -217,7 +226,7 @@ function statusChipFrom(text, tone) {
   return `<span class="chip ${TONE_CHIPS[tone] || "chip--plan"}"><span class="dot"></span>${esc(label)}</span>`;
 }
 
-function taskRow(task, index) {
+function taskRow(task, index, projectId) {
   const state = task.session && task.session.status === "running"
     ? "live"
     : task.status === "status::blocked"
@@ -239,9 +248,12 @@ function taskRow(task, index) {
       : "",
     !task.mrIid ? '<span class="dim">no MR recorded</span>' : "",
   ].filter(Boolean).join("");
-  return `<a class="task-row" href="${task.url ? esc(task.url) : "#"}"${
-    task.url ? ' target="_blank" rel="noopener"' : ""
-  } data-state="${state}">
+  const href = projectId && task.mrIid
+    ? `#/task/${esc(projectId)}/${esc(task.mrIid)}`
+    : task.url
+    ? esc(task.url)
+    : "#";
+  return `<a class="task-row" href="${href}" data-state="${state}">
     <span class="row-index">${esc(index)}</span>
     <span class="row-body">
       <span class="row-title">${esc(task.title)}</span>
@@ -253,9 +265,9 @@ function taskRow(task, index) {
   </a>`;
 }
 
-function epicGroup(epic, index) {
+function epicGroup(epic, index, projectId) {
   const tasks = epic.tasks.map((task, i) =>
-    taskRow(task, `${index}.${i + 1}`)
+    taskRow(task, `${index}.${i + 1}`, projectId)
   ).join("");
   return `<div class="epic" data-open="true">
     <button class="epic-head" type="button">
@@ -307,7 +319,7 @@ function card(item) {
         : ""
     }${esc(item.session.role)} · ${esc(item.session.status)}</span>`
     : "";
-  return `<a class="card" href="${esc(item.webUrl)}" target="_blank" rel="noopener"${
+  return `<a class="card" href="#/task/${esc(item.projectId)}/${esc(item.iid)}"${
     tone ? ` data-tone="${tone}"` : ""
   }>
     <span class="card-mark">${markFor(item)}</span>
@@ -326,7 +338,7 @@ function card(item) {
         ${item.nextAction ? `<span class="dim">next: ${esc(item.nextAction)}</span>` : ""}
       </div>
     </div>
-    <div class="card-actions"><span class="btn btn--sm btn--quiet">Open in GitLab ↗</span></div>
+    <div class="card-actions"><span class="btn btn--sm btn--quiet">Open</span></div>
   </a>`;
 }
 
@@ -424,10 +436,13 @@ function renderSpec() {
       ? `<div class="stack">${'<div class="skeleton"></div>'.repeat(3)}</div>`
       : `<div class="empty"><b>No such spec.</b>It may have moved or you may not see it.</div>`;
   }
-  const epics = spec.epics.map((epic, i) => epicGroup(epic, i + 1)).join("");
+  const projectId = state.view.projectId;
+  const epics = spec.epics.map((epic, i) =>
+    epicGroup(epic, i + 1, projectId)
+  ).join("");
   const orphans = spec.orphans.length
     ? `<div class="section-head"><h2>Loose tasks</h2><span class="mono dim">${spec.orphans.length}</span></div>
-       <div class="tree">${spec.orphans.map((task, i) => taskRow(task, `·${i + 1}`)).join("")}</div>`
+       <div class="tree">${spec.orphans.map((task, i) => taskRow(task, `·${i + 1}`, projectId)).join("")}</div>`
     : "";
   return `<p class="eyebrow"><span class="chip chip--kind">spec</span><span class="mono">${esc(spec.path)}</span></p>
     <h1 class="title">${esc(spec.title)}</h1>
@@ -449,6 +464,91 @@ function renderSpec() {
     <div class="section-head"><h2>Epics</h2><span class="mono dim" style="margin-left:auto">${spec.counts.total} tasks</span></div>
     <div class="tree">${epics || `<div class="empty"><b>No epics yet.</b>The scaffolder splits a merged spec into epics.</div>`}</div>
     ${orphans}`;
+}
+
+function noteEntry(entry) {
+  if (entry.kind === "system") {
+    return `<div class="system-note">
+      <span class="mono">${esc(clock(entry.at))}</span>
+      <span>${esc(entry.author)}</span>
+      <span class="dim">${esc(entry.body)}</span>
+    </div>`;
+  }
+  const initials = (entry.author || "?").slice(0, 2);
+  return `<div class="note">
+    <span class="avatar" data-role="${esc(entry.role || "you")}">${esc(initials)}</span>
+    <div>
+      <div class="note-head">
+        <b>${esc(entry.author)}</b>
+        ${entry.role ? `<span class="role">${esc(entry.role)}</span>` : ""}
+        ${entry.agent ? `<span class="chip chip--kind">${esc(entry.username)}</span>` : ""}
+        <span class="when mono">${esc(clock(entry.at))}</span>
+      </div>
+      <div class="note-body">${esc(entry.body)}</div>
+    </div>
+  </div>`;
+}
+
+function renderTask() {
+  const task = state.task;
+  if (!task) {
+    return state.loading
+      ? `<div class="stack">${'<div class="skeleton"></div>'.repeat(3)}</div>`
+      : `<div class="empty"><b>No such merge request.</b>It may have moved, or you may not see it.</div>`;
+  }
+  const budget = task.rounds >= task.roundBudget;
+  const session = task.session
+    ? `<span class="agent">${
+      task.session.status === "running" ? '<span class="pulse"></span>' : ""
+    }${esc(task.session.role)} · ${esc(task.session.status)}</span>`
+    : "";
+  return `<p class="eyebrow">
+      <span class="chip chip--kind">${esc(task.kind === "other" ? "mr" : task.kind)}</span>
+      <span class="mono">!${esc(task.iid)}</span>
+      <span class="dim">·</span>
+      <span class="mono">${esc(task.branch)}</span>
+    </p>
+    <h1 class="title-sm">${esc(task.title)}</h1>
+    <div class="meta">
+      ${statusChipFrom(task.statusText, task.tone)}
+      <span class="rounds"${budget ? ' data-full="true"' : ""}>${
+    Array.from({ length: task.roundBudget }, (_, i) =>
+      `<i class="${i < task.rounds ? "on" : ""}"></i>`
+    ).join("")
+  }<span class="rounds-label">${task.rounds}/${task.roundBudget} rounds</span></span>
+      ${session}
+      <span class="mono dim">into ${esc(task.targetBranch)}</span>
+      ${task.draft ? '<span class="chip chip--plan"><span class="dot"></span>Draft</span>' : ""}
+    </div>
+
+    ${
+    budget && task.state !== "merged"
+      ? `<div class="banner" style="border-color:rgba(255,122,112,.35);background:var(--blocked-wash)">${icon("alert")}<span>The round budget is spent. Only a human moves this MR out of <span class="mono">blocked</span>.</span></div>`
+      : ""
+  }
+
+    <div class="section-head">
+      <h2>Conversation</h2>
+      <span class="mono dim">${task.counts.notes} notes · ${task.counts.system} activity</span>
+      <a class="btn btn--quiet btn--sm" href="${esc(task.url)}" target="_blank" rel="noopener"
+        style="margin-left:auto">Open in GitLab ↗</a>
+    </div>
+    <div class="thread">${
+    task.conversation.length
+      ? task.conversation.map(noteEntry).join("")
+      : `<div class="empty">Nothing said yet.</div>`
+  }</div>
+
+    <form class="composer" data-task-reply data-project="${esc(task.projectId)}" data-iid="${esc(task.iid)}">
+      <label class="sr-only" for="reply">Reply on !${esc(task.iid)}</label>
+      <textarea id="reply" name="body" placeholder="Reply on !${esc(task.iid)} — @kit-developer wakes the developer."></textarea>
+      <div class="composer-bar">
+        <span class="hint">Markdown · posts as you</span>
+        <span class="btns">
+          <button class="btn btn--primary btn--sm" type="submit">Reply</button>
+        </span>
+      </div>
+    </form>`;
 }
 
 function renderApp() {
@@ -520,6 +620,8 @@ function renderApp() {
       ? "Inbox"
       : state.view.name === "specs"
       ? "Specs"
+      : state.view.name === "task"
+      ? `!${state.view.iid}`
       : esc(state.view.slug || "Spec")
   }</span></div>
         <div class="topbar-actions">
@@ -527,7 +629,7 @@ function renderApp() {
         </div>
       </header>
 
-      <main class="page">
+      <main class="page${state.view.name === "task" ? " page--composer" : ""}">
         ${
     state.error
       ? `<div class="banner">${icon("alert")} ${esc(state.error)} <button class="btn btn--sm" type="button" data-action="refresh">Retry</button></div>`
@@ -538,6 +640,8 @@ function renderApp() {
       ? inboxView(needs, flight)
       : state.view.name === "specs"
       ? renderSpecs()
+      : state.view.name === "task"
+      ? renderTask()
       : renderSpec()
   }
       </main>
@@ -615,6 +719,15 @@ async function load() {
       g === state.selection.path
     )) state.selection = { kind: "all" };
 
+    if (state.view.name === "task") {
+      const query = new URLSearchParams({
+        projectId: String(state.view.projectId),
+        iid: String(state.view.iid),
+      });
+      const body = await pull(`/api/task?${query}`);
+      state.task = body.task;
+    }
+
     if (state.view.name === "specs" || state.view.name === "spec") {
       if (state.view.name === "spec" && state.view.slug) {
         const projectId = state.view.projectId;
@@ -672,6 +785,53 @@ async function refresh() {
 }
 
 /* ── events ────────────────────────────────────────────────────────────── */
+
+root.addEventListener("submit", (event) => {
+  const form = event.target.closest("[data-task-reply]");
+  if (!form) return;
+  event.preventDefault();
+  void sendReply(form);
+});
+
+async function sendReply(form) {
+  const textarea = form.querySelector("textarea");
+  const body = (textarea?.value || "").trim();
+  if (!body) return;
+  const button = form.querySelector("button[type=submit]");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Sending…";
+  }
+  try {
+    const res = await fetch("/api/task/comment", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "content-type": "application/json",
+        origin: location.origin,
+      },
+      body: JSON.stringify({
+        projectId: Number(form.getAttribute("data-project")),
+        iid: Number(form.getAttribute("data-iid")),
+        body,
+      }),
+    });
+    if (!res.ok) {
+      const detail = await res.json().catch(() => ({}));
+      throw new Error(detail.error || `post failed: ${res.status}`);
+    }
+    if (textarea) textarea.value = "";
+    await load();
+  } catch (error) {
+    state.error = `Could not post the reply: ${String(error.message || error)}`;
+    render();
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Reply";
+    }
+  }
+}
 
 root.addEventListener("click", (event) => {
   const toggle = event.target.closest("[data-toggle-group]");
