@@ -9,6 +9,7 @@ import type { GitLabMr } from "../../src/gitlab/client.ts";
 import type { LabelEvent } from "../../src/gitlab/mr-history.ts";
 import { countReviewTestRounds } from "../../src/gitlab/mr-history.ts";
 import { parseMrStatus } from "../../src/gitlab/labels.ts";
+import { MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
 import {
   buildInbox,
   kindOf,
@@ -72,6 +73,7 @@ export function toConsoleMr(
     kind: kindOf(mr.labels || []),
     status: parseMrStatus(mr.labels || []) ?? "",
     rounds,
+    roundBudget: MAX_REVIEW_TEST_ROUNDS,
     session,
     updatedAt: null,
   };

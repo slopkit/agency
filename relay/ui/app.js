@@ -104,15 +104,20 @@ function icon(name, cls = "icon") {
   }</svg>`;
 }
 
-function roundsPips(rounds) {
+function roundsPips(rounds, budget = 5) {
   if (rounds == null) return "";
-  const filled = Math.max(0, Math.min(5, rounds));
+  const cap = Math.max(1, budget || 5);
+  const filled = Math.max(0, Math.min(cap, rounds));
   const pips = Array.from(
-    { length: 5 },
+    { length: cap },
     (_, i) => `<i class="${i < filled ? "on" : ""}"></i>`,
   ).join("");
-  const attrs = filled >= 5 ? ' data-full="true"' : filled >= 4 ? ' data-hot="true"' : "";
-  return `<span class="rounds"${attrs} aria-label="${filled} of 5 rounds">${pips}<span class="rounds-label">${filled}/5</span></span>`;
+  const attrs = filled >= cap
+    ? ' data-full="true"'
+    : filled >= cap - 1
+    ? ' data-hot="true"'
+    : "";
+  return `<span class="rounds"${attrs} aria-label="${filled} of ${cap} rounds">${pips}<span class="rounds-label">${filled}/${cap}</span></span>`;
 }
 
 function toneOf(item) {
@@ -333,7 +338,7 @@ function card(item) {
       <p class="card-why">${esc(item.reason)}</p>
       <div class="card-foot">
         ${statusChip(item)}
-        ${roundsPips(item.rounds)}
+        ${roundsPips(item.rounds, item.roundBudget)}
         ${session}
         ${item.nextAction ? `<span class="dim">next: ${esc(item.nextAction)}</span>` : ""}
       </div>

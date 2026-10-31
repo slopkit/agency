@@ -7,7 +7,10 @@ import {
 } from "./task.ts";
 import type { GitLabNote } from "../../src/gitlab/client.ts";
 import { STATUS } from "../../src/gitlab/labels.ts";
-import type { LabelEvent } from "../../src/gitlab/mr-history.ts";
+import {
+  MAX_REVIEW_TEST_ROUNDS,
+  type LabelEvent,
+} from "../../src/gitlab/mr-history.ts";
 
 function note(partial: Partial<GitLabNote> = {}): GitLabNote {
   return {
@@ -88,7 +91,9 @@ describe("buildTask", () => {
       ],
       session: null,
     });
-    expect(view.roundBudget).toBe(5);
+    // Read the constant: the budget is policy and moves (5 → 10 in the checks
+    // epic); the view must follow it rather than a copy of yesterday's number.
+    expect(view.roundBudget).toBe(MAX_REVIEW_TEST_ROUNDS);
     expect(view.rounds).toBe(3);
     expect(view.counts).toEqual({ notes: 2, system: 1, agents: 2 });
     expect(view.statusText).toBe("blocked");

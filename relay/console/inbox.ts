@@ -20,6 +20,8 @@ export type ConsoleMr = {
   status: string;
   /** Rounds since the last block; null when not computed. */
   rounds: number | null;
+  /** The cap the rounds are counted against. */
+  roundBudget: number;
   session: ConsoleSessionRef | null;
   updatedAt: string | null;
 };
@@ -77,6 +79,7 @@ export function classify(mr: ConsoleMr): InboxItem {
   const live = mr.session !== null && LIVE.has(mr.session.status);
   const base = {
     ...mr,
+    roundBudget: mr.roundBudget ?? MAX_REVIEW_TEST_ROUNDS,
     tone: statusTone(mr.status),
     statusText: statusLabel(mr.status),
   };
