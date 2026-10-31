@@ -6,6 +6,7 @@ parent: operator-role
 spec: operator-agent
 source_mr_iid: 38
 split_from_mr_iid: 38
+mr_iid: 42
 ---
 Parent epic: `operator-role` (MR !38). SPEC: `.slopkit/specs/operator-agent/SPEC.md`, M1 (source MR !36).
 

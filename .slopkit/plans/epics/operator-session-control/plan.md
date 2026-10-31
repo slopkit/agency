@@ -5,6 +5,7 @@ kind: epic
 spec: operator-agent
 source_mr_iid: 36
 split_from_mr_iid: 36
+mr_iid: 40
 ---
 **What to build:** `session_transcripts` beyond the steward, plus a `session_stop` tool that aborts a run and wipes the session through the Rig runtime API.
 

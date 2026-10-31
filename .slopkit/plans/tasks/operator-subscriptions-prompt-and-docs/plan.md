@@ -6,6 +6,7 @@ parent: operator-subscriptions
 spec: operator-agent
 source_mr_iid: 41
 split_from_mr_iid: 41
+mr_iid: 52
 ---
 **Parent epic:** `operator-subscriptions` (MR !41). SPEC: `.slopkit/specs/operator-agent/SPEC.md`, M3 (source MR !36).
 

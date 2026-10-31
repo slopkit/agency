@@ -1,3 +1,7 @@
+---
+mr_iid: 77
+---
+
 # The group wiki says a bot wrote the agents' notes, and a clone can outlive its token
 
 Three of the eleven `kit-*` identities can write to the group wiki. Every page in it is committed as

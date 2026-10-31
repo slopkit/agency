@@ -5,6 +5,7 @@ kind: epic
 spec: operator-agent
 source_mr_iid: 36
 split_from_mr_iid: 36
+mr_iid: 39
 ---
 **What to build:** One long-lived session per human conversation (`agency-operator-<conversationId>`), a conversation-scoped checkout of `slopkit/chat-stack` that can clone and switch projects, and the group Owner grant wired into `ensure-agent-members`.
 

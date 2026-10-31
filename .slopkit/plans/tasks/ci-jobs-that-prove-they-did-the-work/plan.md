@@ -5,6 +5,7 @@ kind: task
 spec: steward-gated-ci-guards
 source_mr_iid: 69
 split_from_mr_iid: 69
+mr_iid: 80
 ---
 Spec: `.slopkit/specs/steward-gated-ci-guards/SPEC.md` (spec MR !69), items 1–3. Delivery shape: single task, no epic, no milestone.
 

@@ -1,3 +1,7 @@
+---
+mr_iid: 29
+---
+
 # Steward review 2026-10-12: the wiki path contract is broken in both directions, and the steward's own evidence tool throws on real data
 
 Daily steward review of 2026-10-12. Window reviewed: 2026-10-05 to 2026-10-12, plus every open

@@ -5,6 +5,7 @@ kind: epic
 spec: steward-memory-and-evidence-tools
 source_mr_iid: 29
 split_from_mr_iid: 29
+mr_iid: 30
 ---
 **What to build:** `memory_read` succeeds for every path `memory_list` and `memory_search` return, in `role` and `shared` scopes. The steward's first probe reads the most recent `daily/*.md` that exists, and its daily entry appends a dated link to `roles/steward/index.md`.
 

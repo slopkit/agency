@@ -49,6 +49,35 @@ export function parseFrontmatter(
   return { frontmatter, body: match[2] };
 }
 
+/**
+ * Add one key to a document's frontmatter without reformatting the rest.
+ *
+ * A parse/serialize round trip re-quotes values (`status: status::draft` becomes
+ * `"status::draft"`) and drops blank lines, so a one-line backfill would arrive
+ * as a rewritten file. This inserts the line and leaves every other byte alone,
+ * and creates a block first when the document has none (most specs start at the
+ * title, and only the ones already linked carry frontmatter).
+ */
+export function addFrontmatterKey(
+  md: string,
+  key: string,
+  value: string | number,
+): string {
+  const { frontmatter } = parseFrontmatter(md);
+  if ((frontmatter as Record<string, unknown>)[key] !== undefined) return md;
+  const eol = md.includes("\r\n") ? "\r" : "";
+  const line = `${key}: ${value}`;
+  if (!FRONTMATTER_RE.test(md)) {
+    return `---${eol}\n${line}${eol}\n---${eol}\n\n${md}`;
+  }
+  const lines = md.split("\n");
+  const end = lines.findIndex(
+    (candidate, index) => index > 0 && candidate.replace(/\r$/, "") === "---",
+  );
+  lines.splice(end, 0, `${line}${eol}`);
+  return lines.join("\n");
+}
+
 export function serializeFrontmatter(fm: KitFrontmatter, body: string): string {
   const lines = ["---"];
   for (const [key, value] of Object.entries(fm)) {

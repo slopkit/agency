@@ -5,6 +5,7 @@ kind: epic
 spec: operator-agent
 source_mr_iid: 36
 split_from_mr_iid: 36
+mr_iid: 38
 ---
 **What to build:** A `kit-operator` identity with an avatar and PAT CI var, an OpenCode layer composed into the operator's Rig session root, an operator ACL, and the published image `repo.slopkit.dev/agency-operator:latest`. After this milestone the operator is creatable by hand with the runtime CLI and can answer a prompt about any project the token sees.
 

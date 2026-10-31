@@ -1,3 +1,7 @@
+---
+mr_iid: 11
+---
+
 # Steward review 2026-10-08: unstrand agent-opened MRs, point sessions at the right GitLab, fix the steward's evidence query
 
 Daily steward review of 2026-10-08. Window reviewed: 2026-10-01 → 2026-10-08 plus every

@@ -416,9 +416,10 @@ node --experimental-strip-types scripts/link-plan-mrs.ts --apply    # write
 ```
 
 It matches branch first and title second, never guesses: a branch with two MRs is `ambiguous` and
-gets nothing. The last line counts everything (`linked=N branch_only=N unchanged=N unmatched=N
-ambiguous=N`) and the script exits 1 when a plan is unmatched or ambiguous, so a CI run cannot look
-green with orphans in it.
+gets nothing. It writes only the one line it adds, without a YAML round trip, so the diff is the
+backfill and nothing else. The last line counts everything (`linked=N branch_only=N unchanged=N
+unmatched=N ambiguous=N failed=N`) and the script exits 1 when a plan is unmatched, ambiguous, or a
+lookup failed, so a CI run cannot look green with orphans in it.
 
 ## Child projects
 

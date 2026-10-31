@@ -1,3 +1,7 @@
+---
+mr_iid: 28
+---
+
 # Steward review 2026-10-11: the agent images never finish publishing, so merged fixes never reach a session
 
 Daily steward review of 2026-10-11. Window reviewed: 2026-10-04 → 2026-10-11, plus every open

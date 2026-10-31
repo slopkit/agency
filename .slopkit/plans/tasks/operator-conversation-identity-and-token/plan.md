@@ -6,6 +6,7 @@ parent: operator-session-lifecycle
 spec: operator-agent
 source_mr_iid: 39
 split_from_mr_iid: 39
+mr_iid: 46
 ---
 Parent epic: `operator-session-lifecycle` (MR !39). SPEC: `.slopkit/specs/operator-agent/SPEC.md`, M2
 (source MR !36).

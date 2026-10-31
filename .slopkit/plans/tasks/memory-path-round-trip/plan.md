@@ -6,6 +6,7 @@ parent: memory-path-round-trip
 spec: steward-memory-and-evidence-tools
 source_mr_iid: 30
 split_from_mr_iid: 30
+mr_iid: 34
 ---
 Parent epic: `memory-path-round-trip` (MR !30). SPEC: `.slopkit/specs/steward-memory-and-evidence-tools/SPEC.md`, Item 1.
 
