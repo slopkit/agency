@@ -13,8 +13,14 @@ const state = {
   inbox: null,
   /** @type {Array<{ id: number, path: string, name: string }>} */
   projects: [],
-  /** @type {number | null} */
-  project: null,
+  /**
+   * What the rail has selected.
+   * @type {{ kind: "all" } | { kind: "group", path: string } | { kind: "project", id: number }}
+   */
+  selection: { kind: "all" },
+  /** Groups the person collapsed; everything starts expanded (one level). */
+  /** @type {Set<string>} */
+  collapsed: new Set(),
   /** @type {Array<any>} */
   specs: [],
   /** @type {number | undefined} */
@@ -80,6 +86,7 @@ const ICONS = {
   pause: '<path d="M12 3v6M12 15v6"/><circle cx="12" cy="12" r="3"/>',
   check: '<path d="m4 12 5 5L20 6"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
+  layers: '<path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="M3 13l9 5 9-5"/>',
 };
 
 function icon(name, cls = "icon") {
@@ -147,8 +154,49 @@ function markFor(item) {
   return icon("check");
 }
 
+/** `slopkit/agency` → `slopkit`; a project at the root has no group. */
+function groupOf(path) {
+  const parts = String(path || "").split("/");
+  return parts.length > 1 ? parts.slice(0, -1).join("/") : "";
+}
+
+function groups() {
+  const out = new Map();
+  for (const project of state.projects) {
+    const group = groupOf(project.path);
+    if (!out.has(group)) out.set(group, []);
+    out.get(group).push(project);
+  }
+  return [...out.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+/** The project ids the current selection covers. */
+function selectedProjectIds() {
+  if (state.selection.kind === "project") return [state.selection.id];
+  if (state.selection.kind === "group") {
+    return groups()
+      .find(([group]) => group === state.selection.path)?.[1]
+      .map((project) => project.id) ?? [];
+  }
+  return state.projects.map((project) => project.id);
+}
+
+function inScope(projectId) {
+  if (state.selection.kind === "all") return true;
+  return selectedProjectIds().includes(projectId);
+}
+
 function visible(item) {
-  return state.project == null || item.projectId === state.project;
+  return inScope(item.projectId);
+}
+
+function scopeLabel() {
+  if (state.selection.kind === "project") {
+    return state.projects.find((p) => p.id === state.selection.id)?.path ||
+      "Project";
+  }
+  if (state.selection.kind === "group") return state.selection.path || "Group";
+  return "All projects";
 }
 
 function items(key) {
@@ -335,29 +383,29 @@ function aside() {
 }
 
 function renderSpecs() {
-  const project = state.projects.find((p) => p.id === state.project) ??
-    state.projects[0];
-  if (!project) {
+  if (!state.projects.length) {
     return `<div class="empty"><b>No projects.</b>Your GitLab account cannot see an enrolled project.</div>`;
   }
   if (!state.specs.length) {
     if (state.loading) {
       return `<div class="stack">${'<div class="skeleton"></div>'.repeat(3)}</div>`;
     }
-    const looked = state.probed ? `the ${state.probed} busiest projects` : esc(project.path);
-    return `<div class="empty"><b>No specs found in ${looked}.</b>
-      Pick a project in the rail to look somewhere else. A spec appears here once its
-      <span class="mono">kit::spec</span> MR is merged.</div>`;
+    const looked = state.probed
+      ? `the ${state.probed} busiest projects`
+      : esc(scopeLabel());
+    return `<div class="empty"><b>No specs in ${looked}.</b>
+      A spec appears here once its <span class="mono">kit::spec</span> MR is merged. Pick a
+      group or project in the rail to narrow it.</div>`;
   }
   return `<div class="section-head" style="margin-top:0">
-      <h2>${esc(project.path)}</h2>
+      <h2>${esc(scopeLabel())}</h2>
       <span class="mono dim" style="margin-left:auto">${state.specs.length} specs</span>
     </div>
     <div class="spec-grid">${state.specs.map((spec) => `
-      <a class="spec-card" href="#/specs/${project.id}/${spec.slug}">
+      <a class="spec-card" href="#/specs/${spec.projectId ?? state.selection.id}/${spec.slug}">
         <span>
           <b>${esc(spec.title)}</b>
-          <span class="mono">${esc(spec.slug)}</span>
+          <span class="mono">${esc(spec.projectPath ? `${spec.projectPath} · ` : "")}${esc(spec.slug)}</span>
         </span>
         <span class="row-tail">
           <span class="chip ${spec.counts.blocked ? "chip--blocked" : "chip--plan"}">
@@ -406,16 +454,41 @@ function renderSpec() {
 function renderApp() {
   const needs = items("needs").length;
   const flight = items("flight").length;
-  const viewProject = state.view.projectId ?? state.project;
+  const viewProject = state.view.projectId;
   const projectName = viewProject == null
-    ? "All projects"
+    ? scopeLabel()
     : state.projects.find((p) => p.id === viewProject)?.path || "Project";
 
-  const projects = state.projects.map((p) => {
-    const live = (state.inbox?.flight || []).some((i) => i.projectId === p.id);
-    return `<button class="proj" type="button" data-project="${p.id}" aria-pressed="${
-      state.project === p.id
-    }"${live ? ' data-live="true"' : ""}><i></i>${esc(p.path)}</button>`;
+  const flights = new Set((state.inbox?.flight || []).map((i) => i.projectId));
+  const tree = groups().map(([group, projects]) => {
+    const collapsed = state.collapsed.has(group);
+    const selected = state.selection.kind === "group" &&
+      state.selection.path === group;
+    const live = projects.some((project) => flights.has(project.id));
+    const rows = collapsed ? "" : projects.map((project) => {
+      const pressed = state.selection.kind === "project" &&
+        state.selection.id === project.id;
+      const short = project.path.slice(group.length + 1);
+      return `<button class="proj proj--child" type="button"
+        data-scope="project" data-id="${project.id}"
+        aria-pressed="${pressed}"${flights.has(project.id) ? ' data-live="true"' : ""}>
+        <i></i>${esc(short)}</button>`;
+    }).join("");
+    return `<div class="group" data-open="${collapsed ? "false" : "true"}">
+      <div class="group-row">
+        <button class="group-toggle" type="button" data-toggle-group="${esc(group)}"
+          aria-expanded="${collapsed ? "false" : "true"}"
+          aria-label="${collapsed ? "Expand" : "Collapse"} ${esc(group)}">
+          ${icon("chevron")}
+        </button>
+        <button class="proj proj--group" type="button" data-scope="group"
+          data-path="${esc(group)}" aria-pressed="${selected}"
+          ${live ? 'data-live="true"' : ""}>
+          <i></i>${esc(group || "(root)")}
+        </button>
+      </div>
+      <div class="group-children">${rows}</div>
+    </div>`;
   }).join("");
 
   return `<div class="app">
@@ -427,10 +500,10 @@ function renderApp() {
       <span class="rail-item" aria-disabled="true">${icon("sessions")} Sessions <span class="soon">next</span></span>
       <div class="rail-label">Projects</div>
       <div class="rail-projects">
-        <button class="proj" type="button" data-project="all" aria-pressed="${
-    state.project == null
-  }"><i></i>All projects</button>
-        ${projects}
+        <button class="proj" type="button" data-scope="all" aria-pressed="${
+    state.selection.kind === "all"
+  }">${icon("layers")}All projects</button>
+        ${tree}
       </div>
       <div class="rail-foot">
         <span class="avatar" data-role="you">${
@@ -533,37 +606,45 @@ async function load() {
     state.inbox = inbox.inbox;
     state.projects = inbox.projects;
     state.updatedAt = new Date().toISOString();
+    // Drop a selection the account can no longer see, rather than an empty page.
     if (
-      state.project != null &&
-      !state.projects.some((p) => p.id === state.project)
-    ) state.project = null;
+      state.selection.kind === "project" &&
+      !state.projects.some((p) => p.id === state.selection.id)
+    ) state.selection = { kind: "all" };
+    if (state.selection.kind === "group" && !groups().some(([g]) =>
+      g === state.selection.path
+    )) state.selection = { kind: "all" };
 
     if (state.view.name === "specs" || state.view.name === "spec") {
-      const chosen = state.view.projectId || state.project;
       if (state.view.name === "spec" && state.view.slug) {
-        if (!chosen) throw new Error("no project to read the spec from");
+        const projectId = state.view.projectId;
+        if (!projectId) throw new Error("no project to read the spec from");
         const query = new URLSearchParams({
-          projectId: String(chosen),
+          projectId: String(projectId),
           slug: state.view.slug,
         });
         const body = await pull(`/api/specs?${query}`);
         state.spec = body.spec;
-        state.view = { ...state.view, projectId: chosen };
-      } else if (chosen) {
-        const body = await pull(
-          `/api/specs?projectId=${encodeURIComponent(String(chosen))}`,
-        );
-        state.specs = body.specs;
-        state.view = { name: "specs", projectId: chosen };
       } else {
-        // No project picked: the server walks the list until it finds one with
-        // specs, because "most recently active" is rarely the one with a tree.
-        const body = await pull("/api/specs?auto=1");
-        state.specs = body.specs;
+        const ids = selectedProjectIds();
+        let url;
+        if (state.selection.kind === "project") {
+          url = `/api/specs?projectId=${encodeURIComponent(
+            String(state.selection.id),
+          )}`;
+        } else if (state.selection.kind === "group") {
+          // A group is a real filter: ask for exactly its projects.
+          url = `/api/specs?projectIds=${ids.slice(0, 12).join(",")}`;
+        } else {
+          // "All projects" is a hundred projects on this instance. Let the
+          // server find the busiest one that actually has a spec tree.
+          url = "/api/specs?auto=1";
+        }
+        const body = await pull(url);
+        state.specs = body.specs || [];
         state.probed = body.probed;
-        if (body.projectId) {
-          state.project = body.projectId;
-          state.view = { name: "specs", projectId: body.projectId };
+        if (body.projectId && state.selection.kind === "all") {
+          state.lastAuto = body.projectId;
         }
       }
     }
@@ -593,13 +674,34 @@ async function refresh() {
 /* ── events ────────────────────────────────────────────────────────────── */
 
 root.addEventListener("click", (event) => {
-  const projectButton = event.target.closest("[data-project]");
-  if (projectButton) {
-    const value = projectButton.getAttribute("data-project");
-    state.project = value === "all" ? null : Number(value);
-    if (state.view.name !== "inbox" && state.project != null) {
-      state.view = { name: "specs", projectId: state.project };
-      state.spec = null;
+  const toggle = event.target.closest("[data-toggle-group]");
+  if (toggle) {
+    const group = toggle.getAttribute("data-toggle-group");
+    if (state.collapsed.has(group)) state.collapsed.delete(group);
+    else state.collapsed.add(group);
+    render();
+    return;
+  }
+
+  const scope = event.target.closest("[data-scope]");
+  if (scope) {
+    const kind = scope.getAttribute("data-scope");
+    if (kind === "all") state.selection = { kind: "all" };
+    else if (kind === "group") {
+      state.selection = {
+        kind: "group",
+        path: scope.getAttribute("data-path") || "",
+      };
+    } else {
+      state.selection = {
+        kind: "project",
+        id: Number(scope.getAttribute("data-id")),
+      };
+    }
+    state.spec = null;
+    // Specs are view-scoped, the inbox is filtered in place.
+    if (state.view.name !== "inbox") {
+      state.view = { name: "specs" };
       void load();
     } else {
       render();

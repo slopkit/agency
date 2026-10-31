@@ -764,3 +764,50 @@ h1.title {
   .epic-head { grid-template-columns: 18px minmax(0, 1fr); row-gap: 6px; min-height: 58px; }
   .epic-tail { grid-column: 2; justify-content: space-between; }
 }
+
+/* ── project tree ──────────────────────────────────────────────────────── */
+
+.group { display: flex; flex-direction: column; }
+
+.group-row { display: flex; align-items: center; gap: 2px; }
+
+.group-toggle {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+  flex: none;
+}
+
+.group-toggle:hover { color: var(--text-2); }
+.group-toggle .icon { width: 12px; height: 12px; }
+.group[data-open="false"] .group-toggle .icon { transform: rotate(-90deg); }
+.group[data-open="false"] .group-children { display: none; }
+
+.proj--group {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--text-4);
+  text-transform: none;
+  padding-left: 2px;
+}
+
+.proj--group:hover { color: var(--text-2); }
+.proj--group[aria-pressed="true"] { color: var(--text); }
+
+.proj--child {
+  padding-left: 26px;
+  min-height: 30px;
+}
+
+.proj--child i { width: 4px; height: 4px; }
+
+.group-children { display: flex; flex-direction: column; gap: 1px; }
