@@ -171,7 +171,9 @@ The relay serves a signed-in console at `/` and keeps the machine routes public.
 |------|---------|
 | `GET /` | Console (inbox, specs, tasks). Login screen without a session |
 | `/auth/login`, `/auth/callback`, `POST /auth/logout` | GitLab OAuth with PKCE |
-| `GET /api/session`, `/api/inbox`, `/api/projects`, `/api/specs`, `/api/state` | JSON for the console; 401 without a session |
+| `GET /api/session`, `/api/inbox`, `/api/projects`, `/api/specs`, `/api/task`, `/api/state` | JSON for the console; 401 without a session |
+| `POST /api/task/comment` | Post a note as the signed-in person |
+| `POST /api/task/approve` | Approve as the signed-in person; the relay mirrors it into `human::approved` |
 | `GET /debug` | The old dashboard, now signed in like the console: Rig session links, recent events, teed `relay:` logs (in-memory), and the operator start panel |
 | `GET /health` | Probe (`ok` / `ok <commit>`) — Push health checks, public |
 | `POST /hooks/gitlab` | GitLab webhook, public |
@@ -230,6 +232,16 @@ state: `status::blocked`, `kit::docs` at ready-for-review, unmerged `status::dep
 in-progress with no live turn — the four cases no agent resolves on its own. Rounds come from label
 events, capped at 12 lookups per request; a round it could not read renders as no pips rather than a
 guess.
+
+**Task screen.** `GET /api/task?projectId=<id>&iid=<n>` returns the MR with its conversation, read
+with the person's bearer token. GitLab activity notes render as quiet system lines; agent notes carry
+their `kit-` role. `POST /api/task/comment` posts as the person, so the note is theirs in GitLab and the
+relay's preflight sees a human rather than a bot.
+
+`POST /api/task/approve` calls GitLab's approve endpoint with the person's token. Their account writes
+the vote and the relay's `approved` webhook mirrors it into `human::approved`, which is the only merge
+gate since approvals moved behind a human. The client's `approveMergeRequest` is console-only: no agent
+tool exposes it, because an approval belongs to the person who read the MR.
 
 The `/debug` page's state clears when the pod restarts. The operator start panel lives there too,
 behind the console sign-in; there is no second token to paste. The console cookie is sent to this
@@ -295,6 +307,16 @@ Request bodies over 64 KB are refused with `413` before they are buffered.
 default branch — `kind`, `parent`, `spec`, and the `mr_iid` that `mr_open_draft` writes — joined to
 every MR in any state for status, so a merged task reads as merged rather than as its last label. A
 plan with no `mr_iid` renders as an unlinked row instead of borrowing a neighbour's status.
+**Task screen.** `GET /api/task?projectId=<id>&iid=<n>` returns the MR with its conversation, read
+with the person's bearer token. GitLab activity notes render as quiet system lines; agent notes carry
+their `kit-` role. `POST /api/task/comment` posts as the person, so the note is theirs in GitLab and the
+relay's preflight sees a human rather than a bot.
+
+`POST /api/task/approve` calls GitLab's approve endpoint with the person's token. Their account writes
+the vote and the relay's `approved` webhook mirrors it into `human::approved`, which is the only merge
+gate since approvals moved behind a human. The client's `approveMergeRequest` is console-only: no agent
+tool exposes it, because an approval belongs to the person who read the MR.
+
 The `/debug` page's state clears when the pod restarts. Paste a Rig API token in the page Settings
 field (browser `localStorage`) before opening session Logs on the runtime.
 
