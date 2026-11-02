@@ -5,6 +5,7 @@ kind: task
 spec: guardian-daily-2026-11-02
 source_mr_iid: 122
 split_from_mr_iid: 122
+mr_iid: 123
 ---
 Spec: `.slopkit/specs/guardian-daily-2026-11-02/SPEC.md`, Item 1 (spec MR !122). No relay deploy. One script plus its test.
 
