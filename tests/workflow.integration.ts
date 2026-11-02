@@ -255,10 +255,12 @@ type ListedMr = {
 };
 
 /**
- * Deadline dump for a stalled wait: print this project's relay events so a red
- * run says what the relay saw. Best-effort — `/api/state` is an in-memory ring
- * (last 80 events) that clears on pod restart; the durable artifact is the
- * failure note the relay leaves on the MR.
+ * Deadline dump for a stalled wait: print this project's relay events, whatever
+ * their kind, so a red run says what the relay saw and never a bare timeout.
+ *
+ * Reads `/api/events` — the route the integration job can actually open. The
+ * console's `/api/state` is behind a GitLab session the job does not have, and
+ * on that path this function used to print `HTTP 401` on every timeout.
  */
 async function dumpRelayEvents(projectId: number): Promise<void> {
   let origin: string;
@@ -270,23 +272,27 @@ async function dumpRelayEvents(projectId: number): Promise<void> {
   }
   if (!origin) return;
   try {
-    const res = await fetch(`${origin}/api/state`);
+    const res = await fetch(`${origin}/api/events?limit=200`, {
+      headers: { "x-gitlab-token": process.env.KIT_WEBHOOK_TOKEN || "" },
+    });
     if (!res.ok) {
       console.log(`  relay state: HTTP ${res.status}`);
       return;
     }
     const state = await res.json() as {
-      commit?: string;
+      eventSource?: string;
+      eventsCaughtUp?: boolean;
       events?: Array<Record<string, unknown>>;
     };
     const events = state.events ?? [];
     const mine = events.filter((e) =>
       String(e.projectId) === String(projectId)
     );
-    const shown = mine.length > 0 ? mine : events.slice(-10);
+    const shown = mine.length > 0 ? mine : events.slice(0, 10);
     console.log(
-      `  relay state commit=${state.commit || "?"} events=${events.length} ` +
-        `for #${projectId}=${mine.length}`,
+      `  relay state source=${state.eventSource || "?"}${
+        state.eventsCaughtUp === false ? " (event log behind)" : ""
+      } events=${events.length} for #${projectId}=${mine.length}`,
     );
     for (const event of shown) {
       console.log(`    ${JSON.stringify(event)}`);
@@ -294,6 +300,64 @@ async function dumpRelayEvents(projectId: number): Promise<void> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.log(`  relay state: fetch failed ${message}`);
+  }
+}
+
+/**
+ * Deadline dump for a stalled push sync: what the relay's event log recorded.
+ *
+ * `/api/state` is behind a console session the job does not have, so this reads
+ * `/api/events`, which the relay gates on the webhook token the job already
+ * holds. Best-effort — a relay too old for the route prints that and falls back
+ * to the ring.
+ */
+async function dumpPushSyncLines(projectId: number): Promise<void> {
+  let origin: string;
+  try {
+    origin = new URL(resolveKitWebhookUrl()).origin;
+  } catch {
+    console.log("  relay events: could not parse KIT_WEBHOOK_URL");
+    return;
+  }
+  if (!origin) return;
+  try {
+    const res = await fetch(`${origin}/api/events?limit=200`, {
+      headers: { "x-gitlab-token": process.env.KIT_WEBHOOK_TOKEN || "" },
+    });
+    if (!res.ok) {
+      console.log(`  relay events: HTTP ${res.status}`);
+      await dumpRelayEvents(projectId);
+      return;
+    }
+    const payload = await res.json() as {
+      eventSource?: string;
+      eventsCaughtUp?: boolean;
+      events?: Array<Record<string, unknown>>;
+    };
+    const all = payload.events ?? [];
+    const mine = all.filter((e) =>
+      e.kind === "push-sync" && String(e.projectId) === String(projectId)
+    );
+    // A push on another branch writes a summary of its own, so the newest
+    // line for this project is not necessarily this wait's.
+    console.log(
+      `  relay events: source=${payload.eventSource || "?"}${
+        payload.eventsCaughtUp === false ? " (event log behind)" : ""
+      } events=${all.length} push-sync=${mine.length}`,
+    );
+    if (mine.length === 0) {
+      console.log(
+        `  relay events: no push-sync events for #${projectId} in the relay's record`,
+      );
+      return;
+    }
+    for (const event of mine.slice(0, 5)) {
+      console.log(`    ${JSON.stringify(event)}`);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.log(`  relay events: fetch failed ${message}`);
+    await dumpRelayEvents(projectId);
   }
 }
 
@@ -815,6 +879,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
         return (mr.description ?? "").includes(syncMark) ? true : null;
       },
       180_000,
+      { onTimeout: () => dumpPushSyncLines(projectId) },
     );
     record("Push webhook upserted spec MR from .slopkit", true, syncMark);
 
@@ -937,7 +1002,13 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       );
       await recordRigSessionIfConfigured(projectId, taskMr.iid, "tester", taskMr.id);
       if (afterTest.includes(STATUS.deployApproved)) {
-        console.log("\n[12] Waiting for kit-developer to merge…");
+        // A deploy-approved MR still needs the human's GitLab approval before
+        // `mr_merge` will take it (the gate's own answer names both routes), so
+        // a timeout here is a missing approval as often as a stuck developer.
+        console.log(
+          "\n[12] Waiting for kit-developer to merge (deploy-approved needs " +
+            "human::approved too)…",
+        );
         const merged = await waitFor(
           `developer merged !${taskMr.iid}`,
           async () => {
@@ -947,6 +1018,8 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
             return mr.state === "merged" ? mr : null;
           },
           AGENT_WAIT_MS,
+          // Not `dumpPushSyncLines`: a merge gate that refused is one event of
+          // its own, not a push sync, so the wider dump is the right one here.
           { onTimeout: () => dumpRelayEvents(projectId) },
         );
         record(

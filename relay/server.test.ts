@@ -20,6 +20,13 @@ import type {
   RuntimeApi,
   TriggerInput,
 } from "./dispatch.ts";
+import type { RelayEventLog } from "./event-log.ts";
+import {
+  createRelayObservability,
+  getRelayObservability,
+  setRelayObservability,
+  type RelayEvent,
+} from "./observability.ts";
 
 function session(
   partial: Partial<RuntimeSession> & Pick<RuntimeSession, "id" | "name">,
@@ -246,6 +253,13 @@ async function postHook(
   await handlerPromise;
   return { ...result, ...mock };
 }
+
+// `persisted: null` (not the bare ring, whose `persisted` is undefined) so the
+// first handler to run builds its own ring instead of reusing one left behind
+// by an earlier file — otherwise a case can pass through another one's lane.
+afterEach(() => {
+  setRelayObservability(createRelayObservability({ persisted: null }));
+});
 
 describe("createRelayHandler — health", () => {
   it("returns ok with RELAY_GIT_COMMIT when set", async () => {
@@ -1561,9 +1575,177 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(syncPushFromRef).toHaveBeenCalledWith({
       projectId: "42",
       sha: "deadbeef0123456789",
+      recordEvent: expect.any(Function),
     });
     expect(createProjectPipeline).not.toHaveBeenCalled();
     expect(created).toEqual([]);
+  });
+
+  it("gates /api/events on the webhook token and returns the ring shape", async () => {
+    setRelayObservability(createRelayObservability({ persisted: null }));
+    // A ring with nothing queued has caught up, so the table's rows answer.
+    const fake: RelayEventLog = {
+      append: async () => undefined,
+      recent: async () => [
+        {
+          at: "2026-10-31T03:00:00.000Z",
+          kind: "dispatch",
+          projectId: "42",
+          role: "developer",
+          sessionName: "agency-42-3-developer",
+        },
+      ],
+    };
+    const handler = createRelayHandler(
+      { RIG_RUNTIME_URL: "https://rig.example/", KIT_WEBHOOK_TOKEN: "tok" },
+      { eventLog: fake },
+    );
+    const unauthorized = mockReqRes("", "GET", "/api/events");
+    const unauthorizedPromise = handler(unauthorized.req, unauthorized.res);
+    const denied = await unauthorized.done;
+    await unauthorizedPromise;
+    expect(denied.status).toBe(401);
+
+    const { req, res, done } = mockReqRes("", "GET", "/api/events", {
+      "x-gitlab-token": "tok",
+    });
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(200);
+    const body = JSON.parse(String(result.body)) as {
+      eventSource: string;
+      eventsCaughtUp: boolean;
+      events: Array<{ kind: string }>;
+    };
+    // This ring has recorded nothing, so it has nothing left to write and the
+    // table's rows are the honest answer.
+    expect(body.eventSource).toBe("postgres");
+    expect(body.eventsCaughtUp).toBe(true);
+    expect(body.events.map((e) => e.kind)).toEqual(["dispatch"]);
+  });
+
+  it("reads the ring while the log is behind it", async () => {
+    setRelayObservability(createRelayObservability({ persisted: null }));
+    // An append held open stands in for a slow database: the event is in the
+    // ring, not yet in the table, and the read must not pretend otherwise.
+    let release: (() => void) | undefined;
+    const fake: RelayEventLog = {
+      append: () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      recent: async () => [{ at: "2026-10-31T02:00:00.000Z", kind: "dispatch" }],
+    };
+    createRelayHandler(
+      { RIG_RUNTIME_URL: "https://rig.example/", KIT_WEBHOOK_TOKEN: "tok" },
+      { eventLog: fake },
+    );
+    getRelayObservability().recordEvent({
+      kind: "push-sync",
+      projectId: "42",
+      detail: "just now",
+    });
+    const read = await getRelayObservability().readEvents(10);
+    expect(read).toMatchObject({ eventSource: "memory", caughtUp: false });
+    expect(read.events[0]).toMatchObject({
+      kind: "push-sync",
+      detail: "just now",
+    });
+    // The append is queued a turn behind recordEvent, so the resolver exists
+    // only after it has started.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release?.();
+    await getRelayObservability().flushed();
+    expect(getRelayObservability().isCaughtUp()).toBe(true);
+    // Once the write lands, the same read answers from the table.
+    const after = await getRelayObservability().readEvents(10);
+    expect(after).toMatchObject({ eventSource: "postgres", caughtUp: true });
+  });
+
+  it("falls back to the in-memory ring when there is no event log", async () => {
+    const handler = createRelayHandler(
+      { RIG_RUNTIME_URL: "https://rig.example/", KIT_WEBHOOK_TOKEN: "tok" },
+      { eventLog: null },
+    );
+    const { req, res, done } = mockReqRes("", "GET", "/api/events", {
+      "x-gitlab-token": "tok",
+    });
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(200);
+    expect(JSON.parse(String(result.body))).toMatchObject({
+      eventSource: "memory",
+      events: [],
+    });
+  });
+
+  it("reuses the ring a previous handler built with the same log", async () => {
+    setRelayObservability(createRelayObservability({ persisted: null }));
+    const appended: RelayEvent[] = [];
+    const first: RelayEventLog = {
+      append: async (event) => {
+        appended.push(event);
+      },
+      recent: async () => appended.slice().reverse(),
+    };
+    const env = {
+      RIG_RUNTIME_URL: "https://rig.example/",
+      KIT_WEBHOOK_TOKEN: "tok",
+    };
+    // A second handler in the same process must not replace the ring the first
+    // one writes into — every event it recorded would leave the dashboard.
+    const firstHandler = createRelayHandler(env, { eventLog: first });
+    expect(getRelayObservability().persisted).toBe(first);
+    const secondHandler = createRelayHandler(env, { eventLog: first });
+    expect(getRelayObservability().persisted).toBe(first);
+    createRelayHandler(env);
+    expect(getRelayObservability().persisted).toBe(first);
+
+    // Recording through the surviving ring still reaches the first log, which
+    // is what the second handler's /api/events read below depends on.
+    getRelayObservability().recordEvent({ kind: "dispatch", projectId: "42" });
+    expect(getRelayObservability().isCaughtUp()).toBe(false);
+
+    const { req, res, done } = mockReqRes("", "GET", "/api/events", {
+      "x-gitlab-token": "tok",
+    });
+    const handlerPromise = secondHandler(req, res);
+    const result = await done;
+    await handlerPromise;
+    const body = JSON.parse(String(result.body)) as {
+      eventSource: string;
+      eventsCaughtUp: boolean;
+    };
+    // The append is still in the queue, so the ring — not the table — is what
+    // this read can honestly answer from.
+    expect(body).toMatchObject({ eventSource: "memory", eventsCaughtUp: false });
+    // And the surviving ring is what reaches the first log.
+    await getRelayObservability().flushed();
+    expect(appended.map((e) => e.kind)).toEqual(["dispatch"]);
+    void firstHandler;
+  });
+
+  it("takes an injected log over one built earlier", async () => {
+    setRelayObservability(createRelayObservability({ persisted: null }));
+    const env = {
+      RIG_RUNTIME_URL: "https://rig.example/",
+      KIT_WEBHOOK_TOKEN: "tok",
+    };
+    const first: RelayEventLog = {
+      append: async () => undefined,
+      recent: async () => [],
+    };
+    createRelayHandler(env, { eventLog: first });
+    expect(getRelayObservability().persisted).toBe(first);
+    // A named log is a request, not a hint to keep someone else's ring.
+    const other: RelayEventLog = {
+      append: async () => undefined,
+      recent: async () => [],
+    };
+    createRelayHandler(env, { eventLog: other });
+    expect(getRelayObservability().persisted).toBe(other);
   });
 
   it("ignores tag and deleted-branch pushes", async () => {

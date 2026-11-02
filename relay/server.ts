@@ -44,9 +44,14 @@ import {
   type TriggerResult,
 } from "./dispatch.ts";
 import {
+  createRelayObservability,
   getRelayObservability,
   installRelayConsoleTee,
+  setRelayObservability,
+  type EventPersist,
+  type RelayObservability,
 } from "./observability.ts";
+import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
 import { renderRelayDashboard, renderStartResult } from "./web.ts";
 import {
   createConsoleHandler,
@@ -102,7 +107,10 @@ export type RelayDeps = {
   syncPushFromRef?: (opts: {
     projectId: string;
     sha: string;
+    recordEvent?: RelayObservability["recordEvent"];
   }) => Promise<void>;
+  /** The durable event log; `null` runs the relay on its in-memory ring. */
+  eventLog?: RelayEventLog | null;
   /** Replaces the console handler in tests. */
   consoleHandler?: (
     req: IncomingMessage,
@@ -186,6 +194,64 @@ export type RelayDeps = {
 };
 
 const DELETED_SHA = "0000000000000000000000000000000000000000";
+
+/**
+ * Persist one event without letting the database into the caller's path.
+ *
+ * `recordEvent` is synchronous and its callers are on the webhook ack, so the
+ * append is fired and forgotten: a slow pool costs one line, never an ack. The
+ * ring keeps the appends in recording order and reports the first failure (see
+ * `createRelayObservability`), so this stays a plain call. The pool itself
+ * backpressures (`max: 2`) — there is deliberately no in-process queue to grow
+ * instead.
+ */
+function persistTo(log: RelayEventLog): EventPersist {
+  return (event) => log.append(event);
+}
+
+/**
+ * The dashboard's one-line answer to "where did these events come from".
+ *
+ * "Postgres, not caught up" means the newest events are still in the ring: the
+ * table answered, but the ring has events the table has not taken yet, so the
+ * two records disagree and the dashboard says which one it is showing.
+ */
+function describeEvents(
+  source: "postgres" | "memory",
+  caughtUp: boolean,
+): string {
+  if (source === "postgres") return "postgres";
+  return caughtUp ? "memory" : "memory (event log behind)";
+}
+
+/**
+ * The process event ring, with the durable log behind it when there is a DSN.
+ *
+ * Idempotent: the first handler to build it wins, so a later handler reuses
+ * the same pool and the same ring rather than replacing them.
+ */
+function relayObservability(
+  env: NodeJS.ProcessEnv,
+  injected: RelayEventLog | null | undefined,
+): { log: RelayEventLog | null; obs: RelayObservability } {
+  const current = getRelayObservability();
+  // Reuse only the ring that matches what this handler asks for: an injected
+  // log (tests) must not be silently replaced by one built earlier, and a
+  // handler that wants no log must not inherit a persisting ring.
+  if (
+    current.persisted !== undefined &&
+    (injected === undefined || injected === current.persisted)
+  ) {
+    return { log: current.persisted, obs: current };
+  }
+  const log = injected !== undefined ? injected : eventLogFromEnv(env);
+  const obs = createRelayObservability({
+    persisted: log,
+    ...(log ? { persist: persistTo(log) } : {}),
+  });
+  setRelayObservability(obs);
+  return { log, obs };
+}
 
 /** Public /hooks/gitlab URL: KIT_WEBHOOK_URL, else Host on the inbound request. */
 export function webhookHookUrl(
@@ -612,11 +678,27 @@ async function defaultPromptOperator(
 }
 
 async function defaultSyncPushFromRef(
-  opts: { projectId: string; sha: string },
+  opts: {
+    projectId: string;
+    sha: string;
+    recordEvent?: RelayObservability["recordEvent"];
+  },
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
+  const recordEvent = opts.recordEvent ??
+    ((event: Parameters<RelayObservability["recordEvent"]>[0]) =>
+      getRelayObservability().recordEvent(event));
   const token = gitlabToken(env);
   if (!token) {
+    // An event, not just a log line: "asked and could not look" is the answer
+    // a stalled push-sync wait needs to see.
+    recordEvent({
+      kind: "push-sync",
+      projectId: opts.projectId,
+      action: "sync",
+      ok: false,
+      detail: "no GITLAB_TOKEN",
+    });
     console.error(
       `relay: push sync skipped project=${opts.projectId} (no GITLAB_TOKEN)`,
     );
@@ -642,7 +724,23 @@ async function defaultSyncPushFromRef(
       `updated=${result.updated.length} unchanged=${result.unchanged.length} ` +
       `skipped=${result.skipped.length} failed=${result.failed.length}`,
   );
+  recordEvent({
+    kind: "push-sync",
+    projectId: opts.projectId,
+    action: "sync",
+    ok: result.failed.length === 0,
+    detail: `updated=${result.updated.length} unchanged=${
+      result.unchanged.length
+    } skipped=${result.skipped.length} failed=${result.failed.length}`,
+  });
   for (const failure of result.failed.slice(0, 5)) {
+    recordEvent({
+      kind: "push-sync",
+      projectId: opts.projectId,
+      action: "sync",
+      ok: false,
+      detail: `${failure.path}: ${failure.message}`,
+    });
     console.error(`relay: push sync failed file=${failure.path}: ${failure.message}`);
   }
 }
@@ -917,6 +1015,17 @@ export function createRelayHandler(
   const syncPushFromRef = deps.syncPushFromRef ??
     ((opts) => defaultSyncPushFromRef(opts, env));
 
+  // The event ring outlives the process that kept it. Built once per handler,
+  // next to the other process singletons, so a second handler in the same
+  // process shares this one instead of replacing it (which would orphan every
+  // event the first one recorded) and a disabled log (tests, no DSN) does not
+  // swap the global ring out from under it.
+  // The ring owns the log from here on (`readEvents` below and `persist`).
+  const { obs } = relayObservability(env, deps.eventLog);
+  // The ring decides which record answers, and reports where it came from; see
+  // `readEvents` in observability.ts for why Postgres does not simply win.
+  const readEvents = (limit: number) => obs.readEvents(limit);
+
   const runtimeUrl = (env.RIG_RUNTIME_URL || "https://rig-runtime.slopkit.dev")
     .replace(/\/$/, "");
   const inboxCache = createTtlCache<CollectResult>(20_000);
@@ -957,13 +1066,14 @@ export function createRelayHandler(
       return result;
     },
     debugPage: async () => {
-      const obs = getRelayObservability();
       const projects = await operatorLists.projects().catch(() => null);
+      const { events, eventSource, caughtUp } = await readEvents(200);
       return renderRelayDashboard({
         commit: (env.RELAY_GIT_COMMIT || "").trim(),
         runtimeUrl,
         sessions: obs.sessions(),
-        events: obs.events(40),
+        events,
+        eventSource: describeEvents(eventSource, caughtUp),
         logs: obs.logs(200),
         operator: {
           projects: projects?.status === 200
@@ -980,13 +1090,15 @@ export function createRelayHandler(
         },
       });
     },
-    stateJson: () => {
-      const obs = getRelayObservability();
+    stateJson: async () => {
+      const { eventSource, caughtUp, events } = await readEvents(200);
       return {
         commit: (env.RELAY_GIT_COMMIT || "").trim(),
         runtimeUrl,
         sessions: obs.sessions(),
-        events: obs.events(80),
+        eventSource,
+        eventsCaughtUp: caughtUp,
+        events,
         logs: obs.logs(400),
       };
     },
@@ -1027,6 +1139,34 @@ export function createRelayHandler(
       const commit = (env.RELAY_GIT_COMMIT || "").trim();
       const body = commit ? `ok ${commit}\n` : "ok\n";
       res.writeHead(200, { "Content-Type": "text/plain" }).end(body);
+      return;
+    }
+
+    // The one `/api/*` route CI can read. The console's routes need a signed-in
+    // browser; the integration job has no cookie but does hold the webhook
+    // token, so the read is gated exactly like the write it reports on.
+    if (req.method === "GET" && path === "/api/events") {
+      const expected = (env.KIT_WEBHOOK_TOKEN || "").trim();
+      const got = String(req.headers["x-gitlab-token"] || "");
+      // Fail closed: no token configured means no anonymous read.
+      if (!expected || got !== expected) {
+        res.writeHead(401, { "Content-Type": "application/json" }).end(
+          JSON.stringify({
+            error: expected
+              ? "bad or missing x-gitlab-token"
+              : "KIT_WEBHOOK_TOKEN unset",
+          }),
+        );
+        return;
+      }
+      const rawLimit = Number(url.searchParams.get("limit"));
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.min(Math.trunc(rawLimit), 200)
+        : 100;
+      const { eventSource, caughtUp, events } = await readEvents(limit);
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({ eventSource, eventsCaughtUp: caughtUp, events }),
+      );
       return;
     }
 
@@ -1194,7 +1334,11 @@ export function createRelayHandler(
           return;
         }
         try {
-          await syncPushFromRef({ projectId, sha: pushSha });
+          await syncPushFromRef({
+            projectId,
+            sha: pushSha,
+            recordEvent: (event) => getRelayObservability().recordEvent(event),
+          });
         } catch (error) {
           const message = errorMessage(error);
           console.error(

@@ -65,8 +65,11 @@ export type ConsoleDeps = {
   }): Promise<{ id: number }>;
   /** Renders `/debug`. Injected so tests do not need the relay modules. */
   debugPage(): string | Promise<string>;
-  /** Payload behind `/api/state`, kept for the debug page's poller. */
-  stateJson(): unknown;
+  /**
+   * Payload behind `/api/state`, kept for the debug page's poller. Async now
+   * that the events it carries can come from Postgres.
+   */
+  stateJson(): Promise<unknown>;
   runtimeUrl: string;
   /** Canonical origin; the fallback when a request's host is not allowed. */
   publicOrigin: string;
@@ -157,8 +160,8 @@ export function createConsoleHandler(deps: ConsoleDeps) {
       return true;
     }
     if (path === "/api/state" && req.method === "GET") {
-      await withSession(ctx, () => {
-        sendJson(res, 200, deps.stateJson());
+      await withSession(ctx, async () => {
+        sendJson(res, 200, await deps.stateJson());
       });
       return true;
     }
