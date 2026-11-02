@@ -1,8 +1,8 @@
 ---
 title: "guardian 2026-11-02: implement the sweep group-lookup fix that only ever shipped as a spec"
 kind: spec
+mr_iid: 122
 ---
-
 # Guardian review, 2026-11-02
 
 ## Layout check first
