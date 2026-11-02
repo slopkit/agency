@@ -40,7 +40,9 @@ Nothing else. `src/gitlab/client.ts`, `selectEnrollableProjects`, `refreshHooks`
 1. `listGroupProjects` resolves the group first: `GET ${api}/groups/${encodeURIComponent(group)}` with the `PRIVATE-TOKEN` header; on non-200 throw `resolve group ${group}: <status> <body>`. Read `{ id: number }` from the body.
 2. Pages `…/groups/${group.id}/projects?per_page=100&page=${page}&include_subgroups=true`; non-200 keeps today's `list projects: <status> <body>` prefix, so the error text for the failure mode that is *not* this bug is unchanged.
 3. Order preserved: push page rows in order, stop on the first empty page. No short-page break — `cleanup-projects.ts` breaks on `batch.length < 100` too, and copying that here would be a second, silent behavior change.
-4. Export using the injectable style `cleanup-projects.ts` already uses: `listGroupProjects(group, { fetchImpl?, api?, token? } = {})`, defaulting to the module `fetch`/`API`/`TOKEN` and the `PRIVATE-TOKEN` header. Keep a local `FetchImpl` type alias next to `EnrollableProject` rather than moving it into `src/`.
+4. Export with a single options object: `listGroupProjects(group, { fetchImpl?, api?, token? } = {})`, defaulting to the module `fetch`/`API`/`TOKEN`. Do not take a positional `fetchImpl` — `cleanup-projects.ts` threads its injectables as factory *parameters*, and copying that shape here would either append four positional args or force a second overload. One options object, defaults filled by destructuring, no `||` fallbacks: an explicitly passed empty `api` is a caller bug and should not silently become the module value. Keep a local `FetchImpl` type alias next to `EnrollableProject` rather than moving it into `src/`.
+
+   The header stays the string `"PRIVATE-TOKEN"` on both requests. `token` only changes the value, never the header name — the test in case 6 below checks the header, so a typo like `PRIVATE_TOKEN` fails the suite rather than the nightly.
 5. `main` changes only in that `listGroupProjects(GROUP)` still type-checks against the new signature. The `refresh-webhooks group=… projects=<n>/<all> dry-run=…` line, `--dry-run` per-project output, and the refuse-partial check stay byte-identical.
 
 ### Request sequence after the change
@@ -57,22 +59,29 @@ The one request that must never appear is `GET ${API}/groups/slopkit/projects` �
 ## Risks
 
 - **Wrong id read.** GitLab returns the numeric `id` at the top level; reading `path_with_namespace` or `parent_id` would page the wrong group. The test asserts the page URL carries the resolved id, not merely that a resolve happened.
-- **Silent truncation.** A short-page break would drop projects; deliberately not added. Stated so a reviewer does not read the omission as an oversight.
+- **Silent truncation.** A short-page break would drop projects; deliberately not added. Stated so a reviewer does not read the omission as an oversight, and pinned by test case 5 so the omission cannot drift into the code later.
+- **Paging without a bound.** The loop ends only on an empty page, so a GitLab that ignores `page` and returns page 1 forever would loop. That is not today's failure mode and the old code had the same shape — left alone rather than widening this task. If it ever happens, the job hangs in CI rather than lying about the result.
 - **Token scope.** The fix assumes the schedule job's token can read `/groups/:path`. It can: `cleanup-projects.ts` runs on the same runner group with the same `GITLAB_TOKEN` and its `--dry-run` path resolves the group today. If the resolve is also 403/404, the new `resolve group …` error names that reason instead of hiding it behind `list projects:`.
 - **Test-only proof.** The live schedule is the real acceptance and fires once a day. Unit tests are the gate before it; do not claim the fix works from a green unit run alone.
 
 ## Tests (`scripts/reconcile-project-hooks.test.ts`)
 
-Stub `fetchImpl` with a `vi.fn` returning `{ ok, status, json, text }` shapes; assert on requested URLs.
+New `describe("listGroupProjects")`. Stub `fetchImpl` with a `json()` helper and a `calls: string[]`, the shape `cleanup-projects.test.ts` uses; every assertion is against the recorded list of requested URLs, never against the network.
 
-1. Resolve happens once by encoded path and pages carry the numeric id: `["…/groups/slopkit", "…/groups/42/projects?…page=1…", …]`, and no requested URL contains `/groups/slopkit/projects`.
-2. Non-200 resolve rejects with `resolve group slopkit: 500 …`; no project request is made.
-3. Non-200 project page rejects with `list projects: 500 …`.
-4. Paging stops on the empty page: a full first page plus an empty second page gives exactly two project requests and the full page's rows in order.
-5. A custom `api` and `token` are honoured (URL prefix and `PRIVATE-TOKEN` header), so the injection really replaces the module defaults.
+1. **Resolve once, page by id.** `calls` starts `[…/groups/slopkit, …/groups/42/projects?…page=1…]`; the resolve URL appears exactly once and no page URL carries `slopkit`.
+2. **Resolve failure is named.** Non-200 on the resolve rejects with `resolve group slopkit: 500 …` and makes no project request.
+3. **Page failure keeps its prefix.** Non-200 on a project page rejects with `list projects: 500 …`.
+4. **Paging stops on the empty page.** A full (100-row) first page plus an empty second page gives exactly two project requests and that page's rows in order.
+5. **Short page does not truncate.** Same shape with a 2-row first page and an empty second page: still two project requests, both rows returned. This is the assertion a `batch.length < 100` break would fail.
+6. **Injection is real.** With `{ api, token }` passed, URLs use the custom prefix and both requests carry `PRIVATE-TOKEN: <token>`.
+
+In a shared `afterEach`, assert no recorded URL contains `/groups/slopkit/projects`, so a case that reintroduces the old endpoint fails on its own rather than because case 1 happens to check it.
 
 ## Acceptance
 
+- `listGroupProjects` in `scripts/reconcile-project-hooks.ts` requests `/groups/slopkit` once, then pages `/groups/<numeric id>/projects?per_page=100&page=<n>&include_subgroups=true`, and `/groups/slopkit/projects` is never requested.
+- `main` still calls `listGroupProjects(GROUP)` and its output line, `--dry-run` output, and refuse-partial check are unchanged.
+- New `describe("listGroupProjects")` covers all six cases above; existing suites untouched.
 - `npm test`, `npm run lint`, `npm run check:types` pass.
 - The diff changes only `scripts/reconcile-project-hooks.ts` and its test; CI job definitions and `src/ci/refresh-webhooks-job.test.ts` untouched.
 - Next `KIT_RUN_WEBHOOK_REFRESH=1` schedule on `main` exits 0 and logs `refresh-webhooks group=slopkit projects=<n>/<all>` plus one `hook refreshed …` line per project.
