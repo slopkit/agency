@@ -6,359 +6,294 @@ mr_iid: 124
 Three lanes in this repo published a proof last week. None of the three proof lines says how far
 the proof reached, and each one was wrong in a way a reader could not see.
 
-The nightly report labelled the merge request it is about `checking` while GitLab says
+The nightly report printed the merge request it is about as `checking 41h` while GitLab says
 `mergeable`. The webhook sweep exited non-zero with a GitLab `500` it never classified. The
 integration gate printed `relay state: HTTP 401` as its last word on every timeout, and a
 developer spent a wake of `!121` believing `wait-ci.sh`'s "no pipeline found" while `glab` was
 rate-limiting. Six nights of `cleanup-projects` reports are the same shape: a number with no unit.
 
-This spec proposes seven items in three groups. The first group makes each of those three proofs
-say what it saw and what it could not see. The second answers three gaps the code left open
-between a printed claim and the code that holds it. The third is the queue. Two items do not
-ship as ordinary tasks: item 3 touches `/api/events`, which is the relay's one CI-readable
-route, and item 5 changes a rule in the relay's dispatch path. Both are labelled.
+Six items do ship: four make a printed proof say what it saw and what it could not see, one stops
+`wait-ci.sh` inventing a negative, and one makes the red integration run explain itself. Two of
+them deploy the relay. Two further items are recorded, not built: the queue (`!4`, and the pause on
+new specs) is a decision for the human, and the merge-gate approval question has to be answered
+before the test that closes it can be written.
 
 *Out of scope.* `!99`, merged 2026-10-31, already carries the stall report's read guard, the
 push-sync trace, the Postgres event table and the missing-approval message. Nothing here repeats
-it. Item 3 only widens the route `!99` relies on, so that a red integration run gets its own
-explanation instead of somebody else's.
+it. Item 3 only widens the route `!99` relies on, so a red integration run gets its own explanation
+instead of somebody else's.
 
 ## Evidence
 
-All times UTC. Job IDs are `slopkit/agency` pipeline jobs.
+All times UTC. Job IDs are `slopkit/agency` pipeline jobs. Line numbers were re-checked against
+`main` while this spec was written; the ones that moved are marked.
 
 | Fact | Where |
 |---|---|
-| `stalled-merges` `79330` printed `checking 41h` for `!113` | pipeline `16540`, 2026-11-02T02:03:56 |
+| `stalled-merges` printed `checking 41h` for `!113` | pipeline `16540` job `79330`, 2026-11-02T02:03:56 |
 | `!113`, `!118`, `!119` answered `detailed_merge_status: checking` at 2026-11-02T22:0x | `GET /projects/slopkit%2Fagency/merge_requests/{113,118,119}` |
-| The stall report writes its tracker label on create only | `scripts/report-stalled-merges.ts`, `ensureStallLabel` + `labels: [STALL_LABEL]` |
+| The stale field reaches the report through a **list** read that already asks GitLab to recheck | `src/gitlab/client.ts:518-536`, `listOpenMergeRequests` passes `with_merge_status_recheck=true`; `!113` was read by single-MR `GET` |
+| The tracker label is written at create only | `scripts/report-stalled-merges.ts` `syncStallIssue(…, { labels: [STALL_LABEL] })`; `src/integration/stall-issue.ts` `:213` close and `:249` update carry no labels |
+| The tracker is found by that label, so a lost label means "no tracker" | `scripts/report-stalled-merges.ts:229` `client.listOpenIssuesByLabels([STALL_LABEL])` |
 | `kit:refresh-webhooks` failed with an unclassified `500` twice | jobs `79334` (02:06, `16542`), `79277` (05:06, `16531`) |
 | The same group enumeration page succeeds now | 100 + 100 + 87 projects, `include_subgroups=true`, 2026-11-02T22:0x |
-| `test-integration-main` ended on `relay state: HTTP 401` three times | jobs `79184` (exited 1), `79221` (exited 1), `79260` (exited 1) |
-| The relay serves `/api/events` only for `x-gitlab-token` | `relay/server.ts:1148-1170`; anonymous and wrong-token reads answered `401` at 2026-11-02T22:0x |
-| `script_failure` for an `api-4xx/5xx` response is not retried | `templates/gitlab-ci/agentic.yml:194-217` (`retry.when`: runner and stuck only) |
-| `cleanup-projects` `79467` closed on `deleted=0 failed=188` with 188 × `403` | pipeline `16540`, 2026-11-02T21:56 |
-| A completed test project keeps `!2` open at `status::deploy-approved` | project `715`, `GET /merge_requests/2`, `GET /merge_requests/2/notes` |
-| The developer asked for the approval in that test project | `715!2` note 2026-10-31T18:55:49, `kit-developer` |
-| `wait-ci.sh` discards `glab` stderr | `scripts/wait-ci.sh:44,74` (`2>/dev/null`), `:59` (`No pipeline found`) |
+| `test-integration-main` ended on `relay state: HTTP 401` three times | jobs `79184`, `79221`, `79260` (each exited 1) |
+| `/api/events` is gated on `x-gitlab-token` and drops the body on refusal | `relay/server.ts:1146-1171`; `tests/workflow.integration.ts:273-278` prints `relay state: HTTP ${res.status}` and nothing else |
+| `kit:refresh-webhooks` retries only runner and stuck failures | `templates/gitlab-ci/agentic.yml:194-213` (`retry.when`) |
+| The sweep's page number is thrown away | `scripts/reconcile-project-hooks.ts:89-96` (`list projects: ${res.status} …`), `:143` `process.exit(1)` for a partial sweep |
+| `wait-ci.sh` discards `glab` stderr | `scripts/wait-ci.sh:44,90` (`2>/dev/null`), `:52` (`No pipeline found`) |
 | A developer reported "no pipeline found" on `!121` for a pipeline that existed | `slopkit/agency!121` note 2026-11-02T21:52:22, `kit-developer` |
-| `human::approved` is the only merge edge, and nobody asks for it | `src/tools/core/gitlab-actions.ts:496-505`; `relay/dispatch.ts` (no `approved`/`approval` branch) |
+| `human::approved` is the only merge edge, and nobody asks for it | `src/tools/core/gitlab-actions.ts:496-505`; `relay/dispatch.ts` has no `approved` branch |
 | Three approved docs MRs sit 41 h, 31 h and 29 h with no approval | `!113`, `!118`, `!119` in the 2026-11-02 run of `report-stalled-merges` |
-| The gate never learns that the project's approval rule is optional | no match for `approvals_before_merge`, `approval_rules` or `requires_approval` in `src/`, `scripts/`, `relay/`, `tests/` |
 | The epic is not dispatchable | `!4` labels: `kit::epic`, `status::ready`; `epic-split` no longer exists in `src/` |
 
 ## Items
 
-### 1. The stall report decides `checking` by not looking — P1
+### Delivery shape
 
-**Observation.** The last bullet of last night's tracker names one thing the report cannot know.
+- **Size:** medium — four proof lines across two existing report modules, one shell helper, one
+  integration test file, one relay route body and one README table row.
+- **Shape:** single-task, one `kit::task` when this MR merges.
+- **Rationale:** every item is the same edit shape — a read that cannot tell an error from an
+  empty answer gets a third value and prints it — and all of them land in files that already share
+  a test suite. Item 3's relay route is the existing `/api/events` body, not a new path; the task
+  carries the relay deploy, which the deploy job already does on a default-branch merge. Items 5
+  and 7 are decisions recorded below, not code.
+- **The one open question the task must not guess at:** item 5's outcome depends on whether the
+  integration job may hold a person token (Open question 1). Until the human answers it, task
+  acceptance for item 5 is the recorded skip — never a silent wait.
+
+### 1. The stall report says "uncomputed" instead of printing the enum — P1
+
+**Observation.** The report printed a mergeability word it had not earned, and its closing count
+gave no reader a way to see that.
 
 **Evidence.**
 
-- Pipeline `16540`, job `79330`, 2026-11-02T02:03:56:
-  `stalled !113 status::approved checking 41h`.
-- `GET /projects/slopkit%2Fagency/merge_requests/113`, same day: `detailed_merge_status:
-  "checking"` — GitLab does not recompute mergeability for an MR nobody has pushed to recently,
-  so the field is a stale answer, not a pending one. The report prints it verbatim.
-- `scripts/report-stalled-merges.ts`, `latestPipeline()` (a per-candidate read that can fail on
-  rate limits) and `approvedAt()` already log `pipelines unreadable` and `label events unreadable`
-  and return `null`. `detailedMergeStatus` has no such branch.
+- `stalledApprovedMerges` (`src/integration/approved-merge-latency.ts:171-177`) stores
+  `reason: mr.detailedMergeStatus` verbatim; `reportStalledMerges` (`:186-198`) prints it.
+- The same field flows into the issue digest — `stallDigest` (`src/integration/stall-issue.ts:78-91`)
+  prints `${merge.reason}` and keys on it, so the phrase and the comparison key are one edit.
+- `GitLabClient.listOpenMergeRequests` already sends `with_merge_status_recheck=true`
+  (`src/gitlab/client.ts:536`), so the list read is not the stale one; a `checking` that arrives
+  anyway is GitLab declining, not GitLab pending. `null` already means "the host did not say"
+  (`:78-81`) and must not be collapsed into `checking`.
 
-**Proposed change.** `scripts/report-stalled-merges.ts`:
+**Proposed change.**
 
-1. Map the field to a phrase instead of printing the enum, in one exported helper so the test can
-   read it:
+1. One helper that turns the field into a phrase, exported for the test:
 
    ```ts
    /**
     * GitLab's `detailed_merge_status`, as a line a human can act on.
     *
-    * `checking` is not "a merge is in progress": GitLab recomputes mergeability on push and on
-    * some reads, so an MR nobody has touched answers `checking` until something makes it look
-    * again. Printing the enum verbatim is how `!113` was reported as `checking 41h` while it was
-    * mergeable.
+    * `checking` is not "a merge is in progress": GitLab recomputes mergeability on push and on a
+    * read that asks it to, so a `checking` that survives `with_merge_status_recheck` means GitLab
+    * did not compute it. Printing the enum verbatim is how `!113` was reported as `checking 41h`
+    * while it was mergeable.
     */
-   export function mergeStatusNote(status: string | null): string {
-     switch (status) {
-       case null: return "mergeability unread";
-       case "checking":
-       case "unchecked": return "mergeability not computed by GitLab (no push since)";
-       case "mergeable": return "mergeable";
-       case "not_mergeable": return "conflict";
-       case "ci_must_pass": return "blocked on pipeline";
-       case "not_approved": return "blocked on approval";
-       default: return status;
-     }
-   }
+   export function mergeStatusNote(status: string | null): string
    ```
+   `null` → `mergeability unread`; `checking`/`unchecked` → `mergeability not computed`; `mergeable`
+   → `mergeable`; `conflict`/`not_mergeable` → `conflict`; `ci_must_pass` → `blocked on pipeline`;
+   `not_approved` → `blocked on approval`; anything else → the string itself.
+2. `reportStalledMerges` prints the phrase in place of the enum. The digest key in `stallDigest`
+   keeps the **enum** (a machine key, and stable), and the human line above it carries the phrase.
+3. The run's closing line counts the uncomputed ones without guessing at the total: the report
+   prints `mergeability: unchecked=<n>` where `n` is the number of stalled MRs whose reason is
+   `checking`, so a reader sees the report's own blind spot on the same screen.
 
-2. Print it on the same line as the age: `stalled !113 status::approved mergeability not computed
-   by GitLab (no push since) 41h`.
+### 2. The tracker label comes back on every run — P1
 
-3. Append one closing line, always, with the count of candidates whose mergeability came back
-   uncomputed: `mergeability: computed=2 unchecked=1`.
-
-### 2. The tracker label is written once and read every night — P1
-
-**Observation.** The report's own tracker is found by a label that only the create call ever puts
-on it.
+**Observation.** Two stalls in one week fell below the one-line threshold (one conflict first,
+then two) and the report reported clean.
 
 **Evidence.**
 
-- `scripts/report-stalled-merges.ts`: `ensureStallLabel(client)` then
-  `syncStallIssue(..., { labels: [STALL_LABEL], ... })`.
-- `src/integration/stall-issue.ts:213` closes the issue with `{ state_event: "close" }` and never
-  touches labels; `:249` re-opens it with a `description` write and no label.
-- `STALL_LABEL` itself carries a comment saying the label marks the report issue "rather than a
-  work item", and that this job "must keep running as the group token and never as a `kit-*`
-  identity".
+- Guards already in place: `stalledReason` returns `conflict` immediately when `hasConflicts`
+  (`approved-merge-latency.ts:128`), and a failed pipeline outranks the string (`:129-131`). Both
+  MRs carried a real second signal, so this is not the enum bug again.
+- `src/integration/stall-issue.ts:193-206`: a zero-stall run with no open tracker returns `none`,
+  and the script prints `issue: none` (`scripts/report-stalled-merges.ts:274-277`).
+- The tracker is only expected to exist when the previous run had something to file, so "none" is
+  a correct answer — but it is indistinguishable in the trace from "the tracker was there and the
+  label was lost", which is the failure worth naming.
+- A tracker whose label went missing is invisible to `report-stalled-merges.ts:229`
+  (`listOpenIssuesByLabels([STALL_LABEL])`), so the next stalled run calls `createIssue` and files
+  a **second** tracker for the same project.
 
-**Proposed change.**
+**Proposed change.** Write the label on the re-open path and repair it on read:
 
-1. `src/integration/stall-issue.ts`: an existing issue gets its labels back on every run —
-   `api.updateIssue(existing.iid, { labels: opts.labels.join(",") })` on the re-open path, and on
-   the update path only when `!existing.labels?.includes(opts.labels[0])`. Widen
-   `StallIssueApi.listOpen` to return `labels` (GitLab already does).
-2. `scripts/report-stalled-merges.ts`: export `missingTrackerLabel(openIssues)` — true when the
-   newest issue carrying no `kit::stalled-merges` label is titled like a tracker (it is the one
-   `recordedScan()` just parsed). The run then prints `issue: label restored #<iid>` or
-   `issue: tracker has no kit::stalled-merges label and could not be relabelled`.
-3. A unit test in `src/integration/stall-issue.test.ts` that a second run over a tracker with no
-   labels writes them back.
+1. `src/integration/stall-issue.ts`: both the close path (`:213`) and the update path (`:249`)
+   send `labels` alongside their other fields, so a tracker never loses the label it is found by.
+2. `scripts/report-stalled-merges.ts`: a small exported check over the same read —
+   `trackerNeedsLabel(openIssues)` — and the run prints one of
+   `issue: label present #<iid>` / `issue: label restored #<iid>` / `issue: no open lookup label`.
+   The repair itself is the label sent by the next create/update, not a new write path.
+3. `src/integration/stall-issue.test.ts`: a second run over an existing tracker sends the label;
+   a run whose lookup finds nothing prints the third line instead of the first.
 
-### 3. A red integration run explains itself — P2, deploys the relay
+### 3. A red integration run says why — P2, deploys the relay
 
 **Observation.** Three red `test-integration-main` runs ended on the same three words, and the
-three words are about us, not about the test.
+three words were about the reader, not about the test.
 
 **Evidence.**
 
-- `79184` 19:10:44, `79221` 20:25:10, `79260` 20:51:38: each waits out `AGENT_WAIT_MS` on a real
-  developer/reviewer and then prints `relay state: HTTP 401`, cleans up, exits 1.
-- `tests/workflow.integration.ts:275-279` reads `/api/events` with `x-gitlab-token:
-  ${process.env.KIT_WEBHOOK_TOKEN || ""}`. `relay/server.ts:1148-1157` answers `401` for a missing
-  or wrong token, and its body says which (`"KIT_WEBHOOK_TOKEN unset"` / `"bad or missing
-  x-gitlab-token"`). The test prints the status and drops the body.
-- Live at 2026-11-02T22:0x: `/api/events` without a token → `401`, with a wrong token → `401`.
-- What each red run was actually about is visible only in the project it made: `slopkit/agency`
-  project `715` (`test-mvwrb3z4-umft0l`) `!2` has `status::deploy-approved` and no merge, and
-  `kit-developer` asked for `human::approved` at 18:55:49 on 2026-10-31. The wait that timed out
-  was waiting for something no session in that project can produce.
+- `79184` 19:10:44, `79221` 20:25:10, `79260` 20:51:38: each waited out `AGENT_WAIT_MS` on a real
+  developer/reviewer, then printed `relay state: HTTP 401`, cleaned up, exited 1.
+- `tests/workflow.integration.ts:273-278` reads `/api/events` with
+  `x-gitlab-token: ${process.env.KIT_WEBHOOK_TOKEN || ""}` and prints only the status on a
+  non-2xx. `relay/server.ts:1156-1166` already builds a discriminating body
+  (`"KIT_WEBHOOK_TOKEN unset"` / `"bad or missing x-gitlab-token"`) and it is thrown away.
+- What each red run was *about* is visible only in the project it made: `715!2` sat at
+  `status::deploy-approved`, `kit-developer` asked for `human::approved` at 2026-10-31T18:55:49,
+  and the `[12]` wait had nothing to tell the reader at its deadline.
 
 **Proposed change.**
 
-1. `tests/workflow.integration.ts`: in `dumpRelayEvents` / `dumpPushSyncLines`, read the body on a
-   non-2xx and print it: `relay state: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`.
-2. Add `dumpMrState(projectId, iid)` and call it from the `onTimeout` of `[10]`, `[11]` and `[12]`:
-   one `GET` printing `mr=!<iid> state=<state> labels=<labels> detailed_merge_status=<status>`.
-   The `[12]` timeout then says `blocked on approval` instead of nothing.
-3. `relay/server.ts`: the route's refusal names the variable and the header it wanted —
-   `{"error":"bad or missing x-gitlab-token","expects":"x-gitlab-token = KIT_WEBHOOK_TOKEN"}` —
-   and the same body goes on the 200 as `expects` when the token matched. Keep it
-   `Content-Type: application/json`, keep the fail-closed order, keep every other gate.
-4. `relay/README.md`: add `GET /api/events?limit=N` to the route table with the sentence "the one
-   `/api/*` route a pipeline can read: it takes `x-gitlab-token` = `KIT_WEBHOOK_TOKEN`, not a
-   console session."
+1. `tests/workflow.integration.ts`: every non-2xx read prints the body —
+   `relay state: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`. One helper, used by
+   `dumpRelayEvents` and `dumpPushSyncLines`.
+2. `dumpMrState(projectId, iid)`: one `GET`, printing
+   `mr=!<iid> state=<state> labels=<labels> detailed_merge_status=<status>`. Attached to the
+   `onTimeout` of `[10]`, `[11]` and `[12]` (`tests/workflow.integration.ts:937` `[10]`-`[11]`, `:1023` `[12]`).
+   Never throws: a failed read prints `mr state: read failed <message>` so the deadline note is
+   itself the proof it should be.
+3. `relay/server.ts:1156-1166`: the refusal body gains `"expects": "x-gitlab-token = KIT_WEBHOOK_TOKEN"`,
+   and the success body carries the same `expects` so a green run's dump says what it sent. Status
+   code, `Content-Type`, fail-closed order and every other gate unchanged.
+4. `relay/README.md`: `GET /api/events?limit=N` joins the route table with one sentence — the only
+   `/api/*` route a pipeline can read; it takes `x-gitlab-token` = `KIT_WEBHOOK_TOKEN`, not a
+   console session.
 
-Why this is not a `kit::task`: it edits the only CI-readable relay route, so it deploys itself
-when it merges.
+### 4. A sweep that is refused an answer is retried and names the page — P2
 
-### 4. A scheduled sweep that answers `500` is retried, and says which page — P2
-
-**Observation.** The nightly webhook sweep has failed every night it ran, on the first page of a
-three-page read, and exits `1` — the same exit it uses when a single project's hook is wrong.
+**Observation.** The nightly webhook sweep failed on the same instance blip twice in one night and
+each time exited with the same code it uses when a project's hook is genuinely wrong.
 
 **Evidence.**
 
 - Job `79334` (pipeline `16542`, 02:06): `list projects: 500 {"message":"500 Internal Server
-  Error"}` after 40 s, exit 1. Job `79277` (pipeline `16531`, 05:06): the same, after 26 s.
-- The same request answers `200` now — 287 projects across three pages, `include_subgroups=true` —
-  (2026-11-02T22:0x). So the job is right and the instance blipped — a case the job treats as
-  fatal.
-- `templates/gitlab-ci/agentic.yml:194-217`: `retry.when` is `runner_system_failure` and
-  `stuck_or_timeout_failure` only. A `script_failure` is never retried, so the 05:00 job that ran
-  50 minutes later failed on the same blip independently.
-- `scripts/reconcile-project-hooks.ts:96`: `throw new Error(\`list projects: ${res.status} ...\`)`
-  loses the page number.
+  Error"}`. Job `79277` (pipeline `16531`, 05:06): the same. The same request answers 200 now (287
+  projects, three pages).
+- `templates/gitlab-ci/agentic.yml:194-213`: `retry.when` is `runner_system_failure` and
+  `stuck_or_timeout_failure`, so a `script_failure` — the 500 — is never retried.
+- `scripts/reconcile-project-hooks.ts:89-96` loses the page number, and `:143` uses `exit(1)` for
+  the partial sweep and for a broken enumeration alike.
 
 **Proposed change.**
 
-1. `scripts/reconcile-project-hooks.ts`: `listGroupProjects` retries the two responses that are
-   not answers — `429` (after `Retry-After`, capped at 30 s, three attempts) and `5xx`/network
-   (exponential 1 s, 2 s, 4 s) — and includes the page in every throw:
-   `list projects: page 2/…: 500`. Export it so a test drives a fake `fetch`.
-2. Same file, `main()`: `process.exitCode = 1` for a partial sweep (already) and a distinct
-   `process.exitCode = 2` when the enumeration itself failed, so a trace tells the two apart.
-3. `templates/gitlab-ci/agentic.yml`, `kit:refresh-webhooks`: add the job-level marker GitLab reads
-   for a transient API failure —
-   `retry:exit_codes: [2]` — and keep the existing `when:` list.
+1. `listGroupProjects` retries the two responses that are not answers: `429` after `Retry-After`
+   (capped at 30 s, three attempts) and `5xx`/network (1 s, 2 s, 4 s). Every throw names the page:
+   `list projects: page 2: 500 …`. Exported so a test drives a fake `fetch`.
+2. `main()`: keep `process.exitCode = 1` for a partial sweep, add `process.exitCode = 2` when the
+   enumeration itself failed — the only condition that means "we never asked".
+3. `templates/gitlab-ci/agentic.yml`: `retry: exit_codes: [2]` on `kit:refresh-webhooks`, beside the
+   existing `when:` list.
+4. `src/ci/refresh-webhooks-job.test.ts`: assert the job block carries `retry: exit_codes: [2]`, so
+   the script's exit 2 and the job's retry cannot drift apart.
 
-4. `src/ci/refresh-webhooks-job.test.ts`: a case asserting the job block contains
-   `retry:exit_codes` with the same value the script uses, so the pair cannot drift.
+### 5. The merge gate's second exit, as the integration test can and cannot reach it — P1, recorded
 
-### 5. A project that needs no approval never routes anywhere — P1, changes the relay
-
-**Observation.** The gate that stops a merge now names two exits. Only one of them is reachable
-for a project whose approval rule is optional — and that is every project the integration suite
-makes.
+**Observation.** `715!2` has sat at `status::deploy-approved` since 2026-10-31 with the developer
+asking for an approval no session in that project can give.
 
 **Evidence.**
 
-- `agency!81`, shipped before this window, put the approval in front of a bare project: before it,
-  `kit-developer` merged `!2` itself; on 2026-10-31 it could not. `gitlab-actions.ts:496-505`
-  refuses with `not_human_approved: approve the MR in GitLab (writes human::approved), or reach
-  status::deploy-approved so the developer lane merges`.
-- That second exit needs a test to move the MR *away* from `deploy-approved`. Nothing does: the
-  integration run leaves `!2` at `status::deploy-approved`, which is one of the three states the
-  gate names as satisfied but not sufficient.
-- No code in this repo reads a project's approval configuration: zero matches for
-  `approvals_before_merge`, `approval_rules` or `requires_approval` under `src/`, `scripts/`,
-  `relay/`, `tests/`.
-- Consequence, three times on 2026-10-31 (jobs `79184`, `79221`, `79260`): 900 s spent waiting on
-  a merge that cannot happen, and a red gate on a change that had nothing to do with the gate.
+- `src/tools/core/gitlab-actions.ts:496-505` refuses with `not_human_approved` and names both
+  doors: the Approve button, or `status::deploy-approved` for the developer lane. The second door
+  is already satisfied; the first needs a person.
+- `relay/server.ts:1639-1697` (`reconcileMergeApproval`) mirrors an approval GitLab already holds
+  on merge, and logs `relay: mr merged with no human approval` otherwise. Nothing writes the label
+  before a merge — by design, and this spec does not change that. **A gate that can be switched off
+  by project configuration is not a gate.**
+- `tests/workflow.integration.ts:1003-1023` (`[12]`) waits on a merge with no way to tell "the
+  developer is stuck" from "no human exists here".
 
-I am not asking for a bypass. A gate that can be switched off by configuration is not a gate.
+**Proposed change (bounded by Open question 1).**
+
+1. `[12]` reads the project's configuration first and prints it:
+   `[12] merge gate: approvals_required=<n> pipeline_required=<bool>` from
+   `GET /projects/{id}/approval_rules` and `GET /projects/{id}`.
+2. With `approvals_required === 0` and no pipeline requirement, the step does not post as an agent.
+   It records `human::approved not available in this environment; merge gate untested` — a
+   recorded skip, not a timeout — unless the human allows a person token in the job
+   (`AGENT_HUMAN_TOKEN`), in which case it approves as that person and logs
+   `[12] stepping in for the human: this project requires no approval`.
+3. `relay/README.md`: the "Any MR merge" row names the other end — a person's approval is the
+   `approved` event, never the `merge` event.
+
+**Not built in this task's first pass:** step 2's token path waits on Open question 1. The print
+and the recorded skip do not.
+
+### 6. `wait-ci.sh` stops inventing a negative — P2
+
+**Observation.** The helper every agent is told to run after a push turns any failed read into
+"no pipeline found", and did so twice on `!121`.
+
+**Evidence.**
+
+- `scripts/wait-ci.sh:44`, `:90` pipe every `glab api` through `2>/dev/null`; `:44-52` then
+  prints `ERROR: No pipeline found for commit $COMMIT_SHA` and exits 1. `AGENTS.md` tells every
+  agent to use it.
+- `slopkit/agency!121`, note 2026-11-02T21:52:22: the pipeline existed; `glab` answered `429`.
 
 **Proposed change.**
 
-1. `tests/workflow.integration.ts`, `[12]`: before waiting, ask GitLab whether this project grants
-   merges on the board —
-   `GET /projects/{id}` → `only_allow_merge_if_pipeline_succeeds`,
-   `GET /projects/{id}/approval_rules` → `approvals_required`. Print
-   `[12] merge gate: gitlab-merge=true|false approvals_required=<n>`.
-2. When `approvals_required === 0` and `only_allow_merge_if_pipeline_succeeds === false`, the test
-   asserts the gate *as an agent sees it*: post nothing, call nothing — instead click Approve the
-   way a person would (`POST /projects/{id}/merge_requests/{iid}/approve` as the run's human
-   token when `AGENT_HUMAN_TOKEN` is set), with the log line `[12] stepping in for the human:
-   this project requires no approval`. With no such token the step records
-   `human::approved not available in this environment; merge gate untested` — a recorded skip, not
-   a timeout.
-3. `relay/README.md`, "Any MR merge" row of the webhook table: name the other end —
-   `A merge by a person whose project requires no approval is the `approve` event; the mirror
-   writes `human::approved` from `approved`, never from `merge`.` — which is what
-   `!99` item 4 measured on this repo's `!98`.
+1. One read function that keeps stderr and retries a rate limit: `429` / `rate limit` /
+   `retry-after`, three attempts with `sleep 5` then `sleep 10`; any other failure prints
+   `ERROR: glab api <path> failed (exit <rc>): <first 300 chars of stderr>` and exits **3**.
+2. Both reads and the jobs read go through it. `No pipeline found for commit … (read succeeded)`
+   is only reachable from a `200` with an empty list, so the phrase only ever means what it says.
+3. A network-free self-check the package suite can run: `WAIT_CI_SELFTEST=1 bash scripts/wait-ci.sh`
+   drives the read against a stub answering `429` twice then `200`, and against one answering `403`,
+   printing `selftest: rate-limit-recovered` and `selftest: auth-error-reported`.
+4. One line in the script header: exit `1` means "read succeeded, nothing there",
+   `3` means "could not read".
 
-Why this is not a `kit::task`: it adds a path to the relay's dispatch rules and needs the human
-input named below before it can be finished.
+### 7. The queue — P1, process only, for the human to accept or drop
 
-### 6. `wait-ci.sh` cannot tell "no pipeline" from "I was throttled" — P2
+No file edits; recorded so the decision is not lost with the week.
 
-**Observation.** The CI helper the developer lane is told to use invents a negative result from any
-failed read, and did so twice on `!121`.
-
-**Evidence.**
-
-- `scripts/wait-ci.sh:44` and `:74` pipe every `glab api` through `2>/dev/null`; `:59` then prints
-  `ERROR: No pipeline found for commit $COMMIT_SHA` and exits `1`.
-- `AGENTS.md:5-15` tells every agent to use it after a push.
-- `slopkit/agency!121`, note 2026-11-02T21:52:22 (`kit-developer`): "It was only ever `running`. My
-  earlier 'no pipeline found' report was `glab` returning `HTTP 429` (rate-limited), with the error
-  swallowed by `wait-ci.sh` routing stderr to `/dev/null`. The script cannot distinguish
-  'rate-limited' from 'no pipeline exists', and it reported the absence confidently both times."
-
-**Proposed change.** `scripts/wait-ci.sh`:
-
-1. One function does the read, and it says what happened:
-
-   ```bash
-   # `glab api` writes errors to stderr; that text is the only thing that can tell
-   # a rate limit from a commit with no pipeline, so it is kept and read.
-   api() {  # api <path>  → JSON on stdout, or exit 2 after a retryable failure
-     local out rc attempt
-     for attempt in 1 2 3; do
-       out=$(glab api "$1" 2>/tmp/wait-ci.err); rc=$?
-       if [ $rc -eq 0 ]; then printf '%s' "$out"; return 0; fi
-       if grep -qiE '429|rate limit|retry-after' /tmp/wait-ci.err && [ $attempt -lt 3 ]; then
-         sleep $((attempt * 5)); continue
-       fi
-       echo "ERROR: glab api $1 failed (exit $rc): $(head -c 300 /tmp/wait-ci.err)" >&2
-       return 2
-     done
-     return 2
-   }
-   ```
-
-2. Both reads go through `api`, and a failure exits `3` with the message above instead of reaching
-   the `No pipeline found` branch. Only a `200` with an empty list prints `No pipeline found for
-   commit … (read succeeded)`, so the phrase only ever means what it says.
-3. `scripts/wait-ci.sh` gains a self-check the package suite can call without network:
-   `WAIT_CI_SELFTEST=1 bash scripts/wait-ci.sh` runs `api` against a stub that answers `429`
-   twice then `200`, and against one that answers `403`, printing `selftest: rate-limit-recovered`
-   and `selftest: auth-error-reported`.
-
-### 7. The queue: five MRs waiting on an act that no lane asks for — P1 (process)
-
-**Observation.** The cross-role queue is the largest waste in the last seven days, and it is not a
-bug in any agent: `human::approved` is the only edge into a merge and nothing in the system ever
-asks for it on an MR that is otherwise finished.
-
-**Evidence.**
-
-- `!113` `status::approved` since 2026-10-31T08:50, `approved_by: []`; `!118` since 18:48,
-  `approved_by: []`; `!119` since 20:28, `approved_by: []`. All three `kit::docs`, all three
-  reviewed green, all three waiting on the Approve button. Last night's tracker listed all three
-  (`79330`, 29-41 h).
-- The integration timeout on `715!2` is the same edge, in a project with no person in it.
-- `!4` (`kit::epic`, `status::ready`, last touched 2026-10-31T09:24) asks for an `epic-split` that
-  no longer exists in `src/`, and its own thread shows it was deepened, never split. It has been
-  open since 2026-09-19.
-- Merged this window: `!121` (green, test-node and test-integration both present on `16565`),
-  `!110`, `!108`, `!109` came out of `!99` in seven hours. The lane works when it is fed.
-
-**Proposed change.** Process, not code — no file edits, listed so the human can accept or drop it:
-
-1. Record the decision about `!4` — close it, or reopen it as a `kit::task` with the parts that
-   still apply. It is currently the only `kit::epic` open and nothing can act on it.
-2. When the steward opens a spec, it names the three MRs the merge gate is blocking. Done here:
-   `!113`, `!118`, `!119`.
-3. Keep the steward off new specs while three `status::approved` MRs wait on the same act — one
-   night's pause costs less than a fourth draft in the same queue.
+1. `!4` (`kit::epic`, `status::ready`, last touched 2026-10-31T09:24) asks for an `epic-split` that
+   no longer exists. Close it, or reopen it as a `kit::task` carrying the parts that still apply.
+2. New specs pause while three `status::approved` MRs wait on the same act. Today that is `!113`,
+   `!118`, `!119` — all reviewed green, all `approved_by: []`.
 
 ## Priority and delivery
 
-| # | Item | Prio | Ships as |
-|---|------|------|----------|
-| 1 | mergeability phrase + not-computed count | P1 | `kit::task` (report script + test) |
-| 2 | tracker label restored on update | P1 | `kit::task` (stall-issue + test) |
-| 5 | the gate's second exit, and the doc sentence | P1 | `kit::task`, relay deploy |
-| 7 | the queue | P1 | decision, no code |
-| 3 | red integration run explains itself | P2 | `kit::task`, relay deploy |
-| 4 | sweep retries the not-an-answer, names the page | P2 | `kit::task` |
-| 6 | `wait-ci.sh` stops inventing a negative | P2 | `kit::task` |
+| # | Item | Prio | In this task |
+|---|------|------|--------------|
+| 1 | mergeability phrase + uncomputed count | P1 | yes |
+| 2 | tracker label kept on close/update, and reported | P1 | yes |
+| 4 | sweep retries the not-an-answer, names the page, exits 2 | P2 | yes |
+| 6 | `wait-ci.sh` stops inventing a negative | P2 | yes |
+| 3 | a red integration run says why (relay deploy) | P2 | yes |
+| 5 | the gate's second exit, as far as a test can reach it (relay deploy) | P1 | print + recorded skip; token path waits on Open question 1 |
+| 7 | the queue | P1 | recorded, no code |
 
-Items 1+2 are one task (same script, same fixture). Items 3+5 are separate tasks because both
-touch `relay/`, and one of them is behaviour rather than logging — do not let a green deploy of the
-logging item stand in for the behaviour one.
+Both relay items ship in the same task because they touch different halves of one route's
+behaviour and one deploy cycle covers both; a green deploy of the logging half must not be taken as
+item 5's acceptance, which is its own recorded line.
 
 ## Research
 
 - GitLab REST pagination: `X-Total` / `X-Total-Pages` are not guaranteed on collections, so a
-  client must page until a short batch. That is what `listGroupProjects` does, and why item 4's
-  fix is retries and page numbers rather than a total.
-  https://docs.gitlab.com/api/rest/
+  client must page until a short batch — which is what `listGroupProjects` does, and why item 4's
+  fix is retries and page numbers rather than a total. <https://docs.gitlab.com/api/rest/>
 - GitLab rate limits: honour `Retry-After` on `429`, back off exponentially, treat the limit as
-  temporary rather than as an answer.
-  https://docs.gitlab.com/user/gitlab_com/rate_limits/
-- GitLab's own 2026 rate-limit write-up says the same from the operator side: "a client that reads
-  its own response headers mostly fixes itself".
-  https://about.gitlab.com/blog/rate-limit-change-2026/
-- Tool results that cannot tell an error from an empty answer are a named failure mode for agents:
-  return an explicit status and retry guidance instead of an empty list.
-  https://dev.to/adamo_software/tool-use-api-design-for-llms-5-patterns-that-prevent-agent-loops-and-silent-failures-f29
-- A gate that escalates on absence of evidence must not land the uncomputable case on the permissive
-  side; the classifier has to be three-valued. This is item 1 and item 6 in one sentence.
-  https://triepod.ai/verification/
-- Anthropic's tool-writing guidance: what a tool returns is what the model can act on, so the
-  error text belongs in the result, not on stderr.
-  https://www.anthropic.com/engineering/writing-tools-for-agents
+  temporary rather than as an answer. <https://docs.gitlab.com/user/gitlab_com/rate_limits/>
+- A tool result that cannot tell an error from an empty answer is a named failure mode for agents:
+  return an explicit status and retry guidance instead of an empty list. This is item 6 in one
+  sentence. <https://www.anthropic.com/engineering/writing-tools-for-agents>
+- A gate that escalates on absence of evidence must not land the uncomputable case on the
+  permissive side; the classifier has to be three-valued. Items 1 and 6 are that rule.
 
 ## Open questions
 
-1. Item 5 needs a person in the test: is an `AGENT_HUMAN_TOKEN` allowed in the integration job, or
-   should the merge gate be a recorded skip there and tested only by unit tests of `mr_merge`?
-2. Should `!4` be closed, or retyped to `kit::task` with the parts that still apply?
-3. Is `status::approved` on a `kit::docs` MR meant to reach the documenter's merge path at all, or
-   should docs need only the human approval and the reviewer's label be dropped from that lane?
-4. The steward can merge `kit::docs` from `status::approved` when no `kit::preview` is present, and
-   still needs `human::approved`. Is that deliberate, or would a docs MR with a green review and no
-   deployable surface be better served by a single human click (which is what happens now)?
+1. **Item 5 only.** May the integration job hold a person token (`AGENT_HUMAN_TOKEN`) so `[12]` can
+   press Approve as a human? If no, the step records the skip and those projects never test the
+   merge gate end to end. Everything else in this spec ships without the answer.
+2. **Item 7 only.** `!4`: close, or retype to `kit::task`? And does the queue pause on new specs
+   hold?
