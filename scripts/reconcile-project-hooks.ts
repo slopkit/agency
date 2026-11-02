@@ -29,6 +29,11 @@ export type EnrollableProject = {
   archived?: boolean;
 };
 
+type FetchImpl = (
+  input: string,
+  init?: { headers: Record<string, string> },
+) => Promise<Response>;
+
 /**
  * The projects a daily refresh should touch.
  *
@@ -84,13 +89,39 @@ export async function refreshHooks(
   return { updated, failed };
 }
 
-async function listGroupProjects(group: string): Promise<EnrollableProject[]> {
+/**
+ * Every project in the group, subgroups included.
+ *
+ * The group is resolved to its numeric id first: `GET /groups/:path/projects`
+ * answers 500 on this instance, while `/groups/:id/projects` is the call
+ * `cleanup-projects.ts` already makes successfully.
+ */
+export async function listGroupProjects(
+  group: string,
+  {
+    fetchImpl = fetch,
+    api = API,
+    token = TOKEN,
+  }: { fetchImpl?: FetchImpl; api?: string; token?: string } = {},
+): Promise<EnrollableProject[]> {
+  const headers = { "PRIVATE-TOKEN": token };
+  const groupRes = await fetchImpl(
+    `${api}/groups/${encodeURIComponent(group)}`,
+    { headers },
+  );
+  if (!groupRes.ok) {
+    throw new Error(
+      `resolve group ${group}: ${groupRes.status} ${await groupRes.text()}`,
+    );
+  }
+  const { id } = await groupRes.json() as { id: number };
+
   const projects: EnrollableProject[] = [];
   for (let page = 1; ; page++) {
-    const res = await fetch(
-      `${API}/groups/${encodeURIComponent(group)}/projects` +
+    const res = await fetchImpl(
+      `${api}/groups/${id}/projects` +
         `?per_page=100&page=${page}&include_subgroups=true`,
-      { headers: { "PRIVATE-TOKEN": TOKEN } },
+      { headers },
     );
     if (!res.ok) {
       throw new Error(`list projects: ${res.status} ${await res.text()}`);
