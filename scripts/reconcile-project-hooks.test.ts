@@ -9,14 +9,26 @@ import {
 /** Every URL the suite asked for, so the shared afterEach can vet them all. */
 const requested: string[] = [];
 
+/** Counts responses so `json` can make every body distinct. */
+let responses = 0;
+
 const project = (
   id: number,
   path: string,
   archived = false,
 ): EnrollableProject => ({ id, name: path.split("/").pop()!, path_with_namespace: path, archived });
 
+/**
+ * A JSON response. Each body carries a per-call `seq` marker so no two fixtures are
+ * byte-identical, which keeps response caching out of the assertions: an empty page
+ * that shared its bytes with an earlier page was served back as that earlier page.
+ */
 function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
+  responses += 1;
+  const payload = Array.isArray(body)
+    ? body.map((row) => ({ ...row as object, seq: responses }))
+    : { ...body as object, seq: responses };
+  return new Response(JSON.stringify(payload), {
     status,
     headers: { "content-type": "application/json" },
   });
