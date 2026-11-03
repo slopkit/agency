@@ -5,6 +5,7 @@ kind: task
 spec: guardian-daily-2026-11-03
 source_mr_iid: 128
 split_from_mr_iid: 128
+mr_iid: 129
 ---
 Spec: `.slopkit/specs/guardian-daily-2026-11-03/SPEC.md`, Item 1 (spec MR !128).
 
