@@ -245,6 +245,35 @@ Delivery: **one `kit::task`**. Item 1 and 2 touch the same two files with the sa
 (a named line about a run), item 3 is one function's argument list. Splitting this would create
 three MRs to fix four missing log lines, which is worse than the lines.
 
+## Delivery shape
+
+- Size: tiny
+- Shape: single-task
+- Rationale: three small edits — one retry wrapper used twice, one prompt sentence plus an echo,
+  one extra description line — in files that already exist, with no new subsystem.
+
+## Acceptance
+
+- A supervisor read that answers `522` is retried twice (10 s, 30 s) and a run that then
+  succeeds creates or prompts the session as it does today. A `401` fails on the first attempt
+  with no sleep and no retry.
+- `dispatchStewardDaily` and `dispatchGuardianDaily` both route their `getByName`, `list`, and
+  `delete` calls through the wrapper; `prompt` and `create` are not wrapped.
+- The `steward-review` job waits up to 3 minutes for today's page before declaring it missing,
+  and still fails with `ERROR: MISSING $P (slopkit/kit-memory answered $CODE)` when the wait
+  expires. `scripts/assert-required-env.test.ts` still passes.
+- The daily steward prompt names the pipeline id and its scheduled time.
+- The stalled-merge issue description and the run comment both carry `read=` and `pages=`;
+  the digest key does not, so a changed read count alone stays `unchanged`.
+- `npm run check:types`, `npm run lint`, and `npm test` pass.
+
+**One thing to verify on the way in.** The failure in the evidence was thrown by
+`@slopkit/runtime-client`, which CI installs at `latest`. That class is not in this repo, so the
+SPEC cannot confirm its error carries a numeric `status` field. If the throw is
+`RuntimeHttpError: GET session … failed: 522` with the code only in the message, the retry
+predicate must read the message as well as the field — decide that from the installed package,
+and cover whichever shape is real in the test, not the shape guessed here.
+
 ## Sources
 
 - GitLab Runner cache and `CACHE_REQUEST_TIMEOUT` — <https://docs.gitlab.com/runner/configuration/speed_up_job_execution/>
