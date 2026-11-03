@@ -1,6 +1,7 @@
 ---
 title: "guardian 2026-11-03: the daily sweep still cannot enumerate the group"
 kind: spec
+mr_iid: 128
 ---
 # Guardian review, 2026-11-03
 
