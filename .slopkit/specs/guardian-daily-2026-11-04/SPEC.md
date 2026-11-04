@@ -1,6 +1,7 @@
 ---
 title: "guardian 2026-11-04: the nightly cleanup fails on nothing but a status code"
 kind: spec
+mr_iid: 130
 ---
 # Guardian review, 2026-11-04
 
