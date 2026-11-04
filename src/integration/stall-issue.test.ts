@@ -27,6 +27,11 @@ const OPTS = {
   // Required, not defaulted: a case that forgets to say how much it read would
   // otherwise silently exercise the closing path with no evidence behind it.
   scanned: 38,
+  // What the approved-label read returned before the work-label filter, and how
+  // many pages it walked: context a reader needs to tell a quiet night from a
+  // narrow read.
+  read: 200,
+  pages: 2,
   mergedSince: 0,
 };
 
@@ -137,6 +142,8 @@ describe("syncStallIssue", () => {
     expect(calls.created[0]?.description).toContain(
       "<!-- scanned:38 at:2026-10-24T05:00:00.000Z -->",
     );
+    // The read that produced the scan, on day one, not only after an update.
+    expect(calls.created[0]?.description).toContain("<!-- read:200 pages:2 -->");
     expect(calls.notes).toHaveLength(0);
   });
 
@@ -263,6 +270,36 @@ describe("syncStallIssue", () => {
     const { api, calls } = fakeApi([{ iid: 42, description: `<!-- stalls:${key} -->` }]);
     await syncStallIssue(api, OPTS, [stall(59, { ageHours: 721 })]);
     expect(calls.notes[0]?.body).not.toContain("@wsosnowski");
+  });
+});
+
+describe("syncStallIssue read context", () => {
+  it("keeps the read line when a run rewrites an unchanged-but-stale description", async () => {
+    const key = stallDigest([stall(59)]).key;
+    const { api, calls } = fakeApi([{ iid: 42, description: `<!-- stalls:${key} -->` }]);
+    await syncStallIssue(api, { ...OPTS, read: 4, pages: 1 }, [
+      stall(59, { ageHours: 25 }),
+    ]);
+    const rewritten = String(calls.updates[0]?.body.description);
+    expect(rewritten).toContain("<!-- read:4 pages:1 -->");
+    expect(calls.notes[0]?.body).toContain("(read=4 pages=1)");
+  });
+
+  it("does not compare the read count: same stalls with a new read count stays unchanged", async () => {
+    // The read is context a human reads, not evidence a human acts on: a night
+    // where only the read count moved must not ping anybody.
+    const key = stallDigest([stall(59)]).key;
+    const { api, calls } = fakeApi([
+      {
+        iid: 42,
+        description:
+          `<!-- stalls:${key} -->\n<!-- read:4 pages:1 -->\n<!-- scanned:4 at:2026-10-29T02:03:39Z -->`,
+      },
+    ]);
+    const result = await syncStallIssue(api, { ...OPTS, read: 12, pages: 3 }, [stall(59)]);
+    expect(result.action).toBe("unchanged");
+    expect(calls.notes).toHaveLength(0);
+    expect(calls.updates).toHaveLength(0);
   });
 });
 

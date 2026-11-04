@@ -6,6 +6,10 @@ import {
   agencyGuardianSessionPrefix,
 } from "../runtime/session.ts";
 import { guardianCreateEnv } from "../runtime/guardian-env.ts";
+import {
+  withDispatchRetry,
+  type DispatchRetryOpts,
+} from "../runtime/dispatch-retry.ts";
 
 const AGENT = "repo.slopkit.dev/agency-guardian:latest";
 
@@ -51,18 +55,29 @@ export async function dispatchGuardianDaily(opts: {
   projectPath: string;
   /** Extra create-time env (see `guardianCreateEnv`). */
   env?: Record<string, string>;
+  /** The wait between retries; a test injects a no-op (production: 10 s, 30 s). */
+  retrySleep?: (ms: number) => Promise<void>;
 }): Promise<{ action: "create" | "prompt"; id: string; pruned: number }> {
+  // Reads only, for the same reason as the steward: a prune is idempotent and
+  // nothing has been created when these run.
+  const retry: DispatchRetryOpts = opts.retrySleep
+    ? { sleep: opts.retrySleep }
+    : {};
+  const run = <T>(label: string, call: () => Promise<T>): Promise<T> =>
+    withDispatchRetry(`guardian-daily ${label}`, call, retry);
   const name = agencyGuardianSessionName(opts.projectId, opts.date);
-  const existing = await opts.client.getByName(name);
+  const existing = await run("getByName", () => opts.client.getByName(name));
 
-  const all = await opts.client.list();
+  const all = await run("list", () => opts.client.list());
   const prefix = agencyGuardianSessionPrefix(opts.projectId);
   const old = all.filter((s) =>
     (s.name ?? "").startsWith(prefix) &&
     (s.name ?? "") < name &&
     daysBetween(opts.date, (s.name ?? "").replace(prefix, "")) > 7
   );
-  for (const s of old) await opts.client.delete(s.id);
+  for (const s of old) {
+    await run(`delete ${s.id}`, () => opts.client.delete(s.id));
+  }
 
   const prompt = buildDailyPrompt(opts.projectPath, opts.date);
   if (
@@ -73,7 +88,9 @@ export async function dispatchGuardianDaily(opts: {
     await opts.client.prompt(existing, prompt);
     return { action: "prompt", id: existing.id, pruned: old.length };
   }
-  if (existing) await opts.client.delete(existing.id);
+  if (existing) {
+    await run(`delete ${existing.id}`, () => opts.client.delete(existing.id));
+  }
   const created = await opts.client.create({
     name,
     agent: AGENT,

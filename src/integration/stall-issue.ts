@@ -51,6 +51,20 @@ export type StallIssueOpts = {
    */
   scanned: number;
   /**
+   * MRs the label-filtered read returned, before the work-label filter.
+   *
+   * `scanned` is what survived the filter; this is what GitLab answered. The
+   * pair is what tells a quiet night from a narrow read — a read of four MRs
+   * and a scan of four is a project nobody approved, a read of two hundred and
+   * a scan of three is a filter, and either can be a bug.
+   *
+   * Required, not optional: a default would let a future caller print `read=0`
+   * as if it had read nothing.
+   */
+  read: number;
+  /** Pages the approved-label read walked. One page is a read that touched a ceiling. */
+  pages: number;
+  /**
    * MRs merged in this project since the recorded scan's `at`.
    *
    * The caller owns the clock read; this module stays I/O-free. A merge removes
@@ -147,6 +161,7 @@ function bodyFor(
 ): string {
   return [
     `<!-- stalls:${digest.key} -->`,
+    `<!-- read:${opts.read} pages:${opts.pages} -->`,
     `<!-- scanned:${opts.scanned} at:${opts.now} -->`,
     `Approved merge requests on \`${opts.projectPath}\` with no merge step.`,
     "",
@@ -240,7 +255,7 @@ export async function syncStallIssue(
   await api.createIssueNote(
     existing.iid,
     [
-      `Run at ${opts.now} — ${stalled.length} approved merge request(s) with no merge step:`,
+      `Run at ${opts.now} — ${stalled.length} approved merge request(s) with no merge step (read=${opts.read} pages=${opts.pages}):`,
       "",
       ...digest.lines.map((line) => `- ${line}`),
     ].join("\n"),

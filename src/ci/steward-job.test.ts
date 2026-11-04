@@ -15,4 +15,25 @@ describe("steward-review CI rules", () => {
   it("runs the steward daily dispatcher", () => {
     expect(job).toContain("node --experimental-strip-types src/cli/steward-daily.ts");
   });
+
+  it("names the run in the script block, before the dispatcher", () => {
+    // In `script`, not `after_script`: the line has to be readable before the
+    // run's own guard fires.
+    const script = job.slice(job.indexOf("script:"), job.indexOf("after_script:"));
+    expect(script).toContain(
+      'echo "steward-daily pipeline=$CI_PIPELINE_ID scheduled_at=$CI_PIPELINE_CREATED_AT"',
+    );
+    expect(script.indexOf("steward-daily pipeline=")).toBeLessThan(
+      script.indexOf("src/cli/steward-daily.ts"),
+    );
+  });
+
+  it("waits up to three minutes for today's page before calling it missing", () => {
+    const after = job.slice(job.indexOf("after_script:"));
+    expect(after).toContain("seq 12");
+    expect(after).toContain("sleep 15");
+    // The wait must not turn an empty curl into an unset-variable exit.
+    expect(after).toContain('CODE="${CODE:-000}"');
+    expect(after).toContain("ERROR: MISSING $P (slopkit/kit-memory answered $CODE)");
+  });
 });

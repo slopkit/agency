@@ -269,6 +269,8 @@ async function main(): Promise<number> {
     mentions,
     labels: [STALL_LABEL],
     scanned: mrs.length,
+    read: mrs.length,
+    pages,
     mergedSince,
   }, stalled);
   console.log(
