@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  listGroupProjects,
   refreshHooks,
   selectEnrollableProjects,
   type EnrollableProject,
@@ -68,5 +69,109 @@ describe("refreshHooks", () => {
     expect(failed.map((p) => p.id)).toEqual([2]);
     // The third project was still attempted after the failure.
     expect(refresh).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("listGroupProjects", () => {
+  const json = (body: unknown) => ({
+    ok: true,
+    status: 200,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  });
+  // `href.includes("page=1")` would also match `per_page=100`; read the parameter.
+  const pageOf = (href: string) =>
+    Number(new RegExp("[?&]page=(\\d+)").exec(href)?.[1]);
+  const failed = (status: number, body: string) => ({
+    ok: false,
+    status,
+    json: async () => ({}),
+    text: async () => body,
+  });
+
+  it("resolves the group once and pages by its numeric id", async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      const href = String(url);
+      if (href.endsWith("/groups/slopkit")) return json({ id: 42 });
+      if (pageOf(href) === 1) return json([project(1, "slopkit/agency")]);
+      return json([]);
+    });
+
+    const projects = await listGroupProjects("slopkit", {
+      fetchImpl: fetchImpl as never,
+      api: "https://gitlab.example/api/v4",
+      token: "t",
+    });
+
+    expect(projects.map((p) => p.id)).toEqual([1]);
+    const urls = fetchImpl.mock.calls.map((c) => String(c[0]));
+    expect(urls).toEqual([
+      "https://gitlab.example/api/v4/groups/slopkit",
+      "https://gitlab.example/api/v4/groups/42/projects?per_page=100&page=1&include_subgroups=true",
+      "https://gitlab.example/api/v4/groups/42/projects?per_page=100&page=2&include_subgroups=true",
+    ]);
+    // The request that returns 500 on this instance must never be made.
+    expect(urls.some((u) => u.includes("/groups/slopkit/projects"))).toBe(false);
+  });
+
+  it("fails with the resolve error before asking for any project", async () => {
+    const fetchImpl = vi.fn(async () => failed(500, "boom"));
+    await expect(
+      listGroupProjects("slopkit", { fetchImpl: fetchImpl as never, api: "a", token: "t" }),
+    ).rejects.toThrow("resolve group slopkit: 500 boom");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the list-projects error prefix for a failed page", async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request) =>
+      String(url).endsWith("/groups/slopkit") ? json({ id: 42 }) : failed(500, "boom")
+    );
+    await expect(
+      listGroupProjects("slopkit", { fetchImpl: fetchImpl as never, api: "a", token: "t" }),
+    ).rejects.toThrow("list projects: 500 boom");
+  });
+
+  it("fails loudly when the resolve returns no numeric id", async () => {
+    // Without the guard this pages `/groups/undefined/projects` forever.
+    const fetchImpl = vi.fn(async () => json([]));
+    await expect(
+      listGroupProjects("slopkit", { fetchImpl: fetchImpl as never, api: "a", token: "t" }),
+    ).rejects.toThrow("resolve group slopkit: no numeric id in response");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops on the first empty page and keeps page order", async () => {
+    const first = Array.from({ length: 100 }, (_, i) => project(i + 1, `slopkit/p${i + 1}`));
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      const href = String(url);
+      if (href.endsWith("/groups/slopkit")) return json({ id: 42 });
+      return pageOf(href) === 1 ? json(first) : json([]);
+    });
+
+    const projects = await listGroupProjects("slopkit", {
+      fetchImpl: fetchImpl as never,
+      api: "a",
+      token: "t",
+    });
+
+    expect(projects.map((p) => p.id)).toEqual(first.map((p) => p.id));
+    const projectCalls = fetchImpl.mock.calls.filter((c) => !String(c[0]).endsWith("/groups/slopkit"));
+    expect(projectCalls).toHaveLength(2);
+  });
+
+  it("honours the injected api and token", async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request, _init?: RequestInit) =>
+      String(url).endsWith("/groups/slopkit") ? json({ id: 42 }) : json([])
+    );
+
+    await listGroupProjects("slopkit", {
+      fetchImpl: fetchImpl as never,
+      api: "https://custom.example/api/v4",
+      token: "secret-token",
+    });
+
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(String(url)).toBe("https://custom.example/api/v4/groups/slopkit");
+    expect(init?.headers).toEqual({ "PRIVATE-TOKEN": "secret-token" });
   });
 });
