@@ -17,6 +17,10 @@ implements the same behaviour and was reviewed, tested and deploy-approved on it
 paged `/groups/undefined/projects`. The difference that remains between this branch and `main` is the
 plan docs it records — no code.
 
+Merging this MR therefore changes nothing on `main` beyond these docs. It is still worth merging
+rather than closing: the reviewed, tested and deploy-approved record belongs next to the plan it
+belongs to, and the schedule fix it describes is live.
+
 **Sized tiny: this is one task, no epic, no milestone.**
 
 ## Why this exists
