@@ -489,6 +489,9 @@ steward-review:
     - npm ci
     - chmod +x scripts/install-latest-runtime-client.sh
     - scripts/install-latest-runtime-client.sh
+    # Name the run before running it: two maintenance pipelines a day means the
+    # session's own report needs to say which one it read.
+    - echo "steward-daily pipeline=$CI_PIPELINE_ID scheduled_at=$CI_PIPELINE_CREATED_AT"
     - node --experimental-strip-types src/cli/steward-daily.ts
   # The session is the work; this proves it landed. A run that exits 0 without
   # writing today's page is exactly the green-but-idle pipeline this task is
@@ -502,9 +505,19 @@ steward-review:
       # The memory project, spelled once in this file. A schedule override that
       # moves it moves this line with it.
       URL="$CI_API_V4_URL/projects/slopkit%2Fkit-memory/repository/files/$F/raw?ref=main"
-      CODE="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
-        -H "PRIVATE-TOKEN: ${GITLAB_TOKEN:-}" "$URL" 2>/dev/null || true)"
-      CODE="${CODE:-000}"
+      # The page is written by the session the script just dispatched, so it can
+      # land seconds after the job's own work ends. Ask again for up to three
+      # minutes before calling it missing.
+      CODE=000
+      for _ in $(seq 12); do
+        CODE="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
+          -H "PRIVATE-TOKEN: ${GITLAB_TOKEN:-}" "$URL" 2>/dev/null || true)"
+        CODE="${CODE:-000}"
+        case "$CODE" in
+          2??) break ;;
+        esac
+        sleep 15
+      done
       case "$CODE" in
         2??) echo "steward page present: $P" ;;
         *)

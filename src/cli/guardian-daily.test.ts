@@ -122,3 +122,68 @@ describe("dispatchGuardianDaily", () => {
     expect(calls).not.toContain("delete:boundary");
   });
 });
+
+describe("dispatchGuardianDaily supervisor reads", () => {
+  it("retries a 522 from getByName and then creates the session", async () => {
+    // The real sleep is replaced by the injected one so this stays a unit test;
+    // the wrapper's own delays are covered in src/runtime/dispatch-retry.test.ts.
+    const { client, calls } = fakeClient(null);
+    let reads = 0;
+    client.getByName = () => {
+      reads++;
+      if (reads === 1) {
+        return Promise.reject(
+          Object.assign(new Error("GET session x failed: 522"), { status: 522 }),
+        );
+      }
+      return Promise.resolve(null);
+    };
+    const out = await dispatchGuardianDaily({
+      ...base,
+      client: client as never,
+      retrySleep: () => Promise.resolve(),
+    });
+    expect(reads).toBe(2);
+    expect(out.action).toBe("create");
+    expect(calls).toContain("create:agency-guardian-42-2026-10-04");
+  });
+
+  it("does not retry prompt", async () => {
+    const { client, promptCalls } = (() => {
+      const calls: string[] = [];
+      const fake = fakeClient({
+        id: "day",
+        name: "agency-guardian-42-2026-10-04",
+        agent: "a",
+        status: "running",
+      });
+      fake.client.prompt = () => {
+        calls.push("prompt");
+        return Promise.reject(
+          Object.assign(new Error("POST prompt x failed: 522"), { status: 522 }),
+        );
+      };
+      return { client: fake.client, promptCalls: calls };
+    })();
+    await expect(dispatchGuardianDaily({ ...base, client: client as never }))
+      .rejects.toThrow(/522/);
+    expect(promptCalls).toHaveLength(1);
+  });
+
+  it("does not retry create", async () => {
+    const { client, createCalls } = (() => {
+      const calls: string[] = [];
+      const fake = fakeClient(null);
+      fake.client.create = () => {
+        calls.push("create");
+        return Promise.reject(
+          Object.assign(new Error("POST session failed: 522"), { status: 522 }),
+        );
+      };
+      return { client: fake.client, createCalls: calls };
+    })();
+    await expect(dispatchGuardianDaily({ ...base, client: client as never }))
+      .rejects.toThrow(/522/);
+    expect(createCalls).toHaveLength(1);
+  });
+});

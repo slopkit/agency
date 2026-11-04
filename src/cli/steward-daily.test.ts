@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dispatchStewardDaily } from "./steward-daily.ts";
+import { buildDailyPrompt, dispatchStewardDaily } from "./steward-daily.ts";
 import { stewardCreateEnv } from "../runtime/steward-env.ts";
 
 function fakeClient(existing: unknown, sessions: unknown[] = []) {
@@ -138,6 +138,108 @@ describe("dispatchStewardDaily", () => {
       BRAVE_API_KEY: "brave-x",
       GITLAB_TOKEN: "pat",
     });
+  });
+});
+
+describe("buildDailyPrompt", () => {
+  it("names the pipeline and its scheduled time when the run is known", () => {
+    const prompt = buildDailyPrompt("2026-10-03", {
+      pipelineId: "77231",
+      scheduledAt: "2026-11-04T05:03:00Z",
+    });
+    expect(prompt).toContain("pipeline 77231");
+    expect(prompt).toContain("scheduled 2026-11-04T05:03:00Z");
+    expect(prompt).toContain("stalled-merges and cleanup");
+  });
+
+  it("omits the sentence rather than printing pipeline=undefined", () => {
+    const prompt = buildDailyPrompt("2026-10-03");
+    expect(prompt).toBe(buildDailyPrompt("2026-10-03", {}));
+    expect(prompt).not.toContain("pipeline");
+    expect(prompt).not.toContain("undefined");
+  });
+
+  it("names the pipeline without a schedule time when only the id is known", () => {
+    const prompt = buildDailyPrompt("2026-10-03", { pipelineId: "9" });
+    expect(prompt).toContain("pipeline 9:");
+    expect(prompt).not.toContain("scheduled");
+  });
+});
+
+describe("dispatchStewardDaily supervisor reads", () => {
+  it("retries a 522 from getByName and still creates the session", async () => {
+    const { client, calls } = fakeClient(null);
+    let reads = 0;
+    client.getByName = () => {
+      reads++;
+      if (reads === 1) {
+        return Promise.reject(
+          Object.assign(new Error("GET session x failed: 522"), { status: 522 }),
+        );
+      }
+      return Promise.resolve(null);
+    };
+    const out = await dispatchStewardDaily({
+      ...base,
+      client: client as never,
+      retrySleep: () => Promise.resolve(),
+    });
+    expect(reads).toBe(2);
+    expect(out.action).toBe("create");
+    expect(calls).toContain("create:agency-steward-2026-10-03");
+  });
+
+  it("puts the run into the created session's prompt", async () => {
+    const { client, inputs } = fakeClient(null);
+    await dispatchStewardDaily({
+      ...base,
+      client: client as never,
+      pipelineId: "77231",
+      scheduledAt: "2026-11-04T05:03:00Z",
+    });
+    const work = inputs[0]?.work as { prompt?: string };
+    expect(work.prompt).toContain("pipeline 77231");
+    expect(work.prompt).toContain("scheduled 2026-11-04T05:03:00Z");
+  });
+
+  it("retries a 522 from delete, so one bad prune does not lose the night's run", async () => {
+    const { client, calls } = fakeClient({
+      id: "stale",
+      name: "agency-steward-2026-10-03",
+      agent: "a",
+      status: "stopped",
+    });
+    let deletes = 0;
+    client.delete = (id: string) => {
+      calls.push(`delete:${id}`);
+      deletes++;
+      return deletes === 1
+        ? Promise.reject(
+          Object.assign(new Error("DELETE session failed: 522"), { status: 522 }),
+        )
+        : Promise.resolve();
+    };
+    const out = await dispatchStewardDaily({
+      ...base,
+      client: client as never,
+      retrySleep: () => Promise.resolve(),
+    });
+    expect(deletes).toBe(2);
+    expect(out.action).toBe("create");
+  });
+
+  it("does not retry create", async () => {
+    const { client } = fakeClient(null);
+    let creates = 0;
+    client.create = () => {
+      creates++;
+      return Promise.reject(
+        Object.assign(new Error("POST session failed: 522"), { status: 522 }),
+      );
+    };
+    await expect(dispatchStewardDaily({ ...base, client: client as never }))
+      .rejects.toThrow(/522/);
+    expect(creates).toBe(1);
   });
 });
 
