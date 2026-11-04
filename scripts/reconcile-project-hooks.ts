@@ -29,11 +29,6 @@ export type EnrollableProject = {
   archived?: boolean;
 };
 
-type FetchImpl = (
-  input: string,
-  init?: { headers: Record<string, string> },
-) => Promise<Response>;
-
 /**
  * The projects a daily refresh should touch.
  *
@@ -89,32 +84,40 @@ export async function refreshHooks(
   return { updated, failed };
 }
 
+export type FetchImpl = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<Response>;
+
 /**
- * Every project in the group, subgroups included.
+ * Every project in the group and its subgroups, in GitLab's own order.
  *
- * The group is resolved to its numeric id first: `GET /groups/:path/projects`
- * answers 500 on this instance, while `/groups/:id/projects` is the call
- * `cleanup-projects.ts` already makes successfully.
+ * The group is resolved once to its numeric id before paging: `GET /groups/:path`
+ * is stable, while `GET /groups/:path/projects` fails with a 500 on this instance
+ * (the sweep used to die there before reaching its first project).
  */
 export async function listGroupProjects(
   group: string,
-  {
-    fetchImpl = fetch,
-    api = API,
-    token = TOKEN,
-  }: { fetchImpl?: FetchImpl; api?: string; token?: string } = {},
+  opts: { fetchImpl?: FetchImpl; api?: string; token?: string } = {},
 ): Promise<EnrollableProject[]> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const api = opts.api ?? API;
+  const token = opts.token ?? TOKEN;
   const headers = { "PRIVATE-TOKEN": token };
-  const groupRes = await fetchImpl(
-    `${api}/groups/${encodeURIComponent(group)}`,
-    { headers },
-  );
+
+  const groupRes = await fetchImpl(`${api}/groups/${encodeURIComponent(group)}`, {
+    headers,
+  });
   if (!groupRes.ok) {
-    throw new Error(
-      `resolve group ${group}: ${groupRes.status} ${await groupRes.text()}`,
-    );
+    throw new Error(`resolve group ${group}: ${groupRes.status} ${await groupRes.text()}`);
   }
-  const { id } = await groupRes.json() as { id: number };
+  const body = await groupRes.json() as { id?: unknown };
+  const id = body?.id;
+  // Paging `/groups/undefined/projects` would loop until GitLab answers an empty
+  // page (or not at all); name the real problem instead.
+  if (typeof id !== "number") {
+    throw new Error(`resolve group ${group}: no numeric id in response`);
+  }
 
   const projects: EnrollableProject[] = [];
   for (let page = 1; ; page++) {
