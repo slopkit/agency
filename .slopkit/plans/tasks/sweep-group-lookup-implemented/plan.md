@@ -1,6 +1,6 @@
 ---
 title: The nightly webhook sweep resolves the group once, then pages by numeric id — actually implement it
-status: "status::draft"
+status: "status::deploy-approved"
 kind: task
 spec: guardian-daily-2026-11-02
 source_mr_iid: 123
@@ -8,6 +8,14 @@ split_from_mr_iid: 123
 mr_iid: 125
 ---
 Spec: `.slopkit/specs/guardian-daily-2026-11-02/SPEC.md`, Item 1 (MR !122). No relay deploy. One script plus its test.
+
+**Outcome (2026-11-04):** the fix reached `main` through MR !129 (`89e7e92`, "fix(sweep): resolve the
+group once and page by numeric id"), which a developer session opened from the 11-03 spec. This branch
+implements the same behaviour and was reviewed, tested and deploy-approved on its own merits
+(`61395de2`); it now takes `main`'s version of both files wholesale rather than landing a second copy.
+`main`'s version additionally refuses a resolve body without a numeric `id`, where this one would have
+paged `/groups/undefined/projects`. The difference that remains between this branch and `main` is the
+plan docs it records — no code.
 
 **Sized tiny: this is one task, no epic, no milestone.**
 
