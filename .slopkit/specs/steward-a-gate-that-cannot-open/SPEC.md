@@ -1,3 +1,6 @@
+---
+mr_iid: 136
+---
 # SPEC: a gate that cannot open
 
 Steward review, 2026-11-05. Last night's review (`!127` → `!133`) closed the retry-and-name
