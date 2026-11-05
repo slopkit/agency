@@ -5,6 +5,7 @@ kind: task
 spec: steward-a-gate-that-cannot-open
 source_mr_iid: 136
 split_from_mr_iid: 136
+mr_iid: 137
 ---
 Spec: `.slopkit/specs/steward-a-gate-that-cannot-open/SPEC.md` (spec MR !136, merged). Items 1, 2 and 4. The merged spec carries no **Delivery shape** section (`ebbf3ec` removed it); this split sizes it: three scripts/tests, no product code, no subsystem — one task MR.
 
