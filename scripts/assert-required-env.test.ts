@@ -363,10 +363,10 @@ describe(".gitlab-ci.yml guards", () => {
     expect(unexpected).toEqual([]);
   });
 
-  it("steward-review checks today's page after the session", () => {
-    const job = jobBlock("steward-review");
-    expect(job).toContain("after_script:");
-    expect(job).toContain("roles/steward/daily/");
-    expect(job).toContain("kit-memory");
+  it("proves today's page in a job, not in an after_script that cannot fail", () => {
+    // The guard moved to `steward-page`; its own case lives in
+    // src/ci/steward-job.test.ts.
+    expect(jobBlock("steward-review")).not.toContain("after_script:");
+    expect(CI).toContain("scripts/assert-steward-page.ts");
   });
 });

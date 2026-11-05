@@ -493,38 +493,33 @@ steward-review:
     # session's own report needs to say which one it read.
     - echo "steward-daily pipeline=$CI_PIPELINE_ID scheduled_at=$CI_PIPELINE_CREATED_AT"
     - node --experimental-strip-types src/cli/steward-daily.ts
-  # The session is the work; this proves it landed. A run that exits 0 without
-  # writing today's page is exactly the green-but-idle pipeline this task is
-  # about. Snapshot only, and it never turns a failed session green: GitLab
-  # keeps the job failed when the main script failed, whatever this exits.
-  after_script:
-    - |
-      set -u
-      P="roles/steward/daily/$(date -u +%F).md"
-      F="$(printf %s "$P" | sed 's|/|%2F|g')"
-      # The memory project, spelled once in this file. A schedule override that
-      # moves it moves this line with it.
-      URL="$CI_API_V4_URL/projects/slopkit%2Fkit-memory/repository/files/$F/raw?ref=main"
-      # The page is written by the session the script just dispatched, so it can
-      # land seconds after the job's own work ends. Ask again for up to three
-      # minutes before calling it missing.
-      CODE=000
-      for _ in $(seq 12); do
-        CODE="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
-          -H "PRIVATE-TOKEN: ${GITLAB_TOKEN:-}" "$URL" 2>/dev/null || true)"
-        CODE="${CODE:-000}"
-        case "$CODE" in
-          2??) break ;;
-        esac
-        sleep 15
-      done
-      case "$CODE" in
-        2??) echo "steward page present: $P" ;;
-        *)
-          echo "ERROR: MISSING $P (slopkit/kit-memory answered $CODE)"
-          exit 1
-          ;;
-      esac
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
+      when: always
+    - when: never
+
+# The steward session writes today's page while it runs, so proof that it did
+# belongs in a job: GitLab pins `after_script` to allow_failure, and a guard
+# living there can only warn above "Job succeeded" (run 79844). This job is red,
+# named, and says steward-review was dispatched without proof.
+#
+# It does not `need` steward-review and cannot: the page lands while the run is
+# still going, so a need would serialise them, and it would skip the wait when
+# the dispatch job failed. Both start immediately on the schedule.
+steward-page:
+  extends: .test_node
+  stage: maintenance
+  needs: []
+  tags:
+    - nix
+    - k8s
+  variables:
+    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    GITLAB_HOST: gitlab.techtailors.net
+  # No `npm ci`: the guard imports nothing but node built-ins.
+  script:
+    - node --experimental-strip-types scripts/assert-steward-page.ts
+      --date "$(date -u +%F)" --wait-s 1800
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always
