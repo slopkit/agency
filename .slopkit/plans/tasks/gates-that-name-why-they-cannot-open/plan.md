@@ -9,7 +9,7 @@ mr_iid: 137
 ---
 Spec: `.slopkit/specs/steward-a-gate-that-cannot-open/SPEC.md` (spec MR !136, merged). Items 1, 2 and 4. The merged spec carries no **Delivery shape** section (`ebbf3ec` removed it); this split sizes it: three scripts/tests, no product code, no subsystem — one task MR.
 
-**Outcome:** three gates stop spending wall clock proving a known negative, and each names the reason instead.
+**Outcome:** three gates stop spending wall clock proving a known negative, and each names the reason instead. §1 goes further than the spec's "skip it": the suite issues the human approval during the run, so `[12]` tests the merge instead of skipping it, and the skip is kept only for the cases this harness cannot create.
 
 ## Wiring, read from the tree
 
@@ -27,12 +27,69 @@ Spec: `.slopkit/specs/steward-a-gate-that-cannot-open/SPEC.md` (spec MR !136, me
   a YAML test that keeps asserting the guard lives in `after_script` is the test passing on the
   defect.
 
-## 1. `[12]` says why it cannot open, and skips
+## 1. `[12]` issues the human approval, so the gate opens
 
-`tests/workflow.integration.ts`:
+The approval can be issued during the run, and the relay already supports it. Only one of the
+questions the gate asks is a real "no" — `humanApprovalPossible` — and that is the one the suite
+can turn into a "yes". Read from the tree before planning this:
 
-- `type Check` (`:96`) gains a third outcome; the summary block (`:1069-1080`) counts it.
-- `record()` (`:97`) keeps its two states. Add beside it:
+- `src/gitlab/client.ts:767` `approveMergeRequest` is `POST /merge_requests/:iid/approve`. It is
+  console-only **by policy** (comment at `:760`), not by API: the suite already POSTs labels and MR
+  creates with the same token, so Approve is the same class of write. The policy line stays true
+  while no **agent tool** exposes it — this is the integration fixture, not an agent.
+- `relay/server.ts:2093-2146`: an `approved` webhook from an actor whose username passes
+  `isBotUsername` is mirrored into `human::approved`, then, if the MR is already
+  `status::deploy-approved`, the developer is dispatched with `reason: human_approved`. So the
+  suite can **order** the two events instead of racing them.
+- The `test-*` projects are created under `CLEANUP_GROUP` and inherit the group's project template,
+  so they already carry an approval rule. The run does not have to create one.
+
+`tests/workflow.integration.ts`, step `[12]` (`:1003-1033`), in this order:
+
+1. **[11] has already waited** for `status::deploy-approved` or `changes-requested`, so production
+   order is available: the MR is deploy-approved before anyone votes.
+2. **Ask the gate predicate what would stop `mr_merge`**, from what the project reports:
+
+   ```ts
+   const project = await apiJson<ProjectSettings>(`/projects/${projectId}`);
+   const rules = await apiJson<ApprovalRule[]>(
+     `/projects/${projectId}/approval_rules`,
+   ).catch(() => null);           // 404 on an instance without approval rules
+   const gate = mergeGateBlockers({
+     approvalsRequired: rules === null ? "unknown" : rules.length ? rules.length : "none",
+     humanApprovalPossible: false,          // true after the approve call, below
+     settingsReadable: project.only_allow_merge_if_pipeline_succeeds !== undefined,
+   });
+   ```
+3. **Approve once, when the human blocker is the only one.** `POST /projects/:projectId/
+   merge_requests/:iid/approve` with the suite's token, then poll (bounded, `AGENT_POLL_MS`) for
+   `human::approved` to appear on the MR's labels. That appearance is the relay's mirror; if it never
+   comes, that is a **red** check — `record(..., false, "approval issued, relay did not mirror
+   human::approved")` — because the mirror is a product behaviour this run now covers. Re-run
+   `mergeGateBlockers` with `humanApprovalPossible: true`; any blocker left goes to the skip path
+   below.
+4. **Name the route in the check's detail**, e.g. `route=issued-approval`, so the summary says which
+   path ran without a second line of output.
+5. **Then today's merge wait, unchanged** (`waitFor`, `onTimeout: dumpRelayEvents`, the 900 s
+   `AGENT_WAIT_MS`). This time it can actually come back. Record the merge as today; the developer's
+   `not_human_approved` note should *not* appear on this path, and assert that it does not — a
+   developer that refuses an MR this run approved is the regression worth catching.
+
+**The skip stays, for the reasons this run cannot create.** `checkTotals` and `recordSkip` are still
+needed:
+
+- `KIT_INTEGRATION_HUMAN_MERGE=0` — a run that must not approve anything. Default is the real gate:
+  unset or `1` approves, `0` skips, and the code comment says the consequence out loud (this run
+  cannot be green on the strength of a merge).
+- The approve call is refused `401`/`403` — the token's role cannot approve → skip with
+  `not testable here: the token cannot approve this MR (403)`. A grant is a human action: do not
+  retry it as a failure.
+- `/approval_rules` answered `404` **and** the project says an approval is required
+  (`approvals_before_merge > 0`) → skip, naming the instance setting. A 404 alone is not a "no".
+
+### The third outcome
+
+- `type Check` (`:96`) gains an outcome; the summary block (`:1069-1080`) counts it:
 
   ```ts
   type Outcome = "pass" | "fail" | "skip";
@@ -42,41 +99,20 @@ Spec: `.slopkit/specs/steward-a-gate-that-cannot-open/SPEC.md` (spec MR !136, me
   function checkTotals(checks)            // { total, passed, skipped, failed }
   ```
 
-  Keep the change to `record`'s signature additive so the 30 other call sites do not move. `error` stays
-  the detail field for fails and is reused for the skip reason.
-- The summary becomes
-  `Total: N | Passed: P | Skipped: S | Failed: F` from `checkTotals(checks)`, and the closing line
-  is `✓ All integration checks passed` only when `skipped === 0`; otherwise
-  `✓ all checks ran, S skipped — see Skipped: lines` (still exit 0). A skip is not a proof: say
-  so in that line.
-- Step `[12]` (`:1003-1033`) branches before the wait:
+  Keep `record` additive so its 30 other call sites do not move.
+- Summary `Total: N | Passed: P | Skipped: S | Failed: F`; the closing line is
+  `✓ All integration checks passed` only when `skipped === 0`, otherwise
+  `✓ checks ran, S skipped — a skip is not a proof`.
 
-  ```ts
-  const gate = mergeGateBlockers({
-    humanApprovalPossible: !HUMAN_MERGE_ENABLED,   // KIT_INTEGRATION_HUMAN_MERGE=1 → true
-    settingsReadable: true,                        // this fixture's project read succeeded
-  });
-  ```
-
-  `HUMAN_MERGE_ENABLED = process.env.KIT_INTEGRATION_HUMAN_MERGE === "1"`. On blockers: print one
-  `  not testable here: <blocker>` line each (two lines — the spec's acceptance reads
-  `Skipped: 2`, because `[12]`'s merge and the developer session record are both skipped), call
-  `recordSkip`, then **prove the reason** (§1b). Otherwise today's `waitFor` runs unchanged,
-  same `onTimeout: dumpRelayEvents`.
-
-## 1b. Prove the reason from the developer's own note
+## 1b. Prove the reason when `[12]` does skip
 
 After a skip, read the MR's notes and find the last non-system note from `kit-developer`
 (`isKitAgentNote` from `workflow-wait.ts`, already imported for `agentDidWork`):
 
 - Note present and its `body` contains `not_human_approved` → `record("developer answered
   not_human_approved", true)` — the gate refused for the documented reason rather than timing out.
-- Note present, reason absent → `record(..., false, <first 200 chars of body>)`. The developer
-  did not reach the gate; that is a finding, not a pass.
-- No note yet → `recordSkip("developer named the merge gate's refusal", "no kit-developer note
-  yet")` and print the reason. Never wait for it: this line exists to replace a wait.
-- `NoteLike` (`src/integration/workflow-wait.ts:10`) has no `body`, so extend it with
-  `body?: string`. `workflow-wait.test.ts`'s existing cases still typecheck (optional field).
+- Note present, reason absent → `record(..., false, <first 200 chars of body>)`. The developer did
+  not reach the gate; that is a finding, not a pass.
 
 ## 2. `--dry-run` probes the token
 
@@ -140,11 +176,12 @@ each file directly).
 
 | File | Case |
 |---|---|
-| `src/integration/merge-gate.test.ts` (new) | `humanApprovalPossible: false` → one blocker naming `human::approved` and the `test-*` identity |
-| same | `humanApprovalPossible: true, settingsReadable: true` → `[]` (no blockers, the wait is right) |
+| `src/integration/merge-gate.test.ts` (new) | `humanApprovalPossible: false` → one blocker naming `human::approved` and the identity that cannot create it |
+| same | `humanApprovalPossible: true, settingsReadable: true` → `[]` (nothing blocks; the merge wait is the right thing to do) |
 | same | `settingsReadable: false` → blocker `project merge settings could not be read` |
+| same | `approvalsRequired: "unknown"` never becomes a blocker on its own — a 404 is not a "no" |
 | `src/integration/workflow-wait.test.ts` | unchanged cases still pass after `NoteLike` gains optional `body` |
-| `scripts/cleanup-projects.test.ts` | `--dry-run` with probe 200 → one `probe: token can read …` line, `failed=0`, exit 0, and **no** `/archive` call in `calls` |
+| `scripts/cleanup-projects.test.ts` | `--dry-run` with probe 200 → one `probe: token can read …` line, `failed=0`, exit 0, **no** `/archive` call in `calls` |
 | same | `--dry-run` with probe 403 → `probe: token cannot read …`, `failed=1`, exit 1, **no** `/archive` call |
 | `scripts/remove-archived-projects.test.ts` | both of the above against `DELETE /projects/:id`; the existing "no DELETE on dry-run" expectation moves from `/projects/1` to exactly one GET |
 | same | the existing stub answers its fallback `403` for every unmatched URL, which is now the probe too — `GET /projects/<id>` has to be routed separately or the old cases silently become the 403 case |
@@ -158,6 +195,10 @@ each file directly).
 The `steward-review` slice in the YAML test currently runs to end of file
 (`ci.slice(ci.indexOf("\nsteward-review:"))`), so a new block added after it would be *inside* the
 slice. Slice each job to the next top-level key before asserting.
+
+Item 1's approve step is live, not unit-testable: its only offline check is that the suite still
+compiles and that `mergeGateBlockers` answers correctly for the four inputs above. The proof that the
+route works is the tester's live run.
 
 ## Files
 
@@ -173,18 +214,25 @@ it as drift.
 
 ## Acceptance criteria
 
-- [ ] `[12]` on a fixture project completes in seconds, prints one `not testable here: …` line per
-      blocker, and the closing summary reads `Total: N | Passed: P | Skipped: 2 | Failed: 0` with a
-      closing line that does not claim all checks passed.
-- [ ] `KIT_INTEGRATION_HUMAN_MERGE=1` restores today's `waitFor` byte for byte, including
-      `dumpRelayEvents` on timeout.
-- [ ] A skip is followed by a recorded answer: `kit-developer`'s `not_human_approved` pass, a red
-      record when the note answers something else, a second skip when there is no note.
-- [ ] Unit tests cover `mergeGateBlockers` for both inputs of the acceptance (approval possible /
-      not) and for unreadable settings.
+- [ ] `[12]` **tests the merge honestly**: on a fixture with an approval rule, the suite issues the
+      approval after `deploy-approved`, waits for the relay to mirror `human::approved`, and the
+      developer merges — the check records `route=issued-approval` and a real merge.
+- [ ] An approval issued without the relay mirroring it is a **red** check naming the mirror, not a
+      timeout and not a skip.
+- [ ] A developer that answers `not_human_approved` on a run that issued the approval is a red
+      check: the route was taken and the gate still refused.
+- [ ] `KIT_INTEGRATION_HUMAN_MERGE=0` skips `[12]` with `not testable here: …`, and the closing
+      summary reads `Total: N | Passed: P | Skipped: S | Failed: F` with a line that does not claim
+      all checks passed.
+- [ ] A refused approve (`403`) skips with the status named, rather than failing the run; a 404 on
+      `/approval_rules` with `approvals_before_merge > 0` skips with the instance setting named.
+- [ ] On every skip, `kit-developer`'s last answer is recorded: `not_human_approved` passes, other
+      text fails, no note yields a skip that says no answer was seen.
+- [ ] Unit tests cover `mergeGateBlockers` for approval-possible, approval-impossible,
+      unreadable-settings, and `"unknown"`-approvals.
 - [ ] `cleanup-projects.ts --dry-run` and `remove-archived-projects.ts --dry-run`: one probe line,
       exit 1 on a 403 probe, exit 0 on success, zero mutation calls in both cases — proven by the
-      existing tests plus the two new 403 stubs, offline.
+      existing tests plus the two new stubs, offline.
 - [ ] With `steward-review` green and no page, the pipeline is red on `steward-page` alone and its
       trace ends with `ERROR: MISSING <path> (slopkit/kit-memory answered <code>)`.
 - [ ] `assert-steward-page.ts` exits 0 without sleeping when the first attempt answers 200, and
@@ -195,10 +243,18 @@ it as drift.
 
 ## How to verify
 
-`npm test` for the offline half (`merge-gate`, both cleanup 403 stubs, `assert-steward-page` with
-an injected `sleep`, the YAML shape tests). The live half is the tester's: a fixture run whose
-`[12]` finishes in seconds, and one maintenance schedule where the page is absent — `steward-page`
-red, `steward-review` green.
+`npm test` for the offline half (`merge-gate`'s four inputs, both cleanup 403 stubs,
+`assert-steward-page` with an injected `sleep`, the YAML shape tests).
+
+The live half is the tester's, and item 1 now has a live result to check rather than a skip:
+`test-integration-main` should show `[12]` issuing the approval, the relay logging
+`relay: approval mirrored approved=true actor=<suite>`, and the developer merging — or a named red if
+either half of that chain did not happen. One maintenance schedule where the page is absent covers
+item 4: `steward-page` red, `steward-review` green.
+
+The token's role is the thing to confirm before relying on it: `GITLAB_GROUP_ACCESS_TOKEN` must be
+able to approve in `slopkit/dev-agency`. If it is not, the first live run prints the `403` skip — a
+named limit, not a mystery — and a human decides whether to grant it.
 
 Not verifiable from this repo: that GitLab keeps pinning `after_script` to `allow_failure`. The job
 exists because it did on `79844`; if GitLab ever changes that, `steward-page` is redundant, not
@@ -207,17 +263,25 @@ wrong.
 ## Not here
 
 Spec item 3 (guardian evidence, no code). `!126`'s `mergeGateConfig` collapse and any widening of
-`GITLAB_CLEANUP_TOKEN` stay out. `!135`'s wording about the guard's failure is updated only if it
-merges before this does — otherwise the follow-up note goes on `!135`, not a second MR here.
+`GITLAB_CLEANUP_TOKEN` stay out; so does any new grant the approval route might turn out to need —
+that is a finding for the MR note, not an edit here. `!135`'s wording about the guard's failure is
+updated only if it merges before this does — otherwise the follow-up note goes on `!135`, not a
+second MR here.
 
 ## Risks
 
-- **A skip that reads as a proof.** The whole point of §1's third outcome. The closing line must
-  stop saying "All checks passed" whenever `skipped > 0`, and that line is asserted in the MR's own
-  note, not only in code.
-- **Proving the reason can itself wait.** Reading the last `kit-developer` note is one API call,
-  never a poll; if the note is absent the result is a skip with the sentence "no answer was seen",
-  not another gate.
+- **The suite now approves an MR.** It is a write with a meaning the repo otherwise keeps to people,
+  so the reason must be in the code beside the call: this fixture exists to test the gate, and the
+  policy that matters — no *agent tool* exposes Approve — is untouched. Say that in the MR note too,
+  so the reviewer reads it as a deliberate exception in the harness, not a widening of the tool
+  surface.
+- **Ordering.** Approving before `deploy-approved` gets the approval recorded and no dispatch
+  (`relay/server.ts:2130-2136`); issuing it after, as [11]'s existing wait allows, gets the merge
+  wake. The plan takes the second; the first is why the approve call must come *after* the
+  deploy-approved wait, not before.
+- **A skip that reads as a proof.** The third outcome exists so a refused approve or a
+  `KIT_INTEGRATION_HUMAN_MERGE=0` run cannot pass as a proven merge. The closing line changes
+  whenever `skipped > 0`.
 - **`steward-page` and `deploy` in one pipeline.** Without `needs`, `steward-page` waits for the
   whole `integration` stage. `cleanup-projects` and `stalled-merges` already do that on the same
   schedule; the 30-minute budget then starts late, which is the correct reading (the page is
