@@ -5,18 +5,29 @@ mr_iid: 136
 
 Steward review, 2026-11-05. Last night's review (`!127` → `!133`) closed the retry-and-name
 hole: a supervisor read now retries, the steward job prints which pipeline it belongs to, and
-the page guard waits instead of checking once. All three landed on `e06a5a3` and tonight's
-`steward-review` job `79844` is running under them.
+the page guard waits instead of checking once.
 
-What is left is a different shape of hole, and it is the same shape three times. A check
-decides whether something *can* happen, the deciding input is missing, and the code answers
-"no" — then spends fifteen minutes proving it. No line anywhere says "this could not have
-happened here", and no human is asked for the one thing that would let it happen.
+What is left is a different shape of hole. A check decides whether something *can* happen, the
+deciding input is missing, and the code answers "no" — then spends fifteen minutes proving it.
+No line says "this could not have happened here", and nobody is asked for the one thing that
+would let it happen.
 
-## 1. The integration gate waits 15 minutes for a merge its own test project forbids (P1)
+## Delivery shape
+
+- Size: medium
+- Shape: single task (three files of tests/scripts, no product code, no new subsystem)
+- Rationale: every change here is inside `tests/workflow.integration.ts` and two cleanup
+  scripts; the merge gate, the relay, and every agent tool stay untouched. One developer MR
+  ships all of it.
+
+An epic with one child would add a planner, reviewer and tester round for nothing. If the
+human would rather keep the CI-fixture work (item 1) and the cleanup probe (item 2) apart, say
+so and I will split it into two tasks before `status::ready`.
+
+## 1. The integration merge wait chases an approval its own fixture forbids (P1)
 
 **Observation.** `test-integration-main` has been the red job in six of the last seven
-default-branch pipelines, and every one of them died at the same step.
+default-branch pipelines, and the merge step is the usual place it dies.
 
 | pipeline | job | result |
 |---|---|---|
@@ -28,12 +39,12 @@ default-branch pipelines, and every one of them died at the same step.
 | `16615` (11-04 21:43) | `79746` | `Error: developer merged !2 timed out after 900000ms` |
 | `16627` (11-04 22:38) | `79825` | `Error: developer merged !2 timed out after 900000ms` |
 
-(Four other main pipelines in the window — `16547`, `16592`, `16613`, `16616` — were green,
-so this is not "always red", it is "red on the merge step often enough to be the default".)
+Four other main pipelines in that window (`16547`, `16592`, `16613`, `16616`) were green, so
+this is not "always red" — it is "red on the merge step often enough to be the default".
 
 `79825` shows the whole failure and it is not the developer's. At `22:53:41` the tester set
-`status::deploy-approved`. The relay then dispatched the developer (`22:53:46`,
-`status::deploy-approved` → developer), and `src/tools/core/gitlab-actions.ts:496` answered it:
+`status::deploy-approved`; the relay dispatched the developer at `22:53:46`; and
+`src/tools/core/gitlab-actions.ts:496` answered:
 
 ```ts
 if (!specMerge && !labels.includes(HUMAN.approved)) {
@@ -41,14 +52,13 @@ if (!specMerge && !labels.includes(HUMAN.approved)) {
 }
 ```
 
-`human::approved` is written only by a person pressing Approve in GitLab. Nobody does that in
-a throwaway `test-*` project. So the gate cannot open — not in 15 minutes, not ever — and the
+`human::approved` is written only when a person presses Approve in GitLab. Nobody does that in
+a throwaway `test-*` project. The gate cannot open — not in 15 minutes, not ever — and the
 suite burns `AGENT_WAIT_MS=900000` of the shared `kit-relay` resource group proving a known
-negative. Today that cost 1114 s (`79825`) and 1903 s (`79746`); `!125` was queued behind
-`!126` for 44 minutes the same way on 11-03.
+negative: 1114 s on `79825`, 1903 s on `79746`.
 
-**Evidence that the suite knows and does not act.** The wait is wrapped in a comment that
-states the danger and then accepts it (`tests/workflow.integration.ts:1003-1013`):
+The suite already writes the danger down and then accepts it
+(`tests/workflow.integration.ts:1003-1013`):
 
 ```ts
 // A deploy-approved MR still needs the human's GitLab approval before
@@ -58,160 +68,119 @@ console.log("\n[12] Waiting for kit-developer to merge (deploy-approved needs " 
   "human::approved too)…");
 ```
 
-And the project the suite creates is configured by `mergeGateConfig`, whose reader
-(`mergeGateOutcome`) has an "untestable here, skip" branch already. It is unreachable on an
-instance where `/approval_rules` answers 404, because a missing field is collapsed into
-`false`/`unknown` and the skip needs two real "no"s. That was the reviewer's mandatory
-finding 2 on `!126`, which has been `status::changes-requested` since 11-03 22:39 with nobody
-picking it up. This spec does not depend on that fix landing: the suite can ask direct
-questions today.
+**Change.** In step `[12]` only, decide whether the gate *can* open in this fixture and name
+the reason instead of timing out. No new probing of GitLab: the suite creates and archives its
+own `test-*` project, so it knows a person will never approve there.
 
-**Proposed change.** `tests/workflow.integration.ts`, step `[12]` only. Before waiting,
-find out whether the gate can open and name the reason instead of timing out.
-
-- New, next to `mergeGateConfig`:
+- Add a pure predicate next to the wait loop:
 
   ```ts
   type MergeGateInputs = {
-    /** `none` when the project reports no approval rules at all. */
-    approvalsRequired: number | "none" | "unknown";
-    /** Whether an agent in this throwaway project can ever be approved. */
+    /** True only for projects a person actually reviews. */
     humanApprovalPossible: boolean;
-    pipelineRequired: boolean | null;
+    /** False when the suite holds no token to read the project's merge settings. */
+    settingsReadable: boolean;
   };
 
-  /** Why `mr_merge` cannot succeed in this project, or null when it can. */
+  /** Why `mr_merge` cannot succeed in this fixture, or [] when it can. */
   function mergeGateBlockers(i: MergeGateInputs): string[] {
     const blockers: string[] = [];
-    if (!i.humanApprovalPossible) {
-      blockers.push(
-        "human::approved cannot exist here: it is written only by a person " +
-        "approving in GitLab, and this is a test-* project",
-      );
-    }
-    if (i.pipelineRequired === null) {
-      blockers.push("project merge settings could not be read");
-    }
+    if (!i.humanApprovalPossible) blockers.push(
+      "human::approved cannot exist here: it is written only by a person " +
+      "approving in GitLab, and this is a test-* project",
+    );
+    if (!i.settingsReadable) blockers.push("project merge settings could not be read");
     return blockers;
   }
   ```
 
-- `humanApprovalPossible` is false unless the project is one a person actually reviews. The
-  suite already knows its own fixture: `test-*` projects under `CLEANUP_GROUP` are created and
-  archived by CI. Pass that as the input rather than probing it.
+  `humanApprovalPossible` is `false` unless `KIT_INTEGRATION_HUMAN_MERGE=1` is set, which is
+  how a human-run suite against a project they do approve declares itself. Default is the CI
+  fixture: false.
 
-- `[12]` becomes:
+- `[12]` branches: with blockers, print `not testable here: <reason>` and record a skip; with
+  none, run today's `waitFor` unchanged, keeping `onTimeout: dumpRelayEvents`.
 
-  ```ts
-  const blockers = mergeGateBlockers({ …, humanApprovalPossible: false });
-  if (blockers.length) {
-    for (const b of blockers) console.log(`  not testable here: ${b}`);
-    recordSkip(
-      "kit-developer merged after deploy-approved",
-      `merge gate cannot open in this fixture — ${blockers[0]}`,
-    );
-  } else {
-    /* today's waitFor, unchanged, with the same dumpRelayEvents onTimeout */
-  }
-  ```
+- A skip needs a third outcome. Today `record(name, passed, error?)` (:98) and the summary at
+  :1072 (`Passed: ${checks.length - failed.length}`) have two states, so a skip recorded as
+  passing reads as a proof. Add `recordSkip` plus `checkTotals`, a `Skipped:` column, and a
+  closing line that stops saying "All checks passed" when anything skipped. See §4 on where
+  that code comes from — do not depend on an unmerged branch.
 
-- The skip needs a third outcome. `main` today has one notion of a result —
-  `tests/workflow.integration.ts:98` `record(name, passed, error?)` and a summary at `:1072`
-  that counts `Passed: ${checks.length - failed.length}` — so a skip recorded with
-  `record(name, true, reason)` would land in `Passed:` and read as a proof. `!126`'s branch
-  already has the helper (`396d03a`: `recordSkip` plus `checkTotals`, a `Skipped:` column, and
-  a closing line that stops saying "All checks passed" when anything skipped). Take it from
-  there rather than writing a second copy.
+- Prove the *reason* rather than a timeout. After the developer's turn, read the MR's last
+  `kit-developer` note and record the gate's answer (the `mr_merge` refusal names both doors).
+  One API call; if the note is missing, record the skip only and note that no answer was seen.
 
-**What this does not fix.** No agent merge is proven by a skipped `[12]`. The live proof has
-to come from somewhere a person does approve. Two candidates, and this spec takes the
-cheaper one:
+**Acceptance.** On the CI fixture, `[12]` finishes in seconds, prints
+`not testable here: human::approved cannot exist here …`, and the summary reads
+`Total: N | Passed: N-2 | Skipped: 2 | Failed: 0`. With `KIT_INTEGRATION_HUMAN_MERGE=1`, the
+original wait runs unchanged. A unit test covers `mergeGateBlockers` for both inputs.
 
-- After the skip, `record` the developer's *answer* instead: `mr_merge` returns
-  `reason: "not_human_approved"` with a detail string. Reading it back from the MR's last
-  `kit-developer` note costs one API call and proves the gate refused for the right reason
-  rather than that it timed out. Land this as part of the same item.
-
-**Acceptance.** On a fixture project with no approval possible, `[12]` finishes in seconds,
-prints `not testable here: human::approved cannot exist here …`, and the summary reads
-`Total: N | Passed: N-2 | Skipped: 2 | Failed: 0`. On a project where a human approval exists
-(a manual run with `KIT_INTEGRATION_HUMAN_MERGE=1`), the original wait runs unchanged.
+**What this does not fix.** A skipped `[12]` proves no agent merge. The live proof has to come
+from a project where a person approves, which is the manual run above.
 
 ## 2. `--dry-run` skips the only call that can fail (P2)
 
 **Observation.** `scripts/cleanup-projects.ts:123` and `scripts/remove-archived-projects.ts:119`
 both `continue` before the request when `dryRun` is set, so a dry run never exercises a
-permission. `scripts/wait-relay-ready.sh` is what integration prints when the relay is not
-ready. Neither is why the night is red, but together they make the two obvious questions
-unanswerable: "does the cleanup token work?" (no dry run can say) and "which revision is
-live?" (the failure prints the SHA and nothing else).
+permission. Two questions then have no answer: "does the cleanup token work?" and "which
+revision is live?".
 
-`cleanup-projects` has printed `deleted=0 failed=217` (`79841`, tonight) on a bare
-`403 {"message":"403 Forbidden"}` for the fourth consecutive night. `!131` owns the message.
-This item owns the *check*: a dry run should still prove the token can do the thing.
+`cleanup-projects` printed `deleted=0 failed=217` (`79841`) on a bare `403 Forbidden` for the
+fourth night running. `!131` owns the message; this item owns the *check*.
 
-**Proposed change.**
+**Change.**
 
-- In both scripts, the dry-run branch keeps its "act on nothing" rule but gains one probe
-  before the loop, when at least one target exists:
-
-  ```ts
-  // A dry run that touches nothing cannot prove the token can. Ask GitLab for the
-  // one thing the real run needs: archive/delete permission on a target it will not
-  // actually change. `GET /projects/:id` is readable by any role, so the probe is a
-  // permission *read*, not a mutation: 403 means the token, not the code.
-  ```
-
-  Concretely: `GET /projects/:id` on the first target, and on success print
-  `probe: token can read <path> (access_level=<permissions.project_access.access_level ?? none>)`.
-  A `403` there is reported as `probe: token cannot read <path> — the token, not the
-  selection, is the problem` and sets `failed = 1` so a dry run cannot be green while the
-  real run is guaranteed to 403.
-
-- Keep exit semantics: `--dry-run` still exits 0 when the probe passes and the selection ran.
-  It exits 1 on a 403 probe, which is the one case where "nothing to do" and "nothing allowed"
-  must not read the same.
+- In both scripts, keep the "act on nothing" rule and add one probe before the loop when at
+  least one target exists: `GET /projects/:id` on the first target.
+  - Success → `probe: token can read <path> (access_level=<n>)`.
+  - `403` → `probe: token cannot read <path> — the token, not the selection, is the problem`
+    and `failed = 1`, so a dry run cannot be green while the real run is guaranteed to 403.
+    A probe 403 does not claim write permission; the line says "read", and the summary still
+    says what the real run would attempt.
+- Exit semantics hold: `--dry-run` exits 0 when the probe passes, 1 on a probe 403. That is the
+  one case where "nothing to do" and "nothing allowed" must not read the same.
 
 **Acceptance.** With a token that lacks Owner, `--dry-run` prints the probe line and exits 1
 without archiving or deleting anything. A `fetchImpl` stub returning 403 for `/projects/:id`
-reproduces it offline; the existing dry-run tests (summary lines, zero mutations) still pass.
+reproduces it offline; the existing dry-run tests (summary line, zero mutations) still pass.
 
 ## 3. Evidence for the guardian, not a change (P3)
 
-Guardian `!130` split `!131` last night and left two items unprescribed, both correctly:
-`steward-review` red (a reading failure on its token) and `wait` timing out after `deploy`
-says success. Tonight's `79844` is green so far and `wait` passed in 4 s, so neither
-reproduces today.
+Guardian `!130` correctly left two items unprescribed last night: `steward-review` red on a
+token read, and `wait` timing out after `deploy` reported success. Tonight's `79844` is green
+and `wait` passed in 4 s, so neither reproduces.
 
-One line is worth adding to the record: `16520` and `16565` failed `wait` in a *different*
-way — `relay healthy but wrong revision`, 50 attempts, the commit that was live being an
-older merge. That is not a rollout that stalled; it is a deploy that did not ship the commit
-it was told to ship. The guardian's item 3 ("deploy reports success, three minutes later
-`wait` gives up") is a different symptom and should not absorb this one.
+One line belongs in the record: `16520` and `16565` failed `wait` a *different* way — `relay
+healthy but wrong revision`, 50 attempts, the live commit being an older merge. That is a
+deploy that did not ship the commit it was told to ship, not a stalled rollout. The guardian's
+item 3 is a different symptom and should not absorb it.
 
-No code change proposed. Named here so the next guardian run does not merge the two.
+No code change in this spec.
 
-## 4. What is fixed and must not be re-opened
+## 4. What must not be re-opened
 
-- Supervisor 522 handling: `!133` landed `src/runtime/dispatch-retry.ts`; `steward-daily.ts`
-  and `guardian-daily.ts` both retry the pre-key read.
-- The `steward-review` page guard: waits 12 × 15 s, and names the pipeline it checks.
-- `stalled-merges`: `79842` printed `read=5 approved=5 pages=2`, `stalled !118 status::approved pipeline 103h`,
-  and stayed green. `!118` has been an approved docs MR since 10-31 with `approved_by: []`;
-  the tracker is doing its job, the human gate is not being pressed. Not a defect.
+- `!133` landed the supervisor 522 retry (`src/runtime/dispatch-retry.ts`) and the named
+  `steward-review` page guard.
+- `stalled-merges` is doing its job: `79842` printed `read=5 approved=5 pages=2` and stayed
+  green; `!118` sits approved since 10-31 with `approved_by: []` because nobody pressed
+  Approve. That is the human gate working, not a defect.
 
 ## Not in this spec
 
-- `!126`'s `mergeGateConfig` collapse. That MR is `changes-requested` and owns its own fix; if
-  it lands first, item 1 still stands (the fixture check is about identity, not settings).
-- Widening `GITLAB_CLEANUP_TOKEN`. Grants are a human action; `!131` and item 2 both make the
-  ask legible instead of making it smaller.
+- `!126`'s `mergeGateConfig` / `mergeGateOutcome` collapse. That MR is `changes-requested` and
+  owns its own fix; the `recordSkip` / `checkTotals` helper referenced in §1 is
+  `changes-requested` code on an unmerged MR, so this spec writes the small helper here
+  instead of depending on it. Item 1 stands either way: the fixture check is about identity
+  (the project no human approves), not about settings.
+- Widening `GITLAB_CLEANUP_TOKEN`. Grants are a human action; item 2 makes the ask legible
+  instead of making it smaller.
 - Enrolling `slopkit/agency` in protector.
 
 ## Testers
 
-- Run the integration suite against a fixture project and confirm `[12]` skips in seconds with
-  the reason line, and that the summary's `Skipped:` count grows by the two recorded skips.
-- Run `cleanup-projects.ts --dry-run` with a token that lacks Owner and confirm one probe line,
-  exit 1, and zero archive calls in the trace.
-- Nothing in this spec changes a merge, a label, or an agent's tool surface.
+- Run the integration suite against a fixture project: `[12]` skips in seconds with the reason
+  line, and the summary's `Skipped:` count grows by two.
+- Run `cleanup-projects.ts --dry-run` with a token that lacks Owner: one probe line, exit 1,
+  zero archive calls in the trace.
+- Nothing here changes a merge, a label, or an agent's tool surface.
