@@ -293,12 +293,17 @@ second MR here.
 
 ## Implementation notes (developer, this MR)
 
-- **`KIT_INTEGRATION_APPROVER`** (new, optional env): the account that casts the
-  approval, sent as the approve call's `sha` field so GitLab records the
-  approval *impersonating that person*. The relay only mirrors an approval whose
-  `approved_by` includes a non-bot actor, so without it the route works exactly
-  when `GITLAB_GROUP_ACCESS_TOKEN` is a person's PAT. The 403/401 skip names the
-  status, so a live run says which case it hit rather than hanging.
+- **`KIT_INTEGRATION_APPROVER`** (new, optional env): a *person's impersonation
+  token*, sent as `PRIVATE-TOKEN` on the approve call so GitLab records the
+  approval under that person. The relay mirrors an approval only when
+  `approved_by` holds a non-bot name, so a machine-user
+  `GITLAB_GROUP_ACCESS_TOKEN` alone records an approval nothing mirrors. Without
+  the variable the suite approves as itself; `hasHumanApprover` then reads
+  `approved_by` on the first poll and the run names the pair
+  (`approved_by=[…] holds no person`) instead of waiting. The mirror wait is
+  bounded (`MIRROR_WAIT_MS`, 60 s), so an approval that counted but was not
+  mirrored is red in a minute, not 900 s. A 401/403 is a skip that says the token
+  may not approve and that nothing was recorded.
 - **The approve call** is a plain `POST /merge_requests/:iid/approve` from the
   suite, not through `src/gitlab/client.ts`: the suite talks to the API with its
   own `api()`/`apiJson()` helpers, and that console method needs an agent

@@ -21,6 +21,8 @@
  *   KIT_INTEGRATION_HUMAN_MERGE — "0" skips [12] instead of approving the MR
  *     (default 1: the run issues the human approval, because a skip proves
  *     no merge); the token's role must be allowed to approve
+ *   KIT_INTEGRATION_APPROVER — a person's impersonation token for the approve
+ *     call; the relay mirrors an approval only when approved_by holds a person
  */
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
@@ -38,7 +40,12 @@ import {
   didWork,
   probeSessionTurns,
 } from "../src/integration/agent-work.ts";
-import { mergeGateBlockers, mergeRoute } from "../src/integration/merge-gate.ts";
+import {
+  describeBlockers,
+  hasHumanApprover,
+  mergeGateBlockers,
+  mergeRoute,
+} from "../src/integration/merge-gate.ts";
 import {
   commitFromKitRole,
   isKitAgentNote,
@@ -86,11 +93,12 @@ const API_RETRY_MS = Number(process.env.API_RETRY_MS || 5 * 60 * 1000);
  */
 const HUMAN_MERGE = process.env.KIT_INTEGRATION_HUMAN_MERGE !== "0";
 /**
- * Who casts that approval. The relay mirrors an approval only from a person, so
- * a machine-user token needs a human's identity here: the approval is issued
- * impersonating them, and that is the whole point of the route.
+ * The token the approval is issued with. The relay mirrors an approval only
+ * when `approved_by` holds a person, and an impersonation token's POST /approve
+ * records that person — so a machine-user `GITLAB_GROUP_ACCESS_TOKEN` needs this
+ * to make the route real. Unset, the suite approves as itself.
  */
-const APPROVE_AS = (process.env.KIT_INTEGRATION_APPROVER || "").trim();
+const APPROVER_TOKEN = (process.env.KIT_INTEGRATION_APPROVER || "").trim();
 
 /** Webhook URL for child projects — MR previews use that MR's kit-relay review app. */
 function resolveKitWebhookUrl(): string {
@@ -469,8 +477,7 @@ async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
 
   // Ordering matters: an approval before the deploy-approved wake is recorded
   // but dispatches nothing, so this runs only after [11] saw deploy-approved.
-  let approval: { ok: true } | { ok: false; status: number; text: string } =
-    { ok: true };
+  let approval: ApproveResult = { ok: true };
   let blockers = mergeGateBlockers({ ...inputs, humanApprovalPossible: true });
   if (!HUMAN_MERGE) {
     // Every blocker still counts, including the approval one: this run turned
@@ -489,29 +496,38 @@ async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
   } else if (blockers.length === 0) {
     approval = await issueApproval(projectId, mr.iid);
     if (approval.ok) {
-      const mirror = await waitFor(
-        `relay mirroring human::approved on !${mr.iid}`,
-        async () => {
-          const fresh = await apiJson<ListedMr>(
-            `/projects/${projectId}/merge_requests/${mr.iid}`,
-          );
-          return fresh.labels?.includes(HUMAN.approved) ? fresh.labels : null;
-        },
-        AGENT_WAIT_MS,
-        { onTimeout: () => dumpRelayEvents(projectId) },
-      );
-      record(
-        "relay mirrored human::approved",
-        true,
-        `${mergeRoute("issued-approval")} ${mirror.join(",")}`,
-      );
+      const mirror = await awaitMirror(projectId, mr.iid);
+      if (mirror.mirrored) {
+        record(
+          "relay mirrored human::approved",
+          true,
+          `${mergeRoute("issued-approval")} ${mirror.labels.join(",")}`,
+        );
+      } else if (!hasHumanApprover(mirror.approvedBy)) {
+        // Recorded, but nobody the relay counts: the mirror can never come, so
+        // name the pair now instead of spending AGENT_WAIT_MS on it.
+        blockers = [
+          `the approval did not count: approved_by=[${
+            mirror.approvedBy.join(",") || "none"
+          }] holds no person, so the relay will not mirror human::approved — ` +
+            "set KIT_INTEGRATION_APPROVER to a person's impersonation token",
+        ];
+      } else {
+        record(
+          "relay mirrored human::approved",
+          false,
+          `issued by ${mirror.approvedBy.join(",")}, not mirrored after ` +
+            `${MIRROR_WAIT_MS / 1000}s`,
+        );
+      }
     } else if (approval.status === 401 || approval.status === 403) {
-      // A grant is a human action: a token that cannot approve is a named
-      // limit of this instance, not a red run.
+      // A grant is a human action. Under GitLab's default
+      // approvals_before_merge=0 this is an authorization limit, not a
+      // regression, and the line says so rather than accusing the run.
       blockers = [
-        `the token cannot approve this MR (${approval.status})${
-          APPROVE_AS ? ` as ${APPROVE_AS}` : ""
-        } — the run was told to approve, and could not`,
+        `the token may not approve this MR (${approval.status})${
+          APPROVER_TOKEN ? " via KIT_INTEGRATION_APPROVER" : ""
+        }, and no approval was recorded`,
       ];
     } else {
       // Anything else is a broken approve call, and calling it a skip would
@@ -529,7 +545,7 @@ async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
     for (const blocker of blockers) console.log(`  not testable here: ${blocker}`);
     recordSkip(
       name,
-      `${mergeRoute("skipped")} — ${blockers[0]}`,
+      `${mergeRoute("skipped")} — ${describeBlockers(blockers)}`,
     );
     await recordDeveloperAnswer(projectId, mr.iid);
     return;
@@ -560,25 +576,84 @@ async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
   await recordRigSessionIfConfigured(projectId, mr.iid, "developer", mr.id);
 }
 
-/** Cast the approval, impersonating `KIT_INTEGRATION_APPROVER` when set. */
+type ApproveResult =
+  | { ok: true }
+  | { ok: false; status: number; text: string };
+
+/**
+ * Cast the approval. With `KIT_INTEGRATION_APPROVER` set the request carries
+ * that person's impersonation token, which is what makes `approved_by` name
+ * someone the relay will mirror; without it the suite approves as itself.
+ */
 async function issueApproval(
   projectId: number,
   mrIid: number,
-): Promise<{ ok: true } | { ok: false; status: number; text: string }> {
-  const body = APPROVE_AS ? JSON.stringify({ sha: APPROVE_AS }) : undefined;
+): Promise<ApproveResult> {
   console.log(
-    `  approving !${mrIid}${APPROVE_AS ? ` as ${APPROVE_AS}` : ""}…`,
+    `  approving !${mrIid}${
+      APPROVER_TOKEN ? " with KIT_INTEGRATION_APPROVER" : " as the suite token"
+    }…`,
   );
   try {
     const res = await api(
       `/projects/${projectId}/merge_requests/${mrIid}/approve`,
-      { method: "POST", ...(body ? { body } : {}) },
+      {
+        method: "POST",
+        ...(APPROVER_TOKEN
+          ? { headers: { "PRIVATE-TOKEN": APPROVER_TOKEN } }
+          : {}),
+      },
     );
     if (res.ok) return { ok: true };
     return { ok: false, status: res.status, text: (await res.text()).slice(0, 200) };
   } catch (e) {
+    // `api()` throws only after its transient-error retries are spent. A status
+    // of 0 keeps that apart from a refusal GitLab actually answered.
     return { ok: false, status: 0, text: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** How long the relay gets to mirror an approval it should have seen. */
+const MIRROR_WAIT_MS = 60_000;
+
+/**
+ * Wait for the relay's mirror, bounded. The approval is already recorded, so
+ * `approved_by` answers "did it count" on the first poll: no person in it means
+ * the mirror will never come, and the caller names that instead of waiting.
+ */
+async function awaitMirror(
+  projectId: number,
+  mrIid: number,
+): Promise<{ mirrored: boolean; labels: string[]; approvedBy: string[] }> {
+  const start = Date.now();
+  let labels: string[] = [];
+  let approvers: string[] = [];
+  while (Date.now() - start < MIRROR_WAIT_MS) {
+    const fresh = await apiJson<ListedMr>(
+      `/projects/${projectId}/merge_requests/${mrIid}`,
+    );
+    labels = fresh.labels ?? [];
+    if (labels.includes(HUMAN.approved)) {
+      return { mirrored: true, labels, approvedBy: [] };
+    }
+    approvers = await approvedBy(projectId, mrIid);
+    if (!hasHumanApprover(approvers)) {
+      return { mirrored: false, labels, approvedBy: approvers };
+    }
+    await sleep(AGENT_POLL_MS);
+  }
+  return { mirrored: false, labels, approvedBy: approvers };
+}
+
+/** The names GitLab has recorded approving this MR. */
+async function approvedBy(projectId: number, mrIid: number): Promise<string[]> {
+  const read = await apiJson<{
+    approved_by?: Array<{ user?: { username?: string } }>;
+  }>(`/projects/${projectId}/merge_requests/${mrIid}/approvals`)
+    .catch(() => ({ approved_by: [] }));
+  return (read.approved_by ?? [])
+    .map((entry) => entry.user?.username ?? "")
+    .filter(Boolean);
 }
 
 async function lastAgentNote(
@@ -604,7 +679,13 @@ async function recordDeveloperAnswer(
 ): Promise<void> {
   const note = await lastAgentNote(projectId, mrIid, "developer");
   if (!note) {
-    recordSkip("developer answer read after skip", "no kit-developer note yet");
+    // A skip standing in for a silent agent would read as a proof. The gate was
+    // never reached, and that is a finding.
+    record(
+      "developer answered not_human_approved",
+      false,
+      "no kit-developer note on the MR",
+    );
     return;
   }
   record(

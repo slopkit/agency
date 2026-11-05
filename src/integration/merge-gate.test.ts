@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  approvalNeedsHumanActor,
   describeBlockers,
+  hasHumanApprover,
   mergeGateBlockers,
   mergeRoute,
 } from "./merge-gate.ts";
@@ -64,16 +64,22 @@ describe("mergeGateBlockers", () => {
   });
 });
 
-describe("approvalNeedsHumanActor", () => {
-  it("accepts a person's username", () => {
-    expect(approvalNeedsHumanActor("wsosnowski")).toBe(false);
+describe("hasHumanApprover", () => {
+  it("accepts an approval a person cast", () => {
+    expect(hasHumanApprover(["wsosnowski"])).toBe(true);
   });
 
-  it("rejects kit agents, bot users, and a missing actor", () => {
-    expect(approvalNeedsHumanActor("kit-developer")).toBe(true);
-    expect(approvalNeedsHumanActor("group_365_bot_adc854572d23727bcd9cc265ef512615")).toBe(true);
-    expect(approvalNeedsHumanActor("project_123_bot")).toBe(true);
-    expect(approvalNeedsHumanActor(undefined)).toBe(true);
+  it("refuses an approval only kit agents and bots cast", () => {
+    expect(hasHumanApprover([])).toBe(false);
+    expect(hasHumanApprover(["kit-developer"])).toBe(false);
+    expect(
+      hasHumanApprover(["group_365_bot_adc854572d23727bcd9cc265ef512615"]),
+    ).toBe(false);
+    expect(hasHumanApprover(["project_123_bot", "kit-tester"])).toBe(false);
+  });
+
+  it("accepts a mixed list: one person is enough", () => {
+    expect(hasHumanApprover(["kit-developer", "wsosnowski"])).toBe(true);
   });
 });
 

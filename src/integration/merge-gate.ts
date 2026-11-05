@@ -35,14 +35,20 @@ export function mergeGateBlockers(input: MergeGateInputs): string[] {
 }
 
 /**
- * Who has to cast the approval for the relay to mirror it into
- * `human::approved`: the relay ignores an approval whose actor looks like a
- * bot (`_bot`, `project_<id>_bot`, or a `kit-*` agent).
+ * Whether the relay will mirror an approval into `human::approved`. It reads
+ * `approved_by` and ignores the whole approval when no name in it is a person,
+ * where a bot is `_bot`, `project_<id>_bot` or a `kit-*` agent. The same rule
+ * as `isBotUsername` in `relay/server.ts`; the suite applies it to the names
+ * GitLab actually recorded, so it never waits on an approval that cannot count.
  */
-export function approvalNeedsHumanActor(approvalUsername: string | undefined): boolean {
-  return !approvalUsername ||
-    /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i.test(approvalUsername) ||
-    /^kit-[a-z0-9-]+$/i.test(approvalUsername);
+export function hasHumanApprover(approvedBy: readonly string[]): boolean {
+  return approvedBy.some((username) => {
+    if (!username) return false;
+    return !(
+      /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i.test(username) ||
+      /^kit-[a-z0-9-]+$/i.test(username)
+    );
+  });
 }
 
 /** One line naming the route `[12]` took, for the check's detail field. */
