@@ -24,7 +24,7 @@ in
   env.FLUE_PG_HOST = "127.0.0.1";
 
   # Cache under .devenv/state. Set RIG_REFRESH=1 to re-fetch, or RIG_CLI_URL to override.
-  scripts.rig.exec = ''
+  scripts.agency-rig.exec = ''
     set -euo pipefail
     dest="$DEVENV_ROOT/.devenv/state/bin/rig"
     url="''${RIG_CLI_URL:-${rigCliUrl}}"
@@ -42,6 +42,6 @@ in
   '';
 
   enterShell = ''
-    echo "SlopKit agency devenv: Node $(node -v), npm $(npm -v), rig $(command -v rig), FLUE_MODEL=$FLUE_MODEL"
+    echo "SlopKit agency devenv: Node $(node -v), npm $(npm -v), agency-rig $(command -v agency-rig), FLUE_MODEL=$FLUE_MODEL"
   '';
 }
