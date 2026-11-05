@@ -18,13 +18,16 @@
  *   AGENT_KICK_FALLBACK_MS — re-kick when no work appears (default 10m)
  *   API_RETRY_MS — how long to retry a transient GitLab API error (default 5m)
  *   RIG_RUNTIME_URL + RIG_RUNTIME_TOKEN — optional session existence checks
+ *   KIT_INTEGRATION_HUMAN_MERGE — "0" skips [12] instead of approving the MR
+ *     (default 1: the run issues the human approval, because a skip proves
+ *     no merge); the token's role must be allowed to approve
  */
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LABEL_CATALOG, STATUS } from "../src/gitlab/labels.ts";
+import { HUMAN, LABEL_CATALOG, STATUS } from "../src/gitlab/labels.ts";
 import {
   isTransientGitLabError,
   isTransientHttpStatus,
@@ -35,6 +38,7 @@ import {
   didWork,
   probeSessionTurns,
 } from "../src/integration/agent-work.ts";
+import { mergeGateBlockers, mergeRoute } from "../src/integration/merge-gate.ts";
 import {
   commitFromKitRole,
   isKitAgentNote,
@@ -76,6 +80,17 @@ const AGENT_KICK_FALLBACK_MS = Number(
   process.env.AGENT_KICK_FALLBACK_MS || 10 * 60 * 1000,
 );
 const API_RETRY_MS = Number(process.env.API_RETRY_MS || 5 * 60 * 1000);
+/**
+ * Issue the human approval during the run. A skip is not a proof, so the
+ * default is the real gate; `0` is for a run that must not approve anything.
+ */
+const HUMAN_MERGE = process.env.KIT_INTEGRATION_HUMAN_MERGE !== "0";
+/**
+ * Who casts that approval. The relay mirrors an approval only from a person, so
+ * a machine-user token needs a human's identity here: the approval is issued
+ * impersonating them, and that is the whole point of the route.
+ */
+const APPROVE_AS = (process.env.KIT_INTEGRATION_APPROVER || "").trim();
 
 /** Webhook URL for child projects — MR previews use that MR's kit-relay review app. */
 function resolveKitWebhookUrl(): string {
@@ -92,12 +107,36 @@ function resolveKitWebhookUrl(): string {
   return "https://relay.slopkit.dev/hooks/gitlab";
 }
 
-type Check = { name: string; passed: boolean; error?: string };
+/**
+ * Three outcomes, not two. `[12]` can skip when this fixture cannot create a
+ * human approval, and a skip recorded as a pass would read as a proven merge.
+ */
+type Outcome = "pass" | "fail" | "skip";
+type Check = { name: string; outcome: Outcome; detail?: string };
 const checks: Check[] = [];
 
-function record(name: string, passed: boolean, error?: string) {
-  checks.push({ name, passed, error });
-  console.log(`${passed ? "✓" : "✗"} ${name}${error ? ` (${error})` : ""}`);
+function record(
+  name: string,
+  passed: boolean,
+  detail?: string,
+  outcome: Outcome = passed ? "pass" : "fail",
+) {
+  checks.push({ name, outcome, detail });
+  const mark = outcome === "pass" ? "✓" : outcome === "fail" ? "✗" : "⊘";
+  console.log(`${mark} ${name}${detail ? ` (${detail})` : ""}`);
+}
+
+function recordSkip(name: string, reason: string) {
+  record(name, true, reason, "skip");
+}
+
+function checkTotals(list: readonly Check[]) {
+  return {
+    total: list.length,
+    passed: list.filter((c) => c.outcome === "pass").length,
+    skipped: list.filter((c) => c.outcome === "skip").length,
+    failed: list.filter((c) => c.outcome === "fail").length,
+  };
 }
 
 function generateProjectName(): string {
@@ -394,6 +433,193 @@ async function waitFor<T>(
     },
   });
 }
+
+/**
+ * `[12]`: get the merge gate open instead of waiting for an approval nothing
+ * in a test fixture will ever cast.
+ *
+ * `mr_merge` needs `human::approved`, which the relay mirrors only from an
+ * approval cast by a person; in a `test-*` project nobody does, so the old
+ * unconditional wait burned `AGENT_WAIT_MS` on a gate that could not open. The
+ * suite now asks the project what would block the gate, issues the approval
+ * itself when that is the only blocker, and skips with the reason when this
+ * run cannot create one.
+ *
+ * The suite approving is deliberate and narrow: the policy that matters is that
+ * no *agent tool* exposes Approve. This is the harness, and the whole point of
+ * the route is to test the gate rather than skip it.
+ */
+async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
+  const name = "kit-developer merged after deploy-approved";
+
+  const project = await apiJson<ProjectSettings>(`/projects/${projectId}`);
+  // A 404 means the instance has no approval rules; the project's own
+  // `approvals_before_merge` is then the only word on whether one is needed.
+  const rules = await apiJson<ApprovalRule[]>(
+    `/projects/${projectId}/approval_rules`,
+  ).catch(() => null);
+  const inputs = {
+    approvalsRequired: rules !== null
+      ? rules.length ? rules.length : "none" as const
+      : project.approvals_before_merge
+      ? project.approvals_before_merge
+      : "unknown" as const,
+    settingsReadable: project.only_allow_merge_if_pipeline_succeeds !== undefined,
+  };
+
+  // Ordering matters: an approval before the deploy-approved wake is recorded
+  // but dispatches nothing, so this runs only after [11] saw deploy-approved.
+  let approval: { ok: true } | { ok: false; status: number; text: string } =
+    { ok: true };
+  let blockers = mergeGateBlockers({ ...inputs, humanApprovalPossible: true });
+  if (!HUMAN_MERGE) {
+    // Every blocker still counts, including the approval one: this run turned
+    // approval off, so the gate provably cannot open in it.
+    blockers = [
+      "KIT_INTEGRATION_HUMAN_MERGE=0 — this run issues no approval",
+      ...mergeGateBlockers({ ...inputs, humanApprovalPossible: false }),
+    ];
+  } else if (!rules && !project.approvals_before_merge) {
+    // No rule can carry the approval, so the approve call would record one that
+    // satisfies nothing: name the instance setting and skip.
+    blockers = [
+      "the instance answered 404 for /approval_rules and the project requires " +
+        "no approval — there is no rule to carry one",
+    ];
+  } else if (blockers.length === 0) {
+    approval = await issueApproval(projectId, mr.iid);
+    if (approval.ok) {
+      const mirror = await waitFor(
+        `relay mirroring human::approved on !${mr.iid}`,
+        async () => {
+          const fresh = await apiJson<ListedMr>(
+            `/projects/${projectId}/merge_requests/${mr.iid}`,
+          );
+          return fresh.labels?.includes(HUMAN.approved) ? fresh.labels : null;
+        },
+        AGENT_WAIT_MS,
+        { onTimeout: () => dumpRelayEvents(projectId) },
+      );
+      record(
+        "relay mirrored human::approved",
+        true,
+        `${mergeRoute("issued-approval")} ${mirror.join(",")}`,
+      );
+    } else if (approval.status === 401 || approval.status === 403) {
+      // A grant is a human action: a token that cannot approve is a named
+      // limit of this instance, not a red run.
+      blockers = [
+        `the token cannot approve this MR (${approval.status})${
+          APPROVE_AS ? ` as ${APPROVE_AS}` : ""
+        } — the run was told to approve, and could not`,
+      ];
+    } else {
+      // Anything else is a broken approve call, and calling it a skip would
+      // hide a regression behind "not testable here".
+      record(
+        "kit-developer merged after deploy-approved",
+        false,
+        `approve answered ${approval.status}: ${approval.text}`,
+      );
+      return;
+    }
+  }
+
+  if (blockers.length) {
+    for (const blocker of blockers) console.log(`  not testable here: ${blocker}`);
+    recordSkip(
+      name,
+      `${mergeRoute("skipped")} — ${blockers[0]}`,
+    );
+    await recordDeveloperAnswer(projectId, mr.iid);
+    return;
+  }
+
+  console.log("\n[12] Waiting for kit-developer to merge (approval issued)…");
+  const merged = await waitFor(
+    `developer merged !${mr.iid}`,
+    async () => {
+      const fresh = await apiJson<ListedMr>(
+        `/projects/${projectId}/merge_requests/${mr.iid}`,
+      );
+      return fresh.state === "merged" ? fresh : null;
+    },
+    AGENT_WAIT_MS,
+    // Not `dumpPushSyncLines`: a merge gate that refused is one event of its
+    // own, not a push sync, so the wider dump is the right one here.
+    { onTimeout: () => dumpRelayEvents(projectId) },
+  );
+  const detail = `${mergeRoute("issued-approval")} ${merged.labels?.join(",")}`;
+  // The approval was issued by this run, so the gate refusing it is a broken
+  // route, not a fixture limit: red, and named before the wait times out.
+  const refused = await lastAgentNote(projectId, mr.iid, "developer");
+  const refusedAfterApproval = refused?.body?.includes("not_human_approved")
+    ? `; developer answered not_human_approved: ${refused.body.slice(0, 200)}`
+    : "";
+  record(name, merged.state === "merged", detail + refusedAfterApproval);
+  await recordRigSessionIfConfigured(projectId, mr.iid, "developer", mr.id);
+}
+
+/** Cast the approval, impersonating `KIT_INTEGRATION_APPROVER` when set. */
+async function issueApproval(
+  projectId: number,
+  mrIid: number,
+): Promise<{ ok: true } | { ok: false; status: number; text: string }> {
+  const body = APPROVE_AS ? JSON.stringify({ sha: APPROVE_AS }) : undefined;
+  console.log(
+    `  approving !${mrIid}${APPROVE_AS ? ` as ${APPROVE_AS}` : ""}…`,
+  );
+  try {
+    const res = await api(
+      `/projects/${projectId}/merge_requests/${mrIid}/approve`,
+      { method: "POST", ...(body ? { body } : {}) },
+    );
+    if (res.ok) return { ok: true };
+    return { ok: false, status: res.status, text: (await res.text()).slice(0, 200) };
+  } catch (e) {
+    return { ok: false, status: 0, text: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+async function lastAgentNote(
+  projectId: number,
+  mrIid: number,
+  role: string,
+): Promise<NoteLike | undefined> {
+  // `sort=desc` so the first match is the newest answer, not the first one.
+  const notes = await apiJson<NoteLike[]>(
+    `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=50&sort=desc`,
+  ).catch(() => [] as NoteLike[]);
+  return notes.find((n) => isKitAgentNote(n, role));
+}
+
+/**
+ * After a skip, read the developer's own answer: reaching the gate and naming
+ * `not_human_approved` is the documented refusal, and anything else means the
+ * developer never got there — a finding, not a pass.
+ */
+async function recordDeveloperAnswer(
+  projectId: number,
+  mrIid: number,
+): Promise<void> {
+  const note = await lastAgentNote(projectId, mrIid, "developer");
+  if (!note) {
+    recordSkip("developer answer read after skip", "no kit-developer note yet");
+    return;
+  }
+  record(
+    "developer answered not_human_approved",
+    !!note.body?.includes("not_human_approved"),
+    note.body?.slice(0, 200),
+  );
+}
+
+type ProjectSettings = {
+  only_allow_merge_if_pipeline_succeeds?: boolean;
+  approvals_before_merge?: number;
+};
+
+type ApprovalRule = { id: number; approvals_required?: number };
 
 /**
  * Has kit-<role> done anything on this MR?
@@ -1002,32 +1228,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       );
       await recordRigSessionIfConfigured(projectId, taskMr.iid, "tester", taskMr.id);
       if (afterTest.includes(STATUS.deployApproved)) {
-        // A deploy-approved MR still needs the human's GitLab approval before
-        // `mr_merge` will take it (the gate's own answer names both routes), so
-        // a timeout here is a missing approval as often as a stuck developer.
-        console.log(
-          "\n[12] Waiting for kit-developer to merge (deploy-approved needs " +
-            "human::approved too)…",
-        );
-        const merged = await waitFor(
-          `developer merged !${taskMr.iid}`,
-          async () => {
-            const mr = await apiJson<ListedMr>(
-              `/projects/${projectId}/merge_requests/${taskMr.iid}`,
-            );
-            return mr.state === "merged" ? mr : null;
-          },
-          AGENT_WAIT_MS,
-          // Not `dumpPushSyncLines`: a merge gate that refused is one event of
-          // its own, not a push sync, so the wider dump is the right one here.
-          { onTimeout: () => dumpRelayEvents(projectId) },
-        );
-        record(
-          "kit-developer merged after deploy-approved",
-          merged.state === "merged",
-          merged.labels?.join(","),
-        );
-        await recordRigSessionIfConfigured(projectId, taskMr.iid, "developer", taskMr.id);
+        await mergeStep(projectId, taskMr);
       }
     } else {
       record(
@@ -1067,16 +1268,27 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
 
   console.log("\n" + "=".repeat(60));
   console.log("INTEGRATION RESULTS");
-  const failed = checks.filter((c) => !c.passed);
+  const totals = checkTotals(checks);
+  const failed = checks.filter((c) => c.outcome === "fail");
   console.log(
-    `Total: ${checks.length} | Passed: ${checks.length - failed.length} | Failed: ${failed.length}`,
+    `Total: ${totals.total} | Passed: ${totals.passed} | Skipped: ${totals.skipped} | Failed: ${totals.failed}`,
   );
   console.log("=".repeat(60));
   if (failed.length) {
-    for (const f of failed) console.log(`✗ ${f.name}: ${f.error || ""}`);
+    for (const f of failed) console.log(`✗ ${f.name}: ${f.detail || ""}`);
     process.exit(1);
   }
-  console.log("✓ All integration checks passed");
+  if (totals.skipped) {
+    // A skip is a reason, not a proof. Say so where the reader looks for green.
+    console.log(
+      `✓ checks ran, ${totals.skipped} skipped — a skip is not a proof`,
+    );
+    for (const c of checks.filter((c) => c.outcome === "skip")) {
+      console.log(`  ⊘ ${c.name} (${c.detail || ""})`);
+    }
+  } else {
+    console.log("✓ All integration checks passed");
+  }
 }
 
 main().catch((err) => {

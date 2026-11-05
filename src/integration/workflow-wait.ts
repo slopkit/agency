@@ -10,6 +10,8 @@ export function kitUsername(role: string): string {
 export type NoteLike = {
   system?: boolean;
   author?: { username?: string };
+  /** The note's markdown. The suite reads an agent's answer back from it. */
+  body?: string;
 };
 
 export function isKitAgentNote(note: NoteLike, role: string): boolean {

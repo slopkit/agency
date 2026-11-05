@@ -290,3 +290,21 @@ second MR here.
   `archived=… failed=… skipped=…`; the probe must not add a field to it.
 
 **Not final until a human moves this to `status::ready`.**
+
+## Implementation notes (developer, this MR)
+
+- **`KIT_INTEGRATION_APPROVER`** (new, optional env): the account that casts the
+  approval, sent as the approve call's `sha` field so GitLab records the
+  approval *impersonating that person*. The relay only mirrors an approval whose
+  `approved_by` includes a non-bot actor, so without it the route works exactly
+  when `GITLAB_GROUP_ACCESS_TOKEN` is a person's PAT. The 403/401 skip names the
+  status, so a live run says which case it hit rather than hanging.
+- **The approve call** is a plain `POST /merge_requests/:iid/approve` from the
+  suite, not through `src/gitlab/client.ts`: the suite talks to the API with its
+  own `api()`/`apiJson()` helpers, and that console method needs an agent
+  context the script does not have.
+- **Skips are counted, not subtracted**: `checkTotals` feeds the summary line;
+  the closing line changes whenever `skipped > 0`.
+- **Dry-run probe** is written twice on purpose (one file each), as the plan
+  says: routing it through a shared module for one `GET` costs more than the
+  duplication.

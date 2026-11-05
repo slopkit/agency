@@ -7,6 +7,8 @@
  * The token must be allowed to archive projects in CLEANUP_GROUP (an Owner
  * token). The job exits non-zero if any archive request fails, and the last
  * line states the outcome: `archived=<n> failed=<m> skipped=<k> dry-run=<bool>`.
+ * A `--dry-run` archives nothing but still probes one target with a read, so a
+ * token that cannot act fails the run instead of printing a clean nothing.
  */
 
 type FetchImpl = (
@@ -116,6 +118,47 @@ export async function main({
   // project was already gone / already archiving (GitLab's Not Found errors).
   let archived = 0;
   let failed = 0;
+  if (dryRun && targets.length) {
+    // A dry run that touches nothing cannot prove the token can. Ask GitLab for
+    // the one thing the real run needs, on a target it will not change: GET
+    // /projects/:id is a permission *read*, not a mutation — a 403 there means
+    // the token, not the selection, so it fails the run rather than letting
+    // `--dry-run` be green while the real run is guaranteed to 403.
+    const probe = targets[0];
+    let res: Response | null = null;
+    try {
+      res = await fetchImpl(`${api}/projects/${probe.id}`, {
+        headers,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (e) {
+      failed += 1;
+      logError(`probe: aborted: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (res?.ok) {
+      const body = await res.json() as {
+        permissions?: { project_access?: { access_level?: number } | null };
+      };
+      const level = body.permissions?.project_access?.access_level ?? "none";
+      log(
+        `probe: token can read ${probe.path_with_namespace} (access_level=${level})`,
+      );
+    } else if (res) {
+      failed += 1;
+      if (res.status === 403) {
+        logError(
+          `probe: token cannot read ${probe.path_with_namespace} — the token, not the selection, is the problem`,
+        );
+        await res.body?.cancel();
+      } else {
+        logError(
+          `probe: ${res.status} reading ${probe.path_with_namespace}: ${
+            (await res.text()).slice(0, 200)
+          }`,
+        );
+      }
+    }
+  }
   let skipped = 0;
   let hinted = false;
   for (const p of targets) {

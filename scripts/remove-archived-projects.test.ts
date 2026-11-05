@@ -10,9 +10,17 @@ function json(body: unknown, status = 200) {
   });
 }
 
-function stubFetch(projects: unknown[], deleteStatus: number) {
+/**
+ * `probeStatus` answers the dry run's `GET /projects/:id` read probe. The
+ * fallback covers two requests now (the probe and the DELETE), so each is
+ * routed on its method rather than on "not the group, not the listing".
+ */
+function stubFetch(projects: unknown[], deleteStatus: number, probeStatus = 200) {
   const calls: string[] = [];
-  const fetchImpl = async (input: string | URL | Request) => {
+  const fetchImpl = async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
     const url = String(input);
     calls.push(url);
     if (url.includes("/groups/slopkit%2Fdev-agency") && !url.includes("/projects")) {
@@ -21,6 +29,11 @@ function stubFetch(projects: unknown[], deleteStatus: number) {
     // Only page 1 has rows; later pages are empty so the list loop ends.
     if (url.includes("/projects?")) {
       return json(url.includes("page=1") ? projects : []);
+    }
+    if ((init?.method ?? "GET") === "GET") {
+      return probeStatus === 200
+        ? json({ permissions: { project_access: { access_level: 50 } } })
+        : new Response("Forbidden", { status: probeStatus });
     }
     return new Response("Forbidden", { status: deleteStatus });
   };
@@ -55,7 +68,36 @@ describe("remove-archived-projects", () => {
     expect(summary).toEqual({ deleted: 0, failed: 0, dryRun: true });
     expect(summary!.failed).toBe(0);
     expect(lines.at(-1)).toBe("deleted=0 failed=0 dry-run=true");
-    expect(calls.some((c) => c.includes("/projects/1"))).toBe(false);
+    // Exactly one read on the first target, and no DELETE anywhere.
+    expect(calls.filter((c) => /\/projects\/\d+(\?|$)/.test(c))).toEqual([
+      expect.stringContaining("/projects/1"),
+    ]);
+    expect(calls.some((c) => c.includes("/projects/2"))).toBe(false);
+    expect(
+      lines.filter((l) => l.startsWith("probe: token can read")),
+    ).toEqual(["probe: token can read g/test-a (access_level=50)"]);
+  });
+
+  it("--dry-run fails when the probe answers 403, and still deletes nothing", async () => {
+    const { fetchImpl, calls } = stubFetch(TWO, 202, 403);
+    const { log, logError, lines } = capture();
+    const summary = await main({
+      args: ["--dry-run"],
+      env: { GITLAB_TOKEN: "t" },
+      fetchImpl,
+      log,
+      logError,
+    });
+    expect(summary).toEqual({ deleted: 0, failed: 1, dryRun: true });
+    expect(
+      lines.filter((l) => l.startsWith("probe: token cannot read")),
+    ).toEqual([
+      "probe: token cannot read g/test-a — the token, not the selection, is the problem",
+    ]);
+    expect(lines.at(-1)).toBe("deleted=0 failed=1 dry-run=true");
+    expect(calls.some((c) => c.includes("/projects/1") && c.includes("?"))).toBe(false);
+    // Every request touching a project id is the one GET probe.
+    expect(calls.filter((c) => /\/projects\/\d+$/.test(c))).toHaveLength(1);
   });
 
   it("counts a 403 on every DELETE as failed and exits 1", async () => {
