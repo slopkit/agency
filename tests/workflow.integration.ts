@@ -88,6 +88,14 @@ const AGENT_KICK_FALLBACK_MS = Number(
 );
 const API_RETRY_MS = Number(process.env.API_RETRY_MS || 5 * 60 * 1000);
 /**
+ * How long a check waits for an agent note it reads back. Short on purpose: the
+ * agent is dispatched *because* this check ran, so its answer lands a session
+ * later (tens of seconds to minutes), never inside a merge wait.
+ */
+const AGENT_ANSWER_WAIT_MS = Number(
+  process.env.AGENT_ANSWER_WAIT_MS || 5 * 60 * 1000,
+);
+/**
  * Issue the human approval during the run. A skip is not a proof, so the
  * default is the real gate; `0` is for a run that must not approve anything.
  */
@@ -710,12 +718,23 @@ async function lastAgentNote(
  * After a skip, read the developer's own answer: reaching the gate and naming
  * `not_human_approved` is the documented refusal, and anything else means the
  * developer never got there — a finding, not a pass.
+ *
+ * The answer arrives in a *later* session: the skip itself is what dispatches
+ * the developer's merge wake, and that session has to be created (image pull,
+ * clone) and start before it can note anything. So this waits, bounded by
+ * `AGENT_ANSWER_WAIT_MS` — reading once immediately after the skip is a race the
+ * developer loses, and it reports a healthy run as "no note" (pipeline 16645,
+ * job 79927: the note landed a session later and carried unrelated text).
  */
 async function recordDeveloperAnswer(
   projectId: number,
   mrIid: number,
 ): Promise<void> {
-  const note = await lastAgentNote(projectId, mrIid, "developer");
+  const note = await waitFor(
+    `kit-developer's answer on !${mrIid}`,
+    () => lastAgentNote(projectId, mrIid, "developer"),
+    AGENT_ANSWER_WAIT_MS,
+  ).catch(() => undefined);
   if (!note) {
     // A skip standing in for a silent agent would read as a proof. The gate was
     // never reached, and that is a finding.
