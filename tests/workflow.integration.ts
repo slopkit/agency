@@ -165,7 +165,9 @@ async function api(
   return withRetry(
     async () => {
       const headers = new Headers(init.headers);
-      headers.set("PRIVATE-TOKEN", TOKEN);
+      // The suite token is the default, not an override: the approve call runs
+      // as KIT_INTEGRATION_APPROVER when that token is set.
+      if (!headers.has("PRIVATE-TOKEN")) headers.set("PRIVATE-TOKEN", TOKEN);
       if (init.body && !headers.has("Content-Type")) {
         headers.set("Content-Type", "application/json");
       }
@@ -503,6 +505,14 @@ async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
           true,
           `${mergeRoute("issued-approval")} ${mirror.labels.join(",")}`,
         );
+      } else if (mirror.readError) {
+        // The approval may well have counted; the read that would say so did
+        // not answer. Red, and named — not the no-person skip.
+        record(
+          "relay mirrored human::approved",
+          false,
+          `${mirror.readError} — cannot tell whether the approval counted`,
+        );
       } else if (!hasHumanApprover(mirror.approvedBy)) {
         // Recorded, but nobody the relay counts: the mirror can never come, so
         // name the pair now instead of spending AGENT_WAIT_MS on it.
@@ -621,10 +631,18 @@ const MIRROR_WAIT_MS = 60_000;
  * `approved_by` answers "did it count" on the first poll: no person in it means
  * the mirror will never come, and the caller names that instead of waiting.
  */
+type MirrorResult = {
+  mirrored: boolean;
+  labels: string[];
+  approvedBy: string[];
+  /** Set when `/approvals` could not be read; `approvedBy` is then empty. */
+  readError?: string;
+};
+
 async function awaitMirror(
   projectId: number,
   mrIid: number,
-): Promise<{ mirrored: boolean; labels: string[]; approvedBy: string[] }> {
+): Promise<MirrorResult> {
   const start = Date.now();
   let labels: string[] = [];
   let approvers: string[] = [];
@@ -636,7 +654,17 @@ async function awaitMirror(
     if (labels.includes(HUMAN.approved)) {
       return { mirrored: true, labels, approvedBy: [] };
     }
-    approvers = await approvedBy(projectId, mrIid);
+    const read = await approvedBy(projectId, mrIid);
+    if (read === null) {
+      // A failed read is not "nobody approved"; say which it was.
+      return {
+        mirrored: false,
+        labels,
+        approvedBy: [],
+        readError: `GET /merge_requests/${mrIid}/approvals failed`,
+      };
+    }
+    approvers = read;
     if (!hasHumanApprover(approvers)) {
       return { mirrored: false, labels, approvedBy: approvers };
     }
@@ -645,15 +673,25 @@ async function awaitMirror(
   return { mirrored: false, labels, approvedBy: approvers };
 }
 
-/** The names GitLab has recorded approving this MR. */
-async function approvedBy(projectId: number, mrIid: number): Promise<string[]> {
-  const read = await apiJson<{
-    approved_by?: Array<{ user?: { username?: string } }>;
-  }>(`/projects/${projectId}/merge_requests/${mrIid}/approvals`)
-    .catch(() => ({ approved_by: [] }));
-  return (read.approved_by ?? [])
-    .map((entry) => entry.user?.username ?? "")
-    .filter(Boolean);
+/**
+ * The names GitLab has recorded approving this MR, or `null` when the read
+ * failed. `null` and `[]` are different answers — an unreadable approval is
+ * not an approval nobody cast — and the caller must not fold one into the other.
+ */
+async function approvedBy(
+  projectId: number,
+  mrIid: number,
+): Promise<string[] | null> {
+  try {
+    const read = await apiJson<{
+      approved_by?: Array<{ user?: { username?: string } }>;
+    }>(`/projects/${projectId}/merge_requests/${mrIid}/approvals`);
+    return (read.approved_by ?? [])
+      .map((entry) => entry.user?.username ?? "")
+      .filter(Boolean);
+  } catch {
+    return null;
+  }
 }
 
 async function lastAgentNote(

@@ -304,6 +304,10 @@ second MR here.
   bounded (`MIRROR_WAIT_MS`, 60 s), so an approval that counted but was not
   mirrored is red in a minute, not 900 s. A 401/403 is a skip that says the token
   may not approve and that nothing was recorded.
+- **`api()` defaults the token, it does not override it**: a caller may pass its
+  own `PRIVATE-TOKEN`, which is how the approve call runs as the approver. An
+  unreadable `/approvals` is red (`cannot tell whether the approval counted`),
+  never folded into the no-person skip.
 - **The approve call** is a plain `POST /merge_requests/:iid/approve` from the
   suite, not through `src/gitlab/client.ts`: the suite talks to the API with its
   own `api()`/`apiJson()` helpers, and that console method needs an agent
