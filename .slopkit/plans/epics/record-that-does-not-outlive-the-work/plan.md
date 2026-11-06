@@ -118,8 +118,99 @@ human says otherwise here.
   a compare failure prints `integration=unknown (…)` and exits 0; the next green
   `main` pipeline names what it skipped.
 
+## Verified detail (planner pass, 2026-11-06)
+
+Line references above were read against `main` while planning; each is a signpost,
+not a requirement.
+
+**Task A, `src/tools/core/gitlab-actions.ts`.** The successful branch is the
+`try { … mergeMergeRequest … return { merged: merged.state === "merged", … } }`
+block near `:548`. The strip happens only when `merged.state === "merged"` and only
+inside its own `try`/`catch`: a `updateMergeRequest` failure logs one line
+(`merge: status labels not cleared (…)`) and still returns `{ merged: true }`.
+Reuse the label list the gate already holds on `mr.labels`; do not re-read the MR.
+Keep `human::approved` and every `kit::*` label — only `status::*` is dropped.
+`ROUND_STATUSES` (`src/gitlab/status-machine.ts:34`) lists five statuses, not all
+`status::*` names (`draft` and `blocked` are labels too), so filter on the
+`status::` prefix, never on that constant.
+
+**Task A, `relay/server.ts`.** `defaultSetHumanApproval` (`:939`) is the existing
+"rewrite the label list" call in the relay and runs on the merge path after
+`reconcileMergeApproval`; it is the natural place to also drop `status::*`, so the
+console and `mr_merge` produce the same record. Note the ordering in the doc
+comment: the approval mirror and the status strip are two writes on the merged MR
+and the strip must not remove `human::approved`. If a cleaner seam turns up at
+implementation time (a single post-merge label write), take it — the acceptance
+line is "no `status::*` label on a merged MR", not a particular call site.
+
+**Task A, `scripts/report-stalled-merges.ts`.** `recordedScan(description)` returns
+`{ scanned, at } | null` from the tracker description; `null` means no pass. The
+listing primitive does not exist yet: `listMergeRequestsByLabels` hard-codes
+`state=opened`, and `countMergeRequestsMergedSince` (`src/gitlab/client.ts:564`) is
+`per_page=1` for `x-total`. Add one method — `listMergedMergeRequests({ updatedAfter,
+perPage })` → one page, `state=merged&updated_after=…&per_page=100&page=1`, mapped
+like the other listing (`labels: mr.labels ?? []`) — and unit-test it in
+`src/gitlab/client.test.ts` with the stub fetch, beside the count test. The script
+then prints `merged-with-status <iid> <labels>` per hit and hands the hits to
+`syncStallIssue` as a new `StallIssueOpts` field (e.g. `mergedWithStatus: readonly
+number[]`, required like `mergedSince`), whose `bodyFor` renders a
+`Merged with an open status label:` section. It stays out of `stallDigest`'s key:
+a stale merged MR is a hygiene line, not a stall, and must not keep the tracker
+open past the stalls. A read failure logs and yields an empty list; the job still
+exits 0.
+
+**Task A, tests.** `src/tools/gitlab-actions.test.ts` beside the
+`not_human_approved` case (`:535`) — the strip is observable through the fake
+`updateMergeRequest` call, so the assertion is on the labels argument, and a
+throwing stub still returns `merged: true`. `relay/server.test.ts` for the mirror.
+Script coverage goes beside `scripts/cleanup-projects.test.ts` in the established
+shape (`export function main(args, env, deps)` + a `scripts/<name>.test.ts` that
+calls it, not bare top-level `process.argv`).
+
+**Task B, `scripts/report-pipeline-scope.ts`.** Same shape: exported `main`/
+`renderScope`, injectable `fetch`/deps, a test file beside it. The anchor reader
+scans `.gitlab-ci.yml` lines after `&code_changes` for `- <glob>` entries until the
+first line that is neither a list item nor more-indented than the anchor, and
+returns `null` on any surprise (missing anchor, zero globs). `integration` is
+`unknown` when the compare fails *or* the anchor cannot be read — one word for both
+means a reader never has to guess which half broke; the message says which.
+`from` falls back to the merge-base only when `CI_COMMIT_BEFORE_SHA` is absent or
+all zeroes.
+
+**Task B, `.gitlab-ci.yml`.** `pipeline-scope` sits beside `stalled-merges`
+(`:413` onward): `.test_node` base, `stage: maintenance`, `needs: []`, the group
+token as `GITLAB_TOKEN`, `GITLAB_HOST: gitlab.techtailors.net`,
+`rules: if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE !=
+"schedule"` with `when: always`. `when: always` on a non-schedule default-branch
+pipeline is what makes it run on the very pushes whose other jobs were skipped —
+which is the point. The `test-integration-main` comment (`:258`) gets one sentence
+recording the decision.
+
+## Risks and what keeps them small
+
+- **A strip that races a human label edit.** `updateMergeRequest({ labels })`
+  writes the whole list this process read; an edit landing in between is lost. The
+  window is one call on an already-merged MR, where nobody is editing, and the
+  alternative (a label-events API round trip) buys nothing. Named in the code
+  comment rather than mitigated.
+- **The merge path gains a network call.** It is inside its own `try` and cannot
+  fail the merge; worst case the MR keeps its label and the nightly report names it.
+- **Green-pipeline work or quota.** `pipeline-scope` runs `npm ci` via `.test_node`
+  on every code merge to `main`. Accepted: the same push already runs `test-node`.
+  A lighter `image:` without the npm install is the fallback if the added minutes
+  matter, not the starting point.
+- **Anchor parsing drift.** Reading the anchor is a heuristic; if it ever yields
+  nothing the line says `unknown (anchor not found)`, which is still legible and
+  still green. The failure mode is a vague line, not a wrong claim of `expected`.
+- **Two tasks touching `scripts/`.** Disjoint files; nothing in A imports B.
+
 ## Delivery shape
 
 - Size: medium. Two tasks, disjoint files, either order. Task B carries the only
   open decision, and it does not block task A.
 - No milestone file: neither task is a multi-subsystem programme on its own.
+- Verification for both is the unit/script tests plus one real run: A's next merge
+  leaves no `status::*` label, and the tracker prints a `merged-with-status` line
+  for `!133`/`!137` on its next scan with a marker. B's first default-branch
+  pipeline prints exactly one `scope:` line; a docs-only push says
+  `integration=skipped`.
