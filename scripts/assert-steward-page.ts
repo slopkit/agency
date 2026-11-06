@@ -121,6 +121,11 @@ export async function run({
   // Attempts are `ceil(waitS / attemptS)`, and the wait after the last attempt
   // is skipped: sleeping past the budget cannot learn anything.
   const attempts = Math.max(1, Math.ceil(options.waitS / options.attemptS));
+  // After parseArgs, so the default date's `now()` cannot skew the reading.
+  const started = now().getTime();
+  // Whole seconds, rounded: a sub-second answer is "0s", and the reader is
+  // comparing minutes, not milliseconds.
+  const elapsedS = () => Math.round((now().getTime() - started) / 1000);
 
   let code = "000";
   for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -137,12 +142,14 @@ export async function run({
     }
     log(`attempt ${attempt} ${code} ${path}`);
     if (/^2\d\d$/.test(code)) {
-      log(`steward page present: ${path}`);
+      log(`steward page present: ${path} after ${attempt} attempt(s) (${elapsedS()}s)`);
       return 0;
     }
     if (attempt < attempts) await sleep(options.attemptS * 1000);
   }
-  logError(`ERROR: MISSING ${path} (${MEMORY_PROJECT} answered ${code})`);
+  logError(
+    `ERROR: MISSING ${path} (${MEMORY_PROJECT} answered ${code}) after ${attempts} attempt(s) (${elapsedS()}s)`,
+  );
   return 1;
 }
 

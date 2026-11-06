@@ -18,23 +18,29 @@ function stubFetch(codes: (number | Error)[]) {
   return { fetchImpl, calls };
 }
 
-function capture() {
+function capture(skewMs = 0) {
   const lines: string[] = [];
   const sleeps: number[] = [];
+  // A moving clock: the loop's sleeps advance it, so elapsed follows the
+  // sleeps the tests already assert instead of a second source of truth.
+  // `skewMs` lets one test land off a whole second without stubbing time.
+  let t = NOW.getTime();
   return {
     log: (...a: unknown[]) => lines.push(a.join(" ")),
     logError: (...a: unknown[]) => lines.push(a.join(" ")),
     sleep: async (ms: number) => {
       sleeps.push(ms);
+      t += ms + skewMs;
     },
+    now: () => new Date(t),
     lines,
     sleeps,
   };
 }
 
-function base(codes: (number | Error)[], args: string[] = []) {
+function base(codes: (number | Error)[], args: string[] = [], skewMs = 0) {
   const { fetchImpl, calls } = stubFetch(codes);
-  const out = capture();
+  const out = capture(skewMs);
   const env = { GITLAB_HOST: "gitlab.example", GITLAB_TOKEN: "t" };
   return {
     codes,
@@ -49,7 +55,7 @@ function base(codes: (number | Error)[], args: string[] = []) {
         sleep: out.sleep,
         log: out.log,
         logError: out.logError,
-        now: () => NOW,
+        now: out.now,
       }),
   };
 }
@@ -60,7 +66,7 @@ describe("assert-steward-page", () => {
     expect(await t.run()).toBe(0);
     expect(t.out.lines).toEqual([
       `attempt 1 200 ${pagePath("2026-11-05")}`,
-      "steward page present: roles/steward/daily/2026-11-05.md",
+      "steward page present: roles/steward/daily/2026-11-05.md after 1 attempt(s) (0s)",
     ]);
     expect(t.out.sleeps).toEqual([]);
     expect(t.calls).toHaveLength(1);
@@ -72,7 +78,7 @@ describe("assert-steward-page", () => {
     expect(t.calls).toHaveLength(3);
     expect(t.out.sleeps).toEqual([15_000, 15_000]);
     expect(t.out.lines.at(-1)).toBe(
-      "steward page present: roles/steward/daily/2026-11-05.md",
+      "steward page present: roles/steward/daily/2026-11-05.md after 3 attempt(s) (30s)",
     );
   });
 
@@ -83,7 +89,7 @@ describe("assert-steward-page", () => {
     // No sleep after the last attempt: the budget is already spent.
     expect(t.out.sleeps).toEqual([15_000]);
     expect(t.out.lines.at(-1)).toBe(
-      "ERROR: MISSING roles/steward/daily/2026-11-05.md (slopkit/kit-memory answered 404)",
+      "ERROR: MISSING roles/steward/daily/2026-11-05.md (slopkit/kit-memory answered 404) after 2 attempt(s) (15s)",
     );
   });
 
@@ -91,7 +97,17 @@ describe("assert-steward-page", () => {
     const t = base([new Error("ECONNRESET")], ["--wait-s", "15"]);
     expect(await t.run()).toBe(1);
     expect(t.out.lines.at(-1)).toBe(
-      "ERROR: MISSING roles/steward/daily/2026-11-05.md (slopkit/kit-memory answered ECONNRESET)",
+      "ERROR: MISSING roles/steward/daily/2026-11-05.md (slopkit/kit-memory answered ECONNRESET) after 1 attempt(s) (0s)",
+    );
+  });
+
+  it("rounds a fractional elapsed instead of truncating it", async () => {
+    // One 14.6 s sleep reads "15s". Math.floor would say "14s", so a later
+    // swap to truncation is a visible red rather than a silent change.
+    const t = base([404, 200], ["--wait-s", "30", "--attempt-s", "15"], -400);
+    expect(await t.run()).toBe(0);
+    expect(t.out.lines.at(-1)).toBe(
+      "steward page present: roles/steward/daily/2026-11-05.md after 2 attempt(s) (15s)",
     );
   });
 
