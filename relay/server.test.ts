@@ -2876,6 +2876,126 @@ describe("createRelayHandler — the merge reconciles the approval label", () =>
   });
 });
 
+describe("createRelayHandler — a merge clears the status label", () => {
+  const project = {
+    id: 42,
+    path_with_namespace: "group/project",
+    default_branch: "main",
+  };
+
+  function mrEvent(
+    action: string,
+    labels: string[],
+    attrs: Record<string, unknown> = {},
+  ) {
+    return {
+      object_kind: "merge_request",
+      user: { username: "wito" },
+      project,
+      object_attributes: {
+        action,
+        id: 2003,
+        iid: 10,
+        title: "Lower timeout",
+        labels: labels.map((title) => ({ title })),
+        ...attrs,
+      },
+    };
+  }
+
+  /**
+   * Deps whose MR read answers with `read`: the webhook snapshot is stale by
+   * the time the strip runs, so the read is what it must believe.
+   */
+  function stripDeps(read: string[] | (() => Promise<string[]>)) {
+    const written: string[][] = [];
+    const deps = {
+      readApprovals: async () => [],
+      readMr: async () => ({
+        id: 2003,
+        state: "merged",
+        labels: typeof read === "function" ? await read() : read,
+      }),
+      writeMergeLabels: async (opts: { labels: string[] }) => {
+        written.push(opts.labels);
+      },
+    } satisfies RelayDeps;
+    return { deps, written };
+  }
+
+  it("writes the label list back without its statuses", async () => {
+    const { deps, written } = stripDeps([
+      "kit::task",
+      "status::deploy-approved",
+      "human::approved",
+    ]);
+    const { status, triggered } = await postHook(
+      mrEvent("merge", ["kit::task", "status::deploy-approved"], {
+        state: "merged",
+      }),
+      deps,
+    );
+    expect(status).toBe(204);
+    expect(written).toEqual([["kit::task", "human::approved"]]);
+    // The wake the merge exists for is not delayed by the label write.
+    expect(triggered.map((t) => t.sessionName)).toContain(
+      "agency-42-10-documenter",
+    );
+  });
+
+  it("believes the read, which sees the approval the snapshot predates", async () => {
+    const { deps, written } = stripDeps([
+      "kit::task",
+      "status::deploy-approved",
+      "human::approved",
+    ]);
+    await postHook(
+      // The webhook snapshot carries neither label the mirror just wrote.
+      mrEvent("merge", ["kit::task"], { merged_at: "2026-11-05T19:28:21Z" }),
+      deps,
+    );
+    expect(written).toEqual([["kit::task", "human::approved"]]);
+  });
+
+  it("leaves a closed MR's status alone", async () => {
+    const { deps, written } = stripDeps(["kit::task", "status::blocked"]);
+    await postHook(
+      mrEvent("close", ["kit::task", "status::blocked"], { state: "closed" }),
+      deps,
+    );
+    expect(written).toEqual([]);
+  });
+
+  it("writes nothing when the merged MR carries no status", async () => {
+    const { deps, written } = stripDeps(["kit::task", "human::approved"]);
+    await postHook(mrEvent("merge", ["kit::task"], { state: "merged" }), deps);
+    expect(written).toEqual([]);
+  });
+
+  it("keeps the merge delivered when the label read or write fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { deps } = stripDeps(async () => {
+        throw new Error("502 from GitLab");
+      });
+      const { status, triggered } = await postHook(
+        mrEvent("merge", ["kit::task", "status::deploy-approved"], {
+          state: "merged",
+        }),
+        deps,
+      );
+      expect(status).toBe(204);
+      expect(triggered.map((t) => t.sessionName)).toContain(
+        "agency-42-10-documenter",
+      );
+      const logged = error.mock.calls.map((call) => call.join(" ")).join("\n");
+      expect(logged).toContain("merge status labels not cleared");
+    } finally {
+      error.mockRestore();
+    }
+  });
+});
+
 describe("createRelayHandler — pipeline wakes", () => {
   const project = {
     id: 42,

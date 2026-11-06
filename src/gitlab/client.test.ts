@@ -246,6 +246,48 @@ describe("countMergeRequestsMergedSince", () => {
   });
 });
 
+describe("listMergedMergeRequests", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks for merged MRs updated since the timestamp, one page of 100", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      urls.push(String(url));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([{ iid: 133, labels: ["kit::task", "status::blocked"] }]),
+          { status: 200 },
+        ),
+      );
+    });
+    const mrs = await createGitLabClient(CONFIG)
+      .listMergedMergeRequests({ updatedAfter: "2026-10-29T02:03:39Z" });
+    expect(mrs.map((mr) => mr.iid)).toEqual([133]);
+    expect(mrs[0]?.labels).toContain("status::blocked");
+    expect(urls[0]).toContain("state=merged");
+    expect(urls[0]).toContain("updated_after=2026-10-29T02%3A03%3A39Z");
+    expect(urls[0]).toContain("per_page=100&page=1");
+  });
+
+  it("maps a missing label list to empty rather than undefined", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response(JSON.stringify([{ iid: 137 }]), { status: 200 })));
+    const mrs = await createGitLabClient(CONFIG)
+      .listMergedMergeRequests({ updatedAfter: "2026-10-29" });
+    expect(mrs[0]?.labels).toEqual([]);
+  });
+
+  it("throws with the status on a refused read", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("Forbidden", { status: 403 })));
+    await expect(
+      createGitLabClient(CONFIG).listMergedMergeRequests({ updatedAfter: "x" }),
+    ).rejects.toThrow(/403/);
+  });
+});
+
 describe("stall-issue surface", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

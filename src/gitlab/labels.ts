@@ -99,3 +99,22 @@ export function parseMrStatus(labels: string[]): MrStatus | null {
   }
   return null;
 }
+
+/**
+ * Whether a label names a status, matched on the `status::` prefix.
+ *
+ * Deliberately not a membership test against `STATUS` (or `ROUND_STATUSES`):
+ * that set lists the statuses this code knows how to transition, while GitLab
+ * may carry one it does not — `status::draft` and `status::blocked` are labels
+ * too. Only a prefix test answers "is this a status" for the whole namespace,
+ * which is what the merge strip needs. One definition, so the merge tool and
+ * the relay cannot disagree about what counts and leave a label behind.
+ */
+export function isStatusLabel(label: string): boolean {
+  return label.startsWith("status::");
+}
+
+/** `labels` with every `status::*` entry removed; unrelated labels survive. */
+export function withoutStatusLabels(labels: readonly string[]): string[] {
+  return labels.filter((label) => !isStatusLabel(label));
+}
