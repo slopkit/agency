@@ -1,3 +1,6 @@
+---
+mr_iid: 139
+---
 # SPEC: proofs that outlive their subject
 
 Steward review, 2026-11-06. Last night's review (`!136` → `!137`) tried to replace four
