@@ -45,6 +45,7 @@ import {
   hasHumanApprover,
   mergeGateBlockers,
   mergeRoute,
+  namesHumanApprovalRefusal,
 } from "../src/integration/merge-gate.ts";
 import {
   commitFromKitRole,
@@ -52,6 +53,7 @@ import {
   labelsIncludeAny,
   pickSplitChildMr,
   missingNamespaceMessage,
+  noteAfter,
   pickNamespace,
   pollUntil,
   type CommitLike,
@@ -587,8 +589,10 @@ async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
   // The approval was issued by this run, so the gate refusing it is a broken
   // route, not a fixture limit: red, and named before the wait times out.
   const refused = await lastAgentNote(projectId, mr.iid, "developer");
-  const refusedAfterApproval = refused?.body?.includes("not_human_approved")
-    ? `; developer answered not_human_approved: ${refused.body.slice(0, 200)}`
+  const refusedAfterApproval = namesHumanApprovalRefusal(refused?.body)
+    ? `; developer answered not_human_approved: ${
+      (refused?.body ?? "").slice(0, 200)
+    }`
     : "";
   record(name, merged.state === "merged", detail + refusedAfterApproval);
   await recordRigSessionIfConfigured(projectId, mr.iid, "developer", mr.id);
@@ -715,40 +719,61 @@ async function lastAgentNote(
 }
 
 /**
- * After a skip, read the developer's own answer: reaching the gate and naming
- * `not_human_approved` is the documented refusal, and anything else means the
- * developer never got there — a finding, not a pass.
+ * After a skip, read the developer's own answer: reporting the human-approval
+ * gate is the documented refusal, and anything else means the developer never
+ * got there — a finding, not a pass.
  *
  * The answer arrives in a *later* session: the skip itself is what dispatches
  * the developer's merge wake, and that session has to be created (image pull,
  * clone) and start before it can note anything. So this waits, bounded by
- * `AGENT_ANSWER_WAIT_MS` — reading once immediately after the skip is a race the
- * developer loses, and it reports a healthy run as "no note" (pipeline 16645,
- * job 79927: the note landed a session later and carried unrelated text).
+ * `AGENT_ANSWER_WAIT_MS`, and only a note written *after* the snapshot taken
+ * here counts: every note already on the MR predates the gate this check asks
+ * about, including the one that implemented the branch (jobs 79927, 79939,
+ * 79943, 79955, 79990 each judged such a note).
+ *
+ * The snapshot is taken here rather than before the skip because this is the
+ * oldest it can be — an answer written between the skip and this read is
+ * judged, not missed. Moving it earlier would need the skip to be predictable,
+ * and a note that lands before the skip exists is not an answer to it.
  */
 async function recordDeveloperAnswer(
   projectId: number,
   mrIid: number,
 ): Promise<void> {
+  const before = (await lastAgentNote(projectId, mrIid, "developer"))?.id ?? 0;
   const note = await waitFor(
-    `kit-developer's answer on !${mrIid}`,
-    () => lastAgentNote(projectId, mrIid, "developer"),
+    `kit-developer's answer on !${mrIid} (after note ${before})`,
+    async () =>
+      noteAfter(await lastAgentNote(projectId, mrIid, "developer"), before),
     AGENT_ANSWER_WAIT_MS,
   ).catch(() => undefined);
+  const name = "developer answered not_human_approved";
   if (!note) {
     // A skip standing in for a silent agent would read as a proof. The gate was
     // never reached, and that is a finding.
+    record(name, false, `no kit-developer note newer than ${before}`);
+    return;
+  }
+  // The tool answers `reason: "not_human_approved"` as output, so a developer
+  // usually writes the gate's name in its own words; any of that is the refusal.
+  const body = note.body ?? "";
+  if (!namesHumanApprovalRefusal(body)) {
+    // Newer, but not the answer: a push note written after the snapshot is a
+    // finding of its own, and it is named rather than blamed on the stale note.
     record(
-      "developer answered not_human_approved",
+      name,
       false,
-      "no kit-developer note on the MR",
+      `newer note without refusal wording: ${body.slice(0, 200)}`,
     );
     return;
   }
+  const quoted = ["not_human_approved", "human::approved"].find((token) =>
+    body.includes(token)
+  );
   record(
-    "developer answered not_human_approved",
-    !!note.body?.includes("not_human_approved"),
-    note.body?.slice(0, 200),
+    name,
+    true,
+    `refusal wording: ${quoted ?? "approve the MR in GitLab"}`,
   );
 }
 

@@ -8,11 +8,25 @@ export function kitUsername(role: string): string {
 }
 
 export type NoteLike = {
+  /**
+   * GitLab's note id. A wait snapshots it, so a note written before the wait
+   * cannot answer it.
+   */
+  id?: number;
   system?: boolean;
   author?: { username?: string };
   /** The note's markdown. The suite reads an agent's answer back from it. */
   body?: string;
 };
+
+/** A note newer than a snapshot, or undefined when it is one we already saw. */
+export function noteAfter<T extends NoteLike>(
+  note: T | undefined,
+  afterId: number,
+): T | undefined {
+  // `?? 0`, not `?? afterId`: a note with no id never counts as newer.
+  return note && (note.id ?? 0) > afterId ? note : undefined;
+}
 
 export function isKitAgentNote(note: NoteLike, role: string): boolean {
   if (note.system) return false;
