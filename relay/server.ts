@@ -2205,8 +2205,17 @@ async function handleAgentWebhook(
         projectId: ctx.projectId,
         mrIid,
         token: ctx.apiToken,
-      }).catch(() => [] as string[]);
-      if (approved && !approvedBy.some((name) => !isBotUsername(name))) {
+      }).catch(() => null);
+      // A successful read that lists only bots is a bot approval. An empty or
+      // failed read is not evidence against the human actor on the event: the
+      // approvals endpoint can lag the webhook, and dropping the event leaves
+      // `human::approved` unwritten and the developer asleep.
+      if (
+        approved &&
+        approvedBy !== null &&
+        approvedBy.length > 0 &&
+        !approvedBy.some((name) => !isBotUsername(name))
+      ) {
         console.log(
           `relay: approval ignored (approved_by has no human) ` +
             `project=${ctx.projectId} mr=!${mrIid}`,
