@@ -620,6 +620,198 @@ describe("mr_merge", () => {
     expect(gitlab.mergeMergeRequest).toHaveBeenCalled();
   });
 
+  /** A context whose merge is allowed: the label list is re-read at merge time. */
+  function mergeableCtx(
+    rereadLabels: string[],
+    overrides: Record<string, unknown> = {},
+    gateLabels: string[] = [STATUS.deployApproved, HUMAN.approved],
+    role: ToolContext["role"] = "developer",
+  ): ToolContext {
+    const getMergeRequest = vi.fn()
+      .mockResolvedValueOnce({
+        id: 1,
+        iid: 3,
+        title: "t",
+        state: "opened",
+        labels: [STATUS.deployApproved, HUMAN.approved],
+        draft: false,
+        web_url: "https://example/mr/3",
+        source_branch: "plan/x",
+        target_branch: "main",
+        sha: "abc",
+        has_conflicts: false,
+      })
+      .mockResolvedValueOnce({ iid: 3, state: "merged", labels: rereadLabels });
+    return makeCtx({
+      role,
+      gitlab: mergeGitlab({ getMergeRequest, ...overrides }),
+      getCurrentLabels: async () => gateLabels,
+    });
+  }
+
+  it("clears the status label after a merge, from a list re-read after it", async () => {
+    // The order is the point: the write happens after the merge returns, from
+    // a list re-read then, so it carries what the merge webhook just wrote.
+    const order: string[] = [];
+    const mergeMergeRequest = vi.fn(async () => {
+      order.push("merge");
+      return { state: "merged", iid: 3, web_url: "https://example/mr/3" };
+    });
+    const updateMergeRequest = vi.fn(async () => {
+      order.push("update");
+      return { state: "merged", iid: 3, draft: false };
+    });
+    const tool = createMergeTool(mergeableCtx(
+      [HUMAN.approved, KIT.task, STATUS.blocked],
+      { mergeMergeRequest, updateMergeRequest },
+    ));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(true);
+    expect(updateMergeRequest).toHaveBeenCalledWith(3, {
+      labels: `${HUMAN.approved},${KIT.task}`,
+    });
+    expect(order).toEqual(["merge", "update"]);
+  });
+
+  it("keeps the human approval the merge webhook mirrored mid-step", async () => {
+    // The pre-merge list did not have it; only the re-read does. Writing the
+    // list the gate judged would delete the one label nobody may invent.
+    const updateMergeRequest = vi.fn(async () => ({
+      state: "merged",
+      iid: 3,
+      draft: false,
+    }));
+    const tool = createMergeTool(mergeableCtx(
+      [HUMAN.approved, KIT.task, STATUS.deployApproved],
+      { updateMergeRequest },
+    ));
+    await tool.run({ data: {}, ...runOpts });
+    expect(updateMergeRequest).toHaveBeenCalledWith(3, {
+      labels: `${HUMAN.approved},${KIT.task}`,
+    });
+  });
+
+  it("still reports the merge when clearing the labels fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const tool = createMergeTool(mergeableCtx([STATUS.blocked], {
+        updateMergeRequest: vi.fn(async () => {
+          throw new Error("403 from GitLab");
+        }),
+      }));
+      const result = await tool.run({ data: {}, ...runOpts }) as {
+        output: MergeOut;
+      };
+      expect(result.output.merged).toBe(true);
+      const logged = error.mock.calls.map((call) => call.join(" ")).join("\n");
+      expect(logged).toContain("status labels not cleared");
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("falls back to the pre-merge list when the re-read fails", async () => {
+    // The defect this task closes: a failed re-read must not leave the status
+    // on the merged MR. The fallback is the set the gate read, minus statuses.
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const getMergeRequest = vi.fn()
+        .mockResolvedValueOnce({
+          id: 1,
+          iid: 3,
+          title: "t",
+          state: "opened",
+          labels: [STATUS.deployApproved, HUMAN.approved],
+          draft: false,
+          web_url: "https://example/mr/3",
+          source_branch: "plan/x",
+          target_branch: "main",
+          sha: "abc",
+          has_conflicts: false,
+        })
+        .mockRejectedValueOnce(new Error("502 from GitLab"));
+      const updateMergeRequest = vi.fn(async () => ({
+        state: "merged",
+        iid: 3,
+        draft: false,
+      }));
+      const tool = createMergeTool(mergeableCtx(
+        [],
+        { getMergeRequest, updateMergeRequest },
+        [STATUS.deployApproved, HUMAN.approved, KIT.task],
+      ));
+      const result = await tool.run({ data: {}, ...runOpts }) as {
+        output: MergeOut;
+      };
+      expect(result.output.merged).toBe(true);
+      expect(updateMergeRequest).toHaveBeenCalledWith(3, {
+        labels: `${HUMAN.approved},${KIT.task}`,
+      });
+      const logged = error.mock.calls.map((call) => call.join(" ")).join("\n");
+      expect(logged).toContain("labels unreadable after merge");
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("never writes when the re-read fails and the pre-merge list had no status", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const getMergeRequest = vi.fn()
+        .mockResolvedValueOnce({
+          id: 1,
+          iid: 3,
+          title: "t",
+          state: "opened",
+          labels: [KIT.spec, KIT.protector],
+          draft: false,
+          web_url: "https://example/mr/3",
+          source_branch: "plan/x",
+          target_branch: "main",
+          sha: "abc",
+          has_conflicts: false,
+        })
+        .mockRejectedValueOnce(new Error("502 from GitLab"));
+      const updateMergeRequest = vi.fn(async () => ({
+        state: "merged",
+        iid: 3,
+        draft: false,
+      }));
+      // A guardian spec merges without the human label, so the gate list can
+      // carry no status at all — the only shape where the fallback has nothing
+      // to strip and a write would only blank the MR.
+      const tool = createMergeTool(mergeableCtx(
+        [],
+        { getMergeRequest, updateMergeRequest },
+        [KIT.spec, KIT.protector],
+        "guardian",
+      ));
+      const result = await tool.run({ data: {}, ...runOpts }) as {
+        output: MergeOut;
+      };
+      expect(result.output.merged).toBe(true);
+      expect(updateMergeRequest).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("writes no labels when the MR carries no status", async () => {
+    const updateMergeRequest = vi.fn(async () => ({
+      state: "merged",
+      iid: 3,
+      draft: false,
+    }));
+    const tool = createMergeTool(mergeableCtx(
+      [HUMAN.approved, KIT.task],
+      { updateMergeRequest },
+    ));
+    await tool.run({ data: {}, ...runOpts });
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+  });
+
   it("reports conflicts instead of merging", async () => {
     const gitlab = mergeGitlab({
       getMergeRequest: vi.fn(async () => ({

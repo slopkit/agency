@@ -14,7 +14,13 @@ import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { buildDocumentModeMessage } from "../src/relay/document-message.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
-import { HUMAN, KIT, STATUS, parseMrStatus } from "../src/gitlab/labels.ts";
+import {
+  HUMAN,
+  KIT,
+  STATUS,
+  parseMrStatus,
+  withoutStatusLabels,
+} from "../src/gitlab/labels.ts";
 import { gitlabApiUrl, gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
@@ -165,6 +171,16 @@ export type RelayDeps = {
     mrIid: number;
     labels: string[];
     approved: boolean;
+    token: string;
+  }) => Promise<void>;
+  /**
+   * Write an MR's full label list; the merge strip replaces it, tests assert
+   * on the list it was given.
+   */
+  writeMergeLabels?: (opts: {
+    projectId: string;
+    mrIid: number;
+    labels: string[];
     token: string;
   }) => Promise<void>;
   /** The MR's pipelines, newest first; tests replace it. */
@@ -951,6 +967,18 @@ async function defaultSetHumanApproval(opts: {
   );
 }
 
+async function defaultWriteMergeLabels(opts: {
+  projectId: string;
+  mrIid: number;
+  labels: string[];
+  token: string;
+}): Promise<void> {
+  await gitlabForProject(opts.projectId, opts.token).updateMergeRequest(
+    opts.mrIid,
+    { labels: opts.labels.join(",") },
+  );
+}
+
 async function defaultReadMrPipelines(opts: {
   projectId: string;
   mrIid: number;
@@ -1529,6 +1557,9 @@ export function createRelayHandler(
           ...(deps.setHumanApproval
             ? { setHumanApproval: deps.setHumanApproval }
             : {}),
+          ...(deps.writeMergeLabels
+            ? { writeMergeLabels: deps.writeMergeLabels }
+            : {}),
           ...(deps.readMrPipelines
             ? { readMrPipelines: deps.readMrPipelines }
             : {}),
@@ -1694,6 +1725,64 @@ async function reconcileMergeApproval(
   );
 }
 
+/**
+ * Clear every `status::*` label from an MR whose merge this event announced.
+ *
+ * The console merge is the other door into the same state the `mr_merge` tool
+ * leaves behind, so it gets the same record: a merged MR carries no status
+ * label. Two things follow from *where* this runs.
+ *
+ * It strips only a merge, never a close: `attrs` says which action fired, and a
+ * closed MR's status is still the state someone needs to read. When the webhook
+ * omits `state`, a non-null `merged_at` is the same fact.
+ *
+ * It re-reads before writing. `attrs.labels` is a snapshot from before the
+ * merge — the approval mirror above writes `human::approved` after it — and
+ * writing that snapshot back would drop the one label the record must keep.
+ * Read, filter, write: the same order the tool uses, for the same reason.
+ *
+ * Best-effort by design: a label about a merge that already happened must never
+ * fail the delivery or delay the split/documenter wake. Which also means a
+ * failed read leaves the status in place — this path has no list to fall back
+ * on that would not be the stale snapshot, and the nightly report names the
+ * record while its window has moved. The write produces a
+ * second `label_update` webhook on a merged MR, which resolves no state role
+ * today and dispatches nobody — the same caveat `reconcileMergeApproval` holds.
+ */
+async function clearStatusLabelsAfterMerge(
+  ctx: {
+    projectId: string;
+    apiToken: string;
+    readMr?: RelayDeps["readMr"];
+    writeMergeLabels?: RelayDeps["writeMergeLabels"];
+  },
+  mrIid: number,
+): Promise<void> {
+  try {
+    const readMr = ctx.readMr ?? defaultReadMr;
+    const writeMergeLabels = ctx.writeMergeLabels ?? defaultWriteMergeLabels;
+    const mr = await readMr({
+      projectId: ctx.projectId,
+      mrIid,
+      token: ctx.apiToken,
+    });
+    if (!mr) return;
+    const labels = withoutStatusLabels(mr.labels);
+    if (labels.length === mr.labels.length) return;
+    await writeMergeLabels({
+      projectId: ctx.projectId,
+      mrIid,
+      labels,
+      token: ctx.apiToken,
+    });
+  } catch (error) {
+    console.error(
+      `relay: merge status labels not cleared ` +
+        `project=${ctx.projectId} mr=!${mrIid} (${errorMessage(error)})`,
+    );
+  }
+}
+
 async function handleAgentWebhook(
   event: Record<string, unknown>,
   ctx: {
@@ -1707,6 +1796,7 @@ async function handleAgentWebhook(
     readMr?: RelayDeps["readMr"];
     readApprovals?: RelayDeps["readApprovals"];
     setHumanApproval?: RelayDeps["setHumanApproval"];
+    writeMergeLabels?: RelayDeps["writeMergeLabels"];
     readMrPipelines?: RelayDeps["readMrPipelines"];
     /**
      * Set when a stored subscription matched this event, so the operator does
@@ -1910,6 +2000,15 @@ async function handleAgentWebhook(
             `relay: merge approval reconcile failed ` +
               `project=${ctx.projectId} mr=!${mrIid}: ${errorMessage(error)}`,
           );
+        }
+        // After the mirror, never before: the strip writes a whole label list,
+        // and `human::approved` must already be in it or the write removes the
+        // one record this path exists to keep. A close is not a merge, so it
+        // keeps its status label.
+        const terminalMerge = attrs.state === "merged" ||
+          attrs.merged_at != null;
+        if (terminalMerge) {
+          await clearStatusLabelsAfterMerge(ctx, mrIid);
         }
       }
       if (!ctx.dispatchDeps) return missingRuntime();

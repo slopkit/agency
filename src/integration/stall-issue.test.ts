@@ -33,11 +33,22 @@ const OPTS = {
   read: 200,
   pages: 2,
   mergedSince: 0,
+  mergedWithStatus: [] as readonly number[],
 };
 
 /** A description recording a scan of `n` MRs at a fixed time. */
 function recorded(n: number): string {
-  return `<!-- stalls: -->\n<!-- scanned:${n} at:2026-10-29T02:03:39Z -->\nold body`;
+  return `<!-- stalls: -->\n<!-- merged-with-status: -->\n` +
+    `<!-- scanned:${n} at:2026-10-29T02:03:39Z -->\nold body`;
+}
+
+/** A description that records exactly these stalls and merged records. */
+function described(
+  stalled: StalledMerge[],
+  mergedWithStatus: readonly number[] = [],
+): string {
+  return `<!-- stalls:${stallDigest(stalled).key} -->\n` +
+    `<!-- merged-with-status:${mergedWithStatus.join(",")} -->\nold body`;
 }
 
 /** In-memory stand-in, recording every call the sink makes. */
@@ -101,13 +112,32 @@ describe("stallDigest", () => {
 describe("issueAlreadyRecords", () => {
   it("finds the marker it wrote", () => {
     const key = stallDigest([stall(59)]).key;
-    expect(issueAlreadyRecords(`<!-- stalls:${key} -->\nbody`, key)).toBe(true);
+    expect(
+      issueAlreadyRecords(
+        `<!-- stalls:${key} -->\n<!-- merged-with-status: -->\nbody`,
+        key,
+      ),
+    ).toBe(true);
   });
 
   it("is false for a different batch or for no description", () => {
     const key = stallDigest([stall(59)]).key;
     expect(issueAlreadyRecords(`<!-- stalls:${key} -->`, "other")).toBe(false);
     expect(issueAlreadyRecords(null, key)).toBe(false);
+  });
+
+  it("is false when the merged-with-status list differs, same stalls or not", () => {
+    const key = stallDigest([stall(59)]).key;
+    const body = `<!-- stalls:${key} -->\n<!-- merged-with-status:133,137 -->`;
+    expect(issueAlreadyRecords(body, key, [133, 137])).toBe(true);
+    expect(issueAlreadyRecords(body, key, [133])).toBe(false);
+    expect(issueAlreadyRecords(body, key, [])).toBe(false);
+    // A description from before the marker existed records no list at all, so
+    // it does not count as recording an empty one.
+    expect(issueAlreadyRecords(`<!-- stalls:${key} -->`, key, [])).toBe(false);
+    // Omitting the list means "stalls only", which is how the sink tells a
+    // description-only hygiene update from a change worth a comment.
+    expect(issueAlreadyRecords(body, key)).toBe(true);
   });
 });
 
@@ -154,9 +184,8 @@ describe("syncStallIssue", () => {
   });
 
   it("comments when the same MR stalls for a different reason", async () => {
-    const key = stallDigest([stall(59)]).key;
     const { api, calls } = fakeApi([
-      { iid: 42, description: `<!-- stalls:${key} -->\nold body` },
+      { iid: 42, description: described([stall(59)]) },
     ]);
     const result = await syncStallIssue(api, OPTS, [
       stall(59, { reason: "pipeline" }),
@@ -171,8 +200,7 @@ describe("syncStallIssue", () => {
   });
 
   it("does not comment twice for the same failure", async () => {
-    const key = stallDigest([stall(59)]).key;
-    const { api, calls } = fakeApi([{ iid: 42, description: `<!-- stalls:${key} -->` }]);
+    const { api, calls } = fakeApi([{ iid: 42, description: described([stall(59)]) }]);
     const result = await syncStallIssue(api, OPTS, [stall(59)]);
     expect(result).toEqual({ action: "unchanged", issueIid: 42 });
     expect(calls.notes).toHaveLength(0);
@@ -180,8 +208,7 @@ describe("syncStallIssue", () => {
   });
 
   it("comments when another MR joins the same issue", async () => {
-    const key = stallDigest([stall(59)]).key;
-    const { api, calls } = fakeApi([{ iid: 42, description: `<!-- stalls:${key} -->` }]);
+    const { api, calls } = fakeApi([{ iid: 42, description: described([stall(59)]) }]);
     const result = await syncStallIssue(api, OPTS, [stall(59), stall(65)]);
     expect(result.action).toBe("commented");
     expect(calls.notes[0]?.body).toContain("2 approved merge request(s)");
@@ -191,7 +218,11 @@ describe("syncStallIssue", () => {
     const { api, calls } = fakeApi([{ iid: 42, description: recorded(38) }]);
     const result = await syncStallIssue(api, OPTS, []);
     expect(result).toEqual({ action: "closed", issueIid: 42 });
-    expect(calls.updates).toEqual([{ iid: 42, body: { state_event: "close" } }]);
+    // The description moves with the close, so nothing it recorded is lost.
+    expect(calls.updates[0]?.body.state_event).toBe("close");
+    expect(calls.updates[0]?.body.description).toContain(
+      "<!-- merged-with-status: -->",
+    );
     expect(calls.created).toHaveLength(0);
   });
 
@@ -288,12 +319,11 @@ describe("syncStallIssue read context", () => {
   it("does not compare the read count: same stalls with a new read count stays unchanged", async () => {
     // The read is context a human reads, not evidence a human acts on: a night
     // where only the read count moved must not ping anybody.
-    const key = stallDigest([stall(59)]).key;
     const { api, calls } = fakeApi([
       {
         iid: 42,
-        description:
-          `<!-- stalls:${key} -->\n<!-- read:4 pages:1 -->\n<!-- scanned:4 at:2026-10-29T02:03:39Z -->`,
+        description: `${described([stall(59)])}\n<!-- read:4 pages:1 -->\n` +
+          `<!-- scanned:4 at:2026-10-29T02:03:39Z -->`,
       },
     ]);
     const result = await syncStallIssue(api, { ...OPTS, read: 12, pages: 3 }, [stall(59)]);
@@ -325,6 +355,75 @@ describe("marker shape", () => {
     expect(stallDigest([stall(59), stall(65)]).key).not.toBe(
       stallDigest([stall(59)]).key,
     );
+  });
+});
+
+describe("merged with a status label", () => {
+  const MERGED = [133, 137] as const;
+
+  it("renders the section and its own marker beside the stall key", async () => {
+    const { api, calls } = fakeApi();
+    await syncStallIssue(api, { ...OPTS, mergedWithStatus: MERGED }, [
+      stall(59),
+    ]);
+    const body = calls.created[0]?.description ?? "";
+    expect(body).toContain("<!-- merged-with-status:133,137 -->");
+    expect(body).toContain("Merged with an open status label:");
+    expect(body).toContain("- !133");
+    expect(body).toContain("- !137");
+    // The stall key stays the stalls: hygiene must not enter it.
+    expect(body).toContain(`<!-- stalls:${stallDigest([stall(59)]).key} -->`);
+  });
+
+  it("leaves the section out when nothing escaped", async () => {
+    const { api, calls } = fakeApi();
+    await syncStallIssue(api, OPTS, [stall(59)]);
+    const body = calls.created[0]?.description ?? "";
+    expect(body).toContain("<!-- merged-with-status: -->");
+    expect(body).not.toContain("Merged with an open status label:");
+  });
+
+  it("rewrites a description whose stalls match but whose merged list differs", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 42, description: described([stall(59)], [133]) },
+    ]);
+    const result = await syncStallIssue(api, { ...OPTS, mergedWithStatus: MERGED }, [
+      stall(59),
+    ]);
+    // The description follows; the thread is told nothing about hygiene.
+    expect(result).toEqual({ action: "unchanged", issueIid: 42 });
+    expect(calls.notes).toHaveLength(0);
+    expect(calls.updates).toHaveLength(1);
+    expect(calls.updates[0]?.body.description).toContain(
+      "<!-- merged-with-status:133,137 -->",
+    );
+  });
+
+  it("still comments when the stalls change too", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 42, description: described([stall(59)], [133]) },
+    ]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, mergedWithStatus: MERGED },
+      [stall(59), stall(65)],
+    );
+    expect(result.action).toBe("commented");
+    expect(calls.notes).toHaveLength(1);
+    expect(calls.updates[0]?.body.description).toContain("- !137");
+  });
+
+  it("closes past a merged list while recording it", async () => {
+    const { api, calls } = fakeApi([{ iid: 42, description: recorded(38) }]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, mergedWithStatus: MERGED },
+      [],
+    );
+    expect(result.action).toBe("closed");
+    expect(calls.updates).toHaveLength(1);
+    expect(calls.updates[0]?.body.state_event).toBe("close");
+    expect(calls.updates[0]?.body.description).toContain("- !133");
   });
 });
 

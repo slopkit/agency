@@ -44,7 +44,9 @@ Scaffolder → Planner → Developer → Reviewer → Tester → Documenter. Sta
 `mr_set_status` applies labels plus draft side effects. A merge needs `status::deploy-approved`, a
 green pipeline, and `human::approved` — a human's Approve in GitLab, mirrored into a label, because
 no agent may approve. A merge mirrors an approval GitLab already holds even when the button was
-skipped, and logs one nobody approved. See `AGENTS.md`.
+skipped, and logs one nobody approved. A merge also clears every `status::*` label — status describes
+live work, and a merged MR has none — whether it came from `mr_merge` or from the GitLab console. See
+`AGENTS.md`.
 
 Two roles are outside that MR chain and are never resolved from a label: the **steward**
 (`@kit-steward`, daily maintenance review) and the **operator** (`@kit-operator`, a chat session
@@ -54,7 +56,8 @@ its row in `src/tools/acl.ts`. See [The operator session](#the-operator-session)
 and [Session control](#session-control-transcripts-and-stop) for the transcripts and stop tools.
 
 Approved work merge requests whose merge cannot run are named by the daily `stalled-merges` job,
-which files one issue labelled `kit::stalled-merges` per project. See
+which files one issue labelled `kit::stalled-merges` per project; it names merged MRs that kept a
+`status::*` label in the same issue and trace. See
 `docs/maintenance-checks.md`.
 
 ## The operator session

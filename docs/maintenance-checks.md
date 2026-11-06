@@ -46,6 +46,25 @@ labelled `kit::stalled-merges`, maintained by the runs that follow:
 The job exits non-zero only when the report itself could not run — a missing token, a missing project,
 a bad `--min-age-hours`. A finding is not a failure; a broken check is.
 
+### Merged MRs that kept a status label
+
+A merge clears every `status::*` label, whether it came from `mr_merge` or from the GitLab console
+(the relay strips it on the merge webhook, after writing `human::approved`). What escapes shows up
+here: since the recorded scan's timestamp the job also reads `state=merged` MRs and names each one
+that still carries a status, as `merged-with-status <iid> <labels>` in the trace.
+
+That list is the second marker in the issue description (`<!-- merged-with-status:133,137 -->`), so
+the description follows it while the thread stays quiet: a stale record is hygiene, not a stall, and
+it never keeps the issue open or comments on its own. Without a recorded scan there is no "since"
+to ask about, so the pass does not run at all. A refused read logs `merged-with-status unreadable`
+and counts as none — the job stays green, like the rest of the report.
+
+**Known limit — the window only moves with a stall run.** The timestamp comes from a description the
+report rewrites, and it stops rewriting once the tracker has closed. In a project that stays quiet
+the marker stops advancing, so an MR that merges and keeps a status after that window is not named
+until the next time stalls rewrite the description. The record is still wrong in GitLab; this job is
+the alarm, not a backstop, and it reads forward from the last scan it actually wrote.
+
 The mention goes out once, at creation, and only to people who can act on it: group and project
 access-token bots, `kit-*` agent identities, and `kit-relay` are filtered out. Agent issues are
 reached by MR labels and comments, not by issue mentions, because the relay maps issue events to sync
@@ -80,7 +99,8 @@ form to use locally:
 node --experimental-strip-types scripts/report-stalled-merges.ts --project slopkit/agency --no-issue
 ```
 
-The script never touches a merge request: no merge, no MR comment, no relabel. The only writes are
+The script never touches a merge request: no merge, no MR comment, no relabel (it reads merged MRs,
+it does not write them). The only writes are
 the issue it owns, and the `kit::stalled-merges` label it creates on first use. It runs as the group
 token, not as a `kit-*` identity.
 
