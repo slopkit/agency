@@ -35,13 +35,18 @@ Every one of those notes is a developer note written **before** the check dispat
 anything. In `79955` the real answer lands ten seconds after the check gives up, on the
 child MR: "Merge blocked: `human::approved` is missing". The check never sees it.
 
-The code says why. `tests/workflow.integration.ts:724` (`lastAgentNote`) returns the newest
-note of that role that exists, and `recordDeveloperAnswer` (`:729`) hands it to `waitFor` as
-the probe — the probe is truthy on the first poll, so `AGENT_ANSWER_WAIT_MS` is never spent
-and the note judged is whatever the developer wrote during implementation. The tester's
-first blocking finding on `!137` says exactly this; the developer's follow-up push at
+The code says why. `tests/workflow.integration.ts` (`lastAgentNote`, ~`:704`) returns the
+newest note of that role that exists, and `recordDeveloperAnswer` (~`:729`) hands it to
+`waitFor` as the probe — the probe is truthy on the first poll, so `AGENT_ANSWER_WAIT_MS` is
+never spent and the note judged is whatever the developer wrote during implementation. The
+tester's first blocking finding on `!137` says exactly this; the developer's follow-up push at
 `08:02` was claimed to fix it, and `79955`/`79990` show the fix is a `waitFor` around a
 predicate that cannot be false.
+
+`waitFor` is defined in `tests/workflow.integration.ts:427`, not in `src/integration/`; it
+re-POSTs `onTick` and polls every `AGENT_POLL_MS`, so a probe that returns a note *is* a
+single read. The snapshot has to be taken in `recordDeveloperAnswer` and compared inside the
+probe; nothing in the poll helper changes.
 
 **The second half is worse than the race.** The gate under test is `mr_merge`, and
 `src/tools/core/gitlab-actions.ts:501` returns `{ merged: false, reason: "not_human_approved" }`
@@ -110,7 +115,18 @@ identifier is not a proof; it is a coincidence that has not happened yet.
 
    `recordDeveloperAnswer` uses it for the pass/fail decision and for its detail
    (`refusal wording: human::approved`, `no refusal wording in: <200 chars>`), and the
-   `refusedAfterApproval` line at `:590` uses it instead of its own `includes`.
+   `refusedAfterApproval` line in `mergeStep` (`:590`) uses it instead of its own `includes`.
+
+   The detail names the matched wording, not the missing identifier: `human::approved` is
+   what the developer is told the gate is missing (`gitlab-actions.ts` refusal detail says so
+   in the same words), so that is the phrase a reader can check in the MR themselves.
+
+   **A note newer than the snapshot that is not the answer is still a finding.** A developer
+   that pushes a fix at `08:02` and notes again before the merge wake lands would satisfy the
+   id test with the wrong body. The probe therefore waits for the first *newer* note and the
+   predicate decides on that note's body, which is the same rule as today plus one condition.
+   If it is a push note, the finding names it (`newer note without refusal wording`) rather
+   than blaming the stale one.
 
 4. `src/integration/merge-gate.test.ts` — the three note bodies from the table above as
    fixtures, plus the two negatives that must stay red: `"Implemented and pushed."` and the
@@ -216,6 +232,36 @@ escaped it.
 already does the same work for `human::approved`, and it is the only mechanical way this
 repo has of noticing that a merge happened without anybody recording why.
 
+**What "drop the status label" means, decided here.** Only `status::*` goes; `human::approved`,
+`kit::*` and any human label stay. The merged MR is then a record of *what* it was and *who*
+approved it — the two facts a later reader still needs — and no longer claims a *state* nobody
+can leave. `approvedAt` in `stalledApprovedMerges` reads label *events*, not current labels, so
+it is unaffected; `listMergeRequestsByLabels` reads `state=opened`, so a merged MR never
+re-enters the stall report through this change.
+
+**A pending same-turn status write is the one hazard.** `mr_set_status` in the same turn as
+`mr_merge` would re-add a `status::*` label after the clear. Nothing in the agent prompts asks
+for that — merging is the last act — so the fix is a line in the merge tool's doc comment, not
+a lock. If a merged MR still carries a status label, item 2's tracker pass is the alarm.
+
+**The tracker pass is bounded and additive.** One page (`per_page=100`) of merged MRs since
+`recordedScan().at`, one `merged-with-status <iid> <labels>` line each, plus a
+`Merged with an open status label:` section appended to the issue body. Two constraints the
+proposal must respect:
+
+- `syncStallIssue` closes the tracker when `stalled.length === 0` and computes `bodyFor` from
+  the stall digest alone, so a merged-with-status section must be added the same way the
+  scan marker is: a separate input on `StallIssueOpts`, rendered in `bodyFor`, and *not* part
+  of the stall key. A stale merged MR must not keep the tracker open past the stalls it
+  exists for; it rides along on the comment the stalls already cause, and on a night with
+  zero stalls it is printed in the trace only.
+- No `lastScan` (first run, or a tracker that was closed and lost) means no pass at all:
+  "since the last scan" with no scan is "since the beginning", and a first run that reads the
+  whole merge history is the unbounded read this guard forbids.
+
+The label list GitLab returns for a merged MR will not shrink when we clear it, so the two
+real records (`!133`, `!137`) stay fixtures forever — good, they are the regression.
+
 ## 3. The green main pipeline did not run the integration gate, and did not say so (P1)
 
 **Observation.** `16644` (`7289f5b7`, 11-05 07:35) is the only successful `main` push
@@ -235,9 +281,23 @@ decided nothing needed testing, so "main is green" means "the expensive half was
 just as often as "the expensive half passed: 16639, 16636 and 16592 are green schedules,
 16644 is a green push with no tests, and 16656/16627/16650 are red with tests.
 
-**Proposed change.** One job that prints the scope of the pipeline it is in, and
-nothing else. No new gate — the point is that "did the expensive half run" stops being a
-question you answer by reading job names off a pipeline page.
+**Proposed change.** Two edits: one job that prints the scope of the pipeline it is in, and
+the decision the repo has never written down.
+
+**It is a question the repo is open on, not a new gate this MR invents.** `.gitlab-ci.yml:246`
+comments that "a required need on an unschedulable job does not close a vacuous green", and
+`:252` calls the optional `test-node` need deliberate. So the pipeline already knows its
+expensive half can be absent and has chosen not to red on it. Tonight I am not asking for a
+red; I am asking that the absence stop being invisible.
+
+1. A `pipeline-scope` job (below) that prints one line naming the diff, the code-path count
+   and whether `test-integration-main` was expected to run. Never red — a scope report that
+   cannot read is unknown, not a failure.
+2. One sentence added to the `test-integration-main` rule comment: either "a docs-only main is
+   allowed to be green" (this job's line makes the skip legible) or "a docs-only main must not
+   be green" (a follow-up spec replaces the rule). **The spec proposes the first and says why:**
+   a red on every docs merge teaches people to ignore the red, and the mechanism that makes a
+   skipped gate harmless is that the pipeline says it skipped. The human can pick the other.
 
 ``.gitlab-ci.yml`` (new job, beside the other maintenance jobs):
 
@@ -278,10 +338,13 @@ scope: source=push from=7289f5b to=7289f5b files=3 code_paths=1 integration=expe
 (`scripts/report-pipeline-scope.test.ts`) covers the three lines and the zero-sha push.
 
 **Why reading the file matters.** `code_changes` is a YAML anchor in `.gitlab-ci.yml`
-(`&code_changes`) used by `test-integration-main`, `test-integration` and `deploy`'s
-neighbours. A copy of that list in a script is a second truth that drifts on the first
-`docs/` path anybody adds; parsing the anchor from the file the job is checked out against
-keeps one.
+(`&code_changes`) used by `test-integration-main`, `test-integration`, `test-node` and
+`deploy`'s neighbours. A copy of that list in a script is a second truth that drifts on the
+first `docs/` path anybody adds; parsing the anchor from the file the job is checked out
+against keeps one. The project has no YAML dependency (`package.json` is `pg`, `valibot` and
+the runtime client), so the parse is a small line scanner over the `&code_changes` block, not
+a new package — and it must throw-free: a parse that fails prints `integration=unknown (anchor
+not found)`, never a red job.
 
 **Priority.** P1. Every other item here assumes the pipeline tells the truth about what it
 ran; today one green default-branch pipeline in three did not run the gate that would have
@@ -320,8 +383,48 @@ exit codes, the budget and the fetch stay as they are.
 "the run wrote it", which is what yesterday's finding 3 was about. It ships in this MR only
 because this MR is already reading the guard that produced it.
 
-## What is not in here
+## Acceptance
 
+Each item is done when its check can fail for the reason it names, not just pass.
+
+1. **`[12]`** — a developer note that existed before the skip never satisfies the check: a
+   local test seeds a note at id 10, the snapshot lands on 12, and the probe with only note 10
+   or note 12 available must still wait (assert the probe returns null). `namesHumanApprovalRefusal`
+   is true for the three recorded bodies and false for `"Implemented and pushed."` and
+   `"Correction to my previous note…"`. The live half is only confirmable on the next
+   `test-integration-main` that reaches `[12]`.
+2. **`[2]`** — a `mr_merge` that merges an MR labelled `human::approved,kit::task,status::blocked`
+   calls `updateMergeRequest(3, { labels: "human::approved,kit::task" })`, and a label update
+   that throws still returns `merged: true`. `report-stalled-merges` with a scan marker prints
+   `merged-with-status 137 …` for the two recorded MRs, prints nothing when there is no marker,
+   and exits 0 either way.
+3. **`[3]`** — `pipeline-scope` runs on a default-branch non-schedule pipeline and prints one
+   `scope:` line; a docs-only push prints `integration=skipped (…)`; a compare failure prints
+   `integration=unknown (…)` and exits 0. The next green `main` pipeline names what it skipped.
+4. **`[4]`** — `assert-steward-page` success line carries `after N attempt(s) (Ns)`; the existing
+   two-line expectations are updated, not deleted, and exit codes are unchanged.
+
+## Delivery shape
+
+- **Size:** large — four independent fixes across the live integration suite, the merge tool
+  and its relay mirror, the nightly `stalled-merges` report, and `.gitlab-ci.yml` + a new
+  script. Each touches a different subsystem and each can regress on its own.
+- **Shape:** milestones → two epics, each split when it merges into tasks.
+  1. **`stale-reads-in-the-suite`** — items 1 and 4. Both are the integration suite and the
+     guards that read it: `NoteLike.id`, the snapshot, `namesHumanApprovalRefusal` and its unit
+     tests, and the `assert-steward-page` elapsed line. Two tasks at most.
+  2. **`record-that-does-not-outlive-the-work`** — items 2 and 3. Both are *records* written
+     about a pipeline or a merge: the status label cleared at merge and reported nightly for
+     the ones that already escaped, and the pipeline that names what it skipped. Two tasks,
+     and task 2's tracker pass depends on nothing in task 1 — they are independent files.
+- **Rationale:** the four items share a diagnosis, not a diff. One task for all four would put
+  a live integration test, a relay route, a nightly script and a CI job in a single review,
+  and the CI comment item 3 contradicts is a decision the human, not the developer, should
+  settle. Splitting keeps item 3's open question from holding item 1's P1 fix hostage.
+- **Deliberately not three:** item 4 is one log line and one test string. It rides with item 1
+  because it is the same file family and the same reviewer's reading.
+
+## What is not in here
 - **`cleanup-projects`, tenth night, `deleted=0 failed=224`, 224 × `403`.** The probe `!137`
   added is in tonight's build and does not fire: `80006` prints `Found 7 / 18 to archive`,
   archives seven (`→ 201`), and then the *second* sweep — archived projects older than three
