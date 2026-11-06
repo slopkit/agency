@@ -6,6 +6,7 @@ parent: record-that-does-not-outlive-the-work
 spec: steward-proofs-that-outlive-their-subject
 source_mr_iid: 140
 split_from_mr_iid: 140
+mr_iid: 142
 ---
 Spec: `.slopkit/specs/steward-proofs-that-outlive-their-subject/SPEC.md` item 2 (spec MR !139). Epic: `.slopkit/plans/epics/record-that-does-not-outlive-the-work/plan.md`, Task A. Starts from `main`; nothing blocks it.
 
