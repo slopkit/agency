@@ -59,6 +59,12 @@ it never keeps the issue open or comments on its own. Without a recorded scan th
 to ask about, so the pass does not run at all. A refused read logs `merged-with-status unreadable`
 and counts as none — the job stays green, like the rest of the report.
 
+**Known limit — the window only moves with a stall run.** The timestamp comes from a description the
+report rewrites, and it stops rewriting once the tracker has closed. In a project that stays quiet
+the marker stops advancing, so an MR that merges and keeps a status after that window is not named
+until the next time stalls rewrite the description. The record is still wrong in GitLab; this job is
+the alarm, not a backstop, and it reads forward from the last scan it actually wrote.
+
 The mention goes out once, at creation, and only to people who can act on it: group and project
 access-token bots, `kit-*` agent identities, and `kit-relay` are filtered out. Agent issues are
 reached by MR labels and comments, not by issue mentions, because the relay maps issue events to sync

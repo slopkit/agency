@@ -215,6 +215,10 @@ function issueApi(
  * read failure logs and yields an empty list: the job reports, it never goes
  * red over something it could not look at. No marker means no pass at all,
  * because "since the last scan" with no last scan is an unbounded read.
+ *
+ * Known limit: the marker only moves when `syncStallIssue` rewrites the
+ * description, which stops once the tracker closes. In a quiet project the
+ * window stops advancing and a later escape waits for the next stall run.
  */
 async function mergedWithStatus(
   client: GitLabClient,

@@ -478,11 +478,19 @@ export type MergeOutput = Record<string, string | boolean>;
  * standing on work that already landed. So merging is the last act on an MR,
  * and the labels go with it.
  *
- * Re-read, then filter, then write. `attrs`/`labels` read before the merge are
- * stale by the time the merge returns: the merge webhook lands mid-step and
- * runs the relay's approval mirror, which writes `human::approved` — the one
- * label this must keep and the one no agent may invent. Filtering the list the
- * gate judged would delete it. Two extra calls on the merge path buy that.
+ * Re-read, then filter, then write. `labels` read before the merge is stale by
+ * the time the merge returns: the merge webhook lands mid-step and runs the
+ * relay's approval mirror, which writes `human::approved` — the one label this
+ * must keep and the one no agent may invent. Filtering the list the gate judged
+ * would delete it. So the re-read wins whenever it answers.
+ *
+ * Only the *write* is allowed to fail quietly. A failed *read* must not be: it
+ * would leave the status on the merged MR, which is the defect this exists to
+ * close. It falls back to the pre-merge list with its statuses removed — the
+ * exact set that was on the MR a moment before the merge, never a superset, and
+ * never a status, because the fallback strips the same prefix. The approval
+ * survives either way: present before the merge it is in the fallback, written
+ * mid-step it is in the re-read.
  *
  * Known window: `updateMergeRequest({ labels })` writes the whole list read a
  * line earlier, so a human label edit landing between the re-read and the write
@@ -496,11 +504,23 @@ export type MergeOutput = Record<string, string | boolean>;
 async function clearStatusLabelsAfterMerge(
   ctx: ToolContext,
   mrIid: number,
+  preMergeLabels: readonly string[],
 ): Promise<void> {
+  let current: string[];
   try {
-    const current = await ctx.gitlab.getMergeRequest(mrIid);
-    const labels = withoutStatusLabels(current.labels);
-    if (labels.length === current.labels.length) return;
+    current = (await ctx.gitlab.getMergeRequest(mrIid)).labels;
+  } catch (error) {
+    current = [...preMergeLabels];
+    console.error(
+      `merge: labels unreadable after merge, using the pre-merge list ` +
+        `(${errorMessage(error).slice(0, 160)})`,
+    );
+  }
+  const labels = withoutStatusLabels(current);
+  // No status anywhere means no write; on the fallback path that also means an
+  // empty pre-merge list never blanks the merged MR's labels.
+  if (labels.length === current.length) return;
+  try {
     await ctx.gitlab.updateMergeRequest(mrIid, {
       labels: labels.join(","),
     });
@@ -594,7 +614,7 @@ export async function merge(
       return { state: result.state, web_url: result.web_url };
     });
     if (merged.state === "merged") {
-      await clearStatusLabelsAfterMerge(ctx, mrIid);
+      await clearStatusLabelsAfterMerge(ctx, mrIid, labels);
     }
     return { merged: merged.state === "merged", webUrl: merged.web_url };
   } catch (error) {

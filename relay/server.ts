@@ -1742,7 +1742,10 @@ async function reconcileMergeApproval(
  * Read, filter, write: the same order the tool uses, for the same reason.
  *
  * Best-effort by design: a label about a merge that already happened must never
- * fail the delivery or delay the split/documenter wake. The write produces a
+ * fail the delivery or delay the split/documenter wake. Which also means a
+ * failed read leaves the status in place — this path has no list to fall back
+ * on that would not be the stale snapshot, and the nightly report names the
+ * record while its window has moved. The write produces a
  * second `label_update` webhook on a merged MR, which resolves no state role
  * today and dispatches nobody — the same caveat `reconcileMergeApproval` holds.
  */
