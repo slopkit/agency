@@ -17,7 +17,7 @@ Classify the brief before expanding the SPEC or splitting:
 | Size | When | Delivery shape |
 |------|------|----------------|
 | **Tiny** | Hours of work, few files, one shippable change (copy, one card, one flag, a small bugfix) | **Retype this MR to `kit::task`** with `mr_retype` — no spec merge, no split, no second MR |
-| **Medium** | One feature across related files; still one coherent ship | One epic from spec-split; **at most 3** tasks when that epic merges |
+| **Medium** | One feature across related files; still one coherent ship | One epic from spec-split; the epic plan decides its task list when that epic merges |
 | **Large** | Multi-subsystem or multi-week work | Milestone files + epic MRs from spec-split; tasks when each epic merges |
 
 **Hard rules**
@@ -31,6 +31,7 @@ Classify the brief before expanding the SPEC or splitting:
 - Do **not** open an epic that will only ever have one child task; collapse to a single task MR at spec-split.
 - Do **not** create work items whose only job is “verify X already done.”
 - Do **not** fan one HTML/CSS tweak into separate MRs per file (hero copy, og pill, README, card) — fold related edits into one task.
+- Do **not** cap an epic's task count at a number. The count follows from the work: one task per independently reviewable end-to-end behaviour. If that does not fit one epic, split it into more epics (`write-tech-epic-plan`).
 
 Put the choice in the SPEC as:
 
@@ -69,7 +70,7 @@ After a `kit::spec` MR merges:
 1. Read SPEC **Delivery shape** (and any human correction in notes).
 2. `spec_split_to_plans` with the **minimum** items for this stage:
    - medium/large → **epic**(s) (+ optional milestone files); **no task plans/MRs**
-3. `mr_open_draft` for those epics only. Skip milestone MRs.
+3. `mr_open_draft` for those epics only. Skip milestone MRs. Right after each `mr_open_draft`, write that MR's planning block with `mr_update_description` (`section: "plan"`), linking the plan file.
 4. If the merged spec was sized **tiny** (it was meant to be retyped before merge), open **one**
    `kit::task` MR — the split still owes exactly one work item.
 4. `mr_comment` on the merged spec MR with links to the new MRs.
@@ -79,8 +80,8 @@ After a `kit::spec` MR merges:
 After a `kit::epic` MR merges:
 
 1. Read the epic plan (and linked SPEC / notes).
-2. `spec_split_to_plans` with **task** items only under that epic (medium → ≤3).
-3. `mr_open_draft` for each task (`kit::task` + `status::draft`).
+2. `spec_split_to_plans` with **task** items only under that epic. One task per independently reviewable end-to-end behaviour; the count follows from the work (`write-tech-epic-plan`). Never a tests-only, docs-only, wiring-only, or verify-already-done task. If the epic needs more than a reasonable number of tasks, say so and split it into more epics.
+3. `mr_open_draft` for each task (`kit::task` + `status::draft`). Right after each one, write its planning block with `mr_update_description` (`section: "plan"`), linking the plan file.
 4. `mr_comment` on the merged epic MR with links to the new task MRs.
 
 ## Limits

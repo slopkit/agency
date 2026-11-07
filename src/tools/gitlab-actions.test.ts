@@ -988,7 +988,7 @@ describe("mr_open_draft spec", () => {
     expect(result.output.labels).toEqual([KIT.spec, KIT.protector, STATUS.draft]);
   });
 
-  it("names the guardian role in a spec MR default description", async () => {
+  it("opens a spec MR with an empty description when none is given", async () => {
     dir = await mkdtemp(join(tmpdir(), "kit-spec-guardian-desc-"));
     process.env.CI_PROJECT_DIR = dir;
     process.env.CI_DEFAULT_BRANCH = "main";
@@ -1009,10 +1009,11 @@ describe("mr_open_draft spec", () => {
       },
       ...runOpts,
     });
+    // The tool stays generic: an MR may open with no description. The
+    // planning agent writes the plan block with `mr_update_description`;
+    // a stub ("Opened by …") only hid a run that forgot to.
     expect(gitlab.createMergeRequest).toHaveBeenCalledWith(
-      expect.objectContaining({
-        description: expect.stringContaining("Opened by SlopKit guardian"),
-      }),
+      expect.objectContaining({ description: "" }),
     );
   });
 });

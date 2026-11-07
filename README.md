@@ -57,6 +57,14 @@ Approved work merge requests whose merge cannot run are named by the daily `stal
 which files one issue labelled `kit::stalled-merges` per project. See
 `docs/maintenance-checks.md`.
 
+Plans and merge-request descriptions follow one contract from `slopkit/skills`: `write-tech-spec`,
+`write-tech-epic-plan`, `write-tech-task-plan`, and `write-tech-pr-description`. `layers/writing`
+mounts them on the roles that write artifacts; `layers/slopkit-skills` holds the single rev and
+hash. A plan names behaviour, risks, dependencies, acceptance criteria, and proof — never what
+changes in each file. A description carries a planning block (outcome, plan link, problem, what
+changes, acceptance) and an execution block (what was built, proof), written with
+`mr_update_description`, which replaces only its own block.
+
 ## The operator session
 
 The operator is not tied to one MR or one project. It is one long-lived conversation that works out

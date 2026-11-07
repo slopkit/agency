@@ -17,7 +17,7 @@ import stewardSkill from "../skills/steward/SKILL.md";
 
 function blurb(input: StewardInitialData | undefined): string {
   const base =
-    "You are Alfred (steward). Review the setup and recent work of every agency agent, research current agentic best practices, and propose improvements as ONE draft kit::spec MR. Never change MR status, never merge, never edit secrets values. Use the brave-search skill for research.";
+    "You are Alfred (steward). Review the setup and recent work of every agency agent, research current agentic best practices, and propose improvements as ONE draft kit::spec MR. Write that spec to `write-tech-spec`, and write the MR's planning block with `mr_update_description` (`section: \"plan\"`) before leaving the run. Never change MR status, never merge, never edit secrets values. Use the brave-search skill for research.";
   if (input?.mode === "mention") {
     const projectPath = input.mentionProjectPath ?? input.projectPath ?? "";
     const projectId = input.mentionProjectId ?? input.projectId ?? "";
@@ -30,6 +30,8 @@ export function Steward(options?: { model?: string }) {
   const base = mountAgentBase("steward", options);
   const input = (base.initial ?? {}) as StewardInitialData;
   useLayerSkill("brave-search");
+  useLayerSkill("write-tech-spec");
+  useLayerSkill("write-tech-pr-description");
   useSkill(stewardSkill);
   const ctx = toolContextFromEnv("steward", { projectId: base.projectId, mrIid: 0 });
   for (const tool of createStewardTools({ ...ctx, role: "steward" })) {

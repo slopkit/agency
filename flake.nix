@@ -47,6 +47,7 @@
         operator-kit = import ./layers/operator-kit/default.nix;
         devenv = import ./layers/devenv/default.nix;
         protector = import ./layers/protector/default.nix { inherit protector; };
+        writing = import ./layers/writing/default.nix;
       };
 
       # Workspace catalog for the Rust `rig publish` CLI, computed with the
@@ -190,6 +191,36 @@
               test -x "$(jq -r .path "$tester/runtime.json")/agent-browser"
               test -x "$(jq -r .path "$tester/runtime.json")/chromium"
               touch "$out"
+            '';
+          agency-writing-skills = pkgs.runCommand "check-agency-writing-skills"
+            {
+              inherit scaffolder planner developer guardian steward documenter reviewer;
+            }
+            ''
+              set -euo pipefail
+              # Every artifact-writing role mounts the same contract, and the
+              # acceptance/proof fragments are rendered into each skill: a
+              # leftover marker means the skills repo shipped an unrendered file.
+              for agent in "$scaffolder" "$planner" "$developer" "$guardian" "$steward"; do
+                for skill in write-tech-core write-tech-spec write-tech-epic-plan write-tech-task-plan write-tech-pr-description; do
+                  [ -f "$agent/skills/$skill/SKILL.md" ]
+                  if grep -q '<!-- fragment:' "$agent/skills/$skill/SKILL.md"; then
+                    echo "FAIL: unrendered fragment marker in $skill for $agent" >&2
+                    exit 1
+                  fi
+                done
+              done
+              for skill in write-tech-task-plan write-tech-epic-plan; do
+                if grep -q 'at most 3' "$planner/skills/$skill/SKILL.md"; then
+                  echo "FAIL: fixed task cap resurfaced in $skill" >&2
+                  exit 1
+                fi
+              done
+              [ -f "$documenter/skills/write-tech-pr-description-docs/SKILL.md" ]
+              [ -f "$documenter/skills/write-tech-landing/SKILL.md" ]
+              test ! -e "$documenter/skills/write-tech-task-plan/SKILL.md"
+              test ! -e "$reviewer/skills/write-tech-task-plan/SKILL.md"
+              echo "ok: writing skills mounted and rendered" > "$out"
             '';
           agency-devenv-layers = pkgs.runCommand "check-agency-devenv-layers"
             {

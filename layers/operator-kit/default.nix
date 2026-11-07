@@ -166,6 +166,10 @@ in
       description = "Create a draft merge request from plan/spec/docs files.";
       source = rewriteTool ../../src/tools/opencode/mr-open-draft.ts;
     };
+    "mr-update-description" = {
+      description = "Write one owned section of a merge request description (plan, execution, or docs body).";
+      source = rewriteTool ../../src/tools/opencode/mr-update-description.ts;
+    };
     "mr-merge" = {
       description = "Merge a merge request when its pipeline is green (or there is none).";
       source = rewriteTool ../../src/tools/opencode/mr-merge.ts;
@@ -256,6 +260,7 @@ in
   files.".opencode/kit/tools/context.ts".source = ../../src/tools/context.ts;
   files.".opencode/kit/tools/metadata.ts".source = ../../src/tools/metadata.ts;
   files.".opencode/kit/tools/core/acl.ts".source = ../../src/tools/core/acl.ts;
+  files.".opencode/kit/tools/core/description.ts".source = ../../src/tools/core/description.ts;
   files.".opencode/kit/tools/core/gitlab-actions.ts".source = ../../src/tools/core/gitlab-actions.ts;
   files.".opencode/kit/tools/core/session-transcripts.ts".source = ../../src/tools/core/session-transcripts.ts;
   files.".opencode/kit/tools/core/session-stop.ts".source = ../../src/tools/core/session-stop.ts;

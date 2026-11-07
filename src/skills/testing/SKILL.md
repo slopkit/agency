@@ -5,7 +5,7 @@ description: Verify work against plans after preview deploy or when preview envs
 
 # Testing
 
-1. Read the full plan chain (spec/epic/task) under `.slopkit/`.
+1. Read the full plan chain (spec/epic/task) under `.slopkit/`. Verify each acceptance criterion in the MR description on the preview; when a criterion cannot be exercised, say which one and what was checked instead. Flag a `Proof` entry that claims something the preview does not show.
 2. If previews exist, verify on the preview environment (`status::testing`).
 3. When the work has a UI or preview URL: **REQUIRED SUB-SKILL:**
    `browser-testing-with-devtools`. Use its procedure (real browser, DOM,

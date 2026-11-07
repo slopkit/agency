@@ -12,6 +12,7 @@
       role = "steward";
       description = "Agency steward: daily agent review, propose kit::spec improvements.";
       extraLayerModules = {
+        writing = import ../../layers/writing/default.nix;
         brave-search = import ../../layers/brave-search/default.nix;
         gitlab = kit.layers.gitlab;
       };

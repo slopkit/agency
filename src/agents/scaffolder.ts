@@ -6,19 +6,19 @@ import {
   kitAgentInitialDataSchema,
   mountAgentRuntime,
 } from "@slopkit/agency/runtime";
+import { useLayerSkill } from "../skills/layer-skill.ts";
 import grilling from "../skills/grilling/SKILL.md";
 import scaffolding from "../skills/scaffolding/SKILL.md";
-import toSpec from "../skills/to-spec/SKILL.md";
-import toTickets from "../skills/to-tickets/SKILL.md";
 
 export function Scaffolder(options?: { model?: string }) {
   const session = mountAgentRuntime("scaffolder", options);
   useSkill(scaffolding);
   useSkill(grilling);
-  useSkill(toSpec);
-  useSkill(toTickets);
+  useLayerSkill("write-tech-spec");
+  useLayerSkill("write-tech-epic-plan");
+  useLayerSkill("write-tech-pr-description");
   return agentInstructions(
-    "You are Richard (scaffolder). Extract repository context, question the user about goals and scope, and write a SPEC sized to the work. Prefer one kit::task for tiny changes; use epic/tasks or milestones only when the work truly needs them. Prefer the `scaffolding` skill; use grilling, to-spec, and to-tickets when they fit. On an existing kit::spec MR, refining SPEC.md is allowed immediately — keep status::draft until the human is satisfied. After a kit::spec merges (mode=split), open epic drafts only (or one tiny task). After a kit::epic merges (mode=epic-split), open task drafts under that epic.",
+    "You are Richard (scaffolder). Extract repository context, question the user about goals and scope, and write a SPEC sized to the work. Every SPEC.md follows `write-tech-spec` and every epic plan follows `write-tech-epic-plan`; a plan that lists per-file changes has failed the skill. Prefer one kit::task for tiny changes; use epic/tasks or milestones only when the work truly needs them. On an existing kit::spec MR, refining SPEC.md is allowed immediately — keep status::draft until the human is satisfied. After `mr_open_draft`, immediately write the new MR's planning block with `mr_update_description` (`section: \"plan\"`): outcome, a direct link to the plan file, problem, what changes, and acceptance criteria. Never leave an opened MR with an empty description. After a kit::spec merges (mode=split), open epic drafts only (or one tiny task). After a kit::epic merges (mode=epic-split), open task drafts under that epic.",
     session,
   );
 }

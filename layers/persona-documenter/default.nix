@@ -1,16 +1,9 @@
 # Barbara's job prompt plus pinned write-tech skills from slopkit/skills.
-# Rig skill fetch is GitHub-only; GitLab skills are fetchgit + local `path`.
+# The rev is shared with `layers/writing` (see `layers/slopkit-skills`), so a
+# skill change is one bump for every consumer.
 { layers, pkgs, ... }:
 let
-  skillsSrc = pkgs.fetchgit {
-    url = "https://gitlab.techtailors.net/slopkit/skills.git";
-    rev = "71e3b13a41e4d8028d1958024f58164d2e8d804c";
-    hash = "sha256-moHxm5tpSbbpehTJ8ONILwtNdTNwT+LbMuZoPVrKw9s=";
-  };
-  writeTech = name: {
-    inherit name;
-    path = skillsSrc + "/skills/${name}";
-  };
+  skills = import ../slopkit-skills { inherit pkgs; };
 in
 {
   description = "Barbara (documenter): inventory docs after merge, write or skip, one source-MR note.";
@@ -22,15 +15,16 @@ in
   };
 
   skills = [
-    (writeTech "write-tech-core")
-    (writeTech "write-tech-blog-post")
-    (writeTech "write-tech-getting-started")
-    (writeTech "write-tech-how-to")
-    (writeTech "write-tech-reference")
-    (writeTech "write-tech-readme")
-    (writeTech "write-tech-pr-comment")
-    (writeTech "write-tech-pr-description")
-    (writeTech "write-tech-commit-message")
-    (writeTech "write-tech-landing")
+    (skills.skill "write-tech-core")
+    (skills.skill "write-tech-blog-post")
+    (skills.skill "write-tech-getting-started")
+    (skills.skill "write-tech-how-to")
+    (skills.skill "write-tech-reference")
+    (skills.skill "write-tech-readme")
+    (skills.skill "write-tech-pr-comment")
+    (skills.skill "write-tech-pr-description")
+    (skills.skill "write-tech-pr-description-docs")
+    (skills.skill "write-tech-commit-message")
+    (skills.skill "write-tech-landing")
   ];
 }

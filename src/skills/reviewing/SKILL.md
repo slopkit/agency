@@ -5,7 +5,7 @@ description: Review implementation MRs at ready-for-review. Use to request chang
 
 # Reviewing
 
-1. Diff the MR against the task/epic/spec plans in `.slopkit/`.
+1. Diff the MR against the task/epic/spec plans in `.slopkit/`. Also check the description against `write-tech-pr-description`: the planning block still matches the plan, the acceptance criteria name behaviour rather than checks, and the proof names evidence that exists. A description that fails that contract is an optional comment for now — it does not by itself justify `changes-requested`.
 2. Run `code-review` (Standards + Spec) in this session.
 3. When the diff touches auth, input, secrets, sessions, uploads, or
    third-party integrations: **REQUIRED SUB-SKILL:** `security-and-hardening`.

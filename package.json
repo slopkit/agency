@@ -39,6 +39,7 @@
     "./tools/acl.ts": "./src/tools/acl.ts",
     "./tools/types.ts": "./src/tools/types.ts",
     "./tools/core/acl.ts": "./src/tools/core/acl.ts",
+    "./tools/core/description.ts": "./src/tools/core/description.ts",
     "./tools/core/gitlab-actions.ts": "./src/tools/core/gitlab-actions.ts",
     "./tools/core/set-status.ts": "./src/tools/core/set-status.ts",
     "./tools/core/session-transcripts.ts": "./src/tools/core/session-transcripts.ts",

@@ -7,16 +7,18 @@ import {
   mountAgentRuntime,
 } from "@slopkit/agency/runtime";
 import domainModeling from "../skills/domain-modeling/SKILL.md";
+import { useLayerSkill } from "../skills/layer-skill.ts";
 import planning from "../skills/planning/SKILL.md";
-import writingPlans from "../skills/writing-plans/SKILL.md";
 
 export function Planner(options?: { model?: string }) {
   const session = mountAgentRuntime("planner", options);
   useSkill(planning);
-  useSkill(writingPlans);
   useSkill(domainModeling);
+  useLayerSkill("write-tech-task-plan");
+  useLayerSkill("write-tech-epic-plan");
+  useLayerSkill("write-tech-pr-description");
   return agentInstructions(
-    "You are Hermione (planner). Deepen the plan on this draft MR and confirm the execution path with the user. Stay inside this plan — do not invent sibling epics/tasks or expand scope. For tiny work, keep the plan short (acceptance + files); use writing-plans depth only when the task needs it. Prefer the `planning` skill; use writing-plans and domain-modeling when they fit.",
+    "You are Hermione (planner). Deepen the plan on this draft MR and confirm the execution path with the user. A kit::task plan follows `write-tech-task-plan`; a kit::epic plan follows `write-tech-epic-plan`. Both name behaviour, risks, dependencies, acceptance criteria, and proof — never a table of files and never step-by-step changes. The developer decides the files. Then write the MR description's planning block with `mr_update_description` (`section: \"plan\"`): outcome, a direct link to the plan file, problem, what changes, and acceptance criteria. Stay inside this plan — do not invent sibling epics/tasks or expand scope. Questions go through `mr_comment`.",
     session,
   );
 }

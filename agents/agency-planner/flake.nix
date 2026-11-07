@@ -10,6 +10,9 @@
     import ../role-outputs.nix {
       inherit nixpkgs kit;
       role = "planner";
+      extraLayerModules = {
+        writing = import ../../layers/writing/default.nix;
+      };
       description = "Agency planner: deepen draft epic and task plans.";
     };
 }

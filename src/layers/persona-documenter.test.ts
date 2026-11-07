@@ -15,11 +15,15 @@ describe("persona-documenter layer", () => {
       "write-tech-reference",
       "write-tech-readme",
       "write-tech-pr-comment",
-      "write-tech-pr-description",
+      "write-tech-pr-description-docs",
       "write-tech-commit-message",
       "write-tech-landing",
     ];
-    expect(nix).toContain("gitlab.techtailors.net/slopkit/skills.git");
+    // The rev and hash live in one place now; the persona layer resolves the
+    // same pin as `layers/writing`, so a skill change is a single bump.
+    expect(nix).toContain("../slopkit-skills");
+    const pin = readFileSync("layers/slopkit-skills/default.nix", "utf8");
+    expect(pin).toContain("gitlab.techtailors.net/slopkit/skills.git");
     for (const skill of writeTech) {
       expect(nix).toContain(skill);
       expect(documenter).toContain(skill);

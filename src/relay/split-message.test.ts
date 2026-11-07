@@ -22,6 +22,9 @@ describe("buildSpecSplitMessage", () => {
     expect(msg).toContain("spec_split_to_plans");
     expect(msg).toContain("mr_open_draft");
     expect(msg).toContain(".kit-split-mr-{iid}");
+    expect(msg).toContain("write-tech-epic-plan");
+    expect(msg).toContain("mr_update_description");
+    expect(msg).not.toContain("at most 3");
     expect(msg).not.toContain("medium → one epic + at most 3 tasks");
   });
 
@@ -47,6 +50,9 @@ describe("buildEpicSplitMessage", () => {
     expect(msg).toContain("spec_split_to_plans");
     expect(msg).toContain("mr_open_draft");
     expect(msg).toContain(".kit-split-epic-mr-9");
+    expect(msg).toContain("write-tech-epic-plan");
+    expect(msg).toContain("mr_update_description");
+    expect(msg).not.toContain("at most 3");
   });
 });
 

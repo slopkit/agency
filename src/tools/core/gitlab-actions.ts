@@ -316,17 +316,15 @@ export async function openDraft(
     : data.kind === "spec"
     ? [KIT.spec, ...(ctx.role === "guardian" ? [KIT.protector] : []), STATUS.draft]
     : [data.kind === "epic" ? KIT.epic : KIT.task, STATUS.draft];
-  const defaultDescription = data.kind === "docs"
-    ? `Documentation follow-up.\n\nOpened by SlopKit documenter.`
-    : data.kind === "spec"
-    ? `Spec: \`${data.planPath}\`\n\nOpened by SlopKit ${ctx.role}.`
-    : `Plan: \`${data.planPath}\`\n\nOpened by SlopKit scaffolder.`;
   const mr = await step.do("open-mr", async () => {
     const created = await ctx.gitlab.createMergeRequest({
       sourceBranch: branch,
       targetBranch: defaultBranch,
       title: data.title,
-      description: data.description || defaultDescription,
+      // Generic on purpose: an MR may open with no description. The planning
+      // agent writes the plan block with `mr_update_description` in the same
+      // run, and a stub line ("Opened by …") only hides a run that forgot to.
+      description: data.description ?? "",
       labels,
       draft: data.kind !== "docs",
     });

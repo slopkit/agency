@@ -17,8 +17,12 @@ description: Implement a ready task on its plan MR/branch. Use when status is re
    omit `branch`) when available. `removals` deletes branch paths in the same
    commit and needs no local copy — a review finding that names a file to drop
    is a `removals` entry, never a blocker.
-5. Before handing off, activate `tdd` / `verification-before-completion` as they
-   fit, then **REQUIRED SUB-SKILL:** `requesting-code-review`. Run that review
+5. Before handing off, write the execution block with `mr_update_description`
+   (`section: "execution"`): what was built, every deviation from the plan with
+   its reason, and the proof you actually ran. Leave the planning block alone —
+   it is the record of what was agreed, and a reader compares the two.
+   Then activate `tdd` / `verification-before-completion` as they fit, and
+   **REQUIRED SUB-SKILL:** `requesting-code-review`. Run that review
    in this session (no reviewer subagent). Use its `code-reviewer.md` template
    against the MR target / merge-base. Fix Critical and Important findings, then
    `mr_set_status` → `status::ready-for-review` (this undrafts the MR).

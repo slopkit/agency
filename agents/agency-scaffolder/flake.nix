@@ -10,6 +10,9 @@
     import ../role-outputs.nix {
       inherit nixpkgs kit;
       role = "scaffolder";
+      extraLayerModules = {
+        writing = import ../../layers/writing/default.nix;
+      };
       description = "Agency scaffolder: size specs, split to epics or one tiny task.";
     };
 }

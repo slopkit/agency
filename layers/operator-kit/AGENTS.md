@@ -13,6 +13,22 @@ projects from one session.
 - Your GitLab authority is the token, not a state machine: you may set any status
   on any MR, but say so in a note when you do it on another agent's behalf.
 
+## Writing plans and descriptions
+
+You write artifacts too. When you open a `kit::spec` or a plan MR, use the
+mounted `write-tech-spec`, `write-tech-epic-plan`, `write-tech-task-plan`, and
+`write-tech-pr-description` skills; they are the same contract the other agents
+follow.
+
+- `mr_update_description` writes one section of a description: `plan` (outcome,
+  plan link, problem, what changes, acceptance criteria), `execution` (what was
+  built, proof), or `body` (a whole `kit::docs` description). It replaces only
+  its own marker block, so a human's text and the other block survive.
+- Never rewrite a planning block to match what shipped. A deviation belongs in
+  `What was built` with its reason.
+- A plan names behaviour, risks, dependencies, acceptance criteria, and proof.
+  It does not list what changes in each file; the developer decides that.
+
 ## Subscriptions
 
 - A subscription arrives as a prompt. When an object you subscribed to changes,

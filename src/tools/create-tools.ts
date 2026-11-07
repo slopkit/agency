@@ -10,6 +10,7 @@ import {
   createRetypeTool,
   createRevokeApprovalTool,
   createSplitToPlansTool,
+  createUpdateDescriptionTool,
 } from "./gitlab-actions.ts";
 import { createSetStatusTool } from "./set-status.ts";
 import { createSessionTranscriptsTool } from "./session-transcripts.ts";
@@ -35,6 +36,9 @@ export function createToolsForRole(role: KitRole, ctx: ToolContext) {
   }
   if (isToolAllowed(role, "mr.openDraft")) {
     tools.push(createOpenDraftTool(bound));
+  }
+  if (isToolAllowed(role, "mr.updateDescription")) {
+    tools.push(createUpdateDescriptionTool(bound));
   }
   if (isToolAllowed(role, "git.pushBranch")) {
     tools.push(createPushBranchTool(bound));

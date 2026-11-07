@@ -13,6 +13,13 @@ export const SPLIT_TO_PLANS_DESCRIPTION =
 export const OPEN_DRAFT_DESCRIPTION =
   "Create a merge request. Epic/task plans: draft kit::epic / kit::task. Spec: draft kit::spec on a spec/ branch. Docs: kit::docs + status::ready-for-review (undraft), optional kit::preview. Commits files onto a new branch via the GitLab API.";
 
+export const UPDATE_DESCRIPTION_DESCRIPTION =
+  "Write one owned section of this merge request's description. " +
+  "section \"plan\" (scaffolder, planner, guardian, steward): outcome, plan link, problem, what changes, acceptance criteria. " +
+  "section \"execution\" (developer): what was built — including every deviation from the plan — and proof; leave it empty on a spec or epic. " +
+  "section \"body\" (documenter, kit::docs only): the whole docs description, with what was documented and what was deliberately not. " +
+  "Replaces only its own marker block, so the other block and any human text survive. Refuses a section that is missing a required heading.";
+
 export const PUSH_BRANCH_DESCRIPTION =
   "Commit local file changes and push them to this MR's source branch via the GitLab commits API (no raw git credentials). " +
   "`paths` creates or updates files; `removals` deletes repo-relative paths on the branch in the same commit — use it to drop a file the review asked to remove, including one no longer present locally. " +

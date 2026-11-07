@@ -13,6 +13,7 @@
       role = "guardian";
       description = "Agency guardian: daily protector-backlog review, spec + verified fix merge.";
       extraLayerModules = {
+        writing = import ../../layers/writing/default.nix;
         protector = (import ../../layers/protector/default.nix { inherit protector; });
       };
     };

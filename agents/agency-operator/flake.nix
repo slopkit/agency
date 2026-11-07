@@ -15,6 +15,7 @@
       # base map in role-outputs.nix still carries `flue` — it is unused because
       # the operator agent module composes neither `agency` nor `flue`.
       extraLayerModules = {
+        writing = import ../../layers/writing/default.nix;
         inherit (kit.layers) opencode gitlab;
         operator-kit = import ../../layers/operator-kit/default.nix;
         devenv = import ../../layers/devenv/default.nix;

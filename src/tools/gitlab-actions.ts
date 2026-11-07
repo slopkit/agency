@@ -7,6 +7,10 @@
 import { defineTool } from "@flue/runtime";
 import * as v from "valibot";
 import { revokeApproval } from "./core/approval.ts";
+import {
+  DESCRIPTION_SECTIONS,
+  updateDescription,
+} from "./core/description.ts";
 import { retypeMr } from "./core/retype.ts";
 import {
   comment,
@@ -26,6 +30,7 @@ import {
   RETYPE_DESCRIPTION,
   REVOKE_APPROVAL_DESCRIPTION,
   SPLIT_TO_PLANS_DESCRIPTION,
+  UPDATE_DESCRIPTION_DESCRIPTION,
 } from "./metadata.ts";
 
 export function createCommentTool(ctx: ToolContext) {
@@ -203,6 +208,27 @@ export function createRetypeTool(ctx: ToolContext) {
               ? { description: data.description }
               : {}),
           },
+          step,
+        ),
+      };
+    },
+  });
+}
+
+export function createUpdateDescriptionTool(ctx: ToolContext) {
+  return defineTool({
+    name: "mr_update_description",
+    description: UPDATE_DESCRIPTION_DESCRIPTION,
+    input: v.object({
+      section: v.picklist(DESCRIPTION_SECTIONS),
+      markdown: v.string(),
+    }),
+    durable: true,
+    async run({ data, step }) {
+      return {
+        output: await updateDescription(
+          ctx,
+          { section: data.section, markdown: data.markdown },
           step,
         ),
       };

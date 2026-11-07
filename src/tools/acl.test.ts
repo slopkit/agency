@@ -120,6 +120,7 @@ describe("operator acl", () => {
       "mr.comment",
       "mr.setStatus",
       "mr.openDraft",
+      "mr.updateDescription",
       "mr.merge",
       "git.pushBranch",
       "spec.splitToPlans",

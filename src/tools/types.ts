@@ -8,6 +8,7 @@ export type ToolName =
   | "mr.comment"
   | "mr.setStatus"
   | "mr.openDraft"
+  | "mr.updateDescription"
   | "mr.merge"
   | "mr.revokeApproval"
   | "mr.retype"
