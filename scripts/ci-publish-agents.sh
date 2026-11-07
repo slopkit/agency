@@ -62,20 +62,10 @@ echo "publish ${HOST} @latest @${TAG}"
 ./rig publish --all "$HOST" --tag latest --tag "$TAG" --system "$SYSTEM"
 
 # `chromium` sets `publish = false`, and `--all` drops every agent composing it,
-# so the tester image would freeze at its last manual publish. Publish it by
-# name after the catalog-wide pass. The layer and its closure are in the
-# registry cache, but that cache is unsigned and this runner has
-# `require-sigs = true`, so a trusted user must have prefetched the layer into
-# the store and kept it with a GC root. Fail fast rather than spending the build
-# on Chromium from source. Both tag calls are needed because `--tag` is
-# `--all`-only (a named ref takes its own tag).
-CHROMIUM_LAYER="$(nix eval --inputs-from . --raw 'kit#layers-chromium-root.outPath')"
-if [ ! -e "$CHROMIUM_LAYER" ]; then
-  echo "ERROR: $CHROMIUM_LAYER is not in the store." >&2
-  echo "Prefetch it as a trusted user: nix copy --from https://$HOST/cache --no-check-sigs $CHROMIUM_LAYER" >&2
-  exit 1
-fi
-
+# so publish the tester by name. `rig publish` builds the small layer root in the
+# runner's store and cache.nixos.org supplies the Chromium closure; the layer is
+# uploaded together with the tester. Both tag calls are needed because `--tag`
+# is `--all`-only (a named ref takes its own tag).
 echo "publish ${HOST} tester by name (chromium opts out of --all)"
 ./rig publish "$HOST/agents/agency-tester@latest" --system "$SYSTEM"
 ./rig publish "$HOST/agents/agency-tester@$TAG" --system "$SYSTEM"
