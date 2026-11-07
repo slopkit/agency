@@ -56,9 +56,15 @@ describe("writing layer", () => {
     }
   });
 
-  it("replaced the local plan skills instead of shadowing them", () => {
-    for (const gone of ["writing-plans", "to-spec", "to-tickets"]) {
-      expect(existsSync(`src/skills/${gone}`)).toBe(false);
+  it("keeps the agency workflow skills but not a second document format", () => {
+    expect(existsSync("src/skills/writing-plans")).toBe(false);
+    for (const workflow of ["to-spec", "to-tickets"]) {
+      const body = readFileSync(`src/skills/${workflow}/SKILL.md`, "utf8");
+      // The workflow stays Agency-owned; the document shape does not, or it
+      // drifts from the layer skill the agents also carry.
+      expect(body).toContain("write-tech-");
+      expect(body).not.toContain("<spec-template>");
+      expect(body).not.toContain("<local-ticket-template>");
     }
   });
 });
