@@ -18,7 +18,12 @@ import { MAX_CONSECUTIVE_CI_FAILURES } from "../gitlab/mr-history.ts";
 
 export type PipelineWakeDecision =
   | { wake: false; reason: string }
-  | { wake: true; role: "developer"; reason: "ci_green" | "ci_failed" }
+  | {
+      wake: true;
+      role: "developer" | "documenter";
+      reason: "ci_green";
+    }
+  | { wake: true; role: "developer"; reason: "ci_failed" }
   | { wake: true; role: "developer"; reason: "ci_failed_cap" };
 
 /**
@@ -98,12 +103,19 @@ export function decidePipelineWake(
     const approved = input.labels.includes(HUMAN.approved);
     const deployApproved = input.labels.includes(STATUS.deployApproved);
     const docsApproved = kind === "docs" &&
-      (status === STATUS.deployApproved || status === STATUS.approved);
+      (status === STATUS.deployApproved ||
+        (status === STATUS.approved && !input.labels.includes(KIT.preview)));
     if (!approved) return { wake: false, reason: "not_human_approved" };
     if (!deployApproved && !docsApproved) {
       return { wake: false, reason: "not_deploy_approved" };
     }
-    return { wake: true, role: "developer", reason: "ci_green" };
+    // The documenter owns kit::docs MRs and is the only role the merge gate
+    // accepts for them; waking the developer leaves the MR stuck.
+    return {
+      wake: true,
+      role: kind === "docs" ? "documenter" : "developer",
+      reason: "ci_green",
+    };
   }
 
   return { wake: false, reason: `pipeline_${input.pipelineStatus || "unknown"}` };

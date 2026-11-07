@@ -2234,25 +2234,41 @@ async function handleAgentWebhook(
           `project=${ctx.projectId} mr=!${mrIid}`,
       );
       if (!approved || !ctx.dispatchDeps) return { dispatched: 0 };
-      if (!labels.includes(STATUS.deployApproved)) {
-        // Approving early is allowed; the deploy-approved wake carries the merge.
+      const status = parseMrStatus(labels);
+      const docs = labels.includes(KIT.docs);
+      const docsMergeable = docs &&
+        (status === STATUS.deployApproved ||
+          (status === STATUS.approved && !labels.includes(KIT.preview)));
+      if (!labels.includes(STATUS.deployApproved) && !docsMergeable) {
+        // Approving early is allowed; the status or deploy-approved wake carries
+        // the merge. A docs MR at status::approved is mergeable now, so it does
+        // not wait for deploy-approved.
         console.log(
-          `relay: approval recorded, waiting for deploy-approved ` +
+          `relay: approval recorded, waiting for a mergeable status ` +
             `project=${ctx.projectId} mr=!${mrIid}`,
         );
         return { dispatched: 0 };
       }
+      const role = docs ? "documenter" : "developer";
+      const message = docs
+        ? [
+            `Docs MR !${mrIid} was approved by ${actor}.`,
+            "Merge it now if the latest pipeline is green.",
+            "If the pipeline is still running, stop: you will be woken when it finishes.",
+            "If it is red or blocked, name the blocker in one note and stop.",
+          ].join(" ")
+        : [
+            `MR !${mrIid} was approved by ${actor} and is deploy-approved.`,
+            "Call `mr_merge` now if the latest pipeline is green.",
+            "If the pipeline is still running, stop: you will be woken when it finishes.",
+          ].join(" ");
       await run({
         projectId: ctx.projectId,
         mrIid,
         mrId,
-        role: "developer",
+        role,
         mode: "agent",
-        message: [
-          `MR !${mrIid} was approved by ${actor} and is deploy-approved.`,
-          "Call `mr_merge` now if the latest pipeline is green.",
-          "If the pipeline is still running, stop: you will be woken when it finishes.",
-        ].join(" "),
+        message,
         reason: "human_approved",
       });
       return { dispatched: 1 };
