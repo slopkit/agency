@@ -12,6 +12,8 @@ export type NoteLike = {
   author?: { username?: string };
   /** The note's markdown. The suite reads an agent's answer back from it. */
   body?: string;
+  /** ISO timestamp; the suite distinguishes a fresh answer from an earlier note. */
+  created_at?: string;
 };
 
 export function isKitAgentNote(note: NoteLike, role: string): boolean {

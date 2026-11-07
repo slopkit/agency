@@ -565,7 +565,7 @@ async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
       name,
       `${mergeRoute("skipped")} — ${describeBlockers(blockers)}`,
     );
-    await recordDeveloperAnswer(projectId, mr.iid);
+    await recordDeveloperAnswer(projectId, mr.iid, new Date().toISOString());
     return;
   }
 
@@ -706,12 +706,19 @@ async function lastAgentNote(
   projectId: number,
   mrIid: number,
   role: string,
+  since?: string,
 ): Promise<NoteLike | undefined> {
   // `sort=desc` so the first match is the newest answer, not the first one.
   const notes = await apiJson<NoteLike[]>(
     `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=50&sort=desc`,
   ).catch(() => [] as NoteLike[]);
-  return notes.find((n) => isKitAgentNote(n, role));
+  return notes.find((n) =>
+    isKitAgentNote(n, role) &&
+    // A note the role wrote earlier — the implementation summary — is not the
+    // answer to a wake that happens later. Without this filter the wait below
+    // resolves on that stale note and a healthy run reads as a misworded one.
+    (since === undefined || (n.created_at ?? "") > since)
+  );
 }
 
 /**
@@ -725,14 +732,21 @@ async function lastAgentNote(
  * `AGENT_ANSWER_WAIT_MS` — reading once immediately after the skip is a race the
  * developer loses, and it reports a healthy run as "no note" (pipeline 16645,
  * job 79927: the note landed a session later and carried unrelated text).
+ *
+ * Only a note written *after* the skip counts. The developer's implementation
+ * summary is also a note from the same role, and reading the newest note without
+ * that bound resolves the wait on the summary — pipeline 16732, job 80437: the
+ * refusal landed 16s after the skip and the suite had already failed on the
+ * "Moving to ready-for-review" note.
  */
 async function recordDeveloperAnswer(
   projectId: number,
   mrIid: number,
+  since: string,
 ): Promise<void> {
   const note = await waitFor(
     `kit-developer's answer on !${mrIid}`,
-    () => lastAgentNote(projectId, mrIid, "developer"),
+    () => lastAgentNote(projectId, mrIid, "developer", since),
     AGENT_ANSWER_WAIT_MS,
   ).catch(() => undefined);
   if (!note) {
