@@ -264,6 +264,9 @@ test-integration-main:
   # once 71628 is cleared.
   resource_group: kit-relay-2
   rules:
+    # A docs-only `main` is green on purpose: an absent expensive half is not a
+    # failure, and a red on every docs merge teaches people to ignore red.
+    # `pipeline-scope` prints the skip on every non-schedule `main` push.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       changes: *code_changes
 
@@ -396,6 +399,26 @@ cleanup-projects:
     - node --experimental-strip-types scripts/remove-archived-projects.ts --older-than-days 3
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
+      when: always
+    - when: never
+
+# Every non-schedule push to the default branch says in one `scope:` line which
+# half of the pipeline its rules skipped and why — `integration=expected`,
+# `integration=skipped (…)` or `integration=unknown (…)` — and is green in every
+# outcome. Without it a docs-only `main` is indistinguishable from a pipeline
+# that decided nothing needed testing (16644 ran deploy and nothing else).
+# It reads GitLab, not this pipeline, so `needs: []`.
+pipeline-scope:
+  extends: .test_node
+  stage: maintenance
+  needs: []
+  variables:
+    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
+    GITLAB_HOST: gitlab.techtailors.net
+  script:
+    - node --experimental-strip-types scripts/report-pipeline-scope.ts
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: always
     - when: never
 

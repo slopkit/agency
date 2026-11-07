@@ -1,8 +1,10 @@
-# Maintenance checks: what runs on a schedule, and what a red build means
+# Maintenance checks: what runs on `main`, and what a line in the trace means
 
-Four checks on `main` exist to name a condition instead of leaving it in a log or a slow build. None
-of them can be run from the pre-push loop in `docs/checks.md`; three of them never run on a merge
-request at all.
+<!-- cspell:ignore code_paths -->
+
+Five checks on `main` exist to name a condition instead of leaving it in a log or a slow build. Only
+one of them runs on every non-schedule push; the rest run on a schedule or on a code change, so none
+can be run from the pre-push loop in `docs/checks.md` except by reading this page.
 
 The first section is the exception in kind: it is not a scheduled job but the deploy guard
 (`.deploy_guard`), and it returns to this page whenever a red `main` needs a name.
@@ -13,6 +15,7 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `cleanup-projects` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | leftover `dev-agency/test-*` projects |
 | `steward-review` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the steward's own review of this repo |
 | `agency-layer-npm` | MR or `main` push that touches `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a stale `npmDepsHash` |
+| `pipeline-scope` | every non-schedule `main` push | `.gitlab-ci.yml`, `stage: maintenance` | which half of the pipeline its rules skipped, and why |
 
 ## The schedule gate
 
@@ -103,6 +106,32 @@ The script never touches a merge request: no merge, no MR comment, no relabel (i
 it does not write them). The only writes are
 the issue it owns, and the `kit::stalled-merges` label it creates on first use. It runs as the group
 token, not as a `kit-*` identity.
+
+## What a `scope:` line means
+
+`pipeline-scope` runs `node --experimental-strip-types scripts/report-pipeline-scope.ts` on every
+non-schedule push to `main`, printing exactly one line:
+
+```
+scope: source=push from=7289f5b7 to=16644a1b files=2 code_paths=1 integration=expected
+scope: source=push from=7289f5b7 to=16644a1b files=1 code_paths=0 integration=skipped (no code_changes path in 1 file)
+scope: source=push from=7289f5b7 to=16644a1b files=0 code_paths=0 integration=unknown (compare failed: 404 Ref Not Found)
+```
+
+`files` is every path the push touched; `code_paths` is how many of them the `&code_changes`
+anchor in `.gitlab-ci.yml` matches. `integration=expected` means `test-node` and
+`test-integration-main` ran; `skipped` means the push was docs-only and they were ruled out.
+`unknown` means the check itself could not decide — a refused compare, or the anchor missing from
+`.gitlab-ci.yml` — and names which.
+
+**The job is green in every outcome, `unknown` included.** The rules deliberately do not red a
+`main` pipeline for an absent expensive half: a red on every docs merge teaches people to ignore
+red. `unknown` is a gap in the evidence, not a failed pipeline; escalate it when it persists on
+pushes whose other jobs are green too.
+
+It reads the compare from GitLab with the group token, so it needs no `deploy` and waits for
+nothing (`needs: []`). A missing token or project id prints no line at all — that is the condition
+`stalled-merges` and `kit:assert-secrets` already catch on `main`.
 
 ## A stale `npmDepsHash`
 
