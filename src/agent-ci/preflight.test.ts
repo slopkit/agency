@@ -129,6 +129,30 @@ describe("humanLabelChangeAfter", () => {
       },
     ], "2026-01-04T09:00:00Z")?.label).toBe("human::approved");
   });
+
+  it("counts the relay's mirror of a human approval, not its bot actor", () => {
+    // The relay writes human::approved with the kit-relay token. Treating that
+    // as bot noise skips the developer the approval is meant to wake.
+    expect(humanLabelChangeAfter([
+      {
+        action: "add",
+        label: "human::approved",
+        createdAt: "2026-01-04T10:00:00Z",
+        user: { username: "kit-relay", bot: true },
+      },
+    ], "2026-01-04T09:00:00Z")?.label).toBe("human::approved");
+  });
+
+  it("still ignores a bot status label", () => {
+    expect(humanLabelChangeAfter([
+      {
+        action: "add",
+        label: "status::deploy-approved",
+        createdAt: "2026-01-04T10:00:00Z",
+        user: { username: "kit-relay", bot: true },
+      },
+    ], "2026-01-04T09:00:00Z")).toBeNull();
+  });
 });
 
 describe("decidePreflight", () => {
@@ -171,6 +195,26 @@ describe("decidePreflight", () => {
     });
     expect(decision.skip).toBe(true);
     if (decision.skip) expect(decision.reason).toMatch(/already posted/);
+  });
+
+  it("re-runs on the relay's human::approved mirror", () => {
+    const decision = decidePreflight({
+      ...base,
+      role: "developer",
+      notes: [{
+        id: 1,
+        body: "pushed the fix",
+        createdAt: "2026-01-02T10:00:00Z",
+        author: "kit-developer",
+      }],
+      labelEvents: [{
+        action: "add",
+        label: "human::approved",
+        createdAt: "2026-01-03T10:00:00Z",
+        user: { username: "kit-relay", bot: true },
+      }],
+    });
+    expect(decision.skip).toBe(false);
   });
 
   it("runs on first success absence", () => {

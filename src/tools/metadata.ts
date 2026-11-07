@@ -47,6 +47,7 @@ export const MERGE_DESCRIPTION =
   "Guardian may also merge its own kit::spec (pass mrIid when the session has no MR context); a spec is documentation-only so its merge is not gated on the project pipeline. " +
   "If the pipeline failed, fix CI, push, and call again. " +
   "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
+  "A successful merge clears every `status::*` label and keeps the rest; do not set a status afterwards. " +
   "Do not use raw glab.";
 
 export const WEB_SEARCH_DESCRIPTION =

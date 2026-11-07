@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ pkgs, lib, ... }:
 
 let
   # Same compiled CLI Agency CI downloads (slopkit/rig generic `rig/latest`).
@@ -24,7 +24,10 @@ in
   env.FLUE_PG_HOST = "127.0.0.1";
 
   # Cache under .devenv/state. Set RIG_REFRESH=1 to re-fetch, or RIG_CLI_URL to override.
-  scripts.rig.exec = ''
+  #
+  # mkDefault: when this project is composed with slopkit/rig, that environment's
+  # `rig` script wins. The download is the fallback for a standalone agency shell.
+  scripts.rig.exec = lib.mkDefault ''
     set -euo pipefail
     dest="$DEVENV_ROOT/.devenv/state/bin/rig"
     url="''${RIG_CLI_URL:-${rigCliUrl}}"

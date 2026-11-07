@@ -93,7 +93,7 @@ in
       secret = true;
     };
     FLUE_MODEL = {
-      description = "Override the Flue model (e.g. deepseek/deepseek-chat)";
+      description = "Override the Flue model (e.g. deepseek/deepseek-v4-flash)";
       required = false;
     };
   };
@@ -141,13 +141,14 @@ in
   };
 
   models = {
-    default = "deepseek/deepseek-chat";
+    default = "deepseek/deepseek-v4-flash";
     providers.deepseek = {
       name = "DeepSeek";
       kind = "openai-compatible";
       baseURL = "https://api.deepseek.com/v1";
       apiKeyEnv = "DEEPSEEK_API_KEY";
       models = {
+        deepseek-v4-flash = { name = "DeepSeek V4 Flash"; };
         deepseek-chat = { name = "DeepSeek Chat"; };
         deepseek-reasoner = { name = "DeepSeek Reasoner"; };
       };

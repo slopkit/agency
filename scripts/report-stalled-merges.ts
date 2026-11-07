@@ -43,36 +43,33 @@ import {
   syncStallIssue,
   type StallIssueApi,
 } from "../src/integration/stall-issue.ts";
+import { isStatusLabel } from "../src/gitlab/labels.ts";
 
-const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
-const API = `https://${HOST}/api/v4`;
-const TOKEN = process.env.GITLAB_TOKEN ||
-  process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
+export type RunOptions = {
+  args: string[];
+  env: Record<string, string | undefined>;
+  /** `fetch` in production; tests stub the GitLab API. */
+  fetchImpl?: typeof fetch;
+  log?: (...args: unknown[]) => void;
+  logError?: (...args: unknown[]) => void;
+};
 
-
-
-function flag(name: string): string | undefined {
+/** `--name value` or `--name=value` from an argument list. */
+function flag(args: string[], name: string): string | undefined {
   const prefix = `--${name}`;
-  const index = process.argv.indexOf(prefix);
-  if (index >= 0) return process.argv[index + 1];
-  return process.argv.find((a) => a.startsWith(`${prefix}=`))?.slice(
+  const index = args.indexOf(prefix);
+  if (index >= 0) return args[index + 1];
+  return args.find((a) => a.startsWith(`${prefix}=`))?.slice(
     prefix.length + 1,
   );
 }
-
-const minAgeHours = Number(flag("min-age-hours") ?? 24);
-const fileIssue = !process.argv.includes("--no-issue");
-const mentionMembers = !process.argv.includes("--no-mentions") &&
-  process.env.GITLAB_MENTIONS !== "false";
-const project = flag("project") || process.env.GITLAB_PROJECT ||
-  process.env.CI_PROJECT_PATH ||
-  "";
 
 /** Latest `add` of the approval label, as the ISO string GitLab sent. */
 async function approvedAt(
   client: GitLabClient,
   mr: GitLabMr,
   statusLabel: string,
+  log: (...args: unknown[]) => void,
 ): Promise<string | null> {
   try {
     const events = await client.fetchMrLabelEvents(mr.iid);
@@ -82,7 +79,7 @@ async function approvedAt(
     return adds.at(-1)?.createdAt ?? null;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.log(`!${mr.iid}: label events unreadable (${message.slice(0, 160)})`);
+    log(`!${mr.iid}: label events unreadable (${message.slice(0, 160)})`);
     return null;
   }
 }
@@ -97,6 +94,7 @@ async function approvedAt(
 async function latestPipeline(
   client: GitLabClient,
   mr: GitLabMr,
+  log: (...args: unknown[]) => void,
 ): Promise<string | null> {
   try {
     const pipelines: GitLabPipeline[] = await client.listMergeRequestPipelines(
@@ -110,7 +108,7 @@ async function latestPipeline(
     return newest?.status ?? null;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.log(`!${mr.iid}: pipelines unreadable (${message.slice(0, 160)})`);
+    log(`!${mr.iid}: pipelines unreadable (${message.slice(0, 160)})`);
     return null;
   }
 }
@@ -136,12 +134,15 @@ const STALL_LABEL = "kit::stalled-merges";
  * make every run "discover" that no issue is open and create another one. One
  * request, idempotent by design (409/400 already-exists is fine).
  */
-async function ensureStallLabel(client: GitLabClient): Promise<void> {
+async function ensureStallLabel(
+  client: GitLabClient,
+  log: (...args: unknown[]) => void,
+): Promise<void> {
   try {
     await client.ensureLabel(STALL_LABEL, "#B60205", "Approved MRs nobody merges");
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.log(`label ${STALL_LABEL}: ${message.slice(0, 160)}`);
+    log(`label ${STALL_LABEL}: ${message.slice(0, 160)}`);
   }
 }
 
@@ -152,12 +153,15 @@ async function ensureStallLabel(client: GitLabClient): Promise<void> {
  * requests. That must not turn a found stall into a red job, so the report
  * files its issue without mentions and says so in the trace.
  */
-async function membersOrNone(client: GitLabClient): Promise<string[]> {
+async function membersOrNone(
+  client: GitLabClient,
+  log: (...args: unknown[]) => void,
+): Promise<string[]> {
   try {
     return await client.listProjectMemberUsernames();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.log(`members unreadable, issue will mention nobody (${message.slice(0, 160)})`);
+    log(`members unreadable, issue will mention nobody (${message.slice(0, 160)})`);
     return [];
   }
 }
@@ -173,12 +177,13 @@ async function membersOrNone(client: GitLabClient): Promise<string[]> {
 async function mergedSinceRead(
   client: GitLabClient,
   at: string,
+  log: (...args: unknown[]) => void,
 ): Promise<number> {
   try {
     return await client.countMergeRequestsMergedSince(at) ?? 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.log(`merged-since unreadable (${message.slice(0, 160)}): treating as 0`);
+    log(`merged-since unreadable (${message.slice(0, 160)}): treating as 0`);
     return 0;
   }
 }
@@ -202,33 +207,90 @@ function issueApi(
   };
 }
 
-async function main(): Promise<number> {
-  if (!TOKEN) {
-    console.error("ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set");
+/**
+ * Merged MRs that still carry a `status::*` label since the recorded scan.
+ *
+ * A merged MR leaves the `opened` listing, so nothing that reads open MRs can
+ * see the label it kept — which is how `!133` and `!137` merged with one. A
+ * read failure logs and yields an empty list: the job reports, it never goes
+ * red over something it could not look at. No marker means no pass at all,
+ * because "since the last scan" with no last scan is an unbounded read.
+ *
+ * Known limit: the marker only moves when `syncStallIssue` rewrites the
+ * description, which stops once the tracker closes. In a quiet project the
+ * window stops advancing and a later escape waits for the next stall run.
+ */
+async function mergedWithStatus(
+  client: GitLabClient,
+  at: string,
+  log: (...args: unknown[]) => void,
+): Promise<number[]> {
+  try {
+    const mrs = await client.listMergedMergeRequests({ updatedAfter: at });
+    const iids: number[] = [];
+    for (const mr of mrs) {
+      if (!mr.labels.some(isStatusLabel)) continue;
+      log(`merged-with-status ${mr.iid} ${mr.labels.join(",")}`);
+      iids.push(mr.iid);
+    }
+    return iids;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log(`merged-with-status unreadable (${message.slice(0, 160)}): treating as none`);
+    return [];
+  }
+}
+
+export async function main({
+  args,
+  env,
+  fetchImpl,
+  log = console.log,
+  logError = console.error,
+}: RunOptions): Promise<number> {
+  const host = env.GITLAB_HOST || "gitlab.techtailors.net";
+  const api = `https://${host}/api/v4`;
+  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const minAgeHours = Number(flag(args, "min-age-hours") ?? 24);
+  const fileIssue = !args.includes("--no-issue");
+  const mentionMembers = !args.includes("--no-mentions") &&
+    env.GITLAB_MENTIONS !== "false";
+  const project = flag(args, "project") || env.GITLAB_PROJECT ||
+    env.CI_PROJECT_PATH ||
+    "";
+
+  if (!token) {
+    logError("ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set");
     return 1;
   }
   if (!project) {
-    console.error(
+    logError(
       "ERROR: pass --project <path> or set GITLAB_PROJECT (CI sets CI_PROJECT_PATH)",
     );
     return 1;
   }
   if (!Number.isFinite(minAgeHours) || minAgeHours < 0) {
-    console.error("ERROR: --min-age-hours must be a number >= 0");
+    logError("ERROR: --min-age-hours must be a number >= 0");
     return 1;
   }
 
   const client = new GitLabClient({
-    apiUrl: API,
+    apiUrl: api,
     projectId: project,
-    token: TOKEN,
+    token,
+    ...(fetchImpl ? { fetchFn: fetchImpl } : {}),
   });
 
   // Read the tracker first: merged-since needs the timestamp of the last scan
   // that wrote it, and the sink needs the same list it will compare against.
   const openIssues = await client.listOpenIssuesByLabels([STALL_LABEL]);
   const lastScan = recordedScan(openIssues[0]?.description);
-  const mergedSince = lastScan ? await mergedSinceRead(client, lastScan.at) : 0;
+  const mergedSince = lastScan
+    ? await mergedSinceRead(client, lastScan.at, log)
+    : 0;
+  const mergedEscaped = lastScan
+    ? await mergedWithStatus(client, lastScan.at, log)
+    : [];
 
   // The approval labels are asked of GitLab, not filtered out of a listing:
   // labels are state at read time, and the question is which MRs carry them now.
@@ -236,7 +298,7 @@ async function main(): Promise<number> {
   const candidates = mrs.filter((mr) =>
     mr.labels.some((l) => WORK_LABELS.includes(l))
   );
-  console.log(
+  log(
     `report-stalled-merges: read=${mrs.length} approved=${candidates.length} pages=${pages}`,
   );
 
@@ -248,21 +310,21 @@ async function main(): Promise<number> {
       labels: mr.labels,
       detailedMergeStatus: mr.detailed_merge_status ?? null,
       hasConflicts: mr.has_conflicts === true,
-      latestPipelineStatus: await latestPipeline(client, mr),
-      approvedAt: await approvedAt(client, mr, statusLabel),
+      latestPipelineStatus: await latestPipeline(client, mr, log),
+      approvedAt: await approvedAt(client, mr, statusLabel, log),
     });
   }
 
   const stalled = stalledApprovedMerges(approved, new Date(), minAgeHours);
-  reportStalledMerges(stalled, (line) => console.log(line));
+  reportStalledMerges(stalled, (line) => log(line));
   if (!fileIssue) return 0;
 
-  await ensureStallLabel(client);
+  await ensureStallLabel(client, log);
   // Mentioned once, when the issue is created. A reader who joins later is not
   // pinged by a thread that already exists, and re-mentioning every night would
   // be the noise this replaces. A failed member read files the issue with no
   // mention rather than failing the run — the finding matters more than the ping.
-  const mentions = mentionMembers ? await membersOrNone(client) : [];
+  const mentions = mentionMembers ? await membersOrNone(client, log) : [];
   const result = await syncStallIssue(issueApi(client, openIssues), {
     projectPath: project,
     now: new Date().toISOString(),
@@ -272,18 +334,23 @@ async function main(): Promise<number> {
     read: mrs.length,
     pages,
     mergedSince,
+    mergedWithStatus: mergedEscaped,
   }, stalled);
-  console.log(
+  log(
     `issue: ${result.action}${result.issueIid ? ` #${result.issueIid}` : ""}` +
       `${result.reason ? ` (${result.reason})` : ""}`,
   );
   return 0;
 }
 
-main().then(
-  (code) => process.exit(code),
-  (error) => {
+if (import.meta.main) {
+  try {
+    process.exitCode = await main({
+      args: process.argv.slice(2),
+      env: process.env,
+    });
+  } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  },
-);
+    process.exitCode = 1;
+  }
+}

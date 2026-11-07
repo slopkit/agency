@@ -583,6 +583,38 @@ export class GitLabClient {
   }
 
   /**
+   * Merged merge requests updated since `updatedAfter`, newest first, one page.
+   *
+   * One page on purpose: the caller asks "which merges finished since the last
+   * scan", which is a handful, and a ceiling it can see is better than a walk
+   * that quietly stops. Neither listing helper here answers it —
+   * `listMergeRequestsByLabels` pins `state=opened`, and
+   * `countMergeRequestsMergedSince` reads a count off `x-total`, not the
+   * records the caller must read labels from.
+   */
+  async listMergedMergeRequests(opts: {
+    updatedAfter: string;
+    perPage?: number;
+  }): Promise<GitLabMr[]> {
+    const perPage = opts.perPage ?? 100;
+    const res = await this.fetchFn(
+      `${this.config.apiUrl}${
+        this.projectPath(
+          `/merge_requests?state=merged` +
+            `&updated_after=${encodeURIComponent(opts.updatedAfter)}` +
+            `&per_page=${perPage}&page=1`,
+        )
+      }`,
+      { headers: this.headers() },
+    );
+    if (!res.ok) {
+      throw new Error(`list merged MRs: ${res.status} ${await res.text()}`);
+    }
+    const batch = await res.json() as GitLabMr[];
+    return batch.map((mr) => ({ ...mr, labels: mr.labels ?? [] }));
+  }
+
+  /**
    * Open merge requests carrying **any** of `labels`, all pages.
    *
    * One request per label, merged by iid. Not one request with the names

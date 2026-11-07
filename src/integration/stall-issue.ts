@@ -72,6 +72,19 @@ export type StallIssueOpts = {
    * shrink is explained and the rest is not.
    */
   mergedSince: number;
+  /**
+   * MRs already merged that still carry a `status::*` label.
+   *
+   * Hygiene, not a stall: the work landed and nothing waits on it, but the
+   * record claims a state only a human may lift and feeds the round budget. It
+   * rides this issue because this is the one nightly report that looks at the
+   * project, and a report of open MRs alone cannot see a label left on a closed
+   * one.
+   *
+   * Required, not optional, for the same reason as `read`: a caller that forgot
+   * it would print a clean merged section it never checked.
+   */
+  mergedWithStatus: readonly number[];
 };
 
 /**
@@ -101,13 +114,49 @@ export function stallDigest(stalled: readonly StalledMerge[]): {
   return { lines, key, entries: [...stalled] };
 }
 
-/** True when the issue already describes exactly these stalls. */
+/**
+ * The merged-with-status marker: the iids, ascending, comma-joined.
+ *
+ * Its own marker rather than a line inside the stall body, because the
+ * unchanged check compares two independent facts: the stalls (the key, which
+ * opens and closes the issue) and this list (hygiene, which never does). Folded
+ * into one marker, a change in either would look like a change in both.
+ */
+export function mergedWithStatusKey(iids: readonly number[]): string {
+  return [...iids].sort((a, b) => a - b).join(",");
+}
+
+/**
+ * The HTML marker a description carries for a merged-with-status list,
+ * closing ` -->` included.
+ *
+ * The terminator is part of the marker, not decoration: an empty stall key
+ * makes `<!-- stalls:` a prefix of `<!-- merged-with-status:`, so a marker
+ * matched without its end would let one marker answer for the other.
+ */
+export function mergedWithStatusMarker(iids: readonly number[]): string {
+  return `<!-- merged-with-status:${mergedWithStatusKey(iids)} -->`;
+}
+
+/**
+ * True when the issue already describes exactly these stalls and, when asked,
+ * exactly these merged records.
+ *
+ * A description written before the merged marker existed has none, so it does
+ * not record an empty list either: the next run writes one and says nothing,
+ * which is the cost of the first run after this ships.
+ */
 export function issueAlreadyRecords(
   description: string | null | undefined,
   key: string,
+  mergedWithStatus?: readonly number[],
 ): boolean {
   if (!description) return false;
-  return description.includes(`<!-- stalls:${key} -->`);
+  if (!description.includes(`<!-- stalls:${key} -->`)) return false;
+  // Omitted means "do not compare the merged list". The sink asks that to tell
+  // a comment-worthy stall change from a description-only hygiene update.
+  if (mergedWithStatus === undefined) return true;
+  return description.includes(mergedWithStatusMarker(mergedWithStatus));
 }
 
 /**
@@ -159,13 +208,23 @@ function bodyFor(
   opts: StallIssueOpts,
   digest: ReturnType<typeof stallDigest>,
 ): string {
+  const mergedLines = opts.mergedWithStatus.map((iid) => `- !${iid}`);
   return [
     `<!-- stalls:${digest.key} -->`,
+    mergedWithStatusMarker(opts.mergedWithStatus),
     `<!-- read:${opts.read} pages:${opts.pages} -->`,
     `<!-- scanned:${opts.scanned} at:${opts.now} -->`,
     `Approved merge requests on \`${opts.projectPath}\` with no merge step.`,
     "",
     ...digest.lines.map((line) => `- ${line}`),
+    ...(mergedLines.length > 0
+      ? [
+        "",
+        "Merged with an open status label:",
+        "",
+        ...mergedLines,
+      ]
+      : []),
     "",
     "Read: approval label, `detailedMergeStatus`, conflicts, and the latest pipeline.",
     "This issue is maintained by the scheduled `stalled-merges` job: it gains a",
@@ -196,6 +255,12 @@ export type StallIssueResult = {
  *   something changed.
  * - stalled, changed → comment, and rewrite the description so the next run
  *   compares against the current state.
+ * - stalled, same stalls, merged-with-status moved → rewrite the description,
+ *   comment nothing. Hygiene is not news for the thread.
+ *
+ * The merged-with-status list stays out of `stallDigest`'s key on purpose: a
+ * stale record is hygiene, and keeping the tracker open for it would outlive
+ * the stalls the issue exists for.
  */
 export async function syncStallIssue(
   api: StallIssueApi,
@@ -225,7 +290,16 @@ export async function syncStallIssue(
     // long, never one closed too early.
     const floor = last.scanned - opts.mergedSince;
     if (opts.scanned >= floor) {
-      await api.updateIssue(existing.iid, { state_event: "close" });
+      // A merged MR that kept a status label must not pin a tracker open past
+      // the stalls it was opened for: the close path reads the stalls alone.
+      // It cannot be silently dropped either, or it stays unread until the
+      // next rewrite, so the description moves with the close. On a quiet
+      // night the CI trace is the only place it shows — that is the shape the
+      // report asks for.
+      await api.updateIssue(existing.iid, {
+        description: bodyFor(opts, stallDigest(stalled)),
+        state_event: "close",
+      });
       return { action: "closed", issueIid: existing.iid };
     }
     // Silent on purpose: a nightly comment on a tracker nobody changed is the
@@ -248,7 +322,15 @@ export async function syncStallIssue(
     return { action: "created", issueIid: created.iid };
   }
 
+  if (issueAlreadyRecords(existing.description, digest.key, opts.mergedWithStatus)) {
+    return { action: "unchanged", issueIid: existing.iid };
+  }
+
+  // The comment is news about the *stalls*, so a moved merged list alone does
+  // not post one: the description follows it and the next run compares against
+  // the new list. Zero-stall nights therefore stay trace-only, as before.
   if (issueAlreadyRecords(existing.description, digest.key)) {
+    await api.updateIssue(existing.iid, { description: bodyFor(opts, digest) });
     return { action: "unchanged", issueIid: existing.iid };
   }
 

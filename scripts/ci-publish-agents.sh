@@ -60,3 +60,12 @@ set +a
 # and the immutable revision tag.
 echo "publish ${HOST} @latest @${TAG}"
 ./rig publish --all "$HOST" --tag latest --tag "$TAG" --system "$SYSTEM"
+
+# `chromium` sets `publish = false`, and `--all` drops every agent composing it,
+# so publish the tester by name. `rig publish` builds the small layer root in the
+# runner's store and cache.nixos.org supplies the Chromium closure; the layer is
+# uploaded together with the tester. Both tag calls are needed because `--tag`
+# is `--all`-only (a named ref takes its own tag).
+echo "publish ${HOST} tester by name (chromium opts out of --all)"
+./rig publish "$HOST/agents/agency-tester@latest" --system "$SYSTEM"
+./rig publish "$HOST/agents/agency-tester@$TAG" --system "$SYSTEM"

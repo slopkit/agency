@@ -114,13 +114,14 @@ in
   # `layers/opencode` generates `opencode.json` from the composed models, so the
   # operator's OpenCode session carries this model and provider.
   models = {
-    default = "deepseek/deepseek-chat";
+    default = "deepseek/deepseek-v4-flash";
     providers.deepseek = {
       name = "DeepSeek";
       kind = "openai-compatible";
       baseURL = "https://api.deepseek.com/v1";
       apiKeyEnv = "DEEPSEEK_API_KEY";
       models = {
+        deepseek-v4-flash = { name = "DeepSeek V4 Flash"; };
         deepseek-chat = { name = "DeepSeek Chat"; };
         deepseek-reasoner = { name = "DeepSeek Reasoner"; };
       };

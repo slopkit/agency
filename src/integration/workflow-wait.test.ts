@@ -6,6 +6,7 @@ import {
   kitUsername,
   labelsIncludeAny,
   missingNamespaceMessage,
+  noteAfter,
   pickNamespace,
   pickSplitChildMr,
   pollUntil,
@@ -191,6 +192,32 @@ describe("pollUntil", () => {
     );
     expect(value).toBe("ok");
     expect(n).toBe(2);
+  });
+});
+
+describe("noteAfter", () => {
+  it("rejects a note older than the snapshot — the recorded failure", () => {
+    expect(noteAfter({ id: 10, body: "Implemented and pushed." }, 12)).toBe(
+      undefined,
+    );
+  });
+
+  it("rejects a note at the snapshot id: it is the one already read", () => {
+    expect(noteAfter({ id: 12 }, 12)).toBeUndefined();
+  });
+
+  it("rejects a note with no id rather than letting it satisfy the wait", () => {
+    expect(noteAfter({ body: "Merge blocked: human::approved is missing" }, 0))
+      .toBeUndefined();
+  });
+
+  it("accepts a note newer than the snapshot", () => {
+    const note = { id: 13, body: "Merge blocked: human::approved is missing" };
+    expect(noteAfter(note, 12)).toBe(note);
+  });
+
+  it("rejects an absent note", () => {
+    expect(noteAfter(undefined, 12)).toBeUndefined();
   });
 });
 
