@@ -85,10 +85,13 @@ compact "activity" rendering can read them without re-deriving the wake.
 ### How a presenter tells the two apart
 
 `src/relay/turn-lane.ts` is the one place that decision lives (`turnLane`,
-`formatTurnLine`), so the next presenter does not re-derive it from the prompt
-text: a human note is chat, a `split` / `epic-split` / `document` wake is
-**activity** — visible, labelled with its origin, but not pretending to be
-somebody's question.
+`formatTurnLine` in `src/relay/turn-lane.ts`), so the next presenter does not
+re-derive it from the prompt text: a human note is chat, a `split` /
+`epic-split` / `document` wake is **activity** — visible, labelled with its
+origin, but not pretending to be somebody's question.
+
+Only the test imports it today. It is exported from the package as
+`@slopkit/agency/relay/turn-lane` for a presenter outside this tree.
 
 There is **no production CLI presenter in this repo** to hook: `flue run` appears
 only in `README.md` and old design docs, and `flue-agent-server` hands its stream
@@ -308,18 +311,10 @@ Request bodies over 64 KB are refused with `413` before they are buffered.
 default branch — `kind`, `parent`, `spec`, and the `mr_iid` that `mr_open_draft` writes — joined to
 every MR in any state for status, so a merged task reads as merged rather than as its last label. A
 plan with no `mr_iid` renders as an unlinked row instead of borrowing a neighbour's status.
-**Task screen.** `GET /api/task?projectId=<id>&iid=<n>` returns the MR with its conversation, read
-with the person's bearer token. GitLab activity notes render as quiet system lines; agent notes carry
-their `kit-` role. `POST /api/task/comment` posts as the person, so the note is theirs in GitLab and the
-relay's preflight sees a human rather than a bot.
 
-`POST /api/task/approve` calls GitLab's approve endpoint with the person's token. Their account writes
-the vote and the relay's `approved` webhook mirrors it into `human::approved`, which is the only merge
-gate since approvals moved behind a human. The client's `approveMergeRequest` is console-only: no agent
-tool exposes it, because an approval belongs to the person who read the MR.
-
-The `/debug` page's state clears when the pod restarts. Paste a Rig API token in the page Settings
-field (browser `localStorage`) before opening session Logs on the runtime.
+The `/debug` page's state clears when the pod restarts. The page is gated by the console sign-in
+and the console cookie is sent to this host only, so opening a Rig session Logs page on the runtime
+UI still asks for the runtime token there. Nothing is pasted into `/debug`.
 
 ## Deploy
 

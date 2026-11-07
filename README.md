@@ -122,8 +122,16 @@ which returns `undefined` when it would be empty so callers can omit `env`:
 | `KIT_MEMORY_GROUP` (or `CI_PROJECT_NAMESPACE`) | `KIT_MEMORY_GROUP` | The kit-memory wiki target. Rig sessions do not inherit the CI job env, so `memory_*` has no target without it. |
 | `FLUE_DATABASE_URL` | `FLUE_DATABASE_URL` | The transcripts DSN, so transcripts do not need a kubectl tunnel. It travels only in this create payload. The operator composes no flue layer, and the operator-kit secretspec must not declare it. |
 | `RIG_RUNTIME_URL` + `RIG_RUNTIME_TOKEN` | `RIG_RUNTIME_URL` + `RIG_RUNTIME_TOKEN` | The Rig supervisor URL and bearer token, forwarded as a pair so `session_stop` can reach the runtime. `RuntimeClient.fromEnv` throws unless both are set, so the helper forwards one only when the other is present and non-blank. |
-| `KIT_SESSION_NAME` (from the caller's `ownerSession`) | `KIT_SESSION_NAME` | This session's own name, so `session_stop` and the subscription tools can refuse a call that names themselves. Both entry points supply it (`agencyOperatorSessionName`). |
+| `KIT_SESSION_NAME` (from the caller's `ownerSession`) | `KIT_SESSION_NAME` | This session's own name, so `session_stop` and the subscription tools can refuse a call that names themselves. Both entry points supply it (`agencyOperatorSessionName`). It does not count toward "there is something to forward": a create carrying only this returns `undefined` like an empty one. |
+| `DEEPSEEK_API_KEY` | `DEEPSEEK_API_KEY` | The model key. Rig sessions do not inherit the runtime's env, so the first model call fails without it. |
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | same names | Ride along when the human configured another provider. |
+| `BRAVE_API_KEY` | `BRAVE_API_KEY` | Web search. Missing only disables search. |
+| `KIT_WEBHOOK_TOKEN` (else `GITLAB_WEBHOOK_TOKEN`) | `GITLAB_WEBHOOK_TOKEN` | Forwarded under the name the operator-kit layer declares, because a name nothing resolves is as good as no secret. The relay's own spelling wins; a child project's `GITLAB_WEBHOOK_TOKEN` is the fallback. |
+| `KIT_OPERATOR_REPO_URL` | `KIT_OPERATOR_REPO_URL` | The chat-stack clone the session owns, when the caller overrides the default. |
 | `GITLAB_HOST` | `GITLAB_HOST` | Always set last, defaulting to `gitlab.techtailors.net`, so resolvers do not fall back to an inherited `CI_API_V4_URL`. |
+
+That is nine inputs as `operatorEnvAudit` counts them (the runtime pair counts once, because half a
+pair is the same as none), which is the number the start panel and `GET /api/operator/env` report.
 
 The workdir URL has one named home, `OPERATOR_REPO_URL_DEFAULT` in
 `src/runtime/operator-env.ts`. `KIT_OPERATOR_REPO_URL` overrides it, and both entry points read it
