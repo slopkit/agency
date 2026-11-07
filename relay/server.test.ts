@@ -2674,6 +2674,43 @@ describe("createRelayHandler — the human approval gate", () => {
     expect(String(triggered[0]?.payload.message)).toContain("approved by wito");
   });
 
+  it("does not drop a human approval when the approvals read lags", async () => {
+    // The approval endpoint can return [] before the vote is visible. The
+    // webhook actor is already a human, so the mirror and the wake still land.
+    const { deps, mirrored } = approvalDeps([]);
+    const { triggered } = await postHook(
+      approvalEvent("approved", "wito", [
+        "kit::task",
+        "status::deploy-approved",
+      ]),
+      deps,
+    );
+    expect(mirrored).toHaveLength(1);
+    expect(triggered).toHaveLength(1);
+    expect(String(triggered[0]?.payload.message)).toContain("approved by wito");
+  });
+
+  it("does not drop a human approval when the approvals read fails", async () => {
+    const mirrored: Array<{ approved: boolean }> = [];
+    const deps = {
+      readApprovals: async () => {
+        throw new Error("approvals read timed out");
+      },
+      setHumanApproval: async (opts: { approved: boolean }) => {
+        mirrored.push({ approved: opts.approved });
+      },
+    } satisfies RelayDeps;
+    const { triggered } = await postHook(
+      approvalEvent("approved", "wito", [
+        "kit::task",
+        "status::deploy-approved",
+      ]),
+      deps,
+    );
+    expect(mirrored).toEqual([{ approved: true }]);
+    expect(triggered).toHaveLength(1);
+  });
+
   it("records an early approval without waking anyone", async () => {
     const { deps, mirrored } = approvalDeps(["wito"]);
     const { triggered } = await postHook(

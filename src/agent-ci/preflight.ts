@@ -149,7 +149,10 @@ export function humanLabelChangeAfter(
     if (event.createdAt <= afterIso) continue;
     if (event.action !== "add" && event.action !== "remove") continue;
     if (!isAgentRelevantLabel(event.label)) continue;
-    if (isBotUser(event.user)) continue;
+    // `human::*` is the durable record of a human decision. The relay writes
+    // the mirror with its own bot token, so the actor here is `kit-relay` even
+    // though a person approved. A bot status/kit change still does not unlock.
+    if (isBotUser(event.user) && !event.label.startsWith("human::")) continue;
     return event;
   }
   return null;

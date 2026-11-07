@@ -80,6 +80,7 @@ const STEWARD_GLAB_RULE =
 
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
+- Shell commands already run in the project checkout (\`CI_PROJECT_DIR\`); do not \`cd\` into it first.
 - Work under \`.slopkit/\` (specs, plans, notes). Keep GitLab issues/MRs in sync via tools and sync jobs.
 ${GLAB_MUTATION_RULE}
 - To put file changes on the **current MR** branch, call \`git_push_branch\` with \`commitMessage\` + \`paths\` and omit \`branch\` — the tool resolves that MR's source branch (checkout is often detached HEAD). After \`mr_open_draft\`, pass \`branch\` (the new docs/plan branch). Document mode checks out the default branch, not a docs branch.
