@@ -81,6 +81,22 @@ describe("decidePipelineWake", () => {
     }).wake).toBe(false);
   });
 
+  it("wakes the documenter for a green approved docs MR", () => {
+    expect(decidePipelineWake({
+      ...base,
+      pipelineStatus: "success",
+      labels: [KIT.docs, STATUS.approved, HUMAN.approved],
+    })).toEqual({ wake: true, role: "documenter", reason: "ci_green" });
+  });
+
+  it("leaves a preview docs MR to deploy-approval", () => {
+    expect(decidePipelineWake({
+      ...base,
+      pipelineStatus: "success",
+      labels: [KIT.docs, KIT.preview, STATUS.approved, HUMAN.approved],
+    }).wake).toBe(false);
+  });
+
   it("wakes the developer on any failure of a live code MR", () => {
     for (const status of [STATUS.inProgress, STATUS.readyForReview, STATUS.testing]) {
       expect(decidePipelineWake({

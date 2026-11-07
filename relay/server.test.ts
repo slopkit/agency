@@ -2711,6 +2711,30 @@ describe("createRelayHandler — the human approval gate", () => {
     expect(triggered).toHaveLength(1);
   });
 
+  it("wakes the documenter for an approved docs MR", async () => {
+    const { deps } = approvalDeps(["wito"]);
+    const { triggered } = await postHook(
+      approvalEvent("approved", "wito", ["kit::docs", "status::approved"]),
+      deps,
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-12-documenter");
+    expect(String(triggered[0]?.payload.message)).toContain("Docs MR");
+  });
+
+  it("does not wake for a docs preview approved before deploy-approval", async () => {
+    const { deps } = approvalDeps(["wito"]);
+    const { triggered } = await postHook(
+      approvalEvent("approved", "wito", [
+        "kit::docs",
+        "kit::preview",
+        "status::approved",
+      ]),
+      deps,
+    );
+    expect(triggered).toEqual([]);
+  });
+
   it("records an early approval without waking anyone", async () => {
     const { deps, mirrored } = approvalDeps(["wito"]);
     const { triggered } = await postHook(
