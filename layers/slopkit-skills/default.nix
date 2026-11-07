@@ -5,7 +5,7 @@
 # description skills; `persona-documenter` mounts the technical-writing set.
 { pkgs }:
 let
-  rev = "17da1d3e3569a594ab8ddb66e85511cceaea40d0";
+  rev = "3f521781ff8940d12b4cbae99fa9c44020e39328";
   hash = "sha256-xHtim1MH4Fhbfj7zM94Q9nsiDRawwNW/XsqCR2fYcy8=";
   src = pkgs.fetchgit {
     url = "https://gitlab.techtailors.net/slopkit/skills.git";
