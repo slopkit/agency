@@ -51,6 +51,22 @@ export function hasHumanApprover(approvedBy: readonly string[]): boolean {
   });
 }
 
+/**
+ * Whether a note body is reporting the human-approval gate.
+ *
+ * `mr_merge` answers `{ merged: false, reason: "not_human_approved" }` as tool
+ * output, so the developer never sees that identifier and paraphrases the
+ * refusal instead. These are the phrasings a developer actually wrote in jobs
+ * 79927, 79955 and 79990; the `approve the MR in GitLab` half comes from the
+ * tool's own `detail`. A note the developer never wrote (no body) is not a
+ * refusal.
+ */
+export function namesHumanApprovalRefusal(body = ""): boolean {
+  return body.includes("not_human_approved") ||
+    body.includes("human::approved") ||
+    /only a human can|approve the MR in GitLab/i.test(body);
+}
+
 /** One line naming the route `[12]` took, for the check's detail field. */
 export function mergeRoute(route: "issued-approval" | "skipped"): string {
   return `route=${route}`;
