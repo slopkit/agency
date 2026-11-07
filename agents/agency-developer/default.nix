@@ -7,5 +7,5 @@
       description = "Agency developer: implement on the plan MR.";
     })
   ];
-  agent.compose = [ layers.devenv layers.superpowers ];
+  agent.compose = [ layers.devenv layers.superpowers layers.writing ];
 }

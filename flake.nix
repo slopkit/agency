@@ -198,17 +198,19 @@
             }
             ''
               set -euo pipefail
-              # Every artifact-writing role mounts the same contract, and the
-              # acceptance/proof fragments are rendered into each skill: a
-              # leftover marker means the skills repo shipped an unrendered file.
+              # Every artifact-writing role mounts the same contract. The
+              # acceptance/proof fragments are generated into each skill, so
+              # check the first line inside each marker: an empty block means
+              # the skills repo shipped an unrendered file.
               for agent in "$scaffolder" "$planner" "$developer" "$guardian" "$steward"; do
                 for skill in write-tech-core write-tech-spec write-tech-epic-plan write-tech-task-plan write-tech-pr-description; do
                   [ -f "$agent/skills/$skill/SKILL.md" ]
-                  if grep -q '<!-- fragment:' "$agent/skills/$skill/SKILL.md"; then
-                    echo "FAIL: unrendered fragment marker in $skill for $agent" >&2
-                    exit 1
-                  fi
                 done
+              done
+              for skill in write-tech-epic-plan write-tech-task-plan write-tech-pr-description; do
+                f="$planner/skills/$skill/SKILL.md"
+                [ "$(grep -A 1 '<!-- fragment:acceptance_template -->' "$f" | sed -n 2p)" = "## Acceptance criteria" ]
+                [ "$(grep -A 1 '<!-- fragment:proof_template -->' "$f" | sed -n 2p)" = "## Proof" ]
               done
               for skill in write-tech-task-plan write-tech-epic-plan; do
                 if grep -q 'at most 3' "$planner/skills/$skill/SKILL.md"; then

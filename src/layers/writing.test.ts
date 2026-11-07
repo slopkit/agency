@@ -40,8 +40,18 @@ describe("writing layer", () => {
       "operator",
     ]) {
       const flake = readFileSync(`agents/agency-${role}/flake.nix`, "utf8");
-      expect(flake, `agency-${role} does not mount layers/writing`).toContain(
+      expect(flake, `agency-${role} does not register layers/writing`).toContain(
         "layers/writing",
+      );
+      // Registering the module is not enough: a layer only installs its
+      // skills when the agent composes it. This is the bug that shipped a
+      // planner with no write-tech skills while the flake looked right.
+      const module = readFileSync(
+        `agents/agency-${role}/default.nix`,
+        "utf8",
+      );
+      expect(module, `agency-${role} does not compose layers.writing`).toContain(
+        "layers.writing",
       );
     }
   });

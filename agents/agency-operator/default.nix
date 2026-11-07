@@ -27,6 +27,7 @@ in
     layers.gitlab
     layers.opencode
     layers.devenv
+    layers.writing
     layers.operator-kit
   ];
 }

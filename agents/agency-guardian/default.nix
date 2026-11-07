@@ -7,5 +7,5 @@
       description = "Agency guardian: daily protector-backlog review, spec + verified fix merge.";
     })
   ];
-  agent.compose = [ layers.protector ];
+  agent.compose = [ layers.protector layers.writing ];
 }
