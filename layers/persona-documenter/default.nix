@@ -22,7 +22,6 @@ in
     (skills.skill "write-tech-reference")
     (skills.skill "write-tech-readme")
     (skills.skill "write-tech-pr-comment")
-    (skills.skill "write-tech-pr-description")
     (skills.skill "write-tech-pr-description-docs")
     (skills.skill "write-tech-commit-message")
     (skills.skill "write-tech-landing")
