@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 describe("writing layer", () => {
   const layer = readFileSync("layers/writing/default.nix", "utf8");
-  const pin = readFileSync("layers/slopkit-skills/default.nix", "utf8");
+  const pin = readFileSync("layers/writing/skills.nix", "utf8");
 
   it("mounts the four artifact skills and the language base", () => {
     for (const skill of [
@@ -18,16 +18,14 @@ describe("writing layer", () => {
     }
   });
 
-  it("shares one pinned rev with the documenter layer", () => {
+  it("keeps the same pinned rev as the documenter layer", () => {
     expect(pin).toContain("gitlab.techtailors.net/slopkit/skills.git");
     expect(pin).toMatch(/rev = "[0-9a-f]{40}"/);
     expect(pin).toMatch(/hash = "sha256-[A-Za-z0-9+/=]+"/);
-    const documenter = readFileSync(
-      "layers/persona-documenter/default.nix",
-      "utf8",
+    expect(readFileSync("layers/persona-documenter/skills.nix", "utf8")).toBe(
+      pin,
     );
-    expect(documenter).toContain("../slopkit-skills");
-    expect(documenter).not.toContain("pkgs.fetchgit");
+    expect(layer).toContain("import ./skills.nix");
   });
 
   it("is composed by every artifact-writing role", () => {

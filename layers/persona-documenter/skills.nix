@@ -1,8 +1,9 @@
 # Pinned skills from gitlab.techtailors.net/slopkit/skills.
 #
-# One rev for every layer that mounts them: a rule change is one bump here,
-# and every consumer sees the same text. `writing` mounts the planning and
-# description skills; `persona-documenter` mounts the technical-writing set.
+# This copy lives in the layer tree because `rig publish` archives a layer as a
+# self-contained flake: an import of `../slopkit-skills` escapes the archive.
+# The other write-tech layer carries a byte-identical copy; the
+# `layer-flake-archives` test fails if the two pins drift.
 { pkgs }:
 let
   rev = "3f521781ff8940d12b4cbae99fa9c44020e39328";

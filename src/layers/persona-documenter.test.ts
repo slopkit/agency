@@ -19,10 +19,10 @@ describe("persona-documenter layer", () => {
       "write-tech-commit-message",
       "write-tech-landing",
     ];
-    // The rev and hash live in one place now; the persona layer resolves the
-    // same pin as `layers/writing`, so a skill change is a single bump.
-    expect(nix).toContain("../slopkit-skills");
-    const pin = readFileSync("layers/slopkit-skills/default.nix", "utf8");
+    // The rev and hash live in the layer itself; the persona layer resolves the
+    // same pin as `layers/writing`, and the self-contained test keeps them equal.
+    expect(nix).toContain("import ./skills.nix");
+    const pin = readFileSync("layers/persona-documenter/skills.nix", "utf8");
     expect(pin).toContain("gitlab.techtailors.net/slopkit/skills.git");
     for (const skill of writeTech) {
       expect(nix).toContain(skill);

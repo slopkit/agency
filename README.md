@@ -62,11 +62,13 @@ which files one issue labelled `kit::stalled-merges` per project; it names merge
 
 Plans and merge-request descriptions follow one contract from `slopkit/skills`: `write-tech-spec`,
 `write-tech-epic-plan`, `write-tech-task-plan`, and `write-tech-pr-description`. `layers/writing`
-mounts them on the roles that write artifacts; `layers/slopkit-skills` holds the single rev and
-hash. A plan names behaviour, risks, dependencies, acceptance criteria, and proof — never what
-changes in each file. A description carries a planning block (outcome, plan link, problem, what
-changes, acceptance) and an execution block (what was built, proof), written with
-`mr_update_description`, which replaces only its own block.
+mounts them on the roles that write artifacts; `layers/persona-documenter` mounts the technical
+writing set. Each layer carries the same pin in its own `skills.nix`, because `rig publish`
+archives a layer as a self-contained flake; a test fails if the two copies drift. A plan names
+behaviour, risks, dependencies, acceptance criteria, and proof — never what changes in each file. A
+description carries a planning block (outcome, plan link, problem, what changes, acceptance) and an
+execution block (what was built, proof), written with `mr_update_description`, which replaces only
+its own block.
 
 ## The operator session
 
