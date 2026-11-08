@@ -1,9 +1,9 @@
 # Barbara's job prompt plus pinned write-tech skills from slopkit/skills.
-# The rev is shared with `layers/writing` (see `layers/slopkit-skills`), so a
-# skill change is one bump for every consumer.
+# The rev matches `layers/writing`; both layers carry the same local pin so
+# each one archives as a self-contained flake.
 { layers, pkgs, ... }:
 let
-  skills = import ../slopkit-skills { inherit pkgs; };
+  skills = import ./skills.nix { inherit pkgs; };
 in
 {
   description = "Barbara (documenter): inventory docs after merge, write or skip, one source-MR note.";
