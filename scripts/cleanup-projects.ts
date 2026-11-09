@@ -4,12 +4,22 @@
  *
  *   GITLAB_CLEANUP_TOKEN=… node --experimental-strip-types scripts/cleanup-projects.ts [--older-than-days 3] [--dry-run]
  *
- * The token must be allowed to archive projects in CLEANUP_GROUP (an Owner
- * token). The job exits non-zero if any archive request fails, and the last
- * line states the outcome: `archived=<n> failed=<m> skipped=<k> dry-run=<bool>`.
- * A `--dry-run` archives nothing but still probes one target with a read, so a
- * token that cannot act fails the run instead of printing a clean nothing.
+ * The token must be allowed to archive projects in CLEANUP_GROUP (Maintainer or
+ * above; `CLEANUP_ACCESS` holds the level and the sentence a human reads). The
+ * job exits non-zero if any archive request fails, and the last line states the
+ * outcome: `archived=<n> failed=<m> skipped=<k> dry-run=<bool>`. A `--dry-run`
+ * archives nothing but still probes one target with a read and compares the
+ * level it reads with the minimum, so a token that cannot act fails the run
+ * instead of printing a clean nothing.
  */
+
+import {
+  CLEANUP_ACCESS,
+  grantHint,
+  readAccessLevel,
+  shortfallLine,
+} from "./cleanup-access.ts";
+import type { ProbeBody } from "./cleanup-access.ts";
 
 type FetchImpl = (
   input: string | URL | Request,
@@ -136,13 +146,19 @@ export async function main({
       logError(`probe: aborted: ${e instanceof Error ? e.message : String(e)}`);
     }
     if (res?.ok) {
-      const body = await res.json() as {
-        permissions?: { project_access?: { access_level?: number } | null };
-      };
-      const level = body.permissions?.project_access?.access_level ?? "none";
+      const level = readAccessLevel(await res.json() as ProbeBody);
       log(
-        `probe: token can read ${probe.path_with_namespace} (access_level=${level})`,
+        `probe: token can read ${probe.path_with_namespace} (access_level=${
+          level ?? "unread"
+        })`,
       );
+      if (level !== null && level < CLEANUP_ACCESS.archive.minimum) {
+        // Counts as a failed probe, not a warning: the real run would 403 on
+        // the first target. An unreadable level fails nothing — a listing shape
+        // this code does not understand must not invent a red.
+        failed += 1;
+        logError(shortfallLine(CLEANUP_ACCESS.archive, level, groupPath));
+      }
     } else if (res) {
       failed += 1;
       if (res.status === 403) {
@@ -193,9 +209,7 @@ export async function main({
     logError(`  → ${res.status} ${await res.text()}`);
     if (res.status === 403 && !hinted) {
       hinted = true;
-      logError(
-        `hint: token lacks Owner on ${groupPath} — grants are a human action`,
-      );
+      logError(grantHint(CLEANUP_ACCESS.archive, groupPath));
     }
   }
 

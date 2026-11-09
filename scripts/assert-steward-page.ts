@@ -12,8 +12,20 @@
  * page is a red pipeline with a name, not a warning above "Job succeeded".
  *
  * The page lands seconds-to-minutes after dispatch, so poll for up to
- * `--wait-s` and print one line per attempt. Exit codes: 0 page present,
- * 1 missing when the budget ran out, 2 the guard itself was misconfigured.
+ * `--wait-s` and print one line per attempt. Each answer is classified once and
+ * the class decides both whether to retry and what closes the run:
+ *
+ * - present (`2xx`)
+ * - not yet (`404`) — retried; an exhausted run keeps today's
+ *   `ERROR: MISSING …` sentence, because the session may still be writing
+ * - cannot read (`401`, `403`, and the other permanent `4xx`) — the first answer
+ *   ends the run, because asking again cannot change an answer about the
+ *   credential or the request
+ * - could not read now (`5xx`, `408`, `429`, a thrown fetch error) — retried; an
+ *   exhausted run says `COULD NOT READ …`, never `MISSING`
+ *
+ * Exit codes: 0 page present, 1 missing or unreadable, 2 the guard itself was
+ * misconfigured.
  */
 
 type FetchImpl = (
@@ -88,6 +100,53 @@ export function parseArgs(
   return { date, waitS, attemptS };
 }
 
+/** One answer: a status the server gave, or the error the read threw. */
+export type Answer = { status: number } | { error: string };
+
+/** What the loop may do with one answer. The loop asks this, not the status. */
+export type Verdict = "present" | "not-yet" | "cannot-read" | "could-not-read";
+
+/**
+ * `4xx` answers a retry can still change: the server timed out waiting for the
+ * request, or asked us to slow down. Both are the read not landing, not a
+ * verdict about the page or the credential.
+ */
+const TRANSIENT_4XX = new Set([408, 429]);
+
+export function classifyAnswer(answer: Answer): Verdict {
+  if ("error" in answer) return "could-not-read";
+  const { status } = answer;
+  if (status >= 200 && status < 300) return "present";
+  if (status === 404) return "not-yet";
+  if (TRANSIENT_4XX.has(status)) return "could-not-read";
+  if (status >= 400 && status < 500) return "cannot-read";
+  // 5xx, and any status outside the ranges above: the read did not land, and
+  // another attempt may change that.
+  return "could-not-read";
+}
+
+/**
+ * The line that ends a cannot-read run. `401`/`403` is the failure a human most
+ * needs named: a revoked token, a lost `api` scope, or a removed membership,
+ * all of which this guard used to report as a missing page after half an hour.
+ */
+export function cannotReadLine(
+  path: string,
+  code: string,
+  attempt: number,
+  elapsedS: number,
+): string {
+  const head =
+    `ERROR: CANNOT READ ${path} (${MEMORY_PROJECT} answered ${code}) after ${attempt} attempt(s) (${elapsedS}s)`;
+  if (code === "401" || code === "403") {
+    // The `steward-page` job sets GITLAB_TOKEN from GITLAB_GROUP_ACCESS_TOKEN, so
+    // "check the token" on its own names a variable the job never sets. Say
+    // both, and say where the read has to be allowed.
+    return `${head} — check GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN (the steward-page job sets GITLAB_TOKEN from GITLAB_GROUP_ACCESS_TOKEN), its api scope, and the identity's membership of ${MEMORY_PROJECT}`;
+  }
+  return `${head} — a retry cannot change this answer`;
+}
+
 export function pagePath(date: string): string {
   return `roles/steward/daily/${date}.md`;
 }
@@ -128,6 +187,9 @@ export async function run({
   const elapsedS = () => Math.round((now().getTime() - started) / 1000);
 
   let code = "000";
+  // Both are initialised for the compiler; the loop runs at least once.
+  let answer: Answer = { error: "no attempt" };
+  let verdict: Verdict = "could-not-read";
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       const res = await fetchImpl(url, {
@@ -136,20 +198,36 @@ export async function run({
       });
       code = String(res.status);
       await res.body?.cancel();
+      answer = { status: res.status };
     } catch (e) {
       // A network error is not a 404: keep the reason visible in the last line.
       code = e instanceof Error ? e.message : String(e);
+      answer = { error: code };
     }
+    // The attempt line is printed before the class decides anything.
     log(`attempt ${attempt} ${code} ${path}`);
-    if (/^2\d\d$/.test(code)) {
+    verdict = classifyAnswer(answer);
+    if (verdict === "present") {
       log(`steward page present: ${path} after ${attempt} attempt(s) (${elapsedS()}s)`);
       return 0;
     }
+    if (verdict === "cannot-read") {
+      // One attempt, no sleep: the answer cannot change between attempts.
+      logError(cannotReadLine(path, code, attempt, elapsedS()));
+      return 1;
+    }
+    // No sleep after the last attempt: the budget is already spent.
     if (attempt < attempts) await sleep(options.attemptS * 1000);
   }
-  logError(
-    `ERROR: MISSING ${path} (${MEMORY_PROJECT} answered ${code}) after ${attempts} attempt(s) (${elapsedS()}s)`,
-  );
+  if (verdict === "not-yet") {
+    logError(
+      `ERROR: MISSING ${path} (${MEMORY_PROJECT} answered ${code}) after ${attempts} attempt(s) (${elapsedS()}s)`,
+    );
+  } else {
+    logError(
+      `ERROR: COULD NOT READ ${path} (${code}) after ${attempts} attempt(s) (${elapsedS()}s)`,
+    );
+  }
   return 1;
 }
 

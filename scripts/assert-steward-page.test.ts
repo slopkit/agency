@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pagePath, pageUrl, run } from "./assert-steward-page.ts";
+import { classifyAnswer, pagePath, pageUrl, run } from "./assert-steward-page.ts";
 
 const NOW = new Date("2026-11-05T02:10:00Z");
 
@@ -60,6 +60,27 @@ function base(codes: (number | Error)[], args: string[] = [], skewMs = 0) {
   };
 }
 
+describe("classifyAnswer", () => {
+  it("gives every answer one of four classes, so nothing retries by default", () => {
+    expect(classifyAnswer({ status: 200 })).toBe("present");
+    expect(classifyAnswer({ status: 204 })).toBe("present");
+    expect(classifyAnswer({ status: 404 })).toBe("not-yet");
+    // A retry cannot change these: the request or the credential is wrong.
+    expect(classifyAnswer({ status: 400 })).toBe("cannot-read");
+    expect(classifyAnswer({ status: 401 })).toBe("cannot-read");
+    expect(classifyAnswer({ status: 403 })).toBe("cannot-read");
+    expect(classifyAnswer({ status: 422 })).toBe("cannot-read");
+    // These can change between attempts.
+    expect(classifyAnswer({ status: 408 })).toBe("could-not-read");
+    expect(classifyAnswer({ status: 429 })).toBe("could-not-read");
+    expect(classifyAnswer({ status: 500 })).toBe("could-not-read");
+    expect(classifyAnswer({ status: 503 })).toBe("could-not-read");
+    expect(classifyAnswer({ error: "ECONNRESET" })).toBe("could-not-read");
+    expect(classifyAnswer({ error: "The operation was aborted due to timeout" }))
+      .toBe("could-not-read");
+  });
+});
+
 describe("assert-steward-page", () => {
   it("exits 0 and prints one present line when the first attempt answers 200", async () => {
     const t = base([200]);
@@ -93,11 +114,81 @@ describe("assert-steward-page", () => {
     );
   });
 
-  it("names a network failure instead of pretending it was a 404", async () => {
-    const t = base([new Error("ECONNRESET")], ["--wait-s", "15"]);
+  it("stops on the first 401 and names the token and the memory project", async () => {
+    const t = base([401], ["--wait-s", "1800", "--attempt-s", "15"]);
     expect(await t.run()).toBe(1);
+    // One attempt, no sleep: the answer cannot change between attempts.
+    expect(t.calls).toHaveLength(1);
+    expect(t.out.sleeps).toEqual([]);
+    const last = t.out.lines.at(-1)!;
+    expect(last).toContain("CANNOT READ roles/steward/daily/2026-11-05.md");
+    expect(last).toContain("answered 401");
+    expect(last).toContain("GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN");
+    // A reader told to check a variable the job never sets learns nothing.
+    expect(last).toContain("steward-page job sets GITLAB_TOKEN from GITLAB_GROUP_ACCESS_TOKEN");
+    expect(last).toContain("slopkit/kit-memory");
+    expect(last).toContain("api scope");
+    // Never the MISSING sentence: the page was not shown to be absent.
+    expect(last).not.toContain("MISSING");
+  });
+
+  it("stops on the first 403 just like the 401", async () => {
+    const t = base([403], ["--wait-s", "1800", "--attempt-s", "15"]);
+    expect(await t.run()).toBe(1);
+    expect(t.calls).toHaveLength(1);
+    expect(t.out.sleeps).toEqual([]);
+    expect(t.out.lines.at(-1)).toContain("answered 403");
+    expect(t.out.lines.at(-1)).toContain("GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN");
+    expect(t.out.lines.at(-1)).not.toContain("MISSING");
+  });
+
+  it("stops on a 400 and names the status without blaming the token", async () => {
+    const t = base([400], ["--wait-s", "1800", "--attempt-s", "15"]);
+    expect(await t.run()).toBe(1);
+    expect(t.calls).toHaveLength(1);
+    expect(t.out.sleeps).toEqual([]);
+    const last = t.out.lines.at(-1)!;
+    expect(last).toContain("answered 400");
+    expect(last).toContain("a retry cannot change this answer");
+    expect(last).not.toContain("GITLAB_TOKEN");
+  });
+
+  it("retries a 500 to the budget and reports COULD NOT READ, never MISSING", async () => {
+    const t = base([500], ["--wait-s", "30", "--attempt-s", "15"]);
+    expect(await t.run()).toBe(1);
+    expect(t.calls).toHaveLength(2);
+    expect(t.out.sleeps).toEqual([15_000]);
     expect(t.out.lines.at(-1)).toBe(
-      "ERROR: MISSING roles/steward/daily/2026-11-05.md (slopkit/kit-memory answered ECONNRESET) after 1 attempt(s) (0s)",
+      "ERROR: COULD NOT READ roles/steward/daily/2026-11-05.md (500) after 2 attempt(s) (15s)",
+    );
+    expect(t.out.lines.at(-1)).not.toContain("MISSING");
+  });
+
+  it("retries a 429 like a 5xx: the server asked us to come back", async () => {
+    const t = base([429], ["--wait-s", "30", "--attempt-s", "15"]);
+    expect(await t.run()).toBe(1);
+    expect(t.calls).toHaveLength(2);
+    expect(t.out.sleeps).toEqual([15_000]);
+    expect(t.out.lines.at(-1)).toContain("COULD NOT READ");
+    expect(t.out.lines.at(-1)).toContain("(429)");
+  });
+
+  it("retries a network failure to the budget and never calls it missing", async () => {
+    const t = base([new Error("ECONNRESET")], ["--wait-s", "30", "--attempt-s", "15"]);
+    expect(await t.run()).toBe(1);
+    expect(t.calls).toHaveLength(2);
+    expect(t.out.sleeps).toEqual([15_000]);
+    expect(t.out.lines.at(-1)).toBe(
+      "ERROR: COULD NOT READ roles/steward/daily/2026-11-05.md (ECONNRESET) after 2 attempt(s) (15s)",
+    );
+    expect(t.out.lines.at(-1)).not.toContain("MISSING");
+  });
+
+  it("recovers when a transient failure clears inside the budget", async () => {
+    const t = base([new Error("ECONNRESET"), 200], ["--wait-s", "30", "--attempt-s", "15"]);
+    expect(await t.run()).toBe(0);
+    expect(t.out.lines.at(-1)).toBe(
+      "steward page present: roles/steward/daily/2026-11-05.md after 2 attempt(s) (15s)",
     );
   });
 
