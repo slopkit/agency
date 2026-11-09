@@ -31,4 +31,17 @@ describe("kit_node runtime-client install", () => {
       expect(line, line).toContain('"$SDK"');
     }
   });
+
+  it("installs the SDK inside the copied agency tree for child projects", () => {
+    // slopkit/rig exposes a workspace package named @slopkit/runtime-client
+    // whose dist is not built. Resolving from the child's node_modules picks
+    // that workspace, and the CLI dies with ERR_MODULE_NOT_FOUND. The copied
+    // agency tree needs its own install.
+    expect(beforeScript).toContain(
+      '( cd "$KIT_AGENCY_ROOT" && npm install --no-save "$SDK"',
+    );
+    expect(beforeScript).toContain(
+      "could not install @slopkit/runtime-client in the copied agency tree",
+    );
+  });
 });

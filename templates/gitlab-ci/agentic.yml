@@ -107,6 +107,15 @@ variables:
         export KIT_AGENCY_ROOT="$CI_PROJECT_DIR/.kit-agency-run"
         cp -f "$KIT_AGENCY_ROOT/flue.config.ts" "$CI_PROJECT_DIR/flue.config.ts"
         cp -f "$KIT_AGENCY_ROOT/db.ts" "$CI_PROJECT_DIR/db.ts"
+        # A child project may expose a workspace package with the same name as
+        # the runtime client (slopkit/rig's `client/` is
+        # @slopkit/runtime-client) and it has no dist until built. Install the
+        # SDK inside the copied agency tree so the CLI resolves its own copy,
+        # not the child's unbuilt workspace.
+        if ! ( cd "$KIT_AGENCY_ROOT" && npm install --no-save "$SDK" >/dev/null ); then
+          echo "ERROR: could not install @slopkit/runtime-client in the copied agency tree"
+          exit 1
+        fi
       fi
       echo "KIT_AGENCY_ROOT=$KIT_AGENCY_ROOT"
       test -f "$KIT_AGENCY_ROOT/src/cli/sync-pull.ts"
