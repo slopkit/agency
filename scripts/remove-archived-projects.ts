@@ -6,9 +6,18 @@
  *
  * Age uses last_activity_at, then created_at (GitLab simple listings have no archived_at).
  * Exits 1 when any DELETE failed. A `--dry-run` makes no mutation and exits 1
- * when its read probe on the first target fails: a token that cannot read a
- * project cannot delete it, and that is worth failing for.
+ * when its read probe on the first target fails, or when the level it reads is
+ * below the Owner that deleting needs (`CLEANUP_ACCESS` holds both): a token
+ * that cannot read a project, or cannot delete it, is worth failing for.
  */
+
+import {
+  CLEANUP_ACCESS,
+  grantHint,
+  readAccessLevel,
+  shortfallLine,
+} from "./cleanup-access.ts";
+import type { ProbeBody } from "./cleanup-access.ts";
 
 type FetchImpl = (
   input: string | URL | Request,
@@ -133,13 +142,19 @@ export async function main({
       logError(`probe: aborted: ${e instanceof Error ? e.message : String(e)}`);
     }
     if (res?.ok) {
-      const body = await res.json() as {
-        permissions?: { project_access?: { access_level?: number } | null };
-      };
-      const level = body.permissions?.project_access?.access_level ?? "none";
+      const level = readAccessLevel(await res.json() as ProbeBody);
       log(
-        `probe: token can read ${probe.path_with_namespace} (access_level=${level})`,
+        `probe: token can read ${probe.path_with_namespace} (access_level=${
+          level ?? "unread"
+        })`,
       );
+      if (level !== null && level < CLEANUP_ACCESS.delete.minimum) {
+        // Counts as a failed probe, not a warning: this is the gap job 80892
+        // showed, where archiving succeeded at Maintainer and every DELETE 403'd.
+        // An unreadable level fails nothing.
+        failed += 1;
+        logError(shortfallLine(CLEANUP_ACCESS.delete, level, groupPath));
+      }
     } else if (res) {
       failed += 1;
       if (res.status === 403) {
@@ -182,9 +197,7 @@ export async function main({
     failed += 1;
     if (res.status === 403 && !hinted) {
       hinted = true;
-      logError(
-        `hint: token lacks Owner on ${groupPath} — grants are a human action`,
-      );
+      logError(grantHint(CLEANUP_ACCESS.delete, groupPath));
     }
   }
 

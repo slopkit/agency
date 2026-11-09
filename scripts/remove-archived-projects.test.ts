@@ -10,12 +10,24 @@ function json(body: unknown, status = 200) {
   });
 }
 
+type ProbeAnswer = { status: number; body?: unknown };
+
+/** A token that is Owner through direct project membership. */
+const PROBE_OWNER: ProbeAnswer = {
+  status: 200,
+  body: { permissions: { project_access: { access_level: 50 } } },
+};
+
 /**
- * `probeStatus` answers the dry run's `GET /projects/:id` read probe. The
- * fallback covers two requests now (the probe and the DELETE), so each is
- * routed on its method rather than on "not the group, not the listing".
+ * `probe` answers the dry run's `GET /projects/:id` read probe. The fallback
+ * covers two requests now (the probe and the DELETE), so each is routed on its
+ * method rather than on "not the group, not the listing".
  */
-function stubFetch(projects: unknown[], deleteStatus: number, probeStatus = 200) {
+function stubFetch(
+  projects: unknown[],
+  deleteStatus: number,
+  probe: ProbeAnswer = PROBE_OWNER,
+) {
   const calls: string[] = [];
   const fetchImpl = async (
     input: string | URL | Request,
@@ -31,9 +43,9 @@ function stubFetch(projects: unknown[], deleteStatus: number, probeStatus = 200)
       return json(url.includes("page=1") ? projects : []);
     }
     if ((init?.method ?? "GET") === "GET") {
-      return probeStatus === 200
-        ? json({ permissions: { project_access: { access_level: 50 } } })
-        : new Response("Forbidden", { status: probeStatus });
+      return probe.status === 200
+        ? json(probe.body)
+        : new Response("Forbidden", { status: probe.status });
     }
     return new Response("Forbidden", { status: deleteStatus });
   };
@@ -78,8 +90,80 @@ describe("remove-archived-projects", () => {
     ).toEqual(["probe: token can read g/test-a (access_level=50)"]);
   });
 
+  it("--dry-run fails at Maintainer: deleting needs Owner, and says so", async () => {
+    const { fetchImpl, calls } = stubFetch(TWO, 202, {
+      status: 200,
+      body: { permissions: { project_access: { access_level: 40 } } },
+    });
+    const { log, logError, lines } = capture();
+    const summary = await main({
+      args: ["--dry-run"],
+      env: { GITLAB_TOKEN: "t" },
+      fetchImpl,
+      log,
+      logError,
+    });
+    expect(summary).toEqual({ deleted: 0, failed: 1, dryRun: true });
+    expect(lines).toContain(
+      "probe: access_level 40 is below the 50 this run needs to delete — deleting needs Owner on slopkit/dev-agency, and grants are a human action",
+    );
+    // The run's own summary and exit code carry the verdict; no new counter.
+    expect(lines.at(-1)).toBe("deleted=0 failed=1 dry-run=true");
+    // The listing still prints: a human sees what the real run would delete.
+    expect(lines.filter((l) => l.startsWith("- g/test-"))).toHaveLength(2);
+    expect(calls.some((c) => c.includes("/projects/1") && c.includes("?"))).toBe(false);
+    expect(calls.filter((c) => /\/projects\/\d+$/.test(c))).toHaveLength(1);
+  });
+
+  it("--dry-run reads a group membership when project_access is null", async () => {
+    const { fetchImpl } = stubFetch(TWO, 202, {
+      status: 200,
+      body: {
+        permissions: {
+          project_access: null,
+          group_access: { access_level: 40 },
+        },
+      },
+    });
+    const { log, logError, lines } = capture();
+    const summary = await main({
+      args: ["--dry-run"],
+      env: { GITLAB_TOKEN: "t" },
+      fetchImpl,
+      log,
+      logError,
+    });
+    // The number comes from `group_access`, so the verdict is a real 40, not
+    // `unread` and not a false 50.
+    expect(summary).toEqual({ deleted: 0, failed: 1, dryRun: true });
+    expect(
+      lines.filter((l) => l.startsWith("probe: token can read")),
+    ).toEqual(["probe: token can read g/test-a (access_level=40)"]);
+    expect(lines.some((l) => l.includes("is below the 50"))).toBe(true);
+  });
+
+  it("--dry-run prints unread and fails nothing when no level is a number", async () => {
+    const { fetchImpl } = stubFetch(TWO, 202, {
+      status: 200,
+      body: { permissions: { project_access: { access_level: null } } },
+    });
+    const { log, logError, lines } = capture();
+    const summary = await main({
+      args: ["--dry-run"],
+      env: { GITLAB_TOKEN: "t" },
+      fetchImpl,
+      log,
+      logError,
+    });
+    expect(summary).toEqual({ deleted: 0, failed: 0, dryRun: true });
+    expect(
+      lines.filter((l) => l.startsWith("probe: token can read")),
+    ).toEqual(["probe: token can read g/test-a (access_level=unread)"]);
+    expect(lines.at(-1)).toBe("deleted=0 failed=0 dry-run=true");
+  });
+
   it("--dry-run fails when the probe answers 403, and still deletes nothing", async () => {
-    const { fetchImpl, calls } = stubFetch(TWO, 202, 403);
+    const { fetchImpl, calls } = stubFetch(TWO, 202, { status: 403 });
     const { log, logError, lines } = capture();
     const summary = await main({
       args: ["--dry-run"],

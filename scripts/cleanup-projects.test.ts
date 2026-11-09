@@ -10,15 +10,23 @@ function json(body: unknown, status = 200) {
   });
 }
 
+type ProbeAnswer = { status: number; body?: unknown };
+
+/** A token that is Owner through direct project membership. */
+const PROBE_OWNER: ProbeAnswer = {
+  status: 200,
+  body: { permissions: { project_access: { access_level: 50 } } },
+};
+
 /**
  * Group, one page of projects (page 1 only), then `archiveStatus` per archive.
- * `probeStatus` answers the dry run's `GET /projects/:id` read probe; the
- * fallback is routed separately because it now covers two different requests.
+ * `probe` answers the dry run's `GET /projects/:id` read probe; the fallback is
+ * routed separately because it covers two different requests.
  */
 function stubFetch(
   projects: unknown[],
   archiveStatus: number,
-  probeStatus = 200,
+  probe: ProbeAnswer = PROBE_OWNER,
 ) {
   const calls: string[] = [];
   const fetchImpl = async (
@@ -34,9 +42,9 @@ function stubFetch(
       return json(url.includes("page=1") ? projects : []);
     }
     if ((init?.method ?? "GET") === "GET") {
-      return probeStatus === 200
-        ? json({ permissions: { project_access: { access_level: 50 } } })
-        : new Response("Forbidden", { status: probeStatus });
+      return probe.status === 200
+        ? json(probe.body)
+        : new Response("Forbidden", { status: probe.status });
     }
     return new Response("Forbidden", { status: archiveStatus });
   };
@@ -86,9 +94,12 @@ describe("cleanup-projects", () => {
       dryRun: false,
     });
     expect(lines.at(-1)).toBe("archived=0 failed=2 skipped=0 dry-run=false");
+    // Archiving needs Maintainer, so that is the role the hint names.
     expect(
-      lines.filter((l) => l.startsWith("hint: token lacks Owner")),
-    ).toHaveLength(1);
+      lines.filter((l) => l.startsWith("hint: token lacks Maintainer")),
+    ).toEqual([
+      "hint: token lacks Maintainer on slopkit/dev-agency — grants are a human action",
+    ]);
   });
 
   it("exits 0 on --dry-run and makes no archive request", async () => {
@@ -133,9 +144,102 @@ describe("cleanup-projects", () => {
     expect(projectGets[0]).toContain("/projects/1");
   });
 
+  it("--dry-run passes at Maintainer, the level archiving needs", async () => {
+    const { log, logError, lines } = capture();
+    const summary = await main({
+      args: ["--dry-run"],
+      env: { GITLAB_CLEANUP_TOKEN: "t" },
+      fetchImpl: stubFetch(TWO, 403, {
+        status: 200,
+        body: { permissions: { project_access: { access_level: 40 } } },
+      }).fetchImpl,
+      log,
+      logError,
+    });
+    expect(summary).toEqual({
+      archived: 0,
+      failed: 0,
+      skipped: 0,
+      dryRun: true,
+    });
+    expect(
+      lines.filter((l) => l.startsWith("probe: token can read")),
+    ).toEqual(["probe: token can read g/test-a (access_level=40)"]);
+    expect(lines.some((l) => l.includes("is below the"))).toBe(false);
+    expect(lines.at(-1)).toBe("archived=0 failed=0 skipped=0 dry-run=true");
+  });
+
+  it("--dry-run reads a group membership when project_access is null", async () => {
+    const { log, logError, lines } = capture();
+    const summary = await main({
+      args: ["--dry-run"],
+      env: { GITLAB_CLEANUP_TOKEN: "t" },
+      fetchImpl: stubFetch(TWO, 403, {
+        status: 200,
+        body: {
+          permissions: {
+            project_access: null,
+            group_access: { access_level: 40 },
+          },
+        },
+      }).fetchImpl,
+      log,
+      logError,
+    });
+    expect(summary?.failed).toBe(0);
+    expect(
+      lines.filter((l) => l.startsWith("probe: token can read")),
+    ).toEqual(["probe: token can read g/test-a (access_level=40)"]);
+  });
+
+  it("--dry-run prints unread and fails nothing when no level is a number", async () => {
+    const { log, logError, lines } = capture();
+    const summary = await main({
+      args: ["--dry-run"],
+      env: { GITLAB_CLEANUP_TOKEN: "t" },
+      fetchImpl: stubFetch(TWO, 403, {
+        status: 200,
+        body: { permissions: {} },
+      }).fetchImpl,
+      log,
+      logError,
+    });
+    expect(summary).toEqual({
+      archived: 0,
+      failed: 0,
+      skipped: 0,
+      dryRun: true,
+    });
+    expect(
+      lines.filter((l) => l.startsWith("probe: token can read")),
+    ).toEqual(["probe: token can read g/test-a (access_level=unread)"]);
+    expect(lines.at(-1)).toBe("archived=0 failed=0 skipped=0 dry-run=true");
+  });
+
+  it("--dry-run prints unread when the probe body is not an object", async () => {
+    const { log, logError, lines } = capture();
+    const summary = await main({
+      args: ["--dry-run"],
+      env: { GITLAB_CLEANUP_TOKEN: "t" },
+      fetchImpl: stubFetch(TWO, 403, { status: 200, body: null }).fetchImpl,
+      log,
+      logError,
+    });
+    // A shape this code does not understand reads as unknown, and fails nothing.
+    expect(summary).toEqual({
+      archived: 0,
+      failed: 0,
+      skipped: 0,
+      dryRun: true,
+    });
+    expect(
+      lines.filter((l) => l.startsWith("probe: token can read")),
+    ).toEqual(["probe: token can read g/test-a (access_level=unread)"]);
+  });
+
   it("--dry-run fails when the probe answers 403, and still archives nothing", async () => {
     const { log, logError, lines } = capture();
-    const { fetchImpl, calls } = stubFetch(TWO, 403, 403);
+    const { fetchImpl, calls } = stubFetch(TWO, 403, { status: 403 });
     const summary = await main({
       args: ["--dry-run"],
       env: { GITLAB_CLEANUP_TOKEN: "t" },
@@ -159,7 +263,7 @@ describe("cleanup-projects", () => {
 
   it("--dry-run probes nothing when the selection is empty", async () => {
     const { log, logError } = capture();
-    const { fetchImpl, calls } = stubFetch([], 403, 403);
+    const { fetchImpl, calls } = stubFetch([], 403, { status: 403 });
     const summary = await main({
       args: ["--dry-run"],
       env: { GITLAB_CLEANUP_TOKEN: "t" },
