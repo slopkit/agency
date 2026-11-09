@@ -5,6 +5,7 @@ kind: task
 spec: guardian-missing-from-unreadable
 source_mr_iid: 156
 split_from_mr_iid: 156
+mr_iid: 157
 ---
 Spec: `.slopkit/specs/guardian-missing-from-unreadable/SPEC.md`, items 1 and 2. Delivery shape: single task, no epic, no milestone.
 
