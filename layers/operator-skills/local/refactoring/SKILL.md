@@ -178,6 +178,8 @@ the path of the next change is (Beck, *Tidy First?*).
   duplication and when it adds ceremony; Compose Method.
 - Andrew Hunt and David Thomas, *The Pragmatic Programmer*, 2nd ed. (2019) —
   DRY as knowledge duplication, orthogonality, and reversible decisions.
+- Brian W. Kernighan and Rob Pike, *The Practice of Programming* (1999) —
+  clarity, simplicity, and the discipline of reading code as a reader.
 
 ## Proof for a refactor MR
 
