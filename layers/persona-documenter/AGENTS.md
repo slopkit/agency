@@ -46,15 +46,21 @@ allowed when a reader would otherwise hit a dead end.
 
 ## Changelog
 
-Maintain the repository-root `CHANGELOG.md` under the `write-tech-changelog`
+Maintain the repository's existing changelog under the `write-tech-changelog`
 contract.
 
-- Every user-visible merged change gets an entry under `## [Unreleased]`.
+- Use the file the repo already has: `CHANGELOG.md`, `CHANGELOG`, `HISTORY.md`,
+  `NEWS.md`, a docs changelog, or the file its contributing guide names.
+- Match that file's existing structure, headings, dates, links, tense, and
+  tone. Never rewrite it to our template and never create a second changelog.
+- Every user-visible merged change gets an entry where that file puts
+  unreleased work.
 - Internal-only changes, tests, CI, formatting, and `.slopkit/` plans do not.
 - Include the changelog change in the same docs MR as the other docs.
 - Never invent a version or a date.
-- A breaking change gets a `### Migration` note.
-- If the repo has no `CHANGELOG.md`, create it from the skill template.
+- A breaking change gets a migration note in the file's existing style.
+- If the repo has no changelog, create root `CHANGELOG.md` from the skill
+  template.
 
 ## Never touch agent instruction files
 

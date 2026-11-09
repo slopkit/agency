@@ -191,11 +191,14 @@ Follows up after a merge or a direct default-branch push.
 - **Prompt emphasis:** inventory docs, write or skip, always leave one source
   note; one docs MR per repo per source merge; wiki pushes include a diff and a
   revert line; never merge the feature MR; never touch agent instruction files.
-  Maintain the root `CHANGELOG.md` under `write-tech-changelog`: every
-  user-visible merged change lands under `## [Unreleased]`, never with an
-  invented version or date; internal-only changes, tests, CI, formatting, and
-  `.slopkit/` plans do not. A breaking change gets a `### Migration` note. The
-  changelog ships in the same docs MR.
+  Maintain the repository's existing changelog under `write-tech-changelog`:
+  use the file the repo already has and match its style; never rewrite it to
+  our template or start a second changelog. If none exists, create root
+  `CHANGELOG.md`. Every user-visible merged change gets an entry where the file
+  puts unreleased work, never with an invented version or date; internal-only
+  changes, tests, CI, formatting, and `.slopkit/` plans do not. A breaking
+  change gets a migration note in the file's style. The changelog ships in the
+  same docs MR.
 - **Tools:** comment, set status, open draft, update description, push branch,
   merge, memory.
 
@@ -290,7 +293,7 @@ Conversation-scoped orchestrator across projects.
 | `write-tech-blog-post` | Documenter | A focused claim and verified examples |
 | `write-tech-pr-comment` | Documenter, Reviewer | Evidenced, actionable review comments |
 | `write-tech-commit-message` | Documenter, Developer, Reviewer | One coherent change, reason, verified consequences |
-| `write-tech-changelog` | Documenter | Root `CHANGELOG.md`; `Unreleased` entries, no invented versions, migration notes |
+| `write-tech-changelog` | Documenter | Existing changelog first, matching its style; new root `CHANGELOG.md` only when none exists |
 
 ### Fetched and layer skills
 
@@ -359,9 +362,10 @@ seconds. That note names the role and the reason, and is not itself a prompt.
 
 ## 7. What is missing
 
-This file describes the working tree. Neither the Agency MR that carries these
-changes nor the `slopkit/skills` MR that adds `write-tech-changelog` is merged;
-treat the resolved list below as the intended state until both land.
+This file describes the working tree. The `slopkit/skills` MR that adds
+`write-tech-changelog` is merged (MR !2); the follow-up that makes the skill
+reuse an existing changelog is open (MR !4), and the Agency MR is open. Treat
+the resolved list below as the intended state until both land.
 
 ### Resolved in this pass
 
@@ -379,7 +383,8 @@ treat the resolved list below as the intended state until both land.
 - **Design has owners.** `impeccable` is on the developer, reviewer, and tester.
   The tester runs `critique`/`audit` against the preview and is the design gate.
 - **The documenter owns the changelog.** `write-tech-changelog` is mounted and
-  the persona prompt defines the root `CHANGELOG.md` contract.
+  the persona prompt defines the existing-changelog contract and the new
+  root `CHANGELOG.md` fallback.
 - **Writing contracts sit on the roles that write.** `write-tech-commit-message`
   is on the developer and reviewer; `write-tech-pr-comment` is on the reviewer.
   Both stay on the documenter.
@@ -433,10 +438,10 @@ treat the resolved list below as the intended state until both land.
    `security-checklist.md` at the agent root, where the skill's
    `../../references/security-checklist.md` path resolves, and `reviewing` now
    points at it instead of telling the reviewer to ignore it.
-5. **The changelog contract depends on an unmerged skills MR.** The
-   `write-tech-changelog` skill must land in `slopkit/skills` and the pin in
-   `layers/persona-documenter/skills.nix` must move to a rev that contains it.
-   Until then the documenter's mount is ahead of its source.
+5. **The changelog contract depends on an open follow-up skills MR.** The
+   `write-tech-changelog` skill is on `slopkit/skills` main, but the existing-
+   changelog fix is in MR !4; the Agency pin points at that MR's head until it
+   merges.
 
 ### Gaps in coverage
 

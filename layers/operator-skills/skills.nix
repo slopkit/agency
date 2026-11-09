@@ -6,8 +6,8 @@
 # `layer-flake-archives` test fails if the two pins drift.
 { pkgs }:
 let
-  rev = "fb7390a375e9c73f1292ed15b9e632225e8b7acf";
-  hash = "sha256-jSog9kaoIhHfzHh2vz+H7F2wxqWt2+ZJW2HOFL3Ejfs=";
+  rev = "3c64b673008d41a740695c6696ceaa55180ab935";
+  hash = "sha256-/H5D2FJ9kJongzVbu6AmirJIh5fs2lPHTJMBQwEKLxY=";
   src = pkgs.fetchgit {
     url = "https://gitlab.techtailors.net/slopkit/skills.git";
     inherit rev hash;
