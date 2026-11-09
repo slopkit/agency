@@ -7,5 +7,10 @@
       description = "Agency tester: preview verify, request fixes, or deploy-approve.";
     })
   ];
-  agent.compose = [ layers.agent-browser layers.osmani-browser layers.devenv ];
+  agent.compose = [
+    layers.agent-browser
+    layers.osmani-browser
+    layers.devenv
+    layers.impeccable
+  ];
 }

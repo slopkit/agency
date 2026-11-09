@@ -15,6 +15,7 @@
         inherit (kit.layers) chromium agent-browser;
         devenv = import ../../layers/devenv/default.nix;
         osmani-browser = (import ../../layers/fetched-skills/default.nix).osmani-browser;
+        impeccable = (import ../../layers/fetched-skills/default.nix).impeccable;
       };
     };
 }

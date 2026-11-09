@@ -11,6 +11,12 @@ Code review requires technical evaluation, not emotional performance.
 
 **Core principle:** Verify before implementing. Ask before assuming. Technical correctness over social comfort.
 
+## Mandatory vs optional
+
+- **Mandatory** findings must be addressed before you return the MR to review.
+- **Optional** findings are judgement calls. Say which you chose and why.
+- Use exactly these two words for severity.
+
 ## The Response Pattern
 
 ```
@@ -103,7 +109,7 @@ IF reviewer suggests "implementing properly":
 FOR multi-item feedback:
   1. Clarify anything unclear FIRST
   2. Then implement in this order:
-     - Blocking issues (breaks, security)
+     - Mandatory findings (breaks, security)
      - Simple fixes (typos, imports)
      - Complex fixes (refactoring, logic)
   3. Test each fix individually

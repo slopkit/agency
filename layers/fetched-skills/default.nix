@@ -42,6 +42,13 @@ in
 
   osmani-security = {
     description = "addyosmani/agent-skills — security-and-hardening.";
+    # The skill body points at `../../references/security-checklist.md`. rig
+    # fetches only the skill directory, so vendor the checked-in reference at
+    # the same relative path; without it the reviewer is told to ignore it.
+    files."references/security-checklist.md" = {
+      source = ./security-checklist.md;
+      mergeable = true;
+    };
     skills = [
       {
         name = "security-and-hardening";
@@ -49,6 +56,40 @@ in
         skill = "security-and-hardening";
         rev = osmaniRev;
         hash = osmaniHash;
+      }
+    ];
+  };
+
+  impeccable = {
+    description = "pbakaus/impeccable — frontend design, critique, audit, polish.";
+    sandbox = {
+      network.allow = [
+        { domain = "github.com"; }
+        { domain = "*.githubusercontent.com"; }
+        { domain = "impeccable.style"; }
+      ];
+      fs.writeAllow = [ "/home/agent" "/workspace" ];
+    };
+    skills = [
+      {
+        name = "impeccable";
+        repo = "pbakaus/impeccable";
+        skill = ".agents/skills/impeccable";
+        rev = "613fbf88e0ef08709eaf238653285f430250c0ea";
+        hash = "sha256-wsVeE7XOXX/7PVgRkB8LMR4QE9G1BNhg3gbzcLMD8Bc=";
+      }
+    ];
+  };
+
+  mattpocock-research = {
+    description = "mattpocock/skills — research against primary sources.";
+    skills = [
+      {
+        name = "research";
+        repo = "mattpocock/skills";
+        skill = "engineering/research";
+        rev = "4ae2317ddb22b046e26455e4f9c9b3aaaf62212d";
+        hash = "sha256-3vhd77xfZjKUYJsIwPFevIZPUAzUgZXr0RYj5NQrBwk=";
       }
     ];
   };

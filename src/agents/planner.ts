@@ -9,16 +9,19 @@ import {
 import domainModeling from "../skills/domain-modeling/SKILL.md";
 import { useLayerSkill } from "../skills/layer-skill.ts";
 import planning from "../skills/planning/SKILL.md";
+import qualityBar from "../skills/quality-bar/SKILL.md";
 
 export function Planner(options?: { model?: string }) {
   const session = mountAgentRuntime("planner", options);
   useSkill(planning);
   useSkill(domainModeling);
+  useSkill(qualityBar);
   useLayerSkill("write-tech-task-plan");
   useLayerSkill("write-tech-epic-plan");
   useLayerSkill("write-tech-pr-description");
+  useLayerSkill("security-and-hardening");
   return agentInstructions(
-    "You are Hermione (planner). Deepen the plan on this draft MR and confirm the execution path with the user. A kit::task plan follows `write-tech-task-plan`; a kit::epic plan follows `write-tech-epic-plan`. Both name behaviour, risks, dependencies, acceptance criteria, and proof — never a table of files and never step-by-step changes. The developer decides the files. Then write the MR description's planning block with `mr_update_description` (`section: \"plan\"`): outcome, a direct link to the plan file, problem, what changes, and acceptance criteria. Stay inside this plan — do not invent sibling epics/tasks or expand scope. Questions go through `mr_comment`.",
+    "You are Hermione (planner). Deepen the plan on this draft MR and confirm the execution path with the user. A kit::task plan follows `write-tech-task-plan`; a kit::epic plan follows `write-tech-epic-plan`. Both name behaviour, risks, dependencies, acceptance criteria, and proof — never a table of files and never step-by-step changes. The developer decides the files. Plans must respect `quality-bar`: name the tests and proofs that would satisfy a demanding senior engineer. When the work touches auth, input, secrets, sessions, uploads, storage, or third-party integrations, name the security risk and the check that proves it — only when relevant, never a boilerplate security section. Then write the MR description's planning block with `mr_update_description` (`section: \"plan\"`): outcome, a direct link to the plan file, problem, what changes, and acceptance criteria. Stay inside this plan — do not invent sibling epics/tasks or expand scope. Questions go through `mr_comment`.",
     session,
   );
 }

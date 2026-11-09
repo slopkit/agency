@@ -12,9 +12,13 @@
       role = "developer";
       description = "Agency developer: implement on the plan MR.";
       extraLayerModules = {
+        inherit (kit.layers) chromium agent-browser;
         writing = import ../../layers/writing/default.nix;
+        review-writing = import ../../layers/review-writing/default.nix;
         devenv = import ../../layers/devenv/default.nix;
         superpowers = (import ../../layers/fetched-skills/default.nix).superpowers;
+        osmani-security = (import ../../layers/fetched-skills/default.nix).osmani-security;
+        impeccable = (import ../../layers/fetched-skills/default.nix).impeccable;
       };
     };
 }

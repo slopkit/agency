@@ -14,6 +14,7 @@
       extraLayerModules = {
         writing = import ../../layers/writing/default.nix;
         brave-search = import ../../layers/brave-search/default.nix;
+        mattpocock-research = (import ../../layers/fetched-skills/default.nix).mattpocock-research;
         gitlab = kit.layers.gitlab;
       };
     };

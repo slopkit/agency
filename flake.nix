@@ -41,13 +41,16 @@
       layerModules = {
         inherit (kit.layers) base flue git unslop chromium agent-browser gitlab opencode;
         agency = import ./layers/agency/default.nix;
-        inherit (fetchedSkills) superpowers osmani-browser osmani-security;
+        inherit (fetchedSkills) superpowers osmani-browser osmani-security
+          impeccable mattpocock-research;
         persona-documenter = import ./layers/persona-documenter/default.nix;
         brave-search = import ./layers/brave-search/default.nix;
         operator-kit = import ./layers/operator-kit/default.nix;
         devenv = import ./layers/devenv/default.nix;
         protector = import ./layers/protector/default.nix { inherit protector; };
         writing = import ./layers/writing/default.nix;
+        review-writing = import ./layers/review-writing/default.nix;
+        operator-skills = import ./layers/operator-skills/default.nix;
       };
 
       # Workspace catalog for the Rust `rig publish` CLI, computed with the
@@ -134,13 +137,21 @@
         {
           agency-fetched-skills = pkgs.runCommand "check-agency-fetched-skills"
             {
-              inherit developer reviewer;
+              inherit developer reviewer planner tester steward;
               nativeBuildInputs = [ pkgs.jq ];
             }
             ''
               set -euo pipefail
+              # Developer carries plan execution, security, design, review, and
+              # browser skills; reviewer carries the security, design, review,
+              # and browser set.
+              for role in "$developer" "$reviewer"; do
+                for layer in osmani-security impeccable review-writing agent-browser; do
+                  jq -e --arg l "$layer" '.compose | index($l)' "$role/compose.json" >/dev/null
+                done
+              done
               jq -e '.compose | index("superpowers")' "$developer/compose.json" >/dev/null
-              jq -e '.compose | index("osmani-security")' "$reviewer/compose.json" >/dev/null
+              jq -e '.compose | index("osmani-security")' "$planner/compose.json" >/dev/null
               jq -e '.compose | index("osmani-browser") | not' "$developer/compose.json" >/dev/null
               jq -e '.compose | index("superpowers") | not' "$reviewer/compose.json" >/dev/null
               for skill in executing-plans requesting-code-review; do
@@ -150,26 +161,46 @@
                   "$developer/skills/$skill/skill-ref.json" >/dev/null
                 test ! -e "$reviewer/skills/$skill/SKILL.md"
               done
-              [ -f "$reviewer/skills/security-and-hardening/SKILL.md" ]
-              [ -f "$reviewer/skills/security-and-hardening/skill-ref.json" ]
-              jq -e '.repo == "addyosmani/agent-skills"' \
-                "$reviewer/skills/security-and-hardening/skill-ref.json" >/dev/null
-              test ! -e "$developer/skills/security-and-hardening/SKILL.md"
+              for role in "$developer" "$reviewer"; do
+                [ -f "$role/skills/security-and-hardening/SKILL.md" ]
+                [ -f "$role/skills/security-and-hardening/skill-ref.json" ]
+                jq -e '.repo == "addyosmani/agent-skills"' \
+                  "$role/skills/security-and-hardening/skill-ref.json" >/dev/null
+              done
+              for role in "$developer" "$reviewer" "$tester"; do
+                [ -f "$role/skills/impeccable/SKILL.md" ]
+                [ -f "$role/skills/impeccable/skill-ref.json" ]
+                jq -e '.repo == "pbakaus/impeccable"' \
+                  "$role/skills/impeccable/skill-ref.json" >/dev/null
+              done
+              # The security skill points at ../../references/security-checklist.md.
+              # rig fetches only the skill directory, so the layer vendors the
+              # checklist at that relative path.
+              for role in "$developer" "$reviewer" "$planner"; do
+                grep -q 'Threat Modeling' "$role/references/security-checklist.md"
+              done
+              [ -f "$steward/skills/research/SKILL.md" ]
+              jq -e '.repo == "mattpocock/skills"' \
+                "$steward/skills/research/skill-ref.json" >/dev/null
               grep -q 'executing-plans' "$developer/skills/executing-plans/SKILL.md"
               grep -q 'security-and-hardening' "$reviewer/skills/security-and-hardening/SKILL.md"
               touch "$out"
             '';
           agency-tester-agent-browser = pkgs.runCommand "check-agency-tester-agent-browser"
             {
-              inherit tester developer;
+              inherit tester developer reviewer planner;
               nativeBuildInputs = [ pkgs.jq ];
             }
             ''
               set -euo pipefail
-              jq -e '.compose | index("agent-browser")' "$tester/compose.json" >/dev/null
-              jq -e '.compose | index("chromium")' "$tester/compose.json" >/dev/null
-              jq -e '.compose | index("agent-browser") | not' "$developer/compose.json" >/dev/null
-              jq -e '.compose | index("chromium") | not' "$developer/compose.json" >/dev/null
+              # Tester keeps the browser, and developer/reviewer gained it; the
+              # planner still has neither.
+              for role in "$tester" "$developer" "$reviewer"; do
+                jq -e '.compose | index("agent-browser")' "$role/compose.json" >/dev/null
+                jq -e '.compose | index("chromium")' "$role/compose.json" >/dev/null
+              done
+              jq -e '.compose | index("agent-browser") | not' "$planner/compose.json" >/dev/null
+              jq -e '.compose | index("chromium") | not' "$planner/compose.json" >/dev/null
               jq -e '.compose | index("osmani-browser")' "$tester/compose.json" >/dev/null
               jq -e '.compose | index("osmani-browser") | not' "$developer/compose.json" >/dev/null
               [ -f "$tester/skills/browser-testing-with-devtools/SKILL.md" ]
@@ -265,14 +296,54 @@
               jq -e '.compose | index("persona-documenter") | not' "$developer/compose.json" >/dev/null
               for skill in write-tech-core write-tech-blog-post write-tech-getting-started \
                 write-tech-how-to write-tech-reference write-tech-readme \
-                write-tech-pr-comment write-tech-pr-description \
-                write-tech-commit-message write-tech-landing; do
+                write-tech-pr-comment write-tech-pr-description-docs \
+                write-tech-commit-message write-tech-landing write-tech-changelog; do
                 [ -f "$documenter/skills/$skill/SKILL.md" ]
+              done
+              # Developer writes artifacts and reviews, so core/description/
+              # commit-message/pr-comment are shared. The documenter-only pages
+              # stay off its tree.
+              for skill in write-tech-blog-post write-tech-getting-started \
+                write-tech-how-to write-tech-reference write-tech-readme \
+                write-tech-landing write-tech-changelog; do
                 test ! -e "$developer/skills/$skill/SKILL.md"
               done
               grep -q 'write-tech-core' "$documenter/skills/write-tech-core/SKILL.md"
               grep -q 'write-tech-landing' "$documenter/skills/write-tech-landing/SKILL.md"
               grep -q 'kit:layer:persona-documenter' "$documenter/AGENTS.md"
+              touch "$out"
+            '';
+          agency-review-writing = pkgs.runCommand "check-agency-review-writing"
+            {
+              inherit developer reviewer;
+            }
+            ''
+              set -euo pipefail
+              # Developer commits and reviewer comments get the same writing
+              # contract, so a format change lands in both trees.
+              for role in "$developer" "$reviewer"; do
+                for skill in write-tech-commit-message write-tech-pr-comment; do
+                  [ -f "$role/skills/$skill/SKILL.md" ]
+                done
+              done
+              touch "$out"
+            '';
+          agency-operator-skills = pkgs.runCommand "check-agency-operator-skills"
+            {
+              inherit operator;
+              nativeBuildInputs = [ pkgs.jq ];
+            }
+            ''
+              set -euo pipefail
+              for layer in operator-skills superpowers osmani-browser osmani-security \
+                impeccable mattpocock-research brave-search protector agent-browser; do
+                jq -e --arg l "$layer" '.compose | index($l)' "$operator/compose.json" >/dev/null
+              done
+              for skill in quality-bar implement write-tech-changelog impeccable \
+                research security-and-hardening core brave-search protector; do
+                [ -f "$operator/skills/$skill/SKILL.md" ]
+              done
+              grep -q 'Threat Modeling' "$operator/references/security-checklist.md"
               touch "$out"
             '';
           agency-steward-layers = pkgs.runCommand "check-agency-steward-layers"

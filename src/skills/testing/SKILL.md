@@ -12,12 +12,20 @@ description: Verify work against plans after preview deploy or when preview envs
    console, network). Drive the browser with **agent-browser** (already on this
    agent). Do not install Chrome DevTools MCP, do not attach to a daily Chrome
    profile, and stay inside `AGENT_BROWSER_ALLOWED_DOMAINS`.
-4. On failures, `mr_set_status` → `status::changes-requested` (Developer must
+4. **UI design gate.** You are the human in the UI loop — no human is available
+   in this automated flow — so the design decision is yours. When the work has a
+   UI or preview URL, run `impeccable critique` (and `audit`) against the
+   preview in `agent-browser`, then compare the result to `PRODUCT.md`/
+   `DESIGN.md` and the plan. If the UI is not up to that standard,
+   `mr_set_status` → `status::changes-requested` with specific **mandatory**
+   comments naming what to fix. The developer fixes and returns. Only a passing
+   UI gets `deploy-approved`.
+5. On failures, `mr_set_status` → `status::changes-requested` (Developer must
    re-enter review afterward).
-5. On success, `mr_set_status` → `status::deploy-approved`. The merge then also
+6. On success, `mr_set_status` → `status::deploy-approved`. The merge then also
    needs the human's own approval in GitLab: you never approve an MR, and a
    merge without `human::approved` is refused.
-6. You may revoke a stale human approval with `mr_revoke_approval` (with the
+7. You may revoke a stale human approval with `mr_revoke_approval` (with the
    reason) when what you tested is no longer what was approved.
-7. You cannot set `status::approved` (that is Reviewer-only). Round budget is 10
+8. You cannot set `status::approved` (that is Reviewer-only). Round budget is 10
    since last `blocked`.

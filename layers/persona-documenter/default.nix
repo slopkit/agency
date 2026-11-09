@@ -25,5 +25,6 @@ in
     (skills.skill "write-tech-pr-description-docs")
     (skills.skill "write-tech-commit-message")
     (skills.skill "write-tech-landing")
+    (skills.skill "write-tech-changelog")
   ];
 }

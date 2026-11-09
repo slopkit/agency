@@ -7,5 +7,10 @@
       description = "Agency reviewer: request changes or approve.";
     })
   ];
-  agent.compose = [ layers.osmani-security ];
+  agent.compose = [
+    layers.osmani-security
+    layers.review-writing
+    layers.impeccable
+    layers.agent-browser
+  ];
 }
