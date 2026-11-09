@@ -49,9 +49,9 @@ live work, and a merged MR has none — whether it came from `mr_merge` or from 
 `AGENTS.md`.
 
 The **janitor** is a parallel quality lane, not a step in that chain. It surveys the project (manual
-`kit:janitor-survey`, the daily cron, or `@kit-janitor` on an MR), ships small behavior-preserving
-tidyings as one `kit::refactor` MR, and plans larger structural work as a `kit::spec` MR it does not
-implement. A `kit::refactor` MR still goes through reviewer and tester; the janitor merges it at
+`kit:janitor-survey`, the daily `kit:janitor-review` cron, or `@kit-janitor` on an MR), ships small
+behavior-preserving tidyings as one `kit::refactor` MR, and plans larger structural work as a
+`kit::spec` MR it does not implement. A `kit::refactor` MR still goes through reviewer and tester; the janitor merges it at
 `status::deploy-approved` with a green pipeline, without `human::approved`. The exception is scoped
 to the `kit::refactor` label, so the janitor cannot merge any other MR. A survey that finds nothing
 writes one wiki note and opens no MR.

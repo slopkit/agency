@@ -15,7 +15,7 @@ describe("janitorSchedulePayload", () => {
 });
 
 describe("selectJanitorSchedules", () => {
-  const janitor = "Daily janitor survey (kit:janitor-survey)";
+  const janitor = "Daily janitor review (kit:janitor-review)";
 
   it("returns no keep when there is no janitor schedule", () => {
     const { keep, extras } = selectJanitorSchedules([

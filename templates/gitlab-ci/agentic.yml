@@ -187,11 +187,9 @@ kit:ensure-guardian-schedule:
       when: manual
   allow_failure: true
 
-# Janitor survey: the daily quality pass. Runs on the agentix runner and is
+# Daily janitor review: the quality pass. Runs on the agentix runner and is
 # gated by KIT_RUN_JANITOR, which `ensure-janitor-schedule` sets on the cron.
-# The same job is manual on the default branch, so a human can ask for one
-# survey now; set KIT_JANITOR_FOCUS to point it at a path or area.
-kit:janitor-survey:
+kit:janitor-review:
   extends: .kit_node
   stage: sync
   tags:
@@ -202,9 +200,25 @@ kit:janitor-survey:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_JANITOR == "1"
       when: always
+    - when: never
+  allow_failure: false
+
+# Manual janitor survey. A `when: manual` job with `allow_failure: false`
+# blocks every later stage of the pipeline, so this one is allow_failure true:
+# a human asks for a survey, and a failed click must not stop a main deploy.
+# Set KIT_JANITOR_FOCUS to point it at a path or area.
+kit:janitor-survey:
+  extends: .kit_node
+  stage: sync
+  tags:
+    - nix
+    - k8s
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/janitor-survey.ts"
+  rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual
-  allow_failure: false
+  allow_failure: true
 
 kit:ensure-janitor-schedule:
   extends: .kit_node
