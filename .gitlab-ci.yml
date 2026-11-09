@@ -549,20 +549,20 @@ steward-page:
     - when: never
 
 # Manual: create/update kit-* users, avatars, group membership, PAT CI vars.
-# Needs a token that can read and write **group** variables, which is Owner or
-# Maintainer on the group: the general group access token is not enough and made
-# this job fail with a bare `get var KIT_TOKEN_SCAFFOLDER: 403` on runs
-# 76004/76016/76018. `$GITLAB_CLEANUP_TOKEN` already exists and is Owner-capable
-# on `slopkit` (cleanup-projects relies on that), so it is reused rather than
-# minting a second Owner-capable secret for one manual job. A dedicated
-# `KIT_ADMIN_TOKEN` is a one-line swap if a human prefers one.
+# Needs an **instance-admin** token (creating a user and uploading an avatar
+# are admin APIs) that is also Owner or Maintainer on the group (group
+# variables), which is why it is not the general group access token or the
+# cleanup token: `GITLAB_CLEANUP_TOKEN` is Owner on `slopkit` and can archive
+# projects, but it is not instance-admin and failed here with
+# `get var KIT_TOKEN_SCAFFOLDER: 403`. Set the group variable `KIT_ADMIN_TOKEN`
+# to an admin PAT with `api` scope before running this job.
 kit:ensure-identities:
   extends: .test_node
   stage: maintenance
   variables:
-    GITLAB_TOKEN: $GITLAB_CLEANUP_TOKEN
+    GITLAB_TOKEN: $KIT_ADMIN_TOKEN
     # Named in a 403 message; the expanded value cannot say where it came from.
-    KIT_TOKEN_SOURCE: GITLAB_CLEANUP_TOKEN
+    KIT_TOKEN_SOURCE: KIT_ADMIN_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
     KIT_IDENTITIES_GROUP: slopkit
   script:

@@ -125,8 +125,10 @@ job on the default branch; set `KIT_JANITOR_FOCUS` to point it at a path or area
 relay also dispatches `@kit-janitor` mentions on any MR. The janitor is `kit-janitor` ("Winston"), a
 group Maintainer. A survey that finds nothing writes one wiki note and opens no MR. The first
 rollout needs `kit:ensure-identities` (manual, default branch) to mint the `kit-janitor` user and the
-`KIT_TOKEN_JANITOR` variable; until it exists the survey job fails with a named message and a
-relay-dispatched janitor session has no GitLab credential.
+`KIT_TOKEN_JANITOR` variable; that job uses `KIT_ADMIN_TOKEN` (an instance-admin PAT with `api`
+scope, group variable) because creating a user and avatar is an admin API, not the cleanup token's
+Owner grant. Until it exists the survey job fails with a named message and a relay-dispatched
+janitor session has no GitLab credential.
 
 Dispatch comes from MR **kit/status** labels, optional `@kit-*` mentions, and the previous note's
 agent when that differs. No `next::` labels.
