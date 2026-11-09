@@ -14,7 +14,8 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left |
 | `cleanup-projects` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | leftover `dev-agency/test-*` projects |
 | `steward-review` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the steward's own review of this repo |
-| `janitor-survey` | daily janitor schedule or manual | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's refactoring backlog, one direct MR and/or one planned spec |
+| `janitor-review` | daily janitor schedule | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's refactoring backlog, one direct MR and/or one planned spec |
+| `janitor-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand quality pass; optional, so it never blocks the pipeline |
 | `agency-layer-npm` | MR or `main` push that touches `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a stale `npmDepsHash` |
 | `pipeline-scope` | every non-schedule `main` push | `.gitlab-ci.yml`, `stage: maintenance` | which half of the pipeline its rules skipped, and why |
 
@@ -30,9 +31,11 @@ project with the agency grouped token, and file its findings in the wrong place.
 distinguishes the agency's own maintenance schedule from every other scheduled pipeline.
 
 The janitor cron is gated separately by `KIT_RUN_JANITOR=1`, which `kit:ensure-janitor-schedule`
-sets on the 07:00 UTC schedule. The same job is manual on the default branch, so a human can ask for
-a survey now; `KIT_JANITOR_FOCUS` narrows it to a path or area. It never writes a `status::*` label
-outside a `kit::refactor` MR and never merges a non-refactor MR.
+sets on the 07:00 UTC schedule (`kit:janitor-review`). `kit:janitor-survey` is the manual job on the
+default branch, so a human can ask for a survey now; `KIT_JANITOR_FOCUS` narrows it to a path or
+area. The manual job is `allow_failure: true` because a `when: manual` job with `allow_failure:
+false` blocks every later stage; the daily job is the one that must be red. Neither writes a
+`status::*` label outside a `kit::refactor` MR, and neither merges a non-refactor MR.
 
 ## Stalled merges
 

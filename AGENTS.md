@@ -75,7 +75,7 @@ prompts named Rig sessions. Flue runs inside those sessions.
 | Documenter | After default-branch merge (except spec/epic/docs): inventory docs, write or skip, always comment on the source MR; merge `kit::docs` after review |
 | Steward | Daily: review every agency agent's setup/work, research practice, open one draft `kit::spec` MR. Mention `@kit-steward` on an MR for a one-off review. |
 | Guardian | Daily per enrolled project: align the protector layout (legacy root `protector.stack.nix`/`protector.expect.nix` → `.protector/`, regenerate with `protector sync`), then rank the `.protector/expect.nix` backlog, open + merge one `kit::spec` MR (refactor-only, `kit::protector`); at `deploy-approved` verify the fix resolves the violation and merge, else request changes. |
-| Janitor | Quality pass. **Survey** (manual `kit:janitor-survey` or the daily cron): read the project's rules and checks, sweep for duplication, dead code, wrong abstractions, and readability traps, then open at most one direct `kit::refactor` MR (small behavior-preserving tidyings) and at most one planned `kit::spec` MR (structural work it does not implement). **Mention** (`@kit-janitor` on an MR): small fixes pushed to that MR branch plus a note; larger work becomes a separate spec. **State lane** (`kit::refactor` MR): ready → in-progress → ready-for-review, fix at changes-requested, and merge at `deploy-approved` without `human::approved` once the pipeline is green. |
+| Janitor | Quality pass. **Survey** (manual `kit:janitor-survey` or the daily `kit:janitor-review` cron): read the project's rules and checks, sweep for duplication, dead code, wrong abstractions, and readability traps, then open at most one direct `kit::refactor` MR (small behavior-preserving tidyings) and at most one planned `kit::spec` MR (structural work it does not implement). **Mention** (`@kit-janitor` on an MR): small fixes pushed to that MR branch plus a note; larger work becomes a separate spec. **State lane** (`kit::refactor` MR): ready → in-progress → ready-for-review, fix at changes-requested, and merge at `deploy-approved` without `human::approved` once the pipeline is green. |
 | Operator | Chat session that orchestrates many repositories: reads any enrolled project, opens MRs, watches subscribed MRs/pipelines, reads other agents' transcripts, stops a stuck agent. **Not label-dispatched** — no `kit/status` set maps to it; it is reached by `@kit-operator` mention only, or by starting a conversation in the Rig runtime UI (`operator:start` is the scripting wrapper). One conversation-scoped session `agency-operator-<conversationId>` per conversation — never `agency-<projectId>-<iid>-operator` — whose workdir is a single `slopkit/chat-stack` clone the operator clones other projects into on demand. OpenCode is its work service (no Flue agent module); its tools arrive through the shared core + OpenCode adapters, not `createToolsForRole`. |
 
 ### The operator's conversation control
@@ -118,12 +118,13 @@ default branch) to create its daily cron, which triggers `kit:guardian-review`. 
 agentix runner and is gated by `KIT_RUN_GUARDIAN=1`, which the bootstrap sets on the cron. The
 guardian is `kit-guardian` ("House"), a group Maintainer like the other MR agents.
 
-**Janitor triggers:** `kit:janitor-survey` is both the daily cron (`KIT_RUN_JANITOR=1`, bootstrapped
-once per project with `kit:ensure-janitor-schedule`, 07:00 UTC) and a manual job on the default
-branch. Set `KIT_JANITOR_FOCUS` to point a manual run at a path or area. The relay also dispatches
-`@kit-janitor` mentions on any MR. The janitor is `kit-janitor` ("Winston"), a group Maintainer. A
-survey that finds nothing writes one wiki note and opens no MR. The first rollout needs
-`kit:ensure-identities` (manual, default branch) to mint the `kit-janitor` user and the
+**Janitor triggers:** `kit:janitor-review` is the daily cron (`KIT_RUN_JANITOR=1`, bootstrapped
+once per project with `kit:ensure-janitor-schedule`, 07:00 UTC). `kit:janitor-survey` is the manual
+job on the default branch; set `KIT_JANITOR_FOCUS` to point it at a path or area. The manual job is
+`allow_failure: true` so it never blocks a main pipeline; the daily job stays red on failure. The
+relay also dispatches `@kit-janitor` mentions on any MR. The janitor is `kit-janitor` ("Winston"), a
+group Maintainer. A survey that finds nothing writes one wiki note and opens no MR. The first
+rollout needs `kit:ensure-identities` (manual, default branch) to mint the `kit-janitor` user and the
 `KIT_TOKEN_JANITOR` variable; until it exists the survey job fails with a named message and a
 relay-dispatched janitor session has no GitLab credential.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Create (or reconcile) the daily janitor survey pipeline schedule on the
+ * Create (or reconcile) the daily janitor review pipeline schedule on the
  * current CI project. Idempotent: re-running it reuses the existing schedule
  * and deletes duplicate janitor schedules instead of stacking more.
  *
@@ -17,7 +17,7 @@ import {
 
 const REF = process.env.CI_DEFAULT_BRANCH || "main";
 const CRON = "0 7 * * *";
-const DESCRIPTION = "Daily janitor survey (kit:janitor-survey)";
+const DESCRIPTION = "Daily janitor review (kit:janitor-review)";
 const JANITOR_VARIABLE = { key: "KIT_RUN_JANITOR", value: "1" };
 const dryRun = process.argv.includes("--dry-run");
 
