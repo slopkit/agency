@@ -48,6 +48,22 @@ export function buildSurveyPrompt(
   ].join(" ") + pointed;
 }
 
+/**
+ * The survey job needs the janitor's own PAT to open MRs. A missing one is a
+ * configuration error, not a quiet no-op: fail the manual/scheduled job with a
+ * name the operator can act on instead of dispatching a session that cannot
+ * comment or push.
+ */
+export function assertJanitorConfigured(
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  if (!(env.KIT_TOKEN_JANITOR || "").trim()) {
+    throw new Error(
+      "KIT_TOKEN_JANITOR is not set; run kit:ensure-identities on the default branch first",
+    );
+  }
+}
+
 function daysBetween(a: string, b: string): number {
   const ms = Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`);
   return Math.round(ms / 86_400_000);
@@ -123,6 +139,7 @@ export async function dispatchJanitorSurvey(opts: {
 }
 
 async function main(): Promise<void> {
+  assertJanitorConfigured();
   const date = new Date().toISOString().slice(0, 10);
   const client = RuntimeClient.fromEnv(process.env);
   const projectUrl = process.env.CI_PROJECT_URL || "";

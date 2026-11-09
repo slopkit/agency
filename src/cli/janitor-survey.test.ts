@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSurveyPrompt, dispatchJanitorSurvey } from "./janitor-survey.ts";
+import { buildSurveyPrompt, dispatchJanitorSurvey, assertJanitorConfigured } from "./janitor-survey.ts";
 
 function fakeClient(existing: unknown, sessions: unknown[] = []) {
   const calls: string[] = [];
@@ -55,6 +55,19 @@ describe("buildSurveyPrompt", () => {
   it("carries an optional focus", () => {
     expect(buildSurveyPrompt("slopkit/agency", "2026-11-09", "src/relay"))
       .toContain("Focus this run on src/relay");
+  });
+});
+
+describe("assertJanitorConfigured", () => {
+  it("names the missing token and the bootstrap", () => {
+    expect(() => assertJanitorConfigured({} as NodeJS.ProcessEnv)).toThrow(
+      /KIT_TOKEN_JANITOR is not set; run kit:ensure-identities/,
+    );
+    expect(() =>
+      assertJanitorConfigured({
+        KIT_TOKEN_JANITOR: "pat",
+      } as NodeJS.ProcessEnv)
+    ).not.toThrow();
   });
 });
 

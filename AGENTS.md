@@ -124,7 +124,8 @@ branch. Set `KIT_JANITOR_FOCUS` to point a manual run at a path or area. The rel
 `@kit-janitor` mentions on any MR. The janitor is `kit-janitor` ("Winston"), a group Maintainer. A
 survey that finds nothing writes one wiki note and opens no MR. The first rollout needs
 `kit:ensure-identities` (manual, default branch) to mint the `kit-janitor` user and the
-`KIT_TOKEN_JANITOR` variable; `kit:assert-secrets` stays red until it exists.
+`KIT_TOKEN_JANITOR` variable; until it exists the survey job fails with a named message and a
+relay-dispatched janitor session has no GitLab credential.
 
 Dispatch comes from MR **kit/status** labels, optional `@kit-*` mentions, and the previous note's
 agent when that differs. No `next::` labels.
