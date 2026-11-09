@@ -1,8 +1,8 @@
 ---
 title: "guardian 2026-11-09: a guard that cannot tell missing from unreadable, and a preflight that cannot tell archive from delete"
 kind: spec
+mr_iid: 156
 ---
-
 # Guardian review, 2026-11-09
 
 ## Layout check first
