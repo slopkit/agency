@@ -362,10 +362,10 @@ seconds. That note names the role and the reason, and is not itself a prompt.
 
 ## 7. What is missing
 
-This file describes the working tree. The `slopkit/skills` MR that adds
-`write-tech-changelog` is merged (MR !2); the follow-up that makes the skill
-reuse an existing changelog is open (MR !5), and the Agency MR is open. Treat
-the resolved list below as the intended state until both land.
+This file describes the working tree. The `slopkit/skills` MRs that add
+`write-tech-changelog` and make it reuse an existing changelog are merged
+(MR !2 and !5); the Agency MR is open. Treat the resolved list below as the
+intended state until it lands.
 
 ### Resolved in this pass
 
@@ -438,10 +438,9 @@ the resolved list below as the intended state until both land.
    `security-checklist.md` at the agent root, where the skill's
    `../../references/security-checklist.md` path resolves, and `reviewing` now
    points at it instead of telling the reviewer to ignore it.
-5. **The changelog contract depends on an open follow-up skills MR.** The
-   `write-tech-changelog` skill is on `slopkit/skills` main, but the existing-
-   changelog fix is in MR !5; the Agency pin points at that MR's head until it
-   merges.
+5. **The changelog contract is merged.** `write-tech-changelog` is on
+   `slopkit/skills` main, and the Agency pin points at a commit that is an
+   ancestor of that main.
 
 ### Gaps in coverage
 
