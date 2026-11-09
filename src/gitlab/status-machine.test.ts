@@ -46,6 +46,7 @@ describe("status machine", () => {
   });
 
   it("lists janitor exits from changes-requested", () => {
+    expect(canTransition("janitor", STATUS.draft, STATUS.ready)).toBe(true);
     expect(
       canTransition("janitor", STATUS.changesRequested, STATUS.inProgress),
     ).toBe(true);

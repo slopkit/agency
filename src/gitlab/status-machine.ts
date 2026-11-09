@@ -43,7 +43,7 @@ const baseTransitions: StatusTransition[] = [
   {
     from: STATUS.draft,
     to: STATUS.ready,
-    roles: ["scaffolder", "planner"],
+    roles: ["scaffolder", "planner", "janitor"],
     sideEffects: ["ensure_draft"],
   },
   {

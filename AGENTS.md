@@ -122,7 +122,9 @@ guardian is `kit-guardian` ("House"), a group Maintainer like the other MR agent
 once per project with `kit:ensure-janitor-schedule`, 07:00 UTC) and a manual job on the default
 branch. Set `KIT_JANITOR_FOCUS` to point a manual run at a path or area. The relay also dispatches
 `@kit-janitor` mentions on any MR. The janitor is `kit-janitor` ("Winston"), a group Maintainer. A
-survey that finds nothing writes one wiki note and opens no MR.
+survey that finds nothing writes one wiki note and opens no MR. The first rollout needs
+`kit:ensure-identities` (manual, default branch) to mint the `kit-janitor` user and the
+`KIT_TOKEN_JANITOR` variable; `kit:assert-secrets` stays red until it exists.
 
 Dispatch comes from MR **kit/status** labels, optional `@kit-*` mentions, and the previous note's
 agent when that differs. No `next::` labels.
