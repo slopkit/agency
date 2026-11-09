@@ -12,7 +12,10 @@
       role = "reviewer";
       description = "Agency reviewer: request changes or approve.";
       extraLayerModules = {
+        inherit (kit.layers) chromium agent-browser;
         osmani-security = (import ../../layers/fetched-skills/default.nix).osmani-security;
+        review-writing = import ../../layers/review-writing/default.nix;
+        impeccable = (import ../../layers/fetched-skills/default.nix).impeccable;
       };
     };
 }

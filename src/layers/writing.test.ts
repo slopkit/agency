@@ -25,6 +25,8 @@ describe("writing layer", () => {
     expect(readFileSync("layers/persona-documenter/skills.nix", "utf8")).toBe(
       pin,
     );
+    expect(readFileSync("layers/review-writing/skills.nix", "utf8")).toBe(pin);
+    expect(readFileSync("layers/operator-skills/skills.nix", "utf8")).toBe(pin);
     expect(layer).toContain("import ./skills.nix");
   });
 

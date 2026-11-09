@@ -28,6 +28,15 @@ in
     layers.opencode
     layers.devenv
     layers.writing
+    layers.operator-skills
+    layers.superpowers
+    layers.osmani-browser
+    layers.osmani-security
+    layers.impeccable
+    layers.mattpocock-research
+    layers.brave-search
+    layers.protector
+    layers.agent-browser
     layers.operator-kit
   ];
 }

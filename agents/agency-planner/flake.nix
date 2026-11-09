@@ -12,6 +12,7 @@
       role = "planner";
       extraLayerModules = {
         writing = import ../../layers/writing/default.nix;
+        osmani-security = (import ../../layers/fetched-skills/default.nix).osmani-security;
       };
       description = "Agency planner: deepen draft epic and task plans.";
     };

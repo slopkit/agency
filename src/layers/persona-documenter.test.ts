@@ -17,6 +17,7 @@ describe("persona-documenter layer", () => {
       "write-tech-pr-comment",
       "write-tech-pr-description-docs",
       "write-tech-commit-message",
+      "write-tech-changelog",
       "write-tech-landing",
     ];
     // The rev and hash live in the layer itself; the persona layer resolves the
@@ -29,6 +30,8 @@ describe("persona-documenter layer", () => {
       expect(documenter).toContain(skill);
     }
     expect(prompt).toContain("write-tech-landing");
+    expect(prompt).toContain("write-tech-changelog");
+    expect(prompt).toContain("CHANGELOG.md");
     expect(existsSync("src/identities/avatars/barbara.png")).toBe(true);
   });
 

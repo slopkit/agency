@@ -4,9 +4,10 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
+    protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
   };
 
-  outputs = { nixpkgs, kit, ... }:
+  outputs = { nixpkgs, kit, protector, ... }:
     import ../role-outputs.nix {
       inherit nixpkgs kit;
       role = "operator";
@@ -15,8 +16,16 @@
       # base map in role-outputs.nix still carries `flue` — it is unused because
       # the operator agent module composes neither `agency` nor `flue`.
       extraLayerModules = {
+        inherit (kit.layers) opencode gitlab chromium agent-browser;
         writing = import ../../layers/writing/default.nix;
-        inherit (kit.layers) opencode gitlab;
+        operator-skills = import ../../layers/operator-skills/default.nix;
+        brave-search = import ../../layers/brave-search/default.nix;
+        protector = import ../../layers/protector/default.nix { inherit protector; };
+        superpowers = (import ../../layers/fetched-skills/default.nix).superpowers;
+        osmani-browser = (import ../../layers/fetched-skills/default.nix).osmani-browser;
+        osmani-security = (import ../../layers/fetched-skills/default.nix).osmani-security;
+        impeccable = (import ../../layers/fetched-skills/default.nix).impeccable;
+        mattpocock-research = (import ../../layers/fetched-skills/default.nix).mattpocock-research;
         operator-kit = import ../../layers/operator-kit/default.nix;
         devenv = import ../../layers/devenv/default.nix;
       };

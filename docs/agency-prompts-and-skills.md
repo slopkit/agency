@@ -1,0 +1,482 @@
+# Agency prompts and skills
+
+A reference for what the Agency agents are told, which skills they carry, and
+where the guidance has holes. It covers the runtime prompts (what an agent sees
+in a session), not the prompts used to develop Agency itself.
+
+There are nine roles. Eight run on Flue; the operator runs on OpenCode. All of
+them get their guidance from five places.
+
+## 1. Where guidance comes from
+
+| Source | What it contributes | Loaded by |
+| --- | --- | --- |
+| **Layer `AGENTS.md`** | Long-form job instructions merged into the session's agent file. Four exist: `layers/agency`, `layers/devenv`, `layers/operator-kit`, `layers/persona-documenter`. | `rig` materialize (`files."AGENTS.md"`, mergeable) |
+| **Role module** (`src/agents/<role>.ts`) | One role blurb, the shared rules, the persisted session block, and the memory digest. | `agentInstructions()` in `src/agents/shared.ts` |
+| **Skills** | Short, triggerable procedures. Repo-local skills live in `src/skills/` and are mounted with `useSkill`; layer skills are pinned and mounted with `useLayerSkill`. | Role modules and layer definitions |
+| **Relay wake prompt** | The one-off text for the event that woke the session: a human note, a label flip, a split, a merge, a green pipeline, a mention, a subscription. | `relay/server.ts`, `relay/dispatch.ts`, `src/relay/*-message.ts` |
+| **Project files** | The child project's own `AGENTS.md`, `SECURITY.md`, `docs/`, `CODING_STANDARDS.md`, `.slopkit/` plans and specs. | The checkout; the skills tell the agent to read them |
+
+The repository's own root `AGENTS.md` is for agents editing Agency. It is not
+mounted into a role session.
+
+### The prompt an MR agent actually receives
+
+1. **Layer AGENTS.md** files for every layer it composes.
+2. **Role blurb**: "You are Richard (scaffolder). …" — one dense paragraph.
+3. **Shared rules** — the same 16-bullet list for every MR role (the steward
+   gets a carve-out for `glab`).
+4. **Session block** — round number and notes persisted across CI runs.
+5. **Memory digest** — the latest relevance-filtered wiki pages for the role.
+6. **Wake prompt** — the event text, appended as the turn.
+
+The operator and steward are conversation-scoped, so later turns keep their
+original create-time context and the relay prepends the MR facts to each
+mention prompt instead.
+
+## 2. The universal rules
+
+These come from `SHARED_INSTRUCTIONS` in `src/agents/shared.ts`. Grouped by
+intent:
+
+**Environment**
+
+- Shell commands already run in the project checkout; do not `cd` first.
+- Work under `.slopkit/` for specs, plans, and notes.
+
+**Writes**
+
+- No unrestricted `glab` mutations. Use the mounted tools.
+- Put changes on the current MR branch with `git_push_branch`
+  (`commitMessage` + `paths`, omit `branch`). Pass `branch` only after
+  `mr_open_draft`.
+- Do not spend turns debating whether a push is allowed.
+
+**State machine**
+
+- One `mr_set_status` call per transition; it also applies draft/undraft and
+  posts the changes-requested note.
+- `status::approved` is a signal to the tester, not a GitLab approval.
+- Review/test rounds are capped at 10 since the last `blocked`.
+- Only a human leaves `blocked`.
+- Revoke a stale human approval with a reason; never revoke it for an ordinary
+  fix push.
+- Agents never press Approve in GitLab.
+
+**Merge gate**
+
+- Merging needs `status::deploy-approved`, a green latest pipeline (or none),
+  and `human::approved`.
+- Docs MRs may merge from `status::approved` when there is no `kit::preview`.
+- A red pipeline is a fix job. Conflicts are resolved by merging the target
+  branch into the MR.
+- Only a human merges in GitLab terms; the developer calls `mr_merge` once the
+  human approval exists.
+
+**Communication and scope**
+
+- Talk to the human with `mr_comment`.
+- Prefer one short action loop: change files → push → comment/status → stop.
+- Right-size work: tiny changes become one `kit::task`, not a fan-out.
+- Apply `unslop` to every human-facing artifact.
+
+**Persistence**
+
+- Session state (round, notes) survives CI invocations on the same MR.
+- Group memory wiki via `memory_read` / `memory_write` / `memory_search` /
+  `memory_list`; a run timeline entry is written automatically after each run.
+
+## 3. Roles
+
+### Scaffolder — Richard
+
+Sizes the brief, writes the SPEC, and splits merged work.
+
+- **Skills:** `scaffolding`, `grilling`, `to-spec`, `to-tickets`;
+  `write-tech-spec`, `write-tech-epic-plan`, `write-tech-task-plan`,
+  `write-tech-pr-description`.
+- **Prompt emphasis:** editing `SPEC.md` on an existing spec MR is allowed
+  without prior approval; stay in `draft` until the human is satisfied; write
+  the planning block after every `mr_open_draft`; prefer one `kit::task` for
+  tiny work; after a spec merge open epics only (or one tiny task); after an
+  epic merge open tasks under it. The epic-split prompt and the mount now both
+  use `write-tech-task-plan`.
+- **Tools:** comment, set status, open draft, update description, split to
+  plans, push branch, retype, memory.
+
+### Planner — Hermione
+
+Deepens a task or epic plan and confirms the execution path.
+
+- **Skills:** `planning`, `domain-modeling`, `quality-bar`; layer
+  `write-tech-task-plan`, `write-tech-epic-plan`, `write-tech-pr-description`,
+  `security-and-hardening`.
+- **Prompt emphasis:** behaviour, risks, dependencies, acceptance criteria, and
+  proof — never a file-by-file table. Plans must respect `quality-bar`: name the
+  tests and proofs that would satisfy a demanding senior engineer. When the work
+  touches auth, input, secrets, sessions, uploads, storage, or third-party
+  integrations, name the security risk and the check that proves it — only when
+  relevant, never a boilerplate security section. Stay inside the plan. Ask
+  through `mr_comment`. Skip the confirmation on `kit::protector` MRs. Escalate
+  to a spec with `mr_retype` when the task is too big.
+- **Tools:** comment, set status, update description, push branch, retype,
+  memory.
+
+### Developer — Elliot
+
+Implements the task and performs the merge after deploy approval.
+
+- **Skills:** `implement`, `quality-bar`, `tdd`, `diagnosing-bugs`,
+  `receiving-code-review`, `verification-before-completion`; layer
+  `executing-plans`, `requesting-code-review`, `security-and-hardening`,
+  `impeccable`, `write-tech-commit-message`, `write-tech-pr-description`. Runs
+  with `agent-browser` and chromium.
+- **Prompt emphasis:** `implement` is the one implementation workflow:
+  in-progress → executing-plans → execution block → requesting-code-review →
+  ready-for-review → merge step. Write the execution block (what was built,
+  deviations with reasons, proof), leave the planning block alone. Use
+  `security-and-hardening` for untrusted input, auth, secrets, sessions,
+  uploads, storage, and third-party data. Use `impeccable` for UI work: run
+  `$HOME/skills/impeccable/scripts/impeccable context`, follow
+  `craft-floor.md`, verify with `agent-browser`. The tester is the UI design
+  gate, so its changes-requested findings are mandatory. Write commit messages
+  to `write-tech-commit-message`. Mark findings **mandatory** or **optional**.
+  Use `devenv shell`. Merge only when pipeline and human approval allow it.
+- **Tools:** comment, set status, update description, push branch, merge,
+  revoke approval, retype, memory.
+
+### Reviewer — Gilfoyle
+
+Reviews implementation MRs.
+
+- **Skills:** `reviewing`, `code-review`, `quality-bar`; layer
+  `security-and-hardening`, `impeccable`, `write-tech-pr-comment`,
+  `write-tech-commit-message`. Runs with `agent-browser`.
+- **Prompt emphasis:** review the diff against the plan and mark every finding
+  **mandatory** or **optional**, never approve in GitLab, request changes or send
+  the `approved` signal. Apply `quality-bar` as the shared Standards bar. Use
+  `impeccable` for UI diffs (hierarchy, states, accessibility, copy). Write
+  review comments to `write-tech-pr-comment` and check commits against
+  `write-tech-commit-message`. The tester verifies the rendered preview and is
+  the design gate, so do not re-litigate visuals it already passed. Use the
+  security skill when the diff touches auth, input, secrets, sessions, uploads,
+  storage, or integrations.
+- **Tools:** comment, set status, revoke approval, memory. No push, no merge.
+
+### Tester — Donna
+
+Verifies behaviour and sends the deploy signal.
+
+- **Skills:** `testing`, `verification-before-completion`, `diagnosing-bugs`;
+  layer `browser-testing-with-devtools`, `impeccable`. Runs with the
+  `agent-browser` CLI and chromium, plus `devenv`.
+- **Prompt emphasis:** verify every acceptance criterion on the preview; say
+  which criterion could not be exercised; drive a real browser for UI work. The
+  tester is the human in the UI loop — no human is available in this automated
+  flow — so the design decision is the tester's. Run `impeccable critique` or
+  `audit` against the preview, compare it to `PRODUCT.md`/`DESIGN.md` and the
+  plan, and set `changes-requested` with specific mandatory comments when the UI
+  is not up to standard. Only a passing UI gets `deploy-approved`. Never approve
+  an MR.
+- **Tools:** comment, set status, revoke approval, memory.
+
+### Documenter — Barbara
+
+Follows up after a merge or a direct default-branch push.
+
+- **Skills:** `write-tech-core`, `-blog-post`, `-getting-started`, `-how-to`,
+  `-reference`, `-readme`, `-pr-comment`, `-pr-description-docs`,
+  `-commit-message`, `-changelog`, `-landing`; plus the `persona-documenter`
+  layer prompt.
+- **Prompt emphasis:** inventory docs, write or skip, always leave one source
+  note; one docs MR per repo per source merge; wiki pushes include a diff and a
+  revert line; never merge the feature MR; never touch agent instruction files.
+  Maintain the repository's existing changelog under `write-tech-changelog`:
+  use the file the repo already has and match its style; never rewrite it to
+  our template or start a second changelog. If none exists, create root
+  `CHANGELOG.md`. Every user-visible merged change gets an entry where the file
+  puts unreleased work, never with an invented version or date; internal-only
+  changes, tests, CI, formatting, and `.slopkit/` plans do not. A breaking
+  change gets a migration note in the file's style. The changelog ships in the
+  same docs MR.
+- **Tools:** comment, set status, open draft, update description, push branch,
+  merge, memory.
+
+### Steward — Alfred
+
+Daily audit of the agency itself.
+
+- **Skills:** `steward`; layer `brave-search`, `research`, `write-tech-spec`,
+  `write-tech-pr-description`.
+- **Prompt emphasis:** review every agent's setup and recent sessions, research
+  current practice, write one draft `kit::spec` MR with a planning block.
+  `brave-search` finds sources; `research` reads them from primary sources and
+  captures the findings. Never change MR status, never merge, never read
+  secrets.
+- **Tools:** open draft, update description, session transcripts, web search,
+  memory. May use `glab` for reads and MR replies.
+
+### Guardian — House
+
+Daily protector maintenance.
+
+- **Skills:** `guardian`; layer `protector`, `write-tech-spec`,
+  `write-tech-pr-description`. The `protector` layer installs the binary and its
+  skill, and `guardian.ts` now mounts it.
+- **Prompt emphasis:** make the protector layout current first; otherwise rank
+  `.protector/expect.nix` findings, open one `kit::spec` MR for the top 1–5,
+  merge it; at `deploy-approved`, verify the expect entry was removed and merge
+  only then. Refactors only; never silence a violation.
+- **Tools:** comment, set status, open draft, update description, merge, memory.
+
+### Operator — Mycroft
+
+Conversation-scoped orchestrator across projects.
+
+- **Prompt source:** `layers/operator-kit/AGENTS.md` plus the `operator-skills`
+  layer, `unslop`, and the OpenCode tool adapters. There is no Flue module and
+  no label dispatch.
+- **Skills:** the `operator-skills` layer mirrors every Agency-owned skill from
+  `src/skills/` and pins the write-tech docs set (including
+  `write-tech-changelog`). The operator also composes `impeccable`, `research`,
+  `brave-search`, `security-and-hardening`, `browser-testing-with-devtools`,
+  `protector`, the Superpowers pair, and the doc-writing skills.
+- **Prompt emphasis:** name the project and object before acting; may set any
+  status, but say so in a note; idle is normal; a subscription is a knock, not
+  a task; never wait for an echo of your own write; read a stuck agent's
+  transcript before stopping it.
+- **Tools:** MR tools, plans, session transcripts, subscriptions, session stop,
+  web search, memory.
+
+
+## 4. The skill catalogue
+
+### Agency workflow skills (repo-local, `src/skills/`)
+
+| Skill | Used by | Contract it sets |
+| --- | --- | --- |
+| `scaffolding` | Scaffolder | Size the brief; retype tiny work to a task; split only after the spec's Delivery shape |
+| `grilling` | Scaffolder | Ask the human one decision at a time via `mr_comment`; look up facts yourself |
+| `to-spec` | Scaffolder | Turn the conversation and repo into `SPEC.md` without re-interviewing |
+| `to-tickets` | Scaffolder | Cut vertical, independently reviewable tickets with blocking edges |
+| `planning` | Planner | Deepen the plan; write the planning block; confirm the path; retype up when too big |
+| `domain-modeling` | Planner | Maintain `CONTEXT.md` and ADRs while designing |
+| `implement` | Developer | The one MR workflow: in-progress → executing-plans → execution block → requesting-code-review → ready-for-review → merge step |
+| `quality-bar` | Planner, Developer, Reviewer | The senior-engineer bar: legibility, deep modules, types, architecture, tidy commits, tests |
+| `tdd` | Developer | Red-green loop, seams, good-test rules, mocking guidance |
+| `diagnosing-bugs` | Developer, Tester | Build a tight failing signal before changing code |
+| `receiving-code-review` | Developer | Verify feedback before implementing it; mandatory findings first, optional are judgement |
+| `verification-before-completion` | Developer, Tester | No completion claim without fresh evidence |
+| `reviewing` | Reviewer | Two-axis review; `quality-bar` as the Standards bar; mandatory vs optional |
+| `code-review` | Reviewer | Standards axis + Spec axis against the diff |
+| `testing` | Tester | Verify acceptance criteria; preview; browser procedure; UI design gate; deploy signal |
+| `steward` | Steward | The daily audit: evidence, ranking, one draft spec |
+| `guardian` | Guardian | Protector layout, expect backlog, spec, merge verification |
+| `unslop` | Every Flue role | Remove AI tells from human-facing prose |
+| `brainstorming` | **Nobody** | A hard approval gate before creative work — currently unmounted |
+
+### Writing skills (pinned from `slopkit/skills`)
+
+| Skill | Mounted on | Covers |
+| --- | --- | --- |
+| `write-tech-core` | Documenter | Shared evidence, audience, structure, style, verification rules |
+| `write-tech-spec` | Scaffolder, Guardian, Steward | Problem, outcome, user stories, decisions, out of scope |
+| `write-tech-epic-plan` | Scaffolder, Planner | Epic outcome, task boundaries, dependencies, acceptance, proof |
+| `write-tech-task-plan` | Scaffolder, Planner | Task problem, behaviour, risks, acceptance, proof |
+| `write-tech-pr-description` | Scaffolder, Planner, Developer, Guardian, Steward | The change, its reason, review boundaries, verified evidence |
+| `write-tech-pr-description-docs` | Documenter | What was documented and what was deliberately not |
+| `write-tech-readme` | Documenter | Understand, try, use, navigate |
+| `write-tech-getting-started` | Documenter | One verified path to first success |
+| `write-tech-how-to` | Documenter | One goal-oriented task |
+| `write-tech-reference` | Documenter | Commands, APIs, flags, schemas |
+| `write-tech-landing` | Documenter | Public product landing page |
+| `write-tech-blog-post` | Documenter | A focused claim and verified examples |
+| `write-tech-pr-comment` | Documenter, Reviewer | Evidenced, actionable review comments |
+| `write-tech-commit-message` | Documenter, Developer, Reviewer | One coherent change, reason, verified consequences |
+| `write-tech-changelog` | Documenter | Existing changelog first, matching its style; new root `CHANGELOG.md` only when none exists |
+
+### Fetched and layer skills
+
+| Skill | Source | Mounted on |
+| --- | --- | --- |
+| `executing-plans` | `obra/superpowers` | Developer, Operator |
+| `requesting-code-review` | `obra/superpowers` | Developer, Operator |
+| `browser-testing-with-devtools` | `addyosmani/agent-skills` | Tester, Operator |
+| `security-and-hardening` | `addyosmani/agent-skills` | Planner, Developer, Reviewer, Operator |
+| `impeccable` | `pbakaus/impeccable` | Developer, Reviewer, Tester, Operator |
+| `research` | `mattpocock/skills` | Steward, Operator |
+| `brave-search` | `layers/brave-search` | Steward, Operator |
+| `protector` | `layers/protector` | Guardian, Operator |
+| `writing` layer | `layers/writing` | Scaffolder, Planner, Developer, Guardian, Steward, Operator |
+| `review-writing` layer | `layers/review-writing` | Developer, Reviewer |
+| `operator-skills` layer | `layers/operator-skills` | Operator (every Agency-owned skill plus the write-tech docs set) |
+| `unslop` layer | kit layer | Operator |
+
+## 5. Relay wake prompts
+
+These are the texts the relay hands a role as the turn that woke it.
+
+| Trigger | Prompt essence | Role |
+| --- | --- | --- |
+| Human note | The note body, plus the subscription line when relevant | Label/mention/previous-note role |
+| MR opened by a human with a `kit::*` kind | "MR !N opened by X with kit::task and status::draft"; the relay adds `draft` when no status exists | Role for that kind |
+| `kit::*` or `status::*` label change | "MR !N kit/status labels updated" | Role resolved from labels |
+| `kit::spec` merge | 9-step split: size, epics only (or one tiny task), write plans, open drafts, comment | Scaffolder (`split`) |
+| `kit::epic` merge | 7-step split: task plans under the epic only (`write-tech-task-plan`), dependency order, open drafts, comment | Scaffolder (`epic-split`) |
+| Feature merge or direct push | "Fetch origin and check out the branch; follow persona-documenter; one source note; do not merge the feature MR" | Documenter |
+| Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, set blocked" | Developer |
+| Third consecutive failure | "Do not attempt another fix; set blocked and name what keeps failing" | Developer |
+| Green pipeline + human approval | "Call `mr_merge` now; if it refuses, say why and stop" | Developer (Documenter for docs) |
+| Human approval arrives | Merge now if green; stop if CI is still running; name a red/blocked pipeline | Developer or Documenter |
+| Steward mention | "Ignore daily mode; act on this MR; reply with `glab mr note -R`" | Steward |
+| Operator mention | MR context, note, and the warning that the checkout is not this MR | Operator |
+| Operator start | "Start or continue the operator conversation; one chat-stack checkout; clone projects on demand" | Operator |
+| Subscription hit | Project, object, status, URL, ref, and "decide whether to act; you may ignore it" | Operator |
+
+Separate from prompts: the relay posts a **silent-wake note** when a
+reply-expecting wake dispatches but produces no assistant text within 120
+seconds. That note names the role and the reason, and is not itself a prompt.
+
+## 6. Coverage matrix
+
+| Discipline | Scaf | Plan | Dev | Rev | Test | Doc | Stew | Guard | Ops |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Discovery / interview | ✓ | | | | | | | | |
+| Spec writing | ✓ | | | | | | ✓ | ✓ | ✓ |
+| Plan writing | ✓ | ✓ | | | | | | | ✓ |
+| Test-first implementation | | | ✓ | | | | | | |
+| Debugging loop | | | ✓ | | ✓ | | | | |
+| Code quality bar | | ✓ | ✓ | ✓ | | | | | ✓ |
+| Code review | | | ✓ | ✓ | | | | | ✓ |
+| Security hardening | | ✓ | ✓ | ✓ | | | | | ✓ |
+| Browser / preview testing | | | ✓ | ✓ | ✓ | | | | ✓ |
+| UI design critique | | | ✓ | ✓ | ✓ | | | | ✓ |
+| Documentation | | | | | | ✓ | | | ✓ |
+| Changelog | | | | | | ✓ | | | ✓ |
+| Research (primary sources) | | | | | | | ✓ | | ✓ |
+| Agent audit | | | | | | | ✓ | | |
+| Protector / refactor | | | | | | | | ✓ | ✓ |
+| Repo orchestration | | | | | | | | | ✓ |
+| Prose style (`unslop`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Memory wiki | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+## 7. What is missing
+
+This file describes the working tree. The `slopkit/skills` MRs that add
+`write-tech-changelog` and make it reuse an existing changelog are merged
+(MR !2 and !5); the Agency MR is open. Treat the resolved list below as the
+intended state until it lands.
+
+### Resolved in this pass
+
+- **Guardian mounts `protector`.** `guardian.ts` calls
+  `useLayerSkill("protector")`, so the dangling reference in the guardian skill
+  now resolves.
+- **Scaffolder mounts `write-tech-task-plan`,** and the epic-split relay prompt
+  names the task-plan contract instead of the epic-plan one.
+- **`implementing` is gone.** Its useful parts (work loop, execution block,
+  in-session review, changes-requested loop, round budget, merge step) are
+  folded into `implement`, which is now the developer's only implementation
+  workflow. The reference to the unmounted `code-review` skill is gone.
+- **Security has an authoring owner.** `security-and-hardening` is on the
+  planner and the developer as well as the reviewer.
+- **Design has owners.** `impeccable` is on the developer, reviewer, and tester.
+  The tester runs `critique`/`audit` against the preview and is the design gate.
+- **The documenter owns the changelog.** `write-tech-changelog` is mounted and
+  the persona prompt defines the existing-changelog contract and the new
+  root `CHANGELOG.md` fallback.
+- **Writing contracts sit on the roles that write.** `write-tech-commit-message`
+  is on the developer and reviewer; `write-tech-pr-comment` is on the reviewer.
+  Both stay on the documenter.
+- **One severity vocabulary.** Reviewer, developer, `reviewing`,
+  `receiving-code-review`, and the implement skill all say **mandatory** and
+  **optional**. The earlier three-tier scale is gone.
+- **`quality-bar` is shared.** Planner and reviewer mount it alongside the
+  developer, so the Standards axis has a common bar.
+- **Steward research.** `research` is mounted next to `brave-search`.
+- **The security checklist is vendored.** The reviewer, planner, developer,
+  and operator get `references/security-checklist.md` at the agent root, where
+  `security-and-hardening`'s relative path resolves.
+- **The operator gets the agency skill set.** The `operator-skills` layer
+  mirrors every Agency-owned skill from `src/skills/` and pins the write-tech
+  docs set, so the operator no longer depends on implicit layer discovery for
+  its own procedures.
+
+### Decisions recorded
+
+- **The tester is the human/design gate for UI.** In an automated flow no human
+  is in the loop. The tester already drives a real browser against the preview,
+  so it runs `impeccable critique`/`audit`, compares the result to
+  `PRODUCT.md`/`DESIGN.md` and the plan, and requests changes on a bad result.
+  The reviewer judges the diff; the developer fixes. Only a passing UI gets
+  `deploy-approved`.
+- **The browser is on the roles that need it.** `agent-browser` and chromium are
+  composed by the developer, reviewer, and operator (the tester already had
+  them) so `impeccable`'s browser-first critique and audit run against a real
+  browser, not a fetched HTML guess. The `impeccable` layer also allows GitHub
+  egress because its engine downloads from GitHub.
+- **Severity is a two-word contract.** Mandatory findings block the return to
+  review. Optional findings are judgement calls that the developer must either
+  fix or explain. This is deliberately smaller than the three-tier scale it
+  replaces.
+
+### Broken or dead wiring
+
+1. **`brainstorming` has no caller.** The skill exists in `src/skills/` and
+   enforces an approval gate before creative work. No role mounts it. The
+   scaffolder has `grilling` and `scaffolding` instead.
+2. **`write-tech-core` is still mounted on no planning role.** `layers/writing`
+   installs it, the layer comment calls it the shared base, and only the
+   documenter mounts it. Scaffolder, planner, developer, guardian, and steward
+   use the specialized skills without the base rules they are supposed to
+   share.
+3. **`.slopkit/agents/` and `.slopkit/skills/` are documented but not loaded.**
+   The repository `AGENTS.md` describes them as optional per-project overlays.
+   No code reads them. A child project cannot adjust a role prompt or add a
+   skill without rebuilding the image. This pass does not change that.
+4. **The security checklist is vendored.** `layers/fetched-skills` ships
+   `security-checklist.md` at the agent root, where the skill's
+   `../../references/security-checklist.md` path resolves, and `reviewing` now
+   points at it instead of telling the reviewer to ignore it.
+5. **The changelog contract is merged.** `write-tech-changelog` is on
+   `slopkit/skills` main, and the Agency pin points at a commit that is an
+   ancestor of that main.
+
+### Gaps in coverage
+
+1. **Testing is preview- and browser-shaped.** There is no API, CLI, contract,
+   load, or migration testing skill. A backend-only project gets the same
+   `testing` skill as a web app, minus the browser step.
+2. **No data or compatibility discipline.** Nothing covers schema migrations,
+   rolling deploys, API versioning, or backwards compatibility. For a
+   self-hosted product with a Postgres state store, that is a real hole.
+3. **No release versioning automation.** The documenter can maintain
+   `CHANGELOG.md`, but nothing bumps a version, tags a release, or turns
+   `Unreleased` into release notes. The project publishes a package and a
+   public site.
+4. **CI triage has no skill.** The relay wakes the developer on a red pipeline
+   and says "fix it", but there is no procedure for reading the failed job,
+   separating flake from regression, or deciding when a failure is not theirs.
+5. **The developer has no comment contract for blockers.** The round budget and
+   `blocked` state are in the shared prompt, but the shape of a good blocker or
+   escalation note is not. `write-tech-pr-comment` is now on the reviewer, not
+   the developer.
+6. **The guardian's spec conflicts with the writing contract.** The guardian
+   skill asks for "the proposed refactor (exact files)", while `write-tech-*`
+   says a plan never lists per-file changes. One of the two should change.
+
+## 8. Suggested order
+
+If the goal is the largest gain per remaining change:
+
+1. Decide the fate of `.slopkit/agents` and `.slopkit/skills`: implement the
+   loader, or delete the claim from `AGENTS.md`.
+2. Mount `write-tech-core` on the writing roles so the specialized skills sit on
+   their shared base.
+3. Add the disciplines with no owner: data migrations, compatibility, and CI
+   triage.
+4. Add release automation on top of the changelog: version bump, tag, and
+   release notes from `## [Unreleased]`.
+5. Fix the guardian skill's "exact files" wording so it matches `write-tech-*`.
+6. Give the developer a comment contract for blocker and escalation notes.
+7. Decide whether `brainstorming` should be mounted or deleted.

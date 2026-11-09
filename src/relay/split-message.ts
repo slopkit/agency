@@ -57,7 +57,7 @@ export function buildEpicSplitMessage(opts: {
     `Reuse this session. Fetch origin and check out ${branch}; discard leftover epic-branch state that is already merged.`,
     "Split this epic into task plans only:",
     "1. Read the epic plan under `.slopkit/plans/epics/` (and any linked SPEC Delivery shape / notes).",
-    "2. Split by `write-tech-epic-plan`: one task per independently reviewable end-to-end behaviour, ordered by dependency. The count follows from the work — there is no fixed cap.",
+    "2. Split by `write-tech-task-plan`: one task per independently reviewable end-to-end behaviour, ordered by dependency. The count follows from the work — there is no fixed cap.",
     "3. Hard rules: never a tests-only, docs-only, wiring-only, or verify-already-done task; do not fan one small change into per-file MRs; if only one task is needed, open that one task. If the epic needs more tasks than is reasonable, say so — it should have been more epics. Do **not** open new epics or milestones here.",
     "4. Call `spec_split_to_plans` with **task** items only (`parentSlug` = this epic).",
     "5. For each task, call `mr_open_draft` (`kit::task` + `status::draft`).",

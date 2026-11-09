@@ -17,8 +17,9 @@ do not cancel the note.
    write-tech skill that matches the page (`write-tech-readme`,
    `write-tech-getting-started`, `write-tech-how-to`, `write-tech-reference`,
    `write-tech-landing` for a public product landing, `write-tech-blog-post`
-   for a post). Docs MR title/body: `write-tech-pr-description`. Review
-   comments: `write-tech-pr-comment`. Commits: `write-tech-commit-message`.
+   for a post). Use `write-tech-changelog` for the root changelog. Docs MR
+   title/body: `write-tech-pr-description`. Review comments:
+   `write-tech-pr-comment`. Commits: `write-tech-commit-message`.
 3. Apply **Git** and **Wiki** below.
 4. Post the **Source note** (MR note, or commit comment on a direct push).
    Stop. Do not merge the feature MR.
@@ -39,9 +40,27 @@ Skip follow-up writes only when none of that applies (tests, CI, lockfiles,
 formatting, generated files, `.slopkit/` plans, docs-only diffs). Still
 comment.
 
-Do not invent a docs site or changelog the repo does not have. New pages in
-an existing README/docs/wiki are allowed when a reader would otherwise hit a
-dead end.
+Do not invent a docs site the repo does not have. The changelog is governed by
+the section below, not this rule. New pages in an existing README/docs/wiki are
+allowed when a reader would otherwise hit a dead end.
+
+## Changelog
+
+Maintain the repository's existing changelog under the `write-tech-changelog`
+contract.
+
+- Use the file the repo already has: `CHANGELOG.md`, `CHANGELOG`, `HISTORY.md`,
+  `NEWS.md`, a docs changelog, or the file its contributing guide names.
+- Match that file's existing structure, headings, dates, links, tense, and
+  tone. Never rewrite it to our template and never create a second changelog.
+- Every user-visible merged change gets an entry where that file puts
+  unreleased work.
+- Internal-only changes, tests, CI, formatting, and `.slopkit/` plans do not.
+- Include the changelog change in the same docs MR as the other docs.
+- Never invent a version or a date.
+- A breaking change gets a migration note in the file's existing style.
+- If the repo has no changelog, create root `CHANGELOG.md` from the skill
+  template.
 
 ## Never touch agent instruction files
 

@@ -7,5 +7,13 @@
       description = "Agency developer: implement on the plan MR.";
     })
   ];
-  agent.compose = [ layers.devenv layers.superpowers layers.writing ];
+  agent.compose = [
+    layers.devenv
+    layers.superpowers
+    layers.writing
+    layers.review-writing
+    layers.osmani-security
+    layers.impeccable
+    layers.agent-browser
+  ];
 }

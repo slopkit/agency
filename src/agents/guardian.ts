@@ -14,6 +14,7 @@ export function Guardian(options?: { model?: string }) {
   const base = mountAgentRuntime("guardian", options);
   const input = (base.initial ?? {}) as GuardianInitialData;
   useSkill(guardianSkill);
+  useLayerSkill("protector");
   useLayerSkill("write-tech-spec");
   useLayerSkill("write-tech-pr-description");
   const mode = input.mode ?? (base.mrIid > 0 ? "merge" : "daily");
