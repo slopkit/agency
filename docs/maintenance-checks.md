@@ -14,6 +14,7 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left |
 | `cleanup-projects` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | leftover `dev-agency/test-*` projects |
 | `steward-review` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the steward's own review of this repo |
+| `janitor-survey` | daily janitor schedule or manual | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's refactoring backlog, one direct MR and/or one planned spec |
 | `agency-layer-npm` | MR or `main` push that touches `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a stale `npmDepsHash` |
 | `pipeline-scope` | every non-schedule `main` push | `.gitlab-ci.yml`, `stage: maintenance` | which half of the pipeline its rules skipped, and why |
 
@@ -23,16 +24,21 @@ All three scheduled jobs run only when `$CI_PIPELINE_SOURCE == "schedule" && $KI
 `stalled-merges` and `steward-review` carry `needs: []`, so a job that reads GitLab does not queue
 behind deploy or the live integration run; `cleanup-projects` still waits for the earlier stages.
 
-The `KIT_RUN_MAINTENANCE` half is not bookkeeping. Every enrolled project has its own guardian cron;
-without the gate, a project's scheduled pipeline would run this report against that project with the
-agency grouped token, and file its findings in the wrong place. The gate distinguishes the agency's
-own maintenance schedule from every other scheduled pipeline.
+The `KIT_RUN_MAINTENANCE` half is not bookkeeping. Every enrolled project has its own guardian and
+janitor crons; without the gate, a project's scheduled pipeline would run this report against that
+project with the agency grouped token, and file its findings in the wrong place. The gate
+distinguishes the agency's own maintenance schedule from every other scheduled pipeline.
+
+The janitor cron is gated separately by `KIT_RUN_JANITOR=1`, which `kit:ensure-janitor-schedule`
+sets on the 07:00 UTC schedule. The same job is manual on the default branch, so a human can ask for
+a survey now; `KIT_JANITOR_FOCUS` narrows it to a path or area. It never writes a `status::*` label
+outside a `kit::refactor` MR and never merges a non-refactor MR.
 
 ## Stalled merges
 
 `stalled-merges` runs `node --experimental-strip-types scripts/report-stalled-merges.ts
 --min-age-hours 24`. It reads the project's open merge requests and looks for one thing: a work MR
-(`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `kit::protector`) sitting at `status::approved`
+(`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `kit::protector`, `kit::refactor`) sitting at `status::approved`
 or `status::deploy-approved` where the merge cannot proceed.
 
 **It does not go red.** A red nightly job is a job people mute. The findings go into one GitLab issue

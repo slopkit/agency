@@ -150,7 +150,9 @@ describe("updateDescription", () => {
     const { context, updateMergeRequest } = ctx("", [KIT.task], "developer");
     await expect(
       updateDescription(context, { section: "plan", markdown: PLAN }, stepStub),
-    ).rejects.toThrow(/written by scaffolder, planner, guardian, steward, operator/);
+    ).rejects.toThrow(
+      /written by scaffolder, planner, guardian, janitor, steward, operator/,
+    );
     expect(updateMergeRequest).not.toHaveBeenCalled();
   });
 

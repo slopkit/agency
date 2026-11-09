@@ -66,6 +66,16 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
     "mr.merge",
     ...MEMORY_TOOLS,
   ],
+  janitor: [
+    "mr.comment",
+    "mr.setStatus",
+    "mr.openDraft",
+    "mr.updateDescription",
+    "git.pushBranch",
+    "mr.merge",
+    "mr.revokeApproval",
+    ...MEMORY_TOOLS,
+  ],
   steward: [
     "mr.openDraft",
     "mr.updateDescription",

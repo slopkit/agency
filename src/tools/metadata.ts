@@ -11,11 +11,11 @@ export const SPLIT_TO_PLANS_DESCRIPTION =
   "Write milestone/epic/task plan files under `.slopkit/plans/`. Mode=split (merged kit::spec): epics (+ optional milestone files) or one tiny task — never epic+tasks together. Mode=epic-split (merged kit::epic): task items only under that epic. Prefer fewer items; never emit verify-already-done work or per-file fan-out. Writes `.kit-split-mr-{iid}` or `.kit-split-epic-mr-{iid}` marker. Does not open MRs — use mr_open_draft for that.";
 
 export const OPEN_DRAFT_DESCRIPTION =
-  "Create a merge request. Epic/task plans: draft kit::epic / kit::task. Spec: draft kit::spec on a spec/ branch. Docs: kit::docs + status::ready-for-review (undraft), optional kit::preview. Commits files onto a new branch via the GitLab API.";
+  "Create a merge request. Epic/task plans: draft kit::epic / kit::task. Spec: draft kit::spec on a spec/ branch. Refactor: undraft kit::refactor at status::ready-for-review from the changed paths. Docs: kit::docs + status::ready-for-review (undraft), optional kit::preview. Commits files onto a new branch via the GitLab API.";
 
 export const UPDATE_DESCRIPTION_DESCRIPTION =
   "Write one owned section of this merge request's description. " +
-  "section \"plan\" (scaffolder, planner, guardian, steward): outcome, plan link, problem, what changes, acceptance criteria. " +
+  "section \"plan\" (scaffolder, planner, guardian, janitor, steward): outcome, plan link, problem, what changes, acceptance criteria. " +
   "section \"execution\" (developer): what was built — including every deviation from the plan — and proof; leave it empty on a spec or epic. " +
   "section \"body\" (documenter, kit::docs only): the whole docs description, with what was documented and what was deliberately not. " +
   "Replaces only its own marker block, so the other block and any human text survive. Refuses a section that is missing a required heading.";
@@ -66,7 +66,13 @@ export const MEMORY_LIST_DESCRIPTION =
   "List markdown pages under a memory wiki scope.";
 
 export const PLAN_ITEM_KINDS = ["milestone", "epic", "task"] as const;
-export const OPEN_DRAFT_KINDS = ["epic", "task", "docs", "spec"] as const;
+export const OPEN_DRAFT_KINDS = [
+  "epic",
+  "task",
+  "docs",
+  "spec",
+  "refactor",
+] as const;
 export const MEMORY_READ_SCOPES = ["shared", "role"] as const;
 export const MEMORY_SEARCH_SCOPES = ["shared", "role", "both"] as const;
 

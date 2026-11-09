@@ -17,6 +17,8 @@ describe("package exports", () => {
     expect(pkg.exports["./agents/documenter"]).toBe(
       "./src/agents/documenter.ts",
     );
+    expect(pkg.exports["./agents/guardian"]).toBe("./src/agents/guardian.ts");
+    expect(pkg.exports["./agents/janitor"]).toBe("./src/agents/janitor.ts");
     expect(pkg.exports["./runtime"]).toBe("./src/agents/shared.ts");
     expect(pkg.exports["./tools"]).toBe("./src/tools/create-tools.ts");
     expect(pkg.exports["./gitlab"]).toBe("./src/gitlab/client.ts");

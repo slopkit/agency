@@ -186,6 +186,21 @@ export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
     baseColor: "f9c9b6",
     backgroundColor: "e8e8e8",
   }),
+  // Winston Wolf — the cleaner: slick dark hair, dark suit, calm smirk.
+  identity("janitor", "Winston", "winston.png", {
+    ...cleanFace,
+    hair: "fonze",
+    hairProbability: 100,
+    hairColor: "1c1c1c",
+    eyebrows: "down",
+    eyes: "eyes",
+    mouth: "smirk",
+    nose: "pointed",
+    shirt: "collared",
+    shirtColor: "1f2937",
+    baseColor: "f9c9b6",
+    backgroundColor: "eef1f4",
+  }),
   // Alfred Pennyworth — butler, greying hair, moustache, collared coat
   identity(STEWARD_ROLE, "Alfred", "alfred.png", {
     facialHair: "beard",
@@ -259,6 +274,7 @@ export const RUNTIME_AGENT_ROLES: readonly AgentRole[] = [
   "tester",
   "documenter",
   "guardian",
+  "janitor",
 ] as const;
 
 export function isKitAgentUsername(username: string | undefined): boolean {
@@ -281,6 +297,17 @@ export function roleFromLabels(labels: string[]): AgentRole | null {
     }
   }
   if (set.has(STATUS.testing) || set.has(STATUS.approved)) return "tester";
+  if (set.has(KIT.refactor)) {
+    if (
+      set.has(STATUS.deployApproved) ||
+      set.has(STATUS.ready) ||
+      set.has(STATUS.changesRequested) ||
+      set.has(STATUS.inProgress) ||
+      set.has(STATUS.draft)
+    ) {
+      return "janitor";
+    }
+  }
   if (set.has(STATUS.deployApproved)) {
     return set.has(KIT.protector) ? "guardian" : "developer";
   }

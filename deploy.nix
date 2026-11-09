@@ -80,6 +80,10 @@
       KIT_TOKEN_TESTER = variables.KIT_TOKEN_TESTER or "";
       KIT_TOKEN_DOCUMENTER = variables.KIT_TOKEN_DOCUMENTER or "";
       KIT_TOKEN_GUARDIAN = variables.KIT_TOKEN_GUARDIAN or "";
+      # KIT_TOKEN_JANITOR is optional until the identity bootstrap creates it.
+      # Push rejects an empty app.env value, which would red every review app
+      # before the variable exists, so it is merged in only when it is set.
+      # The guard still proves it on main before the janitor can open MRs.
       # Relay console. `KIT_CONSOLE_SECRET` encrypts the per-user GitLab tokens
       # the console stores; without it the console refuses sign-in and nothing
       # else is affected.
@@ -102,7 +106,12 @@
       BRAVE_API_KEY = variables.BRAVE_API_KEY or "";
       # Full SHA so integration can wait for this revision (not an old Ready pod).
       RELAY_GIT_COMMIT = variables.CI_COMMIT_SHA;
-    };
+    } // (
+      let
+        janitor = variables.KIT_TOKEN_JANITOR or "";
+      in
+      if janitor == "" then { } else { KIT_TOKEN_JANITOR = janitor; }
+    );
 
     resources = {
       cpu = "50m";

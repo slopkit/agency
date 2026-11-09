@@ -4,7 +4,7 @@ A reference for what the Agency agents are told, which skills they carry, and
 where the guidance has holes. It covers the runtime prompts (what an agent sees
 in a session), not the prompts used to develop Agency itself.
 
-There are nine roles. Eight run on Flue; the operator runs on OpenCode. All of
+There are ten roles. Nine run on Flue; the operator runs on OpenCode. All of
 them get their guidance from five places.
 
 ## 1. Where guidance comes from
@@ -229,6 +229,24 @@ Daily protector maintenance.
   only then. Refactors only; never silence a violation.
 - **Tools:** comment, set status, open draft, update description, merge, memory.
 
+### Janitor — Winston
+
+Quality pass in two lanes: direct refactors and planned structural work.
+
+- **Skills:** `janitor`, `refactoring`, `code-review`, `quality-bar`, `tdd`,
+  `verification-before-completion`, `diagnosing-bugs`; layer
+  `write-tech-spec`, `write-tech-pr-description`, `write-tech-pr-comment`,
+  `write-tech-commit-message`, `security-and-hardening`. Runs in `devenv`.
+- **Prompt emphasis:** survey (manual or daily) reads the project's rules and
+  checks first, ranks the smells, and opens at most one direct `kit::refactor`
+  MR (three tidyings or ~300 lines, behavior-preserving) and at most one planned
+  `kit::spec` MR it does not implement. A mention improves that MR and opens no
+  status edges. The state lane owns a `kit::refactor` MR: ready → in-progress →
+  ready-for-review, fix at changes-requested, merge at `deploy-approved` with a
+  green pipeline and no `human::approved`. Never merge a non-refactor MR.
+- **Tools:** comment, set status, open draft, update description, push branch,
+  merge, revoke approval, memory.
+
 ### Operator — Mycroft
 
 Conversation-scoped orchestrator across projects.
@@ -262,16 +280,18 @@ Conversation-scoped orchestrator across projects.
 | `planning` | Planner | Deepen the plan; write the planning block; confirm the path; retype up when too big |
 | `domain-modeling` | Planner | Maintain `CONTEXT.md` and ADRs while designing |
 | `implement` | Developer | The one MR workflow: in-progress → executing-plans → execution block → requesting-code-review → ready-for-review → merge step |
-| `quality-bar` | Planner, Developer, Reviewer | The senior-engineer bar: legibility, deep modules, types, architecture, tidy commits, tests |
-| `tdd` | Developer | Red-green loop, seams, good-test rules, mocking guidance |
-| `diagnosing-bugs` | Developer, Tester | Build a tight failing signal before changing code |
+| `quality-bar` | Planner, Developer, Reviewer, Janitor | The senior-engineer bar: legibility, deep modules, types, architecture, tidy commits, tests |
+| `tdd` | Developer, Janitor | Red-green loop, seams, good-test rules, mocking guidance |
+| `diagnosing-bugs` | Developer, Tester, Janitor | Build a tight failing signal before changing code |
 | `receiving-code-review` | Developer | Verify feedback before implementing it; mandatory findings first, optional are judgement |
-| `verification-before-completion` | Developer, Tester | No completion claim without fresh evidence |
+| `verification-before-completion` | Developer, Tester, Janitor | No completion claim without fresh evidence |
 | `reviewing` | Reviewer | Two-axis review; `quality-bar` as the Standards bar; mandatory vs optional |
-| `code-review` | Reviewer | Standards axis + Spec axis against the diff |
+| `code-review` | Reviewer, Janitor | Standards axis + Spec axis against the diff |
 | `testing` | Tester | Verify acceptance criteria; preview; browser procedure; UI design gate; deploy signal |
 | `steward` | Steward | The daily audit: evidence, ranking, one draft spec |
 | `guardian` | Guardian | Protector layout, expect backlog, spec, merge verification |
+| `janitor` | Janitor | The survey / mention / state-lane procedure and the refactor batch cap |
+| `refactoring` | Janitor | Behavior-preserving moves, smell sweep, abstraction and legacy-code guidance |
 | `unslop` | Every Flue role | Remove AI tells from human-facing prose |
 | `brainstorming` | **Nobody** | A hard approval gate before creative work — currently unmounted |
 
@@ -280,10 +300,10 @@ Conversation-scoped orchestrator across projects.
 | Skill | Mounted on | Covers |
 | --- | --- | --- |
 | `write-tech-core` | Documenter | Shared evidence, audience, structure, style, verification rules |
-| `write-tech-spec` | Scaffolder, Guardian, Steward | Problem, outcome, user stories, decisions, out of scope |
+| `write-tech-spec` | Scaffolder, Guardian, Janitor, Steward | Problem, outcome, user stories, decisions, out of scope |
 | `write-tech-epic-plan` | Scaffolder, Planner | Epic outcome, task boundaries, dependencies, acceptance, proof |
 | `write-tech-task-plan` | Scaffolder, Planner | Task problem, behaviour, risks, acceptance, proof |
-| `write-tech-pr-description` | Scaffolder, Planner, Developer, Guardian, Steward | The change, its reason, review boundaries, verified evidence |
+| `write-tech-pr-description` | Scaffolder, Planner, Developer, Guardian, Janitor, Steward | The change, its reason, review boundaries, verified evidence |
 | `write-tech-pr-description-docs` | Documenter | What was documented and what was deliberately not |
 | `write-tech-readme` | Documenter | Understand, try, use, navigate |
 | `write-tech-getting-started` | Documenter | One verified path to first success |
@@ -302,13 +322,13 @@ Conversation-scoped orchestrator across projects.
 | `executing-plans` | `obra/superpowers` | Developer, Operator |
 | `requesting-code-review` | `obra/superpowers` | Developer, Operator |
 | `browser-testing-with-devtools` | `addyosmani/agent-skills` | Tester, Operator |
-| `security-and-hardening` | `addyosmani/agent-skills` | Planner, Developer, Reviewer, Operator |
+| `security-and-hardening` | `addyosmani/agent-skills` | Planner, Developer, Reviewer, Janitor, Operator |
 | `impeccable` | `pbakaus/impeccable` | Developer, Reviewer, Tester, Operator |
 | `research` | `mattpocock/skills` | Steward, Operator |
 | `brave-search` | `layers/brave-search` | Steward, Operator |
 | `protector` | `layers/protector` | Guardian, Operator |
-| `writing` layer | `layers/writing` | Scaffolder, Planner, Developer, Guardian, Steward, Operator |
-| `review-writing` layer | `layers/review-writing` | Developer, Reviewer |
+| `writing` layer | `layers/writing` | Scaffolder, Planner, Developer, Guardian, Janitor, Steward, Operator |
+| `review-writing` layer | `layers/review-writing` | Developer, Reviewer, Janitor |
 | `operator-skills` layer | `layers/operator-skills` | Operator (every Agency-owned skill plus the write-tech docs set) |
 | `unslop` layer | kit layer | Operator |
 
@@ -329,6 +349,8 @@ These are the texts the relay hands a role as the turn that woke it.
 | Green pipeline + human approval | "Call `mr_merge` now; if it refuses, say why and stop" | Developer (Documenter for docs) |
 | Human approval arrives | Merge now if green; stop if CI is still running; name a red/blocked pipeline | Developer or Documenter |
 | Steward mention | "Ignore daily mode; act on this MR; reply with `glab mr note -R`" | Steward |
+| Janitor survey | "Survey this project; read its rules and checks; at most one direct `kit::refactor` MR and one planned `kit::spec`; nothing worth shipping → one note and stop" | Janitor |
+| Janitor mention | MR context, the note, and "improve this MR; push small fixes, do not change its status or merge it" | Janitor |
 | Operator mention | MR context, note, and the warning that the checkout is not this MR | Operator |
 | Operator start | "Start or continue the operator conversation; one chat-stack checkout; clone projects on demand" | Operator |
 | Subscription hit | Project, object, status, URL, ref, and "decide whether to act; you may ignore it" | Operator |
@@ -339,26 +361,26 @@ seconds. That note names the role and the reason, and is not itself a prompt.
 
 ## 6. Coverage matrix
 
-| Discipline | Scaf | Plan | Dev | Rev | Test | Doc | Stew | Guard | Ops |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Discovery / interview | ✓ | | | | | | | | |
-| Spec writing | ✓ | | | | | | ✓ | ✓ | ✓ |
-| Plan writing | ✓ | ✓ | | | | | | | ✓ |
-| Test-first implementation | | | ✓ | | | | | | |
-| Debugging loop | | | ✓ | | ✓ | | | | |
-| Code quality bar | | ✓ | ✓ | ✓ | | | | | ✓ |
-| Code review | | | ✓ | ✓ | | | | | ✓ |
-| Security hardening | | ✓ | ✓ | ✓ | | | | | ✓ |
-| Browser / preview testing | | | ✓ | ✓ | ✓ | | | | ✓ |
-| UI design critique | | | ✓ | ✓ | ✓ | | | | ✓ |
-| Documentation | | | | | | ✓ | | | ✓ |
-| Changelog | | | | | | ✓ | | | ✓ |
-| Research (primary sources) | | | | | | | ✓ | | ✓ |
-| Agent audit | | | | | | | ✓ | | |
-| Protector / refactor | | | | | | | | ✓ | ✓ |
-| Repo orchestration | | | | | | | | | ✓ |
-| Prose style (`unslop`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Memory wiki | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Discipline | Scaf | Plan | Dev | Rev | Test | Doc | Stew | Guard | Jan | Ops |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Discovery / interview | ✓ | | | | | | | | | |
+| Spec writing | ✓ | | | | | | ✓ | ✓ | ✓ | ✓ |
+| Plan writing | ✓ | ✓ | | | | | | | ✓ | ✓ |
+| Test-first implementation | | | ✓ | | | | | | ✓ | |
+| Debugging loop | | | ✓ | | ✓ | | | | | |
+| Code quality bar | | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
+| Code review | | | ✓ | ✓ | | | | | ✓ | ✓ |
+| Security hardening | | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
+| Browser / preview testing | | | ✓ | ✓ | ✓ | | | | | ✓ |
+| UI design critique | | | ✓ | ✓ | ✓ | | | | | ✓ |
+| Documentation | | | | | | ✓ | | | | ✓ |
+| Changelog | | | | | | ✓ | | | | ✓ |
+| Research (primary sources) | | | | | | | ✓ | | | ✓ |
+| Agent audit | | | | | | | ✓ | | | |
+| Protector / refactor | | | | | | | | ✓ | ✓ | ✓ |
+| Repo orchestration | | | | | | | | | | ✓ |
+| Prose style (`unslop`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Memory wiki | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 ## 7. What is missing
 

@@ -68,7 +68,7 @@ variables:
       # `@slopkit/runtime-client` is a dependency of the agency git checkout.
       # A fresh install hoists it to `node_modules/`, but when the restored
       # cache already holds the same agency commit npm leaves its subtree
-      # untouched and never adds the dep — the guardian/steward/operator CLIs
+      # untouched and never adds the dep — the guardian/steward/janitor/operator CLIs
       # then fail to import it from `.kit-agency-run`. Name it in the same
       # install so a stale cache cannot strand the daily jobs.
       SDK="@slopkit/runtime-client@^0.4.2"
@@ -182,6 +182,35 @@ kit:ensure-guardian-schedule:
   stage: sync
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-guardian-schedule.ts"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true
+
+# Janitor survey: the daily quality pass. Runs on the agentix runner and is
+# gated by KIT_RUN_JANITOR, which `ensure-janitor-schedule` sets on the cron.
+# The same job is manual on the default branch, so a human can ask for one
+# survey now; set KIT_JANITOR_FOCUS to point it at a path or area.
+kit:janitor-survey:
+  extends: .kit_node
+  stage: sync
+  tags:
+    - nix
+    - k8s
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/janitor-survey.ts"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_JANITOR == "1"
+      when: always
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: false
+
+kit:ensure-janitor-schedule:
+  extends: .kit_node
+  stage: sync
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-janitor-schedule.ts"
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual

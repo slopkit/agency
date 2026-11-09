@@ -30,6 +30,7 @@
         documenter = "Agency documenter: inventory docs after merge, write or skip, one source-MR note.";
         steward = "Agency steward: daily review of agents, propose improved setups.";
         guardian = "Agency guardian: daily protector-backlog review.";
+        janitor = "Agency janitor: quality survey, small refactors, planned structural work.";
         operator = "Agency operator: chat-driven multi-repo orchestrator.";
       };
 

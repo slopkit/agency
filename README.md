@@ -48,6 +48,14 @@ skipped, and logs one nobody approved. A merge also clears every `status::*` lab
 live work, and a merged MR has none — whether it came from `mr_merge` or from the GitLab console. See
 `AGENTS.md`.
 
+The **janitor** is a parallel quality lane, not a step in that chain. It surveys the project (manual
+`kit:janitor-survey`, the daily cron, or `@kit-janitor` on an MR), ships small behavior-preserving
+tidyings as one `kit::refactor` MR, and plans larger structural work as a `kit::spec` MR it does not
+implement. A `kit::refactor` MR still goes through reviewer and tester; the janitor merges it at
+`status::deploy-approved` with a green pipeline, without `human::approved`. The exception is scoped
+to the `kit::refactor` label, so the janitor cannot merge any other MR. A survey that finds nothing
+writes one wiki note and opens no MR.
+
 Two roles are outside that MR chain and are never resolved from a label: the **steward**
 (`@kit-steward`, daily maintenance review) and the **operator** (`@kit-operator`, a chat session
 across projects). The operator composes OpenCode as its work service rather than Flue, so it has no
@@ -192,7 +200,7 @@ or the flake. Dropping one fails CI, not a live session.
 - `templates/gitlab-ci/agentic.yml` — child CI include; `.kit_node` installs the agency git
   checkout plus `@flue/cli` and an explicit `@slopkit/runtime-client` version in every install
   call, so a restored `node_modules` cache that already holds the same agency commit cannot leave
-  the daily steward/guardian/operator CLIs without their runtime client
+  the daily steward/guardian/janitor/operator CLIs without their runtime client
 - `templates/child/` / `project-template/` — minimal child example
 - `relay/` — webhook acceptor, plus the signed-in console it serves at `/` (`relay/console/`;
   `relay/README.md` covers auth, the inbox rules and the routes). Design rationale and the

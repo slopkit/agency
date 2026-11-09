@@ -45,6 +45,22 @@ describe("status machine", () => {
     expect(next).toContain(STATUS.readyForReview);
   });
 
+  it("lists janitor exits from changes-requested", () => {
+    expect(canTransition("janitor", STATUS.draft, STATUS.ready)).toBe(true);
+    expect(
+      canTransition("janitor", STATUS.changesRequested, STATUS.inProgress),
+    ).toBe(true);
+    expect(
+      canTransition("janitor", STATUS.changesRequested, STATUS.readyForReview),
+    ).toBe(true);
+    expect(canTransition("janitor", STATUS.ready, STATUS.inProgress)).toBe(
+      true,
+    );
+    expect(
+      canTransition("janitor", STATUS.inProgress, STATUS.readyForReview),
+    ).toBe(true);
+  });
+
   it("lets documenter return from changes-requested to ready-for-review", () => {
     expect(
       canTransition("documenter", STATUS.changesRequested, STATUS.readyForReview),
@@ -63,6 +79,7 @@ describe("status machine", () => {
         "reviewer",
         "tester",
         "documenter",
+        "janitor",
       ] as const
     ) {
       expect(canTransition(role, STATUS.blocked, STATUS.inProgress)).toBe(
@@ -79,8 +96,10 @@ describe("status machine", () => {
     );
   });
 
-  it("only guardian requests-changes from deploy-approved", () => {
+  it("only guardian and janitor request changes from deploy-approved", () => {
     expect(canTransition("guardian", STATUS.deployApproved, STATUS.changesRequested))
+      .toBe(true);
+    expect(canTransition("janitor", STATUS.deployApproved, STATUS.changesRequested))
       .toBe(true);
     expect(canTransition("developer", STATUS.deployApproved, STATUS.changesRequested))
       .toBe(false);

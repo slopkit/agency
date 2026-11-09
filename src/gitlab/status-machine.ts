@@ -43,19 +43,19 @@ const baseTransitions: StatusTransition[] = [
   {
     from: STATUS.draft,
     to: STATUS.ready,
-    roles: ["scaffolder", "planner"],
+    roles: ["scaffolder", "planner", "janitor"],
     sideEffects: ["ensure_draft"],
   },
   {
     from: STATUS.ready,
     to: STATUS.inProgress,
-    roles: ["developer"],
+    roles: ["developer", "janitor"],
     sideEffects: [],
   },
   {
     from: STATUS.inProgress,
     to: STATUS.readyForReview,
-    roles: ["developer"],
+    roles: ["developer", "janitor"],
     sideEffects: ["undraft"],
   },
   {
@@ -75,13 +75,13 @@ const baseTransitions: StatusTransition[] = [
   {
     from: STATUS.changesRequested,
     to: STATUS.inProgress,
-    roles: ["developer"],
+    roles: ["developer", "janitor"],
     sideEffects: [],
   },
   {
     from: STATUS.changesRequested,
     to: STATUS.readyForReview,
-    roles: ["developer", "documenter"],
+    roles: ["developer", "documenter", "janitor"],
     sideEffects: ["undraft"],
   },
   {
@@ -111,7 +111,7 @@ const baseTransitions: StatusTransition[] = [
   {
     from: STATUS.deployApproved,
     to: STATUS.changesRequested,
-    roles: ["guardian"],
+    roles: ["guardian", "janitor"],
     sideEffects: ["note_changes_requested"],
   },
 ];

@@ -17,6 +17,7 @@ describe("AGENT_IDENTITIES", () => {
       "tester",
       "documenter",
       "guardian",
+      "janitor",
       "steward",
       "operator",
       "debugger",
@@ -42,6 +43,14 @@ describe("AGENT_IDENTITIES", () => {
       "https://agency.slopkit.dev/avatars/mycroft.png",
     );
     expect(identityForRole("operator")?.avatarPath.endsWith("/mycroft.png"))
+      .toBe(true);
+    expect(identityForRole("janitor")?.name).toBe("Winston (janitor)");
+    expect(identityForRole("janitor")?.username).toBe("kit-janitor");
+    expect(identityForRole("janitor")?.tokenVar).toBe("KIT_TOKEN_JANITOR");
+    expect(identityForRole("janitor")?.avatar).toBe(
+      "https://agency.slopkit.dev/avatars/winston.png",
+    );
+    expect(identityForRole("janitor")?.avatarPath.endsWith("/winston.png"))
       .toBe(true);
   });
 });
@@ -76,6 +85,23 @@ describe("roleFromLabels", () => {
     expect(roleFromLabels([KIT.task, STATUS.deployApproved])).toBe(
       "developer",
     );
+  });
+
+  it("routes the kit::refactor lane to the janitor", () => {
+    expect(roleFromLabels([KIT.refactor, STATUS.ready])).toBe("janitor");
+    expect(roleFromLabels([KIT.refactor, STATUS.inProgress])).toBe("janitor");
+    expect(roleFromLabels([KIT.refactor, STATUS.changesRequested])).toBe(
+      "janitor",
+    );
+    expect(roleFromLabels([KIT.refactor, STATUS.deployApproved])).toBe(
+      "janitor",
+    );
+    // Review and test still belong to the reviewer and tester.
+    expect(roleFromLabels([KIT.refactor, STATUS.readyForReview])).toBe(
+      "reviewer",
+    );
+    expect(roleFromLabels([KIT.refactor, STATUS.approved])).toBe("tester");
+    expect(roleFromLabels([KIT.refactor, STATUS.testing])).toBe("tester");
   });
 
   it("maps kit::docs review and merge to documenter except preview tester", () => {

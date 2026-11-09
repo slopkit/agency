@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   agencyGuardianSessionName,
   agencyGuardianSessionPrefix,
+  agencyJanitorSessionName,
+  agencyJanitorSessionPrefix,
   agencyOperatorSessionName,
   agencyOperatorSessionPrefix,
   agencySessionName,
@@ -66,6 +68,15 @@ describe("agencyGuardianSessionName", () => {
       "agency-guardian-42-2026-10-04",
     );
     expect(agencyGuardianSessionPrefix("42")).toBe("agency-guardian-42-");
+  });
+});
+
+describe("agencyJanitorSessionName", () => {
+  it("names the janitor survey session per project and day", () => {
+    expect(agencyJanitorSessionName("42", "2026-11-09")).toBe(
+      "agency-janitor-42-2026-11-09",
+    );
+    expect(agencyJanitorSessionPrefix("42")).toBe("agency-janitor-42-");
   });
 });
 

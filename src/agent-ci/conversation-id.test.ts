@@ -4,6 +4,7 @@ import {
   conversationIdFromSession,
   flueConversationId,
   guardianConversationId,
+  janitorConversationId,
   operatorConversationId,
   stewardConversationId,
 } from "./conversation-id.ts";
@@ -87,6 +88,15 @@ describe("guardianConversationId", () => {
       "kit-cron-guardian-42-2026-10-04",
     );
     expect(() => guardianConversationId("42", "nope")).toThrow();
+  });
+});
+
+describe("janitorConversationId", () => {
+  it("builds a janitor survey conversation id", () => {
+    expect(janitorConversationId("42", "2026-11-09")).toBe(
+      "kit-cron-janitor-42-2026-11-09",
+    );
+    expect(() => janitorConversationId("42", "nope")).toThrow();
   });
 });
 

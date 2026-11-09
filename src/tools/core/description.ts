@@ -25,7 +25,7 @@ const MARKERS = {
 } as const;
 
 const SECTION_OWNERS: Record<DescriptionSection, readonly KitRole[]> = {
-  plan: ["scaffolder", "planner", "guardian", "steward", "operator"],
+  plan: ["scaffolder", "planner", "guardian", "janitor", "steward", "operator"],
   execution: ["developer", "operator"],
   body: ["documenter", "operator"],
 };

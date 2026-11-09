@@ -38,7 +38,7 @@ describe("memberRoles", () => {
 });
 
 describe("memberGrants", () => {
-  it("grants the seven MR roles Maintainer and the operator Owner", () => {
+  it("grants the eight MR roles Maintainer and the operator Owner", () => {
     const grants = memberGrants();
     const byRole = Object.fromEntries(
       grants.map((g) => [g.identity.role, g.accessLevel]),
@@ -46,8 +46,9 @@ describe("memberGrants", () => {
     expect(byRole.developer).toBe(40);
     expect(byRole.scaffolder).toBe(40);
     expect(byRole.guardian).toBe(40);
+    expect(byRole.janitor).toBe(40);
     expect(byRole.operator).toBe(OWNER);
-    expect(Object.keys(byRole)).toHaveLength(8);
+    expect(Object.keys(byRole)).toHaveLength(9);
   });
 
   it("leaves the steward out of the project grants", () => {

@@ -960,6 +960,49 @@ describe("mr_merge", () => {
     expect(result.output.reason).toBe("conflicts");
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
+
+  it("lets the janitor merge its kit::refactor MR without human approval", async () => {
+    const gitlab = mergeGitlab({
+      getMergeRequest: vi.fn(async () => ({
+        iid: 7,
+        state: "opened",
+        labels: [KIT.refactor, STATUS.deployApproved],
+        draft: false,
+        title: "refactor: demo",
+        target_branch: "main",
+        sha: "abc",
+        has_conflicts: false,
+      })),
+    });
+    const tool = createMergeTool(makeCtx({ role: "janitor", gitlab, mrIid: 0 }));
+    const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(true);
+    expect(gitlab.mergeMergeRequest).toHaveBeenCalledWith(7, { sha: "abc" });
+  });
+
+  it("refuses a janitor merge of a non-refactor MR without human approval", async () => {
+    const gitlab = mergeGitlab({
+      getMergeRequest: vi.fn(async () => ({
+        iid: 7,
+        state: "opened",
+        labels: [KIT.task, STATUS.deployApproved],
+        draft: false,
+        title: "feat: demo",
+        target_branch: "main",
+        sha: "abc",
+        has_conflicts: false,
+      })),
+    });
+    const tool = createMergeTool(makeCtx({ role: "janitor", gitlab, mrIid: 0 }));
+    const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("not_human_approved");
+    expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
+  });
 });
 
 describe("mr_open_draft docs", () => {
@@ -1026,6 +1069,65 @@ describe("mr_open_draft docs", () => {
       STATUS.readyForReview,
       KIT.preview,
     ]);
+  });
+});
+
+describe("mr_open_draft refactor", () => {
+  let dir: string;
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+    delete process.env.CI_PROJECT_DIR;
+    delete process.env.CI_DEFAULT_BRANCH;
+  });
+
+  it("opens an undraft kit::refactor MR at ready-for-review", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-refactor-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_DEFAULT_BRANCH = "main";
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src/a.ts"), "export const a = 1;\n", "utf8");
+    const gitlab = mockGitlab();
+    const tool = createOpenDraftTool(makeCtx({ role: "janitor", gitlab }));
+    const result = await tool.run({
+      data: {
+        kind: "refactor",
+        slug: "extract-reader",
+        title: "refactor: extract reader",
+        paths: ["src/a.ts"],
+      },
+      ...runOpts,
+    }) as {
+      output: { mrIid: number; sourceBranch: string; labels: string[] };
+    };
+    expect(result.output.mrIid).toBe(7);
+    expect(result.output.sourceBranch).toBe("refactor/extract-reader");
+    expect(result.output.labels).toEqual([KIT.refactor, STATUS.readyForReview]);
+    expect(gitlab.createMergeRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        draft: false,
+        labels: [KIT.refactor, STATUS.readyForReview],
+        sourceBranch: "refactor/extract-reader",
+      }),
+    );
+    expect(gitlab.commitFiles).toHaveBeenCalledWith(
+      expect.objectContaining({ commitMessage: "refactor: extract-reader" }),
+    );
+  });
+
+  it("refuses a refactor MR with no paths", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-refactor-empty-"));
+    process.env.CI_PROJECT_DIR = dir;
+    const tool = createOpenDraftTool(makeCtx({ role: "janitor" }));
+    await expect(tool.run({
+      data: {
+        kind: "refactor",
+        slug: "empty",
+        title: "refactor: empty",
+        paths: [],
+      },
+      ...runOpts,
+    })).rejects.toThrow(/refactor MR needs paths/);
   });
 });
 
