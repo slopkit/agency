@@ -68,7 +68,7 @@ variables:
       # `@slopkit/runtime-client` is a dependency of the agency git checkout.
       # A fresh install hoists it to `node_modules/`, but when the restored
       # cache already holds the same agency commit npm leaves its subtree
-      # untouched and never adds the dep — the guardian/steward/operator CLIs
+      # untouched and never adds the dep — the guardian/steward/janitor/operator CLIs
       # then fail to import it from `.kit-agency-run`. Name it in the same
       # install so a stale cache cannot strand the daily jobs.
       SDK="@slopkit/runtime-client@^0.4.2"
