@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   agentInstructions,
   guardianInitialDataSchema,
+  janitorInitialDataSchema,
   stewardInitialDataSchema,
   toolContextFromEnv,
 } from "./shared.ts";
@@ -34,6 +35,33 @@ describe("guardianInitialDataSchema", () => {
   it("accepts a merge event with mr context", () => {
     const p = v.parse(guardianInitialDataSchema, { projectId: "12", role: "guardian", mrIid: 9 });
     expect(p.mrIid).toBe(9);
+  });
+});
+
+describe("janitorInitialDataSchema", () => {
+  it("accepts a survey with no MR", () => {
+    const p = v.parse(janitorInitialDataSchema, {
+      projectId: "12",
+      role: "janitor",
+      date: "2026-11-09",
+      mode: "survey",
+      focus: "src/relay",
+    });
+    expect(p.mode).toBe("survey");
+    expect(p.focus).toBe("src/relay");
+    expect(p.mrIid).toBeUndefined();
+  });
+  it("accepts a mention with MR context", () => {
+    const p = v.parse(janitorInitialDataSchema, {
+      projectId: "12",
+      role: "janitor",
+      mrIid: 9,
+      mode: "mention",
+      noteBody: "clean up this module",
+      author: "alice",
+    });
+    expect(p.mrIid).toBe(9);
+    expect(p.noteBody).toContain("clean up");
   });
 });
 
@@ -93,5 +121,15 @@ describe("agentInstructions glab policy", () => {
     });
     expect(text).toContain("Do not run unrestricted");
     expect(text).not.toContain("You MAY use `glab` for reads");
+  });
+
+  it("gives the janitor its own refactor merge lane", () => {
+    const text = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "janitor",
+    });
+    expect(text).toContain("You own the `kit::refactor` merge lane");
+    expect(text).not.toContain("Merging needs three things");
   });
 });

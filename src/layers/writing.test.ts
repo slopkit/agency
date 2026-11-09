@@ -36,6 +36,7 @@ describe("writing layer", () => {
       "planner",
       "developer",
       "guardian",
+      "janitor",
       "steward",
       "operator",
     ]) {

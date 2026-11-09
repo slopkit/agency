@@ -67,6 +67,7 @@ export const WORK_LABELS: readonly string[] = [
   "kit::epic",
   "kit::spec",
   "kit::protector",
+  "kit::refactor",
 ];
 
 /** Both states are post-deploy-approval, so both are waiting on a merge. */

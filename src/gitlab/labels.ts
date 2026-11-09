@@ -30,6 +30,7 @@ export const KIT = {
   docs: "kit::docs",
   preview: "kit::preview",
   protector: "kit::protector",
+  refactor: "kit::refactor",
 } as const;
 
 /** A GitLab label with the palette the agency applies to every project. */
@@ -56,6 +57,7 @@ export const LABEL_CATALOG: readonly LabelDefinition[] = [
   { name: KIT.docs, color: "#5BC0DE", description: "Documentation work item" },
   { name: KIT.preview, color: "#E67E22", description: "Has a preview environment" },
   { name: KIT.protector, color: "#6F42C1", description: "Protector refactor-only change" },
+  { name: KIT.refactor, color: "#008B8B", description: "Behavior-preserving refactor by the janitor" },
   {
     name: HUMAN.approved,
     color: "#0B6E4F",
@@ -79,7 +81,8 @@ export type AgentRole =
   | "reviewer"
   | "tester"
   | "documenter"
-  | "guardian";
+  | "guardian"
+  | "janitor";
 
 export const ALL_AGENT_ROLES: readonly AgentRole[] = [
   "scaffolder",
@@ -89,6 +92,7 @@ export const ALL_AGENT_ROLES: readonly AgentRole[] = [
   "tester",
   "documenter",
   "guardian",
+  "janitor",
 ] as const;
 
 const STATUS_VALUES = new Set<string>(Object.values(STATUS));

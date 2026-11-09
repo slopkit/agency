@@ -233,7 +233,7 @@ export async function splitToPlans(
 }
 
 export type OpenDraftInput = {
-  kind: "epic" | "task" | "docs" | "spec";
+  kind: "epic" | "task" | "docs" | "spec" | "refactor";
   slug: string;
   title: string;
   planPath?: string;
@@ -264,9 +264,13 @@ export async function openDraft(
       ? `docs/${data.slug}`
       : data.kind === "spec"
       ? `spec/${data.slug}`
+      : data.kind === "refactor"
+      ? `refactor/${data.slug}`
       : `plan/${data.slug}`);
   const defaultBranch = process.env.CI_DEFAULT_BRANCH || "main";
   const commitPaths = data.kind === "docs"
+    ? (data.paths ?? [])
+    : data.kind === "refactor"
     ? (data.paths ?? [])
     : data.planPath
     ? [data.planPath]
@@ -275,6 +279,8 @@ export async function openDraft(
     throw new Error(
       data.kind === "docs"
         ? "docs MR needs paths"
+        : data.kind === "refactor"
+        ? "refactor MR needs paths"
         : "plan file not found: (missing planPath)",
     );
   }
@@ -310,6 +316,8 @@ export async function openDraft(
         ? `docs: ${data.slug}`
         : data.kind === "spec"
         ? `spec: ${data.slug}`
+        : data.kind === "refactor"
+        ? `refactor: ${data.slug}`
         : `plan: ${data.slug}`,
       actions,
     });
@@ -321,6 +329,8 @@ export async function openDraft(
     ? [KIT.docs, STATUS.readyForReview, ...(data.preview ? [KIT.preview] : [])]
     : data.kind === "spec"
     ? [KIT.spec, ...(ctx.role === "guardian" ? [KIT.protector] : []), STATUS.draft]
+    : data.kind === "refactor"
+    ? [KIT.refactor, STATUS.readyForReview]
     : [data.kind === "epic" ? KIT.epic : KIT.task, STATUS.draft];
   const mr = await step.do("open-mr", async () => {
     const created = await ctx.gitlab.createMergeRequest({
@@ -332,7 +342,7 @@ export async function openDraft(
       // run, and a stub line ("Opened by …") only hides a run that forgot to.
       description: data.description ?? "",
       labels,
-      draft: data.kind !== "docs",
+      draft: data.kind !== "docs" && data.kind !== "refactor",
     });
     // Record only the small identity, not the whole MR payload.
     return { iid: created.iid, web_url: created.web_url };
@@ -347,7 +357,11 @@ export async function openDraft(
   // revert it).
   //
   // Docs are skipped: they commit a list of files and are not part of the tree.
-  if (data.kind !== "docs" && data.planPath) {
+  if (
+    data.kind !== "docs" &&
+    data.kind !== "refactor" &&
+    data.planPath
+  ) {
     const planPath = data.planPath;
     await step.do("link-plan", async () => {
       const content = await readFile(join(root, planPath), "utf8");
@@ -553,7 +567,17 @@ export async function merge(
       (status === STATUS.approved && !labels.includes(KIT.preview)));
   const specMerge = ctx.role === "guardian" &&
     labels.includes(KIT.spec) && labels.includes(KIT.protector);
-  if (!docsMerge && !specMerge && status !== STATUS.deployApproved) {
+  // The janitor owns its `kit::refactor` lane: those MRs are behavior-preserving
+  // and already passed reviewer + tester, so the janitor merges at
+  // deploy-approved without the human-approval label. Any other MR it sees still
+  // needs `human::approved`.
+  const janitorMerge = ctx.role === "janitor" &&
+    labels.includes(KIT.refactor) &&
+    status === STATUS.deployApproved;
+  if (
+    !docsMerge && !specMerge && !janitorMerge &&
+    status !== STATUS.deployApproved
+  ) {
     return {
       merged: false,
       reason: "not_deploy_approved",
@@ -563,7 +587,7 @@ export async function merge(
   // The human gate. A guardian's protector spec is documentation only, so it
   // keeps its own lane; everything else waits for `human::approved`, which the
   // relay writes when a person approves the MR in GitLab. No agent can set it.
-  if (!specMerge && !labels.includes(HUMAN.approved)) {
+  if (!specMerge && !janitorMerge && !labels.includes(HUMAN.approved)) {
     return {
       merged: false,
       reason: "not_human_approved",

@@ -80,6 +80,7 @@
       KIT_TOKEN_TESTER = variables.KIT_TOKEN_TESTER or "";
       KIT_TOKEN_DOCUMENTER = variables.KIT_TOKEN_DOCUMENTER or "";
       KIT_TOKEN_GUARDIAN = variables.KIT_TOKEN_GUARDIAN or "";
+      KIT_TOKEN_JANITOR = variables.KIT_TOKEN_JANITOR or "";
       # Relay console. `KIT_CONSOLE_SECRET` encrypts the per-user GitLab tokens
       # the console stores; without it the console refuses sign-in and nothing
       # else is affected.

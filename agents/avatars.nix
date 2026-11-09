@@ -7,6 +7,7 @@
   tester = "https://agency.slopkit.dev/avatars/donna.png";
   documenter = "https://agency.slopkit.dev/avatars/barbara.png";
   guardian = "https://agency.slopkit.dev/avatars/house.png";
+  janitor = "https://agency.slopkit.dev/avatars/winston.png";
   steward = "https://agency.slopkit.dev/avatars/alfred.png";
   operator = "https://agency.slopkit.dev/avatars/mycroft.png";
   debugger = "https://agency.slopkit.dev/avatars/sherlock.png";

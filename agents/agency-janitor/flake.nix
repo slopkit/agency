@@ -1,0 +1,21 @@
+{
+  description = "rig agent: agency-janitor — quality survey and behavior-preserving refactors";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
+  };
+
+  outputs = { nixpkgs, kit, ... }:
+    import ../role-outputs.nix {
+      inherit nixpkgs kit;
+      role = "janitor";
+      description = "Agency janitor: survey quality, ship small refactors, plan larger ones.";
+      extraLayerModules = {
+        writing = import ../../layers/writing/default.nix;
+        review-writing = import ../../layers/review-writing/default.nix;
+        devenv = import ../../layers/devenv/default.nix;
+        osmani-security = (import ../../layers/fetched-skills/default.nix).osmani-security;
+      };
+    };
+}

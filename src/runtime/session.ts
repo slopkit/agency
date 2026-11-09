@@ -53,6 +53,22 @@ export function agencyGuardianSessionPrefix(projectId: string): string {
   return `agency-guardian-${projectId}-`;
 }
 
+/**
+ * One survey session per project per UTC day. The manual trigger and the daily
+ * schedule both target it, so a second click prompts the live session instead
+ * of paying for another checkout.
+ */
+export function agencyJanitorSessionName(
+  projectId: string,
+  date: string,
+): string {
+  return `agency-janitor-${projectId}-${date}`;
+}
+
+export function agencyJanitorSessionPrefix(projectId: string): string {
+  return `agency-janitor-${projectId}-`;
+}
+
 export function agencySessionUrl(opts: {
   projectId: string;
   mrIid: number;

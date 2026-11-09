@@ -187,6 +187,35 @@ kit:ensure-guardian-schedule:
       when: manual
   allow_failure: true
 
+# Janitor survey: the daily quality pass. Runs on the agentix runner and is
+# gated by KIT_RUN_JANITOR, which `ensure-janitor-schedule` sets on the cron.
+# The same job is manual on the default branch, so a human can ask for one
+# survey now; set KIT_JANITOR_FOCUS to point it at a path or area.
+kit:janitor-survey:
+  extends: .kit_node
+  stage: sync
+  tags:
+    - nix
+    - k8s
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/janitor-survey.ts"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_JANITOR == "1"
+      when: always
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: false
+
+kit:ensure-janitor-schedule:
+  extends: .kit_node
+  stage: sync
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-janitor-schedule.ts"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true
+
 # Daily relay webhook refresh: re-run `ensureProjectWebhook` on every enrolled
 # project so a hook created before `pipeline_events` learns about it. Gated by
 # the KIT_RUN_WEBHOOK_REFRESH variable that `ensure-webhook-schedule` sets on the

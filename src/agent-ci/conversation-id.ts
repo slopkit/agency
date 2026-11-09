@@ -42,6 +42,14 @@ export function guardianConversationId(projectId: string, date: string): string 
   return `kit-cron-guardian-${projectId}-${date}`;
 }
 
+/** Daily janitor survey thread, scoped by project and calendar date. */
+export function janitorConversationId(projectId: string, date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error(`janitorConversationId: date must be YYYY-MM-DD (got ${date})`);
+  }
+  return `kit-cron-janitor-${projectId}-${date}`;
+}
+
 /**
  * One operator thread per human conversation. The human picks the id when
  * starting a conversation, so the same id always maps to the same session and a

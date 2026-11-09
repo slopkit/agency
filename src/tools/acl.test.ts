@@ -65,6 +65,7 @@ describe("ACL", () => {
         "tester",
         "documenter",
         "guardian",
+        "janitor",
       ] as const
     ) {
       expect(isToolAllowed(role, "memory.read")).toBe(true);
@@ -88,6 +89,25 @@ describe("guardian acl", () => {
     expect(isToolAllowed("guardian", "spec.splitToPlans")).toBe(false);
     expect(isToolAllowed("guardian", "web.search")).toBe(false);
     expect(isToolAllowed("guardian", "session.transcripts")).toBe(false);
+  });
+});
+
+describe("janitor acl", () => {
+  it("grants the refactor lane tools", () => {
+    expect(isToolAllowed("janitor", "mr.comment")).toBe(true);
+    expect(isToolAllowed("janitor", "mr.setStatus")).toBe(true);
+    expect(isToolAllowed("janitor", "mr.openDraft")).toBe(true);
+    expect(isToolAllowed("janitor", "mr.updateDescription")).toBe(true);
+    expect(isToolAllowed("janitor", "git.pushBranch")).toBe(true);
+    expect(isToolAllowed("janitor", "mr.merge")).toBe(true);
+    expect(isToolAllowed("janitor", "mr.revokeApproval")).toBe(true);
+    expect(isToolAllowed("janitor", "memory.write")).toBe(true);
+  });
+  it("denies planning and transcript tools", () => {
+    expect(isToolAllowed("janitor", "spec.splitToPlans")).toBe(false);
+    expect(isToolAllowed("janitor", "mr.retype")).toBe(false);
+    expect(isToolAllowed("janitor", "session.transcripts")).toBe(false);
+    expect(isToolAllowed("janitor", "web.search")).toBe(false);
   });
 });
 

@@ -72,11 +72,41 @@ export type GuardianInitialData = v.InferOutput<
   typeof guardianInitialDataSchema
 >;
 
+/**
+ * Survey runs have no MR at all, while mention and state-machine runs do, so
+ * the mode is explicit: inferring it from `mrIid` would misread a survey that
+ * the relay queued against an MR.
+ */
+export const janitorInitialDataSchema = v.object({
+  projectId: v.string(),
+  projectPath: v.optional(v.string()),
+  role: v.string(),
+  mrIid: v.optional(v.number()),
+  commitSha: v.optional(v.string()),
+  date: v.optional(v.string()),
+  mode: v.optional(v.picklist(["survey", "mention", "mr"])),
+  /** Optional path or area a manual run was pointed at. */
+  focus: v.optional(v.string()),
+  noteBody: v.optional(v.string()),
+  author: v.optional(v.string()),
+  mrTitle: v.optional(v.string()),
+  mrUrl: v.optional(v.string()),
+});
+export type JanitorInitialData = v.InferOutput<
+  typeof janitorInitialDataSchema
+>;
+
 const GLAB_MUTATION_RULE =
   "- Do not run unrestricted `glab` / GitLab CLI for mutations. Use mounted tools only (especially `mr_set_status` and, when merging, `mr_merge`).";
 
 const STEWARD_GLAB_RULE =
   "- You MAY use `glab` for reads and to reply on MRs (`glab mr note`); never use it to change MR status or merge.";
+
+const JANITOR_MERGE_RULE =
+  "- You own the `kit::refactor` merge lane: a green latest pipeline, `status::deploy-approved`, no conflicts, and the reviewer/tester already passed are enough. Do NOT merge any MR that lacks `kit::refactor` — those still need `human::approved`. Never approve or unapprove an MR yourself. A red pipeline is a fix job, not a merge.";
+
+const MERGE_GATE_RULE =
+  "- Merging needs three things: `status::deploy-approved`, a green latest pipeline (or none), and `human::approved`. Only a human sets the last one, by approving the MR in GitLab — never approve or unapprove an MR yourself. If it is missing, say so and stop; the relay wakes you when it appears. Documenter may also merge `kit::docs` from `status::approved` when `kit::preview` is absent, and still needs the human approval. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.";
 
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
@@ -84,7 +114,7 @@ const SHARED_INSTRUCTIONS = `
 - Work under \`.slopkit/\` (specs, plans, notes). Keep GitLab issues/MRs in sync via tools and sync jobs.
 ${GLAB_MUTATION_RULE}
 - To put file changes on the **current MR** branch, call \`git_push_branch\` with \`commitMessage\` + \`paths\` and omit \`branch\` — the tool resolves that MR's source branch (checkout is often detached HEAD). After \`mr_open_draft\`, pass \`branch\` (the new docs/plan branch). Document mode checks out the default branch, not a docs branch.
-- Merging needs three things: \`status::deploy-approved\`, a green latest pipeline (or none), and \`human::approved\`. Only a human sets the last one, by approving the MR in GitLab — never approve or unapprove an MR yourself. If it is missing, say so and stop; the relay wakes you when it appears. Documenter may also merge \`kit::docs\` from \`status::approved\` when \`kit::preview\` is absent, and still needs the human approval. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.
+${MERGE_GATE_RULE}
 - Do not spend turns debating whether push is allowed.
 - Talk to the human with \`mr_comment\` (questions, summaries, asks). Do not stay silent when you need input.
 - Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
@@ -99,12 +129,18 @@ ${GLAB_MUTATION_RULE}
 `.trim();
 
 /**
- * Shared rules, swapping the glab-mutation ban for the steward carve-out.
- * The steward may read and reply on MRs but must never change status or merge.
+ * Shared rules, swapping the glab-mutation ban for the steward carve-out and
+ * the human-merge rule for the janitor's refactor lane.
  */
 export function sharedInstructionsForRole(role?: KitRole): string {
   if (role === "steward") {
     return SHARED_INSTRUCTIONS.replace(GLAB_MUTATION_RULE, STEWARD_GLAB_RULE);
+  }
+  if (role === "janitor") {
+    return SHARED_INSTRUCTIONS.replace(
+      MERGE_GATE_RULE,
+      JANITOR_MERGE_RULE,
+    );
   }
   return SHARED_INSTRUCTIONS;
 }

@@ -67,3 +67,12 @@ describe("guardian role model", () => {
     expect(KIT.protector).toBe("kit::protector");
   });
 });
+
+describe("janitor role model", () => {
+  it("is an agent role", () => {
+    expect(ALL_AGENT_ROLES).toContain("janitor");
+  });
+  it("defines the refactor marker label", () => {
+    expect(KIT.refactor).toBe("kit::refactor");
+  });
+});
