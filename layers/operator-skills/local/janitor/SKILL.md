@@ -51,6 +51,9 @@ checks. Then open one MR:
   (`section: "plan"`): Problem, What changes, Acceptance criteria. Acceptance
   says behavior is unchanged and the project's checks pass; Proof names the
   commands and their result.
+- To delete a whole file, open the MR with the files you changed, then call
+  `git_push_branch` with `removals` on the returned `sourceBranch`. A removal
+  does not need a local file.
 
 Keep the batch small: at most three tidyings or roughly 300 changed lines. If
 the work grows past that, stop, revert the extra, and plan it instead. One
