@@ -5,6 +5,7 @@ import {
   agentInstructions,
   janitorInitialDataSchema,
   mountAgentRuntime,
+  resolveJanitorMode,
   type JanitorInitialData,
 } from "@slopkit/agency/runtime";
 import codeReview from "../skills/code-review/SKILL.md";
@@ -50,7 +51,7 @@ export function Janitor(options?: { model?: string }) {
   useLayerSkill("write-tech-pr-comment");
   useLayerSkill("write-tech-commit-message");
   useLayerSkill("security-and-hardening");
-  const mode = input.mode ?? (session.mrIid > 0 ? "mr" : "survey");
+  const mode = resolveJanitorMode(input, session.mrIid);
   const blurb = mode === "mention"
     ? mentionBlurb(input)
     : mode === "mr"

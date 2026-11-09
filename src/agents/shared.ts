@@ -84,7 +84,7 @@ export const janitorInitialDataSchema = v.object({
   mrIid: v.optional(v.number()),
   commitSha: v.optional(v.string()),
   date: v.optional(v.string()),
-  mode: v.optional(v.picklist(["survey", "mention", "mr"])),
+  mode: v.optional(v.picklist(["survey", "mention", "mr", "agent"])),
   /** Optional path or area a manual run was pointed at. */
   focus: v.optional(v.string()),
   noteBody: v.optional(v.string()),
@@ -95,6 +95,25 @@ export const janitorInitialDataSchema = v.object({
 export type JanitorInitialData = v.InferOutput<
   typeof janitorInitialDataSchema
 >;
+
+/**
+ * The relay sends the generic `agent` mode for both label wakes and mentions,
+ * so the trigger shape decides: a note body or author means a human mentioned
+ * the role; otherwise an MR wake is the state lane. Explicit survey/mr modes
+ * win.
+ */
+export function resolveJanitorMode(
+  input: Pick<JanitorInitialData, "mode" | "noteBody" | "author">,
+  mrIid: number,
+): "survey" | "mention" | "mr" {
+  if (input.mode === "survey") return "survey";
+  if (input.mode === "mr") return "mr";
+  if (input.mode === "mention") return "mention";
+  if (mrIid > 0) {
+    return input.noteBody || input.author ? "mention" : "mr";
+  }
+  return "survey";
+}
 
 const GLAB_MUTATION_RULE =
   "- Do not run unrestricted `glab` / GitLab CLI for mutations. Use mounted tools only (especially `mr_set_status` and, when merging, `mr_merge`).";

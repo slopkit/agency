@@ -4,6 +4,7 @@ import {
   agentInstructions,
   guardianInitialDataSchema,
   janitorInitialDataSchema,
+  resolveJanitorMode,
   stewardInitialDataSchema,
   toolContextFromEnv,
 } from "./shared.ts";
@@ -62,6 +63,36 @@ describe("janitorInitialDataSchema", () => {
     });
     expect(p.mrIid).toBe(9);
     expect(p.noteBody).toContain("clean up");
+  });
+  it("accepts the relay's generic agent mode", () => {
+    const p = v.parse(janitorInitialDataSchema, {
+      projectId: "12",
+      role: "janitor",
+      mrIid: 9,
+      mode: "agent",
+    });
+    expect(p.mode).toBe("agent");
+  });
+});
+
+describe("resolveJanitorMode", () => {
+  it("honours explicit survey and mr modes", () => {
+    expect(resolveJanitorMode({ mode: "survey" }, 0)).toBe("survey");
+    expect(resolveJanitorMode({ mode: "survey" }, 9)).toBe("survey");
+    expect(resolveJanitorMode({ mode: "mr" }, 9)).toBe("mr");
+  });
+  it("reads a relay mention from the note body or author", () => {
+    expect(resolveJanitorMode({ mode: "agent", noteBody: "x" }, 9)).toBe(
+      "mention",
+    );
+    expect(resolveJanitorMode({ mode: "agent", author: "alice" }, 9)).toBe(
+      "mention",
+    );
+    expect(resolveJanitorMode({ mode: "mention" }, 9)).toBe("mention");
+  });
+  it("reads a label wake as the state lane and no MR as a survey", () => {
+    expect(resolveJanitorMode({ mode: "agent" }, 9)).toBe("mr");
+    expect(resolveJanitorMode({}, 0)).toBe("survey");
   });
 });
 
