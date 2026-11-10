@@ -1,0 +1,364 @@
+2026-11-10T08:57:51.510535Z 00O [0KRunning with gitlab-runner 19.2.1 (v19.2.1)[0;m
+2026-11-10T08:57:51.510557Z 00O [0K  on nix_agentix_58aa04d4c2de iTUGr7Ir_, system ID: s_24568213bb03[0;m
+2026-11-10T08:57:51.510611Z 00O section_start:1794301071:prepare_executor[0K
+2026-11-10T08:57:51.510618Z 00O+[0K[36;1mPreparing the "shell" executor[0;m[0;m
+2026-11-10T08:57:51.510786Z 00O [0KUsing Shell (bash) executor...[0;m
+2026-11-10T08:57:51.510791Z 00O section_end:1794301071:prepare_executor[0K
+2026-11-10T08:57:51.510996Z 00O+section_start:1794301071:prepare_script[0K
+2026-11-10T08:57:51.511003Z 00O+[0K[36;1mPreparing environment[0;m[0;m
+2026-11-10T08:57:51.518675Z 01O Running on agentix...
+2026-11-10T08:57:51.524295Z 01O ]0;
+2026-11-10T08:57:51.524716Z 00O section_end:1794301071:prepare_script[0K
+2026-11-10T08:57:51.525859Z 00O+section_start:1794301071:get_sources[0K
+2026-11-10T08:57:51.525873Z 00O+[0K[36;1mGetting source from Git repository[0;m[0;m
+2026-11-10T08:57:51.635768Z 01O [32;1mGitaly correlation ID: 01M72AV1RYHS3GMZ5B5X62PYB6[0;m
+2026-11-10T08:57:51.694222Z 01O [32;1mFetching changes with git depth set to 20...[0;m
+2026-11-10T08:57:51.703886Z 01O Reinitialized existing Git repository in /home/gitlab-runner/builds/iTUGr7Ir_/1/slopkit/agency/.git/
+2026-11-10T08:57:53.375783Z 01O [32;1mChecking out 6d51e2de as detached HEAD (ref is refs/merge-requests/170/head)...[0;m
+2026-11-10T08:57:53.432878Z 01O [32;1mSkipping Git submodules setup[0;m
+2026-11-10T08:57:53.434198Z 01O ]0;
+2026-11-10T08:57:53.434296Z 00O section_end:1794301073:get_sources[0K
+2026-11-10T08:57:53.436605Z 00O+section_start:1794301073:step_script[0K
+2026-11-10T08:57:53.436626Z 00O+[0K[36;1mExecuting "step_script" stage of the job script[0;m[0;m
+2026-11-10T08:57:53.482850Z 01O [32;1m$ if ! command -v node >/dev/null 2>&1; then # collapsed multi-line command[0;m
+2026-11-10T08:57:53.483204Z 01O Loading Node 26 from flake-locked nixpkgs (agentix shell executor)
+2026-11-10T08:57:53.655797Z 01E warning: unknown setting 'extra-deprecated-features'
+2026-11-10T08:57:54.859292Z 01O [32;1m$ node -v[0;m
+2026-11-10T08:57:54.877244Z 01O v26.8.1
+2026-11-10T08:57:54.878828Z 01O [32;1m$ npm -v[0;m
+2026-11-10T08:57:55.138714Z 01O 11.19.0
+2026-11-10T08:57:55.150623Z 01O [32;1m$ source scripts/kit-preview-webhook.sh[0;m
+2026-11-10T08:57:55.151890Z 01O KIT_WEBHOOK_URL=https://kit-relay-rev-refactor-daily-session-dispatch.slopkit.dev/hooks/gitlab
+2026-11-10T08:57:55.164557Z 01O waiting for relay at https://kit-relay-rev-refactor-daily-session-dispatch.slopkit.dev (commit 6d51e2de7395f58b99b1d782ea206be3cd80255c)
+2026-11-10T08:57:55.430232Z 01O relay ready: ok 6d51e2de7395f58b99b1d782ea206be3cd80255c
+2026-11-10T08:57:55.430857Z 01O [32;1m$ npm ci[0;m
+2026-11-10T08:58:03.283792Z 01E npm warn deprecated node-domexception@1.0.0: Use your platform's native DOMException instead
+2026-11-10T08:58:27.140805Z 01O 
+2026-11-10T08:58:27.140815Z 01O added 361 packages, and audited 362 packages in 32s
+2026-11-10T08:58:27.141324Z 01O 
+2026-11-10T08:58:27.141706Z 01O 76 packages are looking for funding
+2026-11-10T08:58:27.145790Z 01O   run `npm fund` for details
+2026-11-10T08:58:27.400758Z 01O 
+2026-11-10T08:58:27.400766Z 01O 21 vulnerabilities (5 moderate, 13 high, 3 critical)
+2026-11-10T08:58:27.400768Z 01O 
+2026-11-10T08:58:27.400769Z 01O To address issues that do not require attention, run:
+2026-11-10T08:58:27.400770Z 01O   npm audit fix
+2026-11-10T08:58:27.400771Z 01O 
+2026-11-10T08:58:27.400772Z 01O To address all issues (including breaking changes), run:
+2026-11-10T08:58:27.400773Z 01O   npm audit fix --force
+2026-11-10T08:58:27.400774Z 01O 
+2026-11-10T08:58:27.400775Z 01O Run `npm audit` for details.
+2026-11-10T08:58:27.405172Z 01E npm warn install-scripts 4 packages have install scripts not yet covered by allowScripts:
+2026-11-10T08:58:27.405182Z 01E npm warn install-scripts   @google/genai@1.52.0 (preinstall: echo 'preinstall: no-op')
+2026-11-10T08:58:27.405184Z 01E npm warn install-scripts   core-js-pure@3.50.0 (postinstall: node -e "try{require('./postinstall')}catch(e){}")
+2026-11-10T08:58:27.405185Z 01E npm warn install-scripts   esbuild@0.28.2 (postinstall: node install.js)
+2026-11-10T08:58:27.405187Z 01E npm warn install-scripts   protobufjs@7.6.6 (postinstall: node scripts/postinstall)
+2026-11-10T08:58:27.405189Z 01E npm warn install-scripts
+2026-11-10T08:58:27.405190Z 01E npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+2026-11-10T08:58:27.548291Z 01O [32;1m$ chmod +x scripts/install-latest-runtime-client.sh[0;m
+2026-11-10T08:58:27.557880Z 01O [32;1m$ scripts/install-latest-runtime-client.sh[0;m
+2026-11-10T08:58:27.625065Z 01O install @slopkit/runtime-client@latest
+2026-11-10T08:58:37.282014Z 01O 
+2026-11-10T08:58:37.282022Z 01O changed 1 package, and audited 362 packages in 9s
+2026-11-10T08:58:37.296756Z 01O 
+2026-11-10T08:58:37.296765Z 01O 76 packages are looking for funding
+2026-11-10T08:58:37.296767Z 01O   run `npm fund` for details
+2026-11-10T08:58:37.665581Z 01O 
+2026-11-10T08:58:37.665591Z 01O 21 vulnerabilities (5 moderate, 13 high, 3 critical)
+2026-11-10T08:58:37.665593Z 01O 
+2026-11-10T08:58:37.665594Z 01O To address issues that do not require attention, run:
+2026-11-10T08:58:37.665596Z 01O   npm audit fix
+2026-11-10T08:58:37.665597Z 01O 
+2026-11-10T08:58:37.665598Z 01O To address all issues (including breaking changes), run:
+2026-11-10T08:58:37.665600Z 01O   npm audit fix --force
+2026-11-10T08:58:37.665601Z 01O 
+2026-11-10T08:58:37.665602Z 01O Run `npm audit` for details.
+2026-11-10T08:58:37.669784Z 01E npm warn install-scripts 4 packages have install scripts not yet covered by allowScripts:
+2026-11-10T08:58:37.669795Z 01E npm warn install-scripts   @google/genai@1.52.0 (preinstall: echo 'preinstall: no-op')
+2026-11-10T08:58:37.669797Z 01E npm warn install-scripts   core-js-pure@3.50.0 (postinstall: node -e "try{require('./postinstall')}catch(e){}")
+2026-11-10T08:58:37.669799Z 01E npm warn install-scripts   esbuild@0.28.2 (postinstall: node install.js)
+2026-11-10T08:58:37.669800Z 01E npm warn install-scripts   protobufjs@7.6.6 (postinstall: node scripts/postinstall)
+2026-11-10T08:58:37.669855Z 01E npm warn install-scripts
+2026-11-10T08:58:37.669856Z 01E npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+2026-11-10T08:58:40.625499Z 01O @slopkit/agency@0.1.0 /home/gitlab-runner/builds/iTUGr7Ir_/1/slopkit/agency
+2026-11-10T08:58:40.625508Z 01O └── @slopkit/runtime-client@0.4.201
+2026-11-10T08:58:40.625511Z 01O 
+2026-11-10T08:58:40.704155Z 01O [32;1m$ if [ -z "$GITLAB_GROUP_ACCESS_TOKEN" ]; then # collapsed multi-line command[0;m
+2026-11-10T08:58:40.704300Z 01O [32;1m$ if [ -z "${KIT_WEBHOOK_URL:-}" ]; then # collapsed multi-line command[0;m
+2026-11-10T08:58:40.706743Z 01O KIT_WEBHOOK_URL=https://kit-relay-rev-refactor-daily-session-dispatch.slopkit.dev/hooks/gitlab
+2026-11-10T08:58:40.778114Z 01O waiting for relay at https://kit-relay-rev-refactor-daily-session-dispatch.slopkit.dev (commit 6d51e2de7395f58b99b1d782ea206be3cd80255c)
+2026-11-10T08:58:41.045941Z 01O relay ready: ok 6d51e2de7395f58b99b1d782ea206be3cd80255c
+2026-11-10T08:58:41.047013Z 01O [32;1m$ node --experimental-strip-types tests/workflow.integration.ts[0;m
+2026-11-10T08:58:42.755588Z 01O ============================================================
+2026-11-10T08:58:42.757441Z 01O SlopKit agency workflow integration: test-mwagk717-grkldl
+2026-11-10T08:58:42.758387Z 01O Host: gitlab.techtailors.net  Org: slopkit/dev-agency  Agency ref: 6d51e2de7395f58b99b1d782ea206be3cd80255c
+2026-11-10T08:58:42.758397Z 01O KIT_WEBHOOK_URL: https://kit-relay-rev-refactor-daily-session-dispatch.slopkit.dev/hooks/gitlab
+2026-11-10T08:58:42.758398Z 01O AGENT_WAIT_MS: 900000
+2026-11-10T08:58:42.758400Z 01O Cleanup: true
+2026-11-10T08:58:42.758401Z 01O ============================================================
+2026-11-10T08:58:44.651765Z 01O 
+2026-11-10T08:58:44.651774Z 01O [1] Creating project in dev-agency…
+2026-11-10T08:58:48.330165Z 01O ✓ Create GitLab project
+2026-11-10T08:58:48.330175Z 01O   slopkit/dev-agency/test-mwagk717-grkldl (#785)
+2026-11-10T08:58:48.330177Z 01O 
+2026-11-10T08:58:48.330178Z 01O [2] Setting CI variables on child…
+2026-11-10T08:58:50.244753Z 01O ✓ Set child CI variables
+2026-11-10T08:58:50.244764Z 01O ✓ Child KIT_WEBHOOK_URL points at preview/prod relay (https://kit-relay-rev-refactor-daily-session-dispatch.slopkit.dev/hooks/gitlab)
+2026-11-10T08:58:50.244766Z 01O 
+2026-11-10T08:58:50.244767Z 01O [2b] Registering relay webhook immediately…
+2026-11-10T08:58:52.994858Z 01O ✓ Register relay webhook on child (ensure-webhook: created id=445 url=https://kit-relay-rev-refactor-daily-session-dispatch.slopkit.dev/hooks/gitlab)
+2026-11-10T08:58:53.220569Z 01O ✓ Relay hook listens for push_events (url=https://kit-relay-rev-refactor-daily-session-dispatch.slopkit.dev/hooks/gitlab push_events=true)
+2026-11-10T08:58:53.220985Z 01O ✓ Relay hook listens for pipeline_events (url=https://kit-relay-rev-refactor-daily-session-dispatch.slopkit.dev/hooks/gitlab pipeline_events=true)
+2026-11-10T08:58:53.221738Z 01O 
+2026-11-10T08:58:53.221744Z 01O [2c] Ensuring kit-* members on child…
+2026-11-10T08:59:02.364784Z 01O ✗ Ensure kit-* members on child (ainer
+2026-11-10T08:59:02.364794Z 01O Error: add member kit-operator: 403 {"message":"403 Forbidden"}
+2026-11-10T08:59:02.364796Z 01O     at ensureProjectMember (file:///home/gitlab-runner/builds/iTUGr7Ir_/1/slopkit/agency/scripts/ensure-agent-members.ts:125:9)
+2026-11-10T08:59:02.364798Z 01O     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+2026-11-10T08:59:02.364800Z 01O     at async main (file:///home/gitlab-runner/builds/iTUGr7Ir_/1/slopkit/agency/scripts/ensure-agent-members.ts:142:5)
+2026-11-10T08:59:02.364801Z 01O )
+2026-11-10T08:59:02.364802Z 01O 
+2026-11-10T08:59:02.364803Z 01O [3] Scaffolding child from project-template…
+2026-11-10T08:59:02.486805Z 01O 
+2026-11-10T08:59:02.486813Z 01O [4] Pushing initial commit to main…
+2026-11-10T08:59:07.658751Z 01O ✓ Push scaffold to main
+2026-11-10T08:59:07.658760Z 01O 
+2026-11-10T08:59:07.658761Z 01O [5] fs→GitLab sync is the relay push webhook (no kit:sync-push job)…
+2026-11-10T08:59:16.636744Z 01O 
+2026-11-10T08:59:16.636753Z 01O [6] Creating kit::spec MR (scaffolder)…
+2026-11-10T08:59:20.286832Z 01O ✓ Create kit::spec MR
+2026-11-10T08:59:20.286842Z 01O   !1 https://gitlab.techtailors.net/slopkit/dev-agency/test-mwagk717-grkldl/-/merge_requests/1
+2026-11-10T08:59:20.286844Z 01O 
+2026-11-10T08:59:20.286845Z 01O [6b] Pushing SPEC.md with mr_iid to exercise webhook upsert…
+2026-11-10T08:59:26.191119Z 01O   waiting for push webhook upserted spec MR description… 1s
+2026-11-10T08:59:29.013208Z 01O   waiting for push webhook upserted spec MR description… 4s
+2026-11-10T08:59:31.934574Z 01O   waiting for push webhook upserted spec MR description… 6s
+2026-11-10T08:59:35.443032Z 01O   waiting for push webhook upserted spec MR description… 10s
+2026-11-10T08:59:38.251752Z 01O   waiting for push webhook upserted spec MR description… 13s
+2026-11-10T08:59:40.842944Z 01O   waiting for push webhook upserted spec MR description… 15s
+2026-11-10T08:59:43.990835Z 01O   waiting for push webhook upserted spec MR description… 18s
+2026-11-10T08:59:46.797352Z 01O   waiting for push webhook upserted spec MR description… 21s
+2026-11-10T08:59:50.040751Z 01O ✓ Push webhook upserted spec MR from .slopkit (kit-push-sync-1794301160286)
+2026-11-10T08:59:50.047817Z 01O   kicking label dispatch (spec MR is test-opened)…
+2026-11-10T08:59:56.768892Z 01O 
+2026-11-10T08:59:56.768901Z 01O [7] Waiting for kit-scaffolder on the draft spec…
+2026-11-10T08:59:58.615909Z 01O   no evidence source for agency-785-1-scaffolder; treating as worked
+2026-11-10T08:59:58.744751Z 01O   no evidence source for agency-785-1-scaffolder; treating as worked
+2026-11-10T08:59:58.744969Z 01O ✓ Rig session agency-785-1-scaffolder answered by-name
+2026-11-10T08:59:58.744975Z 01O ✓ Rig session agency-785-1-scaffolder has turns (no evidence source; treated as worked)
+2026-11-10T08:59:58.744977Z 01O ✓ kit-scaffolder worked on draft spec
+2026-11-10T08:59:58.744979Z 01O 
+2026-11-10T08:59:58.744980Z 01O [7c] Approving kit::spec plan → status::ready…
+2026-11-10T09:00:07.832755Z 01O ✓ Spec MR approved to status::ready (kit::spec,status::ready)
+2026-11-10T09:00:07.832766Z 01O 
+2026-11-10T09:00:07.832767Z 01O [7d] Merging spec MR…
+2026-11-10T09:00:15.610243Z 01O ✓ Spec MR merged
+2026-11-10T09:00:15.610253Z 01O 
+2026-11-10T09:00:15.610255Z 01O [8] Waiting for scaffolder to open a split MR…
+2026-11-10T09:00:15.909118Z 01O   waiting for scaffolder split MR… 0s
+2026-11-10T09:00:18.388303Z 01O   waiting for scaffolder split MR… 3s
+2026-11-10T09:00:20.761396Z 01O   waiting for scaffolder split MR… 5s
+2026-11-10T09:00:23.329177Z 01O   waiting for scaffolder split MR… 8s
+2026-11-10T09:00:25.730392Z 01O   waiting for scaffolder split MR… 10s
+2026-11-10T09:00:28.006825Z 01O   waiting for scaffolder split MR… 12s
+2026-11-10T09:00:30.223182Z 01O   waiting for scaffolder split MR… 15s
+2026-11-10T09:00:32.478801Z 01O   waiting for scaffolder split MR… 17s
+2026-11-10T09:00:34.708731Z 01O   waiting for scaffolder split MR… 19s
+2026-11-10T09:00:37.072751Z 01O   waiting for scaffolder split MR… 21s
+2026-11-10T09:00:39.517123Z 01O   waiting for scaffolder split MR… 24s
+2026-11-10T09:00:41.885006Z 01O   waiting for scaffolder split MR… 26s
+2026-11-10T09:00:44.213413Z 01O   waiting for scaffolder split MR… 29s
+2026-11-10T09:00:46.595233Z 01O   waiting for scaffolder split MR… 31s
+2026-11-10T09:00:49.176747Z 01O   waiting for scaffolder split MR… 34s
+2026-11-10T09:00:51.426751Z 01O   waiting for scaffolder split MR… 36s
+2026-11-10T09:00:53.880295Z 01O   waiting for scaffolder split MR… 38s
+2026-11-10T09:00:56.436828Z 01O   waiting for scaffolder split MR… 41s
+2026-11-10T09:00:59.111325Z 01O   waiting for scaffolder split MR… 43s
+2026-11-10T09:01:01.953197Z 01O   waiting for scaffolder split MR… 46s
+2026-11-10T09:01:04.288979Z 01O   waiting for scaffolder split MR… 49s
+2026-11-10T09:01:06.644121Z 01O   waiting for scaffolder split MR… 51s
+2026-11-10T09:01:08.972391Z 01O   waiting for scaffolder split MR… 53s
+2026-11-10T09:01:11.376747Z 01O   waiting for scaffolder split MR… 56s
+2026-11-10T09:01:13.627145Z 01O   waiting for scaffolder split MR… 58s
+2026-11-10T09:01:16.167455Z 01O   waiting for scaffolder split MR… 61s
+2026-11-10T09:01:18.412767Z 01O   waiting for scaffolder split MR… 63s
+2026-11-10T09:01:20.660026Z 01O   waiting for scaffolder split MR… 65s
+2026-11-10T09:01:22.940520Z 01O   waiting for scaffolder split MR… 67s
+2026-11-10T09:01:25.391784Z 01O   waiting for scaffolder split MR… 70s
+2026-11-10T09:01:27.642489Z 01O   waiting for scaffolder split MR… 72s
+2026-11-10T09:01:30.048980Z 01O   waiting for scaffolder split MR… 74s
+2026-11-10T09:01:33.364758Z 01O ✓ Scaffolder opened kit::task or kit::epic (test did not create it) (!2 kit::task,status::draft)
+2026-11-10T09:01:33.364767Z 01O   !2 https://gitlab.techtailors.net/slopkit/dev-agency/test-mwagk717-grkldl/-/merge_requests/2 Draft: Add hello.txt at the repository root
+2026-11-10T09:01:33.364770Z 01O 
+2026-11-10T09:01:33.364771Z 01O [8b] Waiting for kit-planner on the draft task…
+2026-11-10T09:01:34.351710Z 01O   waiting for kit-planner on !2… 1s
+2026-11-10T09:01:36.803738Z 01O   waiting for kit-planner on !2… 3s
+2026-11-10T09:01:39.359757Z 01O   waiting for kit-planner on !2… 6s
+2026-11-10T09:01:41.974747Z 01O   waiting for kit-planner on !2… 9s
+2026-11-10T09:01:45.034410Z 01O   waiting for kit-planner on !2… 12s
+2026-11-10T09:01:47.597538Z 01O   waiting for kit-planner on !2… 14s
+2026-11-10T09:01:52.029393Z 01O   waiting for kit-planner on !2… 19s
+2026-11-10T09:01:55.873865Z 01O   waiting for kit-planner on !2… 23s
+2026-11-10T09:02:00.201532Z 01O   waiting for kit-planner on !2… 27s
+2026-11-10T09:02:03.524144Z 01O   waiting for kit-planner on !2… 30s
+2026-11-10T09:02:06.469729Z 01O   waiting for kit-planner on !2… 33s
+2026-11-10T09:02:10.179867Z 01O   waiting for kit-planner on !2… 37s
+2026-11-10T09:02:14.986755Z 01O   no evidence source for agency-785-2-planner; treating as worked
+2026-11-10T09:02:15.127712Z 01O   no evidence source for agency-785-2-planner; treating as worked
+2026-11-10T09:02:15.136297Z 01O ✓ Rig session agency-785-2-planner answered by-name
+2026-11-10T09:02:15.141125Z 01O ✓ Rig session agency-785-2-planner has turns (no evidence source; treated as worked)
+2026-11-10T09:02:15.141134Z 01O ✓ kit-planner worked on draft task
+2026-11-10T09:02:15.141136Z 01O 
+2026-11-10T09:02:15.141138Z 01O [8d] Approving kit::task plan → status::ready…
+2026-11-10T09:02:19.556271Z 01O ✓ Task MR approved to status::ready (kit::task,status::ready)
+2026-11-10T09:02:19.556280Z 01O 
+2026-11-10T09:02:19.556282Z 01O [9] Waiting for kit-developer → status::ready-for-review…
+2026-11-10T09:02:20.358753Z 01O   waiting for developer status::ready-for-review on !2… 1s
+2026-11-10T09:02:23.351727Z 01O   waiting for developer status::ready-for-review on !2… 4s
+2026-11-10T09:02:26.334271Z 01O   waiting for developer status::ready-for-review on !2… 7s
+2026-11-10T09:02:28.833884Z 01O   waiting for developer status::ready-for-review on !2… 9s
+2026-11-10T09:02:31.387752Z 01O   waiting for developer status::ready-for-review on !2… 12s
+2026-11-10T09:02:34.433748Z 01O   waiting for developer status::ready-for-review on !2… 15s
+2026-11-10T09:02:38.481669Z 01O   waiting for developer status::ready-for-review on !2… 19s
+2026-11-10T09:02:41.211741Z 01O   waiting for developer status::ready-for-review on !2… 22s
+2026-11-10T09:02:43.834047Z 01O   waiting for developer status::ready-for-review on !2… 24s
+2026-11-10T09:02:47.343024Z 01O   waiting for developer status::ready-for-review on !2… 28s
+2026-11-10T09:02:50.436746Z 01O   waiting for developer status::ready-for-review on !2… 31s
+2026-11-10T09:02:53.104667Z 01O   waiting for developer status::ready-for-review on !2… 34s
+2026-11-10T09:02:57.481309Z 01O   waiting for developer status::ready-for-review on !2… 38s
+2026-11-10T09:03:00.746748Z 01O   waiting for developer status::ready-for-review on !2… 41s
+2026-11-10T09:03:04.138752Z 01O   waiting for developer status::ready-for-review on !2… 45s
+2026-11-10T09:03:07.055518Z 01O   waiting for developer status::ready-for-review on !2… 48s
+2026-11-10T09:03:10.808103Z 01O   waiting for developer status::ready-for-review on !2… 51s
+2026-11-10T09:03:15.444567Z 01O   waiting for developer status::ready-for-review on !2… 56s
+2026-11-10T09:03:18.861750Z 01O   waiting for developer status::ready-for-review on !2… 59s
+2026-11-10T09:03:23.388632Z 01O   waiting for developer status::ready-for-review on !2… 64s
+2026-11-10T09:03:26.216537Z 01O   waiting for developer status::ready-for-review on !2… 67s
+2026-11-10T09:03:29.259613Z 01O   waiting for developer status::ready-for-review on !2… 70s
+2026-11-10T09:03:32.177548Z 01O   waiting for developer status::ready-for-review on !2… 73s
+2026-11-10T09:03:34.937472Z 01O   waiting for developer status::ready-for-review on !2… 75s
+2026-11-10T09:03:37.594014Z 01O   waiting for developer status::ready-for-review on !2… 78s
+2026-11-10T09:03:40.207114Z 01O   waiting for developer status::ready-for-review on !2… 81s
+2026-11-10T09:03:43.641798Z 01O   waiting for developer status::ready-for-review on !2… 84s
+2026-11-10T09:03:47.041994Z 01O   waiting for developer status::ready-for-review on !2… 87s
+2026-11-10T09:03:49.815752Z 01O   waiting for developer status::ready-for-review on !2… 90s
+2026-11-10T09:03:52.738957Z 01O ✓ kit-developer set status::ready-for-review (kit::task,status::ready-for-review)
+2026-11-10T09:03:52.895179Z 01O   no evidence source for agency-785-2-developer; treating as worked
+2026-11-10T09:03:52.897818Z 01O ✓ Rig session agency-785-2-developer answered by-name
+2026-11-10T09:03:52.899135Z 01O ✓ Rig session agency-785-2-developer has turns (no evidence source; treated as worked)
+2026-11-10T09:03:52.899145Z 01O 
+2026-11-10T09:03:52.899146Z 01O [10] Waiting for kit-reviewer…
+2026-11-10T09:03:53.417714Z 01O   waiting for reviewer resolution on !2… 1s
+2026-11-10T09:03:57.432238Z 01O   waiting for reviewer resolution on !2… 5s
+2026-11-10T09:04:00.328771Z 01O   waiting for reviewer resolution on !2… 7s
+2026-11-10T09:04:03.408197Z 01O   waiting for reviewer resolution on !2… 11s
+2026-11-10T09:04:05.852791Z 01O   waiting for reviewer resolution on !2… 13s
+2026-11-10T09:04:08.889073Z 01O   waiting for reviewer resolution on !2… 16s
+2026-11-10T09:04:12.191959Z 01O   waiting for reviewer resolution on !2… 19s
+2026-11-10T09:04:16.193456Z 01O   waiting for reviewer resolution on !2… 23s
+2026-11-10T09:04:19.092486Z 01O   waiting for reviewer resolution on !2… 26s
+2026-11-10T09:04:21.869771Z 01O   waiting for reviewer resolution on !2… 29s
+2026-11-10T09:04:26.598745Z 01O   waiting for reviewer resolution on !2… 34s
+2026-11-10T09:04:29.861350Z 01O   waiting for reviewer resolution on !2… 37s
+2026-11-10T09:04:33.306179Z 01O   waiting for reviewer resolution on !2… 40s
+2026-11-10T09:04:36.058136Z 01O   waiting for reviewer resolution on !2… 43s
+2026-11-10T09:04:38.800745Z 01O   waiting for reviewer resolution on !2… 46s
+2026-11-10T09:04:41.932022Z 01O   waiting for reviewer resolution on !2… 49s
+2026-11-10T09:04:45.539585Z 01O   waiting for reviewer resolution on !2… 53s
+2026-11-10T09:04:48.832241Z 01O   waiting for reviewer resolution on !2… 56s
+2026-11-10T09:04:52.058127Z 01O   waiting for reviewer resolution on !2… 59s
+2026-11-10T09:04:55.086013Z 01O   waiting for reviewer resolution on !2… 62s
+2026-11-10T09:04:57.766966Z 01O   waiting for reviewer resolution on !2… 65s
+2026-11-10T09:05:00.206650Z 01O   waiting for reviewer resolution on !2… 67s
+2026-11-10T09:05:03.267275Z 01O   waiting for reviewer resolution on !2… 70s
+2026-11-10T09:05:06.396244Z 01O   waiting for reviewer resolution on !2… 73s
+2026-11-10T09:05:09.380722Z 01O   waiting for reviewer resolution on !2… 76s
+2026-11-10T09:05:12.580634Z 01O   waiting for reviewer resolution on !2… 80s
+2026-11-10T09:05:15.397950Z 01O   waiting for reviewer resolution on !2… 83s
+2026-11-10T09:05:18.103554Z 01O   waiting for reviewer resolution on !2… 85s
+2026-11-10T09:05:21.301173Z 01O   waiting for reviewer resolution on !2… 88s
+2026-11-10T09:05:24.655720Z 01O   waiting for reviewer resolution on !2… 92s
+2026-11-10T09:05:29.988033Z 01O   waiting for reviewer resolution on !2… 97s
+2026-11-10T09:05:33.569521Z 01O ✓ kit-reviewer set approved or changes-requested (kit::task,status::approved)
+2026-11-10T09:05:33.861875Z 01O   no evidence source for agency-785-2-reviewer; treating as worked
+2026-11-10T09:05:33.862004Z 01O ✓ Rig session agency-785-2-reviewer answered by-name
+2026-11-10T09:05:33.862068Z 01O ✓ Rig session agency-785-2-reviewer has turns (no evidence source; treated as worked)
+2026-11-10T09:05:33.862131Z 01O 
+2026-11-10T09:05:33.862133Z 01O [11] Waiting for kit-tester…
+2026-11-10T09:05:35.151314Z 01O   waiting for tester resolution on !2… 1s
+2026-11-10T09:05:37.649281Z 01O   waiting for tester resolution on !2… 4s
+2026-11-10T09:05:40.721180Z 01O   waiting for tester resolution on !2… 7s
+2026-11-10T09:05:43.584830Z 01O   waiting for tester resolution on !2… 10s
+2026-11-10T09:05:46.315406Z 01O   waiting for tester resolution on !2… 12s
+2026-11-10T09:05:48.808543Z 01O   waiting for tester resolution on !2… 15s
+2026-11-10T09:05:51.652461Z 01O   waiting for tester resolution on !2… 18s
+2026-11-10T09:05:54.113486Z 01O   waiting for tester resolution on !2… 20s
+2026-11-10T09:05:56.754506Z 01O   waiting for tester resolution on !2… 23s
+2026-11-10T09:05:59.328377Z 01O   waiting for tester resolution on !2… 25s
+2026-11-10T09:06:01.697799Z 01O   waiting for tester resolution on !2… 28s
+2026-11-10T09:06:04.133250Z 01O   waiting for tester resolution on !2… 30s
+2026-11-10T09:06:07.086511Z 01O   waiting for tester resolution on !2… 33s
+2026-11-10T09:06:09.764138Z 01O   waiting for tester resolution on !2… 36s
+2026-11-10T09:06:12.152295Z 01O   waiting for tester resolution on !2… 38s
+2026-11-10T09:06:14.657260Z 01O   waiting for tester resolution on !2… 41s
+2026-11-10T09:06:17.730719Z 01O   waiting for tester resolution on !2… 44s
+2026-11-10T09:06:20.450168Z 01O   waiting for tester resolution on !2… 47s
+2026-11-10T09:06:23.503944Z 01O   waiting for tester resolution on !2… 50s
+2026-11-10T09:06:26.094327Z 01O   waiting for tester resolution on !2… 52s
+2026-11-10T09:06:28.629134Z 01O   waiting for tester resolution on !2… 55s
+2026-11-10T09:06:31.072725Z 01O   waiting for tester resolution on !2… 57s
+2026-11-10T09:06:33.761567Z 01O   waiting for tester resolution on !2… 60s
+2026-11-10T09:06:36.238914Z 01O   waiting for tester resolution on !2… 62s
+2026-11-10T09:06:39.088053Z 01O   waiting for tester resolution on !2… 65s
+2026-11-10T09:06:41.476651Z 01O   waiting for tester resolution on !2… 68s
+2026-11-10T09:06:44.348852Z 01O   waiting for tester resolution on !2… 70s
+2026-11-10T09:06:46.716322Z 01O   waiting for tester resolution on !2… 73s
+2026-11-10T09:06:49.376738Z 01O   waiting for tester resolution on !2… 76s
+2026-11-10T09:06:52.184353Z 01O   waiting for tester resolution on !2… 78s
+2026-11-10T09:06:54.957673Z 01O   waiting for tester resolution on !2… 81s
+2026-11-10T09:06:57.516113Z 01O   waiting for tester resolution on !2… 84s
+2026-11-10T09:07:00.028552Z 01O   waiting for tester resolution on !2… 86s
+2026-11-10T09:07:02.410189Z 01O   waiting for tester resolution on !2… 89s
+2026-11-10T09:07:05.033815Z 01O   waiting for tester resolution on !2… 91s
+2026-11-10T09:07:07.407610Z 01O   waiting for tester resolution on !2… 94s
+2026-11-10T09:07:10.129954Z 01O   waiting for tester resolution on !2… 96s
+2026-11-10T09:07:12.876147Z 01O   waiting for tester resolution on !2… 99s
+2026-11-10T09:07:16.280071Z 01O   waiting for tester resolution on !2… 102s
+2026-11-10T09:07:19.146776Z 01O   waiting for tester resolution on !2… 105s
+2026-11-10T09:07:21.771233Z 01O   waiting for tester resolution on !2… 108s
+2026-11-10T09:07:24.307758Z 01O   waiting for tester resolution on !2… 110s
+2026-11-10T09:07:26.705866Z 01O ✓ kit-tester set deploy-approved or changes-requested (kit::task,status::deploy-approved)
+2026-11-10T09:07:26.796118Z 01O   no evidence source for agency-785-2-tester; treating as worked
+2026-11-10T09:07:26.796127Z 01O ✓ Rig session agency-785-2-tester answered by-name
+2026-11-10T09:07:26.796130Z 01O ✓ Rig session agency-785-2-tester has turns (no evidence source; treated as worked)
+2026-11-10T09:07:27.643247Z 01O   not testable here: the instance answered 404 for /approval_rules and the project requires no approval — there is no rule to carry one
+2026-11-10T09:07:27.644725Z 01O ⊘ kit-developer merged after deploy-approved (route=skipped — the instance answered 404 for /approval_rules and the project requires no approval — there is no rule to carry one)
+2026-11-10T09:07:29.715731Z 01O   waiting for kit-developer's answer on !2 (after note 47102)… 1s
+2026-11-10T09:07:33.179807Z 01O   waiting for kit-developer's answer on !2 (after note 47102)… 4s
+2026-11-10T09:07:36.544765Z 01O   waiting for kit-developer's answer on !2 (after note 47102)… 8s
+2026-11-10T09:07:40.173862Z 01O   waiting for kit-developer's answer on !2 (after note 47102)… 11s
+2026-11-10T09:07:43.194063Z 01O   waiting for kit-developer's answer on !2 (after note 47102)… 14s
+2026-11-10T09:07:46.199982Z 01O ✓ developer answered not_human_approved (refusal wording: not_human_approved)
+2026-11-10T09:07:46.204762Z 01O 
+2026-11-10T09:07:46.204770Z 01O [13] Local sync:push collect smoke…
+2026-11-10T09:07:46.632298Z 01O ✓ Local sync:push CLI exits 0
+2026-11-10T09:07:46.632307Z 01O 
+2026-11-10T09:07:46.632308Z 01O [cleanup] Archiving project…
+2026-11-10T09:07:46.916785Z 01O ✓ Archive test project
+2026-11-10T09:07:46.962418Z 01O 
+2026-11-10T09:07:46.962426Z 01O ============================================================
+2026-11-10T09:07:46.962428Z 01O INTEGRATION RESULTS
+2026-11-10T09:07:46.962430Z 01O Total: 33 | Passed: 31 | Skipped: 1 | Failed: 1
+2026-11-10T09:07:46.962431Z 01O ============================================================
+2026-11-10T09:07:46.962433Z 01O ✗ Ensure kit-* members on child: ainer
+2026-11-10T09:07:46.962434Z 01O Error: add member kit-operator: 403 {"message":"403 Forbidden"}
+2026-11-10T09:07:46.962436Z 01O     at ensureProjectMember (file:///home/gitlab-runner/builds/iTUGr7Ir_/1/slopkit/agency/scripts/ensure-agent-members.ts:125:9)
+2026-11-10T09:07:46.962438Z 01O     at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+2026-11-10T09:07:46.962440Z 01O     at async main (file:///home/gitlab-runner/builds/iTUGr7Ir_/1/slopkit/agency/scripts/ensure-agent-members.ts:142:5)
+2026-11-10T09:07:46.962441Z 01O 
+2026-11-10T09:07:47.032795Z 00O section_end:1794301667:step_script[0K
+2026-11-10T09:07:47.035862Z 00O+section_start:1794301667:cleanup_file_variables[0K
+2026-11-10T09:07:47.035880Z 00O+[0K[36;1mCleaning up project directory and file based variables[0;m[0;m
+2026-11-10T09:07:47.246621Z 01O ]0;
+2026-11-10T09:07:47.246812Z 00O section_end:1794301667:cleanup_file_variables[0K
+2026-11-10T09:07:47.247814Z 00O [31;1mERROR: Job failed: exit status 1[0;m
