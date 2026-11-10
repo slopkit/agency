@@ -61,6 +61,7 @@ export type DailySessionDispatch = {
   context: Record<string, unknown>;
   repoUrl: string;
   defaultBranch: string;
+  /** Extra env merged into the session service (Rig create-env support). */
   env?: Record<string, string>;
   /** The wait between retries; a test injects a no-op (production: 10 s, 30 s). */
   retrySleep?: (ms: number) => Promise<void>;
