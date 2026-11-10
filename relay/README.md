@@ -1,7 +1,9 @@
 # SlopKit webhook acceptor
 
 GitLab webhooks hit this HTTP service. It creates or prompts named Rig
-sessions. Issue events still start a `kit:sync-webhook` pipeline.
+sessions. An issue event from a human or a `kit-*` role starts a
+`kit:sync-webhook` pipeline; one from an access-token bot starts nothing, so a
+job's own bookkeeping cannot start `main`.
 
 ```text
 GitLab webhook
