@@ -130,6 +130,12 @@ scope, group variable) because creating a user and avatar is an admin API, not t
 Owner grant. Until it exists the survey job fails with a named message and a relay-dispatched
 janitor session has no GitLab credential.
 
+**A job cannot hand itself a token through `variables:`.** Group variables outrank a job's
+`variables:` block, and the group already defines `GITLAB_TOKEN` (the non-admin bot), so
+`GITLAB_TOKEN: $SOMETHING_STRONGER` silently ran as the bot: that is the 403 on every
+`kit:ensure-identities` run and the `deleted=0 failed=241` cleanup night. Read your own variable
+name (`KIT_ADMIN_TOKEN`) or assign `GITLAB_TOKEN` inside `script:`, as `cleanup-projects` does.
+
 Dispatch comes from MR **kit/status** labels, optional `@kit-*` mentions, and the previous note's
 agent when that differs. No `next::` labels.
 

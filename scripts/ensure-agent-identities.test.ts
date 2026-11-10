@@ -3,6 +3,7 @@ import type { AgentIdentity } from "../src/agents/identities.ts";
 import {
   accessForRole,
   ensurePat,
+  pickToken,
   setApiFetch,
 } from "./ensure-agent-identities.ts";
 
@@ -21,6 +22,25 @@ describe("accessForRole", () => {
   });
   it("leaves guardian on the maintainer default", () => {
     expect(accessForRole("guardian")).toEqual({ group: 40, projects: {} });
+  });
+});
+
+describe("pickToken", () => {
+  it("prefers KIT_ADMIN_TOKEN over the group GITLAB_TOKEN", () => {
+    expect(
+      pickToken({ KIT_ADMIN_TOKEN: "admin", GITLAB_TOKEN: "group-bot" }),
+    ).toEqual({ token: "admin", source: "KIT_ADMIN_TOKEN" });
+  });
+
+  it("falls back to GITLAB_TOKEN, then the group access token", () => {
+    expect(pickToken({ GITLAB_TOKEN: "group-bot" }).source).toBe("GITLAB_TOKEN");
+    expect(pickToken({ GITLAB_GROUP_ACCESS_TOKEN: "bot" }).source).toBe(
+      "GITLAB_GROUP_ACCESS_TOKEN",
+    );
+  });
+
+  it("names KIT_ADMIN_TOKEN when nothing supplied a token", () => {
+    expect(pickToken({})).toEqual({ token: "", source: "KIT_ADMIN_TOKEN" });
   });
 });
 
@@ -63,8 +83,35 @@ describe("ensurePat fails closed", () => {
     }) as unknown as typeof fetch);
 
     await expect(ensurePat(7, identity)).rejects.toThrow(
-      /get var KIT_TOKEN_SCAFFOLDER: 403 .*GITLAB_TOKEN/,
+      /get var KIT_TOKEN_SCAFFOLDER: 403 \(token: [A-Z_]+; needs Owner or Maintainer/,
     );
     expect(posts).toEqual([]);
+  });
+
+  it("mints the PAT for an identity this run just created", async () => {
+    const calls: string[] = [];
+    setApiFetch((async (url: string, init?: RequestInit) => {
+      const path = String(url).replace(/^.*\/api\/v4/, "");
+      calls.push(`${init?.method ?? "GET"} ${path}`);
+      if (init?.method === "GET") return new Response("{}", { status: 404 });
+      if (path.includes("/personal_access_tokens")) {
+        return new Response(JSON.stringify({ token: "glpat-new" }), {
+          status: 201,
+        });
+      }
+      return new Response("{}", { status: 201 });
+    }) as unknown as typeof fetch);
+
+    // A fresh identity has no token by definition, so setting one is not a
+    // rotation and must not need --rotate — that is how a role rollout
+    // (`kit-janitor`) publishes its KIT_TOKEN_*.
+    await ensurePat(7, identity, true);
+
+    expect(calls).toEqual([
+      "GET /groups/slopkit/variables/KIT_TOKEN_SCAFFOLDER",
+      "POST /users/7/personal_access_tokens",
+      "GET /groups/slopkit/variables/KIT_TOKEN_SCAFFOLDER",
+      "POST /groups/slopkit/variables",
+    ]);
   });
 });
