@@ -6,8 +6,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- Fixed the relay starting a full default-branch pipeline whenever a group or project access token wrote to an issue, which made `main` read red every morning beside the maintenance schedule.
-- Fixed the relay's silent-wake note being posted while the agent was still working: activity now counts tool calls as well as assistant text, and the session status is read before a wake is called silent.
-- Fixed a wake that is genuinely silent being reported after one attempt; it is re-sent once, and the note names both attempts.
+- A group or project access token writing to an issue no longer starts a full
+  default-branch pipeline, so nightly bookkeeping stops turning `main` red
+  beside the maintenance schedule.
+- The relay no longer posts a silent-wake note while the agent is still working:
+  activity counts tool calls as well as assistant text, and the session status
+  is read before a wake is called silent.
+- A wake that is genuinely silent is re-sent once instead of being reported
+  after a single attempt, and the note names both attempts.
 
 [Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/commits/main

@@ -1,9 +1,11 @@
 # SlopKit webhook acceptor
 
 GitLab webhooks hit this HTTP service. It creates or prompts named Rig
-sessions. An issue event from a human or a `kit-*` role starts a
+sessions. An issue change from a human or a `kit-*` role starts a
 `kit:sync-webhook` pipeline; one from an access-token bot starts nothing, so a
-job's own bookkeeping cannot start `main`.
+job's own bookkeeping cannot start `main`. Issue notes follow the note rule
+below: a human's note starts a sync, and a bot's or a `kit-*` role's note does
+not.
 
 ```text
 GitLab webhook
@@ -24,8 +26,10 @@ note’s agent when that differs from state.
 
 | Event | Acceptor action |
 |--------|-----------------|
-| Issues / issue notes written by a human or a `kit-*` role | Project pipeline for `kit:sync-webhook` |
+| Issues written by a human or a `kit-*` role | Project pipeline for `kit:sync-webhook` |
+| Issue notes written by a human | Project pipeline for `kit:sync-webhook` |
 | Issues written by an access-token bot (`group_<n>_bot_…` / `project_<n>_bot…`) | Nothing: no pipeline, so nightly bookkeeping cannot start `main` |
+| Issue notes written by a bot or a `kit-*` role | Nothing: no pipeline, so `mr_comment` cannot loop |
 | MR notes / kit/status changes | Preflight, then create or prompt the role session |
 | MR opened by a human with a `kit::*` kind | Add `status::draft` if absent (that write dispatches), else wake the state role |
 | MR approved / unapproved by a human | Mirror into `human::approved`; wake the developer when the MR is already deploy-approved |
