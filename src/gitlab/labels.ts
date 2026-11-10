@@ -74,7 +74,11 @@ export const LABEL_CATALOG: readonly LabelDefinition[] = [
   { name: STATUS.approved, color: "#2EBE4E", description: "Approved" },
   { name: STATUS.testing, color: "#00BBDD", description: "Being tested" },
   { name: STATUS.deployApproved, color: "#0E8A16", description: "Deploy approved" },
-  { name: STATUS.blocked, color: "#B60205", description: "Blocked — an agent asked a human to decide" },
+  {
+    name: STATUS.blocked,
+    color: "#B60205",
+    description: "Blocked — a person stopped this line; no agent can enter or leave it",
+  },
 ];
 
 export type AgentRole =

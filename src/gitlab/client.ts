@@ -766,21 +766,6 @@ export class GitLabClient {
     ) as GitLabMr;
   }
 
-  /**
-   * Approve the MR.
-   *
-   * Console only: the caller holds the signed-in person's token. Approvals are
-   * a GitLab record of a person reading the change; they do not gate a merge,
-   * and no agent tool exposes this.
-   */
-  async approveMergeRequest(mrIid: number): Promise<void> {
-    await this.request("POST", `/merge_requests/${mrIid}/approve`, {
-      body: {},
-      parse: "none",
-      error: `approve !${mrIid}`,
-    });
-  }
-
   async listProjectHooks(): Promise<Array<{ id: number; url: string }>> {
     return await this.request<Array<{ id: number; url: string }>>(
       "GET",

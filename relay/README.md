@@ -230,11 +230,11 @@ A review app therefore needs its own callback line on the GitLab application
 (`https://kit-relay-rev-<branch-slug>.slopkit.dev/auth/callback`); GitLab accepts several redirect
 URIs, one per line. That is the one manual step a preview costs.
 
-**Inbox.** The needs-you band is a pure classifier over `status::*` labels plus runtime session
-state: `status::blocked`, `kit::docs` at ready-for-review, unmerged `status::deploy-approved`, and
-in-progress with no live turn — the four cases no agent resolves on its own. Rounds come from label
-events, capped at 12 lookups per request; a round it could not read renders as no pips rather than a
-guess.
+**Inbox.** The needs-you band is a pure classifier over `status::*` labels, `human::question`, and
+runtime session state: an open question, `status::blocked`, `kit::docs` at ready-for-review,
+unmerged `status::deploy-approved`, and in-progress with no live turn — the cases no agent resolves
+on its own. Rounds come from label events, capped at 12 lookups per request; a round it could not
+read renders as no pips rather than a guess.
 
 **Task screen.** `GET /api/task?projectId=<id>&iid=<n>` returns the MR with its conversation, read
 with the person's bearer token. GitLab activity notes render as quiet system lines; agent notes carry
