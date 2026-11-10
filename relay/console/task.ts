@@ -11,7 +11,7 @@ import type { LabelEvent } from "../../src/gitlab/mr-history.ts";
 import { countReviewTestRounds, MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
 import { kindOf, statusLabel, statusTone, type ConsoleSessionRef } from "./inbox.ts";
 import type { TreeMr } from "./tree.ts";
-import { HUMAN, parseMrStatus } from "../../src/gitlab/labels.ts";
+import { HUMAN } from "../../src/gitlab/labels.ts";
 
 export type ConversationEntry = {
   id: number;
@@ -120,4 +120,3 @@ export function buildTask(input: {
   };
 }
 
-export { parseMrStatus };

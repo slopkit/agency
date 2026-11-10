@@ -5,7 +5,7 @@
  * what to say about it, and what the one next action is. Every rule here is a
  * statement about the agency state machine, not about GitLab.
  */
-import { KIT, STATUS, parseMrStatus } from "../../src/gitlab/labels.ts";
+import { KIT, STATUS } from "../../src/gitlab/labels.ts";
 import { MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
 import { ROUND_STATUSES } from "../../src/gitlab/status-machine.ts";
 
@@ -246,4 +246,3 @@ export function statusLabel(status: string): string {
   return status ? status.replace(/^status::/, "") : "no status";
 }
 
-export { parseMrStatus };
