@@ -21,7 +21,7 @@ import { Pool } from "pg";
 
 import { flueConversationId } from "../agent-ci/conversation-id.ts";
 import {
-  countTextDeltas,
+  streamEntriesSince,
   streamPathForConversation,
   type QueryFn,
 } from "../tools/core/session-transcripts.ts";
@@ -114,9 +114,11 @@ function pooledQuery(dsn: string): { query: QueryFn; end: () => Promise<void> } 
  * Ask the runtime whether the session exists, then read its durable stream for
  * at least one assistant turn.
  *
- * The turn count is the relay's silent-wake reader (`countTextDeltas` over
+ * The turn count is the relay's silent-wake reader (`streamEntriesSince` over
  * `flue_conversation_stream_batches`), not a second SQL query: one query means
- * the relay and this probe cannot disagree about what a turn is. It needs the
+ * the relay and this probe cannot disagree about what a turn is. It counts both
+ * entry types a turn produces — assistant text and tool outcomes — so a session
+ * that only ran tools is still evidence of work. It needs the
  * Flue conversation id, which the relay derives from the MR (global id) and the
  * role; the caller passes the same `mrId`.
  *
@@ -164,7 +166,7 @@ export async function probeSessionTurns(
       opts.agent,
       flueConversationId({ mrId: opts.mrId, role: opts.role }),
     );
-    const turns = await countTextDeltas(query, path, "1970-01-01T00:00:00Z");
+    const turns = await streamEntriesSince(query, path, "1970-01-01T00:00:00Z");
     if (turns === null) {
       log(`no evidence source for ${opts.name}; treating as worked`);
       return { session: "turns", noEvidence: true };

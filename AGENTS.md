@@ -155,11 +155,15 @@ holds that rule, and the steward's `session_transcripts` digest reports the same
 a relay turn's input entry `entry_dispatch_…` and a UI turn's `entry_direct_…`). The live-subscription
 half (a wake the viewer never triggered needs a refresh) lives in `slopkit/rig`, not here.
 
-**A silent wake is not silence.** A reply-expecting wake that fails to dispatch, whose session never
-becomes ready, *or* that the runtime accepted but left without an `assistant_text_delta` within the
-silent-wake window (120s; the relay reads the conversation's durable stream via `FLUE_DATABASE_URL`)
-leaves exactly one MR note naming the role and the reason. A detector read failure stands down rather
-than posting — only a stream that exists and stayed empty counts as silent.
+**A silent wake is not silence.** A reply-expecting wake that fails to dispatch, or whose session never
+becomes ready, leaves exactly one MR note naming the role and the reason. A wake the runtime accepted
+is watched on the conversation's durable stream (`FLUE_DATABASE_URL`) for the silent-wake window
+(120s), where activity is an `assistant_text_delta` **or** a `tool_outcome`; an empty window is then
+checked against the session, and a `running`/`creating` session means the work is alive, so nothing is
+reported and nothing is re-sent. Only when the session is also not working does the relay re-dispatch
+the wake once, with the same prompt, session, conversation id and note key, and the MR is told only if
+that second attempt is silent too. A detector read failure — stream or status — stands down rather
+than posting.
 
 **Staged split on merge:** `kit::spec` merge → scaffolder `split` (epics, or one task if tiny).
 `kit::epic` merge → scaffolder `epic-split` (tasks for that epic). Then planners/developers on the

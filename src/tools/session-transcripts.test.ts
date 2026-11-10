@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createSessionTranscriptsTool } from "./session-transcripts.ts";
 import {
   collectTranscriptSummary,
-  countTextDeltas,
+  streamEntriesSince,
   streamPathForConversation,
 } from "./core/session-transcripts.ts";
 
@@ -12,20 +12,20 @@ const runOpts = {
   toolCallId: "t1",
 };
 
-describe("countTextDeltas / streamPathForConversation", () => {
+describe("streamEntriesSince / streamPathForConversation", () => {
   it("builds the stream path Flue writes for a conversation", () => {
     expect(streamPathForConversation("developer", "kit-mr-1001-developer")).toBe(
       "agents/developer/kit-mr-1001-developer",
     );
   });
 
-  it("counts the deltas the join returns", async () => {
+  it("counts the entries the join returns", async () => {
     const seen: Array<{ sql: string; params: unknown[] }> = [];
     const query = async (sql: string, params: unknown[]) => {
       seen.push({ sql, params });
-      return { rows: [{ deltas: "3" }] };
+      return { rows: [{ entries: "3" }] };
     };
-    const count = await countTextDeltas(
+    const count = await streamEntriesSince(
       query as never,
       "agents/developer/kit-mr-1001-developer",
       "2026-10-15T07:00:00.000Z",
@@ -42,10 +42,24 @@ describe("countTextDeltas / streamPathForConversation", () => {
     expect(seen[0]?.sql).toContain("~ '^\\d{4}-\\d{2}-\\d{2}T'");
   });
 
-  it("reads a zero count as silence, not an error", async () => {
-    const query = async () => ({ rows: [{ deltas: 0 }] });
+  it("counts a tool outcome as activity, not only assistant text", async () => {
+    let sql = "";
+    const query = async (text: string) => {
+      sql = text;
+      return { rows: [{ entries: 1 }] };
+    };
     expect(
-      await countTextDeltas(query as never, "agents/tester/p", "2026-01-01T00:00:00Z"),
+      await streamEntriesSince(query as never, "agents/tester/p", "2026-01-01T00:00:00Z"),
+    ).toBe(1);
+    // A session whose first two minutes are tool calls writes no text; the
+    // verdict that only counted text called that silence while it was working.
+    expect(sql).toContain("'tool_outcome'");
+  });
+
+  it("reads a zero count as silence, not an error", async () => {
+    const query = async () => ({ rows: [{ entries: 0 }] });
+    expect(
+      await streamEntriesSince(query as never, "agents/tester/p", "2026-01-01T00:00:00Z"),
     ).toBe(0);
   });
 
@@ -54,7 +68,7 @@ describe("countTextDeltas / streamPathForConversation", () => {
       throw new Error("no such table");
     };
     expect(
-      await countTextDeltas(query as never, "agents/tester/p", "2026-01-01T00:00:00Z"),
+      await streamEntriesSince(query as never, "agents/tester/p", "2026-01-01T00:00:00Z"),
     ).toBeNull();
   });
 });

@@ -111,3 +111,18 @@ const LIVE_STATUSES: ReadonlySet<string> = new Set([
 export function isLiveStatus(status: string): boolean {
   return LIVE_STATUSES.has(status);
 }
+
+/**
+ * Statuses where a dispatched turn may still be producing work: live, minus
+ * `idle`.
+ *
+ * The distinction is the silent-wake detector's (`relay/dispatch.ts`). A
+ * session that goes `idle` after a dispatch ended its turn, so a stream with no
+ * entry is a silent wake rather than a slow one; `running` and `creating` mean
+ * the turn is in flight, and a long tool call legitimately writes nothing until
+ * it returns. Derived from `LIVE_STATUSES` instead of declared again so the two
+ * sets cannot drift.
+ */
+export function isWorkingStatus(status: string): boolean {
+  return status !== "idle" && isLiveStatus(status);
+}

@@ -357,8 +357,10 @@ These are the texts the relay hands a role as the turn that woke it.
 | Subscription hit | Project, object, status, URL, ref, and "decide whether to act; you may ignore it" | Operator |
 
 Separate from prompts: the relay posts a **silent-wake note** when a
-reply-expecting wake dispatches but produces no assistant text within 120
-seconds. That note names the role and the reason, and is not itself a prompt.
+reply-expecting wake produces no assistant text or tool outcome within 120
+seconds *and* its session is not running, after re-sending the wake once; a wake
+whose second attempt is silent too is the one the MR hears about. That note
+names the role, the reason and the retry, and is not itself a prompt.
 
 ## 6. Coverage matrix
 

@@ -141,7 +141,7 @@ export function formatExcerpt(
 }
 
 /**
- * Did the wake's conversation emit an assistant text delta after the dispatch?
+ * Did the wake's conversation produce a visible entry after the dispatch?
  *
  * The relay needs one boolean from the same join this module owns — "the
  * runtime was handed this wake and the conversation produced nothing visible" —
@@ -149,22 +149,30 @@ export function formatExcerpt(
  * conversation's stream path (`agents/<role>/<conversationId>`, the path Flue's
  * `agentStreamPath` writes) and the window starts at the wake's dispatch time.
  *
+ * Activity is the two entry types the steward's digest already treats as a
+ * turn's work (`assistant_text_delta`, `tool_outcome`). Counting text alone is
+ * what made the verdict wrong two times in three: a session whose first two
+ * minutes are tool calls writes no text, and a text-only window called that
+ * silence while the agent was working. A tool call writes its outcome when it
+ * returns, so nothing is visible mid-call — which is why the relay also reads
+ * the session status at the deadline rather than trusting this count alone.
+ *
  * There is no timestamp column on `flue_conversation_stream_batches`: every
  * canonical record carries its own ISO-8601 `timestamp` inside the `data`
  * array, which is what this reads. The cast is guarded per row, so one
  * malformed record cannot raise for the whole conversation (which the caller
  * would read as a detector failure and stand down on).
  *
- * Returns the number of matching deltas: 0 means the conversation stayed silent
- * for the window, so the caller posts the failure note. A stream the runtime
- * never created has no rows, which is the same answer for the caller's purpose.
+ * Returns the number of matching entries: 0 means the conversation stayed
+ * silent for the window, so the caller moves on to the session read. A stream
+ * the runtime never created has no rows, which is the same answer.
  */
-const TEXT_DELTA_SQL = `
-  SELECT count(*) AS deltas
+const STREAM_ENTRY_SQL = `
+  SELECT count(*) AS entries
   FROM flue_conversation_stream_batches b
   CROSS JOIN LATERAL jsonb_array_elements(b.data::jsonb) r
   WHERE b.path = $1
-    AND r->>'type' = 'assistant_text_delta'
+    AND r->>'type' IN ('assistant_text_delta', 'tool_outcome')
     AND b.data NOT LIKE '%\\u0000%'
     AND r->>'timestamp' ~ '^\\d{4}-\\d{2}-\\d{2}T'
     AND (r->>'timestamp')::timestamptz >= $2::timestamptz
@@ -179,21 +187,21 @@ export function streamPathForConversation(
 }
 
 /**
- * Count assistant text deltas for one conversation at or after `sinceIso`.
+ * Count visible entries for one conversation at or after `sinceIso`.
  *
  * Best-effort: a query failure returns `null` so the caller can tell "no
  * database" from "the conversation is silent" and never posts a note on a
  * detector error.
  */
-export async function countTextDeltas(
+export async function streamEntriesSince(
   query: QueryFn,
   path: string,
   sinceIso: string,
 ): Promise<number | null> {
   try {
-    const result = await query(TEXT_DELTA_SQL, [path, sinceIso]);
+    const result = await query(STREAM_ENTRY_SQL, [path, sinceIso]);
     const row = result.rows[0];
-    return row ? Number(row.deltas ?? 0) : 0;
+    return row ? Number(row.entries ?? 0) : 0;
   } catch {
     return null;
   }
