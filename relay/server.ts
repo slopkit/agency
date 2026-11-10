@@ -591,6 +591,7 @@ export function makeTrigger(
     if (input.workdirClone) {
       params.set("workdirClone", input.workdirClone);
       if (input.workdirRef) params.set("workdirRef", input.workdirRef);
+      if (input.workdirDepth) params.set("workdirDepth", input.workdirDepth);
     }
     const url =
       `${runtimeUrl}/v1/agents/${encodeURIComponent(input.agent)}` +

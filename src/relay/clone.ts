@@ -7,6 +7,19 @@ export type JobCloneTarget = {
   branch: string;
 };
 
+/**
+ * Clone depth for a role's workdir, or `undefined` for the runtime default.
+ *
+ * The janitor is the one role that reads history as part of its job: blame,
+ * deleted code, and how an abstraction grew all need the parent commits, so a
+ * shallow clone would hide the evidence it is meant to survey. Rig takes `0`
+ * to mean "full history" and omits the depth flag; the survey CLI passes the
+ * same value through the create API, and the relay through `workdirDepth`.
+ */
+export function cloneDepthForRole(role: string): number | undefined {
+  return role === "janitor" ? 0 : undefined;
+}
+
 export type ResolveJobCloneOpts = {
   projectId: string;
   mrIid: number;

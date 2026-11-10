@@ -35,7 +35,7 @@ export type DailySessionClient = {
     agent: string;
     backend?: "nix";
     work?: { prompt?: string; context?: unknown };
-    workdir?: { kind: "clone"; url: string; ref?: string };
+    workdir?: { kind: "clone"; url: string; ref?: string; depth?: number };
     env?: Record<string, string>;
   }) => Promise<DailySessionRef>;
   prompt: (session: { id: string }, prompt: string) => Promise<unknown>;
@@ -61,6 +61,8 @@ export type DailySessionDispatch = {
   context: Record<string, unknown>;
   repoUrl: string;
   defaultBranch: string;
+  /** Clone depth; `0` is a full clone. Omitted keeps the runtime default. */
+  workdirDepth?: number;
   /** Extra env merged into the session service (Rig create-env support). */
   env?: Record<string, string>;
   /** The wait between retries; a test injects a no-op (production: 10 s, 30 s). */
@@ -99,7 +101,12 @@ export async function dispatchDailySession(
     agent: opts.agent,
     backend: "nix",
     work: { prompt: opts.prompt, context: opts.context },
-    workdir: { kind: "clone", url: opts.repoUrl, ref: opts.defaultBranch },
+    workdir: {
+      kind: "clone",
+      url: opts.repoUrl,
+      ref: opts.defaultBranch,
+      ...(opts.workdirDepth !== undefined ? { depth: opts.workdirDepth } : {}),
+    },
     ...(opts.env ? { env: opts.env } : {}),
   });
   return { action: "create", id: created.id, pruned: old.length };

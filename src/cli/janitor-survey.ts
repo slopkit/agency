@@ -79,6 +79,10 @@ export async function dispatchJanitorSurvey(opts: {
     },
     repoUrl: opts.repoUrl,
     defaultBranch: opts.defaultBranch,
+    // Full history, not a shallow snapshot: the survey reads blame, deleted
+    // code, and how an abstraction evolved, and rig treats `depth: 0` as the
+    // full clone. The relay sends the same depth for janitor MR sessions.
+    workdirDepth: 0,
     ...(opts.env ? { env: opts.env } : {}),
     ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
   });

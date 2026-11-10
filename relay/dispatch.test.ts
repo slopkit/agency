@@ -322,6 +322,8 @@ describe("dispatchAgentWork", () => {
       workdirClone: "https://gitlab.example/g/p.git",
       workdirRef: "feature/x",
     });
+    // Only the janitor opts into full history; every other role keeps depth 1.
+    expect(mock.triggered[0]).not.toHaveProperty("workdirDepth");
     expect(mock.triggered[0]?.payload).toMatchObject({
       conversationId: "kit-mr-1001-developer",
       projectId: "42",
@@ -332,6 +334,23 @@ describe("dispatchAgentWork", () => {
     });
     expect(mock.created).toEqual([]);
     expect(mock.prompted).toEqual([]);
+  });
+
+  it("clones a janitor workdir with full history", async () => {
+    const mock = mockClient();
+    await dispatchAgentWork({ ...work, role: "janitor" }, {
+      client: mock.client,
+      resolveClone: async () => ({
+        cloneUrl: "https://gitlab.example/g/p.git",
+        branch: "main",
+      }),
+    });
+    expect(mock.triggered[0]).toMatchObject({
+      agent: "agency-janitor",
+      workdirClone: "https://gitlab.example/g/p.git",
+      workdirRef: "main",
+      workdirDepth: "0",
+    });
   });
 
   it("passes the role PAT as session env on the trigger", async () => {
