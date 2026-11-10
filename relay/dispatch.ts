@@ -388,9 +388,10 @@ export type DispatchDeps = {
   createReadyTimeoutMs?: number;
   createReadyIntervalMs?: number;
   /**
-   * Durable stream read, so a wake the runtime accepted but left silent still
-   * posts its note (SPEC Item 1, option (a)). Absent means the detector is off:
-   * only a failed dispatch or an unready session posts.
+   * Durable stream read, so a wake the runtime accepted but left silent is
+   * checked against its session and re-sent once before the MR is told anything
+   * (SPEC Item 1, option (a)). Absent means the detector is off: only a failed
+   * dispatch or an unready session posts.
    */
   transcripts?: TranscriptReader;
   /**
