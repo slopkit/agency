@@ -17,7 +17,3 @@ export function consumeColdStartHint(projectId: string, mrIid: number): boolean 
   return true;
 }
 
-/** Test helper. */
-export function clearColdStartHints(): void {
-  hints.clear();
-}
