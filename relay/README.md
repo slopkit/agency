@@ -166,8 +166,11 @@ and, when the window closes empty, asks the runtime what the session is doing.
 - **The second look.** An empty stream is not a dead session: one long tool call
   writes nothing until it returns. At the deadline the relay reads the session.
   `running` and `creating` mean the turn is in flight, so the wake is *in
-  progress*: no note, no retry. `idle` means the turn ended with no visible
-  entry and any other status means the session is gone, so the wake is *silent*
+  progress*: no note, no retry. A `creating` session that has outlived the
+  create-ready budget (`CREATE_READY_TIMEOUT_MS`, the same window the
+  steward/operator recover path uses) is not in flight but stuck, so that wake is
+  *silent*. `idle` means the turn ended with no visible entry and any other
+  status means the session is gone, so the wake is *silent* too
   (`isWorkingStatus` in `src/runtime/session.ts` — live minus `idle`).
 - **One retry, never a loop.** A silent wake is re-sent once through the
   transport that carried it, with the same prompt, session name and conversation
@@ -177,6 +180,13 @@ and, when the window closes empty, asks the runtime what the session is doing.
   would throw away the transcript the deadline just read. The note is written
   only if the retry is silent too, and it names the window, the conversation and
   what the retry came back with.
+  **Known gap:** the retry is the one path here that can create a session, and it
+  runs up to two windows (≈4 min) after the dispatch. An MR that merges, or is
+  closed and wiped, inside that window can get one idle session created after the
+  wipe, because the absent-session branch has no MR state to consult. It is
+  created without a wake, so it posts nothing; the next close or merge event
+  wipes it. Closing that properly means an MR-state read in the dispatch path,
+  which this change does not add.
 - **Scope.** Only reply-expecting wakes: a split / epic-split / document wake,
   a wipe, and the conversation-scoped mentions are never checked.
 - **Failure is not silence.** A stream read or a session read that fails (no

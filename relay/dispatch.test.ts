@@ -322,6 +322,8 @@ describe("dispatchAgentWork", () => {
       workdirClone: "https://gitlab.example/g/p.git",
       workdirRef: "feature/x",
     });
+    // Only the janitor opts into full history; every other role keeps depth 1.
+    expect(mock.triggered[0]).not.toHaveProperty("workdirDepth");
     expect(mock.triggered[0]?.payload).toMatchObject({
       conversationId: "kit-mr-1001-developer",
       projectId: "42",
@@ -332,6 +334,23 @@ describe("dispatchAgentWork", () => {
     });
     expect(mock.created).toEqual([]);
     expect(mock.prompted).toEqual([]);
+  });
+
+  it("clones a janitor workdir with full history", async () => {
+    const mock = mockClient();
+    await dispatchAgentWork({ ...work, role: "janitor" }, {
+      client: mock.client,
+      resolveClone: async () => ({
+        cloneUrl: "https://gitlab.example/g/p.git",
+        branch: "main",
+      }),
+    });
+    expect(mock.triggered[0]).toMatchObject({
+      agent: "agency-janitor",
+      workdirClone: "https://gitlab.example/g/p.git",
+      workdirRef: "main",
+      workdirDepth: "0",
+    });
   });
 
   it("passes the role PAT as session env on the trigger", async () => {
@@ -1342,6 +1361,48 @@ describe("dispatchAgentWork", () => {
       expect.objectContaining({
         message: expect.stringContaining(
           "retried once (prompted the resumed session) and stayed silent",
+        ),
+      }),
+    );
+  });
+
+  it("treats a session stuck in creating past the ready budget as silent", async () => {
+    // `creating` is normally work in flight, but a create that outlives the
+    // create-ready budget is the "Flue service ready timeout" failure — and one
+    // that would otherwise leave the MR told nothing at all.
+    resetFailureNotes();
+    const mock = mockClient([
+      session({
+        id: "sess-stuck",
+        name: "agency-42-3-developer",
+        status: "creating",
+      }),
+    ]);
+    const notifyFailure = vi.fn(async () => undefined);
+    let clock = 1_000_000;
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: { streamEntriesSince: async () => 0 },
+      silentWakeWindowMs: 120_000,
+      now: () => clock,
+      sleep: async () => {
+        clock += 120_000;
+      },
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(mock.prompted).toEqual([
+      { id: "sess-stuck", prompt: "please deepen auth" },
+    ]);
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+    expect(notifyFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining(
+          "retried once (prompted the creating session) and stayed silent",
         ),
       }),
     );

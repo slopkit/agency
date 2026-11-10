@@ -131,6 +131,7 @@
           documenter = self.packages.${system}.agents-agency-documenter;
           steward = self.packages.${system}.agents-agency-steward;
           guardian = self.packages.${system}.agents-agency-guardian;
+          janitor = self.packages.${system}.agents-agency-janitor;
           operator = self.packages.${system}.agents-agency-operator;
           developerRoot = self.packages.${system}.agents-agency-developer-root;
           stewardRoot = self.packages.${system}.agents-agency-steward-root;
@@ -258,21 +259,23 @@
             '';
           agency-devenv-layers = pkgs.runCommand "check-agency-devenv-layers"
             {
-              inherit tester developer planner scaffolder reviewer documenter steward guardian;
+              inherit tester developer planner scaffolder reviewer documenter steward guardian janitor;
               nativeBuildInputs = [ pkgs.jq ];
             }
             ''
               set -euo pipefail
-              # Only developer and tester compose the layer.
-              for role in "$developer" "$tester"; do
+              # Developer, tester, and the janitor compose the layer. The
+              # janitor runs the project's own checks before and after a
+              # refactor, so it needs the same dev shell as the implementers.
+              for role in "$developer" "$tester" "$janitor"; do
                 jq -e '.compose | index("devenv")' "$role/compose.json" >/dev/null
               done
               for role in "$planner" "$scaffolder" "$reviewer" "$documenter" "$steward" "$guardian"; do
                 jq -e '.compose | index("devenv") | not' "$role/compose.json" >/dev/null
               done
               # The layer's guidance reaches the materialized instructions, and
-              # the Nix config + CLI are present in both images.
-              for role in "$developer" "$tester"; do
+              # the Nix config + CLI are present in every image.
+              for role in "$developer" "$tester" "$janitor"; do
                 grep -q 'devenv shell' "$role/AGENTS.md"
                 grep -q 'Do not hand-install' "$role/AGENTS.md"
                 [ -f "$role/.config/nix/nix.conf" ]

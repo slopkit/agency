@@ -298,22 +298,21 @@ const MISSING_RUNTIME =
   "RIG_RUNTIME_URL and RIG_RUNTIME_TOKEN are required";
 
 /**
- * The access-token shape, anchored: a group or project access token acts as
+ * The name shape a group or project access token acts under:
  * `group_<n>_bot_<name>` / `project_<n>_bot<name>`.
  *
- * Anchored on purpose: the actor rule exists so the relay's own bookkeeping
- * does not start a pipeline, not as a security boundary, so a human username
- * that merely contains "bot" must still sync.
+ * Written once and anchored where it matters. The broad note-author test can
+ * stay unanchored (a name that merely contains the shape still reads as
+ * machinery); the issue branch must anchor it, because there the rule decides
+ * whether a pipeline is created and a human whose username happens to contain
+ * "bot" must still sync.
  */
-const ACCESS_TOKEN_USERNAME = /^(?:group|project)_\d+_bot_?/i;
-
-/**
- * Broad "this account is machinery" test for note authors: a `bot` segment, an
- * access-token name, or a `kit-*` role. The token shape appears here as well as
- * above because this test is deliberately unanchored, while the issue branch
- * needs the anchored form.
- */
-const BOT_USERNAME = /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i;
+const ACCESS_TOKEN_SHAPE = String.raw`(?:group|project)_\d+_bot_?`;
+const ACCESS_TOKEN_USERNAME = new RegExp(`^${ACCESS_TOKEN_SHAPE}`, "i");
+const BOT_USERNAME = new RegExp(
+  String.raw`(?:^|_)bot(?:_|$)|_bot_|${ACCESS_TOKEN_SHAPE}`,
+  "i",
+);
 
 function isBotUsername(username: string | undefined): boolean {
   return !!username &&
@@ -329,7 +328,7 @@ function isBotUsername(username: string | undefined): boolean {
  * would stop the guardian's and janitor's own issue findings from being
  * mirrored.
  */
-export function isAccessTokenBot(username: string | undefined): boolean {
+function isAccessTokenBot(username: string | undefined): boolean {
   return !!username && ACCESS_TOKEN_USERNAME.test(username);
 }
 
@@ -625,6 +624,7 @@ export function makeTrigger(
     if (input.workdirClone) {
       params.set("workdirClone", input.workdirClone);
       if (input.workdirRef) params.set("workdirRef", input.workdirRef);
+      if (input.workdirDepth) params.set("workdirDepth", input.workdirDepth);
     }
     const url =
       `${runtimeUrl}/v1/agents/${encodeURIComponent(input.agent)}` +

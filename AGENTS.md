@@ -109,9 +109,11 @@ with direct Maintainer on `slopkit/agency` and `slopkit/kit-memory`.
 **Operator access:** the `kit-operator` identity is a group **Owner** on `slopkit`
 (`accessForRole("operator")` in `scripts/ensure-agent-identities.ts`), and
 `scripts/ensure-agent-members.ts` additionally grants it project **Owner** on each enrolled project.
-That is deliberately wider than the MR roles' Maintainer — the operator edits protected branches and
-changes group membership — and it is the opposite direction from `relay-and-token-hardening`, so
-recorded as a decision rather than an oversight.
+That write is skipped when the effective access read (inherited membership included) already shows
+Owner: a Maintainer token cannot write an Owner membership, so the job reads first and proves the
+grant instead of provoking a 403. That is deliberately wider than the MR roles' Maintainer — the
+operator edits protected branches and changes group membership — and it is the opposite direction
+from `relay-and-token-hardening`, so recorded as a decision rather than an oversight.
 
 **Guardian schedule:** each enrolled project runs `kit:ensure-guardian-schedule` once (manual,
 default branch) to create its daily cron, which triggers `kit:guardian-review`. The job runs on the
@@ -123,7 +125,11 @@ once per project with `kit:ensure-janitor-schedule`, 07:00 UTC). `kit:janitor-su
 job on the default branch; set `KIT_JANITOR_FOCUS` to point it at a path or area. The manual job is
 `allow_failure: true` so it never blocks a main pipeline; the daily job stays red on failure. The
 relay also dispatches `@kit-janitor` mentions on any MR. The janitor is `kit-janitor` ("Winston"), a
-group Maintainer. A survey that finds nothing writes one wiki note and opens no MR. The first
+group Maintainer. Its workdir is a **full** clone (`depth: 0` on the survey create, `workdirDepth=0`
+on the relay trigger), not the shallow snapshot every other role gets: blame, deleted code, and how
+an abstraction grew are part of the survey. It composes the `devenv` layer, so it runs the
+project's own checks in the project's own shell. A survey that finds nothing writes one wiki note
+and opens no MR. The first
 rollout needs `kit:ensure-identities` (manual, default branch) to mint the `kit-janitor` user and the
 `KIT_TOKEN_JANITOR` variable; that job uses `KIT_ADMIN_TOKEN` (an instance-admin PAT with `api`
 scope, group variable) because creating a user and avatar is an admin API, not the cleanup token's
@@ -149,11 +155,15 @@ holds that rule, and the steward's `session_transcripts` digest reports the same
 a relay turn's input entry `entry_dispatch_…` and a UI turn's `entry_direct_…`). The live-subscription
 half (a wake the viewer never triggered needs a refresh) lives in `slopkit/rig`, not here.
 
-**A silent wake is not silence.** A reply-expecting wake that fails to dispatch, whose session never
-becomes ready, *or* that the runtime accepted but left without an `assistant_text_delta` within the
-silent-wake window (120s; the relay reads the conversation's durable stream via `FLUE_DATABASE_URL`)
-leaves exactly one MR note naming the role and the reason. A detector read failure stands down rather
-than posting — only a stream that exists and stayed empty counts as silent.
+**A silent wake is not silence.** A reply-expecting wake that fails to dispatch, or whose session never
+becomes ready, leaves exactly one MR note naming the role and the reason. A wake the runtime accepted
+is watched on the conversation's durable stream (`FLUE_DATABASE_URL`) for the silent-wake window
+(120s), where activity is an `assistant_text_delta` **or** a `tool_outcome`; an empty window is then
+checked against the session, and a `running`/`creating` session means the work is alive, so nothing is
+reported and nothing is re-sent. Only when the session is also not working does the relay re-dispatch
+the wake once, with the same prompt, session, conversation id and note key, and the MR is told only if
+that second attempt is silent too. A detector read failure — stream or status — stands down rather
+than posting.
 
 **Staged split on merge:** `kit::spec` merge → scaffolder `split` (epics, or one task if tiny).
 `kit::epic` merge → scaffolder `epic-split` (tasks for that epic). Then planners/developers on the

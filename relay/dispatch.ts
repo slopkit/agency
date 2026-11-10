@@ -14,7 +14,7 @@ import {
 import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { gitlabEnvConfig } from "../src/gitlab/env.ts";
-import { resolveJobClone } from "../src/relay/clone.ts";
+import { cloneDepthForRole, resolveJobClone } from "../src/relay/clone.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
   isConversationRole,
@@ -59,6 +59,11 @@ export type TriggerInput = {
   payload: Record<string, unknown>;
   workdirClone?: string;
   workdirRef?: string;
+  /**
+   * Clone depth for `workdirClone`, as the runtime's `workdirDepth` query
+   * param: `"0"` is the full history. Absent keeps the runtime default (1).
+   */
+  workdirDepth?: string;
   /** Session env applied when the runtime creates the session (e.g. role PAT). */
   env?: Record<string, string>;
 };
@@ -551,7 +556,9 @@ type WakeWatch = {
  * Both reads are best-effort. A failed stream read or a failed status read is
  * `unknown` — never silence — because a detector outage must not manufacture a
  * note, and a status read that throws is a runtime blip, not proof the session
- * died.
+ * died. A `creating` session that has outlived `CREATE_READY_TIMEOUT_MS` is the
+ * exception to "creating means working": its create is not going to land, and
+ * reading it as work in flight would leave the MR told nothing at all.
  */
 async function awaitWakeVerdict(
   watch: WakeWatch,
@@ -590,6 +597,20 @@ async function awaitWakeVerdict(
     return "unknown";
   }
   if (session && isWorkingStatus(session.status)) {
+    // A `creating` session that has outlived the create-ready budget is not
+    // working, it is stuck: the same window `recoverIfCreateFails` gives a
+    // create, so a retry whose session never comes up is reported instead of
+    // being read as work in flight forever.
+    const creatingFor = watch.now() - Date.parse(sinceIso);
+    if (
+      session.status === "creating" && creatingFor >= CREATE_READY_TIMEOUT_MS
+    ) {
+      relayLog(
+        `wake create stuck path=${watch.path} name=${watch.sessionName} ` +
+          `creatingMs=${creatingFor}`,
+      );
+      return "silent";
+    }
     relayLog(
       `wake in progress path=${watch.path} name=${watch.sessionName} ` +
         `status=${session.status}`,
@@ -1214,8 +1235,11 @@ async function triggerWork(
       const clone = await deps.resolveClone(work);
       input.workdirClone = clone.cloneUrl;
       input.workdirRef = clone.branch;
+      const depth = cloneDepthForRole(work.role);
+      if (depth !== undefined) input.workdirDepth = String(depth);
       relayLog(
-        `trigger clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch}`,
+        `trigger clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch}` +
+          ` depth=${depth ?? "default"}`,
       );
     } catch (error) {
       const message = errorMessage(error);
