@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `mr_ask_human` lets an agent ask a person: it applies `human::question` and
+  posts the question on the MR. Your reply, or removing the label, clears it and
+  wakes the agent, and the console inbox lists an open question as needing you.
+
+### Changed
+
+- Agents merge their own work. `mr_merge` needs `status::deploy-approved`, a
+  green pipeline (or none), and no conflicts, with no human approval in the
+  gate. Each role merges only its own lane: documenter `kit::docs`, guardian its
+  protector spec, janitor `kit::refactor`, developer the rest.
+- `status::blocked` is a person's stop only. An agent that runs out of
+  review/test rounds asks with `mr_ask_human` and stops, and a human answer
+  opens a fresh round window.
+- A merge is refused while a question is open, so an unanswered question cannot
+  be merged over.
+
+### Removed
+
+- The `human::approved` gate is gone, and with it the relay's approval mirror,
+  the `mr_revoke_approval` tool, and the console's Approve action and
+  `/api/task/approve` route. A `human::approved` label left on an open MR no
+  longer gates anything.
+
 ### Fixed
 
 - A group or project access token writing to an issue no longer starts a full
