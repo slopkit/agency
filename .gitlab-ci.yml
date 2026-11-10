@@ -572,6 +572,10 @@ steward-page:
 kit:ensure-identities:
   extends: .test_node
   stage: maintenance
+  # Nothing to wait for: it reads and writes GitLab, not this pipeline. Without
+  # `needs: []` the manual job stays unplayable until every earlier stage —
+  # including a 3h integration run — has finished.
+  needs: []
   variables:
     GITLAB_HOST: gitlab.techtailors.net
     KIT_IDENTITIES_GROUP: slopkit
