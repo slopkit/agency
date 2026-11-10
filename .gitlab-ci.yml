@@ -49,6 +49,12 @@ variables:
     KIT_CONSOLE_OAUTH_CLIENT_ID KIT_CONSOLE_OAUTH_CLIENT_SECRET
     KIT_CONSOLE_SECRET RELAY_PUBLIC_ORIGIN
     DEEPSEEK_API_KEY
+  # `GITLAB_TOKEN` arrives from the group settings, and project and group
+  # variables outrank a job's `variables:` block (GitLab precedence: pipeline >
+  # project > group > instance > .gitlab-ci.yml). A job that needs a *different*
+  # credential must therefore assign it inside `script:` or read its own
+  # variable name; `GITLAB_TOKEN: $SOMETHING_ELSE` in `variables:` is silently
+  # replaced by the group token.
   # Child projects: point webhooks here (ensure-webhook / KIT_WEBHOOK_URL).
   KIT_WEBHOOK_URL: https://relay.slopkit.dev/hooks/gitlab
   # Compiled `rig` from slopkit/rig generic packages (no Rig checkout).
@@ -389,14 +395,16 @@ cleanup-projects:
     - nix
     - k8s
   variables:
-    # Needs an Owner-capable token with api scope on CLEANUP_GROUP; the
-    # general group access token cannot archive projects (it returns 403).
-    GITLAB_TOKEN: $GITLAB_CLEANUP_TOKEN
+    # `GITLAB_TOKEN` is set in `script:` instead of here: a group variable of
+    # that name exists (the non-admin bot) and outranks this block, which is why
+    # 241 deletes per night returned 403 while the Owner token went unused.
     GITLAB_HOST: gitlab.techtailors.net
     CLEANUP_GROUP: slopkit/dev-agency
   script:
-    - node --experimental-strip-types scripts/cleanup-projects.ts --older-than-days 3
-    - node --experimental-strip-types scripts/remove-archived-projects.ts --older-than-days 3
+    # Needs an Owner-capable token with api scope on CLEANUP_GROUP; the general
+    # group access token cannot archive projects (it returns 403).
+    - GITLAB_TOKEN="$GITLAB_CLEANUP_TOKEN" node --experimental-strip-types scripts/cleanup-projects.ts --older-than-days 3
+    - GITLAB_TOKEN="$GITLAB_CLEANUP_TOKEN" node --experimental-strip-types scripts/remove-archived-projects.ts --older-than-days 3
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always
@@ -554,19 +562,26 @@ steward-page:
 # variables), which is why it is not the general group access token or the
 # cleanup token: `GITLAB_CLEANUP_TOKEN` is Owner on `slopkit` and can archive
 # projects, but it is not instance-admin and failed here with
-# `get var KIT_TOKEN_SCAFFOLDER: 403`. Set the group variable `KIT_ADMIN_TOKEN`
-# to an admin PAT with `api` scope before running this job.
+# `get var KIT_TOKEN_SCAFFOLDER: 403`.
+#
+# The token is read from `KIT_ADMIN_TOKEN` by the script itself. It is *not*
+# copied into `GITLAB_TOKEN`: a group variable `GITLAB_TOKEN` exists and
+# outranks a job's `variables:` block, so `GITLAB_TOKEN: $KIT_ADMIN_TOKEN`
+# silently ran the bootstrap as the non-admin bot and reported the 403 against
+# the admin variable it never used.
 kit:ensure-identities:
   extends: .test_node
   stage: maintenance
   variables:
-    GITLAB_TOKEN: $KIT_ADMIN_TOKEN
-    # Named in a 403 message; the expanded value cannot say where it came from.
-    KIT_TOKEN_SOURCE: KIT_ADMIN_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
     KIT_IDENTITIES_GROUP: slopkit
   script:
     - npm ci
+    - |
+      if [ -z "${KIT_ADMIN_TOKEN}" ]; then
+        echo "KIT_ADMIN_TOKEN is empty: set the group variable on slopkit to an instance-admin PAT with api scope" >&2
+        exit 1
+      fi
     - node --experimental-strip-types scripts/ensure-agent-identities.ts
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"

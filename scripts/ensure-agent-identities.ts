@@ -15,21 +15,33 @@ import { OPERATOR_ROLE } from "../src/roles.ts";
 
 const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
 const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
-const TOKEN = process.env.GITLAB_TOKEN ||
-  process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
-const GROUP = process.env.KIT_IDENTITIES_GROUP || "slopkit";
-/** Which env var supplied TOKEN — named in a 403 so the fix is obvious. */
-const TOKEN_VAR = process.env.GITLAB_TOKEN
-  ? "GITLAB_TOKEN"
-  : process.env.GITLAB_GROUP_ACCESS_TOKEN
-  ? "GITLAB_GROUP_ACCESS_TOKEN"
-  : "GITLAB_TOKEN";
 /**
- * The CI variable a job expands *into* `GITLAB_TOKEN`. Its value is not visible
- * here (it arrives already expanded), so each job sets `KIT_TOKEN_SOURCE` to
- * name the group variable an operator should go and check.
+ * The admin PAT for the bootstrap, and the env var it came from.
+ *
+ * `KIT_ADMIN_TOKEN` comes first and is never routed through a copy in
+ * `GITLAB_TOKEN`: the group already defines `GITLAB_TOKEN` (the non-admin group
+ * bot), and GitLab applies project and group variables *above* a job's
+ * `variables:` block, so `GITLAB_TOKEN: $KIT_ADMIN_TOKEN` silently ran this
+ * bootstrap as the bot and died on the first group-variable read with a bare
+ * 403 — which the run then blamed on the admin variable it never used.
  */
-const TOKEN_SOURCE = process.env.KIT_TOKEN_SOURCE || TOKEN_VAR;
+export function pickToken(
+  env: Record<string, string | undefined>,
+): { token: string; source: string } {
+  const names = [
+    "KIT_ADMIN_TOKEN",
+    "GITLAB_TOKEN",
+    "GITLAB_GROUP_ACCESS_TOKEN",
+  ] as const;
+  for (const name of names) {
+    const value = env[name];
+    if (value) return { token: value, source: name };
+  }
+  return { token: "", source: "KIT_ADMIN_TOKEN" };
+}
+
+const { token: TOKEN, source: TOKEN_VAR } = pickToken(process.env);
+const GROUP = process.env.KIT_IDENTITIES_GROUP || "slopkit";
 const MAINTAINER = 40;
 const OWNER = 50;
 const dryRun = process.argv.includes("--dry-run");
@@ -301,7 +313,7 @@ export async function getGroupVar(key: string): Promise<string | null> {
     // variables needs Owner/Maintainer on the group — the general group access
     // token is not enough, which is the 403 this used to report opaquely.
     throw new Error(
-      `get var ${key}: ${status} (token: GITLAB_TOKEN from ${TOKEN_SOURCE}; needs Owner or Maintainer on the group to read group variables)`,
+      `get var ${key}: ${status} (token: ${TOKEN_VAR}; needs Owner or Maintainer on the group to read group variables)`,
     );
   }
   return (json as { value?: string }).value ?? null;
@@ -326,7 +338,7 @@ export async function setGroupVar(key: string, value: string): Promise<void> {
     const { status, text } = await api("POST", `/groups/${enc}/variables`, body);
     if (status !== 201) {
       throw new Error(
-        `create var ${key}: ${status} (token: GITLAB_TOKEN from ${TOKEN_SOURCE}; needs Owner or Maintainer on the group to write group variables) ${text}`,
+        `create var ${key}: ${status} (token: ${TOKEN_VAR}; needs Owner or Maintainer on the group to write group variables) ${text}`,
       );
     }
     console.log(`var ${key}: created (masked)`);
@@ -338,7 +350,7 @@ export async function setGroupVar(key: string, value: string): Promise<void> {
     );
     if (status !== 200) {
       throw new Error(
-        `update var ${key}: ${status} (token: GITLAB_TOKEN from ${TOKEN_SOURCE}; needs Owner or Maintainer on the group to write group variables) ${text}`,
+        `update var ${key}: ${status} (token: ${TOKEN_VAR}; needs Owner or Maintainer on the group to write group variables) ${text}`,
       );
     }
     console.log(`var ${key}: updated (masked)`);
@@ -348,22 +360,29 @@ export async function setGroupVar(key: string, value: string): Promise<void> {
 /**
  * Mint/refresh a role's PAT CI variable.
  *
- * Fail closed when the variable is absent and `--rotate` was not passed. This
- * used to fall straight through to `POST /users/:id/personal_access_tokens`,
- * which means "a token that cannot read group variables" silently rotated
- * every role's PAT — the exact failure this job was meant to report, not
- * commit. Reading a variable and minting one are different privileges: absent
- * could be a 403 masking a 404, and we cannot tell them apart from here.
+ * Fail closed when the variable is absent, the identity already exists, and
+ * `--rotate` was not passed. This used to fall straight through to
+ * `POST /users/:id/personal_access_tokens`, which means "a token that cannot
+ * read group variables" silently rotated every role's PAT — the exact failure
+ * this job was meant to report, not commit. Reading a variable and minting one
+ * are different privileges: absent could be a 403 masking a 404, and we cannot
+ * tell them apart from here.
+ *
+ * A *newly created* identity is the exception: a user this run just minted has
+ * no token by definition, so setting one is not a rotation and needs no
+ * `--rotate`. Without that, rolling out a role (`kit-janitor`) would refuse at
+ * the last step and never publish its `KIT_TOKEN_*`.
  */
 export async function ensurePat(
   userId: number,
   id: AgentIdentity,
+  identityIsNew = false,
 ): Promise<void> {
   if (dryRun) {
     console.log(
       rotate
         ? `pat ${id.username}: would rotate + set ${id.tokenVar}`
-        : `pat ${id.username}: would keep ${id.tokenVar} (skips minting if absent; use --rotate)`,
+        : `pat ${id.username}: would ${identityIsNew ? "mint" : "keep"} ${id.tokenVar} (a new identity mints; otherwise use --rotate)`,
     );
     return;
   }
@@ -376,10 +395,10 @@ export async function ensurePat(
     );
     return;
   }
-  if (!rotate) {
+  if (!rotate && !identityIsNew) {
     throw new Error(
       `${id.tokenVar} is missing and --rotate was not passed; refusing to mint a PAT. ` +
-        `Fix group-variable access first (token: GITLAB_TOKEN from ${TOKEN_SOURCE}), ` +
+        `Fix group-variable access first (token: ${TOKEN_VAR}), ` +
         `then re-run; or pass --rotate to mint a new one deliberately.`,
     );
   }
@@ -407,7 +426,11 @@ export async function ensurePat(
 }
 
 async function main() {
-  if (!TOKEN) throw new Error("GITLAB_TOKEN (admin) required");
+  if (!TOKEN) {
+    throw new Error(
+      "an admin token is required: set KIT_ADMIN_TOKEN to an instance-admin PAT with api scope",
+    );
+  }
   console.log(
     `ensure-agent-identities group=${GROUP} dryRun=${dryRun} rotate=${rotate}`,
   );
@@ -423,7 +446,7 @@ async function main() {
     for (const [project, level] of Object.entries(access.projects)) {
       await ensureProjectMember(project, user.id, level);
     }
-    await ensurePat(user.id, id);
+    await ensurePat(user.id, id, user.created);
   }
   console.log("\ndone");
 }
