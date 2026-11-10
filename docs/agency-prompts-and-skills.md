@@ -68,7 +68,8 @@ intent:
   and no conflicts. No human approval is involved: agents merge their own work.
 - Each role keeps its lane: documenter `kit::docs`, guardian its
   `kit::spec` + `kit::protector`, janitor only `kit::refactor`.
-- Docs MRs may merge from `status::approved` when there is no `kit::preview`.
+- Docs MRs may merge from `status::approved` when there is no `kit::preview`;
+  with a preview they take the usual deploy-approval path.
 - An open `human::question` refuses the merge. A red pipeline is a fix job.
   Conflicts are resolved by merging the target branch into the MR.
 
