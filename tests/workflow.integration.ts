@@ -18,18 +18,13 @@
  *   AGENT_KICK_FALLBACK_MS — re-kick when no work appears (default 10m)
  *   API_RETRY_MS — how long to retry a transient GitLab API error (default 5m)
  *   RIG_RUNTIME_URL + RIG_RUNTIME_TOKEN — optional session existence checks
- *   KIT_INTEGRATION_HUMAN_MERGE — "0" skips [12] instead of approving the MR
- *     (default 1: the run issues the human approval, because a skip proves
- *     no merge); the token's role must be allowed to approve
- *   KIT_INTEGRATION_APPROVER — a person's impersonation token for the approve
- *     call; the relay mirrors an approval only when approved_by holds a person
  */
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HUMAN, LABEL_CATALOG, STATUS } from "../src/gitlab/labels.ts";
+import { LABEL_CATALOG, STATUS } from "../src/gitlab/labels.ts";
 import {
   isTransientGitLabError,
   isTransientHttpStatus,
@@ -41,19 +36,11 @@ import {
   probeSessionTurns,
 } from "../src/integration/agent-work.ts";
 import {
-  describeBlockers,
-  hasHumanApprover,
-  mergeGateBlockers,
-  mergeRoute,
-  namesHumanApprovalRefusal,
-} from "../src/integration/merge-gate.ts";
-import {
   commitFromKitRole,
   isKitAgentNote,
   labelsIncludeAny,
   pickSplitChildMr,
   missingNamespaceMessage,
-  noteAfter,
   pickNamespace,
   pollUntil,
   type CommitLike,
@@ -89,26 +76,6 @@ const AGENT_KICK_FALLBACK_MS = Number(
   process.env.AGENT_KICK_FALLBACK_MS || 10 * 60 * 1000,
 );
 const API_RETRY_MS = Number(process.env.API_RETRY_MS || 5 * 60 * 1000);
-/**
- * How long a check waits for an agent note it reads back. Short on purpose: the
- * agent is dispatched *because* this check ran, so its answer lands a session
- * later (tens of seconds to minutes), never inside a merge wait.
- */
-const AGENT_ANSWER_WAIT_MS = Number(
-  process.env.AGENT_ANSWER_WAIT_MS || 5 * 60 * 1000,
-);
-/**
- * Issue the human approval during the run. A skip is not a proof, so the
- * default is the real gate; `0` is for a run that must not approve anything.
- */
-const HUMAN_MERGE = process.env.KIT_INTEGRATION_HUMAN_MERGE !== "0";
-/**
- * The token the approval is issued with. The relay mirrors an approval only
- * when `approved_by` holds a person, and an impersonation token's POST /approve
- * records that person — so a machine-user `GITLAB_GROUP_ACCESS_TOKEN` needs this
- * to make the route real. Unset, the suite approves as itself.
- */
-const APPROVER_TOKEN = (process.env.KIT_INTEGRATION_APPROVER || "").trim();
 
 /** Webhook URL for child projects — MR previews use that MR's kit-relay review app. */
 function resolveKitWebhookUrl(): string {
@@ -126,8 +93,8 @@ function resolveKitWebhookUrl(): string {
 }
 
 /**
- * Three outcomes, not two. `[12]` can skip when this fixture cannot create a
- * human approval, and a skip recorded as a pass would read as a proven merge.
+ * Three outcomes. `[12]` can skip when the deployed agent images predate this
+ * MR — a skip is a reason, not a proof, and it is printed as one.
  */
 type Outcome = "pass" | "fail" | "skip";
 type Check = { name: string; outcome: Outcome; detail?: string };
@@ -175,8 +142,6 @@ async function api(
   return withRetry(
     async () => {
       const headers = new Headers(init.headers);
-      // The suite token is the default, not an override: the approve call runs
-      // as KIT_INTEGRATION_APPROVER when that token is set.
       if (!headers.has("PRIVATE-TOKEN")) headers.set("PRIVATE-TOKEN", TOKEN);
       if (init.body && !headers.has("Content-Type")) {
         headers.set("Content-Type", "application/json");
@@ -455,334 +420,72 @@ async function waitFor<T>(
 }
 
 /**
- * `[12]`: get the merge gate open instead of waiting for an approval nothing
- * in a test fixture will ever cast.
+ * `[12]`: the developer merges after deploy-approval.
  *
- * `mr_merge` needs `human::approved`, which the relay mirrors only from an
- * approval cast by a person; in a `test-*` project nobody does, so the old
- * unconditional wait burned `AGENT_WAIT_MS` on a gate that could not open. The
- * suite now asks the project what would block the gate, issues the approval
- * itself when that is the only blocker, and skips with the reason when this
- * run cannot create one.
- *
- * The suite approving is deliberate and narrow: the policy that matters is that
- * no *agent tool* exposes Approve. This is the harness, and the whole point of
- * the route is to test the gate rather than skip it.
+ * No human approval is involved: the tester's deploy-approval is the last
+ * signal, and a green pipeline wakes the developer to merge. This is a plain
+ * wait, so an MR that never merges is a finding rather than a fixture limit.
  */
-async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
-  const name = "kit-developer merged after deploy-approved";
-
-  const project = await apiJson<ProjectSettings>(`/projects/${projectId}`);
-  // A 404 means the instance has no approval rules; the project's own
-  // `approvals_before_merge` is then the only word on whether one is needed.
-  const rules = await apiJson<ApprovalRule[]>(
-    `/projects/${projectId}/approval_rules`,
-  ).catch(() => null);
-  const inputs = {
-    approvalsRequired: rules !== null
-      ? rules.length ? rules.length : "none" as const
-      : project.approvals_before_merge
-      ? project.approvals_before_merge
-      : "unknown" as const,
-    settingsReadable: project.only_allow_merge_if_pipeline_succeeds !== undefined,
-  };
-
-  // Ordering matters: an approval before the deploy-approved wake is recorded
-  // but dispatches nothing, so this runs only after [11] saw deploy-approved.
-  let approval: ApproveResult = { ok: true };
-  let blockers = mergeGateBlockers({ ...inputs, humanApprovalPossible: true });
-  if (!HUMAN_MERGE) {
-    // Every blocker still counts, including the approval one: this run turned
-    // approval off, so the gate provably cannot open in it.
-    blockers = [
-      "KIT_INTEGRATION_HUMAN_MERGE=0 — this run issues no approval",
-      ...mergeGateBlockers({ ...inputs, humanApprovalPossible: false }),
-    ];
-  } else if (!rules && !project.approvals_before_merge) {
-    // No rule can carry the approval, so the approve call would record one that
-    // satisfies nothing: name the instance setting and skip.
-    blockers = [
-      "the instance answered 404 for /approval_rules and the project requires " +
-        "no approval — there is no rule to carry one",
-    ];
-  } else if (blockers.length === 0) {
-    approval = await issueApproval(projectId, mr.iid);
-    if (approval.ok) {
-      const mirror = await awaitMirror(projectId, mr.iid);
-      if (mirror.mirrored) {
-        record(
-          "relay mirrored human::approved",
-          true,
-          `${mergeRoute("issued-approval")} ${mirror.labels.join(",")}`,
-        );
-      } else if (mirror.readError) {
-        // The approval may well have counted; the read that would say so did
-        // not answer. Red, and named — not the no-person skip.
-        record(
-          "relay mirrored human::approved",
-          false,
-          `${mirror.readError} — cannot tell whether the approval counted`,
-        );
-      } else if (!hasHumanApprover(mirror.approvedBy)) {
-        // Recorded, but nobody the relay counts: the mirror can never come, so
-        // name the pair now instead of spending AGENT_WAIT_MS on it.
-        blockers = [
-          `the approval did not count: approved_by=[${
-            mirror.approvedBy.join(",") || "none"
-          }] holds no person, so the relay will not mirror human::approved — ` +
-            "set KIT_INTEGRATION_APPROVER to a person's impersonation token",
-        ];
-      } else {
-        record(
-          "relay mirrored human::approved",
-          false,
-          `issued by ${mirror.approvedBy.join(",")}, not mirrored after ` +
-            `${MIRROR_WAIT_MS / 1000}s`,
-        );
-      }
-    } else if (approval.status === 401 || approval.status === 403) {
-      // A grant is a human action. Under GitLab's default
-      // approvals_before_merge=0 this is an authorization limit, not a
-      // regression, and the line says so rather than accusing the run.
-      blockers = [
-        `the token may not approve this MR (${approval.status})${
-          APPROVER_TOKEN ? " via KIT_INTEGRATION_APPROVER" : ""
-        }, and no approval was recorded`,
-      ];
-    } else {
-      // Anything else is a broken approve call, and calling it a skip would
-      // hide a regression behind "not testable here".
-      record(
-        "kit-developer merged after deploy-approved",
-        false,
-        `approve answered ${approval.status}: ${approval.text}`,
-      );
-      return;
-    }
-  }
-
-  if (blockers.length) {
-    for (const blocker of blockers) console.log(`  not testable here: ${blocker}`);
-    recordSkip(
-      name,
-      `${mergeRoute("skipped")} — ${describeBlockers(blockers)}`,
-    );
-    await recordDeveloperAnswer(projectId, mr.iid);
-    return;
-  }
-
-  console.log("\n[12] Waiting for kit-developer to merge (approval issued)…");
-  const merged = await waitFor(
-    `developer merged !${mr.iid}`,
-    async () => {
-      const fresh = await apiJson<ListedMr>(
-        `/projects/${projectId}/merge_requests/${mr.iid}`,
-      );
-      return fresh.state === "merged" ? fresh : null;
-    },
-    AGENT_WAIT_MS,
-    // Not `dumpPushSyncLines`: a merge gate that refused is one event of its
-    // own, not a push sync, so the wider dump is the right one here.
-    { onTimeout: () => dumpRelayEvents(projectId) },
-  );
-  const detail = `${mergeRoute("issued-approval")} ${merged.labels?.join(",")}`;
-  // The approval was issued by this run, so the gate refusing it is a broken
-  // route, not a fixture limit: red, and named before the wait times out.
-  const refused = await lastAgentNote(projectId, mr.iid, "developer");
-  const refusedAfterApproval = namesHumanApprovalRefusal(refused?.body)
-    ? `; developer answered not_human_approved: ${
-      (refused?.body ?? "").slice(0, 200)
-    }`
-    : "";
-  record(name, merged.state === "merged", detail + refusedAfterApproval);
-  await recordRigSessionIfConfigured(projectId, mr.iid, "developer", mr.id);
-}
-
-type ApproveResult =
-  | { ok: true }
-  | { ok: false; status: number; text: string };
-
 /**
- * Cast the approval. With `KIT_INTEGRATION_APPROVER` set the request carries
- * that person's impersonation token, which is what makes `approved_by` name
- * someone the relay will mirror; without it the suite approves as itself.
+ * The refusal wording the previous developer image prints when it still carries
+ * the `human::approved` gate. Agent images publish only from `main`, so an MR
+ * that removes the gate runs this suite against the old image; that is not a
+ * failure of the change, and it is named as a skip rather than a pass. The
+ * default-branch suite proves the new lane after `publish-agents`.
  */
-async function issueApproval(
-  projectId: number,
-  mrIid: number,
-): Promise<ApproveResult> {
-  console.log(
-    `  approving !${mrIid}${
-      APPROVER_TOKEN ? " with KIT_INTEGRATION_APPROVER" : " as the suite token"
-    }…`,
-  );
-  try {
-    const res = await api(
-      `/projects/${projectId}/merge_requests/${mrIid}/approve`,
-      {
-        method: "POST",
-        ...(APPROVER_TOKEN
-          ? { headers: { "PRIVATE-TOKEN": APPROVER_TOKEN } }
-          : {}),
-      },
-    );
-    if (res.ok) return { ok: true };
-    return { ok: false, status: res.status, text: (await res.text()).slice(0, 200) };
-  } catch (e) {
-    // `api()` throws only after its transient-error retries are spent. A status
-    // of 0 keeps that apart from a refusal GitLab actually answered.
-    return { ok: false, status: 0, text: e instanceof Error ? e.message : String(e) };
-  }
+function namesHumanApprovalRefusal(body = ""): boolean {
+  return body.includes("not_human_approved") ||
+    body.includes("human::approved") ||
+    /only a human can|approve the MR in GitLab/i.test(body);
 }
 
-/** How long the relay gets to mirror an approval it should have seen. */
-const MIRROR_WAIT_MS = 60_000;
-
-/**
- * Wait for the relay's mirror, bounded. The approval is already recorded, so
- * `approved_by` answers "did it count" on the first poll: no person in it means
- * the mirror will never come, and the caller names that instead of waiting.
- */
-type MirrorResult = {
-  mirrored: boolean;
-  labels: string[];
-  approvedBy: string[];
-  /** Set when `/approvals` could not be read; `approvedBy` is then empty. */
-  readError?: string;
-};
-
-async function awaitMirror(
-  projectId: number,
-  mrIid: number,
-): Promise<MirrorResult> {
-  const start = Date.now();
-  let labels: string[] = [];
-  let approvers: string[] = [];
-  while (Date.now() - start < MIRROR_WAIT_MS) {
-    const fresh = await apiJson<ListedMr>(
-      `/projects/${projectId}/merge_requests/${mrIid}`,
-    );
-    labels = fresh.labels ?? [];
-    if (labels.includes(HUMAN.approved)) {
-      return { mirrored: true, labels, approvedBy: [] };
-    }
-    const read = await approvedBy(projectId, mrIid);
-    if (read === null) {
-      // A failed read is not "nobody approved"; say which it was.
-      return {
-        mirrored: false,
-        labels,
-        approvedBy: [],
-        readError: `GET /merge_requests/${mrIid}/approvals failed`,
-      };
-    }
-    approvers = read;
-    if (!hasHumanApprover(approvers)) {
-      return { mirrored: false, labels, approvedBy: approvers };
-    }
-    await sleep(AGENT_POLL_MS);
-  }
-  return { mirrored: false, labels, approvedBy: approvers };
-}
-
-/**
- * The names GitLab has recorded approving this MR, or `null` when the read
- * failed. `null` and `[]` are different answers — an unreadable approval is
- * not an approval nobody cast — and the caller must not fold one into the other.
- */
-async function approvedBy(
-  projectId: number,
-  mrIid: number,
-): Promise<string[] | null> {
-  try {
-    const read = await apiJson<{
-      approved_by?: Array<{ user?: { username?: string } }>;
-    }>(`/projects/${projectId}/merge_requests/${mrIid}/approvals`);
-    return (read.approved_by ?? [])
-      .map((entry) => entry.user?.username ?? "")
-      .filter(Boolean);
-  } catch {
-    return null;
-  }
-}
-
+/** Newest non-system note from this role's kit-* identity, or undefined. */
 async function lastAgentNote(
   projectId: number,
   mrIid: number,
   role: string,
 ): Promise<NoteLike | undefined> {
-  // `sort=desc` so the first match is the newest answer, not the first one.
   const notes = await apiJson<NoteLike[]>(
     `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=50&sort=desc`,
   ).catch(() => [] as NoteLike[]);
   return notes.find((n) => isKitAgentNote(n, role));
 }
 
-/**
- * After a skip, read the developer's own answer: reporting the human-approval
- * gate is the documented refusal, and anything else means the developer never
- * got there — a finding, not a pass.
- *
- * The answer arrives in a *later* session: the skip itself is what dispatches
- * the developer's merge wake, and that session has to be created (image pull,
- * clone) and start before it can note anything. So this waits, bounded by
- * `AGENT_ANSWER_WAIT_MS`, and only a note written *after* the snapshot taken
- * here counts: every note already on the MR predates the gate this check asks
- * about, including the one that implemented the branch (jobs 79927, 79939,
- * 79943, 79955, 79990 each judged such a note).
- *
- * The snapshot is taken here rather than before the skip because this is the
- * oldest it can be — an answer written between the skip and this read is
- * judged, not missed. Moving it earlier would need the skip to be predictable,
- * and a note that lands before the skip exists is not an answer to it.
- */
-async function recordDeveloperAnswer(
-  projectId: number,
-  mrIid: number,
-): Promise<void> {
-  const before = (await lastAgentNote(projectId, mrIid, "developer"))?.id ?? 0;
-  const note = await waitFor(
-    `kit-developer's answer on !${mrIid} (after note ${before})`,
-    async () =>
-      noteAfter(await lastAgentNote(projectId, mrIid, "developer"), before),
-    AGENT_ANSWER_WAIT_MS,
-  ).catch(() => undefined);
-  const name = "developer answered not_human_approved";
-  if (!note) {
-    // A skip standing in for a silent agent would read as a proof. The gate was
-    // never reached, and that is a finding.
-    record(name, false, `no kit-developer note newer than ${before}`);
-    return;
-  }
-  // The tool answers `reason: "not_human_approved"` as output, so a developer
-  // usually writes the gate's name in its own words; any of that is the refusal.
-  const body = note.body ?? "";
-  if (!namesHumanApprovalRefusal(body)) {
-    // Newer, but not the answer: a push note written after the snapshot is a
-    // finding of its own, and it is named rather than blamed on the stale note.
-    record(
-      name,
-      false,
-      `newer note without refusal wording: ${body.slice(0, 200)}`,
-    );
-    return;
-  }
-  const quoted = ["not_human_approved", "human::approved"].find((token) =>
-    body.includes(token)
+async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
+  const name = "kit-developer merged after deploy-approved";
+  console.log("\n[12] Waiting for kit-developer to merge…");
+  const outcome = await waitFor(
+    `developer merged !${mr.iid}`,
+    async () => {
+      const fresh = await apiJson<ListedMr>(
+        `/projects/${projectId}/merge_requests/${mr.iid}`,
+      );
+      if (fresh.state === "merged") return { kind: "merged" as const, mr: fresh };
+      const refusal = await lastAgentNote(projectId, mr.iid, "developer");
+      return refusal && namesHumanApprovalRefusal(refusal.body)
+        ? { kind: "refusal" as const, body: refusal.body ?? "" }
+        : null;
+    },
+    AGENT_WAIT_MS,
+    { onTimeout: () => dumpRelayEvents(projectId) },
   );
+  if (outcome.kind === "refusal") {
+    recordSkip(
+      name,
+      `agent images predate this MR: the deployed developer still refuses ` +
+        `without human::approved (${outcome.body.slice(0, 160)}). ` +
+        "test-integration-main proves the new lane after publish-agents",
+    );
+    await recordRigSessionIfConfigured(projectId, mr.iid, "developer", mr.id);
+    return;
+  }
   record(
     name,
-    true,
-    `refusal wording: ${quoted ?? "approve the MR in GitLab"}`,
+    outcome.mr.state === "merged",
+    outcome.mr.labels?.join(",") ?? "",
   );
+  await recordRigSessionIfConfigured(projectId, mr.iid, "developer", mr.id);
 }
-
-type ProjectSettings = {
-  only_allow_merge_if_pipeline_succeeds?: boolean;
-  approvals_before_merge?: number;
-};
-
-type ApprovalRule = { id: number; approvals_required?: number };
 
 /**
  * Has kit-<role> done anything on this MR?
@@ -1442,11 +1145,10 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     process.exit(1);
   }
   if (totals.skipped) {
-    // A skip is a reason, not a proof. Say so where the reader looks for green.
     console.log(
       `✓ checks ran, ${totals.skipped} skipped — a skip is not a proof`,
     );
-    for (const c of checks.filter((c) => c.outcome === "skip")) {
+    for (const c of checks.filter((entry) => entry.outcome === "skip")) {
       console.log(`  ⊘ ${c.name} (${c.detail || ""})`);
     }
   } else {

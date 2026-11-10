@@ -19,7 +19,7 @@ import {
 } from "../../gitlab/status-machine.ts";
 import {
   countReviewTestRounds,
-  shouldBlockForBudget,
+  isRoundBudgetExhausted,
 } from "../../gitlab/mr-history.ts";
 import type { StepRunner } from "../step.ts";
 import { assertAllowed } from "./acl.ts";
@@ -47,7 +47,7 @@ function describeTransitions(role: AgentRole): string {
   return [
     `Update this merge request status. You may only use these transitions:`,
     ...lines,
-    `Passing any other target is rejected. Draft/undraft and GitLab approve/request-changes are applied automatically as side effects — do not call separate tools for them.`,
+    `Passing any other target is rejected. Draft/undraft and the changes-requested note are applied automatically as side effects — do not call separate tools for them. \`status::blocked\` is a human's stop, not an agent's: to ask a human, call \`mr_ask_human\`.`,
   ].join("\n");
 }
 
@@ -67,7 +67,7 @@ export function allStatusTargets(): MrStatus[] {
 export const OPERATOR_SET_STATUS_DESCRIPTION = [
   "Set this merge request to any status. The operator's authority is its token,",
   "not a state-machine edge, so no transition check and no review/test round",
-  "budget applies. Draft/undraft and GitLab approve/request-changes are applied",
+  "budget applies. Draft/undraft and the changes-requested note are applied",
   "automatically as side effects. Say so in a note when you set a status on",
   "another agent's behalf.",
 ].join(" ");
@@ -95,7 +95,7 @@ export async function setStatus(
 
   if (ROUND_STARTING.has(to)) {
     const events = await step.do("events", () => ctx.getLabelEvents());
-    if (shouldBlockForBudget(events, labels)) {
+    if (isRoundBudgetExhausted(events, labels)) {
       const { rounds } = countReviewTestRounds(events);
       throw new BudgetExceededError(rounds);
     }

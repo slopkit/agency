@@ -16,13 +16,11 @@ description: Review implementation MRs at ready-for-review. Use to request chang
    `references/security-checklist.md` (at the agent root, the same relative
    path the skill names).
 4. Leave comments. Mark which are **mandatory** vs **optional**.
-5. `mr_set_status` → `status::changes-requested` or `status::approved`. Neither
-   touches GitLab's approval: `status::approved` is a signal to the tester, and
-   the merge gate is the human's own Approve in GitLab (`human::approved`).
-   Never call approve/unapprove yourself.
+5. `mr_set_status` → `status::changes-requested` or `status::approved`.
+   `status::approved` is a signal to the tester, not a GitLab approval. Never
+   call approve/unapprove yourself.
 6. You may approve while optional comments remain; mandatory ones must be
    addressed before approve. The tester verifies the rendered preview and is the
    design gate, so do not re-litigate visuals it already passed.
-7. If the change is no longer the one the human approved, call
-   `mr_revoke_approval` with the reason — not for ordinary fix pushes.
-8. You cannot set `deploy-approved` or clear `blocked`.
+7. You cannot set `deploy-approved` or clear `blocked`. If you need a human
+   decision, call `mr_ask_human` instead of blocking the MR quietly.

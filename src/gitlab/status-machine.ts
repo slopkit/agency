@@ -1,6 +1,5 @@
 import {
   type AgentRole,
-  ALL_AGENT_ROLES,
   type MrStatus,
   STATUS,
 } from "./labels.ts";
@@ -8,8 +7,7 @@ import {
 export type StatusSideEffect =
   | "ensure_draft"
   | "undraft"
-  | "note_changes_requested"
-  | "post_block_summary";
+  | "note_changes_requested";
 
 export type StatusTransition = {
   from: MrStatus;
@@ -17,10 +15,6 @@ export type StatusTransition = {
   roles: readonly AgentRole[];
   sideEffects: readonly StatusSideEffect[];
 };
-
-const NON_BLOCKED: MrStatus[] = Object.values(STATUS).filter(
-  (status) => status !== STATUS.blocked,
-);
 
 /**
  * Statuses whose arrival starts a review/test round.
@@ -68,7 +62,7 @@ const baseTransitions: StatusTransition[] = [
     from: STATUS.readyForReview,
     to: STATUS.approved,
     // The reviewer's `approved` is a signal to the tester, not a GitLab
-    // approval: only a human approves in GitLab, and only that gates a merge.
+    // approval: no merge waits on a GitLab approval.
     roles: ["reviewer"],
     sideEffects: [],
   },
@@ -116,17 +110,14 @@ const baseTransitions: StatusTransition[] = [
   },
 ];
 
-const blockTransitions: StatusTransition[] = NON_BLOCKED.map((from) => ({
-  from,
-  to: STATUS.blocked,
-  roles: ALL_AGENT_ROLES,
-  sideEffects: ["post_block_summary"] as const,
-}));
-
-export const STATUS_TRANSITIONS: readonly StatusTransition[] = [
-  ...baseTransitions,
-  ...blockTransitions,
-];
+/**
+ * Agent edges only. `status::blocked` has no agent edge in either direction:
+ * a person sets it to stop the line, and a person clears it. An agent that
+ * cannot continue calls `mr_ask_human` and stops, which keeps `human::question`
+ * — the workflow's one "I need a human" signal — as the only thing that asks
+ * for a person.
+ */
+export const STATUS_TRANSITIONS: readonly StatusTransition[] = baseTransitions;
 
 export function canTransition(
   role: AgentRole,

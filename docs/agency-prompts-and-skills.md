@@ -57,25 +57,27 @@ intent:
 - One `mr_set_status` call per transition; it also applies draft/undraft and
   posts the changes-requested note.
 - `status::approved` is a signal to the tester, not a GitLab approval.
-- Review/test rounds are capped at 10 since the last `blocked`.
-- Only a human leaves `blocked`.
-- Revoke a stale human approval with a reason; never revoke it for an ordinary
-  fix push.
+- Review/test rounds are capped at 10 since the last human answer or `blocked`.
+- `status::blocked` is a person's stop; agents never set it. On budget
+  exhaustion, ask with `mr_ask_human` and stop.
 - Agents never press Approve in GitLab.
 
 **Merge gate**
 
 - Merging needs `status::deploy-approved`, a green latest pipeline (or none),
-  and `human::approved`.
+  and no conflicts. No human approval is involved: agents merge their own work.
+- Each role keeps its lane: documenter `kit::docs`, guardian its
+  `kit::spec` + `kit::protector`, janitor only `kit::refactor`.
 - Docs MRs may merge from `status::approved` when there is no `kit::preview`.
-- A red pipeline is a fix job. Conflicts are resolved by merging the target
-  branch into the MR.
-- Only a human merges in GitLab terms; the developer calls `mr_merge` once the
-  human approval exists.
+- An open `human::question` refuses the merge. A red pipeline is a fix job.
+  Conflicts are resolved by merging the target branch into the MR.
 
-**Communication and scope**
+**Questions and communication**
 
-- Talk to the human with `mr_comment`.
+- `mr_ask_human` is the only way to ask for a person: it applies
+  `human::question` and posts the question. A human reply (or removing the
+  label) clears it and wakes the role.
+- Talk to the human with `mr_comment` for summaries.
 - Prefer one short action loop: change files → push → comment/status → stop.
 - Right-size work: tiny changes become one `kit::task`, not a fan-out.
 - Apply `unslop` to every human-facing artifact.
@@ -102,7 +104,7 @@ Sizes the brief, writes the SPEC, and splits merged work.
   epic merge open tasks under it. The epic-split prompt and the mount now both
   use `write-tech-task-plan`.
 - **Tools:** comment, set status, open draft, update description, split to
-  plans, push branch, retype, memory.
+  plans, push branch, ask human, retype, memory.
 
 ### Planner — Hermione
 
@@ -117,10 +119,10 @@ Deepens a task or epic plan and confirms the execution path.
   touches auth, input, secrets, sessions, uploads, storage, or third-party
   integrations, name the security risk and the check that proves it — only when
   relevant, never a boilerplate security section. Stay inside the plan. Ask
-  through `mr_comment`. Skip the confirmation on `kit::protector` MRs. Escalate
+  through `mr_ask_human`. Skip the confirmation on `kit::protector` MRs. Escalate
   to a spec with `mr_retype` when the task is too big.
-- **Tools:** comment, set status, update description, push branch, retype,
-  memory.
+- **Tools:** comment, set status, update description, push branch, ask human,
+  retype, memory.
 
 ### Developer — Elliot
 
@@ -141,9 +143,10 @@ Implements the task and performs the merge after deploy approval.
   `craft-floor.md`, verify with `agent-browser`. The tester is the UI design
   gate, so its changes-requested findings are mandatory. Write commit messages
   to `write-tech-commit-message`. Mark findings **mandatory** or **optional**.
-  Use `devenv shell`. Merge only when pipeline and human approval allow it.
+  Use `devenv shell`. Merge when the pipeline is green and the MR is
+  deploy-approved; ask with `mr_ask_human` when a decision is not yours.
 - **Tools:** comment, set status, update description, push branch, merge,
-  revoke approval, retype, memory.
+  ask human, retype, memory.
 
 ### Reviewer — Gilfoyle
 
@@ -161,7 +164,7 @@ Reviews implementation MRs.
   the design gate, so do not re-litigate visuals it already passed. Use the
   security skill when the diff touches auth, input, secrets, sessions, uploads,
   storage, or integrations.
-- **Tools:** comment, set status, revoke approval, memory. No push, no merge.
+- **Tools:** comment, set status, ask human, memory. No push, no merge.
 
 ### Tester — Donna
 
@@ -178,7 +181,7 @@ Verifies behaviour and sends the deploy signal.
   plan, and set `changes-requested` with specific mandatory comments when the UI
   is not up to standard. Only a passing UI gets `deploy-approved`. Never approve
   an MR.
-- **Tools:** comment, set status, revoke approval, memory.
+- **Tools:** comment, set status, ask human, memory.
 
 ### Documenter — Barbara
 
@@ -200,7 +203,7 @@ Follows up after a merge or a direct default-branch push.
   change gets a migration note in the file's style. The changelog ships in the
   same docs MR.
 - **Tools:** comment, set status, open draft, update description, push branch,
-  merge, memory.
+  merge, ask human, memory.
 
 ### Steward — Alfred
 
@@ -213,8 +216,8 @@ Daily audit of the agency itself.
   `brave-search` finds sources; `research` reads them from primary sources and
   captures the findings. Never change MR status, never merge, never read
   secrets.
-- **Tools:** open draft, update description, session transcripts, web search,
-  memory. May use `glab` for reads and MR replies.
+- **Tools:** open draft, update description, ask human, session transcripts, web
+  search, memory. May use `glab` for reads and MR replies.
 
 ### Guardian — House
 
@@ -227,7 +230,8 @@ Daily protector maintenance.
   `.protector/expect.nix` findings, open one `kit::spec` MR for the top 1–5,
   merge it; at `deploy-approved`, verify the expect entry was removed and merge
   only then. Refactors only; never silence a violation.
-- **Tools:** comment, set status, open draft, update description, merge, memory.
+- **Tools:** comment, set status, open draft, update description, merge, ask
+  human, memory.
 
 ### Janitor — Winston
 
@@ -244,9 +248,9 @@ Quality pass in two lanes: direct refactors and planned structural work.
   `kit::spec` MR it does not implement. A mention improves that MR and opens no
   status edges. The state lane owns a `kit::refactor` MR: ready → in-progress →
   ready-for-review, fix at changes-requested, merge at `deploy-approved` with a
-  green pipeline and no `human::approved`. Never merge a non-refactor MR.
+  green pipeline. Never merge a non-refactor MR.
 - **Tools:** comment, set status, open draft, update description, push branch,
-  merge, revoke approval, memory.
+  merge, ask human, memory.
 
 ### Operator — Mycroft
 
@@ -264,8 +268,8 @@ Conversation-scoped orchestrator across projects.
   status, but say so in a note; idle is normal; a subscription is a knock, not
   a task; never wait for an echo of your own write; read a stuck agent's
   transcript before stopping it.
-- **Tools:** MR tools, plans, session transcripts, subscriptions, session stop,
-  web search, memory.
+- **Tools:** MR tools (including ask human), plans, session transcripts,
+  subscriptions, session stop, web search, memory.
 
 
 ## 4. The skill catalogue
@@ -275,7 +279,7 @@ Conversation-scoped orchestrator across projects.
 | Skill | Used by | Contract it sets |
 | --- | --- | --- |
 | `scaffolding` | Scaffolder | Size the brief; retype tiny work to a task; split only after the spec's Delivery shape |
-| `grilling` | Scaffolder | Ask the human one decision at a time via `mr_comment`; look up facts yourself |
+| `grilling` | Scaffolder | Ask the human one decision at a time via `mr_ask_human`; look up facts yourself |
 | `to-spec` | Scaffolder | Turn the conversation and repo into `SPEC.md` without re-interviewing |
 | `to-tickets` | Scaffolder | Cut vertical, independently reviewable tickets with blocking edges |
 | `planning` | Planner | Deepen the plan; write the planning block; confirm the path; retype up when too big |
@@ -345,10 +349,10 @@ These are the texts the relay hands a role as the turn that woke it.
 | `kit::spec` merge | 9-step split: size, epics only (or one tiny task), write plans, open drafts, comment | Scaffolder (`split`) |
 | `kit::epic` merge | 7-step split: task plans under the epic only (`write-tech-task-plan`), dependency order, open drafts, comment | Scaffolder (`epic-split`) |
 | Feature merge or direct push | "Fetch origin and check out the branch; follow persona-documenter; one source note; do not merge the feature MR" | Documenter |
-| Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, set blocked" | Developer |
-| Third consecutive failure | "Do not attempt another fix; set blocked and name what keeps failing" | Developer |
-| Green pipeline + human approval | "Call `mr_merge` now; if it refuses, say why and stop" | Developer (Documenter for docs) |
-| Human approval arrives | Merge now if green; stop if CI is still running; name a red/blocked pipeline | Developer or Documenter |
+| Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, ask a human" | Developer |
+| Third consecutive failure | "Do not attempt another fix; call `mr_ask_human` and name what keeps failing" | Developer |
+| Green pipeline + deploy-approved | "Call `mr_merge` now; if it refuses, say why and stop" | Developer (Documenter for docs) |
+| Human answered an open question | "human::question cleared — read their reply and continue" | Role resolved from the labels |
 | Steward mention | "Ignore daily mode; act on this MR; reply with `glab mr note -R`" | Steward |
 | Janitor survey | "Survey this project; read its rules and checks; at most one direct `kit::refactor` MR and one planned `kit::spec`; nothing worth shipping → one note and stop" | Janitor |
 | Janitor mention | MR context, the note, and "improve this MR; push small fixes, do not change its status or merge it" | Janitor |

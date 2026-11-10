@@ -11,6 +11,7 @@ const MEMORY_TOOLS = [
 const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   scaffolder: [
     "mr.comment",
+    "mr.askHuman",
     "mr.setStatus",
     "mr.openDraft",
     "mr.updateDescription",
@@ -21,6 +22,7 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   ],
   planner: [
     "mr.comment",
+    "mr.askHuman",
     "mr.setStatus",
     "mr.updateDescription",
     "git.pushBranch",
@@ -29,28 +31,29 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   ],
   developer: [
     "mr.comment",
+    "mr.askHuman",
     "mr.setStatus",
     "mr.updateDescription",
     "git.pushBranch",
     "mr.merge",
-    "mr.revokeApproval",
     "mr.retype",
     ...MEMORY_TOOLS,
   ],
   reviewer: [
     "mr.comment",
+    "mr.askHuman",
     "mr.setStatus",
-    "mr.revokeApproval",
     ...MEMORY_TOOLS,
   ],
   tester: [
     "mr.comment",
+    "mr.askHuman",
     "mr.setStatus",
-    "mr.revokeApproval",
     ...MEMORY_TOOLS,
   ],
   documenter: [
     "mr.comment",
+    "mr.askHuman",
     "mr.setStatus",
     "mr.openDraft",
     "mr.updateDescription",
@@ -60,6 +63,7 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   ],
   guardian: [
     "mr.comment",
+    "mr.askHuman",
     "mr.setStatus",
     "mr.openDraft",
     "mr.updateDescription",
@@ -68,17 +72,18 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   ],
   janitor: [
     "mr.comment",
+    "mr.askHuman",
     "mr.setStatus",
     "mr.openDraft",
     "mr.updateDescription",
     "git.pushBranch",
     "mr.merge",
-    "mr.revokeApproval",
     ...MEMORY_TOOLS,
   ],
   steward: [
     "mr.openDraft",
     "mr.updateDescription",
+    "mr.askHuman",
     "session.transcripts",
     "web.search",
     ...MEMORY_TOOLS,
@@ -90,6 +95,7 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   // scoped to — do not delete it as "dead code".
   operator: [
     "mr.comment",
+    "mr.askHuman",
     "mr.setStatus",
     "mr.openDraft",
     "mr.updateDescription",

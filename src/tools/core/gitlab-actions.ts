@@ -18,7 +18,7 @@ import {
   KIT,
   STATUS,
   parseMrStatus,
-  withoutStatusLabels,
+  withoutLiveWorkLabels,
 } from "../../gitlab/labels.ts";
 import { agencySessionUrl, withSessionFooter } from "../../runtime/session.ts";
 import {
@@ -479,30 +479,96 @@ export async function pushBranch(
   });
 }
 
+export type AskHumanInput = {
+  question: string;
+  mrIid?: number;
+};
+
+export type AskHumanOutput = {
+  asked: boolean;
+  mrIid: number;
+  label: string;
+  noteId: number;
+  /** False when the MR already carried `human::question`. */
+  labelAdded: boolean;
+};
+
+/**
+ * The one way an agent asks for a human: mark the MR and say what it needs.
+ *
+ * `human::question` is the dedicated label the relay watches. The note is the
+ * question itself, so the answer arrives as a reply on the same MR; the relay
+ * clears the label when a human replies and wakes the role that asked. An open
+ * question also blocks `mr_merge`, so a question cannot be skipped by merging
+ * over it.
+ */
+export async function askHuman(
+  ctx: ToolContext,
+  data: AskHumanInput,
+  step: StepRunner,
+): Promise<AskHumanOutput> {
+  assertAllowed(ctx, "mr.askHuman");
+  const question = data.question.trim();
+  if (!question) {
+    throw new Error(
+      "mr_ask_human needs the question: it is the note the human answers",
+    );
+  }
+  const mrIid = data.mrIid ?? ctx.mrIid;
+  if (!mrIid) throw new Error("No merge request iid in context");
+  const mr = await ctx.gitlab.getMergeRequest(mrIid);
+  if (mr.state !== "opened") {
+    throw new Error(
+      `cannot ask a human on a ${mr.state} merge request (question is live-work)`,
+    );
+  }
+  const labelAdded = !mr.labels.includes(HUMAN.question);
+  const note = await step.do("ask", async () => {
+    if (labelAdded) {
+      await ctx.gitlab.updateMergeRequest(mrIid, {
+        labels: [...mr.labels, HUMAN.question].join(","),
+      });
+    }
+    const created = await ctx.gitlab.createMrNote(
+      mrIid,
+      attachSessionFooter(
+        `**SlopKit ${ctx.role} asks a human:**\n\n${question}`,
+        { role: ctx.role, projectId: ctx.projectId, mrIid },
+      ),
+    );
+    return { id: created.id };
+  });
+  return {
+    asked: true,
+    mrIid,
+    label: HUMAN.question,
+    noteId: note.id,
+    labelAdded,
+  };
+}
+
 export type MergeOutput = Record<string, string | boolean>;
 
 /**
- * Clear every `status::*` label from an MR this call just merged.
+ * Clear every live-work label from an MR this call just merged: `status::*`
+ * and an open `human::question`.
  *
- * Status is a live-work label: it says where an open MR sits in the review and
- * test loop. On a merged MR it is a record of a state nobody can still be in,
- * and one of them (`status::blocked`) is a claim only a human may lift, left
+ * Status says where an open MR sits in the review and test loop; the question
+ * label says an answer is owed. On a merged MR both record a state nobody can
+ * still be in, and `status::blocked` is a claim only a human may lift, left
  * standing on work that already landed. So merging is the last act on an MR,
- * and the labels go with it.
+ * and the live-work labels go with it.
  *
  * Re-read, then filter, then write. `labels` read before the merge is stale by
- * the time the merge returns: the merge webhook lands mid-step and runs the
- * relay's approval mirror, which writes `human::approved` — the one label this
- * must keep and the one no agent may invent. Filtering the list the gate judged
- * would delete it. So the re-read wins whenever it answers.
+ * the time the merge returns: the merge webhook lands mid-step and the relay
+ * strips status there too, so the re-read is the live list. Filtering the list
+ * the gate judged could resurrect a status the relay already removed.
  *
  * Only the *write* is allowed to fail quietly. A failed *read* must not be: it
  * would leave the status on the merged MR, which is the defect this exists to
  * close. It falls back to the pre-merge list with its statuses removed — the
  * exact set that was on the MR a moment before the merge, never a superset, and
- * never a status, because the fallback strips the same prefix. The approval
- * survives either way: present before the merge it is in the fallback, written
- * mid-step it is in the re-read.
+ * never a status, because the fallback strips the same prefix.
  *
  * Known window: `updateMergeRequest({ labels })` writes the whole list read a
  * line earlier, so a human label edit landing between the re-read and the write
@@ -513,7 +579,7 @@ export type MergeOutput = Record<string, string | boolean>;
  * status machine does not know the MR is merged. That is commented here, not
  * locked — the nightly stall report names any record that escaped.
  */
-async function clearStatusLabelsAfterMerge(
+async function clearLiveWorkLabelsAfterMerge(
   ctx: ToolContext,
   mrIid: number,
   preMergeLabels: readonly string[],
@@ -528,8 +594,8 @@ async function clearStatusLabelsAfterMerge(
         `(${errorMessage(error).slice(0, 160)})`,
     );
   }
-  const labels = withoutStatusLabels(current);
-  // No status anywhere means no write; on the fallback path that also means an
+  const labels = withoutLiveWorkLabels(current);
+  // Nothing removed means no write; on the fallback path that also means an
   // empty pre-merge list never blanks the merged MR's labels.
   if (labels.length === current.length) return;
   try {
@@ -540,7 +606,9 @@ async function clearStatusLabelsAfterMerge(
     // A label write never turns a successful merge into a failed tool call:
     // the merge happened, and the tracker is the alarm for the rest.
     console.error(
-      `merge: status labels not cleared (${errorMessage(error).slice(0, 160)})`,
+      `merge: live-work labels not cleared (${
+        errorMessage(error).slice(0, 160)
+      })`,
     );
   }
 }
@@ -567,34 +635,59 @@ export async function merge(
       (status === STATUS.approved && !labels.includes(KIT.preview)));
   const specMerge = ctx.role === "guardian" &&
     labels.includes(KIT.spec) && labels.includes(KIT.protector);
-  // The janitor owns its `kit::refactor` lane: those MRs are behavior-preserving
-  // and already passed reviewer + tester, so the janitor merges at
-  // deploy-approved without the human-approval label. Any other MR it sees still
-  // needs `human::approved`.
-  const janitorMerge = ctx.role === "janitor" &&
-    labels.includes(KIT.refactor) &&
-    status === STATUS.deployApproved;
-  if (
-    !docsMerge && !specMerge && !janitorMerge &&
-    status !== STATUS.deployApproved
-  ) {
+  if (!docsMerge && !specMerge && status !== STATUS.deployApproved) {
     return {
       merged: false,
       reason: "not_deploy_approved",
       status: status ?? "",
     };
   }
-  // The human gate. A guardian's protector spec is documentation only, so it
-  // keeps its own lane; everything else waits for `human::approved`, which the
-  // relay writes when a person approves the MR in GitLab. No agent can set it.
-  if (!specMerge && !janitorMerge && !labels.includes(HUMAN.approved)) {
+  // Roles keep their lanes now that no human approval narrows them: a
+  // documenter merges docs, a guardian merges its protector spec, a janitor
+  // merges its refactor lane. The developer (and the operator) merge the work.
+  if (ctx.role === "documenter" && !docsMerge) {
     return {
       merged: false,
-      reason: "not_human_approved",
-      // Name the missing approval and both doors that satisfy it: a developer
-      // that only repeats "not human approved" leaves the human guessing.
+      reason: "not_docs_lane",
+      detail: "the documenter merges kit::docs MRs only",
+      status: status ?? "",
+    };
+  }
+  if (ctx.role === "guardian" && !specMerge) {
+    return {
+      merged: false,
+      reason: "not_guardian_spec",
+      detail: "the guardian merges its own kit::spec + kit::protector MR only",
+      status: status ?? "",
+    };
+  }
+  if (ctx.role === "janitor" && !labels.includes(KIT.refactor)) {
+    return {
+      merged: false,
+      reason: "not_refactor_lane",
+      detail: "the janitor merges kit::refactor MRs only",
+      status: status ?? "",
+    };
+  }
+  // One owner per lane: now that no approval narrows merges, a developer or
+  // operator session would otherwise merge the janitor's refactor MR.
+  if (ctx.role !== "janitor" && labels.includes(KIT.refactor)) {
+    return {
+      merged: false,
+      reason: "not_refactor_lane",
+      detail: "kit::refactor MRs merge in the janitor lane only",
+      status: status ?? "",
+    };
+  }
+  // The only human interaction the workflow requires: an agent asked a question
+  // and nobody answered yet. The relay clears the label when a human replies
+  // (and wakes the agent), so this is a genuine open question, not a gate.
+  if (labels.includes(HUMAN.question)) {
+    return {
+      merged: false,
+      reason: "question_open",
       detail:
-        "approve the MR in GitLab (writes human::approved), or reach status::deploy-approved so the developer lane merges",
+        "answer the question on the MR; a human reply clears human::question and wakes the agent, and a person can remove the label by hand",
       status: status ?? "",
     };
   }
@@ -636,7 +729,7 @@ export async function merge(
       return { state: result.state, web_url: result.web_url };
     });
     if (merged.state === "merged") {
-      await clearStatusLabelsAfterMerge(ctx, mrIid, labels);
+      await clearLiveWorkLabelsAfterMerge(ctx, mrIid, labels);
     }
     return { merged: merged.state === "merged", webUrl: merged.web_url };
   } catch (error) {

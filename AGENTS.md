@@ -75,7 +75,7 @@ prompts named Rig sessions. Flue runs inside those sessions.
 | Documenter | After default-branch merge (except spec/epic/docs): inventory docs, write or skip, always comment on the source MR; merge `kit::docs` after review |
 | Steward | Daily: review every agency agent's setup/work, research practice, open one draft `kit::spec` MR. Mention `@kit-steward` on an MR for a one-off review. |
 | Guardian | Daily per enrolled project: align the protector layout (legacy root `protector.stack.nix`/`protector.expect.nix` → `.protector/`, regenerate with `protector sync`), then rank the `.protector/expect.nix` backlog, open + merge one `kit::spec` MR (refactor-only, `kit::protector`); at `deploy-approved` verify the fix resolves the violation and merge, else request changes. |
-| Janitor | Quality pass. **Survey** (manual `kit:janitor-survey` or the daily `kit:janitor-review` cron): read the project's rules and checks, sweep for duplication, dead code, wrong abstractions, and readability traps, then open at most one direct `kit::refactor` MR (small behavior-preserving tidyings) and at most one planned `kit::spec` MR (structural work it does not implement). **Mention** (`@kit-janitor` on an MR): small fixes pushed to that MR branch plus a note; larger work becomes a separate spec. **State lane** (`kit::refactor` MR): ready → in-progress → ready-for-review, fix at changes-requested, and merge at `deploy-approved` without `human::approved` once the pipeline is green. |
+| Janitor | Quality pass. **Survey** (manual `kit:janitor-survey` or the daily `kit:janitor-review` cron): read the project's rules and checks, sweep for duplication, dead code, wrong abstractions, and readability traps, then open at most one direct `kit::refactor` MR (small behavior-preserving tidyings) and at most one planned `kit::spec` MR (structural work it does not implement). **Mention** (`@kit-janitor` on an MR): small fixes pushed to that MR branch plus a note; larger work becomes a separate spec. **State lane** (`kit::refactor` MR): ready → in-progress → ready-for-review, fix at changes-requested, and merge at `deploy-approved` once the pipeline is green. |
 | Operator | Chat session that orchestrates many repositories: reads any enrolled project, opens MRs, watches subscribed MRs/pipelines, reads other agents' transcripts, stops a stuck agent. **Not label-dispatched** — no `kit/status` set maps to it; it is reached by `@kit-operator` mention only, or by starting a conversation in the Rig runtime UI (`operator:start` is the scripting wrapper). One conversation-scoped session `agency-operator-<conversationId>` per conversation — never `agency-<projectId>-<iid>-operator` — whose workdir is a single `slopkit/chat-stack` clone the operator clones other projects into on demand. OpenCode is its work service (no Flue agent module); its tools arrive through the shared core + OpenCode adapters, not `createToolsForRole`. |
 
 ### The operator's conversation control
@@ -174,36 +174,33 @@ trivial does not need a merge: `mr_retype` moves the MR to `kit::task` in place 
 history — and the planner plans it next. That removes the spec merge, the split wake, and the second
 MR, and a tiny change costs seven wakes instead of ten. Retyping is bidirectional: a planner or
 developer that finds a task bigger than its description escalates it back to `kit::spec` for the
-scaffolder to size. It is refused on a human-approved MR, because an approval belongs to the artifact
-the human read.
+scaffolder to size. A downgrade is refused once the MR has left `draft`.
 
 A human may also file the task directly: an MR opened by a person that carries a `kit::*` kind wakes
 the state role for that kind, and the relay adds `status::draft` when the MR has no status label.
 
 Status is a **state machine**. Agents call **`mr_set_status` only** (role-scoped). That one call also undrafts and posts the changes-requested note as side effects. Do not use raw `glab` for mutations.
 
-**Only a human merges — except the janitor's `kit::refactor` lane.** `mr_merge` normally requires
-`status::deploy-approved`, a green latest pipeline (or none), no conflicts, and `human::approved`.
-The janitor merges a `kit::refactor` MR at `status::deploy-approved` with a green pipeline and no
-conflicts, without `human::approved`; that lane is behavior-preserving by contract and has already
-passed reviewer and tester. The exception is scoped by the `kit::refactor` label in
-`src/tools/core/gitlab-actions.ts`, so the janitor cannot merge any other MR without the human label.
-The reviewer's `status::approved` is a signal to the tester; no agent approves an MR in GitLab. GitLab's own Approve button writes the approval, and the
-relay mirrors it into `human::approved` — the label is the durable record (a push that resets
-GitLab's checkmark does not remove it), and the relay refuses to mirror an approval whose approver is
-`kit-*`. A merge reconciles the label too: it mirrors an approval GitLab already holds, so a merge
-that skipped the Approve button still leaves the record, and one nobody approved is logged as
-`relay: mr merged with no human approval` rather than labelled. Approval is sticky by design: a fix
-push is not a new decision. An agent that decides the
-change is no longer the approved one calls `mr_revoke_approval` with a reason, which removes the
-label and re-requests review by unapproving. Agents are woken on the events that unblock a merge:
-`deploy-approved`, a human approval, a green pipeline, and any red pipeline (with a cap of three
-consecutive failures before the developer is told to block).
+**Agents merge their own work.** `mr_merge` requires `status::deploy-approved`, a green latest
+pipeline (or none), and no conflicts; no human approval is involved. Each role keeps its lane in
+`src/tools/core/gitlab-actions.ts`: the documenter merges `kit::docs`, the guardian its own
+`kit::spec` + `kit::protector`, the janitor only `kit::refactor`, and the developer the rest. The
+reviewer's `status::approved` is a signal to the tester, not a GitLab approval; no agent approves an
+MR in GitLab.
 
-**Round budget:** max 10 review/test cycle label events since the last `status::blocked` (from MR
+Human interaction exists only for questions. An agent that cannot decide calls `mr_ask_human`, which
+applies `human::question` and posts the question on the MR. The relay clears the label when a person
+replies (or the person removes it by hand) and wakes the role; `mr_merge` refuses while the label is
+present, so a question cannot be merged over. `status::blocked` stays a person's stop — no agent edge
+enters or leaves it. Agents are woken on the events that unblock a merge: `deploy-approved`, a
+cleared `human::question`, a green pipeline, and any red pipeline (with a cap of three consecutive
+failures before the developer is told to ask).
+
+**Round budget:** max 10 review/test cycle label events since the last human answer or `status::blocked` (from MR
 history API). `ROUND_STATUSES` in `src/gitlab/status-machine.ts` is the single list: the same set is
-gated and counted, so a gate can never be free. At the cap, go to `blocked`. Only a human leaves
-`blocked`.
+gated and counted, so a gate can never be free. At the cap, call `mr_ask_human` with what keeps
+looping and stop; the human answer clears the label and opens a fresh budget. `status::blocked` is a
+human's stop, not an agent's.
 
 ## Layout
 
@@ -223,7 +220,7 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 
 ## Learned User Preferences
 
-- Prefer a new role only when it owns a distinct lane: the **janitor** (`@kit-janitor`, `kit::refactor`) owns behavior-preserving quality work — a manual/daily survey opens at most one direct `kit::refactor` MR and at most one planned `kit::spec` MR, a mention improves that MR, and the janitor merges its own refactor lane at `deploy-approved` without `human::approved` because reviewer + tester already passed; every other MR still needs the human approval
+- Prefer a new role only when it owns a distinct lane: the **janitor** (`@kit-janitor`, `kit::refactor`) owns behavior-preserving quality work — a manual/daily survey opens at most one direct `kit::refactor` MR and at most one planned `kit::spec` MR, a mention improves that MR, and the janitor merges its own refactor lane at `deploy-approved`, the same rule as every other lane: no human approval gate
 - Prefer agency-owned complexity: this repo publishes the CI template/component; child projects `include:` it and override locally; enroll every real SlopKit group project the same way (skip `kit-memory` and `dev-agency/test-*`)
 - Prefer Agency CI to always pull the current slopkit/rig release: generic `rig/latest` CLI, `@slopkit/runtime-client@latest`, and the kit flake at `?ref=main` (updated in `publish-agents`); use the cache-reuse-capable slopkit/push CI template (no ad-hoc env); agent flakes live at `agents/agency-<role>` (directory matches the `rig push` image name) and declare layer deps as inputs so each flake alone builds/pushes (no role special-casing in publish scripts); import kit layers from slopkit/rig rather than vendoring them here
 - Prefer Flue on Rig runtime sessions only (hard cutover — no `kit:agent:*` jobs, no `kit-agent-worker`, no dual-run/migration); warm Flue as a session service (not one-shot `flue run`); CI stays issue-sync/package/deploy (`kit:sync-webhook`); fs→GitLab is a push webhook, not `kit:sync-push`
@@ -245,8 +242,8 @@ Model: hardcoded default → `FLUE_MODEL` → `.slopkit/config.ts` → optional 
 - Local Node 26 comes from devenv (`devenv.nix` / `devenv shell`), which also exposes the same `rig/latest` CLI as CI. Package, integration, publish, and daily-maintenance CI jobs pin to the always-on agentix shell runner (`nix` + `k8s`) and load Node via flake-locked `nixpkgs#nodejs_26` (`--inputs-from .`, not floating `<nixpkgs>`); discworld (`nix` + `discworld`) is a local desktop runner that is off overnight, so nothing that must run on a schedule depends on it. Default-branch integration needs `deploy` (Push `wait` needs that exact job name) and both share `resource_group: kit-relay`; tests wait until `/health` reports `ok <CI_COMMIT_SHA>` (not just deploy job exit) so an old Ready pod is not used. Integration tests must wait for real `kit-*` agent work (webhook → Rig → notes, split MRs, status) rather than flipping statuses or opening split MRs themselves; test-* cleanup stays in `slopkit/dev-agency` (`CLEANUP_GROUP`; namespace resolve is exact path only) — archive leftover test projects, then permanently delete archived ones older than 3 days. Agency always installs `@slopkit/runtime-client@latest` and downloads `rig/latest`; `publish-agents` runs `nix flake update kit` against `slopkit/rig?ref=main`.
 - Kit-relay `GET /` is an ephemeral dashboard (sessions → Rig links, recent events, teed `relay:` logs); `GET /health` stays plain text for probes; state clears on pod restart.
 - Flue session/state persists in Postgres (db-operator / kubenix `slopkit-agency`); discworld reaches it via system `kubectl-postgres-tunnel` on `127.0.0.1:5432`; in-cluster Rig must use the cluster Postgres service (do not point it at the tunnel URL); do not expose Postgres on the LAN. The group `FLUE_DATABASE_URL` is the discworld tunnel, so every in-cluster consumer composes its own DSN in `deploy.nix` from `FLUE_PG_USER`/`FLUE_PG_PASSWORD`/`FLUE_PG_DATABASE` (rig and the relay both do) — a pod that inherits the group value dials itself and gets `ECONNREFUSED`
-- The acceptor runs preflight before create/prompt: skip when this role already posted a `kit-*` note unless a human changed `status::*`/`kit::*` labels or commented since, or another agent advanced status to a state that maps back to this role (tester `deploy-approved` → developer merge; reviewer `changes-requested`). Do not scan `kit:agent:*` CI jobs. Prompts include MR discussions (threads + DiffNotes with path:line, up to 50 user notes), commits, and labels. Split / epic-split ignore the refine-success latch and reuse the scaffolder session (checkout default branch; no wipe). Prompt a failed/stopped session before recreating. After create, if the session stays `creating` then fails (Flue service ready timeout), recreate once in the background so the GitLab webhook is not blocked.
-- Spec→epic→task is staged on merge webhooks (worker modes `split` / `epic-split`), not a default-branch CI split job; tools `spec_split_to_plans` + `mr_open_draft` write plans and open draft MRs; all agents use real `mr_comment` (notes append a Rig session footer); after tester `status::deploy-approved`, developer merges with `mr_merge` (undrafts if needed) when the latest pipeline is success or there is no pipeline **and** `human::approved` is present; a successful merge — from `mr_merge` or from the GitLab console, which the relay strips on the merge webhook — clears every `status::*` label, so status never outlives the MR it described, and `stalled-merges` names any merged MR that escaped with one
+- The acceptor runs preflight before create/prompt: skip when this role already posted a `kit-*` note unless a human changed `status::*`/`kit::*`/`human::*` labels or commented since, or another agent advanced status to a state that maps back to this role (tester `deploy-approved` → developer merge; reviewer `changes-requested`). Do not scan `kit:agent:*` CI jobs. Prompts include MR discussions (threads + DiffNotes with path:line, up to 50 user notes), commits, and labels. Split / epic-split ignore the refine-success latch and reuse the scaffolder session (checkout default branch; no wipe). Prompt a failed/stopped session before recreating. After create, if the session stays `creating` then fails (Flue service ready timeout), recreate once in the background so the GitLab webhook is not blocked.
+- Spec→epic→task is staged on merge webhooks (worker modes `split` / `epic-split`), not a default-branch CI split job; tools `spec_split_to_plans` + `mr_open_draft` write plans and open draft MRs; all agents use real `mr_comment` (notes append a Rig session footer); after tester `status::deploy-approved`, developer merges with `mr_merge` (undrafts if needed) when the latest pipeline is success or there is no pipeline; a successful merge — from `mr_merge` or from the GitLab console, which the relay strips on the merge webhook — clears every `status::*` label and an open `human::question`, so status never outlives the MR it described, and `stalled-merges` names any merged MR that escaped with one
 - CLIs run under Node `--experimental-strip-types` (strip-only): no constructor parameter properties; oxlint `typescript/parameter-properties` enforces this (`npm run lint`, type-aware via `oxlint-tsgolint`). Typecheck is `oxlint --type-check` (`.oxlintrc.json` holds the lint config)
 - Human MR **comments** and **label/status** updates do not create agent MR pipelines; child projects need the webhook acceptor (`relay/`) + `KIT_WEBHOOK_URL` (`ensure-webhook` in project setup or on first relay contact, including `push_events`); the acceptor creates or prompts Rig sessions for notes, kit/status updates, and spec/epic merges, upserts existing issues/MRs on push, and starts Documenter on direct default-branch pushes (session `agency-{projectId}-push-documenter`; skip merge-induced pushes; commit comment when there is no source MR); `kit:sync-webhook` is for issue → filesystem sync only
 - `gitlab-overlay/` merges custom CE view partials onto `app/views` (ConfigMap/Helm init, or `scripts/kit-overlay-live.sh` for live pods): Design approval in `shared/issuable/sidebar_weight`, Agents transcripts in MR reports tab/pane slots

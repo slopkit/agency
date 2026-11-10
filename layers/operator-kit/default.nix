@@ -175,6 +175,10 @@ in
       description = "Merge a merge request when its pipeline is green (or there is none).";
       source = rewriteTool ../../src/tools/opencode/mr-merge.ts;
     };
+    "mr-ask-human" = {
+      description = "Ask a human for a decision: applies human::question and posts the question.";
+      source = rewriteTool ../../src/tools/opencode/mr-ask-human.ts;
+    };
     "git-push-branch" = {
       description = "Commit local file changes and push them to a branch via the GitLab API.";
       source = rewriteTool ../../src/tools/opencode/git-push-branch.ts;

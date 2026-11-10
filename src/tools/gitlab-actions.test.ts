@@ -5,6 +5,7 @@ import type { ToolStep } from "@flue/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HUMAN, KIT, STATUS } from "../gitlab/labels.ts";
 import {
+  createAskHumanTool,
   createCommentTool,
   createMergeTool,
   createOpenDraftTool,
@@ -486,13 +487,95 @@ function mergeGitlab(overrides: Record<string, unknown> = {}) {
   } as unknown as ToolContext["gitlab"];
 }
 
+describe("mr_ask_human", () => {
+  function askCtx(labels: string[], role: ToolContext["role"] = "developer") {
+    const updateMergeRequest = vi.fn(
+      async (_iid: number, _body: Record<string, unknown>) => ({}),
+    );
+    const createMrNote = vi.fn(
+      async (_iid: number, _body: string) => ({ id: 55 }),
+    );
+    const gitlab = {
+      getMergeRequest: vi.fn(async () => ({
+        id: 1,
+        iid: 3,
+        title: "t",
+        state: "opened",
+        labels,
+        draft: false,
+        source_branch: "plan/x",
+        target_branch: "main",
+        has_conflicts: false,
+      })),
+      updateMergeRequest,
+      createMrNote,
+    } as unknown as ToolContext["gitlab"];
+    return { context: makeCtx({ role, gitlab }), updateMergeRequest, createMrNote };
+  }
+
+  it("applies human::question and posts the question as a note", async () => {
+    const { context, updateMergeRequest, createMrNote } = askCtx([KIT.task]);
+    const tool = createAskHumanTool(context);
+    const result = await tool.run({
+      data: { question: "Which database should this target?" },
+      ...runOpts,
+    }) as { output: { label: string; noteId: number; labelAdded: boolean } };
+    expect(updateMergeRequest).toHaveBeenCalledWith(3, {
+      labels: `${KIT.task},${HUMAN.question}`,
+    });
+    const body = String(createMrNote.mock.calls[0]?.[1] ?? "");
+    expect(body).toContain("asks a human");
+    expect(body).toContain("Which database should this target?");
+    expect(result.output.label).toBe(HUMAN.question);
+    expect(result.output.labelAdded).toBe(true);
+    expect(result.output.noteId).toBe(55);
+  });
+
+  it("posts a second question without adding the label twice", async () => {
+    const { context, updateMergeRequest, createMrNote } = askCtx([
+      KIT.task,
+      HUMAN.question,
+    ]);
+    const tool = createAskHumanTool(context);
+    const result = await tool.run({
+      data: { question: "And which region?" },
+      ...runOpts,
+    }) as { output: { labelAdded: boolean } };
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+    expect(createMrNote).toHaveBeenCalledTimes(1);
+    expect(result.output.labelAdded).toBe(false);
+  });
+
+  it("refuses a merged MR", async () => {
+    const gitlab = {
+      getMergeRequest: vi.fn(async () => ({
+        iid: 3,
+        state: "merged",
+        labels: [KIT.task],
+      })),
+    } as unknown as ToolContext["gitlab"];
+    const tool = createAskHumanTool(makeCtx({ gitlab }));
+    await expect(
+      tool.run({ data: { question: "Can we ship?" }, ...runOpts }),
+    ).rejects.toThrow(/cannot ask a human on a merged/);
+  });
+
+  it("refuses an empty question", async () => {
+    const { context } = askCtx([KIT.task]);
+    const tool = createAskHumanTool(context);
+    await expect(
+      tool.run({ data: { question: "   " }, ...runOpts }),
+    ).rejects.toThrow(/needs the question/);
+  });
+});
+
 describe("mr_merge", () => {
   it("merges when deploy-approved and the latest pipeline is green", async () => {
     const gitlab = mergeGitlab();
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
+      getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -510,7 +593,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
+      getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -521,20 +604,22 @@ describe("mr_merge", () => {
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 
-  it("refuses when the human has not approved, even deploy-approved and green", async () => {
+  it("refuses while an agent question is open", async () => {
     const gitlab = mergeGitlab();
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved],
+      getCurrentLabels: async () => [
+        STATUS.deployApproved,
+        HUMAN.question,
+      ],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
     };
     expect(result.output.merged).toBe(false);
-    expect(result.output.reason).toBe("not_human_approved");
-    expect(result.output.detail).toContain("human::approved");
-    expect(result.output.detail).toContain("status::deploy-approved");
+    expect(result.output.reason).toBe("question_open");
+    expect(result.output.detail).toContain("human::question");
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 
@@ -566,7 +651,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
+      getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -582,7 +667,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
+      getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -607,7 +692,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
+      getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -624,7 +709,7 @@ describe("mr_merge", () => {
   function mergeableCtx(
     rereadLabels: string[],
     overrides: Record<string, unknown> = {},
-    gateLabels: string[] = [STATUS.deployApproved, HUMAN.approved],
+    gateLabels: string[] = [STATUS.deployApproved],
     role: ToolContext["role"] = "developer",
   ): ToolContext {
     const getMergeRequest = vi.fn()
@@ -633,7 +718,7 @@ describe("mr_merge", () => {
         iid: 3,
         title: "t",
         state: "opened",
-        labels: [STATUS.deployApproved, HUMAN.approved],
+        labels: [STATUS.deployApproved],
         draft: false,
         web_url: "https://example/mr/3",
         source_branch: "plan/x",
@@ -662,7 +747,7 @@ describe("mr_merge", () => {
       return { state: "merged", iid: 3, draft: false };
     });
     const tool = createMergeTool(mergeableCtx(
-      [HUMAN.approved, KIT.task, STATUS.blocked],
+      [KIT.task, STATUS.blocked, HUMAN.question],
       { mergeMergeRequest, updateMergeRequest },
     ));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -670,27 +755,9 @@ describe("mr_merge", () => {
     };
     expect(result.output.merged).toBe(true);
     expect(updateMergeRequest).toHaveBeenCalledWith(3, {
-      labels: `${HUMAN.approved},${KIT.task}`,
+      labels: KIT.task,
     });
     expect(order).toEqual(["merge", "update"]);
-  });
-
-  it("keeps the human approval the merge webhook mirrored mid-step", async () => {
-    // The pre-merge list did not have it; only the re-read does. Writing the
-    // list the gate judged would delete the one label nobody may invent.
-    const updateMergeRequest = vi.fn(async () => ({
-      state: "merged",
-      iid: 3,
-      draft: false,
-    }));
-    const tool = createMergeTool(mergeableCtx(
-      [HUMAN.approved, KIT.task, STATUS.deployApproved],
-      { updateMergeRequest },
-    ));
-    await tool.run({ data: {}, ...runOpts });
-    expect(updateMergeRequest).toHaveBeenCalledWith(3, {
-      labels: `${HUMAN.approved},${KIT.task}`,
-    });
   });
 
   it("still reports the merge when clearing the labels fails", async () => {
@@ -706,7 +773,7 @@ describe("mr_merge", () => {
       };
       expect(result.output.merged).toBe(true);
       const logged = error.mock.calls.map((call) => call.join(" ")).join("\n");
-      expect(logged).toContain("status labels not cleared");
+      expect(logged).toContain("live-work labels not cleared");
     } finally {
       error.mockRestore();
     }
@@ -723,7 +790,7 @@ describe("mr_merge", () => {
           iid: 3,
           title: "t",
           state: "opened",
-          labels: [STATUS.deployApproved, HUMAN.approved],
+          labels: [STATUS.deployApproved],
           draft: false,
           web_url: "https://example/mr/3",
           source_branch: "plan/x",
@@ -740,14 +807,14 @@ describe("mr_merge", () => {
       const tool = createMergeTool(mergeableCtx(
         [],
         { getMergeRequest, updateMergeRequest },
-        [STATUS.deployApproved, HUMAN.approved, KIT.task],
+        [STATUS.deployApproved, KIT.task],
       ));
       const result = await tool.run({ data: {}, ...runOpts }) as {
         output: MergeOut;
       };
       expect(result.output.merged).toBe(true);
       expect(updateMergeRequest).toHaveBeenCalledWith(3, {
-        labels: `${HUMAN.approved},${KIT.task}`,
+        labels: KIT.task,
       });
       const logged = error.mock.calls.map((call) => call.join(" ")).join("\n");
       expect(logged).toContain("labels unreadable after merge");
@@ -805,7 +872,7 @@ describe("mr_merge", () => {
       draft: false,
     }));
     const tool = createMergeTool(mergeableCtx(
-      [HUMAN.approved, KIT.task],
+      [KIT.task],
       { updateMergeRequest },
     ));
     await tool.run({ data: {}, ...runOpts });
@@ -826,7 +893,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "developer",
       gitlab,
-      getCurrentLabels: async () => [STATUS.deployApproved, HUMAN.approved],
+      getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -852,7 +919,7 @@ describe("mr_merge", () => {
     const tool = createMergeTool(makeCtx({
       role: "documenter",
       gitlab,
-      getCurrentLabels: async () => [KIT.docs, STATUS.approved, HUMAN.approved],
+      getCurrentLabels: async () => [KIT.docs, STATUS.approved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
       output: MergeOut;
@@ -885,7 +952,6 @@ describe("mr_merge", () => {
         KIT.docs,
         KIT.preview,
         STATUS.deployApproved,
-        HUMAN.approved,
       ],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -961,7 +1027,7 @@ describe("mr_merge", () => {
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 
-  it("lets the janitor merge its kit::refactor MR without human approval", async () => {
+  it("lets the janitor merge its kit::refactor MR", async () => {
     const gitlab = mergeGitlab({
       getMergeRequest: vi.fn(async () => ({
         iid: 7,
@@ -982,7 +1048,29 @@ describe("mr_merge", () => {
     expect(gitlab.mergeMergeRequest).toHaveBeenCalledWith(7, { sha: "abc" });
   });
 
-  it("refuses a janitor merge of a non-refactor MR without human approval", async () => {
+  it("refuses a developer merge of the janitor's refactor MR", async () => {
+    const gitlab = mergeGitlab({
+      getMergeRequest: vi.fn(async () => ({
+        iid: 7,
+        state: "opened",
+        labels: [KIT.refactor, STATUS.deployApproved],
+        draft: false,
+        title: "refactor: demo",
+        target_branch: "main",
+        sha: "abc",
+        has_conflicts: false,
+      })),
+    });
+    const tool = createMergeTool(makeCtx({ role: "developer", gitlab, mrIid: 0 }));
+    const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("not_refactor_lane");
+    expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("refuses a janitor merge of a non-refactor MR", async () => {
     const gitlab = mergeGitlab({
       getMergeRequest: vi.fn(async () => ({
         iid: 7,
@@ -1000,7 +1088,7 @@ describe("mr_merge", () => {
       output: MergeOut;
     };
     expect(result.output.merged).toBe(false);
-    expect(result.output.reason).toBe("not_human_approved");
+    expect(result.output.reason).toBe("not_refactor_lane");
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 });

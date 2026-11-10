@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ToolStep } from "@flue/runtime";
-import { HUMAN, KIT, STATUS } from "../../gitlab/labels.ts";
+import { KIT, STATUS } from "../../gitlab/labels.ts";
 import type { ToolContext } from "../types.ts";
 import { retypeMr } from "./retype.ts";
 
@@ -83,12 +83,6 @@ describe("retypeMr", () => {
     const { context } = ctx([KIT.spec, STATUS.ready]);
     await expect(retypeMr(context, { kind: "task" }, stepStub))
       .rejects.toThrow(/only a draft spec can become a task/);
-  });
-
-  it("refuses to retype a human-approved MR", async () => {
-    const { context } = ctx([KIT.task, STATUS.draft, HUMAN.approved]);
-    await expect(retypeMr(context, { kind: "spec" }, stepStub))
-      .rejects.toThrow(/revoke the approval/);
   });
 
   it("is a no-op when the MR is already the target kind", async () => {

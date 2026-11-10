@@ -526,18 +526,18 @@
               # exists to close. `.opencode/tools/` is home-relative, so it is
               # in the materialized package (`$operator`), not the FHS root.
               for adapter in mr-comment mr-set-status mr-open-draft mr-update-description \
-                mr-merge \
+                mr-merge mr-ask-human \
                 git-push-branch spec-split-to-plans session-transcripts \
                 session-stop session-subscribe session-unsubscribe \
                 web-search memory-read memory-write memory-search memory-list; do
                 assert "operator OpenCode tool '$adapter' is materialized" \
                   test -f "$operator/.opencode/tools/$adapter.ts"
               done
-              # Exactly the sixteen declared adapters; the layer installs only
+              # Exactly the seventeen declared adapters; the layer installs only
               # declared tools, so a stray file would mean a tool OpenCode is
               # not told about (the shared helper lives in the mirrored kit).
               assert "operator has no unlisted OpenCode tool" \
-                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 16
+                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 17
               # The layer installs the mirrored tool core beside the adapters as
               # `files`, so their `../kit/...` resolves. A missing member is the
               # "empty surface again" failure this task exists to close, so check

@@ -122,10 +122,13 @@ const STEWARD_GLAB_RULE =
   "- You MAY use `glab` for reads and to reply on MRs (`glab mr note`); never use it to change MR status or merge.";
 
 const JANITOR_MERGE_RULE =
-  "- You own the `kit::refactor` merge lane: a green latest pipeline, `status::deploy-approved`, no conflicts, and the reviewer/tester already passed are enough. Do NOT merge any MR that lacks `kit::refactor` — those still need `human::approved`. Never approve or unapprove an MR yourself. A red pipeline is a fix job, not a merge.";
+  "- You merge only `kit::refactor` MRs, at `status::deploy-approved` with a green latest pipeline and no conflicts. Never merge any other MR. Never approve or unapprove an MR yourself. A red pipeline is a fix job, not a merge.";
 
 const MERGE_GATE_RULE =
-  "- Merging needs three things: `status::deploy-approved`, a green latest pipeline (or none), and `human::approved`. Only a human sets the last one, by approving the MR in GitLab — never approve or unapprove an MR yourself. If it is missing, say so and stop; the relay wakes you when it appears. Documenter may also merge `kit::docs` from `status::approved` when `kit::preview` is absent, and still needs the human approval. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.";
+  "- Merging needs `status::deploy-approved` and a green latest pipeline (or none). No human approval is involved — agents merge their own work. Documenter may also merge `kit::docs` from `status::approved` when `kit::preview` is absent. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.";
+
+const ASK_HUMAN_RULE =
+  "- Human interaction is for questions only. When a decision, a missing credential, or an ambiguity stops you, call `mr_ask_human` with the question: it applies `human::question` and posts the question on the MR. A human reply clears the label and wakes you. An open question blocks `mr_merge`, so never merge over one.";
 
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
@@ -134,22 +137,22 @@ const SHARED_INSTRUCTIONS = `
 ${GLAB_MUTATION_RULE}
 - To put file changes on the **current MR** branch, call \`git_push_branch\` with \`commitMessage\` + \`paths\` and omit \`branch\` — the tool resolves that MR's source branch (checkout is often detached HEAD). After \`mr_open_draft\`, pass \`branch\` (the new docs/plan branch). Document mode checks out the default branch, not a docs branch.
 ${MERGE_GATE_RULE}
+${ASK_HUMAN_RULE}
 - Do not spend turns debating whether push is allowed.
-- Talk to the human with \`mr_comment\` (questions, summaries, asks). Do not stay silent when you need input.
+- Talk to the human with \`mr_comment\` for summaries, and \`mr_ask_human\` when you need an answer. Do not stay silent when you are blocked.
 - Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
 - Right-size work: tiny changes → one \`kit::task\` (no milestone/epic fan-out). Prefer fewer MRs; each epic/task costs a full agent loop.
 - Apply the \`unslop\` skill to every human-facing note and written artifact (SPEC, plans, comments).
 - Status changes are a state machine: one \`mr_set_status\` call also applies draft/undraft side effects and posts the changes-requested note. Your \`status::approved\` is a signal to the tester, not a GitLab approval.
-- Review/test rounds are capped at 10 since the last \`status::blocked\` (counted from MR label history). On budget exhaustion, transition to blocked and stop.
-- If you decide the change is no longer the one the human approved, call \`mr_revoke_approval\` with the reason. Do not revoke it for an ordinary fix push.
-- Only a human can leave \`status::blocked\` by setting the next status.
+- Review/test rounds are capped at 10 since the last human answer or \`status::blocked\` (counted from MR label history). On budget exhaustion, call \`mr_ask_human\` with what keeps looping and stop; a human answer opens a fresh budget.
+- \`status::blocked\` is a person's stop, not yours: agents never set it, and only a human leaves it.
 - Session state (round count, notes) persists across CI invocations on the same MR via Flue \`usePersistentState\` — do not re-ask for facts already recorded.
 - Group memory wiki: use \`memory_read\` / \`memory_write\` / \`memory_search\` / \`memory_list\` (shared vs your role scope). Timeline entries are written automatically after each run.
 `.trim();
 
 /**
  * Shared rules, swapping the glab-mutation ban for the steward carve-out and
- * the human-merge rule for the janitor's refactor lane.
+ * the merge rule for the janitor's refactor lane.
  */
 export function sharedInstructionsForRole(role?: KitRole): string {
   if (role === "steward") {

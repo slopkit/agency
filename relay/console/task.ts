@@ -43,12 +43,8 @@ export type TaskView = {
   sourceBranch: string;
   targetBranch: string;
   draft: boolean;
-  /** `human::approved` — the only merge gate, set by a person. */
-  approved: boolean;
-  /** True when the console should offer the approve button. */
-  canApprove: boolean;
-  /** The merge gate, spelled out so the page can say what is missing. */
-  mergeGate: { approved: boolean; pipeline: string; status: string; open: boolean };
+  /** `human::question` — an agent is waiting on a person to answer. */
+  question: boolean;
   session: ConsoleSessionRef | null;
   conversation: ConversationEntry[];
   counts: { notes: number; system: number; agents: number };
@@ -94,7 +90,7 @@ export function buildTask(input: {
 }): TaskView {
   const { mr } = input;
   const labels = mr.labels ?? [mr.status].filter(Boolean);
-  const approved = labels.includes(HUMAN.approved);
+  const question = labels.includes(HUMAN.question);
   const { rounds } = countReviewTestRounds(input.labelEvents);
   const conversation = conversationFrom(input.notes);
   return {
@@ -113,14 +109,7 @@ export function buildTask(input: {
     sourceBranch: mr.sourceBranch,
     targetBranch: mr.targetBranch,
     draft: mr.draft,
-    approved,
-    canApprove: mr.state === "opened" && !approved,
-    mergeGate: {
-      approved,
-      pipeline: "unknown",
-      status: mr.state === "merged" ? "merged" : statusLabel(mr.status),
-      open: mr.state === "opened",
-    },
+    question,
     session: input.session,
     conversation,
     counts: {

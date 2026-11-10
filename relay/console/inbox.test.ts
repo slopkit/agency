@@ -19,6 +19,7 @@ function mr(partial: Partial<ConsoleMr> = {}): ConsoleMr {
     sourceBranch: "plan/operator-tool-surface-parity",
     kind: "task",
     status: STATUS.readyForReview,
+    question: false,
     rounds: 2,
     roundBudget: 5,
     session: null,
@@ -59,15 +60,28 @@ describe("classify", () => {
     const item = classify(mr({ status: STATUS.blocked, rounds: 5 }));
     expect(item.bucket).toBe("needs");
     expect(item.severity).toBe(0);
-    expect(item.reason).toContain("5/10");
-    expect(item.reason).toContain("Agents cannot leave blocked");
+    expect(item.reason).toContain("person's stop");
     expect(item.nextAction).toBe("Set next status");
   });
 
-  it("survives a blocked MR whose rounds were not computed", () => {
+  it("does not describe blocked as budget spent", () => {
+    // Agents cannot set or clear blocked any more; the label means a person
+    // stopped the line, so the round budget is not the story.
     const item = classify(mr({ status: STATUS.blocked, rounds: null }));
-    expect(item.reason).toContain("The round budget is spent");
+    expect(item.reason).not.toContain("budget");
     expect(item.reason).not.toContain("null");
+  });
+
+  it("marks an open question as needing an answer", () => {
+    const item = classify(mr({
+      status: STATUS.readyForReview,
+      question: true,
+      session: { name: "agency-8-55-developer", role: "developer", status: "idle" },
+    }));
+    expect(item.bucket).toBe("needs");
+    expect(item.severity).toBe(2);
+    expect(item.reason).toContain("developer asked a question");
+    expect(item.nextAction).toBe("Answer");
   });
 
   it("marks docs as needing a human even in review", () => {
@@ -133,6 +147,16 @@ describe("buildInbox", () => {
     expect(inbox.needs.map((i) => i.iid)).toEqual([2, 1, 3]);
     expect(inbox.quiet.map((i) => i.iid)).toEqual([4]);
     expect(inbox.counts).toEqual({ needs: 3, flight: 0, quiet: 1, projects: 1 });
+  });
+
+  it("shows an open question in needs with the answer action", () => {
+    const inbox = buildInbox([
+      mr({ iid: 1, status: STATUS.readyForReview, question: true }),
+      mr({ iid: 2, status: STATUS.readyForReview }),
+    ]);
+    expect(inbox.needs.map((i) => i.iid)).toEqual([1]);
+    expect(inbox.needs[0].nextAction).toBe("Answer");
+    expect(inbox.quiet.map((i) => i.iid)).toEqual([2]);
   });
 
   it("counts distinct projects", () => {

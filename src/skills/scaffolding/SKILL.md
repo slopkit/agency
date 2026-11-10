@@ -56,9 +56,12 @@ The human can correct this before `status::ready`. Split **must** follow the SPE
    source, debate whether push is allowed, or use bash/git/curl to discover the
    branch name (detached HEAD in CI is expected). Do not rely on raw `git push`
    with the CI job token.
-4. `mr_comment` with size/shape + short summary + at most 1–3 clarifying questions.
-5. Leave `status::draft`. Only `mr_set_status` → `status::ready` after the
-   human agrees (or explicitly asks you to).
+4. `mr_comment` with size/shape + short summary. If you need a clarification
+   or the go-ahead to mark it ready, call `mr_ask_human` with at most 1–3
+   questions — that is the label the human answers.
+5. Leave `status::draft`. When the answer arrives, `mr_set_status` →
+   `status::ready`; a protector spec is self-approving, so mark it ready in the
+   same run.
 6. Stop. Do not re-plan the same steps in a long loop.
 
 ## Split modes (after ready work merges)

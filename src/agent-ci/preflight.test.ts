@@ -117,30 +117,30 @@ describe("humanLabelChangeAfter", () => {
     expect(humanLabelChangeAfter(events, "2026-01-03T09:00:00Z")).toBeNull();
   });
 
-  it("counts a human approval as a label change worth a wake", () => {
-    // Without this the merge gate is invisible to the latch: the developer
-    // would be skipped at the one event it exists for.
+  it("counts a human question as a label change worth a wake", () => {
+    // A person removing the agent's question label is a decision: the agent
+    // must re-run to read it.
     expect(humanLabelChangeAfter([
       {
-        action: "add",
-        label: "human::approved",
+        action: "remove",
+        label: "human::question",
         createdAt: "2026-01-04T10:00:00Z",
         user: { username: "alice" },
       },
-    ], "2026-01-04T09:00:00Z")?.label).toBe("human::approved");
+    ], "2026-01-04T09:00:00Z")?.label).toBe("human::question");
   });
 
-  it("counts the relay's mirror of a human approval, not its bot actor", () => {
-    // The relay writes human::approved with the kit-relay token. Treating that
-    // as bot noise skips the developer the approval is meant to wake.
+  it("counts the relay's clear of an answered question, not its bot actor", () => {
+    // The relay clears human::question with the kit-relay token. Treating that
+    // as bot noise skips the agent the answer is meant to unblock.
     expect(humanLabelChangeAfter([
       {
-        action: "add",
-        label: "human::approved",
+        action: "remove",
+        label: "human::question",
         createdAt: "2026-01-04T10:00:00Z",
         user: { username: "kit-relay", bot: true },
       },
-    ], "2026-01-04T09:00:00Z")?.label).toBe("human::approved");
+    ], "2026-01-04T09:00:00Z")?.label).toBe("human::question");
   });
 
   it("still ignores a bot status label", () => {
@@ -197,7 +197,7 @@ describe("decidePreflight", () => {
     if (decision.skip) expect(decision.reason).toMatch(/already posted/);
   });
 
-  it("re-runs on the relay's human::approved mirror", () => {
+  it("re-runs on the relay's cleared human::question", () => {
     const decision = decidePreflight({
       ...base,
       role: "developer",
@@ -208,8 +208,8 @@ describe("decidePreflight", () => {
         author: "kit-developer",
       }],
       labelEvents: [{
-        action: "add",
-        label: "human::approved",
+        action: "remove",
+        label: "human::question",
         createdAt: "2026-01-03T10:00:00Z",
         user: { username: "kit-relay", bot: true },
       }],

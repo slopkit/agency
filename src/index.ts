@@ -33,7 +33,7 @@ export type {
 export {
   countReviewTestRounds,
   MAX_REVIEW_TEST_ROUNDS,
-  shouldBlockForBudget,
+  isRoundBudgetExhausted,
 } from "./gitlab/mr-history.ts";
 export type { LabelEvent } from "./gitlab/mr-history.ts";
 export { createGitLabClient, GitLabClient } from "./gitlab/client.ts";

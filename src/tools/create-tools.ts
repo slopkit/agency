@@ -3,12 +3,12 @@ import { isAgentRole, type KitRole } from "../roles.ts";
 import { createMemoryTools } from "../memory/tools.ts";
 import { isToolAllowed } from "./acl.ts";
 import {
+  createAskHumanTool,
   createCommentTool,
   createMergeTool,
   createOpenDraftTool,
   createPushBranchTool,
   createRetypeTool,
-  createRevokeApprovalTool,
   createSplitToPlansTool,
   createUpdateDescriptionTool,
 } from "./gitlab-actions.ts";
@@ -46,8 +46,8 @@ export function createToolsForRole(role: KitRole, ctx: ToolContext) {
   if (isToolAllowed(role, "mr.merge") && isAgentRole(role)) {
     tools.push(createMergeTool(bound));
   }
-  if (isToolAllowed(role, "mr.revokeApproval")) {
-    tools.push(createRevokeApprovalTool(bound));
+  if (isToolAllowed(role, "mr.askHuman")) {
+    tools.push(createAskHumanTool(bound));
   }
   if (isToolAllowed(role, "mr.retype")) {
     tools.push(createRetypeTool(bound));

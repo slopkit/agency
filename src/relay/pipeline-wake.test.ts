@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HUMAN, KIT, STATUS } from "../gitlab/labels.ts";
+import { KIT, STATUS } from "../gitlab/labels.ts";
 import { MAX_CONSECUTIVE_CI_FAILURES } from "../gitlab/mr-history.ts";
 import {
   ciWakeMessage,
@@ -54,30 +54,22 @@ describe("leadingFailures", () => {
 
 describe("decidePipelineWake", () => {
   const base = {
-    labels: [KIT.task, STATUS.deployApproved, HUMAN.approved],
+    labels: [KIT.task, STATUS.deployApproved],
     mrState: "opened",
     consecutiveFailures: 0,
     capAlreadyNotified: false,
   };
 
-  it("wakes the developer to merge on green when approval is complete", () => {
+  it("wakes the developer to merge on green when deploy-approved", () => {
     expect(decidePipelineWake({ ...base, pipelineStatus: "success" }))
       .toEqual({ wake: true, role: "developer", reason: "ci_green" });
-  });
-
-  it("stays quiet on green without a human approval", () => {
-    expect(decidePipelineWake({
-      ...base,
-      pipelineStatus: "success",
-      labels: [KIT.task, STATUS.deployApproved],
-    }).wake).toBe(false);
   });
 
   it("stays quiet on green before deploy-approval", () => {
     expect(decidePipelineWake({
       ...base,
       pipelineStatus: "success",
-      labels: [KIT.task, STATUS.readyForReview, HUMAN.approved],
+      labels: [KIT.task, STATUS.readyForReview],
     }).wake).toBe(false);
   });
 
@@ -85,7 +77,7 @@ describe("decidePipelineWake", () => {
     expect(decidePipelineWake({
       ...base,
       pipelineStatus: "success",
-      labels: [KIT.docs, STATUS.approved, HUMAN.approved],
+      labels: [KIT.docs, STATUS.approved],
     })).toEqual({ wake: true, role: "documenter", reason: "ci_green" });
   });
 
@@ -93,7 +85,7 @@ describe("decidePipelineWake", () => {
     expect(decidePipelineWake({
       ...base,
       pipelineStatus: "success",
-      labels: [KIT.docs, KIT.preview, STATUS.approved, HUMAN.approved],
+      labels: [KIT.docs, KIT.preview, STATUS.approved],
     }).wake).toBe(false);
   });
 
@@ -150,7 +142,7 @@ describe("ciWakeMessage", () => {
       { wake: true, role: "developer", reason: "ci_failed_cap" },
       4,
     );
-    expect(message).toContain("status::blocked");
+    expect(message).toContain("mr_ask_human");
     expect(message).not.toContain("Fix it");
   });
 

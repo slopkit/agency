@@ -13,12 +13,15 @@ export const STATUS = {
 export type MrStatus = (typeof STATUS)[keyof typeof STATUS];
 
 /**
- * What the human says, not what an agent says. No role's ACL can write these;
- * the one agent-adjacent writer is the relay mirroring a native GitLab approval
- * (`approved` webhook → `human::approved`), which is a recording, not a vote.
+ * The human lane.
+ *
+ * `question` is the only human interaction the workflow asks for: an agent that
+ * cannot decide calls `mr_ask_human`, which adds this label and posts the
+ * question. A human reply (or removing the label) clears it and wakes the agent.
+ * Nothing else needs a human — agents merge their own work.
  */
 export const HUMAN = {
-  approved: "human::approved",
+  question: "human::question",
 } as const;
 
 export type HumanLabel = (typeof HUMAN)[keyof typeof HUMAN];
@@ -59,9 +62,9 @@ export const LABEL_CATALOG: readonly LabelDefinition[] = [
   { name: KIT.protector, color: "#6F42C1", description: "Protector refactor-only change" },
   { name: KIT.refactor, color: "#008B8B", description: "Behavior-preserving refactor by the janitor" },
   {
-    name: HUMAN.approved,
-    color: "#0B6E4F",
-    description: "A human approved this MR — the only merge gate",
+    name: HUMAN.question,
+    color: "#B8860B",
+    description: "An agent asked a human — reply on the MR to clear it",
   },
   { name: STATUS.draft, color: "#A8A8A8", description: "Draft — not started" },
   { name: STATUS.ready, color: "#1D76DB", description: "Ready to start" },
@@ -71,7 +74,11 @@ export const LABEL_CATALOG: readonly LabelDefinition[] = [
   { name: STATUS.approved, color: "#2EBE4E", description: "Approved" },
   { name: STATUS.testing, color: "#00BBDD", description: "Being tested" },
   { name: STATUS.deployApproved, color: "#0E8A16", description: "Deploy approved" },
-  { name: STATUS.blocked, color: "#B60205", description: "Blocked — needs a human" },
+  {
+    name: STATUS.blocked,
+    color: "#B60205",
+    description: "Blocked — a person stopped this line; no agent can enter or leave it",
+  },
 ];
 
 export type AgentRole =
@@ -118,7 +125,13 @@ export function isStatusLabel(label: string): boolean {
   return label.startsWith("status::");
 }
 
-/** `labels` with every `status::*` entry removed; unrelated labels survive. */
-export function withoutStatusLabels(labels: readonly string[]): string[] {
-  return labels.filter((label) => !isStatusLabel(label));
+/**
+ * `labels` with the live-work markers removed: every `status::*` entry and an
+ * open `human::question`. Both describe a state an MR can be in only while it
+ * is open; a merged MR cannot be answered or advanced. Unrelated labels survive.
+ */
+export function withoutLiveWorkLabels(labels: readonly string[]): string[] {
+  return labels.filter((label) =>
+    !isStatusLabel(label) && label !== HUMAN.question
+  );
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_AGENT_ROLES,
+  HUMAN,
   KIT,
   LABEL_CATALOG,
   parseMrStatus,
@@ -24,11 +25,22 @@ describe("parseMrStatus", () => {
 });
 
 describe("LABEL_CATALOG", () => {
-  it("covers every status and kit label", () => {
+  it("covers every status, kit, and human label", () => {
     const names = new Set(LABEL_CATALOG.map((l) => l.name));
-    for (const name of [...Object.values(STATUS), ...Object.values(KIT)]) {
+    for (
+      const name of [
+        ...Object.values(STATUS),
+        ...Object.values(KIT),
+        ...Object.values(HUMAN),
+      ]
+    ) {
       expect(names.has(name)).toBe(true);
     }
+  });
+
+  it("names the one human label as a question", () => {
+    expect(HUMAN.question).toBe("human::question");
+    expect(LABEL_CATALOG.some((l) => l.name === HUMAN.question)).toBe(true);
   });
 
   it("gives every label a unique, valid color", () => {

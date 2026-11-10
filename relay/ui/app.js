@@ -306,7 +306,7 @@ function renderLogin() {
       <p class="eyebrow">${icon("bolt")} SlopKit · relay</p>
       <h1>What the agents are doing, and what needs you.</h1>
       <p>Sign in with GitLab. You see exactly the projects your account can see, and your
-      comments and approvals post as you.</p>
+      comments post as you.</p>
       <a class="btn btn--primary" href="/auth/login">Sign in with GitLab</a>
       <p class="login-note">The relay's webhooks and health endpoint are unaffected.</p>
     </div>
@@ -507,11 +507,8 @@ function renderTask() {
       task.session.status === "running" ? '<span class="pulse"></span>' : ""
     }${esc(task.session.role)} · ${esc(task.session.status)}</span>`
     : "";
-  const approvedChip = task.approved
-    ? '<span class="chip chip--done"><span class="dot"></span>Human approved</span>'
-    : "";
-  const approveButton = task.canApprove
-    ? `<button class="btn btn--sm" type="button" data-approve data-project="${esc(task.projectId)}" data-iid="${esc(task.iid)}" style="margin-left:auto">Approve as you</button>`
+  const questionChip = task.question
+    ? '<span class="chip" style="margin-left:auto"><span class="dot"></span>Needs a human</span>'
     : "";
   return `<p class="eyebrow">
       <span class="chip chip--kind">${esc(task.kind === "other" ? "mr" : task.kind)}</span>
@@ -529,14 +526,13 @@ function renderTask() {
   }<span class="rounds-label">${task.rounds}/${task.roundBudget} rounds</span></span>
       ${session}
       <span class="mono dim">into ${esc(task.targetBranch)}</span>
-      ${approvedChip}
       ${task.draft ? '<span class="chip chip--plan"><span class="dot"></span>Draft</span>' : ""}
-      ${approveButton}
+      ${questionChip}
     </div>
 
     ${
     budget && task.state !== "merged"
-      ? `<div class="banner" style="border-color:rgba(255,122,112,.35);background:var(--blocked-wash)">${icon("alert")}<span>The round budget is spent. Only a human moves this MR out of <span class="mono">blocked</span>.</span></div>`
+      ? `<div class="banner" style="border-color:rgba(255,122,112,.35);background:var(--blocked-wash)">${icon("alert")}<span>The round budget is spent. An agent needs a human decision — reply on this MR to continue.</span></div>`
       : ""
   }
 
@@ -846,43 +842,7 @@ async function sendReply(form) {
   }
 }
 
-async function approveTask(button) {
-  button.disabled = true;
-  const label = button.textContent;
-  button.textContent = "Approving…";
-  try {
-    const res = await fetch("/api/task/approve", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {
-        "content-type": "application/json",
-        origin: location.origin,
-      },
-      body: JSON.stringify({
-        projectId: Number(button.getAttribute("data-project")),
-        iid: Number(button.getAttribute("data-iid")),
-      }),
-    });
-    if (!res.ok) {
-      const detail = await res.json().catch(() => ({}));
-      throw new Error(detail.error || `approve failed: ${res.status}`);
-    }
-    await load();
-  } catch (error) {
-    state.error = `Could not approve: ${String(error.message || error)}`;
-    render();
-  } finally {
-    button.disabled = false;
-    button.textContent = label;
-  }
-}
-
 root.addEventListener("click", (event) => {
-  const approve = event.target.closest("[data-approve]");
-  if (approve) {
-    void approveTask(approve);
-    return;
-  }
   const toggle = event.target.closest("[data-toggle-group]");
   if (toggle) {
     const group = toggle.getAttribute("data-toggle-group");

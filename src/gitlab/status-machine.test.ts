@@ -89,11 +89,22 @@ describe("status machine", () => {
     }
   });
 
-  it("allows any role to enter blocked from a non-blocked status", () => {
-    expect(canTransition("tester", STATUS.testing, STATUS.blocked)).toBe(true);
-    expect(sideEffectsFor(STATUS.testing, STATUS.blocked)).toContain(
-      "post_block_summary",
-    );
+  it("keeps blocked a human's state: no agent edge enters or leaves it", () => {
+    for (
+      const role of [
+        "scaffolder",
+        "planner",
+        "developer",
+        "reviewer",
+        "tester",
+        "documenter",
+        "guardian",
+        "janitor",
+      ] as const
+    ) {
+      expect(canTransition(role, STATUS.testing, STATUS.blocked)).toBe(false);
+      expect(transitionsFrom(role, STATUS.blocked)).toEqual([]);
+    }
   });
 
   it("only guardian and janitor request changes from deploy-approved", () => {

@@ -15,8 +15,8 @@ the handoff, the changes-requested loop, and the merge step.
 3. **REQUIRED SUB-SKILL:** Activate `executing-plans`. Follow its checkpoints on
    this MR branch. Do not create a git worktree, do not switch to
    `subagent-driven-development`, and do not run
-   `finishing-a-development-branch`. When blocked, `mr_comment` and stop (or
-   `status::blocked` if the round budget is exhausted).
+   `finishing-a-development-branch`. When blocked, `mr_ask_human` with the
+   question and stop; `mr_comment` alone is a summary, not a request.
 4. Implement on the **same branch/MR** as the plan. Push with `git_push_branch`
    (`commitMessage`, `paths`, and `removals` for anything the change must
    delete; omit `branch`). `removals` deletes branch paths in the same commit
@@ -45,24 +45,24 @@ the handoff, the changes-requested loop, and the merge step.
 ## Changes requested
 
 After Reviewer or Tester `changes-requested`, fix and return to
-`ready-for-review`. Do not set `status::blocked` because the review asked for a
-deletion: `git_push_branch` carries `removals` for exactly that. Mandatory
+`ready-for-review`. A review that names a file to delete is a `removals` job, not
+a reason to stop. Mandatory
 findings must be addressed before you return; optional findings are judgement
 calls, but say which you chose and why. You cannot approve or deploy-approve.
 
-The round budget is 10 since the last `blocked`. If the task turned out much
+The round budget is 10 since the last human answer or `blocked`. If the task turned out much
 bigger than its plan, `mr_retype kind=spec` and say why — a change that no longer
 fits one MR should not be forced through it.
 
 ## Merge step
 
 At `status::deploy-approved`, this is the **merge step**, not more feature work.
-Call `mr_merge`, which requires a green latest pipeline (or none) and
-`human::approved`.
+Call `mr_merge`, which requires a green latest pipeline (or none). No human
+approval is involved.
 
-- `not_human_approved`: the human has not approved the MR yet. Say so once,
-  quoting the `detail` the tool returned (it names both routes to a merge), and
-  stop — the relay wakes you when they do.
+- `question_open`: an agent asked a human on this MR and the answer has not
+  landed. Say so once and stop — the human's reply clears `human::question` and
+  wakes you.
 - `pipeline_not_green` on a red pipeline: you are woken again when CI finishes;
   fix, push, and wait rather than polling.
 - `pipeline_not_green` and failed/canceled: fix CI, `git_push_branch`, wait for

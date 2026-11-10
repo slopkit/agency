@@ -240,9 +240,6 @@ async function postHook(
       branch: "main",
     }),
     fetchPreviousNoteAuthor: async () => null,
-    // These cases are about dispatch, not approvals; without this the merge
-    // path would reach a real GitLab approval read.
-    readApprovals: async () => [],
     ...deps,
   });
   const { req, res, done } = mockReqRes(event, "POST", "/hooks/gitlab", {
@@ -1082,7 +1079,6 @@ describe("createRelayHandler — Rig dispatch", () => {
           branch: "main",
         }),
         fetchPreviousNoteAuthor: async () => null,
-        readApprovals: async () => [],
         postMrNote,
       },
     );
@@ -2704,324 +2700,113 @@ describe("createRelayHandler — body limits", () => {
   });
 });
 
-describe("createRelayHandler — the human approval gate", () => {
+describe("createRelayHandler — the human question label", () => {
   const project = {
     id: 42,
     path_with_namespace: "group/project",
     default_branch: "main",
   };
 
-  function approvalEvent(action: string, actor: string, labels: string[]) {
+  function questionEvent(
+    action: string,
+    previous: string[],
+    current: string[],
+    actor = "wito",
+  ) {
     return {
       object_kind: "merge_request",
       user: { username: actor },
       project,
       object_attributes: {
         action,
-        id: 7,
-        iid: 12,
-        labels: labels.map((title) => ({ title })),
-      },
-    };
-  }
-
-  function approvalDeps(approvedBy: string[]) {
-    const mirrored: Array<{ approved: boolean; labels: string[] }> = [];
-    return {
-      mirrored,
-      deps: {
-        readApprovals: async () => approvedBy,
-        setHumanApproval: async (opts: {
-          approved: boolean;
-          labels: string[];
-        }) => {
-          mirrored.push({ approved: opts.approved, labels: opts.labels });
-        },
-      } satisfies RelayDeps,
-    };
-  }
-
-  it("mirrors a human approval and wakes the developer once mergeable", async () => {
-    const { deps, mirrored } = approvalDeps(["wito"]);
-    const { status, triggered } = await postHook(
-      approvalEvent("approved", "wito", [
-        "kit::task",
-        "status::deploy-approved",
-      ]),
-      deps,
-    );
-    expect(status).toBe(204);
-    expect(mirrored).toEqual([
-      {
-        approved: true,
-        labels: ["kit::task", "status::deploy-approved"],
-      },
-    ]);
-    expect(triggered).toHaveLength(1);
-    expect(triggered[0]?.sessionName).toBe("agency-42-12-developer");
-    expect(String(triggered[0]?.payload.message)).toContain("approved by wito");
-  });
-
-  it("does not drop a human approval when the approvals read lags", async () => {
-    // The approval endpoint can return [] before the vote is visible. The
-    // webhook actor is already a human, so the mirror and the wake still land.
-    const { deps, mirrored } = approvalDeps([]);
-    const { triggered } = await postHook(
-      approvalEvent("approved", "wito", [
-        "kit::task",
-        "status::deploy-approved",
-      ]),
-      deps,
-    );
-    expect(mirrored).toHaveLength(1);
-    expect(triggered).toHaveLength(1);
-    expect(String(triggered[0]?.payload.message)).toContain("approved by wito");
-  });
-
-  it("does not drop a human approval when the approvals read fails", async () => {
-    const mirrored: Array<{ approved: boolean }> = [];
-    const deps = {
-      readApprovals: async () => {
-        throw new Error("approvals read timed out");
-      },
-      setHumanApproval: async (opts: { approved: boolean }) => {
-        mirrored.push({ approved: opts.approved });
-      },
-    } satisfies RelayDeps;
-    const { triggered } = await postHook(
-      approvalEvent("approved", "wito", [
-        "kit::task",
-        "status::deploy-approved",
-      ]),
-      deps,
-    );
-    expect(mirrored).toEqual([{ approved: true }]);
-    expect(triggered).toHaveLength(1);
-  });
-
-  it("wakes the documenter for an approved docs MR", async () => {
-    const { deps } = approvalDeps(["wito"]);
-    const { triggered } = await postHook(
-      approvalEvent("approved", "wito", ["kit::docs", "status::approved"]),
-      deps,
-    );
-    expect(triggered).toHaveLength(1);
-    expect(triggered[0]?.sessionName).toBe("agency-42-12-documenter");
-    expect(String(triggered[0]?.payload.message)).toContain("Docs MR");
-  });
-
-  it("does not wake for a docs preview approved before deploy-approval", async () => {
-    const { deps } = approvalDeps(["wito"]);
-    const { triggered } = await postHook(
-      approvalEvent("approved", "wito", [
-        "kit::docs",
-        "kit::preview",
-        "status::approved",
-      ]),
-      deps,
-    );
-    expect(triggered).toEqual([]);
-  });
-
-  it("records an early approval without waking anyone", async () => {
-    const { deps, mirrored } = approvalDeps(["wito"]);
-    const { triggered } = await postHook(
-      approvalEvent("approved", "wito", ["kit::task", "status::ready-for-review"]),
-      deps,
-    );
-    expect(mirrored).toHaveLength(1);
-    expect(triggered).toEqual([]);
-  });
-
-  it("refuses to mirror an approval cast by a kit bot", async () => {
-    const { deps, mirrored } = approvalDeps(["kit-reviewer"]);
-    const { triggered } = await postHook(
-      approvalEvent("approved", "kit-reviewer", [
-        "kit::task",
-        "status::deploy-approved",
-      ]),
-      deps,
-    );
-    expect(mirrored).toEqual([]);
-    expect(triggered).toEqual([]);
-  });
-
-  it("removes the mirror on a human unapprove, and wakes nobody", async () => {
-    const { deps, mirrored } = approvalDeps(["wito"]);
-    const { triggered } = await postHook(
-      approvalEvent("unapproved", "wito", [
-        "kit::task",
-        "status::deploy-approved",
-        "human::approved",
-      ]),
-      deps,
-    );
-    expect(mirrored).toEqual([
-      {
-        approved: false,
-        labels: ["kit::task", "status::deploy-approved", "human::approved"],
-      },
-    ]);
-    expect(triggered).toEqual([]);
-  });
-});
-
-describe("createRelayHandler — the merge reconciles the approval label", () => {
-  const project = {
-    id: 42,
-    path_with_namespace: "group/project",
-    default_branch: "main",
-  };
-
-  function mergeEvent(labels: string[]) {
-    return {
-      object_kind: "merge_request",
-      user: { username: "wito" },
-      project,
-      object_attributes: {
-        action: "merge",
         id: 2003,
         iid: 10,
         title: "Lower timeout",
-        labels: labels.map((title) => ({ title })),
+        labels: current.map((title) => ({ title })),
+      },
+      changes: {
+        labels: {
+          previous: previous.map((title) => ({ title })),
+          current: current.map((title) => ({ title })),
+        },
       },
     };
   }
 
-  function mergeApprovalDeps(approvedBy: string[] | (() => Promise<string[]>)) {
-    const mirrored: Array<{ approved: boolean; labels: string[] }> = [];
+  it("wakes the state role when a person clears human::question", async () => {
+    const { triggered } = await postHook(
+      questionEvent(
+        "update",
+        ["kit::task", "status::ready", "human::question"],
+        ["kit::task", "status::ready"],
+      ),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-10-developer");
+    expect(String(triggered[0]?.payload.message)).toContain(
+      "human::question cleared",
+    );
+  });
+
+  it("does not wake when the relay clears its own label after a reply", async () => {
+    const { triggered } = await postHook(
+      questionEvent(
+        "update",
+        ["kit::task", "status::ready", "human::question"],
+        ["kit::task", "status::ready"],
+        "kit-relay",
+      ),
+    );
+    expect(triggered).toEqual([]);
+  });
+
+  it("does not wake when an agent adds the label", async () => {
+    const { triggered } = await postHook(
+      questionEvent(
+        "update",
+        ["kit::task", "status::ready"],
+        ["kit::task", "status::ready", "human::question"],
+        "kit-developer",
+      ),
+    );
+    expect(triggered).toEqual([]);
+  });
+
+  it("clears human::question when a human replies, then wakes the role", async () => {
+    const written: string[][] = [];
     const deps = {
-      readApprovals: async () =>
-        typeof approvedBy === "function" ? await approvedBy() : approvedBy,
-      setHumanApproval: async (opts: {
-        approved: boolean;
-        labels: string[];
-      }) => {
-        mirrored.push({ approved: opts.approved, labels: opts.labels });
+      readMr: async () => ({
+        id: 2003,
+        state: "opened",
+        labels: ["kit::task", "status::ready", "human::question"],
+      }),
+      writeMrLabels: async (opts: { labels: string[] }) => {
+        written.push(opts.labels);
       },
     } satisfies RelayDeps;
-    return { deps, mirrored };
-  }
-
-  it("mirrors a human approval GitLab holds when the MR is merged", async () => {
-    const { deps, mirrored } = mergeApprovalDeps(["wito"]);
-    const { status, triggered } = await postHook(
-      mergeEvent(["kit::task", "status::deploy-approved"]),
-      deps,
-    );
-    expect(status).toBe(204);
-    expect(mirrored).toEqual([
-      { approved: true, labels: ["kit::task", "status::deploy-approved"] },
-    ]);
-    const names = triggered.map((t) => t.sessionName);
-    expect(names).toContain("agency-42-10-documenter");
-  });
-
-  it("writes nothing when the label is already there", async () => {
-    const { deps, mirrored } = mergeApprovalDeps(["wito"]);
-    await postHook(
-      mergeEvent(["kit::task", "status::deploy-approved", "human::approved"]),
-      deps,
-    );
-    expect(mirrored).toEqual([]);
-  });
-
-  it("logs a merge nobody approved instead of inventing one", async () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    try {
-      const { deps, mirrored } = mergeApprovalDeps([]);
-      await postHook(mergeEvent(["kit::task", "status::deploy-approved"]), deps);
-      expect(mirrored).toEqual([]);
-      const logged = log.mock.calls.map((call) => call.join(" ")).join("\n");
-      expect(logged).toContain("mr merged with no human approval");
-    } finally {
-      log.mockRestore();
-    }
-  });
-
-  it("does not count a kit bot's approval as a human's", async () => {
-    const { deps, mirrored } = mergeApprovalDeps(["kit-developer"]);
-    await postHook(mergeEvent(["kit::task", "status::deploy-approved"]), deps);
-    expect(mirrored).toEqual([]);
-  });
-
-  it("records the approval even when no runtime is configured", async () => {
-    const mirrored: Array<{ approved: boolean; labels: string[] }> = [];
-    const handler = createRelayHandler(
-      {
-        GITLAB_TOKEN: "test-token",
-        GITLAB_HOST: "gitlab.example",
-        KIT_WEBHOOK_TOKEN: "test-token",
+    const { triggered } = await postHook({
+      object_kind: "note",
+      user: { username: "wito" },
+      project,
+      merge_request: {
+        id: 2003,
+        iid: 10,
+        title: "Lower timeout",
+        state: "opened",
+        labels: [{ title: "kit::task" }, { title: "status::ready" }, {
+          title: "human::question",
+        }],
       },
-      {
-        readApprovals: async () => ["wito"],
-        setHumanApproval: async (opts: {
-          approved: boolean;
-          labels: string[];
-        }) => {
-          mirrored.push({ approved: opts.approved, labels: opts.labels });
-        },
+      object_attributes: {
+        id: 61,
+        note: "Use Postgres, not SQLite.",
+        noteable_type: "MergeRequest",
       },
-    );
-    const { req, res, done } = mockReqRes(
-      mergeEvent(["kit::task", "status::deploy-approved"]),
-      "POST",
-      "/hooks/gitlab",
-      { "x-gitlab-token": "test-token" },
-    );
-    const handlerPromise = handler(req, res);
-    await done;
-    await handlerPromise;
-    expect(mirrored).toEqual([
-      { approved: true, labels: ["kit::task", "status::deploy-approved"] },
-    ]);
-  });
-
-  it("treats a failed read as no evidence, without writing or throwing", async () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    try {
-      const { deps, mirrored } = mergeApprovalDeps(async () => {
-        throw new Error("502 from GitLab");
-      });
-      const { status, triggered } = await postHook(
-        mergeEvent(["kit::task", "status::deploy-approved"]),
-        deps,
-      );
-      expect(status).toBe(204);
-      expect(mirrored).toEqual([]);
-      expect(triggered.map((t) => t.sessionName)).toContain(
-        "agency-42-10-documenter",
-      );
-      // A failed read is not an unapproved merge: it must not be counted as one.
-      const logged = log.mock.calls.map((call) => call.join(" ")).join("\n");
-      expect(logged).toContain("approval read failed");
-      expect(logged).not.toContain("mr merged with no human approval");
-    } finally {
-      log.mockRestore();
-    }
-  });
-
-  it("keeps the merge delivered when the label write fails", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const { status, triggered } = await postHook(
-        mergeEvent(["kit::task", "status::deploy-approved"]),
-        {
-          readApprovals: async () => ["wito"],
-          setHumanApproval: async () => {
-            throw new Error("403 from GitLab");
-          },
-        },
-      );
-      expect(status).toBe(204);
-      expect(triggered.map((t) => t.sessionName)).toContain(
-        "agency-42-10-documenter",
-      );
-      const logged = error.mock.calls.map((call) => call.join(" ")).join("\n");
-      expect(logged).toContain("merge approval reconcile failed");
-    } finally {
-      error.mockRestore();
-    }
+    }, deps);
+    expect(written).toEqual([["kit::task", "status::ready"]]);
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-10-developer");
+    expect(String(triggered[0]?.payload.message)).toContain("Use Postgres");
   });
 });
 
@@ -3059,13 +2844,12 @@ describe("createRelayHandler — a merge clears the status label", () => {
   function stripDeps(read: string[] | (() => Promise<string[]>)) {
     const written: string[][] = [];
     const deps = {
-      readApprovals: async () => [],
       readMr: async () => ({
         id: 2003,
         state: "merged",
         labels: typeof read === "function" ? await read() : read,
       }),
-      writeMergeLabels: async (opts: { labels: string[] }) => {
+      writeMrLabels: async (opts: { labels: string[] }) => {
         written.push(opts.labels);
       },
     } satisfies RelayDeps;
@@ -3076,7 +2860,6 @@ describe("createRelayHandler — a merge clears the status label", () => {
     const { deps, written } = stripDeps([
       "kit::task",
       "status::deploy-approved",
-      "human::approved",
     ]);
     const { status, triggered } = await postHook(
       mrEvent("merge", ["kit::task", "status::deploy-approved"], {
@@ -3085,25 +2868,24 @@ describe("createRelayHandler — a merge clears the status label", () => {
       deps,
     );
     expect(status).toBe(204);
-    expect(written).toEqual([["kit::task", "human::approved"]]);
+    expect(written).toEqual([["kit::task"]]);
     // The wake the merge exists for is not delayed by the label write.
     expect(triggered.map((t) => t.sessionName)).toContain(
       "agency-42-10-documenter",
     );
   });
 
-  it("believes the read, which sees the approval the snapshot predates", async () => {
+  it("believes the re-read over the stale webhook snapshot", async () => {
     const { deps, written } = stripDeps([
       "kit::task",
       "status::deploy-approved",
-      "human::approved",
     ]);
     await postHook(
-      // The webhook snapshot carries neither label the mirror just wrote.
+      // The snapshot still carries the status the strip must not trust.
       mrEvent("merge", ["kit::task"], { merged_at: "2026-11-05T19:28:21Z" }),
       deps,
     );
-    expect(written).toEqual([["kit::task", "human::approved"]]);
+    expect(written).toEqual([["kit::task"]]);
   });
 
   it("leaves a closed MR's status alone", async () => {
@@ -3116,9 +2898,18 @@ describe("createRelayHandler — a merge clears the status label", () => {
   });
 
   it("writes nothing when the merged MR carries no status", async () => {
-    const { deps, written } = stripDeps(["kit::task", "human::approved"]);
+    const { deps, written } = stripDeps(["kit::task"]);
     await postHook(mrEvent("merge", ["kit::task"], { state: "merged" }), deps);
     expect(written).toEqual([]);
+  });
+
+  it("also clears an open human::question on a merged MR", async () => {
+    const { deps, written } = stripDeps(["kit::task", "human::question"]);
+    await postHook(
+      mrEvent("merge", ["kit::task", "human::question"], { state: "merged" }),
+      deps,
+    );
+    expect(written).toEqual([["kit::task"]]);
   });
 
   it("keeps the merge delivered when the label read or write fails", async () => {
@@ -3138,7 +2929,7 @@ describe("createRelayHandler — a merge clears the status label", () => {
         "agency-42-10-documenter",
       );
       const logged = error.mock.calls.map((call) => call.join(" ")).join("\n");
-      expect(logged).toContain("merge status labels not cleared");
+      expect(logged).toContain("merge live-work labels not cleared");
     } finally {
       error.mockRestore();
     }
@@ -3171,11 +2962,11 @@ describe("createRelayHandler — pipeline wakes", () => {
     };
   }
 
-  it("wakes the developer to merge when green, approved and deploy-approved", async () => {
+  it("wakes the developer to merge when green and deploy-approved", async () => {
     const { triggered } = await postHook(
       pipelineEvent("success"),
       pipelineDeps(
-        ["kit::task", "status::deploy-approved", "human::approved"],
+        ["kit::task", "status::deploy-approved"],
         [{ status: "success" }],
       ),
     );
@@ -3184,10 +2975,10 @@ describe("createRelayHandler — pipeline wakes", () => {
     expect(String(triggered[0]?.payload.message)).toContain("is green");
   });
 
-  it("does not wake on green without a human approval", async () => {
+  it("does not wake on green before deploy-approval", async () => {
     const { triggered } = await postHook(
       pipelineEvent("success"),
-      pipelineDeps(["kit::task", "status::deploy-approved"], [
+      pipelineDeps(["kit::task", "status::ready-for-review"], [
         { status: "success" },
       ]),
     );
@@ -3213,7 +3004,7 @@ describe("createRelayHandler — pipeline wakes", () => {
       ]),
     );
     expect(triggered).toHaveLength(1);
-    expect(String(triggered[0]?.payload.message)).toContain("status::blocked");
+    expect(String(triggered[0]?.payload.message)).toContain("mr_ask_human");
     expect(String(triggered[0]?.payload.message)).not.toContain("Fix it");
   });
 });

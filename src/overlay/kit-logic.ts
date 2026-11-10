@@ -67,9 +67,10 @@ export function humanActions(status: MrStatus | null): HumanAction[] {
     ];
   }
   if (status === STATUS.readyForReview) {
-    // No "Approve" here: approving an MR is GitLab's own Approve button, and
-    // the relay mirrors that into `human::approved`. An overlay button that set
-    // `status::approved` would spend the reviewer's signal on the human's vote.
+    // No "Approve" here: an agent's status::approved is the reviewer's signal
+    // to the tester, and GitLab's own Approve button is a person's record, not
+    // a workflow gate. An overlay button would spend the reviewer's signal on
+    // the human's vote.
     return [
       {
         id: "request-changes",

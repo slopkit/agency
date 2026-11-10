@@ -10,7 +10,7 @@ export type ToolName =
   | "mr.openDraft"
   | "mr.updateDescription"
   | "mr.merge"
-  | "mr.revokeApproval"
+  | "mr.askHuman"
   | "mr.retype"
   | "spec.splitToPlans"
   | "git.pushBranch"
@@ -58,7 +58,9 @@ export class InvalidTransitionError extends Error {
 export class BudgetExceededError extends Error {
   constructor(rounds: number) {
     super(
-      `Review/test round budget exceeded (${rounds} >= ${MAX_REVIEW_TEST_ROUNDS})`,
+      `Review/test round budget exceeded (${rounds} >= ${MAX_REVIEW_TEST_ROUNDS}). ` +
+        "Call `mr_ask_human` with what keeps looping, then stop. A human answer " +
+        "opens a fresh budget.",
     );
     this.name = "BudgetExceededError";
   }

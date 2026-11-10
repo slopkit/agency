@@ -80,8 +80,7 @@ that MR.
   skill to the change and its immediate neighborhood.
 - Small, behavior-preserving improvements may be pushed to the MR branch with
   `git_push_branch`, then explained with `mr_comment`. Do not change the MR's
-  status and do not merge it: a feature MR keeps its own lane and its human
-  approval.
+  status and do not merge it: a feature MR keeps its own lane and its owner.
 - If the useful work is larger than the MR, comment with the finding and open a
   separate planned spec MR. Do not smuggle a structural rewrite into someone
   else's diff.
@@ -97,11 +96,11 @@ that MR.
   `status::ready-for-review`.
 - `status::deploy-approved`: verify the latest pipeline is green and the diff
   is still behavior-preserving. If it is, merge with `mr_merge` — you own this
-  lane and do not need `human::approved`. If it is not, set
-  `status::changes-requested` and say why. A red pipeline is a fix job.
+  lane. If it is not, set `status::changes-requested` and say why. A red
+  pipeline is a fix job.
 
 Never merge an MR that lacks `kit::refactor`. Never approve or unapprove an MR
-in GitLab. Never set `human::approved`.
+in GitLab.
 
 ## What you must not do
 

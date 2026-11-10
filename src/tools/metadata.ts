@@ -5,7 +5,7 @@
  */
 
 export const MR_COMMENT_DESCRIPTION =
-  "Post a comment on the current merge request so the human can read and reply. On a direct default-branch push (no source MR), this posts a commit comment instead. Use this to ask questions, summarize progress, and talk to the user.";
+  "Post a comment on the current merge request so the human can read and reply. On a direct default-branch push (no source MR), this posts a commit comment instead. Use this to summarize progress and talk to the user; when you need an answer before you can continue, use `mr_ask_human` instead.";
 
 export const SPLIT_TO_PLANS_DESCRIPTION =
   "Write milestone/epic/task plan files under `.slopkit/plans/`. Mode=split (merged kit::spec): epics (+ optional milestone files) or one tiny task — never epic+tasks together. Mode=epic-split (merged kit::epic): task items only under that epic. Prefer fewer items; never emit verify-already-done work or per-file fan-out. Writes `.kit-split-mr-{iid}` or `.kit-split-epic-mr-{iid}` marker. Does not open MRs — use mr_open_draft for that.";
@@ -31,23 +31,23 @@ export const RETYPE_DESCRIPTION =
   "Downgrade (scaffolder): a spec that turned out trivial becomes the task that implements it — no " +
   "spec merge, no split, no second MR; status stays draft so the planner plans. " +
   "Escalate (planner/developer): a task that turned out bigger than its description goes back to the " +
-  "scaffolder to size and split. Retyping always puts the MR back in draft. Refused on a human-approved MR.";
+  "scaffolder to size and split. Retyping always puts the MR back in draft.";
 
-export const REVOKE_APPROVAL_DESCRIPTION =
-  "Revoke `human::approved` after deciding the change is no longer the one the human approved " +
-  "(a substantially different design, a rewritten plan, a scope change). Removes the label, " +
-  "unapproves the MR so GitLab re-requests review, and posts the reason you give. " +
-  "Do not call it for ordinary fix pushes: approval survives those by design, and re-asking " +
-  "a human for a decision they already made is the cost this gate exists to avoid.";
+export const ASK_HUMAN_DESCRIPTION =
+  "Ask a human for a decision. Adds `human::question` to this MR and posts your question as a note. " +
+  "Use it only when the plan, code, and notes cannot settle it — a missing credential, a product " +
+  "choice, an ambiguity only the owner can resolve. A human reply clears the label and wakes you; an " +
+  "open question also blocks `mr_merge`, so do not ask and keep merging in the same turn.";
 
 export const MERGE_DESCRIPTION =
-  "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline, " +
-  "and only when the human has approved it (`human::approved`) — approving an MR is the human's act, not yours. " +
+  "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline. " +
+  "No human approval is needed: agents merge their own work. " +
+  "A `human::question` label refuses the merge — answer the agent's question on the MR first, or remove the label by hand. " +
   "Documenter may also merge kit::docs from status::approved when kit::preview is absent. " +
   "Guardian may also merge its own kit::spec (pass mrIid when the session has no MR context); a spec is documentation-only so its merge is not gated on the project pipeline. " +
   "If the pipeline failed, fix CI, push, and call again. " +
   "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
-  "A successful merge clears every `status::*` label and keeps the rest; do not set a status afterwards. " +
+  "A successful merge clears every `status::*` label and an open `human::question`, and keeps the rest; do not set a status afterwards. " +
   "Do not use raw glab.";
 
 export const WEB_SEARCH_DESCRIPTION =
