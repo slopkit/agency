@@ -10,7 +10,7 @@ import { countTextDeltas, streamPathForConversation, type QueryFn } from "../src
 import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { gitlabEnvConfig } from "../src/gitlab/env.ts";
-import { resolveJobClone } from "../src/relay/clone.ts";
+import { cloneDepthForRole, resolveJobClone } from "../src/relay/clone.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
   isConversationRole,
@@ -55,6 +55,11 @@ export type TriggerInput = {
   payload: Record<string, unknown>;
   workdirClone?: string;
   workdirRef?: string;
+  /**
+   * Clone depth for `workdirClone`, as the runtime's `workdirDepth` query
+   * param: `"0"` is the full history. Absent keeps the runtime default (1).
+   */
+  workdirDepth?: string;
   /** Session env applied when the runtime creates the session (e.g. role PAT). */
   env?: Record<string, string>;
 };
@@ -1054,8 +1059,11 @@ async function triggerWork(
       const clone = await deps.resolveClone(work);
       input.workdirClone = clone.cloneUrl;
       input.workdirRef = clone.branch;
+      const depth = cloneDepthForRole(work.role);
+      if (depth !== undefined) input.workdirDepth = String(depth);
       relayLog(
-        `trigger clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch}`,
+        `trigger clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch}` +
+          ` depth=${depth ?? "default"}`,
       );
     } catch (error) {
       const message = errorMessage(error);

@@ -7,32 +7,13 @@ import {
 } from "../runtime/session.ts";
 import { janitorCreateEnv } from "../runtime/janitor-env.ts";
 import {
-  withDispatchRetry,
-  type DispatchRetryOpts,
-} from "../runtime/dispatch-retry.ts";
+  dispatchDailySession,
+  type DailySessionClient,
+} from "../runtime/daily-session.ts";
 
 const AGENT = "repo.slopkit.dev/agency-janitor:latest";
 
-export type JanitorRuntimeClient = {
-  getByName: (
-    name: string,
-  ) => Promise<
-    { id: string; name?: string; agent: string; status: string } | null
-  >;
-  list: () => Promise<
-    Array<{ id: string; name?: string; agent: string; status: string }>
-  >;
-  create: (input: {
-    name?: string;
-    agent: string;
-    backend?: "nix";
-    work?: { prompt?: string; context?: unknown };
-    workdir?: { kind: "clone"; url: string; ref?: string };
-    env?: Record<string, string>;
-  }) => Promise<{ id: string; name?: string; agent: string; status: string }>;
-  prompt: (session: { id: string }, prompt: string) => Promise<unknown>;
-  delete: (id: string) => Promise<void>;
-};
+export type JanitorRuntimeClient = DailySessionClient;
 
 export function buildSurveyPrompt(
   projectPath: string,
@@ -64,11 +45,6 @@ export function assertJanitorConfigured(
   }
 }
 
-function daysBetween(a: string, b: string): number {
-  const ms = Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`);
-  return Math.round(ms / 86_400_000);
-}
-
 export async function dispatchJanitorSurvey(opts: {
   client: JanitorRuntimeClient;
   date: string;
@@ -83,59 +59,33 @@ export async function dispatchJanitorSurvey(opts: {
   /** The wait between retries; a test injects a no-op (production: 10 s, 30 s). */
   retrySleep?: (ms: number) => Promise<void>;
 }): Promise<{ action: "create" | "prompt"; id: string; pruned: number }> {
-  // Reads only, for the same reason as the guardian: a prune is idempotent and
-  // nothing has been created when these run.
-  const retry: DispatchRetryOpts = opts.retrySleep
-    ? { sleep: opts.retrySleep }
-    : {};
-  const run = <T>(label: string, call: () => Promise<T>): Promise<T> =>
-    withDispatchRetry(`janitor-survey ${label}`, call, retry);
-  const name = agencyJanitorSessionName(opts.projectId, opts.date);
-  const existing = await run("getByName", () => opts.client.getByName(name));
-
-  const all = await run("list", () => opts.client.list());
-  const prefix = agencyJanitorSessionPrefix(opts.projectId);
-  const old = all.filter((s) =>
-    (s.name ?? "").startsWith(prefix) &&
-    (s.name ?? "") < name &&
-    daysBetween(opts.date, (s.name ?? "").replace(prefix, "")) > 7
-  );
-  for (const s of old) {
-    await run(`delete ${s.id}`, () => opts.client.delete(s.id));
-  }
-
-  const prompt = buildSurveyPrompt(opts.projectPath, opts.date, opts.focus);
-  if (
-    existing &&
-    (existing.status === "running" || existing.status === "idle" ||
-      existing.status === "creating")
-  ) {
-    await opts.client.prompt(existing, prompt);
-    return { action: "prompt", id: existing.id, pruned: old.length };
-  }
-  if (existing) {
-    await run(`delete ${existing.id}`, () => opts.client.delete(existing.id));
-  }
-  const created = await opts.client.create({
-    name,
+  const focus = opts.focus?.trim();
+  return dispatchDailySession({
+    client: opts.client,
+    label: "janitor-survey",
+    name: agencyJanitorSessionName(opts.projectId, opts.date),
+    prefix: agencyJanitorSessionPrefix(opts.projectId),
+    date: opts.date,
     agent: AGENT,
-    backend: "nix",
-    work: {
-      prompt,
-      context: {
-        conversationId: janitorConversationId(opts.projectId, opts.date),
-        projectId: opts.projectId,
-        projectPath: opts.projectPath,
-        role: "janitor",
-        date: opts.date,
-        mode: "survey",
-        ...(opts.focus?.trim() ? { focus: opts.focus.trim() } : {}),
-      },
+    prompt: buildSurveyPrompt(opts.projectPath, opts.date, focus),
+    context: {
+      conversationId: janitorConversationId(opts.projectId, opts.date),
+      projectId: opts.projectId,
+      projectPath: opts.projectPath,
+      role: "janitor",
+      date: opts.date,
+      mode: "survey",
+      ...(focus ? { focus } : {}),
     },
-    workdir: { kind: "clone", url: opts.repoUrl, ref: opts.defaultBranch },
+    repoUrl: opts.repoUrl,
+    defaultBranch: opts.defaultBranch,
+    // Full history, not a shallow snapshot: the survey reads blame, deleted
+    // code, and how an abstraction evolved, and rig treats `depth: 0` as the
+    // full clone. The relay sends the same depth for janitor MR sessions.
+    workdirDepth: 0,
     ...(opts.env ? { env: opts.env } : {}),
+    ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
   });
-  return { action: "create", id: created.id, pruned: old.length };
 }
 
 async function main(): Promise<void> {

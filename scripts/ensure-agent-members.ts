@@ -76,8 +76,14 @@ function headers(): Record<string, string> {
   };
 }
 
+/** Test seam: one fetch for every API call, so a test can stub the instance. */
+let apiFetch: typeof fetch = (...args) => fetch(...args);
+export function setApiFetch(fn: typeof fetch): void {
+  apiFetch = fn;
+}
+
 async function findUserId(username: string): Promise<number | null> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${API}/users?username=${encodeURIComponent(username)}`,
     { headers: headers() },
   );
@@ -86,7 +92,45 @@ async function findUserId(username: string): Promise<number | null> {
   return list.find((u) => u.username === username)?.id ?? null;
 }
 
-async function ensureProjectMember(
+/**
+ * The access level a user *effectively* holds on this project, inherited
+ * membership included, or `null` when it cannot be read.
+ */
+async function effectiveAccess(userId: number): Promise<number | null> {
+  const res = await apiFetch(
+    `${API}/projects/${encodeURIComponent(PROJECT)}/members/all/${userId}`,
+    { headers: headers() },
+  );
+  if (!res.ok) return null;
+  const body = await res.json() as { access_level?: number };
+  return typeof body.access_level === "number" ? body.access_level : null;
+}
+
+/**
+ * True when the user already holds at least `accessLevel` on this project,
+ * through a direct membership or one inherited from a parent group.
+ *
+ * The token that runs this job (the group bot, Maintainer) cannot *write* an
+ * Owner membership at all: `POST /projects/:id/members` with
+ * `access_level: 50` answers 403 (job 81742). The operator is a group Owner,
+ * so that write is redundant rather than forbidden — but the job only skips
+ * when the read proves the level is held. A 403 that leaves the user short is
+ * still an error, so the grant is proven instead of assumed.
+ */
+async function alreadyHolds(
+  userId: number,
+  username: string,
+  accessLevel: number,
+): Promise<boolean> {
+  const effective = await effectiveAccess(userId);
+  if (effective === null || effective < accessLevel) return false;
+  console.log(
+    `${username} already holds ${accessLabel(effective)} on the project (no direct member added)`,
+  );
+  return true;
+}
+
+export async function ensureProjectMember(
   userId: number,
   username: string,
   accessLevel: number,
@@ -98,7 +142,10 @@ async function ensureProjectMember(
     console.log(`would add ${username} (#${userId}) as ${label}`);
     return;
   }
-  const res = await fetch(path, {
+  // Read before writing: a level already held needs no write, and provoking
+  // the 403 the token cannot win is noise, not a grant.
+  if (await alreadyHolds(userId, username, accessLevel)) return;
+  const res = await apiFetch(path, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({ user_id: userId, access_level: accessLevel }),
@@ -112,16 +159,23 @@ async function ensureProjectMember(
     res.status === 409 || res.status === 400 ||
     text.toLowerCase().includes("already")
   ) {
-    const put = await fetch(`${path}/${userId}`, {
+    const put = await apiFetch(`${path}/${userId}`, {
       method: "PUT",
       headers: headers(),
       body: JSON.stringify({ access_level: accessLevel }),
     });
-    console.log(
-      `${username} already member (access update ${put.status})`,
-    );
-    return;
+    const putText = await put.text();
+    if (put.ok) {
+      console.log(`${username} already member (access updated to ${label})`);
+      return;
+    }
+    // An update the token may not make leaves the level unchanged — check what
+    // the user actually holds rather than trusting the status code.
+    if (await alreadyHolds(userId, username, accessLevel)) return;
+    throw new Error(`update member ${username}: ${put.status} ${putText}`);
   }
+  // A grant that landed between the read and the write still counts.
+  if (await alreadyHolds(userId, username, accessLevel)) return;
   throw new Error(`add member ${username}: ${res.status} ${text}`);
 }
 

@@ -131,6 +131,7 @@
           documenter = self.packages.${system}.agents-agency-documenter;
           steward = self.packages.${system}.agents-agency-steward;
           guardian = self.packages.${system}.agents-agency-guardian;
+          janitor = self.packages.${system}.agents-agency-janitor;
           operator = self.packages.${system}.agents-agency-operator;
           developerRoot = self.packages.${system}.agents-agency-developer-root;
           stewardRoot = self.packages.${system}.agents-agency-steward-root;
@@ -258,21 +259,23 @@
             '';
           agency-devenv-layers = pkgs.runCommand "check-agency-devenv-layers"
             {
-              inherit tester developer planner scaffolder reviewer documenter steward guardian;
+              inherit tester developer planner scaffolder reviewer documenter steward guardian janitor;
               nativeBuildInputs = [ pkgs.jq ];
             }
             ''
               set -euo pipefail
-              # Only developer and tester compose the layer.
-              for role in "$developer" "$tester"; do
+              # Developer, tester, and the janitor compose the layer. The
+              # janitor runs the project's own checks before and after a
+              # refactor, so it needs the same dev shell as the implementers.
+              for role in "$developer" "$tester" "$janitor"; do
                 jq -e '.compose | index("devenv")' "$role/compose.json" >/dev/null
               done
               for role in "$planner" "$scaffolder" "$reviewer" "$documenter" "$steward" "$guardian"; do
                 jq -e '.compose | index("devenv") | not' "$role/compose.json" >/dev/null
               done
               # The layer's guidance reaches the materialized instructions, and
-              # the Nix config + CLI are present in both images.
-              for role in "$developer" "$tester"; do
+              # the Nix config + CLI are present in every image.
+              for role in "$developer" "$tester" "$janitor"; do
                 grep -q 'devenv shell' "$role/AGENTS.md"
                 grep -q 'Do not hand-install' "$role/AGENTS.md"
                 [ -f "$role/.config/nix/nix.conf" ]
@@ -523,18 +526,18 @@
               # exists to close. `.opencode/tools/` is home-relative, so it is
               # in the materialized package (`$operator`), not the FHS root.
               for adapter in mr-comment mr-set-status mr-open-draft mr-update-description \
-                mr-merge \
+                mr-merge mr-ask-human \
                 git-push-branch spec-split-to-plans session-transcripts \
                 session-stop session-subscribe session-unsubscribe \
                 web-search memory-read memory-write memory-search memory-list; do
                 assert "operator OpenCode tool '$adapter' is materialized" \
                   test -f "$operator/.opencode/tools/$adapter.ts"
               done
-              # Exactly the sixteen declared adapters; the layer installs only
+              # Exactly the seventeen declared adapters; the layer installs only
               # declared tools, so a stray file would mean a tool OpenCode is
               # not told about (the shared helper lives in the mirrored kit).
               assert "operator has no unlisted OpenCode tool" \
-                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 16
+                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 17
               # The layer installs the mirrored tool core beside the adapters as
               # `files`, so their `../kit/...` resolves. A missing member is the
               # "empty surface again" failure this task exists to close, so check

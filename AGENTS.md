@@ -109,9 +109,11 @@ with direct Maintainer on `slopkit/agency` and `slopkit/kit-memory`.
 **Operator access:** the `kit-operator` identity is a group **Owner** on `slopkit`
 (`accessForRole("operator")` in `scripts/ensure-agent-identities.ts`), and
 `scripts/ensure-agent-members.ts` additionally grants it project **Owner** on each enrolled project.
-That is deliberately wider than the MR roles' Maintainer — the operator edits protected branches and
-changes group membership — and it is the opposite direction from `relay-and-token-hardening`, so
-recorded as a decision rather than an oversight.
+That write is skipped when the effective access read (inherited membership included) already shows
+Owner: a Maintainer token cannot write an Owner membership, so the job reads first and proves the
+grant instead of provoking a 403. That is deliberately wider than the MR roles' Maintainer — the
+operator edits protected branches and changes group membership — and it is the opposite direction
+from `relay-and-token-hardening`, so recorded as a decision rather than an oversight.
 
 **Guardian schedule:** each enrolled project runs `kit:ensure-guardian-schedule` once (manual,
 default branch) to create its daily cron, which triggers `kit:guardian-review`. The job runs on the
@@ -123,7 +125,11 @@ once per project with `kit:ensure-janitor-schedule`, 07:00 UTC). `kit:janitor-su
 job on the default branch; set `KIT_JANITOR_FOCUS` to point it at a path or area. The manual job is
 `allow_failure: true` so it never blocks a main pipeline; the daily job stays red on failure. The
 relay also dispatches `@kit-janitor` mentions on any MR. The janitor is `kit-janitor` ("Winston"), a
-group Maintainer. A survey that finds nothing writes one wiki note and opens no MR. The first
+group Maintainer. Its workdir is a **full** clone (`depth: 0` on the survey create, `workdirDepth=0`
+on the relay trigger), not the shallow snapshot every other role gets: blame, deleted code, and how
+an abstraction grew are part of the survey. It composes the `devenv` layer, so it runs the
+project's own checks in the project's own shell. A survey that finds nothing writes one wiki note
+and opens no MR. The first
 rollout needs `kit:ensure-identities` (manual, default branch) to mint the `kit-janitor` user and the
 `KIT_TOKEN_JANITOR` variable; that job uses `KIT_ADMIN_TOKEN` (an instance-admin PAT with `api`
 scope, group variable) because creating a user and avatar is an admin API, not the cleanup token's

@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
+  ensureProjectMember,
   memberGrants,
   memberRoles,
   OWNER,
+  setApiFetch,
 } from "./ensure-agent-members.ts";
 import {
   AGENT_IDENTITIES,
@@ -71,5 +73,73 @@ describe("memberGrants", () => {
       { identity: DEVELOPER, accessLevel: 40 },
       { identity: OPERATOR, accessLevel: OWNER },
     ]);
+  });
+});
+
+describe("ensureProjectMember", () => {
+  type Call = { method: string; url: string };
+  let calls: Call[] = [];
+
+  function json(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  function stub(handler: (method: string) => Response): void {
+    calls = [];
+    setApiFetch((async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ method, url: String(url) });
+      return handler(method);
+    }) as unknown as typeof fetch);
+  }
+
+  afterEach(() => {
+    setApiFetch((...args) => fetch(...args));
+  });
+
+  it("writes nothing when the level is already held", async () => {
+    stub(() => json({ access_level: OWNER }));
+    await ensureProjectMember(81, "kit-operator", OWNER);
+    expect(calls.map((c) => c.method)).toEqual(["GET"]);
+  });
+
+  it("adds a maintainer that does not hold the level yet", async () => {
+    stub((method) =>
+      method === "GET"
+        ? json({ message: "404 Not found" }, 404)
+        : json({ id: 1 }, 201)
+    );
+    await ensureProjectMember(55, "kit-scaffolder", 40);
+    expect(calls.map((c) => c.method)).toEqual(["GET", "POST"]);
+  });
+
+  it("skips the Owner write the token may not make when the grant covers it", async () => {
+    let reads = 0;
+    stub((method) => {
+      if (method === "GET") {
+        reads += 1;
+        // First read unreadable, second proves the inherited Owner grant.
+        return reads === 1
+          ? json({ message: "403 Forbidden" }, 403)
+          : json({ access_level: OWNER });
+      }
+      return json({ message: "403 Forbidden" }, 403);
+    });
+    await expect(ensureProjectMember(81, "kit-operator", OWNER))
+      .resolves.toBeUndefined();
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+
+  it("still fails when the forbidden Owner write leaves the user short", async () => {
+    stub((method) =>
+      method === "GET"
+        ? json({ access_level: 40 })
+        : json({ message: "403 Forbidden" }, 403)
+    );
+    await expect(ensureProjectMember(81, "kit-operator", OWNER))
+      .rejects.toThrow(/add member kit-operator: 403/);
   });
 });

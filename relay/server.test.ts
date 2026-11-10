@@ -1954,6 +1954,40 @@ describe("makeTrigger", () => {
     });
     expect(headers["x-kit-session-env"]).toBeUndefined();
   });
+
+  it("forwards the clone depth as the workdirDepth query param", async () => {
+    const urls: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({ ok: true, session: "s" }), {
+        status: 202,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const trigger = makeTrigger({
+        RIG_RUNTIME_URL: "https://rig.example",
+        GITLAB_WEBHOOK_TOKEN: "hook",
+      });
+      await trigger({
+        agent: "agency-janitor",
+        sessionName: "agency-42-3-janitor",
+        payload: { message: "survey" },
+        workdirClone: "https://gitlab.example/g/p.git",
+        workdirRef: "main",
+        workdirDepth: "0",
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
+    const url = new URL(urls[0]!);
+    expect(url.searchParams.get("workdirClone")).toBe(
+      "https://gitlab.example/g/p.git",
+    );
+    expect(url.searchParams.get("workdirRef")).toBe("main");
+    expect(url.searchParams.get("workdirDepth")).toBe("0");
+  });
 });
 
 describe("createRelayHandler — operator subscriptions", () => {
