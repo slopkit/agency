@@ -42,14 +42,16 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | GitLab endpoint and token rules | `src/gitlab/env.ts` — `gitlabApiUrl`, `gitlabToken` | Review |
 | GitLab REST call shape | `src/gitlab/http.ts` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
+| Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 
 A new `src/` module starts from the shared one: read `src/errors.ts` before writing the
 `instanceof Error ? x.message : String(x)` chain, `src/gitlab/env.ts` before a
-`CI_API_V4_URL || https://${GITLAB_HOST}/api/v4` fallback, and `src/tools/metadata.ts` before a copy
-of a tool description. Tool text in two frameworks is the common case: the Flue wrappers and the
-OpenCode adapters build their own schemas but import the same strings, and the OpenCode side reaches
-them through the `@slopkit/agency/tools/metadata.ts` export.
+`CI_API_V4_URL || https://${GITLAB_HOST}/api/v4` fallback, `src/tools/metadata.ts` before a copy
+of a tool description, and `src/runtime/daily-session.ts` before a fourth `src/cli/*-daily.ts`
+writes its own find → prune → prompt-or-replace. Tool text in two frameworks is the common
+case: the Flue wrappers and the OpenCode adapters build their own schemas but import the same
+strings, and the OpenCode side reaches them through the `@slopkit/agency/tools/metadata.ts` export.
 
 Not everything reaches these files. The `scripts/` helpers build their own
 `CI_API_V4_URL || https://${HOST}/api/v4` string, so a change to endpoint precedence there is a
