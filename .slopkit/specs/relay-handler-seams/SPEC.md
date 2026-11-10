@@ -3,17 +3,18 @@ mr_iid: 171
 ---
 # Give each relay route its own handler
 
-`createRelayHandler` (`relay/server.ts:1032`) builds its dependency objects, then returns a
-single async function of about 560 lines that answers health, the CI event read, the console,
-the operator start routes, and the whole GitLab webhook pipeline. Every new route and every new
-webhook stage since the console landed has been another branch inside that one body.
+`createRelayHandler` (`relay/server.ts:1032`) builds its dependency objects in 130 lines, then
+returns a single async function of 436 lines (`relay/server.ts:1162`–`:1597`) that answers health,
+the CI event read, the console, the operator start routes, and the whole GitLab webhook pipeline.
+Every new route and every new webhook stage since the console landed has been another branch
+inside that one body.
 
 The relay works. The problem is that each route's authority, each ack, and each failure mode is
 only legible by reading the whole function, and only testable through it.
 
 ## What exists today
 
-- The routing body is the returned arrow (`relay/server.ts:1161`–`:1592`). It handles:
+- The routing body is the returned arrow (`relay/server.ts:1162`–`:1597`). It handles:
   - `GET /health` (plain text for probes);
   - `GET /api/events` (CI's read, gated by `x-gitlab-token`, fail-closed when the token is unset);
   - everything the console owns, via `handleConsole(req, res, url)`;
@@ -21,15 +22,18 @@ only legible by reading the whole function, and only testable through it.
     a 404 fallback, and the no-JS form reply;
   - `POST /hooks/gitlab` — token check, `ensureWebhook`, push sync plus documenter dispatch,
     subscription prompts, issue-sync pipeline creation, and agent dispatch.
-- `RelayDeps` (`relay/server.ts:96`) is the test seam: every side effect is injectable, and
+- `RelayDeps` (`relay/server.ts:101`) is the test seam: every side effect is injectable, and
   `relay/server.test.ts` (3,131 lines) exercises routes through the assembled handler.
 - `relay/console/app.ts:101` already has a smaller version of the shape this spec wants: a handler
   that returns `boolean` ("I handled this") and lets the caller continue.
 - Four ack sites (`relay/server.ts:1361`, `:1388`, `:1419`, `:1545`) and one repeated idea: ack
   before work that can outlive GitLab's ~10 s webhook timeout, and ack exactly once. Three sites
   write the 204 directly; the fourth guards with `if (!res.headersSent)`.
-- A dozen JSON replies, each spelling its own status and content type inline. The console already
-  has `sendJson` / `sendHtml` for the same job.
+- Eleven JSON replies, each spelling its own status and content type inline in the routing body. The
+  console already has `sendJson` / `sendHtml` for the same job, private to that module
+  (`relay/console/app.ts:900`, `:912`).
+- `handleAgentWebhook` (`relay/server.ts:1786`–`:2281`) is the 500-line body the webhook's last
+  stage calls. It is dispatch logic, not routing, and this spec leaves it where it is.
 
 ## What goes wrong without this
 
@@ -69,8 +73,15 @@ calls it instead of writing its own 204.
 session lookup, operator list routes) and becomes the router over the five groups. Target: under
 150 lines, with the wiring block unchanged.
 
-Replies go through small helpers (`sendJson`, `sendText`, `sendHtml`) shared by the relay routes;
-the console's copies stay where they are unless a second consumer appears.
+Replies go through small helpers (`sendJson`, `sendText`, `sendHtml`) shared by the relay routes and
+the console. They live in a relay module of their own rather than in `relay/server.ts`, because the
+route modules must not import the module that imports them. The console's private copies
+(`relay/console/app.ts:900`, `:912`) become the shared ones; a second copy is how the two
+vocabularies drift.
+
+`ackOnce(res)` has the same problem, so it lives beside them: it writes the 204 only when no
+response has started, which is exactly what the guarded call site at `relay/server.ts:1545`
+already does by hand.
 
 ## Why this shape, and not a class or a framework
 
@@ -84,14 +95,14 @@ dependency, and keeps `RelayDeps` as the only injection point tests know. A rout
 Each step ships on its own, with the existing tests green and no path, status, body, or header
 changed.
 
-1. Add the reply helpers (`sendJson`, `sendText`, `ackOnce`) inside `relay/server.ts` and use them at
-   the existing sites. No route moves yet.
+1. Add a relay reply module with `sendJson`, `sendText`, `sendHtml`, and `ackOnce`; point the
+   existing routed sites and the console's two private copies at it. No route moves yet.
 2. Extract health and `/api/events` into `relay/routes/status.ts`; the router delegates to it.
 3. Extract the operator group into `relay/routes/operator.ts`, including the gate and the 404
    fallback. `handleOperatorStart` and `createOperatorListRoutes` keep their signatures.
 4. Extract the webhook into `relay/webhook.ts` as authentication plus the named stages. Keep
-   `handleAgentWebhook` in `relay/server.ts` untouched for this step; move only the transaction that
-   surrounds it, including the ack moments.
+   `handleAgentWebhook` in `relay/server.ts` untouched; move only the transaction that surrounds
+   it, including the ack moments.
 5. Reduce `createRelayHandler` to wiring plus the ordered router.
 6. As each extraction lands, move that group's tests out of `relay/server.test.ts` into a file
    beside the route. Assertions move unchanged; only the harness shrinks.
@@ -108,6 +119,13 @@ changed.
 - **The push branch acks before the documenter trigger and returns before it.** A tidy-up that
   awaits that trigger in the request path reintroduces the delivery timeouts the comment warns
   about.
+- **Route order is behaviour.** Health and events answer before the console; the console claims `/`
+  and its own `/api/*` paths; the operator prefix then answers 401 rather than falling through to
+  404; the unknown-route 404 is last. The ordered router keeps that sequence, and the existing
+  tests are what say so.
+- **`relay/Dockerfile` copies relay modules by name** (`relay/Dockerfile:9-12`). A new route module
+  that the image does not copy is a runtime "module not found" that only the deploy sees. Every
+  extraction adds its files to that list in the same MR.
 
 ## Non-goals
 
@@ -115,8 +133,27 @@ changed.
 - No change to who may call what: same tokens, same fail-closed rules, same session gate.
 - `relay/dispatch.ts` stays as it is. `dispatchAgentWork` (about 330 lines) is the next structural
   target, not this one.
-- `relay/console/app.ts` stays as it is; it already has one boundary.
+- `handleAgentWebhook` and the helpers around it stay in `relay/server.ts`; only the transaction
+  that answers the hook, including its ack moments, moves. `relay/server.ts` still holds dispatch
+  logic after this work, and its line count is not the measure of success.
+- `relay/console/app.ts` keeps its routes and its boundary; only its two private reply helpers move
+to the shared module.
 - The observability ring, the event log, and the dashboard renderer are untouched.
+
+## Delivery shape
+
+- **Size: medium.** One subsystem — the relay's HTTP boundary — with no behaviour change.
+- **Shape: epic plus two tasks.** Each task extracts one boundary and ships with the existing tests
+  green; together they are the whole refactor.
+
+| Task | Scope | Depends on |
+|---|---|---|
+| T1 route groups | Reply and ack helpers, health/events/operator groups, ordered router; those groups' tests move beside them | — |
+| T2 webhook stages | Webhook authentication and the six named stages, one ack home; the webhook tests move beside it | T1 |
+
+The test moves ride with their extraction; a tests-only task would be padding. Splitting the
+webhook from the read routes keeps ack ordering under one reviewer's eye instead of sharing an MR
+with a 400-line move.
 
 ## Acceptance criteria
 
@@ -125,7 +162,8 @@ changed.
   `(req, res, url) => Promise<boolean>` shape; the webhook's stages are named functions called in
   order.
 - One ack helper; no direct `writeHead(204)` outside it.
-- Routed JSON replies go through one helper.
+- Routed JSON replies go through one helper, shared with the console rather than copied.
+- The relay image builds: every new module is in `relay/Dockerfile`'s copy list.
 - Every route's authority is stated in the file that serves it.
 - `npm run check:types`, `npm run lint`, and `npm test` pass; `tests/workflow.integration.ts` passes
   on the default-branch pipeline.
