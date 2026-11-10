@@ -12,7 +12,7 @@ export function janitorCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {
   return roleCreateEnv({
-    tokenVar: "KIT_TOKEN_JANITOR",
+    token: env.KIT_TOKEN_JANITOR,
     env,
     extra: { KIT_COMMIT_SHA: env.KIT_COMMIT_SHA || env.CI_COMMIT_SHA },
   });

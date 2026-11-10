@@ -12,7 +12,7 @@ export function stewardCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {
   return roleCreateEnv({
-    tokenVar: "KIT_TOKEN_STEWARD",
+    token: env.KIT_TOKEN_STEWARD,
     env,
     extra: { BRAVE_API_KEY: env.BRAVE_API_KEY },
   });
