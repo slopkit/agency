@@ -27,7 +27,7 @@ export type JanitorRuntimeClient = {
     agent: string;
     backend?: "nix";
     work?: { prompt?: string; context?: unknown };
-    workdir?: { kind: "clone"; url: string; ref?: string };
+    workdir?: { kind: "clone"; url: string; ref?: string; depth?: number };
     env?: Record<string, string>;
   }) => Promise<{ id: string; name?: string; agent: string; status: string }>;
   prompt: (session: { id: string }, prompt: string) => Promise<unknown>;
@@ -132,7 +132,15 @@ export async function dispatchJanitorSurvey(opts: {
         ...(opts.focus?.trim() ? { focus: opts.focus.trim() } : {}),
       },
     },
-    workdir: { kind: "clone", url: opts.repoUrl, ref: opts.defaultBranch },
+    // Full history, not a shallow snapshot: the survey reads blame, deleted
+    // code, and how an abstraction evolved, and rig treats `depth: 0` as the
+    // full clone. The relay sends the same depth for janitor MR sessions.
+    workdir: {
+      kind: "clone",
+      url: opts.repoUrl,
+      ref: opts.defaultBranch,
+      depth: 0,
+    },
     ...(opts.env ? { env: opts.env } : {}),
   });
   return { action: "create", id: created.id, pruned: old.length };

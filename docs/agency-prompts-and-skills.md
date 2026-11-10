@@ -236,7 +236,8 @@ Quality pass in two lanes: direct refactors and planned structural work.
 - **Skills:** `janitor`, `refactoring`, `code-review`, `quality-bar`, `tdd`,
   `verification-before-completion`, `diagnosing-bugs`; layer
   `write-tech-spec`, `write-tech-pr-description`, `write-tech-pr-comment`,
-  `write-tech-commit-message`, `security-and-hardening`. Runs in `devenv`.
+  `write-tech-commit-message`, `security-and-hardening`. Runs in `devenv`, and
+  its workdir is a full clone (depth 0) so history is part of the survey.
 - **Prompt emphasis:** survey (manual or daily) reads the project's rules and
   checks first, ranks the smells, and opens at most one direct `kit::refactor`
   MR (three tidyings or ~300 lines, behavior-preserving) and at most one planned

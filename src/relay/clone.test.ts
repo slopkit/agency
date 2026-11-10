@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { resolveJobClone } from "./clone.ts";
+import { cloneDepthForRole, resolveJobClone } from "./clone.ts";
 
 function mockProjectAndMr(opts: {
   source_branch: string;
@@ -106,5 +106,14 @@ describe("resolveJobClone", () => {
         fetchFn: fetchFn as typeof fetch,
       }),
     ).rejects.toThrow(/resolveJobClone project/);
+  });
+});
+
+describe("cloneDepthForRole", () => {
+  it("gives the janitor the full history and leaves every other role on default", () => {
+    expect(cloneDepthForRole("janitor")).toBe(0);
+    for (const role of ["developer", "tester", "reviewer", "steward"]) {
+      expect(cloneDepthForRole(role)).toBeUndefined();
+    }
   });
 });

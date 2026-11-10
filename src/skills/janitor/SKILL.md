@@ -19,7 +19,9 @@ lane). The `refactoring` skill is the practice; this skill is the procedure.
    before editing and record what was already red. A pre-existing failure is a
    fact to report, not a thing to fix here.
 3. Read the code before searching it. `git ls-files` and `rg` narrow the set;
-   the finding comes from reading the call sites.
+   the finding comes from reading the call sites. The checkout has full
+   history: use `git log -p` and `git blame` to see how a shape grew, what a
+   once-used branch was for, and what already died.
 
 ## Survey mode
 

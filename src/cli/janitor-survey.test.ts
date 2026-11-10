@@ -7,6 +7,7 @@ function fakeClient(existing: unknown, sessions: unknown[] = []) {
     name?: string;
     agent?: string;
     work?: { context?: unknown };
+    workdir?: { kind: "clone"; url: string; ref?: string; depth?: number };
     env?: Record<string, string>;
   }> = [];
   return {
@@ -19,6 +20,7 @@ function fakeClient(existing: unknown, sessions: unknown[] = []) {
         name?: string;
         agent?: string;
         work?: { context?: unknown };
+        workdir?: { kind: "clone"; url: string; ref?: string; depth?: number };
         env?: Record<string, string>;
       }) => {
         creates.push(i);
@@ -110,6 +112,17 @@ describe("dispatchJanitorSurvey", () => {
       env: { GITLAB_TOKEN: "janitor-pat" },
     });
     expect(creates[0]?.env).toEqual({ GITLAB_TOKEN: "janitor-pat" });
+  });
+
+  it("clones the default branch with full history", async () => {
+    const { client, creates } = fakeClient(null);
+    await dispatchJanitorSurvey({ ...base, client: client as never });
+    expect(creates[0]?.workdir).toEqual({
+      kind: "clone",
+      url: base.repoUrl,
+      ref: "main",
+      depth: 0,
+    });
   });
 
   it("prompts an existing day session", async () => {
