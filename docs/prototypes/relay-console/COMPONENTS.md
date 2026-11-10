@@ -21,9 +21,9 @@ Five nouns. Everything on screen is one of them, and each has exactly one source
 
 Home. Three bands, in this order:
 
-1. **Needs you** — only cases an agent cannot resolve: `blocked` (a person's stop; no agent can
+1. **Needs you** — the cases someone has to look at: `blocked` (a person's stop; no agent can
    enter or leave it), an agent that asked a question with `human::question`, a wake that produced no
-   text, and `kit::docs` at `ready-for-review` (no agent owns merging it).
+   text, and an MR left at `deploy-approved` with no session running to merge it.
 2. **In flight** — a live session is working. Row shows which tool it last touched, so you can tell
    working from looping.
 3. **Quiet** — drafts and idle MRs. Collapsed, low contrast, no action.
@@ -66,7 +66,7 @@ A list of live sessions with name, MR, role, age, and the same three actions. It
 ## Core flows
 
 **Triage sweep (phone, under a minute).** Open the inbox. Read four cards. Reply to the question,
-unblock the stuck task, stop the silent session, review the docs. Nothing else.
+unblock the stuck task, stop the silent session, merge the deploy-approved MR. Nothing else.
 
 **Unblock.** Tap the blocked card → the task page opens at the banner → pick the next status →
 optionally add one sentence for the agent → the MR gets the label and the developer wakes with your
