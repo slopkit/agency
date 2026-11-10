@@ -81,6 +81,13 @@ session whose first two minutes are tool calls is the bound applied to the wrong
 2. The relay's silent-wake note appears only when the session is not working, and a wake that is
    genuinely silent is attempted a second time before the MR is told it failed.
 
+## Delivery shape
+
+- Size: tiny
+- Shape: single-task
+- Rationale: two small guards in one relay change, one deploy. Two task MRs would cost two full
+  reviewer and tester rounds for half a day of work.
+
 ## Decisions already made
 
 - **Filter on the actor, not on the tracker.** The relay keeps syncing human and `kit-*` issue
@@ -91,27 +98,37 @@ session whose first two minutes are tool calls is the bound applied to the wrong
   `isBotUsername` treats every `kit-*` user as a bot, so reusing it wholesale on issues would stop
   the guardian's and janitor's own findings from being mirrored. A separate access-token test keeps
   those.
-- **Activity is any stream row, not just text.** `countTextDeltas` becomes a count over the entry
-  types the digest already trusts (`assistant_text_delta`, `tool_outcome`), so a session that is
-  running tools is visible.
-- **A real silence earns one retry.** Before the note, re-read the session; if it reports `running`,
-  skip the note. If it is not running, re-dispatch once through the existing `withDispatchRetry`
-  policy and post the note only if that attempt also lands nowhere. One retry, not a loop.
+- **Activity is any stream row, not just text.** The counter counts the two entry types the digest
+  already trusts, `assistant_text_delta` and `tool_outcome`, so a session that is running tools is
+  visible. The relay is its only consumer, so the function is replaced rather than duplicated.
+- **A real silence earns one retry.** A stream with no entries does not by itself mean a dead
+  session: one long tool call writes nothing until it returns. So at the deadline the relay reads
+  the session. A `running` or `creating` session means the work is alive and no note is posted.
+  Any other status means the wake is dead, and the relay re-dispatches it once through the path it
+  originally took. The note is posted only if that retry also ends with no entries and no running
+  session, and it names both attempts. One retry, not a loop.
+- **The two checks cover different blind spots.** Entries appear only when a tool finishes, and the
+  status read only proves the runtime is still holding the session. Neither alone is enough, which
+  is why both land in the same change.
 
 ## What changes
 
-- `relay/server.ts` — an `isAccessTokenBot(username)` helper; `mapWebhookToTriggerVars` returns
-  `null` for `object_kind: "issue"` when the actor matches it. `relay/server.test.ts` gains a case
-  next to the existing "creates sessions for human MR notes; no pipeline create": an issue update by
-  `group_365_bot_…` yields no trigger vars, the same update by `wito` does.
-- `src/tools/core/session-transcripts.ts` — a `streamEntriesSince(path, sinceIso)` alongside
-  `countTextDeltas`, counting `assistant_text_delta` **and** `tool_outcome`.
-- `relay/dispatch.ts` — `TranscriptReader` gains `streamEntriesSince`; `notifyIfWakeStaysSilent`
-  uses it, re-reads the session (`deps.client.getByName`) before posting, and calls
-  `withDispatchRetry` once when the session is not running. The note text keeps naming the window
-  and the conversation id; it gains the retry's outcome when the retry also produced nothing.
-- `relay/dispatch.test.ts` — cases for: deltas 0 but entries > 0 → no note; session `running` at
-  deadline → no note; entries 0 and session stopped → one retry, then one note.
+- `relay/server.ts` — the token pattern already lives in `BOT_USERNAME`; a new
+  `isAccessTokenBot(username)` exposes that half alone, and `mapWebhookToTriggerVars` returns
+  `null` for `object_kind: "issue"` when the actor matches it. `kit-*` issue events keep syncing.
+  `relay/server.test.ts` gains a case next to "creates sessions for human MR notes; no pipeline
+  create": an issue update by `group_365_bot_…` yields no trigger vars, the same update by `wito`
+  does.
+- `src/tools/core/session-transcripts.ts` — `streamEntriesSince(path, sinceIso)` replaces
+  `countTextDeltas`, counting `assistant_text_delta` and `tool_outcome` after the dispatch
+  timestamp. The read stays best-effort: a query failure returns `null`, never `0`.
+- `relay/dispatch.ts` — `TranscriptReader` exposes `streamEntriesSince`; the silence check uses it,
+  reads the session before deciding, and re-dispatches once when the session is dead. The note
+  keeps naming the window and the conversation id and gains the retry's outcome.
+- `relay/dispatch.test.ts` — cases for: no entries but a running session → no note; entries from a
+  tool outcome → no note; a dead session with no entries → one retry, then one note.
+- `relay/README.md` — § The silent-wake detector states the text-only rule today and has to state
+  the new one, including the retry.
 
 Nothing here changes merge gating, the round budget, or the set of roles.
 
@@ -122,8 +139,10 @@ Nothing here changes merge gating, the round budget, or the set of roles.
 - `relay/server.test.ts` fails if the actor filter is removed from the `issue` branch.
 - A dispatch whose session runs a tool but writes no text within 120 s produces no failure note
   (`relay/dispatch.test.ts`).
-- A dispatch whose session is `stopped` at the deadline is retried exactly once, and exactly one
-  note names both attempts.
+- A dispatch whose session is still `running` at the deadline produces no failure note even with an
+  empty stream.
+- A dispatch whose session is `stopped` at the deadline is retried exactly once; when the retry also
+  produces nothing, exactly one note names both attempts.
 - `!160`'s shape — a reviewer wake judged silent with no verdict — cannot recur without a second
   dispatch behind it.
 
@@ -138,3 +157,7 @@ Nothing here changes merge gating, the round budget, or the set of roles.
 - `stalled-merges` still printing `checking` for ten of eleven rows (`81614`) — already item 3 of
   `!155`.
 - Any change to how the stall report decides an MR is stalled.
+- A pipeline-source guard on the default-branch jobs (`$CI_PIPELINE_SOURCE == "push"` instead of
+  `!= "schedule"`). It would make any stray `api` pipeline cheap, but it touches the shared template
+  every child project includes and fixes the symptom after the pipeline exists. The actor filter
+  stops the pipeline being created, which is the cheaper place.
