@@ -43,6 +43,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | GitLab REST call shape | `src/gitlab/http.ts` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
+| Daily role create-time env | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 
 A new `src/` module starts from the shared one: read `src/errors.ts` before writing the

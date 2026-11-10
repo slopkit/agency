@@ -395,9 +395,17 @@ this GitLab instance without relying on the shared Rig runtime env.
 | `GITLAB_HOST` | `GITLAB_HOST` from the relay env, default `gitlab.techtailors.net` | Always. |
 | `KIT_MEMORY_GROUP` | `KIT_MEMORY_GROUP`, else `CI_PROJECT_NAMESPACE` | When the relay can resolve it. `memory_*` tools target this group's `kit-memory` wiki. |
 
-The steward and guardian daily lanes send the same `GITLAB_HOST` and
-`KIT_MEMORY_GROUP` on create. The guardian also sends `KIT_COMMIT_SHA`, which
-`mr_comment` needs on a run with no MR.
+The guardian, janitor, and steward daily lanes send the same three names on
+create through one forwarder, `roleCreateEnv` in `src/runtime/role-env.ts`. Each
+lane passes its own PAT variable and its extras, so a fourth daily lane is one
+call rather than a fourth copy of the routine. The memory group follows the
+shared `memoryGroupFromEnv` rule: `KIT_MEMORY_GROUP`, else
+`CI_PROJECT_NAMESPACE`, else the directory part of `CI_PROJECT_PATH`. A lane
+adds only what it needs: the guardian and janitor add `KIT_COMMIT_SHA`
+(`KIT_COMMIT_SHA`, else `CI_COMMIT_SHA`), which `mr_comment` needs on a run with
+no MR, and the steward adds `BRAVE_API_KEY` for `web_search`. Extras are applied
+last, so a lane that names one of the three shared variables gets what it asked
+for.
 
 Session resolvers (`toolContextFromEnv`, `memoryConfigFromEnv`, and the relay's
 `resolveCloneFromEnv`) build the API URL from `GITLAB_HOST` first, then
