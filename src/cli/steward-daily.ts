@@ -7,33 +7,13 @@ import {
 } from "../runtime/session.ts";
 import { stewardCreateEnv } from "../runtime/steward-env.ts";
 import {
-  withDispatchRetry,
-  type DispatchRetryOpts,
-} from "../runtime/dispatch-retry.ts";
+  dispatchDailySession,
+  type DailySessionClient,
+} from "../runtime/daily-session.ts";
 
 const AGENT = "repo.slopkit.dev/agency-steward:latest";
 
-export type StewardRuntimeClient = {
-  getByName: (
-    name: string,
-  ) => Promise<
-    { id: string; name?: string; agent: string; status: string } | null
-  >;
-  list: () => Promise<
-    Array<{ id: string; name?: string; agent: string; status: string }>
-  >;
-  create: (input: {
-    name?: string;
-    agent: string;
-    backend?: "nix";
-    work?: { prompt?: string; context?: unknown };
-    workdir?: { kind: "clone"; url: string; ref?: string };
-    /** Extra env merged into the session service (Rig create-env support). */
-    env?: Record<string, string>;
-  }) => Promise<{ id: string; name?: string; agent: string; status: string }>;
-  prompt: (session: { id: string }, prompt: string) => Promise<unknown>;
-  delete: (id: string) => Promise<void>;
-};
+export type StewardRuntimeClient = DailySessionClient;
 
 /** The pipeline that dispatched this run, when the job that called knows it. */
 export type DailyRun = {
@@ -63,11 +43,6 @@ export function buildDailyPrompt(date: string, run: DailyRun = {}): string {
   return parts.join(" ");
 }
 
-function daysBetween(a: string, b: string): number {
-  const ms = Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`);
-  return Math.round(ms / 86_400_000);
-}
-
 export async function dispatchStewardDaily(opts: {
   client: StewardRuntimeClient;
   date: string;
@@ -83,65 +58,30 @@ export async function dispatchStewardDaily(opts: {
   /** The wait between retries; a test injects a no-op (production: 10 s, 30 s). */
   retrySleep?: (ms: number) => Promise<void>;
 }): Promise<{ action: "create" | "prompt"; id: string; pruned: number }> {
-  // Reads only: a prune is idempotent, a create is not. 'prompt' and 'create'
-  // stay unwrapped — create-recovery belongs to the relay's MR lane, and a
-  // double-create in a nightly job would be new behaviour, not a restore.
-  const retry: DispatchRetryOpts = opts.retrySleep
-    ? { sleep: opts.retrySleep }
-    : {};
-  const run = <T>(label: string, call: () => Promise<T>): Promise<T> =>
-    withDispatchRetry(`steward-daily ${label}`, call, retry);
-  const name = agencyStewardSessionName(opts.date);
-  const existing = await run("getByName", () => opts.client.getByName(name));
-
-  const pruneBefore = opts.date;
-  const all = await run("list", () => opts.client.list());
-  const old = all.filter((s) =>
-    (s.name ?? "").startsWith(agencyStewardSessionPrefix()) &&
-    (s.name ?? "") < name &&
-    daysBetween(
-      pruneBefore,
-      (s.name ?? "").replace(agencyStewardSessionPrefix(), ""),
-    ) > 7
-  );
-  for (const s of old) {
-    await run(`delete ${s.id}`, () => opts.client.delete(s.id));
-  }
-
-  const prompt = buildDailyPrompt(opts.date, {
-    pipelineId: opts.pipelineId,
-    scheduledAt: opts.scheduledAt,
-  });
-  if (
-    existing &&
-    (existing.status === "running" || existing.status === "idle" ||
-      existing.status === "creating")
-  ) {
-    await opts.client.prompt(existing, prompt);
-    return { action: "prompt", id: existing.id, pruned: old.length };
-  }
-  if (existing) {
-    await run(`delete ${existing.id}`, () => opts.client.delete(existing.id));
-  }
-  const created = await opts.client.create({
-    name,
+  return dispatchDailySession({
+    client: opts.client,
+    label: "steward-daily",
+    name: agencyStewardSessionName(opts.date),
+    prefix: agencyStewardSessionPrefix(),
+    date: opts.date,
     agent: AGENT,
-    backend: "nix",
-    work: {
-      prompt,
-      context: {
-        conversationId: stewardConversationId(opts.date),
-        projectId: opts.projectId,
-        projectPath: opts.projectPath,
-        role: "steward",
-        date: opts.date,
-        mode: "daily",
-      },
+    prompt: buildDailyPrompt(opts.date, {
+      pipelineId: opts.pipelineId,
+      scheduledAt: opts.scheduledAt,
+    }),
+    context: {
+      conversationId: stewardConversationId(opts.date),
+      projectId: opts.projectId,
+      projectPath: opts.projectPath,
+      role: "steward",
+      date: opts.date,
+      mode: "daily",
     },
-    workdir: { kind: "clone", url: opts.agencyRepoUrl, ref: opts.defaultBranch },
+    repoUrl: opts.agencyRepoUrl,
+    defaultBranch: opts.defaultBranch,
     ...(opts.env ? { env: opts.env } : {}),
+    ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
   });
-  return { action: "create", id: created.id, pruned: old.length };
 }
 
 async function main(): Promise<void> {
