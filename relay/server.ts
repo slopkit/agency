@@ -19,7 +19,7 @@ import {
   KIT,
   STATUS,
   parseMrStatus,
-  withoutStatusLabels,
+  withoutLiveWorkLabels,
 } from "../src/gitlab/labels.ts";
 import { gitlabApiUrl, gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
 import type { AgentWork } from "../src/relay/types.ts";
@@ -159,20 +159,6 @@ export type RelayDeps = {
     mrIid: number;
     token: string;
   }) => Promise<{ id: number; labels: string[]; state: string } | null>;
-  /** Read `approved_by` usernames; tests replace it. */
-  readApprovals?: (opts: {
-    projectId: string;
-    mrIid: number;
-    token: string;
-  }) => Promise<string[]>;
-  /** Add or remove the `human::approved` mirror; tests replace it. */
-  setHumanApproval?: (opts: {
-    projectId: string;
-    mrIid: number;
-    labels: string[];
-    approved: boolean;
-    token: string;
-  }) => Promise<void>;
   /**
    * Write an MR's full label list; the merge strip replaces it, tests assert
    * on the list it was given.
@@ -942,31 +928,6 @@ async function defaultReadMr(opts: {
   return { id: mr.id, labels: mr.labels, state: mr.state };
 }
 
-async function defaultReadApprovals(opts: {
-  projectId: string;
-  mrIid: number;
-  token: string;
-}): Promise<string[]> {
-  const approvals = await gitlabForProject(opts.projectId, opts.token)
-    .getMergeRequestApprovals(opts.mrIid);
-  return approvals.approvedBy;
-}
-
-async function defaultSetHumanApproval(opts: {
-  projectId: string;
-  mrIid: number;
-  labels: string[];
-  approved: boolean;
-  token: string;
-}): Promise<void> {
-  const without = opts.labels.filter((label) => label !== HUMAN.approved);
-  const next = opts.approved ? [...without, HUMAN.approved] : without;
-  await gitlabForProject(opts.projectId, opts.token).updateMergeRequest(
-    opts.mrIid,
-    { labels: next.join(",") },
-  );
-}
-
 async function defaultWriteMergeLabels(opts: {
   projectId: string;
   mrIid: number;
@@ -1136,8 +1097,6 @@ export function createRelayHandler(
     },
     postComment: async ({ projectId, iid, token, body }) =>
       await consoleTaskDeps.comment({ projectId, iid, token, body }),
-    approveTask: async ({ projectId, iid, token }) =>
-      await consoleTaskDeps.approve({ projectId, iid, token }),
     collectSpecs: async ({ projectId, token, sessionId, slug }) => {
       const key = `${sessionId}:${projectId}:${slug ?? "*"}`;
       const cached = specCache.get(key);
@@ -1553,10 +1512,6 @@ export function createRelayHandler(
           fetchPrevNote,
           markColdStart,
           ...(deps.readMr ? { readMr: deps.readMr } : {}),
-          ...(deps.readApprovals ? { readApprovals: deps.readApprovals } : {}),
-          ...(deps.setHumanApproval
-            ? { setHumanApproval: deps.setHumanApproval }
-            : {}),
           ...(deps.writeMergeLabels
             ? { writeMergeLabels: deps.writeMergeLabels }
             : {}),
@@ -1666,80 +1621,20 @@ async function dispatchHumanOpenedMr(
 }
 
 /**
- * The merge path records the approval the Approve button did not. GitLab owns
- * the vote; this mirrors one it already holds into `human::approved` and, when
- * nobody approved, writes nothing and says so once — a merge is a fact, and an
- * invented approval would be a lie about who decided.
+ * Clear every live-work label from an MR whose merge this event announced:
+ * `status::*` and an open `human::question`.
  *
- * A failed read is not evidence of no approval: it is swallowed into `[]` like
- * the button path, so an API blip never writes a label or throws into a webhook
- * GitLab has already delivered.
- */
-async function reconcileMergeApproval(
-  ctx: {
-    projectId: string;
-    apiToken: string;
-    readApprovals?: RelayDeps["readApprovals"];
-    setHumanApproval?: RelayDeps["setHumanApproval"];
-  },
-  args: { mrIid: number; labels: string[] },
-): Promise<void> {
-  if (args.labels.includes(HUMAN.approved)) return;
-  const readApprovals = ctx.readApprovals ?? defaultReadApprovals;
-  const setHumanApproval = ctx.setHumanApproval ?? defaultSetHumanApproval;
-  let readFailed = false;
-  const approvedBy = await readApprovals({
-    projectId: ctx.projectId,
-    mrIid: args.mrIid,
-    token: ctx.apiToken,
-  }).catch(() => {
-    readFailed = true;
-    return [] as string[];
-  });
-  if (readFailed) {
-    // Do not let a failed read masquerade as "nobody approved": the counted
-    // line below is the whole point of this path, so it must not lie.
-    console.log(
-      `relay: mr merged, approval read failed (not counted as unapproved) ` +
-        `project=${ctx.projectId} mr=!${args.mrIid}`,
-    );
-    return;
-  }
-  if (!approvedBy.some((name) => !isBotUsername(name))) {
-    console.log(
-      `relay: mr merged with no human approval ` +
-        `project=${ctx.projectId} mr=!${args.mrIid}`,
-    );
-    return;
-  }
-  await setHumanApproval({
-    projectId: ctx.projectId,
-    mrIid: args.mrIid,
-    labels: args.labels,
-    approved: true,
-    token: ctx.apiToken,
-  });
-  console.log(
-    `relay: approval mirrored approved=true actor=(merge) ` +
-      `project=${ctx.projectId} mr=!${args.mrIid}`,
-  );
-}
-
-/**
- * Clear every `status::*` label from an MR whose merge this event announced.
- *
- * The console merge is the other door into the same state the `mr_merge` tool
- * leaves behind, so it gets the same record: a merged MR carries no status
- * label. Two things follow from *where* this runs.
+ * The GitLab console merge is the other door into the same state the `mr_merge`
+ * tool leaves behind, so it gets the same record: a merged MR carries no status
+ * and no open question. Two things follow from *where* this runs.
  *
  * It strips only a merge, never a close: `attrs` says which action fired, and a
  * closed MR's status is still the state someone needs to read. When the webhook
  * omits `state`, a non-null `merged_at` is the same fact.
  *
  * It re-reads before writing. `attrs.labels` is a snapshot from before the
- * merge — the approval mirror above writes `human::approved` after it — and
- * writing that snapshot back would drop the one label the record must keep.
- * Read, filter, write: the same order the tool uses, for the same reason.
+ * merge, and writing that snapshot back could resurrect a label the merge path
+ * already changed. Read, filter, write: the same order the tool uses.
  *
  * Best-effort by design: a label about a merge that already happened must never
  * fail the delivery or delay the split/documenter wake. Which also means a
@@ -1747,9 +1642,9 @@ async function reconcileMergeApproval(
  * on that would not be the stale snapshot, and the nightly report names the
  * record while its window has moved. The write produces a
  * second `label_update` webhook on a merged MR, which resolves no state role
- * today and dispatches nobody — the same caveat `reconcileMergeApproval` holds.
+ * today and dispatches nobody.
  */
-async function clearStatusLabelsAfterMerge(
+async function clearLiveWorkLabelsAfterMerge(
   ctx: {
     projectId: string;
     apiToken: string;
@@ -1767,7 +1662,7 @@ async function clearStatusLabelsAfterMerge(
       token: ctx.apiToken,
     });
     if (!mr) return;
-    const labels = withoutStatusLabels(mr.labels);
+    const labels = withoutLiveWorkLabels(mr.labels);
     if (labels.length === mr.labels.length) return;
     await writeMergeLabels({
       projectId: ctx.projectId,
@@ -1777,7 +1672,51 @@ async function clearStatusLabelsAfterMerge(
     });
   } catch (error) {
     console.error(
-      `relay: merge status labels not cleared ` +
+      `relay: merge live-work labels not cleared ` +
+        `project=${ctx.projectId} mr=!${mrIid} (${errorMessage(error)})`,
+    );
+  }
+}
+
+/**
+ * Clear `human::question` when a person replies on the MR.
+ *
+ * The label is the workflow's one "needs a human" marker: `mr_ask_human` adds
+ * it and `mr_merge` refuses while it is present. A human reply is the answer, so
+ * it goes before the note wake — the agent must be able to continue and merge.
+ * Best-effort: the note still dispatches if the write fails, and the agent reads
+ * the reply either way.
+ */
+async function clearQuestionOnReply(
+  ctx: {
+    projectId: string;
+    apiToken: string;
+    readMr?: RelayDeps["readMr"];
+    writeMergeLabels?: RelayDeps["writeMergeLabels"];
+  },
+  mrIid: number,
+): Promise<void> {
+  try {
+    const readMr = ctx.readMr ?? defaultReadMr;
+    const writeMergeLabels = ctx.writeMergeLabels ?? defaultWriteMergeLabels;
+    const mr = await readMr({
+      projectId: ctx.projectId,
+      mrIid,
+      token: ctx.apiToken,
+    });
+    if (!mr || !mr.labels.includes(HUMAN.question)) return;
+    await writeMergeLabels({
+      projectId: ctx.projectId,
+      mrIid,
+      labels: mr.labels.filter((label) => label !== HUMAN.question),
+      token: ctx.apiToken,
+    });
+    console.log(
+      `relay: human question answered project=${ctx.projectId} mr=!${mrIid}`,
+    );
+  } catch (error) {
+    console.error(
+      `relay: human question label not cleared ` +
         `project=${ctx.projectId} mr=!${mrIid} (${errorMessage(error)})`,
     );
   }
@@ -1794,8 +1733,6 @@ async function handleAgentWebhook(
     fetchPrevNote: FetchPreviousNoteAuthorFn;
     markColdStart: MarkColdStartHintFn;
     readMr?: RelayDeps["readMr"];
-    readApprovals?: RelayDeps["readApprovals"];
-    setHumanApproval?: RelayDeps["setHumanApproval"];
     writeMergeLabels?: RelayDeps["writeMergeLabels"];
     readMrPipelines?: RelayDeps["readMrPipelines"];
     /**
@@ -1846,6 +1783,12 @@ async function handleAgentWebhook(
       4000,
     );
     const labels = labelsFrom(mr);
+    // A human replying is the answer to an agent's question. Clear the marker
+    // before dispatch so the reply that unblocks the agent also unblocks the
+    // merge it was refusing; a failed write leaves the note wake intact.
+    if (ctx.apiToken && labels.includes(HUMAN.question)) {
+      await clearQuestionOnReply(ctx, mrIid);
+    }
     const currentNoteId = typeof attrs.id === "number"
       ? attrs.id
       : Number(attrs.id) || undefined;
@@ -1993,22 +1936,11 @@ async function handleAgentWebhook(
       // no state role (the MR is merged), so it dispatches nobody; if `merge`
       // ever consults `hasKitOrStatusLabelChange`, this becomes a loop.
       if (ctx.apiToken) {
-        try {
-          await reconcileMergeApproval(ctx, { mrIid, labels });
-        } catch (error) {
-          console.error(
-            `relay: merge approval reconcile failed ` +
-              `project=${ctx.projectId} mr=!${mrIid}: ${errorMessage(error)}`,
-          );
-        }
-        // After the mirror, never before: the strip writes a whole label list,
-        // and `human::approved` must already be in it or the write removes the
-        // one record this path exists to keep. A close is not a merge, so it
-        // keeps its status label.
+        // A close is not a merge, so it keeps its status label.
         const terminalMerge = attrs.state === "merged" ||
           attrs.merged_at != null;
         if (terminalMerge) {
-          await clearStatusLabelsAfterMerge(ctx, mrIid);
+          await clearLiveWorkLabelsAfterMerge(ctx, mrIid);
         }
       }
       if (!ctx.dispatchDeps) return missingRuntime();
@@ -2155,9 +2087,21 @@ async function handleAgentWebhook(
     }
 
     if (action === "update") {
-      if (!hasKitOrStatusLabelChange(event)) {
+      const delta = labelDelta(event);
+      const mrState = String(attrs.state ?? "");
+      const answered = delta.removed.includes(HUMAN.question) &&
+        mrState !== "merged" && mrState !== "closed";
+      const actor = (event.user as { username?: string } | undefined)?.username;
+      // The relay clears `human::question` itself when a person replies, so the
+      // label-update event it causes must not wake the role a second time: the
+      // note path already dispatched it. A person removing the label by hand is
+      // a wake of its own — that is how "go ahead" is said without a note.
+      const selfCleared = answered && isBotUsername(actor);
+      if (
+        !hasKitOrStatusLabelChange(event) && (!answered || selfCleared)
+      ) {
         console.log(
-          `relay: mr update ignored (no kit/status label change) ` +
+          `relay: mr update ignored (no kit/status/human question change) ` +
             `project=${ctx.projectId} mr=!${mrIid}`,
         );
         return null;
@@ -2166,7 +2110,7 @@ async function handleAgentWebhook(
       const roles = resolveDispatchRoles({ labels });
       console.log(
         `relay: mr label update project=${ctx.projectId} mr=!${mrIid} ` +
-          `roles=${roles.join(",") || "(none)"}`,
+          `roles=${roles.join(",") || "(none)"} answered=${answered}`,
       );
       if (roles.length === 0) return { dispatched: 0 };
       let n = 0;
@@ -2177,101 +2121,14 @@ async function handleAgentWebhook(
           mrId,
           role,
           mode: "agent",
-          message: `MR !${mrIid} kit/status labels updated`,
-          reason: "label_update",
+          message: answered
+            ? `MR !${mrIid} human::question cleared — a human answered. Read their reply and continue.`
+            : `MR !${mrIid} kit/status labels updated`,
+          reason: answered ? "human_question_answered" : "label_update",
         });
         n += 1;
       }
       return { dispatched: n };
-    }
-
-    if (action === "approved" || action === "unapproved") {
-      // The human gate. GitLab's approval is the only vote that counts, so the
-      // relay mirrors it into `human::approved` — a durable label that a push
-      // cannot clear — and refuses to mirror an approval cast by a kit bot.
-      const actor = (event.user as { username?: string } | undefined)?.username;
-      const approved = action === "approved";
-      if (!actor || isBotUsername(actor)) {
-        console.log(
-          `relay: approval ignored (actor=${actor ?? "?"} is a bot) ` +
-            `project=${ctx.projectId} mr=!${mrIid}`,
-        );
-        return { dispatched: 0 };
-      }
-      if (!ctx.apiToken) return null;
-      const readApprovals = ctx.readApprovals ?? defaultReadApprovals;
-      const setHumanApproval = ctx.setHumanApproval ?? defaultSetHumanApproval;
-      const approvedBy = await readApprovals({
-        projectId: ctx.projectId,
-        mrIid,
-        token: ctx.apiToken,
-      }).catch(() => null);
-      // A successful read that lists only bots is a bot approval. An empty or
-      // failed read is not evidence against the human actor on the event: the
-      // approvals endpoint can lag the webhook, and dropping the event leaves
-      // `human::approved` unwritten and the developer asleep.
-      if (
-        approved &&
-        approvedBy !== null &&
-        approvedBy.length > 0 &&
-        !approvedBy.some((name) => !isBotUsername(name))
-      ) {
-        console.log(
-          `relay: approval ignored (approved_by has no human) ` +
-            `project=${ctx.projectId} mr=!${mrIid}`,
-        );
-        return { dispatched: 0 };
-      }
-      await setHumanApproval({
-        projectId: ctx.projectId,
-        mrIid,
-        labels,
-        approved,
-        token: ctx.apiToken,
-      });
-      console.log(
-        `relay: approval mirrored approved=${approved} actor=${actor} ` +
-          `project=${ctx.projectId} mr=!${mrIid}`,
-      );
-      if (!approved || !ctx.dispatchDeps) return { dispatched: 0 };
-      const status = parseMrStatus(labels);
-      const docs = labels.includes(KIT.docs);
-      const docsMergeable = docs &&
-        (status === STATUS.deployApproved ||
-          (status === STATUS.approved && !labels.includes(KIT.preview)));
-      if (!labels.includes(STATUS.deployApproved) && !docsMergeable) {
-        // Approving early is allowed; the status or deploy-approved wake carries
-        // the merge. A docs MR at status::approved is mergeable now, so it does
-        // not wait for deploy-approved.
-        console.log(
-          `relay: approval recorded, waiting for a mergeable status ` +
-            `project=${ctx.projectId} mr=!${mrIid}`,
-        );
-        return { dispatched: 0 };
-      }
-      const role = docs ? "documenter" : "developer";
-      const message = docs
-        ? [
-            `Docs MR !${mrIid} was approved by ${actor}.`,
-            "Merge it now if the latest pipeline is green.",
-            "If the pipeline is still running, stop: you will be woken when it finishes.",
-            "If it is red or blocked, name the blocker in one note and stop.",
-          ].join(" ")
-        : [
-            `MR !${mrIid} was approved by ${actor} and is deploy-approved.`,
-            "Call `mr_merge` now if the latest pipeline is green.",
-            "If the pipeline is still running, stop: you will be woken when it finishes.",
-          ].join(" ");
-      await run({
-        projectId: ctx.projectId,
-        mrIid,
-        mrId,
-        role,
-        mode: "agent",
-        message,
-        reason: "human_approved",
-      });
-      return { dispatched: 1 };
     }
 
     return null;

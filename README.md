@@ -41,20 +41,19 @@ Optional: deploy `relay/` to forward GitLab webhooks into `kit:sync-webhook`.
 ## Agents
 
 Scaffolder → Planner → Developer → Reviewer → Tester → Documenter. Status is a state machine;
-`mr_set_status` applies labels plus draft side effects. A merge needs `status::deploy-approved`, a
-green pipeline, and `human::approved` — a human's Approve in GitLab, mirrored into a label, because
-no agent may approve. A merge mirrors an approval GitLab already holds even when the button was
-skipped, and logs one nobody approved. A merge also clears every `status::*` label — status describes
-live work, and a merged MR has none — whether it came from `mr_merge` or from the GitLab console. See
-`AGENTS.md`.
+`mr_set_status` applies labels plus draft side effects. A merge needs `status::deploy-approved` and a
+green pipeline — no human approval. Agents merge their own work. The one thing that asks for a person
+is a question: `mr_ask_human` applies `human::question` and posts the question, a human reply clears
+the label and wakes the agent, and `mr_merge` refuses while the question is open. A merge also clears
+every `status::*` label — status describes live work, and a merged MR has none — whether it came from
+`mr_merge` or from the GitLab console. See `AGENTS.md`.
 
 The **janitor** is a parallel quality lane, not a step in that chain. It surveys the project (manual
 `kit:janitor-survey`, the daily `kit:janitor-review` cron, or `@kit-janitor` on an MR), ships small
 behavior-preserving tidyings as one `kit::refactor` MR, and plans larger structural work as a
 `kit::spec` MR it does not implement. A `kit::refactor` MR still goes through reviewer and tester; the janitor merges it at
-`status::deploy-approved` with a green pipeline, without `human::approved`. The exception is scoped
-to the `kit::refactor` label, so the janitor cannot merge any other MR. A survey that finds nothing
-writes one wiki note and opens no MR.
+`status::deploy-approved` with a green pipeline, and only that lane, because the tool scopes the
+janitor's merge to `kit::refactor`. A survey that finds nothing writes one wiki note and opens no MR.
 
 Two roles are outside that MR chain and are never resolved from a label: the **steward**
 (`@kit-steward`, daily maintenance review) and the **operator** (`@kit-operator`, a chat session

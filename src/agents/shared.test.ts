@@ -160,7 +160,18 @@ describe("agentInstructions glab policy", () => {
       notes: [],
       role: "janitor",
     });
-    expect(text).toContain("You own the `kit::refactor` merge lane");
-    expect(text).not.toContain("Merging needs three things");
+    expect(text).toContain("You merge only `kit::refactor` MRs");
+    expect(text).not.toContain("No human approval is involved");
+  });
+
+  it("tells the MR roles human input is only for questions", () => {
+    const text = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "developer",
+    });
+    expect(text).toContain("call `mr_ask_human`");
+    expect(text).toContain("human::question");
+    expect(text).not.toContain("human::approved");
   });
 });

@@ -1,4 +1,4 @@
-import { STATUS } from "./labels.ts";
+import { HUMAN, STATUS } from "./labels.ts";
 import { ROUND_STATUSES } from "./status-machine.ts";
 
 export type LabelEvent = {
@@ -18,6 +18,12 @@ export const MAX_REVIEW_TEST_ROUNDS = 10;
  */
 export const MAX_CONSECUTIVE_CI_FAILURES = 3;
 
+/**
+ * The window opens at the last human answer to `human::question` (the relay
+ * clears the label) or at the last `status::blocked` a person set. Before that
+ * change the window opened only on `blocked`, but agents no longer set it: an
+ * exhausted budget now asks a human, and their answer is the fresh start.
+ */
 export function countReviewTestRounds(events: LabelEvent[]): {
   rounds: number;
   windowStart: string | null;
@@ -28,6 +34,9 @@ export function countReviewTestRounds(events: LabelEvent[]): {
   let windowStart: string | null = null;
   for (const event of sorted) {
     if (event.action === "add" && event.label === STATUS.blocked) {
+      windowStart = event.createdAt;
+    }
+    if (event.action === "remove" && event.label === HUMAN.question) {
       windowStart = event.createdAt;
     }
   }
@@ -43,7 +52,7 @@ export function countReviewTestRounds(events: LabelEvent[]): {
   return { rounds, windowStart };
 }
 
-export function shouldBlockForBudget(
+export function isRoundBudgetExhausted(
   events: LabelEvent[],
   currentLabels: string[],
 ): boolean {

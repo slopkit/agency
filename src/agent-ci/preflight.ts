@@ -112,9 +112,9 @@ export function isBotUser(
 /**
  * Label changes that mean a human wants another agent pass.
  *
- * `human::*` is here because it is the merge gate: approving an MR writes one,
- * and a wake that ignored it would leave the developer asleep at the only
- * moment it is needed.
+ * `human::*` is here because it records a human decision: the relay clears
+ * `human::question` after a person replies (with its own bot token), and a
+ * person may remove it by hand. Either one should unlock the agent.
  */
 export function isAgentRelevantLabel(label: string): boolean {
   return label.startsWith("status::") ||
@@ -149,9 +149,10 @@ export function humanLabelChangeAfter(
     if (event.createdAt <= afterIso) continue;
     if (event.action !== "add" && event.action !== "remove") continue;
     if (!isAgentRelevantLabel(event.label)) continue;
-    // `human::*` is the durable record of a human decision. The relay writes
-    // the mirror with its own bot token, so the actor here is `kit-relay` even
-    // though a person approved. A bot status/kit change still does not unlock.
+    // `human::*` is the durable record of a human decision. The relay clears
+    // `human::question` with its own bot token once a person replies, so the
+    // actor here is `kit-relay` even though a human said yes. A bot
+    // status/kit change still does not unlock.
     if (isBotUser(event.user) && !event.label.startsWith("human::")) continue;
     return event;
   }
@@ -247,7 +248,7 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
       return {
         skip: true,
         reason:
-          `kit-${input.role} already posted at ${prior.createdAt} (note #${prior.id}); no human status/kit label change, MR note, or peer status handoff since — skipping to avoid a loop`,
+          `kit-${input.role} already posted at ${prior.createdAt} (note #${prior.id}); no human status/kit/human label change, MR note, or peer status handoff since — skipping to avoid a loop`,
       };
     }
   }

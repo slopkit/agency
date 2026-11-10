@@ -767,53 +767,17 @@ export class GitLabClient {
   }
 
   /**
-   * Read the MR's approvals. `approved_by` is the only place a human's vote
-   * lives; GitLab has no approval *rules* on this instance, so this is a plain
-   * read with no 401/404 tolerance — a broken read must fail loudly rather than
-   * report "not approved".
-   */
-  async getMergeRequestApprovals(
-    mrIid: number,
-  ): Promise<{ approved: boolean; approvedBy: string[] }> {
-    const data = await this.request<{
-      approved?: boolean;
-      approved_by?: Array<{ user?: { username?: string } }>;
-    }>("GET", `/merge_requests/${mrIid}/approvals`, {
-      error: `read approvals for !${mrIid}`,
-    });
-    return {
-      approved: data?.approved === true,
-      approvedBy: (data?.approved_by ?? [])
-        .map((entry) => entry.user?.username ?? "")
-        .filter(Boolean),
-    };
-  }
-
-  /**
    * Approve the MR.
    *
-   * Console only: the caller holds the signed-in person's token, and the relay
-   * mirrors the resulting `approved` webhook into `human::approved`. No agent
-   * tool exposes this — an approval belongs to the human who read the MR.
+   * Console only: the caller holds the signed-in person's token. Approvals are
+   * a GitLab record of a person reading the change; they do not gate a merge,
+   * and no agent tool exposes this.
    */
   async approveMergeRequest(mrIid: number): Promise<void> {
     await this.request("POST", `/merge_requests/${mrIid}/approve`, {
       body: {},
       parse: "none",
       error: `approve !${mrIid}`,
-    });
-  }
-
-  /**
-   * Remove the MR's approval. Only `mr_revoke_approval` calls this: it is how
-   * an agent hands the MR back to review after deciding the change is no longer
-   * the one the human approved.
-   */
-  async unapproveMergeRequest(mrIid: number): Promise<void> {
-    await this.request("POST", `/merge_requests/${mrIid}/unapprove`, {
-      body: {},
-      parse: "none",
-      error: `unapprove !${mrIid}`,
     });
   }
 

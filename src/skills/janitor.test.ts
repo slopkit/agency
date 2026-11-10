@@ -54,9 +54,9 @@ describe("janitor skill", () => {
     expect(skill).toContain("never open\n   an empty MR");
   });
 
-  it("owns the kit::refactor merge lane without human approval", () => {
+  it("owns the kit::refactor merge lane", () => {
     expect(skill).toContain("kit::refactor");
-    expect(skill).toContain("do not need `human::approved`");
+    expect(skill).toContain("you own this\n  lane");
     expect(skill).toContain("Never merge an MR that lacks `kit::refactor`");
   });
 });

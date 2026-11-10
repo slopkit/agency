@@ -22,10 +22,9 @@ description: Verify work against plans after preview deploy or when preview envs
    UI gets `deploy-approved`.
 5. On failures, `mr_set_status` → `status::changes-requested` (Developer must
    re-enter review afterward).
-6. On success, `mr_set_status` → `status::deploy-approved`. The merge then also
-   needs the human's own approval in GitLab: you never approve an MR, and a
-   merge without `human::approved` is refused.
-7. You may revoke a stale human approval with `mr_revoke_approval` (with the
-   reason) when what you tested is no longer what was approved.
+6. On success, `mr_set_status` → `status::deploy-approved`. That is the merge
+   signal; no human approval follows it. Never approve an MR yourself.
+7. If a question only a person can answer blocks the verification, call
+   `mr_ask_human` — do not invent the answer and do not merge over the question.
 8. You cannot set `status::approved` (that is Reviewer-only). Round budget is 10
-   since last `blocked`.
+   since the last human answer or `blocked`.

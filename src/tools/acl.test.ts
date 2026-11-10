@@ -100,7 +100,7 @@ describe("janitor acl", () => {
     expect(isToolAllowed("janitor", "mr.updateDescription")).toBe(true);
     expect(isToolAllowed("janitor", "git.pushBranch")).toBe(true);
     expect(isToolAllowed("janitor", "mr.merge")).toBe(true);
-    expect(isToolAllowed("janitor", "mr.revokeApproval")).toBe(true);
+    expect(isToolAllowed("janitor", "mr.askHuman")).toBe(true);
     expect(isToolAllowed("janitor", "memory.write")).toBe(true);
   });
   it("denies planning and transcript tools", () => {
@@ -142,6 +142,7 @@ describe("operator acl", () => {
       "mr.openDraft",
       "mr.updateDescription",
       "mr.merge",
+      "mr.askHuman",
       "git.pushBranch",
       "spec.splitToPlans",
       "session.transcripts",

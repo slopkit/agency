@@ -14,7 +14,7 @@
  * Escalate (planner/developer, task → spec): a task that turned out bigger than
  * its description goes back to the scaffolder to size and split.
  */
-import { HUMAN, KIT, STATUS, parseMrStatus } from "../../gitlab/labels.ts";
+import { KIT, STATUS, parseMrStatus } from "../../gitlab/labels.ts";
 import { undraftTitle } from "../../gitlab/client.ts";
 import { assertAllowed } from "./acl.ts";
 import type { StepRunner } from "../step.ts";
@@ -56,13 +56,6 @@ export async function retypeMr(
       kind: data.kind,
       labels: mr.labels,
     };
-  }
-  // An approval belongs to the artifact the human read. Retyping changes what
-  // the MR is, so the approval no longer applies to it.
-  if (mr.labels.includes(HUMAN.approved)) {
-    throw new Error(
-      "MR is human-approved; revoke the approval (mr_revoke_approval) before retyping it",
-    );
   }
   const escalation = data.kind === "spec";
   if (!escalation && status !== STATUS.draft) {

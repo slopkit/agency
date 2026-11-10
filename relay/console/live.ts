@@ -188,11 +188,6 @@ export type TaskDeps = {
     token: string;
     body: string;
   }): Promise<{ id: number }>;
-  approve(options: {
-    projectId: number;
-    iid: number;
-    token: string;
-  }): Promise<void>;
 };
 
 /** One MR with its conversation, for the task screen. */
@@ -248,10 +243,6 @@ export function createLiveTaskDeps(options: LiveDepsOptions): TaskDeps {
 
     async comment({ projectId, iid, token, body }) {
       return await clientFor(token, projectId).createMrNote(iid, body);
-    },
-
-    async approve({ projectId, iid, token }) {
-      await clientFor(token, projectId).approveMergeRequest(iid);
     },
   };
 }

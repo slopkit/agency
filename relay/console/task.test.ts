@@ -101,7 +101,7 @@ describe("buildTask", () => {
     expect(view.kind).toBe("other");
   });
 
-  it("offers approval until the human approves, and stops after", () => {
+  it("flags the MR when an agent is waiting on a human", () => {
     const open = buildTask({
       projectId: 8,
       mr: { ...mr, labels: [STATUS.readyForReview] },
@@ -109,31 +109,16 @@ describe("buildTask", () => {
       labelEvents: [],
       session: null,
     });
-    expect(open.approved).toBe(false);
-    expect(open.canApprove).toBe(true);
-    expect(open.mergeGate.approved).toBe(false);
+    expect(open.question).toBe(false);
 
-    const approved = buildTask({
+    const asked = buildTask({
       projectId: 8,
-      mr: { ...mr, labels: [STATUS.readyForReview, HUMAN.approved] },
+      mr: { ...mr, labels: [STATUS.readyForReview, HUMAN.question] },
       notes: [],
       labelEvents: [],
       session: null,
     });
-    expect(approved.approved).toBe(true);
-    expect(approved.canApprove).toBe(false);
-    expect(approved.mergeGate.approved).toBe(true);
-  });
-
-  it("never offers approval on a merged or closed MR", () => {
-    const merged = buildTask({
-      projectId: 8,
-      mr: { ...mr, state: "merged", labels: [STATUS.deployApproved] },
-      notes: [],
-      labelEvents: [],
-      session: null,
-    });
-    expect(merged.canApprove).toBe(false);
+    expect(asked.question).toBe(true);
   });
 
   it("reads a merged MR as merged, not as its last label", () => {

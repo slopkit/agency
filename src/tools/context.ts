@@ -79,15 +79,6 @@ export function toolContextFromEnv(
           ),
         );
       }
-      if (sideEffects.includes("post_block_summary")) {
-        await gitlab.createMrNote(
-          mrIid,
-          attachSessionFooter(
-            `**SlopKit:** MR moved to \`${to}\` (from \`${from}\`). Round budget exhausted or agent blocked — a human must set the next status.`,
-            { role, projectId, mrIid },
-          ),
-        );
-      }
       console.log(
         `[setStatus] ${from} → ${to} sideEffects=${sideEffects.join(",")}`,
       );

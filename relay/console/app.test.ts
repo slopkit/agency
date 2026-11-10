@@ -105,7 +105,6 @@ function baseDeps(overrides: Partial<ConsoleDeps> = {}): ConsoleDeps {
     collectSpecs: async () => [],
     collectTask: async () => ({}) as never,
     postComment: async () => ({ id: 1 }),
-    approveTask: async () => undefined,
     debugPage: () => "<html>debug</html>",
     stateJson: async () => ({ ok: true }),
     runtimeUrl: "https://runtime.example",
@@ -358,7 +357,6 @@ describe("specs", () => {
       collectSpecs: async () => [],
     collectTask: async () => ({}) as never,
     postComment: async () => ({ id: 1 }),
-    approveTask: async () => undefined,
     });
     const session = await seedSession(deps);
     const result = await call(deps, {
@@ -570,43 +568,6 @@ describe("task screen", () => {
     expect(JSON.parse(result.body)).toEqual({ id: 91 });
     // Trimmed, so a stray newline does not become an empty-looking note.
     expect(posted).toEqual([{ iid: 55, body: "looks good", token: "access-1" }]);
-  });
-
-  it("approves as the signed-in user and refuses a foreign origin", async () => {
-    const approved: Array<{ projectId: number; iid: number; token: string }> = [];
-    const deps = baseDeps({
-      approveTask: async ({ projectId, iid, token }) => {
-        approved.push({ projectId, iid, token });
-      },
-    });
-    const session = await seedSession(deps);
-    const ok = await call(deps, {
-      method: "POST",
-      url: "/api/task/approve",
-      headers: {
-        cookie: `kit_console=${session.id}`,
-        origin: ORIGIN,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ projectId: 8, iid: 55 }),
-    });
-    expect(ok.status).toBe(202);
-    expect(approved).toEqual([
-      { projectId: 8, iid: 55, token: "access-1" },
-    ]);
-
-    const foreign = await call(deps, {
-      method: "POST",
-      url: "/api/task/approve",
-      headers: {
-        cookie: `kit_console=${session.id}`,
-        origin: "https://evil.example",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ projectId: 8, iid: 55 }),
-    });
-    expect(foreign.status).toBe(403);
-    expect(approved).toHaveLength(1);
   });
 
   it("refuses an empty comment and a comment from another origin", async () => {

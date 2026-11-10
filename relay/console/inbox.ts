@@ -107,7 +107,7 @@ export function classify(mr: ConsoleMr): InboxItem {
       bucket: "needs",
       severity: 3,
       reason:
-        "kit::docs lands in review with no owning agent, so nothing will approve it for you.",
+        "kit::docs lands in review with no owning agent, so nothing will merge it for you.",
       nextAction: "Review",
     };
   }

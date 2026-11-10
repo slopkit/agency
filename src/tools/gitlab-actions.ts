@@ -6,13 +6,13 @@
  */
 import { defineTool } from "@flue/runtime";
 import * as v from "valibot";
-import { revokeApproval } from "./core/approval.ts";
 import {
   DESCRIPTION_SECTIONS,
   updateDescription,
 } from "./core/description.ts";
 import { retypeMr } from "./core/retype.ts";
 import {
+  askHuman,
   comment,
   merge,
   openDraft,
@@ -21,6 +21,7 @@ import {
 } from "./core/gitlab-actions.ts";
 import type { ToolContext } from "./types.ts";
 import {
+  ASK_HUMAN_DESCRIPTION,
   MERGE_DESCRIPTION,
   MR_COMMENT_DESCRIPTION,
   OPEN_DRAFT_DESCRIPTION,
@@ -28,7 +29,6 @@ import {
   PLAN_ITEM_KINDS,
   PUSH_BRANCH_DESCRIPTION,
   RETYPE_DESCRIPTION,
-  REVOKE_APPROVAL_DESCRIPTION,
   SPLIT_TO_PLANS_DESCRIPTION,
   UPDATE_DESCRIPTION_DESCRIPTION,
 } from "./metadata.ts";
@@ -173,15 +173,25 @@ export function createMergeTool(ctx: ToolContext) {
   });
 }
 
-export function createRevokeApprovalTool(ctx: ToolContext) {
+export function createAskHumanTool(ctx: ToolContext) {
   return defineTool({
-    name: "mr_revoke_approval",
-    description: REVOKE_APPROVAL_DESCRIPTION,
-    input: v.object({ reason: v.string() }),
+    name: "mr_ask_human",
+    description: ASK_HUMAN_DESCRIPTION,
+    input: v.object({
+      question: v.string(),
+      mrIid: v.optional(v.number()),
+    }),
     durable: true,
     async run({ data, step }) {
       return {
-        output: await revokeApproval(ctx, { reason: data.reason }, step),
+        output: await askHuman(
+          ctx,
+          {
+            question: data.question,
+            ...(data.mrIid !== undefined ? { mrIid: data.mrIid } : {}),
+          },
+          step,
+        ),
       };
     },
   });

@@ -24,9 +24,9 @@ The contract for what a plan says lives in the layer skills:
    rewritten for its reader; it is not a paste of the plan.
 5. Commit and push plan edits with `git_push_branch` (`commitMessage` +
    `paths` only; omit `branch`). Do not shell out to discover the branch.
-6. Confirm the execution path with the user via `mr_comment` — **unless** the
-   MR carries `kit::protector`. Those are guardian-initiated, self-approving
-   refactors with no human in the loop: skip the confirmation.
+6. Ask the user to confirm the execution path with `mr_ask_human` — **unless**
+   the MR carries `kit::protector`. Those are guardian-initiated,
+   self-approving refactors with no human in the loop: skip the confirmation.
 7. When the user agrees (or asks you to) — or immediately, on a
    `kit::protector` MR — `mr_set_status` → `status::ready`.
 8. Stay on draft MRs until the Developer undrafts via ready-for-review.

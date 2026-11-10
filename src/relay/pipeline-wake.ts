@@ -5,15 +5,15 @@
  * two of those need an agent:
  *
  * - a failure on an MR that is still being implemented (the developer owns
- *   green, whether or not the human has approved yet), and
- * - a success on an MR that is both deploy-approved and human-approved, because
- *   the merge cannot happen until the pipeline finishes and nothing else would
- *   wake the developer for it.
+ *   green), and
+ * - a success on an MR that is deploy-approved, because the merge cannot happen
+ *   until the pipeline finishes and nothing else would wake the developer for
+ *   it.
  *
  * Everything else is noise. The module is pure so the rules are testable
  * without a GitLab or a runtime.
  */
-import { HUMAN, KIT, STATUS, parseMrStatus } from "../gitlab/labels.ts";
+import { KIT, STATUS, parseMrStatus } from "../gitlab/labels.ts";
 import { MAX_CONSECUTIVE_CI_FAILURES } from "../gitlab/mr-history.ts";
 
 export type PipelineWakeDecision =
@@ -100,12 +100,10 @@ export function decidePipelineWake(
   }
 
   if (input.pipelineStatus === "success") {
-    const approved = input.labels.includes(HUMAN.approved);
     const deployApproved = input.labels.includes(STATUS.deployApproved);
     const docsApproved = kind === "docs" &&
       (status === STATUS.deployApproved ||
         (status === STATUS.approved && !input.labels.includes(KIT.preview)));
-    if (!approved) return { wake: false, reason: "not_human_approved" };
     if (!deployApproved && !docsApproved) {
       return { wake: false, reason: "not_deploy_approved" };
     }
@@ -138,20 +136,20 @@ export function ciWakeMessage(
   if (!decision.wake) return "";
   if (decision.reason === "ci_green") {
     return [
-      `MR !${mrIid} pipeline is green and the human approved it.`,
+      `MR !${mrIid} pipeline is green and the MR is deploy-approved.`,
       "Call `mr_merge` now. If it refuses, say why in one note and stop.",
     ].join(" ");
   }
   if (decision.reason === "ci_failed_cap") {
     return [
       `MR !${mrIid} has failed CI ${MAX_CONSECUTIVE_CI_FAILURES} times in a row without merging.`,
-      "Do not attempt another fix. Set `status::blocked` and post one note saying what",
-      "keeps failing — a human decides from here.",
+      "Do not attempt another fix. Call `mr_ask_human` with what keeps failing and stop;",
+      "a human answer opens a fresh budget.",
     ].join(" ");
   }
   return [
     `MR !${mrIid} pipeline failed.`,
     "Fix it, push, and wait: you will be woken again on the next result.",
-    "If the failure is not yours to fix, set `status::blocked` with one note.",
+    "If the failure is not yours to fix, call `mr_ask_human` with one note.",
   ].join(" ");
 }

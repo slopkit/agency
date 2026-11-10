@@ -25,14 +25,14 @@ note’s agent when that differs from state.
 | Issues / issue notes | Project pipeline for `kit:sync-webhook` |
 | MR notes / kit/status changes | Preflight, then create or prompt the role session |
 | MR opened by a human with a `kit::*` kind | Add `status::draft` if absent (that write dispatches), else wake the state role |
-| MR approved / unapproved by a human | Mirror into `human::approved`; wake the developer when the MR is already deploy-approved |
-| Any MR merge | Mirror a human approval GitLab still holds into `human::approved`; with none, label nothing and log `relay: mr merged with no human approval` |
+| Human reply on an MR with `human::question` | Clear the label, then dispatch the role that was waiting |
+| `human::question` removed by a human | Wake the state role: the question was answered |
 | `kit::spec` / `kit::epic` merge | Prompt the warm scaffolder session (`split` / `epic-split`); do not wipe |
 | Other default-branch merge | Create documenter (`document`) on the merged MR, then wipe the MR's other sessions |
 | `kit::docs` merge | Wipe only |
 | MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
 | MR reopen | Cold-start marker for the next wake |
-| MR pipeline failed / green | Wake the developer: fix a red pipeline; merge a green one when it is deploy-approved and human-approved. Three consecutive failures switch to one "set blocked" wake |
+| MR pipeline failed / green | Wake the developer: fix a red pipeline; merge a green one when it is deploy-approved. Three consecutive failures switch to one "ask a human" wake |
 | Pipeline / matched MR (operator subscription) | Prompt the operator session that owns the matching subscription; a subscription never creates one |
 | Start panel (`POST /api/operator/start`) | Create or prompt `agency-operator-<conversationId>` for a project, optionally with one of its MRs |
 
@@ -177,7 +177,6 @@ The relay serves a signed-in console at `/` and keeps the machine routes public.
 | `/auth/login`, `/auth/callback`, `POST /auth/logout` | GitLab OAuth with PKCE |
 | `GET /api/session`, `/api/inbox`, `/api/projects`, `/api/specs`, `/api/task`, `/api/state` | JSON for the console; 401 without a session |
 | `POST /api/task/comment` | Post a note as the signed-in person |
-| `POST /api/task/approve` | Approve as the signed-in person; the relay mirrors it into `human::approved` |
 | `GET /debug` | The old dashboard, now signed in like the console: Rig session links, recent events, teed `relay:` logs (in-memory), and the operator start panel |
 | `GET /health` | Probe (`ok` / `ok <commit>`) — Push health checks, public |
 | `POST /hooks/gitlab` | GitLab webhook, public |
@@ -241,11 +240,6 @@ guess.
 with the person's bearer token. GitLab activity notes render as quiet system lines; agent notes carry
 their `kit-` role. `POST /api/task/comment` posts as the person, so the note is theirs in GitLab and the
 relay's preflight sees a human rather than a bot.
-
-`POST /api/task/approve` calls GitLab's approve endpoint with the person's token. Their account writes
-the vote and the relay's `approved` webhook mirrors it into `human::approved`, which is the only merge
-gate since approvals moved behind a human. The client's `approveMergeRequest` is console-only: no agent
-tool exposes it, because an approval belongs to the person who read the MR.
 
 The `/debug` page's state clears when the pod restarts. The operator start panel lives there too,
 behind the console sign-in; there is no second token to paste. The console cookie is sent to this

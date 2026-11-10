@@ -61,7 +61,7 @@ a bad `--min-age-hours`. A finding is not a failure; a broken check is.
 ### Merged MRs that kept a status label
 
 A merge clears every `status::*` label, whether it came from `mr_merge` or from the GitLab console
-(the relay strips it on the merge webhook, after writing `human::approved`). What escapes shows up
+(the relay strips it on the merge webhook). What escapes shows up
 here: since the recorded scan's timestamp the job also reads `state=merged` MRs and names each one
 that still carries a status, as `merged-with-status <iid> <labels>` in the trace.
 

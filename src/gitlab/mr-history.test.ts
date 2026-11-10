@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { STATUS } from "./labels.ts";
+import { HUMAN, STATUS } from "./labels.ts";
 import {
   countReviewTestRounds,
   type LabelEvent,
   MAX_REVIEW_TEST_ROUNDS,
-  shouldBlockForBudget,
+  isRoundBudgetExhausted,
 } from "./mr-history.ts";
 import { ROUND_STATUSES } from "./status-machine.ts";
 
@@ -34,12 +34,29 @@ describe("countReviewTestRounds", () => {
     expect(result.rounds).toBe(1);
   });
 
-  it("shouldBlockForBudget at max rounds without deploy-approved", () => {
+  it("resets the window after a human answers a question", () => {
+    const events = [
+      add(STATUS.readyForReview, "2026-01-01T00:00:00Z"),
+      add(STATUS.testing, "2026-01-02T00:00:00Z"),
+      add(HUMAN.question, "2026-01-03T00:00:00Z"),
+      {
+        action: "remove" as const,
+        label: HUMAN.question,
+        createdAt: "2026-01-04T00:00:00Z",
+      },
+      add(STATUS.changesRequested, "2026-01-05T00:00:00Z"),
+    ];
+    const result = countReviewTestRounds(events);
+    expect(result.windowStart).toBe("2026-01-04T00:00:00Z");
+    expect(result.rounds).toBe(1);
+  });
+
+  it("isRoundBudgetExhausted at max rounds without deploy-approved", () => {
     const events: LabelEvent[] = [];
     for (let i = 0; i < MAX_REVIEW_TEST_ROUNDS; i++) {
       events.push(add(STATUS.readyForReview, `2026-01-0${i + 1}T00:00:00Z`));
     }
-    expect(shouldBlockForBudget(events, [STATUS.readyForReview])).toBe(true);
+    expect(isRoundBudgetExhausted(events, [STATUS.readyForReview])).toBe(true);
   });
 
   it("does not block when deploy-approved is present", () => {
@@ -47,7 +64,7 @@ describe("countReviewTestRounds", () => {
     for (let i = 0; i < MAX_REVIEW_TEST_ROUNDS; i++) {
       events.push(add(STATUS.readyForReview, `2026-01-0${i + 1}T00:00:00Z`));
     }
-    expect(shouldBlockForBudget(events, [STATUS.deployApproved])).toBe(false);
+    expect(isRoundBudgetExhausted(events, [STATUS.deployApproved])).toBe(false);
   });
 
   it("counts every gated status, so no gate is free", () => {
