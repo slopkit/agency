@@ -342,6 +342,36 @@ describe("mapWebhookToTriggerVars", () => {
     });
   });
 
+  it("ignores issue writes by an access-token bot", () => {
+    // The stall report's own bookkeeping lands on issue #5 every night; before
+    // this rule that write started the full `main` pipeline seconds after the
+    // maintenance schedule started the same work.
+    for (const username of ["group_365_bot_9f2c", "project_42_bot", "group_1_bot_"]) {
+      expect(
+        mapWebhookToTriggerVars({
+          object_kind: "issue",
+          user: { username },
+          object_attributes: { action: "update", iid: 5 },
+        }),
+      ).toBeNull();
+    }
+  });
+
+  it("still syncs issue writes by a human or a kit-* role", () => {
+    // The actor rule exists so our bookkeeping starts no pipeline, not as a
+    // security boundary: the guardian's and janitor's own findings must keep
+    // mirroring, and a human whose name merely contains "bot" too.
+    for (const username of ["wsosnowski", "kit-guardian", "kit-janitor", "robotnic"]) {
+      expect(
+        mapWebhookToTriggerVars({
+          object_kind: "issue",
+          user: { username },
+          object_attributes: { action: "update", iid: 5 },
+        }),
+      ).toMatchObject({ KIT_EVENT: "issue", KIT_IID: "5" });
+    }
+  });
+
   it("maps issue notes for sync; ignores MR notes (dispatch path)", () => {
     expect(
       mapWebhookToTriggerVars({
@@ -1148,10 +1178,11 @@ describe("createRelayHandler — Rig dispatch", () => {
 
   it("posts the failure note when an accepted wake stays silent", async () => {
     // SPEC Item 1 option (a) end to end: the trigger succeeds, and the note
-    // comes from the durable stream read, not from a thrown dispatch.
+    // comes from the durable stream read plus the session read, not from a
+    // thrown dispatch — and only after one retry stayed silent too.
     const postMrNote = vi.fn(async () => undefined);
     const mock = mockRuntimeClient();
-    const textDeltasSince = vi.fn(async () => 0);
+    const streamEntriesSince = vi.fn(async () => 0);
     const handler = createRelayHandler(
       {
         GITLAB_TOKEN: "test-token",
@@ -1162,7 +1193,7 @@ describe("createRelayHandler — Rig dispatch", () => {
       },
       {
         client: mock.client,
-        transcripts: { textDeltasSince },
+        transcripts: { streamEntriesSince },
         silentWakeWindowMs: 0,
         sleep: async () => {},
         preflight: async (work) => ({
@@ -1210,12 +1241,15 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(result.status).toBe(204);
     // The check is scheduled; let the microtask queue drain it.
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(textDeltasSince).toHaveBeenCalled();
+    expect(streamEntriesSince).toHaveBeenCalled();
     expect(postMrNote).toHaveBeenCalledWith({
       projectId: "42",
       mrIid: 23,
       role: "planner",
-      body: "Dispatch to planner failed: no visible reply within 0s (conversation kit-mr-2013-planner)",
+      body:
+        "Dispatch to planner failed: no visible reply within 0s " +
+        "(conversation kit-mr-2013-planner); retried once " +
+        "(triggered the session again) and stayed silent",
     });
   });
 
@@ -1815,6 +1849,26 @@ describe("createRelayHandler — Rig dispatch", () => {
         variables: expect.objectContaining({ KIT_EVENT: "issue" }),
       }),
     );
+  });
+
+  it("an issue written by an access-token bot starts no pipeline", async () => {
+    // The pair that matters: the write happens, the pipeline does not.
+    const createProjectPipeline = vi.fn(async () =>
+      new Response('{"id":1}', { status: 201 })
+    );
+    const { status, created, getByName } = await postHook(
+      {
+        object_kind: "issue",
+        user: { username: "group_365_bot_9f2c" },
+        project,
+        object_attributes: { action: "update", iid: 5 },
+      },
+      { createProjectPipeline },
+    );
+    expect(status).toBe(204);
+    expect(createProjectPipeline).not.toHaveBeenCalled();
+    expect(created).toEqual([]);
+    expect(getByName).toEqual([]);
   });
 
   it("acks, then logs, when Rig env is missing", async () => {

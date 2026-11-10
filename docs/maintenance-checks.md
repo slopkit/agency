@@ -199,8 +199,10 @@ session lookup that errors, or a stream that cannot be read, the probe answers "
 on the trace. The point is to stop counting a *known-empty* session as work, not to add a way for the
 test to fail.
 
-The turn count comes from `countTextDeltas`, the same reader the relay uses to decide whether a wake
-stayed silent, so the two cannot disagree about what a turn is.
+The turn count comes from `streamEntriesSince`, the same reader the relay uses to decide whether a
+wake stayed silent, so the two cannot disagree about what a turn is. It counts both entry types a
+turn produces, assistant text and tool outcomes, so a session that only ran tools is still evidence
+of work.
 
 ## Why these live here and not in `docs/checks.md`
 

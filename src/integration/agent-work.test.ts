@@ -46,7 +46,7 @@ describe("probeSessionTurns", () => {
         sessionExists: async () => true,
         query: async (_sql, params) => {
           paths.push(String(params[0]));
-          return { rows: [{ deltas: "3" }] };
+          return { rows: [{ entries: "3" }] };
         },
       }),
       OPTS,
@@ -59,7 +59,7 @@ describe("probeSessionTurns", () => {
     const result = await probeSessionTurns(
       probe({
         sessionExists: async () => true,
-        query: async () => ({ rows: [{ deltas: "0" }] }),
+        query: async () => ({ rows: [{ entries: "0" }] }),
       }),
       OPTS,
     );

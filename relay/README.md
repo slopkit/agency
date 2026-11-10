@@ -22,7 +22,8 @@ note’s agent when that differs from state.
 
 | Event | Acceptor action |
 |--------|-----------------|
-| Issues / issue notes | Project pipeline for `kit:sync-webhook` |
+| Issues / issue notes written by a human or a `kit-*` role | Project pipeline for `kit:sync-webhook` |
+| Issues written by an access-token bot (`group_<n>_bot_…` / `project_<n>_bot…`) | Nothing: no pipeline, so nightly bookkeeping cannot start `main` |
 | MR notes / kit/status changes | Preflight, then create or prompt the role session |
 | MR opened by a human with a `kit::*` kind | Add `status::draft` if absent (that write dispatches), else wake the state role |
 | MR approved / unapproved by a human | Mirror into `human::approved`; wake the developer when the MR is already deploy-approved |
@@ -122,8 +123,9 @@ role and the reason. Three things can leave it silent, and all three post:
    threw (`Dispatch to <role> failed: <reason>`).
 2. **The session never became ready** — the background create-ready timeout
    fires while the session is still `creating`.
-3. **The runtime accepted the wake and the conversation stayed silent** — the
-   detector below.
+3. **The runtime accepted the wake and it stayed silent twice** — the detector
+   below: an empty stream, no working session, then one retry that also stayed
+   empty.
 
 Two of those can run for one wake (the throw path and the background timeout),
 so the note is gated **at most once per wake** — never at most once per
@@ -149,23 +151,41 @@ The relay's `RuntimeApi` speaks Rig sessions only (`getByName` / `list` /
 `create` / `prompt` / `delete` / `trigger`) — it cannot see that a wake it
 handed to the runtime produced nothing. So after a successful trigger the relay
 watches the conversation's durable Flue stream through `DispatchDeps.transcripts`
-and posts the note if no `assistant_text_delta` arrives.
+and, when the window closes empty, asks the runtime what the session is doing.
 
 - **Where.** `agents/<role>/<conversationId>` — the path Flue's `agentStreamPath`
   writes, and the same join `src/tools/core/session-transcripts.ts` owns
-  (`countTextDeltas`, shared, not copied).
+  (`streamEntriesSince`, shared, not copied).
+- **What counts as activity.** An `assistant_text_delta` **or** a `tool_outcome`
+  inside the window — the two entry types the steward's digest already treats as
+  a turn's work. A text-only window called a working session silent, because a
+  session whose first two minutes are tool calls writes no text.
 - **Window.** `SILENT_WAKE_WINDOW_MS` (120s), polled every 5s. Long enough for a
-  cold session's first model call to start streaming, short enough that the note
-  lands while the MR is still being worked.
+  cold session's first model call to start streaming, short enough that the
+  verdict still lands while the MR is being worked.
+- **The second look.** An empty stream is not a dead session: one long tool call
+  writes nothing until it returns. At the deadline the relay reads the session.
+  `running` and `creating` mean the turn is in flight, so the wake is *in
+  progress*: no note, no retry. `idle` means the turn ended with no visible
+  entry and any other status means the session is gone, so the wake is *silent*
+  (`isWorkingStatus` in `src/runtime/session.ts` — live minus `idle`).
+- **One retry, never a loop.** A silent wake is re-sent once through the
+  transport that carried it, with the same prompt, session name and conversation
+  id, and its own window stamped when the retry starts. An existing session is
+  woken in place — prompted when idle, resumed when parked — because the trigger
+  route answers a duplicate session name by deleting and recreating it, which
+  would throw away the transcript the deadline just read. The note is written
+  only if the retry is silent too, and it names the window, the conversation and
+  what the retry came back with.
 - **Scope.** Only reply-expecting wakes: a split / epic-split / document wake,
   a wipe, and the conversation-scoped mentions are never checked.
-- **Failure is not silence.** A stream read that fails (no DSN, query error)
-  returns `null` and the check stands down. Only a `0` delta count — a stream
-  that exists and stayed empty — posts a note. `FLUE_DATABASE_URL` must be set
-  on the relay for the detector to run at all; unset turns it off rather than
-  fabricating a note.
+- **Failure is not silence.** A stream read or a session read that fails (no
+  DSN, query error, runtime blip) stands down and logs it. Only a stream that
+  exists and stayed empty *and* a session that is provably not working posts a
+  note. `FLUE_DATABASE_URL` must be set on the relay for the detector to run at
+  all; unset turns it off rather than fabricating a note.
 - **At most once.** The check shares the failure-note key, so a wake whose
-  dispatch already posted cannot post a second note.
+  dispatch already posted cannot post a second note, and neither can its retry.
 
 ## Surfaces
 

@@ -1076,7 +1076,7 @@ describe("dispatchAgentWork", () => {
     const deps = {
       client: mock.client,
       notifyFailure,
-      transcripts: { textDeltasSince: async () => 0 },
+      transcripts: { streamEntriesSince: async () => 0 },
       silentWakeWindowMs: 0,
       sleep: async () => {},
     };
@@ -1128,18 +1128,19 @@ describe("dispatchAgentWork", () => {
     expect(notifyFailure).not.toHaveBeenCalled();
   });
 
-  it("notes the MR when the runtime accepted the wake and stayed silent", async () => {
+  it("notes the MR once when the wake is silent on both attempts", async () => {
     // SPEC Item 1, option (a): the dispatch succeeds, so the throw path never
-    // runs — the note comes from the durable stream read finding no delta.
+    // runs — the note comes from the durable stream read finding no entry and
+    // the session read finding nothing alive, on the retry's second look too.
     resetFailureNotes();
     const mock = mockClient();
     const notifyFailure = vi.fn(async () => undefined);
-    const textDeltasSince = vi.fn(async () => 0);
+    const streamEntriesSince = vi.fn(async () => 0);
     const tasks: Promise<void>[] = [];
     await dispatchAgentWork(work, {
       client: mock.client,
       notifyFailure,
-      transcripts: { textDeltasSince },
+      transcripts: { streamEntriesSince },
       silentWakeWindowMs: 0,
       sleep: async () => {},
       scheduleRecover: (task) => {
@@ -1148,10 +1149,12 @@ describe("dispatchAgentWork", () => {
     });
     // The dispatch itself never throws; the check runs in the background.
     await Promise.all(tasks);
-    expect(textDeltasSince).toHaveBeenCalledWith(
+    expect(streamEntriesSince).toHaveBeenCalledWith(
       "agents/developer/kit-mr-1001-developer",
       expect.any(String),
     );
+    // The wake was sent a second time before the MR was told anything.
+    expect(mock.triggered).toHaveLength(2);
     expect(notifyFailure).toHaveBeenCalledTimes(1);
     expect(notifyFailure).toHaveBeenCalledWith({
       projectId: "42",
@@ -1159,8 +1162,45 @@ describe("dispatchAgentWork", () => {
       role: "developer",
       message:
         "Dispatch to developer failed: no visible reply within 0s " +
-        "(conversation kit-mr-1001-developer)",
+        "(conversation kit-mr-1001-developer); retried once " +
+        "(triggered the session again) and stayed silent",
     });
+  });
+
+  it("measures the retry's window from the retry, not the first dispatch", async () => {
+    // Measured from the first stamp the second window is already past, so the
+    // verdict is instant; a retry that writes nothing would then read as silent
+    // even though it had its own window. The note stays keyed on the original
+    // stamp, so one wake still yields one note.
+    resetFailureNotes();
+    const mock = mockClient();
+    const notifyFailure = vi.fn(async () => undefined);
+    const sinceIsos: string[] = [];
+    let clock = 1_000_000;
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: {
+        streamEntriesSince: async (_path: string, sinceIso: string) => {
+          sinceIsos.push(sinceIso);
+          return 0;
+        },
+      },
+      silentWakeWindowMs: 3_000,
+      now: () => clock,
+      sleep: async () => {
+        clock += 1_000;
+      },
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(sinceIsos[0]).toBe("1970-01-01T00:16:40.000Z");
+    // 1,003,000 ms: the retry's own window, not the first dispatch's.
+    expect(sinceIsos.at(-1)).toBe("1970-01-01T00:16:43.000Z");
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
   });
 
   it("does not note the MR when the wake produced a visible reply", async () => {
@@ -1171,7 +1211,7 @@ describe("dispatchAgentWork", () => {
     await dispatchAgentWork(work, {
       client: mock.client,
       notifyFailure,
-      transcripts: { textDeltasSince: async () => 4 },
+      transcripts: { streamEntriesSince: async () => 4 },
       silentWakeWindowMs: 60_000,
       sleep: async () => {},
       scheduleRecover: (task) => {
@@ -1180,6 +1220,7 @@ describe("dispatchAgentWork", () => {
     });
     await Promise.all(tasks);
     expect(notifyFailure).not.toHaveBeenCalled();
+    expect(mock.triggered).toHaveLength(1);
   });
 
   it("does not note the MR when the stream read itself fails", async () => {
@@ -1191,7 +1232,7 @@ describe("dispatchAgentWork", () => {
     await dispatchAgentWork(work, {
       client: mock.client,
       notifyFailure,
-      transcripts: { textDeltasSince: async () => null },
+      transcripts: { streamEntriesSince: async () => null },
       silentWakeWindowMs: 60_000,
       sleep: async () => {},
       scheduleRecover: (task) => {
@@ -1200,6 +1241,196 @@ describe("dispatchAgentWork", () => {
     });
     await Promise.all(tasks);
     expect(notifyFailure).not.toHaveBeenCalled();
+    expect(mock.triggered).toHaveLength(1);
+  });
+
+  it("does not note a wake whose session is still working at the deadline", async () => {
+    // Empty stream, live session: a long tool call writes nothing until it
+    // returns, so this is "no output yet", not "nothing is running".
+    for (const status of ["running", "creating"]) {
+      resetFailureNotes();
+      const mock = mockClient([
+        session({ id: "sess-live", name: "agency-42-3-developer", status }),
+      ]);
+      const notifyFailure = vi.fn(async () => undefined);
+      const tasks: Promise<void>[] = [];
+      await dispatchAgentWork(work, {
+        client: mock.client,
+        notifyFailure,
+        transcripts: { streamEntriesSince: async () => 0 },
+        silentWakeWindowMs: 0,
+        sleep: async () => {},
+        scheduleRecover: (task) => {
+          tasks.push(task());
+        },
+      });
+      await Promise.all(tasks);
+      expect(notifyFailure).not.toHaveBeenCalled();
+      expect(mock.triggered).toHaveLength(1);
+      expect(mock.prompted).toEqual([]);
+    }
+  });
+
+  it("retries an idle session in place, then notes it if that stays silent", async () => {
+    // `idle` after a dispatch means the turn ended with no visible entry: the
+    // wake is dead. Waking it in place keeps the session (and its transcript)
+    // that the trigger transport's 409 path would delete and recreate.
+    resetFailureNotes();
+    const mock = mockClient([
+      session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
+    ]);
+    const notifyFailure = vi.fn(async () => undefined);
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: { streamEntriesSince: async () => 0 },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(mock.deleted).toEqual([]);
+    expect(mock.prompted).toEqual([
+      { id: "sess-idle", prompt: "please deepen auth" },
+    ]);
+    expect(mock.triggered).toHaveLength(1);
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+    expect(notifyFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining(
+          "retried once (prompted the idle session) and stayed silent",
+        ),
+      }),
+    );
+  });
+
+  it("resumes a parked session for the retry instead of losing its home", async () => {
+    // `stopped` keeps its harness transcript. Recreating it would put the retry
+    // in a fresh home while the MR still points at the old conversation.
+    resetFailureNotes();
+    const mock = mockClient([
+      session({
+        id: "sess-stopped",
+        name: "agency-42-3-developer",
+        status: "stopped",
+      }),
+    ]);
+    const notifyFailure = vi.fn(async () => undefined);
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: { streamEntriesSince: async () => 0 },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(mock.resumed).toEqual(["sess-stopped"]);
+    expect(mock.prompted).toEqual([
+      { id: "sess-stopped", prompt: "please deepen auth" },
+    ]);
+    expect(mock.deleted).toEqual([]);
+    expect(mock.triggered).toHaveLength(1);
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+    expect(notifyFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining(
+          "retried once (prompted the resumed session) and stayed silent",
+        ),
+      }),
+    );
+  });
+
+  it("does not note the MR when the retry is answered", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    const notifyFailure = vi.fn(async () => undefined);
+    let reads = 0;
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: {
+        streamEntriesSince: async () => {
+          reads += 1;
+          // First attempt: silent. Retry: a tool outcome lands.
+          return reads === 1 ? 0 : 1;
+        },
+      },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(reads).toBe(2);
+    expect(notifyFailure).not.toHaveBeenCalled();
+  });
+
+  it("does not note the MR when the session read itself fails", async () => {
+    // A status read that throws is a runtime blip, not proof the session died:
+    // read as dead it would re-dispatch a working session and then report it.
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.getByName = async () => {
+      throw new Error("runtime 502");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: { streamEntriesSince: async () => 0 },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(notifyFailure).not.toHaveBeenCalled();
+    expect(mock.triggered).toHaveLength(1);
+    expect(mock.prompted).toEqual([]);
+  });
+
+  it("notes the wake once when the retry cannot be sent", async () => {
+    // One retry, never a loop: a redispatch that throws still leaves the MR
+    // told, once, and names what the retry came back with.
+    resetFailureNotes();
+    const mock = mockClient([
+      session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
+    ]);
+    mock.client.prompt = async () => {
+      throw new Error("runtime 502");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: { streamEntriesSince: async () => 0 },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+    expect(notifyFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining(
+          "retried once and could not be re-sent: runtime 502",
+        ),
+      }),
+    );
   });
 
   it("waits out the window before calling a wake silent", async () => {
@@ -1213,7 +1444,7 @@ describe("dispatchAgentWork", () => {
       client: mock.client,
       notifyFailure,
       transcripts: {
-        textDeltasSince: async () => {
+        streamEntriesSince: async () => {
           calls.push(clock);
           return 0;
         },
@@ -1251,7 +1482,7 @@ describe("dispatchAgentWork", () => {
     resetFailureNotes();
     const mock = mockClient();
     const notifyFailure = vi.fn(async () => undefined);
-    const textDeltasSince = vi.fn(async () => 0);
+    const streamEntriesSince = vi.fn(async () => 0);
     const scheduleRecover = vi.fn((task: () => Promise<void>) => {
       void task();
     });
@@ -1260,14 +1491,15 @@ describe("dispatchAgentWork", () => {
       {
         client: mock.client,
         notifyFailure,
-        transcripts: { textDeltasSince },
+        transcripts: { streamEntriesSince },
         silentWakeWindowMs: 0,
         sleep: async () => {},
         scheduleRecover,
       },
     );
-    expect(textDeltasSince).not.toHaveBeenCalled();
+    expect(streamEntriesSince).not.toHaveBeenCalled();
     expect(notifyFailure).not.toHaveBeenCalled();
+    expect(mock.triggered).toHaveLength(1);
   });
 
   it("posts only one note when the dispatch also failed", async () => {
@@ -1286,7 +1518,7 @@ describe("dispatchAgentWork", () => {
       dispatchAgentWork(work, {
         client: mock.client,
         notifyFailure,
-        transcripts: { textDeltasSince: async () => 0 },
+        transcripts: { streamEntriesSince: async () => 0 },
         silentWakeWindowMs: 0,
         sleep: async () => {},
         scheduleRecover,

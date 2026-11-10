@@ -6,7 +6,11 @@ import {
   stewardConversationId,
 } from "../src/agent-ci/conversation-id.ts";
 import { Pool } from "pg";
-import { countTextDeltas, streamPathForConversation, type QueryFn } from "../src/tools/core/session-transcripts.ts";
+import {
+  streamEntriesSince,
+  streamPathForConversation,
+  type QueryFn,
+} from "../src/tools/core/session-transcripts.ts";
 import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { gitlabEnvConfig } from "../src/gitlab/env.ts";
@@ -82,13 +86,13 @@ export type RuntimeApi = {
  *
  * The relay's `RuntimeApi` speaks Rig sessions only, so "the runtime took the
  * wake and produced nothing visible" is not answerable from it. This seam is
- * that answer: `textDeltasSince` counts assistant text deltas for the wake's
- * conversation at or after the dispatch, and returns `null` when the read
- * itself failed (no DSN, query error) so a detector outage never fabricates a
- * silent-wake note.
+ * that answer: `streamEntriesSince` counts the entries a turn makes visible —
+ * assistant text deltas and tool outcomes — at or after a given instant, and
+ * returns `null` when the read itself failed (no DSN, query error) so a detector
+ * outage never fabricates a silent-wake note.
  */
 export type TranscriptReader = {
-  textDeltasSince: (
+  streamEntriesSince: (
     streamPath: string,
     sinceIso: string,
   ) => Promise<number | null>;
@@ -101,6 +105,8 @@ import {
   agencySessionName,
   agencySessionPrefix,
   agencyStewardSessionName,
+  isLiveStatus,
+  isWorkingStatus,
 } from "../src/runtime/session.ts";
 
 export { agencyOperatorSessionName, agencySessionName, agencySessionPrefix, agencyStewardSessionName };
@@ -508,19 +514,153 @@ export function wakeStreamPath(work: AgentWork): string {
   return streamPathForConversation(work.role, wakeConversationId(work));
 }
 
+/** What one attempt at a wake looks like from outside the runtime. */
+type WakeVerdict =
+  /** A visible entry arrived inside the window. */
+  | "visible"
+  /** The window closed empty, but the session is still producing a turn. */
+  | "working"
+  /** The window closed empty and nothing is running: the wake is silent. */
+  | "silent"
+  /** A read failed, so the relay stands down rather than guessing. */
+  | "unknown";
+
+/** Everything one attempt's watch needs, so the attempt is a single call. */
+type WakeWatch = {
+  transcripts: TranscriptReader;
+  client: RuntimeApi;
+  sessionName: string;
+  path: string;
+  windowMs: number;
+  sleep: (ms: number) => Promise<void>;
+  now: () => number;
+};
+
+/**
+ * Watch one dispatch attempt from `sinceIso` and decide what it did.
+ *
+ * Two reads, in this order, because they cover different blind spots. The
+ * stream is what the turn made visible; it is polled, so an entry arriving
+ * early ends the attempt as `visible`. When the window closes empty, the
+ * session is what separates "no output yet" from "nothing is running": a long
+ * tool call writes nothing until it returns, and a `running` / `creating`
+ * session means the work is alive, so the attempt is `working` and owes the MR
+ * nothing. Only a deadline with no entry and no working session is `silent`.
+ *
+ * Both reads are best-effort. A failed stream read or a failed status read is
+ * `unknown` — never silence — because a detector outage must not manufacture a
+ * note, and a status read that throws is a runtime blip, not proof the session
+ * died.
+ */
+async function awaitWakeVerdict(
+  watch: WakeWatch,
+  sinceIso: string,
+): Promise<WakeVerdict> {
+  const deadline = watch.now() + watch.windowMs;
+  for (;;) {
+    const entries = await watch.transcripts.streamEntriesSince(
+      watch.path,
+      sinceIso,
+    );
+    if (entries === null) {
+      relayLog(
+        `silent-wake check skipped (stream read failed) path=${watch.path}`,
+      );
+      return "unknown";
+    }
+    if (entries > 0) {
+      relayLog(`wake visible path=${watch.path} entries=${entries}`);
+      return "visible";
+    }
+    if (watch.now() >= deadline) break;
+    await watch.sleep(
+      Math.min(SILENT_WAKE_POLL_MS, Math.max(0, deadline - watch.now())),
+    );
+  }
+  let session: RuntimeSession | null;
+  try {
+    session = await watch.client.getByName(watch.sessionName);
+  } catch (error) {
+    const message = errorMessage(error);
+    relayLog(
+      `silent-wake check stood down (session read failed) ` +
+        `name=${watch.sessionName} path=${watch.path}: ${message}`,
+    );
+    return "unknown";
+  }
+  if (session && isWorkingStatus(session.status)) {
+    relayLog(
+      `wake in progress path=${watch.path} name=${watch.sessionName} ` +
+        `status=${session.status}`,
+    );
+    return "working";
+  }
+  return "silent";
+}
+
+/** The MR-facing half of the verdict: the window, the conversation, the retry. */
+function silentWakeDetail(
+  work: AgentWork,
+  windowMs: number,
+  retryOutcome: string,
+): string {
+  return `no visible reply within ${Math.round(windowMs / 1000)}s ` +
+    `(conversation ${wakeConversationId(work)}); ${retryOutcome}`;
+}
+
+/**
+ * Re-send one wake on the transport that carried it. Returns what it did, for
+ * the note.
+ *
+ * The prompt, session name and conversation id are the originals: a retry is
+ * the same wake tried again, not a new one, so the stream path and the
+ * failure-note key do not move. An existing session is woken **in place** —
+ * resumed when parked, prompted when it is idle — because `triggerWork` answers
+ * a duplicate session name with a 409 and its fallback deletes then recreates,
+ * which would throw away the transcript of the very session the deadline just
+ * found. Only an absent (or unrecoverable) session is triggered again.
+ */
+async function retryTriggeredWake(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+): Promise<string> {
+  const name = sessionNameFor(work, process.env);
+  const existing = await deps.client.getByName(name);
+  // Live means a turn can take another prompt where it stands: `idle` (the turn
+  // ended), and `running` / `creating` which the verdict already ruled out.
+  if (existing && isLiveStatus(existing.status)) {
+    await deps.client.prompt(existing, prompt);
+    return `prompted the ${existing.status} session`;
+  }
+  if (existing && isResumableStatus(existing.status)) {
+    const resumed = await resumeIfParked(work, existing, deps);
+    await deps.client.prompt(resumed, prompt);
+    return "prompted the resumed session";
+  }
+  await triggerWork(work, prompt, deps);
+  return "triggered the session again";
+}
+
 /**
  * Post the note when the runtime accepted a wake and the conversation stayed
  * silent past the window (SPEC Item 1, option (a)).
  *
+ * A silence verdict earns one retry, and the note is written only if the retry
+ * is silent too. The retry's window is stamped when the retry starts, so late
+ * work from the first attempt cannot read as the second attempt's reply; the
+ * note keeps the original stamp, so one wake still has one note key.
+ *
  * The reader returns `null` on a failed read, and `null` is deliberately *not*
- * silence: a detector outage must never produce a note. A `0` count is silence.
- * The check shares `notedFailureKeys`, so a wake that already posted (its
- * dispatch threw) cannot also post here.
+ * silence: a detector outage must never produce a note. The check shares
+ * `notedFailureKeys`, so a wake that already posted (its dispatch threw) cannot
+ * also post here.
  */
 async function notifyIfWakeStaysSilent(
   work: AgentWork,
   deps: DispatchDeps,
   dispatchedAt: string,
+  retry: () => Promise<string>,
 ): Promise<void> {
   const transcripts = deps.transcripts;
   const notify = deps.notifyFailure;
@@ -533,34 +673,52 @@ async function notifyIfWakeStaysSilent(
   const sleep = deps.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = deps.now ?? Date.now;
-  const deadline = now() + windowMs;
-  for (;;) {
-    const deltas = await transcripts.textDeltasSince(path, dispatchedAt);
-    if (deltas === null) {
-      relayLog(
-        `silent-wake check skipped (stream read failed) path=${path}`,
-      );
-      return;
-    }
-    if (deltas > 0) {
-      relayLog(`wake visible path=${path} deltas=${deltas}`);
-      return;
-    }
-    if (now() >= deadline) {
-      relayLog(
-        `wake silent path=${path} windowMs=${windowMs} → note`,
-      );
-      await notifyDispatchFailure(
+  const watch: WakeWatch = {
+    transcripts,
+    client: deps.client,
+    sessionName: sessionNameFor(work, process.env),
+    path,
+    windowMs,
+    sleep,
+    now,
+  };
+
+  if (await awaitWakeVerdict(watch, dispatchedAt) !== "silent") return;
+
+  const retriedAt = new Date(now()).toISOString();
+  let retryOutcome: string;
+  try {
+    retryOutcome = await retry();
+  } catch (error) {
+    const message = errorMessage(error);
+    relayLog(
+      `wake silent path=${path} windowMs=${windowMs} → retry failed: ${message}`,
+    );
+    await notifyDispatchFailure(
+      work,
+      deps,
+      silentWakeDetail(
         work,
-        deps,
-        `no visible reply within ${Math.round(windowMs / 1000)}s ` +
-          `(conversation ${wakeConversationId(work)})`,
-        dispatchedAt,
-      );
-      return;
-    }
-    await sleep(Math.min(SILENT_WAKE_POLL_MS, Math.max(0, deadline - now())));
+        windowMs,
+        `retried once and could not be re-sent: ${message}`,
+      ),
+      dispatchedAt,
+    );
+    return;
   }
+  relayLog(`wake silent path=${path} windowMs=${windowMs} → ${retryOutcome}`);
+  if (await awaitWakeVerdict(watch, retriedAt) !== "silent") return;
+  relayLog(`wake silent twice path=${path} → note`);
+  await notifyDispatchFailure(
+    work,
+    deps,
+    silentWakeDetail(
+      work,
+      windowMs,
+      `retried once (${retryOutcome}) and stayed silent`,
+    ),
+    dispatchedAt,
+  );
 }
 
 /**
@@ -571,13 +729,14 @@ function scheduleSilenceCheck(
   work: AgentWork,
   deps: DispatchDeps,
   dispatchedAt: string,
+  retry: () => Promise<string>,
 ): void {
   if (!deps.transcripts || !deps.notifyFailure) return;
   const schedule = deps.scheduleRecover ?? ((task) => {
     void task();
   });
   schedule(() =>
-    notifyIfWakeStaysSilent(work, deps, dispatchedAt).catch((error) => {
+    notifyIfWakeStaysSilent(work, deps, dispatchedAt, retry).catch((error) => {
       const message = errorMessage(error);
       console.error(
         `relay: silent-wake check failed role=${work.role} mr=!${work.mrIid}: ${message}`,
@@ -1419,7 +1578,8 @@ export async function dispatchAgentWork(
     // Watch the conversation for the visible reply: a wake the runtime took and
     // left silent posts its note (option (a)). Scheduled, not awaited — the
     // webhook must not hold the connection for the window.
-    scheduleSilenceCheck(work, deps, dispatchedAt);
+    scheduleSilenceCheck(work, deps, dispatchedAt, () =>
+      retryTriggeredWake(work, prompt, deps));
     return triggered;
   } catch (error) {
     const message = errorMessage(error);
@@ -1443,8 +1603,8 @@ export function transcriptReaderFromEnv(
 ): TranscriptReader | undefined {
   if (queryFn) {
     return {
-      textDeltasSince: (path, sinceIso) =>
-        countTextDeltas(queryFn, path, sinceIso),
+      streamEntriesSince: (path, sinceIso) =>
+        streamEntriesSince(queryFn, path, sinceIso),
     };
   }
   const dsn = (env.FLUE_DATABASE_URL || env.DATABASE_URL || "").trim();
@@ -1454,8 +1614,8 @@ export function transcriptReaderFromEnv(
     return relayPool;
   };
   return {
-    textDeltasSince: (path, sinceIso) =>
-      countTextDeltas(
+    streamEntriesSince: (path, sinceIso) =>
+      streamEntriesSince(
         (sql, params) => pool().query(sql, params as never[]),
         path,
         sinceIso,

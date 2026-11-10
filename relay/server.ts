@@ -297,11 +297,40 @@ export function pushCheckoutSha(event: unknown): string | null {
 const MISSING_RUNTIME =
   "RIG_RUNTIME_URL and RIG_RUNTIME_TOKEN are required";
 
+/**
+ * The access-token shape, anchored: a group or project access token acts as
+ * `group_<n>_bot_<name>` / `project_<n>_bot<name>`.
+ *
+ * Anchored on purpose: the actor rule exists so the relay's own bookkeeping
+ * does not start a pipeline, not as a security boundary, so a human username
+ * that merely contains "bot" must still sync.
+ */
+const ACCESS_TOKEN_USERNAME = /^(?:group|project)_\d+_bot_?/i;
+
+/**
+ * Broad "this account is machinery" test for note authors: a `bot` segment, an
+ * access-token name, or a `kit-*` role. The token shape appears here as well as
+ * above because this test is deliberately unanchored, while the issue branch
+ * needs the anchored form.
+ */
 const BOT_USERNAME = /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i;
 
 function isBotUsername(username: string | undefined): boolean {
   return !!username &&
     (BOT_USERNAME.test(username) || /^kit-[a-z0-9-]+$/i.test(username));
+}
+
+/**
+ * Only the access-token half of {@link isBotUsername}: our own machine
+ * bookkeeping, never a `kit-*` role.
+ *
+ * The narrower rule is for the issue branch, which turns an event into a
+ * pipeline. `isBotUsername` matches every `kit-*` user too, so reusing it there
+ * would stop the guardian's and janitor's own issue findings from being
+ * mirrored.
+ */
+export function isAccessTokenBot(username: string | undefined): boolean {
+  return !!username && ACCESS_TOKEN_USERNAME.test(username);
 }
 
 function labelTitles(labels: unknown): string[] {
@@ -355,6 +384,11 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
   if (objectKind === "issue") {
     const attrs = body.object_attributes as Record<string, unknown> | undefined;
     if (!attrs) return null;
+    // A pipeline per issue write is not free: the stall report's own nightly
+    // bookkeeping lands here and starts the full `main` pipeline seconds after
+    // the maintenance schedule starts the same work. Access-token actors are
+    // the only ones dropped — humans and `kit-*` roles keep syncing.
+    if (isAccessTokenBot(user?.username)) return null;
     return {
       KIT_EVENT: "issue",
       KIT_ACTION: String(attrs.action ?? ""),
