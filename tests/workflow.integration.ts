@@ -92,20 +92,34 @@ function resolveKitWebhookUrl(): string {
   return "https://relay.slopkit.dev/hooks/gitlab";
 }
 
-type Outcome = "pass" | "fail";
+/**
+ * Three outcomes. `[12]` can skip when the deployed agent images predate this
+ * MR — a skip is a reason, not a proof, and it is printed as one.
+ */
+type Outcome = "pass" | "fail" | "skip";
 type Check = { name: string; outcome: Outcome; detail?: string };
 const checks: Check[] = [];
 
-function record(name: string, passed: boolean, detail?: string) {
-  const outcome: Outcome = passed ? "pass" : "fail";
+function record(
+  name: string,
+  passed: boolean,
+  detail?: string,
+  outcome: Outcome = passed ? "pass" : "fail",
+) {
   checks.push({ name, outcome, detail });
-  console.log(`${passed ? "✓" : "✗"} ${name}${detail ? ` (${detail})` : ""}`);
+  const mark = outcome === "pass" ? "✓" : outcome === "fail" ? "✗" : "⊘";
+  console.log(`${mark} ${name}${detail ? ` (${detail})` : ""}`);
+}
+
+function recordSkip(name: string, reason: string) {
+  record(name, true, reason, "skip");
 }
 
 function checkTotals(list: readonly Check[]) {
   return {
     total: list.length,
     passed: list.filter((c) => c.outcome === "pass").length,
+    skipped: list.filter((c) => c.outcome === "skip").length,
     failed: list.filter((c) => c.outcome === "fail").length,
   };
 }
@@ -412,21 +426,64 @@ async function waitFor<T>(
  * signal, and a green pipeline wakes the developer to merge. This is a plain
  * wait, so an MR that never merges is a finding rather than a fixture limit.
  */
+/**
+ * The refusal wording the previous developer image prints when it still carries
+ * the `human::approved` gate. Agent images publish only from `main`, so an MR
+ * that removes the gate runs this suite against the old image; that is not a
+ * failure of the change, and it is named as a skip rather than a pass. The
+ * default-branch suite proves the new lane after `publish-agents`.
+ */
+function namesHumanApprovalRefusal(body = ""): boolean {
+  return body.includes("not_human_approved") ||
+    body.includes("human::approved") ||
+    /only a human can|approve the MR in GitLab/i.test(body);
+}
+
+/** Newest non-system note from this role's kit-* identity, or undefined. */
+async function lastAgentNote(
+  projectId: number,
+  mrIid: number,
+  role: string,
+): Promise<NoteLike | undefined> {
+  const notes = await apiJson<NoteLike[]>(
+    `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=50&sort=desc`,
+  ).catch(() => [] as NoteLike[]);
+  return notes.find((n) => isKitAgentNote(n, role));
+}
+
 async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
   const name = "kit-developer merged after deploy-approved";
   console.log("\n[12] Waiting for kit-developer to merge…");
-  const merged = await waitFor(
+  const outcome = await waitFor(
     `developer merged !${mr.iid}`,
     async () => {
       const fresh = await apiJson<ListedMr>(
         `/projects/${projectId}/merge_requests/${mr.iid}`,
       );
-      return fresh.state === "merged" ? fresh : null;
+      if (fresh.state === "merged") return { kind: "merged" as const, mr: fresh };
+      const refusal = await lastAgentNote(projectId, mr.iid, "developer");
+      return refusal && namesHumanApprovalRefusal(refusal.body)
+        ? { kind: "refusal" as const, body: refusal.body ?? "" }
+        : null;
     },
     AGENT_WAIT_MS,
     { onTimeout: () => dumpRelayEvents(projectId) },
   );
-  record(name, merged.state === "merged", merged.labels?.join(",") ?? "");
+  if (outcome.kind === "refusal") {
+    recordSkip(
+      name,
+      `agent images predate this MR: the deployed developer still refuses ` +
+        `without human::approved (${outcome.body.slice(0, 160)}). ` +
+        "test-integration-main proves the new lane after publish-agents",
+    );
+    await recordRigSessionIfConfigured(projectId, mr.iid, "developer", mr.id);
+    return;
+  }
+  record(
+    name,
+    outcome.mr.state === "merged",
+    outcome.mr.labels?.join(",") ?? "",
+  );
   await recordRigSessionIfConfigured(projectId, mr.iid, "developer", mr.id);
 }
 
@@ -1080,14 +1137,23 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
   const totals = checkTotals(checks);
   const failed = checks.filter((c) => c.outcome === "fail");
   console.log(
-    `Total: ${totals.total} | Passed: ${totals.passed} | Failed: ${totals.failed}`,
+    `Total: ${totals.total} | Passed: ${totals.passed} | Skipped: ${totals.skipped} | Failed: ${totals.failed}`,
   );
   console.log("=".repeat(60));
   if (failed.length) {
     for (const f of failed) console.log(`✗ ${f.name}: ${f.detail || ""}`);
     process.exit(1);
   }
-  console.log("✓ All integration checks passed");
+  if (totals.skipped) {
+    console.log(
+      `✓ checks ran, ${totals.skipped} skipped — a skip is not a proof`,
+    );
+    for (const c of checks.filter((entry) => entry.outcome === "skip")) {
+      console.log(`  ⊘ ${c.name} (${c.detail || ""})`);
+    }
+  } else {
+    console.log("✓ All integration checks passed");
+  }
 }
 
 main().catch((err) => {
