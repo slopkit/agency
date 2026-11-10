@@ -1048,6 +1048,28 @@ describe("mr_merge", () => {
     expect(gitlab.mergeMergeRequest).toHaveBeenCalledWith(7, { sha: "abc" });
   });
 
+  it("refuses a developer merge of the janitor's refactor MR", async () => {
+    const gitlab = mergeGitlab({
+      getMergeRequest: vi.fn(async () => ({
+        iid: 7,
+        state: "opened",
+        labels: [KIT.refactor, STATUS.deployApproved],
+        draft: false,
+        title: "refactor: demo",
+        target_branch: "main",
+        sha: "abc",
+        has_conflicts: false,
+      })),
+    });
+    const tool = createMergeTool(makeCtx({ role: "developer", gitlab, mrIid: 0 }));
+    const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("not_refactor_lane");
+    expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
+  });
+
   it("refuses a janitor merge of a non-refactor MR", async () => {
     const gitlab = mergeGitlab({
       getMergeRequest: vi.fn(async () => ({

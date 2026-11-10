@@ -119,7 +119,7 @@ Deepens a task or epic plan and confirms the execution path.
   touches auth, input, secrets, sessions, uploads, storage, or third-party
   integrations, name the security risk and the check that proves it — only when
   relevant, never a boilerplate security section. Stay inside the plan. Ask
-  through `mr_comment`. Skip the confirmation on `kit::protector` MRs. Escalate
+  through `mr_ask_human`. Skip the confirmation on `kit::protector` MRs. Escalate
   to a spec with `mr_retype` when the task is too big.
 - **Tools:** comment, set status, update description, push branch, ask human,
   retype, memory.
@@ -279,7 +279,7 @@ Conversation-scoped orchestrator across projects.
 | Skill | Used by | Contract it sets |
 | --- | --- | --- |
 | `scaffolding` | Scaffolder | Size the brief; retype tiny work to a task; split only after the spec's Delivery shape |
-| `grilling` | Scaffolder | Ask the human one decision at a time via `mr_comment`; look up facts yourself |
+| `grilling` | Scaffolder | Ask the human one decision at a time via `mr_ask_human`; look up facts yourself |
 | `to-spec` | Scaffolder | Turn the conversation and repo into `SPEC.md` without re-interviewing |
 | `to-tickets` | Scaffolder | Cut vertical, independently reviewable tickets with blocking edges |
 | `planning` | Planner | Deepen the plan; write the planning block; confirm the path; retype up when too big |

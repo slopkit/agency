@@ -42,7 +42,7 @@ export const ASK_HUMAN_DESCRIPTION =
 export const MERGE_DESCRIPTION =
   "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline. " +
   "No human approval is needed: agents merge their own work. " +
-  "A `human::question` label refuses the merge — answer the agent's question on the MR first. " +
+  "A `human::question` label refuses the merge — answer the agent's question on the MR first, or remove the label by hand. " +
   "Documenter may also merge kit::docs from status::approved when kit::preview is absent. " +
   "Guardian may also merge its own kit::spec (pass mrIid when the session has no MR context); a spec is documentation-only so its merge is not gated on the project pipeline. " +
   "If the pipeline failed, fix CI, push, and call again. " +

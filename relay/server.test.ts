@@ -2726,7 +2726,7 @@ describe("createRelayHandler — the human question label", () => {
         state: "opened",
         labels: ["kit::task", "status::ready", "human::question"],
       }),
-      writeMergeLabels: async (opts: { labels: string[] }) => {
+      writeMrLabels: async (opts: { labels: string[] }) => {
         written.push(opts.labels);
       },
     } satisfies RelayDeps;
@@ -2795,7 +2795,7 @@ describe("createRelayHandler — a merge clears the status label", () => {
         state: "merged",
         labels: typeof read === "function" ? await read() : read,
       }),
-      writeMergeLabels: async (opts: { labels: string[] }) => {
+      writeMrLabels: async (opts: { labels: string[] }) => {
         written.push(opts.labels);
       },
     } satisfies RelayDeps;

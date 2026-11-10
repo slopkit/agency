@@ -62,7 +62,7 @@ const baseTransitions: StatusTransition[] = [
     from: STATUS.readyForReview,
     to: STATUS.approved,
     // The reviewer's `approved` is a signal to the tester, not a GitLab
-    // approval: only a human approves in GitLab, and only that gates a merge.
+    // approval: no merge waits on a GitLab approval.
     roles: ["reviewer"],
     sideEffects: [],
   },

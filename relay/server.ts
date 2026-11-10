@@ -160,10 +160,11 @@ export type RelayDeps = {
     token: string;
   }) => Promise<{ id: number; labels: string[]; state: string } | null>;
   /**
-   * Write an MR's full label list; the merge strip replaces it, tests assert
-   * on the list it was given.
+   * Write an MR's full label list. Used by the merge strip and by the
+   * `human::question` clear, so it is not merge-only; tests assert on the
+   * list it was given.
    */
-  writeMergeLabels?: (opts: {
+  writeMrLabels?: (opts: {
     projectId: string;
     mrIid: number;
     labels: string[];
@@ -929,7 +930,7 @@ async function defaultReadMr(opts: {
   return { id: mr.id, labels: mr.labels, state: mr.state };
 }
 
-async function defaultWriteMergeLabels(opts: {
+async function defaultWriteMrLabels(opts: {
   projectId: string;
   mrIid: number;
   labels: string[];
@@ -1513,8 +1514,8 @@ export function createRelayHandler(
           fetchPrevNote,
           markColdStart,
           ...(deps.readMr ? { readMr: deps.readMr } : {}),
-          ...(deps.writeMergeLabels
-            ? { writeMergeLabels: deps.writeMergeLabels }
+          ...(deps.writeMrLabels
+            ? { writeMrLabels: deps.writeMrLabels }
             : {}),
           ...(deps.readMrPipelines
             ? { readMrPipelines: deps.readMrPipelines }
@@ -1650,13 +1651,13 @@ async function clearLiveWorkLabelsAfterMerge(
     projectId: string;
     apiToken: string;
     readMr?: RelayDeps["readMr"];
-    writeMergeLabels?: RelayDeps["writeMergeLabels"];
+    writeMrLabels?: RelayDeps["writeMrLabels"];
   },
   mrIid: number,
 ): Promise<void> {
   try {
     const readMr = ctx.readMr ?? defaultReadMr;
-    const writeMergeLabels = ctx.writeMergeLabels ?? defaultWriteMergeLabels;
+    const writeMrLabels = ctx.writeMrLabels ?? defaultWriteMrLabels;
     const mr = await readMr({
       projectId: ctx.projectId,
       mrIid,
@@ -1665,7 +1666,7 @@ async function clearLiveWorkLabelsAfterMerge(
     if (!mr) return;
     const labels = withoutLiveWorkLabels(mr.labels);
     if (labels.length === mr.labels.length) return;
-    await writeMergeLabels({
+    await writeMrLabels({
       projectId: ctx.projectId,
       mrIid,
       labels,
@@ -1693,20 +1694,20 @@ async function clearQuestionOnReply(
     projectId: string;
     apiToken: string;
     readMr?: RelayDeps["readMr"];
-    writeMergeLabels?: RelayDeps["writeMergeLabels"];
+    writeMrLabels?: RelayDeps["writeMrLabels"];
   },
   mrIid: number,
 ): Promise<void> {
   try {
     const readMr = ctx.readMr ?? defaultReadMr;
-    const writeMergeLabels = ctx.writeMergeLabels ?? defaultWriteMergeLabels;
+    const writeMrLabels = ctx.writeMrLabels ?? defaultWriteMrLabels;
     const mr = await readMr({
       projectId: ctx.projectId,
       mrIid,
       token: ctx.apiToken,
     });
     if (!mr || !mr.labels.includes(HUMAN.question)) return;
-    await writeMergeLabels({
+    await writeMrLabels({
       projectId: ctx.projectId,
       mrIid,
       labels: mr.labels.filter((label) => label !== HUMAN.question),
@@ -1734,7 +1735,7 @@ async function handleAgentWebhook(
     fetchPrevNote: FetchPreviousNoteAuthorFn;
     markColdStart: MarkColdStartHintFn;
     readMr?: RelayDeps["readMr"];
-    writeMergeLabels?: RelayDeps["writeMergeLabels"];
+    writeMrLabels?: RelayDeps["writeMrLabels"];
     readMrPipelines?: RelayDeps["readMrPipelines"];
     /**
      * Set when a stored subscription matched this event, so the operator does

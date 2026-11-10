@@ -19,6 +19,8 @@ export type ConsoleMr = {
   kind: "spec" | "epic" | "task" | "docs" | "protector" | "other";
   /** `status::*` label, or "" when the MR carries none. */
   status: string;
+  /** `human::question` — an agent posted a question a person must answer. */
+  question: boolean;
   /** Rounds since the last block; null when not computed. */
   rounds: number | null;
   /** The cap the rounds are counted against. */
@@ -88,16 +90,26 @@ export function classify(mr: ConsoleMr): InboxItem {
   };
 
   if (mr.status === STATUS.blocked) {
-    const rounds = mr.rounds === null
-      ? "The round budget is spent"
-      : `Round budget spent (${mr.rounds}/${MAX_REVIEW_TEST_ROUNDS})`;
     return {
       ...base,
       bucket: "needs",
       severity: 0,
       reason:
-        `${rounds}. Agents cannot leave blocked, so the next status is a human's.`,
+        "Blocked is a person's stop. No agent can enter or leave it, so the next status is a human's.",
       nextAction: "Set next status",
+    };
+  }
+
+  // The only signal a person must act on: an agent asked and cannot continue.
+  // Place it before the status rules, which would otherwise read it as
+  // "reviewing" or "waiting its turn".
+  if (mr.question) {
+    return {
+      ...base,
+      bucket: "needs",
+      severity: 2,
+      reason: `${mr.session?.role || "An agent"} asked a question and is waiting on your answer.`,
+      nextAction: "Answer",
     };
   }
 

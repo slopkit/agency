@@ -669,6 +669,16 @@ export async function merge(
       status: status ?? "",
     };
   }
+  // One owner per lane: now that no approval narrows merges, a developer or
+  // operator session would otherwise merge the janitor's refactor MR.
+  if (ctx.role !== "janitor" && labels.includes(KIT.refactor)) {
+    return {
+      merged: false,
+      reason: "not_refactor_lane",
+      detail: "kit::refactor MRs merge in the janitor lane only",
+      status: status ?? "",
+    };
+  }
   // The only human interaction the workflow requires: an agent asked a question
   // and nobody answered yet. The relay clears the label when a human replies
   // (and wakes the agent), so this is a genuine open question, not a gate.
@@ -677,7 +687,7 @@ export async function merge(
       merged: false,
       reason: "question_open",
       detail:
-        "answer the question on the MR; a human reply clears human::question and wakes the agent",
+        "answer the question on the MR; a human reply clears human::question and wakes the agent, and a person can remove the label by hand",
       status: status ?? "",
     };
   }

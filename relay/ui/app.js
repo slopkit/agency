@@ -306,7 +306,7 @@ function renderLogin() {
       <p class="eyebrow">${icon("bolt")} SlopKit · relay</p>
       <h1>What the agents are doing, and what needs you.</h1>
       <p>Sign in with GitLab. You see exactly the projects your account can see, and your
-      comments and approvals post as you.</p>
+      comments post as you.</p>
       <a class="btn btn--primary" href="/auth/login">Sign in with GitLab</a>
       <p class="login-note">The relay's webhooks and health endpoint are unaffected.</p>
     </div>
