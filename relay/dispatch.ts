@@ -641,6 +641,16 @@ function silentWakeDetail(
  * a duplicate session name with a 409 and its fallback deletes then recreates,
  * which would throw away the transcript of the very session the deadline just
  * found. Only an absent (or unrecoverable) session is triggered again.
+ *
+ * The one `creating` session that reaches here is a create that already outlived
+ * its ready budget (`awaitWakeVerdict` only calls it silent in that case). It is
+ * prompted anyway, which is the only re-send available: the create is presumed
+ * dead, so the prompt is either queued for a session that lands (the wake then
+ * runs twice, once for the create's own prompt and once for this one) or
+ * rejected, and the retry reports "could not be re-sent". Both are accepted over
+ * telling the MR nothing. `createStewardSession` deliberately does the opposite
+ * for a create still inside its budget — it skips the prompt rather than risk a
+ * double delivery — so this branch is not a template for the create paths.
  */
 async function retryTriggeredWake(
   work: AgentWork,
@@ -650,7 +660,8 @@ async function retryTriggeredWake(
   const name = sessionNameFor(work, process.env);
   const existing = await deps.client.getByName(name);
   // Live means a turn can take another prompt where it stands: `idle` (the turn
-  // ended), and `running` / `creating` which the verdict already ruled out.
+  // ended), or `creating` when the create has already blown its ready budget —
+  // the only reason the verdict lets that status through to here.
   if (existing && isLiveStatus(existing.status)) {
     await deps.client.prompt(existing, prompt);
     return `prompted the ${existing.status} session`;

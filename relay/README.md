@@ -186,7 +186,12 @@ and, when the window closes empty, asks the runtime what the session is doing.
   wipe, because the absent-session branch has no MR state to consult. It is
   created without a wake, so it posts nothing; the next close or merge event
   wipes it. Closing that properly means an MR-state read in the dispatch path,
-  which this change does not add.
+  which this change does not add. The same retry is also the one place the relay
+  prompts a `creating` session, and only after that create has outlived its ready
+  budget: the create is presumed dead, so the prompt either queues behind a
+  create that unexpectedly lands — delivering the wake twice — or is rejected and
+  reported as "could not be re-sent". Both beat telling the MR nothing, and the
+  create paths keep their own rule of never prompting a create inside its budget.
 - **Scope.** Only reply-expecting wakes: a split / epic-split / document wake,
   a wipe, and the conversation-scoped mentions are never checked.
 - **Failure is not silence.** A stream read or a session read that fails (no

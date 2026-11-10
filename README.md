@@ -196,7 +196,10 @@ or the flake. Dropping one fails CI, not a live session.
   a module: `src/errors.ts` (`errorMessage`), `src/gitlab/env.ts` (`gitlabApiUrl` and `gitlabToken`
   rules), `src/gitlab/http.ts` (`gitlabRequest`), `src/util/process.ts` (`runProcess`), and
   `src/tools/metadata.ts` (tool text and enums for both the Flue wrappers and the OpenCode
-  adapters). `docs/checks.md` says which of them a new module should reuse.
+  adapters), plus `src/runtime/daily-session.ts` (`dispatchDailySession`: the find → prune →
+  prompt-or-replace order shared by `guardian-daily`, `janitor-survey`, and `steward-daily`, so a
+  new daily role passes its name, prompt, and clone instead of copying that order).
+  `docs/checks.md` says which of them a new module should reuse.
 - `templates/gitlab-ci/agentic.yml` — child CI include; `.kit_node` installs the agency git
   checkout plus `@flue/cli` and an explicit `@slopkit/runtime-client` version in every install
   call, so a restored `node_modules` cache that already holds the same agency commit cannot leave
