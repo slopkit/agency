@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDailyPrompt, dispatchStewardDaily } from "./steward-daily.ts";
+import { dispatchLine, reportDispatchError } from "../runtime/daily-session.ts";
 import { stewardCreateEnv } from "../runtime/steward-env.ts";
 import { stewardDailyBriefing } from "../runtime/daily-briefings.ts";
 
@@ -36,6 +37,18 @@ function fakeClient(existing: unknown, sessions: unknown[] = []) {
       },
     },
   };
+}
+
+/** This run's session, live so the dispatch prompts it. */
+function daySession(status: string) {
+  return { id: "day", name: "agency-steward-2026-10-03", agent: "a", status };
+}
+
+/** Cloudflare's read timeout: the call may well have reached the runtime. */
+function edgeTimeout(what: "prompt" | "create") {
+  return Object.assign(new Error(`POST ${what} session failed: 524`), {
+    status: 524,
+  });
 }
 
 const base = {
@@ -236,18 +249,76 @@ describe("dispatchStewardDaily supervisor reads", () => {
     expect(out.action).toBe("create");
   });
 
-  it("does not retry create", async () => {
+  it("sends a timed-out create once, then reads the session back", async () => {
     const { client } = fakeClient(null);
     let creates = 0;
     client.create = () => {
       creates++;
-      return Promise.reject(
-        Object.assign(new Error("POST session failed: 522"), { status: 522 }),
-      );
+      return Promise.reject(edgeTimeout("create"));
     };
-    await expect(dispatchStewardDaily({ ...base, client: client as never }))
-      .rejects.toThrow(/522/);
+    let reads = 0;
+    client.getByName = async () => (reads++ === 0 ? null : { ...daySession("running"), id: "new" });
+    const out = await dispatchStewardDaily({
+      ...base,
+      client: client as never,
+      pipeline: "17149",
+    });
     expect(creates).toBe(1);
+    expect(out.verdict).toBe("verified-started");
+    expect(dispatchLine(out)).toBe(
+      "steward-daily create id=new pruned=0 verdict=verified-started",
+    );
+  });
+
+  it("prints one line, not a stack, for a dispatch it cannot confirm", async () => {
+    const { client } = fakeClient(daySession("running"));
+    client.prompt = () => Promise.reject(edgeTimeout("prompt"));
+    let reads = 0;
+    client.getByName = async () => (reads++ === 0 ? daySession("running") : null);
+    const error = await dispatchStewardDaily({
+      ...base,
+      client: client as never,
+      pipeline: "17149",
+    }).catch((e: unknown) => e);
+    const lines: unknown[] = [];
+    reportDispatchError(error, (line) => lines.push(line));
+    expect(lines).toEqual([
+      "steward-daily prompt unconfirmed session=agency-steward-2026-10-03 pipeline=17149: the call answered 524 and no session exists under that name, so the turn did not start",
+    ]);
+  });
+
+  it("prints a verdict on the line every dispatch already writes", async () => {
+    const { client } = fakeClient(daySession("running"));
+    const out = await dispatchStewardDaily({ ...base, client: client as never });
+    expect(dispatchLine(out)).toBe(
+      "steward-daily prompt id=day pruned=0 verdict=accepted",
+    );
+    const created = await dispatchStewardDaily({
+      ...base,
+      client: fakeClient(null).client as never,
+    });
+    expect(dispatchLine(created)).toBe(
+      "steward-daily create id=new pruned=0 verdict=accepted",
+    );
+  });
+
+  it("names the pipeline and status of a rejected prompt, and reads nothing back", async () => {
+    const { client } = fakeClient(daySession("running"));
+    client.prompt = () =>
+      Promise.reject(
+        Object.assign(new Error("POST prompt session failed: 401"), { status: 401 }),
+      );
+    let reads = 0;
+    client.getByName = async () => {
+      reads++;
+      return daySession("running");
+    };
+    await expect(
+      dispatchStewardDaily({ ...base, client: client as never, pipeline: "17149" }),
+    ).rejects.toThrow(
+      /steward-daily prompt rejected session=agency-steward-2026-10-03 pipeline=17149 status=401: the runtime refused the request, so no read was made/,
+    );
+    expect(reads).toBe(1);
   });
 });
 

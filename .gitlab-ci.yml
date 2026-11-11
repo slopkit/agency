@@ -180,6 +180,10 @@ publish-agents:
   # Publishing builds/pushes every agency-* image and is disk-heavy; serialize
   # it so overlapping main pushes cannot exhaust the agentix disk.
   resource_group: kit-publish
+  # Ten roles × two tags is twenty named publishes where the four-call version
+  # published with one `--all` and one exception. The project default (1h) is
+  # the budget the four-call version needed, so the loop gets its own.
+  timeout: 2h
   needs:
     - job: test-node
       optional: true
@@ -201,6 +205,7 @@ publish-agents:
         - flake.nix
         - flake.lock
         - scripts/ci-publish-agents.sh
+        - scripts/assert-publish-freshness.ts
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: *publish_paths
       variables:

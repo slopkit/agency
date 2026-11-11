@@ -8,7 +8,10 @@ import {
 import { janitorCreateEnv } from "../runtime/janitor-env.ts";
 import {
   dispatchDailySession,
+  dispatchLine,
+  reportDispatchError,
   type DailySessionClient,
+  type DailySessionResult,
 } from "../runtime/daily-session.ts";
 import { janitorSurveyBriefing } from "../runtime/daily-briefings.ts";
 
@@ -59,9 +62,11 @@ export async function dispatchJanitorSurvey(opts: {
   focus?: string;
   /** Extra create-time env (see `janitorCreateEnv`). */
   env?: Record<string, string>;
+  /** The CI pipeline that dispatched this run, named in a failure line. */
+  pipeline?: string;
   /** The wait between retries; a test injects a no-op (production: 10 s, 30 s). */
   retrySleep?: (ms: number) => Promise<void>;
-}): Promise<{ action: "create" | "prompt"; id: string; pruned: number }> {
+}): Promise<DailySessionResult> {
   const focus = opts.focus?.trim();
   return dispatchDailySession({
     client: opts.client,
@@ -87,6 +92,7 @@ export async function dispatchJanitorSurvey(opts: {
     // full clone. The relay sends the same depth for janitor MR sessions.
     workdirDepth: 0,
     ...(opts.env ? { env: opts.env } : {}),
+    ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
     ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
   });
 }
@@ -106,15 +112,16 @@ async function main(): Promise<void> {
     projectPath: process.env.CI_PROJECT_PATH || "",
     focus: process.env.KIT_JANITOR_FOCUS,
     env: janitorCreateEnv(process.env),
+    ...(process.env.CI_PIPELINE_ID
+      ? { pipeline: process.env.CI_PIPELINE_ID }
+      : {}),
   });
-  console.log(
-    `janitor-survey ${result.action} id=${result.id} pruned=${result.pruned}`,
-  );
+  console.log(dispatchLine(result));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((err) => {
-    console.error(err);
+    reportDispatchError(err);
     process.exit(1);
   });
 }

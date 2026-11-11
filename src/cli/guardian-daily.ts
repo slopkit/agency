@@ -8,7 +8,10 @@ import {
 import { guardianCreateEnv } from "../runtime/guardian-env.ts";
 import {
   dispatchDailySession,
+  dispatchLine,
+  reportDispatchError,
   type DailySessionClient,
+  type DailySessionResult,
 } from "../runtime/daily-session.ts";
 import { guardianDailyBriefing } from "../runtime/daily-briefings.ts";
 
@@ -36,9 +39,11 @@ export async function dispatchGuardianDaily(opts: {
   projectPath: string;
   /** Extra create-time env (see `guardianCreateEnv`). */
   env?: Record<string, string>;
+  /** The CI pipeline that dispatched this run, named in a failure line. */
+  pipeline?: string;
   /** The wait between retries; a test injects a no-op (production: 10 s, 30 s). */
   retrySleep?: (ms: number) => Promise<void>;
-}): Promise<{ action: "create" | "prompt"; id: string; pruned: number }> {
+}): Promise<DailySessionResult> {
   return dispatchDailySession({
     client: opts.client,
     label: "guardian-daily",
@@ -58,6 +63,7 @@ export async function dispatchGuardianDaily(opts: {
     repoUrl: opts.repoUrl,
     defaultBranch: opts.defaultBranch,
     ...(opts.env ? { env: opts.env } : {}),
+    ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
     ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
   });
 }
@@ -75,15 +81,16 @@ async function main(): Promise<void> {
     projectId: process.env.CI_PROJECT_ID || "",
     projectPath: process.env.CI_PROJECT_PATH || "",
     env: guardianCreateEnv(process.env),
+    ...(process.env.CI_PIPELINE_ID
+      ? { pipeline: process.env.CI_PIPELINE_ID }
+      : {}),
   });
-  console.log(
-    `guardian-daily ${result.action} id=${result.id} pruned=${result.pruned}`,
-  );
+  console.log(dispatchLine(result));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((err) => {
-    console.error(err);
+    reportDispatchError(err);
     process.exit(1);
   });
 }
