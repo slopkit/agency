@@ -219,9 +219,15 @@ describe("humanQuestionFinding", () => {
       ["kit::task", "status::testing", "human::question"],
       events,
     );
-    expect(finding).toContain("human::question");
-    expect(finding).toContain("@kit-planner");
-    expect(finding).toContain("2026-11-11T17:04:40.390Z");
+    expect(finding?.message).toContain("human::question");
+    expect(finding?.message).toContain("@kit-planner");
+    expect(finding?.message).toContain("2026-11-11T17:04:40.390Z");
+  });
+
+  it("carries the asker so a caller can tell whose question it is", () => {
+    expect(
+      humanQuestionFinding(["human::question"], events)?.asker,
+    ).toBe("kit-planner");
   });
 
   it("is quiet on an MR without the question", () => {
@@ -231,9 +237,10 @@ describe("humanQuestionFinding", () => {
 
   it("still finds the label when the events could not be read", () => {
     const finding = humanQuestionFinding([HUMAN_QUESTION_LABEL], null);
-    expect(finding).toContain("human::question");
-    expect(finding).toContain("asker is unknown");
-    expect(finding).toContain("unreadable");
+    expect(finding?.message).toContain("human::question");
+    expect(finding?.message).toContain("asker is unknown");
+    expect(finding?.message).toContain("unreadable");
+    expect(finding?.asker).toBeUndefined();
   });
 
   it("does not name an asker when no add event recorded one", () => {
@@ -245,7 +252,7 @@ describe("humanQuestionFinding", () => {
         created_at: "2026-11-11T17:10:00.000Z",
       },
     ]);
-    expect(finding).toContain("no add event recorded");
+    expect(finding?.message).toContain("no add event recorded");
   });
 });
 

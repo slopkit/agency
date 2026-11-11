@@ -124,11 +124,22 @@ export type LabelEventLike = {
  * `events` is null when that read failed. The finding stands either way: the
  * label is what makes the verdict unreachable, and the asker is only the
  * context around it, so a failed read loses the detail and never the failure.
+ *
+ * The asker is carried separately as well as named in the message, because a
+ * caller may have to decide *whose* question it is: an agent image published
+ * before a prompt change can ask what the change removes.
  */
+export type QuestionFinding = {
+  /** A failing check's detail: the label, the asker, and the time. */
+  message: string;
+  /** The username that applied the label, when the events named one. */
+  asker?: string;
+};
+
 export function humanQuestionFinding(
   labels: readonly string[],
   events: readonly LabelEventLike[] | null,
-): string | null {
+): QuestionFinding | null {
   if (!labels.includes(HUMAN_QUESTION_LABEL)) return null;
   const added = events === null
     ? undefined
@@ -136,16 +147,21 @@ export function humanQuestionFinding(
       event.action === "add" && event.label?.name === HUMAN_QUESTION_LABEL
     );
   if (!added) {
-    return `${HUMAN_QUESTION_LABEL} is open; the asker is unknown (${
-      events === null ? "label events unreadable" : "no add event recorded"
-    })`;
+    return {
+      message: `${HUMAN_QUESTION_LABEL} is open; the asker is unknown (${
+        events === null ? "label events unreadable" : "no add event recorded"
+      })`,
+    };
   }
-  const who = added.user?.username
-    ? `@${added.user.username}`
-    : "an unknown user";
-  return `${HUMAN_QUESTION_LABEL} was applied by ${who} at ${
-    added.created_at ?? "an unknown time"
-  }; a merge verdict cannot land while it is open`;
+  const asker = added.user?.username;
+  return {
+    message: `${HUMAN_QUESTION_LABEL} was applied by ${
+      asker ? `@${asker}` : "an unknown user"
+    } at ${
+      added.created_at ?? "an unknown time"
+    }; a merge verdict cannot land while it is open`,
+    ...(asker ? { asker } : {}),
+  };
 }
 
 export type PollUntilOpts = {
