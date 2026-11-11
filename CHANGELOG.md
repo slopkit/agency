@@ -33,6 +33,12 @@ All notable changes to this project are documented here. The format follows [Kee
   opens a fresh round window.
 - A merge is refused while a question is open, so an unanswered question cannot
   be merged over.
+- A daily role's wake now carries the same job text as its session brief. The
+  guardian's wake gains the ranking order for a day's violations, the
+  `write-tech-spec` step with its planning block, and the rule never to silence
+  a violation. The janitor's wake gains the cap of three tidyings or roughly
+  300 changed lines and the rule never to open an empty MR. The steward's wake
+  gains the planning block.
 
 ### Removed
 
