@@ -153,11 +153,13 @@ describe("publish-agents against a stub rig", () => {
       // read-back runs here instead of being skipped: the script appends
       // `/bin/node` to what nix prints.
       stub("nix", `echo '${dir}'`);
+      // Not named `rig`: the script downloads it to ./rig in this same
+      // directory, and curl truncating its own source is a race.
       writeFileSync(
-        join(dir, "rig"),
+        join(dir, "fake-rig"),
         `#!/usr/bin/env bash\necho "$*" >> "$CALL_LOG"\nexit 0\n`,
       );
-      chmodSync(join(dir, "rig"), 0o755);
+      chmodSync(join(dir, "fake-rig"), 0o755);
 
       const result = spawnSync("bash", ["scripts/ci-publish-agents.sh"], {
         cwd: dir,
@@ -166,7 +168,7 @@ describe("publish-agents against a stub rig", () => {
           PATH: `${join(dir, "bin")}:/usr/bin:/bin`,
           CALL_LOG: log,
           // curl copies the stub in; the script downloads `rig` to ./rig itself.
-          RIG_CLI_URL: `file://${join(dir, "rig")}`,
+          RIG_CLI_URL: `file://${join(dir, "fake-rig")}`,
           RIG_IMAGE_HOST: "repo.test",
           RIG_TAG: "1a2b3c4",
           CI_COMMIT_REF_NAME: "main",
@@ -177,6 +179,13 @@ describe("publish-agents against a stub rig", () => {
         },
       });
 
+      if (!existsSync(log)) {
+        // The script's own words, not a bare ENOENT: a stub that never ran is
+        // a different bug from a script that ran and published nothing.
+        throw new Error(
+          `the publish script made no calls\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
+        );
+      }
       const calls = readFileSync(log, "utf8").trim().split("\n");
       const published = calls.filter((c) => c.startsWith("publish "));
       const expected = ROLE_DIRS.flatMap((role) => [
