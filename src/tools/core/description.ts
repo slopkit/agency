@@ -10,6 +10,7 @@
  * deviations in `What was built`, never by editing the plan block to match the
  * shipped result.
  */
+import { identityForRole } from "../../agents/identities.ts";
 import { KIT } from "../../gitlab/labels.ts";
 import type { KitRole } from "../../roles.ts";
 import type { StepRunner } from "../step.ts";
@@ -47,6 +48,12 @@ export const BODY_HEADINGS = [
 export type UpdateDescriptionInput = {
   section: DescriptionSection;
   markdown: string;
+  /**
+   * A named MR, for a session with no MR context — a scheduled steward run has
+   * no `CI_MERGE_REQUEST_IID`, and `mr_open_draft` just returned the iid it
+   * opened. Omitted, the tool writes the session's MR, as it always has.
+   */
+  mrIid?: number;
 };
 
 export type UpdateDescriptionOutput = {
@@ -108,8 +115,13 @@ export async function updateDescription(
 ): Promise<UpdateDescriptionOutput> {
   assertAllowed(ctx, "mr.updateDescription");
 
-  const mrIid = ctx.mrIid;
-  if (!mrIid) throw new Error("No merge request iid in context");
+  const named = data.mrIid;
+  const mrIid = named ?? ctx.mrIid;
+  if (!mrIid) {
+    throw new Error(
+      "No merge request iid in context; pass mrIid to write a named MR",
+    );
+  }
 
   if (!SECTION_OWNERS[data.section].includes(ctx.role)) {
     throw new Error(
@@ -119,7 +131,26 @@ export async function updateDescription(
     );
   }
 
+  // One read for both checks: the section rules above need the labels, and a
+  // named MR needs its author.
   const mr = await ctx.gitlab.getMergeRequest(mrIid);
+  if (named !== undefined) {
+    // An explicit iid must not be a way around the lane: a role writes the MRs
+    // its own identity opened. The username comes from the identity table that
+    // mints the token, so a renamed persona cannot leave the check comparing
+    // against a template nobody uses.
+    const identity = identityForRole(ctx.role);
+    const author = mr.author?.username;
+    if (!identity || author !== identity.username) {
+      throw new Error(
+        `MR !${mrIid} was opened by ${
+          author ? `@${author}` : "an unknown author"
+        }; this session is ${
+          identity?.username ?? ctx.role
+        } and may only write an MR it opened`,
+      );
+    }
+  }
   const docs = mr.labels.includes(KIT.docs);
   if (docs && data.section !== "body") {
     throw new Error(

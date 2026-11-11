@@ -18,6 +18,7 @@ export const UPDATE_DESCRIPTION_DESCRIPTION =
   "section \"plan\" (scaffolder, planner, guardian, janitor, steward): outcome, plan link, problem, what changes, acceptance criteria. " +
   "section \"execution\" (developer): what was built — including every deviation from the plan — and proof; leave it empty on a spec or epic. " +
   "section \"body\" (documenter, kit::docs only): the whole docs description, with what was documented and what was deliberately not. " +
+  "Pass `mrIid` to write a named MR — a scheduled session has no MR context, and `mr_open_draft` returns the one it opened; it must be an MR this role's own identity opened. " +
   "Replaces only its own marker block, so the other block and any human text survive. Refuses a section that is missing a required heading.";
 
 export const PUSH_BRANCH_DESCRIPTION =

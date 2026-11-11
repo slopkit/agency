@@ -33,6 +33,7 @@ const OPTS = {
   read: 200,
   pages: 2,
   mergedSince: 0,
+  closedSince: 0,
   mergedWithStatus: [] as readonly number[],
 };
 
@@ -173,7 +174,9 @@ describe("syncStallIssue", () => {
       "<!-- scanned:38 at:2026-10-24T05:00:00.000Z -->",
     );
     // The read that produced the scan, on day one, not only after an update.
-    expect(calls.created[0]?.description).toContain("<!-- read:200 pages:2 -->");
+    expect(calls.created[0]?.description).toContain(
+      "<!-- read:200 pages:2 merged:0 closed:0 -->",
+    );
     expect(calls.notes).toHaveLength(0);
   });
 
@@ -279,6 +282,56 @@ describe("syncStallIssue", () => {
     expect(calls.updates).toHaveLength(0);
   });
 
+  it("closes when closures explain the drop merges leave", async () => {
+    // The 2026-11-10 night: fifteen recorded, nine merged and twenty-three
+    // closed, nothing open. Merges alone leave a floor of six, which is why
+    // the tracker stayed open for a backlog people had cleared.
+    const { api, calls } = fakeApi([{ iid: 5, description: recorded(15) }]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 0, mergedSince: 9, closedSince: 23 },
+      [],
+    );
+    expect(result.action).toBe("closed");
+    const body = String(calls.updates[0]?.body.description);
+    expect(body).toContain("<!-- read:200 pages:2 merged:9 closed:23 -->");
+    expect(body).toContain("Since the last scan: 9 merged, 23 closed.");
+  });
+
+  it("keeps the issue open when the two counts still do not explain the drop", async () => {
+    // Five merges and five closures leave a floor of five; a read of zero is
+    // still a read that could not look, and the reason names both counts.
+    const { api, calls } = fakeApi([{ iid: 5, description: recorded(15) }]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 0, mergedSince: 5, closedSince: 5 },
+      [],
+    );
+    expect(result.action).toBe("kept-open");
+    expect(result.reason).toContain("merged 5");
+    expect(result.reason).toContain("closed 5");
+    expect(calls.updates).toHaveLength(0);
+  });
+
+  it("reads a description written before closures were counted, and subtracts the rest", async () => {
+    // A description written before closures were counted records the same
+    // scan it always did: the guard reads it, and ignores the absent count.
+    const legacy =
+      `<!-- stalls: -->\n<!-- read:12 pages:1 -->\n` +
+      `<!-- scanned:3 at:2026-11-10T02:03:40.594Z -->\nold body`;
+    expect(recordedScan(legacy)).toEqual({
+      scanned: 3,
+      at: "2026-11-10T02:03:40.594Z",
+    });
+    const { api } = fakeApi([{ iid: 5, description: legacy }]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 0, mergedSince: 1, closedSince: 2 },
+      [],
+    );
+    expect(result.action).toBe("closed");
+  });
+
   it("does nothing on a clean run with no open issue", async () => {
     const { api, calls } = fakeApi();
     const result = await syncStallIssue(api, OPTS, []);
@@ -312,7 +365,9 @@ describe("syncStallIssue read context", () => {
       stall(59, { ageHours: 25 }),
     ]);
     const rewritten = String(calls.updates[0]?.body.description);
-    expect(rewritten).toContain("<!-- read:4 pages:1 -->");
+    expect(rewritten).toContain(
+      "<!-- read:4 pages:1 merged:0 closed:0 -->",
+    );
     expect(calls.notes[0]?.body).toContain("(read=4 pages=1)");
   });
 

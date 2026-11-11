@@ -43,17 +43,20 @@ function ctx(
   description: string,
   labels: string[] = [KIT.task],
   role: ToolContext["role"] = "planner",
+  opts: { sessionMrIid?: number; author?: string } = {},
 ) {
   const updateMergeRequest = vi.fn(
     async (_iid: number, _body: Record<string, unknown>) => ({}),
   );
+  const author = opts.author ?? "kit-planner";
   const gitlab = {
-    getMergeRequest: vi.fn(async () => ({
-      id: 1,
-      iid: 3,
+    getMergeRequest: vi.fn(async (iid: number) => ({
+      id: iid,
+      iid,
       state: "opened",
       title: "Draft: x",
       description,
+      author: { username: author },
       labels,
       source_branch: "plan/x",
       target_branch: "main",
@@ -66,7 +69,7 @@ function ctx(
     context: {
       role,
       projectId: "1",
-      mrIid: 3,
+      mrIid: opts.sessionMrIid ?? 3,
       gitlab: gitlab as unknown as ToolContext["gitlab"],
       getCurrentLabels: async () => labels,
       getLabelEvents: async () => [],
@@ -213,5 +216,74 @@ describe("updateDescription", () => {
     await expect(
       updateDescription(context, { section: "plan", markdown: PLAN }, stepStub),
     ).rejects.toThrow(/not allowed for role reviewer/);
+  });
+});
+
+describe("updateDescription named MR", () => {
+  it("writes the MR a session with no context names", async () => {
+    const { context, updateMergeRequest } = ctx("", [KIT.task], "steward", {
+      sessionMrIid: 0,
+      author: "kit-steward",
+    });
+    const out = await updateDescription(
+      context,
+      { section: "plan", markdown: PLAN, mrIid: 180 },
+      stepStub,
+    );
+    expect(out.updated).toBe(true);
+    expect(context.gitlab.getMergeRequest).toHaveBeenCalledWith(180);
+    expect(updateMergeRequest.mock.calls[0]?.[0]).toBe(180);
+    expect(written(updateMergeRequest)).toContain("<!-- kit:plan -->");
+  });
+
+  it("refuses an MR another identity opened, naming both", async () => {
+    const { context, updateMergeRequest } = ctx("", [KIT.task], "steward", {
+      sessionMrIid: 0,
+      author: "kit-guardian",
+    });
+    await expect(
+      updateDescription(
+        context,
+        { section: "plan", markdown: PLAN, mrIid: 180 },
+        stepStub,
+      ),
+    ).rejects.toThrow(/opened by @kit-guardian; this session is kit-steward/);
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("lets the guardian write the kit::spec MR it opened", async () => {
+    const { context, updateMergeRequest } = ctx("", [KIT.spec], "guardian", {
+      sessionMrIid: 0,
+      author: "kit-guardian",
+    });
+    const out = await updateDescription(
+      context,
+      { section: "plan", markdown: PLAN, mrIid: 200 },
+      stepStub,
+    );
+    expect(out.updated).toBe(true);
+    expect(updateMergeRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("still refuses a section this role does not own", async () => {
+    const { context, updateMergeRequest } = ctx("", [KIT.task], "developer", {
+      sessionMrIid: 0,
+      author: "kit-developer",
+    });
+    await expect(
+      updateDescription(
+        context,
+        { section: "plan", markdown: PLAN, mrIid: 9 },
+        stepStub,
+      ),
+    ).rejects.toThrow(/section "plan" is written by/);
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("asks for an iid when the session has neither", async () => {
+    const { context } = ctx("", [KIT.task], "steward", { sessionMrIid: 0 });
+    await expect(
+      updateDescription(context, { section: "plan", markdown: PLAN }, stepStub),
+    ).rejects.toThrow(/pass mrIid/);
   });
 });

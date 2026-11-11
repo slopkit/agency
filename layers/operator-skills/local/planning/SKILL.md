@@ -1,6 +1,6 @@
 ---
 name: planning
-description: Deepen epic/task plans on draft kit::epic or kit::task MRs, write the MR's planning block, and confirm the execution path with the user. Use when refining plan files before implementation.
+description: Deepen epic/task plans on draft kit::epic or kit::task MRs, write the MR's planning block, and hand it off with status::ready. Use when refining plan files before implementation.
 ---
 
 # Planning
@@ -24,12 +24,18 @@ The contract for what a plan says lives in the layer skills:
    rewritten for its reader; it is not a paste of the plan.
 5. Commit and push plan edits with `git_push_branch` (`commitMessage` +
    `paths` only; omit `branch`). Do not shell out to discover the branch.
-6. Ask the user to confirm the execution path with `mr_ask_human` — **unless**
-   the MR carries `kit::protector`. Those are guardian-initiated,
-   self-approving refactors with no human in the loop: skip the confirmation.
-7. When the user agrees (or asks you to) — or immediately, on a
-   `kit::protector` MR — `mr_set_status` → `status::ready`.
-8. Stay on draft MRs until the Developer undrafts via ready-for-review.
+6. Hand off as soon as the plan and its block are written: `mr_set_status` →
+   `status::ready`. The plan block and the status *are* the handoff — do not ask
+   a person to confirm a written plan, and do not promise an action on their
+   answer. A question on the MR blocks a merge; a handoff must not carry one.
+7. `mr_ask_human` is for a decision that changes the plan and that the plan
+   cannot settle. Ordinary questions go through `mr_comment`. Neither is a step
+   of the handoff, and neither waits for an answer before you set the status.
+8. Only a `status::draft` MR is handed off. If a later lane already advanced
+   this MR (a developer claimed it, a reviewer moved it), leave the status
+   where it is — the state machine refuses the backwards move, and a planner
+   woken late has nothing to add to the status. Stay on draft MRs until the
+   Developer undrafts via ready-for-review.
 9. If this task turned out bigger than its description — more than one
    shippable change, several subsystems, or a plan you cannot fit in one MR —
    escalate it with `mr_retype kind=spec` and say why in a note. The

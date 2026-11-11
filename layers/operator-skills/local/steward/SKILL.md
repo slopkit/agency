@@ -28,7 +28,7 @@ Look for: failed/looped sessions, blocked or round-capped MRs, repeated review/t
 Use the brave-search skill for recent best practices. Cite each source URL.
 
 ## Write the spec
-Only when at least one item has concrete evidence. Write `.slopkit/specs/steward-<slug>/SPEC.md` with, per item: observation, evidence (session path / MR / transcript stat), proposed change (exact file paths and diffs as text), and priority. Declare new secrets by NAME only. Then call `mr_open_draft` with `kind: "spec"`, `slug`, `title`, and `planPath` pointing at the SPEC file.
+Only when at least one item has concrete evidence. Write `.slopkit/specs/steward-<slug>/SPEC.md` with, per item: observation, evidence (session path / MR / transcript stat), proposed change (exact file paths and diffs as text), and priority. Declare new secrets by NAME only. Then call `mr_open_draft` with `kind: "spec"`, `slug`, `title`, and `planPath` pointing at the SPEC file. A scheduled run has no MR context and no source MR, so write the new MR's planning block with `mr_update_description` (`section: "plan"`, `mrIid: <the iid mr_open_draft returned>`) — never a raw description write.
 
 If nothing actionable exists, do not open an MR.
 

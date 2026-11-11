@@ -23,6 +23,8 @@ export type GitLabMr = {
   title: string;
   description?: string | null;
   state: string;
+  /** Who opened it: `mr_update_description` checks a named iid against it. */
+  author?: { id?: number; username?: string; name?: string };
   labels: string[];
   draft: boolean;
   web_url: string;
@@ -562,18 +564,57 @@ export class GitLabClient {
    * the header gets `undefined` back rather than a guess.
    */
   async countMergeRequestsMergedSince(since: string): Promise<number | undefined> {
+    return await this.countMergeRequests("merged", since);
+  }
+
+  /**
+   * How many MRs of this project were closed, neither merged nor opened, since
+   * `since`.
+   *
+   * Not `state=closed`: whether that state also counts merged MRs is a host's
+   * business, and subtracting it beside the merged count would then subtract
+   * the same merge twice — the unsafe direction, because it lets a failed read
+   * look like a cleared backlog. What is left after `all` minus `opened`,
+   * `merged`, and `locked` is closures by definition, whichever way a host
+   * reports `closed`. Four `x-total` reads, once a night.
+   *
+   * A negative result (a host whose `state=all` lags its narrower reads) is
+   * clamped to 0, which keeps the caller's guard strict.
+   */
+  async countMergeRequestsClosedSince(since: string): Promise<number | undefined> {
+    const [all, opened, merged, locked] = await Promise.all([
+      this.countMergeRequests("all", since),
+      this.countMergeRequests("opened", since),
+      this.countMergeRequests("merged", since),
+      this.countMergeRequests("locked", since),
+    ]);
+    if (
+      all === undefined || opened === undefined || merged === undefined ||
+      locked === undefined
+    ) {
+      return undefined;
+    }
+    return Math.max(0, all - opened - merged - locked);
+  }
+
+  /** `x-total` for one state, or `undefined` when the host omits the header. */
+  private async countMergeRequests(
+    state: "opened" | "merged" | "locked" | "all",
+    since: string,
+  ): Promise<number | undefined> {
     const res = await this.fetchFn(
       `${this.config.apiUrl}${
         this.projectPath(
-          `/merge_requests?state=merged&updated_after=${encodeURIComponent(since)}` +
-            `&per_page=1&page=1`,
+          `/merge_requests?state=${state}&updated_after=${
+            encodeURIComponent(since)
+          }` + `&per_page=1&page=1`,
         )
       }`,
       { headers: this.headers() },
     );
     if (!res.ok) {
       throw new Error(
-        `count merged MRs: ${res.status} ${await res.text()}`,
+        `count ${state} MRs: ${res.status} ${await res.text()}`,
       );
     }
     const total = res.headers.get("x-total");

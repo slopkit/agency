@@ -104,3 +104,55 @@ describe("operator-kit mirrors", () => {
     expect(layer).toContain('links."node_modules/@slopkit/runtime-client"');
   });
 });
+
+/**
+ * The description tool's input is declared twice — the Flue tool and the
+ * operator's OpenCode adapter — and nothing fails when they drift, so a field
+ * added to one silently vanishes on the other. `!155` shows what a missing
+ * write path costs; this keeps the two declarations answering the same
+ * arguments.
+ */
+function declaredArgs(source: string, marker: RegExp): string[] {
+  const start = marker.exec(source);
+  if (!start) throw new Error(`declaration not found: ${marker}`);
+  const args: string[] = [];
+  for (const line of source.slice(start.index + start[0].length).split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed === "})," || trimmed === "},") break;
+    const field = /^(\w+):/.exec(trimmed);
+    if (field?.[1]) args.push(field[1]);
+  }
+  return args.sort();
+}
+
+function toolBlock(source: string, name: string): string {
+  const at = source.indexOf(`name: "${name}"`);
+  if (at === -1) throw new Error(`tool ${name} not found`);
+  return source.slice(at);
+}
+
+describe("mr_update_description arguments", () => {
+  it("offers the same fields on the Flue tool and the operator adapter", () => {
+    const flue = readFileSync(
+      join(REPO_ROOT, "src", "tools", "gitlab-actions.ts"),
+      "utf8",
+    );
+    const opencode = readFileSync(
+      join(OPENCODE_DIR, "mr-update-description.ts"),
+      "utf8",
+    );
+    expect(
+      declaredArgs(toolBlock(flue, "mr_update_description"), /input: v\.object\(\{/),
+    ).toEqual(declaredArgs(opencode, /args: \{/));
+  });
+
+  it("declares mrIid on both, so a scheduled session can name its MR", () => {
+    const flue = readFileSync(
+      join(REPO_ROOT, "src", "tools", "gitlab-actions.ts"),
+      "utf8",
+    );
+    expect(
+      declaredArgs(toolBlock(flue, "mr_update_description"), /input: v\.object\(\{/),
+    ).toContain("mrIid");
+  });
+});

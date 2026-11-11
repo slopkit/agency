@@ -232,13 +232,18 @@ export function createUpdateDescriptionTool(ctx: ToolContext) {
     input: v.object({
       section: v.picklist(DESCRIPTION_SECTIONS),
       markdown: v.string(),
+      mrIid: v.optional(v.number()),
     }),
     durable: true,
     async run({ data, step }) {
       return {
         output: await updateDescription(
           ctx,
-          { section: data.section, markdown: data.markdown },
+          {
+            section: data.section,
+            markdown: data.markdown,
+            ...(data.mrIid !== undefined ? { mrIid: data.mrIid } : {}),
+          },
           step,
         ),
       };

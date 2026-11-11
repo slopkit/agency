@@ -11,11 +11,21 @@ export default tool({
     markdown: tool.schema
       .string()
       .describe("Markdown for this section; an empty string clears an execution block."),
+    mrIid: tool.schema
+      .number()
+      .optional()
+      .describe(
+        "A named MR, for a session with no MR context; omit for this session's MR.",
+      ),
   },
   async execute(args) {
     const out = await updateDescription(
       operatorContext(),
-      { section: args.section, markdown: args.markdown },
+      {
+        section: args.section,
+        markdown: args.markdown,
+        ...(args.mrIid !== undefined ? { mrIid: args.mrIid } : {}),
+      },
       noStep,
     );
     return jsonResult(out);

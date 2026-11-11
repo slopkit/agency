@@ -73,6 +73,18 @@ export type StallIssueOpts = {
    */
   mergedSince: number;
   /**
+   * MRs closed (neither opened nor merged) in this project since the recorded
+   * scan's `at`.
+   *
+   * The sibling of `mergedSince`, and it exists because closures are the far
+   * more common way a backlog shrinks: a person closing twenty-three MRs took
+   * the opened listing from fifteen to zero with nothing wrong at all, and a
+   * guard that subtracts merges alone read that as six MRs nobody could
+   * account for. A count that could not be read stays 0, which subtracts
+   * nothing and keeps the guard strict.
+   */
+  closedSince: number;
+  /**
    * MRs already merged that still carry a `status::*` label.
    *
    * Hygiene, not a stall: the work landed and nothing waits on it, but the
@@ -212,7 +224,7 @@ function bodyFor(
   return [
     `<!-- stalls:${digest.key} -->`,
     mergedWithStatusMarker(opts.mergedWithStatus),
-    `<!-- read:${opts.read} pages:${opts.pages} -->`,
+    `<!-- read:${opts.read} pages:${opts.pages} merged:${opts.mergedSince} closed:${opts.closedSince} -->`,
     `<!-- scanned:${opts.scanned} at:${opts.now} -->`,
     `Approved merge requests on \`${opts.projectPath}\` with no merge step.`,
     "",
@@ -226,6 +238,7 @@ function bodyFor(
       ]
       : []),
     "",
+    `Since the last scan: ${opts.mergedSince} merged, ${opts.closedSince} closed.`,
     "Read: approval label, `detailedMergeStatus`, conflicts, and the latest pipeline.",
     "This issue is maintained by the scheduled `stalled-merges` job: it gains a",
     "comment when something changes, and closes when a run finds nothing.",
@@ -288,7 +301,7 @@ export async function syncStallIssue(
     // count until stalls return. A drop is still caught — the number just
     // cannot recover on its own, and the cost of that is a tracker open too
     // long, never one closed too early.
-    const floor = last.scanned - opts.mergedSince;
+    const floor = last.scanned - opts.mergedSince - opts.closedSince;
     if (opts.scanned >= floor) {
       // A merged MR that kept a status label must not pin a tracker open past
       // the stalls it was opened for: the close path reads the stalls alone.
@@ -308,7 +321,7 @@ export async function syncStallIssue(
       action: "kept-open",
       issueIid: existing.iid,
       reason:
-        `kept open: scanned=${opts.scanned} < last-good ${last.scanned} - merged ${opts.mergedSince}; treat as read failure, not a fix`,
+        `kept open: scanned=${opts.scanned} < last-good ${last.scanned} - merged ${opts.mergedSince} - closed ${opts.closedSince}; treat as read failure, not a fix`,
     };
   }
 

@@ -37,14 +37,20 @@ import {
 } from "../src/integration/agent-work.ts";
 import {
   commitFromKitRole,
+  HUMAN_QUESTION_LABEL,
+  humanQuestionFinding,
   isKitAgentNote,
+  kitUsername,
   labelsIncludeAny,
   pickSplitChildMr,
   missingNamespaceMessage,
   pickNamespace,
   pollUntil,
+  PollFinding,
   type CommitLike,
+  type LabelEventLike,
   type NoteLike,
+  type QuestionFinding,
 } from "../src/integration/workflow-wait.ts";
 function agencySessionName(
   projectId: string,
@@ -570,23 +576,118 @@ async function waitForAgent(
   await recordRigSessionIfConfigured(projectId, mrIid, role, mrId);
 }
 
+/**
+ * What a merge-gating label wait found.
+ *
+ * `question` is set when the wait ended on `human::question`: the verdict it
+ * was waiting for cannot arrive while that label is on the MR, so the caller
+ * records the finding and stops that lane instead of polling out the deadline.
+ */
+type LabelWaitResult = {
+  labels: string[];
+  question?: QuestionFinding;
+  /**
+   * True when this run cannot judge the finding: agent images publish only
+   * from `main` (`RIG_PUBLISH_DRY_RUN` on MR pipelines), so an MR's suite
+   * drives the previously published planner prompt and an ask it no longer
+   * contains says nothing about this change.
+   */
+  previousImages?: boolean;
+};
+
+/**
+ * Whether a question is one this run can judge.
+ *
+ * The confirmation ask this change removes lives in the planner prompt, and an
+ * MR pipeline cannot carry it: images are published from `main` only. So a
+ * planner's question on an MR pipeline is a skip, while the same question on
+ * `main` — where the new prompt is deployed before the suite runs — is a
+ * failure. Any other role's question is a genuine block on either ref.
+ */
+function questionFromPreviousImages(question: QuestionFinding): boolean {
+  return question.asker === kitUsername("planner") &&
+    process.env.CI_PIPELINE_SOURCE === "merge_request_event";
+}
+
+/** The asker and time of an open question, or null when the read failed. */
+async function readLabelEvents(
+  projectId: number,
+  mrIid: number,
+): Promise<LabelEventLike[] | null> {
+  try {
+    return await apiJson<LabelEventLike[]>(
+      `/projects/${projectId}/merge_requests/${mrIid}/resource_label_events?per_page=100`,
+    );
+  } catch (error) {
+    // The finding survives a failed read: it names no asker rather than
+    // swallowing the label that makes the merge impossible.
+    const message = error instanceof Error ? error.message : String(error);
+    console.log(`  label events unreadable: ${message.slice(0, 160)}`);
+    return null;
+  }
+}
+
 async function waitForMrLabels(
   projectId: number,
   mrIid: number,
   wanted: readonly string[],
   label: string,
-): Promise<string[]> {
-  return waitFor(
-    label,
-    async () => {
-      const mr = await apiJson<ListedMr>(
-        `/projects/${projectId}/merge_requests/${mrIid}`,
-      );
-      return labelsIncludeAny(mr.labels, wanted) ? mr.labels : null;
-    },
-    AGENT_WAIT_MS,
-    { onTimeout: () => dumpRelayEvents(projectId) },
-  );
+): Promise<LabelWaitResult> {
+  let question: QuestionFinding | undefined;
+  try {
+    const labels = await waitFor(
+      label,
+      async () => {
+        const mr = await apiJson<ListedMr>(
+          `/projects/${projectId}/merge_requests/${mrIid}`,
+        );
+        if (labelsIncludeAny(mr.labels, wanted)) return mr.labels;
+        // `wanted` has not arrived, and the same read carries the one label
+        // that makes it unreachable — so this poll can answer it.
+        question = humanQuestionFinding(
+          mr.labels,
+          mr.labels.includes(HUMAN_QUESTION_LABEL)
+            ? await readLabelEvents(projectId, mrIid)
+            : null,
+        ) ?? undefined;
+        if (question) throw new PollFinding(question.message);
+        return null;
+      },
+      AGENT_WAIT_MS,
+      { onTimeout: () => dumpRelayEvents(projectId) },
+    );
+    return { labels };
+  } catch (error) {
+    if (!(error instanceof PollFinding) || !question) throw error;
+    console.log(`  ${label}: ${question.message}`);
+    await dumpRelayEvents(projectId);
+    return {
+      labels: [],
+      question,
+      ...(questionFromPreviousImages(question) ? { previousImages: true } : {}),
+    };
+  }
+}
+
+/**
+ * Record one gated stage's verdict, naming an open question rather than a
+ * label set when the wait ended on one. A question this run cannot judge is a
+ * skip — a reason, not a proof — and nothing behind it is attempted.
+ */
+function recordLabelWait(
+  name: string,
+  result: LabelWaitResult,
+  passed: boolean,
+): void {
+  if (result.question && result.previousImages) {
+    recordSkip(
+      name,
+      `agent images predate this MR: ${result.question.message}. ` +
+        "test-integration-main proves it after publish-agents",
+    );
+    return;
+  }
+  record(name, passed, result.question?.message ?? result.labels.join(","));
 }
 
 async function listOpenedMrs(projectId: number): Promise<ListedMr[]> {
@@ -1055,53 +1156,81 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       [STATUS.readyForReview],
       `developer ${STATUS.readyForReview} on !${taskMr.iid}`,
     );
-    record(
+    recordLabelWait(
       "kit-developer set status::ready-for-review",
-      afterDev.includes(STATUS.readyForReview),
-      afterDev.join(","),
+      afterDev,
+      afterDev.labels.includes(STATUS.readyForReview),
     );
     await recordRigSessionIfConfigured(projectId, taskMr.iid, "developer", taskMr.id);
 
-    console.log("\n[10] Waiting for kit-reviewer…");
-    const afterReview = await waitForMrLabels(
-      projectId,
-      taskMr.iid,
-      [STATUS.approved, STATUS.changesRequested],
-      `reviewer resolution on !${taskMr.iid}`,
-    );
-    record(
-      "kit-reviewer set approved or changes-requested",
-      labelsIncludeAny(afterReview, [STATUS.approved, STATUS.changesRequested]),
-      afterReview.join(","),
-    );
-    await recordRigSessionIfConfigured(projectId, taskMr.iid, "reviewer", taskMr.id);
-
-    if (afterReview.includes(STATUS.approved)) {
-      console.log("\n[11] Waiting for kit-tester…");
-      const afterTest = await waitForMrLabels(
+    if (afterDev.question) {
+      // A lane held at a human question does not move again on its own, so the
+      // stages behind it are reported as blocked, not polled to their deadlines.
+      recordSkip(
+        "kit-reviewer, kit-tester, and merge",
+        `not attempted: ${afterDev.question.message}`,
+      );
+    } else {
+      console.log("\n[10] Waiting for kit-reviewer…");
+      const afterReview = await waitForMrLabels(
         projectId,
         taskMr.iid,
-        [STATUS.deployApproved, STATUS.changesRequested],
-        `tester resolution on !${taskMr.iid}`,
+        [STATUS.approved, STATUS.changesRequested],
+        `reviewer resolution on !${taskMr.iid}`,
       );
-      record(
-        "kit-tester set deploy-approved or changes-requested",
-        labelsIncludeAny(afterTest, [
-          STATUS.deployApproved,
+      recordLabelWait(
+        "kit-reviewer set approved or changes-requested",
+        afterReview,
+        labelsIncludeAny(afterReview.labels, [
+          STATUS.approved,
           STATUS.changesRequested,
         ]),
-        afterTest.join(","),
       );
-      await recordRigSessionIfConfigured(projectId, taskMr.iid, "tester", taskMr.id);
-      if (afterTest.includes(STATUS.deployApproved)) {
-        await mergeStep(projectId, taskMr);
+      await recordRigSessionIfConfigured(
+        projectId,
+        taskMr.iid,
+        "reviewer",
+        taskMr.id,
+      );
+
+      if (afterReview.question) {
+        recordSkip(
+          "kit-tester and merge",
+          `not attempted: ${afterReview.question.message}`,
+        );
+      } else if (afterReview.labels.includes(STATUS.approved)) {
+        console.log("\n[11] Waiting for kit-tester…");
+        const afterTest = await waitForMrLabels(
+          projectId,
+          taskMr.iid,
+          [STATUS.deployApproved, STATUS.changesRequested],
+          `tester resolution on !${taskMr.iid}`,
+        );
+        recordLabelWait(
+          "kit-tester set deploy-approved or changes-requested",
+          afterTest,
+          labelsIncludeAny(afterTest.labels, [
+            STATUS.deployApproved,
+            STATUS.changesRequested,
+          ]),
+        );
+        await recordRigSessionIfConfigured(
+          projectId,
+          taskMr.iid,
+          "tester",
+          taskMr.id,
+        );
+        if (afterTest.question) {
+          recordSkip("merge", `not attempted: ${afterTest.question.message}`);
+        } else if (afterTest.labels.includes(STATUS.deployApproved)) {
+          await mergeStep(projectId, taskMr);
+        }
+      } else {
+        recordSkip(
+          "kit-tester",
+          `reviewer requested changes: ${afterReview.labels.join(",")}`,
+        );
       }
-    } else {
-      record(
-        "kit-tester skipped (reviewer requested changes)",
-        true,
-        afterReview.join(","),
-      );
     }
 
     console.log("\n[13] Local sync:push collect smoke…");

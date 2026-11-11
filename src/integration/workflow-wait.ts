@@ -103,6 +103,67 @@ export function labelsIncludeAny(
   return wanted.some((label) => set.has(label));
 }
 
+/** The label that makes a merge verdict impossible, not merely slow. */
+export const HUMAN_QUESTION_LABEL = "human::question";
+
+export type LabelEventLike = {
+  action?: string;
+  created_at?: string;
+  label?: { name?: string } | null;
+  user?: { username?: string } | null;
+};
+
+/**
+ * Why a wait for a merge verdict cannot finish, or null when nothing blocks it.
+ *
+ * The label comes from the MR read the wait already makes. The asker and the
+ * time come from the label events, which the caller fetches only when the
+ * label is present — an extra request on every poll of every gated stage would
+ * be its own defect.
+ *
+ * `events` is null when that read failed. The finding stands either way: the
+ * label is what makes the verdict unreachable, and the asker is only the
+ * context around it, so a failed read loses the detail and never the failure.
+ *
+ * The asker is carried separately as well as named in the message, because a
+ * caller may have to decide *whose* question it is: an agent image published
+ * before a prompt change can ask what the change removes.
+ */
+export type QuestionFinding = {
+  /** A failing check's detail: the label, the asker, and the time. */
+  message: string;
+  /** The username that applied the label, when the events named one. */
+  asker?: string;
+};
+
+export function humanQuestionFinding(
+  labels: readonly string[],
+  events: readonly LabelEventLike[] | null,
+): QuestionFinding | null {
+  if (!labels.includes(HUMAN_QUESTION_LABEL)) return null;
+  const added = events === null
+    ? undefined
+    : [...events].reverse().find((event) =>
+      event.action === "add" && event.label?.name === HUMAN_QUESTION_LABEL
+    );
+  if (!added) {
+    return {
+      message: `${HUMAN_QUESTION_LABEL} is open; the asker is unknown (${
+        events === null ? "label events unreadable" : "no add event recorded"
+      })`,
+    };
+  }
+  const asker = added.user?.username;
+  return {
+    message: `${HUMAN_QUESTION_LABEL} was applied by ${
+      asker ? `@${asker}` : "an unknown user"
+    } at ${
+      added.created_at ?? "an unknown time"
+    }; a merge verdict cannot land while it is open`,
+    ...(asker ? { asker } : {}),
+  };
+}
+
 export type PollUntilOpts = {
   timeoutMs: number;
   intervalMs: number;
@@ -123,6 +184,22 @@ export type PollUntilOpts = {
 };
 
 const DEFAULT_MAX_TRANSIENT_MS = 30 * 60 * 1000;
+
+/**
+ * A probe's answer the poll must not retry.
+ *
+ * Every other throw is a hiccup `pollUntil` retries until the deadline, because
+ * a GitLab 500 or a not-yet-visible resource is worth waiting out. A finding is
+ * the opposite: waiting cannot change it, and the caller must report it. It
+ * ends the poll on the read that saw it — no sleep, no deadline spent — so a
+ * guard cannot degrade into the timeout it was added to replace.
+ */
+export class PollFinding extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PollFinding";
+  }
+}
 
 export async function pollUntil<T>(
   probe: () => Promise<T | null | undefined>,
@@ -155,6 +232,9 @@ export async function pollUntil<T>(
       if (value != null) return value;
       lastError = undefined;
     } catch (error) {
+      // A finding is the poll's answer, not a hiccup: retrying would only
+      // spend the deadline on a question the caller has to report.
+      if (error instanceof PollFinding) throw error;
       lastError = error;
       if (opts.isTransient?.(error)) {
         outageStart ??= now();

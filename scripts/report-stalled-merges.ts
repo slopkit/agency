@@ -180,10 +180,42 @@ async function mergedSinceRead(
   log: (...args: unknown[]) => void,
 ): Promise<number> {
   try {
-    return await client.countMergeRequestsMergedSince(at) ?? 0;
+    const count = await client.countMergeRequestsMergedSince(at);
+    if (count === undefined) {
+      log("merged-since unreadable (host sent no x-total): treating as 0");
+      return 0;
+    }
+    return count;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     log(`merged-since unreadable (${message.slice(0, 160)}): treating as 0`);
+    return 0;
+  }
+}
+
+/**
+ * MRs closed since the last recorded scan, or 0 when that cannot be read.
+ *
+ * Closures explain a shrinking opened listing just as merges do, and they are
+ * the common case: a person clearing a backlog is not a failed read. Zero on
+ * failure, for the same reason as merges — the tracker stays open on a number
+ * it could not look at.
+ */
+async function closedSinceRead(
+  client: GitLabClient,
+  at: string,
+  log: (...args: unknown[]) => void,
+): Promise<number> {
+  try {
+    const count = await client.countMergeRequestsClosedSince(at);
+    if (count === undefined) {
+      log("closed-since unreadable (host sent no x-total): treating as 0");
+      return 0;
+    }
+    return count;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log(`closed-since unreadable (${message.slice(0, 160)}): treating as 0`);
     return 0;
   }
 }
@@ -288,6 +320,9 @@ export async function main({
   const mergedSince = lastScan
     ? await mergedSinceRead(client, lastScan.at, log)
     : 0;
+  const closedSince = lastScan
+    ? await closedSinceRead(client, lastScan.at, log)
+    : 0;
   const mergedEscaped = lastScan
     ? await mergedWithStatus(client, lastScan.at, log)
     : [];
@@ -299,7 +334,8 @@ export async function main({
     mr.labels.some((l) => WORK_LABELS.includes(l))
   );
   log(
-    `report-stalled-merges: read=${mrs.length} approved=${candidates.length} pages=${pages}`,
+    `report-stalled-merges: read=${mrs.length} approved=${candidates.length} pages=${pages}` +
+      ` merged-since=${mergedSince} closed-since=${closedSince}`,
   );
 
   const approved: ApprovedMr[] = [];
@@ -334,6 +370,7 @@ export async function main({
     read: mrs.length,
     pages,
     mergedSince,
+    closedSince,
     mergedWithStatus: mergedEscaped,
   }, stalled);
   log(

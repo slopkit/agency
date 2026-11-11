@@ -242,6 +242,7 @@ in
   # the gate is the `test-node` unit test "mirrors every file an adapter reaches
   # into the operator kit", which walks the real import graph.
   files.".opencode/kit/agent-ci/conversation-id.ts".source = ../../src/agent-ci/conversation-id.ts;
+  files.".opencode/kit/agents/identities.ts".source = ../../src/agents/identities.ts;
   files.".opencode/kit/errors.ts".source = ../../src/errors.ts;
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
   files.".opencode/kit/gitlab/env.ts".source = ../../src/gitlab/env.ts;
