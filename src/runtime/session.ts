@@ -19,6 +19,36 @@ export function agencySessionPrefix(projectId: string, mrIid: number): string {
   return `agency-${projectId}-${mrIid}-`;
 }
 
+/**
+ * A session name the runtime built, taken apart again.
+ *
+ * The console groups sessions by MR, so it reads the name this module writes.
+ * One parser beside the builders keeps the two directions of that shape in
+ * step: a name that `agencySessionName` can produce is one this understands,
+ * and a change to the shape cannot land in the writer alone.
+ *
+ * `"push"` is the direct default-branch slot, not an MR iid.
+ */
+export type AgencySessionRef = {
+  projectId: string;
+  mrIid: number | "push";
+  role: string;
+};
+
+const AGENCY_SESSION_NAME =
+  /^agency-(?<project>[^-]+)-(?<iid>\d+|push)-(?<role>[a-z]+)$/;
+
+/** `agency-<projectId>-<iid|push>-<role>`, or null for any other name. */
+export function parseAgencySessionName(name: string): AgencySessionRef | null {
+  const groups = AGENCY_SESSION_NAME.exec(name)?.groups;
+  if (!groups?.project || !groups.iid || !groups.role) return null;
+  return {
+    projectId: groups.project,
+    mrIid: groups.iid === "push" ? "push" : Number(groups.iid),
+    role: groups.role,
+  };
+}
+
 export function agencyStewardSessionName(date: string): string {
   return `agency-steward-${date}`;
 }

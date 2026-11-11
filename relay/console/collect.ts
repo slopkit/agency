@@ -8,12 +8,12 @@
 import type { GitLabMr } from "../../src/gitlab/client.ts";
 import type { LabelEvent } from "../../src/gitlab/mr-history.ts";
 import { countReviewTestRounds } from "../../src/gitlab/mr-history.ts";
+import { parseAgencySessionName } from "../../src/runtime/session.ts";
 import { HUMAN, parseMrStatus } from "../../src/gitlab/labels.ts";
 import { MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
 import {
   buildInbox,
   kindOf,
-  roleFromSessionName,
   wantsRounds,
   type ConsoleMr,
   type ConsoleSessionRef,
@@ -35,8 +35,6 @@ export type CollectDeps = {
   sessions(): Promise<RuntimeSessionRef[]>;
 };
 
-const SESSION_NAME = /^agency-(?<project>[^-]+)-(?<iid>\d+|push)-(?<role>[a-z]+)$/;
-
 export function indexSessions(
   sessions: RuntimeSessionRef[],
 ): Map<string, ConsoleSessionRef> {
@@ -44,13 +42,11 @@ export function indexSessions(
   for (const session of sessions) {
     const name = session.name;
     if (!name) continue;
-    const match = name.match(SESSION_NAME);
-    const iid = match?.groups?.iid;
-    const project = match?.groups?.project;
-    if (!iid || !project || iid === "push") continue;
-    out.set(`${project}-${iid}`, {
+    const ref = parseAgencySessionName(name);
+    if (!ref || ref.mrIid === "push") continue;
+    out.set(`${ref.projectId}-${ref.mrIid}`, {
       name,
-      role: roleFromSessionName(name) || "agent",
+      role: ref.role,
       status: session.status,
     });
   }
