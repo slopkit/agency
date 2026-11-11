@@ -165,7 +165,10 @@ describe("publish-agents against a stub rig", () => {
         cwd: dir,
         encoding: "utf8",
         env: {
-          PATH: `${join(dir, "bin")}:/usr/bin:/bin`,
+          // The stubs first, then the runner's own PATH: the agentix shell
+          // executor keeps bash and curl outside /usr/bin, and a hardcoded
+          // PATH made the spawn fail with an ENOENT the log could not explain.
+          PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`,
           CALL_LOG: log,
           // curl copies the stub in; the script downloads `rig` to ./rig itself.
           RIG_CLI_URL: `file://${join(dir, "fake-rig")}`,
@@ -183,7 +186,9 @@ describe("publish-agents against a stub rig", () => {
         // The script's own words, not a bare ENOENT: a stub that never ran is
         // a different bug from a script that ran and published nothing.
         throw new Error(
-          `the publish script made no calls\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
+          `the publish script made no calls (error=${
+            result.error?.message ?? "none"
+          })\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
         );
       }
       const calls = readFileSync(log, "utf8").trim().split("\n");
