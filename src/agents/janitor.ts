@@ -1,6 +1,7 @@
 "use agent";
 import { useSkill } from "@flue/runtime";
 import { identityForRole } from "@slopkit/agency/agents/identities";
+import { janitorSurveyBriefing } from "../runtime/daily-briefings.ts";
 import {
   agentInstructions,
   janitorInitialDataSchema,
@@ -30,10 +31,7 @@ function mrBlurb(): string {
 }
 
 function surveyBlurb(input: JanitorInitialData): string {
-  const focus = input.focus
-    ? ` A manual run pointed you at: ${input.focus}.`
-    : "";
-  return `You are Winston (janitor). Survey this project for code-quality problems and make it cheaper to change without changing behavior.${focus} Read the project's rules and run its own checks first, then sweep for duplicated logic, dead code, wrong abstractions, and readability traps. Use the \`refactoring\` skill for the smell catalog and safety protocol. Open at most one direct \`kit::refactor\` MR with the small tidyings (at most three moves or roughly 300 changed lines) and at most one planned \`kit::spec\` MR for structural work you do not implement. Prefer direct work. If nothing is worth shipping, say so in one note and stop. Never open an empty MR.`;
+  return `You are Winston (janitor). ${janitorSurveyBriefing(input.focus)}`;
 }
 
 export function Janitor(options?: { model?: string }) {

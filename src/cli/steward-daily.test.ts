@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildDailyPrompt, dispatchStewardDaily } from "./steward-daily.ts";
 import { stewardCreateEnv } from "../runtime/steward-env.ts";
+import { stewardDailyBriefing } from "../runtime/daily-briefings.ts";
 
 function fakeClient(existing: unknown, sessions: unknown[] = []) {
   const calls: string[] = [];
@@ -142,6 +143,12 @@ describe("dispatchStewardDaily", () => {
 });
 
 describe("buildDailyPrompt", () => {
+  it("carries the briefing's own text, not a paraphrase of it", () => {
+    expect(buildDailyPrompt("2026-10-03", { pipelineId: "77231" })).toContain(
+      stewardDailyBriefing(),
+    );
+  });
+
   it("names the pipeline and its scheduled time when the run is known", () => {
     const prompt = buildDailyPrompt("2026-10-03", {
       pipelineId: "77231",
@@ -161,8 +168,9 @@ describe("buildDailyPrompt", () => {
 
   it("names the pipeline without a schedule time when only the id is known", () => {
     const prompt = buildDailyPrompt("2026-10-03", { pipelineId: "9" });
-    expect(prompt).toContain("pipeline 9:");
-    expect(prompt).not.toContain("scheduled");
+    expect(prompt).toContain(
+      "This review belongs to pipeline 9: read that run's stalled-merges and cleanup jobs first.",
+    );
   });
 });
 

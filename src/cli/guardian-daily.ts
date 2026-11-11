@@ -10,15 +10,20 @@ import {
   dispatchDailySession,
   type DailySessionClient,
 } from "../runtime/daily-session.ts";
+import { guardianDailyBriefing } from "../runtime/daily-briefings.ts";
 
 const AGENT = "repo.slopkit.dev/agency-guardian:latest";
 
 export type GuardianRuntimeClient = DailySessionClient;
 
+/**
+ * The run's framing, then the same briefing the session's system brief carries.
+ * The framing says which run this is; the job text is not restated here.
+ */
 export function buildDailyPrompt(projectPath: string, date: string): string {
   return [
     `Daily guardian review for ${projectPath} on ${date}.`,
-    "First align the protector layout: move legacy root `protector.stack.nix`/`protector.expect.nix` into `.protector/` and run `protector sync` to regenerate `.protector/flake.nix`/`.protector/flake.lock`; if you changed the layout, that is the day's ONE `kit::protector` MR. Otherwise read `.protector/expect.nix`, rank its suppressed violations, open ONE draft kit::spec MR for the most impactful 1-5 (refactor-only), then merge it.",
+    guardianDailyBriefing(),
   ].join(" ");
 }
 

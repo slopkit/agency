@@ -1,0 +1,53 @@
+/**
+ * The daily job text of the roles that ship a daily dispatch: guardian,
+ * janitor, steward.
+ *
+ * Each role's job is written once here, and two consumers read it. The agent
+ * module joins it to its persona sentence for the session's system brief; the
+ * CLI joins it to the run's framing for the wake. Neither restates the job in
+ * its own words — a paraphrase on either side is how the two texts drifted
+ * apart before, with the wake describing a weaker job than the brief.
+ *
+ * A briefing is a pure function of the facts that change the job, and today
+ * only the janitor has one: the optional focus of a manual run. The date, the
+ * project path, and the pipeline belong to one run, so they stay with the
+ * dispatcher — two runs on different days carry identical job text.
+ *
+ * This module has no dependencies on purpose: the dispatcher must not reach a
+ * module that carries the Flue agent runtime, reads no clock, environment, or
+ * network, and is imported by relative path from both sides so the package's
+ * export map does not change.
+ */
+
+/** The guardian's daily job: align the protector layout, else rank and plan. */
+export function guardianDailyBriefing(): string {
+  return "First make sure this project is on the current protector layout: legacy root `protector.stack.nix` and `protector.expect.nix` move into `.protector/`, and `protector sync` regenerates `.protector/flake.nix`/`.protector/flake.lock`. If you migrate or regenerate anything, that is today's ONE `kit::protector` MR — open and merge it. Otherwise read this project's `.protector/expect.nix`, rank its suppressed violations by guessed consequence (security-relevant first), and open ONE draft `kit::spec` MR covering the most impactful 1-5, then merge it. Write that spec to `write-tech-spec`, and write the new MR's planning block with `mr_update_description` (`section: \"plan\"`) before merging. Fixes are refactors/code improvements only — never change user-visible behavior. Never silence a violation: the fix must delete the expect entry.";
+}
+
+/**
+ * The janitor's survey job, pointed at `focus` when a manual run was.
+ *
+ * The focus is operator text (`KIT_JANITOR_FOCUS`) entering a persistent
+ * system brief, so it is flattened to one line and quoted: a newline or a bare
+ * sentence would otherwise read as a second instruction rather than as the
+ * target of this run. A whitespace-only focus is no focus at all.
+ */
+export function janitorSurveyBriefing(focus?: string): string {
+  return `Survey this project for code-quality problems and make it cheaper to change without changing behavior.${focusClause(focus)} Read the project's rules and run its own checks first, then sweep for duplicated logic, dead code, wrong abstractions, and readability traps. Use the \`refactoring\` skill for the smell catalog and safety protocol. Open at most one direct \`kit::refactor\` MR with the small behavior-preserving tidyings (at most three moves or roughly 300 changed lines) and at most one planned \`kit::spec\` MR for structural work you do not implement. Prefer direct work. If nothing is worth shipping, say so in one note and stop. Never open an empty MR.`;
+}
+
+/** The steward's daily review job, whose evidence window and spec rule agree. */
+export function stewardDailyBriefing(): string {
+  return "Review the setup and recent work of every agency agent and research current agentic best practices. Read yesterday's wiki entry and gather evidence for the last 7 days plus open `kit::*` MRs, then open at most one draft `kit::spec` MR — only when that evidence supports the improvement, so an empty run opens none. Write that spec to `write-tech-spec`, and write the new MR's planning block with `mr_update_description` (`section: \"plan\"`) before leaving the run — pass the `mrIid` that `mr_open_draft` returned, because a scheduled session has no MR context. Never change MR status, never merge, never edit secrets values. Use `brave-search` to find sources and `research` to read them from primary sources and capture the findings. Finish with a daily wiki entry.";
+}
+
+/**
+ * The focus as one pointer clause, with its leading space, or `""` when the run
+ * was not pointed anywhere. Inner double quotes become single ones so the
+ * quoted target cannot be closed early and turned into a sentence.
+ */
+function focusClause(focus: string | undefined): string {
+  const target = (focus ?? "").replace(/\s+/g, " ").trim();
+  if (!target) return "";
+  return ` A manual run pointed you at: "${target.replaceAll('"', "'")}".`;
+}

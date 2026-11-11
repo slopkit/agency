@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDailyPrompt, dispatchGuardianDaily } from "./guardian-daily.ts";
+import { guardianDailyBriefing } from "../runtime/daily-briefings.ts";
 
 function fakeClient(existing: unknown, sessions: unknown[] = []) {
   const calls: string[] = [];
@@ -49,6 +50,20 @@ describe("buildDailyPrompt", () => {
     expect(prompt).toContain("protector.stack.nix");
     expect(prompt).toContain("protector.expect.nix");
     expect(prompt).toContain("protector sync");
+  });
+
+  it("carries the briefing's own text, not a paraphrase of it", () => {
+    // Compared to the value the system brief is built from: paraphrasing the
+    // job in the wake turns this red.
+    expect(buildDailyPrompt("slopkit/agency", "2026-10-04")).toContain(
+      guardianDailyBriefing(),
+    );
+  });
+
+  it("keeps the run framing the log needs", () => {
+    expect(buildDailyPrompt("slopkit/agency", "2026-10-04")).toContain(
+      "Daily guardian review for slopkit/agency on 2026-10-04.",
+    );
   });
 });
 

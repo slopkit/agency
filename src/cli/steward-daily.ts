@@ -10,6 +10,7 @@ import {
   dispatchDailySession,
   type DailySessionClient,
 } from "../runtime/daily-session.ts";
+import { stewardDailyBriefing } from "../runtime/daily-briefings.ts";
 
 const AGENT = "repo.slopkit.dev/agency-steward:latest";
 
@@ -37,9 +38,7 @@ function runSentence(run: DailyRun): string {
 export function buildDailyPrompt(date: string, run: DailyRun = {}): string {
   const parts = [`Daily steward review for ${date}.`];
   if (run.pipelineId) parts.push(runSentence(run));
-  parts.push(
-    "Read yesterday's wiki entry, gather evidence for the last 7 days plus open kit::* MRs, research best practices, and open at most one draft kit::spec MR if there is an evidence-backed improvement. Finish with a daily wiki entry.",
-  );
+  parts.push(stewardDailyBriefing());
   return parts.join(" ");
 }
 

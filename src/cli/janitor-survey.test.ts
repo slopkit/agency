@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildSurveyPrompt, dispatchJanitorSurvey, assertJanitorConfigured } from "./janitor-survey.ts";
+import { janitorSurveyBriefing } from "../runtime/daily-briefings.ts";
 
 function fakeClient(existing: unknown, sessions: unknown[] = []) {
   const calls: string[] = [];
@@ -54,9 +55,16 @@ describe("buildSurveyPrompt", () => {
     expect(prompt).toContain("stop");
   });
 
+  it("carries the briefing's own text, not a paraphrase of it", () => {
+    expect(buildSurveyPrompt("slopkit/agency", "2026-11-09")).toContain(
+      janitorSurveyBriefing(),
+    );
+  });
+
   it("carries an optional focus", () => {
-    expect(buildSurveyPrompt("slopkit/agency", "2026-11-09", "src/relay"))
-      .toContain("Focus this run on src/relay");
+    const prompt = buildSurveyPrompt("slopkit/agency", "2026-11-09", "src/relay");
+    expect(prompt).toContain('A manual run pointed you at: "src/relay".');
+    expect(prompt).toContain(janitorSurveyBriefing("src/relay"));
   });
 });
 
