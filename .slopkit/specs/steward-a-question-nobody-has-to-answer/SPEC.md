@@ -158,9 +158,10 @@ write its own planning block with the tool that owns it.
 ## Out of Scope
 
 - The exact-SHA equality in `scripts/wait-relay-ready.sh`, which makes an older pipeline's gate
-  unsatisfiable once a newer commit deploys. It is the other half of the 2347 s above
-  (`16964`, `16995`, `17056` end in `relay not ready … expected commit …`), it is already planned by
-  the `reconcile-identities-and-relay-gate` epic, and it is not re-filed here.
+  unsatisfiable once a newer commit deploys. It accounts for the other 1075 s above (`16964`,
+  `16995`, `17056` all end in `relay not ready … expected commit …`), the
+  `reconcile-identities-and-relay-gate` epic already plans the ancestor predicate, and it is not
+  re-filed here.
 - The planner's habit of promising an action on answer. It is the same prompt failure as the
   confirmation ask and is fixed by the same instruction change; a validator for "will do X on
   answer" is not worth writing.
@@ -175,15 +176,15 @@ write its own planning block with the tool that owns it.
 
 ## Further Notes
 
-- The four `main` reds are a useful shape to remember: two of the three that are not this item's
-  subject fail the *freshness* check, and the third fails because the suite waits on a human decision.
-  Neither is a broken agent, and both read as broken agents until the trace names the state.
-- Sources: GitLab REST API pagination (`x-total` for a count without reading records) and the
-  merge-request `state` values (`opened`, `closed`, `locked`, `merged`, `all`) —
+- Three of the four `main` reds fail the freshness check and the fourth fails because the suite
+  waited on a human decision. None of them is a broken agent. All four read as broken agents until
+  the trace names the state that made the run impossible.
+- Sources. GitLab REST pagination for a count without reading records (`x-total`) and the
+  merge-request `state` values (`opened`, `closed`, `locked`, `merged`, `all`):
   <https://docs.gitlab.com/api/rest/> and <https://docs.gitlab.com/api/merge_requests/>. A human
-  pause as a durable suspend-and-resume rather than a bounded poll — LangChain's interrupt contract
-  ("saves the graph state … and waits indefinitely until you resume execution") —
-  <https://docs.langchain.com/oss/python/langgraph/interrupts>. The approval-as-workflow-state
-  framing, and why the pause must not be a prompt instruction a model can skip or over-apply —
-  <https://pickaxe.co/post/human-in-the-loop-ai-agents> (secondary; the primary is the interrupt
-  contract above).
+  pause as a durable suspend and resume rather than a bounded poll: LangChain's interrupt contract,
+  "saves the graph state using its persistence layer and waits indefinitely until you resume
+  execution", <https://docs.langchain.com/oss/python/langgraph/interrupts>. That approvals belong in
+  the workflow rather than the prompt, because a model can skip or over-apply a prompt instruction:
+  <https://pickaxe.co/post/human-in-the-loop-ai-agents> (secondary; the interrupt contract above is
+  the primary).
