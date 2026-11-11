@@ -82,6 +82,25 @@ access-token bots, `kit-*` agent identities, and `kit-relay` are filtered out. A
 reached by MR labels and comments, not by issue mentions, because the relay maps issue events to sync
 only.
 
+### A cleared backlog closes the tracker
+
+A run that finds nothing closes the issue, but only when it read at least as much as the run before
+it did. The floor is the last recorded `scanned` count minus the MRs that left the open listing
+since that scan, and MRs leave by closing as often as by merging. A person closing twenty-three MRs
+took a listing from fifteen to zero with nothing wrong at all; a guard that subtracted merges alone
+read the remainder as MRs nobody could account for and kept the issue open.
+
+Closures are counted for the project since the recorded scan as `x-total(all)` minus
+`x-total(opened)`, `x-total(merged)`, and `x-total(locked)`: four one-row reads, once a night.
+`state=closed` is deliberately not used: whether a host also counts merged MRs in that state is the
+host's business, and subtracting it beside the merged count would subtract a merge twice, in the
+direction that lets a failed read look like a cleared backlog. A negative result is clamped to zero.
+
+Both numbers appear in the trace (`merged-since=… closed-since=…`), in the description marker
+(`<!-- read:15 pages:1 merged:2 closed:23 -->`), and in one sentence of the description: `Since the
+last scan: 2 merged, 23 closed.` A count that cannot be read is treated as 0, which subtracts
+nothing: the issue stays open on a number the job could not look at, exactly as it does for merges.
+
 ### What counts as a stall
 
 A merge request is stalled when it carries an approval label, carries a work label, and one of these
