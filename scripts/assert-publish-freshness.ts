@@ -16,6 +16,9 @@
  * Verdicts per tag:
  *
  * - `moved` — `last-modified` is inside this run's window
+ * - `already-published` — an immutable tag (`--immutable-tag`, the commit tag)
+ *   that the registry answers for: it names this commit, so an older timestamp
+ *   is the same artifact and a retried job must not red on it
  * - `stale` — the tag is older than the run start beyond the skew tolerance
  * - `absent` — the registry answers `404` for the tag
  * - `unreadable` — another status, no `last-modified`, an unparseable one, or
@@ -41,7 +44,7 @@ const DEFAULT_SKEW_S = 300;
 const PROBE_TIMEOUT_MS = 15_000;
 
 export const USAGE =
-  "usage: assert-publish-freshness.ts --started ISO [--host H] [--tag T]... [--role R]... [--skew-s S]";
+  "usage: assert-publish-freshness.ts --started ISO [--host H] [--tag T]... [--immutable-tag T]... [--role R]... [--skew-s S]";
 
 /** One answer: what the registry said about a tag, or the error the read threw. */
 export type ReadAnswer =
@@ -49,7 +52,12 @@ export type ReadAnswer =
   | { error: string };
 
 /** What the answer means for this run. The check asks this, not the status. */
-export type TagVerdict = "moved" | "stale" | "absent" | "unreadable";
+export type TagVerdict =
+  | "moved"
+  | "already-published"
+  | "stale"
+  | "absent"
+  | "unreadable";
 
 export type TagReading = {
   role: string;
@@ -64,6 +72,8 @@ export type Options = {
   host: string;
   roles: string[];
   tags: string[];
+  /** Tags that name a commit: their presence is the proof, not their age. */
+  immutableTags: string[];
   started: Date;
   skewS: number;
 };
@@ -90,6 +100,7 @@ export function classifyTagAnswer(
   answer: ReadAnswer,
   startedMs: number,
   skewMs: number,
+  immutable = false,
 ): { verdict: TagVerdict; detail: string } {
   if ("error" in answer) {
     return { verdict: "unreadable", detail: `read failed: ${answer.error}` };
@@ -116,6 +127,17 @@ export function classifyTagAnswer(
     return {
       verdict: "unreadable",
       detail: `last-modified ${JSON.stringify(raw)} is not a date`,
+    };
+  }
+  if (immutable) {
+    // The commit tag names the commit, so the registry holding it is the whole
+    // fact: a second run on the same commit finds the artifact it wrote. Its
+    // absence is still a red, and a missing or unreadable timestamp still is.
+    return {
+      verdict: "already-published",
+      detail: `last-modified ${
+        new Date(written).toISOString()
+      } — the tag names this commit, so it is the artifact this run would write`,
     };
   }
   if (written < startedMs - skewMs) {
@@ -179,6 +201,8 @@ export type FreshnessOptions = {
   host: string;
   roles: string[];
   tags: string[];
+  /** Tags that name a commit; see `classifyTagAnswer`. */
+  immutableTags?: string[];
   started: Date;
   skewS?: number;
   fetchImpl: FetchImpl;
@@ -210,19 +234,27 @@ export async function checkPublishFreshness(
   for (const role of opts.roles) {
     for (const tag of opts.tags) {
       const answer = await readTag(opts.fetchImpl, opts.host, role, tag);
-      const { verdict, detail } = classifyTagAnswer(answer, startedMs, skewMs);
+      const { verdict, detail } = classifyTagAnswer(
+        answer,
+        startedMs,
+        skewMs,
+        (opts.immutableTags ?? []).includes(tag),
+      );
       const reading: TagReading = { role, tag, answer, verdict, detail };
       readings.push(reading);
       log(probeLine(reading));
     }
   }
 
-  const failures = readings.filter((r) => r.verdict !== "moved");
+  const failures = readings.filter(
+    (r) => r.verdict !== "moved" && r.verdict !== "already-published",
+  );
   for (const failure of failures) logError(failureLine(failure));
+  const satisfied = readings.length - failures.length;
   log(
-    `publish freshness: ${readings.length - failures.length}/${
-      readings.length
-    } tag(s) moved since ${new Date(startedMs).toISOString()}`,
+    `publish freshness: ${satisfied}/${readings.length} tag(s) satisfied since ${
+      new Date(startedMs).toISOString()
+    }`,
   );
   return { readings, failures };
 }
@@ -232,6 +264,7 @@ export function parseArgs(argv: string[]): Options | { error: string } {
   let started: Date | null = null;
   let skewS = DEFAULT_SKEW_S;
   const tags: string[] = [];
+  const immutableTags: string[] = [];
   const roles: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -262,6 +295,10 @@ export function parseArgs(argv: string[]): Options | { error: string } {
       const v = value();
       if (!v) return { error: "--tag needs a tag" };
       tags.push(v);
+    } else if (flag === "--immutable-tag") {
+      const v = value();
+      if (!v) return { error: "--immutable-tag needs a tag" };
+      immutableTags.push(v);
     } else if (flag === "--role") {
       const v = value();
       if (!v) return { error: "--role needs a role name" };
@@ -275,6 +312,7 @@ export function parseArgs(argv: string[]): Options | { error: string } {
     host,
     roles: roles.length > 0 ? roles : workspaceRoles(),
     tags: tags.length > 0 ? tags : ["latest"],
+    immutableTags,
     started,
     skewS,
   };

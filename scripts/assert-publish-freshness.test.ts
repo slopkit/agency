@@ -56,6 +56,27 @@ describe("classifyTagAnswer", () => {
       .toBe("stale");
   });
 
+  it("accepts the commit tag an older run wrote, because the tag names the commit", () => {
+    const out = classifyTagAnswer(
+      { status: 200, lastModified: "Sun, 08 Nov 2026 07:49:54 GMT" },
+      START_MS,
+      SKEW_MS,
+      true,
+    );
+    expect(out.verdict).toBe("already-published");
+    expect(out.detail).toContain("names this commit");
+  });
+
+  it("still reds an absent or unreadable commit tag", () => {
+    expect(
+      classifyTagAnswer({ status: 404, lastModified: null }, START_MS, SKEW_MS, true)
+        .verdict,
+    ).toBe("absent");
+    expect(
+      classifyTagAnswer({ error: "ECONNRESET" }, START_MS, SKEW_MS, true).verdict,
+    ).toBe("unreadable");
+  });
+
   it("reads a 404 as absent", () => {
     const out = classifyTagAnswer({ status: 404, lastModified: null }, START_MS, SKEW_MS);
     expect(out.verdict).toBe("absent");
@@ -139,6 +160,38 @@ describe("checkPublishFreshness", () => {
     expect(errors[1]).toBe("ERROR: ABSENT operator@latest the registry has no such tag");
   });
 
+  it("counts an already-published commit tag as satisfied", async () => {
+    const errors: string[] = [];
+    const fetchImpl = async (input: string | URL | Request) =>
+      String(input).endsWith("@1a2b3c4")
+        ? head(200, "Sun, 08 Nov 2026 07:49:54 GMT")
+        : head(200, "Wed, 11 Nov 2026 16:20:00 GMT");
+    const out = await checkPublishFreshness({
+      host: "repo.slopkit.dev",
+      roles: ["developer"],
+      tags: ["latest", "1a2b3c4"],
+      immutableTags: ["1a2b3c4"],
+      started: START,
+      fetchImpl,
+      log: () => {},
+      logError: (line) => errors.push(line),
+    });
+    expect(out.failures).toHaveLength(0);
+    expect(errors).toHaveLength(0);
+    // The same answer without the immutable tag is the retry red the review
+    // asked to remove.
+    const plain = await checkPublishFreshness({
+      host: "repo.slopkit.dev",
+      roles: ["developer"],
+      tags: ["1a2b3c4"],
+      started: START,
+      fetchImpl,
+      log: () => {},
+      logError: () => {},
+    });
+    expect(plain.failures.map((f) => f.verdict)).toEqual(["stale"]);
+  });
+
   it("keeps probing after a read throws, so one log names every bad tag", async () => {
     const errors: string[] = [];
     const fetchImpl = async (input: string | URL | Request) => {
@@ -183,13 +236,14 @@ describe("the command", () => {
     if ("error" in parsed) throw new Error(parsed.error);
     expect(parsed.host).toBe("repo.slopkit.dev");
     expect(parsed.tags).toEqual(["latest"]);
+    expect(parsed.immutableTags).toEqual([]);
     expect(parsed.skewS).toBe(300);
     // Ten today, operator included: the list the pinned check was one short of.
     expect(parsed.roles).toEqual(workspaceRoles());
     expect(parsed.roles).toContain("operator");
   });
 
-  it("accepts both tags and an explicit role list", () => {
+  it("accepts both tags, the commit tag, and an explicit role list", () => {
     const parsed = parseArgs([
       "--started",
       "2026-11-11T16:00:00Z",
@@ -199,12 +253,15 @@ describe("the command", () => {
       "latest",
       "--tag",
       "1a2b3c4",
+      "--immutable-tag",
+      "1a2b3c4",
       "--role",
       "operator",
     ]);
     if ("error" in parsed) throw new Error(parsed.error);
     expect(parsed.host).toBe("registry.example");
     expect(parsed.tags).toEqual(["latest", "1a2b3c4"]);
+    expect(parsed.immutableTags).toEqual(["1a2b3c4"]);
     expect(parsed.roles).toEqual(["operator"]);
   });
 

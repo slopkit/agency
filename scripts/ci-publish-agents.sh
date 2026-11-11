@@ -85,17 +85,69 @@ echo "publish ${#ROLES[@]} roles by name: ${ROLES[*]}"
 #
 # One role's failure does not stop the rest: the loop collects failures and the
 # job ends red naming every role it could not publish.
+#
+# The heavy half of the developer, reviewer, operator and tester images is the
+# chromium → agent-browser chain, and it is already published as layer images of
+# its own. A named publish of an agent publishes every layer that agent composes,
+# and the CLI skips one whose store path the registry already holds, saying so:
+#
+#   rig: layer agent-browser: unchanged (/nix/store/…)
+#
+# That line is the reuse, so it is read back for every browser layer of every
+# role: a layer that was written again is a closure fetch and an upload this job
+# must show by name rather than hide in its wall clock. There is deliberately no
+# `rig pull` step: `rig pull` realizes a layer image into rig's own data store
+# and `rig layer add` declares a flake input, while these layers come from the
+# kit flake — neither feeds this build.
+BROWSER_LAYERS=(agent-browser chromium)
+REUSED_LAYERS=0
+NOT_REUSED_LAYERS=()
+
+# One publish, with its output kept: the reuse lines are only in rig's stderr.
+publish_ref() { # ref out
+  ./rig publish "$1" --system "$SYSTEM" 2>&1 | tee "$2"
+}
+
+# The store path the CLI reported for an unchanged layer, or nothing.
+unchanged_store_path() { # layer out
+  sed -nE "s/^rig: layer $1: unchanged \(([^)]*)\).*/\1/p" "$2" | head -n 1
+}
+
+# Say which browser layers this publish reused, and which it wrote again.
+report_layer_reuse() { # role out
+  local role="$1" out="$2" layer path
+  for layer in "${BROWSER_LAYERS[@]}"; do
+    if path="$(unchanged_store_path "$layer" "$out")" && [[ -n "$path" ]]; then
+      echo "reused layer ${layer} for ${role} (${path})"
+      REUSED_LAYERS=$((REUSED_LAYERS + 1))
+    elif grep -q "^rig: layer ${layer}:" "$out"; then
+      echo "WARNING: layer ${layer} was not reused for ${role}: this publish wrote a new copy"
+      NOT_REUSED_LAYERS+=("${role}:${layer}")
+    fi
+  done
+}
+
+free_space() {
+  df -h . | awk 'NR==2 { print $4 }'
+}
+
+echo "disk free before publish: $(free_space)"
 FAILED=()
 for role in "${ROLES[@]}"; do
   for tag in latest "$TAG"; do
     ref="$HOST/agents/agency-${role}@${tag}"
+    out="$(mktemp)"
     echo "publish ${ref}"
-    if ! ./rig publish "$ref" --system "$SYSTEM"; then
+    if publish_ref "$ref" "$out"; then
+      report_layer_reuse "$role" "$out"
+    else
       echo "ERROR: publish failed for ${ref}"
       FAILED+=("$role")
     fi
+    rm -f "$out"
   done
 done
+echo "disk free after publish: $(free_space)"
 
 # Read the tags back even when a publish failed: the freshness check names the
 # role whose tag is still old, and the publish failure names the role whose call
@@ -114,17 +166,30 @@ ROLE_ARGS=()
 for role in "${ROLES[@]}"; do
   ROLE_ARGS+=(--role "$role")
 done
+# The commit tag is immutable: on a retry of the same commit the registry holds
+# the artifact the first attempt wrote, and its older timestamp is the same
+# image, not a stale one. Only a genuine commit tag gets that reading — a
+# RIG_TAG override is a moving tag like `latest`.
+TAG_ARGS=(--tag latest --tag "$TAG")
+if [[ -n "${CI_COMMIT_SHORT_SHA:-}" && "$TAG" == "$CI_COMMIT_SHORT_SHA" ]]; then
+  TAG_ARGS+=(--immutable-tag "$TAG")
+fi
 READ_BACK=0
 "$NODE" --experimental-strip-types scripts/assert-publish-freshness.ts \
-  --host "$HOST" --started "$STARTED" \
-  --tag latest --tag "$TAG" "${ROLE_ARGS[@]}" || READ_BACK=$?
+  --host "$HOST" --started "$STARTED" "${TAG_ARGS[@]}" "${ROLE_ARGS[@]}" || READ_BACK=$?
 
 if [[ ${#FAILED[@]} -gt 0 ]]; then
   # Sorted and de-duplicated: a role whose both calls failed is named once.
   failed_roles="$(printf '%s\n' "${FAILED[@]}" | sort -u | tr '\n' ' ')"
   echo "ERROR: publish failed for roles: ${failed_roles% }"
 fi
-echo "publish-agents summary: roles=${#ROLES[@]} failed_calls=${#FAILED[@]} freshness=$([[ $READ_BACK -eq 0 ]] && echo ok || echo red)"
+if [[ ${#NOT_REUSED_LAYERS[@]} -gt 0 ]]; then
+  # Sorted and de-duplicated: a role published twice for both tags names its
+  # layer once.
+  not_reused="$(printf '%s\n' "${NOT_REUSED_LAYERS[@]}" | sort -u | tr '\n' ' ')"
+  echo "WARNING: browser layer(s) not reused: ${not_reused% }"
+fi
+echo "publish-agents summary: roles=${#ROLES[@]} failed_calls=${#FAILED[@]} layers_reused=${REUSED_LAYERS} layers_not_reused=${#NOT_REUSED_LAYERS[@]} freshness=$([[ $READ_BACK -eq 0 ]] && echo ok || echo red)"
 if [[ ${#FAILED[@]} -gt 0 || $READ_BACK -ne 0 ]]; then
   exit 1
 fi

@@ -19,7 +19,9 @@
  * the turn in flight; `idle`, a missing session, and a failed read are each
  * unconfirmed. An answer about the request itself (`401`, `403`, `404`) is a
  * rejection: no read is made, because a read cannot turn a rejection into an
- * acceptance.
+ * acceptance. An error that carries no status at all — a dead socket, a
+ * `TypeError` — is neither: nothing said no, so it takes the read path too and
+ * its line says the call got no answer rather than that it was refused.
  */
 import {
   dispatchErrorStatus,
@@ -251,9 +253,11 @@ async function verifyAfterFailure(
 ): Promise<DailySessionResult> {
   const { action } = failed;
   const status = dispatchErrorStatus(failed.error);
-  if (!isRetryableDispatchError(failed.error)) {
-    // Ask about the credential and the request again and the same answer comes
-    // back; a read would only report a rejection as a timeout.
+  // An answer about the request itself (`401`, `403`, `404`) cannot become an
+  // acceptance, so asking again is noise. A *no-answer* — a dead socket, a
+  // TypeError — is not a refusal: nothing said no, and a read can settle what
+  // the call left unknown, so it takes the read path.
+  if (!isRetryableDispatchError(failed.error) && status !== null) {
     throw rejected(
       opts,
       action,
@@ -262,7 +266,11 @@ async function verifyAfterFailure(
     );
   }
 
-  const answered = `the call answered ${status}`;
+  const answered = status === null
+    ? `the call got no answer (${
+      failed.error instanceof Error ? failed.error.message : String(failed.error)
+    })`
+    : `the call answered ${status}`;
   let session: DailySessionRef | null;
   try {
     session = await run("getByName", () => opts.client.getByName(opts.name));

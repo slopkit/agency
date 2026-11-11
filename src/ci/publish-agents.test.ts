@@ -61,7 +61,21 @@ describe("publish-agents layout", () => {
     expect(sh).not.toContain("agency-tester@");
     expect(sh).toContain('for tag in latest "$TAG"; do');
     expect(sh).toContain('ref="$HOST/agents/agency-${role}@${tag}"');
-    expect(sh).toContain('./rig publish "$ref" --system "$SYSTEM"');
+    expect(sh).toContain('./rig publish "$1" --system "$SYSTEM"');
+  });
+
+  it("reads the CLI's own verdict on the browser layers back", () => {
+    // The reuse of a published layer is the CLI's `unchanged` line; the script
+    // must parse it and name the layer and the role it covered, so a closure
+    // fetch cannot hide in the job's wall clock.
+    expect(sh).toContain("BROWSER_LAYERS=(agent-browser chromium)");
+    expect(sh).toContain("rig: layer $1: unchanged");
+    expect(sh).toContain("reused layer ${layer} for ${role}");
+    expect(sh).toContain("was not reused for ${role}");
+    // No pull step to go stale: the reuse is the CLI skipping an unchanged
+    // layer, not a download into a store this build does not read.
+    expect(sh).not.toMatch(/^\s*\.\/rig pull/m);
+    expect(sh).not.toMatch(/^\s*\.\/rig layer add/m);
   });
 
   it("collects publish failures instead of exiting on the first", () => {
@@ -121,99 +135,161 @@ describe("publish-agents CI rules", () => {
 });
 
 /**
- * The layout check the defect needed: run the publish script against a stub
- * `rig` and a stub `node`, and read which refs it actually wrote. A static
- * assertion cannot see a role being skipped, and the check that blessed the
- * nine-role list is what this replaces.
+ * The stub `rig`. `publish` prints what the real CLI prints for the layers it
+ * composes: `rig: layer <name>: unchanged (<storePath>)` for one the registry
+ * already holds, and only `rig: layer <name>: evaluating` for one it writes
+ * again. `LAYER_AGENT_BROWSER` / `LAYER_CHROMIUM` set the suffix of those lines.
  */
+const STUB_RIG = `#!/usr/bin/env bash
+echo "$*" >> "$CALL_LOG"
+if [[ "$1" == "publish" ]]; then
+  role="\${2#*/agents/agency-}"
+  role="\${role%@*}"
+  case "$role" in
+    developer|operator|reviewer|tester)
+      echo "rig: layer agent-browser: \${LAYER_AGENT_BROWSER:-unchanged (/nix/store/aaa-agent-browser)}" >&2
+      echo "rig: layer chromium: \${LAYER_CHROMIUM:-unchanged (/nix/store/ccc-chromium)}" >&2
+      ;;
+    *)
+      echo "rig: layer agency: unchanged (/nix/store/bbb-agency)" >&2
+      ;;
+  esac
+fi
+exit 0
+`;
+
+type ScriptRun = {
+  calls: string[];
+  stdout: string;
+  stderr: string;
+  status: number | null;
+};
+
+/**
+ * Run the publish script in a temp workspace against the stub `rig` and a stub
+ * `node`, and read the refs it actually wrote. A static assertion cannot see a
+ * role being skipped, and the check that blessed the nine-role list is what
+ * this replaces.
+ */
+function runPublishScript(env: Record<string, string> = {}): ScriptRun {
+  const dir = mkdtempSync(join(tmpdir(), "publish-agents-"));
+  try {
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    mkdirSync(join(dir, "bin"), { recursive: true });
+    cpSync(
+      "scripts/ci-publish-agents.sh",
+      join(dir, "scripts/ci-publish-agents.sh"),
+    );
+    cpSync(
+      "scripts/assert-publish-freshness.ts",
+      join(dir, "scripts/assert-publish-freshness.ts"),
+    );
+    // The publish loop's input, and this check's: the real tree.
+    cpSync("agents", join(dir, "agents"), { recursive: true });
+
+    const log = join(dir, "calls.log");
+    const stub = (name: string, body: string) => {
+      writeFileSync(join(dir, "bin", name), `#!/usr/bin/env bash\n${body}\n`);
+      chmodSync(join(dir, "bin", name), 0o755);
+    };
+    stub("node", 'echo "node $*" >> "$CALL_LOG"');
+    // `nix build … nixpkgs#nodejs_26` must resolve to the stub node, so the
+    // read-back runs here instead of being skipped: the script appends
+    // `/bin/node` to what nix prints.
+    stub("nix", `echo '${dir}'`);
+    // Not named `rig`: the script downloads it to ./rig in this same directory,
+    // and curl truncating its own source is a race.
+    writeFileSync(join(dir, "fake-rig"), STUB_RIG);
+    chmodSync(join(dir, "fake-rig"), 0o755);
+
+    const result = spawnSync("bash", ["scripts/ci-publish-agents.sh"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        // The stubs first, then the runner's own PATH: the agentix shell
+        // executor keeps bash and curl outside /usr/bin, and a hardcoded PATH
+        // made the spawn fail with an ENOENT the log could not explain.
+        PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`,
+        CALL_LOG: log,
+        // curl copies the stub in; the script downloads `rig` to ./rig itself.
+        RIG_CLI_URL: `file://${join(dir, "fake-rig")}`,
+        RIG_IMAGE_HOST: "repo.test",
+        RIG_TAG: "1a2b3c4",
+        CI_COMMIT_REF_NAME: "main",
+        CI_COMMIT_SHA: "1a2b3c4",
+        CI_PIPELINE_CREATED_AT: "2026-11-11T16:00:00Z",
+        AWS_ACCESS_KEY_ID: "test",
+        AWS_SECRET_ACCESS_KEY: "test",
+        ...env,
+      },
+    });
+    if (!existsSync(log)) {
+      // The script's own words, not a bare ENOENT: a stub that never ran is a
+      // different bug from a script that ran and published nothing.
+      throw new Error(
+        `the publish script made no calls (error=${
+          result.error?.message ?? "none"
+        })\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
+      );
+    }
+    return {
+      calls: readFileSync(log, "utf8").trim().split("\n"),
+      stdout: result.stdout ?? "",
+      stderr: result.stderr ?? "",
+      status: result.status,
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 describe("publish-agents against a stub rig", () => {
   it("publishes both tags of every agents/ directory and reads them back", () => {
-    const dir = mkdtempSync(join(tmpdir(), "publish-agents-"));
-    try {
-      mkdirSync(join(dir, "scripts"), { recursive: true });
-      mkdirSync(join(dir, "bin"), { recursive: true });
-      cpSync(
-        "scripts/ci-publish-agents.sh",
-        join(dir, "scripts/ci-publish-agents.sh"),
-      );
-      cpSync(
-        "scripts/assert-publish-freshness.ts",
-        join(dir, "scripts/assert-publish-freshness.ts"),
-      );
-      // The publish loop's input, and this check's: the real tree.
-      cpSync("agents", join(dir, "agents"), { recursive: true });
+    const { calls, stdout, status } = runPublishScript();
+    const published = calls.filter((c) => c.startsWith("publish "));
+    const expected = ROLE_DIRS.flatMap((role) => [
+      `publish repo.test/agents/agency-${role}@latest --system x86_64-linux`,
+      `publish repo.test/agents/agency-${role}@1a2b3c4 --system x86_64-linux`,
+    ]);
+    expect(published.sort()).toEqual(expected.sort());
+    expect(published.join("\n")).not.toContain("--all");
 
-      const log = join(dir, "calls.log");
-      const stub = (name: string, body: string) => {
-        writeFileSync(join(dir, "bin", name), `#!/usr/bin/env bash\n${body}\n`);
-        chmodSync(join(dir, "bin", name), 0o755);
-      };
-      stub("node", 'echo "node $*" >> "$CALL_LOG"');
-      // `nix build … nixpkgs#nodejs_26` must resolve to the stub node, so the
-      // read-back runs here instead of being skipped: the script appends
-      // `/bin/node` to what nix prints.
-      stub("nix", `echo '${dir}'`);
-      // Not named `rig`: the script downloads it to ./rig in this same
-      // directory, and curl truncating its own source is a race.
-      writeFileSync(
-        join(dir, "fake-rig"),
-        `#!/usr/bin/env bash\necho "$*" >> "$CALL_LOG"\nexit 0\n`,
-      );
-      chmodSync(join(dir, "fake-rig"), 0o755);
+    // The read-back names every role it just published, both tags, and the
+    // run's own start.
+    const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
+    expect(readBack).toBeDefined();
+    expect(readBack).toContain("--started 2026-11-11T16:00:00Z");
+    expect(readBack).toContain("--tag latest --tag 1a2b3c4");
+    for (const role of ROLE_DIRS) expect(readBack).toContain(`--role ${role}`);
 
-      const result = spawnSync("bash", ["scripts/ci-publish-agents.sh"], {
-        cwd: dir,
-        encoding: "utf8",
-        env: {
-          // The stubs first, then the runner's own PATH: the agentix shell
-          // executor keeps bash and curl outside /usr/bin, and a hardcoded
-          // PATH made the spawn fail with an ENOENT the log could not explain.
-          PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`,
-          CALL_LOG: log,
-          // curl copies the stub in; the script downloads `rig` to ./rig itself.
-          RIG_CLI_URL: `file://${join(dir, "fake-rig")}`,
-          RIG_IMAGE_HOST: "repo.test",
-          RIG_TAG: "1a2b3c4",
-          CI_COMMIT_REF_NAME: "main",
-          CI_COMMIT_SHA: "1a2b3c4",
-          CI_PIPELINE_CREATED_AT: "2026-11-11T16:00:00Z",
-          AWS_ACCESS_KEY_ID: "test",
-          AWS_SECRET_ACCESS_KEY: "test",
-        },
-      });
+    expect(status).toBe(0);
+    expect(stdout).toContain(
+      `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 layers_reused=16 layers_not_reused=0 freshness=ok`,
+    );
+  });
 
-      if (!existsSync(log)) {
-        // The script's own words, not a bare ENOENT: a stub that never ran is
-        // a different bug from a script that ran and published nothing.
-        throw new Error(
-          `the publish script made no calls (error=${
-            result.error?.message ?? "none"
-          })\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
-        );
-      }
-      const calls = readFileSync(log, "utf8").trim().split("\n");
-      const published = calls.filter((c) => c.startsWith("publish "));
-      const expected = ROLE_DIRS.flatMap((role) => [
-        `publish repo.test/agents/agency-${role}@latest --system x86_64-linux`,
-        `publish repo.test/agents/agency-${role}@1a2b3c4 --system x86_64-linux`,
-      ]);
-      expect(published.sort()).toEqual(expected.sort());
-      expect(published.join("\n")).not.toContain("--all");
+  it("names the browser layer and the role when a publish wrote it again", () => {
+    // What a changed `chromium` layer looks like: the CLI prints the evaluating
+    // line and never the unchanged one.
+    const { stdout, status } = runPublishScript({ LAYER_CHROMIUM: "evaluating" });
+    expect(stdout).toContain(
+      "WARNING: layer chromium was not reused for developer: this publish wrote a new copy",
+    );
+    expect(stdout).toContain(
+      "WARNING: browser layer(s) not reused: developer:chromium operator:chromium reviewer:chromium tester:chromium",
+    );
+    // `agent-browser` was still reused: the warning is per layer, not per run.
+    expect(stdout).toContain(
+      "reused layer agent-browser for developer (/nix/store/aaa-agent-browser)",
+    );
+    expect(stdout).toContain("layers_reused=8 layers_not_reused=8");
+    expect(status).toBe(0);
+  });
 
-      // The read-back names every role it just published, both tags, and the
-      // run's own start.
-      const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
-      expect(readBack).toBeDefined();
-      expect(readBack).toContain("--started 2026-11-11T16:00:00Z");
-      expect(readBack).toContain("--tag latest --tag 1a2b3c4");
-      for (const role of ROLE_DIRS) expect(readBack).toContain(`--role ${role}`);
-
-      expect(result.status).toBe(0);
-      expect(result.stdout).toContain(
-        `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 freshness=ok`,
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  it("prints the disk free before and after the publishes", () => {
+    const { stdout } = runPublishScript();
+    expect(stdout).toMatch(/^disk free before publish: \S+$/m);
+    expect(stdout).toMatch(/^disk free after publish: \S+$/m);
   });
 });
+

@@ -257,6 +257,34 @@ describe("dispatchGuardianDaily supervisor reads", () => {
     );
   });
 
+  it("reads back a call that got no answer, and says it got none", async () => {
+    // No status: a dead socket, not a refusal. Nothing said no, so the read
+    // decides.
+    const { client } = fakeClient(daySession("running"));
+    client.prompt = () => Promise.reject(new TypeError("fetch failed"));
+    let reads = 0;
+    client.getByName = async () => (reads++ === 0 ? daySession("running") : daySession("running"));
+    const out = await dispatchGuardianDaily({
+      ...base,
+      client: client as never,
+      pipeline: "17149",
+    });
+    expect(out.verdict).toBe("verified-running");
+    expect(reads).toBe(2);
+  });
+
+  it("fails a call that got no answer and reads idle, naming the absence", async () => {
+    const { client } = fakeClient(daySession("running"));
+    client.prompt = () => Promise.reject(new TypeError("fetch failed"));
+    let reads = 0;
+    client.getByName = async () => (reads++ === 0 ? daySession("running") : daySession("idle"));
+    await expect(
+      dispatchGuardianDaily({ ...base, client: client as never, pipeline: "17149" }),
+    ).rejects.toThrow(
+      /prompt unconfirmed session=agency-guardian-42-2026-10-04 pipeline=17149: the call got no answer \(fetch failed\) and the session reads idle, so the turn did not start/,
+    );
+  });
+
   it("reports a rejected prompt as rejected, and reads nothing back", async () => {
     const { client, calls } = fakeClient(daySession("running"));
     client.prompt = () => {
