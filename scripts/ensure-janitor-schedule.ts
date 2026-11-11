@@ -7,56 +7,21 @@
  * Env: GITLAB_TOKEN, CI_PROJECT_ID, CI_DEFAULT_BRANCH, GITLAB_HOST
  * Flags: --dry-run
  */
-import {
-  ensureSchedule,
-  scheduleApi,
-  schedulePayload,
-  selectSchedules,
-  type ScheduleRef,
-} from "./pipeline-schedule.ts";
+import { defineDailySchedule } from "./pipeline-schedule.ts";
 
-const REF = process.env.CI_DEFAULT_BRANCH || "main";
-const CRON = "0 7 * * *";
-const DESCRIPTION = "Daily janitor review (kit:janitor-review)";
-const JANITOR_VARIABLE = { key: "KIT_RUN_JANITOR", value: "1" };
-const dryRun = process.argv.includes("--dry-run");
+const janitorSchedule = defineDailySchedule({
+  description: "Daily janitor review (kit:janitor-review)",
+  variable: { key: "KIT_RUN_JANITOR", value: "1" },
+  cron: "0 7 * * *",
+  label: "janitor",
+  ref: process.env.CI_DEFAULT_BRANCH || "main",
+});
 
-export function janitorSchedulePayload(
-  ref = REF,
-  cron = CRON,
-) {
-  return schedulePayload({
-    description: DESCRIPTION,
-    variable: JANITOR_VARIABLE,
-    ref,
-    cron,
-  });
-}
-
-export type { ScheduleRef };
-
-export function selectJanitorSchedules(
-  schedules: ScheduleRef[],
-  description = DESCRIPTION,
-): { keep: ScheduleRef | null; extras: ScheduleRef[] } {
-  return selectSchedules(schedules, description);
-}
-
-async function main() {
-  const { api, token, project } = scheduleApi();
-  await ensureSchedule({
-    api,
-    token,
-    project,
-    payload: janitorSchedulePayload(),
-    variable: JANITOR_VARIABLE,
-    label: "janitor",
-    dryRun,
-  });
-}
+export const janitorSchedulePayload = janitorSchedule.payload;
+export const selectJanitorSchedules = janitorSchedule.select;
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((err) => {
+  janitorSchedule.ensure(process.argv.includes("--dry-run")).catch((err) => {
     console.error(err);
     process.exit(1);
   });
