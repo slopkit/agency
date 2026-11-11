@@ -250,40 +250,102 @@ export type OpenDraftOutput = {
   labels: string[];
 };
 
+/** What one `kind` decides when its MR opens. */
+type OpenDraftRules = {
+  /** Branch name when the caller names none. */
+  branch: (slug: string) => string;
+  /** Files this MR commits: the caller's paths, or its plan file. */
+  commitPaths: (data: OpenDraftInput) => string[];
+  /** Raised when `commitPaths` is empty, naming what this kind needed. */
+  missingPaths: string;
+  commitMessage: (slug: string) => string;
+  labels: (data: OpenDraftInput, role: ToolContext["role"]) => string[];
+  draft: boolean;
+  /** Whether the plan file records the new MR's iid. */
+  linkPlan: boolean;
+};
+
+const PLAN_MISSING = "plan file not found: (missing planPath)";
+const planPaths = (data: OpenDraftInput) =>
+  data.planPath ? [data.planPath] : [];
+const fileListPaths = (data: OpenDraftInput) => data.paths ?? [];
+
+/**
+ * The one place a kind's branch, commit message, labels and draft flag are
+ * decided.
+ *
+ * These were four separate `kind === …` chains inside `openDraft`, so a new
+ * kind meant editing all four and was easy to add to three. The entries are
+ * data: adding a kind is one block here.
+ */
+const OPEN_DRAFT_RULES: Record<OpenDraftInput["kind"], OpenDraftRules> = {
+  epic: {
+    branch: (slug) => `plan/epic/${slug}`,
+    commitPaths: planPaths,
+    missingPaths: PLAN_MISSING,
+    commitMessage: (slug) => `plan: ${slug}`,
+    labels: () => [KIT.epic, STATUS.draft],
+    draft: true,
+    linkPlan: true,
+  },
+  task: {
+    branch: (slug) => `plan/${slug}`,
+    commitPaths: planPaths,
+    missingPaths: PLAN_MISSING,
+    commitMessage: (slug) => `plan: ${slug}`,
+    labels: () => [KIT.task, STATUS.draft],
+    draft: true,
+    linkPlan: true,
+  },
+  spec: {
+    branch: (slug) => `spec/${slug}`,
+    commitPaths: planPaths,
+    missingPaths: PLAN_MISSING,
+    commitMessage: (slug) => `spec: ${slug}`,
+    labels: (_data, role) => [
+      KIT.spec,
+      ...(role === "guardian" ? [KIT.protector] : []),
+      STATUS.draft,
+    ],
+    draft: true,
+    linkPlan: true,
+  },
+  docs: {
+    branch: (slug) => `docs/${slug}`,
+    commitPaths: fileListPaths,
+    missingPaths: "docs MR needs paths",
+    commitMessage: (slug) => `docs: ${slug}`,
+    labels: (data) => [
+      KIT.docs,
+      STATUS.readyForReview,
+      ...(data.preview ? [KIT.preview] : []),
+    ],
+    draft: false,
+    linkPlan: false,
+  },
+  refactor: {
+    branch: (slug) => `refactor/${slug}`,
+    commitPaths: fileListPaths,
+    missingPaths: "refactor MR needs paths",
+    commitMessage: (slug) => `refactor: ${slug}`,
+    labels: () => [KIT.refactor, STATUS.readyForReview],
+    draft: false,
+    linkPlan: false,
+  },
+};
+
 export async function openDraft(
   ctx: ToolContext,
   data: OpenDraftInput,
   step: StepRunner,
 ): Promise<OpenDraftOutput> {
   assertAllowed(ctx, "mr.openDraft");
+  const rules = OPEN_DRAFT_RULES[data.kind];
   const root = projectRoot();
-  const branch = data.sourceBranch ||
-    (data.kind === "epic"
-      ? `plan/epic/${data.slug}`
-      : data.kind === "docs"
-      ? `docs/${data.slug}`
-      : data.kind === "spec"
-      ? `spec/${data.slug}`
-      : data.kind === "refactor"
-      ? `refactor/${data.slug}`
-      : `plan/${data.slug}`);
+  const branch = data.sourceBranch || rules.branch(data.slug);
   const defaultBranch = process.env.CI_DEFAULT_BRANCH || "main";
-  const commitPaths = data.kind === "docs"
-    ? (data.paths ?? [])
-    : data.kind === "refactor"
-    ? (data.paths ?? [])
-    : data.planPath
-    ? [data.planPath]
-    : [];
-  if (commitPaths.length === 0) {
-    throw new Error(
-      data.kind === "docs"
-        ? "docs MR needs paths"
-        : data.kind === "refactor"
-        ? "refactor MR needs paths"
-        : "plan file not found: (missing planPath)",
-    );
-  }
+  const commitPaths = rules.commitPaths(data);
+  if (commitPaths.length === 0) throw new Error(rules.missingPaths);
 
   await step.do("create-branch", async () => {
     await ctx.gitlab.createBranch(branch, defaultBranch);
@@ -312,26 +374,14 @@ export async function openDraft(
   await step.do("commit", async () => {
     await ctx.gitlab.commitFiles({
       branch,
-      commitMessage: data.kind === "docs"
-        ? `docs: ${data.slug}`
-        : data.kind === "spec"
-        ? `spec: ${data.slug}`
-        : data.kind === "refactor"
-        ? `refactor: ${data.slug}`
-        : `plan: ${data.slug}`,
+      commitMessage: rules.commitMessage(data.slug),
       actions,
     });
     // Flue durable steps reject undefined; return a recorded value.
     return null;
   });
 
-  const labels = data.kind === "docs"
-    ? [KIT.docs, STATUS.readyForReview, ...(data.preview ? [KIT.preview] : [])]
-    : data.kind === "spec"
-    ? [KIT.spec, ...(ctx.role === "guardian" ? [KIT.protector] : []), STATUS.draft]
-    : data.kind === "refactor"
-    ? [KIT.refactor, STATUS.readyForReview]
-    : [data.kind === "epic" ? KIT.epic : KIT.task, STATUS.draft];
+  const labels = rules.labels(data, ctx.role);
   const mr = await step.do("open-mr", async () => {
     const created = await ctx.gitlab.createMergeRequest({
       sourceBranch: branch,
@@ -342,7 +392,7 @@ export async function openDraft(
       // run, and a stub line ("Opened by …") only hides a run that forgot to.
       description: data.description ?? "",
       labels,
-      draft: data.kind !== "docs" && data.kind !== "refactor",
+      draft: rules.draft,
     });
     // Record only the small identity, not the whole MR payload.
     return { iid: created.iid, web_url: created.web_url };
@@ -356,12 +406,9 @@ export async function openDraft(
   // shows it) and written to the workdir copy (so a later agent commit does not
   // revert it).
   //
-  // Docs are skipped: they commit a list of files and are not part of the tree.
-  if (
-    data.kind !== "docs" &&
-    data.kind !== "refactor" &&
-    data.planPath
-  ) {
+  // Docs and refactors are skipped: they commit a list of files and are not
+  // part of the tree.
+  if (rules.linkPlan && data.planPath) {
     const planPath = data.planPath;
     await step.do("link-plan", async () => {
       const content = await readFile(join(root, planPath), "utf8");
