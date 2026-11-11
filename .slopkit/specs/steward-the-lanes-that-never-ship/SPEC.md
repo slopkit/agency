@@ -1,7 +1,6 @@
 ---
-mr_iid: 0
+mr_iid: 186
 ---
-
 # Three lanes run last Sunday's image, and a timed-out prompt reads as a failed job
 
 Steward review, 2026-11-11 (second run, pipeline `17148`). The morning's review (`!178`) merged at
