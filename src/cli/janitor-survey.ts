@@ -10,23 +10,26 @@ import {
   dispatchDailySession,
   type DailySessionClient,
 } from "../runtime/daily-session.ts";
+import { janitorSurveyBriefing } from "../runtime/daily-briefings.ts";
 
 const AGENT = "repo.slopkit.dev/agency-janitor:latest";
 
 export type JanitorRuntimeClient = DailySessionClient;
 
+/**
+ * The run's framing, then the same briefing the session's system brief carries
+ * — including the focus of a manual run, which is part of the job rather than
+ * of the framing.
+ */
 export function buildSurveyPrompt(
   projectPath: string,
   date: string,
   focus?: string,
 ): string {
-  const pointed = focus?.trim()
-    ? ` Focus this run on ${focus.trim()}.`
-    : "";
   return [
     `Code-quality survey for ${projectPath} on ${date}.`,
-    "Read the project's rules and run its own checks first, then sweep for duplicated logic, dead code, wrong abstractions, and readability traps. Use the refactoring and janitor skills. Open at most one direct kit::refactor MR with small behavior-preserving tidyings and at most one planned kit::spec MR for structural work you do not implement. If nothing is worth shipping, write one note and stop.",
-  ].join(" ") + pointed;
+    janitorSurveyBriefing(focus),
+  ].join(" ");
 }
 
 /**
