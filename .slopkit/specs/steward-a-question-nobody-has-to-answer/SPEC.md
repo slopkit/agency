@@ -168,8 +168,10 @@ write its own planning block with the tool that owns it.
   with "epic plus two tasks" in its own SPEC, and no epic plan and no task plan exist for it. That is
   the second lost merge-time split after `!70`, and the unbuilt `durable-split-intents` epic already
   owns the mechanism. Recorded here, not re-filed.
-- The cleanup delete leg, red for the fifteenth night (`82637`, 256 archived projects, the same
-  `403`). The grant is a human's to make and `!131`'s follow-up owns the message.
+- The cleanup sweep, which is no longer a problem: `cleanup-projects` (`82637`) is green tonight after
+  fifteen red nights — `archived=15 failed=0`, then `deleted=256 failed=0 dry-run=false` in 424 s,
+  so the delete grant exists and the 256-project archive backlog is cleared. Recorded because the
+  previous six steward pages asked a human to make that grant; it is made, and the question is closed.
 
 ## Further Notes
 
