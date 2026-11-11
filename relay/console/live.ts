@@ -11,6 +11,7 @@ import type { SpecDeps, SpecPlanFile } from "./specs.ts";
 import { buildTask, type TaskView } from "./task.ts";
 import type { TreeMr } from "./tree.ts";
 import { parseMrStatus } from "../../src/gitlab/labels.ts";
+import { parseAgencySessionName } from "../../src/runtime/session.ts";
 
 export type LiveDepsOptions = {
   env: NodeJS.ProcessEnv;
@@ -233,8 +234,7 @@ export function createLiveTaskDeps(options: LiveDepsOptions): TaskDeps {
         session: session?.name
           ? {
             name: session.name,
-            role: session.name.match(/^agency-[^-]+-\d+-(?<role>[a-z]+)$/)
-              ?.groups?.role ?? "agent",
+            role: parseAgencySessionName(session.name)?.role ?? "agent",
             status: session.status,
           }
           : null,

@@ -6,6 +6,7 @@
  * orphan: it renders as a row with no status rather than borrowing a neighbour's.
  */
 import type { KitFrontmatter } from "../../src/sync/frontmatter.ts";
+import { parseAgencySessionName } from "../../src/runtime/session.ts";
 import { statusLabel, statusTone, type ConsoleSessionRef } from "./inbox.ts";
 
 export type PlanKind = "spec" | "epic" | "task" | "milestone" | "unknown";
@@ -143,9 +144,9 @@ export function buildSpecRuns(input: BuildInput): SpecRun[] {
   // they belong to so a row can find its own agent.
   const sessions = new Map<string, ConsoleSessionRef>();
   for (const session of input.sessions) {
-    const match = session.name.match(/^agency-[^-]+-(\d+)-[a-z]+$/);
-    if (!match) continue;
-    sessions.set(`${input.projectId}-${match[1]}`, session);
+    const ref = parseAgencySessionName(session.name);
+    if (!ref || ref.mrIid === "push") continue;
+    sessions.set(`${input.projectId}-${ref.mrIid}`, session);
   }
   const epics = input.plans.filter((plan) => plan.kind === "epic");
   const tasks = input.plans.filter((plan) => plan.kind === "task");

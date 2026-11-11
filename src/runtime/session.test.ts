@@ -10,6 +10,7 @@ import {
   agencySessionUrl,
   agencyStewardSessionName,
   agencyStewardSessionPrefix,
+  parseAgencySessionName,
   withSessionFooter,
 } from "./session.ts";
 
@@ -24,6 +25,36 @@ describe("agencySessionName", () => {
     expect(agencySessionName("42", 0, "documenter")).toBe(
       "agency-42-push-documenter",
     );
+  });
+});
+
+describe("parseAgencySessionName", () => {
+  it("takes an MR session apart", () => {
+    expect(parseAgencySessionName("agency-8-55-reviewer")).toEqual({
+      projectId: "8",
+      mrIid: 55,
+      role: "reviewer",
+    });
+  });
+
+  it("marks the push slot as a push, not an iid", () => {
+    expect(parseAgencySessionName("agency-8-push-documenter")).toEqual({
+      projectId: "8",
+      mrIid: "push",
+      role: "documenter",
+    });
+  });
+
+  it("does not claim the daily and conversation sessions", () => {
+    for (const name of [
+      "agency-steward-2026-10-27",
+      "agency-janitor-102-2026-11-11",
+      "agency-guardian-102-2026-11-11",
+      "agency-operator-operator-6f1c2a",
+      "something-else",
+    ]) {
+      expect(parseAgencySessionName(name)).toBeNull();
+    }
   });
 });
 

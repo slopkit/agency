@@ -6,6 +6,7 @@
  * the honest answer rather than a guess.
  */
 import type { KitFrontmatter } from "../../src/sync/frontmatter.ts";
+import { parseAgencySessionName } from "../../src/runtime/session.ts";
 import type { RuntimeSessionRef } from "./collect.ts";
 import type { ConsoleSessionRef } from "./inbox.ts";
 import {
@@ -31,15 +32,13 @@ export type CollectSpecsOptions = {
   slug?: string;
 };
 
-const SESSION_NAME = /^agency-[^-]+-(?:\d+|push)-([a-z]+)$/;
-
 function sessionRefs(sessions: RuntimeSessionRef[]): ConsoleSessionRef[] {
   const out: ConsoleSessionRef[] = [];
   for (const session of sessions) {
     if (typeof session.name !== "string" || !session.name) continue;
     out.push({
       name: session.name,
-      role: session.name.match(SESSION_NAME)?.[1] ?? "agent",
+      role: parseAgencySessionName(session.name)?.role ?? "agent",
       status: session.status,
     });
   }

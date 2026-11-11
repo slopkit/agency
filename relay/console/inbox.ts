@@ -75,11 +75,6 @@ export function wantsRounds(status: string): boolean {
   return WANTS_ROUNDS.has(status);
 }
 
-export function roleFromSessionName(name: string): string {
-  const match = name.match(/^agency-[^-]+-(?:\d+|push)-(?<role>[a-z]+)$/);
-  return match?.groups?.role ?? "";
-}
-
 export function classify(mr: ConsoleMr): InboxItem {
   const live = mr.session !== null && LIVE.has(mr.session.status);
   const base = {

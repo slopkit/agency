@@ -3,7 +3,6 @@ import {
   buildInbox,
   classify,
   kindOf,
-  roleFromSessionName,
   statusTone,
   type ConsoleMr,
 } from "./inbox.ts";
@@ -40,18 +39,6 @@ describe("kindOf", () => {
     expect(kindOf([KIT.docs])).toBe("docs");
     expect(kindOf([STATUS.draft])).toBe("other");
     expect(kindOf([])).toBe("other");
-  });
-});
-
-describe("roleFromSessionName", () => {
-  it("parses MR-scoped session names", () => {
-    expect(roleFromSessionName("agency-8-55-reviewer")).toBe("reviewer");
-    expect(roleFromSessionName("agency-8-push-documenter")).toBe("documenter");
-  });
-
-  it("returns empty for names it does not own", () => {
-    expect(roleFromSessionName("agency-steward-2026-10-27")).toBe("");
-    expect(roleFromSessionName("something-else")).toBe("");
   });
 });
 

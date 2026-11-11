@@ -31,6 +31,7 @@ import {
   withRetry,
 } from "../src/gitlab/retry.ts";
 import { parseFrontmatter, serializeFrontmatter } from "../src/sync/frontmatter.ts";
+import { agencySessionName } from "../src/runtime/session.ts";
 import {
   didWork,
   probeSessionTurns,
@@ -52,13 +53,6 @@ import {
   type NoteLike,
   type QuestionFinding,
 } from "../src/integration/workflow-wait.ts";
-function agencySessionName(
-  projectId: string,
-  mrIid: number,
-  role: string,
-): string {
-  return `agency-${projectId}-${mrIid}-${role}`;
-}
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..");
