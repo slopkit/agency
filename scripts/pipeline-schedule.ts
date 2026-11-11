@@ -137,3 +137,56 @@ export async function ensureSchedule(opts: {
   }
   log(`${opts.label} schedule id=${keep.id} present (vars ensured)`);
 }
+
+/** The four facts that make one daily cron different from the next. */
+export type DailyScheduleConfig = {
+  description: string;
+  variable: ScheduleVariable;
+  cron: string;
+  /** Names this schedule in retry and log messages, e.g. `janitor`. */
+  label: string;
+  /** Ref the cron runs on; resolved from `CI_DEFAULT_BRANCH` when absent. */
+  ref?: string;
+};
+
+/**
+ * One daily cron: the payload and duplicate-selection a test asserts, and the
+ * `ensure` call the role's script runs. Each `ensure-*-schedule.ts` is a
+ * separate CI job, but nothing about it is role-specific beyond this config.
+ */
+export function defineDailySchedule(config: DailyScheduleConfig) {
+  const payload = (
+    ref: string | undefined = config.ref,
+    cron: string = config.cron,
+  ): SchedulePayload =>
+    schedulePayload({
+      description: config.description,
+      variable: config.variable,
+      ref,
+      cron,
+    });
+
+  const select = (
+    schedules: ScheduleRef[],
+    description: string = config.description,
+  ): { keep: ScheduleRef | null; extras: ScheduleRef[] } =>
+    selectSchedules(schedules, description);
+
+  return {
+    payload,
+    select,
+    /** Reconcile this cron on the current project. Idempotent. */
+    async ensure(dryRun = false): Promise<void> {
+      const { api, token, project } = scheduleApi();
+      await ensureSchedule({
+        api,
+        token,
+        project,
+        payload: payload(),
+        variable: config.variable,
+        label: config.label,
+        dryRun,
+      });
+    },
+  };
+}
