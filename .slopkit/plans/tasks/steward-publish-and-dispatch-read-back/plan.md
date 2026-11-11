@@ -59,11 +59,20 @@ registry answers `200` with `last-modified` `2026-10-31` for
 `layers/agent-browser@latest` and `2026-11-07` for `layers/chromium@latest`,
 while `layers/agency@latest` moved on 2026-11-11 at 15:48. So the bytes that
 make those roles expensive did not change in the window that froze them, and a
-publish that rebuilds the closure rebuilds a copy this registry already holds.
-`rig publish` takes a ref or a path (`--tag` is `--all`-only, which is why the
-tester is published twice by full ref), and `rig pull` / `rig layer add` bring
-a published artifact into the local store. The reuse path exists; nothing in the
-script uses it.
+publish that writes the closure again writes a copy this registry already holds.
+
+The reuse is the CLI's own layer skip, and that corrects this plan's first
+reading of it. `rig publish` of an agent publishes every layer the agent
+composes, and one whose store path the registry already holds is skipped with
+`rig: layer <name>: unchanged (<storePath>)`
+(`rig-cli/src/registry/publish.rs`, `publish_layer_image`), uploading nothing.
+A `rig pull` of a layer image would not have helped: it realizes the card into
+rig's own data store (`rig-core/src/registry/pull.rs`,
+`realize_pulled_image`), not the store a `nix build` reads, and `rig layer add`
+declares a flake input this workspace never consumes, because its layers come
+from the kit flake. So the job reads the CLI's `unchanged` line back instead of
+pulling: that line is what says the expensive half was reused, and its absence
+says a copy was written again.
 
 **A prompt the edge timed out reds the job and says nothing about the turn.**
 Pipeline `17149`'s `steward-review` (`83181`) failed at 15:58:40 with
@@ -91,23 +100,27 @@ holds.
   image by name under its moving tag and its commit tag. The single `--all`
   call and the tester's named exception both go; the tester becomes one row of
   the loop.
-- The three browser-composing roles ship without building the chromium
-  closure. The browser layer is already published as an image of its own, and
-  the CLI can bring a published artifact into the store, so the publish step
-  pulls the existing layer first and builds only the role layers that changed.
-  A reuse that silently rebuilt the closure would be the same defect one level
-  down: the run prints whether the pull happened and which layer it covered.
-- Reuse is asserted, not assumed. The script moves the kit ref on every publish,
-  so the workspace can resolve a browser layer newer than the one in the store.
-  When that happens the run says by name that the layer was not reused before
-  it publishes, so a closure rebuild shows in the trace rather than in the job
-  wall clock.
-- The reused layer image keeps its tag. A role publish writes the role's own
-  two tags and leaves the layer tag where it is; a run that rewrites the layer
-  tag is a layer change, not reuse, and the trace says which happened.
+- The browser-composing roles reuse the published browser layer instead of
+  writing it again. A named publish already publishes every layer the agent
+  composes and skips the one the registry holds, so the job's part is to assert
+  that: for every browser layer of every role publish that lands, it reads the
+  CLI's `rig: layer <name>: unchanged (<storePath>)` line back and prints the
+  layer and the store path it covered (`reused layer agent-browser for developer
+  (/nix/store/…)`). A reuse nobody reads is the same defect one level down.
+- A layer that was not reused is named. The script moves the kit ref on every
+  publish, so the workspace can resolve a browser layer the registry does not
+  hold; the CLI then writes a new copy instead of logging `unchanged`. The run
+  warns per role and layer (`WARNING: layer chromium was not reused for
+  developer: this publish wrote a new copy`), lists each pair once at the end,
+  and counts both in its summary line (`layers_reused=… layers_not_reused=…`),
+  so the write shows in the trace rather than in the job's wall clock. Free
+  space is printed before and after the loop for the same reason.
+- The reused layer image keeps its tags. A skipped layer writes no tag at all,
+  so `layers/agent-browser@latest` holds whatever it held before; a layer the
+  publish wrote again is a layer change, and the trace says which happened.
 - A tag that did not move is still a red, so the reuse path cannot hide a stale
-  role: the freshness read-back covers the role images, the pull covers the
-  layer.
+  role: the freshness read-back covers the role images, the reuse lines cover
+  the layer.
 - A role whose publish fails does not stop the rest: the loop collects
   failures, and the job ends red naming every role that failed.
 - After the loop, both tags of every role are read back from the registry and
@@ -183,22 +196,22 @@ holds.
   the operator is skipped. Check: the list comes from the agents tree, a role
   directory with no publish call fails the check, and the check's role set
   equals the workspace's role table.
-- **Reuse only helps if the pulled layer is the layer the build wants.** The
-  script moves the kit input to `rig?ref=main` on every publish, so the
-  composed `agent-browser` and `chromium` derivations can move while the
+- **Reuse only holds if the layer the workspace resolves is the one the registry
+  holds.** The script moves the kit input to `rig?ref=main` on every publish, so
+  the composed `agent-browser` and `chromium` derivations can move while the
   published layer images stand at 2026-10-31 and 2026-11-07. A moved derivation
-  means a new store path, and the pull covers nothing. Check: the first run's
-  trace shows the pull and a count of chromium build lines, which has to be
-  zero. Fallback: publish the three roles from the layer ref the store already
-  holds and say so in the line, and if neither path avoids the build, the run
-  reports that as the finding instead of hiding it in the job time.
+  means a different store path, and the CLI writes the layer again instead of
+  skipping it. Check: the first run's trace shows `reused layer …` for both
+  browser layers, `layers_not_reused=0`, and zero chromium build lines. A moved
+  layer shows up as the warning that names the role and the layer, and the role
+  still publishes; the finding is either a layer that legitimately changed or a
+  kit ref that moved, and the trace says which.
 - **Reuse still spends disk, and the closure has filled this runner before.**
-  Pulling downloads the closure the build would otherwise fetch or compile; the
-  store grows either way, and `--all` is serialized under
-  `resource_group: kit-publish` because of it. Check: the job prints free space
-  before and after the pull and after the last role. Fallback: collect the
-  pulled closure once the roles are published, and raise the job budget in the
-  same MR; never leave a role unpublished to save space.
+  The closure is realized into the store either way, and `--all` is serialized
+  under `resource_group: kit-publish` because of it. Check: the job prints free
+  space before the loop and after the last role. Fallback: collect once the
+  roles are published, and raise the job budget in the same MR; never leave a
+  role unpublished to save space.
 - **A named ref writes one tag per call.** `--tag` is `--all`-only, so each role
   takes two calls and both tags carry the same build: twenty calls where today
   there are four. Only the roles whose own layers changed rebuild anything, so
@@ -227,8 +240,8 @@ holds.
 ## Dependencies
 
 None between the parts; either can land first, and Part A's first real run is
-the only thing that settles its layer list. Part A's reuse path needs the
-published layer images to exist, and they do: `layers/agent-browser@latest` and
+the only thing that settles its layer list. The reuse needs the published layer
+images to exist, and they do: `layers/agent-browser@latest` and
 `layers/chromium@latest` answer `200` today.
 
 ## Approach
@@ -240,11 +253,13 @@ pipeline start that returns the stale and unreadable roles, with the fetch
 injected, the same seam the steward-page guard uses, so a test needs no
 registry. The role list is read from the agents tree rather than typed into the
 script, because the typed list is already one role short. The browser layer is
-reused rather than rebuilt: the published layer image is pulled into the store
-before the three roles that compose it publish, and the run says whether the
-pull landed, so the expensive half of those images is downloaded from the
-registry that already holds it. Rejected: rebuilding the closure, which is what
-`--all` plus the tester exception did and what the disk budget cannot afford;
+reused rather than written again: a named publish already skips a composed layer
+the registry holds, so the run reads that skip back and names the layer and the
+store path it covered — or names the layer it wrote again — and the reuse is
+asserted from the CLI's own line rather than inferred from the job's wall
+clock. Rejected: writing the closure a second time, which is what `--all` plus
+the tester exception did and what the disk budget cannot afford; a `rig pull`
+step, which realizes into rig's data store and not the store the build reads;
 and reusing the role images themselves, which would ship the stale code this
 task exists to fix.
 
@@ -267,13 +282,15 @@ Part A:
 
 - A default-branch publish writes `latest` and the commit tag for every role
   directory under `agents/`, including the three browser-composing roles.
-- A browser-composing role publishes without building the chromium closure: the
-  run pulls the layer image the registry already holds, builds only that role's
-  own changed layers, and the trace carries no chromium build for it.
-- The reused layer image keeps its tag through a role publish, and the trace
-  says which layer the pull covered.
-- A run whose store does not already hold the layer the workspace resolves says
-  so by name before that role publishes, and still publishes the role.
+- A browser-composing role publishes without writing the chromium closure
+  again: the CLI skips the layers the registry already holds, the trace carries
+  no chromium build, and the run prints `reused layer <layer> for <role>
+  (<storePath>)` for each one.
+- The reused layer image keeps its tags through a role publish, and the trace
+  names which layer was covered.
+- A layer the workspace resolves that the registry does not hold says so by
+  name for that role (`WARNING: layer <layer> was not reused for <role>`), is
+  counted in the summary, and the role still publishes.
 - A role whose publish fails does not stop the others; the job publishes the
   rest and ends red naming the failed roles.
 - A published tag whose registry timestamp is older than this pipeline's start
@@ -326,9 +343,10 @@ Part B:
   `--all` run's, and the read-back prints a timestamp from that run for all
   twenty tags. `curl -I https://repo.slopkit.dev/agents/agency-developer@latest`
   then answers with that run's timestamp instead of `Sun, 08 Nov 2026`.
-- The same run's trace for reuse: the pull line for the layer it covered, zero
+- The same run's trace for reuse: `reused layer agent-browser for <role>
+  (<storePath>)` and the same line for `chromium`, `layers_not_reused=0`, zero
   chromium build lines counted out of the log, free space printed before and
-  after the pull, and the job's wall clock beside the previous `--all` run's.
+  after the loop, and the job's wall clock beside the previous `--all` run's.
   `curl -I https://repo.slopkit.dev/layers/agent-browser@latest` still answers
   `2026-10-31`, which is the tag of the layer that was reused rather than
   rewritten.
@@ -341,11 +359,12 @@ Part B:
 None open. Settled here, with the reason each was a choice rather than a
 default:
 
-- The three browser-composing roles reuse the published browser layer and build
-  no chromium closure. That is the owner's call on this MR, and the registry
-  backs it: `layers/agent-browser@latest` stands at 2026-10-31 and
-  `layers/chromium@latest` at 2026-11-07, so a rebuild recreates bytes that are
-  already published.
+- The browser-composing roles reuse the published browser layer instead of
+  writing it again. That is the owner's call on this MR, and the registry backs
+  it: `layers/agent-browser@latest` stands at 2026-10-31 and
+  `layers/chromium@latest` at 2026-11-07, so writing it again recreates bytes
+  that are already published. The mechanism is the CLI's own layer skip, not a
+  `rig pull`, for the reason given above.
 - Skew tolerance is five minutes; the drift this catches is days.
 - The freshness check does not run on MR dry-runs, because a dry-run writes no
   tag and has nothing to read back.
