@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   commitFromKitRole,
+  HUMAN_QUESTION_LABEL,
+  humanQuestionFinding,
   isKitAgentNote,
   isSplitChildMr,
   kitUsername,
@@ -10,6 +12,7 @@ import {
   pickNamespace,
   pickSplitChildMr,
   pollUntil,
+  PollFinding,
 } from "./workflow-wait.ts";
 
 describe("kitUsername", () => {
@@ -192,6 +195,81 @@ describe("pollUntil", () => {
     );
     expect(value).toBe("ok");
     expect(n).toBe(2);
+  });
+});
+
+describe("humanQuestionFinding", () => {
+  const events = [
+    {
+      action: "add",
+      label: { name: "status::ready-for-review" },
+      user: { username: "kit-developer" },
+      created_at: "2026-11-11T17:04:38.000Z",
+    },
+    {
+      action: "add",
+      label: { name: "human::question" },
+      user: { username: "kit-planner" },
+      created_at: "2026-11-11T17:04:40.390Z",
+    },
+  ];
+
+  it("names the label, the asker, and when it was applied", () => {
+    const finding = humanQuestionFinding(
+      ["kit::task", "status::testing", "human::question"],
+      events,
+    );
+    expect(finding).toContain("human::question");
+    expect(finding).toContain("@kit-planner");
+    expect(finding).toContain("2026-11-11T17:04:40.390Z");
+  });
+
+  it("is quiet on an MR without the question", () => {
+    expect(humanQuestionFinding(["kit::task", "status::ready"], events))
+      .toBeNull();
+  });
+
+  it("still finds the label when the events could not be read", () => {
+    const finding = humanQuestionFinding([HUMAN_QUESTION_LABEL], null);
+    expect(finding).toContain("human::question");
+    expect(finding).toContain("asker is unknown");
+    expect(finding).toContain("unreadable");
+  });
+
+  it("does not name an asker when no add event recorded one", () => {
+    const finding = humanQuestionFinding(["human::question"], [
+      {
+        action: "remove",
+        label: { name: "human::question" },
+        user: { username: "someone" },
+        created_at: "2026-11-11T17:10:00.000Z",
+      },
+    ]);
+    expect(finding).toContain("no add event recorded");
+  });
+});
+
+describe("pollUntil findings", () => {
+  it("ends the poll on the read that found it, spending no deadline", async () => {
+    let clock = 0;
+    const sleep = vi.fn(async (ms: number) => {
+      clock += ms;
+    });
+    const probe = vi.fn(async () => {
+      throw new PollFinding("human::question is open");
+    });
+    await expect(
+      pollUntil(probe, {
+        timeoutMs: 900_000,
+        intervalMs: 2_000,
+        label: "tester resolution on !2",
+        now: () => clock,
+        sleep,
+      }),
+    ).rejects.toThrow(/human::question is open/);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(clock).toBe(0);
   });
 });
 

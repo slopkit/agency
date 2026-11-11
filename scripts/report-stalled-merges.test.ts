@@ -42,18 +42,26 @@ type Stub = {
 function stubFetch(opts: {
   openIssues?: Array<{ iid: number; description: string | null }>;
   merged?: unknown[] | "fail";
+  /**
+   * `x-total` per state for the since-the-last-scan count reads. `merged`
+   * defaults to 2, the two records this fixture carries; omit a state to
+   * simulate a host that does not answer that read.
+   */
+  totals?: Record<string, string>;
 }): Stub {
   const urls: string[] = [];
   const issueWrites: Stub["issueWrites"] = [];
+  const totals: Record<string, string> = { merged: "2", ...opts.totals };
   const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     urls.push(`${method} ${url}`);
-    // The count read and the list read differ only by `per_page`, so the
-    // count is matched first.
-    if (url.includes("/merge_requests?state=merged&updated_after=") &&
-      url.includes("per_page=1&page=1")) {
-      return json([], 200, { "x-total": "2" });
+    // The count and the list read differ only by `per_page`, so the count is
+    // matched first — for every state the closure arithmetic asks about.
+    const counted = /[?&]state=(\w+)&updated_after=/.exec(url);
+    if (counted && url.includes("per_page=1&page=1")) {
+      const total = totals[counted[1] ?? ""];
+      return json([], 200, total === undefined ? {} : { "x-total": total });
     }
     if (url.includes("/merge_requests?state=merged")) {
       if (opts.merged === "fail") {
@@ -186,5 +194,70 @@ describe("report-stalled-merges — merged MRs that kept a status", () => {
     });
     expect(code).toBe(1);
     expect(stub.urls).toEqual([]);
+  });
+});
+
+describe("report-stalled-merges — a backlog people closed", () => {
+  /** The tracker as issue #5 was left: a clean read of fifteen, nothing stalled. */
+  const CLEARED = `<!-- stalls: -->\n<!-- merged-with-status: -->\n` +
+    `<!-- scanned:15 at:2026-11-10T02:03:39Z -->\nold body`;
+
+  it("closes the tracker when closures explain the drop merges leave", async () => {
+    const { log, text } = capture();
+    const stub = stubFetch({
+      openIssues: [{ iid: 5, description: CLEARED }],
+      // Fifteen recorded, nine merged and twenty-three closed since, none open.
+      totals: { all: "32", opened: "0", merged: "9", locked: "0" },
+    });
+    const code = await main({
+      args: [],
+      env: ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("issue: closed #5");
+    const body = JSON.stringify(stub.issueWrites[0]?.body);
+    expect(body).toContain("merged:9 closed:23");
+    expect(body).toContain("Since the last scan: 9 merged, 23 closed.");
+  });
+
+  it("keeps it open when merges alone cannot account for the drop", async () => {
+    // The 2026-11-11 run: read=0 against fifteen recorded and nine merged.
+    const { log, text } = capture();
+    const stub = stubFetch({
+      openIssues: [{ iid: 5, description: CLEARED }],
+      totals: { all: "9", opened: "0", merged: "9", locked: "0" },
+    });
+    const code = await main({
+      args: [],
+      env: ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("kept-open #5");
+    expect(text()).toContain("merged 9 - closed 0");
+    expect(stub.issueWrites).toHaveLength(0);
+  });
+
+  it("treats a closed count it could not read as zero", async () => {
+    const { log, text } = capture();
+    const stub = stubFetch({
+      openIssues: [{ iid: 5, description: CLEARED }],
+      // `all` unanswered: the arithmetic has no closure count to subtract.
+      totals: { merged: "9" },
+    });
+    const code = await main({
+      args: [],
+      env: ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("closed-since unreadable");
+    expect(text()).toContain("treating as 0");
+    expect(text()).toContain("kept-open #5");
+    expect(stub.issueWrites).toHaveLength(0);
   });
 });

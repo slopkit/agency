@@ -246,6 +246,63 @@ describe("countMergeRequestsMergedSince", () => {
   });
 });
 
+describe("countMergeRequestsClosedSince", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubTotals(totals: Record<string, string>) {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      urls.push(String(url));
+      const state = /[?&]state=(\w+)/.exec(String(url))?.[1] ?? "";
+      const total = totals[state];
+      return Promise.resolve(
+        new Response("[]", {
+          status: 200,
+          ...(total === undefined ? {} : { headers: { "x-total": total } }),
+        }),
+      );
+    });
+    return urls;
+  }
+
+  it("counts a closure once beside a merge", async () => {
+    // Eight MRs touched since the last scan: four still open, two merged, one
+    // locked, one closed. The closure is what is left, so the merge is not
+    // subtracted twice.
+    stubTotals({ all: "8", opened: "4", merged: "2", locked: "1" });
+    expect(
+      await createGitLabClient(CONFIG).countMergeRequestsClosedSince(
+        "2026-11-10T02:03:39Z",
+      ),
+    ).toBe(1);
+  });
+
+  it("counts no closure when the read is explained by merges alone", async () => {
+    // A host that counted merged MRs as closed would answer 2 here; the
+    // `state=all` arithmetic cannot, which is why it does not ask `closed`.
+    stubTotals({ all: "6", opened: "4", merged: "2", locked: "0" });
+    expect(
+      await createGitLabClient(CONFIG).countMergeRequestsClosedSince("2026-11-10"),
+    ).toBe(0);
+  });
+
+  it("clamps a negative remainder to zero rather than closing a tracker", async () => {
+    stubTotals({ all: "2", opened: "4", merged: "2", locked: "0" });
+    expect(
+      await createGitLabClient(CONFIG).countMergeRequestsClosedSince("2026-11-10"),
+    ).toBe(0);
+  });
+
+  it("returns undefined when any of the reads sends no x-total", async () => {
+    stubTotals({ all: "7", opened: "4", merged: "2" });
+    expect(
+      await createGitLabClient(CONFIG).countMergeRequestsClosedSince("2026-11-10"),
+    ).toBeUndefined();
+  });
+});
+
 describe("listMergedMergeRequests", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

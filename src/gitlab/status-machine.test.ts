@@ -107,6 +107,26 @@ describe("status machine", () => {
     }
   });
 
+  it("lets the planner hand off only from draft, never back into ready", () => {
+    // A planner woken on an MR a later lane already advanced has nothing to add
+    // to the status, and the state machine is the guard: it has no edge back to
+    // `status::ready`, so a re-run cannot pull a claimed MR out of the lane.
+    expect(canTransition("planner", STATUS.draft, STATUS.ready)).toBe(true);
+    for (
+      const from of [
+        STATUS.ready,
+        STATUS.inProgress,
+        STATUS.readyForReview,
+        STATUS.changesRequested,
+        STATUS.testing,
+        STATUS.approved,
+        STATUS.deployApproved,
+      ] as const
+    ) {
+      expect(canTransition("planner", from, STATUS.ready)).toBe(false);
+    }
+  });
+
   it("only guardian and janitor request changes from deploy-approved", () => {
     expect(canTransition("guardian", STATUS.deployApproved, STATUS.changesRequested))
       .toBe(true);

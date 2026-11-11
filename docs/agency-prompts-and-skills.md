@@ -109,7 +109,7 @@ Sizes the brief, writes the SPEC, and splits merged work.
 
 ### Planner — Hermione
 
-Deepens a task or epic plan and confirms the execution path.
+Deepens a task or epic plan and hands it off with `status::ready`.
 
 - **Skills:** `planning`, `domain-modeling`, `quality-bar`; layer
   `write-tech-task-plan`, `write-tech-epic-plan`, `write-tech-pr-description`,
@@ -119,9 +119,11 @@ Deepens a task or epic plan and confirms the execution path.
   tests and proofs that would satisfy a demanding senior engineer. When the work
   touches auth, input, secrets, sessions, uploads, storage, or third-party
   integrations, name the security risk and the check that proves it — only when
-  relevant, never a boilerplate security section. Stay inside the plan. Ask
-  through `mr_ask_human`. Skip the confirmation on `kit::protector` MRs. Escalate
-  to a spec with `mr_retype` when the task is too big.
+  relevant, never a boilerplate security section. Stay inside the plan. The
+  plan block and the status are the handoff: no confirmation is asked of a
+  person, and `mr_ask_human` is only for a decision that changes the plan and
+  that the plan cannot settle. Escalate to a spec with `mr_retype` when the
+  task is too big.
 - **Tools:** comment, set status, update description, push branch, ask human,
   retype, memory.
 
@@ -213,7 +215,9 @@ Daily audit of the agency itself.
 - **Skills:** `steward`; layer `brave-search`, `research`, `write-tech-spec`,
   `write-tech-pr-description`.
 - **Prompt emphasis:** review every agent's setup and recent sessions, research
-  current practice, write one draft `kit::spec` MR with a planning block.
+  current practice, write one draft `kit::spec` MR with a planning block. A
+  scheduled run has no MR context, so the block is written with the `mrIid`
+  that `mr_open_draft` returned, never with a raw description write.
   `brave-search` finds sources; `research` reads them from primary sources and
   captures the findings. Never change MR status, never merge, never read
   secrets.
@@ -283,7 +287,7 @@ Conversation-scoped orchestrator across projects.
 | `grilling` | Scaffolder | Ask the human one decision at a time via `mr_ask_human`; look up facts yourself |
 | `to-spec` | Scaffolder | Turn the conversation and repo into `SPEC.md` without re-interviewing |
 | `to-tickets` | Scaffolder | Cut vertical, independently reviewable tickets with blocking edges |
-| `planning` | Planner | Deepen the plan; write the planning block; confirm the path; retype up when too big |
+| `planning` | Planner | Deepen the plan; write the planning block; hand off with `status::ready`; retype up when too big |
 | `domain-modeling` | Planner | Maintain `CONTEXT.md` and ADRs while designing |
 | `implement` | Developer | The one MR workflow: in-progress → executing-plans → execution block → requesting-code-review → ready-for-review → merge step |
 | `quality-bar` | Planner, Developer, Reviewer, Janitor | The senior-engineer bar: legibility, deep modules, types, architecture, tidy commits, tests |

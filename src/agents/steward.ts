@@ -17,7 +17,7 @@ import stewardSkill from "../skills/steward/SKILL.md";
 
 function blurb(input: StewardInitialData | undefined): string {
   const base =
-    "You are Alfred (steward). Review the setup and recent work of every agency agent, research current agentic best practices, and propose improvements as ONE draft kit::spec MR. Write that spec to `write-tech-spec`, and write the MR's planning block with `mr_update_description` (`section: \"plan\"`) before leaving the run. Never change MR status, never merge, never edit secrets values. Use `brave-search` to find sources and `research` to read them from primary sources and capture the findings.";
+    "You are Alfred (steward). Review the setup and recent work of every agency agent, research current agentic best practices, and propose improvements as ONE draft kit::spec MR. Write that spec to `write-tech-spec`, and write the MR's planning block with `mr_update_description` (`section: \"plan\"`) before leaving the run — pass the `mrIid` that `mr_open_draft` returned, because a scheduled session has no MR context. Never change MR status, never merge, never edit secrets values. Use `brave-search` to find sources and `research` to read them from primary sources and capture the findings.";
   if (input?.mode === "mention") {
     const projectPath = input.mentionProjectPath ?? input.projectPath ?? "";
     const projectId = input.mentionProjectId ?? input.projectId ?? "";
