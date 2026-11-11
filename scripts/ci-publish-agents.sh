@@ -12,10 +12,16 @@ DRY="${RIG_PUBLISH_DRY_RUN:-}"
 RIG_CLI_URL="${RIG_CLI_URL:?set RIG_CLI_URL to the compiled rig download}"
 KIT_FLAKE="${KIT_FLAKE:-git+https://gitlab.techtailors.net/slopkit/rig?ref=main}"
 
+# This run's start, taken once and before anything is published: the read-back
+# compares every tag's registry timestamp with it. CI_PIPELINE_CREATED_AT is the
+# pipeline's own clock; a local run falls back to now, which is the same thing
+# for a one-script run.
+STARTED="${CI_PIPELINE_CREATED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+
 # First line of the trace: which ref, which commit, dry-run or publish. The
 # dry-run exit sits several dozen lines into the log, so without this a green
 # MR job and a real publish read the same at the top.
-echo "publish-agents ref=${CI_COMMIT_REF_NAME:-?} sha=${CI_COMMIT_SHA:-?} mode=$([[ -n "$DRY" ]] && echo dry-run || echo publish)"
+echo "publish-agents ref=${CI_COMMIT_REF_NAME:-?} sha=${CI_COMMIT_SHA:-?} mode=$([[ -n "$DRY" ]] && echo dry-run || echo publish) started=$STARTED"
 
 export RIG_ROOT="${RIG_ROOT:-$PWD}"
 
@@ -55,17 +61,70 @@ set -a
 . ./.env
 set +a
 
-# Tags are authoritative: list every tag to write. Production references the
-# agents as `repo.slopkit.dev/agency-<role>:latest`, so publish the moving tag
-# and the immutable revision tag.
-echo "publish ${HOST} @latest @${TAG}"
-./rig publish --all "$HOST" --tag latest --tag "$TAG" --system "$SYSTEM"
+# The publish loop's role list is the workspace itself: every directory under
+# agents/. A list typed into this script is what cost four images a day — the
+# version that pinned `--all` was one role short and blessed the skip.
+ROLES=()
+for dir in agents/agency-*/; do
+  [[ -d "$dir" ]] || continue
+  role="${dir#agents/agency-}"
+  ROLES+=("${role%/}")
+done
+if [[ ${#ROLES[@]} -eq 0 ]]; then
+  echo "ERROR: no agents/agency-* directories to publish"
+  exit 1
+fi
+echo "publish ${#ROLES[@]} roles by name: ${ROLES[*]}"
 
-# `chromium` sets `publish = false`, and `--all` drops every agent composing it,
-# so publish the tester by name. `rig publish` builds the small layer root in the
-# runner's store and cache.nixos.org supplies the Chromium closure; the layer is
-# uploaded together with the tester. Both tag calls are needed because `--tag`
-# is `--all`-only (a named ref takes its own tag).
-echo "publish ${HOST} tester by name (chromium opts out of --all)"
-./rig publish "$HOST/agents/agency-tester@latest" --system "$SYSTEM"
-./rig publish "$HOST/agents/agency-tester@$TAG" --system "$SYSTEM"
+# Production references the agents as `repo.slopkit.dev/agency-<role>:latest`, so
+# every role gets the moving tag and the immutable revision tag. `rig publish`
+# skips an agent composing a `publish = false` layer (chromium) under `--all` and
+# says so only on stdout, so each role is published by name instead: the layer is
+# uploaded together with its agent, and the tester is no longer an exception.
+# A named ref takes one tag per call, hence two calls per role.
+#
+# One role's failure does not stop the rest: the loop collects failures and the
+# job ends red naming every role it could not publish.
+FAILED=()
+for role in "${ROLES[@]}"; do
+  for tag in latest "$TAG"; do
+    ref="$HOST/agents/agency-${role}@${tag}"
+    echo "publish ${ref}"
+    if ! ./rig publish "$ref" --system "$SYSTEM"; then
+      echo "ERROR: publish failed for ${ref}"
+      FAILED+=("$role")
+    fi
+  done
+done
+
+# Read the tags back even when a publish failed: the freshness check names the
+# role whose tag is still old, and the publish failure names the role whose call
+# went red, so one run's log carries both defects instead of the first hiding
+# the second.
+#
+# Node 26 is loaded from the flake-locked nixpkgs the shell-executor jobs use;
+# this job has no Node image of its own.
+echo "read back ${HOST} tags against ${STARTED}"
+if command -v nix >/dev/null 2>&1; then
+  NODE="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#nodejs_26)/bin/node"
+else
+  NODE=node
+fi
+ROLE_ARGS=()
+for role in "${ROLES[@]}"; do
+  ROLE_ARGS+=(--role "$role")
+done
+READ_BACK=0
+"$NODE" --experimental-strip-types scripts/assert-publish-freshness.ts \
+  --host "$HOST" --started "$STARTED" \
+  --tag latest --tag "$TAG" "${ROLE_ARGS[@]}" || READ_BACK=$?
+
+if [[ ${#FAILED[@]} -gt 0 ]]; then
+  # Sorted and de-duplicated: a role whose both calls failed is named once.
+  failed_roles="$(printf '%s\n' "${FAILED[@]}" | sort -u | tr '\n' ' ')"
+  echo "ERROR: publish failed for roles: ${failed_roles% }"
+fi
+echo "publish-agents summary: roles=${#ROLES[@]} failed_calls=${#FAILED[@]} freshness=$([[ $READ_BACK -eq 0 ]] && echo ok || echo red)"
+if [[ ${#FAILED[@]} -gt 0 || $READ_BACK -ne 0 ]]; then
+  exit 1
+fi

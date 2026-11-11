@@ -1,0 +1,327 @@
+#!/usr/bin/env node
+/**
+ * Fail the publish job when a tag it just wrote still carries an older
+ * timestamp, or when the registry did not answer at all.
+ *
+ *   node --experimental-strip-types scripts/assert-publish-freshness.ts \
+ *     --started 2026-11-11T16:00:00Z [--host repo.slopkit.dev] \
+ *     [--tag latest] [--tag 1a2b3c4] [--role developer ...] [--skew-s 300]
+ *
+ * `rig publish` exits 0 for every role it accepted, and says nothing about the
+ * ones it skipped: on 2026-11-11 the developer, reviewer and operator images
+ * were three days old beside a green pipeline. The registry's `last-modified`
+ * on each tag is what it actually holds, so this reads both tags of every role
+ * back and compares them with the pipeline that published them.
+ *
+ * Verdicts per tag:
+ *
+ * - `moved` — `last-modified` is inside this run's window
+ * - `stale` — the tag is older than the run start beyond the skew tolerance
+ * - `absent` — the registry answers `404` for the tag
+ * - `unreadable` — another status, no `last-modified`, an unparseable one, or
+ *   a read that threw. A cached or refused answer is a distinct red here, not a
+ *   stale tag and not a green.
+ *
+ * The five-minute default tolerance is runner/registry clock skew. The drift
+ * this catches is days, so the tolerance cannot hide it.
+ *
+ * Exit codes: 0 every tag moved, 1 any tag not moved, 2 this check was
+ * misconfigured.
+ */
+import { readdirSync } from "node:fs";
+
+type FetchImpl = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<Response>;
+
+/** The tolerance between this run's start and a fresh tag's timestamp. */
+const DEFAULT_SKEW_S = 300;
+/** One probe; a registry that has not answered in this long has not answered. */
+const PROBE_TIMEOUT_MS = 15_000;
+
+export const USAGE =
+  "usage: assert-publish-freshness.ts --started ISO [--host H] [--tag T]... [--role R]... [--skew-s S]";
+
+/** One answer: what the registry said about a tag, or the error the read threw. */
+export type ReadAnswer =
+  | { status: number; lastModified: string | null }
+  | { error: string };
+
+/** What the answer means for this run. The check asks this, not the status. */
+export type TagVerdict = "moved" | "stale" | "absent" | "unreadable";
+
+export type TagReading = {
+  role: string;
+  tag: string;
+  answer: ReadAnswer;
+  verdict: TagVerdict;
+  /** Why the verdict was reached, in the words the red line uses. */
+  detail: string;
+};
+
+export type Options = {
+  host: string;
+  roles: string[];
+  tags: string[];
+  started: Date;
+  skewS: number;
+};
+
+/** `agents/agency-<role>`, i.e. every directory the publish loop walks. */
+export function workspaceRoles(dir = "agents"): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name.startsWith("agency-"))
+    .map((e) => e.name.slice("agency-".length))
+    .sort();
+}
+
+export function imageUrl(host: string, role: string, tag: string): string {
+  return `https://${host}/agents/agency-${role}@${tag}`;
+}
+
+/**
+ * What one answer means for a run that started at `startedMs`.
+ *
+ * Exported because it is the whole judgement: the fetch only supplies the
+ * answer, so the decision is testable with no registry.
+ */
+export function classifyTagAnswer(
+  answer: ReadAnswer,
+  startedMs: number,
+  skewMs: number,
+): { verdict: TagVerdict; detail: string } {
+  if ("error" in answer) {
+    return { verdict: "unreadable", detail: `read failed: ${answer.error}` };
+  }
+  const { status } = answer;
+  if (status === 404) {
+    return { verdict: "absent", detail: "the registry has no such tag" };
+  }
+  if (status < 200 || status >= 300) {
+    return {
+      verdict: "unreadable",
+      detail: `the registry answered ${status}, so the tag could not be read`,
+    };
+  }
+  const raw = answer.lastModified;
+  if (!raw) {
+    return {
+      verdict: "unreadable",
+      detail: `the registry answered ${status} with no last-modified header`,
+    };
+  }
+  const written = Date.parse(raw);
+  if (Number.isNaN(written)) {
+    return {
+      verdict: "unreadable",
+      detail: `last-modified ${JSON.stringify(raw)} is not a date`,
+    };
+  }
+  if (written < startedMs - skewMs) {
+    return {
+      verdict: "stale",
+      detail: `last-modified ${
+        new Date(written).toISOString()
+      } is older than this run's start ${
+        new Date(startedMs).toISOString()
+      } beyond the ${Math.round(skewMs / 1000)}s tolerance`,
+    };
+  }
+  return {
+    verdict: "moved",
+    detail: `last-modified ${new Date(written).toISOString()}`,
+  };
+}
+
+/**
+ * The one line each probe prints: the HTTP status is always visible, so a
+ * refused or cached answer reads differently from a tag that did not move.
+ */
+export function probeLine(reading: TagReading): string {
+  const head = `read ${reading.role}@${reading.tag}`;
+  const { answer } = reading;
+  if ("error" in answer) {
+    return `${head} status=error verdict=${reading.verdict} error=${JSON.stringify(answer.error)}`;
+  }
+  const written = answer.lastModified === null
+    ? ""
+    : ` last-modified=${answer.lastModified}`;
+  return `${head} status=${answer.status} verdict=${reading.verdict}${written}`;
+}
+
+/** The red line: what the tag is, and what the registry said about it. */
+export function failureLine(reading: TagReading): string {
+  return `ERROR: ${reading.verdict.toUpperCase()} ${reading.role}@${reading.tag} ${reading.detail}`;
+}
+
+/** One HEAD, with its headers: what the registry holds for this tag. */
+async function readTag(
+  fetchImpl: FetchImpl,
+  host: string,
+  role: string,
+  tag: string,
+): Promise<ReadAnswer> {
+  try {
+    const res = await fetchImpl(imageUrl(host, role, tag), {
+      method: "HEAD",
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    const lastModified = res.headers.get("last-modified");
+    await res.body?.cancel();
+    return { status: res.status, lastModified };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export type FreshnessOptions = {
+  host: string;
+  roles: string[];
+  tags: string[];
+  started: Date;
+  skewS?: number;
+  fetchImpl: FetchImpl;
+  log?: (line: string) => void;
+  logError?: (line: string) => void;
+};
+
+export type FreshnessRun = {
+  readings: TagReading[];
+  failures: TagReading[];
+};
+
+/**
+ * Read every role's every tag back, print one line per probe, and print a red
+ * line for each tag that did not move.
+ *
+ * Every probe runs even after a failure: one run's log should name every role
+ * whose image did not ship, not just the first.
+ */
+export async function checkPublishFreshness(
+  opts: FreshnessOptions,
+): Promise<FreshnessRun> {
+  const log = opts.log ?? console.log;
+  const logError = opts.logError ?? console.error;
+  const skewMs = (opts.skewS ?? DEFAULT_SKEW_S) * 1000;
+  const startedMs = opts.started.getTime();
+  const readings: TagReading[] = [];
+
+  for (const role of opts.roles) {
+    for (const tag of opts.tags) {
+      const answer = await readTag(opts.fetchImpl, opts.host, role, tag);
+      const { verdict, detail } = classifyTagAnswer(answer, startedMs, skewMs);
+      const reading: TagReading = { role, tag, answer, verdict, detail };
+      readings.push(reading);
+      log(probeLine(reading));
+    }
+  }
+
+  const failures = readings.filter((r) => r.verdict !== "moved");
+  for (const failure of failures) logError(failureLine(failure));
+  log(
+    `publish freshness: ${readings.length - failures.length}/${
+      readings.length
+    } tag(s) moved since ${new Date(startedMs).toISOString()}`,
+  );
+  return { readings, failures };
+}
+
+export function parseArgs(argv: string[]): Options | { error: string } {
+  let host = "repo.slopkit.dev";
+  let started: Date | null = null;
+  let skewS = DEFAULT_SKEW_S;
+  const tags: string[] = [];
+  const roles: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const [flag, inline] = arg.includes("=")
+      ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]
+      : [arg, undefined];
+    const value = (): string | undefined => inline ?? argv[++i];
+    if (flag === "--host") {
+      const v = value();
+      if (!v) return { error: "--host needs a registry host" };
+      host = v;
+    } else if (flag === "--started") {
+      const v = value();
+      const at = v ? new Date(v) : new Date(NaN);
+      if (!v || Number.isNaN(at.getTime())) {
+        return {
+          error: `--started needs an ISO timestamp, got ${JSON.stringify(v ?? "")}`,
+        };
+      }
+      started = at;
+    } else if (flag === "--skew-s") {
+      const n = Number(value());
+      if (!Number.isFinite(n) || n < 0) {
+        return { error: "--skew-s needs a non-negative number of seconds" };
+      }
+      skewS = n;
+    } else if (flag === "--tag") {
+      const v = value();
+      if (!v) return { error: "--tag needs a tag" };
+      tags.push(v);
+    } else if (flag === "--role") {
+      const v = value();
+      if (!v) return { error: "--role needs a role name" };
+      roles.push(v);
+    } else {
+      return { error: `unknown argument: ${arg}` };
+    }
+  }
+  if (!started) return { error: "--started is required (the pipeline's creation time)" };
+  return {
+    host,
+    roles: roles.length > 0 ? roles : workspaceRoles(),
+    tags: tags.length > 0 ? tags : ["latest"],
+    started,
+    skewS,
+  };
+}
+
+export type RunOptions = {
+  args: string[];
+  fetchImpl: FetchImpl;
+  log?: (line: string) => void;
+  logError?: (line: string) => void;
+};
+
+export async function run({
+  args,
+  fetchImpl,
+  log = console.log,
+  logError = console.error,
+}: RunOptions): Promise<number> {
+  const options = parseArgs(args);
+  if ("error" in options) {
+    logError(`assert-publish-freshness: ${options.error}`);
+    logError(USAGE);
+    return 2;
+  }
+  if (options.roles.length === 0) {
+    logError(
+      "assert-publish-freshness: no roles — no directory under agents/ starts with agency-",
+    );
+    return 2;
+  }
+  log(
+    `publish freshness host=${options.host} started=${
+      options.started.toISOString()
+    } roles=${options.roles.join(",")} tags=${options.tags.join(",")}`,
+  );
+  const { failures } = await checkPublishFreshness({
+    ...options,
+    fetchImpl,
+    log,
+    logError,
+  });
+  return failures.length === 0 ? 0 : 1;
+}
+
+if (import.meta.main) {
+  process.exitCode = await run({
+    args: process.argv.slice(2),
+    fetchImpl: fetch,
+  });
+}
