@@ -33,6 +33,13 @@ All notable changes to this project are documented here. The format follows [Kee
   opens a fresh round window.
 - A merge is refused while a question is open, so an unanswered question cannot
   be merged over.
+- A daily role's wake now carries the same job text as its session brief. The
+  guardian's wake tells it to migrate the protector layout first, write the spec
+  with `write-tech-spec`, fill the new MR's planning block, and never silence a
+  violation. The janitor's wake names the `refactoring` skill, keeps the cap of
+  three tidyings or roughly 300 changed lines, and says never to open an empty
+  MR. The steward's wake names the seven-day evidence window and the planning
+  block.
 
 ### Removed
 

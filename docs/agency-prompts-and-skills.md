@@ -5,7 +5,7 @@ where the guidance has holes. It covers the runtime prompts (what an agent sees
 in a session), not the prompts used to develop Agency itself.
 
 There are ten roles. Nine run on Flue; the operator runs on OpenCode. All of
-them get their guidance from five places.
+them get their guidance from six places.
 
 ## 1. Where guidance comes from
 
@@ -15,10 +15,40 @@ them get their guidance from five places.
 | **Role module** (`src/agents/<role>.ts`) | One role blurb, the shared rules, the persisted session block, and the memory digest. | `agentInstructions()` in `src/agents/shared.ts` |
 | **Skills** | Short, triggerable procedures. Repo-local skills live in `src/skills/` and are mounted with `useSkill`; layer skills are pinned and mounted with `useLayerSkill`. | Role modules and layer definitions |
 | **Relay wake prompt** | The one-off text for the event that woke the session: a human note, a label flip, a split, a merge, a green pipeline, a mention, a subscription. | `relay/server.ts`, `relay/dispatch.ts`, `src/relay/*-message.ts` |
+| **Daily dispatch prompt** | The wake for a scheduled or manual daily job: the run's framing (project, date, pipeline) plus the role's job text. | `src/cli/guardian-daily.ts`, `src/cli/janitor-survey.ts`, `src/cli/steward-daily.ts` |
 | **Project files** | The child project's own `AGENTS.md`, `SECURITY.md`, `docs/`, `CODING_STANDARDS.md`, `.slopkit/` plans and specs. | The checkout; the skills tell the agent to read them |
 
 The repository's own root `AGENTS.md` is for agents editing Agency. It is not
 mounted into a role session.
+
+### A daily role's job text has one home
+
+The guardian, janitor, and steward are the three roles with a daily job, and
+each job is written once in `src/runtime/daily-briefings.ts`. Two consumers
+read it:
+
+- the role module (`src/agents/guardian.ts`, `janitor.ts`, `steward.ts`) joins
+  it to the persona sentence for the session's system brief;
+- the daily dispatcher (`src/cli/guardian-daily.ts`, `janitor-survey.ts`,
+  `steward-daily.ts`) joins it to the run's framing for the wake.
+
+Neither restates the job. Before the briefing existed, the guardian's wake said
+nothing about the protector layout, the `write-tech-spec` step, the planning
+block, or the no-silencing rule that its brief carries, so the session's first
+user turn described a weaker job than the one it was created with.
+
+A briefing is a pure function of the facts that change the job, and only the
+janitor has one: the optional focus of a manual run (`KIT_JANITOR_FOCUS`), which
+is flattened to one line and quoted so operator text cannot read as a second
+instruction. The date, project path, and pipeline belong to a single run, so
+they stay with the dispatcher. The module imports nothing, reads no clock,
+environment, or network, and is reached by relative path from both sides, so the
+dispatcher never loads the Flue agent runtime.
+
+Non-daily modes keep their own text: the guardian's merge brief, the janitor's
+mention and `kit::refactor` lane briefs, and the steward's mention brief. A
+mention session must not be told to gather a seven-day window or finish with a
+daily wiki entry.
 
 ### The prompt an MR agent actually receives
 
@@ -342,7 +372,12 @@ Conversation-scoped orchestrator across projects.
 | `operator-skills` layer | `layers/operator-skills` | Operator (every Agency-owned skill plus the write-tech docs set) |
 | `unslop` layer | kit layer | Operator |
 
-## 5. Relay wake prompts
+## 5. Wake prompts
+
+A wake is the turn that starts a session's work. The relay sends most of them;
+a daily job sends its own.
+
+### Relay prompts
 
 These are the texts the relay hands a role as the turn that woke it.
 
@@ -359,7 +394,6 @@ These are the texts the relay hands a role as the turn that woke it.
 | Green pipeline + deploy-approved | "Call `mr_merge` now; if it refuses, say why and stop" | Developer (Documenter for docs) |
 | Human answered an open question | "human::question cleared — read their reply and continue" | Role resolved from the labels |
 | Steward mention | "Ignore daily mode; act on this MR; reply with `glab mr note -R`" | Steward |
-| Janitor survey | "Survey this project; read its rules and checks; at most one direct `kit::refactor` MR and one planned `kit::spec`; nothing worth shipping → one note and stop" | Janitor |
 | Janitor mention | MR context, the note, and "improve this MR; push small fixes, do not change its status or merge it" | Janitor |
 | Operator mention | MR context, note, and the warning that the checkout is not this MR | Operator |
 | Operator start | "Start or continue the operator conversation; one chat-stack checkout; clone projects on demand" | Operator |
@@ -370,6 +404,22 @@ reply-expecting wake produces no assistant text or tool outcome within 120
 seconds *and* its session is not running, after re-sending the wake once; a wake
 whose second attempt is silent too is the one the MR hears about. That note
 names the role, the reason and the retry, and is not itself a prompt.
+
+### Daily dispatch prompts
+
+The three daily jobs are CI jobs that dispatch their session from a CLI, not
+through the relay. Each prompt is the run's framing followed by that role's
+briefing from `src/runtime/daily-briefings.ts`, so the wake repeats the job
+text the session already has instead of paraphrasing it.
+
+| Job | Framing, then the briefing | Role |
+| --- | --- | --- |
+| `kit:guardian-review` (daily cron) | "Daily guardian review for `<project>` on `<date>`." | Guardian |
+| `kit:janitor-review` (daily cron) and `kit:janitor-survey` (manual job) | "Code-quality survey for `<project>` on `<date>`." | Janitor |
+| `steward-review` (daily maintenance pipeline) | "Daily steward review for `<date>`", the pipeline sentence when the job knows it ("read that run's stalled-merges and cleanup jobs first"), then the briefing | Steward |
+
+The janitor's briefing carries the optional focus of a manual run, because the
+focus is part of the job rather than of the framing.
 
 ## 6. Coverage matrix
 
