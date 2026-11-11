@@ -9,90 +9,266 @@ mr_iid: 187
 ---
 # Every image that changed ships, and a timed-out prompt says whether the turn is running
 
-**Outcome:** the default-branch publish job republishes all ten role images and fails naming the role when a tag it wrote is not the tag the registry answers for. A daily dispatch whose prompt cannot be confirmed asks the runtime what happened and prints that answer, instead of dying on a stack trace.
+**Outcome:** the default-branch publish job writes both tags for all ten role
+images and goes red naming the role whose tag the registry did not answer for
+with a timestamp from this run. A daily dispatch whose `prompt` or `create`
+cannot be confirmed asks the runtime what happened, prints that answer in the
+one line the job already writes, and exits red only when the answer is not
+"working".
 
-**Spec:** `.slopkit/specs/steward-the-lanes-that-never-ship/SPEC.md` (spec MR !186), delivery shape: single task, two parts that do not depend on each other. Either can land first.
+**Spec:** `.slopkit/specs/steward-the-lanes-that-never-ship/SPEC.md` (merged in
+`!186`). Delivery shape: single task, two parts that do not depend on each
+other. Either can land first; two commits so each half reads alone.
 
 ## Problem and evidence
 
-Two actions happen beside a pipeline and nobody reads the result back.
+Both defects have the same shape: an action happens beside the pipeline, nobody
+reads the result back, and the job reports a guess.
 
-**Publishing.** On 2026-11-11 at 15:58 UTC the registry answered `@latest` `last-modified` `2026-11-11T15:50` to `15:55Z` for documenter, guardian, janitor, planner, scaffolder, steward and tester, and `2026-11-08` for developer, reviewer and operator. [scripts/ci-publish-agents.sh](../../../scripts/ci-publish-agents.sh) publishes with `rig publish --all`, which drops every agent composing the `chromium` layer, and then republishes the tester by name. The tester is not the only one: developer, reviewer and operator compose `layers.agent-browser`, so their three images sat three days stale while `main` merged eight commits. Pipeline `17041`'s `publish-agents` (`82382`) prints the four skips and exits 0.
+**A merged fix reaches seven images of ten, and the job stays green.**
+Re-read today at 16:20 UTC, `curl -I
+https://repo.slopkit.dev/agents/agency-developer@latest` answers `200` with
+`last-modified: Sun, 08 Nov 2026 07:49:54 GMT`. Three days old, against a `main`
+that merged eight commits since. Documenter, guardian, janitor, planner,
+scaffolder, steward and tester moved that afternoon. Pipeline `17041`'s
+`publish-agents` (`82382`) prints the reason and exits `0`:
 
-The cost shows on `!180`, where the developer session quoted `mr_merge returned: not_human_approved`, a string deleted from `main` by `!172` on 2026-11-10T13:16. Sessions run the published image, so a role image that does not move keeps enforcing rules the repository dropped.
+```text
+rig: skip agent agency-developer: composes chromium, agent-browser
+rig: skip agent agency-operator: composes chromium, agent-browser
+rig: skip agent agency-reviewer: composes chromium, agent-browser
+rig: skip agent agency-tester: composes chromium, agent-browser
+```
 
-**Dispatching.** Pipeline `17149`'s `steward-review` (`83181`) failed at 15:58:40 with `RuntimeHttpError: session/prompt failed: 524`. Cloudflare answers 524 when the origin did not respond inside its 125 second read timeout. The prompt reached the runtime; whether the turn was accepted is unknowable from that error, and the job reports the unknown as a red with a stack trace and no line naming the session. [src/runtime/daily-session.ts](../../../src/runtime/daily-session.ts) deliberately does not retry `prompt` or `create`, and that stays.
+[scripts/ci-publish-agents.sh](../../../scripts/ci-publish-agents.sh) publishes
+with `rig publish --all`, sees the four skips, and republishes only the tester
+by name. Developer, reviewer and operator compose the same browser layer and
+nothing republishes them. The cost lands on `!180`, where a developer session
+quoted `mr_merge returned: not_human_approved`, a string `!172` deleted from
+`main` the day before; the operator and reviewer images were never exercised
+since 2026-11-08.
+
+The check that should catch this asserts the defect. `src/ci/publish-agents.test.ts`
+pins the literal `rig publish --all "$HOST" --tag latest --tag "$TAG" --system`,
+and its role list holds nine roles with `operator` missing, while `flake.nix`
+declares ten. A fix that leaves that check passing has not fixed anything.
+
+**A prompt the edge timed out reds the job and says nothing about the turn.**
+Pipeline `17149`'s `steward-review` (`83181`) failed at 15:58:40 with
+`RuntimeHttpError: session/prompt failed: 524`. Cloudflare answers `524` when
+the origin did not answer inside its 125 s read timeout, so the prompt reached
+the runtime and whether the turn was accepted is unknowable from that error.
+The job prints a stack trace with no session name.
+
+[src/runtime/daily-session.ts](../../../src/runtime/daily-session.ts) refuses to
+retry `prompt` or `create` on purpose and that stays: without an idempotency
+key, a retry is a second request. The gap is that after the single attempt
+throws, nothing is read. The three daily callers (`guardian-daily`,
+`janitor-survey`, `steward-daily`) then print nothing of their own, because the
+throw happens before their one summary line.
 
 ## In scope
 
-Part A, publish:
+These two parts are independent; each is a behaviour plus the evidence that it
+holds.
 
-- The publish step walks the workspace's role list (every directory under `agents/`, ten today) and publishes each image by name with both tags, collecting failures so one role cannot hide the others, ending red naming the ones that failed. The single `--all` call and the tester's named exception both go.
-- After the loop, each published `@latest` and `@<commit>` tag is read back from the registry and its last-modified time compared with this pipeline's start. A tag older than the start, past a small skew tolerance, or a tag the registry does not answer for, makes the job red with one line naming the role and the timestamp the tag still carries.
-- That comparison is a pure decision over the read answers and the start time, so it is checked with an injected fetch over four answers: moved, stale, absent, unreadable.
-- The layout check pins the new invocation: one publish per role directory, both tags, no `--all`, and a role list that agrees with the agents tree.
+**Part A. Publish, then read the tags back.**
 
-Part B, dispatch:
+- The publish step walks the workspace's own role list, every directory under
+  `agents/` (ten today, the same ten `flake.nix` declares), and publishes each
+  image by name with its moving tag and its commit tag. The single `--all` call
+  and the tester's named exception both go; the tester becomes one row of the
+  loop.
+- A role whose publish fails does not stop the rest: the loop collects
+  failures, and the job ends red naming every role that failed.
+- After the loop, both tags of every role are read back from the registry and
+  their modification time compared with this pipeline's creation time. A tag
+  older than the pipeline start beyond five minutes of skew, a tag the registry
+  answers `404`, and a read that cannot be answered at all each make the job red
+  naming the role and what the registry said. The five minutes cover runner and
+  registry clock skew; the drift this catches is days, so the tolerance cannot
+  hide the failure.
+- The read-back runs even when some publishes failed, so one run's log names
+  both defects rather than hiding the second behind the first.
+- The comparison is a decision over the read answers plus the start time, and
+  its inputs are injected, so it is decided with no network.
+- The layout check stops pinning `--all` and pins the new shape: one named
+  publish per role per tag, no `--all`, and a role list that agrees with the
+  workspace's role table. The check that now passes while the operator is
+  skipped has to fail.
+- The MR dry-run keeps building the developer image and publishing nothing; it
+  writes no tags, so it has nothing to read back and runs no freshness check.
+- The read-back's own log line prints the HTTP status of each probe, so "the
+  registry refused or cached the answer" is distinguishable from "the tag did
+  not move".
 
-- A `prompt` that fails with an answer the existing retry policy calls retryable is verified with a read, never re-sent. The dispatch re-reads the session by name through the retried read path and decides from the status: `running` or `creating` means the turn is in flight and the dispatch passes.
-- A failed `create` is verified the same way, by a session now existing under this run's name.
-- `idle` after a failed prompt, and an unreadable session, both fail with one line naming the session, its status and the pipeline.
-- The line every daily dispatch already prints gains a verdict rather than a second format beside it, and all three callers print the same shape because the shared dispatch produces it.
+**Part B. A dispatch that cannot confirm its call reads the session.**
+
+- A `prompt` that fails with an answer the retry policy calls retryable re-reads
+  the session by name through the existing read path, retries included, and
+  decides from the status. `running` or `creating` means the turn is in flight
+  and the dispatch succeeds. `idle`, a `null` lookup, and a read that itself
+  fails are each an unconfirmed verdict and fail.
+- A `create` that fails the same way is verified the same way: a session that
+  now exists under this run's name is reported as started; its absence is
+  unconfirmed.
+- A `prompt` or `create` that fails with a *non*-retryable answer (`401`,
+  `403`, `404`) is not read back, because a read cannot turn a rejection into
+  an acceptance. It is reported as rejected with that status named, exits red
+  through the same one-line shape, and issues no verifying read, so a bad
+  credential is not reported as a timeout.
+- No dispatch sends `prompt` or `create` more than once. The verifying read is
+  the only new call.
+- The one summary line every daily dispatch already prints grows a verdict
+  (action, id, pruned, then what the runtime answered), and the shared dispatch
+  produces the verdict, so all three callers print the same shape without
+  gaining a second format. The failing case prints that line as its error, with
+  the session name, the pipeline and the status (or that the status could not be
+  read); the stack trace alone no longer carries the failure.
+- The verdict is about the turn, not the result: a verified dispatch says the
+  runtime took the work, not that the review produced a page.
 
 ## Out of scope
 
-- Why three maintenance pipelines started inside 87 seconds. That is a person clicking, and nothing here should fork a pipeline per click.
-- The relay's MR lane, which has its own retry-and-note contract for prompt failures.
-- The reviewer and operator lanes' behaviour under a stale image. The freeze is the finding; their symptoms get their own spec if they cost a pipeline.
-- The 125 second proxy read timeout. Raising it moves the failure later and lives at the edge, not in this repository.
-- Layer sizes, registry cache policy, and anything that would make the chromium closure cheaper.
+- Raising or working around the 125 s proxy read timeout; it lives at the edge.
+- Why three maintenance pipelines started inside 87 s.
+- The relay's MR lane, which has its own prompt-failure contract.
+- What the reviewer and operator lanes did under a stale image. The freeze is
+  the finding.
+- Making the chromium closure cheaper, or layer and registry cache policy.
+- Pruning, the delete path, and session naming.
 
 ## Risks and unknowns
 
-- **`--all` may publish a layer no role composes.** Its publish would disappear with the flag, and a session that cannot resolve a layer fails at create. Check: the first real run records its layer list beside the previous `--all` run's. Fallback: publish the orphan layer by name too, one more line in the loop.
-- **The layout check's role list names nine roles.** `operator` is missing, while `flake.nix` declares ten, so a pin built on that list keeps passing while the operator's image is skipped. Check: the list comes from the agents tree, and a new role directory with no publish call fails the check.
-- **Registry timestamps are the only cheap freshness signal.** A moving tag is mutable, so last-modified is what the registry says about the write, not about the image, and a proxy may report its own copy time. Check: the first run reads all twenty tags by hand with `curl -I`; the skew tolerance covers the rest. Fallback: a missing last-modified counts as unreadable and reds the job, which is loud rather than quiet.
-- **A status read taken right after a timeout can also be too early.** An `idle` verdict may be a false red while the turn starts a second later. That still beats a stack trace: the line names the session, and for the steward the page guard remains the proof the review ran.
+- **Dropping `--all` may drop a published layer.** `--all` publishes every agent
+  whose layers allow it; a named publish uploads the layers its agent composes.
+  If some layer was published only by `--all` and is composed by no role, it
+  stops being refreshed and a session that cannot resolve it fails at create.
+  Check: the first default-branch run's layer list against the previous `--all`
+  run's. Fallback: publish that layer by name too, one more line in the loop.
+- **The role list can drift from the images.** The layout check's current list
+  is one role short (nine of ten), so a check built on it keeps passing while
+  the operator is skipped. Check: the list comes from the agents tree, a role
+  directory with no publish call fails the check, and the check's role set
+  equals the workspace's role table.
+- **A named ref may write one tag per call.** The script's own comment says
+  `--tag` is `--all`-only, so both tags can need two calls per role: twenty
+  publishes where today there are four. That happens on a runner whose disk and
+  job time the chromium closure has already exhausted, which is why the job is
+  serialized under `resource_group: kit-publish`. Check: the first run's wall
+  clock, free space, and the job's own timeout, read from its trace. Fallback:
+  raise the job budget in the same MR; never leave a role unpublished to save
+  time.
+- **A retried publish job rewrites an immutable commit tag.** Publishing the
+  same commit tag twice may be refused by the registry, which would red a
+  perfectly good re-run. Check: retry the publish job once on the same commit.
+  Fallback: a refused write for a tag whose read-back shows this commit's
+  timestamp is reported as already published, not as a failure.
+- **Registry timestamps are the only cheap freshness signal.** A moving tag is
+  mutable, so `last-modified` is what the registry says about the write, and an
+  edge may answer from its own copy. Today's answer is anonymous (`200` without
+  credentials) and carries `last-modified` with `cf-cache-status: DYNAMIC`.
+  Check: a cached or refused answer surfaces as a distinct red with the status
+  printed, not as a stale tag or a green. Fallback: a missing `last-modified` counts as
+  unreadable and reds the job, which is loud rather than quiet.
+- **A status read immediately after a timeout can still be too early.** `idle`
+  may be a false red if the turn starts a second later; a `null` lookup after a
+  failed `create` may be a session that becomes visible a moment later. Both
+  still beat a stack trace: the line names the session, and the steward page
+  guard remains the proof the review ran. Check: the named line, plus the
+  session's own history in the Rig UI for the run in question.
 
 ## Dependencies
 
-None. The two parts touch different code and can land in either order, or in one commit.
+None between the parts; either can land first, and Part A's first real run is
+the only thing that settles its layer list.
 
 ## Approach
 
-Part A keeps the shell as the loop and moves only the judgement out of it. The loop publishes each role by name and collects failures instead of exiting on the first. The freshness check is a function over the read answers plus the pipeline start that returns the stale and unreadable roles, with the fetch injected, the same seam the steward page guard uses. The role list is read from the agents tree rather than hand-written, because the hand-written one is already one role short.
+Part A keeps the shell as the loop and moves only the judgement out of it. The
+loop publishes each role by name and collects failures instead of exiting on the
+first; the freshness decision is a function over the read answers plus the
+pipeline start that returns the stale and unreadable roles, with the fetch
+injected, the same seam the steward-page guard uses, so a test needs no
+registry. The role list is read from the agents tree rather than typed into the
+script, because the typed list is already one role short.
 
-Part B changes the shared dispatch rather than its three callers: the verification runs after the last attempt throws, and the verdict travels back on the result the dispatch already returns, so each caller prints it in the one line it already has. `isWorkingStatus` in [src/runtime/session.ts](../../../src/runtime/session.ts) already means "running or creating", derived from the live-status set the silent-wake detector reads; the new decision reuses it instead of declaring a fourth copy of the statuses.
+Part B changes the shared dispatch rather than its three callers: the
+verification runs after the single attempt throws, and the verdict travels back
+on the result the dispatch already returns, so each caller prints it inside the
+line it already has. `isWorkingStatus` already means "running or creating",
+derived from the live-status set the silent-wake detector reads; the new
+decision reuses it instead of declaring a fourth copy.
 
-Rejected: retrying the prompt, which turns one unconfirmed turn into two, and a job-level `retry:` on `steward-review`, which re-runs the dispatch and creates a second session.
+Rejected: retrying the prompt, which turns one unconfirmed turn into two; a
+job-level `retry:` on `steward-review`, which re-runs the dispatch and creates a
+second session; a second summary format for the failing case; and doing the
+freshness check in a separate job, which would need its own credentials and
+could not name a role whose publish it never saw.
 
 ## Acceptance criteria
 
 Part A:
 
-- The default-branch publish republishes `latest` and the commit tag for every role directory under `agents/`, the three browser-composing roles included.
-- A role whose publish fails does not stop the others: the job still publishes the rest and ends red naming the failed roles.
-- A published tag whose registry last-modified is older than this pipeline's start, past the skew tolerance, ends the job red with one line naming the role and the timestamp the tag still carries.
-- A tag the registry does not answer for ends the job red and names the role as unreadable.
-- The publish step makes one publish call per role directory and no `--all` call; a return to `--all`, or a role directory with no publish call, does not pass the layout check.
+- A default-branch publish writes `latest` and the commit tag for every role
+  directory under `agents/`, including the three browser-composing roles.
+- A role whose publish fails does not stop the others; the job publishes the
+  rest and ends red naming the failed roles.
+- A published tag whose registry timestamp is older than this pipeline's start
+  beyond five minutes ends the job red with one line naming the role and the
+  timestamp the tag still carries.
+- A tag the registry answers `404` for, and a tag the registry cannot answer
+  for at all, both end the job red and name the role, and absent and unreadable
+  read as distinct verdicts in the log.
+- The read-back reports the tags of a role whose publish failed too, so one log
+  names both the failed and the stale role.
+- The publish step issues only named publishes, one per role per tag, and never
+  `--all`; a role directory with no publish, or a role in the workspace's role
+  table with no directory, fails the layout check.
+- An MR dry-run still builds one image, writes no tag, and runs no read-back.
 
 Part B:
 
-- A prompt that fails with a retryable edge answer, followed by a read showing `running` or `creating`, exits 0 and its dispatch line says the turn was verified.
-- A prompt that fails and then reads `idle`, and a session that cannot be read, both exit non-zero with one line naming the session, its status (or that it was unreadable) and the pipeline, and that line is the error output rather than a stack trace alone.
-- A failed create with a session now present under this run's name is reported as started, the same way.
-- Every outcome prints the existing `action id=… pruned=…` line with a verdict appended, so a green and a red job can be told apart from the line alone and no caller prints a second format.
+- A `prompt` that fails with a retryable answer, followed by a read showing
+  `running` or `creating`, exits 0 and its summary line says the turn was
+  verified with that status.
+- A `prompt` that fails and then reads `idle`, a lookup that returns nothing,
+  and a read that cannot be answered, each exit non-zero with one line naming
+  the session, the pipeline and the status (or that it was unreadable), printed
+  as the error rather than as a stack trace alone.
+- A `prompt` or `create` that fails with `401` is reported as rejected naming
+  that status, exits non-zero, and issues no verifying read.
+- A failed `create` with a session now present under this run's name is reported
+  as started, with the same line shape.
+- Every daily dispatch outcome prints `action`, `id`, `pruned` and a verdict, in
+  the same shape for all three callers, so green and red are told apart from the
+  line alone.
 - No dispatch sends `prompt` or `create` more than once.
 
 ## Proof
 
-- Unit cases for the freshness decision with an injected fetch: moved, stale, absent, unreadable, plus a tag inside the skew window and one just outside it.
-- Dispatch cases for each of the three daily callers with a fake client whose prompt rejects with a 524-shaped error and whose lookup answers `running`, `idle`, and nothing.
-- The layout check goes red when the script is edited back to `--all`, shown in the MR.
-- The first default-branch publish after merge: the job log lists one publish per role with both tags, and its layer list is compared with the previous `--all` run's. `curl -I https://repo.slopkit.dev/agents/agency-developer@latest` then answers with a timestamp from that run.
-- The next `KIT_RUN_MAINTENANCE=1` schedule prints a verdict in its dispatch line. The 524 cannot be forced on demand, so the fake-client cases carry that criterion.
+- Unit cases over the freshness decision with an injected fetch: moved, stale,
+  absent, unreadable, one tag inside the five-minute window and one just
+  outside. Each asserts the returned verdict and the role named.
+- The layout check, run in this MR after editing the script back to `--all` and
+  after removing one role's publish call: both go red, and the pasted output is
+  in the MR. This is the case that proves the check no longer blesses the
+  defect.
+- Dispatch cases in each of the three callers' existing fake-client suites: a
+  fake whose `prompt` rejects with a `524`-shaped error and whose `getByName`
+  answers `running`, then `idle`, then nothing; and a fake whose `create`
+  rejects with a session present on the next read. Each asserts the dispatch
+  verdict and the printed line.
+- The first default-branch publish after merge: the job log lists one named
+  publish per role with both tags, its layer list is compared with the previous
+  `--all` run's, and the read-back prints a timestamp from that run for all
+  twenty tags. `curl -I https://repo.slopkit.dev/agents/agency-developer@latest`
+  then answers with that run's timestamp instead of `Sun, 08 Nov 2026`.
+- The next `KIT_RUN_MAINTENANCE=1` schedule prints a verdict in its dispatch
+  line. A `524` cannot be forced on demand, so the fake-client cases carry that
+  criterion and the scheduled run carries the line's shape.
 
 ## Open decisions
 
-- The skew tolerance. Five minutes is the proposal; the gap this catches is days.
-- Whether the freshness check also runs on MR dry-runs. Proposed: no, a dry-run publishes nothing and has nothing to read back.
+None. The skew tolerance is five minutes; the freshness check does not run on
+MR dry-runs because a dry-run writes no tag.
