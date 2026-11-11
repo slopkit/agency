@@ -4,8 +4,9 @@ A reference for what the Agency agents are told, which skills they carry, and
 where the guidance has holes. It covers the runtime prompts (what an agent sees
 in a session), not the prompts used to develop Agency itself.
 
-There are ten roles. Nine run on Flue; the operator runs on OpenCode. All of
-them get their guidance from six places.
+There are ten roles. Nine run on Flue; the operator runs on OpenCode. Most of
+them get their guidance from five places; the three roles with a daily job add a
+sixth.
 
 ## 1. Where guidance comes from
 
@@ -33,9 +34,10 @@ read it:
   `steward-daily.ts`) joins it to the run's framing for the wake.
 
 Neither restates the job. Before the briefing existed, the guardian's wake said
-nothing about the protector layout, the `write-tech-spec` step, the planning
-block, or the no-silencing rule that its brief carries, so the session's first
-user turn described a weaker job than the one it was created with.
+nothing about the ranking order for a day's violations, the `write-tech-spec`
+step, the planning block, or the no-silencing rule that its brief carries, so
+the session's first user turn described a weaker job than the one it was
+created with.
 
 A briefing is a pure function of the facts that change the job, and only the
 janitor has one: the optional focus of a manual run (`KIT_JANITOR_FOCUS`), which
