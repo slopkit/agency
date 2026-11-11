@@ -8,7 +8,10 @@ import {
 import { stewardCreateEnv } from "../runtime/steward-env.ts";
 import {
   dispatchDailySession,
+  dispatchLine,
+  reportDispatchError,
   type DailySessionClient,
+  type DailySessionResult,
 } from "../runtime/daily-session.ts";
 import { stewardDailyBriefing } from "../runtime/daily-briefings.ts";
 
@@ -54,9 +57,11 @@ export async function dispatchStewardDaily(opts: {
   /** CI pipeline id and creation time, named in the prompt when present. */
   pipelineId?: string;
   scheduledAt?: string;
+  /** The CI pipeline that dispatched this run, named in a failure line. */
+  pipeline?: string;
   /** The wait between retries; a test injects a no-op (production: 10 s, 30 s). */
   retrySleep?: (ms: number) => Promise<void>;
-}): Promise<{ action: "create" | "prompt"; id: string; pruned: number }> {
+}): Promise<DailySessionResult> {
   return dispatchDailySession({
     client: opts.client,
     label: "steward-daily",
@@ -79,6 +84,7 @@ export async function dispatchStewardDaily(opts: {
     repoUrl: opts.agencyRepoUrl,
     defaultBranch: opts.defaultBranch,
     ...(opts.env ? { env: opts.env } : {}),
+    ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
     ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
   });
 }
@@ -96,20 +102,18 @@ async function main(): Promise<void> {
     projectPath: process.env.CI_PROJECT_PATH || "slopkit/agency",
     env: stewardCreateEnv(process.env),
     ...(process.env.CI_PIPELINE_ID
-      ? { pipelineId: process.env.CI_PIPELINE_ID }
+      ? { pipelineId: process.env.CI_PIPELINE_ID, pipeline: process.env.CI_PIPELINE_ID }
       : {}),
     ...(process.env.CI_PIPELINE_CREATED_AT
       ? { scheduledAt: process.env.CI_PIPELINE_CREATED_AT }
       : {}),
   });
-  console.log(
-    `steward-daily ${result.action} id=${result.id} pruned=${result.pruned}`,
-  );
+  console.log(dispatchLine(result));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((err) => {
-    console.error(err);
+    reportDispatchError(err);
     process.exit(1);
   });
 }
