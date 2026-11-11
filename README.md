@@ -64,7 +64,8 @@ and [Session control](#session-control-transcripts-and-stop) for the transcripts
 
 Approved work merge requests whose merge cannot run are named by the daily `stalled-merges` job,
 which files one issue labelled `kit::stalled-merges` per project; it names merged MRs that kept a
-`status::*` label in the same issue and trace. See
+`status::*` label in the same issue and trace, and it counts closed MRs beside merged ones so a
+backlog that people cleared closes the tracker instead of holding it open. See
 `docs/maintenance-checks.md`.
 
 Plans and merge-request descriptions follow one contract from `slopkit/skills`: `write-tech-spec`,
@@ -75,7 +76,8 @@ archives a layer as a self-contained flake; a test fails if the two copies drift
 behaviour, risks, dependencies, acceptance criteria, and proof — never what changes in each file. A
 description carries a planning block (outcome, plan link, problem, what changes, acceptance) and an
 execution block (what was built, proof), written with `mr_update_description`, which replaces only
-its own block.
+its own block. A session with no MR in context, such as a scheduled steward run, passes the
+`mrIid` that `mr_open_draft` returned, and may write only an MR its own identity opened.
 
 ## The operator session
 

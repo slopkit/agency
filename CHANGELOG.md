@@ -9,9 +9,21 @@ All notable changes to this project are documented here. The format follows [Kee
 - `mr_ask_human` lets an agent ask a person: it applies `human::question` and
   posts the question on the MR. Your reply, or removing the label, clears it and
   wakes the agent, and the console inbox lists an open question as needing you.
+- `mr_update_description` takes an optional `mrIid`, so a session with no merge
+  request in context, such as the scheduled steward, writes the planning block
+  of the MR `mr_open_draft` just returned. A named MR must be one this role's
+  own identity opened.
 
 ### Changed
 
+- A planner's handoff is the planning block plus `status::ready`; it no longer
+  asks a person to confirm a written plan. `mr_ask_human` is for a decision that
+  changes the plan and that the plan cannot settle, and a question is not a step
+  of the handoff.
+- The daily `stalled-merges` tracker counts closed merge requests beside merged
+  ones, so a backlog that people cleared closes the issue that tracked it
+  instead of holding it open as a suspected failed read. The description states
+  both numbers.
 - Agents merge their own work. `mr_merge` needs `status::deploy-approved`, a
   green pipeline (or none), and no conflicts, with no human approval in the
   gate. Each role merges only its own lane: documenter `kit::docs`, guardian its
@@ -31,6 +43,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The nightly integration suite no longer spends its whole gated deadline on a
+  merge verdict that a `human::question` made unreachable: the poll that reads
+  the label ends the wait on that read and names the label, the asker, and the
+  time, instead of reporting a timeout. On an MR pipeline a planner's question
+  is recorded as a skip, because images publish from `main` only and the
+  pipeline runs the previous prompt.
 - A group or project access token writing to an issue no longer starts a full
   default-branch pipeline, so nightly bookkeeping stops turning `main` red
   beside the maintenance schedule.
