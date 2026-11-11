@@ -1,7 +1,9 @@
 /**
  * Predicates and poll helper for the agency workflow integration test.
- * Keep this module free of GitLab I/O so unit tests stay local.
+ * Keep this module free of GitLab I/O so unit tests stay local; the label
+ * vocabulary comes from the one catalog rather than from literals here.
  */
+import { HUMAN, KIT } from "../gitlab/labels.ts";
 
 export function kitUsername(role: string): string {
   return `kit-${role}`;
@@ -58,7 +60,7 @@ export type MrLike = {
 
 export function isSplitChildMr(mr: MrLike, specIid: number): boolean {
   if (mr.iid === specIid) return false;
-  return mr.labels.includes("kit::task") || mr.labels.includes("kit::epic");
+  return mr.labels.includes(KIT.task) || mr.labels.includes(KIT.epic);
 }
 
 /** Prefer a task MR over an epic when the scaffolder opened both. */
@@ -68,7 +70,7 @@ export function pickSplitChildMr<T extends MrLike>(
 ): T | null {
   const children = mrs.filter((mr) => isSplitChildMr(mr, specIid));
   return (
-    children.find((mr) => mr.labels.includes("kit::task")) ??
+    children.find((mr) => mr.labels.includes(KIT.task)) ??
     children[0] ??
     null
   );
@@ -104,7 +106,7 @@ export function labelsIncludeAny(
 }
 
 /** The label that makes a merge verdict impossible, not merely slow. */
-export const HUMAN_QUESTION_LABEL = "human::question";
+export const HUMAN_QUESTION_LABEL = HUMAN.question;
 
 export type LabelEventLike = {
   action?: string;
