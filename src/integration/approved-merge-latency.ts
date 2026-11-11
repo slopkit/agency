@@ -8,6 +8,7 @@
  * pure — the caller supplies what GitLab said and the clock — so every rule
  * below is a unit test rather than a live query.
  */
+import { KIT, STATUS } from "../gitlab/labels.ts";
 
 export type ApprovedMr = {
   iid: number;
@@ -57,23 +58,25 @@ export type StalledMerge = {
 /**
  * A work label says what the MR is; a status label says who owes the next move.
  *
- * Exported because the report script filters candidates with the same list
- * before it asks for approval times or pipelines, and a second copy would drift
- * the first time somebody adds a `kit::` label.
+ * Every `kit::*` kind except `kit::preview`, which marks a docs MR's
+ * environment rather than a work item. Exported because the report script
+ * filters candidates with the same list before it asks for approval times or
+ * pipelines, and a second copy would drift the first time somebody adds a
+ * `kit::` label.
  */
 export const WORK_LABELS: readonly string[] = [
-  "kit::docs",
-  "kit::task",
-  "kit::epic",
-  "kit::spec",
-  "kit::protector",
-  "kit::refactor",
+  KIT.docs,
+  KIT.task,
+  KIT.epic,
+  KIT.spec,
+  KIT.protector,
+  KIT.refactor,
 ];
 
 /** Both states are post-deploy-approval, so both are waiting on a merge. */
 export const APPROVAL_LABELS: readonly string[] = [
-  "status::approved",
-  "status::deploy-approved",
+  STATUS.approved,
+  STATUS.deployApproved,
 ];
 
 /**

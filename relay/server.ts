@@ -18,6 +18,8 @@ import {
   HUMAN,
   KIT,
   STATUS,
+  isKitLabel,
+  isStatusLabel,
   parseMrStatus,
   withoutLiveWorkLabels,
 } from "../src/gitlab/labels.ts";
@@ -347,8 +349,8 @@ function labelDelta(event: unknown): { added: string[]; removed: string[] } {
 /** True when kit:: or status:: labels were added/removed (not next:: alone). */
 export function hasKitOrStatusLabelChange(event: unknown): boolean {
   const { added, removed } = labelDelta(event);
-  return [...added, ...removed].some(
-    (l) => l.startsWith("kit::") || l.startsWith("status::"),
+  return [...added, ...removed].some((l) =>
+    isKitLabel(l) || isStatusLabel(l)
   );
 }
 

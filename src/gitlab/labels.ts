@@ -126,6 +126,25 @@ export function isStatusLabel(label: string): boolean {
 }
 
 /**
+ * Whether a label names a kit kind, matched on the `kit::` prefix.
+ *
+ * Prefix, not membership in `KIT`: a change that can wake an agent is decided
+ * by the namespace, so a kind added on the GitLab side counts before this
+ * package knows it.
+ */
+export function isKitLabel(label: string): boolean {
+  return label.startsWith("kit::");
+}
+
+/**
+ * Whether a label belongs to the human lane, matched on the `human::` prefix.
+ * `human::question` is the only member today; the prefix is the namespace.
+ */
+export function isHumanLabel(label: string): boolean {
+  return label.startsWith("human::");
+}
+
+/**
  * `labels` with the live-work markers removed: every `status::*` entry and an
  * open `human::question`. Both describe a state an MR can be in only while it
  * is open; a merged MR cannot be answered or advanced. Unrelated labels survive.

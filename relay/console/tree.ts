@@ -7,6 +7,7 @@
  */
 import type { KitFrontmatter } from "../../src/sync/frontmatter.ts";
 import { parseAgencySessionName } from "../../src/runtime/session.ts";
+import { STATUS } from "../../src/gitlab/labels.ts";
 import { statusLabel, statusTone, type ConsoleSessionRef } from "./inbox.ts";
 
 export type PlanKind = "spec" | "epic" | "task" | "milestone" | "unknown";
@@ -208,9 +209,9 @@ export function buildSpecRuns(input: BuildInput): SpecRun[] {
           merged: all.filter((t) => t.state === "merged").length,
           active: all.filter((t) =>
             t.state !== "merged" && t.status !== "" &&
-            t.status !== "status::draft" && t.status !== "status::blocked"
+            t.status !== STATUS.draft && t.status !== STATUS.blocked
           ).length,
-          blocked: all.filter((t) => t.status === "status::blocked").length,
+          blocked: all.filter((t) => t.status === STATUS.blocked).length,
           total: all.length,
         },
       };

@@ -1,5 +1,10 @@
 import { roleFromLabels } from "../agents/identities.ts";
-import { parseMrStatus } from "../gitlab/labels.ts";
+import {
+  isHumanLabel,
+  isKitLabel,
+  isStatusLabel,
+  parseMrStatus,
+} from "../gitlab/labels.ts";
 import { withRetry } from "../gitlab/retry.ts";
 
 /**
@@ -117,9 +122,7 @@ export function isBotUser(
  * person may remove it by hand. Either one should unlock the agent.
  */
 export function isAgentRelevantLabel(label: string): boolean {
-  return label.startsWith("status::") ||
-    label.startsWith("kit::") ||
-    label.startsWith("human::");
+  return isStatusLabel(label) || isKitLabel(label) || isHumanLabel(label);
 }
 
 /** Latest non-system note from this role's kit-* identity. */
