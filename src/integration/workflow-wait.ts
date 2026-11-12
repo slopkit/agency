@@ -4,6 +4,7 @@
  * vocabulary comes from the one catalog rather than from literals here.
  */
 import { HUMAN, KIT } from "../gitlab/labels.ts";
+import { isStartNote } from "../gitlab/start-note.ts";
 
 export function kitUsername(role: string): string {
   return `kit-${role}`;
@@ -33,6 +34,19 @@ export function noteAfter<T extends NoteLike>(
 export function isKitAgentNote(note: NoteLike, role: string): boolean {
   if (note.system) return false;
   return note.author?.username === kitUsername(role);
+}
+
+/**
+ * A note from `kit-<role>` that is evidence the role did the work.
+ *
+ * A start note is not: it is posted before the read that takes minutes, so
+ * counting it would satisfy the workflow suite before the role wrote anything,
+ * and would answer a "newest note" read with an announcement instead of the
+ * report behind it. `isKitAgentNote` stays the authorship predicate.
+ */
+export function isKitAgentReportNote(note: NoteLike, role: string): boolean {
+  if (!isKitAgentNote(note, role)) return false;
+  return !isStartNote(note.body ?? "");
 }
 
 export type CommitLike = {

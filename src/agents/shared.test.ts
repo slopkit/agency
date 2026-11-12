@@ -191,7 +191,6 @@ describe("announcement rule", () => {
     for (const role of ROLES) {
       const text = agentInstructions("blurb", { round: 1, notes: [], role });
       expect(occurrences(text, ANCHOR), role).toBe(1);
-      expect(text).toContain("when this wake will change something");
       expect(text).toContain("When the wake asks nothing of this role");
       expect(text).toMatch(/One per wake[.:]/);
     }
@@ -204,6 +203,7 @@ describe("announcement rule", () => {
       role: "developer",
     });
     expect(developer).toContain("call `mr_announce`");
+    expect(developer).toContain("when this wake will change something");
     const steward = agentInstructions("blurb", {
       round: 1,
       notes: [],
@@ -211,6 +211,9 @@ describe("announcement rule", () => {
     });
     expect(steward).toContain("`glab mr note`");
     expect(steward).not.toContain("`mr_announce`");
+    // The steward daily run has no MR to announce on, so the wording is scoped
+    // to a wake that names one.
+    expect(steward).toContain("a daily run names no MR");
   });
 
   it("is not restated by any role blurb", () => {

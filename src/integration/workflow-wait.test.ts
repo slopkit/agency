@@ -4,6 +4,7 @@ import {
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
   isKitAgentNote,
+  isKitAgentReportNote,
   isSplitChildMr,
   kitUsername,
   labelsIncludeAny,
@@ -400,5 +401,46 @@ describe("pollUntil last error", () => {
         },
       ),
     ).rejects.toThrow(/kit-scaffolder on !1 timed out.*GET notes → 500/);
+  });
+});
+
+describe("isKitAgentReportNote", () => {
+  const startNote = {
+    system: false,
+    author: { username: "kit-developer" },
+    body: "Rework the anchor.\n\n<!-- kit:start-note -->",
+  };
+
+  it("does not count an announcement as work", () => {
+    expect(isKitAgentNote(startNote, "developer")).toBe(true);
+    expect(isKitAgentReportNote(startNote, "developer")).toBe(false);
+  });
+
+  it("counts the report that closes the run", () => {
+    expect(
+      isKitAgentReportNote(
+        {
+          system: false,
+          author: { username: "kit-developer" },
+          body: "Pushed 0e4b707 and moved to ready-for-review.",
+        },
+        "developer",
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the authorship and system rules", () => {
+    expect(
+      isKitAgentReportNote(
+        { system: false, author: { username: "kit-planner" }, body: "done" },
+        "developer",
+      ),
+    ).toBe(false);
+    expect(
+      isKitAgentReportNote(
+        { system: true, author: { username: "kit-developer" }, body: "done" },
+        "developer",
+      ),
+    ).toBe(false);
   });
 });

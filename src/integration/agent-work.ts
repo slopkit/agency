@@ -27,7 +27,10 @@ import {
 } from "../tools/core/session-transcripts.ts";
 
 export type AgentWorkEvidence = {
-  /** A non-system note authored by the role's `kit-*` identity. */
+  /**
+   * A non-system note authored by the role's `kit-*` identity that is not a
+   * start note — an announcement is posted before the work it names.
+   */
   note: boolean;
   /** A commit authored or committed by the role's `kit-*` identity. */
   commit: boolean;

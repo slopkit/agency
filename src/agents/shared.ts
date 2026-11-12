@@ -135,7 +135,7 @@ const ANNOUNCE_RULE =
   "- Say what you are starting, once: when this wake will change something — a file, a branch, an MR, a merge — call `mr_announce` with one short sentence naming that work, before the read that takes minutes. When the wake asks nothing of this role — the state it would change is already set, another role owns the lane, the answer changes nothing — post no note. One per wake: a second `mr_announce` in the same turn answers `already_announced` and posts nothing.";
 
 const STEWARD_ANNOUNCE_RULE =
-  "- Say what you are starting, once: when this wake will change something — an MR, a plan, a file — reply with one short `glab mr note` naming that work, before the read that takes minutes. When the wake asks nothing of this role, reply with nothing. One per wake.";
+  "- Say what you are starting, once: when the wake names an MR you will act on — a mention on a merge request — reply there with one short `glab mr note` naming that work, before the read that takes minutes. When the wake asks nothing of this role, reply with nothing; a daily run names no MR, so it announces nothing. One per wake.";
 
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
