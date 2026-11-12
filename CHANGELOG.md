@@ -9,6 +9,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - `mr_ask_human` lets an agent ask a person: it applies `human::question` and
   posts the question on the MR. Your reply, or removing the label, clears it and
   wakes the agent, and the console inbox lists an open question as needing you.
+- The operator starts an agent on a merge request by commenting and naming it,
+  `@kit-developer retry the failing test`. The role wakes with the normal MR
+  context even if it already posted there, so a session the operator stopped is
+  restarted from the MR instead of waiting for a person to type "retry". An
+  operator comment that names no role starts nothing, an operator comment
+  naming only `@kit-operator` starts no operator, and such a comment does not
+  answer an open `human::question`.
 - `mr_update_description` takes an optional `mrIid`, so a session with no merge
   request in context, such as the scheduled steward, writes the planning block
   of the MR `mr_open_draft` just returned. A named MR must be one this role's
