@@ -355,7 +355,6 @@ export function mountAgentBase(role: KitRole, options?: {
   const turnContext = (): Record<string, unknown> | undefined =>
     readContext() ?? initial;
 
-
   useAgentStart(() => {
     setRound((previous) => previous + 1);
     setStartNotePosted(false);

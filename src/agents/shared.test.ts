@@ -185,51 +185,6 @@ describe("toolContextFromEnv api url", () => {
   });
 });
 
-describe("agentInstructions glab policy", () => {
-  it("gives the steward a read/reply carve-out", () => {
-    const text = agentInstructions("blurb", {
-      round: 1,
-      notes: [],
-      role: "steward",
-    });
-    expect(text).toContain(
-      "You MAY use `glab` for reads and to reply on MRs (`glab mr note`)",
-    );
-    expect(text).not.toContain("Do not run unrestricted");
-  });
-
-  it("keeps the mounted-tools-only rule for the MR roles", () => {
-    const text = agentInstructions("blurb", {
-      round: 1,
-      notes: [],
-      role: "developer",
-    });
-    expect(text).toContain("Do not run unrestricted");
-    expect(text).not.toContain("You MAY use `glab` for reads");
-  });
-
-  it("gives the janitor its own refactor merge lane", () => {
-    const text = agentInstructions("blurb", {
-      round: 1,
-      notes: [],
-      role: "janitor",
-    });
-    expect(text).toContain("You merge only `kit::refactor` MRs");
-    expect(text).not.toContain("No human approval is involved");
-  });
-
-  it("tells the MR roles human input is only for questions", () => {
-    const text = agentInstructions("blurb", {
-      round: 1,
-      notes: [],
-      role: "developer",
-    });
-    expect(text).toContain("call `mr_ask_human`");
-    expect(text).toContain("human::question");
-    expect(text).not.toContain("human::approved");
-  });
-});
-
 describe("announcement rule", () => {
   const ANCHOR = "Say what you are starting, once:";
   const ROLES = [...ALL_AGENT_ROLES, "steward"] as const;
@@ -276,6 +231,52 @@ describe("announcement rule", () => {
       expect(source, file).not.toContain(ANCHOR);
       expect(source, file).not.toContain("mr_announce");
     }
+  });
+});
+
+
+describe("agentInstructions glab policy", () => {
+  it("gives the steward a read/reply carve-out", () => {
+    const text = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "steward",
+    });
+    expect(text).toContain(
+      "You MAY use `glab` for reads and to reply on MRs (`glab mr note`)",
+    );
+    expect(text).not.toContain("Do not run unrestricted");
+  });
+
+  it("keeps the mounted-tools-only rule for the MR roles", () => {
+    const text = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "developer",
+    });
+    expect(text).toContain("Do not run unrestricted");
+    expect(text).not.toContain("You MAY use `glab` for reads");
+  });
+
+  it("gives the janitor its own refactor merge lane", () => {
+    const text = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "janitor",
+    });
+    expect(text).toContain("You merge only `kit::refactor` MRs");
+    expect(text).not.toContain("No human approval is involved");
+  });
+
+  it("tells the MR roles human input is only for questions", () => {
+    const text = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "developer",
+    });
+    expect(text).toContain("call `mr_ask_human`");
+    expect(text).toContain("human::question");
+    expect(text).not.toContain("human::approved");
   });
 });
 
