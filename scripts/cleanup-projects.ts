@@ -4,6 +4,9 @@
  *
  *   GITLAB_CLEANUP_TOKEN=… node --experimental-strip-types scripts/cleanup-projects.ts [--older-than-days 3] [--dry-run]
  *
+ * Env: GITLAB_CLEANUP_TOKEN | GITLAB_TOKEN | GITLAB_GROUP_ACCESS_TOKEN,
+ *      CI_API_V4_URL, GITLAB_HOST, CLEANUP_GROUP
+ *
  * The token must be allowed to archive projects in CLEANUP_GROUP (Maintainer or
  * above; `CLEANUP_ACCESS` holds the level and the sentence a human reads). The
  * job exits non-zero if any archive request fails, and the last line states the
@@ -13,6 +16,7 @@
  * instead of printing a clean nothing.
  */
 
+import { gitlabApiUrl } from "../src/gitlab/env.ts";
 import {
   CLEANUP_ACCESS,
   grantHint,
@@ -66,8 +70,9 @@ export async function main({
   log = console.log,
   logError = console.error,
 }: RunOptions): Promise<Summary | null> {
-  const host = env.GITLAB_HOST || "gitlab.techtailors.net";
-  const api = `https://${host}/api/v4`;
+  // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
+  // `GITLAB_HOST`, which is only the fallback.
+  const api = gitlabApiUrl(env, "pipeline");
   const token = env.GITLAB_CLEANUP_TOKEN ||
     env.GITLAB_TOKEN ||
     env.GITLAB_GROUP_ACCESS_TOKEN || "";

@@ -205,6 +205,40 @@ describe("remove-archived-projects", () => {
     expect(hints[0].split(" ")).not.toContain("t");
   });
 
+  it("calls the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
+    const { fetchImpl, calls } = stubFetch(TWO, 202);
+    const { log, logError } = capture();
+    await main({
+      args: [],
+      env: {
+        GITLAB_TOKEN: "t",
+        GITLAB_HOST: "session.example",
+        CI_API_V4_URL: "https://pipeline.example/api/v4",
+      },
+      fetchImpl,
+      log,
+      logError,
+    });
+    // The deletion run and the report beside it must name one instance.
+    expect(new URL(calls[0]).origin).toBe("https://pipeline.example");
+  });
+
+  it("reaches a foreign instance when the job sets only CI_API_V4_URL", async () => {
+    const { fetchImpl, calls } = stubFetch(TWO, 202);
+    const { log, logError } = capture();
+    await main({
+      args: [],
+      env: { GITLAB_TOKEN: "t", CI_API_V4_URL: "https://child.example/api/v4/" },
+      fetchImpl,
+      log,
+      logError,
+    });
+    expect(new URL(calls[0]).origin).toBe("https://child.example");
+    expect(calls[0]).toBe(
+      "https://child.example/api/v4/groups/slopkit%2Fdev-agency",
+    );
+  });
+
   it("counts 202 as deleted", async () => {
     const { fetchImpl } = stubFetch(
       [{ id: 3, name: "x", path_with_namespace: "g/x", created_at: OLD }],

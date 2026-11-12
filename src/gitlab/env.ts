@@ -8,17 +8,39 @@
  */
 const DEFAULT_API_URL = "https://gitlab.techtailors.net/api/v4";
 
-export function gitlabApiUrl(env: NodeJS.ProcessEnv = process.env): string {
+/**
+ * Which instance wins when both endpoint variables are set.
+ *
+ * - `pipeline` is for a CI helper: `CI_API_V4_URL` names the instance that
+ *   dispatched the job, so it wins and `GITLAB_HOST` is the fallback.
+ * - `session` is for everything else — relay dispatch, the GitLab tools, the
+ *   memory wiki, the operator panels. `GITLAB_HOST` wins because a
+ *   `CI_API_V4_URL` inherited from a runtime could name another host, and a
+ *   role's PAT must not follow it.
+ *
+ * Session is the default, so a caller that names no mode keeps today's answer.
+ */
+export type GitlabEndpointMode = "pipeline" | "session";
+
+export function gitlabApiUrl(
+  env: NodeJS.ProcessEnv = process.env,
+  mode: GitlabEndpointMode = "session",
+): string {
   const host = env.GITLAB_HOST?.trim();
-  if (host) return `https://${host}/api/v4`;
-  const fromCi = env.CI_API_V4_URL?.trim();
-  if (fromCi) return fromCi.replace(/\/$/, "");
-  return DEFAULT_API_URL;
+  const fromHost = host ? `https://${host}/api/v4` : "";
+  const fromCi = env.CI_API_V4_URL?.trim().replace(/\/$/, "") ?? "";
+  const [winner, fallback] = mode === "pipeline"
+    ? [fromCi, fromHost]
+    : [fromHost, fromCi];
+  return winner || fallback || DEFAULT_API_URL;
 }
 
 /** Base URL without `/api/v4`, for pipeline/note endpoints that append it. */
-export function gitlabBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
-  return gitlabApiUrl(env).replace(/\/api\/v4\/?$/, "");
+export function gitlabBaseUrl(
+  env: NodeJS.ProcessEnv = process.env,
+  mode: GitlabEndpointMode = "session",
+): string {
+  return gitlabApiUrl(env, mode).replace(/\/api\/v4\/?$/, "");
 }
 
 /**

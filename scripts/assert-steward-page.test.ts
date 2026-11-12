@@ -216,9 +216,53 @@ describe("assert-steward-page", () => {
     expect(await base([200], ["--attempt-s", "soon"]).run()).toBe(2);
   });
 
-  it("reads the memory project from one place", () => {
-    expect(pageUrl("gitlab.example", pagePath("2026-11-05"))).toBe(
+  it("takes the API base the rule resolved, not a host", () => {
+    expect(
+      pageUrl("https://gitlab.example/api/v4", pagePath("2026-11-05")),
+    ).toBe(
       "https://gitlab.example/api/v4/projects/slopkit%2Fkit-memory/repository/files/roles%2Fsteward%2Fdaily%2F2026-11-05.md/raw?ref=main",
     );
+  });
+
+  it("calls the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
+    const { fetchImpl, calls } = stubFetch([200]);
+    const out = capture();
+    const code = await run({
+      args: [],
+      env: {
+        GITLAB_TOKEN: "t",
+        GITLAB_HOST: "session.example",
+        CI_API_V4_URL: "https://pipeline.example/api/v4",
+      },
+      fetchImpl,
+      sleep: out.sleep,
+      log: out.log,
+      logError: out.logError,
+      now: out.now,
+    });
+    expect(code).toBe(0);
+    expect(calls[0]).toBe(
+      "https://pipeline.example/api/v4/projects/slopkit%2Fkit-memory/repository/files/roles%2Fsteward%2Fdaily%2F2026-11-05.md/raw?ref=main",
+    );
+  });
+
+  it("reaches a foreign instance when the job sets only CI_API_V4_URL", async () => {
+    const { fetchImpl, calls } = stubFetch([200]);
+    const out = capture();
+    const code = await run({
+      args: [],
+      env: {
+        GITLAB_TOKEN: "t",
+        CI_API_V4_URL: "https://child.example/api/v4/",
+      },
+      fetchImpl,
+      sleep: out.sleep,
+      log: out.log,
+      logError: out.logError,
+      now: out.now,
+    });
+    expect(code).toBe(0);
+    expect(calls[0]?.startsWith("https://child.example/api/v4/projects/"))
+      .toBe(true);
   });
 });

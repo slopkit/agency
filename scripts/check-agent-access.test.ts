@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AGENT_IDENTITIES } from "../src/agents/identities.ts";
 import { accessForRole } from "./ensure-agent-identities.ts";
-import { diffAccess } from "./check-agent-access.ts";
+import { apiGet, diffAccess, setApiFetch } from "./check-agent-access.ts";
 
 const steward = accessForRole("steward");
 const developer = accessForRole("developer");
@@ -87,6 +87,46 @@ describe("declared ladder used by the check", () => {
     ).toEqual([
       { username: "kit-operator", scope: "slopkit", have: 30, want: 50 },
     ]);
+  });
+});
+
+describe("which instance a request asks", () => {
+  afterEach(() => {
+    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllEnvs();
+  });
+
+  function capture() {
+    const urls: string[] = [];
+    setApiFetch((async (url: string) => {
+      urls.push(String(url));
+      return new Response("[]", { status: 200 });
+    }) as unknown as typeof fetch);
+    return urls;
+  }
+
+  it("aims at the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
+    const urls = capture();
+    vi.stubEnv("CI_API_V4_URL", "https://pipeline.example/api/v4");
+    vi.stubEnv("GITLAB_HOST", "session.example");
+
+    await apiGet("/users?username=kit-steward");
+
+    expect(urls).toEqual([
+      "https://pipeline.example/api/v4/users?username=kit-steward",
+    ]);
+  });
+
+  it("reaches a foreign instance when only CI_API_V4_URL is set", async () => {
+    const urls = capture();
+    vi.stubEnv("GITLAB_HOST", "");
+    vi.stubEnv("CI_API_V4_URL", "https://child.example/api/v4/");
+
+    await apiGet("/users?username=kit-steward");
+
+    expect(urls[0]).toBe(
+      "https://child.example/api/v4/users?username=kit-steward",
+    );
   });
 });
 

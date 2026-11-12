@@ -4,8 +4,13 @@
  * schedule". The guardian, the relay webhook refresh, and the janitor survey
  * differ only in their description, cron, gate variable, and log label.
  *
- * Env: GITLAB_TOKEN, CI_PROJECT_ID, CI_DEFAULT_BRANCH, GITLAB_HOST
+ * Env: GITLAB_TOKEN, CI_PROJECT_ID, CI_DEFAULT_BRANCH, CI_API_V4_URL, GITLAB_HOST
+ *
+ * Runs as a CI job, so the endpoint is the pipeline's: `gitlabApiUrl` in
+ * pipeline mode, where `CI_API_V4_URL` outranks `GITLAB_HOST`.
  */
+
+import { gitlabApiUrl } from "../src/gitlab/env.ts";
 
 export type ScheduleVariable = { key: string; value: string };
 
@@ -50,9 +55,8 @@ export function scheduleApi(env: NodeJS.ProcessEnv = process.env): {
   token: string;
   project: string;
 } {
-  const host = env.GITLAB_HOST || "gitlab.techtailors.net";
   return {
-    api: env.CI_API_V4_URL || `https://${host}/api/v4`,
+    api: gitlabApiUrl(env, "pipeline"),
     token: env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "",
     project: env.CI_PROJECT_ID || "",
   };

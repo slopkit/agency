@@ -24,10 +24,9 @@
  * operator's group-Owner row is included here without repeating that mapping).
  */
 import { AGENT_IDENTITIES, type AgentIdentity } from "../src/agents/identities.ts";
+import { gitlabApiUrl } from "../src/gitlab/env.ts";
 import { accessForRole } from "./ensure-agent-identities.ts";
 
-const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
-const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
 // Reading members needs Reporter, nothing more: name the narrow variable first
 // so an inherited wider token in the environment cannot silently be used.
 const TOKEN = process.env.GITLAB_TOKEN ||
@@ -78,8 +77,24 @@ function headers(): Record<string, string> {
   return { "PRIVATE-TOKEN": TOKEN, Accept: "application/json" };
 }
 
-async function api(path: string): Promise<{ status: number; json: unknown }> {
-  const res = await fetch(`${API}${path}`, { method: "GET", headers: headers() });
+/** Test seam: one fetch for every API call, so a test can stub the instance. */
+let apiFetch: typeof fetch = (...args) => fetch(...args);
+export function setApiFetch(fn: typeof fetch): void {
+  apiFetch = fn;
+}
+
+/**
+ * One GET against the pipeline's instance. The endpoint is read here, not at
+ * import: this runs as a CI job, so `CI_API_V4_URL` names the instance that
+ * dispatched it and `GITLAB_HOST` is only the fallback.
+ */
+export async function apiGet(
+  path: string,
+): Promise<{ status: number; json: unknown }> {
+  const res = await apiFetch(`${gitlabApiUrl(process.env, "pipeline")}${path}`, {
+    method: "GET",
+    headers: headers(),
+  });
   const text = await res.text();
   let json: unknown = null;
   if (text) {
@@ -93,7 +108,7 @@ async function api(path: string): Promise<{ status: number; json: unknown }> {
 }
 
 async function userIdFor(username: string): Promise<number | null> {
-  const { status, json } = await api(
+  const { status, json } = await apiGet(
     `/users?username=${encodeURIComponent(username)}`,
   );
   if (status !== 200 || !Array.isArray(json)) {
@@ -108,7 +123,7 @@ type Member = { id: number; access_level: number };
 async function groupMembers(): Promise<Map<number, number>> {
   const out = new Map<number, number>();
   for (let page = 1; ; page++) {
-    const { status, json } = await api(
+    const { status, json } = await apiGet(
       `/groups/${encodeURIComponent(GROUP)}/members/all?per_page=100&page=${page}`,
     );
     if (status !== 200 || !Array.isArray(json)) {
@@ -126,7 +141,7 @@ async function projectLevel(
   userId: number,
 ): Promise<number> {
   const enc = encodeURIComponent(project);
-  const { status, json } = await api(
+  const { status, json } = await apiGet(
     `/projects/${enc}/members/all/${userId}`,
   );
   // 404 is "not a member" — exactly the drift we want to report, not a throw.

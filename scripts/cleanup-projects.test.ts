@@ -261,6 +261,46 @@ describe("cleanup-projects", () => {
     expect(calls.some((c) => c.includes("/archive"))).toBe(false);
   });
 
+  it("calls the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
+    const { log, logError } = capture();
+    const { fetchImpl, calls } = stubFetch(TWO, 403);
+    await main({
+      args: [],
+      env: {
+        GITLAB_CLEANUP_TOKEN: "t",
+        GITLAB_HOST: "session.example",
+        CI_API_V4_URL: "https://pipeline.example/api/v4",
+      },
+      fetchImpl,
+      log,
+      logError,
+    });
+    // The nightly scan names the instance the pipeline dispatched, not the
+    // host variable that happens to sit beside it.
+    expect(new URL(calls[0]).origin).toBe("https://pipeline.example");
+  });
+
+  it("reaches a foreign instance when the job sets only CI_API_V4_URL", async () => {
+    const { log, logError } = capture();
+    const { fetchImpl, calls } = stubFetch(TWO, 403);
+    await main({
+      args: [],
+      env: {
+        GITLAB_CLEANUP_TOKEN: "t",
+        CI_API_V4_URL: "https://child.example/api/v4/",
+      },
+      fetchImpl,
+      log,
+      logError,
+    });
+    // Child projects set no GITLAB_HOST; before this change they fell back to
+    // the agency instance instead of their own.
+    expect(new URL(calls[0]).origin).toBe("https://child.example");
+    expect(calls[0]).toBe(
+      "https://child.example/api/v4/groups/slopkit%2Fdev-agency",
+    );
+  });
+
   it("--dry-run probes nothing when the selection is empty", async () => {
     const { log, logError } = capture();
     const { fetchImpl, calls } = stubFetch([], 403, { status: 403 });

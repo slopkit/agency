@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ensureProjectMember,
   memberGrants,
@@ -98,6 +98,18 @@ describe("ensureProjectMember", () => {
 
   afterEach(() => {
     setApiFetch((...args) => fetch(...args));
+    vi.unstubAllEnvs();
+  });
+
+  it("aims at the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
+    stub(() => json({ access_level: OWNER }));
+    vi.stubEnv("CI_API_V4_URL", "https://pipeline.example/api/v4");
+    vi.stubEnv("GITLAB_HOST", "session.example");
+    await ensureProjectMember(81, "kit-operator", OWNER);
+    expect(calls[0]?.url.startsWith("https://pipeline.example/api/v4/"))
+      .toBe(true);
+    // The environment is read per request, not frozen at import.
+    expect(calls.every((c) => !c.url.includes("session.example"))).toBe(true);
   });
 
   it("writes nothing when the level is already held", async () => {

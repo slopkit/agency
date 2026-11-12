@@ -2,8 +2,12 @@
 /**
  * Create/update kit-* GitLab users, avatars, group membership, and PAT CI vars.
  *
- * Env: GITLAB_TOKEN (admin), GITLAB_HOST, KIT_IDENTITIES_GROUP (default slopkit)
+ * Env: GITLAB_TOKEN (admin), CI_API_V4_URL, GITLAB_HOST, KIT_IDENTITIES_GROUP
+ *      (default slopkit)
  * Flags: --dry-run  --rotate
+ *
+ * Runs as a CI job, so the endpoint is the pipeline's: `gitlabApiUrl` in
+ * pipeline mode, where `CI_API_V4_URL` outranks `GITLAB_HOST`.
  */
 import { readFile } from "node:fs/promises";
 import {
@@ -11,10 +15,9 @@ import {
   type AgentIdentity,
   micahAvatarUrl,
 } from "../src/agents/identities.ts";
+import { gitlabApiUrl } from "../src/gitlab/env.ts";
 import { OPERATOR_ROLE } from "../src/roles.ts";
 
-const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
-const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
 /**
  * The admin PAT for the bootstrap, and the env var it came from.
  *
@@ -94,15 +97,18 @@ async function api(
   path: string,
   body?: unknown,
 ): Promise<{ status: number; json: unknown; text: string }> {
-  const res = await apiFetch(`${API}${path}`, {
-    method,
-    headers: headers(body !== undefined && !(body instanceof FormData)),
-    body: body instanceof FormData
-      ? body
-      : body !== undefined
-      ? JSON.stringify(body)
-      : undefined,
-  });
+  const res = await apiFetch(
+    `${gitlabApiUrl(process.env, "pipeline")}${path}`,
+    {
+      method,
+      headers: headers(body !== undefined && !(body instanceof FormData)),
+      body: body instanceof FormData
+        ? body
+        : body !== undefined
+        ? JSON.stringify(body)
+        : undefined,
+    },
+  );
   const text = await res.text();
   let json: unknown = null;
   if (text) {
@@ -225,11 +231,14 @@ async function ensureAvatar(userId: number, id: AgentIdentity): Promise<void> {
     new Blob([buf], { type: "image/png" }),
     `${id.role}.png`,
   );
-  const res = await fetch(`${API}/users/${userId}`, {
-    method: "PUT",
-    headers: headers(false, true),
-    body: form,
-  });
+  const res = await fetch(
+    `${gitlabApiUrl(process.env, "pipeline")}/users/${userId}`,
+    {
+      method: "PUT",
+      headers: headers(false, true),
+      body: form,
+    },
+  );
   if (!res.ok) {
     console.warn(
       `avatar ${id.username}: upload failed ${res.status} ${await res.text()}`,

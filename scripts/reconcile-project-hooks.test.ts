@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   listGroupProjects,
   refreshHooks,
@@ -112,6 +112,28 @@ describe("listGroupProjects", () => {
     ]);
     // The request that returns 500 on this instance must never be made.
     expect(urls.some((u) => u.includes("/groups/slopkit/projects"))).toBe(false);
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("asks the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
+    vi.stubEnv("CI_API_V4_URL", "https://pipeline.example/api/v4");
+    vi.stubEnv("GITLAB_HOST", "session.example");
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      urls.push(String(url));
+      return String(url).endsWith("/groups/slopkit")
+        ? json({ id: 42 })
+        : json([]);
+    });
+
+    // No explicit `api`: the helper resolves it, per request.
+    await listGroupProjects("slopkit", {
+      fetchImpl: fetchImpl as never,
+      token: "t",
+    });
+
+    expect(urls[0]).toBe("https://pipeline.example/api/v4/groups/slopkit");
   });
 
   it("fails with the resolve error before asking for any project", async () => {

@@ -4,6 +4,9 @@
  *
  *   GITLAB_TOKEN=… node --experimental-strip-types scripts/remove-archived-projects.ts [--older-than-days 3] [--dry-run]
  *
+ * Env: GITLAB_TOKEN | GITLAB_GROUP_ACCESS_TOKEN, CI_API_V4_URL, GITLAB_HOST,
+ *      CLEANUP_GROUP
+ *
  * Age uses last_activity_at, then created_at (GitLab simple listings have no archived_at).
  * Exits 1 when any DELETE failed. A `--dry-run` makes no mutation and exits 1
  * when its read probe on the first target fails, or when the level it reads is
@@ -11,6 +14,7 @@
  * that cannot read a project, or cannot delete it, is worth failing for.
  */
 
+import { gitlabApiUrl } from "../src/gitlab/env.ts";
 import {
   CLEANUP_ACCESS,
   grantHint,
@@ -64,8 +68,9 @@ export async function main({
   log = console.log,
   logError = console.error,
 }: RunOptions): Promise<Summary | null> {
-  const host = env.GITLAB_HOST || "gitlab.techtailors.net";
-  const api = `https://${host}/api/v4`;
+  // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
+  // `GITLAB_HOST`, which is only the fallback.
+  const api = gitlabApiUrl(env, "pipeline");
   const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
   const groupPath = env.CLEANUP_GROUP || "slopkit/dev-agency";
   const olderThanDays = parseOlderThanDays(args);
