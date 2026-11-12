@@ -410,6 +410,12 @@ seconds *and* its session is not running, after re-sending the wake once; a wake
 whose second attempt is silent too is the one the MR hears about. That note
 names the role, the reason and the retry, and is not itself a prompt.
 
+The marker a wake leaves is not a prompt either: a comment naming a role collects
+👀 when its run starts and ✅ when it ends, a wake with no comment collects the
+pair on the MR, and ❌ from the relay means no run was reached at all — it never
+stands in for the silent-wake note. `relay/README.md` § Wake markers holds the
+rule, and `src/relay/wake-markers.ts` the implementation.
+
 ### Daily dispatch prompts
 
 The three daily jobs are CI jobs that dispatch their session from a CLI, not

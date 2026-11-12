@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- A wake leaves a marker where it was asked. A comment naming `@kit-<role>`
+  collects 👀 when that role's run for the wake starts and ✅ when it ends, cast
+  as the role itself with its own token; a wake with no comment — a `status::*`
+  transition, an approval, a pipeline result — collects the pair on the merge
+  request. A comment marks itself whatever woke the role (a mention, the MR's
+  state label, the previous note's author), and only the absence of a comment
+  moves the marker to the MR. When the relay cannot hand the wake to any run it
+  casts ❌ on that same surface and nowhere else, so a wake that was delivered
+  and then went silent keeps its note and no ❌: per wake a reader sees one or
+  the other, never both. Awards are per user, so a retry leaves one of each and
+  never replaces a ✅ with 👀.
 - A merge request that agents worked lists them in its description. Every
   dispatch that resolves an MR session merges one line into a
   `<!-- kit:sessions -->` block: the role, the session name, and a link to that
