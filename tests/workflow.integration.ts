@@ -41,7 +41,7 @@ import {
   commitFromKitRole,
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
-  isKitAgentNote,
+  isKitAgentReportNote,
   kitUsername,
   labelsIncludeAny,
   pickSplitChildMr,
@@ -440,7 +440,7 @@ function namesHumanApprovalRefusal(body = ""): boolean {
     /only a human can|approve the MR in GitLab/i.test(body);
 }
 
-/** Newest non-system note from this role's kit-* identity, or undefined. */
+/** Newest real note from this role's kit-* identity (never a start note), or undefined. */
 async function lastAgentNote(
   projectId: number,
   mrIid: number,
@@ -449,7 +449,7 @@ async function lastAgentNote(
   const notes = await apiJson<NoteLike[]>(
     `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=50&sort=desc`,
   ).catch(() => [] as NoteLike[]);
-  return notes.find((n) => isKitAgentNote(n, role));
+  return notes.find((n) => isKitAgentReportNote(n, role));
 }
 
 async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
@@ -491,7 +491,8 @@ async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
 /**
  * Has kit-<role> done anything on this MR?
  *
- * A note or a commit settles it. Only when neither exists does the Rig session
+ * A real note (a start note is not one) or a commit settles it. Only when
+ * neither exists does the Rig session
  * decide: it is created before the first turn, so "the session answered" is not
  * work — a session with no turn leaves the wait running and lets `onTick`
  * re-kick the label dispatch. With no runtime configured `didWork` keeps the
@@ -506,7 +507,7 @@ async function agentDidWork(
   const notes = await apiJson<NoteLike[]>(
     `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=20`,
   );
-  const note = notes.some((n) => isKitAgentNote(n, role));
+  const note = notes.some((n) => isKitAgentReportNote(n, role));
   const commits = await apiJson<CommitLike[]>(
     `/projects/${projectId}/merge_requests/${mrIid}/commits?per_page=50`,
   );

@@ -11,6 +11,7 @@ const MEMORY_TOOLS = [
 const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   scaffolder: [
     "mr.comment",
+    "mr.announce",
     "mr.askHuman",
     "mr.setStatus",
     "mr.openDraft",
@@ -22,6 +23,7 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   ],
   planner: [
     "mr.comment",
+    "mr.announce",
     "mr.askHuman",
     "mr.setStatus",
     "mr.updateDescription",
@@ -31,6 +33,7 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   ],
   developer: [
     "mr.comment",
+    "mr.announce",
     "mr.askHuman",
     "mr.setStatus",
     "mr.updateDescription",
@@ -41,18 +44,21 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   ],
   reviewer: [
     "mr.comment",
+    "mr.announce",
     "mr.askHuman",
     "mr.setStatus",
     ...MEMORY_TOOLS,
   ],
   tester: [
     "mr.comment",
+    "mr.announce",
     "mr.askHuman",
     "mr.setStatus",
     ...MEMORY_TOOLS,
   ],
   documenter: [
     "mr.comment",
+    "mr.announce",
     "mr.askHuman",
     "mr.setStatus",
     "mr.openDraft",
@@ -63,6 +69,7 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   ],
   guardian: [
     "mr.comment",
+    "mr.announce",
     "mr.askHuman",
     "mr.setStatus",
     "mr.openDraft",
@@ -72,6 +79,7 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
   ],
   janitor: [
     "mr.comment",
+    "mr.announce",
     "mr.askHuman",
     "mr.setStatus",
     "mr.openDraft",

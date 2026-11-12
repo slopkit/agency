@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ALL_AGENT_ROLES } from "../gitlab/labels.ts";
 import * as v from "valibot";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ALL_KIT_ROLES } from "../roles.ts";
@@ -181,6 +184,56 @@ describe("toolContextFromEnv api url", () => {
     expect(urls.some((u) => u.includes("gitlab.com"))).toBe(false);
   });
 });
+
+describe("announcement rule", () => {
+  const ANCHOR = "Say what you are starting, once:";
+  const ROLES = [...ALL_AGENT_ROLES, "steward"] as const;
+
+  function occurrences(text: string, needle: string): number {
+    return text.split(needle).length - 1;
+  }
+
+  it("is stated once in the shared block every role inherits", () => {
+    for (const role of ROLES) {
+      const text = agentInstructions("blurb", { round: 1, notes: [], role });
+      expect(occurrences(text, ANCHOR), role).toBe(1);
+      expect(text).toContain("When the wake asks nothing of this role");
+      expect(text).toMatch(/One per wake[.:]/);
+    }
+  });
+
+  it("names the mounted tool for the MR roles and glab for the steward", () => {
+    const developer = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "developer",
+    });
+    expect(developer).toContain("call `mr_announce`");
+    expect(developer).toContain("when this wake will change something");
+    const steward = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "steward",
+    });
+    expect(steward).toContain("`glab mr note`");
+    expect(steward).not.toContain("`mr_announce`");
+    // The steward daily run has no MR to announce on, so the wording is scoped
+    // to a wake that names one.
+    expect(steward).toContain("a daily run names no MR");
+  });
+
+  it("is not restated by any role blurb", () => {
+    const dir = "src/agents";
+    for (const file of readdirSync(dir)) {
+      if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
+      if (file === "shared.ts") continue;
+      const source = readFileSync(join(dir, file), "utf8");
+      expect(source, file).not.toContain(ANCHOR);
+      expect(source, file).not.toContain("mr_announce");
+    }
+  });
+});
+
 
 describe("agentInstructions glab policy", () => {
   it("gives the steward a read/reply carve-out", () => {

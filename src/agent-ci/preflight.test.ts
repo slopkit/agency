@@ -10,6 +10,7 @@ import {
   type LabelEventWithUser,
   type MrNote,
 } from "./preflight.ts";
+import { START_NOTE_MARKER } from "../gitlab/start-note.ts";
 
 describe("isBotUser / kitRoleUsername", () => {
   it("detects GitLab bot flag and username patterns", () => {
@@ -674,5 +675,79 @@ describe("gatherPreflightFromGitLab", () => {
     } finally {
       globalThis.fetch = prev;
     }
+  });
+});
+
+describe("start notes and the preflight anchor", () => {
+  const base = {
+    role: "developer",
+    mr: {
+      title: "Fix: announce on start",
+      labels: ["kit::task", "status::changes-requested"],
+      description: "A demo task",
+    },
+    commits: [] as [],
+    baseMessage: "Address the review comments.",
+    labelEvents: [] as LabelEventWithUser[],
+  };
+  const report: MrNote = {
+    id: 2,
+    body: "Fixed the anchor and pushed abc1234.",
+    createdAt: "2026-01-02T10:00:00Z",
+    author: "kit-developer",
+  };
+  const humanNote: MrNote = {
+    id: 3,
+    body: "That run died before it did anything — please retry.",
+    createdAt: "2026-01-02T10:05:00Z",
+    author: "alice",
+  };
+  const startNote: MrNote = {
+    id: 4,
+    body: `Rework the preflight anchor.\n\n${START_NOTE_MARKER}`,
+    createdAt: "2026-01-02T10:06:00Z",
+    author: "kit-developer",
+  };
+
+  it("never anchors on a start note", () => {
+    expect(lastSuccessfulAgentNote([report, startNote], "developer")?.id).toBe(
+      report.id,
+    );
+  });
+
+  it("runs the wake a start note would have swallowed", () => {
+    // The run that posted the start note died: the newest real note is the
+    // report, and the human request came after it, so the retry runs.
+    const decision = decidePreflight({
+      ...base,
+      notes: [startNote, humanNote, report],
+    });
+    expect(decision.skip).toBe(false);
+    if (decision.skip) return;
+    expect(decision.priorSuccessAt).toBe(report.createdAt);
+    expect(decision.message).toContain(
+      "previous @kit-developer note at 2026-01-02T10:00:00Z (note #2)",
+    );
+  });
+
+  it("still skips when the newest real note has nothing after it", () => {
+    const decision = decidePreflight({
+      ...base,
+      notes: [startNote, report],
+    });
+    expect(decision.skip).toBe(true);
+    if (decision.skip) expect(decision.reason).toMatch(/already posted/);
+  });
+
+  it("keeps start notes out of a later prompt's notes, for any role", () => {
+    const decision = decidePreflight({
+      ...base,
+      notes: [startNote, humanNote, report],
+    });
+    expect(decision.skip).toBe(false);
+    if (decision.skip) return;
+    expect(decision.message).toContain("please retry");
+    expect(decision.message).toContain("Fixed the anchor");
+    expect(decision.message).not.toContain("Rework the preflight anchor");
   });
 });
