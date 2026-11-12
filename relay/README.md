@@ -31,6 +31,7 @@ note’s agent when that differs from state.
 | Issues written by an access-token bot (`group_<n>_bot_…` / `project_<n>_bot…`) | Nothing: no pipeline, so nightly bookkeeping cannot start `main` |
 | Issue notes written by a bot or a `kit-*` role | Nothing: no pipeline, so `mr_comment` cannot loop |
 | MR notes / kit/status changes | Preflight, then create or prompt the role session |
+| MR note written by the operator naming `@kit-<role>` | Dispatch the named roles (mentions only, never the operator itself); no label write, no `human::question` clear |
 | MR opened by a human with a `kit::*` kind | Add `status::draft` if absent (that write dispatches), else wake the state role |
 | Human reply on an MR with `human::question` | Clear the label, then dispatch the role that was waiting |
 | `human::question` removed by a human | Wake the state role: the question was answered |
@@ -46,6 +47,16 @@ note’s agent when that differs from state.
 If Rig is down, the acceptor returns 5xx so GitLab retries the webhook.
 
 Without the acceptor, MR comments and label-only status changes never wake agents.
+
+### Operator dispatch
+
+The bot drop has exactly one exception: a note from the operator's own GitLab user. The relay
+compares the webhook `user.id` against the id behind `KIT_TOKEN_OPERATOR`, read once from `/user`
+per token value and cached for the process (`src/relay/operator-identity.ts`). An unset token, a
+failed read (not cached, so the next note retries), or a mismatched id drops the note as before. The
+note dispatches only the roles it names, carries `requestedByOperator` so the preflight
+already-posted latch does not skip an explicit retry, and is logged as `actor=operator` and recorded
+as `reason=operator_note`. The rule and its reasoning are in `README.md` § Operator dispatch.
 
 ## Wakes and the chat lane
 
@@ -369,7 +380,7 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 | `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API, and the bearer scripts use for `/api/operator/*` |
 | `KIT_WEBHOOK_TOKEN` | Inbound webhook auth; forwarded to the operator session |
 | `KIT_MEMORY_GROUP` | Forwarded, so `memory_*` has a wiki target |
-| `KIT_TOKEN_OPERATOR` | Operator PAT, forwarded as `GITLAB_TOKEN` on an operator session create (`operatorCreateEnv`) |
+| `KIT_TOKEN_OPERATOR` | Operator PAT, forwarded as `GITLAB_TOKEN` on an operator session create (`operatorCreateEnv`), and read with `/user` so the relay knows which GitLab user id may dispatch an agent by mention (§ Operator dispatch, above). Point it at a machine identity, never a person's PAT: a person's notes would become mention-only and stop clearing `human::question` |
 | `KIT_CONSOLE_OAUTH_CLIENT_ID` / `KIT_CONSOLE_OAUTH_CLIENT_SECRET` | GitLab OAuth application the console signs users in with |
 | `KIT_CONSOLE_SECRET` | Seals console sessions' GitLab tokens (AES-256-GCM) and hashes session ids. Unset refuses sign-in |
 | `RELAY_PUBLIC_ORIGIN` | Console origin: OAuth redirect base and the CSRF `Origin` check. Set per deploy job: `https://relay.slopkit.dev` in production, the review host in `deploy_review` |

@@ -6,9 +6,25 @@ import { roleFromKitUsername } from "./previous-agent.ts";
 export type ResolveDispatchRolesOpts = {
   labels: string[];
   noteBody?: string;
+  /**
+   * Already-parsed mentions, for a caller that had to read the body anyway.
+   *
+   * The relay decides whether a note is an operator request from the same list
+   * it then dispatches, so passing it here keeps one answer to "which roles
+   * does this note name" instead of parsing the body twice.
+   */
+  mentions?: KitRole[];
   previousNoteAuthor?: string | null;
   /** Merged/closed MRs: mentions + previous kit author only. */
   ignoreStateRole?: boolean;
+  /**
+   * Operator notes: the mentions and nothing else.
+   *
+   * The operator asks for a specific role by naming it. Labels and the previous
+   * note's author are how a *human's* note reaches whoever is next; reading them
+   * for an operator note would dispatch roles it did not ask for.
+   */
+  mentionsOnly?: boolean;
 };
 
 /**
@@ -27,17 +43,20 @@ export function resolveDispatchRoles(
     roles.push(role);
   };
 
-  if (!opts.ignoreStateRole) {
+  if (!opts.ignoreStateRole && !opts.mentionsOnly) {
     push(roleFromLabels(opts.labels));
   }
 
-  if (opts.noteBody !== undefined) {
-    for (const role of parseKitMentions(opts.noteBody)) {
-      push(role);
-    }
+  const mentions = opts.mentions ??
+    (opts.noteBody !== undefined ? parseKitMentions(opts.noteBody) : []);
+  for (const role of mentions) {
+    push(role);
   }
 
-  if (opts.previousNoteAuthor != null && opts.previousNoteAuthor !== "") {
+  if (
+    !opts.mentionsOnly && opts.previousNoteAuthor != null &&
+    opts.previousNoteAuthor !== ""
+  ) {
     push(roleFromKitUsername(opts.previousNoteAuthor));
   }
 

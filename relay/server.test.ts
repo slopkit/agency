@@ -6,6 +6,12 @@ import {
   markColdStartHint,
 } from "../src/relay/cold-start.ts";
 import {
+  decidePreflight,
+  type PreflightDecision,
+} from "../src/agent-ci/preflight.ts";
+import { createOperatorIdentity } from "../src/relay/operator-identity.ts";
+import type { AgentWork } from "../src/relay/types.ts";
+import {
   createRelayHandler,
   hasKitOrStatusLabelChange,
   makeTrigger,
@@ -1867,6 +1873,42 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(getByName).toEqual([]);
   });
 
+    it("drops a bot note that names no role before the runtime check", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const handler = createRelayHandler({
+      GITLAB_TOKEN: "test-token",
+      GITLAB_HOST: "gitlab.example",
+      KIT_WEBHOOK_TOKEN: "test-token",
+    });
+    const { req, res, done } = mockReqRes(
+      {
+        object_kind: "note",
+        user: { id: 8, username: "kit-tester" },
+        project,
+        object_attributes: {
+          id: 11,
+          note: "Checked and fine: nothing to change here.",
+        },
+        merge_request: {
+          id: 1001,
+          iid: 3,
+          labels: ["kit::task", "status::ready"],
+        },
+      },
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "test-token" },
+    );
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(204);
+    // A bot note that names no role dispatches nothing, so a relay with no Rig
+    // owes it neither a dispatch nor an error.
+    expect(errSpy).not.toHaveBeenCalled();
+    errSpy.mockRestore();
+  });
+
   it("acks, then logs, when Rig env is missing", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const handler = createRelayHandler({
@@ -2808,6 +2850,321 @@ describe("createRelayHandler — the human question label", () => {
     expect(triggered[0]?.sessionName).toBe("agency-42-10-developer");
     expect(String(triggered[0]?.payload.message)).toContain("Use Postgres");
   });
+});
+
+describe("createRelayHandler — an operator mention dispatches the role it names", () => {
+  const project = {
+    id: 42,
+    path_with_namespace: "slopkit/agency",
+    default_branch: "main",
+  };
+  const OPERATOR_ID = 7;
+  // Mirrors `postHook`'s default env plus the operator PAT, so the resolver
+  // under test is the real one with only the HTTP read stubbed.
+  const env = {
+    GITLAB_TOKEN: "test-token",
+    GITLAB_HOST: "gitlab.example",
+    RIG_RUNTIME_URL: "https://rig.example",
+    RIG_RUNTIME_TOKEN: "rig-token",
+    KIT_WEBHOOK_TOKEN: "test-token",
+    KIT_TOKEN_OPERATOR: "operator-pat",
+  };
+
+  function noteEvent(
+    body: string,
+    opts: {
+      user?: { id?: number; username?: string };
+      labels?: string[];
+      state?: string;
+    } = {},
+  ) {
+    return {
+      object_kind: "note",
+      user: opts.user ?? { id: OPERATOR_ID, username: "kit-operator" },
+      project,
+      merge_request: {
+        id: 3001,
+        iid: 21,
+        title: "Allow the operator to dispatch an agent",
+        state: opts.state ?? "opened",
+        labels: (opts.labels ?? ["kit::task", "status::ready"]).map((title) => ({
+          title,
+        })),
+      },
+      object_attributes: {
+        id: 90,
+        note: body,
+        noteable_type: "MergeRequest",
+      },
+    };
+  }
+
+  /** A stub `/user` read, counted so the cache is visible. */
+  function identity(read: ReturnType<typeof vi.fn>, logs: string[] = []) {
+    return createOperatorIdentity({
+      env,
+      fetch: read as unknown as typeof fetch,
+      log: (message) => logs.push(message),
+    }).isOperator;
+  }
+
+  function operatorUser(id = OPERATOR_ID) {
+    return vi.fn(async () =>
+      new Response(JSON.stringify({ id, username: "kit-operator" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+  }
+
+  /**
+   * The real preflight decision over a fixture, so the test exercises the latch
+   * the mention has to get past — not a stub that always says yes.
+   */
+  function preflightOver(fixture: {
+    notes?: Parameters<typeof decidePreflight>[0]["notes"];
+    labelEvents?: Parameters<typeof decidePreflight>[0]["labelEvents"];
+  }) {
+    return async (work: AgentWork): Promise<PreflightDecision> =>
+      decidePreflight({
+        role: work.role,
+        mr: {
+          title: "Allow the operator to dispatch an agent",
+          labels: ["kit::task", "status::ready"],
+          description: "The operator cannot start an agent.",
+        },
+        notes: fixture.notes ?? [],
+        commits: [],
+        labelEvents: fixture.labelEvents ?? [],
+        baseMessage: work.message,
+        requestedByOperator: work.requestedByOperator,
+      });
+  }
+
+  const developerNote = {
+    id: 61,
+    body: "Implementation done. Status → ready-for-review.",
+    createdAt: "2026-11-12T16:00:00Z",
+    author: "kit-developer",
+  };
+
+  it("wakes a role that already posted, and says the operator asked", async () => {
+    const { status, triggered } = await postHook(
+      noteEvent("@kit-developer retry the failing test"),
+      {
+        isOperatorActor: identity(operatorUser()),
+        preflight: preflightOver({ notes: [developerNote] }),
+      },
+      env,
+    );
+
+    expect(status).toBe(204);
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-21-developer",
+    ]);
+    const message = String(triggered[0]?.payload.message);
+    expect(message).toContain("The operator asked for this run");
+    expect(message).toContain("note #61");
+    expect(message).toContain("The operator cannot start an agent.");
+  }, 30_000);
+
+  it("wakes a role that never ran as a first run", async () => {
+    const { triggered } = await postHook(
+      noteEvent("@kit-developer retry the failing test"),
+      {
+        isOperatorActor: identity(operatorUser()),
+        preflight: preflightOver({}),
+      },
+      env,
+    );
+
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-21-developer",
+    ]);
+    expect(String(triggered[0]?.payload.message)).toContain(
+      "First run for this role",
+    );
+  }, 30_000);
+
+  it("dispatches nothing for a note with no kit mention", async () => {
+    const { triggered, created } = await postHook(
+      noteEvent("please look at this tomorrow"),
+      { isOperatorActor: identity(operatorUser()) },
+      env,
+    );
+
+    expect(triggered).toEqual([]);
+    expect(created).toEqual([]);
+  });
+
+  it("never dispatches the operator from its own note", async () => {
+    const { triggered } = await postHook(
+      noteEvent("@kit-operator take a look"),
+      { isOperatorActor: identity(operatorUser()) },
+      env,
+    );
+
+    expect(triggered).toEqual([]);
+  });
+
+  it("dispatches only the other role when the note names both", async () => {
+    const { triggered, created } = await postHook(
+      noteEvent("@kit-operator please have @kit-reviewer look again"),
+      { isOperatorActor: identity(operatorUser()) },
+      env,
+    );
+
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-21-reviewer",
+    ]);
+    // The operator is conversation-scoped, so its wake would be a create, not a
+    // trigger: `created` is where a leaked operator dispatch shows up.
+    expect(created.map((c) => c.name)).not.toContain("agency-operator-21-42");
+    expect(created).toEqual([]);
+  });
+
+  it("wakes the role and leaves human::question set", async () => {
+    const written: string[][] = [];
+    const { triggered } = await postHook(
+      noteEvent("@kit-developer retry", {
+        labels: ["kit::task", "status::ready", "human::question"],
+      }),
+      {
+        isOperatorActor: identity(operatorUser()),
+        // Without the read the clear path cannot get past its own guard, so the
+        // write spy would stay empty however the code behaves. The stub makes
+        // the assertion discriminate.
+        readMr: async () => ({
+          id: 3001,
+          state: "opened",
+          labels: ["kit::task", "status::ready", "human::question"],
+        }),
+        writeMrLabels: async (opts: { labels: string[] }) => {
+          written.push(opts.labels);
+        },
+      },
+      env,
+    );
+
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-21-developer",
+    ]);
+    expect(written).toEqual([]);
+  }, 30_000);
+
+  it("still drops an access-token bot note naming roles", async () => {
+    const { triggered, created } = await postHook(
+      noteEvent("@kit-developer retry", {
+        user: { id: 9, username: "group_365_bot_fcdbfc2d" },
+      }),
+      { isOperatorActor: identity(operatorUser()) },
+      env,
+    );
+
+    expect(triggered).toEqual([]);
+    expect(created).toEqual([]);
+  });
+
+  it("still drops a kit-* role note naming roles", async () => {
+    const { triggered } = await postHook(
+      noteEvent("@kit-developer take over", {
+        user: { id: 8, username: "kit-tester" },
+      }),
+      { isOperatorActor: identity(operatorUser()) },
+      env,
+    );
+
+    expect(triggered).toEqual([]);
+  });
+
+  it("drops a note that claims the operator's username under another id", async () => {
+    const { triggered, created } = await postHook(
+      noteEvent("@kit-developer retry", {
+        user: { id: 99, username: "kit-operator" },
+      }),
+      { isOperatorActor: identity(operatorUser()) },
+      env,
+    );
+
+    expect(triggered).toEqual([]);
+    expect(created).toEqual([]);
+  });
+
+  it("fails closed with no operator token, and logs the reason", async () => {
+    const logs: string[] = [];
+    const read = operatorUser();
+    const { triggered } = await postHook(
+      noteEvent("@kit-developer retry"),
+      {
+        isOperatorActor: createOperatorIdentity({
+          env: { ...env, KIT_TOKEN_OPERATOR: "" },
+          fetch: read as unknown as typeof fetch,
+          log: (message) => logs.push(message),
+        }).isOperator,
+      },
+      env,
+    );
+
+    expect(triggered).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
+    expect(logs.join("\n")).toContain("KIT_TOKEN_OPERATOR unset");
+    expect(logs.join("\n")).not.toContain("operator-pat");
+  });
+
+  it("retries the identity read after a failure instead of caching it", async () => {
+    const read = vi.fn()
+      .mockResolvedValueOnce(new Response("{}", { status: 502 }))
+      .mockResolvedValue(
+        new Response(JSON.stringify({ id: OPERATOR_ID }), { status: 200 }),
+      );
+    const isOperatorActor = identity(read);
+
+    const first = await postHook(
+      noteEvent("@kit-developer retry"),
+      { isOperatorActor },
+      env,
+    );
+    expect(first.triggered).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(1);
+
+    const second = await postHook(
+      noteEvent("@kit-developer retry"),
+      { isOperatorActor },
+      env,
+    );
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(second.triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-21-developer",
+    ]);
+  }, 30_000);
+
+  it("keeps the latch for a human mention of a role that already posted", async () => {
+    const { triggered } = await postHook(
+      noteEvent("@kit-developer take another look", {
+        user: { id: 5, username: "alice" },
+      }),
+      {
+        isOperatorActor: identity(operatorUser()),
+        preflight: preflightOver({ notes: [developerNote] }),
+      },
+      env,
+    );
+
+    expect(triggered).toEqual([]);
+  });
+
+  it("records the operator reason on the dispatch event", async () => {
+    await postHook(
+      noteEvent("@kit-developer retry"),
+      { isOperatorActor: identity(operatorUser()) },
+      env,
+    );
+
+    const event = getRelayObservability().events(50).find((e) =>
+      e.mrIid === 21 && e.role === "developer" && e.kind === "dispatch"
+    );
+    expect(event?.reason).toBe("operator_note");
+  }, 30_000);
 });
 
 describe("createRelayHandler — a merge clears the status label", () => {

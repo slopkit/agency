@@ -59,8 +59,9 @@ Two roles are outside that MR chain and are never resolved from a label: the **s
 (`@kit-steward`, daily maintenance review) and the **operator** (`@kit-operator`, a chat session
 across projects). The operator composes OpenCode as its work service rather than Flue, so it has no
 agent module and no status-machine edges; its tools reach it through the OpenCode adapters scoped by
-its row in `src/tools/acl.ts`. See [The operator session](#the-operator-session) for how it starts
-and [Session control](#session-control-transcripts-and-stop) for the transcripts and stop tools.
+its row in `src/tools/acl.ts`. See [The operator session](#the-operator-session) for how it starts,
+[Session control](#session-control-transcripts-and-stop) for the transcripts and stop tools, and
+[Operator dispatch](#operator-dispatch) for starting an agent from the operator.
 
 Approved work merge requests whose merge cannot run are named by the daily `stalled-merges` job,
 which files one issue labelled `kit::stalled-merges` per project; it names merged MRs that kept a
@@ -169,8 +170,9 @@ name; zero matches and multiple matches both return an error and stop nothing.
 
 Stop means delete. `RuntimeClient` exposes no stop route, and Rig's delete aborts the run and wipes
 the session. The tool never writes a `status::` label on another MR (its authority is the runtime
-token, not a state-machine edge) and never re-dispatches: a stopped session comes back through the
-next label-driven relay event, or from a fresh operator prompt.
+token, not a state-machine edge) and never re-dispatches. A stopped session comes back from the next
+label-driven relay event, from a fresh operator prompt, or — the route the operator has from inside
+the MR — from a comment the operator writes naming `@kit-<role>` (see § Operator dispatch).
 
 Two refusals, both returned as an error rather than thrown, and both before the runtime call: the
 caller's own session, compared against `KIT_SESSION_NAME`, and any name under the operator's session
@@ -181,6 +183,30 @@ When `RIG_RUNTIME_URL` and `RIG_RUNTIME_TOKEN` are not both set in the session, 
 instead of throwing at the model. A session created by the relay or by `operator:start` gets the pair
 from `operatorCreateEnv`. A session started without that env, or with only one half of the pair,
 lands on the not-configured path.
+
+## Operator dispatch
+
+An operator comment that names `@kit-<role>` starts that role on the MR, whether or not it has run
+there before. It is how the operator restarts a session it stopped without asking a person to visit
+the MR and type "retry": the stop is the delete, and the comment is the deliberate second step, so
+the transcript and the MR agree on who was asked to run the work again.
+
+The relay's note path drops every bot author before it reads the body, because a bot note is the loop
+signal the preflight latch exists for. The operator is the one exception, and it is decided by the
+GitLab **user id** behind `KIT_TOKEN_OPERATOR` — read once from `/user` per token value and cached for
+the process — never by username: a webhook payload claims its author, and the operator's credential
+may be a group access token whose bot username is not `kit-operator` at all. An unset token, a failed
+`/user` read (not cached, so the next note retries), a read without an id, or a payload without an id
+all answer "not the operator", and the note is dropped as before.
+
+An operator note dispatches only the roles it names. Labels and the previous note's author contribute
+nothing (that is `resolveDispatchRoles` with `mentionsOnly`), `@kit-operator` never dispatches the
+operator itself, and the note writes no label and does not answer a `human::question`. The wake is an
+explicit request, so it carries `requestedByOperator` into `decidePreflight`: a role that already
+posted would otherwise be skipped by the already-posted latch, and the re-run line in its prompt says
+the operator asked for the run rather than claiming a human changed something. The relay logs
+`actor=operator` for the note and records the dispatch event with `reason=operator_note`, so an
+operator-requested wake is distinguishable from a person's comment after the fact.
 
 ## Role images
 
