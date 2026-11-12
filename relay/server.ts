@@ -40,6 +40,7 @@ import {
   pipelineStatus,
 } from "../src/relay/pipeline-wake.ts";
 import { runPushSync } from "../src/sync/run-push.ts";
+import { recordSessionOnMr } from "../src/relay/session-index.ts";
 import {
   dispatchAgentWork,
   isResumableStatus,
@@ -196,6 +197,11 @@ export type RelayDeps = {
    * session table to exercise the signed-in path.
    */
   consoleSession?: (req: IncomingMessage) => Promise<unknown>;
+  /**
+   * Write one wake's session into the MR description's session index. Defaults
+   * to the GitLab write; tests inject a collector.
+   */
+  recordSession?: DispatchDeps["recordSession"];
 };
 
 const DELETED_SHA = "0000000000000000000000000000000000000000";
@@ -977,6 +983,64 @@ async function defaultWriteMrLabels(opts: {
   );
 }
 
+/**
+ * Add one line to the MR description's session index.
+ *
+ * Written as the relay's own bot identity (`GITLAB_TOKEN`), not a role PAT: the
+ * line already names the role in its text, and a per-role token would make the
+ * index depend on which `KIT_TOKEN_<ROLE>` variables this pod happens to carry.
+ * A description write must never be why a wake looks failed, so a failure here
+ * is one log line — naming the MR and the session, never the token — and the
+ * dispatch reports what it actually did.
+ */
+export async function defaultRecordSession(
+  opts: {
+    projectId: string;
+    mrIid: number;
+    role: string;
+    sessionName: string;
+  },
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const token = gitlabToken(env);
+  if (!token) {
+    console.log(
+      `relay: session index skipped mr=!${opts.mrIid} name=${opts.sessionName} (no GITLAB_TOKEN)`,
+    );
+    return;
+  }
+  const runtimeUrl = (env.RIG_RUNTIME_URL || "").trim();
+  const gitlab = createGitLabClient({
+    apiUrl: gitlabApiUrl(env),
+    projectId: opts.projectId,
+    token,
+  });
+  try {
+    const result = await recordSessionOnMr({
+      gitlab: {
+        getMergeRequest: (iid) => gitlab.getMergeRequest(iid),
+        updateMergeRequest: (iid, body) => gitlab.updateMergeRequest(iid, body),
+      },
+      mrIid: opts.mrIid,
+      entry: {
+        role: opts.role,
+        sessionName: opts.sessionName,
+        ...(runtimeUrl ? { runtimeUrl } : {}),
+      },
+    });
+    console.log(
+      `relay: session index ${result.changed ? "written" : "unchanged"} ` +
+        `mr=!${opts.mrIid} name=${opts.sessionName}`,
+    );
+  } catch (error) {
+    console.error(
+      `relay: session index failed mr=!${opts.mrIid} name=${opts.sessionName}: ${
+        errorMessage(error)
+      }`,
+    );
+  }
+}
+
 async function defaultReadMrPipelines(opts: {
   projectId: string;
   mrIid: number;
@@ -1531,6 +1595,8 @@ export function createRelayHandler(
                 role: opts.role,
                 body: opts.message,
               })),
+          recordSession: deps.recordSession ??
+            ((opts) => defaultRecordSession(opts, env)),
         }
         : null;
       // Ack before the dispatch: preflight + clone + the Rig trigger routinely

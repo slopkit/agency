@@ -3,6 +3,9 @@ import type { ToolStep } from "@flue/runtime";
 import { KIT } from "../../gitlab/labels.ts";
 import type { ToolContext } from "../types.ts";
 import {
+  bodyWithoutOwnedBlocks,
+  carryOwnedBlocks,
+  mergeSessionLine,
   replaceBlock,
   updateDescription,
 } from "./description.ts";
@@ -118,6 +121,132 @@ describe("replaceBlock", () => {
   });
 });
 
+const SESSION_LINE =
+  "- developer · `agency-102-203-developer` · [open session](https://rig.example/sessions/agency-102-203-developer)";
+const REVIEWER_LINE =
+  "- reviewer · `agency-102-203-reviewer` · [open session](https://rig.example/sessions/agency-102-203-reviewer)";
+
+function withSessionBlock(lines: string[]): string {
+  return `<!-- kit:sessions -->\n\n**Agent sessions**\n\n${
+    lines.join("\n")
+  }\n\n<!-- /kit:sessions -->`;
+}
+
+describe("mergeSessionLine", () => {
+  it("appends the block to a description that has none", () => {
+    const merged = mergeSessionLine("Human note.", SESSION_LINE);
+    expect(merged.startsWith("Human note.")).toBe(true);
+    expect(merged.endsWith("<!-- /kit:sessions -->")).toBe(true);
+    expect(merged).toContain(SESSION_LINE);
+  });
+
+  it("leaves a description byte-identical when the line is already there", () => {
+    const description = withSessionBlock([REVIEWER_LINE, SESSION_LINE]);
+    expect(mergeSessionLine(description, SESSION_LINE)).toBe(description);
+  });
+
+  it("keeps one line for a session dispatched three times", () => {
+    let description = "";
+    for (let i = 0; i < 3; i++) {
+      description = mergeSessionLine(description, SESSION_LINE);
+    }
+    const lines = description.split("\n").filter((line) =>
+      line.startsWith("- ")
+    );
+    expect(lines).toEqual([SESSION_LINE]);
+  });
+
+  it("updates a line in place and keeps a neighbour's first-seen order", () => {
+    const description = withSessionBlock([SESSION_LINE, REVIEWER_LINE]);
+    const stale = "- developer · `agency-102-203-developer`";
+    const merged = mergeSessionLine(
+      withSessionBlock([stale, REVIEWER_LINE]),
+      SESSION_LINE,
+    );
+    expect(merged.split("\n").filter((line) => line.startsWith("- "))).toEqual([
+      SESSION_LINE,
+      REVIEWER_LINE,
+    ]);
+    // A role the write did not produce keeps its line.
+    expect(mergeSessionLine(description, SESSION_LINE)).toBe(description);
+  });
+
+  it("keeps a line it cannot parse", () => {
+    const handwritten = "- someone's manual session (not ours)";
+    const merged = mergeSessionLine(
+      withSessionBlock([handwritten]),
+      SESSION_LINE,
+    );
+    expect(merged).toContain(handwritten);
+    expect(merged).toContain(SESSION_LINE);
+  });
+
+  it("replaces the block in place and leaves the plan block alone", () => {
+    const described = [
+      "<!-- kit:plan -->",
+      "",
+      PLAN,
+      "",
+      "<!-- /kit:plan -->",
+      "",
+      withSessionBlock([REVIEWER_LINE]),
+      "",
+      "Trailing human text.",
+    ].join("\n");
+    const merged = mergeSessionLine(described, SESSION_LINE);
+    expect(merged).toContain(PLAN);
+    expect(merged).toContain("Trailing human text.");
+    expect(merged).toContain(SESSION_LINE);
+    expect(merged).toContain(REVIEWER_LINE);
+  });
+});
+
+describe("bodyWithoutOwnedBlocks", () => {
+  it("returns the authored body when the description carries every block", () => {
+    const described = [
+      "Plan body.",
+      "",
+      `<!-- kit:plan -->\n\n${PLAN}\n\n<!-- /kit:plan -->`,
+      "",
+      `<!-- kit:execution -->\n\n${EXECUTION}\n\n<!-- /kit:execution -->`,
+      "",
+      withSessionBlock([SESSION_LINE]),
+    ].join("\n");
+    expect(bodyWithoutOwnedBlocks(described)).toBe("Plan body.");
+  });
+
+  it("is the description itself when it owns nothing", () => {
+    expect(bodyWithoutOwnedBlocks("Plain body.")).toBe("Plain body.");
+  });
+});
+
+describe("carryOwnedBlocks", () => {
+  it("keeps the blocks a whole-document write would erase", () => {
+    const described = [
+      "Old body.",
+      "",
+      `<!-- kit:plan -->\n\n${PLAN}\n\n<!-- /kit:plan -->`,
+      "",
+      withSessionBlock([SESSION_LINE]),
+    ].join("\n");
+    const next = carryOwnedBlocks("New body.", described);
+    expect(next.startsWith("New body.")).toBe(true);
+    expect(next).toContain(PLAN);
+    expect(next).toContain(SESSION_LINE);
+    expect(next).not.toContain("Old body.");
+  });
+
+  it("does not duplicate a block the body already carries", () => {
+    const body = `Body.\n\n${withSessionBlock([SESSION_LINE])}`;
+    expect(carryOwnedBlocks(body, body)).toBe(body);
+  });
+
+  it("is a no-op when the source is null", () => {
+    expect(carryOwnedBlocks("Body.", null)).toBe("Body.");
+    expect(carryOwnedBlocks("Body.", undefined)).toBe("Body.");
+  });
+});
+
 describe("updateDescription", () => {
   it("writes the planning block and commits the description", async () => {
     const { context, updateMergeRequest } = ctx("");
@@ -216,6 +345,47 @@ describe("updateDescription", () => {
     await expect(
       updateDescription(context, { section: "plan", markdown: PLAN }, stepStub),
     ).rejects.toThrow(/not allowed for role reviewer/);
+  });
+});
+
+describe("updateDescription and the session index", () => {
+  it("leaves the relay's block alone on a plan write", async () => {
+    const described = `${withSessionBlock([SESSION_LINE])}\n`;
+    const { context, updateMergeRequest } = ctx(described);
+    await updateDescription(context, { section: "plan", markdown: PLAN }, stepStub);
+    expect(written(updateMergeRequest)).toContain(SESSION_LINE);
+    expect(written(updateMergeRequest)).toContain("<!-- kit:plan -->");
+  });
+
+  it("leaves it alone on an execution write", async () => {
+    const described = `<!-- kit:plan -->\n\n${PLAN}\n\n<!-- /kit:plan -->\n\n${
+      withSessionBlock([SESSION_LINE])
+    }`;
+    const { context, updateMergeRequest } = ctx(described, [KIT.task], "developer");
+    await updateDescription(
+      context,
+      { section: "execution", markdown: EXECUTION },
+      stepStub,
+    );
+    expect(written(updateMergeRequest)).toContain(SESSION_LINE);
+    expect(written(updateMergeRequest)).toContain(EXECUTION);
+  });
+
+  it("carries it through a docs MR's whole-body write", async () => {
+    const described = `${withSessionBlock([SESSION_LINE])}\n`;
+    const { context, updateMergeRequest } = ctx(described, [KIT.docs], "documenter", {
+      author: "kit-documenter",
+    });
+    await updateDescription(
+      context,
+      {
+        section: "body",
+        markdown: "## What was documented\n\nx\n\n## What was not documented\n\ny",
+      },
+      stepStub,
+    );
+    expect(written(updateMergeRequest)).toContain(SESSION_LINE);
+    expect(written(updateMergeRequest)).toContain("## What was documented");
   });
 });
 

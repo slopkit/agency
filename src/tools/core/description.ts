@@ -1,14 +1,22 @@
 /**
  * Merge-request description with owned blocks.
  *
- * A description carries two blocks. The planning block is written while the
+ * A description carries three blocks. The planning block is written while the
  * plan is written; the execution block is written by the developer after the
- * code exists. HTML-comment markers delimit them, so a write replaces its own
- * block and leaves the other block — and any human text between them — alone.
+ * code exists; the session index is written by the relay, one line per agent
+ * session that worked the MR. HTML-comment markers delimit them, so a write
+ * replaces its own block and leaves the other blocks — and any human text
+ * between them — alone.
  *
  * The plan block is the record of what was agreed. A developer reports
  * deviations in `What was built`, never by editing the plan block to match the
  * shipped result.
+ *
+ * The session index is the one block no agent owns. It merges into the lines it
+ * already holds instead of rewriting them, because the runtime wipes a session
+ * on merge and the block is the only durable record that the session existed.
+ * Push sync reads the same marker table, so a block it never authored is
+ * neither a body change nor something a plan-file push may drop.
  */
 import { identityForRole } from "../../agents/identities.ts";
 import { KIT } from "../../gitlab/labels.ts";
@@ -20,10 +28,25 @@ import { assertAllowed } from "./acl.ts";
 export const DESCRIPTION_SECTIONS = ["plan", "execution", "body"] as const;
 export type DescriptionSection = (typeof DESCRIPTION_SECTIONS)[number];
 
+/**
+ * Every block a document does not author, and its markers.
+ *
+ * `sessions` is the relay's session index; the other two belong to the tools.
+ * The table is the one list both writers read: `replaceBlock` touches only the
+ * block it was given, and push sync strips and carries all of them, so the
+ * comparison and the write cannot disagree about which text is owned.
+ */
 const MARKERS = {
   plan: ["<!-- kit:plan -->", "<!-- /kit:plan -->"],
   execution: ["<!-- kit:execution -->", "<!-- /kit:execution -->"],
+  sessions: ["<!-- kit:sessions -->", "<!-- /kit:sessions -->"],
 } as const;
+
+const OWNED_BLOCKS = ["plan", "execution", "sessions"] as const;
+type OwnedBlock = (typeof OWNED_BLOCKS)[number];
+
+/** The caption the session index carries above its lines. */
+const SESSION_BLOCK_CAPTION = "**Agent sessions**";
 
 const SECTION_OWNERS: Record<DescriptionSection, readonly KitRole[]> = {
   plan: ["scaffolder", "planner", "guardian", "janitor", "steward", "operator"],
@@ -108,6 +131,147 @@ export function replaceBlock(
   return existing.length > 0 ? `${existing}\n\n${rendered}` : rendered;
 }
 
+/** Where an owned block sits, markers included, or null when it is absent. */
+function blockRange(
+  description: string,
+  block: OwnedBlock,
+): { start: number; end: number } | null {
+  const [open, close] = MARKERS[block];
+  const start = description.indexOf(open);
+  if (start === -1) return null;
+  const closeAt = description.indexOf(close, start + open.length);
+  if (closeAt === -1) return null;
+  return { start, end: closeAt + close.length };
+}
+
+/** One owned block, markers and all, exactly as the description carries it. */
+function blockText(
+  description: string,
+  block: OwnedBlock,
+): string | null {
+  const range = blockRange(description, block);
+  return range ? description.slice(range.start, range.end) : null;
+}
+
+/** The text between an owned block's markers, or null when it is absent. */
+function readBlock(
+  description: string,
+  block: OwnedBlock,
+): string | null {
+  const range = blockRange(description, block);
+  if (!range) return null;
+  const [open, close] = MARKERS[block];
+  return description.slice(range.start + open.length, range.end - close.length);
+}
+
+/**
+ * The description with every owned block removed — what the mirrored file
+ * authored, independent of what a tool or the relay wrote beside it.
+ *
+ * Push sync compares this, so a block the file never contained is not a change
+ * and does not earn a description rewrite on every push.
+ */
+export function bodyWithoutOwnedBlocks(description: string): string {
+  let out = description;
+  for (const block of OWNED_BLOCKS) {
+    for (
+      let range = blockRange(out, block);
+      range !== null;
+      range = blockRange(out, block)
+    ) {
+      out = `${out.slice(0, range.start)}${out.slice(range.end)}`;
+    }
+  }
+  return out.trim();
+}
+
+/**
+ * `body` with each owned block from `from` that `body` lacks, appended.
+ *
+ * A whole-document write — push sync's plan mirror, a docs MR's body — would
+ * otherwise erase the blocks that were written beside the body it is replacing.
+ */
+export function carryOwnedBlocks(
+  body: string,
+  from: string | null | undefined,
+): string {
+  const source = from ?? "";
+  let out = body.replace(/\s+$/, "");
+  for (const block of OWNED_BLOCKS) {
+    if (readBlock(out, block) !== null) continue;
+    const owned = blockText(source, block);
+    if (owned === null) continue;
+    out = out.length > 0 ? `${out}\n\n${owned}` : owned;
+  }
+  return out;
+}
+
+/** The backticked session name a session-index line is keyed by. */
+function sessionNameInLine(line: string): string | null {
+  return /`([^`\s]+)`/.exec(line)?.[1] ?? null;
+}
+
+/** The session block's own lines, without its markers, caption or padding. */
+function sessionLines(description: string): string[] {
+  const inner = readBlock(description, "sessions");
+  if (inner === null) return [];
+  const lines = inner.split("\n").map((line) => line.trimEnd());
+  const trimBlankEnds = () => {
+    while (lines.length > 0 && lines[0]?.trim() === "") lines.shift();
+    while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
+  };
+  trimBlankEnds();
+  if (lines[0]?.trim() === SESSION_BLOCK_CAPTION) lines.shift();
+  trimBlankEnds();
+  return lines;
+}
+
+function renderSessionsBlock(lines: readonly string[]): string {
+  const [open, close] = MARKERS.sessions;
+  const body = [SESSION_BLOCK_CAPTION, "", ...lines].join("\n");
+  return `${open}\n\n${body}\n\n${close}`;
+}
+
+/**
+ * Merge one session line into the session index, keyed by session name.
+ *
+ * Three dispatches of one session leave one line, a line the merge did not
+ * produce (another role's, a human's, one it cannot parse) is kept, and the
+ * lines keep first-seen order while the set is stable. A description that
+ * would come out the same is returned byte-identical, so an unchanged write
+ * costs no diff on the MR.
+ */
+export function mergeSessionLine(description: string, line: string): string {
+  const wanted = line.trim();
+  const key = sessionNameInLine(wanted);
+  const lines = sessionLines(description);
+  let changed = false;
+
+  const found = key === null
+    ? -1
+    : lines.findIndex((candidate) => sessionNameInLine(candidate) === key);
+  if (found !== -1) {
+    if (lines[found] !== wanted) {
+      lines[found] = wanted;
+      changed = true;
+    }
+  } else if (!lines.includes(wanted)) {
+    lines.push(wanted);
+    changed = true;
+  }
+  if (!changed) return description;
+
+  const range = blockRange(description, "sessions");
+  const rendered = renderSessionsBlock(lines);
+  if (range === null) {
+    const existing = description.replace(/\s+$/, "");
+    return existing.length > 0 ? `${existing}\n\n${rendered}` : rendered;
+  }
+  return `${description.slice(0, range.start)}${rendered}${
+    description.slice(range.end)
+  }`;
+}
+
 export async function updateDescription(
   ctx: ToolContext,
   data: UpdateDescriptionInput,
@@ -180,8 +344,11 @@ export async function updateDescription(
     }
   }
 
+  // A docs MR's description is written as the documenter's whole body, so the
+  // owned blocks are carried through rather than dropped: the session index
+  // would otherwise disappear on the documenter's first run.
   const description = data.section === "body"
-    ? markdown
+    ? carryOwnedBlocks(markdown, mr.description ?? "")
     : replaceBlock(mr.description ?? "", data.section, markdown);
 
   await step.do("update-description", async () => {

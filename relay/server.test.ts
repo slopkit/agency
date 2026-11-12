@@ -7,6 +7,7 @@ import {
 } from "../src/relay/cold-start.ts";
 import {
   createRelayHandler,
+  defaultRecordSession,
   hasKitOrStatusLabelChange,
   makeTrigger,
   mapWebhookToTriggerVars,
@@ -240,6 +241,10 @@ async function postHook(
       branch: "main",
     }),
     fetchPreviousNoteAuthor: async () => null,
+    // The session index is a description write against GitLab. These cases are
+    // about the wake, not the write, and no handler test may reach the network;
+    // the writer itself is covered by `defaultRecordSession` below.
+    recordSession: async () => {},
     ...deps,
   });
   const { req, res, done } = mockReqRes(event, "POST", "/hooks/gitlab", {
@@ -538,6 +543,8 @@ describe("createRelayHandler — webhook auth", () => {
           branch: "main",
         }),
         fetchPreviousNoteAuthor: async () => null,
+        // No test may reach the network through the description write.
+        recordSession: async () => {},
       },
     );
     return { handler, mock };
@@ -641,6 +648,8 @@ describe("createRelayHandler — async ack", () => {
           branch: "main",
         }),
         fetchPreviousNoteAuthor: async () => null,
+        // No test may reach the network through the description write.
+        recordSession: async () => {},
       },
     );
     const { req, res, done } = mockReqRes(
@@ -701,6 +710,33 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(
       triggered.every((t) => t.payload.message === "please deepen @kit-developer"),
     ).toBe(true);
+  });
+
+  it("hands each dispatched session to the MR's session index", async () => {
+    const recorded: Array<{ role: string; sessionName: string }> = [];
+    await postHook(
+      {
+        object_kind: "note",
+        user: { username: "alice" },
+        project,
+        object_attributes: { id: 10, note: "please deepen @kit-developer" },
+        merge_request: {
+          id: 1001,
+          iid: 3,
+          labels: ["kit::task", "status::ready"],
+        },
+      },
+      {
+        fetchPreviousNoteAuthor: async () => "kit-planner",
+        recordSession: async (opts) => {
+          recorded.push({ role: opts.role, sessionName: opts.sessionName });
+        },
+      },
+    );
+    expect(recorded).toEqual([
+      { role: "developer", sessionName: "agency-42-3-developer" },
+      { role: "planner", sessionName: "agency-42-3-planner" },
+    ]);
   });
 
   it("routes @kit-steward mentions to the agency day session with MR context", async () => {
@@ -1079,6 +1115,8 @@ describe("createRelayHandler — Rig dispatch", () => {
           branch: "main",
         }),
         fetchPreviousNoteAuthor: async () => null,
+        // No test may reach the network through the description write.
+        recordSession: async () => {},
         postMrNote,
       },
     );
@@ -1201,6 +1239,8 @@ describe("createRelayHandler — Rig dispatch", () => {
           cloneUrl: "https://gitlab.example/g/p.git",
           branch: "main",
         }),
+        // No test may reach the network through the description write.
+        recordSession: async () => {},
         postMrNote,
       },
     );
@@ -1499,6 +1539,8 @@ describe("createRelayHandler — Rig dispatch", () => {
           branch: "main",
         }),
         fetchPreviousNoteAuthor: async () => null,
+        // No test may reach the network through the description write.
+        recordSession: async () => {},
         ensureWebhook,
       },
     );
@@ -3006,5 +3048,126 @@ describe("createRelayHandler — pipeline wakes", () => {
     expect(triggered).toHaveLength(1);
     expect(String(triggered[0]?.payload.message)).toContain("mr_ask_human");
     expect(String(triggered[0]?.payload.message)).not.toContain("Fix it");
+  });
+});
+
+describe("defaultRecordSession", () => {
+  async function capture(
+    env: NodeJS.ProcessEnv,
+    opts: { description?: string; failWrite?: boolean } = {},
+  ): Promise<Array<{ method: string; url: string }>> {
+    const calls: Array<{ method: string; url: string }> = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ method: init?.method ?? "GET", url: String(url) });
+      if (init?.method === "PUT") {
+        if (opts.failWrite) {
+          return new Response("forbidden", { status: 403 });
+        }
+        return new Response(JSON.stringify({ iid: 203 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({ iid: 203, description: opts.description ?? "" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    try {
+      await defaultRecordSession(
+        {
+          projectId: "102",
+          mrIid: 203,
+          role: "developer",
+          sessionName: "agency-102-203-developer",
+        },
+        env,
+      );
+    } finally {
+      globalThis.fetch = original;
+    }
+    return calls;
+  }
+
+  it("writes the line with a runtime link when one is configured", async () => {
+    const calls = await capture({
+      GITLAB_TOKEN: "relay-token",
+      RIG_RUNTIME_URL: "https://rig.example",
+    });
+    expect(calls.map((c) => c.method)).toEqual(["GET", "PUT"]);
+    expect(calls[1]?.url).toMatch(/\/merge_requests\/203$/);
+  });
+
+  it("never writes the token into the description", async () => {
+    const bodies: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      if (init?.body) bodies.push(String(init.body));
+      return new Response(
+        JSON.stringify(init?.method === "PUT" ? {} : { description: "" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    try {
+      await defaultRecordSession(
+        {
+          projectId: "102",
+          mrIid: 203,
+          role: "developer",
+          sessionName: "agency-102-203-developer",
+        },
+        { GITLAB_TOKEN: "relay-token", RIG_RUNTIME_URL: "https://rig.example" },
+      );
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain("`agency-102-203-developer`");
+    expect(bodies[0]).toContain(
+      "https://rig.example/sessions/agency-102-203-developer",
+    );
+    expect(bodies[0]).not.toContain("relay-token");
+  });
+
+  it("invents no link without a runtime URL", async () => {
+    const bodies: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      if (init?.body) bodies.push(String(init.body));
+      return new Response(
+        JSON.stringify(init?.method === "PUT" ? {} : { description: "" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    try {
+      await defaultRecordSession(
+        {
+          projectId: "102",
+          mrIid: 203,
+          role: "developer",
+          sessionName: "agency-102-203-developer",
+        },
+        { GITLAB_TOKEN: "relay-token" },
+      );
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(bodies[0]).toContain("`agency-102-203-developer`");
+    expect(bodies[0]).not.toContain("http");
+  });
+
+  it("swallows a refused write instead of failing the wake", async () => {
+    await expect(
+      capture(
+        { GITLAB_TOKEN: "relay-token", RIG_RUNTIME_URL: "https://rig.example" },
+        { failWrite: true },
+      ),
+    ).resolves.toBeDefined();
+  });
+
+  it("does not read or write without a token", async () => {
+    const calls = await capture({});
+    expect(calls).toEqual([]);
   });
 });
