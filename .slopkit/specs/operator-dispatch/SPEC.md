@@ -11,7 +11,7 @@ The operator can read any project, open MRs, stop a stuck session, and watch sub
 
 The cost is that a stopped or stalled agent waits for a person to visit the MR and type "retry". That is the "ask a human to run four things" step the operator exists to remove.
 
-Evidence: `session_stop` deletes and never re-dispatches; the operator prompt says a stop "only lets the normal label-driven dispatch recreate the session, so do not re-dispatch it yourself"; the relay's note path ignores bot actors; the preflight latch ignores bot notes and bot label changes.
+Evidence: `session_stop` deletes and never re-dispatches; the operator prompt says a stop "only lets the normal label-driven dispatch recreate the session, so do not re-dispatch it yourself"; the relay's note path ignores bot actors before it reads the note body; the preflight latch ignores bot notes and bot label changes.
 
 ## Solution
 
@@ -35,21 +35,23 @@ The relay identifies the operator by the GitLab user behind `KIT_TOKEN_OPERATOR`
 
 ## Implementation Decisions
 
-- Only notes authored by the operator's GitLab user get this. The relay resolves the user id behind `KIT_TOKEN_OPERATOR` once and caches it; it does not match on a `kit-*` username. A note from any other bot identity is dropped exactly as today.
+- Only notes authored by the operator's GitLab user get this. The relay resolves the user id behind `KIT_TOKEN_OPERATOR` once and caches it for the life of the process; it does not match on a `kit-*` username. A note from any other bot identity is dropped exactly as today.
+- The check fails closed. An unset `KIT_TOKEN_OPERATOR` or a failed user lookup leaves the note dropped as today and logs it; a failed lookup is not cached as a miss, so the next note tries again.
 - An operator note dispatches only the roles it mentions. Labels and the previous note's author add no roles for this note. A note with no mention dispatches nothing and writes no error note.
-- The operator cannot dispatch the operator. A note that mentions only `@kit-operator` dispatches nothing.
+- The operator cannot dispatch the operator. A note that mentions only `@kit-operator` dispatches nothing; a note that names the operator alongside another role dispatches only that other role.
 - An operator mention is an explicit request, so the loop latch does not skip a role because it already posted. The wake still gets the normal MR context: description, recent notes, label events, commits, and the re-run note when there is a prior success. A human mention keeps today's latch behaviour.
 - The note does not clear `human::question`. The relay clears that label only on a person's reply or removal, as today.
 - Dispatch is the existing one: same session name, image, clone, role credential, cold-start replay and failure note. This adds no runtime route, no new secret, no new operator tool and no new network host.
+- Every other path keeps today's rules: labels, pipelines, subscriptions, split, epic-split, wipe and document-mode dispatches are unchanged, and only the operator's own identity is exempt from the bot-note drop.
 - The operator's instructions change from "do not re-dispatch" to how to dispatch: post a comment naming the role, say what it should do, and expect the normal wake. The operator already has the comment tool.
 
 ## Testing Decisions
 
-The behaviour is observed at the relay's inbound note handling, where the existing note-dispatch tests already run. Cases: an operator note naming a role dispatches it; the same note for a role that already posted still dispatches; a note naming no role and a note naming only the operator dispatch nothing; a `human::question` label survives an operator note; a note from another bot identity stays ignored; a normal human mention is unchanged.
+The behaviour is observed at three seams that already exist; no new one is introduced.
 
-The operator identity matcher is tested with the token user id cached: a note from that user is the operator, a note from a different bot is not, and a missing operator token leaves operator dispatch off and keeps the old drop.
-
-The preflight unit seam carries the force decision: a forced decision still builds the full context and no longer returns the "already posted" skip, while an unforced decision keeps the existing skip. That keeps the latch rule in one place and proves a human mention did not gain the bypass.
+- The relay's inbound note handling, where the note-dispatch tests already run: an operator note and an ordinary bot note are told apart, only the mentioned roles are dispatched, an open `human::question` survives, and a human mention keeps its latch. The dispatch call is mocked at the boundary those tests already use.
+- The operator identity resolver: the token's user id is cached, another bot is not the operator, and a missing token or failed lookup keeps operator dispatch off.
+- The preflight decision: a forced decision builds the full context and never returns the already-posted skip; an unforced decision keeps it, so a human mention did not gain the bypass.
 
 ## Out of Scope
 
@@ -57,6 +59,7 @@ The preflight unit seam carries the force decision: a forced decision still buil
 - Dispatching from labels, pipelines or subscriptions as the operator.
 - Letting other bot identities dispatch by mention.
 - Letting the operator answer or clear a `human::question`.
+- Operator notes outside an MR (issue notes, commit comments).
 - Split, epic-split, wipe and document-mode dispatches.
 - Any change to the latch for wakes the operator did not cause.
 
@@ -65,3 +68,5 @@ The preflight unit seam carries the force decision: a forced decision still buil
 A separate relay endpoint with an operator tool was rejected. It would duplicate the dispatch path, add a URL and an auth surface to the operator session, and hide the request from the MR. A comment is the surface people already use and is the audit record of who asked for what.
 
 Matching the operator by token user id avoids a second problem: hard-coding `kit-operator` would silently stop working if the session carried a group access-token bot, and trusting every bot note would let any machine identity dispatch.
+
+A retry after a stop therefore has two deliberate steps on the MR: the stop, then the mention. The operator says both in the same project, so the transcript and the MR agree on what was stopped and who was asked to run it again.
