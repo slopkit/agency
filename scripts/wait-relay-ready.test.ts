@@ -19,11 +19,18 @@ const WANT = "1111111111111111111111111111111111111111";
 const SERVED = "2222222222222222222222222222222222222222";
 const OTHER = "3333333333333333333333333333333333333333";
 
-/** Stands in for curl: records each call, then answers from the fixture dir. */
-const STUB = `#!/usr/bin/env bash
-set -euo pipefail
+/**
+ * Stands in for curl: records each call, then answers from the fixture dir.
+ *
+ * `/bin/sh` with POSIX syntax, so the stub depends on nothing but the file
+ * itself: an interpreter looked up through `PATH` makes the harness depend on
+ * the runner's environment instead of on what it is testing.
+ */
+const STUB = `#!/bin/sh
+set -eu
 printf '%s\\n' "$*" >> "$STUB_DIR/requests.log"
-url="\${!#}"
+url=""
+for arg in "$@"; do url="$arg"; done
 case "$url" in
   */health)
     if [ -f "$STUB_DIR/health-body" ]; then
@@ -46,7 +53,7 @@ exit 1
 `;
 
 /** Records the retry spacing the loop asks for, so tests can lock it. */
-const SLEEP_STUB = `#!/usr/bin/env bash
+const SLEEP_STUB = `#!/bin/sh
 printf 'SLEEP %s\\n' "$*" >> "$STUB_DIR/sleeps.log"
 `;
 
@@ -341,13 +348,34 @@ describe("wait-relay-ready: strict equality", () => {
 });
 
 describe("wait-relay-ready: the decision without a relay", () => {
-  const decide = (body: string, env: Record<string, string | undefined> = {}) =>
-    withFixture((fx) => fx.source('relay_freshness "$2"', { env, args: [body] }));
+  /** The child's own words, so a runner-dependent failure explains itself. */
+  const diagnose = (fx: Fixture, out: { status: number | null; stderr: string }) =>
+    [
+      `child exit: ${String(out.status)}`,
+      `child stderr: ${out.stderr.trim() || "(empty)"}`,
+      `parent PATH: ${process.env.PATH ?? "(unset)"}`,
+      `unexpected-request lines: ${
+        fx.requests().filter((line) => line.includes("unexpected")).join(", ") ||
+        "(none)"
+      }`,
+      `requests: ${fx.requests().join(" | ") || "(none)"}`,
+    ].join("\n");
+
+  /** The decision, from a child that only sources the script. */
+  const decide = (
+    fx: Fixture,
+    body: string,
+    env: Record<string, string | undefined> = {},
+  ) => {
+    const out = fx.source('relay_freshness "$2"', { env, args: [body] });
+    expect(out.status, diagnose(fx, out)).toBe(0);
+    return out.stdout;
+  };
 
   it("sourcing makes no request and prints nothing of its own", () => {
     withFixture((fx) => {
       const out = fx.source("echo sourced");
-      expect(out.status).toBe(0);
+      expect(out.status, diagnose(fx, out)).toBe(0);
       expect(out.stdout).toBe("sourced");
       expect(fx.requests()).toEqual([]);
     });
@@ -355,51 +383,42 @@ describe("wait-relay-ready: the decision without a relay", () => {
 
   it("decides equality, ancestry, and another revision", () => {
     withFixture((fx) => {
-      expect(fx.source('relay_freshness "$2"', { args: [`ok ${WANT}`] }).stdout)
-        .toBe("fresh equal");
+      expect(decide(fx, `ok ${WANT}`)).toBe("fresh equal");
       expect(fx.requests()).toEqual([]);
 
       fx.setForge(200, WANT);
-      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
-        .toBe(`fresh ahead ${WANT}`);
+      expect(decide(fx, `ok ${SERVED}`)).toBe(`fresh ahead ${WANT}`);
 
       fx.setForge(200, OTHER);
-      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
-        .toBe("not-fresh different");
+      expect(decide(fx, `ok ${SERVED}`)).toBe("not-fresh different");
     });
   });
 
   it("calls a forge that cannot answer no answer, never a pass", () => {
     withFixture((fx) => {
       fx.setForge(429);
-      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
-        .toBe("no-answer forge-http-429");
-      expect(fx.source('relay_freshness "$2"', { args: [""] }).stdout)
-        .toBe("no-answer relay");
+      expect(decide(fx, `ok ${SERVED}`)).toBe("no-answer forge-http-429");
+      expect(decide(fx, "")).toBe("no-answer relay");
+      expect(decide(fx, `ok ${SERVED}`, { RELAY_STRICT_SHA: "1" }))
+        .toBe("not-fresh strict");
+      expect(decide(fx, `ok ${SERVED}`, { GITLAB_TOKEN: undefined }))
+        .toBe("no-answer forge-not-configured");
     });
-
-    const strict = decide(`ok ${SERVED}`, { RELAY_STRICT_SHA: "1" });
-    expect(strict.stdout).toBe("not-fresh strict");
-    const offline = decide(`ok ${SERVED}`, { GITLAB_TOKEN: undefined });
-    expect(offline.stdout).toBe("no-answer forge-not-configured");
   });
 
   it("does not pass an answer that names no merge base", () => {
     withFixture((fx) => {
       fx.setForge(200);
-      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
-        .toBe("no-answer forge-no-id");
+      expect(decide(fx, `ok ${SERVED}`)).toBe("no-answer forge-no-id");
 
       fx.setForgeExit(28);
-      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
-        .toBe("no-answer forge-timeout");
+      expect(decide(fx, `ok ${SERVED}`)).toBe("no-answer forge-timeout");
     });
   });
 
   it("treats an answer that is not a commit id as not fresh, without a request", () => {
     withFixture((fx) => {
-      const out = fx.source('relay_freshness "$2"', { args: ["ok not-a-sha"] });
-      expect(out.stdout).toBe("not-fresh not-a-revision");
+      expect(decide(fx, "ok not-a-sha")).toBe("not-fresh not-a-revision");
       expect(fx.forgeRequests()).toEqual([]);
     });
   });
@@ -415,19 +434,19 @@ describe("wait-relay-ready: the decision without a relay", () => {
         message: `quote "id":"${OTHER}" in the parser`,
       });
       fx.setForgeBody(200, answer);
-      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
-        .toBe(`fresh ahead ${WANT}`);
+      expect(decide(fx, `ok ${SERVED}`)).toBe(`fresh ahead ${WANT}`);
     });
   });
 
   it("accepts the group token a hand run holds", () => {
     withFixture((fx) => {
       fx.setForge(200, WANT);
-      const out = fx.source('relay_freshness "$2"', {
-        env: { GITLAB_TOKEN: undefined, GITLAB_GROUP_ACCESS_TOKEN: "group-token" },
-        args: [`ok ${SERVED}`],
-      });
-      expect(out.stdout).toBe(`fresh ahead ${WANT}`);
+      expect(
+        decide(fx, `ok ${SERVED}`, {
+          GITLAB_TOKEN: undefined,
+          GITLAB_GROUP_ACCESS_TOKEN: "group-token",
+        }),
+      ).toBe(`fresh ahead ${WANT}`);
       expect(fx.forgeRequests()).toHaveLength(1);
     });
   });
@@ -458,7 +477,14 @@ describe("wait-relay-ready: the retry spacing", () => {
     expect(spacing(9_000_000, { RELAY_READY_SLEEP_S: "6" })).toBe("0.000");
   });
 
-  it("uses a fractional spacing as given", () => {
-    expect(spacing(1_000_000, { RELAY_READY_SLEEP_S: "0.5" })).toBe("0.5");
+  it("keeps the cycle's length for a fractional spacing too", () => {
+    const half = { RELAY_READY_SLEEP_S: "0.5" };
+    expect(spacing(0, half)).toBe("0.500");
+    expect(spacing(300_000, half)).toBe("0.200");
+    expect(spacing(1_000_000, half)).toBe("0.000");
+  });
+
+  it("hands a spacing that is not a number to sleep unchanged", () => {
+    expect(spacing(0, { RELAY_READY_SLEEP_S: "6s" })).toBe("6s");
   });
 });

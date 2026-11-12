@@ -44,7 +44,6 @@ fi
 
 WANT_SHA="${RELAY_EXPECT_SHA:-${CI_COMMIT_SHA:-}}"
 # Up to ~5 minutes: image pull + rollout while old replica still serves /health.
-# Whole seconds; the retry spacing is what the attempt cycle is measured in.
 ATTEMPTS="${RELAY_READY_ATTEMPTS:-50}"
 SLEEP_S="${RELAY_READY_SLEEP_S:-6}"
 STRICT_SHA="${RELAY_STRICT_SHA:-0}"
@@ -175,20 +174,20 @@ forge_reason_text() {
 }
 
 # spacing_after <spent microseconds> — what is left of one retry spacing, as a
-# number `sleep` takes. Whole-second spacings are measured in milliseconds so
-# the cycle keeps its length; a fractional one is used as given.
+# number `sleep` takes, for any spacing the knob accepts, whole seconds or not.
 spacing_after() {
   case "$SLEEP_S" in
-    *[!0-9]*)
+    ""|*[!0-9.]*)
+      # Not a number: hand it to sleep unchanged rather than inventing one.
       printf '%s' "$SLEEP_S"
       return 0
       ;;
   esac
-  local left_ms=$(( 10#$SLEEP_S * 1000 - $1 / 1000 ))
-  if [ "$left_ms" -lt 0 ]; then
-    left_ms=0
-  fi
-  printf '%d.%03d' $(( left_ms / 1000 )) $(( left_ms % 1000 ))
+  awk -v spacing="$SLEEP_S" -v spent_us="$1" 'BEGIN {
+    left = spacing - spent_us / 1000000
+    if (left < 0) left = 0
+    printf "%.3f", left
+  }'
 }
 
 main() {
