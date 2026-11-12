@@ -2,83 +2,20 @@
   if (window.__kitUiBooted) return;
   window.__kitUiBooted = true;
 
-  var STATUS = {
-    draft: "status::draft",
-    ready: "status::ready",
-    inProgress: "status::in-progress",
-    readyForReview: "status::ready-for-review",
-    changesRequested: "status::changes-requested",
-    approved: "status::approved",
-    testing: "status::testing",
-    deployApproved: "status::deploy-approved",
-    blocked: "status::blocked",
-  };
-
-  function parseStatus(labels) {
-    for (var i = 0; i < labels.length; i++) {
-      var label = labels[i];
-      for (var key in STATUS) {
-        if (STATUS[key] === label) return label;
-      }
-    }
-    return null;
+  var logic = window.__kitLogic;
+  if (!logic) {
+    console.error(
+      "kit overlay: window.__kitLogic is missing (kit-logic.js did not load); " +
+        "not mounting the kit pane.",
+    );
+    return;
   }
 
-  function parsePage(pathname, projectId) {
-    var mr = pathname.match(/\/merge_requests\/(\d+)/);
-    if (mr) {
-      return { kind: "merge_request", projectId: projectId, iid: Number(mr[1]) };
-    }
-    var issue = pathname.match(/\/issues\/(\d+)/);
-    if (issue) {
-      return { kind: "issue", projectId: projectId, iid: Number(issue[1]) };
-    }
-    return { kind: "other", projectId: projectId, iid: null };
-  }
-
-  function humanActions(status) {
-    if (status === STATUS.draft) {
-      return [
-        {
-          id: "approve-design",
-          label: "Approve design",
-          add: [STATUS.ready],
-          remove: [STATUS.draft],
-          needNote: false,
-        },
-        {
-          id: "request-changes",
-          label: "Request changes",
-          add: [],
-          remove: [],
-          needNote: true,
-        },
-      ];
-    }
-    if (status === STATUS.readyForReview) {
-      return [
-        {
-          id: "request-changes",
-          label: "Request changes",
-          add: [STATUS.changesRequested],
-          remove: [STATUS.readyForReview],
-          needNote: true,
-        },
-      ];
-    }
-    if (status === STATUS.blocked) {
-      return [
-        {
-          id: "unblock",
-          label: "Unblock to draft",
-          add: [STATUS.draft],
-          remove: [STATUS.blocked],
-          needNote: false,
-        },
-      ];
-    }
-    return [];
-  }
+  var parseStatus = logic.parseStatus;
+  var parsePage = logic.parsePage;
+  var humanActions = logic.humanActions;
+  var isAgentJobName = logic.isAgentJobName;
+  var leaveDiffsLayout = logic.leaveDiffsLayout;
 
   function csrfToken() {
     var el = document.querySelector('meta[name="csrf-token"]');
@@ -231,10 +168,6 @@
     });
   }
 
-  function isAgentJob(name) {
-    return name.indexOf("kit:agent:") === 0;
-  }
-
   function mountTranscript(root, ctx) {
     root.textContent = "";
     if (ctx.kind !== "merge_request" || !ctx.iid) {
@@ -257,7 +190,7 @@
         var jobs = [];
         jobLists.forEach(function (list) {
           (list || []).forEach(function (job) {
-            if (isAgentJob(job.name)) jobs.push(job);
+            if (isAgentJobName(job.name)) jobs.push(job);
           });
         });
         renderTranscript(root, notes, jobs, base);
@@ -341,23 +274,6 @@
     root.appendChild(runs);
   }
 
-  function leaveDiffsLayout() {
-    var mrTabs = window.mrTabs;
-    if (!mrTabs) return;
-    mrTabs.currentTab = "kit-agents";
-    mrTabs.currentAction = "kit-agents";
-    if (mrTabs.resetViewContainer) mrTabs.resetViewContainer();
-    if (mrTabs.rapidDiffsApp && mrTabs.rapidDiffsApp.hide) {
-      mrTabs.rapidDiffsApp.hide();
-    }
-    if (mrTabs.rapidDiffsToggle) {
-      mrTabs.rapidDiffsToggle.classList.add("!gl-hidden");
-    }
-    if (mrTabs.eventHub && mrTabs.eventHub.$emit) {
-      mrTabs.eventHub.$emit("MergeRequestTabChange", "kit-agents");
-    }
-  }
-
   function showAgentsTab(event) {
     if (event) {
       event.preventDefault();
@@ -379,7 +295,7 @@
     }
     var tab = document.querySelector(".js-kit-agents-tab");
     if (tab) tab.classList.add("active");
-    leaveDiffsLayout();
+    leaveDiffsLayout(window.mrTabs);
     window.scrollTo(0, 0);
   }
 

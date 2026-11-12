@@ -1,6 +1,9 @@
 -# Load once per request even if both sidebar and reports pane render this partial.
 - unless @kit_ui_booted
   - @kit_ui_booted = true
+  - kit_logic = Rails.root.join("app/views/kit/kit-logic.js")
   - kit_js = Rails.root.join("app/views/kit/kit-ui.js")
+  - if kit_logic.exist?
+    = javascript_tag raw(kit_logic.read)
   - if kit_js.exist?
     = javascript_tag raw(kit_js.read)
