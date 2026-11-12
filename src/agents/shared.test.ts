@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ALL_AGENT_ROLES } from "../gitlab/labels.ts";
 import * as v from "valibot";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ALL_AGENT_ROLES } from "../gitlab/labels.ts";
 import { ALL_KIT_ROLES } from "../roles.ts";
 import type { WakeMarkerOutcome, WakeMarkerPlan } from "../relay/wake-markers.ts";
 import { WAKE_MARKERS } from "../relay/wake-markers.ts";
