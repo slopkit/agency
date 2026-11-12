@@ -502,3 +502,94 @@ describe("stall-issue surface", () => {
     ).toEqual(["wsosnowski", "kit-developer"]);
   });
 });
+
+describe("award emoji", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("lists and writes awards on the comment's own path", async () => {
+    const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+    vi.stubGlobal("fetch", (url: string, init: RequestInit = {}) => {
+      const method = (init.method || "GET").toUpperCase();
+      calls.push({
+        method,
+        url: String(url),
+        body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+      return Promise.resolve(
+        method === "GET"
+          ? new Response(JSON.stringify([{ name: "eyes" }]), { status: 200 })
+          : new Response(JSON.stringify({ id: 7, name: "eyes" }), {
+            status: 201,
+          }),
+      );
+    });
+    const gitlab = createGitLabClient(CONFIG);
+    const awards = await gitlab.listAwardEmoji({ mrIid: 3, noteId: 9001 });
+    expect(awards).toEqual([{ name: "eyes" }]);
+    expect(await gitlab.awardEmoji({
+      mrIid: 3,
+      noteId: 9001,
+      name: "eyes",
+    })).toEqual({ duplicate: false });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET https://gitlab.example/api/v4/projects/102/merge_requests/3/notes/9001/award_emoji?per_page=100&page=1",
+      "POST https://gitlab.example/api/v4/projects/102/merge_requests/3/notes/9001/award_emoji",
+    ]);
+    expect(calls[1]?.body).toEqual({ name: "eyes" });
+  });
+
+  it("writes awards on the MR's own path when there is no comment", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string, init: RequestInit = {}) => {
+      urls.push(`${(init.method || "GET").toUpperCase()} ${String(url)}`);
+      return Promise.resolve(
+        (init.method || "GET").toUpperCase() === "GET"
+          ? new Response("[]", { status: 200 })
+          : new Response("{}", { status: 201 }),
+      );
+    });
+    const gitlab = createGitLabClient(CONFIG);
+    await gitlab.listAwardEmoji({ mrIid: 3 });
+    await gitlab.awardEmoji({ mrIid: 3, name: "x" });
+    expect(urls).toEqual([
+      "GET https://gitlab.example/api/v4/projects/102/merge_requests/3/award_emoji?per_page=100&page=1",
+      "POST https://gitlab.example/api/v4/projects/102/merge_requests/3/award_emoji",
+    ]);
+  });
+
+  it("maps the duplicate answer to success", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ message: { name: ["has already been taken"] } }),
+          { status: 400 },
+        ),
+      ));
+    expect(
+      await createGitLabClient(CONFIG).awardEmoji({ mrIid: 3, name: "eyes" }),
+    ).toEqual({ duplicate: true });
+  });
+
+  it("throws a status and body that carry no credential", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("server exploded", { status: 500 })));
+    await expect(
+      createGitLabClient(CONFIG).awardEmoji({
+        mrIid: 3,
+        noteId: 9001,
+        name: "eyes",
+      }),
+    ).rejects.toThrow(
+      "award eyes on !3 note 9001: 500 server exploded",
+    );
+    await expect(
+      createGitLabClient(CONFIG).awardEmoji({
+        mrIid: 3,
+        noteId: 9001,
+        name: "eyes",
+      }),
+    ).rejects.not.toThrow(CONFIG.token);
+  });
+});

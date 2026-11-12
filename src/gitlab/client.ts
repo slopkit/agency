@@ -56,6 +56,29 @@ export type GitLabPipeline = {
   web_url?: string;
 };
 
+/** One emoji award as GitLab returns it. */
+export type GitLabAward = {
+  id?: number;
+  name: string;
+  user?: { id?: number; username?: string; name?: string };
+};
+
+/** Awards hang off an MR, or off one of its notes. */
+function awardEmojiPath(mrIid: number, noteId?: number): string {
+  return noteId != null
+    ? `/merge_requests/${mrIid}/notes/${noteId}/award_emoji`
+    : `/merge_requests/${mrIid}/award_emoji`;
+}
+
+/** Human-readable award target for error and log lines. */
+function awardTargetLabel(
+  input: { mrIid: number; noteId?: number },
+): string {
+  return input.noteId != null
+    ? `!${input.mrIid} note ${input.noteId}`
+    : `!${input.mrIid}`;
+}
+
 /** Strip GitLab Draft:/WIP: title prefix so undraft actually clears the flag. */
 export function undraftTitle(title: string): string {
   return title.replace(/^(?:draft|wip):\s*/i, "");
@@ -241,6 +264,53 @@ export class GitLabClient {
       `/merge_requests/${mrIid}/notes`,
       { body: { body }, error: `create note on !${mrIid}` },
     ) as { id: number };
+  }
+
+  /**
+   * Emoji awards on an MR, or on one of its notes when `noteId` is given.
+   *
+   * The wake markers read this before casting, so the read is part of the
+   * award path rather than a convenience: "✅ is already there" is what keeps a
+   * duplicated wake from downgrading a finished run back to 👀.
+   */
+  async listAwardEmoji(
+    input: { mrIid: number; noteId?: number },
+  ): Promise<GitLabAward[]> {
+    const { items } = await this.pages<GitLabAward>(
+      `${awardEmojiPath(input.mrIid, input.noteId)}?per_page=100`,
+      { error: `list award emoji on ${awardTargetLabel(input)}` },
+    );
+    return items;
+  }
+
+  /**
+   * Add one emoji award to an MR or one of its notes.
+   *
+   * GitLab answers a repeat award with `400 {"message":{"name":["has already
+   * been taken"]}}` — the same state the caller wanted, so it is reported as
+   * `duplicate` instead of thrown. Every other failure throws with the status
+   * and the response body; the token never enters the message.
+   */
+  async awardEmoji(
+    input: { mrIid: number; name: string; noteId?: number },
+  ): Promise<{ duplicate: boolean }> {
+    const res = await this.fetchFn(
+      `${this.config.apiUrl}${this.projectPath(awardEmojiPath(input.mrIid, input.noteId))}`,
+      {
+        method: "POST",
+        headers: this.headers(true),
+        body: JSON.stringify({ name: input.name }),
+      },
+    );
+    if (res.ok) return { duplicate: false };
+    const body = await res.text();
+    if (res.status === 400 && /already been taken|already awarded/i.test(body)) {
+      return { duplicate: true };
+    }
+    throw new Error(
+      `award ${input.name} on ${awardTargetLabel(input)}: ${res.status} ${body}`
+        .trim(),
+    );
   }
 
   async createMergeRequest(input: {

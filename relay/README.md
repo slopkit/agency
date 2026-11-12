@@ -89,6 +89,24 @@ and document fan-outs point at other MRs, and the wipe never prompts at all.
 Both fields ride the payload → `context.json`, so a lane that wants the old
 compact "activity" rendering can read them without re-deriving the wake.
 
+`noteId` is always on the payload too — `null` when no comment carried the wake.
+The merge into `context.json` is deep, so an omitted key would leave a previous
+wake's note id in place, and a label wake would mark the last mention's comment
+instead of the MR. `src/relay/wake-markers.ts` reads it for the three markers
+(👀 `eyes` at run start, ✅ `white_check_mark` at run end, ❌ `x` from the relay
+when no run was reached).
+
+### Wake markers
+
+A comment naming `@kit-<role>` collects 👀 and ✅ from that role's run, cast with
+that role's own PAT; a wake with no comment collects the same pair on the MR, and
+the relay casts ❌ on the same surface only when the wake never reached a run. The
+invariant is exclusivity: per wake a reader sees ❌ or the 👀/✅ pair, never both,
+which is why the silent-wake and still-working paths keep their note and cast no
+marker. Awards are per user, name and target, so a repeated or retried wake
+leaves one of each; the caster reads the target's awards first and never replaces
+a ✅ with 👀.
+
 ### How a presenter tells the two apart
 
 `src/relay/turn-lane.ts` is the one place that decision lives (`turnLane`,

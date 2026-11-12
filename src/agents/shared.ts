@@ -12,9 +12,19 @@ import {
 import { local } from "@flue/runtime/node";
 import * as v from "valibot";
 import { getProjectModel } from "../config/model.ts";
+import { errorMessage } from "../errors.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { peekMemoryDigest } from "../memory/peek.ts";
 import { recordRunTimeline, timelineEnv } from "../memory/run-timeline.ts";
+import {
+  castWakeMarker,
+  readSessionContext,
+  redactToken,
+  wakeMarkerLine,
+  wakeMarkerPlanFromTurn,
+  type WakeMarkerOutcome,
+  type WakeMarkerPlan,
+} from "../relay/wake-markers.ts";
 import unslop from "../skills/unslop/SKILL.md";
 import { createToolsForRole } from "../tools/create-tools.ts";
 import { toolContextFromEnv } from "../tools/context.ts";
@@ -32,6 +42,14 @@ export const kitAgentInitialDataSchema = v.optional(
     // timeline writer needs both to find `kit-memory` and to label its entry.
     projectPath: v.optional(v.string()),
     namespace: v.optional(v.string()),
+    // The wake markers read these off the creation seed when the merged
+    // session context is unreadable: the comment that carried the wake (null
+    // on a wake with none), whether it owes a reply, and its kind. Not needed
+    // for a normal turn — `context.json` carries the same fields per turn —
+    // but dropping one here would silently move a marker to the MR.
+    noteId: v.optional(v.nullable(v.number())),
+    mode: v.optional(v.string()),
+    wakeExpectsReply: v.optional(v.boolean()),
   }),
 );
 
@@ -168,11 +186,68 @@ export function sharedInstructionsForRole(role?: KitRole): string {
 }
 
 /**
+ * Wakes this response's start seam saw and whose ✅ is owed at the finish seam.
+ *
+ * The finish seam fires once per response but the start seam fires once per
+ * delivered message, and joined deliveries share the response; carrying the
+ * start's own plan is what keeps ✅ on the comment its 👀 landed on. Module
+ * scope is one process per session. Capped because a run can end without a
+ * finish seam (a crash, a kill) and nothing else would drain the list.
+ */
+const owedFinishMarkers: WakeMarkerPlan[] = [];
+const MAX_OWED_FINISH_MARKERS = 8;
+
+/** Drop the owed ✅s (tests). */
+export function resetWakeMarkers(): void {
+  owedFinishMarkers.length = 0;
+}
+
+function oweFinishMarker(plan: WakeMarkerPlan): void {
+  if (plan.skip) return;
+  owedFinishMarkers.push(plan);
+  if (owedFinishMarkers.length > MAX_OWED_FINISH_MARKERS) owedFinishMarkers.shift();
+}
+
+/** Take the owed ✅s, leaving nothing for a second would-stop to re-cast. */
+function takeFinishMarkers(): WakeMarkerPlan[] {
+  return owedFinishMarkers.splice(0, owedFinishMarkers.length);
+}
+
+/**
+ * Cast one marker without ever failing the seam it runs in: `useAgentStart` is
+ * awaited before the model's first turn and a throw from `useAgentFinish` fails
+ * the submission, so a GitLab problem is logged and swallowed here even though
+ * `castWakeMarker` already bounds and catches its own work.
+ */
+async function castTurnMarker(
+  plan: WakeMarkerPlan,
+  cast: (plan: WakeMarkerPlan) => Promise<WakeMarkerOutcome>,
+): Promise<void> {
+  try {
+    await cast(plan);
+  } catch (error) {
+    console.log(
+      wakeMarkerLine(
+        plan,
+        "failed",
+        ` error=${redactToken(errorMessage(error), plan.token)}`,
+      ),
+    );
+  }
+}
+
+/**
  * Mount model, sandbox (project checkout), skills shared by every role, and
- * durable session state. Conversation identity comes from \`flue run --id\`
+ * durable session state. Conversation identity comes from `flue run --id`
  * (stable per GitLab MR global id + role — history kept across CI runs).
  */
-export function mountAgentBase(role: KitRole, options?: { model?: string }) {
+export function mountAgentBase(role: KitRole, options?: {
+  model?: string;
+  /** Injection seam for the marker write (tests); defaults to `castWakeMarker`. */
+  castMarker?: (plan: WakeMarkerPlan) => Promise<WakeMarkerOutcome>;
+  /** Injection seam for the merged turn context (tests). */
+  readContext?: () => Record<string, unknown> | undefined;
+}) {
   useModel(getProjectModel({ agentModel: options?.model }));
   useSkill(unslop);
 
@@ -233,6 +308,13 @@ export function mountAgentBase(role: KitRole, options?: { model?: string }) {
     false,
   );
 
+  const castMarker = options?.castMarker ?? castWakeMarker;
+  const readContext = options?.readContext ?? readSessionContext;
+  // The runtime rewrites the merged session context before every turn; the
+  // creation seed is the fallback for a render that cannot read it.
+  const turnContext = (): Record<string, unknown> | undefined =>
+    readContext() ?? initial;
+
   useAgentStart(() => {
     setRound((previous) => previous + 1);
     if (!bootstrapped) {
@@ -242,13 +324,26 @@ export function mountAgentBase(role: KitRole, options?: { model?: string }) {
       ]);
       setBootstrapped(true);
     }
+    // 👀 is cast without the run waiting on it: this seam is awaited before
+    // the model's first turn, so a slow GitLab must not be in its path.
+    const context = turnContext();
+    oweFinishMarker(wakeMarkerPlanFromTurn({ moment: "finish", role, context }));
+    void castTurnMarker(
+      wakeMarkerPlanFromTurn({ moment: "start", role, context }),
+      castMarker,
+    );
   });
 
   // The role timeline the session digest reads is written here, once per run
   // and never at the cost of the run: the hook fires at every would-stop and
   // `recordRunTimeline` swallows a failed wiki push (SPEC
-  // steward-session-tooling item 2).
+  // steward-session-tooling item 2). The ✅s are awaited here because this
+  // seam already awaits, and they are taken before the await so a second
+  // would-stop (or a re-run) attempts nothing.
   useAgentFinish(async () => {
+    await Promise.all(
+      takeFinishMarkers().map((plan) => castTurnMarker(plan, castMarker)),
+    );
     await recordRunTimeline({
       role,
       commitSha,

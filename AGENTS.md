@@ -155,6 +155,16 @@ holds that rule, and the steward's `session_transcripts` digest reports the same
 a relay turn's input entry `entry_dispatch_…` and a UI turn's `entry_direct_…`). The live-subscription
 half (a wake the viewer never triggered needs a refresh) lives in `slopkit/rig`, not here.
 
+**A wake leaves its marker where it was asked.** A comment naming `@kit-<role>` collects 👀 when that
+role's run for the wake starts and ✅ when it ends, cast as that role with its own PAT; a wake with no
+comment — a `status::*` transition, an approval, a pipeline result — collects the same pair on the MR.
+When the relay cannot hand the wake to any run (a dispatch that threw, a prompt the runtime refused) it
+casts ❌ on the same surface, and only there: a wake that was delivered and then went silent keeps the
+note and no ❌, so per wake a reader sees ❌ or the 👀/✅ pair, never both. `src/relay/wake-markers.ts` is
+the one implementation both casters use. The run hooks read the turn's merged `context.json`, the relay
+sends `noteId: null` on a commentless wake so that merge cannot leave the previous mention's comment in
+place, and a role without its own token casts nothing rather than borrowing the bot's.
+
 **A silent wake is not silence.** A reply-expecting wake that fails to dispatch, or whose session never
 becomes ready, leaves exactly one MR note naming the role and the reason. A wake the runtime accepted
 is watched on the conversation's durable stream (`FLUE_DATABASE_URL`) for the silent-wake window
