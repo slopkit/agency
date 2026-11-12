@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- An agent that starts work says so. `mr_announce` posts one short note naming
+  what the wake is about to change, before the read that takes minutes, so a
+  long silent run reads as work instead of a dead session. A wake that asks
+  nothing of that role posts no note, so a start note means work started; a
+  second call in the same turn answers `already_announced`, and a run with no
+  merge request in context (a survey, a daily review, a default-branch push)
+  posts none. The tool writes an invisible mark into the note, so a run that
+  announced and then died does not leave the skip rule anchored past the request
+  it was serving: preflight reads the newest real report, and a start note stays
+  out of later prompts. The steward keeps the rule without the tool, because its
+  daily run has no MR to reply on: an MR mention gets one `glab mr note`.
 - A wake leaves a marker where it was asked. A comment naming `@kit-<role>`
   collects 👀 when that role's run for the wake starts and ✅ when it ends, cast
   as the role itself with its own token; a wake with no comment — a `status::*`

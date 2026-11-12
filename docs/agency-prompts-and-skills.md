@@ -111,6 +111,13 @@ intent:
   `human::question` and posts the question. A human reply (or removing the
   label) clears it and wakes the role.
 - Talk to the human with `mr_comment` for summaries.
+- Say what you are starting, once: when this wake will change something, call
+  `mr_announce` with one sentence naming the work before the read that takes
+  minutes. A wake that asks nothing of the role posts no note, so a start note
+  means work started. One per turn: a second call answers `already_announced`,
+  and the next wake announces again. A run with no MR posts none. The steward
+  carries the same rule without the tool, replying with `glab mr note` on a
+  merge request it was named on and nothing for a daily run.
 - Prefer one short action loop: change files → push → comment/status → stop.
 - Right-size work: tiny changes become one `kit::task`, not a fan-out.
 - Apply `unslop` to every human-facing artifact.
@@ -136,8 +143,8 @@ Sizes the brief, writes the SPEC, and splits merged work.
   tiny work; after a spec merge open epics only (or one tiny task); after an
   epic merge open tasks under it. The epic-split prompt and the mount now both
   use `write-tech-task-plan`.
-- **Tools:** comment, set status, open draft, update description, split to
-  plans, push branch, ask human, retype, memory.
+- **Tools:** announce, comment, set status, open draft, update description,
+  split to plans, push branch, ask human, retype, memory.
 
 ### Planner — Hermione
 
@@ -156,8 +163,8 @@ Deepens a task or epic plan and hands it off with `status::ready`.
   person, and `mr_ask_human` is only for a decision that changes the plan and
   that the plan cannot settle. Escalate to a spec with `mr_retype` when the
   task is too big.
-- **Tools:** comment, set status, update description, push branch, ask human,
-  retype, memory.
+- **Tools:** announce, comment, set status, update description, push branch,
+  ask human, retype, memory.
 
 ### Developer — Elliot
 
@@ -180,8 +187,8 @@ Implements the task and performs the merge after deploy approval.
   to `write-tech-commit-message`. Mark findings **mandatory** or **optional**.
   Use `devenv shell`. Merge when the pipeline is green and the MR is
   deploy-approved; ask with `mr_ask_human` when a decision is not yours.
-- **Tools:** comment, set status, update description, push branch, merge,
-  ask human, retype, memory.
+- **Tools:** announce, comment, set status, update description, push branch,
+  merge, ask human, retype, memory.
 
 ### Reviewer — Gilfoyle
 
@@ -199,7 +206,8 @@ Reviews implementation MRs.
   the design gate, so do not re-litigate visuals it already passed. Use the
   security skill when the diff touches auth, input, secrets, sessions, uploads,
   storage, or integrations.
-- **Tools:** comment, set status, ask human, memory. No push, no merge.
+- **Tools:** announce, comment, set status, ask human, memory. No push, no
+  merge.
 
 ### Tester — Donna
 
@@ -216,7 +224,7 @@ Verifies behaviour and sends the deploy signal.
   plan, and set `changes-requested` with specific mandatory comments when the UI
   is not up to standard. Only a passing UI gets `deploy-approved`. Never approve
   an MR.
-- **Tools:** comment, set status, ask human, memory.
+- **Tools:** announce, comment, set status, ask human, memory.
 
 ### Documenter — Barbara
 
@@ -237,8 +245,8 @@ Follows up after a merge or a direct default-branch push.
   changes, tests, CI, formatting, and `.slopkit/` plans do not. A breaking
   change gets a migration note in the file's style. The changelog ships in the
   same docs MR.
-- **Tools:** comment, set status, open draft, update description, push branch,
-  merge, ask human, memory.
+- **Tools:** announce, comment, set status, open draft, update description,
+  push branch, merge, ask human, memory.
 
 ### Steward — Alfred
 
@@ -252,9 +260,11 @@ Daily audit of the agency itself.
   that `mr_open_draft` returned, never with a raw description write.
   `brave-search` finds sources; `research` reads them from primary sources and
   captures the findings. Never change MR status, never merge, never read
-  secrets.
+  secrets. A mention on a merge request gets one short `glab mr note` naming the
+  work before the research; a daily run names no MR, so it announces nothing.
 - **Tools:** open draft, update description, ask human, session transcripts, web
-  search, memory. May use `glab` for reads and MR replies.
+  search, memory. May use `glab` for reads and MR replies. No start-note tool:
+  the steward's announce rule is a reply, not a tool call.
 
 ### Guardian — House
 
@@ -267,8 +277,8 @@ Daily protector maintenance.
   `.protector/expect.nix` findings, open one `kit::spec` MR for the top 1–5,
   merge it; at `deploy-approved`, verify the expect entry was removed and merge
   only then. Refactors only; never silence a violation.
-- **Tools:** comment, set status, open draft, update description, merge, ask
-  human, memory.
+- **Tools:** announce, comment, set status, open draft, update description,
+  merge, ask human, memory.
 
 ### Janitor — Winston
 
@@ -286,8 +296,8 @@ Quality pass in two lanes: direct refactors and planned structural work.
   status edges. The state lane owns a `kit::refactor` MR: ready → in-progress →
   ready-for-review, fix at changes-requested, merge at `deploy-approved` with a
   green pipeline. Never merge a non-refactor MR.
-- **Tools:** comment, set status, open draft, update description, push branch,
-  merge, ask human, memory.
+- **Tools:** announce, comment, set status, open draft, update description,
+  push branch, merge, ask human, memory.
 
 ### Operator — Mycroft
 

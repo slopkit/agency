@@ -56,6 +56,19 @@ the other case: the relay could not hand the wake to any run. A delivered wake t
 keeps its note and no ❌, so a reader sees one or the other, never both, and a retry never replaces a
 ✅ with 👀. See `relay/README.md` § Wake markers.
 
+An agent that starts work says so. `mr_announce` posts one short note naming what the wake is about
+to change, before the reading that takes minutes, so a long run reads as work rather than a dead
+session. The rule has one home, the shared instruction block every role composes, and the exception
+matters as much: a wake that asks nothing of that role posts no note, so a start note means work
+actually started. One note per wake. A second call in the same turn answers `already_announced`, the
+next wake announces again, and a run with no MR to announce on, such as a survey or a daily review,
+returns nothing. The tool writes the `<!-- kit:start-note -->` mark into the body, never the model,
+so preflight still anchors the skip rule on the newest real report: a run that announced and then
+died cannot make the retry a person is waiting for look already answered. A start note stays out of
+later prompts' note list, because it is the run talking about itself. The steward keeps the rule
+without the tool, since its daily run has no MR: a mention on a merge request gets one
+`glab mr note`.
+
 The **janitor** is a parallel quality lane, not a step in that chain. It surveys the project (manual
 `kit:janitor-survey`, the daily `kit:janitor-review` cron, or `@kit-janitor` on an MR), ships small
 behavior-preserving tidyings as one `kit::refactor` MR, and plans larger structural work as a
