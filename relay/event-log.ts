@@ -25,16 +25,18 @@ create table if not exists relay_event (
   mr_iid int,
   role text,
   action text,
+  reason text,
   session_name text,
   ok boolean,
   detail text
 );
-create index if not exists relay_event_at on relay_event (at desc)`;
+create index if not exists relay_event_at on relay_event (at desc);
+alter table relay_event add column if not exists reason text`;
 
 const INSERT = `
 insert into relay_event
-  (at, kind, project_id, mr_iid, role, action, session_name, ok, detail)
-values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`;
+  (at, kind, project_id, mr_iid, role, action, reason, session_name, ok, detail)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`;
 
 /** Thirty days is enough to explain a nightly run, and small enough to sweep. */
 const PRUNE = "delete from relay_event where at < now() - interval '30 days'";
@@ -46,6 +48,7 @@ type Row = {
   mr_iid: number | null;
   role: string | null;
   action: string | null;
+  reason: string | null;
   session_name: string | null;
   ok: boolean | null;
   detail: string | null;
@@ -60,6 +63,7 @@ function toEvent(row: Row): RelayEvent {
   if (row.mr_iid != null) event.mrIid = Number(row.mr_iid);
   if (row.role != null) event.role = row.role;
   if (row.action != null) event.action = row.action;
+  if (row.reason != null) event.reason = row.reason;
   if (row.session_name != null) event.sessionName = row.session_name;
   if (row.ok != null) event.ok = row.ok;
   if (row.detail != null) event.detail = row.detail;
@@ -83,6 +87,7 @@ export function createEventLog(pool: Pool): RelayEventLog {
         event.mrIid ?? null,
         event.role ?? null,
         event.action ?? null,
+        event.reason ?? null,
         event.sessionName ?? null,
         event.ok ?? null,
         event.detail ?? null,
@@ -95,8 +100,8 @@ export function createEventLog(pool: Pool): RelayEventLog {
     async recent(limit) {
       await ensure();
       const { rows } = await pool.query<Row>(
-        `select at, kind, project_id, mr_iid, role, action, session_name, ok,
-                detail
+        `select at, kind, project_id, mr_iid, role, action, reason,
+                session_name, ok, detail
            from relay_event
           order by at desc
           limit $1`,

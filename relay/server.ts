@@ -8,7 +8,12 @@ import {
   type PreflightDecision,
 } from "../src/agent-ci/preflight.ts";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
+import { parseKitMentions } from "../src/dispatch/mentions.ts";
 import { roleFromKitUsername } from "../src/dispatch/previous-agent.ts";
+import {
+  createOperatorIdentity,
+  type OperatorActor,
+} from "../src/relay/operator-identity.ts";
 import { isKitAgentUsername, roleFromLabels } from "../src/agents/identities.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
@@ -106,6 +111,11 @@ export type RelayDeps = {
   resolveClone?: DispatchDeps["resolveClone"];
   consumeColdStart?: DispatchDeps["consumeColdStart"];
   fetchPreviousNoteAuthor?: FetchPreviousNoteAuthorFn;
+  /**
+   * Whether a webhook note's author is the operator's own GitLab user. Default:
+   * `createOperatorIdentity` over the relay's env (`KIT_TOKEN_OPERATOR`).
+   */
+  isOperatorActor?: (user: OperatorActor) => Promise<boolean>;
   markColdStartHint?: MarkColdStartHintFn;
   createProjectPipeline?: typeof createProjectPipeline;
   ensureWebhook?: (opts: {
@@ -1003,6 +1013,7 @@ async function defaultPreflight(
     },
     role: work.role,
     baseMessage: work.message,
+    ...(work.requestedByOperator ? { requestedByOperator: true } : {}),
   });
 }
 
@@ -1034,6 +1045,10 @@ export function createRelayHandler(
   const markColdStart = deps.markColdStartHint ?? defaultMarkColdStartHint;
   const fetchPrevNote = deps.fetchPreviousNoteAuthor ??
     fetchPreviousNoteAuthor;
+  // One resolver per handler, so its `/user` read is cached for the process
+  // like the other singletons here rather than per webhook.
+  const isOperatorActor = deps.isOperatorActor ??
+    createOperatorIdentity({ env }).isOperator;
   const runProjectPipeline = deps.createProjectPipeline ??
     createProjectPipeline;
   const ensureWebhook = deps.ensureWebhook ??
@@ -1547,6 +1562,7 @@ export function createRelayHandler(
           apiToken,
           dispatchDeps,
           fetchPrevNote,
+          isOperatorActor,
           markColdStart,
           ...(deps.readMr ? { readMr: deps.readMr } : {}),
           ...(deps.writeMrLabels
@@ -1768,6 +1784,7 @@ async function handleAgentWebhook(
     apiToken: string;
     dispatchDeps: DispatchDeps | null;
     fetchPrevNote: FetchPreviousNoteAuthorFn;
+    isOperatorActor: (user: OperatorActor) => Promise<boolean>;
     markColdStart: MarkColdStartHintFn;
     readMr?: RelayDeps["readMr"];
     writeMrLabels?: RelayDeps["writeMrLabels"];
@@ -1804,33 +1821,60 @@ async function handleAgentWebhook(
   };
 
   if (kind === "note") {
-    const user = event.user as { username?: string } | undefined;
-    if (isBotUsername(user?.username)) return null;
+    const user = event.user as
+      | { id?: number | string; username?: string }
+      | undefined;
     const attrs = event.object_attributes as Record<string, unknown> | undefined;
     const mr = event.merge_request as Record<string, unknown> | undefined;
     if (!attrs || !mr) return null;
     if (attrs.system === true) return null;
 
-    if (!ctx.dispatchDeps) return missingRuntime();
-
-    const mrIid = Number(mr.iid);
-    const mrId = Number(mr.id ?? 0);
     const noteBody = String(attrs.note ?? attrs.description ?? "").slice(
       0,
       4000,
     );
+
+    // The bot drop stays the default: a machine write never asks for an agent
+    // run. One exception — the operator naming a role in a comment is how a
+    // person restarts a stopped session without visiting the MR, and the
+    // operator's credential is a bot's. The exception is decided by user id
+    // (`isOperatorActor`), never by username, and only for a note that names a
+    // role other than the operator itself.
+    const botActor = isBotUsername(user?.username);
+    const operatorRequest = botActor &&
+      parseKitMentions(noteBody).some((role) => role !== "operator");
+    const operator = operatorRequest
+      ? await ctx.isOperatorActor(user)
+      : false;
+    if (operatorRequest) {
+      console.log(
+        `relay: note actor verdict project=${ctx.projectId} ` +
+          `mr=!${Number(mr.iid)} user=${user?.username ?? "?"} ` +
+          `operator=${operator}`,
+      );
+    }
+    if (botActor && !operator) return null;
+
+    if (!ctx.dispatchDeps) return missingRuntime();
+
+    const mrIid = Number(mr.iid);
+    const mrId = Number(mr.id ?? 0);
     const labels = labelsFrom(mr);
     // A human replying is the answer to an agent's question. Clear the marker
     // before dispatch so the reply that unblocks the agent also unblocks the
-    // merge it was refusing; a failed write leaves the note wake intact.
-    if (ctx.apiToken && labels.includes(HUMAN.question)) {
+    // merge it was refusing; a failed write leaves the note wake intact. An
+    // operator note is not an answer: the question stays open and the merge
+    // stays refused.
+    if (!operator && ctx.apiToken && labels.includes(HUMAN.question)) {
       await clearQuestionOnReply(ctx, mrIid);
     }
     const currentNoteId = typeof attrs.id === "number"
       ? attrs.id
       : Number(attrs.id) || undefined;
     let previousNoteAuthor: string | null = null;
-    if (ctx.apiToken) {
+    // An operator request dispatches the roles it names and nothing else, so
+    // the previous author is not read for it (it would add a role).
+    if (!operator && ctx.apiToken) {
       previousNoteAuthor = await ctx.fetchPrevNote({
         gitlabUrl: ctx.gitlabUrl,
         projectId: ctx.projectId,
@@ -1839,16 +1883,21 @@ async function handleAgentWebhook(
         currentNoteId,
       });
     }
-    const roles = resolveDispatchRoles({
-      labels,
-      noteBody,
-      previousNoteAuthor,
-      ignoreStateRole: String(mr.state ?? "") === "merged" ||
-        String(mr.state ?? "") === "closed",
-    });
+    const roles = operator
+      ? resolveDispatchRoles({ labels, noteBody, mentionsOnly: true }).filter(
+        (role) => role !== "operator",
+      )
+      : resolveDispatchRoles({
+        labels,
+        noteBody,
+        previousNoteAuthor,
+        ignoreStateRole: String(mr.state ?? "") === "merged" ||
+          String(mr.state ?? "") === "closed",
+      });
     console.log(
       `relay: note project=${ctx.projectId} mr=!${mrIid} ` +
-        `user=${user?.username ?? "?"} labels=${labels.join(",") || "(none)"} ` +
+        `user=${user?.username ?? "?"} actor=${operator ? "operator" : "human"} ` +
+        `labels=${labels.join(",") || "(none)"} ` +
         `roles=${roles.join(",") || "(none)"} prevAuthor=${previousNoteAuthor ?? "none"}`,
     );
     if (roles.length === 0) {
@@ -1871,7 +1920,8 @@ async function handleAgentWebhook(
         role,
         mode: "agent",
         message: noteBody,
-        reason: "human_note",
+        reason: operator ? "operator_note" : "human_note",
+        ...(operator ? { requestedByOperator: true } : {}),
         ...(currentNoteId != null ? { noteId: currentNoteId } : {}),
         noteBody,
         ...(author ? { author } : {}),

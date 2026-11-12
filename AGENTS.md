@@ -88,10 +88,12 @@ guessing. `session_stop` aborts a run and wipes the session by deleting it throu
 the Rig runtime API; the supervisor exposes no separate stop route.
 
 **Stop does not restart anything.** After the delete, the session comes back
-through the normal label-driven relay dispatch on the next event, or from a fresh
-operator prompt. The tool never re-dispatches and never writes a `status::`
-label: its authority is the runtime token, not a state-machine edge. That is why
-stopping a stuck agent is safe to try.
+through the normal label-driven relay dispatch on the next event, from a fresh
+operator prompt, or from an operator comment that names `@kit-<role>` — the
+operator's own route from inside the MR (see `README.md` § Operator dispatch).
+The tool never re-dispatches and never writes a `status::` label: its authority
+is the runtime token, not a state-machine edge. That is why stopping a stuck
+agent is safe to try.
 
 **Two refusals, both returned as errors rather than thrown.** The operator never
 stops its own conversation session (`agency-operator-*`), matched against its

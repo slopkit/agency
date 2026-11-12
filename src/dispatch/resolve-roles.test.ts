@@ -149,4 +149,26 @@ describe("resolveDispatchRoles", () => {
       expect(resolveDispatchRoles({ labels })).not.toContain("operator");
     }
   });
+
+  it("reads mentions only when the operator asked", () => {
+    expect(
+      resolveDispatchRoles({
+        labels: [KIT.task, STATUS.ready],
+        noteBody: "@kit-reviewer look again",
+        previousNoteAuthor: "kit-developer",
+        mentionsOnly: true,
+      }),
+    ).toEqual(["reviewer"]);
+  });
+
+  it("dispatches nothing from an operator note with no mention", () => {
+    expect(
+      resolveDispatchRoles({
+        labels: [KIT.task, STATUS.ready],
+        noteBody: "thanks",
+        previousNoteAuthor: "kit-developer",
+        mentionsOnly: true,
+      }),
+    ).toEqual([]);
+  });
 });

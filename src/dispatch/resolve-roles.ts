@@ -9,6 +9,14 @@ export type ResolveDispatchRolesOpts = {
   previousNoteAuthor?: string | null;
   /** Merged/closed MRs: mentions + previous kit author only. */
   ignoreStateRole?: boolean;
+  /**
+   * Operator notes: the mentions and nothing else.
+   *
+   * The operator asks for a specific role by naming it. Labels and the previous
+   * note's author are how a *human's* note reaches whoever is next; reading them
+   * for an operator note would dispatch roles it did not ask for.
+   */
+  mentionsOnly?: boolean;
 };
 
 /**
@@ -27,7 +35,7 @@ export function resolveDispatchRoles(
     roles.push(role);
   };
 
-  if (!opts.ignoreStateRole) {
+  if (!opts.ignoreStateRole && !opts.mentionsOnly) {
     push(roleFromLabels(opts.labels));
   }
 
@@ -37,7 +45,10 @@ export function resolveDispatchRoles(
     }
   }
 
-  if (opts.previousNoteAuthor != null && opts.previousNoteAuthor !== "") {
+  if (
+    !opts.mentionsOnly && opts.previousNoteAuthor != null &&
+    opts.previousNoteAuthor !== ""
+  ) {
     push(roleFromKitUsername(opts.previousNoteAuthor));
   }
 

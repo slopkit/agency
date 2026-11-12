@@ -1314,6 +1314,10 @@ export async function dispatchAgentWork(
     projectId: work.projectId,
     mrIid: work.mrIid,
     role: work.role,
+    // The wake's reason travels with every event it records, so an
+    // operator-requested run (`operator_note`) is distinguishable from a
+    // person's comment (`human_note`) after the fact, not only in the log.
+    reason: work.reason,
   };
   relayLog(
     `dispatch begin project=${work.projectId} mr=!${work.mrIid} ` +
