@@ -148,14 +148,31 @@ function fixture() {
       const res = spawnSync("bash", [SCRIPT], { env: env(overrides), encoding: "utf8" });
       return { status: res.status, stdout: res.stdout, stderr: res.stderr };
     },
-    /** Sourcing defines the decision and runs no loop and no request. */
+    /**
+     * Sourcing defines the decision and runs no loop and no request.
+     *
+     * The stub dir goes on `PATH` *inside* the shell rather than through the
+     * child's environment: on the integration runner a `-c` shell re-reads the
+     * system profile, which replaces `PATH` with the host's, so an inherited
+     * `PATH` would quietly point the gate at the real curl.
+     *
+     * `$1` is this fixture's dir and `$2` the script, so the expression can name
+     * its own arguments from `$3` on.
+     */
     source(
       expression: string,
       options: { env?: Record<string, string | undefined>; args?: string[] } = {},
     ) {
       const res = spawnSync(
         "bash",
-        ["-c", `source "$1"; ${expression}`, "sourced", SCRIPT, ...(options.args ?? [])],
+        [
+          "-c",
+          `export PATH="$1/bin:$PATH"; source "$2"; ${expression}`,
+          "sourced",
+          dir,
+          SCRIPT,
+          ...(options.args ?? []),
+        ],
         { env: env(options.env), encoding: "utf8" },
       );
       return { status: res.status, stdout: res.stdout.trim(), stderr: res.stderr };
@@ -381,7 +398,7 @@ describe("wait-relay-ready: the decision without a relay", () => {
     expected: string,
     env: Record<string, string | undefined> = {},
   ) => {
-    const out = fx.source('relay_freshness "$2"', { env, args: [body] });
+    const out = fx.source('relay_freshness "$3"', { env, args: [body] });
     const detail = diagnose(fx, out);
     expect(out.status, detail).toBe(0);
     expect(out.stdout, detail).toBe(expected);
