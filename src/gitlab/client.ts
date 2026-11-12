@@ -135,6 +135,46 @@ export class GitLabClient {
     });
   }
 
+  /**
+   * Every page of one project-relative listing.
+   *
+   * `suffix` is the path and query without `page`; the helper appends it.
+   * GitLab's `x-next-page` header is the only cursor, and an absent, empty, or
+   * unusable value ends the walk.
+   *
+   * `allowStatus` ends the walk and returns what was read — for a listing whose
+   * "no such path" is an ordinary empty answer (a tree read on a fresh branch).
+   * `pages` counts the pages read, so a caller can say how much it looked at.
+   */
+  private async pages<T>(
+    suffix: string,
+    opts: { error: string; allowStatus?: readonly number[] },
+  ): Promise<{ items: T[]; pages: number }> {
+    const items: T[] = [];
+    let pages = 0;
+    let page = 1;
+    for (;;) {
+      const res = await this.fetchFn(
+        `${this.config.apiUrl}${this.projectPath(`${suffix}&page=${page}`)}`,
+        { headers: this.headers() },
+      );
+      if (opts.allowStatus?.includes(res.status)) return { items, pages };
+      if (!res.ok) {
+        throw new Error(
+          `${opts.error}: ${res.status} ${await res.text()}`,
+        );
+      }
+      pages++;
+      items.push(...await res.json() as T[]);
+      const next = res.headers.get("x-next-page");
+      if (!next) break;
+      const nextPage = Number(next);
+      if (!Number.isFinite(nextPage) || nextPage < 1) break;
+      page = nextPage;
+    }
+    return { items, pages };
+  }
+
   async fetchMrLabelEvents(mrIid: number): Promise<LabelEvent[]> {
     const raw = await this.request<Array<{
       action: string;
@@ -188,32 +228,11 @@ export class GitLabClient {
 
   /** Every note on an MR, oldest first, all pages. */
   async listMrNotes(mrIid: number): Promise<GitLabNote[]> {
-    const out: GitLabNote[] = [];
-    let page = 1;
-    for (;;) {
-      const res = await this.fetchFn(
-        `${this.config.apiUrl}${
-          this.projectPath(
-            `/merge_requests/${mrIid}/notes?sort=asc&order_by=created_at` +
-              `&per_page=100&page=${page}`,
-          )
-        }`,
-        { headers: this.headers() },
-      );
-      if (!res.ok) {
-        throw new Error(
-          `list notes on !${mrIid}: ${res.status} ${await res.text()}`,
-        );
-      }
-      const batch = await res.json() as GitLabNote[];
-      out.push(...batch);
-      const next = res.headers.get("x-next-page");
-      if (!next) break;
-      const nextPage = Number(next);
-      if (!Number.isFinite(nextPage) || nextPage < 1) break;
-      page = nextPage;
-    }
-    return out;
+    const { items } = await this.pages<GitLabNote>(
+      `/merge_requests/${mrIid}/notes?sort=asc&order_by=created_at&per_page=100`,
+      { error: `list notes on !${mrIid}` },
+    );
+    return items;
   }
 
   async createMrNote(mrIid: number, body: string): Promise<{ id: number }> {
@@ -291,37 +310,16 @@ export class GitLabClient {
     path: string,
     ref: string,
   ): Promise<Array<{ path: string; type: string; name?: string }>> {
-    const out: Array<{ path: string; type: string; name?: string }> = [];
-    let page = 1;
-    for (;;) {
-      const res = await this.fetchFn(
-        `${this.config.apiUrl}${
-          this.projectPath(
-            `/repository/tree?path=${encodeURIComponent(path)}` +
-              `&ref=${encodeURIComponent(ref)}&recursive=true&per_page=100` +
-              `&page=${page}`,
-          )
-        }`,
-        { headers: this.headers() },
-      );
-      if (res.status === 404) return out;
-      if (!res.ok) {
-        throw new Error(
-          `list tree ${path}: ${res.status} ${await res.text()}`,
-        );
-      }
-      const batch = await res.json() as Array<{
-        path: string;
-        type: string;
-        name?: string;
-      }>;
-      out.push(...batch);
-      const next = res.headers.get("x-next-page");
-      if (!next) break;
-      page = Number(next);
-      if (!Number.isFinite(page) || page < 1) break;
-    }
-    return out;
+    // A missing path is an ordinary empty answer: a branch with no `.slopkit/`
+    // yet, or a tree read before the first push.
+    const { items } = await this.pages<
+      { path: string; type: string; name?: string }
+    >(
+      `/repository/tree?path=${encodeURIComponent(path)}` +
+        `&ref=${encodeURIComponent(ref)}&recursive=true&per_page=100`,
+      { error: `list tree ${path}`, allowStatus: [404] },
+    );
+    return items;
   }
 
   async updateIssue(
@@ -380,38 +378,17 @@ export class GitLabClient {
   ): Promise<Array<{ iid: number; description: string | null }>> {
     if (labels.length === 0) return [];
     const query = labels.map((label) => encodeURIComponent(label)).join(",");
-    const out: Array<{ iid: number; description: string | null }> = [];
-    let page = 1;
-    for (;;) {
-      const res = await this.fetchFn(
-        `${this.config.apiUrl}${
-          this.projectPath(
-            `/issues?state=opened&labels=${query}&per_page=100&page=${page}` +
-              `&order_by=created_at&sort=desc`,
-          )
-        }`,
-        { headers: this.headers() },
-      );
-      if (!res.ok) {
-        throw new Error(`list open issues: ${res.status} ${await res.text()}`);
-      }
-      const batch = await res.json() as Array<{
-        iid: number;
-        description?: string | null;
-      }>;
-      out.push(
-        ...batch.map((issue) => ({
-          iid: issue.iid,
-          description: issue.description ?? null,
-        })),
-      );
-      const next = res.headers.get("x-next-page");
-      if (!next) break;
-      const nextPage = Number(next);
-      if (!Number.isFinite(nextPage) || nextPage < 1) break;
-      page = nextPage;
-    }
-    return out;
+    const { items } = await this.pages<
+      { iid: number; description?: string | null }
+    >(
+      `/issues?state=opened&labels=${query}&per_page=100` +
+        `&order_by=created_at&sort=desc`,
+      { error: "list open issues" },
+    );
+    return items.map((issue) => ({
+      iid: issue.iid,
+      description: issue.description ?? null,
+    }));
   }
 
   /**
@@ -462,34 +439,13 @@ export class GitLabClient {
 
   /** Every member who can see this project — human or bot — as usernames. */
   async listProjectMemberUsernames(): Promise<string[]> {
-    const out: string[] = [];
-    let page = 1;
-    for (;;) {
-      const res = await this.fetchFn(
-        `${this.config.apiUrl}${
-          this.projectPath(`/members/all?per_page=100&page=${page}`)
-        }`,
-        { headers: this.headers() },
-      );
-      if (!res.ok) {
-        throw new Error(`list members: ${res.status} ${await res.text()}`);
-      }
-      const batch = await res.json() as Array<{
-        username?: string;
-        state?: string;
-      }>;
-      for (const member of batch) {
-        if (member.username && member.state === "active") {
-          out.push(member.username);
-        }
-      }
-      const next = res.headers.get("x-next-page");
-      if (!next) break;
-      const nextPage = Number(next);
-      if (!Number.isFinite(nextPage) || nextPage < 1) break;
-      page = nextPage;
-    }
-    return out;
+    const { items } = await this.pages<{ username?: string; state?: string }>(
+      `/members/all?per_page=100`,
+      { error: "list members" },
+    );
+    return items
+      .filter((member) => member.username && member.state === "active")
+      .map((member) => member.username!);
   }
 
   async getFile(
@@ -514,8 +470,8 @@ export class GitLabClient {
    * Open merge requests for this project, all pages.
    *
    * Unlike the rest of this client the caller is often the whole project, not
-   * one MR (the stalled-merge report), so it follows `x-next-page` the way
-   * `listTree` does rather than taking a single page.
+   * one MR (the stalled-merge report), so it walks every page rather than
+   * taking one.
    *
    * `with_merge_status_recheck` is not optional here. Without it GitLab returns
    * `detailed_merge_status: "unchecked"` for MRs on the **first page** of a
@@ -527,33 +483,15 @@ export class GitLabClient {
   async listOpenMergeRequests(
     state: "opened" | "all" = "opened",
   ): Promise<GitLabMr[]> {
-    const out: GitLabMr[] = [];
-    let page = 1;
-    for (;;) {
-      const res = await this.fetchFn(
-        `${this.config.apiUrl}${
-          this.projectPath(
-            `/merge_requests?state=${state}&per_page=100&page=${page}` +
-              `&with_merge_status_recheck=true`,
-          )
-        }`,
-        { headers: this.headers() },
-      );
-      if (!res.ok) {
-        throw new Error(`list open MRs: ${res.status} ${await res.text()}`);
-      }
-      // Deliberately no `with_labels_details`: that would return label
-      // objects, and every caller here filters on label *names*. Adding it
-      // later would silently empty those filters.
-      const batch = await res.json() as GitLabMr[];
-      out.push(...batch.map((mr) => ({ ...mr, labels: mr.labels ?? [] })));
-      const next = res.headers.get("x-next-page");
-      if (!next) break;
-      const nextPage = Number(next);
-      if (!Number.isFinite(nextPage) || nextPage < 1) break;
-      page = nextPage;
-    }
-    return out;
+    // Deliberately no `with_labels_details`: that would return label objects,
+    // and every caller here filters on label *names*. Adding it later would
+    // silently empty those filters.
+    const { items } = await this.pages<GitLabMr>(
+      `/merge_requests?state=${state}&per_page=100` +
+        `&with_merge_status_recheck=true`,
+      { error: "list open MRs" },
+    );
+    return items.map((mr) => ({ ...mr, labels: mr.labels ?? [] }));
   }
 
   /**
@@ -677,35 +615,17 @@ export class GitLabClient {
     const byIid = new Map<number, GitLabMr>();
     let pages = 0;
     for (const label of labels) {
-      const query = encodeURIComponent(label);
-      let page = 1;
-      for (;;) {
-        const res = await this.fetchFn(
-          `${this.config.apiUrl}${
-            this.projectPath(
-              `/merge_requests?state=opened&labels=${query}&per_page=100&page=${page}` +
-                `&with_merge_status_recheck=true`,
-            )
-          }`,
-          { headers: this.headers() },
-        );
-        if (!res.ok) {
-          throw new Error(
-            `list MRs by labels: ${res.status} ${await res.text()}`,
-          );
-        }
-        pages++;
-        // Same deliberate absence of `with_labels_details` as
-        // `listOpenMergeRequests`: every caller here filters on label names.
-        const batch = await res.json() as GitLabMr[];
-        for (const mr of batch) {
-          byIid.set(mr.iid, { ...mr, labels: mr.labels ?? [] });
-        }
-        const next = res.headers.get("x-next-page");
-        if (!next) break;
-        const nextPage = Number(next);
-        if (!Number.isFinite(nextPage) || nextPage < 1) break;
-        page = nextPage;
+      // Same deliberate absence of `with_labels_details` as
+      // `listOpenMergeRequests`: every caller here filters on label names.
+      const read = await this.pages<GitLabMr>(
+        `/merge_requests?state=opened&labels=${
+          encodeURIComponent(label)
+        }&per_page=100&with_merge_status_recheck=true`,
+        { error: "list MRs by labels" },
+      );
+      pages += read.pages;
+      for (const mr of read.items) {
+        byIid.set(mr.iid, { ...mr, labels: mr.labels ?? [] });
       }
     }
     return { mrs: [...byIid.values()], pages };

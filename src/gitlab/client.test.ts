@@ -217,6 +217,58 @@ describe("listMergeRequestsByLabels", () => {
   });
 });
 
+describe("listTree", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("follows x-next-page and joins the pages", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      urls.push(String(url));
+      if (urls.length === 1) {
+        return Promise.resolve(
+          new Response(JSON.stringify([{ path: ".slopkit", type: "tree" }]), {
+            status: 200,
+            headers: { "x-next-page": "2" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([
+            { path: ".slopkit/config.ts", type: "blob", name: "config.ts" },
+          ]),
+          { status: 200 },
+        ),
+      );
+    });
+    const entries = await createGitLabClient(CONFIG).listTree(".slopkit", "main");
+    expect(urls[0]).toContain("recursive=true");
+    expect(urls[1]).toContain("page=2");
+    expect(entries.map((entry) => entry.path)).toEqual([
+      ".slopkit",
+      ".slopkit/config.ts",
+    ]);
+  });
+
+  it("returns an empty list for a path that does not exist yet", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("not found", { status: 404 })));
+    await expect(
+      createGitLabClient(CONFIG).listTree(".slopkit", "main"),
+    ).resolves.toEqual([]);
+  });
+
+  it("surfaces any other failure instead of an empty list", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("nope", { status: 500 })));
+    await expect(
+      createGitLabClient(CONFIG).listTree(".slopkit", "main"),
+    ).rejects.toThrow(/list tree \.slopkit: 500/);
+  });
+});
+
 describe("countMergeRequestsMergedSince", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

@@ -24,13 +24,6 @@ export function redirectUriFor(origin: string): string {
   return `${origin.replace(/\/$/, "")}/auth/callback`;
 }
 
-export class OAuthConfigError extends Error {
-  constructor(missing: string[]) {
-    super(`console oauth not configured: missing ${missing.join(", ")}`);
-    this.name = "OAuthConfigError";
-  }
-}
-
 export const OAUTH_SCOPES = ["api", "read_user"] as const;
 
 export function oauthConfigFromEnv(
@@ -55,15 +48,6 @@ export function oauthConfigFromEnv(
     clientSecret,
     origin,
   };
-}
-
-export function requireOAuthConfig(env: NodeJS.ProcessEnv): OAuthConfig {
-  const config = oauthConfigFromEnv(env);
-  if (config) return config;
-  const missing = (["GITLAB_HOST", "KIT_CONSOLE_OAUTH_CLIENT_ID",
-    "KIT_CONSOLE_OAUTH_CLIENT_SECRET", "RELAY_PUBLIC_ORIGIN"] as const)
-    .filter((name) => !String(env[name] ?? "").trim());
-  throw new OAuthConfigError([...missing]);
 }
 
 export type OAuthChallenge = {
