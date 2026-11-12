@@ -9,6 +9,12 @@ export type RelayEvent = {
   mrIid?: number;
   role?: string;
   action?: string;
+  /**
+   * Why the wake happened (`human_note`, `operator_note`, `ci_failed`, …), so a
+   * reader can tell an operator-requested run from a person's comment without
+   * reconstructing it from the MR.
+   */
+  reason?: string;
   sessionName?: string;
   sessionId?: string;
   detail?: string;

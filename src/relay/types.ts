@@ -9,6 +9,14 @@ export type AgentWork = {
   role: string;
   message: string;
   reason: string;
+  /**
+   * The operator named this role in an MR comment, so the run is explicit.
+   *
+   * It reaches the preflight decision, which is where the already-posted latch
+   * lives: an explicit request is the one thing besides a human write that
+   * unlocks a role that already posted on this MR.
+   */
+  requestedByOperator?: boolean;
   mode?: JobMode;
   /**
    * Wipe only: keep sessions of this role. A merge wakes the documenter first
