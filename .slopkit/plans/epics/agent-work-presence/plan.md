@@ -1,5 +1,5 @@
 ---
-title: "Agent work presence: a marked mention, a start note, and a session index on the MR"
+title: "Agent work presence: three markers, a start note, and a session index on the MR"
 status: "status::ready"
 kind: epic
 spec: agent-work-presence
@@ -7,52 +7,58 @@ source_mr_iid: 200
 split_from_mr_iid: 200
 mr_iid: 202
 ---
-# Agent work presence: a marked mention, a start note, and a session index on the MR
+# Agent work presence: three markers, a start note, and a session index on the MR
 
-**Outcome:** a person who mentions an MR role on an MR can tell, from the MR alone, that the mention was taken, what the agent is doing, and which sessions have worked this MR. Three surfaces carry it: 👀 on the comment that woke the bot once its prompt reached the session (❌ when it did not), one short note naming what the agent is starting, and a session index in the MR description whose lines link the runtime.
+**Outcome:** a person who mentions a bot on an MR, or whose label change wakes one, can tell from the MR alone that the wake was taken, that the work finished, or that it never arrived: 👀 when a run for that wake starts, ✅ when it ends, ❌ when the relay could not deliver it. A mention's markers sit on the comment that was mentioned; a wake with no comment carries them on the MR itself. One short note says what an agent is starting, and the description lists every session that worked the MR with a link to its runtime page.
 
 **Spec:** `.slopkit/specs/agent-work-presence/SPEC.md` (MR !200, merged).
 
-**Delivery shape:** medium · epic + three tasks · the two comment/description surfaces ship without help; the marker needs one runtime release, and the owner has accepted that change.
+**Delivery shape:** medium · epic + three tasks · each surface is visible and checkable on its own, and none waits on another repository.
 
-**Decision: the marker is a trigger action, and the runtime change is the two things it needs.** The spec asked for a deterministic action that runs after delivery, is told the outcome, and sees the request's session env; the owner's answer on this MR is to make that change rather than move the mark into the relay. The agency side then declares the action on the same kind as the prompt, beside it, and the marker stays out of the model's hands. Everything else — the index and the announcement rule — is unchanged and lands first.
+**Decision: three markers, two casters, no runtime change.** 👀 and ✅ come from the agent process itself — a run hook, deterministic code that fires at run start and run end for the wake the session is running, with the role's own credential already in that process. ❌ comes from the relay, the only component that observes a delivery that never happened. The trio is one lifecycle: started, finished, never arrived.
 
-**The shape that was rejected, with its cost.** A `command` trigger *can* call back to prompt the session: the session exists before handlers run when the trigger declares a `session` template, and the runtime exposes `POST /sessions/<name>/prompt`. But that route is authenticated with the runtime's own master token, which no agent sandbox holds today, and handing it over would let any session — including one steered by model output — prompt, stop, or read every other session on the runtime. It also puts the command inside the delivery path, so a bug there means no prompt at all. A post-delivery action gets the same knowledge from the runtime without either cost.
+Three earlier readings are settled here, and the record matters because two of them were wrong:
 
-**Hooks were evaluated too, and they cannot carry this.** Portable hooks exist and run inside the session's own harness with the session env, so the role's credential would be available: `session.start`, `prompt.submit`, `session.idle`, `tool.after`. Three facts rule them out for the pair. They fire only when something happens, so no hook exists for a delivery that failed — ❌ has no event to hang on. `prompt.submit` carries a submission id and nothing else, so a hook cannot name the comment it would mark. And the per-request env is applied at session create only (`settle_trigger_session` reuses a live session without touching it), so a wake identity pushed through env would be stale from the second mention on the same MR. A hook could at best mark "some prompt was queued in this session", which is not the claim the spec asks for.
+- **Not a `command` trigger.** A trigger takes one of `prompt` or `handler`, and turns are enqueued only from a prompt, so a command cannot both prompt and mark; prompting itself would put the runtime's master token inside every agent sandbox.
+- **Not the portable harness hooks.** Those fire only on success (`prompt.submit` carries a submission id and nothing else), so they can carry neither ❌ nor the identity of the comment. That finding was right about *those* hooks.
+- **The agent run hooks can, and that is what changed.** `useAgentStart` and `useAgentFinish` run inside the session with its env — the role's own token — and the runtime hands the Flue server the turn's merged context as `initialData` (`body.context`), which is deep-merged from the trigger payload and therefore carries this wake's note id, origin and reply expectation. Wake identity was the blocker for the harness hooks; here it is in `initial` on every turn.
+
+The spec feared "asking each agent to award the emoji itself". That objection was about a *model* choosing to react; a run hook is deterministic code that fires whether or not the model mentions it, so the spec's requirement — no model in the loop — still holds.
 
 ## Problem and evidence
 
-On MR !200 a mention (`@kit-scaffolder`) arrived, the webhook was accepted, and the dispatch threw `fetch failed`. The only trace was a failure note four seconds later: nothing on the comment, no session, and the human typed "retry" by hand at 10:25. A wake that works looks identical until the agent writes its first note, minutes later — so readers poll, retry, or start a session that duplicates one already running. The relay already pays for part of this blindness: it spends a 120-second window per wake on a silent-wake detector (`relay/dispatch.ts`) precisely because a wake can produce nothing observable, and that detector answers "did a reply arrive", not "was the prompt passed on".
+On MR !200 a mention (`@kit-scaffolder`) arrived, the webhook was accepted, and the dispatch threw `fetch failed`. The only trace was a failure note four seconds later: nothing on the comment, no session, and the human typed "retry" by hand at 10:25. A wake that works looks identical until the agent writes its first note, minutes later — so readers poll, retry, or start a session that duplicates one already running. The relay already pays for part of this blindness: it spends a 120-second window per wake on a silent-wake detector (`relay/dispatch.ts`) precisely because a wake can produce nothing observable.
 
-Facts in this tree and in the pinned runtime (`slopkit/rig` `main` = `b703209b`, today), each with what it forces:
+Facts in this tree that shape the work:
 
-- **The trigger is the prompt launch, for every MR role wake.** `triggerWork` POSTs the normalized work body to the runtime's `gitlab-agency` trigger; the runtime resolves the session and enqueues the rendered prompt, answering `202` with the session name — or `409 session is not running` when it cannot deliver. That answer is the delivery fact, and it is the thing the marker must report.
-- **A trigger takes exactly one of `prompt` or `handler`/`command`.** Turns are enqueued only from a `prompt` template; a handler-only trigger is skipped by delivery. So "one command that prompts and marks" cannot be a trigger with both: the runtime enqueues nothing for a command.
-- **Actions run before delivery and their result is discarded.** `run_matching_handlers` is awaited, then `deliver_trigger_prompts`; a handler's exit code is logged, never returned. That is why the action cannot report the outcome today, and why the runtime change has two halves, not one.
-- **Actions get `PATH`/`HOME`/`TERM` plus the layer's secretspec, never the request's env.** The runtime parses `x-kit-session-env` to seed the session record and then strips that header from what handlers, templates and trigger context see. So a mark made there today belongs to a shared account, not the role. The env is also written once, at session create: a live session is reused on the next wake without it being refreshed, so per-wake facts cannot ride there.
-- **A second declaration on the same kind is the intended seam.** Handlers are selected per trigger declaration, and the same kind may match several triggers; one keeps the prompt, the other carries the action. No delivery path changes.
-- **Mention detection exists; provenance does not.** Roles are resolved from the note body before dispatch (`src/dispatch/mentions.ts` via `resolveDispatchRoles`), but the result is one flat list, so it cannot say whether this role was named or woken as the previous agent or the state role. A marker on a previous-agent wake would claim a mention that never happened — and an action that fires on every wake of a role has to be told which wake it is.
+- **Every role already mounts both hooks, once.** `src/agents/shared.ts` mounts `useAgentStart` (round counter, session notes) and `useAgentFinish` (run timeline) for every role, and the finish hook already awaits a network write that must never cost the run. One shared implementation, no per-role copy — the same rule the announcement line follows.
+- **The turn carries its wake.** The trigger payload is deep-merged into the session context and passed to Flue as `initialData` per turn; `mrPayload` already includes `noteId`, `noteBody`, `author`, `wakeOrigin` and `wakeExpectsReply`. So a hook can know which comment it is marking, on which MR, for which role, and whether this wake expects a reply at all.
+- **Who owes a marker already has a predicate.** `wakeExpectsReply` excludes the split fan-out, the documenter's default-branch run, the wipe and the conversation roles. The marker decision reuses it instead of inventing a second list.
+- **There is no approval wake.** The relay dispatches on note, label/status, pipeline, merge and push events; an approval reaches an agent as a `status::approved` / `status::deploy-approved` transition, so it is a label wake with no comment. The MR-level marker covers it without a new event source.
+- **An award is per user, per name, per target.** Re-awarding does not stack, which makes the MR-level marker a bounded state rather than a log — and makes a repeated wake harmless.
+- **No marker write exists yet.** Neither the client nor the relay has an emoji call; one shared implementation will serve the run hooks and the relay's failure path, so the three markers cannot disagree about identity or target.
 - **The description has three writers, not two.** Agents replace only their own marker block, but push sync writes the plan mirror as a whole document, so its "unchanged" comparison sees any relay block as a change and a plan-file push would erase the index.
-- **Best-effort side writes already have a shape.** The failure note is fired without affecting the reported dispatch outcome. The marker and the index obey the same rule: reporting sits on top of the wake, never in front of it.
+- **The start note moves preflight's latch anchor, and the index is the only durable record of a wiped session.** Both are named under their tasks below; neither is new to this revision.
 
 ## What the epic delivers
 
-- A comment that names `@kit-<role>` gains 👀 when the runtime delivered that role's prompt and ❌ when it did not, cast as the role whose credential the request carried. A comment naming two roles collects both; a comment naming none, a `status::*` change, a pipeline wake, or a wake the relay reached through the previous-agent rule collects nothing.
-- One short note, posted when an agent begins work that will change something, naming the work in a sentence: "planning the epic for the session index", not "I read the note". A wake that asks nothing of that role posts no note at all, so a start note means work started.
-- The MR description carries one line per session that worked the MR — role, session name, runtime link — in a block of its own beside the planning and execution blocks. Three dispatches of one session leave one line, a session wiped on merge stays as a record, and neither an agent's block write nor a plan-file push removes it.
-- Nothing else changes: no extra emoji, no marker removal, no transcript text, no second place to look.
+- **A mention is marked where it was made.** A comment naming `@kit-<role>` collects 👀 when that role's run for the wake starts, ✅ when it ends, and ❌ if the relay could not deliver the wake at all. Each marker is cast as that role. A comment naming two roles collects both roles' marks; a comment that names no bot collects nothing.
+- **A wake with no comment is marked on the MR.** A status or label transition — including an approval, which arrives as one — and a pipeline wake carry 👀/✅/❌ on the MR itself, per role. Repeated wakes do not stack: one of each per role, because an award is per user and name.
+- **A started run that never finishes is visible as exactly that.** 👀 without ✅ means the run began and did not end; the existing silent-wake note still names the stall. ✅ means the run ended, not that the work is correct — the note and the question carry that.
+- **One short start note** when an agent begins work that will change something, and none when the wake asks nothing of that role.
+- **A session index in the description:** one line per session that worked the MR — role, session name, runtime link — beside the planning and execution blocks. Three dispatches of one session leave one line, a wiped session stays as a record, and neither an agent's block write nor a plan-file push removes it.
 
 ## Out of scope
 
-- Emoji other than 👀 and ❌, and any removal or replacement of a marker once cast.
-- Markers on issue notes, plain notes, label-only transitions, or pipeline wakes.
+- Emoji other than 👀 (`eyes`), ✅ (`white_check_mark`) and ❌ (`x`), and any removal or replacement of a marker once cast.
+- Markers on issue notes or issue-level wakes.
+- Any new wake source: no approval webhook, no new event kind. Approvals are covered because they arrive as status transitions.
+- Markers for the conversation roles, the split fan-out, the wipe, or the documenter's default-branch run — the existing "this wake expects a reply" predicate already excludes them.
 - Any change to the silent-wake detector, its window, or its retry.
 - A new datastore, dashboard, or console view: the MR description is the index.
 - Transcript text or excerpts in the description: links only.
 - Per-role announcement wording beyond the one shared line.
-- A runtime credential inside an agent sandbox. The prompt API is out of reach by design, so no session gains the power to prompt or stop another.
-- The conversation-scoped wakes. A steward or operator *session* is created through the runtime's create/prompt API with create-time env, not through the trigger, so this epic leaves those mentions unmarked and their sessions unindexed. That is a gap a reader will notice, and it is named here rather than half-covered.
+- A runtime credential inside an agent sandbox. The prompt API stays out of reach.
 
 ## Tasks and order
 
@@ -60,23 +66,16 @@ Facts in this tree and in the pinned runtime (`slopkit/rig` `main` = `b703209b`,
 | --- | --- | --- | --- |
 | 1 | The MR description indexes its agent sessions | — | a session that was dispatched, prompted again, and prompted again occupies one line with a working runtime link; a line for a session wiped on merge survives the next dispatch of another role, an agent's plan or execution write, and a plan-file push |
 | 2 | A wake that asks for work is announced in one line | — | a mention wake that changes something produces exactly one short start note naming the work; a wake that asks nothing produces none, and a run that starts posts before its long read rather than after it |
-| 3 | A trigger action marks the comment that woke the bot | the runtime release that runs a declared action after delivery, told the outcome, with the request's session env (`slopkit/rig`) | a mention of a role shows 👀 when its wake was delivered and ❌ when delivery failed, cast as that role, once per wake, with no model in the loop |
+| 3 | A wake's three markers land on the surface that carries it | — | a mentioning comment collects 👀 and ✅ from its run and ❌ from a failed dispatch; a commentless wake collects the same three on the MR; repeated or retried wakes add nothing and never downgrade a ✅ |
 
-Tasks 1 and 2 start from `main` and do not wait for the runtime change. Task 3 lands last so its absence cannot hide behind a green epic.
+Task 3's boundaries, as behaviour:
 
-The runtime requirement, stated as behaviour (it is a request to `slopkit/rig`, filed by the operator):
-
-- A trigger may declare an action that runs **after** delivery and is told the outcome of that delivery, on the same timeout and log-teeing rules as today's handlers.
-- That action sees the **per-request session env** the session was created with, under the same rules the session itself gets.
-- Everything else about handlers is unchanged: argv in the sandbox, JSON envelope on stdin, non-zero exit never fails the request, output teed to the session log.
-
-What task 3 must prove on the agency side, as behaviour:
-
-- **The marker reports the outcome the runtime hands it.** 👀 for a delivered wake, ❌ for a failed one; a failed reaction is logged and dropped and never turns a delivered wake into a failed one, nor delays it past the trigger's bound.
-- **One mark per wake.** A wake the runtime retried after silence is one comment: the second delivery must not cast a second 👀 or replace the first. Keying the mark on the wake — the note id, else the dispatch stamp, the discriminator the failure note already uses — is what makes it stable.
-- **Only a named role is marked.** The action fires on every wake of that role, so it marks only when the payload says this wake came from a comment that named the role; a previous-agent or state wake carries no marker. The flat role list cannot carry that today, so carrying it is part of this task.
-- **The credential is the request's.** The action marks with the role's own token from the request env. No token means no marker and a log line saying why, never a shared account claiming a mention on that role's behalf.
-- **The declaration is the whole agency change.** One action beside the existing prompt trigger, sharing its kind; no new wake path, no change to what is delivered.
+- **One implementation of "cast a marker".** Both casters — the run hooks and the relay's failure path — use it, so the target rule, the emoji names, idempotency and the "never throw" rule cannot drift apart.
+- **Target from the wake, not from a setting.** A wake carrying a note id marks that comment; a wake with no note id marks the MR it belongs to; a wake with neither casts nothing.
+- **Never downgrade, never duplicate.** 👀 only when no ✅ exists; ✅ once; a second run for the same wake (the silence retry) adds nothing. An "already awarded" answer from GitLab is success, not an error.
+- **The run is never at the marker's mercy.** Both hooks are bounded and swallow their own failures; a slow or failing GitLab must not delay the run's start or its end, and a marker failure must never make a run look failed.
+- **The relay's ❌ is a report, not a condition.** A failed award on the failure path leaves the dispatch failure exactly as it is reported today, and the failure note unchanged.
+- **The role's own credential, or nothing.** A hook without the role's token casts nothing and says so in the log; the relay uses the token it already forwards to that role's session. No marker is ever cast by a shared account.
 
 Task 1's boundaries (one deliverable, not three):
 
@@ -84,46 +83,50 @@ Task 1's boundaries (one deliverable, not three):
 - Push sync stops treating a block it never authored as a body change.
 - With no runtime URL configured, the line records role and session name and invents no link.
 
-Task 2's boundary is where the relay's own gate sits: preflight decides "nothing to do" before a session exists, so the rule governs the session that does run — announce once, after the agent has read enough to know the wake expects a change, before the long part of the work. It is stated once in the shared instruction block every role inherits; no role prompt restates it.
+Task 2's boundary is where the relay's own gate sits: preflight decides "nothing to do" before a session exists, so the rule governs the session that does run — announce once, after the agent has read enough to know the wake expects a change, before the long part of the work. It is stated once in the shared instruction block every role inherits; no role prompt restates it. Task 3 gives that same run its 👀 and ✅, so the announcement and the markers describe one moment from two sides: the note says what, the markers say that it started and ended.
 
 ## Risks that shape the split
 
-- **The upstream dependency is back, and it is two changes in one release.** Delivery outcome and per-request env are separate edits in the trigger path; a release with only one of them is not usable (`❌` with no credential, or a credential with no outcome). Task 3 absorbs this: no start until a pinned runtime carries both, and no other task's acceptance depends on it.
-- **The action has no way to fail the wake, and must not want one.** Its exit code is discarded by design, so a broken marker is silent unless it logs. Task 3 requires the log line to name the note, the outcome and the failure, so a silently dead marker is visible in the session log rather than only as a missing emoji.
-- **Mention provenance is lost in the dispatch decision.** The action fires per wake, not per comment. Without the relay saying "this wake came from a comment that named this role", a previous-agent wake would earn a marker it did not. Task 3 owns carrying that fact into the payload.
-- **The silence retry is a second delivery for one wake.** Two deliveries, one comment. The action must key on the wake and only ever add, so the pair reads "taken" once and stays taken.
-- **A marker write is a GitLab call under a role's credential.** The action runs where the token is in env and its stdout is teed into the session log; it must not print the token, and the log line names the note id and outcome only.
+- **Two marker lifecycle events live in the agent, one in the relay.** They must not disagree about the same wake. They cannot: the relay only marks a wake it failed to deliver, and the hooks only run for a wake that was delivered. A wake can therefore show ❌ or the 👀/✅ pair, never both — and the proof checks that.
+- **The identity comes from a deep-merged context.** Two wakes queueing on one session could, in principle, merge their payloads close enough together to borrow each other's note id. The requirement is behavioural: two mentions on one MR must each mark their own comment, which is a live check on the same MR rather than a claim about the merge order. The marker helper tags what it marks with the note id it read, so a wrong target is visible in the log rather than silent.
+- **A run can die before the finish hook.** Then the comment keeps 👀 and gains no ✅, which is the honest reading ("started, never finished") and is already accompanied by the silent-wake note. Nothing retries a missing ✅, by design: a marker that appears late would be a guess.
+- **The MR-level marker is a state, not a history.** One award per role and name means only the first wake of a role is visible there; later wakes on the same MR change nothing. The per-wake record lives on the comment and in the session index, and the plan says so instead of implying the MR marker enumerates wakes.
+- **A hook is a network call inside the agent's critical path.** Both markers go through the shared helper with a bound and a swallowed failure; a GitLab outage must cost neither the run nor its second token of latency beyond that bound.
+- **Mention provenance for markers is the payload's, not a fresh decision.** The relay already resolves the role from the comment body and ships `wakeExpectsReply`; the hooks reuse those fields, so a previous-agent or state wake cannot be mistaken for a mention — it has no note id and marks the MR, which is what it is.
+- **The start note moves the latch's anchor.** Preflight skips a role whose latest `kit-<role>` note has no human label, human note, or peer handoff after it. A start note becomes that note, so a run that posts one and dies leaves the anchor after the human request it was serving and the retry would be skipped. Task 2 owns this: either the announcement never becomes the anchor, or the skip rule reads past it.
 - **Three writers on one description.** The relay, `mr_update_description`, and push sync all write it, and GitLab keeps the last write. Agents already survive this because they replace only their own block; the index survives because it merges instead of rewriting, and push sync must stop treating a block it never authored as a body change. Task 1 owns both halves, because either alone still loses a wiped session's line.
-- **Two concurrent dispatches on one MR.** Two roles named in one comment, or a note wake overlapping a pipeline wake, can interleave read-modify-write on the description. Accepted: a lost line reappears on the next dispatch of a role, because the merge preserves what it reads and the relay writes again on every wake. Task 1 requires the merge, not a lock.
-- **A rule that fires where the relay already said no.** Preflight suppresses the no-work case before a session exists; the announcement rule has to line up with that boundary, or an agent announces work and then finds the state unchanged. Task 2 owns the alignment, and its acceptance includes the no-note case as a first-class outcome.
-- **The start note moves the latch's anchor.** Preflight skips a role whose latest `kit-<role>` note has no human label, human note, or peer handoff after it. A start note is such a note, so a run that posts one and then dies leaves the anchor after the human request it was serving — and the retry would be skipped. Today the same crash leaves the anchor before the request, so the retry lands. Task 2 owns this: either the announcement never becomes the anchor for "what the human asked last", or the skip rule reads past it.
-- **A failed create must not become an index line.** A dispatch that never produced a session has nothing to record. Task 1 owns listing only sessions that exist.
+- **Two concurrent dispatches on one MR.** Two roles named in one comment can interleave read-modify-write on the description. Accepted: a lost line reappears on the next dispatch of a role, because the merge preserves what it reads. Task 1 requires the merge, not a lock.
+- **A rule that fires where the relay already said no.** Preflight suppresses the no-work case before a session exists; the announcement rule has to line up with that boundary, or an agent announces work and then finds the state unchanged. Task 2 owns the alignment.
 
 ## Acceptance criteria
 
-- A comment naming `@kit-<role>` shows 👀 once that role's wake was delivered, and ❌ when delivery failed; the marker's author is that role's identity, not a shared bot.
-- A comment naming two roles collects both markers; a comment naming none, a `status::*` change, a pipeline wake, and a wake the relay reached through the previous-agent rule carry no marker.
-- A wake the runtime retried after silence, then delivered, carries one 👀 and no second marker.
-- A wake delivered without a role token carries no marker and names why in the log; no marker is ever cast by another identity.
-- A failed or slow reaction leaves the delivered wake delivered: the session still has its prompt, the failure note still describes what failed, and the trigger's timing is unchanged.
-- After any number of dispatches, the MR description lists one line per session that worked the MR, each line carrying the role, the session name, and a link to that session's runtime page that opens.
-- A session wiped on close or merge still appears in the index after another role's session is dispatched, after an agent writes its plan or execution block, and after a plan mirror is pushed.
+- A comment naming `@kit-<role>` shows 👀 when that role's run for the wake starts, ✅ when it ends, and ❌ when the relay could not deliver the wake; each marker's author is that role's identity.
+- A comment naming two roles collects both roles' markers; a comment naming none collects nothing, and a previous-agent wake marks no comment.
+- A wake with no comment — a status or label transition (including an approval) or a pipeline wake — shows 👀 and ✅ on the MR itself, and ❌ there when the relay could not deliver it.
+- Two mentions on one MR each collect their own markers, on their own comment, in the order they ran.
+- A wake that is delivered and retried after silence adds no second 👀 or ✅ and never replaces a ✅ with 👀.
+- A run that ends before its finish hook leaves 👀 and no ✅ on that comment or MR.
+- A failed or slow marker write changes nothing else: the run still completes, the dispatch failure is reported as before, and the failure note is unchanged.
+- A role without its own token casts no marker and logs why; no marker appears from a shared account.
+- A wake that expects no reply — conversation roles, the split fan-out, the wipe, the documenter's push — casts nothing.
+- After any number of dispatches, the MR description lists one line per session that worked the MR, each with a link to that session's runtime page that opens; a wiped session's line survives another role's dispatch, an agent's block write, and a plan-file push.
 - With no runtime URL configured, the index still names every session and shows no broken link.
-- An agent that begins work that will change something posts one short note naming it, before the long read; a wake that asks nothing of that role posts none, and no run posts two start notes.
+- An agent that begins work that will change something posts one short note naming it, before the long read; a wake that asks nothing posts none, and no run posts two start notes.
 - A run that posted only a start note and then stopped does not cause the next wake for that role to be skipped: the human request it was serving is still acted on.
 - The announcement rule exists once in the shared instruction block, and no role prompt restates it.
 
 ## Proof
 
-- **Live MR.** Mention a bot: read 👀 on that comment, exactly one start note, and one index line whose runtime link opens the session page. Comment again and read one 👀 on the new comment and one changed index line, not two. Force a failing delivery — a wrong webhook token so the runtime rejects the trigger, or a runtime the relay cannot reach — and read ❌ on that comment with no index line added. On a merged MR, open the description and confirm the wiped role's line is still there.
-- **Runtime side of the marker, in `slopkit/rig`'s own tests.** "Delivered → the action runs with the delivered outcome", "failed → the action runs with the failure", "the action sees the request's session env", "the timeout still kills and logs", and "a non-zero action exit never fails the request". Those ship with the release task 3 pins.
-- **Agency side of the declaration.** The existing check that materializes a fixture agent's triggers shows the second entry beside the prompt and the handler copy it points at; the eval refusal for a trigger declaring two actions or none still holds.
-- **The action's own behaviour, unit level.** Given a payload and an outcome: a delivered mention casts 👀 once; a failure casts ❌ once; a wake without a mention casts nothing; a repeat for the same wake id adds nothing and replaces nothing; a missing role token casts nothing and logs why; a failing GitLab call logs and exits without changing the reported outcome; the log line contains the note id and outcome and no part of the token.
+- **Live MR.** Mention a bot: read 👀 on that comment once its run starts, then ✅ when the run ends, and one index line whose runtime link opens. Mention a second role in the same comment: each role's markers appear, on that comment. Comment twice, and read each comment carrying its own pair — no crossed note ids. Then a label-only wake (`status::ready` → `status::in-progress` on a role that owns it) and read 👀/✅ on the MR, with the same bounded set after a second such wake. Force a failing delivery — a wrong webhook token, or a runtime the relay cannot reach — and read ❌ on that comment (or the MR, for a label wake) with no 👀. On a merged MR, open the description and confirm the wiped role's line is still there.
+- **Marker helper, unit level.** With a fake GitLab: a payload with a note id marks that comment; a payload without one marks the MR; a payload with neither casts nothing; a wake that expects no reply casts nothing; no token casts nothing and logs; an "already awarded" answer is success; a failing award returns quietly; a call aimed at a wake whose ✅ already exists issues no 👀. The helper reports the note id it targeted, so the log can be asserted.
+- **Relay failure path, unit level.** The existing dispatch failure cases gain the marker: ❌ is cast on the comment when the wake had a note, on the MR when it did not, and a marker that throws changes neither the thrown error nor the failure note.
+- **Run hooks, unit level.** The marker body is a pure function of the turn's initial data plus the environment, so the cases above are asserted there; the mount test keeps both hooks installed for every role, and a hook body that throws does not propagate.
+- **Two wakes, one session.** A live second mention on the same MR is the case that matters: its markers land on the second comment, not the first. The payload-to-target mapping is asserted in the helper tests, and the live check confirms the runtime hands each turn its own context.
 - **Description block behaviour.** The marker-preserving replace is already a pure function with tests; the index reuses it, so those tests extend rather than replace: a missing block, a foreign block present, a repeated write, a merge that keeps a line this write did not produce, and three dispatches of one session leaving one line. Push sync gets the case that would otherwise lose the line: a description carrying an index block and a file body without one keeps the block, and its "unchanged" comparison does not see the block as a change.
 - **The shared rule.** One assertion that the announcement line appears once in the shared instruction block and that no role blurb duplicates it.
 - **The start note and the latch.** A preflight case where the role's latest note is a start note and the only event is a human note older than it: the wake still runs, so an interrupted run does not swallow the request it was serving.
-- **Mention provenance.** A note body that names one role while the previous agent is another resolves to two wakes, and only the named one carries the marker flag.
+- **Credential hygiene.** The marker's log line names the target and the outcome and contains no part of the token.
 
 ## Open decisions
 
-One external fact decides when task 3 starts: which `slopkit/rig` release carries the post-delivery action with the request's session env. The operator files and owns that change; its first step is to read the pinned runtime's trigger surface and confirm the field names against a real release. If the pin does not carry it when tasks 1 and 2 land, the epic reports the marker as waiting instead of declaring it done. Nothing else blocks the split.
+None. Nothing here waits on another repository: the hooks are the ones every role already mounts, and the relay already holds what ❌ needs.
