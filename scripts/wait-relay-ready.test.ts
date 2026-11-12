@@ -61,7 +61,7 @@ const CI_ENV: Record<string, string> = {
   RELAY_READY_SLEEP_S: "0",
   CI_API_V4_URL: "https://forge.test/api/v4",
   CI_PROJECT_ID: "102",
-  GITLAB_TOKEN: "token",
+  GITLAB_TOKEN: "s3cret-token",
 };
 
 type Fixture = ReturnType<typeof fixture>;
@@ -99,6 +99,12 @@ function fixture() {
     return log.split("\n").filter((line) => line.trim() !== "");
   }
 
+  function setForgeBody(status: number, body: string) {
+    rmSync(join(dir, "forge-exit"), { force: true });
+    writeFileSync(join(dir, "forge-status"), String(status));
+    writeFileSync(join(dir, "forge-body"), body);
+  }
+
   return {
     dir,
     requests,
@@ -121,11 +127,11 @@ function fixture() {
     },
     /** The merge-base answer: an HTTP status and the `id` it names. */
     setForge(status: number, id?: string) {
-      rmSync(join(dir, "forge-exit"), { force: true });
-      writeFileSync(join(dir, "forge-status"), String(status));
       const named = id === undefined ? "" : `"id":"${id}",`;
-      writeFileSync(join(dir, "forge-body"), `{${named}"message":"stub"}`);
+      setForgeBody(status, `{${named}"message":"stub"}`);
     },
+    /** A merge-base answer verbatim, for the shapes GitLab really sends. */
+    setForgeBody,
     /** The curl exit code for the forge read (28 = timeout, 7 = unreachable). */
     setForgeExit(code: number) {
       writeFileSync(join(dir, "forge-exit"), String(code));
@@ -206,6 +212,8 @@ describe("wait-relay-ready: readiness", () => {
         `/projects/102/repository/merge_base?refs[]=${WANT}&refs[]=${SERVED}`,
       );
       expect(calls[0]).toContain("--max-time");
+      // The token travels through curl's config stream, not its argv.
+      expect(fx.requests().join("\n")).not.toContain("s3cret-token");
     });
   });
 
@@ -216,11 +224,17 @@ describe("wait-relay-ready: readiness", () => {
       const run = fx.run({ RELAY_READY_ATTEMPTS: "2", RELAY_READY_SLEEP_S: undefined });
       expect(run.status).toBe(1);
       expect(lines(run.stdout).filter((l) => l.includes("wrong revision"))).toHaveLength(2);
-      // Two attempts, plus the not-ready tail's health dump (unchanged), and
-      // the default 6s spacing after each attempt as before.
+      // Two attempts, plus the not-ready tail's health dump (unchanged).
       expect(fx.healthRequests()).toHaveLength(3);
       expect(fx.forgeRequests()).toHaveLength(2);
-      expect(fx.sleeps()).toEqual(["SLEEP 6", "SLEEP 6"]);
+      // Each cycle stays the default 6s: the sleep is what the attempt's reads
+      // left of it, so a slow forge cannot stretch the wait.
+      const spacing = fx.sleeps().map((line) => Number(line.replace("SLEEP ", "")));
+      expect(spacing).toHaveLength(2);
+      for (const seconds of spacing) {
+        expect(seconds).toBeGreaterThan(5.5);
+        expect(seconds).toBeLessThanOrEqual(6);
+      }
       expect(run.stderr).toContain(
         `ERROR: relay not ready at https://relay.test (expected commit ${WANT})`,
       );
@@ -388,5 +402,63 @@ describe("wait-relay-ready: the decision without a relay", () => {
       expect(out.stdout).toBe("not-fresh not-a-revision");
       expect(fx.forgeRequests()).toEqual([]);
     });
+  });
+
+  it("reads the merge base from the answer's own id, not from a commit message", () => {
+    withFixture((fx) => {
+      // The merge-base answer is the commit object; its title and message are
+      // commit text and can carry anything, including the pattern we parse.
+      const answer = JSON.stringify({
+        id: WANT,
+        short_id: WANT.slice(0, 8),
+        title: "parser",
+        message: `quote "id":"${OTHER}" in the parser`,
+      });
+      fx.setForgeBody(200, answer);
+      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
+        .toBe(`fresh ahead ${WANT}`);
+    });
+  });
+
+  it("accepts the group token a hand run holds", () => {
+    withFixture((fx) => {
+      fx.setForge(200, WANT);
+      const out = fx.source('relay_freshness "$2"', {
+        env: { GITLAB_TOKEN: undefined, GITLAB_GROUP_ACCESS_TOKEN: "group-token" },
+        args: [`ok ${SERVED}`],
+      });
+      expect(out.stdout).toBe(`fresh ahead ${WANT}`);
+      expect(fx.forgeRequests()).toHaveLength(1);
+    });
+  });
+});
+
+describe("wait-relay-ready: the retry spacing", () => {
+  const spacing = (
+    spentUs: number,
+    overrides: Record<string, string | undefined> = {},
+  ) =>
+    withFixture((fx) =>
+      fx.source(`spacing_after ${spentUs}`, { env: overrides }).stdout
+    );
+
+  it("gives back the whole spacing when the attempt spent nothing", () => {
+    expect(spacing(0, { RELAY_READY_SLEEP_S: "6" })).toBe("6.000");
+    expect(spacing(0, { RELAY_READY_SLEEP_S: "0" })).toBe("0.000");
+  });
+
+  it("subtracts what the attempt spent, so the cycle keeps its length", () => {
+    const six = { RELAY_READY_SLEEP_S: "6" };
+    expect(spacing(1_200_000, six)).toBe("4.800");
+    expect(spacing(5_000_000, six)).toBe("1.000");
+    expect(spacing(5_999_000, six)).toBe("0.001");
+  });
+
+  it("never goes negative when a read outlasts the spacing", () => {
+    expect(spacing(9_000_000, { RELAY_READY_SLEEP_S: "6" })).toBe("0.000");
+  });
+
+  it("uses a fractional spacing as given", () => {
+    expect(spacing(1_000_000, { RELAY_READY_SLEEP_S: "0.5" })).toBe("0.5");
   });
 });

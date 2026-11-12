@@ -21,6 +21,11 @@
 # or credential-less answer is *not* fresh: the loop keeps waiting, so no
 # failure of the new read can turn a broken relay green.
 #
+# The attempt cycle keeps its length: the wait sleeps only what is left of the
+# retry spacing once the attempt's own reads are done, so a black-holed API
+# cannot turn the five-minute budget into a longer one. A read that alone
+# outlasts the spacing is the only way an attempt takes longer.
+#
 # RELAY_STRICT_SHA=1 restores exact-equality readiness, for a relay whose only
 # meaningful answer is the exact deployed revision.
 #
@@ -39,12 +44,14 @@ fi
 
 WANT_SHA="${RELAY_EXPECT_SHA:-${CI_COMMIT_SHA:-}}"
 # Up to ~5 minutes: image pull + rollout while old replica still serves /health.
+# Whole seconds; the retry spacing is what the attempt cycle is measured in.
 ATTEMPTS="${RELAY_READY_ATTEMPTS:-50}"
 SLEEP_S="${RELAY_READY_SLEEP_S:-6}"
 STRICT_SHA="${RELAY_STRICT_SHA:-0}"
 
 # The forge read: API base, project, and the job's token, read once here so the
-# decision procedure has no hidden inputs.
+# decision procedure has no hidden inputs. `GITLAB_TOKEN` arrives from the
+# group in CI; `GITLAB_GROUP_ACCESS_TOKEN` is the name a hand run may hold.
 FORGE_API="${CI_API_V4_URL:-}"
 if [ -z "$FORGE_API" ] && [ -n "${GITLAB_HOST:-}" ]; then
   FORGE_API="https://${GITLAB_HOST}/api/v4"
@@ -53,9 +60,7 @@ FORGE_PROJECT="${CI_PROJECT_ID:-}"
 if [ -z "$FORGE_PROJECT" ] && [ -n "${CI_PROJECT_PATH:-}" ]; then
   FORGE_PROJECT="${CI_PROJECT_PATH//\//%2F}"
 fi
-FORGE_TOKEN="${GITLAB_TOKEN:-}"
-# Under the default 6s retry spacing, so a stalled forge cannot turn the
-# five-minute attempt budget into a longer one.
+FORGE_TOKEN="${GITLAB_TOKEN:-${GITLAB_GROUP_ACCESS_TOKEN:-}}"
 FORGE_TIMEOUT_S=5
 
 forge_configured() {
@@ -72,8 +77,11 @@ forge_ancestry() {
   local route="${FORGE_API}/projects/${FORGE_PROJECT}/repository/merge_base"
   local url="${route}?refs[]=${WANT_SHA}&refs[]=${served}"
   local answer="" rc=0 status body base
+  # The header goes through a config stream so the token never lands in curl's
+  # argv, where anything else in the pod could read it from /proc.
   answer="$(curl -sS --max-time "$FORGE_TIMEOUT_S" -w '\n%{http_code}' \
-    -H "PRIVATE-TOKEN: ${FORGE_TOKEN}" "$url" 2>/dev/null)" || rc=$?
+    --config <(printf 'header = "PRIVATE-TOKEN: %s"\n' "$FORGE_TOKEN") \
+    "$url" 2>/dev/null)" || rc=$?
   if [ "$rc" -eq 28 ]; then
     printf 'no-answer forge-timeout\n'
     return 0
@@ -92,9 +100,11 @@ forge_ancestry() {
     printf 'no-answer forge-http-%s\n' "$status"
     return 0
   fi
-  # No `head` on this pipeline: a pipe closed early under `pipefail` would end
-  # the gate instead of the loop, with no attempt line and no retry.
-  base="$(printf '%s' "$body" | sed -n 's/.*"id":"\([0-9a-fA-F]*\)".*/\1/p')"
+  # A merge-base answer starts with its own `id`; anchoring to the head of the
+  # body keeps a `"id":"…"` inside the commit's title or message from being
+  # mistaken for it. No `head` on this pipeline: a pipe closed early under
+  # `pipefail` would end the gate instead of the loop.
+  base="$(printf '%s' "$body" | sed -n 's/^{"id":"\([0-9a-fA-F]\{7,\}\)".*/\1/p')"
   base="${base%%$'\n'*}"
   if [ -z "$base" ]; then
     printf 'no-answer forge-no-id\n'
@@ -164,6 +174,23 @@ forge_reason_text() {
   esac
 }
 
+# spacing_after <spent microseconds> — what is left of one retry spacing, as a
+# number `sleep` takes. Whole-second spacings are measured in milliseconds so
+# the cycle keeps its length; a fractional one is used as given.
+spacing_after() {
+  case "$SLEEP_S" in
+    *[!0-9]*)
+      printf '%s' "$SLEEP_S"
+      return 0
+      ;;
+  esac
+  local left_ms=$(( 10#$SLEEP_S * 1000 - $1 / 1000 ))
+  if [ "$left_ms" -lt 0 ]; then
+    left_ms=0
+  fi
+  printf '%d.%03d' $(( left_ms / 1000 )) $(( left_ms % 1000 ))
+}
+
 main() {
   if [ -z "$RELAY_BASE" ]; then
     echo "ERROR: set RELAY_BASE or KIT_WEBHOOK_URL" >&2
@@ -182,8 +209,9 @@ main() {
 
   # The loop breaks only on a fresh answer; the end of the wait below says what
   # that answer meant, and every other way the loop ends is "not ready".
-  local i body decision="" verdict reason
+  local i body decision="" verdict reason started spent_us
   for i in $(seq 1 "$ATTEMPTS"); do
+    started="${EPOCHREALTIME:-}"
     body="$(curl -fsS "${RELAY_BASE}/health" 2>/dev/null || true)"
     decision="$(relay_freshness "$body")"
     verdict="${decision%% *}"
@@ -201,7 +229,11 @@ main() {
       echo "relay revision unverifiable (got: ${body}," \
         "$(forge_reason_text "$reason"))… ($i/${ATTEMPTS})"
     fi
-    sleep "$SLEEP_S"
+    spent_us=0
+    if [ -n "$started" ]; then
+      spent_us=$(( ${EPOCHREALTIME/[.,]/} - ${started/[.,]/} ))
+    fi
+    sleep "$(spacing_after "$spent_us")"
   done
 
   case "$decision" in
