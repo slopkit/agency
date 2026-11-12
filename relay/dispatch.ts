@@ -17,6 +17,14 @@ import { gitlabEnvConfig } from "../src/gitlab/env.ts";
 import { cloneDepthForRole, resolveJobClone } from "../src/relay/clone.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
+  castWakeMarker,
+  failureMarkerPlan,
+  redactToken,
+  wakeMarkerLine,
+  type WakeMarkerOutcome,
+  type WakeMarkerPlan,
+} from "../src/relay/wake-markers.ts";
+import {
   isConversationRole,
   shouldNotifyMissingReply,
   wakeMarker,
@@ -363,7 +371,11 @@ function mrPayload(work: AgentWork, prompt: string): Record<string, unknown> {
     ...mrEvent(work),
     ...wakeMarker(work),
     message: prompt,
-    ...(work.noteId != null ? { noteId: work.noteId } : {}),
+    // Always present, `null` when no comment carried this wake. The runtime
+    // deep-merges the payload into the session context, so an omitted key would
+    // leave a previous wake's note id in place — and a label wake would mark
+    // the last mention's comment instead of the MR.
+    noteId: work.noteId ?? null,
     ...(work.noteBody ? { noteBody: work.noteBody } : {}),
     ...(work.author ? { author: work.author } : {}),
     ...(work.mrTitle ? { mrTitle: work.mrTitle } : {}),
@@ -417,6 +429,12 @@ export type DispatchDeps = {
     role: string;
     sessionName: string;
   }) => Promise<void>;
+  /**
+   * Cast one wake marker. The relay's only marker is ❌ on a wake it could not
+   * deliver; tests inject a recorder, and a plan that skips (no role PAT, no
+   * MR) casts nothing through it either.
+   */
+  castMarker?: (plan: WakeMarkerPlan) => Promise<WakeMarkerOutcome>;
 };
 
 const CREATE_READY_TIMEOUT_MS = 90_000;
@@ -796,21 +814,35 @@ function scheduleSilenceCheck(
  * failure must not replace the real error. At most once per **wake** (see
  * `failureNoteKey`), and never for a wake that owes the MR nothing (split /
  * epic-split / document / wipe).
+ *
+ * `undelivered` asks for ❌ beside the note, and only the call sites where the
+ * wake reached no run may pass it: a dispatch that threw, a create that never
+ * became ready, a prompt the runtime refused. The silent-wake and still-working
+ * paths are reached after delivery, so they keep the note and leave the
+ * markers alone — per wake a reader sees ❌ or the 👀/✅ pair, never both.
  */
 async function notifyDispatchFailure(
   work: AgentWork,
   deps: DispatchDeps,
   detail: string,
   dispatchedAt?: string,
+  opts?: { undelivered?: boolean },
 ): Promise<void> {
   const notify = deps.notifyFailure;
-  if (!notify || !shouldNotifyMissingReply(work)) return;
+  if (!shouldNotifyMissingReply(work)) return;
   const key = failureNoteKey(work, dispatchedAt);
   if (notedFailureKeys.has(key)) {
     relayLog(`dispatch failure note skipped (already sent) key=${key}`);
     return;
   }
   notedFailureKeys.add(key);
+  // Before the note: a failing award must leave the note untouched, and a
+  // failing note must not swallow the marker. Both share this once-per-wake
+  // gate, so one wake still makes one ❌ attempt; the marker does not share the
+  // note sink's availability, so a relay with no note configured still reports
+  // the wake it could not deliver.
+  if (opts?.undelivered) await castFailureMarker(work, deps);
+  if (!notify) return;
   try {
     await notify({
       projectId: work.projectId,
@@ -822,6 +854,33 @@ async function notifyDispatchFailure(
     const message = errorMessage(error);
     console.error(
       `relay: dispatch failure note failed role=${work.role} mr=!${work.mrIid}: ${message}`,
+    );
+  }
+}
+
+/**
+ * Cast ❌ on a wake the relay could not deliver. Bounded and swallowing by
+ * design (`castWakeMarker` owns both), so a GitLab outage cannot change what
+ * the dispatch reports or whether the note lands. The caster logs through the
+ * relay's own log, so the decision lands in the same stream as every other
+ * `relay:` line (and the dashboard's tee) instead of on bare stdout.
+ */
+async function castFailureMarker(
+  work: AgentWork,
+  deps: DispatchDeps,
+): Promise<void> {
+  const cast = deps.castMarker ??
+    ((plan: WakeMarkerPlan) => castWakeMarker(plan, { log: relayLog }));
+  const plan = failureMarkerPlan({ work });
+  try {
+    await cast(plan);
+  } catch (error) {
+    relayLog(
+      wakeMarkerLine(
+        plan,
+        "failed",
+        ` error=${redactToken(errorMessage(error), plan.token)}`,
+      ),
     );
   }
 }
@@ -1174,7 +1233,17 @@ async function recoverIfCreateFails(
       relayLog(
         `create recover timeout name=${name} id=${session.id} still=creating`,
       );
-      await notifyDispatchFailure(work, deps, "Flue service ready timeout");
+      // ❌ belongs here: the session never came up, so no run could cast 👀.
+      // Today only the conversation roles take the create path and their
+      // predicate refuses the note (and this marker with it) first, so the
+      // flag is the invariant written down for whoever needs it next.
+      await notifyDispatchFailure(
+        work,
+        deps,
+        "Flue service ready timeout",
+        undefined,
+        { undelivered: true },
+      );
       return;
     }
     await sleep(intervalMs);
@@ -1210,7 +1279,9 @@ async function recoverIfCreateFails(
     await createRoleSession(work, prompt, deps);
   } catch (error) {
     const message = errorMessage(error);
-    await notifyDispatchFailure(work, deps, message);
+    await notifyDispatchFailure(work, deps, message, undefined, {
+      undelivered: true,
+    });
     throw error;
   }
 }
@@ -1687,7 +1758,9 @@ async function dispatchWork(
     return triggered;
   } catch (error) {
     const message = errorMessage(error);
-    await notifyDispatchFailure(work, deps, message, dispatchedAt);
+    await notifyDispatchFailure(work, deps, message, dispatchedAt, {
+      undelivered: true,
+    });
     throw error;
   }
 }
