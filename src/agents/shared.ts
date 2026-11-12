@@ -237,6 +237,22 @@ async function castTurnMarker(
 }
 
 /**
+ * A string fact from the creation seed, else the environment, else "".
+ *
+ * The seed wins because the runtime records what the trigger carried; the
+ * environment is the fallback for a render where the seed is absent or holds
+ * another type. One rule, four facts.
+ */
+function initialString(
+  initial: Record<string, unknown> | undefined,
+  key: string,
+  fallback: string | undefined,
+): string {
+  const fromSeed = initial?.[key];
+  return typeof fromSeed === "string" && fromSeed ? fromSeed : fallback ?? "";
+}
+
+/**
  * Mount model, sandbox (project checkout), skills shared by every role, and
  * durable session state. Conversation identity comes from `flue run --id`
  * (stable per GitLab MR global id + role — history kept across CI runs).
@@ -253,24 +269,32 @@ export function mountAgentBase(role: KitRole, options?: {
 
   const initial = useInitialData<Record<string, unknown> | undefined>();
   const projectRoot = process.env.CI_PROJECT_DIR || process.cwd();
-  const projectId = typeof initial?.projectId === "string" && initial.projectId
-    ? initial.projectId
-    : process.env.CI_PROJECT_ID || "";
+  const projectId = initialString(
+    initial,
+    "projectId",
+    process.env.CI_PROJECT_ID,
+  );
   const mrIid = typeof initial?.mrIid === "number"
     ? initial.mrIid
     : Number(process.env.CI_MERGE_REQUEST_IID || "0");
-  const commitSha = typeof initial?.commitSha === "string" && initial.commitSha
-    ? initial.commitSha
-    : process.env.KIT_COMMIT_SHA || "";
+  const commitSha = initialString(
+    initial,
+    "commitSha",
+    process.env.KIT_COMMIT_SHA,
+  );
   // The layer's `contextEnv` resolves before the trigger context arrives, so
   // these two are empty in `process.env` while the session context carries
   // them (see `timelineEnv`).
-  const projectPath = typeof initial?.projectPath === "string" && initial.projectPath
-    ? initial.projectPath
-    : process.env.CI_PROJECT_PATH || "";
-  const namespace = typeof initial?.namespace === "string" && initial.namespace
-    ? initial.namespace
-    : process.env.CI_PROJECT_NAMESPACE || "";
+  const projectPath = initialString(
+    initial,
+    "projectPath",
+    process.env.CI_PROJECT_PATH,
+  );
+  const namespace = initialString(
+    initial,
+    "namespace",
+    process.env.CI_PROJECT_NAMESPACE,
+  );
   useSandbox(
     local({
       // Prefer the child checkout when agency sources are copied elsewhere.

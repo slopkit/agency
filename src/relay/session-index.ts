@@ -9,6 +9,7 @@
  * merge; this module renders the line and bounds the read-modify-write.
  */
 import { mergeSessionLine } from "../tools/core/description.ts";
+import { TIMED_OUT, raceTimeout } from "../util/timeout.ts";
 
 export type SessionIndexEntry = {
   role: string;
@@ -59,27 +60,6 @@ export type SessionIndexGitlab = {
 
 export type SessionIndexResult = { changed: boolean };
 
-async function bounded<T>(task: Promise<T>, ms: number): Promise<T> {
-  // The race may abandon the task; its later failure belongs to nobody, and an
-  // unobserved rejection would take the process down.
-  task.catch(() => {});
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      task,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`session index write exceeded ${ms}ms`)),
-          ms,
-        );
-        timer.unref?.();
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 /**
  * Read the MR, merge this session's line into the index, write it back only if
  * that changed something.
@@ -94,13 +74,18 @@ export async function recordSessionOnMr(opts: {
   timeoutMs?: number;
 }): Promise<SessionIndexResult> {
   const { gitlab, mrIid, entry } = opts;
-  const task = (async (): Promise<SessionIndexResult> => {
+  const task = async (): Promise<SessionIndexResult> => {
     const mr = await gitlab.getMergeRequest(mrIid);
     const current = mr.description ?? "";
     const next = mergeSessionLine(current, renderSessionLine(entry));
     if (next === current) return { changed: false };
     await gitlab.updateMergeRequest(mrIid, { description: next });
     return { changed: true };
-  })();
-  return await bounded(task, opts.timeoutMs ?? SESSION_INDEX_TIMEOUT_MS);
+  };
+  const ms = opts.timeoutMs ?? SESSION_INDEX_TIMEOUT_MS;
+  const result = await raceTimeout(task, ms);
+  if (result === TIMED_OUT) {
+    throw new Error(`session index write exceeded ${ms}ms`);
+  }
+  return result;
 }
