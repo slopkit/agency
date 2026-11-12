@@ -77,8 +77,14 @@ archives a layer as a self-contained flake; a test fails if the two copies drift
 behaviour, risks, dependencies, acceptance criteria, and proof — never what changes in each file. A
 description carries a planning block (outcome, plan link, problem, what changes, acceptance) and an
 execution block (what was built, proof), written with `mr_update_description`, which replaces only
-its own block. A session with no MR in context, such as a scheduled steward run, passes the
-`mrIid` that `mr_open_draft` returned, and may write only an MR its own identity opened.
+its own block. A third block is the relay's session index: one line per session that worked the MR —
+role, session name, and a link to `RIG_RUNTIME_URL/sessions/<name>` — keyed by session name so a
+session dispatched again updates its line instead of adding one. No agent writes it, so a plan
+write, an execution write, a docs MR's whole-body write, and a plan-file push all leave it alone,
+and a session the runtime wiped on merge stays in it as a record. Without `RIG_RUNTIME_URL` the line
+names the role and the session and carries no link. A session with no MR in context, such as a
+scheduled steward run, passes the `mrIid` that `mr_open_draft` returned, and may write only an MR
+its own identity opened.
 
 ## The operator session
 

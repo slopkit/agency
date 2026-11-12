@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- A merge request that agents worked lists them in its description. Every
+  dispatch that resolves an MR session merges one line into a
+  `<!-- kit:sessions -->` block: the role, the session name, and a link to that
+  session's runtime page. A session dispatched again updates its line instead of
+  adding one, a session wiped on merge stays as a record of who worked the MR,
+  and a plan write, an execution write, a documenter run, or a plan-file push
+  leaves the block alone. Without `RIG_RUNTIME_URL` the line names the role and
+  the session and carries no link.
 - `mr_ask_human` lets an agent ask a person: it applies `human::question` and
   posts the question on the MR. Your reply, or removing the label, clears it and
   wakes the agent, and the console inbox lists an open question as needing you.
