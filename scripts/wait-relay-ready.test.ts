@@ -1,0 +1,392 @@
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SCRIPT = join(ROOT, "scripts", "wait-relay-ready.sh");
+
+const WANT = "1111111111111111111111111111111111111111";
+const SERVED = "2222222222222222222222222222222222222222";
+const OTHER = "3333333333333333333333333333333333333333";
+
+/** Stands in for curl: records each call, then answers from the fixture dir. */
+const STUB = `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$*" >> "$STUB_DIR/requests.log"
+url="\${!#}"
+case "$url" in
+  */health)
+    if [ -f "$STUB_DIR/health-body" ]; then
+      cat "$STUB_DIR/health-body"
+      exit 0
+    fi
+    exit 22
+    ;;
+  */repository/merge_base*)
+    if [ -f "$STUB_DIR/forge-exit" ]; then
+      exit "$(cat "$STUB_DIR/forge-exit")"
+    fi
+    printf '%s\\n' "$(cat "$STUB_DIR/forge-body" 2>/dev/null || echo '{}')"
+    printf '%s' "$(cat "$STUB_DIR/forge-status" 2>/dev/null || echo 200)"
+    exit 0
+    ;;
+esac
+printf 'stub curl: unexpected url %s\\n' "$url" >&2
+exit 1
+`;
+
+/** Records the retry spacing the loop asks for, so tests can lock it. */
+const SLEEP_STUB = `#!/usr/bin/env bash
+printf 'SLEEP %s\\n' "$*" >> "$STUB_DIR/sleeps.log"
+`;
+
+/**
+ * What the gate already holds in the integration job: the expected revision,
+ * the project, the API base, and the group token.
+ */
+const CI_ENV: Record<string, string> = {
+  RELAY_BASE: "https://relay.test",
+  RELAY_EXPECT_SHA: WANT,
+  RELAY_READY_ATTEMPTS: "1",
+  RELAY_READY_SLEEP_S: "0",
+  CI_API_V4_URL: "https://forge.test/api/v4",
+  CI_PROJECT_ID: "102",
+  GITLAB_TOKEN: "token",
+};
+
+type Fixture = ReturnType<typeof fixture>;
+
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "relay-gate-"));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "curl"), STUB);
+  chmodSync(join(bin, "curl"), 0o755);
+  writeFileSync(join(bin, "sleep"), SLEEP_STUB);
+  chmodSync(join(bin, "sleep"), 0o755);
+
+  function env(overrides: Record<string, string | undefined> = {}) {
+    const merged: Record<string, string> = {
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      HOME: dir,
+      STUB_DIR: dir,
+      ...CI_ENV,
+    };
+    for (const [key, value] of Object.entries(overrides)) {
+      if (value === undefined) delete merged[key];
+      else merged[key] = value;
+    }
+    return merged;
+  }
+
+  function requests(): string[] {
+    let log = "";
+    try {
+      log = readFileSync(join(dir, "requests.log"), "utf8");
+    } catch {
+      return [];
+    }
+    return log.split("\n").filter((line) => line.trim() !== "");
+  }
+
+  return {
+    dir,
+    requests,
+    healthRequests: () => requests().filter((r) => r.includes("/health")),
+    sleeps: () => {
+      try {
+        return readFileSync(join(dir, "sleeps.log"), "utf8").trim().split("\n")
+          .filter(Boolean);
+      } catch {
+        return [];
+      }
+    },
+    forgeRequests: () => requests().filter((r) => r.includes("/repository/merge_base")),
+    setHealth(body: string | null) {
+      if (body === null) {
+        rmSync(join(dir, "health-body"), { force: true });
+        return;
+      }
+      writeFileSync(join(dir, "health-body"), body);
+    },
+    /** The merge-base answer: an HTTP status and the `id` it names. */
+    setForge(status: number, id?: string) {
+      rmSync(join(dir, "forge-exit"), { force: true });
+      writeFileSync(join(dir, "forge-status"), String(status));
+      const named = id === undefined ? "" : `"id":"${id}",`;
+      writeFileSync(join(dir, "forge-body"), `{${named}"message":"stub"}`);
+    },
+    /** The curl exit code for the forge read (28 = timeout, 7 = unreachable). */
+    setForgeExit(code: number) {
+      writeFileSync(join(dir, "forge-exit"), String(code));
+    },
+    /** Runs the gate the way CI does: executed, not sourced. */
+    run(overrides: Record<string, string | undefined> = {}) {
+      const res = spawnSync("bash", [SCRIPT], { env: env(overrides), encoding: "utf8" });
+      return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+    },
+    /** Sourcing defines the decision and runs no loop and no request. */
+    source(
+      expression: string,
+      options: { env?: Record<string, string | undefined>; args?: string[] } = {},
+    ) {
+      const res = spawnSync(
+        "bash",
+        ["-c", `source "$1"; ${expression}`, "sourced", SCRIPT, ...(options.args ?? [])],
+        { env: env(options.env), encoding: "utf8" },
+      );
+      return { status: res.status, stdout: res.stdout.trim(), stderr: res.stderr };
+    },
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+function withFixture<T>(fn: (fx: Fixture) => T): T {
+  const fx = fixture();
+  try {
+    return fn(fx);
+  } finally {
+    fx.cleanup();
+  }
+}
+
+function lines(text: string): string[] {
+  return text.split("\n").filter((line) => line.trim() !== "");
+}
+
+describe("wait-relay-ready: readiness", () => {
+  it("passes on the first attempt with today's line when the relay reports the expected commit", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${WANT}`);
+      fx.setForge(200, WANT);
+      const run = fx.run();
+      expect(run.status).toBe(0);
+      expect(lines(run.stdout).at(-1)).toBe(`relay ready: ok ${WANT}`);
+      expect(fx.healthRequests()).toHaveLength(1);
+      // An equal answer is decided without leaving the machine.
+      expect(fx.forgeRequests()).toHaveLength(0);
+    });
+  });
+
+  it("passes when the forge proves the served revision descends from the expected one", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${SERVED}`);
+      fx.setForge(200, WANT);
+      const run = fx.run();
+      expect(run.status).toBe(0);
+      const last = lines(run.stdout).at(-1) ?? "";
+      expect(last).toContain(`relay ready: ok ${SERVED}`);
+      expect(last).toContain("newer main commit");
+      expect(last).toContain(`forge merge base ${WANT}`);
+      expect(last).toContain(WANT);
+      // The end of the wait reports ahead; it never calls the relay unready.
+      expect(run.stderr).not.toContain("not ready");
+      expect(fx.healthRequests()).toHaveLength(1);
+    });
+  });
+
+  it("names the project and both revisions on the merge-base route, bounded in time", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${SERVED}`);
+      fx.setForge(200, WANT);
+      fx.run();
+      const calls = fx.forgeRequests();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toContain(
+        `/projects/102/repository/merge_base?refs[]=${WANT}&refs[]=${SERVED}`,
+      );
+      expect(calls[0]).toContain("--max-time");
+    });
+  });
+
+  it("keeps waiting the whole budget for an older, unrelated, or other-branch revision", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${OTHER}`);
+      fx.setForge(200, "4444444444444444444444444444444444444444");
+      const run = fx.run({ RELAY_READY_ATTEMPTS: "2", RELAY_READY_SLEEP_S: undefined });
+      expect(run.status).toBe(1);
+      expect(lines(run.stdout).filter((l) => l.includes("wrong revision"))).toHaveLength(2);
+      // Two attempts, plus the not-ready tail's health dump (unchanged), and
+      // the default 6s spacing after each attempt as before.
+      expect(fx.healthRequests()).toHaveLength(3);
+      expect(fx.forgeRequests()).toHaveLength(2);
+      expect(fx.sleeps()).toEqual(["SLEEP 6", "SLEEP 6"]);
+      expect(run.stderr).toContain(
+        `ERROR: relay not ready at https://relay.test (expected commit ${WANT})`,
+      );
+      // A wait that is merely behind makes no claim about `main`.
+      expect(run.stdout).not.toContain("newer main commit");
+    });
+  });
+
+  it("keeps waiting and names a rate-limited forge answer", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${SERVED}`);
+      fx.setForge(429);
+      const run = fx.run({ RELAY_READY_ATTEMPTS: "2" });
+      expect(run.status).toBe(1);
+      const attempts = lines(run.stdout).filter((l) => l.includes("unverifiable"));
+      expect(attempts).toHaveLength(2);
+      expect(attempts[0]).toContain("429");
+      expect(fx.forgeRequests()).toHaveLength(2);
+      expect(run.stderr).toContain("ERROR: relay not ready");
+    });
+  });
+
+  it("keeps waiting and names a refused forge answer", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${SERVED}`);
+      fx.setForge(403);
+      const run = fx.run();
+      expect(run.status).toBe(1);
+      expect(lines(run.stdout).at(-1)).toContain("403");
+      expect(run.stderr).toContain("ERROR: relay not ready");
+    });
+  });
+
+  it("keeps waiting and names a timed-out forge read", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${SERVED}`);
+      fx.setForgeExit(28);
+      const run = fx.run();
+      expect(run.status).toBe(1);
+      expect(lines(run.stdout).at(-1)).toContain("timed out");
+      expect(run.stderr).toContain("ERROR: relay not ready");
+    });
+  });
+
+  it("keeps waiting and names an unreachable forge", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${SERVED}`);
+      fx.setForgeExit(7);
+      const run = fx.run();
+      expect(run.status).toBe(1);
+      expect(lines(run.stdout).at(-1)).toContain("unreachable");
+    });
+  });
+
+  it("waits on a relay that answers nothing, without asking the forge", () => {
+    withFixture((fx) => {
+      fx.setHealth(null);
+      const run = fx.run({ RELAY_READY_ATTEMPTS: "2" });
+      expect(run.status).toBe(1);
+      expect(lines(run.stdout).filter((l) => l.includes("waiting for relay…")))
+        .toHaveLength(2);
+      expect(fx.forgeRequests()).toHaveLength(0);
+    });
+  });
+
+  it("says once that ancestry cannot be checked, and behaves as the gate always has", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${SERVED}`);
+      fx.setForge(200, WANT);
+      const run = fx.run({ GITLAB_TOKEN: undefined, RELAY_READY_ATTEMPTS: "2" });
+      expect(run.status).toBe(1);
+      const out = lines(run.stdout);
+      expect(out.filter((l) => l.includes("ancestry cannot be checked"))).toHaveLength(1);
+      expect(out.filter((l) => l.includes("wrong revision"))).toHaveLength(2);
+      expect(fx.forgeRequests()).toHaveLength(0);
+    });
+  });
+});
+
+describe("wait-relay-ready: strict equality", () => {
+  it("does not pass a descendant revision when exact equality is demanded", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${SERVED}`);
+      fx.setForge(200, WANT);
+      const run = fx.run({ RELAY_STRICT_SHA: "1" });
+      expect(run.status).toBe(1);
+      expect(fx.forgeRequests()).toHaveLength(0);
+      expect(run.stderr).toContain(
+        `ERROR: relay not ready at https://relay.test (expected commit ${WANT})`,
+      );
+      expect(run.stdout).not.toContain("newer main commit");
+    });
+  });
+
+  it("still passes equality when exact equality is demanded", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${WANT}`);
+      const run = fx.run({ RELAY_STRICT_SHA: "1" });
+      expect(run.status).toBe(0);
+      expect(lines(run.stdout).at(-1)).toBe(`relay ready: ok ${WANT}`);
+      expect(fx.forgeRequests()).toHaveLength(0);
+    });
+  });
+});
+
+describe("wait-relay-ready: the decision without a relay", () => {
+  const decide = (body: string, env: Record<string, string | undefined> = {}) =>
+    withFixture((fx) => fx.source('relay_freshness "$2"', { env, args: [body] }));
+
+  it("sourcing makes no request and prints nothing of its own", () => {
+    withFixture((fx) => {
+      const out = fx.source("echo sourced");
+      expect(out.status).toBe(0);
+      expect(out.stdout).toBe("sourced");
+      expect(fx.requests()).toEqual([]);
+    });
+  });
+
+  it("decides equality, ancestry, and another revision", () => {
+    withFixture((fx) => {
+      expect(fx.source('relay_freshness "$2"', { args: [`ok ${WANT}`] }).stdout)
+        .toBe("fresh equal");
+      expect(fx.requests()).toEqual([]);
+
+      fx.setForge(200, WANT);
+      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
+        .toBe(`fresh ahead ${WANT}`);
+
+      fx.setForge(200, OTHER);
+      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
+        .toBe("not-fresh different");
+    });
+  });
+
+  it("calls a forge that cannot answer no answer, never a pass", () => {
+    withFixture((fx) => {
+      fx.setForge(429);
+      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
+        .toBe("no-answer forge-http-429");
+      expect(fx.source('relay_freshness "$2"', { args: [""] }).stdout)
+        .toBe("no-answer relay");
+    });
+
+    const strict = decide(`ok ${SERVED}`, { RELAY_STRICT_SHA: "1" });
+    expect(strict.stdout).toBe("not-fresh strict");
+    const offline = decide(`ok ${SERVED}`, { GITLAB_TOKEN: undefined });
+    expect(offline.stdout).toBe("no-answer forge-not-configured");
+  });
+
+  it("does not pass an answer that names no merge base", () => {
+    withFixture((fx) => {
+      fx.setForge(200);
+      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
+        .toBe("no-answer forge-no-id");
+
+      fx.setForgeExit(28);
+      expect(fx.source('relay_freshness "$2"', { args: [`ok ${SERVED}`] }).stdout)
+        .toBe("no-answer forge-timeout");
+    });
+  });
+
+  it("treats an answer that is not a commit id as not fresh, without a request", () => {
+    withFixture((fx) => {
+      const out = fx.source('relay_freshness "$2"', { args: ["ok not-a-sha"] });
+      expect(out.stdout).toBe("not-fresh not-a-revision");
+      expect(fx.forgeRequests()).toEqual([]);
+    });
+  });
+});
