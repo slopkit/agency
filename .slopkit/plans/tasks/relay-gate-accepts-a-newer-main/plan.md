@@ -5,6 +5,7 @@ kind: task
 spec: guardian-relay-gate-fast-forward
 source_mr_iid: 194
 split_from_mr_iid: 194
+mr_iid: 195
 ---
 **Outcome:** `scripts/wait-relay-ready.sh` reports ready when the live relay serves the expected commit *or a descendant of it*, and an exhausted wait against a descendant prints "the relay is serving a newer main commit" instead of "relay not ready".
 **Spec:** `.slopkit/specs/guardian-relay-gate-fast-forward/SPEC.md` (MR !194, merged). Delivery shape: tiny, single task — one readiness rule in one gate and its tail line.
