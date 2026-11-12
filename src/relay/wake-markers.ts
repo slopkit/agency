@@ -14,11 +14,13 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { identityForRole } from "../agents/identities.ts";
+import { errorMessage } from "../errors.ts";
 import {
   createGitLabClient,
   type GitLabAward,
 } from "../gitlab/client.ts";
 import { gitlabApiUrl } from "../gitlab/env.ts";
+import { TIMED_OUT, raceTimeout } from "../util/timeout.ts";
 import type { AgentWork } from "./types.ts";
 import { WAKE_EXPECTS_REPLY_KEY, wakeExpectsReply } from "./wake-delivery.ts";
 
@@ -260,27 +262,6 @@ export type CastWakeMarkerOptions = {
 /** A slow GitLab must cost the run no more than this. */
 export const WAKE_MARKER_TIMEOUT_MS = 4_000;
 
-const TIMED_OUT = Symbol("wake-marker-timeout");
-
-/**
- * Run `task`, giving up after `ms`. The losing promise keeps its own handlers,
- * so a late settlement resolves nothing and raises nothing.
- */
-async function bounded<T>(
-  task: () => Promise<T>,
-  ms: number,
-): Promise<T | typeof TIMED_OUT> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
-    timer = setTimeout(() => resolve(TIMED_OUT), ms);
-  });
-  try {
-    return await Promise.race([task(), timeout]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 /**
  * Strip a credential from an error string before it becomes a log line: the
  * token whole, its first eight characters on their own, and the value of any
@@ -363,7 +344,7 @@ export async function castWakeMarker(
   });
 
   try {
-    const outcome = await bounded(async () => {
+    const outcome = await raceTimeout(async () => {
       const awards = await client.listAwardEmoji({
         mrIid: plan.mrIid,
         ...(noteId != null ? { noteId } : {}),
@@ -401,7 +382,7 @@ export async function castWakeMarker(
     );
     return outcome.outcome;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     say("failed", ` error=${redactToken(message, plan.token)}`);
     return "failed";
   }

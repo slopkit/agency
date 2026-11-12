@@ -278,6 +278,7 @@ describe("announcement rule", () => {
     }
   });
 });
+
 async function withEnv<T>(
   vars: Record<string, string | undefined>,
   fn: () => Promise<T>,
