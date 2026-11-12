@@ -5,6 +5,7 @@ import { MAX_REVIEW_TEST_ROUNDS } from "../gitlab/mr-history.ts";
 import type { KitRole } from "../roles.ts";
 
 export type ToolName =
+  | "mr.announce"
   | "mr.comment"
   | "mr.setStatus"
   | "mr.openDraft"

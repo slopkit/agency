@@ -17,6 +17,7 @@ import { peekMemoryDigest } from "../memory/peek.ts";
 import { recordRunTimeline, timelineEnv } from "../memory/run-timeline.ts";
 import unslop from "../skills/unslop/SKILL.md";
 import { createToolsForRole } from "../tools/create-tools.ts";
+import { createStartNoteLatch } from "../tools/core/announce.ts";
 import { toolContextFromEnv } from "../tools/context.ts";
 import type { KitRole } from "../roles.ts";
 
@@ -130,6 +131,12 @@ const MERGE_GATE_RULE =
 const ASK_HUMAN_RULE =
   "- Human interaction is for questions only. When a decision, a missing credential, or an ambiguity stops you, call `mr_ask_human` with the question: it applies `human::question` and posts the question on the MR. A human reply clears the label and wakes you. An open question blocks `mr_merge`, so never merge over one.";
 
+const ANNOUNCE_RULE =
+  "- Say what you are starting, once: when this wake will change something — a file, a branch, an MR, a merge — call `mr_announce` with one short sentence naming that work, before the read that takes minutes. When the wake asks nothing of this role — the state it would change is already set, another role owns the lane, the answer changes nothing — post no note. One per wake: a second `mr_announce` in the same turn answers `already_announced` and posts nothing.";
+
+const STEWARD_ANNOUNCE_RULE =
+  "- Say what you are starting, once: when this wake will change something — an MR, a plan, a file — reply with one short `glab mr note` naming that work, before the read that takes minutes. When the wake asks nothing of this role, reply with nothing. One per wake.";
+
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
 - Shell commands already run in the project checkout (\`CI_PROJECT_DIR\`); do not \`cd\` into it first.
@@ -138,6 +145,7 @@ ${GLAB_MUTATION_RULE}
 - To put file changes on the **current MR** branch, call \`git_push_branch\` with \`commitMessage\` + \`paths\` and omit \`branch\` — the tool resolves that MR's source branch (checkout is often detached HEAD). After \`mr_open_draft\`, pass \`branch\` (the new docs/plan branch). Document mode checks out the default branch, not a docs branch.
 ${MERGE_GATE_RULE}
 ${ASK_HUMAN_RULE}
+${ANNOUNCE_RULE}
 - Do not spend turns debating whether push is allowed.
 - Talk to the human with \`mr_comment\` for summaries, and \`mr_ask_human\` when you need an answer. Do not stay silent when you are blocked.
 - Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
@@ -156,7 +164,9 @@ ${ASK_HUMAN_RULE}
  */
 export function sharedInstructionsForRole(role?: KitRole): string {
   if (role === "steward") {
-    return SHARED_INSTRUCTIONS.replace(GLAB_MUTATION_RULE, STEWARD_GLAB_RULE);
+    return SHARED_INSTRUCTIONS
+      .replace(GLAB_MUTATION_RULE, STEWARD_GLAB_RULE)
+      .replace(ANNOUNCE_RULE, STEWARD_ANNOUNCE_RULE);
   }
   if (role === "janitor") {
     return SHARED_INSTRUCTIONS.replace(
@@ -232,9 +242,16 @@ export function mountAgentBase(role: KitRole, options?: { model?: string }) {
     "bootstrapped",
     false,
   );
+  // "This turn already announced its work." Cleared at every wake, so the
+  // latch is per turn and a second wake on the same session announces again.
+  const [startNotePosted, setStartNotePosted] = usePersistentState(
+    "startNotePosted",
+    false,
+  );
 
   useAgentStart(() => {
     setRound((previous) => previous + 1);
+    setStartNotePosted(false);
     if (!bootstrapped) {
       setNotes((previous) => [
         ...previous,
@@ -256,7 +273,20 @@ export function mountAgentBase(role: KitRole, options?: { model?: string }) {
     });
   });
 
-  return { initial, projectId, mrIid, commitSha, round, notes, setNotes, role };
+  return {
+    initial,
+    projectId,
+    mrIid,
+    commitSha,
+    round,
+    notes,
+    setNotes,
+    role,
+    // Rides the render, so two announce calls in one model response still
+    // post one note; the persisted flag reaches the renders after this one.
+    startNoteLatch: createStartNoteLatch(startNotePosted, () =>
+      setStartNotePosted(true)),
+  };
 }
 
 /**
@@ -270,7 +300,9 @@ export function mountAgentRuntime(role: AgentRole, options?: { model?: string })
     mrIid: base.mrIid,
     ...(base.commitSha ? { commitSha: base.commitSha } : {}),
   });
-  for (const tool of createToolsForRole(role, ctx)) {
+  for (const tool of createToolsForRole(role, ctx, {
+    startNoteLatch: base.startNoteLatch,
+  })) {
     useTool(tool);
   }
   return base;

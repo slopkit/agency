@@ -1,5 +1,8 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
+import { ALL_AGENT_ROLES } from "../gitlab/labels.ts";
 import {
   agentInstructions,
   guardianInitialDataSchema,
@@ -173,5 +176,51 @@ describe("agentInstructions glab policy", () => {
     expect(text).toContain("call `mr_ask_human`");
     expect(text).toContain("human::question");
     expect(text).not.toContain("human::approved");
+  });
+});
+
+describe("announcement rule", () => {
+  const ANCHOR = "Say what you are starting, once:";
+  const ROLES = [...ALL_AGENT_ROLES, "steward"] as const;
+
+  function occurrences(text: string, needle: string): number {
+    return text.split(needle).length - 1;
+  }
+
+  it("is stated once in the shared block every role inherits", () => {
+    for (const role of ROLES) {
+      const text = agentInstructions("blurb", { round: 1, notes: [], role });
+      expect(occurrences(text, ANCHOR), role).toBe(1);
+      expect(text).toContain("when this wake will change something");
+      expect(text).toContain("When the wake asks nothing of this role");
+      expect(text).toMatch(/One per wake[.:]/);
+    }
+  });
+
+  it("names the mounted tool for the MR roles and glab for the steward", () => {
+    const developer = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "developer",
+    });
+    expect(developer).toContain("call `mr_announce`");
+    const steward = agentInstructions("blurb", {
+      round: 1,
+      notes: [],
+      role: "steward",
+    });
+    expect(steward).toContain("`glab mr note`");
+    expect(steward).not.toContain("`mr_announce`");
+  });
+
+  it("is not restated by any role blurb", () => {
+    const dir = "src/agents";
+    for (const file of readdirSync(dir)) {
+      if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
+      if (file === "shared.ts") continue;
+      const source = readFileSync(join(dir, file), "utf8");
+      expect(source, file).not.toContain(ANCHOR);
+      expect(source, file).not.toContain("mr_announce");
+    }
   });
 });

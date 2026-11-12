@@ -4,6 +4,7 @@ import { STATUS } from "../gitlab/labels.ts";
 import { isToolAllowed, toolsAllowedForRole } from "./acl.ts";
 import { createSetStatusTool, setStatusToolDescription } from "./set-status.ts";
 import { createToolsForRole } from "./create-tools.ts";
+import { createStartNoteLatch } from "./core/announce.ts";
 import { InvalidTransitionError, type ToolContext } from "./types.ts";
 
 const stepStub: ToolStep = {
@@ -237,5 +238,28 @@ describe("createSetStatusTool", () => {
     expect(names).toContain("mr_set_status");
     expect(names).toContain("mr_merge");
     expect(names.some((n) => n.includes("undraft"))).toBe(false);
+  });
+});
+
+describe("mr.announce", () => {
+  it("is held by every role that posts comments and by neither lane that does not", () => {
+    for (const role of ["scaffolder", "planner", "developer", "reviewer", "tester", "documenter", "guardian", "janitor"] as const) {
+      expect(isToolAllowed(role, "mr.announce"), role).toBe(true);
+    }
+    // The steward replies through `glab` and the operator never inherits the
+    // shared instruction block, so neither carries the start note.
+    expect(isToolAllowed("steward", "mr.announce")).toBe(false);
+    expect(isToolAllowed("operator", "mr.announce")).toBe(false);
+  });
+
+  it("mounts only with a turn latch", () => {
+    const withLatch = createToolsForRole("developer", mockCtx(), {
+      startNoteLatch: createStartNoteLatch(false, () => {}),
+    }).map((t) => (t as { name: string }).name);
+    expect(withLatch).toContain("mr_announce");
+
+    const unwired = createToolsForRole("developer", mockCtx())
+      .map((t) => (t as { name: string }).name);
+    expect(unwired).not.toContain("mr_announce");
   });
 });

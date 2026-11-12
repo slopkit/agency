@@ -7,6 +7,9 @@
 export const MR_COMMENT_DESCRIPTION =
   "Post a comment on the current merge request so the human can read and reply. On a direct default-branch push (no source MR), this posts a commit comment instead. Use this to summarize progress and talk to the user; when you need an answer before you can continue, use `mr_ask_human` instead.";
 
+export const ANNOUNCE_DESCRIPTION =
+  "Say what this wake is starting: one short sentence naming the work you are about to change, posted before the read that takes minutes. Call it only when the wake asks for a change that will land — a file, a branch, an MR, a merge; post nothing when it asks nothing of this role. One call per turn: a second call answers `already_announced` and posts nothing.";
+
 export const SPLIT_TO_PLANS_DESCRIPTION =
   "Write milestone/epic/task plan files under `.slopkit/plans/`. Mode=split (merged kit::spec): epics (+ optional milestone files) or one tiny task — never epic+tasks together. Mode=epic-split (merged kit::epic): task items only under that epic. Prefer fewer items; never emit verify-already-done work or per-file fan-out. Writes `.kit-split-mr-{iid}` or `.kit-split-epic-mr-{iid}` marker. Does not open MRs — use mr_open_draft for that.";
 

@@ -6,6 +6,7 @@ import {
   parseMrStatus,
 } from "../gitlab/labels.ts";
 import { withRetry } from "../gitlab/retry.ts";
+import { isStartNote } from "../gitlab/start-note.ts";
 
 /**
  * Preflight for agent runs — skip re-entry loops and build MR context
@@ -145,7 +146,16 @@ export function isAgentRelevantLabel(label: string): boolean {
   return isStatusLabel(label) || isKitLabel(label) || isHumanLabel(label);
 }
 
-/** Latest non-system note from this role's kit-* identity. */
+/**
+ * Latest non-system note from this role's kit-* identity that is not a start
+ * note.
+ *
+ * This is the skip rule's anchor, and it has to be the newest *real* note: a
+ * run that announced and then died leaves a start note behind, and anchoring on
+ * it would put the anchor after the human request that run was serving — so the
+ * retry a person is waiting for would be skipped. The announcement path writes
+ * the marker, never the model, so this cannot be forgotten.
+ */
 export function lastSuccessfulAgentNote(
   notes: MrNote[],
   role: string,
@@ -154,6 +164,7 @@ export function lastSuccessfulAgentNote(
   const hits = notes.filter((n) =>
     !n.system &&
     (n.body || "").trim() &&
+    !isStartNote(n.body) &&
     (n.author || "").toLowerCase() === author &&
     n.createdAt
   );
@@ -328,8 +339,11 @@ export function buildAgentMessage(args: {
     }
   }
 
+  // A start note is the run talking about itself, not a request to anyone. It
+  // is left out of every later prompt's notes; the report that closes the same
+  // run still appears.
   const userNotes = args.notes
-    .filter((n) => !n.system && (n.body || "").trim())
+    .filter((n) => !n.system && (n.body || "").trim() && !isStartNote(n.body))
     .slice(0, MR_NOTES_PROMPT_MAX);
   if (userNotes.length) {
     lines.push("", "### Recent MR notes");

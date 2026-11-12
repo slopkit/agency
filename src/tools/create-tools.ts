@@ -2,6 +2,8 @@ import type { AgentRole } from "../gitlab/labels.ts";
 import { isAgentRole, type KitRole } from "../roles.ts";
 import { createMemoryTools } from "../memory/tools.ts";
 import { isToolAllowed } from "./acl.ts";
+import { createAnnounceTool } from "./announce.ts";
+import type { StartNoteLatch } from "./core/announce.ts";
 import {
   createAskHumanTool,
   createCommentTool,
@@ -17,7 +19,21 @@ import { createSessionTranscriptsTool } from "./session-transcripts.ts";
 import { createWebSearchTool } from "./web-search.ts";
 import type { ToolContext } from "./types.ts";
 
-export function createToolsForRole(role: KitRole, ctx: ToolContext) {
+/** State a role's mount supplies that the tool context cannot. */
+export type ToolMountOptions = {
+  /**
+   * Per-turn announce latch. The start-note tool mounts only with one, because
+   * the latch is what keeps a wake to a single note; a role mounted without it
+   * (the operator, the steward) has no start-note tool to call.
+   */
+  startNoteLatch?: StartNoteLatch;
+};
+
+export function createToolsForRole(
+  role: KitRole,
+  ctx: ToolContext,
+  options?: ToolMountOptions,
+) {
   const tools = [];
   const bound = { ...ctx, role };
 
@@ -30,6 +46,12 @@ export function createToolsForRole(role: KitRole, ctx: ToolContext) {
   }
   if (isToolAllowed(role, "mr.comment")) {
     tools.push(createCommentTool(bound));
+  }
+  // Mounted only when the session has a turn latch: the latch is what keeps one
+  // wake to one start note, so a session without one has no start-note tool
+  // rather than a tool that announces on every call.
+  if (isToolAllowed(role, "mr.announce") && options?.startNoteLatch) {
+    tools.push(createAnnounceTool(bound, options.startNoteLatch));
   }
   if (isToolAllowed(role, "spec.splitToPlans") && isAgentRole(role)) {
     tools.push(createSplitToPlansTool(bound));
