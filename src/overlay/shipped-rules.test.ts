@@ -106,13 +106,15 @@ describe("parsePage (shipped)", () => {
     });
   });
 
-  it("reads the scoped issue url GitLab really serves", () => {
+  // Both forms classified as an issue before this MR and still do: the pattern
+  // is a substring match, so these are regressions, not a behaviour fix.
+  it("classifies the scoped issue url GitLab serves", () => {
     const ctx = classify("/dev-agency/app/-/issues/7");
     expect(ctx.kind, `${logicPath} classifies /-/issues/N`).toBe("issue");
     expect(ctx.iid, `${logicPath} reads the /-/issues/N iid`).toBe(7);
   });
 
-  it("still reads the bare issue url", () => {
+  it("classifies the bare issue url", () => {
     const ctx = classify("/dev-agency/app/issues/9");
     expect(ctx.kind, `${logicPath} classifies /issues/N`).toBe("issue");
     expect(ctx.iid, `${logicPath} reads the /issues/N iid`).toBe(9);

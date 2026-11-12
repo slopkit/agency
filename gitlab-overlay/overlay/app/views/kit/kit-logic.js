@@ -31,8 +31,9 @@
     if (mr) {
       return { kind: "merge_request", projectId: projectId, iid: Number(mr[1]) };
     }
-    var issue =
-      pathname.match(/\/-\/issues\/(\d+)/) || pathname.match(/\/issues\/(\d+)/);
+    // Matches both /issues/N and the scoped /-/issues/N GitLab serves: the
+    // pattern is a substring match, so the scoped form needs no alternative.
+    var issue = pathname.match(/\/issues\/(\d+)/);
     if (issue) {
       return { kind: "issue", projectId: projectId, iid: Number(issue[1]) };
     }
