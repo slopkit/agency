@@ -1829,10 +1829,6 @@ async function handleAgentWebhook(
     if (!attrs || !mr) return null;
     if (attrs.system === true) return null;
 
-    // Before the identity read, so a relay with no runtime answers 5xx without
-    // spending a GitLab request on a bot note.
-    if (!ctx.dispatchDeps) return missingRuntime();
-
     const noteBody = String(attrs.note ?? attrs.description ?? "").slice(
       0,
       4000,
@@ -1847,9 +1843,21 @@ async function handleAgentWebhook(
     // operator's credential is a bot's. The exception is decided by user id
     // (`isOperatorActor`), never by username, and only for a note that names a
     // role other than the operator itself.
+    //
+    // A bot note that names no role is dropped here, before the runtime check:
+    // it dispatches nothing, so a relay with no Rig owes it no error either.
+    // A bot note that *does* name a role is a possible operator request, so it
+    // reaches the runtime check first — on a relay with no Rig that costs one
+    // logged error instead of one `/user` read, which is the cheaper failure.
     const botActor = isBotUsername(user?.username);
     const operatorRequest = botActor &&
       mentions.some((role) => role !== "operator");
+    if (botActor && !operatorRequest) return null;
+
+    // Only a note that can dispatch reaches the runtime check and the identity
+    // read, in that order: no Rig means no `/user` call.
+    if (!ctx.dispatchDeps) return missingRuntime();
+
     const operator = operatorRequest
       ? await ctx.isOperatorActor(user)
       : false;

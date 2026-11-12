@@ -114,6 +114,9 @@ describe("createOperatorIdentity", () => {
     // `Number(true) === 1`, and user 1 is usually an admin.
     expect(await isOperator({ id: true as unknown as number })).toBe(false);
     expect(await isOperator({ id: 1.5 })).toBe(false);
+    // `Number("1e3")` is 1000; a string must be plain digits to count.
+    expect(await isOperator({ id: "1e3" })).toBe(false);
+    expect(await isOperator({ id: " 1 " })).toBe(false);
     // A numeric string is tolerated: some payload shapes stringify the id.
     expect(await isOperator({ id: "1" })).toBe(true);
   });

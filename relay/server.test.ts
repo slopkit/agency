@@ -1873,6 +1873,42 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(getByName).toEqual([]);
   });
 
+    it("drops a bot note that names no role before the runtime check", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const handler = createRelayHandler({
+      GITLAB_TOKEN: "test-token",
+      GITLAB_HOST: "gitlab.example",
+      KIT_WEBHOOK_TOKEN: "test-token",
+    });
+    const { req, res, done } = mockReqRes(
+      {
+        object_kind: "note",
+        user: { id: 8, username: "kit-tester" },
+        project,
+        object_attributes: {
+          id: 11,
+          note: "Checked and fine: nothing to change here.",
+        },
+        merge_request: {
+          id: 1001,
+          iid: 3,
+          labels: ["kit::task", "status::ready"],
+        },
+      },
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "test-token" },
+    );
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(204);
+    // A bot note that names no role dispatches nothing, so a relay with no Rig
+    // owes it neither a dispatch nor an error.
+    expect(errSpy).not.toHaveBeenCalled();
+    errSpy.mockRestore();
+  });
+
   it("acks, then logs, when Rig env is missing", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const handler = createRelayHandler({

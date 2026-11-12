@@ -47,14 +47,21 @@ export type OperatorIdentityDeps = {
 /**
  * A GitLab user id, or `null` for anything that is not one.
  *
- * `Number()` is deliberately not trusted here: it coerces `true` to `1` and
- * `"1e3"` to `1000`, and this value is compared as an authorisation claim. A
- * webhook sends a number; a numeric string is tolerated because some payload
- * shapes stringify it.
+ * Nothing is coerced into an id: this value is compared as an authorisation
+ * claim, so a boolean, a fraction, or a string that is not plain digits answers
+ * "not an id" rather than becoming one. `Number(true)` is `1`, `Number("1e3")`
+ * is `1000`, and both would otherwise pass. A webhook sends a number; a
+ * digits-only string is tolerated because some payload shapes stringify it.
  */
 function positiveId(value: unknown): number | null {
-  const id = typeof value === "string" ? Number(value.trim()) : value;
-  return typeof id === "number" && Number.isInteger(id) && id > 0 ? id : null;
+  if (typeof value === "string") {
+    if (!/^\d+$/.test(value)) return null;
+    const id = Number(value);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : null;
 }
 
 export function createOperatorIdentity(
