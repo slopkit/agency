@@ -41,6 +41,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Caught-value text | `src/errors.ts` — `errorMessage` | Review |
 | GitLab endpoint and token rules | `src/gitlab/env.ts` — `gitlabApiUrl`, `gitlabToken` | Review |
 | GitLab REST call shape | `src/gitlab/http.ts` | Review |
+| GitLab listing pagination | `src/gitlab/client.ts` — `pages()` | Review |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
@@ -51,8 +52,13 @@ A new `src/` module starts from the shared one: read `src/errors.ts` before writ
 `instanceof Error ? x.message : String(x)` chain, `src/gitlab/env.ts` before a
 `CI_API_V4_URL || https://${GITLAB_HOST}/api/v4` fallback, `src/gitlab/labels.ts` before a
 `"kit::"` or `"status::"` literal or a prefix test of your own, `src/tools/metadata.ts` before a
-copy of a tool description, and `src/runtime/daily-session.ts` before a fourth `src/cli/*-daily.ts`
-writes its own find → prune → prompt-or-replace. Tool text in two frameworks is the common
+copy of a tool description, `src/runtime/daily-session.ts` before a fourth `src/cli/*-daily.ts`
+writes its own find → prune → prompt-or-replace, and `src/gitlab/client.ts` before a listing grows
+a second `x-next-page` walk: the private `pages()` builds the page URL, reads it, allows a status
+that means "nothing here", parses the batch, and stops on an absent or unusable cursor. A caller
+differs only in its URL query, its error text, its mapping, and its `allowStatus`; `listTree` passes
+`[404]` because a branch with no `.slopkit/` yet is an ordinary empty answer, and `listTree`'s tests
+pin that alongside two joined pages and a surfaced 500. Tool text in two frameworks is the common
 case: the Flue wrappers and the OpenCode adapters build their own schemas but import the same
 strings, and the OpenCode side reaches them through the `@slopkit/agency/tools/metadata.ts` export.
 
