@@ -12,6 +12,8 @@
  * couple itself to the client's error class.
  */
 
+import { errorMessage } from "../errors.ts";
+
 /**
  * Answers that mean "the edge answered, badly" — the request may work again.
  * `520`–`524` are Cloudflare's own codes, which is what a bad night here looks
@@ -48,7 +50,7 @@ export function dispatchErrorStatus(error: unknown): number | null {
     const status = (error as { status?: unknown }).status;
     if (typeof status === "number" && Number.isFinite(status)) return status;
   }
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   const match = /\bfailed: (\d{3})\b/.exec(message);
   return match ? Number(match[1]) : null;
 }

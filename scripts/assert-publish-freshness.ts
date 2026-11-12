@@ -31,6 +31,7 @@
  * Exit codes: 0 every tag moved, 1 any tag not moved, 2 this check was
  * misconfigured.
  */
+import { errorMessage } from "../src/errors.ts";
 import { readdirSync } from "node:fs";
 
 type FetchImpl = (
@@ -193,7 +194,7 @@ async function readTag(
     await res.body?.cancel();
     return { status: res.status, lastModified };
   } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) };
+    return { error: errorMessage(e) };
   }
 }
 

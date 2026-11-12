@@ -1,3 +1,4 @@
+import { errorMessage } from "../errors.ts";
 import {
   bodyWithoutOwnedBlocks,
   carryOwnedBlocks,
@@ -121,7 +122,7 @@ async function syncOne(
       } catch (error) {
         console.warn(
           `push sync: could not read MR !${mrIid} for ${item.path}: ${
-            error instanceof Error ? error.message : String(error)
+            errorMessage(error)
           }`,
         );
       }
@@ -146,7 +147,7 @@ async function syncOne(
       } catch (error) {
         console.warn(
           `push sync: could not read issue #${issueIid} for ${item.path}: ${
-            error instanceof Error ? error.message : String(error)
+            errorMessage(error)
           }`,
         );
       }
@@ -188,7 +189,7 @@ export async function applyPushSync(
     } catch (error) {
       result.failed.push({
         path: item.path,
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
       });
     }
   }

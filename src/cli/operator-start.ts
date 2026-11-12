@@ -4,6 +4,7 @@ import {
   assertConversationId,
   operatorConversationId,
 } from "../agent-ci/conversation-id.ts";
+import { errorMessage } from "../errors.ts";
 import {
   OPERATOR_AGENT,
   OPERATOR_REPO_URL_DEFAULT,
@@ -85,7 +86,7 @@ export async function dispatchOperatorStart(opts: {
         return { action: "prompt", id: woken.id };
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       console.error(
         `operator-start: resume failed id=${existing.id}: ${message}`,
       );
