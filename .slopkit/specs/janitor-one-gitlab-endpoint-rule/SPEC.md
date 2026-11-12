@@ -1,3 +1,6 @@
+---
+mr_iid: 192
+---
 # One rule for which GitLab a CI helper talks to
 
 ## Problem Statement
