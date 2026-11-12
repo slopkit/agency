@@ -204,9 +204,10 @@ Read the trace's exit code before the variable names: exit 127 is a missing inte
 
 ## The relay readiness gate: a newer `main` commit is not a dead relay
 
-`scripts/wait-relay-ready.sh` runs at the top of the integration stage, before `test-integration` and
-`test-integration-main` do anything. It reads `GET /health`, which the relay answers `ok <commit>`,
-and decides one question: is this relay serving the pipeline's commit?
+`scripts/wait-relay-ready.sh` is the last step of the setup in `test-integration` and
+`test-integration-main`, after `npm ci`, the runtime client install, and the token and webhook
+guards, and before the workflow test starts. It reads `GET /health`, which the relay answers
+`ok <commit>`, and decides one question: is this relay serving the pipeline's commit?
 
 Three answers, and only the first passes:
 
@@ -219,10 +220,13 @@ Three answers, and only the first passes:
   relay ready: ok 447720df… (relay is serving a newer main commit than expected afe3673e…; forge merge base afe3673e…)
   ```
 
-- **not fresh** — an answer arrived and names an older, unrelated, or other-branch revision. The
-  attempt line stays `relay healthy but wrong revision (got: ok …)`.
-- **no answer** — the relay is not healthy, or the forge could not be asked. The attempt line is
-  `relay revision unverifiable (got: ok …, the forge timed out)`, and the gate keeps waiting.
+- **not fresh** — an answer arrived and names an older, unrelated, or other-branch revision, or the
+  revision is not a commit id at all (a relay with no `RELAY_GIT_COMMIT` answers a bare `ok`). The
+  attempt line is `relay healthy but wrong revision (got: ok …)`.
+- **no answer** — the relay is not healthy, or the forge could not be asked. An unhealthy relay
+  keeps the line this gate has always printed, `waiting for relay… (1/50)`; a forge that could not
+  be asked prints `relay revision unverifiable (got: ok …, the forge timed out)`. Either way the
+  gate keeps waiting.
 
 No failure of the ancestry read can turn a broken relay green: a refused, rate-limited, timed-out,
 unreachable, or credential-less forge answer is "not fresh yet", never a pass. A run with no CI
