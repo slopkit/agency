@@ -67,6 +67,13 @@ reads the boot partial, so inlining `kit-ui.js` before `kit-logic.js`, or naming
 in the overlay tree, fails the build. It also asserts the shipped status table equals `STATUS` in
 `src/gitlab/labels.ts`, so a new `status::*` label goes into both files in one commit.
 
+`errorMessage` is the one place a caught value becomes text: an `Error` contributes its own
+`message`, so a subclass name stays out of the line, anything else is `String()`-ed, and a nullish
+value answers an empty string rather than `undefined` or `null`. `src/errors.test.ts` pins those four
+answers, so a change to the nullish case is a decision with a test to change rather than a behaviour
+that drifts. The row still says Review because the test cannot see a new call site that spells the
+expression out by hand.
+
 A new `src/` module starts from the shared one: read `src/errors.ts` before writing the
 `instanceof Error ? x.message : String(x)` chain, `src/gitlab/env.ts` before a
 `CI_API_V4_URL || https://${GITLAB_HOST}/api/v4` fallback, `src/gitlab/labels.ts` before a
