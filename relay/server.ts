@@ -1829,10 +1829,17 @@ async function handleAgentWebhook(
     if (!attrs || !mr) return null;
     if (attrs.system === true) return null;
 
+    // Before the identity read, so a relay with no runtime answers 5xx without
+    // spending a GitLab request on a bot note.
+    if (!ctx.dispatchDeps) return missingRuntime();
+
     const noteBody = String(attrs.note ?? attrs.description ?? "").slice(
       0,
       4000,
     );
+    // Parsed once: the bot-drop guard and the operator note's role list are the
+    // same answer to "which roles does this note name".
+    const mentions = parseKitMentions(noteBody);
 
     // The bot drop stays the default: a machine write never asks for an agent
     // run. One exception — the operator naming a role in a comment is how a
@@ -1842,7 +1849,7 @@ async function handleAgentWebhook(
     // role other than the operator itself.
     const botActor = isBotUsername(user?.username);
     const operatorRequest = botActor &&
-      parseKitMentions(noteBody).some((role) => role !== "operator");
+      mentions.some((role) => role !== "operator");
     const operator = operatorRequest
       ? await ctx.isOperatorActor(user)
       : false;
@@ -1854,8 +1861,6 @@ async function handleAgentWebhook(
       );
     }
     if (botActor && !operator) return null;
-
-    if (!ctx.dispatchDeps) return missingRuntime();
 
     const mrIid = Number(mr.iid);
     const mrId = Number(mr.id ?? 0);
@@ -1884,7 +1889,7 @@ async function handleAgentWebhook(
       });
     }
     const roles = operator
-      ? resolveDispatchRoles({ labels, noteBody, mentionsOnly: true }).filter(
+      ? resolveDispatchRoles({ labels, mentions, mentionsOnly: true }).filter(
         (role) => role !== "operator",
       )
       : resolveDispatchRoles({

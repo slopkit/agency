@@ -6,6 +6,14 @@ import { roleFromKitUsername } from "./previous-agent.ts";
 export type ResolveDispatchRolesOpts = {
   labels: string[];
   noteBody?: string;
+  /**
+   * Already-parsed mentions, for a caller that had to read the body anyway.
+   *
+   * The relay decides whether a note is an operator request from the same list
+   * it then dispatches, so passing it here keeps one answer to "which roles
+   * does this note name" instead of parsing the body twice.
+   */
+  mentions?: KitRole[];
   previousNoteAuthor?: string | null;
   /** Merged/closed MRs: mentions + previous kit author only. */
   ignoreStateRole?: boolean;
@@ -39,10 +47,10 @@ export function resolveDispatchRoles(
     push(roleFromLabels(opts.labels));
   }
 
-  if (opts.noteBody !== undefined) {
-    for (const role of parseKitMentions(opts.noteBody)) {
-      push(role);
-    }
+  const mentions = opts.mentions ??
+    (opts.noteBody !== undefined ? parseKitMentions(opts.noteBody) : []);
+  for (const role of mentions) {
+    push(role);
   }
 
   if (

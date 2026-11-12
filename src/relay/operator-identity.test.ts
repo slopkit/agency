@@ -106,4 +106,15 @@ describe("createOperatorIdentity", () => {
 
     expect(await isOperator({ id: 7 })).toBe(false);
   });
+
+  it("compares ids as integers, not as whatever Number() coerces", async () => {
+    const read = vi.fn(async () => jsonResponse({ id: 1 }));
+    const { isOperator } = createOperatorIdentity({ env: ENV, fetch: read, log: () => {} });
+
+    // `Number(true) === 1`, and user 1 is usually an admin.
+    expect(await isOperator({ id: true as unknown as number })).toBe(false);
+    expect(await isOperator({ id: 1.5 })).toBe(false);
+    // A numeric string is tolerated: some payload shapes stringify the id.
+    expect(await isOperator({ id: "1" })).toBe(true);
+  });
 });

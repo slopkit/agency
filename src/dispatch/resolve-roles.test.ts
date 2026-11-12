@@ -171,4 +171,15 @@ describe("resolveDispatchRoles", () => {
       }),
     ).toEqual([]);
   });
+
+  it("takes pre-parsed mentions instead of re-reading the body", () => {
+    expect(
+      resolveDispatchRoles({
+        labels: [KIT.task, STATUS.ready],
+        noteBody: "@kit-planner something else",
+        mentions: ["reviewer"],
+        mentionsOnly: true,
+      }),
+    ).toEqual(["reviewer"]);
+  });
 });

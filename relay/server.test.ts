@@ -2972,7 +2972,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
   });
 
   it("dispatches only the other role when the note names both", async () => {
-    const { triggered } = await postHook(
+    const { triggered, created } = await postHook(
       noteEvent("@kit-operator please have @kit-reviewer look again"),
       { isOperatorActor: identity(operatorUser()) },
       env,
@@ -2981,6 +2981,10 @@ describe("createRelayHandler — an operator mention dispatches the role it name
     expect(triggered.map((t) => t.sessionName)).toEqual([
       "agency-42-21-reviewer",
     ]);
+    // The operator is conversation-scoped, so its wake would be a create, not a
+    // trigger: `created` is where a leaked operator dispatch shows up.
+    expect(created.map((c) => c.name)).not.toContain("agency-operator-21-42");
+    expect(created).toEqual([]);
   });
 
   it("wakes the role and leaves human::question set", async () => {
@@ -2991,6 +2995,14 @@ describe("createRelayHandler — an operator mention dispatches the role it name
       }),
       {
         isOperatorActor: identity(operatorUser()),
+        // Without the read the clear path cannot get past its own guard, so the
+        // write spy would stay empty however the code behaves. The stub makes
+        // the assertion discriminate.
+        readMr: async () => ({
+          id: 3001,
+          state: "opened",
+          labels: ["kit::task", "status::ready", "human::question"],
+        }),
         writeMrLabels: async (opts: { labels: string[] }) => {
           written.push(opts.labels);
         },

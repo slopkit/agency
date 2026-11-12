@@ -10,8 +10,9 @@
  *   - It never writes a `status::` label: the operator's authority is the
  *     runtime token, not a state-machine edge (mirrors `session-transcripts`).
  *   - It never re-dispatches. A stopped session comes back through the normal
- *     label-driven relay dispatch, or from a fresh operator prompt; "restart
- *     inline" is not this tool's job.
+ *     label-driven relay dispatch, from a fresh operator prompt, or from an
+ *     operator comment on the MR that names `@kit-<role>` — the operator's own
+ *     route from inside the MR; "restart inline" is not this tool's job.
  *
  * Self-refusal reads `KIT_SESSION_NAME`, the same session-identity contract the
  * subscription tools use (`operatorCreateEnv`'s `ownerSession` fills it), plus
