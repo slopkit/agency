@@ -2256,3 +2256,97 @@ describe("startOperatorSession", () => {
     });
   });
 });
+
+describe("dispatchAgentWork and the MR session index", () => {
+  function collector() {
+    const calls: Array<{
+      projectId: string;
+      mrIid: number;
+      role: string;
+      sessionName: string;
+    }> = [];
+    return {
+      calls,
+      recordSession: async (opts: (typeof calls)[number]) => {
+        calls.push(opts);
+      },
+    };
+  }
+
+  it("records the session a trigger resolved", async () => {
+    const mock = mockClient();
+    const index = collector();
+    const result = await dispatchAgentWork(work, {
+      client: mock.client,
+      recordSession: index.recordSession,
+    });
+    expect(result.action).toBe("trigger");
+    expect(index.calls).toEqual([{
+      projectId: "42",
+      mrIid: 3,
+      role: "developer",
+      sessionName: "agency-42-3-developer",
+    }]);
+  });
+
+  it("records one line for a session dispatched twice", async () => {
+    const existing = session({ id: "sess-1", name: "agency-42-3-developer" });
+    const mock = mockClient([existing]);
+    const seen = new Set<string>();
+    const recordSession = async (opts: { sessionName: string }) => {
+      seen.add(opts.sessionName);
+    };
+    await dispatchAgentWork(work, { client: mock.client, recordSession });
+    await dispatchAgentWork(work, { client: mock.client, recordSession });
+    expect([...seen]).toEqual(["agency-42-3-developer"]);
+    // The second wake prompted the live session rather than creating another.
+    expect(mock.triggered).toHaveLength(2);
+  });
+
+  it("records nothing for a skipped wake", async () => {
+    const mock = mockClient();
+    const index = collector();
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      recordSession: index.recordSession,
+      preflight: async () => ({ skip: true as const, reason: "already ran" }),
+    });
+    expect(index.calls).toEqual([]);
+  });
+
+  it("records nothing for a wipe", async () => {
+    const existing = session({ id: "sess-1", name: "agency-42-3-developer" });
+    const mock = mockClient([existing]);
+    const index = collector();
+    const result = await dispatchAgentWork(
+      { ...work, role: "wipe", mode: "wipe" },
+      { client: mock.client, recordSession: index.recordSession },
+    );
+    expect(result.action).toBe("wipe");
+    expect(index.calls).toEqual([]);
+  });
+
+  it("records nothing for a session that is not MR-named", async () => {
+    const mock = mockClient();
+    const index = collector();
+    await withEnv({ KIT_STEWARD_SESSION_DATE: "2026-11-12" }, async () => {
+      await dispatchAgentWork(stewardWork, {
+        client: mock.client,
+        recordSession: index.recordSession,
+      });
+    });
+    expect(index.calls).toEqual([]);
+  });
+
+  it("keeps the dispatch result when the index write fails", async () => {
+    const mock = mockClient();
+    const result = await dispatchAgentWork(work, {
+      client: mock.client,
+      recordSession: async () => {
+        throw new Error("update MR !3: 500");
+      },
+    });
+    expect(result).toEqual({ id: "agency-42-3-developer", action: "trigger" });
+    expect(mock.triggered).toHaveLength(1);
+  });
+});

@@ -168,3 +168,122 @@ describe("applyPushSync", () => {
     expect(result.failed).toEqual([]);
   });
 });
+
+describe("applyPushSync and the blocks a file never wrote", () => {
+  const SESSIONS = [
+    "<!-- kit:sessions -->",
+    "",
+    "**Agent sessions**",
+    "",
+    "- developer · `agency-102-203-developer` · [open session](https://rig.example/sessions/agency-102-203-developer)",
+    "",
+    "<!-- /kit:sessions -->",
+  ].join("\n");
+
+  const PLAN_BLOCK = [
+    "<!-- kit:plan -->",
+    "",
+    "## Problem",
+    "",
+    "x",
+    "",
+    "## What changes",
+    "",
+    "y",
+    "",
+    "## Acceptance criteria",
+    "",
+    "z",
+    "",
+    "<!-- /kit:plan -->",
+  ].join("\n");
+
+  const EXECUTION_BLOCK = [
+    "<!-- kit:execution -->",
+    "",
+    "## What was built",
+    "",
+    "x",
+    "",
+    "## Proof",
+    "",
+    "y",
+    "",
+    "<!-- /kit:execution -->",
+  ].join("\n");
+
+  const item = {
+    path: ".slopkit/plans/tasks/t/plan.md",
+    frontmatter: { title: "Plan", mr_iid: 4 },
+    body: "New body.\n",
+  };
+
+  it("reports a file unchanged when only the session block differs", async () => {
+    const updateMergeRequest = vi.fn(async (
+      _iid: number,
+      body: Record<string, unknown>,
+    ) => body);
+    const result = await applyPushSync([item], {
+      updateMergeRequest,
+      updateIssue: vi.fn(),
+      getMergeRequest: vi.fn(async () => ({
+        title: "Plan",
+        description: `New body.\n\n${SESSIONS}`,
+      })),
+    });
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+    expect(result.unchanged).toEqual([item.path]);
+  });
+
+  it("carries the session block through a body rewrite", async () => {
+    const updateMergeRequest = vi.fn(async (
+      _iid: number,
+      body: Record<string, unknown>,
+    ) => body);
+    await applyPushSync([item], {
+      updateMergeRequest,
+      updateIssue: vi.fn(),
+      getMergeRequest: vi.fn(async () => ({
+        title: "Plan",
+        description: `Old body.\n\n${SESSIONS}`,
+      })),
+    });
+    const written = String(
+      updateMergeRequest.mock.calls[0]?.[1]?.description ?? "",
+    );
+    expect(written.startsWith("New body.")).toBe(true);
+    expect(written).not.toContain("Old body.");
+    expect(written).toContain(SESSIONS);
+  });
+
+  it("carries every owned block, not just the session index", async () => {
+    const updateMergeRequest = vi.fn(async (
+      _iid: number,
+      body: Record<string, unknown>,
+    ) => body);
+    const remote = [
+      "Old body.",
+      "",
+      PLAN_BLOCK,
+      "",
+      EXECUTION_BLOCK,
+      "",
+      SESSIONS,
+    ].join("\n");
+    const result = await applyPushSync([item], {
+      updateMergeRequest,
+      updateIssue: vi.fn(),
+      getMergeRequest: vi.fn(async () => ({
+        title: "Plan",
+        description: remote,
+      })),
+    });
+    expect(result.updated).toHaveLength(1);
+    const written = String(
+      updateMergeRequest.mock.calls[0]?.[1]?.description ?? "",
+    );
+    expect(written).toContain(PLAN_BLOCK);
+    expect(written).toContain(EXECUTION_BLOCK);
+    expect(written).toContain(SESSIONS);
+  });
+});

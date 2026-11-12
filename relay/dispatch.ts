@@ -120,6 +120,7 @@ import {
   agencyStewardSessionName,
   isLiveStatus,
   isWorkingStatus,
+  parseAgencySessionName,
 } from "../src/runtime/session.ts";
 
 export { agencyOperatorSessionName, agencySessionName, agencySessionPrefix, agencyStewardSessionName };
@@ -416,6 +417,18 @@ export type DispatchDeps = {
    * wake silent. Defaults to `SILENT_WAKE_WINDOW_MS`.
    */
   silentWakeWindowMs?: number;
+  /**
+   * Write this wake's session into the MR description's session index. Called
+   * once per wake that resolved an MR-named session — created, prompted or
+   * triggered — and never for a skip or a wipe. Best effort: its failure is
+   * logged and leaves the dispatch's reported outcome alone.
+   */
+  recordSession?: (opts: {
+    projectId: string;
+    mrIid: number;
+    role: string;
+    sessionName: string;
+  }) => Promise<void>;
   /**
    * Cast one wake marker. The relay's only marker is ❌ on a wake it could not
    * deliver; tests inject a recorder, and a plan that skips (no role PAT, no
@@ -1379,12 +1392,67 @@ export async function dispatchAgentWork(
   work: AgentWork,
   deps: DispatchDeps,
 ): Promise<{ id: string; action: DispatchAction }> {
+  const result = await dispatchWork(work, deps);
+  await recordSessionIndex(work, result.action, deps);
+  return result;
+}
+
+/** Actions that resolved a session for this MR; a skip or a wipe resolved none. */
+const INDEXED_ACTIONS: ReadonlySet<DispatchAction> = new Set([
+  "create",
+  "prompt",
+  "trigger",
+]);
+
+/**
+ * Add this wake's line to the MR description's session index.
+ *
+ * Runs after the dispatch outcome is known, so a failed dispatch gains no line
+ * and a delivered wake reports as delivered whatever the description write
+ * does. Only MR-named sessions are indexed: `parseAgencySessionName` is the one
+ * definition of that shape, and it rejects the conversation- and day-scoped
+ * names (operator, steward, push documenter) the index deliberately leaves out.
+ */
+async function recordSessionIndex(
+  work: AgentWork,
+  action: DispatchAction,
+  deps: DispatchDeps,
+): Promise<void> {
+  const record = deps.recordSession;
+  if (!record || !INDEXED_ACTIONS.has(action) || !(work.mrIid > 0)) return;
+  const sessionName = sessionNameFor(work, process.env);
+  const ref = parseAgencySessionName(sessionName);
+  if (!ref || ref.mrIid !== work.mrIid || ref.projectId !== work.projectId) {
+    return;
+  }
+  try {
+    await record({
+      projectId: work.projectId,
+      mrIid: work.mrIid,
+      role: work.role,
+      sessionName,
+    });
+  } catch (error) {
+    relayLog(
+      `session index skipped name=${sessionName} reason=${errorMessage(error)}`,
+    );
+  }
+}
+
+async function dispatchWork(
+  work: AgentWork,
+  deps: DispatchDeps,
+): Promise<{ id: string; action: DispatchAction }> {
   const obs = getRelayObservability();
   const baseEvent = {
     kind: "dispatch",
     projectId: work.projectId,
     mrIid: work.mrIid,
     role: work.role,
+    // The wake's reason travels with every event it records, so an
+    // operator-requested run (`operator_note`) is distinguishable from a
+    // person's comment (`human_note`) after the fact, not only in the log.
+    reason: work.reason,
   };
   relayLog(
     `dispatch begin project=${work.projectId} mr=!${work.mrIid} ` +
