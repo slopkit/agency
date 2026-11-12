@@ -6,6 +6,7 @@ parent: agent-work-presence
 spec: agent-work-presence
 source_mr_iid: 202
 split_from_mr_iid: 202
+mr_iid: 204
 ---
 # A wake that asks for work is announced in one line
 
