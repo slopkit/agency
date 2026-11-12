@@ -19,6 +19,8 @@ import type { AgentWork } from "../src/relay/types.ts";
 import {
   castWakeMarker,
   failureMarkerPlan,
+  redactToken,
+  wakeMarkerLine,
   type WakeMarkerOutcome,
   type WakeMarkerPlan,
 } from "../src/relay/wake-markers.ts";
@@ -814,7 +816,7 @@ async function notifyDispatchFailure(
   opts?: { undelivered?: boolean },
 ): Promise<void> {
   const notify = deps.notifyFailure;
-  if (!notify || !shouldNotifyMissingReply(work)) return;
+  if (!shouldNotifyMissingReply(work)) return;
   const key = failureNoteKey(work, dispatchedAt);
   if (notedFailureKeys.has(key)) {
     relayLog(`dispatch failure note skipped (already sent) key=${key}`);
@@ -822,9 +824,12 @@ async function notifyDispatchFailure(
   }
   notedFailureKeys.add(key);
   // Before the note: a failing award must leave the note untouched, and a
-  // failing note must not swallow the marker. Both share this gate, so one
-  // wake still makes one ❌ attempt.
+  // failing note must not swallow the marker. Both share this once-per-wake
+  // gate, so one wake still makes one ❌ attempt; the marker does not share the
+  // note sink's availability, so a relay with no note configured still reports
+  // the wake it could not deliver.
   if (opts?.undelivered) await castFailureMarker(work, deps);
+  if (!notify) return;
   try {
     await notify({
       projectId: work.projectId,
@@ -843,20 +848,26 @@ async function notifyDispatchFailure(
 /**
  * Cast ❌ on a wake the relay could not deliver. Bounded and swallowing by
  * design (`castWakeMarker` owns both), so a GitLab outage cannot change what
- * the dispatch reports or whether the note lands.
+ * the dispatch reports or whether the note lands. The caster logs through the
+ * relay's own log, so the decision lands in the same stream as every other
+ * `relay:` line (and the dashboard's tee) instead of on bare stdout.
  */
 async function castFailureMarker(
   work: AgentWork,
   deps: DispatchDeps,
 ): Promise<void> {
-  const cast = deps.castMarker ?? castWakeMarker;
+  const cast = deps.castMarker ??
+    ((plan: WakeMarkerPlan) => castWakeMarker(plan, { log: relayLog }));
   const plan = failureMarkerPlan({ work });
   try {
     await cast(plan);
   } catch (error) {
-    const message = errorMessage(error);
     relayLog(
-      `wake marker failed role=${work.role} mr=!${work.mrIid}: ${message}`,
+      wakeMarkerLine(
+        plan,
+        "failed",
+        ` error=${redactToken(errorMessage(error), plan.token)}`,
+      ),
     );
   }
 }

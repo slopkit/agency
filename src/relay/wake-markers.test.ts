@@ -8,6 +8,7 @@ import {
   castWakeMarker,
   failureMarkerPlan,
   markerTargetLabel,
+  markerUsername,
   readSessionContext,
   redactToken,
   relayRoleToken,
@@ -297,9 +298,11 @@ describe("castWakeMarker", () => {
     expect(log.lines[0]).toContain("target=merge_request");
   });
 
-  it("skips 👀 when a ✅ is already on the target", async () => {
+  it("skips 👀 when this role's ✅ is already on the target", async () => {
     const gitlab = fakeGitlab({
-      awards: () => [{ name: WAKE_MARKERS.finish }],
+      awards: () => [
+        { name: WAKE_MARKERS.finish, user: { username: "kit-developer" } },
+      ],
     });
     const log = recorder();
     const outcome = await castWakeMarker(plan(), {
@@ -313,7 +316,9 @@ describe("castWakeMarker", () => {
 
   it("stops at an already-present ✅ instead of writing again", async () => {
     const gitlab = fakeGitlab({
-      awards: () => [{ name: WAKE_MARKERS.finish }],
+      awards: () => [
+        { name: WAKE_MARKERS.finish, user: { username: "kit-developer" } },
+      ],
     });
     const log = recorder();
     const outcome = await castWakeMarker(plan({ moment: "finish" }), {
@@ -322,6 +327,75 @@ describe("castWakeMarker", () => {
     });
     expect(outcome).toBe("already-present");
     expect(gitlab.calls.write).toEqual([]);
+  });
+
+  it("does not read another role's ✅ as this role's finish", async () => {
+    // Awards are per user: the reviewer's reproduction. A tester woken by the
+    // same comment must still cast both markers after the developer finished.
+    const awards: GitLabAward[] = [
+      { name: WAKE_MARKERS.start, user: { username: "kit-developer" } },
+      { name: WAKE_MARKERS.finish, user: { username: "kit-developer" } },
+    ];
+    const gitlab = fakeGitlab({ awards: () => awards });
+    const log = recorder();
+    for (const moment of ["start", "finish"] as const) {
+      const outcome = await castWakeMarker(plan({ role: "tester", moment }), {
+        client: gitlab.client,
+        log: log.log,
+      });
+      expect(outcome, moment).toBe("cast");
+    }
+    expect(gitlab.calls.write).toHaveLength(2);
+  });
+
+  it("does not read a person's 👀 or ✔️ as this role's marker", async () => {
+    const awards: GitLabAward[] = [
+      { name: WAKE_MARKERS.start, user: { username: "wsosnowski" } },
+      { name: WAKE_MARKERS.finish, user: { username: "wsosnowski" } },
+    ];
+    const gitlab = fakeGitlab({ awards: () => awards });
+    const log = recorder();
+    expect(await castWakeMarker(plan(), {
+      client: gitlab.client,
+      log: log.log,
+    })).toBe("cast");
+  });
+
+  it("casts one pair per role on the same comment", async () => {
+    // The acceptance case end to end: two roles named in one comment each
+    // collect 👀 then ✅, and a repeat of either role's wake adds nothing.
+    const awards: GitLabAward[] = [];
+    const clientAs = (role: string): WakeMarkerClient => {
+      const username = markerUsername(role);
+      return {
+        listAwardEmoji: async () => [...awards],
+        awardEmoji: async ({ name }) => {
+          if (awards.some((award) =>
+            award.name === name && award.user?.username === username
+          )) {
+            return { duplicate: true };
+          }
+          awards.push({ name, user: { username } });
+          return { duplicate: false };
+        },
+      };
+    };
+    const log = recorder();
+    const run = async (role: string) => {
+      const client = clientAs(role);
+      for (const moment of ["start", "finish"] as const) {
+        await castWakeMarker(plan({ role, moment }), { client, log: log.log });
+      }
+    };
+    await run("developer");
+    await run("tester");
+    await run("developer");
+    expect(awards).toEqual([
+      { name: "eyes", user: { username: "kit-developer" } },
+      { name: "white_check_mark", user: { username: "kit-developer" } },
+      { name: "eyes", user: { username: "kit-tester" } },
+      { name: "white_check_mark", user: { username: "kit-tester" } },
+    ]);
   });
 
   it("treats a duplicate write answer as success", async () => {

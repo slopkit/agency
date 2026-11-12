@@ -1198,6 +1198,28 @@ describe("dispatchAgentWork", () => {
     expect(notifyFailure).toHaveBeenCalledTimes(1);
   });
 
+  it("casts ❌ even when no failure note sink is configured", async () => {
+    // The marker shares the note's once-per-wake gate, not the note sink's
+    // availability: a relay without one still reports the wake it missed.
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const castMarker = markerRecorder();
+    await expect(
+      dispatchAgentWork({ ...work, noteId: 13 }, {
+        client: mock.client,
+        castMarker,
+      }),
+    ).rejects.toThrow("Rig 502");
+    expect(castMarker).toHaveBeenCalledTimes(1);
+    expect(castMarker.mock.calls[0]?.[0].target).toEqual({
+      kind: "comment",
+      noteId: 13,
+    });
+  });
+
   it("does not note the MR when the note itself fails", async () => {
     resetFailureNotes();
     const mock = mockClient();
@@ -1741,10 +1763,12 @@ describe("dispatchAgentWork", () => {
         },
       };
       const notifyFailure = vi.fn(async () => undefined);
+      const castMarker = markerRecorder();
       const tasks: Promise<void>[] = [];
       await dispatchAgentWork(stewardWork, {
         client,
         notifyFailure,
+        castMarker,
         createReadyTimeoutMs: 0,
         scheduleRecover: (task) => {
           tasks.push(task());
@@ -1753,6 +1777,9 @@ describe("dispatchAgentWork", () => {
       await Promise.all(tasks);
       expect(created).toHaveLength(1);
       expect(notifyFailure).not.toHaveBeenCalled();
+      // The create-timeout ❌ is set at its call site but cannot fire today:
+      // only the conversation roles create, and their predicate refuses first.
+      expect(castMarker).not.toHaveBeenCalled();
     } finally {
       if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
       else process.env.KIT_STEWARD_DATE = saved;

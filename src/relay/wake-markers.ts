@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { identityForRole } from "../agents/identities.ts";
 import {
   createGitLabClient,
   type GitLabAward,
@@ -40,6 +41,20 @@ export type MarkerTarget =
 export function markerTargetLabel(target: MarkerTarget | null): string {
   if (!target) return "none";
   return target.kind === "comment" ? `comment:${target.noteId}` : "merge_request";
+}
+
+/**
+ * The account a marker is cast as: the role's own `kit-<role>` identity, the one
+ * whose PAT the plan carries.
+ *
+ * Both the write and the read are scoped to it. GitLab awards are per user, so
+ * another role's ✅ on the same comment says nothing about this role's wake —
+ * and a person's 👀 or ✔️ says nothing at all. Reading the target's awards
+ * without this filter would let whichever role finished first silence every
+ * other role on that comment, and every role on an MR for the MR's life.
+ */
+export function markerUsername(role: string): string {
+  return identityForRole(role)?.username ?? `kit-${role}`;
 }
 
 /** Why a plan casts nothing. A closed set, so the log line stays readable. */
@@ -304,10 +319,12 @@ export function wakeMarkerLine(
 /**
  * Cast one marker, once, bounded, and never at the caller's expense.
  *
- * Read before write: a ✅ already on the target means the wake finished, so 👀
- * is skipped and a repeated ✅ stops there. ❌ is skipped when it is already
- * there. A duplicate answer to the write is success, because the state the
- * caller wanted is the state that exists.
+ * Read before write, and the read is scoped to the casting role's own identity:
+ * a ✅ that role already put on the target means the wake finished, so 👀 is
+ * skipped and a repeated ✅ stops there. Another role's award — or a person's —
+ * answers nothing here, because awards are per user. ❌ is skipped when this
+ * role's ❌ is already there. A duplicate answer to the write is success,
+ * because the state the caller wanted is the state that exists.
  *
  * Every decision logs exactly one line naming the role, the target and the
  * outcome — never the token, its prefix or a header.
@@ -325,15 +342,20 @@ export async function castWakeMarker(
     say("skipped", ` reason=${plan.skip}`);
     return "skipped";
   }
-  if (!plan.target || !plan.projectId || plan.mrIid <= 0 || !plan.token) {
+  if (!plan.target || !(plan.mrIid > 0) || !plan.token) {
     // `resolveWakeMarkerPlan` names a reason for each of these; a hand-built
     // plan that skipped them still must not throw inside a run hook.
     say("skipped", ` reason=${plan.token ? "no-mr-context" : "no-role-token"}`);
     return "skipped";
   }
+  if (!plan.projectId) {
+    say("skipped", " reason=no-project");
+    return "skipped";
+  }
   const target: MarkerTarget = plan.target;
   const noteId = target.kind === "comment" ? target.noteId : undefined;
   const timeoutMs = opts.timeoutMs ?? WAKE_MARKER_TIMEOUT_MS;
+  const identity = markerUsername(plan.role).toLowerCase();
   const client: WakeMarkerClient = opts.client ?? createGitLabClient({
     apiUrl: plan.apiUrl,
     projectId: plan.projectId,
@@ -346,8 +368,14 @@ export async function castWakeMarker(
         mrIid: plan.mrIid,
         ...(noteId != null ? { noteId } : {}),
       });
+      // Only this role's own awards answer this role's wake. An award whose
+      // author is missing from the answer is not counted — the write then
+      // follows, and GitLab's duplicate answer turns it into `already-present`.
+      const mine = awards.filter((award) =>
+        award.user?.username?.toLowerCase() === identity
+      );
       const has = (wanted: WakeMarkerName) =>
-        awards.some((award) => award.name === wanted);
+        mine.some((award) => award.name === wanted);
       if (has(name)) return { outcome: "already-present" as const };
       // 👀 must not replace a finished run: a ✅ already answers for this wake.
       if (plan.moment === "start" && has(WAKE_MARKERS.finish)) {

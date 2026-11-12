@@ -163,7 +163,9 @@ casts ❌ on the same surface, and only there: a wake that was delivered and the
 note and no ❌, so per wake a reader sees ❌ or the 👀/✅ pair, never both. `src/relay/wake-markers.ts` is
 the one implementation both casters use. The run hooks read the turn's merged `context.json`, the relay
 sends `noteId: null` on a commentless wake so that merge cannot leave the previous mention's comment in
-place, and a role without its own token casts nothing rather than borrowing the bot's.
+place, and a role without its own token casts nothing rather than borrowing the bot's. Every read and
+write is scoped to the role's own `kit-<role>` identity: awards are per user, so one role's ✅ never
+silences another role's markers on the same comment or MR.
 
 **A silent wake is not silence.** A reply-expecting wake that fails to dispatch, or whose session never
 becomes ready, leaves exactly one MR note naming the role and the reason. A wake the runtime accepted
