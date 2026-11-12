@@ -247,6 +247,75 @@ describe("carryOwnedBlocks", () => {
   });
 });
 
+describe("a marker quoted in prose", () => {
+  const PROSE =
+    "The description gains a `<!-- kit:sessions -->` block; the relay merges a line into it.";
+  const QUOTED_EXECUTION = [
+    "<!-- kit:execution -->",
+    "",
+    PROSE,
+    "",
+    "<!-- /kit:execution -->",
+  ].join("\n");
+
+  function sessionLineBlock(description: string): string[] {
+    return description.split("\n").filter((line) => line.startsWith("- "));
+  }
+
+  it("appends the real block beside the quotation", () => {
+    const merged = mergeSessionLine(QUOTED_EXECUTION, SESSION_LINE);
+    expect(merged).toContain(PROSE);
+    expect(merged).toContain("<!-- kit:sessions -->");
+    expect(merged.trimEnd().endsWith("<!-- /kit:sessions -->")).toBe(true);
+  });
+
+  it("keeps the prose through two changing dispatches", () => {
+    const first = mergeSessionLine(QUOTED_EXECUTION, SESSION_LINE);
+    const second = mergeSessionLine(first, REVIEWER_LINE);
+    const updated = "- developer · `agency-102-203-developer` · [open session](https://other.example/sessions/agency-102-203-developer)";
+    const third = mergeSessionLine(second, updated);
+
+    expect(third).toContain(PROSE);
+    expect(third).toContain("<!-- /kit:execution -->");
+    // The block itself is intact: one line per session, in first-seen order.
+    expect(sessionLineBlock(third)).toEqual([updated, REVIEWER_LINE]);
+    expect(third).toContain("<!-- kit:sessions -->");
+  });
+
+  it("keeps a quoted pair of markers out of the strip", () => {
+    const body =
+      "The plan block opens with `<!-- kit:plan -->` and closes with `<!-- /kit:plan -->`.";
+    expect(bodyWithoutOwnedBlocks(body)).toBe(body);
+    expect(carryOwnedBlocks("New body.", body)).toBe("New body.");
+  });
+
+  it("reports the authored body when a real block sits beside a quotation", () => {
+    const described = [
+      "Authored body.",
+      "",
+      `<!-- kit:execution -->\n\n${PROSE}\n\n<!-- /kit:execution -->`,
+      "",
+      withSessionBlock([SESSION_LINE]),
+    ].join("\n");
+    expect(bodyWithoutOwnedBlocks(described)).toBe("Authored body.");
+  });
+
+  it("does not splice the prose when a block is written beside it", () => {
+    const quoted = [
+      "Prose mentions `<!-- kit:plan -->` and `<!-- /kit:plan -->` inline.",
+      "",
+      "More prose.",
+    ].join("\n");
+    const next = replaceBlock(quoted, "execution", EXECUTION);
+    expect(next).toContain(
+      "Prose mentions `<!-- kit:plan -->` and `<!-- /kit:plan -->` inline.",
+    );
+    expect(next).toContain("More prose.");
+    expect(next).toContain(EXECUTION);
+    expect(next).not.toContain("<!-- kit:execution -->\n\nMore prose.");
+  });
+});
+
 describe("updateDescription", () => {
   it("writes the planning block and commits the description", async () => {
     const { context, updateMergeRequest } = ctx("");

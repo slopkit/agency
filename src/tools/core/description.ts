@@ -116,14 +116,12 @@ export function replaceBlock(
   section: Exclude<DescriptionSection, "body">,
   markdown: string,
 ): string {
-  const [open, close] = MARKERS[section];
-  const start = description.indexOf(open);
-  const end = start === -1 ? -1 : description.indexOf(close, start);
+  const range = blockRange(description, section);
   const rendered = renderBlock(section, markdown);
 
-  if (start !== -1 && end !== -1) {
-    return `${description.slice(0, start)}${rendered}${
-      description.slice(end + close.length)
+  if (range) {
+    return `${description.slice(0, range.start)}${rendered}${
+      description.slice(range.end)
     }`.trim();
   }
 
@@ -131,17 +129,54 @@ export function replaceBlock(
   return existing.length > 0 ? `${existing}\n\n${rendered}` : rendered;
 }
 
-/** Where an owned block sits, markers included, or null when it is absent. */
+/** The lines of a description, each with the offsets it occupies. */
+function lineRanges(text: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  let start = 0;
+  for (;;) {
+    const newline = text.indexOf("\n", start);
+    if (newline === -1) {
+      ranges.push({ start, end: text.length });
+      return ranges;
+    }
+    ranges.push({ start, end: newline });
+    start = newline + 1;
+  }
+}
+
+/**
+ * Where an owned block sits, markers included, or null when it is absent.
+ *
+ * A marker counts only when it is the whole line. Prose quotes these markers —
+ * a plan or an execution block describing this machinery writes
+ * `` `<!-- kit:sessions -->` `` inline — and a substring match would treat that
+ * mention as the block's boundary: the next write would splice from the quote
+ * to the real closing marker and tear the prose apart. `replaceBlock`,
+ * `bodyWithoutOwnedBlocks`, `carryOwnedBlocks` and the session merge all read
+ * this one function, so none of them can disagree about what a block is.
+ */
 function blockRange(
   description: string,
   block: OwnedBlock,
 ): { start: number; end: number } | null {
   const [open, close] = MARKERS[block];
-  const start = description.indexOf(open);
-  if (start === -1) return null;
-  const closeAt = description.indexOf(close, start + open.length);
-  if (closeAt === -1) return null;
-  return { start, end: closeAt + close.length };
+  const lines = lineRanges(description);
+  for (const line of lines) {
+    if (description.slice(line.start, line.end).trim() !== open) continue;
+    for (const inner of lines) {
+      if (inner.start <= line.start) continue;
+      const text = description.slice(inner.start, inner.end);
+      if (text.trim() !== close) continue;
+      return {
+        start: line.start,
+        end: inner.start + text.indexOf(close) + close.length,
+      };
+    }
+    // An opening marker with no closing line is a quotation, not a block: a
+    // write appends its own block rather than swallowing the rest of the text.
+    return null;
+  }
+  return null;
 }
 
 /** One owned block, markers and all, exactly as the description carries it. */
@@ -158,10 +193,10 @@ function readBlock(
   description: string,
   block: OwnedBlock,
 ): string | null {
-  const range = blockRange(description, block);
-  if (!range) return null;
+  const text = blockText(description, block);
+  if (text === null) return null;
   const [open, close] = MARKERS[block];
-  return description.slice(range.start + open.length, range.end - close.length);
+  return text.slice(text.indexOf(open) + open.length, text.lastIndexOf(close));
 }
 
 /**
