@@ -51,11 +51,11 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Daily role create-time env | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 
-Three rows above are copies that would fail open rather than loudly. `isKitAgentUsername` decides
-whether an event came from a person, so a second copy of the `kit-` username test would let an agent
-prompt itself. `byCreatedAt` keeps the direction of a sort beside the comparator, because "the latest
+Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
+from a person, so a second copy of the `kit-` username test lets an agent answer its own note.
+`byCreatedAt` takes the sort direction as an argument beside the comparator, because "the latest
 note" and "a replay" differ only in that argument. `agencySessionName` and `agencySessionPrefix`
-write the session name that `parseAgencySessionName` and the console read back, so the shape has one
+write the name that `parseAgencySessionName` and the console read back, so the shape keeps one
 writer and one reader per direction.
 
 A new `src/` module starts from the shared one: read `src/errors.ts` before writing the
