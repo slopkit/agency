@@ -31,8 +31,3 @@ export function sessionStoreFromEnv(env: NodeJS.ProcessEnv): SessionStore {
   cached = createPgSessionStore(pool, secret);
   return cached;
 }
-
-/** Test seam: drop the singleton so a new environment builds a new store. */
-export function resetSessionStore(): void {
-  cached = null;
-}

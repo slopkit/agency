@@ -265,18 +265,6 @@ export function identityForRole(role: string): AgentIdentity | undefined {
   return AGENT_IDENTITIES.find((i) => i.role === role);
 }
 
-/** Active CI agent roles (excludes debugger until wired). */
-export const RUNTIME_AGENT_ROLES: readonly AgentRole[] = [
-  "scaffolder",
-  "planner",
-  "developer",
-  "reviewer",
-  "tester",
-  "documenter",
-  "guardian",
-  "janitor",
-] as const;
-
 export function isKitAgentUsername(username: string | undefined): boolean {
   return !!username && /^kit-[a-z0-9-]+$/i.test(username);
 }
