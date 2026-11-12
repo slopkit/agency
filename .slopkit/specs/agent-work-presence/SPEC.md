@@ -42,7 +42,9 @@ mention.
 - Shape: epic+tasks
 - Rationale: three independently verifiable surfaces — an outcome marker on the comment that woke a
   bot, a relay-maintained session index in the MR description, and one instruction rule for when an
-  agent announces itself — that share one intent but ship and get checked separately.
+  agent announces itself — that share one intent but ship and get checked separately. The marker is
+  configuration for a runtime feature that exists but needs one addition, so that piece carries a
+  cross-repository dependency recorded below.
 
 ## User Stories
 
@@ -62,19 +64,34 @@ mention.
 - **The outcome marker belongs to the trigger, not to a prompt and not to pre-dispatch glue.**
   Two emoji carry the outcome on the comment that woke the bot: 👀 once the wake is accepted by the
   session, ❌ when the dispatch fails. The trigger configuration declares this — the same place that
-  declares the provider, the work kind, and the prompt — so the marker is a property of a trigger
+  declares the provider, the kind, and the prompt — so the marker is a property of a trigger
   succeeding or failing, identical for every trigger that opts in, and impossible for a session to
   forget. Nothing is written before the outcome is known, and no instruction text asks an agent to
   add either.
+- **The runtime already has the machinery; it needs an outcome step.** Trigger handlers are the
+  deterministic, model-free arm of a trigger: argv with a 10-second bound, JSON `{headers, query,
+  payload, body}` on stdin, the agent's declared secrets in the environment, stdout teed to the
+  session log, and a non-zero exit that never fails the request. What does not exist today is a
+  handler that runs *after* prompt delivery and is told whether it was delivered — today's handlers
+  run before the prompt is dispatched and their result is discarded — or a handler that receives the
+  per-request session env, which is where a role's own credential arrives. Both gaps are the reason
+  the marker cannot be configuration alone yet.
+- **The requirement this places upstream is behavioural, not a design for someone else's code.** A
+  trigger may declare a deterministic action that runs after delivery, receives the delivery
+  outcome, and sees the same per-request session env the session was created with, under the same
+  timeout and log-teeing rules as today's handlers. With that, the agency layer declares one action
+  for the work trigger: award 👀 on a delivered wake, ❌ on a failed one, as the bot whose credential
+  the request carried.
 - **Only a direct mention is marked.** A comment earns a marker when its body names the bot
   (`@kit-<role>`) and a session for that role is dispatched. A plain comment that wakes the state
   role, a `status::*` transition, and a pipeline wake are not marked: there is either no comment or
   no mention, and the marker's meaning is "this mention was taken".
-- **The marker is cast by the role that took the work.** Each role already has its own credential
-  for its session, and the same identity casts its reaction, so a comment naming two roles collects
-  the reactions of both, and the marker never reads as a shared bot noticing everything.
+- **The marker is cast by the role that took the work.** The credential the request already carries
+  for the session is the credential the action uses, so a comment naming two roles collects the
+  reactions of both, and the marker never reads as a shared bot noticing everything.
 - **A marker failure never changes the outcome it reports.** If the reaction write fails, that is
-  logged and dropped; a failed reaction cannot turn a delivered wake into a failed one.
+  logged and dropped; a failed reaction cannot turn a delivered wake into a failed one, and cannot
+  delay the wake past its own bound.
 - **The session index is a third description block, owned by the relay.** The description already
   carries two marker-delimited blocks (planning, execution); the index is a third, alongside them
   and outside both. It lists one line per session — role, session name, runtime link — keyed by
@@ -100,24 +117,22 @@ mention.
 
 ## Testing Decisions
 
-- **The trigger seam.** Whatever carries the outcome — the trigger path in the runtime, or the relay
-  that posts to it — is exercised where the dispatch decision is already tested today, with a fake
-  runtime and a fake GitLab API. Both outcomes are observed there: an accepted wake awards 👀 to the
-  mention's note id with that role's token, and a dispatch that throws awards ❌ instead, leaving the
-  failure note and the runtime calls otherwise unchanged. Prior art: the silent-wake and
-  notify-failure tests, which already treat an external write as a side effect to be proved.
-- **A marker that cannot be written proves nothing changes.** When the reaction call itself fails,
-  the dispatch result is identical to the same dispatch without the marker, so presence can never
-  become a second way for a wake to fail.
+- **Configuration is the seam that lives here.** The agency layer's trigger declaration, the handler
+  file it points at, and their materialization into the agent root are what this repository can test:
+  the existing flake check that materializes a fixture agent's triggers covers that the declaration
+  produces the expected trigger entry and handler copy, and fails eval when the trigger is malformed
+  (two actions, or none). That check is the prior art; no new seam is invented for it.
+- **The outcome itself is proved where it can be observed.** The runtime's own tests for its trigger
+  path are the place for "delivered → action ran, failed → other action ran" — they live with the
+  code and ship with the runtime release. In this repository the proof is a live MR: mention a bot,
+  see 👀 once its session has the wake, see the one-line start note, and see the index list that
+  session once with a working link; make a dispatch fail and see ❌ on the comment instead.
 - **Description block seam.** The marker-preserving replace is a pure function with its own unit
   tests today; the index reuses it, so the interesting cases (missing block, foreign block present,
   repeated write) are asserted there rather than through a live MR — including the case that matters
   most here: three dispatches of one session leave one line, not three.
 - **Instruction text.** One assertion that the rule appears once in the shared block and that no
   role prompt duplicates it. Prose that a reader judges, not a per-role snapshot suite.
-- The tester's proof is a live MR: mention a bot and see 👀 once its session has the wake, see the
-  one-line start note, and see the index list that session once with a working link; break a dispatch
-  and see ❌ on the comment.
 
 ## Out of Scope
 
@@ -135,12 +150,28 @@ mention.
 - Rejected: marking the comment the moment the webhook is accepted. A 👀 that can precede a failed
   dispatch reports arrival, not work; the pair 👀/❌ reports the outcome, which is what a reader
   needs.
-- Open at plan time — the one fact this repository cannot answer: whether the runtime's trigger
-  configuration already declares an outcome action it can execute itself, or whether the agency layer
-  configures it and the runtime has to gain that ability first. If the runtime has it, the marker is
-  pure configuration; if it does not, this epic carries a dependency on `slopkit/rig` and only the
-  configuration lands here. The question is on the merge request; the answer decides nothing else in
-  this spec.
+- **Verified against `slopkit/rig` `main` = `b703209b` on 2026-11-12** — the trigger surface exists
+  and is the right place, with two gaps:
+  - `triggers.<name>` takes `provider`, `kind`, `session`, and exactly one of `prompt` or
+    `handler`/`command`; the runtime mounts the provider route, matches kinds, and runs **every**
+    matching trigger, so a second declaration on the same kind is the intended way to add a
+    model-free action beside the prompt.
+  - Handlers spawn as argv in the session sandbox with a 10-second default timeout, JSON
+    `{headers, query, payload, body}` on stdin, and `PATH`/`HOME`/`TERM` plus the agent's
+    secretspec values as env. `payload.noteId` and the MR ids are therefore available to a handler.
+  - Gap one: handlers run **before** the prompt is delivered, and their exit code is logged and
+    discarded, so a handler cannot know whether the wake it marks was delivered.
+  - Gap two: the per-request session env (`x-kit-session-env`, which is how a role's own PAT reaches
+    the session) is deliberately stripped from what handlers and prompt templates see, and the
+    design is that handler tokens come from the layer's secretspec. A single shared layer token
+    would make every role react as one account.
+  - The upstream design document already names the intent (`slopkit/rig`,
+    `docs/superpowers/specs/2026-09-12-layer-triggers-design.md`): a Slack `eyes` handler reacting
+    with no model involved. The agency case needs the same action with an outcome and a per-request
+    credential.
+- **Hand-off:** the runtime addition is requested from `@kit-operator`, which opens the merge
+  request in `slopkit/rig`. The index and the instruction rule are not blocked by it, so they can
+  ship while that change is in review; the marker lands when a runtime release carrying it is pinned.
 - Accepted race: the relay and `mr_update_description` both write the description; GitLab keeps the
   last write. The index is rewritten on the next dispatch and the agent tool only replaces its own
   block, so a lost line reappears rather than corrupting either block.
