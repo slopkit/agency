@@ -196,3 +196,34 @@ would not have caught the issue-URL drift.
 None. The boot partial is the only inliner, the action semantics are fixed, and
 the status vocabulary keeps its single source in the repo (`STATUS`) with the
 shipped copy pinned by a parity assertion.
+
+## Corrections after implementation
+
+Two statements above are false, found while implementing and checked against the
+code. They stay as written because they are the record of what was agreed; this
+section is what a later reader should believe.
+
+- **The drift did not exist.** `/\/issues\/(\d+)/` is a substring match, so the
+  shipped `parsePage` already classified `/<group>/<project>/-/issues/N` as an
+  issue with its iid:
+  `node -e 'console.log("/dev-agency/app/-/issues/7".match(/\/issues\/(\d+)/))'`
+  returns `[ '/issues/7', '7', index: 17 ]`. Restricting the shipped classifier
+  to `/issues/N` alone keeps every case green, so the first negative proof under
+  Proof cannot reproduce. The twin's leading alternative was redundant, not a
+  fix, and it is deleted rather than moved; both URL forms are pinned as
+  regressions in the suite.
+- **No issue copy exists in the design pane.** `mountDesign` in `kit-ui.js`
+  returns the merge-request fallback for every `ctx.kind !== "merge_request"`, so
+  an issue page shows "Approve the plan on the merge request for this work." both
+  before and after this MR, and nothing under `gitlab-overlay/` carries issue
+  copy. The acceptance criterion that promises issue copy on that page is not
+  implemented and is not this MR's scope; if the copy is wanted it needs its own
+  work item.
+
+What this MR does deliver: the vocabulary and the five rules live once, in the
+classic script the boot partial inlines; the node suite evaluates that shipped
+file and fails when it changes; the vocabulary is pinned to `STATUS`; and the
+inline order and on-disk filenames are proved before deployment. The move
+changes no page behaviour.
+
+MR !198 records the same corrections in its execution block, with the commands.
