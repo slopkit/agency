@@ -5,6 +5,7 @@ kind: task
 spec: janitor-one-gitlab-endpoint-rule
 source_mr_iid: 192
 split_from_mr_iid: 192
+mr_iid: 193
 ---
 **Outcome:** every CI helper asks one function which GitLab API this process uses, and the answer is a named choice instead of whatever its first author typed. A pipeline job talks to the instance that dispatched it; a session talks to the configured instance. A new job, a URL prefix change, or a mirror is one edit.
 
