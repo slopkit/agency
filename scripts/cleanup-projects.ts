@@ -16,6 +16,7 @@
  * instead of printing a clean nothing.
  */
 
+import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl } from "../src/gitlab/env.ts";
 import {
   CLEANUP_ACCESS,
@@ -148,7 +149,7 @@ export async function main({
       });
     } catch (e) {
       failed += 1;
-      logError(`probe: aborted: ${e instanceof Error ? e.message : String(e)}`);
+      logError(`probe: aborted: ${errorMessage(e)}`);
     }
     if (res?.ok) {
       const level = readAccessLevel(await res.json() as ProbeBody);
@@ -194,7 +195,7 @@ export async function main({
       });
     } catch (e) {
       failed += 1;
-      logError(`  → aborted: ${e instanceof Error ? e.message : String(e)}`);
+      logError(`  → aborted: ${errorMessage(e)}`);
       continue;
     }
     if (res.ok) {

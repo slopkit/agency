@@ -28,6 +28,7 @@
  * misconfigured.
  */
 
+import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl } from "../src/gitlab/env.ts";
 
 type FetchImpl = (
@@ -210,7 +211,7 @@ export async function run({
       answer = { status: res.status };
     } catch (e) {
       // A network error is not a 404: keep the reason visible in the last line.
-      code = e instanceof Error ? e.message : String(e);
+      code = errorMessage(e);
       answer = { error: code };
     }
     // The attempt line is printed before the class decides anything.

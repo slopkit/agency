@@ -1,4 +1,5 @@
 /** Ephemeral in-memory events + logs for the kit-relay dashboard. */
+import { errorMessage } from "../src/errors.ts";
 import type { RelayEventLog } from "./event-log.ts";
 
 export type RelayEvent = {
@@ -121,7 +122,7 @@ export function createRelayObservability(
           persistFailed = true;
           console.error(
             `relay: event log append failed: ${
-              error instanceof Error ? error.message : String(error)
+              errorMessage(error)
             }`,
           );
         }
@@ -201,7 +202,7 @@ export function createRelayObservability(
           } catch (error) {
             console.error(
               `relay: event log read failed: ${
-                error instanceof Error ? error.message : String(error)
+                errorMessage(error)
               }`,
             );
           }

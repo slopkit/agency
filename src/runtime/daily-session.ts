@@ -23,6 +23,7 @@
  * `TypeError` — is neither: nothing said no, so it takes the read path too and
  * its line says the call got no answer rather than that it was refused.
  */
+import { errorMessage } from "../errors.ts";
 import {
   dispatchErrorStatus,
   isRetryableDispatchError,
@@ -268,7 +269,7 @@ async function verifyAfterFailure(
 
   const answered = status === null
     ? `the call got no answer (${
-      failed.error instanceof Error ? failed.error.message : String(failed.error)
+      errorMessage(failed.error)
     })`
     : `the call answered ${status}`;
   let session: DailySessionRef | null;
@@ -279,7 +280,7 @@ async function verifyAfterFailure(
       opts,
       action,
       `${answered} and the session status could not be read (${
-        readError instanceof Error ? readError.message : String(readError)
+        errorMessage(readError)
       })`,
     );
   }
