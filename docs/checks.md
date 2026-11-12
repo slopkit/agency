@@ -50,6 +50,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | Daily role create-time env | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
+| Overlay pane rules | `gitlab-overlay/overlay/app/views/kit/kit-logic.js` — `window.__kitLogic` | `src/overlay/shipped-rules.test.ts` |
 
 Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
 from a person, so a second copy of the `kit-` username test lets an agent answer its own note.
@@ -57,6 +58,14 @@ from a person, so a second copy of the `kit-` username test lets an agent answer
 note" and "a replay" differ only in that argument. `agencySessionName` and `agencySessionPrefix`
 write the name that `parseAgencySessionName` and the console read back, so the shape keeps one
 writer and one reader per direction.
+
+The overlay row is the one here that a check owns rather than a reviewer. Its rules ship as a
+classic script, so `src/overlay/shipped-rules.test.ts` evaluates the file GitLab inlines in a
+`node:vm` sandbox whose only global is `window`. Before that, five `describe` blocks asserted a
+TypeScript module nothing loaded, so a green run said nothing about the deployed pane. The same test
+reads the boot partial, so inlining `kit-ui.js` before `kit-logic.js`, or naming a file that is not
+in the overlay tree, fails the build. It also asserts the shipped status table equals `STATUS` in
+`src/gitlab/labels.ts`, so a new `status::*` label goes into both files in one commit.
 
 A new `src/` module starts from the shared one: read `src/errors.ts` before writing the
 `instanceof Error ? x.message : String(x)` chain, `src/gitlab/env.ts` before a
