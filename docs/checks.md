@@ -43,10 +43,20 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | GitLab REST call shape | `src/gitlab/http.ts` | Review |
 | GitLab listing pagination | `src/gitlab/client.ts` — `pages()` | Review |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
+| What counts as a `kit-*` identity | `src/agents/identities.ts` — `isKitAgentUsername` | Review |
+| Note and label-event time order | `src/agent-ci/preflight.ts` — `byCreatedAt` | Review |
+| Session name shape | `src/runtime/session.ts` — `agencySessionName`, `agencySessionPrefix`, `parseAgencySessionName` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | Daily role create-time env | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
+
+Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
+from a person, so a second copy of the `kit-` username test lets an agent answer its own note.
+`byCreatedAt` takes the sort direction as an argument beside the comparator, because "the latest
+note" and "a replay" differ only in that argument. `agencySessionName` and `agencySessionPrefix`
+write the name that `parseAgencySessionName` and the console read back, so the shape keeps one
+writer and one reader per direction.
 
 A new `src/` module starts from the shared one: read `src/errors.ts` before writing the
 `instanceof Error ? x.message : String(x)` chain, `src/gitlab/env.ts` before a
