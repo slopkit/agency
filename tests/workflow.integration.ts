@@ -24,6 +24,7 @@ import { cp, mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { errorMessage } from "../src/errors.ts";
 import { LABEL_CATALOG, STATUS } from "../src/gitlab/labels.ts";
 import {
   isTransientGitLabError,
@@ -159,7 +160,7 @@ async function api(
       maxDelayMs: 15_000,
       maxElapsedMs: API_RETRY_MS,
       onRetry: (error, attempt, delayMs) => {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorMessage(error);
         console.log(
           `  GitLab transient error, retry ${attempt} in ${
             Math.round(delayMs / 1000)
@@ -322,7 +323,7 @@ async function dumpRelayEvents(projectId: number): Promise<void> {
       console.log(`    ${JSON.stringify(event)}`);
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     console.log(`  relay state: fetch failed ${message}`);
   }
 }
@@ -379,7 +380,7 @@ async function dumpPushSyncLines(projectId: number): Promise<void> {
       console.log(`    ${JSON.stringify(event)}`);
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     console.log(`  relay events: fetch failed ${message}`);
     await dumpRelayEvents(projectId);
   }
@@ -408,7 +409,7 @@ async function waitFor<T>(
       return options.onTick?.(elapsed);
     },
     onError: (error, elapsed) => {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       console.log(
         `  ${label}: transient ${message} (${Math.round(elapsed / 1000)}s)`,
       );
@@ -562,7 +563,7 @@ async function waitForAgent(
         try {
           await kickKitStatusDispatch(projectId, mrIid);
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
+          const message = errorMessage(error);
           console.log(`  re-kick failed: ${message.slice(0, 160)}`);
         }
       },
@@ -616,7 +617,7 @@ async function readLabelEvents(
   } catch (error) {
     // The finding survives a failed read: it names no asker rather than
     // swallowing the label that makes the merge impossible.
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     console.log(`  label events unreadable: ${message.slice(0, 160)}`);
     return null;
   }
@@ -727,7 +728,7 @@ async function mergeMr(projectId: number, mrIid: number): Promise<void> {
       throw new Error(`merge !${mrIid}: ${res.status} ${text}`);
     } catch (error) {
       if (!isTransientGitLabError(error)) throw error;
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       console.log(`  merge !${mrIid} transient — waiting… ${message.slice(0, 160)}`);
       await sleep(5000);
     }
@@ -1249,7 +1250,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
         record(
           "Archive test project",
           false,
-          e instanceof Error ? e.message : String(e),
+          errorMessage(e),
         );
       }
     }

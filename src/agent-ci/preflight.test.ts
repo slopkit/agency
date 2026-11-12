@@ -465,6 +465,65 @@ describe("decidePreflight", () => {
     expect(decision.skip).toBe(true);
   });
 
+  it("outranks the latch when the operator asked for the run", () => {
+    const prior = {
+      id: 61,
+      body: "Implementation done.",
+      createdAt: "2026-01-02T10:00:00Z",
+      author: "kit-developer",
+    };
+    const input = {
+      role: "developer",
+      mr: {
+        title: "Allow the operator to dispatch an agent",
+        labels: ["kit::task", "status::ready"],
+        description: "",
+      },
+      notes: [prior],
+      commits: [],
+      baseMessage: "@kit-developer retry the failing test",
+      labelEvents: [],
+    };
+
+    const skipped = decidePreflight(input);
+    expect(skipped.skip).toBe(true);
+
+    const forced = decidePreflight({ ...input, requestedByOperator: true });
+    expect(forced.skip).toBe(false);
+    if (!forced.skip) {
+      expect(forced.priorSuccessAt).toBe("2026-01-02T10:00:00Z");
+      expect(forced.message).toContain("note #61");
+      expect(forced.message).toContain(
+        "The operator asked for this run by mentioning @kit-developer",
+      );
+      // The human-change claim would be false for this wake.
+      expect(forced.message).not.toContain(
+        "A human changed status/kit labels or commented since then",
+      );
+    }
+  });
+
+  it("says first run when the operator requests a role that never posted", () => {
+    const decision = decidePreflight({
+      role: "developer",
+      mr: {
+        title: "Allow the operator to dispatch an agent",
+        labels: ["kit::task", "status::ready"],
+        description: "",
+      },
+      notes: [],
+      commits: [],
+      baseMessage: "@kit-developer retry",
+      labelEvents: [],
+      requestedByOperator: true,
+    });
+
+    expect(decision.skip).toBe(false);
+    if (!decision.skip) {
+      expect(decision.message).toContain("First run for this role");
+    }
+  });
+
   it("puts up to 50 user notes in the prompt, with diff locations", () => {
     const notes: MrNote[] = Array.from({ length: 51 }, (_, i) => ({
       id: i + 1,

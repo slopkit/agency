@@ -1,16 +1,67 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as v from "valibot";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ALL_AGENT_ROLES } from "../gitlab/labels.ts";
+import { ALL_KIT_ROLES } from "../roles.ts";
+import type { WakeMarkerOutcome, WakeMarkerPlan } from "../relay/wake-markers.ts";
+import { WAKE_MARKERS } from "../relay/wake-markers.ts";
 import {
   agentInstructions,
   guardianInitialDataSchema,
   janitorInitialDataSchema,
+  mountAgentBase,
+  resetWakeMarkers,
   resolveJanitorMode,
   stewardInitialDataSchema,
   toolContextFromEnv,
 } from "./shared.ts";
+
+/**
+ * The run seams, captured instead of executed: the real runtime owns when a
+ * hook fires, and this suite owns what the callback does.
+ */
+const flue = vi.hoisted(() => ({
+  starts: [] as Array<() => unknown>,
+  finishes: [] as Array<() => Promise<void> | void>,
+  initial: undefined as Record<string, unknown> | undefined,
+}));
+
+vi.mock("@flue/runtime", () => ({
+  useAgentStart: (run: () => unknown) => {
+    flue.starts.push(run);
+  },
+  useAgentFinish: (run: () => Promise<void> | void) => {
+    flue.finishes.push(run);
+  },
+  useInitialData: () => flue.initial,
+  useModel: () => {},
+  useSandbox: () => {},
+  useSkill: () => {},
+  useTool: () => {},
+  usePersistentState: (_key: string, initial: unknown) => {
+    let value = initial;
+    const set = (next: unknown) => {
+      value = typeof next === "function"
+        ? (next as (previous: unknown) => unknown)(value)
+        : next;
+    };
+    return [value, set] as const;
+  },
+}));
+
+vi.mock("@flue/runtime/node", () => ({
+  local: (opts: unknown) => opts,
+}));
+
+// The finish seam also writes the role timeline; a unit test must not reach for
+// the wiki, and `timelineEnv` stays real because the marker body does not use it.
+vi.mock("../memory/run-timeline.ts", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("../memory/run-timeline.ts")
+  >();
+  return { ...actual, recordRunTimeline: async () => true };
+});
 
 describe("stewardInitialDataSchema", () => {
   it("accepts a daily event", () => {
@@ -227,3 +278,197 @@ describe("announcement rule", () => {
     }
   });
 });
+async function withEnv<T>(
+  vars: Record<string, string | undefined>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const saved = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(vars)) {
+    saved.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+describe("run-hook wake markers", () => {
+  beforeEach(() => {
+    flue.starts.length = 0;
+    flue.finishes.length = 0;
+    flue.initial = undefined;
+    resetWakeMarkers();
+  });
+
+  function mount(role: (typeof ALL_KIT_ROLES)[number], opts: {
+    castMarker?: (plan: WakeMarkerPlan) => Promise<WakeMarkerOutcome>;
+    readContext?: () => Record<string, unknown> | undefined;
+  } = {}) {
+    mountAgentBase(role, opts);
+    const start = flue.starts[0];
+    const finish = flue.finishes[0];
+    if (!start || !finish) throw new Error("both seams must be mounted");
+    return { start, finish };
+  }
+
+  it("mounts both seams once for every role", () => {
+    for (const role of ALL_KIT_ROLES) {
+      flue.starts.length = 0;
+      flue.finishes.length = 0;
+      mountAgentBase(role);
+      expect(flue.starts, role).toHaveLength(1);
+      expect(flue.finishes, role).toHaveLength(1);
+    }
+  });
+
+  it("marks the comment the wake came from, and its own on the next mention", async () => {
+    const plans: WakeMarkerPlan[] = [];
+    let turn: Record<string, unknown> = {
+      mrIid: 3,
+      noteId: 9001,
+      wakeExpectsReply: true,
+    };
+    const { start, finish } = mount("developer", {
+      castMarker: async (plan) => {
+        plans.push(plan);
+        return "cast";
+      },
+      readContext: () => turn,
+    });
+
+    await start();
+    await finish();
+    turn = { ...turn, noteId: 9002 };
+    await start();
+    await finish();
+
+    expect(plans.map((p) => `${p.moment}:${markerId(p)}`)).toEqual([
+      "start:comment:9001",
+      "finish:comment:9001",
+      "start:comment:9002",
+      "finish:comment:9002",
+    ]);
+    expect(plans.map((p) => WAKE_MARKERS[p.moment])).toEqual([
+      "eyes",
+      "white_check_mark",
+      "eyes",
+      "white_check_mark",
+    ]);
+  });
+
+  it("marks the MR when the wake carried no comment", async () => {
+    const plans: WakeMarkerPlan[] = [];
+    const { start, finish } = mount("developer", {
+      castMarker: async (plan) => {
+        plans.push(plan);
+        return "cast";
+      },
+      readContext: () => ({ mrIid: 3, noteId: null, wakeExpectsReply: true }),
+    });
+    await start();
+    await finish();
+    expect(plans.map(markerId)).toEqual(["merge_request", "merge_request"]);
+  });
+
+  it("falls back to the creation seed when the session context is unreadable", async () => {
+    flue.initial = { projectId: "42", mrIid: 3, noteId: 9003 };
+    const plans: WakeMarkerPlan[] = [];
+    const { start } = mount("developer", {
+      castMarker: async (plan) => {
+        plans.push(plan);
+        return "cast";
+      },
+      readContext: () => undefined,
+    });
+    await start();
+    expect(markerId(plans[0]!)).toBe("comment:9003");
+  });
+
+  it("casts nothing for a wake that expects no reply", async () => {
+    const plans: WakeMarkerPlan[] = [];
+    const { start, finish } = mount("documenter", {
+      castMarker: async (plan) => {
+        plans.push(plan);
+        return "cast";
+      },
+      readContext: () => ({ mrIid: 3, noteId: 9001, wakeExpectsReply: false }),
+    });
+    await start();
+    await finish();
+    expect(plans).toHaveLength(1);
+    expect(plans[0]?.skip).toBe("wake-expects-no-reply");
+  });
+
+  it("keeps both seams alive when the marker body throws", async () => {
+    const { start, finish } = mount("developer", {
+      castMarker: async () => {
+        throw new Error("gitlab down");
+      },
+      readContext: () => ({ mrIid: 3, noteId: 9001, wakeExpectsReply: true }),
+    });
+    const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(() => start()).not.toThrow();
+      await expect(finish()).resolves.toBeUndefined();
+      expect(logged.mock.calls.flat().join("\n")).toContain("outcome=failed");
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("attempts one ✅ when a finish seam fires twice", async () => {
+    const plans: WakeMarkerPlan[] = [];
+    const { start, finish } = mount("developer", {
+      castMarker: async (plan) => {
+        plans.push(plan);
+        return "cast";
+      },
+      readContext: () => ({ mrIid: 3, noteId: 9001, wakeExpectsReply: true }),
+    });
+    await start();
+    await finish();
+    await finish();
+    expect(plans.filter((p) => p.moment === "finish")).toHaveLength(1);
+  });
+
+  it("casts nothing without the role's own token, even when a fallback exists", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await withEnv({
+        GITLAB_TOKEN: "",
+        GITLAB_GROUP_ACCESS_TOKEN: "glpat-group",
+        CI_PROJECT_ID: "42",
+        CI_MERGE_REQUEST_IID: "3",
+      }, async () => {
+        const { start, finish } = mount("developer", {
+          readContext: () => ({ mrIid: 3, noteId: 9001, wakeExpectsReply: true }),
+        });
+        await start();
+        await finish();
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(logged.mock.calls.flat().join("\n")).toContain(
+        "outcome=skipped reason=no-role-token",
+      );
+    } finally {
+      logged.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+/** The target in the log's own terms, for readable table assertions. */
+function markerId(plan: WakeMarkerPlan): string {
+  if (!plan.target) return "none";
+  return plan.target.kind === "comment"
+    ? `comment:${plan.target.noteId}`
+    : "merge_request";
+}

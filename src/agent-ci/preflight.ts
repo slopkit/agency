@@ -53,6 +53,15 @@ export type PreflightInput = {
   notes: MrNote[];
   commits: MrCommit[];
   baseMessage: string;
+  /**
+   * The operator named this role on the MR, so the run is explicit.
+   *
+   * Every way the latch unlocks today is a human write or a peer handoff, and
+   * the operator's writes are all bot writes. Without this flag an operator
+   * mention that arrives after the role has already posted would resolve a
+   * wake and then skip it — the exact case the mention exists for.
+   */
+  requestedByOperator?: boolean;
   now?: Date;
 };
 
@@ -269,7 +278,7 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
       input.role,
       input.mr.labels,
     );
-    if (!humanLabel && !humanNote && !handoff) {
+    if (!humanLabel && !humanNote && !handoff && !input.requestedByOperator) {
       return {
         skip: true,
         reason:
@@ -290,6 +299,7 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
       priorSuccessAt: prior?.createdAt ?? null,
       priorNoteId: prior?.id ?? null,
       labelEvents: input.labelEvents,
+      requestedByOperator: input.requestedByOperator,
     }),
   };
 }
@@ -303,6 +313,8 @@ export function buildAgentMessage(args: {
   priorSuccessAt: string | null;
   priorNoteId: number | null;
   labelEvents: LabelEventWithUser[];
+  /** The operator asked for this run; the re-run line must say so. */
+  requestedByOperator?: boolean;
 }): string {
   const lines: string[] = [args.baseMessage.trim(), "", "## MR context"];
   lines.push(`- Role: ${args.role}`);
@@ -312,10 +324,18 @@ export function buildAgentMessage(args: {
     `- Labels: ${args.mr.labels.length ? args.mr.labels.join(", ") : "(none)"}`,
   );
   if (args.priorSuccessAt) {
+    // The reason for the re-run is a claim the agent will act on. When the
+    // operator asked, the human-change sentence would be false in the ordinary
+    // case and would send the agent looking for a change that is not there; the
+    // notes and label events below still carry any change that did happen.
+    const why = args.requestedByOperator
+      ? "The operator asked for this run by mentioning " +
+        `@${kitRoleUsername(args.role)} on this MR`
+      : "A human changed status/kit labels or commented since then";
     lines.push(
       `- Re-run: previous @${kitRoleUsername(args.role)} note at ${args.priorSuccessAt}` +
         (args.priorNoteId ? ` (note #${args.priorNoteId})` : "") +
-        ". A human changed status/kit labels or commented since then — continue from that; do not redo discovery already reflected below.",
+        `. ${why} — continue from that; do not redo discovery already reflected below.`,
     );
   } else {
     lines.push("- First run for this role on this MR (no prior success).");
@@ -519,6 +539,8 @@ export async function gatherPreflightFromGitLab(args: {
   env: GitLabFetchEnv;
   role: string;
   baseMessage: string;
+  /** The operator named this role on the MR; see `PreflightInput`. */
+  requestedByOperator?: boolean;
 }): Promise<PreflightDecision> {
   const [labelEvents, mr, notes, commits] = await Promise.all([
     fetchMrLabelEventsWithUsers(args.env),
@@ -533,5 +555,6 @@ export async function gatherPreflightFromGitLab(args: {
     notes,
     commits,
     baseMessage: args.baseMessage,
+    requestedByOperator: args.requestedByOperator,
   });
 }

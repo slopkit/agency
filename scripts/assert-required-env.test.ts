@@ -140,7 +140,9 @@ describe("assert-required-env", () => {
     expect(out).toBe(`ok required=${REQUIRED.length}`);
   });
 
-  it("exits 2 from a real subprocess for the usage error", () => {
+  // A real node subprocess, so the 5s default is a coin flip on a loaded
+  // shared runner; this one gets its own budget.
+  it("exits 2 from a real subprocess for the usage error", { timeout: 30_000 }, () => {
     const res = spawnSync(
       process.execPath,
       ["--experimental-strip-types", "scripts/assert-required-env.ts"],

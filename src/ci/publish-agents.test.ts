@@ -243,8 +243,14 @@ function runPublishScript(env: Record<string, string> = {}): ScriptRun {
   }
 }
 
+/** Budget for a test that spawns the publish script through bash. */
+const SUBPROCESS_TIMEOUT_MS = 30_000;
+
 describe("publish-agents against a stub rig", () => {
-  it("publishes both tags of every agents/ directory and reads them back", () => {
+  // Copying the real agents/ tree and spawning the script through bash is
+  // seconds of work on an idle box and more than the 5s default on a loaded
+  // shared runner, so these two get their own budget.
+  it("publishes both tags of every agents/ directory and reads them back", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
     const { calls, stdout, status } = runPublishScript();
     const published = calls.filter((c) => c.startsWith("publish "));
     const expected = ROLE_DIRS.flatMap((role) => [
@@ -268,7 +274,7 @@ describe("publish-agents against a stub rig", () => {
     );
   });
 
-  it("names the browser layer and the role when a publish wrote it again", () => {
+  it("names the browser layer and the role when a publish wrote it again", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
     // What a changed `chromium` layer looks like: the CLI prints the evaluating
     // line and never the unchanged one.
     const { stdout, status } = runPublishScript({ LAYER_CHROMIUM: "evaluating" });

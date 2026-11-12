@@ -26,6 +26,7 @@
  * counts at age 0 rather than dropping: an approved MR whose history cannot be
  * read is still an approved MR nobody merged.
  */
+import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl } from "../src/gitlab/env.ts";
 import {
   GitLabClient,
@@ -79,7 +80,7 @@ async function approvedAt(
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return adds.at(-1)?.createdAt ?? null;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     log(`!${mr.iid}: label events unreadable (${message.slice(0, 160)})`);
     return null;
   }
@@ -108,7 +109,7 @@ async function latestPipeline(
     );
     return newest?.status ?? null;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     log(`!${mr.iid}: pipelines unreadable (${message.slice(0, 160)})`);
     return null;
   }
@@ -142,7 +143,7 @@ async function ensureStallLabel(
   try {
     await client.ensureLabel(STALL_LABEL, "#B60205", "Approved MRs nobody merges");
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     log(`label ${STALL_LABEL}: ${message.slice(0, 160)}`);
   }
 }
@@ -161,7 +162,7 @@ async function membersOrNone(
   try {
     return await client.listProjectMemberUsernames();
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     log(`members unreadable, issue will mention nobody (${message.slice(0, 160)})`);
     return [];
   }
@@ -188,7 +189,7 @@ async function mergedSinceRead(
     }
     return count;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     log(`merged-since unreadable (${message.slice(0, 160)}): treating as 0`);
     return 0;
   }
@@ -215,7 +216,7 @@ async function closedSinceRead(
     }
     return count;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     log(`closed-since unreadable (${message.slice(0, 160)}): treating as 0`);
     return 0;
   }
@@ -268,7 +269,7 @@ async function mergedWithStatus(
     }
     return iids;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     log(`merged-with-status unreadable (${message.slice(0, 160)}): treating as none`);
     return [];
   }
@@ -389,7 +390,7 @@ if (import.meta.main) {
       env: process.env,
     });
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(errorMessage(error));
     process.exitCode = 1;
   }
 }

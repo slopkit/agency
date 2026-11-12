@@ -303,8 +303,10 @@ Conversation-scoped orchestrator across projects.
   `protector`, the Superpowers pair, and the doc-writing skills.
 - **Prompt emphasis:** name the project and object before acting; may set any
   status, but say so in a note; idle is normal; a subscription is a knock, not
-  a task; never wait for an echo of your own write; read a stuck agent's
-  transcript before stopping it.
+  a task; your own writes do not come back to you, but one of them has an
+  effect: a comment that names `@kit-<role>` starts that role on its MR, which
+  is how you restart a stopped agent (a mention of `@kit-operator` in your own
+  comment starts nothing); read a stuck agent's transcript before stopping it.
 - **Tools:** MR tools (including ask human), plans, session transcripts,
   subscriptions, session stop, web search, memory.
 
@@ -385,7 +387,8 @@ These are the texts the relay hands a role as the turn that woke it.
 
 | Trigger | Prompt essence | Role |
 | --- | --- | --- |
-| Human note | The note body, plus the subscription line when relevant | Label/mention/previous-note role |
+| Human note | The note body, plus the subscription line when relevant; a re-run says a human changed labels or commented | Label/mention/previous-note role |
+| Operator note naming `@kit-<role>` | The note body and MR context; a re-run says the operator asked by mentioning the role | Each role the note names, never the operator |
 | MR opened by a human with a `kit::*` kind | "MR !N opened by X with kit::task and status::draft"; the relay adds `draft` when no status exists | Role for that kind |
 | `kit::*` or `status::*` label change | "MR !N kit/status labels updated" | Role resolved from labels |
 | `kit::spec` merge | 9-step split: size, epics only (or one tiny task), write plans, open drafts, comment | Scaffolder (`split`) |
@@ -406,6 +409,12 @@ reply-expecting wake produces no assistant text or tool outcome within 120
 seconds *and* its session is not running, after re-sending the wake once; a wake
 whose second attempt is silent too is the one the MR hears about. That note
 names the role, the reason and the retry, and is not itself a prompt.
+
+The marker a wake leaves is not a prompt either: a comment naming a role collects
+👀 when its run starts and ✅ when it ends, a wake with no comment collects the
+pair on the MR, and ❌ from the relay means no run was reached at all — it never
+stands in for the silent-wake note. `relay/README.md` § Wake markers holds the
+rule, and `src/relay/wake-markers.ts` the implementation.
 
 ### Daily dispatch prompts
 

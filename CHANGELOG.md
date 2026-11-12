@@ -6,9 +6,35 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- A wake leaves a marker where it was asked. A comment naming `@kit-<role>`
+  collects 👀 when that role's run for the wake starts and ✅ when it ends, cast
+  as the role itself with its own token; a wake with no comment — a `status::*`
+  transition, an approval, a pipeline result — collects the pair on the merge
+  request. A comment marks itself whatever woke the role (a mention, the MR's
+  state label, the previous note's author), and only the absence of a comment
+  moves the marker to the MR. When the relay cannot hand the wake to any run it
+  casts ❌ on that same surface and nowhere else, so a wake that was delivered
+  and then went silent keeps its note and no ❌: per wake a reader sees one or
+  the other, never both. Awards are per user, so a retry leaves one of each and
+  never replaces a ✅ with 👀.
+- A merge request that agents worked lists them in its description. Every
+  dispatch that resolves an MR session merges one line into a
+  `<!-- kit:sessions -->` block: the role, the session name, and a link to that
+  session's runtime page. A session dispatched again updates its line instead of
+  adding one, a session wiped on merge stays as a record of who worked the MR,
+  and a plan write, an execution write, a documenter run, or a plan-file push
+  leaves the block alone. Without `RIG_RUNTIME_URL` the line names the role and
+  the session and carries no link.
 - `mr_ask_human` lets an agent ask a person: it applies `human::question` and
   posts the question on the MR. Your reply, or removing the label, clears it and
   wakes the agent, and the console inbox lists an open question as needing you.
+- The operator starts an agent on a merge request by commenting and naming it,
+  `@kit-developer retry the failing test`. The role wakes with the normal MR
+  context even if it already posted there, so a session the operator stopped is
+  restarted from the MR instead of waiting for a person to type "retry". An
+  operator comment that names no role starts nothing, an operator comment
+  naming only `@kit-operator` starts no operator, and such a comment does not
+  answer an open `human::question`.
 - `mr_update_description` takes an optional `mrIid`, so a session with no merge
   request in context, such as the scheduled steward, writes the planning block
   of the MR `mr_open_draft` just returned. A named MR must be one this role's
@@ -49,6 +75,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The integration suite's relay gate passes when the live relay serves a
+  revision the forge proves contains the pipeline's commit, so a merge that
+  moved `main` past the pipeline is no longer read as a dead relay. It prints
+  `relay ready: … (relay is serving a newer main commit …)` with both
+  revisions, keeps waiting when the forge cannot answer, and
+  `RELAY_STRICT_SHA=1` restores exact equality.
 - The nightly integration suite no longer spends its whole gated deadline on a
   merge verdict that a `human::question` made unreachable: the poll that reads
   the label ends the wait on that read and names the label, the asker, and the

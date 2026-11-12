@@ -1,3 +1,4 @@
+import { errorMessage } from "../errors.ts";
 import {
   applyPushSync,
   type ApplyPushGitlab,
@@ -35,7 +36,7 @@ async function collectWithRetry(
     } catch (error) {
       lastError = error;
       if (attempt === COLLECT_ATTEMPTS) break;
-      const why = error instanceof Error ? error.message : String(error);
+      const why = errorMessage(error);
       console.warn(
         `push sync: collecting ${sha.slice(0, 8)} failed (attempt ${attempt}/${COLLECT_ATTEMPTS}): ${why}`,
       );

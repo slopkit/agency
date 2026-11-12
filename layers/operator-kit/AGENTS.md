@@ -40,11 +40,17 @@ follow.
   say nothing at all.
 - Idle is the normal state. Most of the time there is nothing to do, and that is
   what "working" looks like here. Do not invent work to look busy.
-- Your own writes do not come back to you. The relay drops bot actors, so a push
-  or a status write you make does not re-prompt this session. Do not wait for
-  an echo of your own action, and do not loop on one.
+- Your own writes mostly do not come back to you. The relay drops bot actors, so
+  a push or a status write you make does not re-prompt this session, and you
+  should not wait for an echo of your own action. The one exception is a comment
+  you write that names `@kit-<role>`: that dispatches the role you named. Use it
+  to start or restart an agent; do not use it to prompt yourself, because
+  `@kit-operator` in your own comment dispatches nothing.
 - A stuck agent: read its transcript (`session_transcripts`) to see where it
-  stalled, then say in the project what it is stuck on so a human can
-  re-trigger it. Stopping it (`session_stop`) is a last resort, since it aborts
-  the run and wipes the session. A stop only lets the normal label-driven
-  dispatch recreate the session, so do not re-dispatch it yourself.
+  stalled, then decide. Stopping it (`session_stop`) is the last resort, since it
+  aborts the run and wipes the session. To restart an agent on its MR, comment on
+  that MR naming the role — `@kit-developer retry the failing test` — and say
+  what it should do; the relay wakes that role with the full MR context even if
+  it already posted there, which is the same wake a person's mention gives. A
+  stop followed by that comment is the normal retry: the stop is the delete, the
+  comment is the request, and both stay in the MR's record.

@@ -14,6 +14,7 @@
  * that cannot read a project, or cannot delete it, is worth failing for.
  */
 
+import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl } from "../src/gitlab/env.ts";
 import {
   CLEANUP_ACCESS,
@@ -144,7 +145,7 @@ export async function main({
       });
     } catch (e) {
       failed += 1;
-      logError(`probe: aborted: ${e instanceof Error ? e.message : String(e)}`);
+      logError(`probe: aborted: ${errorMessage(e)}`);
     }
     if (res?.ok) {
       const level = readAccessLevel(await res.json() as ProbeBody);
@@ -189,7 +190,7 @@ export async function main({
       });
     } catch (e) {
       failed += 1;
-      logError(`  → aborted: ${e instanceof Error ? e.message : String(e)}`);
+      logError(`  → aborted: ${errorMessage(e)}`);
       continue;
     }
     const body = await res.text();

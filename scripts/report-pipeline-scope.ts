@@ -23,6 +23,7 @@
  * not a second guard for it here.
  */
 
+import { errorMessage } from "../src/errors.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gitlabApiUrl } from "../src/gitlab/env.ts";
@@ -219,7 +220,7 @@ async function comparedPaths(
 }
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorMessage(error);
 }
 
 async function failure(res: Response): Promise<string> {

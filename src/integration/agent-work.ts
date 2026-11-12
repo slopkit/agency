@@ -17,6 +17,7 @@
  * with a logged warning. The point is to stop counting a *known-empty* session
  * as work, not to invent a new way for the test to go red.
  */
+import { errorMessage } from "../errors.ts";
 import { Pool } from "pg";
 
 import { flueConversationId } from "../agent-ci/conversation-id.ts";
@@ -148,9 +149,7 @@ export async function probeSessionTurns(
       : await rigSessionExists(base, token, opts.name);
   } catch (error) {
     log(
-      `session lookup failed for ${opts.name}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      `session lookup failed for ${opts.name}: ${errorMessage(error)}`,
     );
     return { session: "none", noEvidence: true };
   }

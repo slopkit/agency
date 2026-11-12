@@ -1,4 +1,5 @@
 /** Ephemeral in-memory events + logs for the kit-relay dashboard. */
+import { errorMessage } from "../src/errors.ts";
 import type { RelayEventLog } from "./event-log.ts";
 
 export type RelayEvent = {
@@ -8,6 +9,12 @@ export type RelayEvent = {
   mrIid?: number;
   role?: string;
   action?: string;
+  /**
+   * Why the wake happened (`human_note`, `operator_note`, `ci_failed`, …), so a
+   * reader can tell an operator-requested run from a person's comment without
+   * reconstructing it from the MR.
+   */
+  reason?: string;
   sessionName?: string;
   sessionId?: string;
   detail?: string;
@@ -121,7 +128,7 @@ export function createRelayObservability(
           persistFailed = true;
           console.error(
             `relay: event log append failed: ${
-              error instanceof Error ? error.message : String(error)
+              errorMessage(error)
             }`,
           );
         }
@@ -201,7 +208,7 @@ export function createRelayObservability(
           } catch (error) {
             console.error(
               `relay: event log read failed: ${
-                error instanceof Error ? error.message : String(error)
+                errorMessage(error)
               }`,
             );
           }

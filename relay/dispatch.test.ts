@@ -21,6 +21,17 @@ import {
   WAKE_ORIGIN_KEY,
   wakeExpectsReply,
 } from "../src/relay/wake-delivery.ts";
+import type {
+  WakeMarkerOutcome,
+  WakeMarkerPlan,
+} from "../src/relay/wake-markers.ts";
+
+/** A recorded ❌ cast, so a test can read the plan the relay built. */
+function markerRecorder() {
+  return vi.fn(
+    async (_plan: WakeMarkerPlan): Promise<WakeMarkerOutcome> => "cast",
+  );
+}
 
 function session(
   partial: Partial<RuntimeSession> & Pick<RuntimeSession, "id" | "name">,
@@ -435,7 +446,16 @@ describe("dispatchAgentWork", () => {
       expect(String(payload?.message), testCase.label).not.toContain(
         WAKE_ORIGIN_KEY,
       );
+      // Always present so a deep merge clears it: these wakes carried no
+      // comment, so the marker targets the MR rather than a stale mention.
+      expect(payload?.noteId, testCase.label).toBeNull();
     }
+  });
+
+  it("carries the wake's note id when a comment carried it", async () => {
+    const mock = mockClient();
+    await dispatchAgentWork({ ...work, noteId: 9001 }, { client: mock.client });
+    expect(mock.triggered[0]?.payload).toMatchObject({ noteId: 9001 });
   });
 
   it("triggers an existing running session", async () => {
@@ -1023,8 +1043,12 @@ describe("dispatchAgentWork", () => {
       throw new Error("Rig 502");
     };
     const notifyFailure = vi.fn(async () => undefined);
+    const castMarker = markerRecorder();
     await expect(
-      dispatchAgentWork(work, { client: mock.client, notifyFailure }),
+      dispatchAgentWork(
+        { ...work, noteId: 9001 },
+        { client: mock.client, notifyFailure, castMarker },
+      ),
     ).rejects.toThrow("Rig 502");
     expect(notifyFailure).toHaveBeenCalledTimes(1);
     expect(notifyFailure).toHaveBeenCalledWith({
@@ -1032,6 +1056,33 @@ describe("dispatchAgentWork", () => {
       mrIid: 3,
       role: "developer",
       message: "Dispatch to developer failed: Rig 502",
+    });
+    // ❌ lands on the comment that carried the wake, not the MR.
+    expect(castMarker).toHaveBeenCalledTimes(1);
+    expect(castMarker.mock.calls[0]?.[0]).toMatchObject({
+      moment: "failed",
+      role: "developer",
+      mrIid: 3,
+      target: { kind: "comment", noteId: 9001 },
+    });
+  });
+
+  it("marks the MR when the failed wake carried no comment", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const castMarker = markerRecorder();
+    await expect(
+      dispatchAgentWork(work, {
+        client: mock.client,
+        notifyFailure: async () => undefined,
+        castMarker,
+      }),
+    ).rejects.toThrow("Rig 502");
+    expect(castMarker.mock.calls[0]?.[0]).toMatchObject({
+      target: { kind: "merge_request" },
     });
   });
 
@@ -1046,10 +1097,12 @@ describe("dispatchAgentWork", () => {
       throw new Error("Rig 502");
     };
     const notifyFailure = vi.fn(async () => undefined);
+    const castMarker = markerRecorder();
     let clock = 1_000_000;
     const deps = {
       client: mock.client,
       notifyFailure,
+      castMarker,
       now: () => clock,
     };
     const noteA = { ...work, noteId: 9001 };
@@ -1058,6 +1111,11 @@ describe("dispatchAgentWork", () => {
     clock += 1_000;
     await expect(dispatchAgentWork(noteB, deps)).rejects.toThrow("Rig 502");
     expect(notifyFailure).toHaveBeenCalledTimes(2);
+    // Each wake's ❌ lands once, on its own comment.
+    expect(castMarker.mock.calls.map((call) => call[0].target)).toEqual([
+      { kind: "comment", noteId: 9001 },
+      { kind: "comment", noteId: 9002 },
+    ]);
   });
 
   it("distinguishes two timestamped wakes with no note id", async () => {
@@ -1092,9 +1150,11 @@ describe("dispatchAgentWork", () => {
       throw new Error("Rig 502");
     };
     const notifyFailure = vi.fn(async () => undefined);
+    const castMarker = markerRecorder();
     const deps = {
       client: mock.client,
       notifyFailure,
+      castMarker,
       transcripts: { streamEntriesSince: async () => 0 },
       silentWakeWindowMs: 0,
       sleep: async () => {},
@@ -1113,6 +1173,51 @@ describe("dispatchAgentWork", () => {
     ).rejects.toThrow("Rig 502");
     await Promise.all(scheduled);
     expect(notifyFailure).toHaveBeenCalledTimes(1);
+    // One wake, one ❌: the silence check shares the note's gate.
+    expect(castMarker).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the note when the marker fails", async () => {
+    // The two reports are independent: an award that throws must not change
+    // the dispatch error or suppress the failure note.
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    await expect(
+      dispatchAgentWork({ ...work, noteId: 12 }, {
+        client: mock.client,
+        notifyFailure,
+        castMarker: async () => {
+          throw new Error("award api down");
+        },
+      }),
+    ).rejects.toThrow("Rig 502");
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("casts ❌ even when no failure note sink is configured", async () => {
+    // The marker shares the note's once-per-wake gate, not the note sink's
+    // availability: a relay without one still reports the wake it missed.
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const castMarker = markerRecorder();
+    await expect(
+      dispatchAgentWork({ ...work, noteId: 13 }, {
+        client: mock.client,
+        castMarker,
+      }),
+    ).rejects.toThrow("Rig 502");
+    expect(castMarker).toHaveBeenCalledTimes(1);
+    expect(castMarker.mock.calls[0]?.[0].target).toEqual({
+      kind: "comment",
+      noteId: 13,
+    });
   });
 
   it("does not note the MR when the note itself fails", async () => {
@@ -1138,13 +1243,15 @@ describe("dispatchAgentWork", () => {
       throw new Error("Rig 502");
     };
     const notifyFailure = vi.fn(async () => undefined);
+    const castMarker = markerRecorder();
     await expect(
       dispatchAgentWork(
         { ...work, role: "scaffolder", mode: "split" },
-        { client: mock.client, notifyFailure },
+        { client: mock.client, notifyFailure, castMarker },
       ),
     ).rejects.toThrow("Rig 502");
     expect(notifyFailure).not.toHaveBeenCalled();
+    expect(castMarker).not.toHaveBeenCalled();
   });
 
   it("notes the MR once when the wake is silent on both attempts", async () => {
@@ -1154,11 +1261,13 @@ describe("dispatchAgentWork", () => {
     resetFailureNotes();
     const mock = mockClient();
     const notifyFailure = vi.fn(async () => undefined);
+    const castMarker = markerRecorder();
     const streamEntriesSince = vi.fn(async () => 0);
     const tasks: Promise<void>[] = [];
     await dispatchAgentWork(work, {
       client: mock.client,
       notifyFailure,
+      castMarker,
       transcripts: { streamEntriesSince },
       silentWakeWindowMs: 0,
       sleep: async () => {},
@@ -1184,6 +1293,8 @@ describe("dispatchAgentWork", () => {
         "(conversation kit-mr-1001-developer); retried once " +
         "(triggered the session again) and stayed silent",
     });
+    // Delivered, so no ❌: this wake keeps the note and any 👀 the run cast.
+    expect(castMarker).not.toHaveBeenCalled();
   });
 
   it("measures the retry's window from the retry, not the first dispatch", async () => {
@@ -1226,10 +1337,12 @@ describe("dispatchAgentWork", () => {
     resetFailureNotes();
     const mock = mockClient();
     const notifyFailure = vi.fn(async () => undefined);
+    const castMarker = markerRecorder();
     const tasks: Promise<void>[] = [];
     await dispatchAgentWork(work, {
       client: mock.client,
       notifyFailure,
+      castMarker,
       transcripts: { streamEntriesSince: async () => 4 },
       silentWakeWindowMs: 60_000,
       sleep: async () => {},
@@ -1239,6 +1352,7 @@ describe("dispatchAgentWork", () => {
     });
     await Promise.all(tasks);
     expect(notifyFailure).not.toHaveBeenCalled();
+    expect(castMarker).not.toHaveBeenCalled();
     expect(mock.triggered).toHaveLength(1);
   });
 
@@ -1272,10 +1386,12 @@ describe("dispatchAgentWork", () => {
         session({ id: "sess-live", name: "agency-42-3-developer", status }),
       ]);
       const notifyFailure = vi.fn(async () => undefined);
+      const castMarker = markerRecorder();
       const tasks: Promise<void>[] = [];
       await dispatchAgentWork(work, {
         client: mock.client,
         notifyFailure,
+        castMarker,
         transcripts: { streamEntriesSince: async () => 0 },
         silentWakeWindowMs: 0,
         sleep: async () => {},
@@ -1285,6 +1401,8 @@ describe("dispatchAgentWork", () => {
       });
       await Promise.all(tasks);
       expect(notifyFailure).not.toHaveBeenCalled();
+      // A live session is not a failed wake: no ❌ against a visible 👀.
+      expect(castMarker).not.toHaveBeenCalled();
       expect(mock.triggered).toHaveLength(1);
       expect(mock.prompted).toEqual([]);
     }
@@ -1645,10 +1763,12 @@ describe("dispatchAgentWork", () => {
         },
       };
       const notifyFailure = vi.fn(async () => undefined);
+      const castMarker = markerRecorder();
       const tasks: Promise<void>[] = [];
       await dispatchAgentWork(stewardWork, {
         client,
         notifyFailure,
+        castMarker,
         createReadyTimeoutMs: 0,
         scheduleRecover: (task) => {
           tasks.push(task());
@@ -1657,6 +1777,9 @@ describe("dispatchAgentWork", () => {
       await Promise.all(tasks);
       expect(created).toHaveLength(1);
       expect(notifyFailure).not.toHaveBeenCalled();
+      // The create-timeout ❌ is set at its call site but cannot fire today:
+      // only the conversation roles create, and their predicate refuses first.
+      expect(castMarker).not.toHaveBeenCalled();
     } finally {
       if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
       else process.env.KIT_STEWARD_DATE = saved;
@@ -2131,5 +2254,99 @@ describe("startOperatorSession", () => {
       ).rejects.toThrow("runtime said no");
       expect(mock.created).toEqual([]);
     });
+  });
+});
+
+describe("dispatchAgentWork and the MR session index", () => {
+  function collector() {
+    const calls: Array<{
+      projectId: string;
+      mrIid: number;
+      role: string;
+      sessionName: string;
+    }> = [];
+    return {
+      calls,
+      recordSession: async (opts: (typeof calls)[number]) => {
+        calls.push(opts);
+      },
+    };
+  }
+
+  it("records the session a trigger resolved", async () => {
+    const mock = mockClient();
+    const index = collector();
+    const result = await dispatchAgentWork(work, {
+      client: mock.client,
+      recordSession: index.recordSession,
+    });
+    expect(result.action).toBe("trigger");
+    expect(index.calls).toEqual([{
+      projectId: "42",
+      mrIid: 3,
+      role: "developer",
+      sessionName: "agency-42-3-developer",
+    }]);
+  });
+
+  it("records one line for a session dispatched twice", async () => {
+    const existing = session({ id: "sess-1", name: "agency-42-3-developer" });
+    const mock = mockClient([existing]);
+    const seen = new Set<string>();
+    const recordSession = async (opts: { sessionName: string }) => {
+      seen.add(opts.sessionName);
+    };
+    await dispatchAgentWork(work, { client: mock.client, recordSession });
+    await dispatchAgentWork(work, { client: mock.client, recordSession });
+    expect([...seen]).toEqual(["agency-42-3-developer"]);
+    // The second wake prompted the live session rather than creating another.
+    expect(mock.triggered).toHaveLength(2);
+  });
+
+  it("records nothing for a skipped wake", async () => {
+    const mock = mockClient();
+    const index = collector();
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      recordSession: index.recordSession,
+      preflight: async () => ({ skip: true as const, reason: "already ran" }),
+    });
+    expect(index.calls).toEqual([]);
+  });
+
+  it("records nothing for a wipe", async () => {
+    const existing = session({ id: "sess-1", name: "agency-42-3-developer" });
+    const mock = mockClient([existing]);
+    const index = collector();
+    const result = await dispatchAgentWork(
+      { ...work, role: "wipe", mode: "wipe" },
+      { client: mock.client, recordSession: index.recordSession },
+    );
+    expect(result.action).toBe("wipe");
+    expect(index.calls).toEqual([]);
+  });
+
+  it("records nothing for a session that is not MR-named", async () => {
+    const mock = mockClient();
+    const index = collector();
+    await withEnv({ KIT_STEWARD_SESSION_DATE: "2026-11-12" }, async () => {
+      await dispatchAgentWork(stewardWork, {
+        client: mock.client,
+        recordSession: index.recordSession,
+      });
+    });
+    expect(index.calls).toEqual([]);
+  });
+
+  it("keeps the dispatch result when the index write fails", async () => {
+    const mock = mockClient();
+    const result = await dispatchAgentWork(work, {
+      client: mock.client,
+      recordSession: async () => {
+        throw new Error("update MR !3: 500");
+      },
+    });
+    expect(result).toEqual({ id: "agency-42-3-developer", action: "trigger" });
+    expect(mock.triggered).toHaveLength(1);
   });
 });

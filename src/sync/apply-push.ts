@@ -1,3 +1,8 @@
+import { errorMessage } from "../errors.ts";
+import {
+  bodyWithoutOwnedBlocks,
+  carryOwnedBlocks,
+} from "../tools/core/description.ts";
 import type { SyncPushItem } from "./push.ts";
 
 export type ApplyPushGitlab = {
@@ -51,11 +56,44 @@ function descriptionBody(item: SyncPushItem): Record<string, unknown> {
   return body;
 }
 
+/**
+ * The body to write, with the owned blocks the remote already carries.
+ *
+ * A mirror write replaces the whole description, and the description also holds
+ * the planning block, the execution block and the relay's session index. Only a
+ * read failure leaves nothing to carry, and that path already writes blind.
+ */
+function mrDescriptionBody(
+  body: Record<string, unknown>,
+  current: { description?: string | null } | null,
+): Record<string, unknown> {
+  if (!current) return body;
+  return {
+    ...body,
+    description: carryOwnedBlocks(
+      typeof body.description === "string" ? body.description : "",
+      current.description,
+    ),
+  };
+}
+
+/**
+ * Whether the remote already says what this file authored.
+ *
+ * `ignoreOwnedBlocks` is for merge requests, whose description carries blocks
+ * the file never wrote: without it a relay-written session line makes every
+ * plan push look like a change, and each rewrite would take the line with it.
+ */
 function sameText(
   current: { description?: string | null; title?: string },
   next: Record<string, unknown>,
+  ignoreOwnedBlocks = false,
 ): boolean {
-  if ((current.description ?? "") !== String(next.description ?? "")) {
+  const describe = (value: unknown) => {
+    const text = String(value ?? "");
+    return ignoreOwnedBlocks ? bodyWithoutOwnedBlocks(text) : text;
+  };
+  if (describe(current.description) !== describe(next.description)) {
     return false;
   }
   if (typeof next.title === "string" && (current.title ?? "") !== next.title) {
@@ -84,15 +122,18 @@ async function syncOne(
       } catch (error) {
         console.warn(
           `push sync: could not read MR !${mrIid} for ${item.path}: ${
-            error instanceof Error ? error.message : String(error)
+            errorMessage(error)
           }`,
         );
       }
     }
-    if (current && sameText(current, payload)) {
+    if (current && sameText(current, payload, true)) {
       result.unchanged.push(item.path);
     } else {
-      await gitlab.updateMergeRequest(mrIid, payload);
+      await gitlab.updateMergeRequest(
+        mrIid,
+        mrDescriptionBody(payload, current),
+      );
       result.updated.push({ path: item.path, kind: "mr", iid: mrIid });
     }
     touched = true;
@@ -106,7 +147,7 @@ async function syncOne(
       } catch (error) {
         console.warn(
           `push sync: could not read issue #${issueIid} for ${item.path}: ${
-            error instanceof Error ? error.message : String(error)
+            errorMessage(error)
           }`,
         );
       }
@@ -148,7 +189,7 @@ export async function applyPushSync(
     } catch (error) {
       result.failed.push({
         path: item.path,
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
       });
     }
   }
