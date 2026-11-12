@@ -48,6 +48,14 @@ the label and wakes the agent, and `mr_merge` refuses while the question is open
 every `status::*` label — status describes live work, and a merged MR has none — whether it came from
 `mr_merge` or from the GitLab console. See `AGENTS.md`.
 
+A wake leaves a marker where it was asked. A comment naming `@kit-<role>` gets 👀 when that role's run
+for the wake starts and ✅ when it ends, cast as the role with its own token; a wake with no comment —
+a `status::*` transition, an approval, a pipeline result — gets the pair on the MR. A comment marks
+itself whatever woke the role, and only the absence of a comment moves the marker to the MR. ❌ marks
+the other case: the relay could not hand the wake to any run. A delivered wake that then went silent
+keeps its note and no ❌, so a reader sees one or the other, never both, and a retry never replaces a
+✅ with 👀. See `relay/README.md` § Wake markers.
+
 The **janitor** is a parallel quality lane, not a step in that chain. It surveys the project (manual
 `kit:janitor-survey`, the daily `kit:janitor-review` cron, or `@kit-janitor` on an MR), ships small
 behavior-preserving tidyings as one `kit::refactor` MR, and plans larger structural work as a
