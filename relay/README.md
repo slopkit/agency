@@ -219,6 +219,39 @@ and, when the window closes empty, asks the runtime what the session is doing.
 - **At most once.** The check shares the failure-note key, so a wake whose
   dispatch already posted cannot post a second note, and neither can its retry.
 
+## The MR description indexes its sessions
+
+Every wake that resolves an MR-named session — `agency-<projectId>-<mrIid>-<role>`
+— adds one line to that MR's description: the role, the session name in
+backticks, and a link to `RIG_RUNTIME_URL/sessions/<name>`. A skipped wake and a
+wipe add nothing, and a failed dispatch gains no line because the write happens
+after the outcome is known. With no `RIG_RUNTIME_URL` the line names the role and
+the session and carries no link rather than a guessed one.
+
+The lines live in a third marker block, `<!-- kit:sessions -->`, beside the
+planning and execution blocks that `mr_update_description` writes. Three facts
+shape it:
+
+- **It merges, it does not rebuild.** A write reads the block, replaces the line
+  whose backticked session name matches, and appends otherwise. The runtime wipes
+  a session on merge, so a block rebuilt from the live session list would delete
+  exactly the record it exists to keep; a line the merge cannot parse is kept
+  as-is. A description that would come out identical is not written at all.
+- **No agent owns it.** `replaceBlock` touches only its own block, and a docs
+  MR's whole-body write carries the owned blocks through, so a plan write, an
+  execution write and a documenter run all leave the index alone.
+- **Push sync reads the same table.** `applyPushSync` strips every owned block
+  before comparing the plan mirror and re-appends them when it writes, so a
+  relay-written line is not a body change and a plan-file push cannot drop it.
+
+The writer is the relay's shared identity (`GITLAB_TOKEN`), not a role PAT: the
+line already names the role, and a per-role token would make the index depend on
+which `KIT_TOKEN_<ROLE>` variables a pod happens to hold. It is bounded
+(`SESSION_INDEX_TIMEOUT_MS`, 5s) and swallows its own failure — a failed read or
+write is one `relay:` log line naming the MR and the session, never a token, and
+the dispatch still reports what it did. A human who deletes the block gets it
+back on that role's next dispatch.
+
 ## Surfaces
 
 The relay serves a signed-in console at `/` and keeps the machine routes public.
