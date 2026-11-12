@@ -202,6 +202,45 @@ reading. The guard now loads Node 26 the way `.test_node` does — `nix build --
 Read the trace's exit code before the variable names: exit 127 is a missing interpreter, exit 1 with
 `MISSING <name>` is the missing ref the guard is there to report.
 
+## The relay readiness gate: a newer `main` commit is not a dead relay
+
+`scripts/wait-relay-ready.sh` runs at the top of the integration stage, before `test-integration` and
+`test-integration-main` do anything. It reads `GET /health`, which the relay answers `ok <commit>`,
+and decides one question: is this relay serving the pipeline's commit?
+
+Three answers, and only the first passes:
+
+- **fresh** — the served revision is the expected one, or the forge proves the expected one is an
+  ancestor of it (`GET …/projects/:id/repository/merge_base`, with the token and project the job
+  already holds). The second case is a newer `main` commit that contains this pipeline's commit: the
+  relay is ahead of the pipeline, not behind it. The success line names both revisions.
+
+  ```text
+  relay ready: ok 447720df… (relay is serving a newer main commit than expected afe3673e…; forge merge base afe3673e…)
+  ```
+
+- **not fresh** — an answer arrived and names an older, unrelated, or other-branch revision. The
+  attempt line stays `relay healthy but wrong revision (got: ok …)`.
+- **no answer** — the relay is not healthy, or the forge could not be asked. The attempt line is
+  `relay revision unverifiable (got: ok …, the forge timed out)`, and the gate keeps waiting.
+
+No failure of the ancestry read can turn a broken relay green: a refused, rate-limited, timed-out,
+unreachable, or credential-less forge answer is "not fresh yet", never a pass. A run with no CI
+project, token, or API base says so once — `ancestry cannot be checked here … a newer revision reads
+as a wrong one` — and then decides by equality alone, as this gate always did.
+
+Every wait that ends without a fresh answer ends with `ERROR: relay not ready at …` on stderr,
+followed by the relay's current `/health` body. `RELAY_STRICT_SHA=1` restores exact equality for a
+relay whose only meaningful answer is the exact deployed revision; a descendant then takes the
+not-fresh path. `RELAY_READY_ATTEMPTS` and `RELAY_READY_SLEEP_S` set the budget (50 × 6 s by
+default), and an attempt sleeps only what is left of its spacing after its own reads, so a slow forge
+cannot stretch the five minutes.
+
+Ancestry is asked of the forge rather than of the local clone because CI clones are shallow: the
+served commit is usually absent, and any depth guess would fail exactly like the race this tolerates.
+The forge is asked at most once per attempt, and only when the served revision differs from the
+expected one.
+
 ## The integration test's "did the agent work" probe
 
 `tests/workflow.integration.ts` waits for a `kit-*` role to act on an MR. A Rig session existing is
