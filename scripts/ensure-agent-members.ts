@@ -3,13 +3,17 @@
  * Add kit-* agent users to the current CI project (idempotent): the seven MR
  * roles as Maintainer, the operator as Owner.
  *
- * Env: GITLAB_TOKEN, CI_PROJECT_ID, GITLAB_HOST
+ * Env: GITLAB_TOKEN, CI_PROJECT_ID, CI_API_V4_URL, GITLAB_HOST
  * Flags: --dry-run
+ *
+ * Runs as a CI job, so the endpoint is the pipeline's: `gitlabApiUrl` in
+ * pipeline mode, where `CI_API_V4_URL` outranks `GITLAB_HOST`.
  */
 import {
   AGENT_IDENTITIES,
   type AgentIdentity,
 } from "../src/agents/identities.ts";
+import { gitlabApiUrl } from "../src/gitlab/env.ts";
 import { isAgentRole, OPERATOR_ROLE } from "../src/roles.ts";
 
 /**
@@ -56,8 +60,6 @@ export function memberGrants(
   return grants;
 }
 
-const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
-const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
 const TOKEN = process.env.GITLAB_TOKEN ||
   process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
 const PROJECT = process.env.CI_PROJECT_ID || "";
@@ -83,8 +85,9 @@ export function setApiFetch(fn: typeof fetch): void {
 }
 
 async function findUserId(username: string): Promise<number | null> {
+  const api = gitlabApiUrl(process.env, "pipeline");
   const res = await apiFetch(
-    `${API}/users?username=${encodeURIComponent(username)}`,
+    `${api}/users?username=${encodeURIComponent(username)}`,
     { headers: headers() },
   );
   if (!res.ok) throw new Error(`users ${username}: ${res.status}`);
@@ -97,8 +100,9 @@ async function findUserId(username: string): Promise<number | null> {
  * membership included, or `null` when it cannot be read.
  */
 async function effectiveAccess(userId: number): Promise<number | null> {
+  const api = gitlabApiUrl(process.env, "pipeline");
   const res = await apiFetch(
-    `${API}/projects/${encodeURIComponent(PROJECT)}/members/all/${userId}`,
+    `${api}/projects/${encodeURIComponent(PROJECT)}/members/all/${userId}`,
     { headers: headers() },
   );
   if (!res.ok) return null;
@@ -135,8 +139,8 @@ export async function ensureProjectMember(
   username: string,
   accessLevel: number,
 ): Promise<void> {
-  const path =
-    `${API}/projects/${encodeURIComponent(PROJECT)}/members`;
+  const api = gitlabApiUrl(process.env, "pipeline");
+  const path = `${api}/projects/${encodeURIComponent(PROJECT)}/members`;
   const label = accessLabel(accessLevel);
   if (dryRun) {
     console.log(`would add ${username} (#${userId}) as ${label}`);

@@ -192,6 +192,30 @@ describe("report-pipeline-scope", () => {
   });
 });
 
+describe("which instance the report asks", () => {
+  it("calls the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
+    const { code, calls } = await run({
+      paths: ["src/index.ts"],
+      env: {
+        GITLAB_HOST: "session.example",
+        CI_API_V4_URL: "https://pipeline.example/api/v4",
+      },
+    });
+    expect(code).toBe(0);
+    // The line the report prints describes the instance this run touched.
+    expect(new URL(calls[0]).origin).toBe("https://pipeline.example");
+  });
+
+  it("reaches a foreign instance when the job sets only CI_API_V4_URL", async () => {
+    const { code, calls } = await run({
+      paths: ["src/index.ts"],
+      env: { CI_API_V4_URL: "https://child.example/api/v4/" },
+    });
+    expect(code).toBe(0);
+    expect(new URL(calls[0]).origin).toBe("https://child.example");
+  });
+});
+
 describe("renderScope", () => {
   it("shortens both shas to eight characters", () => {
     expect(

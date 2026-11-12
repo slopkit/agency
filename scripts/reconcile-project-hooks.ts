@@ -8,15 +8,17 @@
  * project whose hook predates `pipeline_events` gets the new event set in place.
  *
  * Env: GITLAB_TOKEN, KIT_WEBHOOK_URL, KIT_WEBHOOK_TOKEN|GITLAB_WEBHOOK_TOKEN,
- *      GITLAB_HOST, KIT_GROUP (default slopkit)
+ *      CI_API_V4_URL, GITLAB_HOST, KIT_GROUP (default slopkit)
  * Flags: --dry-run
+ *
+ * Runs as a CI job, so the endpoint is the pipeline's: `gitlabApiUrl` in
+ * pipeline mode, where `CI_API_V4_URL` outranks `GITLAB_HOST`.
  */
 import { errorMessage } from "../src/errors.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
+import { gitlabApiUrl } from "../src/gitlab/env.ts";
 import { resolveWebhookToken } from "../src/cli/ensure-webhook.ts";
 
-const HOST = process.env.GITLAB_HOST || "gitlab.techtailors.net";
-const API = process.env.CI_API_V4_URL || `https://${HOST}/api/v4`;
 const TOKEN = process.env.GITLAB_TOKEN ||
   process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
 const GROUP = process.env.KIT_GROUP || "slopkit";
@@ -101,7 +103,9 @@ export async function listGroupProjects(
   opts: { fetchImpl?: FetchImpl; api?: string; token?: string } = {},
 ): Promise<EnrollableProject[]> {
   const fetchImpl = opts.fetchImpl ?? fetch;
-  const api = opts.api ?? API;
+  // Resolved per call, not at import: a test that varies the environment must
+  // see the request move, and this helper reads the process environment.
+  const api = opts.api ?? gitlabApiUrl(process.env, "pipeline");
   const token = opts.token ?? TOKEN;
   const headers = { "PRIVATE-TOKEN": token };
 
@@ -153,7 +157,8 @@ async function main() {
     process.exit(1);
   }
 
-  const all = await listGroupProjects(GROUP);
+  const api = gitlabApiUrl(process.env, "pipeline");
+  const all = await listGroupProjects(GROUP, { api });
   const projects = selectEnrollableProjects(all);
   console.log(
     `refresh-webhooks group=${GROUP} projects=${projects.length}/${all.length} ` +
@@ -169,7 +174,7 @@ async function main() {
 
   const { updated, failed } = await refreshHooks(projects, async (project) => {
     const gitlab = createGitLabClient({
-      apiUrl: API,
+      apiUrl: api,
       projectId: String(project.id),
       token: TOKEN,
     });

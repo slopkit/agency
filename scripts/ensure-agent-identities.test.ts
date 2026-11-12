@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentIdentity } from "../src/agents/identities.ts";
 import {
   accessForRole,
@@ -58,6 +58,22 @@ describe("ensurePat fails closed", () => {
 
   afterEach(() => {
     setApiFetch((...args) => fetch(...args));
+    vi.unstubAllEnvs();
+  });
+
+  it("aims at the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
+    const urls: string[] = [];
+    setApiFetch((async (url: string) => {
+      urls.push(String(url));
+      return new Response("{}", { status: 404 });
+    }) as unknown as typeof fetch);
+    vi.stubEnv("CI_API_V4_URL", "https://pipeline.example/api/v4");
+    vi.stubEnv("GITLAB_HOST", "session.example");
+
+    await expect(ensurePat(7, identity)).rejects.toThrow(/is missing/);
+    expect(urls[0]?.startsWith("https://pipeline.example/api/v4/")).toBe(true);
+    // The environment is read per request, not frozen at import.
+    expect(urls.every((u) => !u.includes("session.example"))).toBe(true);
   });
 
   it("refuses to mint a PAT when the variable is absent and --rotate is off", async () => {

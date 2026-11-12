@@ -28,6 +28,8 @@
  * misconfigured.
  */
 
+import { gitlabApiUrl } from "../src/gitlab/env.ts";
+
 type FetchImpl = (
   input: string | URL | Request,
   init?: RequestInit,
@@ -151,8 +153,13 @@ export function pagePath(date: string): string {
   return `roles/steward/daily/${date}.md`;
 }
 
-export function pageUrl(host: string, path: string): string {
-  return `https://${host}/api/v4/projects/${
+/**
+ * The page's raw URL. `api` is the base the shared endpoint rule resolved
+ * (already ending in `/api/v4`), so this file never appends that segment or
+ * names a host of its own.
+ */
+export function pageUrl(api: string, path: string): string {
+  return `${api}/projects/${
     encodeURIComponent(MEMORY_PROJECT)
   }/repository/files/${path.replaceAll("/", "%2F")}/raw?ref=main`;
 }
@@ -173,10 +180,12 @@ export async function run({
     logError(USAGE);
     return 2;
   }
-  const host = env.GITLAB_HOST || "gitlab.techtailors.net";
+  // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
+  // `GITLAB_HOST`, which is only the fallback.
+  const api = gitlabApiUrl(env, "pipeline");
   const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
   const path = pagePath(options.date);
-  const url = pageUrl(host, path);
+  const url = pageUrl(api, path);
   // Attempts are `ceil(waitS / attemptS)`, and the wait after the last attempt
   // is skipped: sleeping past the budget cannot learn anything.
   const attempts = Math.max(1, Math.ceil(options.waitS / options.attemptS));

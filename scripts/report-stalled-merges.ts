@@ -26,6 +26,7 @@
  * counts at age 0 rather than dropping: an approved MR whose history cannot be
  * read is still an approved MR nobody merged.
  */
+import { gitlabApiUrl } from "../src/gitlab/env.ts";
 import {
   GitLabClient,
   type GitLabMr,
@@ -280,8 +281,9 @@ export async function main({
   log = console.log,
   logError = console.error,
 }: RunOptions): Promise<number> {
-  const host = env.GITLAB_HOST || "gitlab.techtailors.net";
-  const api = `https://${host}/api/v4`;
+  // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
+  // `GITLAB_HOST`, which is only the fallback.
+  const api = gitlabApiUrl(env, "pipeline");
   const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
   const minAgeHours = Number(flag(args, "min-age-hours") ?? 24);
   const fileIssue = !args.includes("--no-issue");

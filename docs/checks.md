@@ -72,12 +72,16 @@ pin that alongside two joined pages and a surfaced 500. Tool text in two framewo
 case: the Flue wrappers and the OpenCode adapters build their own schemas but import the same
 strings, and the OpenCode side reaches them through the `@slopkit/agency/tools/metadata.ts` export.
 
-Not everything reaches these files. The `scripts/` helpers build their own
-`CI_API_V4_URL || https://${HOST}/api/v4` string, so a change to endpoint precedence there is a
-second edit. The relay imports `src/gitlab/env.ts` but then appends `/api/v4` to the base URL itself.
+Not everything reaches these files. A `scripts/` CI helper does not build its own endpoint: the
+access, identity, label, hook, schedule, cleanup, and report scripts ask `gitlabApiUrl` in pipeline
+mode. The relay imports `src/gitlab/env.ts` but then appends `/api/v4` to the base URL itself.
 
-`src/gitlab/env.ts` holds two rules. `GITLAB_HOST` wins over `CI_API_V4_URL`, and a missing
-`CI_API_V4_URL` falls back to the default instance; `GITLAB_TOKEN` wins over
+`src/gitlab/env.ts` holds two rules, and the endpoint rule has two named modes. In `pipeline` mode
+`CI_API_V4_URL` wins and `GITLAB_HOST` is the fallback, because that is the instance which
+dispatched the job. In `session` mode — the default, used by relay dispatch, the GitLab tools, the
+memory wiki, and the operator — `GITLAB_HOST` wins and an inherited `CI_API_V4_URL` is only the
+fallback, so a role's PAT cannot follow a host someone else exported. Both modes trim a trailing
+slash and fall back to the default instance. `GITLAB_TOKEN` wins over
 `GITLAB_GROUP_ACCESS_TOKEN` unless the caller passes `preferGroupToken`, which the memory wiki does
 so every role can read the shared store with a project-scoped PAT.
 

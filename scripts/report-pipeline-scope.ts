@@ -25,6 +25,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gitlabApiUrl } from "../src/gitlab/env.ts";
 
 type FetchImpl = (
   input: string | URL | Request,
@@ -276,8 +277,9 @@ export async function main({
   log = console.log,
   logError = console.error,
 }: RunOptions): Promise<number> {
-  const host = env.GITLAB_HOST || "gitlab.techtailors.net";
-  const api = `https://${host}/api/v4`;
+  // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
+  // `GITLAB_HOST`, which is only the fallback.
+  const api = gitlabApiUrl(env, "pipeline");
   const project = env.GITLAB_PROJECT_ID || env.CI_PROJECT_ID || "";
   const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
   if (!token || !project) {

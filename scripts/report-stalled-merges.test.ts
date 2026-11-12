@@ -241,6 +241,44 @@ describe("report-stalled-merges — a backlog people closed", () => {
     expect(stub.issueWrites).toHaveLength(0);
   });
 
+  it("calls the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
+    const { log } = capture();
+    const stub = stubFetch({
+      merged: ESCAPED,
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    const code = await main({
+      args: ["--no-issue"],
+      env: {
+        ...ENV,
+        GITLAB_HOST: "session.example",
+        CI_API_V4_URL: "https://pipeline.example/api/v4",
+      },
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    const first = stub.urls[0].split(" ")[1];
+    expect(new URL(first).origin).toBe("https://pipeline.example");
+  });
+
+  it("reaches a foreign instance when the job sets only CI_API_V4_URL", async () => {
+    const { log } = capture();
+    const stub = stubFetch({
+      merged: ESCAPED,
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    const code = await main({
+      args: ["--no-issue"],
+      env: { ...ENV, CI_API_V4_URL: "https://child.example/api/v4/" },
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    const first = stub.urls[0].split(" ")[1];
+    expect(new URL(first).origin).toBe("https://child.example");
+  });
+
   it("treats a closed count it could not read as zero", async () => {
     const { log, text } = capture();
     const stub = stubFetch({
