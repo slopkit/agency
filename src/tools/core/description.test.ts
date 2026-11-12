@@ -316,6 +316,117 @@ describe("a marker quoted in prose", () => {
   });
 });
 
+describe("a marker inside a fenced code span", () => {
+  // A plan that documents the format: a complete pair inside one fence.
+  const FENCED_PAIR_PLAN = [
+    "**Outcome:** the format is written down once.",
+    "",
+    "## Problem",
+    "",
+    "The markers were undocumented.",
+    "",
+    "## What changes",
+    "",
+    "Write it down:",
+    "",
+    "```markdown",
+    "<!-- kit:plan -->",
+    "the block body",
+    "<!-- /kit:plan -->",
+    "```",
+    "",
+    "## Acceptance criteria",
+    "",
+    "- The format appears once.",
+  ].join("\n");
+
+  function occurrences(haystack: string, needle: string): number {
+    return haystack.split(needle).length - 1;
+  }
+
+  it("does not let a fenced pair corrupt the block that contains it", () => {
+    const first = replaceBlock("", "plan", FENCED_PAIR_PLAN);
+    // The real block's own markers plus the two fenced ones.
+    expect(occurrences(first, "<!-- kit:plan -->")).toBe(2);
+    expect(occurrences(first, "<!-- /kit:plan -->")).toBe(2);
+
+    const second = replaceBlock(first, "plan", FENCED_PAIR_PLAN);
+    expect(second).toBe(first);
+    expect(occurrences(second, "<!-- kit:plan -->")).toBe(2);
+    expect(occurrences(second, "<!-- /kit:plan -->")).toBe(2);
+    expect(second).toContain("```markdown\n<!-- kit:plan -->");
+    expect(second.trimEnd().endsWith("<!-- /kit:plan -->")).toBe(true);
+  });
+
+  it("keeps a fenced pair intact when the plan text changes", () => {
+    const first = replaceBlock("", "plan", FENCED_PAIR_PLAN);
+    const next = replaceBlock(
+      first,
+      "plan",
+      FENCED_PAIR_PLAN.replace("The format appears once.", "The format appears once per plan."),
+    );
+    expect(next).toContain("```markdown\n<!-- kit:plan -->\n");
+    expect(next).toContain("- The format appears once per plan.");
+    expect(occurrences(next, "<!-- /kit:plan -->")).toBe(2);
+    expect(next).toContain("## What changes");
+    expect(next.match(/## Acceptance criteria/g)).toHaveLength(1);
+  });
+
+  it("does not swallow the text after a fence that holds only the opener", () => {
+    const described = [
+      "Authored body.",
+      "",
+      "The format opens with:",
+      "",
+      "```markdown",
+      "<!-- kit:plan -->",
+      "```",
+      "",
+      "and that is all the reader needs.",
+    ].join("\n");
+    const withBlock = replaceBlock(described, "plan", PLAN);
+    const rewritten = replaceBlock(withBlock, "plan", PLAN);
+
+    expect(rewritten).toContain("Authored body.");
+    expect(rewritten).toContain("```markdown\n<!-- kit:plan -->\n```");
+    expect(rewritten).toContain("and that is all the reader needs.");
+    expect(rewritten.match(/## Acceptance criteria/g)).toHaveLength(1);
+  });
+
+  it("reports the authored body when only a fence holds the opener", () => {
+    const described = [
+      "Authored body.",
+      "",
+      "```markdown",
+      "<!-- kit:plan -->",
+      "```",
+      "",
+      "and that is all the reader needs.",
+    ].join("\n");
+    expect(bodyWithoutOwnedBlocks(described)).toBe(described);
+  });
+
+  it("does not read a fenced sessions pair as the index", () => {
+    const described = [
+      "Prose shows the format:",
+      "",
+      "~~~markdown",
+      "<!-- kit:sessions -->",
+      "- developer · `agency-1-2-developer`",
+      "<!-- /kit:sessions -->",
+      "~~~",
+    ].join("\n");
+    const merged = mergeSessionLine(described, SESSION_LINE);
+    expect(merged).toContain("~~~markdown");
+    expect(merged).toContain("<!-- /kit:sessions -->\n~~~");
+    // The fenced example stays a example; the real block is appended below it.
+    expect(merged.split("\n").filter((line) => line.startsWith("- "))).toEqual([
+      "- developer · `agency-1-2-developer`",
+      SESSION_LINE,
+    ]);
+  });
+});
+
 describe("updateDescription", () => {
   it("writes the planning block and commits the description", async () => {
     const { context, updateMergeRequest } = ctx("");

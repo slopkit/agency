@@ -144,14 +144,63 @@ function lineRanges(text: string): Array<{ start: number; end: number }> {
   }
 }
 
+/** A code fence's character and the length of its run. */
+type Fence = { char: "`" | "~"; length: number };
+
+/** The fence a line opens, or null. A fence is three or more of one character. */
+function fenceOf(line: string): Fence | null {
+  const text = line.trim();
+  const run = /^(`{3,}|~{3,})/.exec(text)?.[1];
+  if (!run) return null;
+  // A backtick fence's info string may not contain a backtick of its own.
+  if (run.startsWith("`") && text.slice(run.length).includes("`")) return null;
+  return { char: run[0] as "`" | "~", length: run.length };
+}
+
+/** Whether a line closes `fence`: nothing but the same character, long enough. */
+function closesFence(line: string, fence: Fence): boolean {
+  const text = line.trim();
+  if (text.length < fence.length) return false;
+  return text.split("").every((char) => char === fence.char);
+}
+
+/**
+ * Indices of the lines that sit inside a fenced code span, fence lines
+ * included.
+ *
+ * A fence that never closes is not a fence. A truncated description must not
+ * hide the block below it, and reading the rest of the text as code would make
+ * the block unfindable — the worse of the two failures, since a write would
+ * then append a second block instead of replacing its own.
+ */
+function fencedLines(lines: readonly string[]): Set<number> {
+  const fenced = new Set<number>();
+  for (let index = 0; index < lines.length; index++) {
+    const fence = fenceOf(lines[index] ?? "");
+    if (!fence) continue;
+    let close = -1;
+    for (let ahead = index + 1; ahead < lines.length; ahead++) {
+      if (closesFence(lines[ahead] ?? "", fence)) {
+        close = ahead;
+        break;
+      }
+    }
+    if (close === -1) continue;
+    for (let inside = index; inside <= close; inside++) fenced.add(inside);
+    index = close;
+  }
+  return fenced;
+}
+
 /**
  * Where an owned block sits, markers included, or null when it is absent.
  *
- * A marker counts only when it is the whole line. Prose quotes these markers —
- * a plan or an execution block describing this machinery writes
- * `` `<!-- kit:sessions -->` `` inline — and a substring match would treat that
- * mention as the block's boundary: the next write would splice from the quote
- * to the real closing marker and tear the prose apart. `replaceBlock`,
+ * A marker counts only when it is the whole line and not inside a fenced code
+ * span. Prose quotes these markers — a plan, an execution block or a task's
+ * notes write `` `<!-- kit:sessions -->` `` inline, and a plan that documents the
+ * format fences a pair of them — and a looser match would treat that mention as
+ * the block's boundary: the next write would splice from the quote to the real
+ * closing marker and tear the text apart. `replaceBlock`,
  * `bodyWithoutOwnedBlocks`, `carryOwnedBlocks` and the session merge all read
  * this one function, so none of them can disagree about what a block is.
  */
@@ -161,21 +210,25 @@ function blockRange(
 ): { start: number; end: number } | null {
   const [open, close] = MARKERS[block];
   const lines = lineRanges(description);
-  for (const line of lines) {
-    if (description.slice(line.start, line.end).trim() !== open) continue;
-    for (const inner of lines) {
-      if (inner.start <= line.start) continue;
-      const text = description.slice(inner.start, inner.end);
-      if (text.trim() !== close) continue;
-      return {
-        start: line.start,
-        end: inner.start + text.indexOf(close) + close.length,
-      };
+  const fenced = fencedLines(
+    lines.map((line) => description.slice(line.start, line.end)),
+  );
+  let opened: { start: number } | null = null;
+  for (const [index, line] of lines.entries()) {
+    if (fenced.has(index)) continue;
+    const raw = description.slice(line.start, line.end);
+    if (opened === null) {
+      if (raw.trim() === open) opened = { start: line.start };
+      continue;
     }
-    // An opening marker with no closing line is a quotation, not a block: a
-    // write appends its own block rather than swallowing the rest of the text.
-    return null;
+    if (raw.trim() !== close) continue;
+    return {
+      start: opened.start,
+      end: line.start + raw.indexOf(close) + close.length,
+    };
   }
+  // An opening marker with no closing line is a quotation, not a block: a
+  // write appends its own block rather than swallowing the rest of the text.
   return null;
 }
 
