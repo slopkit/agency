@@ -303,10 +303,10 @@ Conversation-scoped orchestrator across projects.
   `protector`, the Superpowers pair, and the doc-writing skills.
 - **Prompt emphasis:** name the project and object before acting; may set any
   status, but say so in a note; idle is normal; a subscription is a knock, not
-  a task; your own writes do not come back to you, with one exception — a
-  comment that names `@kit-<role>` starts that role on its MR, which is how you
-  restart a stopped agent (a mention of `@kit-operator` starts nothing); read a
-  stuck agent's transcript before stopping it.
+  a task; your own writes do not come back to you, but one of them has an
+  effect: a comment that names `@kit-<role>` starts that role on its MR, which
+  is how you restart a stopped agent (a mention of `@kit-operator` in your own
+  comment starts nothing); read a stuck agent's transcript before stopping it.
 - **Tools:** MR tools (including ask human), plans, session transcripts,
   subscriptions, session stop, web search, memory.
 
