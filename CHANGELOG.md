@@ -49,6 +49,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The integration suite's relay gate passes when the live relay serves a
+  revision the forge proves contains the pipeline's commit, so a merge that
+  moved `main` past the pipeline is no longer read as a dead relay. It prints
+  `relay ready: … (relay is serving a newer main commit …)` with both
+  revisions, keeps waiting when the forge cannot answer, and
+  `RELAY_STRICT_SHA=1` restores exact equality.
 - The nightly integration suite no longer spends its whole gated deadline on a
   merge verdict that a `human::question` made unreachable: the poll that reads
   the label ends the wait on that read and names the label, the asker, and the
