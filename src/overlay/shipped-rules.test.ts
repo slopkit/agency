@@ -274,7 +274,9 @@ describe("the UI script", () => {
   });
 
   it("publishes one global nothing else claims", () => {
-    const touched = readdirSync(join(overlayRoot), {
+    // Only the tree GitLab merges. The README names the global for a reader and
+    // ships nowhere, so it is not a second claim on it.
+    const touched = readdirSync(join(overlayRoot, "overlay"), {
       recursive: true,
       withFileTypes: true,
     })
