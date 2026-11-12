@@ -303,8 +303,10 @@ Conversation-scoped orchestrator across projects.
   `protector`, the Superpowers pair, and the doc-writing skills.
 - **Prompt emphasis:** name the project and object before acting; may set any
   status, but say so in a note; idle is normal; a subscription is a knock, not
-  a task; never wait for an echo of your own write; read a stuck agent's
-  transcript before stopping it.
+  a task; your own writes do not come back to you, with one exception — a
+  comment that names `@kit-<role>` starts that role on its MR, which is how you
+  restart a stopped agent (a mention of `@kit-operator` starts nothing); read a
+  stuck agent's transcript before stopping it.
 - **Tools:** MR tools (including ask human), plans, session transcripts,
   subscriptions, session stop, web search, memory.
 
@@ -385,7 +387,8 @@ These are the texts the relay hands a role as the turn that woke it.
 
 | Trigger | Prompt essence | Role |
 | --- | --- | --- |
-| Human note | The note body, plus the subscription line when relevant | Label/mention/previous-note role |
+| Human note | The note body, plus the subscription line when relevant; a re-run says a human changed labels or commented | Label/mention/previous-note role |
+| Operator note naming `@kit-<role>` | The note body and MR context; a re-run says the operator asked by mentioning the role | Each role the note names, never the operator |
 | MR opened by a human with a `kit::*` kind | "MR !N opened by X with kit::task and status::draft"; the relay adds `draft` when no status exists | Role for that kind |
 | `kit::*` or `status::*` label change | "MR !N kit/status labels updated" | Role resolved from labels |
 | `kit::spec` merge | 9-step split: size, epics only (or one tiny task), write plans, open drafts, comment | Scaffolder (`split`) |
