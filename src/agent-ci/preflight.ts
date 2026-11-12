@@ -1,4 +1,4 @@
-import { roleFromLabels } from "../agents/identities.ts";
+import { isKitAgentUsername, roleFromLabels } from "../agents/identities.ts";
 import {
   isHumanLabel,
   isKitLabel,
@@ -100,6 +100,26 @@ export function diffNoteLocation(
   return path;
 }
 
+/**
+ * A copy of `items`, ordered by `createdAt`.
+ *
+ * Every rule below walks notes and label events in time order, and the sort
+ * direction is part of the rule: a "latest note" reads newest first, a replay
+ * reads oldest first. One comparator keeps both directions — and its
+ * `localeCompare` comparison — the same in every rule, and each call site
+ * names the direction it needs.
+ */
+function byCreatedAt<T extends { createdAt: string }>(
+  items: readonly T[],
+  order: "oldest" | "newest",
+): T[] {
+  return [...items].sort((a, b) =>
+    order === "newest"
+      ? b.createdAt.localeCompare(a.createdAt)
+      : a.createdAt.localeCompare(b.createdAt)
+  );
+}
+
 export function kitRoleUsername(role: string): string {
   return `kit-${role}`;
 }
@@ -110,7 +130,7 @@ export function isBotUser(
   if (!user) return false;
   if (user.bot === true) return true;
   const name = user.username || "";
-  if (/^kit-[a-z0-9-]+$/i.test(name)) return true;
+  if (isKitAgentUsername(name)) return true;
   return BOT_USERNAME.test(name);
 }
 
@@ -137,17 +157,14 @@ export function lastSuccessfulAgentNote(
     (n.author || "").toLowerCase() === author &&
     n.createdAt
   );
-  hits.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  return hits[0] ?? null;
+  return byCreatedAt(hits, "newest")[0] ?? null;
 }
 
 export function humanLabelChangeAfter(
   events: LabelEventWithUser[],
   afterIso: string,
 ): LabelEventWithUser | null {
-  const sorted = [...events].sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt)
-  );
+  const sorted = byCreatedAt(events, "oldest");
   for (const event of sorted) {
     if (event.createdAt <= afterIso) continue;
     if (event.action !== "add" && event.action !== "remove") continue;
@@ -167,9 +184,7 @@ export function humanNoteAfter(
   notes: MrNote[],
   afterIso: string,
 ): MrNote | null {
-  const sorted = [...notes].sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt)
-  );
+  const sorted = byCreatedAt(notes, "oldest");
   for (const note of sorted) {
     if (note.system) continue;
     if (note.createdAt <= afterIso) continue;
@@ -185,9 +200,7 @@ export function statusAt(
   events: LabelEventWithUser[],
   atIso: string,
 ): string | null {
-  const sorted = [...events].sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt)
-  );
+  const sorted = byCreatedAt(events, "oldest");
   let status: string | null = null;
   for (const event of sorted) {
     if (event.createdAt > atIso) break;
@@ -218,9 +231,7 @@ export function peerStatusHandoffAfter(
     return null;
   }
   const self = kitRoleUsername(role).toLowerCase();
-  const sorted = [...events].sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt)
-  );
+  const sorted = byCreatedAt(events, "oldest");
   for (const event of sorted) {
     if (event.createdAt <= afterIso) continue;
     if (event.action !== "add") continue;
@@ -304,9 +315,7 @@ export function buildAgentMessage(args: {
     lines.push("", "### Description (truncated)", truncate(desc, 1500));
   }
 
-  const recentLabels = [...args.labelEvents]
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, 12);
+  const recentLabels = byCreatedAt(args.labelEvents, "newest").slice(0, 12);
   if (recentLabels.length) {
     lines.push("", "### Recent label events");
     for (const e of recentLabels) {
@@ -467,8 +476,7 @@ export async function fetchMrNotes(env: GitLabFetchEnv): Promise<MrNote[]> {
       });
     }
   }
-  notes.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  return notes;
+  return byCreatedAt(notes, "newest");
 }
 
 export async function fetchMrCommits(env: GitLabFetchEnv): Promise<MrCommit[]> {

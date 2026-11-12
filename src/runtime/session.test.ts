@@ -7,6 +7,7 @@ import {
   agencyOperatorSessionName,
   agencyOperatorSessionPrefix,
   agencySessionName,
+  agencySessionPrefix,
   agencySessionUrl,
   agencyStewardSessionName,
   agencyStewardSessionPrefix,
@@ -25,6 +26,19 @@ describe("agencySessionName", () => {
     expect(agencySessionName("42", 0, "documenter")).toBe(
       "agency-42-push-documenter",
     );
+  });
+});
+
+describe("agencySessionPrefix", () => {
+  it("is the prefix of an MR session name", () => {
+    expect(agencySessionPrefix("406", 1)).toBe("agency-406-1-");
+    expect(agencySessionName("406", 1, "scaffolder")).toMatch(
+      new RegExp(`^${agencySessionPrefix("406", 1)}`),
+    );
+  });
+
+  it("uses the push slot when the iid is not positive", () => {
+    expect(agencySessionPrefix("42", 0)).toBe("agency-42-push-");
   });
 });
 

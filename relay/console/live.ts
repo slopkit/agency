@@ -11,7 +11,7 @@ import type { SpecDeps, SpecPlanFile } from "./specs.ts";
 import { buildTask, type TaskView } from "./task.ts";
 import type { TreeMr } from "./tree.ts";
 import { parseMrStatus } from "../../src/gitlab/labels.ts";
-import { parseAgencySessionName } from "../../src/runtime/session.ts";
+import { parseAgencySessionName, agencySessionPrefix } from "../../src/runtime/session.ts";
 
 export type LiveDepsOptions = {
   env: NodeJS.ProcessEnv;
@@ -214,7 +214,9 @@ export function createLiveTaskDeps(options: LiveDepsOptions): TaskDeps {
         client.fetchMrLabelEvents(iid).catch(() => []),
       ]);
       const session = sessions.find((candidate) =>
-        candidate.name?.startsWith(`agency-${projectId}-${iid}-`)
+        candidate.name?.startsWith(
+          agencySessionPrefix(String(projectId), iid),
+        )
       );
       return buildTask({
         projectId,

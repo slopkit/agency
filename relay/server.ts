@@ -305,7 +305,7 @@ const BOT_USERNAME = new RegExp(
 
 function isBotUsername(username: string | undefined): boolean {
   return !!username &&
-    (BOT_USERNAME.test(username) || /^kit-[a-z0-9-]+$/i.test(username));
+    (BOT_USERNAME.test(username) || isKitAgentUsername(username));
 }
 
 /**
