@@ -158,9 +158,11 @@ half (a wake the viewer never triggered needs a refresh) lives in `slopkit/rig`,
 **A wake leaves its marker where it was asked.** A comment naming `@kit-<role>` collects 👀 when that
 role's run for the wake starts and ✅ when it ends, cast as that role with its own PAT; a wake with no
 comment — a `status::*` transition, an approval, a pipeline result — collects the same pair on the MR.
-When the relay cannot hand the wake to any run (a dispatch that threw, a prompt the runtime refused) it
-casts ❌ on the same surface, and only there: a wake that was delivered and then went silent keeps the
-note and no ❌, so per wake a reader sees ❌ or the 👀/✅ pair, never both. `src/relay/wake-markers.ts` is
+A comment marks itself whatever woke the role (a mention, the MR's state label, the previous note's
+author): every note wake carries that comment's id, and only a wake with no comment moves the marker to
+the MR. When the relay cannot hand the wake to any run (a dispatch that threw, a prompt the runtime
+refused) it casts ❌ on the same surface, and only there: a wake that was delivered and then went silent
+keeps the note and no ❌, so per wake a reader sees ❌ or the 👀/✅ pair, never both. `src/relay/wake-markers.ts` is
 the one implementation both casters use. The run hooks read the turn's merged `context.json`, the relay
 sends `noteId: null` on a commentless wake so that merge cannot leave the previous mention's comment in
 place, and a role without its own token casts nothing rather than borrowing the bot's. Every read and
