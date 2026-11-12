@@ -105,12 +105,13 @@ export function diffNoteLocation(
  *
  * Every rule below walks notes and label events in time order, and the sort
  * direction is part of the rule: a "latest note" reads newest first, a replay
- * reads oldest first. One comparator keeps both directions, and the
- * `localeCompare` tie-break, the same in every rule.
+ * reads oldest first. One comparator keeps both directions — and its
+ * `localeCompare` comparison — the same in every rule, and each call site
+ * names the direction it needs.
  */
 function byCreatedAt<T extends { createdAt: string }>(
   items: readonly T[],
-  order: "oldest" | "newest" = "oldest",
+  order: "oldest" | "newest",
 ): T[] {
   return [...items].sort((a, b) =>
     order === "newest"
@@ -163,7 +164,7 @@ export function humanLabelChangeAfter(
   events: LabelEventWithUser[],
   afterIso: string,
 ): LabelEventWithUser | null {
-  const sorted = byCreatedAt(events);
+  const sorted = byCreatedAt(events, "oldest");
   for (const event of sorted) {
     if (event.createdAt <= afterIso) continue;
     if (event.action !== "add" && event.action !== "remove") continue;
@@ -183,7 +184,7 @@ export function humanNoteAfter(
   notes: MrNote[],
   afterIso: string,
 ): MrNote | null {
-  const sorted = byCreatedAt(notes);
+  const sorted = byCreatedAt(notes, "oldest");
   for (const note of sorted) {
     if (note.system) continue;
     if (note.createdAt <= afterIso) continue;
@@ -199,7 +200,7 @@ export function statusAt(
   events: LabelEventWithUser[],
   atIso: string,
 ): string | null {
-  const sorted = byCreatedAt(events);
+  const sorted = byCreatedAt(events, "oldest");
   let status: string | null = null;
   for (const event of sorted) {
     if (event.createdAt > atIso) break;
@@ -230,7 +231,7 @@ export function peerStatusHandoffAfter(
     return null;
   }
   const self = kitRoleUsername(role).toLowerCase();
-  const sorted = byCreatedAt(events);
+  const sorted = byCreatedAt(events, "oldest");
   for (const event of sorted) {
     if (event.createdAt <= afterIso) continue;
     if (event.action !== "add") continue;
