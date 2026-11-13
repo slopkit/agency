@@ -50,6 +50,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | Daily role create-time env | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
+| A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |
 | Overlay pane rules | `gitlab-overlay/overlay/app/views/kit/kit-logic.js` — `window.__kitLogic` | `src/overlay/shipped-rules.test.ts` |
 
 Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
@@ -100,6 +101,14 @@ fallback, so a role's PAT cannot follow a host someone else exported. Both modes
 slash and fall back to the default instance. `GITLAB_TOKEN` wins over
 `GITLAB_GROUP_ACCESS_TOKEN` unless the caller passes `preferGroupToken`, which the memory wiki does
 so every role can read the shared store with a project-scoped PAT.
+
+The cleanup pair is the same rule one level up. `cleanup-projects` archives test projects and
+`remove-archived-projects` deletes archived ones, and both start from `scripts/cleanup-group.ts`:
+`readCleanupRun` resolves the endpoint, token, `CLEANUP_GROUP`, the age cutoff and `--dry-run`,
+`listGroupProjects` pages the group, and `probeCleanupAccess` answers a dry run by reading one
+target's access level. A sweep keeps only what it selects and what it does to that selection; a
+second copy of the walk means a fix made to one nightly job and not the other. The two copies have
+already drifted once, which is why `scripts/cleanup-access.ts` exists.
 
 The operator's OpenCode process loads a copied tree rather than `src/`, so
 `layers/operator-kit/default.nix` lists each file the adapters and the ACL row in

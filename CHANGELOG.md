@@ -104,6 +104,11 @@ All notable changes to this project are documented here. The format follows [Kee
 - The relay no longer posts a silent-wake note while the agent is still working:
   activity counts tool calls as well as assistant text, and the session status
   is read before a wake is called silent.
+- The relay console's tamper test now tampers. It flips a ciphertext byte
+  instead of rewriting the last two base64url characters, which for a one-byte
+  value sometimes rewrote them to themselves, so roughly one run in 256 failed
+  the suite for a test that had changed nothing. The test also asserts the
+  tampered token differs from the sealed one before it expects the refusal.
 - A wake that is genuinely silent is re-sent once instead of being reported
   after a single attempt, and the note names both attempts.
 
