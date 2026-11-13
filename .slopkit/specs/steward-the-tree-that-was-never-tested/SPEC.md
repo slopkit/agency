@@ -131,10 +131,11 @@ This is a deletion, not a refactor. The duplicated declarations are identical te
 between two behaviours: the file keeps one copy and the nine errors go. Tidying the hook around it is
 a different work item.
 
-If the owner would rather have `main` fixed today than wait for this spec to be split, planned and
-delivered, that repair is small enough to land on its own first; the ordering rule in this decision
-then still holds, and this delivery takes `main`'s green state as its starting point. Which of the
-two paths to take is the one open question on this MR.
+The owner chose this path over landing the repair on `main` ahead of the gate work (2026-11-13), so
+there is no separate repair ticket and nothing else waits on one. That makes this delivery the only
+route from red to green, and it puts a straight line on the ordering: the first commit on the branch
+is the deletion, before any rule or script changes, so the gate the rest of the work touches is one
+that has been seen green on the repaired tree.
 
 ### 1. The default branch always runs the fast gate (P1)
 
@@ -155,8 +156,9 @@ also means the gate ran, so the line stops being the only thing that knows nothi
 `test-integration-main` need `test-node` optionally, which today means "wait for it if it ran". Once
 it always runs on a non-schedule `main` push, a docs merge waits ~40–150 s for it, and a typecheck
 failure on `main` blocks that pipeline's deploy instead of shipping anyway. That is the intended
-direction — production should not ship a tree that does not compile — but it is a larger lever than
-"test more", and it is the second thing the owner may want to veto before this goes ready.
+direction — production should not ship a tree that does not compile — and the owner deferred on the
+coupling rather than vetoing it (2026-11-13): the change ships as written, and if the deploy block
+turns out to be unwanted it is a change to that `needs` shape, not a redesign of the gate.
 
 ### 2. A merge request gate tests the merge, not the branch tip (P1)
 
