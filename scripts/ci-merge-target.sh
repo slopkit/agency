@@ -29,6 +29,10 @@
 # refusal or a fast-forward-shaped guess. So a missing merge base in a shallow
 # checkout unshallows once, and a missing merge base after that is a failure
 # with what was tried named in the trace.
+#
+# `origin` is the project the pipeline runs in, which is where the target branch
+# lives for every merge request here. A fork's MR would point origin at the
+# fork, so `CI_MERGE_REQUEST_TARGET_REMOTE` exists to name the upstream instead.
 
 set -euo pipefail
 
