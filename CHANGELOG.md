@@ -52,12 +52,14 @@ All notable changes to this project are documented here. The format follows [Kee
   own identity opened.
 - A daily `default-branch` line names the default branch's head, the newest push
   to it and its result, and the last failed push with the job that failed, the
-  error count from its trace, and how long ago it was. Both reads ask GitLab for
-  pushes only, so a scheduled maintenance red is not reported as a broken tree,
-  and a job GitLab refused because an older deployment had already succeeded is
-  named `superseded` instead of counted as a break. The job is green whatever
-  the line says; it exits non-zero only when it cannot read the default branch,
-  because that is a broken check rather than a finding.
+  error count from its trace, and how long ago it was. The trace read is bounded
+  at two mebibytes, so an expired, oversized, or summary-less trace leaves the
+  job named with no count. Both reads ask GitLab for pushes only, so a scheduled
+  maintenance red is not reported as a broken tree, and a job GitLab refused
+  because an older deployment had already succeeded is named `superseded`
+  instead of counted as a break. The job is green whatever the line says; it
+  exits non-zero only when it cannot read the default branch, because that is a
+  broken check rather than a finding.
 
 ### Changed
 
