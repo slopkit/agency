@@ -50,6 +50,14 @@ All notable changes to this project are documented here. The format follows [Kee
   request in context, such as the scheduled steward, writes the planning block
   of the MR `mr_open_draft` just returned. A named MR must be one this role's
   own identity opened.
+- A daily `default-branch` line names the default branch's head, the newest push
+  to it and its result, and the last failed push with the job that failed, the
+  error count from its trace, and how long ago it was. Both reads ask GitLab for
+  pushes only, so a scheduled maintenance red is not reported as a broken tree,
+  and a job GitLab refused because an older deployment had already succeeded is
+  named `superseded` instead of counted as a break. The job is green whatever
+  the line says; it exits non-zero only when it cannot read the default branch,
+  because that is a broken check rather than a finding.
 
 ### Changed
 
@@ -70,6 +78,13 @@ All notable changes to this project are documented here. The format follows [Kee
   opens a fresh round window.
 - A merge is refused while a question is open, so an unanswered question cannot
   be merged over.
+- The fast gate tests the tree that would land. On a merge request `test-node`
+  merges its target branch into the checkout before it installs anything, so a
+  change that is green alone and duplicates a block from the default branch is
+  red before it lands; a conflict fails the job naming its paths, and nothing is
+  resolved. A non-schedule default-branch push runs the same gate whatever it
+  touched — a markdown-only merge used to skip it, which is how a broken `main`
+  stayed behind a green pipeline. The expensive jobs keep their path gates.
 - A daily role's wake now carries the same job text as its session brief. The
   guardian's wake gains the ranking order for a day's violations, the
   `write-tech-spec` step with its planning block, and the rule never to silence

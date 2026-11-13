@@ -20,6 +20,21 @@ than the branch tip. That is what catches a change that is green alone and dupli
 conflict fails the job and names the paths; nothing is resolved. On a default-branch or scheduled
 pipeline there is no target, and the step prints `gate: merge=skipped` and returns.
 
+On the default branch the gate runs on every non-schedule push, whatever the push touched. On a
+branch pipeline `changes:` compares the push with the previous commit on the branch, so a
+markdown-only merge tested nothing: pipeline `17412` went green five minutes after `17411` had caught
+`main` failing to typecheck, and the green one is the pipeline a reader sees. Only this job runs
+unconditionally — `test-integration-main` and `publish-agents` keep their path gates, because they
+are expensive and a break in a type lives in this one.
+
+A merge request from a fork names its upstream with `CI_MERGE_REQUEST_TARGET_REMOTE` (default
+`origin`). A shallow checkout that shares no history with the target is unshallowed once, and a
+branch with no common history fails the job instead of falling back to the branch tip.
+
+Every line the step prints starts with `gate:` — `merge=ok target=… target_sha=… base=…` on success,
+`merge=skipped source=… (not a merge request pipeline)` on the default branch, `ERROR …` before a
+non-zero exit.
+
 ## Rules that carry a decision
 
 `.oxlintrc.json` holds the whole config. Defaults do the rest.
