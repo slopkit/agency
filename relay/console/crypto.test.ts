@@ -36,7 +36,13 @@ describe("token encryption", () => {
   it("refuses a tampered ciphertext", () => {
     const sealed = encrypt(key, "x");
     const parts = sealed.split(".");
-    parts[3] = `${parts[3].slice(0, -2)}AA`;
+    // GCM ciphertext is the keystream XORed with the plaintext, so a short
+    // value's encoded bytes differ per IV: rewriting fixed trailing characters
+    // can rewrite them to themselves. Flip a byte so the tampering is real.
+    const ciphertext = Buffer.from(parts[3], "base64url");
+    ciphertext[0] ^= 0xff;
+    parts[3] = ciphertext.toString("base64url");
+    expect(parts.join(".")).not.toBe(sealed);
     expect(() => decrypt(key, parts.join("."))).toThrow();
   });
 
