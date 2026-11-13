@@ -5,16 +5,19 @@
  *   GITLAB_TOKEN=… CI_COMMIT_SHA=… CI_COMMIT_BEFORE_SHA=… \
  *     node --experimental-strip-types scripts/report-pipeline-scope.ts
  *
- * A `main` push that touches no `code_changes` path runs neither `test-node` nor
- * `test-integration-main`, and the resulting green pipeline is indistinguishable
- * from one that decided nothing needed testing. This prints the decision:
+ * A `main` push that touches no `code_changes` path runs no
+ * `test-integration-main`, and the resulting green pipeline is
+ * indistinguishable from one that decided nothing needed testing.
+ * `test-node` runs on every such push (that is why the break this line was
+ * written for stayed hidden: its red was one push behind the green), so the
+ * line is about the expensive half only. This prints the decision:
  *
  *   scope: source=push from=7289f5b7 to=16644000 files=3 code_paths=0 integration=skipped (no code_changes path in 3 files)
  *
  * It exits 0 whatever the line says. The rules choose not to red on an absent
- * expensive half (`.gitlab-ci.yml`, `test-node` / `test-integration-main`), and
- * a red on every docs merge teaches people to ignore red; the skip becomes
- * legible instead.
+ * expensive half (`.gitlab-ci.yml`, `test-integration-main`), and a red on
+ * every docs merge teaches people to ignore red; the skip becomes legible
+ * instead.
  *
  * `integration=unknown (…)` covers every way this check itself can fail — a
  * refused compare, an anchor that moved — so a reader never has to guess which

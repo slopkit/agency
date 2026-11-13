@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 describe("integration CI rules", () => {
   const ci = readFileSync(".gitlab-ci.yml", "utf8");
 
-  it("gates test-node and both integration jobs on non-doc path changes", () => {
+  it("keeps the path gate for merge requests and both integration jobs", () => {
     expect(ci).toContain("changes: &code_changes");
     expect(ci).toContain("changes: *code_changes");
   });
@@ -14,7 +14,9 @@ describe("integration CI rules", () => {
       ci.match(
         /\$CI_COMMIT_BRANCH == \$CI_DEFAULT_BRANCH && \$CI_PIPELINE_SOURCE != "schedule"/g,
       ) ?? [];
-    // test-node, publish-agents, test-integration-main, kit:ensure-identities.
+    // flake-checks, publish-agents, test-integration-main, kit:ensure-identities,
+    // and the manual identity jobs. `test-node` is deliberately not one of
+    // them: it runs on every non-schedule default-branch push.
     expect(matches.length).toBeGreaterThanOrEqual(4);
   });
 
