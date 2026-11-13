@@ -26,6 +26,14 @@
  * branch at all, which is a broken check rather than a finding. It never
  * comments on a merge request, wakes nobody, and writes nothing but this line.
  *
+ * Both pipeline facts are about pushes to the branch. The maintenance crons run
+ * on `main` too — `steward-review`, `cleanup-projects`, this job — so the newest
+ * pipeline on the branch is usually a schedule, and a scheduled job's red is a
+ * maintenance finding rather than a broken tree: `17440` was red on a
+ * `kit:janitor-review` killed by runtime 503s while `17437`, the newest push on
+ * the same sha, was green. A schedule is never the head and a scheduled red is
+ * never the last red.
+ *
  * The error count is the only part that needs a job's trace, so it has a
  * budget: failed jobs only, a bounded read, and when the trace is expired, too
  * large, or holds no error summary the job is named with no count. The line is
@@ -93,6 +101,24 @@ type Job = {
   finished_at?: string | null;
 };
 
+/**
+ * The only pipeline source that tests the branch. A UI merge lands as `push`
+ * too (`17412`, `17437`); a manual run or a schedule does not.
+ */
+const CODE_SOURCE = "push";
+
+/**
+ * The newest pipeline a push produced, or none.
+ *
+ * `source` goes to GitLab so the page it returns is already the right kind, and
+ * the filter repeats here: a server that ignored the parameter would otherwise
+ * hand back the schedule this job runs inside, which is the exact answer this
+ * guard exists to keep out.
+ */
+export function newestPush(pipelines: Pipeline[]): Pipeline | undefined {
+  return pipelines.find((pipeline) => pipeline.source === CODE_SOURCE);
+}
+
 type Deployment = {
   id: number;
   sha: string;
@@ -104,7 +130,8 @@ type Deployment = {
 export type LastRed = {
   pipeline: number;
   job: string;
-  age: string;
+  /** Absent when the pipeline states no readable finish time. */
+  age?: string;
   /** Absent when the trace said no count, or said nothing this can count. */
   count?: { errors: number; code?: string };
   /** Why there is no count, when there is none and the reader would ask. */
@@ -115,7 +142,7 @@ export type LastRed = {
 
 export type DefaultBranchLine = {
   sha: string;
-  /** The newest pipeline on the branch, or none. */
+  /** The newest push to the branch, or none. */
   head: { pipeline: number; status: string; sha: string } | null;
   lastRed: LastRed | null;
 };
@@ -221,7 +248,8 @@ function renderRed(red: LastRed): string {
   } else {
     detail = "";
   }
-  return `last-red=${red.pipeline} ${red.job}${detail} ${red.age} ago`;
+  return `last-red=${red.pipeline} ${red.job}${detail}` +
+    (red.age ? ` ${red.age} ago` : " age unknown");
 }
 
 /** Either the value, or what stopped the read. */
@@ -348,6 +376,12 @@ function productionSha(
     .sort((a, b) => b.id - a.id)[0]?.sha;
 }
 
+/** How long ago the pipeline finished, or undefined when it does not say. */
+function pipelineAge(pipeline: Pipeline, now: Date): string | undefined {
+  const at = Date.parse(pipeline.updated_at ?? "");
+  return Number.isFinite(at) ? formatAge(now.getTime() - at) : undefined;
+}
+
 /** The job in a failed pipeline that the line should name. */
 function failingJob(jobs: Job[]): Job | undefined {
   return jobs.find((job) => job.status === "failed");
@@ -363,8 +397,7 @@ async function lastRed(
   now: Date,
   log: (...args: unknown[]) => void,
 ): Promise<LastRed> {
-  const at = Date.parse(pipeline.updated_at ?? "");
-  const age = formatAge(now.getTime() - (Number.isFinite(at) ? at : now.getTime()));
+  const age = pipelineAge(pipeline, now);
   const jobsRead = await getJson<Job[]>(
     fetchImpl,
     `${api}/projects/${encodeURIComponent(project)}/pipelines/${pipeline.id}/jobs?per_page=100`,
@@ -455,7 +488,8 @@ export async function main({
 
   const pipelines = await getJson<Pipeline[]>(
     fetchImpl,
-    `${projectPath}/pipelines?ref=${encodeURIComponent(branch)}&per_page=1`,
+    `${projectPath}/pipelines?ref=${encodeURIComponent(branch)}` +
+      `&source=${CODE_SOURCE}&per_page=5`,
     headers,
   );
   if (!pipelines.ok) {
@@ -464,12 +498,12 @@ export async function main({
     );
     return 1;
   }
-  const latest = pipelines.value[0];
+  const latest = newestPush(pipelines.value);
 
   const reds = await getJson<Pipeline[]>(
     fetchImpl,
     `${projectPath}/pipelines?ref=${encodeURIComponent(branch)}` +
-      "&status=failed&per_page=1",
+      `&source=${CODE_SOURCE}&status=failed&per_page=5`,
     headers,
   );
   if (!reds.ok) {
@@ -478,7 +512,7 @@ export async function main({
     );
     return 1;
   }
-  const red = reds.value[0];
+  const red = newestPush(reds.value);
 
   log(renderLine({
     sha,

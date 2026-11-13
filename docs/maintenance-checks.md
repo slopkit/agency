@@ -145,10 +145,17 @@ maintenance schedule and prints one line:
 default-branch: sha=fcb952f4 head=17412 success | last-red=17411 test-node (9 x TS2451) 4h40m ago
 ```
 
-`sha` is the branch head, `head` the newest pipeline on the branch and its result. `last-red` is the
-newest failed pipeline: the job that failed, the error count from its trace with the code that
-dominates it, and how long ago it was. When the newest pipeline does not sit on the branch head the
-segment says `(at 16d1e8c0)`.
+`sha` is the branch head, `head` the newest push to the branch and its result. `last-red` is the
+newest failed push: the job that failed, the error count from its trace with the code that dominates
+it, and how long ago it was. When that pipeline does not sit on the branch head the segment says
+`(at 16d1e8c0)`; when its finish time cannot be read it says `age unknown` rather than inventing
+one.
+
+Schedules are not pushes. The maintenance crons run on `main` as well, so the newest pipeline on the
+branch is usually tonight's schedule, and its red is a maintenance finding rather than a broken tree:
+`17440` was red on a `kit:janitor-review` killed by runtime `503`s while `17437`, the newest push
+on the same sha, was green. Both reads ask GitLab for `source=push`, so the line describes the tree
+and nothing else.
 
 A failed job that GitLab refused because an older deployment had already run is named as such,
 because "red" and "broken" are different words:

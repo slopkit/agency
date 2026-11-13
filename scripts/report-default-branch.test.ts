@@ -122,12 +122,21 @@ function capture() {
 const ENV = { GITLAB_TOKEN: "t", GITLAB_PROJECT_ID: "102", CI_DEFAULT_BRANCH: "main" };
 
 /** The head pipeline and one red, both as GitLab lists them. */
-const HEAD = [{ id: 17412, sha: HEAD_SHA, status: "success" }];
+const HEAD = [{ id: 17412, sha: HEAD_SHA, status: "success", source: "push" }];
 const RED = [{
   id: 17411,
   sha: RED_SHA,
   status: "failed",
+  source: "push",
   updated_at: "2026-11-12T21:22:36.000Z",
+}];
+/** The maintenance cron this job itself runs inside, and its red job. */
+const SCHEDULE = [{
+  id: 17440,
+  sha: HEAD_SHA,
+  status: "failed",
+  source: "schedule",
+  updated_at: "2026-11-13T07:28:16.000Z",
 }];
 const TEST_NODE_FAILED = [{ id: 85146, name: "test-node", status: "failed" }];
 
@@ -162,6 +171,47 @@ describe("report-default-branch — the head and the last red", () => {
     expect(stub.writes).toEqual([]);
   });
 
+  it("is about pushes: a schedule is neither the head nor the last red", async () => {
+    const { code, printed, stub } = await run({
+      headPipelines: [...SCHEDULE, ...HEAD],
+      failedPipelines: [...SCHEDULE, ...RED],
+      jobs: TEST_NODE_FAILED,
+    });
+    expect(code).toBe(0);
+    // 17440 is the maintenance run itself; 17437 was the push on that sha.
+    expect(printed).toEqual([
+      "default-branch: sha=fcb952f4 head=17412 success" +
+      " | last-red=17411 test-node (9 x TS2451) 4h40m ago",
+    ]);
+    // Both reads are narrowed at the server too, so the page is not a coin flip
+    // between a push and whatever the cron ran last.
+    const pipelineReads = stub.urls.filter((url) => url.includes("/pipelines?ref="));
+    expect(pipelineReads).toHaveLength(2);
+    for (const url of pipelineReads) expect(url).toContain("source=push");
+  });
+
+  it("says none when the branch's pipelines are all schedules", async () => {
+    const { code, printed } = await run({
+      headPipelines: SCHEDULE,
+      failedPipelines: SCHEDULE,
+    });
+    expect(code).toBe(0);
+    expect(printed).toEqual([
+      "default-branch: sha=fcb952f4 head=none | last-red=none",
+    ]);
+  });
+
+  it("says the age is unknown rather than inventing one", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [{ id: 17411, sha: RED_SHA, status: "failed", source: "push" }],
+      jobs: TEST_NODE_FAILED,
+    });
+    expect(code).toBe(0);
+    expect(printed[0].endsWith("last-red=17411 test-node (9 x TS2451) age unknown"))
+      .toBe(true);
+  });
+
   it("says none when the branch has no red and no pipeline", async () => {
     const { code, printed } = await run({ headPipelines: [], failedPipelines: [] });
     expect(code).toBe(0);
@@ -172,7 +222,7 @@ describe("report-default-branch — the head and the last red", () => {
 
   it("names the pipeline's sha when the newest pipeline is not the head", async () => {
     const { code, printed } = await run({
-      headPipelines: [{ id: 17399, sha: RED_SHA, status: "running" }],
+      headPipelines: [{ id: 17399, sha: RED_SHA, status: "running", source: "push" }],
       failedPipelines: [],
     });
     expect(code).toBe(0);
@@ -181,7 +231,7 @@ describe("report-default-branch — the head and the last red", () => {
 
   it("is green when the head itself is the red", async () => {
     const { code, printed } = await run({
-      headPipelines: [{ id: 17411, sha: RED_SHA, status: "failed" }],
+      headPipelines: [{ id: 17411, sha: RED_SHA, status: "failed", source: "push" }],
       failedPipelines: RED,
       jobs: TEST_NODE_FAILED,
     });
@@ -214,11 +264,12 @@ describe("report-default-branch — a red that is not a break", () => {
 
   it("reports a superseded deploy as superseded, with the sha production runs", async () => {
     const { code, printed, stub } = await run({
-      headPipelines: [{ id: 17376, sha: HEAD_SHA, status: "success" }],
+      headPipelines: [{ id: 17376, sha: HEAD_SHA, status: "success", source: "push" }],
       failedPipelines: [{
         id: 17375,
         sha: "848cd838f0757194a7da6903bb003ad27139ed71",
         status: "failed",
+        source: "push",
         updated_at: "2026-11-12T19:38:27.000Z",
       }],
       jobs: superseded,
@@ -403,6 +454,16 @@ describe("renderLine", () => {
         lastRed: null,
       }),
     ).toBe("default-branch: sha=fcb952f4 head=17412 success | last-red=none");
+  });
+
+  it("says the age is unknown when there is none", () => {
+    expect(
+      renderLine({
+        sha: HEAD_SHA,
+        head: null,
+        lastRed: { pipeline: 9, job: "deploy", superseded: {} },
+      }),
+    ).toBe("default-branch: sha=fcb952f4 head=none | last-red=9 deploy (superseded) age unknown");
   });
 
   it("singularises one error", () => {
