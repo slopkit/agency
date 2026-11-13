@@ -67,7 +67,7 @@ const SUPERSEDED_DEPLOY = "failed_outdated_deployment_job";
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
 /** oxlint's summary line, the one count that is a total rather than a sample. */
-const OXLINT_SUMMARY = /\bFound \d+ warnings? and (\d+) errors?\./;
+const OXLINT_SUMMARY = /\bFound \d+ warnings? and (\d+) errors?\./g;
 /** `typescript(TS2451)`, `error TS2451:` — the code a reader recognises. */
 const TS_CODE = /\bTS\d{4}\b/g;
 /**
@@ -186,23 +186,27 @@ export function formatAge(ms: number): string {
  * The count and the code from one job's trace, or null when it holds neither.
  *
  * The summary line is preferred over counting error lines because it is the
- * tool's own total; a failure with no summary (a test failure, an aborted
- * install) has no error count to report and is named without one rather than
- * with a number assembled from log noise.
+ * tool's own total, and it is the **last** summary that counts: `test-node`
+ * ends with `check:types` and then `lint`, so a trace holds one summary per
+ * command and the one that failed is the later. Reading the first answers
+ * `check:types`'s `0 errors` on every lint failure.
+ *
+ * A summary that reports no errors is not a count, so it falls through to the
+ * error lines rather than ending the search: a job that prints `0 errors` and
+ * then dies on something else still has a failure worth counting. A failure
+ * with neither (a test failure, an aborted install) is named without a count
+ * rather than with a number assembled from log noise.
  */
 export function countErrors(raw: string): { errors: number; code?: string } | null {
   const lines = raw.replace(ANSI, "").split("\n")
     .map((line) => line.replace(TRACE_PREFIX, ""));
   const trace = lines.join("\n");
-  const summary = OXLINT_SUMMARY.exec(trace);
   const codes = trace.match(TS_CODE) ?? [];
   const code = codes.length > 0 ? mostFrequent(codes) : undefined;
 
-  if (summary) {
-    const errors = Number(summary[1]);
-    if (errors === 0) return null;
-    return { errors, ...(code ? { code } : {}) };
-  }
+  const summary = [...trace.matchAll(OXLINT_SUMMARY)].at(-1);
+  const stated = summary ? Number(summary[1]) : 0;
+  if (stated > 0) return { errors: stated, ...(code ? { code } : {}) };
 
   const errors = lines.filter((line) =>
     ERROR_LINE.test(line) && !RUNNER_EPILOGUE.test(line)

@@ -408,6 +408,27 @@ describe("countErrors", () => {
     expect(countErrors(TRACE)).toEqual({ errors: 9, code: "TS2451" });
   });
 
+  it("counts the summary that ended the job, not the first one", () => {
+    // `test-node` runs `check:types` and then `lint`: a lint-only failure
+    // leaves `0 errors` from the first command in front of the real count.
+    const trace = [
+      "2026-11-13T10:40:00.000000Z 01O > npm run check:types",
+      "2026-11-13T10:40:02.000000Z 01O Found 0 warnings and 0 errors.",
+      "2026-11-13T10:40:03.000000Z 01O > npm run lint",
+      "2026-11-13T10:40:04.000000Z 01O \u001b[38;2;225;80;80;1m×\u001b[0m typescript(TS2451): Cannot redeclare block-scoped variable 'castMarker'.",
+      "2026-11-13T10:40:05.000000Z 01O Found 0 warnings and 9 errors.",
+    ].join("\n");
+    expect(countErrors(trace)).toEqual({ errors: 9, code: "TS2451" });
+  });
+
+  it("falls through to the error lines when the last summary is zero", () => {
+    const trace = [
+      "2026-11-13T10:40:02.000000Z 01O Found 0 warnings and 0 errors.",
+      "2026-11-13T10:40:04.000000Z 01O \u001b[38;2;225;80;80;1m×\u001b[0m eslint(no-control-regex): Unexpected control character",
+    ].join("\n");
+    expect(countErrors(trace)).toEqual({ errors: 1 });
+  });
+
   it("counts error lines when there is no summary", () => {
     expect(countErrors("error TS2304: Cannot find name 'x'.\nmore\n")).toEqual({
       errors: 1,
