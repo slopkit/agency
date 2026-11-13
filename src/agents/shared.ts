@@ -355,13 +355,6 @@ export function mountAgentBase(role: KitRole, options?: {
   const turnContext = (): Record<string, unknown> | undefined =>
     readContext() ?? initial;
 
-  const castMarker = options?.castMarker ?? castWakeMarker;
-  const readContext = options?.readContext ?? readSessionContext;
-  // The runtime rewrites the merged session context before every turn; the
-  // creation seed is the fallback for a render that cannot read it.
-  const turnContext = (): Record<string, unknown> | undefined =>
-    readContext() ?? initial;
-
   useAgentStart(() => {
     setRound((previous) => previous + 1);
     setStartNotePosted(false);
