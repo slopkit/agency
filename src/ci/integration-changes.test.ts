@@ -27,8 +27,10 @@ describe("integration CI rules", () => {
 
   it("lists code paths but not docs/spec paths", () => {
     const start = ci.indexOf("changes: &code_changes");
-    const end = ci.indexOf("changes: *code_changes");
-    const list = ci.slice(start, end);
+    // The anchor's own items: the list ends at the next rule in the same
+    // job (`- if:` at four spaces), wherever that job's rules go next.
+    const end = ci.indexOf("\n    - if: ", start);
+    const list = ci.slice(start, end < 0 ? undefined : end);
     expect(list).toContain("src/**/*");
     expect(list).toContain("relay/**/*");
     expect(list).toContain(".gitlab-ci.yml");
