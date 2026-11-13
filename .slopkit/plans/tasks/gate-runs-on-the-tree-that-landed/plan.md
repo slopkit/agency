@@ -5,6 +5,7 @@ kind: task
 spec: steward-the-tree-that-was-never-tested
 source_mr_iid: 216
 split_from_mr_iid: 216
+mr_iid: 217
 ---
 # A default-branch push tests the tree it landed on, and a merge request tests its merge
 
