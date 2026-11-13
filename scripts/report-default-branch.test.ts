@@ -47,7 +47,7 @@ type StubOptions = {
   jobs?: unknown[];
   /** The trace body, or one of the two ways it cannot be counted. */
   trace?: string;
-  traceUnreadable?: "expired" | "oversized";
+  traceUnreadable?: "expired" | "oversized" | "partial";
   deployments?: unknown[];
 };
 
@@ -86,6 +86,13 @@ function stubFetch(options: StubOptions = {}): Stub {
           headers: {
             "content-range": `bytes 0-${MAX_TRACE_BYTES - 1}/9999999`,
           },
+        });
+      }
+      if (options.traceUnreadable === "partial") {
+        // A 206 that states no total is a view this cannot vouch for.
+        return new Response(TRACE, {
+          status: 206,
+          headers: { "content-range": "bytes 0-512/*" },
         });
       }
       return new Response(options.trace ?? TRACE, { status: 200 });
@@ -263,6 +270,19 @@ describe("report-default-branch — a count it cannot pay for", () => {
     expect(code).toBe(0);
     expect(printed[0]).toContain(
       `last-red=17411 test-node (no count: trace larger than ${MAX_TRACE_BYTES} bytes)`,
+    );
+  });
+
+  it("names the job with no count when the trace is a partial read", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobs: TEST_NODE_FAILED,
+      traceUnreadable: "partial",
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain(
+      "last-red=17411 test-node (no count: trace is a partial read of unknown length)",
     );
   });
 

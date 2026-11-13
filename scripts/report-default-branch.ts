@@ -256,9 +256,11 @@ type TraceRead = { ok: true; text: string } | { ok: false; reason: string };
  * One job's trace, read within `MAX_TRACE_BYTES`.
  *
  * `Range` asks for the first `MAX_TRACE_BYTES` and a `206` that reports a
- * larger total is over budget before a byte is read. A server that ignores
- * `Range` gets the same answer from the stream: stop at the bound and cancel,
- * so a 29-minute deploy log cannot become tonight's read.
+ * larger total is over budget before a byte is read. A `206` whose
+ * `content-range` states no total is a partial view this cannot vouch for, so
+ * it costs the count too — an undercount reads as a count. A server that
+ * ignores `Range` gets the same answer from the stream: stop at the bound and
+ * cancel, so a 29-minute deploy log cannot become tonight's read.
  */
 async function readTrace(
   fetchImpl: FetchImpl,
@@ -276,6 +278,9 @@ async function readTrace(
     const total = range ? Number(/\/(\d+)\s*$/.exec(range)?.[1] ?? NaN) : NaN;
     if (Number.isFinite(total) && total > MAX_TRACE_BYTES) {
       return { ok: false, reason: `trace larger than ${MAX_TRACE_BYTES} bytes` };
+    }
+    if (res.status === 206 && !Number.isFinite(total)) {
+      return { ok: false, reason: "trace is a partial read of unknown length" };
     }
     if (!res.body) {
       const text = await res.text();
