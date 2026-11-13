@@ -18,6 +18,7 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `janitor-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand quality pass; optional, so it never blocks the pipeline |
 | `agency-layer-npm` | MR or `main` push that touches `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a stale `npmDepsHash` |
 | `pipeline-scope` | every non-schedule `main` push | `.gitlab-ci.yml`, `stage: maintenance` | which half of the pipeline its rules skipped, and why |
+| `default-branch` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the default branch's head, its newest pipeline, and the last red on it |
 
 ## The schedule gate
 
@@ -135,6 +136,48 @@ it does not write them). The only writes are
 the issue it owns, and the `kit::stalled-merges` label it creates on first use. It runs as the group
 token, not as a `kit-*` identity.
 
+## The default branch's head
+
+`default-branch` runs `node --experimental-strip-types scripts/report-default-branch.ts` on the
+maintenance schedule and prints one line:
+
+```
+default-branch: sha=fcb952f4 head=17412 success | last-red=17411 test-node (9 x TS2451) 4h40m ago
+```
+
+`sha` is the branch head, `head` the newest push to the branch and its result. `last-red` is the
+newest failed push: the job that failed, the error count from its trace with the code that dominates
+it, and how long ago it was. When that pipeline does not sit on the branch head the segment says
+`(at 16d1e8c0)`; when its finish time cannot be read it says `age unknown` rather than inventing
+one.
+
+Schedules are not pushes. The maintenance crons run on `main` as well, so the newest pipeline on the
+branch is usually tonight's schedule, and its red is a maintenance finding rather than a broken tree:
+`17440` was red on a `kit:janitor-review` killed by runtime `503`s while `17437`, the newest push
+on the same sha, was green. Both reads ask GitLab for `source=push`, so the line describes the tree
+and nothing else.
+
+A failed job that GitLab refused because an older deployment had already run is named as such,
+because "red" and "broken" are different words:
+
+```
+default-branch: sha=848cd838 head=17376 success | last-red=17375 deploy (superseded, production=262627dd) 4h3m ago
+```
+
+The classification is GitLab's own: the job's `failure_reason` is `failed_outdated_deployment_job`.
+The deployments API cannot make that call — a broken deploy and a superseded one both leave a failed
+deployment beside an earlier success — so it is read only for the sha production runs.
+
+The count needs one job's trace, so it is bounded: failed jobs only, a two-mebibyte read. An expired,
+oversized, or summary-less trace leaves the job named with no count, and the line still prints. A
+report that drops its line because a log was large would be the 29-minute `publish-agents` problem
+again.
+
+**The job is green whatever the line says.** It exits non-zero only when it cannot read the default
+branch at all — no token, no project, a refused branch or pipeline read — because that is a broken
+check rather than a finding. It waits for nothing (`needs: []`), comments on nothing, wakes nobody,
+and writes nothing but its own trace line.
+
 ## What a `scope:` line means
 
 `pipeline-scope` runs `node --experimental-strip-types scripts/report-pipeline-scope.ts` on every
@@ -147,10 +190,11 @@ scope: source=push from=7289f5b7 to=16644a1b files=0 code_paths=0 integration=un
 ```
 
 `files` is every path the push touched; `code_paths` is how many of them the `&code_changes`
-anchor in `.gitlab-ci.yml` matches. `integration=expected` means `test-node` and
-`test-integration-main` ran; `skipped` means the push was docs-only and they were ruled out.
-`unknown` means the check itself could not decide — a refused compare, or the anchor missing from
-`.gitlab-ci.yml` — and names which.
+anchor in `.gitlab-ci.yml` matches. `integration=expected` means the live workflow
+(`test-integration-main`) ran along with the fast gate; `skipped` means the push was docs-only and
+only the live workflow was ruled out — `test-node` runs on every non-schedule `main` push, whatever
+the push touched. `unknown` means the check itself could not decide — a refused compare, or the
+anchor missing from `.gitlab-ci.yml` — and names which.
 
 **The job is green in every outcome, `unknown` included.** The rules deliberately do not red a
 `main` pipeline for an absent expensive half: a red on every docs merge teaches people to ignore

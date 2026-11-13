@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 describe("integration CI rules", () => {
   const ci = readFileSync(".gitlab-ci.yml", "utf8");
 
-  it("gates test-node and both integration jobs on non-doc path changes", () => {
+  it("keeps the path gate for merge requests and both integration jobs", () => {
     expect(ci).toContain("changes: &code_changes");
     expect(ci).toContain("changes: *code_changes");
   });
@@ -14,7 +14,9 @@ describe("integration CI rules", () => {
       ci.match(
         /\$CI_COMMIT_BRANCH == \$CI_DEFAULT_BRANCH && \$CI_PIPELINE_SOURCE != "schedule"/g,
       ) ?? [];
-    // test-node, publish-agents, test-integration-main, kit:ensure-identities.
+    // flake-checks, publish-agents, test-integration-main, kit:ensure-identities,
+    // and the manual identity jobs. `test-node` is deliberately not one of
+    // them: it runs on every non-schedule default-branch push.
     expect(matches.length).toBeGreaterThanOrEqual(4);
   });
 
@@ -27,8 +29,10 @@ describe("integration CI rules", () => {
 
   it("lists code paths but not docs/spec paths", () => {
     const start = ci.indexOf("changes: &code_changes");
-    const end = ci.indexOf("changes: *code_changes");
-    const list = ci.slice(start, end);
+    // The anchor's own items: the list ends at the next rule in the same
+    // job (`- if:` at four spaces), wherever that job's rules go next.
+    const end = ci.indexOf("\n    - if: ", start);
+    const list = ci.slice(start, end < 0 ? undefined : end);
     expect(list).toContain("src/**/*");
     expect(list).toContain("relay/**/*");
     expect(list).toContain(".gitlab-ci.yml");

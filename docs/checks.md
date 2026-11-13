@@ -13,6 +13,13 @@ Both static checks run through oxlint. There is no `tsc` step and no ESLint conf
 CI runs both in the `test-node` job of `.gitlab-ci.yml`, along with `npm ci` and `npm test`. A
 finding on either command fails that job.
 
+On a merge request, `test-node` merges its target branch into the checkout before it installs
+anything (`scripts/ci-merge-target.sh`), so the checks run on the tree the merge would produce rather
+than the branch tip. That is what catches a change that is green alone and duplicates a block from
+`main` — the merge GitLab would make without a conflict and nobody's pipeline would examine. A real
+conflict fails the job and names the paths; nothing is resolved. On a default-branch or scheduled
+pipeline there is no target, and the step prints `gate: merge=skipped` and returns.
+
 ## Rules that carry a decision
 
 `.oxlintrc.json` holds the whole config. Defaults do the rest.

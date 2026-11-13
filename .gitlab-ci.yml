@@ -99,6 +99,14 @@ test-node:
   extends: .test_node
   stage: test
   script:
+    # On a merge request the gate tests the merge, not the branch tip: the
+    # target branch is merged into this checkout before anything is installed,
+    # so a branch that duplicates a block from its target is red here instead
+    # of green on a tree that never exists on the default branch. A conflict
+    # names its paths and stops before the install. On a default-branch or
+    # scheduled pipeline there is no target, and the step says so and exits 0.
+    - chmod +x scripts/ci-merge-target.sh
+    - scripts/ci-merge-target.sh
     - npm ci
     - chmod +x scripts/install-latest-runtime-client.sh
     - scripts/install-latest-runtime-client.sh
@@ -112,7 +120,9 @@ test-node:
     paths:
       - node_modules/
   rules:
-    # Docs-only changes (docs/, .slopkit/, *.md) do not run the package tests.
+    # Docs-only changes (docs/, .slopkit/, *.md) skip the package tests on a
+    # merge request: the merge-request-meta job is the pipeline that says the
+    # docs got looked at.
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: &code_changes
         - src/**/*
@@ -134,8 +144,14 @@ test-node:
         - flake.lock
         - secretspec.toml
         - .gitlab-ci.yml
+    # The default branch runs the gate whatever the push touched, with no
+    # `changes:` at all. On a branch pipeline `rules:changes` compares the push
+    # with the previous commit on the branch, so a markdown-only merge tested
+    # nothing and the tree it landed on was never examined: pipeline 17412 went
+    # green five minutes after 17411 had caught `main` failing to typecheck.
+    # The heavy jobs keep their path gates; only this one is cheap enough to
+    # run unconditionally, and only this one is what the break would have hit.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
-      changes: *code_changes
 
 # Flake checks are otherwise unrun: `publish-agents` (dry-run on MRs) builds
 # agency-developer only, and nothing builds a steward root. These checks prove
@@ -457,6 +473,39 @@ stalled-merges:
   rules:
     # The maintenance gate matters: the guardian's per-project schedule would
     # otherwise run this report against the wrong project.
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
+      when: always
+    - when: never
+
+# Daily default-branch line: the head sha, the newest push to it and its
+# result, and the last red push with the failing job named. Schedules on `main`
+# are maintenance runs, so the line looks past them (a scheduled red is a
+# maintenance finding, not a broken tree).
+#
+# The gap this fills: `main` has been red since 2026-11-12 21:22 (`3bd7a624`,
+# the duplicated block `!204`'s merge joined) and every surface a reader would
+# check says green — the next pipeline was a markdown merge with no `test-node`
+# at all, and `stalled-merges` reads merge requests, not the default branch.
+#
+# The job is green whatever the line says. A report that reds every night is a
+# report nobody reads, and a red `main` is a finding, not a broken check; it
+# exits non-zero only when it cannot read the default branch. `needs: []`
+# because it reads GitLab, not this pipeline, and the maintenance gate because
+# the guardian's and janitor's per-project crons would otherwise report on the
+# wrong project.
+default-branch:
+  extends: .test_node
+  stage: maintenance
+  needs: []
+  variables:
+    GITLAB_HOST: gitlab.techtailors.net
+  script:
+    # Assigned in `script:`, not in `variables:`: a group `GITLAB_TOKEN` (the
+    # non-admin bot) outranks a job's `variables:` block, so the line there
+    # would say "group access token" and run as the bot. `cleanup-projects`
+    # does the same for the same reason. The report only reads.
+    - GITLAB_TOKEN="$GITLAB_GROUP_ACCESS_TOKEN" node --experimental-strip-types scripts/report-default-branch.ts
+  rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always
     - when: never

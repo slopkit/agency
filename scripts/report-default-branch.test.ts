@@ -1,0 +1,499 @@
+import { describe, expect, it } from "vitest";
+import {
+  countErrors,
+  formatAge,
+  MAX_TRACE_BYTES,
+  main,
+  renderLine,
+} from "./report-default-branch.ts";
+
+const HEAD_SHA = "fcb952f43a2d93582586245c8d517fc3cd3f3844";
+const RED_SHA = "3bd7a6241111111111111111111111111111111";
+const PRODUCTION_SHA = "262627dd5517224228c4b4bd7b9a97ac5a808d45";
+
+function json(body: unknown, status = 200, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", ...headers },
+  });
+}
+
+/**
+ * The nine errors `test-node` printed on `17411`, colours, runner prefixes and
+ * all — three parse errors and six `TS2451` on the block `shared.ts` declared
+ * twice.
+ */
+const TRACE = [
+  "\u001b[38;2;225;80;80;1m×\u001b[0m typescript(TS2451): Cannot redeclare block-scoped variable 'castMarker'.",
+  "\u001b[38;2;225;80;80;1m×\u001b[0m typescript(TS2451): Cannot redeclare block-scoped variable 'readContext'.",
+  "\u001b[38;2;225;80;80;1m×\u001b[0m typescript(TS2451): Cannot redeclare block-scoped variable 'turnContext'.",
+  "\u001b[38;2;225;80;80;1m×\u001b[0m typescript(TS2451): Cannot redeclare block-scoped variable 'castMarker'.",
+  "Found 0 warnings and 9 errors.",
+].join("\n")
+  .split("\n")
+  .map((line, index) => `2026-11-12T21:22:36.06${index}Z 01O ${line}`)
+  .join("\n");
+
+type Stub = {
+  fetchImpl: typeof fetch;
+  urls: string[];
+  writes: string[];
+};
+
+type StubOptions = {
+  branchStatus?: number;
+  headPipelines?: unknown[];
+  failedPipelines?: unknown[];
+  jobs?: unknown[];
+  /** The trace body, or one of the two ways it cannot be counted. */
+  trace?: string;
+  traceUnreadable?: "expired" | "oversized" | "partial";
+  deployments?: unknown[];
+};
+
+/** The four reads the report makes, answered from one options object. */
+function stubFetch(options: StubOptions = {}): Stub {
+  const urls: string[] = [];
+  const writes: string[] = [];
+  const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    urls.push(url);
+    if (method !== "GET") {
+      writes.push(`${method} ${url}`);
+      return json({}, 201);
+    }
+    if (url.includes("/repository/branches/")) {
+      const status = options.branchStatus ?? 200;
+      return status === 200 ? json({ commit: { id: HEAD_SHA } }) : json({}, status);
+    }
+    if (url.includes("status=failed")) {
+      return json(options.failedPipelines ?? []);
+    }
+    if (url.includes("/pipelines?ref=")) {
+      return json(options.headPipelines ?? []);
+    }
+    if (url.includes("/jobs?")) {
+      return json(options.jobs ?? []);
+    }
+    if (url.includes("/trace")) {
+      if (options.traceUnreadable === "expired") {
+        return new Response("not found", { status: 404 });
+      }
+      if (options.traceUnreadable === "oversized") {
+        return new Response("", {
+          status: 206,
+          headers: {
+            "content-range": `bytes 0-${MAX_TRACE_BYTES - 1}/9999999`,
+          },
+        });
+      }
+      if (options.traceUnreadable === "partial") {
+        // A 206 that states no total is a view this cannot vouch for.
+        return new Response(TRACE, {
+          status: 206,
+          headers: { "content-range": "bytes 0-512/*" },
+        });
+      }
+      return new Response(options.trace ?? TRACE, { status: 200 });
+    }
+    if (url.includes("/deployments")) {
+      return json(options.deployments ?? []);
+    }
+    return json([]);
+  };
+  return { fetchImpl: fetchImpl as typeof fetch, urls, writes };
+}
+
+function capture() {
+  const lines: string[] = [];
+  return {
+    log: (...args: unknown[]) => {
+      lines.push(args.join(" "));
+    },
+    logError: (...args: unknown[]) => {
+      lines.push(args.join(" "));
+    },
+    lines,
+    whole: () => lines.join("\n"),
+  };
+}
+
+const ENV = { GITLAB_TOKEN: "t", GITLAB_PROJECT_ID: "102", CI_DEFAULT_BRANCH: "main" };
+
+/** The head pipeline and one red, both as GitLab lists them. */
+const HEAD = [{ id: 17412, sha: HEAD_SHA, status: "success", source: "push" }];
+const RED = [{
+  id: 17411,
+  sha: RED_SHA,
+  status: "failed",
+  source: "push",
+  updated_at: "2026-11-12T21:22:36.000Z",
+}];
+/** The maintenance cron this job itself runs inside, and its red job. */
+const SCHEDULE = [{
+  id: 17440,
+  sha: HEAD_SHA,
+  status: "failed",
+  source: "schedule",
+  updated_at: "2026-11-13T07:28:16.000Z",
+}];
+const TEST_NODE_FAILED = [{ id: 85146, name: "test-node", status: "failed" }];
+
+async function run(options: StubOptions = {}, now = new Date("2026-11-13T02:03:00Z")) {
+  const stub = stubFetch(options);
+  const { log, logError, lines, whole } = capture();
+  const code = await main({
+    env: ENV,
+    fetchImpl: stub.fetchImpl,
+    now,
+    log,
+    logError,
+  });
+  const printed = lines.filter((line) => line.startsWith("default-branch:"));
+  return { code, lines, whole: whole(), printed, stub };
+}
+
+describe("report-default-branch — the head and the last red", () => {
+  it("names the head, the last red, its failing job, count and age", async () => {
+    const { code, printed, whole, stub } = await run({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobs: TEST_NODE_FAILED,
+    });
+    expect(code).toBe(0);
+    expect(printed).toEqual([
+      "default-branch: sha=fcb952f4 head=17412 success" +
+      " | last-red=17411 test-node (9 x TS2451) 4h40m ago",
+    ]);
+    expect(whole).not.toContain("ERROR");
+    // Reads only: a report that writes can wake an agent or move a label.
+    expect(stub.writes).toEqual([]);
+  });
+
+  it("is about pushes: a schedule is neither the head nor the last red", async () => {
+    const { code, printed, stub } = await run({
+      headPipelines: [...SCHEDULE, ...HEAD],
+      failedPipelines: [...SCHEDULE, ...RED],
+      jobs: TEST_NODE_FAILED,
+    });
+    expect(code).toBe(0);
+    // 17440 is the maintenance run itself; 17437 was the push on that sha.
+    expect(printed).toEqual([
+      "default-branch: sha=fcb952f4 head=17412 success" +
+      " | last-red=17411 test-node (9 x TS2451) 4h40m ago",
+    ]);
+    // Both reads are narrowed at the server too, so the page is not a coin flip
+    // between a push and whatever the cron ran last.
+    const pipelineReads = stub.urls.filter((url) => url.includes("/pipelines?ref="));
+    expect(pipelineReads).toHaveLength(2);
+    for (const url of pipelineReads) expect(url).toContain("source=push");
+  });
+
+  it("says none when the branch's pipelines are all schedules", async () => {
+    const { code, printed } = await run({
+      headPipelines: SCHEDULE,
+      failedPipelines: SCHEDULE,
+    });
+    expect(code).toBe(0);
+    expect(printed).toEqual([
+      "default-branch: sha=fcb952f4 head=none | last-red=none",
+    ]);
+  });
+
+  it("says the age is unknown rather than inventing one", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [{ id: 17411, sha: RED_SHA, status: "failed", source: "push" }],
+      jobs: TEST_NODE_FAILED,
+    });
+    expect(code).toBe(0);
+    expect(printed[0].endsWith("last-red=17411 test-node (9 x TS2451) age unknown"))
+      .toBe(true);
+  });
+
+  it("says none when the branch has no red and no pipeline", async () => {
+    const { code, printed } = await run({ headPipelines: [], failedPipelines: [] });
+    expect(code).toBe(0);
+    expect(printed).toEqual([
+      "default-branch: sha=fcb952f4 head=none | last-red=none",
+    ]);
+  });
+
+  it("names the pipeline's sha when the newest pipeline is not the head", async () => {
+    const { code, printed } = await run({
+      headPipelines: [{ id: 17399, sha: RED_SHA, status: "running", source: "push" }],
+      failedPipelines: [],
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("head=17399 running (at 3bd7a624)");
+  });
+
+  it("is green when the head itself is the red", async () => {
+    const { code, printed } = await run({
+      headPipelines: [{ id: 17411, sha: RED_SHA, status: "failed", source: "push" }],
+      failedPipelines: RED,
+      jobs: TEST_NODE_FAILED,
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("head=17411 failed");
+    expect(printed[0]).toContain("last-red=17411 test-node (9 x TS2451)");
+  });
+});
+
+describe("report-default-branch — a red that is not a break", () => {
+  const superseded = [
+    { id: 84875, name: "deploy", status: "failed", failure_reason: "failed_outdated_deployment_job" },
+  ];
+  const deployments = [
+    {
+      id: 16287,
+      sha: PRODUCTION_SHA,
+      status: "success",
+      environment: { name: "production" },
+      deployable: { id: 84861 },
+    },
+    {
+      id: 16286,
+      sha: "848cd838f0757194a7da6903bb003ad27139ed71",
+      status: "failed",
+      environment: { name: "production" },
+      deployable: { id: 84875 },
+    },
+  ];
+
+  it("reports a superseded deploy as superseded, with the sha production runs", async () => {
+    const { code, printed, stub } = await run({
+      headPipelines: [{ id: 17376, sha: HEAD_SHA, status: "success", source: "push" }],
+      failedPipelines: [{
+        id: 17375,
+        sha: "848cd838f0757194a7da6903bb003ad27139ed71",
+        status: "failed",
+        source: "push",
+        updated_at: "2026-11-12T19:38:27.000Z",
+      }],
+      jobs: superseded,
+      deployments,
+    });
+    expect(code).toBe(0);
+    expect(printed).toEqual([
+      "default-branch: sha=fcb952f4 head=17376 success" +
+      " | last-red=17375 deploy (superseded, production=262627dd) 6h24m ago",
+    ]);
+    // No trace read: the job never started, so its log holds nothing to count.
+    expect(stub.urls.filter((url) => url.includes("/trace"))).toEqual([]);
+  });
+
+  it("still names the deploy when the deployments cannot be read", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobs: superseded,
+      deployments: [],
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("last-red=17411 deploy (superseded)");
+  });
+});
+
+describe("report-default-branch — a count it cannot pay for", () => {
+  it("names the job with no count when its trace is expired", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobs: TEST_NODE_FAILED,
+      traceUnreadable: "expired",
+    });
+    expect(code).toBe(0);
+    expect(printed).toEqual([
+      "default-branch: sha=fcb952f4 head=17412 success" +
+      " | last-red=17411 test-node (no count: trace 404) 4h40m ago",
+    ]);
+  });
+
+  it("names the job with no count when its trace is over the budget", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobs: TEST_NODE_FAILED,
+      traceUnreadable: "oversized",
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain(
+      `last-red=17411 test-node (no count: trace larger than ${MAX_TRACE_BYTES} bytes)`,
+    );
+  });
+
+  it("names the job with no count when the trace is a partial read", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobs: TEST_NODE_FAILED,
+      traceUnreadable: "partial",
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain(
+      "last-red=17411 test-node (no count: trace is a partial read of unknown length)",
+    );
+  });
+
+  it("names the job with no count when the trace holds no error summary", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobs: TEST_NODE_FAILED,
+      trace: "1 test failed\n  expected 2 to be 3",
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain(
+      "last-red=17411 test-node (no count: no error summary in the trace)",
+    );
+  });
+
+  it("still names the red when the job list cannot be read", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobs: [],
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("last-red=17411 unknown (no count:");
+  });
+});
+
+describe("report-default-branch — the one case that is a red job", () => {
+  it("exits non-zero and prints no line when the branch cannot be read", async () => {
+    const { code, printed, whole } = await run({ branchStatus: 500 });
+    expect(code).toBe(1);
+    expect(printed).toEqual([]);
+    expect(whole).toContain("could not read main");
+    expect(whole).toContain("500");
+  });
+
+  it("exits non-zero when the pipeline list cannot be read", async () => {
+    const stub = stubFetch({ headPipelines: HEAD });
+    const { log, logError, lines } = capture();
+    const code = await main({
+      env: ENV,
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input).includes("/pipelines?ref=")) {
+          return new Response("boom", { status: 503 });
+        }
+        return stub.fetchImpl(input, init);
+      }) as typeof fetch,
+      log,
+      logError,
+    });
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain("could not list pipelines for main");
+  });
+
+  it("exits non-zero without a token, and asks nothing", async () => {
+    const stub = stubFetch();
+    const { log, logError, lines } = capture();
+    const code = await main({
+      env: { GITLAB_PROJECT_ID: "102" },
+      fetchImpl: stub.fetchImpl,
+      log,
+      logError,
+    });
+    expect(code).toBe(1);
+    expect(stub.urls).toEqual([]);
+    expect(lines.join("\n")).toContain("cannot read the default branch");
+  });
+});
+
+describe("countErrors", () => {
+  it("counts the summary line and names the dominant code", () => {
+    expect(countErrors(TRACE)).toEqual({ errors: 9, code: "TS2451" });
+  });
+
+  it("counts the summary that ended the job, not the first one", () => {
+    // `test-node` runs `check:types` and then `lint`: a lint-only failure
+    // leaves `0 errors` from the first command in front of the real count.
+    const trace = [
+      "2026-11-13T10:40:00.000000Z 01O > npm run check:types",
+      "2026-11-13T10:40:02.000000Z 01O Found 0 warnings and 0 errors.",
+      "2026-11-13T10:40:03.000000Z 01O > npm run lint",
+      "2026-11-13T10:40:04.000000Z 01O \u001b[38;2;225;80;80;1m×\u001b[0m typescript(TS2451): Cannot redeclare block-scoped variable 'castMarker'.",
+      "2026-11-13T10:40:05.000000Z 01O Found 0 warnings and 9 errors.",
+    ].join("\n");
+    expect(countErrors(trace)).toEqual({ errors: 9, code: "TS2451" });
+  });
+
+  it("falls through to the error lines when the last summary is zero", () => {
+    const trace = [
+      "2026-11-13T10:40:02.000000Z 01O Found 0 warnings and 0 errors.",
+      "2026-11-13T10:40:04.000000Z 01O \u001b[38;2;225;80;80;1m×\u001b[0m eslint(no-control-regex): Unexpected control character",
+    ].join("\n");
+    expect(countErrors(trace)).toEqual({ errors: 1 });
+  });
+
+  it("counts error lines when there is no summary", () => {
+    expect(countErrors("error TS2304: Cannot find name 'x'.\nmore\n")).toEqual({
+      errors: 1,
+      code: "TS2304",
+    });
+  });
+
+  it("counts an unhandled error and skips the runner's closing line", () => {
+    const trace = [
+      "2026-11-13T07:29:31.540154Z 01E RuntimeHttpError: GET session failed: 503 no available server",
+      "2026-11-13T07:29:31.540164Z 01E     at RuntimeClient.getByName (file:///x.js:38:19)",
+      "2026-11-13T07:29:31.540169Z 01E }",
+      "2026-11-13T07:29:32.000000Z 01O ERROR: Job failed: exit status 1",
+    ].join("\n");
+    expect(countErrors(trace)).toEqual({ errors: 1 });
+  });
+
+  it("returns null rather than a number it made up", () => {
+    expect(countErrors("Found 0 warnings and 0 errors.")).toBeNull();
+    expect(countErrors("all good\n")).toBeNull();
+  });
+});
+
+describe("formatAge", () => {
+  it("reads at a glance", () => {
+    const cases: Array<[number, string]> = [
+      [38_000, "38s"],
+      [12 * 60_000, "12m"],
+      [4 * 3_600_000 + 40 * 60_000, "4h40m"],
+      [2 * 3_600_000, "2h"],
+      [2 * 86_400_000 + 3 * 3_600_000, "2d3h"],
+      [-5_000, "0s"],
+    ];
+    for (const [ms, expected] of cases) expect([ms, formatAge(ms)]).toEqual([ms, expected]);
+  });
+});
+
+describe("renderLine", () => {
+  it("keeps the three segments and no trailing detail", () => {
+    expect(
+      renderLine({
+        sha: HEAD_SHA,
+        head: { pipeline: 17412, status: "success", sha: HEAD_SHA },
+        lastRed: null,
+      }),
+    ).toBe("default-branch: sha=fcb952f4 head=17412 success | last-red=none");
+  });
+
+  it("says the age is unknown when there is none", () => {
+    expect(
+      renderLine({
+        sha: HEAD_SHA,
+        head: null,
+        lastRed: { pipeline: 9, job: "deploy", superseded: {} },
+      }),
+    ).toBe("default-branch: sha=fcb952f4 head=none | last-red=9 deploy (superseded) age unknown");
+  });
+
+  it("singularises one error", () => {
+    expect(
+      renderLine({
+        sha: HEAD_SHA,
+        head: null,
+        lastRed: { pipeline: 9, job: "test-node", age: "1m", count: { errors: 1 } },
+      }),
+    ).toBe("default-branch: sha=fcb952f4 head=none | last-red=9 test-node (1 error) 1m ago");
+  });
+});
