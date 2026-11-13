@@ -110,8 +110,14 @@ describe("the nightly default-branch line", () => {
     expect(LINE).toContain("needs: []");
   });
 
-  it("reads as the group token, never as a role identity", () => {
-    expect(LINE).toContain("GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN");
+  it("reads as the group token, assigned where the assignment takes effect", () => {
+    // A group `GITLAB_TOKEN` outranks a job's `variables:` block, so a line
+    // there would say one thing and run another.
+    expect(LINE).not.toContain("GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN");
+    expect(LINE).toContain(
+      'GITLAB_TOKEN="$GITLAB_GROUP_ACCESS_TOKEN" node --experimental-strip-types' +
+        " scripts/report-default-branch.ts",
+    );
     expect(LINE).not.toContain("KIT_TOKEN_");
     expect(LINE).not.toContain("allow_failure");
   });

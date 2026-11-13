@@ -477,8 +477,10 @@ stalled-merges:
       when: always
     - when: never
 
-# Daily default-branch line: the head sha, its newest pipeline and result, and
-# the last red with the failing job named.
+# Daily default-branch line: the head sha, the newest push to it and its
+# result, and the last red push with the failing job named. Schedules on `main`
+# are maintenance runs, so the line looks past them (a scheduled red is a
+# maintenance finding, not a broken tree).
 #
 # The gap this fills: `main` has been red since 2026-11-12 21:22 (`3bd7a624`,
 # the duplicated block `!204`'s merge joined) and every surface a reader would
@@ -496,10 +498,13 @@ default-branch:
   stage: maintenance
   needs: []
   variables:
-    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
   script:
-    - node --experimental-strip-types scripts/report-default-branch.ts
+    # Assigned in `script:`, not in `variables:`: a group `GITLAB_TOKEN` (the
+    # non-admin bot) outranks a job's `variables:` block, so the line there
+    # would say "group access token" and run as the bot. `cleanup-projects`
+    # does the same for the same reason. The report only reads.
+    - GITLAB_TOKEN="$GITLAB_GROUP_ACCESS_TOKEN" node --experimental-strip-types scripts/report-default-branch.ts
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always
