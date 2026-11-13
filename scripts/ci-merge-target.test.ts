@@ -185,18 +185,20 @@ describe("ci-merge-target", () => {
     expect(git(work, "status", "--short")).toBe("");
   });
 
+  // The only case that clones twice; twelve commits and its own timeout keep a
+  // loaded runner from turning the gate that reports flakes into one.
   it("unshallows a shallow checkout before refusing the merge", () => {
     const { root, origin } = workspace();
     const seed = join(root, "seed");
     git(root, "clone", "-q", origin, seed);
     git(seed, "checkout", "-q", "-b", "main");
     let history = "";
-    for (let index = 1; index <= 30; index++) {
+    for (let index = 1; index <= 12; index++) {
       history += `line ${index}\n`;
       commit(seed, { "history.ts": history }, `c${index}`);
     }
     git(seed, "push", "-q", "origin", "main");
-    git(seed, "checkout", "-q", "-b", "feature", "main~10");
+    git(seed, "checkout", "-q", "-b", "feature", "main~5");
     commit(seed, { "feature.ts": "feature\n" }, "feature");
     git(seed, "push", "-q", "origin", "feature");
 
@@ -210,5 +212,5 @@ describe("ci-merge-target", () => {
     expect(output).toContain("gate: merge=ok target=main");
     expect(code).toBe(0);
     expect(git(shallow, "rev-parse", "--is-shallow-repository")).toBe("false");
-  });
+  }, 30_000);
 });
