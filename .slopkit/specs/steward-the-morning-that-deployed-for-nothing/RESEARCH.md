@@ -78,6 +78,28 @@ the bootstrap changes, which is why the leftover in this project outlived the sc
 The row carries `description` and `variables`, and the current reconciler identifies its own row by
 `description` alone.
 
+## 6. The schedule row carries its variables on the detail endpoint, and the leftover carries none
+
+Same API, fetched 2026-11-14 for project `102`:
+
+```text
+GET /projects/102/pipeline_schedules          → 5 rows, description and cron, no `variables` key
+GET /projects/102/pipeline_schedules/18       → "Daily janitor survey (kit:janitor-survey)", cron 0 7 * * *, variables: []
+GET /projects/102/pipeline_schedules/20       → "Daily janitor review (kit:janitor-review)", cron 0 7 * * *, variables: [KIT_RUN_JANITOR=1]
+GET /projects/102/pipeline_schedules/13       → variables: [KIT_RUN_GUARDIAN=1]
+GET /projects/102/pipeline_schedules/12       → variables: [KIT_RUN_WEBHOOK_REFRESH=1]
+GET /projects/102/pipeline_schedules/1        → "Daily maintenance (cleanup + steward)", variables: [KIT_RUN_MAINTENANCE=1]
+```
+
+Two consequences, both of which the spec depends on:
+
+- The **list** endpoint returns no `variables` at all, so any ownership rule keyed on the gate
+  variable needs one detail read per schedule just to decide, while a rule keyed on the description
+  needs none.
+- The leftover carries **an empty variable list**. A variable-keyed rule would therefore not
+  recognise it as its own, and would leave the row that deploys production every morning in place.
+  What every daily row does carry, leftover included, is the job name in its description.
+
 ## Reproducing the evidence
 
 ```bash
@@ -86,4 +108,8 @@ glab api "projects/:id/pipeline_schedules?per_page=100"          # 18 and 20, bo
 glab api "projects/:id/pipelines/17224/jobs?per_page=50"         # deploy, wait — nothing else
 glab api "projects/:id/jobs/85290/trace"                         # steward-review 17439, 503
 glab api "projects/slopkit%2Frig/pipelines/17427/jobs"           # deploy green, wait failed
+glab api "projects/102/pipeline_schedules"                    # 5 rows, no variables key
+glab api "projects/102/pipeline_schedules/18"                 # the leftover: variables []
+glab api "projects/102/pipeline_schedules/20"                 # the owned janitor row: KIT_RUN_JANITOR
+glab api "projects/102/pipeline_schedules/18/pipelines?per_page=3"   # 16943, 17086, 17224 — every one a deploy
 ```
