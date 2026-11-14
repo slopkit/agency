@@ -22,9 +22,16 @@
  * acceptance. An error that carries no status at all — a dead socket, a
  * `TypeError` — is neither: nothing said no, so it takes the read path too and
  * its line says the call got no answer rather than that it was refused.
+ *
+ * A failure carries its kind, because a pipeline acts on the difference: a
+ * refusal (`refused`) and a configuration error exit `1`, while a handoff that
+ * could not reach the runtime (`unconfirmed`) exits `75` and is retried. A read
+ * or prune whose whole series ran out is that second kind: nothing was
+ * dispatched, so the handoff is provably undone.
  */
 import { errorMessage } from "../errors.ts";
 import {
+  DISPATCH_ATTEMPTS,
   dispatchErrorStatus,
   isRetryableDispatchError,
   withDispatchRetry,
@@ -87,15 +94,47 @@ export type DailySessionResult = {
 };
 
 /**
+ * Which of two failures a handoff hit.
+ *
+ * `refused` is an answer about the request itself — a `401`, `403`, `404`, any
+ * status that says the call was not accepted. `unconfirmed` is everything else
+ * that cannot say the turn started: a read-back that found no working session,
+ * or a call that carried no status at all (a dead socket). The pipeline retries
+ * the second and must never retry the first: a credential problem has to reach a
+ * person on its first answer.
+ */
+export type DispatchFailureKind = "refused" | "unconfirmed";
+
+/**
  * A dispatch that cannot say the turn started. The message is the job's failure
  * line: session name, pipeline, and what the runtime answered (or that its
  * status could not be read).
  */
 export class DispatchUnconfirmedError extends Error {
-  constructor(message: string) {
+  readonly kind: DispatchFailureKind;
+
+  constructor(message: string, kind: DispatchFailureKind = "unconfirmed") {
     super(message);
     this.name = "DispatchUnconfirmedError";
+    this.kind = kind;
   }
+}
+
+/**
+ * The exit code for a failed handoff: `75` (`EX_TEMPFAIL`) when the work is
+ * provably undone, `1` for everything else.
+ *
+ * The daily jobs retry exit `75` twice, so a runtime that is merely not there
+ * costs a retry instead of the night's review. A refusal, and a plain
+ * configuration error such as a missing `KIT_TOKEN_JANITOR`, stay `1` and are
+ * never retried.
+ */
+export const DISPATCH_TEMPFAIL_EXIT = 75;
+
+export function dispatchExitCode(error: unknown): number {
+  return error instanceof DispatchUnconfirmedError && error.kind === "unconfirmed"
+    ? DISPATCH_TEMPFAIL_EXIT
+    : 1;
 }
 
 /** The one summary line: action, id, pruned, then what the runtime answered. */
@@ -144,30 +183,38 @@ export type DailySessionDispatch = {
   env?: Record<string, string>;
   /** The CI pipeline that dispatched this run, named in a failure line. */
   pipeline?: string;
-  /** The wait between retries; a test injects a no-op (production: 10 s, 30 s). */
+  /**
+   * The waits between retries; a test injects a no-op (production: five waits
+   * of 10, 30, 60, 120 and 180 s, each jittered inside its upper half).
+   */
   retrySleep?: (ms: number) => Promise<void>;
 };
+
+/** The phase a failure line names: the two calls that start work, or a read. */
+type DispatchAction = "create" | "prompt" | "dispatch";
 
 /** The line a reader gets when the runtime may or may not have taken the work. */
 function unconfirmed(
   opts: DailySessionDispatch,
-  action: "create" | "prompt",
+  action: DispatchAction,
   detail: string,
 ): DispatchUnconfirmedError {
   return new DispatchUnconfirmedError(
     `${opts.label} ${action} unconfirmed session=${opts.name}${pipelineTag(opts)}: ${detail}`,
+    "unconfirmed",
   );
 }
 
 /** The line a reader gets when the runtime answered about the request itself. */
 function rejected(
   opts: DailySessionDispatch,
-  action: "create" | "prompt",
+  action: DispatchAction,
   status: number | null,
   detail: string,
 ): DispatchUnconfirmedError {
   return new DispatchUnconfirmedError(
     `${opts.label} ${action} rejected session=${opts.name}${pipelineTag(opts)} status=${status ?? "unknown"}: ${detail}`,
+    "refused",
   );
 }
 
@@ -184,15 +231,42 @@ export async function dispatchDailySession(
   const run = <T>(label: string, call: () => Promise<T>): Promise<T> =>
     withDispatchRetry(`${opts.label} ${label}`, call, retry);
 
-  const existing = await run("getByName", () => opts.client.getByName(opts.name));
-  const all = await run("list", () => opts.client.list());
+  /**
+   * A read or a prune whose series ran out. Nothing has been dispatched yet, so
+   * the handoff is provably undone: it leaves as unconfirmed (`75`, the pipeline
+   * retries it) rather than as the raw client error a pipeline cannot act on.
+   * A refusal inside the same call is still a refusal.
+   */
+  const read = async <T>(
+    label: string,
+    call: () => Promise<T>,
+  ): Promise<T> => {
+    try {
+      return await run(label, call);
+    } catch (error) {
+      const status = dispatchErrorStatus(error);
+      if (status !== null && !isRetryableDispatchError(error)) {
+        throw rejected(opts, "dispatch", status, "the runtime refused the request");
+      }
+      throw unconfirmed(
+        opts,
+        "dispatch",
+        `${label} got no answer after ${DISPATCH_ATTEMPTS} tries (${
+          errorMessage(error)
+        }), so nothing was dispatched`,
+      );
+    }
+  };
+
+  const existing = await read("getByName", () => opts.client.getByName(opts.name));
+  const all = await read("list", () => opts.client.list());
   const old = all.filter((s) =>
     (s.name ?? "").startsWith(opts.prefix) &&
     (s.name ?? "") < opts.name &&
     daysBetween(opts.date, (s.name ?? "").replace(opts.prefix, "")) > KEEP_DAYS
   );
   for (const s of old) {
-    await run(`delete ${s.id}`, () => opts.client.delete(s.id));
+    await read(`delete ${s.id}`, () => opts.client.delete(s.id));
   }
 
   const base = { label: opts.label, pruned: old.length };
@@ -210,7 +284,7 @@ export async function dispatchDailySession(
     return { ...base, action: "prompt", id: existing.id, verdict: "accepted" };
   }
   if (existing) {
-    await run(`delete ${existing.id}`, () => opts.client.delete(existing.id));
+    await read(`delete ${existing.id}`, () => opts.client.delete(existing.id));
   }
   try {
     const created = await opts.client.create({

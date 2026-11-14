@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  selectWebhookSchedules,
-  webhookSchedulePayload,
-} from "./ensure-webhook-schedule.ts";
+import { webhookLane } from "./daily-lanes.ts";
+import { webhookSchedulePayload } from "./ensure-webhook-schedule.ts";
 
 describe("webhookSchedulePayload", () => {
   it("creates a daily schedule gated by KIT_RUN_WEBHOOK_REFRESH", () => {
@@ -18,25 +16,11 @@ describe("webhookSchedulePayload", () => {
   it("runs one hour before the guardian so the crons do not collide", () => {
     expect(webhookSchedulePayload().cron).toBe("0 5 * * *");
   });
-});
 
-describe("selectWebhookSchedules", () => {
-  const refresh = "Daily relay webhook refresh (kit:refresh-webhooks)";
-
-  it("returns no keep when there is no refresh schedule", () => {
-    const { keep, extras } = selectWebhookSchedules([
-      { id: 1, description: "Other" },
-    ]);
-    expect(keep).toBeNull();
-    expect(extras).toEqual([]);
-  });
-
-  it("keeps the first and flags duplicates as extras", () => {
-    const { keep, extras } = selectWebhookSchedules([
-      { id: 8, description: refresh },
-      { id: 9, description: refresh },
-    ]);
-    expect(keep?.id).toBe(8);
-    expect(extras.map((s) => s.id)).toEqual([9]);
+  it("takes its description and gate from the lane catalog", () => {
+    const p = webhookSchedulePayload("main");
+    expect(p.description).toBe(webhookLane.description);
+    expect(p.description).toContain(webhookLane.jobs[0]);
+    expect(p.variables).toEqual([webhookLane.gate]);
   });
 });

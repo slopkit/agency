@@ -1,11 +1,16 @@
 /**
- * A scheduled read of the supervisor that answers badly, retried.
+ * A scheduled read of the supervisor that answers badly, retried for as long as
+ * a rollout takes.
  *
- * The nightly job's failure mode was a single `522` from the edge answered
- * inside a 76-second run: the job died before it created or prompted anything,
- * and the pipeline went red with no page to show for the night. A read is
- * idempotent, so asking again in ten seconds is the cheapest way to make the
- * schedule do its work; a `401` is not, and is rethrown at once.
+ * The nightly handoff died 40 seconds into a fourteen-minute outage: three
+ * `503`s inside forty seconds, then `exit status 1` at 07:28 while the runtime
+ * answered again at 07:29:33. A read is idempotent, so asking again for minutes
+ * is the cheapest way to make a schedule do its work; a `401` is not, and is
+ * rethrown at once.
+ *
+ * The waits are jittered because the three daily lanes wake on the same clock
+ * against the same runtime: without jitter their retries land in lockstep, and
+ * one rollout takes three jobs down together.
  *
  * Deliberately free of `RuntimeClient`: it takes a promise-returning function
  * and an `unknown` error, so the test needs no HTTP and the wrapper cannot
@@ -33,8 +38,30 @@ const RETRYABLE = new Set([
   524,
 ]);
 
-/** The delay before each retry: two retries, forty seconds on top of the read. */
-const DELAYS_MS = [10_000, 30_000];
+/**
+ * The waits before each retry, as `[min, max]` in milliseconds: five retries,
+ * six calls. Jitter is drawn uniformly inside the upper half of each step, so
+ * the budget totals between 3:20 and 6:40 (average 5:00) — long enough to
+ * bracket a rollout, which the evidence puts at a 94-second deploy plus a
+ * 190-second wait.
+ *
+ * The call budget is derived from this series rather than declared beside it: a
+ * series that grows while the count does not silently truncates the budget back
+ * to whatever the old count allowed.
+ */
+export const DELAY_BOUNDS_MS: ReadonlyArray<readonly [number, number]> = [
+  [5_000, 10_000],
+  [15_000, 30_000],
+  [30_000, 60_000],
+  [60_000, 120_000],
+  [90_000, 180_000],
+];
+
+/** Total wait the series spans, at its shortest and at its longest. */
+export const DISPATCH_BUDGET_MS: Readonly<{ min: number; max: number }> = {
+  min: DELAY_BOUNDS_MS.reduce((sum, [low]) => sum + low, 0),
+  max: DELAY_BOUNDS_MS.reduce((sum, [, high]) => sum + high, 0),
+};
 
 /**
  * The HTTP status an error carries, or `null` when it carries none.
@@ -62,15 +89,32 @@ export function isRetryableDispatchError(error: unknown): boolean {
 }
 
 export type DispatchRetryOpts = {
-  /** Total calls, not retries: `3` is one call plus two retries. */
+  /**
+   * Total calls, not retries: `6` is one call plus five retries. Defaults to
+   * the delay series plus one.
+   */
   attempts?: number;
   /** Injected so a test does not wait ten seconds. */
   sleep?: (ms: number) => Promise<void>;
+  /** Injected so a test can pin the jitter; production uses `Math.random`. */
+  random?: () => number;
   log?: (line: string) => void;
 };
 
+/** Calls one dispatch makes before it gives up: derived from the series. */
+export const DISPATCH_ATTEMPTS = DELAY_BOUNDS_MS.length + 1;
+
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** The wait before retry `attempt`, jittered inside that step's upper half. */
+export function dispatchDelayMs(
+  attempt: number,
+  random: () => number = Math.random,
+): number {
+  const [low, high] = DELAY_BOUNDS_MS[attempt - 1];
+  return Math.round(low + random() * (high - low));
 }
 
 /**
@@ -86,8 +130,9 @@ export async function withDispatchRetry<T>(
   run: () => Promise<T>,
   opts: DispatchRetryOpts = {},
 ): Promise<T> {
-  const attempts = opts.attempts ?? 3;
+  const attempts = opts.attempts ?? DISPATCH_ATTEMPTS;
   const sleep = opts.sleep ?? defaultSleep;
+  const random = opts.random ?? Math.random;
   const log = opts.log ?? ((line: string) => console.log(line));
   for (let attempt = 1;; attempt++) {
     try {
@@ -96,14 +141,14 @@ export async function withDispatchRetry<T>(
       const status = dispatchErrorStatus(error);
       if (
         !isRetryableDispatchError(error) || attempt >= attempts ||
-        attempt > DELAYS_MS.length
+        attempt > DELAY_BOUNDS_MS.length
       ) {
         throw error;
       }
-      const delay = DELAYS_MS[attempt - 1];
+      const delay = dispatchDelayMs(attempt, random);
       log(
         `${label}: attempt ${attempt}/${attempts} failed status=${status}; retrying in ${
-          delay / 1000
+          Math.round(delay / 1000)
         }s`,
       );
       await sleep(delay);
