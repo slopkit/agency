@@ -895,6 +895,53 @@ function promptMeta(prompt: string): string {
   return `promptBytes=${Buffer.byteLength(prompt, "utf8")} preview=${JSON.stringify(first + ellipsis)}`;
 }
 
+/**
+ * Create this role's session, folding the runtime's duplicate-name race in.
+ *
+ * Two wakes for one conversation can reach create together. Rig rejects the
+ * second name, so whichever session won is prompted instead — unless it is
+ * still creating, where a prompt would race the create itself. `acceptedSuffix`
+ * names the role on the accepted line; the rest of the handling is the same for
+ * every conversation-scoped role.
+ */
+async function createOrJoinSession(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+  name: string,
+  create: () => Promise<RuntimeSession>,
+  acceptedSuffix: string,
+): Promise<RuntimeSession> {
+  try {
+    const created = await create();
+    relayLog(
+      `create accepted name=${name} id=${created.id} status=${created.status}${acceptedSuffix}`,
+    );
+    return created;
+  } catch (error) {
+    const message = errorMessage(error);
+    if (/session name already exists/i.test(message)) {
+      const existing = await deps.client.getByName(name);
+      if (existing) {
+        if (existing.status === "creating") {
+          relayLog(
+            `create raced name=${name} → skip prompt id=${existing.id} (still creating)`,
+          );
+          return existing;
+        }
+        relayLog(
+          `create raced name=${name} → prompt id=${existing.id} status=${existing.status}`,
+        );
+        const session = await resumeIfParked(work, existing, deps);
+        await deps.client.prompt(session, prompt);
+        return session;
+      }
+    }
+    console.error(`relay: create failed name=${name}: ${message}`);
+    throw error;
+  }
+}
+
 async function createStewardSession(
   work: AgentWork,
   prompt: string,
@@ -932,41 +979,22 @@ async function createStewardSession(
     mrUrl: work.mrUrl,
   };
   const createEnv = stewardCreateEnv(process.env);
-  try {
-    const created = await deps.client.create({
-      name,
-      agent,
-      backend: "nix",
-      work: { prompt, context },
-      workdir: { kind: "clone", url: clone.cloneUrl, ref: clone.branch },
-      ...(createEnv ? { env: createEnv } : {}),
-    });
-    relayLog(
-      `create accepted name=${name} id=${created.id} status=${created.status}`,
-    );
-    return created;
-  } catch (error) {
-    const message = errorMessage(error);
-    if (/session name already exists/i.test(message)) {
-      const existing = await deps.client.getByName(name);
-      if (existing) {
-        if (existing.status === "creating") {
-          relayLog(
-            `create raced name=${name} → skip prompt id=${existing.id} (still creating)`,
-          );
-          return existing;
-        }
-        relayLog(
-          `create raced name=${name} → prompt id=${existing.id} status=${existing.status}`,
-        );
-        const session = await resumeIfParked(work, existing, deps);
-        await deps.client.prompt(session, prompt);
-        return session;
-      }
-    }
-    console.error(`relay: create failed name=${name}: ${message}`);
-    throw error;
-  }
+  return await createOrJoinSession(
+    work,
+    prompt,
+    deps,
+    name,
+    () =>
+      deps.client.create({
+        name,
+        agent,
+        backend: "nix",
+        work: { prompt, context },
+        workdir: { kind: "clone", url: clone.cloneUrl, ref: clone.branch },
+        ...(createEnv ? { env: createEnv } : {}),
+      }),
+    "",
+  );
 }
 
 /**
@@ -1008,43 +1036,22 @@ async function createOperatorSession(
     mrUrl: work.mrUrl,
   };
   const createEnv = operatorCreateEnv(process.env, { ownerSession: name });
-  try {
-    const created = await deps.client.create({
-      name,
-      agent,
-      backend: "nix",
-      work: { prompt, context },
-      workdir: { kind: "clone", url: repoUrl, ref: branch },
-      ...(createEnv ? { env: createEnv } : {}),
-    });
-    relayLog(
-      `create accepted name=${name} id=${created.id} status=${created.status} (operator)`,
-    );
-    return created;
-  } catch (error) {
-    const message = errorMessage(error);
-    // A duplicate name is the only guard against two sessions per conversation:
-    // Rig rejects it, so fold it into a prompt of whichever session won.
-    if (/session name already exists/i.test(message)) {
-      const existing = await deps.client.getByName(name);
-      if (existing) {
-        if (existing.status === "creating") {
-          relayLog(
-            `create raced name=${name} → skip prompt id=${existing.id} (still creating)`,
-          );
-          return existing;
-        }
-        relayLog(
-          `create raced name=${name} → prompt id=${existing.id} status=${existing.status}`,
-        );
-        const session = await resumeIfParked(work, existing, deps);
-        await deps.client.prompt(session, prompt);
-        return session;
-      }
-    }
-    console.error(`relay: create failed name=${name}: ${message}`);
-    throw error;
-  }
+  return await createOrJoinSession(
+    work,
+    prompt,
+    deps,
+    name,
+    () =>
+      deps.client.create({
+        name,
+        agent,
+        backend: "nix",
+        work: { prompt, context },
+        workdir: { kind: "clone", url: repoUrl, ref: branch },
+        ...(createEnv ? { env: createEnv } : {}),
+      }),
+    " (operator)",
+  );
 }
 
 /** What a conversation-scoped role adds to the shared create-or-prompt flow. */

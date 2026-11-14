@@ -14,7 +14,12 @@ import {
   createOperatorIdentity,
   type OperatorActor,
 } from "../src/relay/operator-identity.ts";
-import { isKitAgentUsername, roleFromLabels } from "../src/agents/identities.ts";
+import {
+  isAccessTokenUsername,
+  isKitAgentUsername,
+  isMachineUsername,
+  roleFromLabels,
+} from "../src/agents/identities.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { buildDocumentModeMessage } from "../src/relay/document-message.ts";
@@ -302,41 +307,6 @@ export function pushCheckoutSha(event: unknown): string | null {
 const MISSING_RUNTIME =
   "RIG_RUNTIME_URL and RIG_RUNTIME_TOKEN are required";
 
-/**
- * The name shape a group or project access token acts under:
- * `group_<n>_bot_<name>` / `project_<n>_bot<name>`.
- *
- * Written once and anchored where it matters. The broad note-author test can
- * stay unanchored (a name that merely contains the shape still reads as
- * machinery); the issue branch must anchor it, because there the rule decides
- * whether a pipeline is created and a human whose username happens to contain
- * "bot" must still sync.
- */
-const ACCESS_TOKEN_SHAPE = String.raw`(?:group|project)_\d+_bot_?`;
-const ACCESS_TOKEN_USERNAME = new RegExp(`^${ACCESS_TOKEN_SHAPE}`, "i");
-const BOT_USERNAME = new RegExp(
-  String.raw`(?:^|_)bot(?:_|$)|_bot_|${ACCESS_TOKEN_SHAPE}`,
-  "i",
-);
-
-function isBotUsername(username: string | undefined): boolean {
-  return !!username &&
-    (BOT_USERNAME.test(username) || isKitAgentUsername(username));
-}
-
-/**
- * Only the access-token half of {@link isBotUsername}: our own machine
- * bookkeeping, never a `kit-*` role.
- *
- * The narrower rule is for the issue branch, which turns an event into a
- * pipeline. `isBotUsername` matches every `kit-*` user too, so reusing it there
- * would stop the guardian's and janitor's own issue findings from being
- * mirrored.
- */
-function isAccessTokenBot(username: string | undefined): boolean {
-  return !!username && ACCESS_TOKEN_USERNAME.test(username);
-}
-
 function labelTitles(labels: unknown): string[] {
   if (!Array.isArray(labels)) return [];
   return labels
@@ -392,7 +362,7 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
     // bookkeeping lands here and starts the full `main` pipeline seconds after
     // the maintenance schedule starts the same work. Access-token actors are
     // the only ones dropped — humans and `kit-*` roles keep syncing.
-    if (isAccessTokenBot(user?.username)) return null;
+    if (isAccessTokenUsername(user?.username)) return null;
     return {
       KIT_EVENT: "issue",
       KIT_ACTION: String(attrs.action ?? ""),
@@ -402,7 +372,7 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
   }
 
   if (objectKind === "note") {
-    if (isBotUsername(user?.username)) return null;
+    if (isMachineUsername(user?.username)) return null;
     const attrs = body.object_attributes as Record<string, unknown> | undefined;
     const issue = body.issue as Record<string, unknown> | undefined;
     if (!attrs) return null;
@@ -1496,7 +1466,7 @@ export function createRelayHandler(
           // Not redundant with the note path: a pipeline the operator pushed
           // re-delivers with the operator as actor; prompting would loop it on
           // its own work.
-          if (isBotUsername(facts.actor)) {
+          if (isMachineUsername(facts.actor)) {
             console.log(
               `relay: subscription ignored (bot actor ${facts.actor}) project=${projectId}`,
             );
@@ -1915,7 +1885,7 @@ async function handleAgentWebhook(
     // A bot note that *does* name a role is a possible operator request, so it
     // reaches the runtime check first — on a relay with no Rig that costs one
     // logged error instead of one `/user` read, which is the cheaper failure.
-    const botActor = isBotUsername(user?.username);
+    const botActor = isMachineUsername(user?.username);
     const operatorRequest = botActor &&
       mentions.some((role) => role !== "operator");
     if (botActor && !operatorRequest) return null;
@@ -2262,7 +2232,7 @@ async function handleAgentWebhook(
       // label-update event it causes must not wake the role a second time: the
       // note path already dispatched it. A person removing the label by hand is
       // a wake of its own — that is how "go ahead" is said without a note.
-      const selfCleared = answered && isBotUsername(actor);
+      const selfCleared = answered && isMachineUsername(actor);
       if (
         !hasKitOrStatusLabelChange(event) && (!answered || selfCleared)
       ) {

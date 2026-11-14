@@ -19,35 +19,53 @@ export type LiveDepsOptions = {
   runtime?: { list(): Promise<RuntimeSessionRef[]> };
 };
 
-export function createLiveDeps(options: LiveDepsOptions): CollectDeps {
-  const { env } = options;
+/**
+ * A GitLab client acting as the signed-in person: a person's OAuth token is a
+ * bearer, not a PAT, so every console read is scoped to what that person can
+ * see.
+ */
+function liveGitLab(options: LiveDepsOptions) {
   const fetchFn = options.fetchFn ?? fetch;
-  const apiUrl = gitlabApiUrl(env);
-  const runtime = options.runtime ??
-    (() => {
-      try {
-        const client = RuntimeClient.fromEnv(env);
-        return {
-          list: async () =>
-            (await client.list()).map((s) => ({
-              name: s.name,
-              status: String(s.status),
-            })),
-        };
-      } catch {
-        return { list: () => Promise.resolve([]) };
-      }
-    })();
+  const apiUrl = gitlabApiUrl(options.env);
+  return {
+    apiUrl,
+    fetchFn,
+    clientFor: (token: string, projectId: number) =>
+      createGitLabClient({
+        apiUrl,
+        projectId: String(projectId),
+        token,
+        authScheme: "bearer",
+        fetchFn,
+      }),
+  };
+}
 
-  const clientFor = (token: string, projectId: number) =>
-    createGitLabClient({
-      apiUrl,
-      projectId: String(projectId),
-      token,
-      // A person's OAuth token, not a PAT: GitLab only accepts it as a bearer.
-      authScheme: "bearer",
-      fetchFn,
-    });
+/**
+ * The runtime's session list, or an empty list when no runtime client is
+ * configured: the console still renders without one.
+ */
+function liveRuntime(
+  options: LiveDepsOptions,
+): { list(): Promise<RuntimeSessionRef[]> } {
+  if (options.runtime) return options.runtime;
+  try {
+    const client = RuntimeClient.fromEnv(options.env);
+    return {
+      list: async () =>
+        (await client.list()).map((s) => ({
+          name: s.name,
+          status: String(s.status),
+        })),
+    };
+  } catch {
+    return { list: () => Promise.resolve([]) };
+  }
+}
+
+export function createLiveDeps(options: LiveDepsOptions): CollectDeps {
+  const { apiUrl, fetchFn, clientFor } = liveGitLab(options);
+  const runtime = liveRuntime(options);
 
   return {
     async projects(token) {
@@ -110,39 +128,10 @@ export function createTtlCache<T>(ttlMs: number) {
   };
 }
 
-
 /** Specs read from the default branch, plus every MR in any state. */
 export function createLiveSpecDeps(options: LiveDepsOptions): SpecDeps {
-  const { env } = options;
-  const fetchFn = options.fetchFn ?? fetch;
-  const apiUrl = gitlabApiUrl(env);
-  const runtime = options.runtime ??
-    (() => {
-      try {
-        const client = RuntimeClient.fromEnv(env);
-        return {
-          list: () =>
-            client.list().then((sessions) =>
-              sessions.map((s) => ({
-                name: s.name,
-                status: String(s.status),
-              }))
-            ),
-        };
-      } catch {
-        return { list: () => Promise.resolve([]) };
-      }
-    })();
-
-  const clientFor = (token: string, projectId: number) =>
-    createGitLabClient({
-      apiUrl,
-      projectId: String(projectId),
-      token,
-      // A person's OAuth token, not a PAT: GitLab only accepts it as a bearer.
-      authScheme: "bearer",
-      fetchFn,
-    });
+  const { clientFor } = liveGitLab(options);
+  const runtime = liveRuntime(options);
 
   return {
     async plans(projectId, token): Promise<SpecPlanFile[]> {
@@ -175,7 +164,6 @@ export function createLiveSpecDeps(options: LiveDepsOptions): SpecDeps {
   };
 }
 
-
 export type TaskDeps = {
   task(options: {
     projectId: number;
@@ -193,17 +181,7 @@ export type TaskDeps = {
 
 /** One MR with its conversation, for the task screen. */
 export function createLiveTaskDeps(options: LiveDepsOptions): TaskDeps {
-  const { env } = options;
-  const fetchFn = options.fetchFn ?? fetch;
-  const apiUrl = gitlabApiUrl(env);
-  const clientFor = (token: string, projectId: number) =>
-    createGitLabClient({
-      apiUrl,
-      projectId: String(projectId),
-      token,
-      authScheme: "bearer",
-      fetchFn,
-    });
+  const { clientFor } = liveGitLab(options);
 
   return {
     async task({ projectId, iid, token, sessions }) {
