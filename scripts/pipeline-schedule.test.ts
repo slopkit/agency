@@ -3,6 +3,7 @@ import { attributeSchedules, janitorLane } from "./daily-lanes.ts";
 import {
   ensureSchedule,
   scheduleApi,
+  scheduleDryRun,
   type ScheduleFetch,
 } from "./pipeline-schedule.ts";
 
@@ -29,6 +30,18 @@ describe("scheduleApi", () => {
     expect(scheduleApi({}).api).toBe(
       "https://gitlab.techtailors.net/api/v4",
     );
+  });
+});
+
+describe("scheduleDryRun", () => {
+  it("takes the flag locally and the variable the job can carry", () => {
+    // A CI job passes no arguments, so the preview has to be reachable from a
+    // variable too; without one, playing the job is the real pass.
+    expect(scheduleDryRun(["node", "script", "--dry-run"], {})).toBe(true);
+    expect(scheduleDryRun(["node", "script"], { KIT_SCHEDULE_DRY_RUN: "1" }))
+      .toBe(true);
+    expect(scheduleDryRun(["node", "script"], {})).toBe(false);
+    expect(scheduleDryRun([], { KIT_SCHEDULE_DRY_RUN: "0" })).toBe(false);
   });
 });
 
@@ -190,6 +203,21 @@ describe("ensureSchedule", () => {
     const { calls, fetchFn } = fakeApi([SURVEY, REVIEW], { 18: [] });
     const { lines, run } = reconcile({ calls, fetchFn, dryRun: true });
     await run();
+    expect(lines).toContain(
+      `would delete leftover janitor schedule id=18 description="${
+        SURVEY.description
+      }" job=kit:janitor-survey gate=none`,
+    );
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  it("prints the preview before failing on an unowned kit: row", async () => {
+    // Nothing is deleted in a dry run, so the pass that exists to explain the
+    // project shows it and then fails.
+    const stray = { id: 31, description: "Secrets guard (kit:assert-secrets)" };
+    const { calls, fetchFn } = fakeApi([SURVEY, stray], { 18: [] });
+    const { lines, run } = reconcile({ calls, fetchFn, dryRun: true });
+    await expect(run()).rejects.toThrow(/id=31 job=kit:assert-secrets/);
     expect(lines).toContain(
       `would delete leftover janitor schedule id=18 description="${
         SURVEY.description

@@ -23,6 +23,7 @@ import {
   attributeSchedules,
   DAILY_LANES,
   type DailyLane,
+  type ScheduleLeftover,
   type ScheduleRef,
   type ScheduleVariable,
 } from "./daily-lanes.ts";
@@ -116,18 +117,11 @@ export async function ensureSchedule(opts: EnsureScheduleOpts): Promise<void> {
   );
 
   // Before anything is deleted: a row this repo cannot attribute is a person's
-  // decision, not this script's.
-  if (attribution.unowned.length > 0) {
-    throw new Error(
-      `no lane owns a schedule naming a kit: job: ${
-        attribution.unowned.map(({ schedule, job }) =>
-          `id=${schedule.id} job=${job} description=${
-            JSON.stringify(schedule.description ?? "")
-          }`
-        ).join("; ")
-      }; give the job to a lane in scripts/daily-lanes.ts or delete the row`,
-    );
-  }
+  // decision, not this script's. A dry run reports the whole picture first and
+  // then fails, so the pass that exists to explain the project does not go
+  // silent exactly when there is something to explain.
+  const unowned = unownedRows(attribution.unowned);
+  if (unowned && !opts.dryRun) throw new Error(unowned);
 
   for (const duplicate of attribution.duplicates) {
     if (opts.dryRun) {
@@ -157,6 +151,7 @@ export async function ensureSchedule(opts: EnsureScheduleOpts): Promise<void> {
     log(
       `would ensure ${lane.label} schedule ${JSON.stringify(opts.payload)}`,
     );
+    if (unowned) throw new Error(unowned);
     return;
   }
 
@@ -186,6 +181,23 @@ export async function ensureSchedule(opts: EnsureScheduleOpts): Promise<void> {
     );
   }
   log(`${lane.label} schedule id=${own.id} present (vars ensured)`);
+}
+
+/**
+ * The failure a `kit:` row no lane owns deserves, or `null` when there is none.
+ *
+ * A name this repo cannot attribute is a row it should have removed, so the run
+ * fails rather than passing green over it.
+ */
+function unownedRows(rows: readonly ScheduleLeftover[]): string | null {
+  if (rows.length === 0) return null;
+  return `no lane owns a schedule naming a kit: job: ${
+    rows.map(({ schedule, job }) =>
+      `id=${schedule.id} job=${job} description=${
+        JSON.stringify(schedule.description ?? "")
+      }`
+    ).join("; ")
+  }; give the job to a lane in scripts/daily-lanes.ts or delete the row`;
 }
 
 async function deleteSchedule(
@@ -226,6 +238,18 @@ async function leftoverGate(
   const row = await res.json() as { variables?: ScheduleVariable[] };
   const gate = (row.variables ?? []).find((v) => v.key === lane.gate.key);
   return gate ? `gate=${gate.key}=${gate.value}` : "gate=none";
+}
+
+/**
+ * Whether this run only reports: `--dry-run` locally, or `KIT_SCHEDULE_DRY_RUN=1`
+ * for the CI job, which takes no arguments. Both read the project and print the
+ * same lines a real pass would write, and change nothing.
+ */
+export function scheduleDryRun(
+  argv: readonly string[] = process.argv,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return argv.includes("--dry-run") || env.KIT_SCHEDULE_DRY_RUN === "1";
 }
 
 /**

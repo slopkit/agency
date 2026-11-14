@@ -58,25 +58,40 @@ Ownership is therefore the `kit:` job name in the description, read against the 
 - a description naming no `kit:` job (the maintenance row reads `Daily maintenance (cleanup +
   steward)`): untouched.
 
-All three are manual jobs on a default-branch pipeline, and `--dry-run` prints the same lines without
-changing anything — run it before the real pass. `scripts/daily-lanes-ci.test.ts` checks the catalog
-against both CI files, so a renamed scheduled job fails a test instead of quietly dropping out of its
-lane.
+All three are manual jobs on a default-branch pipeline. Play one with `KIT_SCHEDULE_DRY_RUN=1` to get
+the preview: it reads the project, prints the same lines the real pass would write, and changes
+nothing. From a checkout the same thing is a flag:
+
+```bash
+GITLAB_TOKEN=… CI_PROJECT_ID=102 node --experimental-strip-types \
+  scripts/ensure-janitor-schedule.ts --dry-run
+```
+
+Neither the job nor the script takes an argument in CI, so the variable is the only way to see the
+deletion before it happens. The job is `allow_failure: true`, so a reconcile that fails — on an
+unowned `kit:` row, or a refused read — leaves the pipeline green: read the job log, not the pipeline
+status. `scripts/daily-lanes-ci.test.ts` checks the catalog against both CI files, so a renamed
+scheduled job fails a test instead of quietly dropping out of its lane.
 
 ## A handoff that outlasts a rollout
 
 `kit:janitor-review`, `kit:guardian-review` and `steward-review` dispatch a Rig session. A dispatch
-retries a bad supervisor answer six times over 3:20–6:40 — the waits are 10, 30, 60, 120 and 180
-seconds, each jittered inside its upper half so the three lanes do not retry in lockstep against the
-same runtime. Three 503s inside forty seconds was the old budget, and it lost the night's review to a
-fourteen-minute outage.
+makes six calls and waits five times, 3:20–6:40 in total: the waits are bounded by 10, 30, 60, 120 and
+180 seconds, each jittered inside its upper half so the three lanes do not retry in lockstep against
+the same runtime. Three 503s inside forty seconds was the old budget, and it lost the night's review
+to a fourteen-minute outage.
 
-When the handoff still cannot reach the runtime it exits `75` (`EX_TEMPFAIL`), and each of those three
-jobs retries exit `75` twice — no `when` list, because GitLab takes one or the other. A refusal
-(`401`, `403`, `404`) and a configuration error such as a missing `KIT_TOKEN_JANITOR` exit `1` and are
-never retried: a credential problem has to reach a person on its first answer. Each retried attempt
-starts with the same read of the same session name, so it finds the earlier attempt's session rather
-than creating a second one.
+A refusal (`401`, `403`, `404`) and a configuration error such as a missing `KIT_TOKEN_JANITOR` exit
+`1` and are never retried: a credential problem has to reach a person on its first answer. A handoff
+that still cannot reach the runtime exits `75` (`EX_TEMPFAIL`), and each of those three jobs retries
+exit `75` twice — no `when` list, because GitLab takes one or the other. Each retried attempt starts
+with the same read of the same session name, so it finds the earlier attempt's session rather than
+creating a second one.
+
+Budget the page guard against that: `steward-page` starts with the pipeline and waits 1800 s, and a
+`steward-review` that spends the whole budget on attempt 1 and gets a session on attempt 3 can start
+it around fourteen minutes in. On a retry night the page guard has less than its nominal half hour —
+if it reports a missing page, check `steward-review`'s attempt count before believing it.
 
 ## Stalled merges
 

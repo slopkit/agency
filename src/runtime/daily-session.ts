@@ -246,7 +246,14 @@ export async function dispatchDailySession(
     } catch (error) {
       const status = dispatchErrorStatus(error);
       if (status !== null && !isRetryableDispatchError(error)) {
-        throw rejected(opts, "dispatch", status, "the runtime refused the request");
+        // A refusal leaves no retry line, so this sentence is the whole trace
+        // of what was refused: name the call and what it answered.
+        throw rejected(
+          opts,
+          "dispatch",
+          status,
+          `${label} was refused (${errorMessage(error)})`,
+        );
       }
       throw unconfirmed(
         opts,
@@ -350,6 +357,19 @@ async function verifyAfterFailure(
   try {
     session = await run("getByName", () => opts.client.getByName(opts.name));
   } catch (readError) {
+    // A refusal on the read-back is still a refusal: it must reach a person on
+    // its first answer, not come back as a `75` the pipeline retries twice.
+    const readStatus = dispatchErrorStatus(readError);
+    if (readStatus !== null && !isRetryableDispatchError(readError)) {
+      throw rejected(
+        opts,
+        action,
+        readStatus,
+        `${answered} and the read-back was refused (${
+          errorMessage(readError)
+        })`,
+      );
+    }
     throw unconfirmed(
       opts,
       action,

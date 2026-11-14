@@ -117,7 +117,9 @@ describe("dispatchExitCode", () => {
       });
       const error = await failure(client);
       expect(dispatchExitCode(error)).toBe(1);
-      expect((error as Error).message).toContain("the runtime refused the request");
+      expect((error as Error).message).toContain(
+        `getByName was refused (GET session x failed: ${status}`,
+      );
       // One answer is enough: a credential problem reaches a person first.
       expect(calls).toEqual(["getByName"]);
     },
@@ -131,6 +133,33 @@ describe("dispatchExitCode", () => {
     }).client);
     expect(dispatchExitCode(error)).toBe(1);
     expect((error as Error).message).toContain("status=401");
+  });
+
+  it("names the call a refusal came from, which has no retry line", async () => {
+    const { client } = fakeClient({
+      getByName: () => Promise.reject(httpError(403)),
+    });
+    const error = await failure(client);
+    expect(dispatchExitCode(error)).toBe(1);
+    expect((error as Error).message).toContain(
+      "getByName was refused (GET session x failed: 403 no available server)",
+    );
+  });
+
+  it("does not retry a refusal the read-back met", async () => {
+    // The prompt timed out, so the read-back runs; it is refused. A credential
+    // problem has to reach a person on its first answer, exactly as the same
+    // status does on the first read.
+    let reads = 0;
+    const error = await failure(fakeClient({
+      getByName: async () => {
+        if (reads++ === 0) return { id: "day", agent: "a", status: "running" };
+        throw httpError(401);
+      },
+      prompt: () => Promise.reject(httpError(524, "POST prompt session")),
+    }).client);
+    expect(dispatchExitCode(error)).toBe(1);
+    expect((error as Error).message).toContain("the read-back was refused");
   });
 
   it("does not retry a configuration error", () => {
