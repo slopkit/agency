@@ -41,7 +41,11 @@ import {
   buildStartPrompt,
   dispatchOperatorStart,
 } from "../src/cli/operator-start.ts";
-import { getRelayObservability } from "./observability.ts";
+import {
+  getRelayObservability,
+  type RelayEvent,
+  type RelayObservability,
+} from "./observability.ts";
 
 export type DispatchAction = "create" | "prompt" | "trigger" | "wipe" | "skip";
 
@@ -1043,6 +1047,146 @@ async function createOperatorSession(
   }
 }
 
+/** What a conversation-scoped role adds to the shared create-or-prompt flow. */
+type ConversationRoleSpec = {
+  /** Create this role's session: name, agent, workdir, and create-time env. */
+  createSession: (
+    work: AgentWork,
+    prompt: string,
+    deps: DispatchDeps,
+  ) => Promise<RuntimeSession>;
+  /** The prompt that joins an existing session for this role. */
+  mentionPrompt: (work: AgentWork, prompt: string) => string;
+  /** The log suffix that names the role, `""` for the steward. */
+  logSuffix: string;
+};
+
+const STEWARD_CONVERSATION: ConversationRoleSpec = {
+  createSession: createStewardSession,
+  mentionPrompt: stewardMentionPrompt,
+  logSuffix: "",
+};
+
+const OPERATOR_CONVERSATION: ConversationRoleSpec = {
+  createSession: createOperatorSession,
+  mentionPrompt: operatorMentionPrompt,
+  logSuffix: " (operator)",
+};
+
+/**
+ * The create-or-prompt flow both conversation-scoped roles share.
+ *
+ * Neither role can use the trigger path: a create carries create-time env, and
+ * there is no MR session to clone for. The relay looks the session up, creates
+ * it when missing (scheduling the stuck-create recovery), and otherwise wakes
+ * the parked session on its home first — a re-mention continues the same
+ * conversation instead of failing the prompt and recreating. A prompt that
+ * fails on a dead session is the one case that deletes and recreates.
+ *
+ * Only the session's own shape and its mention prompt differ, so they arrive as
+ * `role`; the order and the failure handling are written once.
+ */
+async function dispatchConversationSession(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+  role: ConversationRoleSpec,
+  obs: RelayObservability,
+  event: Omit<RelayEvent, "at">,
+): Promise<{ id: string; action: DispatchAction }> {
+  const name = sessionNameFor(work, process.env);
+  const existing = await deps.client.getByName(name);
+  relayLog(
+    `dispatch lookup name=${name} existing=${
+      existing ? `id=${existing.id} status=${existing.status}` : "none"
+    }${role.logSuffix}`,
+  );
+  if (!existing) {
+    const created = await role.createSession(work, prompt, deps);
+    relayLog(
+      `dispatch done action=create name=${name} id=${created.id} ` +
+        `status=${created.status}${role.logSuffix}`,
+    );
+    obs.recordEvent({
+      ...event,
+      action: "create",
+      sessionName: name,
+      sessionId: created.id,
+      detail: `status=${created.status}`,
+      ok: true,
+    });
+    if (created.status === "creating" || FAILED_STATUSES.has(created.status)) {
+      const schedule = deps.scheduleRecover ?? ((task) => {
+        void task();
+      });
+      schedule(() =>
+        recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
+          const message = errorMessage(error);
+          console.error(
+            `relay: create recover failed name=${name} id=${created.id}: ${message}`,
+          );
+        })
+      );
+    }
+    return { id: created.id, action: "create" };
+  }
+  const session = await resumeIfParked(work, existing, deps);
+  const mentionPrompt = role.mentionPrompt(work, prompt);
+  relayLog(
+    `dispatch ${work.role} mention prompt name=${name} id=${session.id} ` +
+      `mr=!${work.mrIid} ${promptMeta(mentionPrompt)}`,
+  );
+  try {
+    await deps.client.prompt(session, mentionPrompt);
+  } catch (error) {
+    const message = errorMessage(error);
+    if (FAILED_STATUSES.has(session.status)) {
+      relayLog(
+        `dispatch recreate name=${name} prompt failed on ${session.status} ` +
+          `id=${session.id}: ${message}`,
+      );
+      await deps.client.delete(session.id);
+      const created = await role.createSession(work, prompt, deps);
+      relayLog(
+        `dispatch done action=create name=${name} id=${created.id} ` +
+          `status=${created.status} (recreated)`,
+      );
+      obs.recordEvent({
+        ...event,
+        action: "create",
+        sessionName: name,
+        sessionId: created.id,
+        detail: `recreated after prompt fail status=${created.status}`,
+        ok: true,
+      });
+      return { id: created.id, action: "create" };
+    }
+    console.error(
+      `relay: prompt failed name=${name} id=${session.id}: ${message}`,
+    );
+    obs.recordEvent({
+      ...event,
+      action: "prompt",
+      sessionName: name,
+      sessionId: session.id,
+      detail: message,
+      ok: false,
+    });
+    throw error;
+  }
+  relayLog(
+    `dispatch done action=prompt name=${name} id=${session.id}${role.logSuffix}`,
+  );
+  obs.recordEvent({
+    ...event,
+    action: "prompt",
+    sessionName: name,
+    sessionId: session.id,
+    ok: true,
+  });
+  return { id: session.id, action: "prompt" };
+}
+
 /** What a human picked in the relay's start panel. */
 export type OperatorStartInput = {
   projectId: string;
@@ -1538,206 +1682,28 @@ async function dispatchWork(
   // on which wake they are talking about (and two wakes on one MR differ).
   const dispatchedAt = new Date(deps.now?.() ?? Date.now()).toISOString();
   try {
-    // The steward needs create-time env (role PAT + brave key) that a trigger
-    // cannot set, so it stays on the create/prompt API path.
+    // A conversation-scoped role needs create-time env (the role's PAT, the
+    // operator's memory DSN) that a trigger cannot set, so it stays on the
+    // create/prompt API path. Neither role has an MR session to clone for.
     if (work.role === "steward") {
-      const name = sessionNameFor(work, process.env);
-      const existing = await deps.client.getByName(name);
-      relayLog(
-        `dispatch lookup name=${name} existing=${
-          existing
-            ? `id=${existing.id} status=${existing.status}`
-            : "none"
-        }`,
+      return await dispatchConversationSession(
+        work,
+        prompt,
+        deps,
+        STEWARD_CONVERSATION,
+        obs,
+        baseEvent,
       );
-      if (!existing) {
-        const created = await createStewardSession(work, prompt, deps);
-        relayLog(
-          `dispatch done action=create name=${name} id=${created.id} status=${created.status}`,
-        );
-        obs.recordEvent({
-          ...baseEvent,
-          action: "create",
-          sessionName: name,
-          sessionId: created.id,
-          detail: `status=${created.status}`,
-          ok: true,
-        });
-        if (
-          created.status === "creating" || FAILED_STATUSES.has(created.status)
-        ) {
-          const schedule = deps.scheduleRecover ?? ((task) => {
-            void task();
-          });
-          schedule(() =>
-            recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
-              const message = errorMessage(error);
-              console.error(
-                `relay: create recover failed name=${name} id=${created.id}: ${message}`,
-              );
-            })
-          );
-        }
-        return { id: created.id, action: "create" };
-      }
-      // Wake a parked session on its own home first, so a re-mention continues
-      // the same conversation instead of failing the prompt and recreating.
-      const session = await resumeIfParked(work, existing, deps);
-      const mentionPrompt = stewardMentionPrompt(work, prompt);
-      relayLog(
-        `dispatch steward mention prompt name=${name} id=${session.id} ` +
-          `mr=!${work.mrIid} ${promptMeta(mentionPrompt)}`,
-      );
-      try {
-        await deps.client.prompt(session, mentionPrompt);
-      } catch (error) {
-        const message = errorMessage(error);
-        if (FAILED_STATUSES.has(session.status)) {
-          relayLog(
-            `dispatch recreate name=${name} prompt failed on ${session.status} ` +
-              `id=${session.id}: ${message}`,
-          );
-          await deps.client.delete(session.id);
-          const created = await createStewardSession(work, prompt, deps);
-          relayLog(
-            `dispatch done action=create name=${name} id=${created.id} ` +
-              `status=${created.status} (recreated)`,
-          );
-          obs.recordEvent({
-            ...baseEvent,
-            action: "create",
-            sessionName: name,
-            sessionId: created.id,
-            detail: `recreated after prompt fail status=${created.status}`,
-            ok: true,
-          });
-          return { id: created.id, action: "create" };
-        }
-        console.error(
-          `relay: prompt failed name=${name} id=${session.id}: ${message}`,
-        );
-        obs.recordEvent({
-          ...baseEvent,
-          action: "prompt",
-          sessionName: name,
-          sessionId: session.id,
-          detail: message,
-          ok: false,
-        });
-        throw error;
-      }
-      relayLog(`dispatch done action=prompt name=${name} id=${session.id}`);
-      obs.recordEvent({
-        ...baseEvent,
-        action: "prompt",
-        sessionName: name,
-        sessionId: session.id,
-        ok: true,
-      });
-      return { id: session.id, action: "prompt" };
     }
-
-    // The operator is conversation-scoped and needs create-time env, so it takes
-    // the same structural exception as the steward. `resolveClone` is never
-    // called here: the MR has no operator session to clone for.
     if (work.role === "operator") {
-      const name = sessionNameFor(work, process.env);
-      const existing = await deps.client.getByName(name);
-      relayLog(
-        `dispatch lookup name=${name} existing=${
-          existing
-            ? `id=${existing.id} status=${existing.status}`
-            : "none"
-        } (operator)`,
+      return await dispatchConversationSession(
+        work,
+        prompt,
+        deps,
+        OPERATOR_CONVERSATION,
+        obs,
+        baseEvent,
       );
-      if (!existing) {
-        const created = await createOperatorSession(work, prompt, deps);
-        relayLog(
-          `dispatch done action=create name=${name} id=${created.id} status=${created.status} (operator)`,
-        );
-        obs.recordEvent({
-          ...baseEvent,
-          action: "create",
-          sessionName: name,
-          sessionId: created.id,
-          detail: `status=${created.status}`,
-          ok: true,
-        });
-        if (
-          created.status === "creating" || FAILED_STATUSES.has(created.status)
-        ) {
-          const schedule = deps.scheduleRecover ?? ((task) => {
-            void task();
-          });
-          schedule(() =>
-            recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
-              const message = errorMessage(error);
-              console.error(
-                `relay: create recover failed name=${name} id=${created.id}: ${message}`,
-              );
-            })
-          );
-        }
-        return { id: created.id, action: "create" };
-      }
-      // A parked operator session is woken on its home first. This is the fix
-      // for context loss: a stopped session resumes with its transcript, so the
-      // mention joins the existing conversation instead of a fresh one.
-      const session = await resumeIfParked(work, existing, deps);
-      const mentionPrompt = operatorMentionPrompt(work, prompt);
-      relayLog(
-        `dispatch operator mention prompt name=${name} id=${session.id} ` +
-          `mr=!${work.mrIid} ${promptMeta(mentionPrompt)}`,
-      );
-      try {
-        await deps.client.prompt(session, mentionPrompt);
-      } catch (error) {
-        const message = errorMessage(error);
-        if (FAILED_STATUSES.has(session.status)) {
-          relayLog(
-            `dispatch recreate name=${name} prompt failed on ${session.status} ` +
-              `id=${session.id}: ${message}`,
-          );
-          await deps.client.delete(session.id);
-          const created = await createOperatorSession(work, prompt, deps);
-          relayLog(
-            `dispatch done action=create name=${name} id=${created.id} ` +
-              `status=${created.status} (recreated)`,
-          );
-          obs.recordEvent({
-            ...baseEvent,
-            action: "create",
-            sessionName: name,
-            sessionId: created.id,
-            detail: `recreated after prompt fail status=${created.status}`,
-            ok: true,
-          });
-          return { id: created.id, action: "create" };
-        }
-        console.error(
-          `relay: prompt failed name=${name} id=${session.id}: ${message}`,
-        );
-        obs.recordEvent({
-          ...baseEvent,
-          action: "prompt",
-          sessionName: name,
-          sessionId: session.id,
-          detail: message,
-          ok: false,
-        });
-        throw error;
-      }
-      relayLog(
-        `dispatch done action=prompt name=${name} id=${session.id} (operator)`,
-      );
-      obs.recordEvent({
-        ...baseEvent,
-        action: "prompt",
-        sessionName: name,
-        sessionId: session.id,
-        ok: true,
-      });
-      return { id: session.id, action: "prompt" };
     }
 
     const triggered = await triggerWork(work, prompt, deps);

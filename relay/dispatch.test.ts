@@ -1827,7 +1827,10 @@ describe("dispatchAgentWork", () => {
           }
         },
       };
-      const tasks: Promise<void>[] = [];
+      // Held, not started: dispatch must return with one create whether or
+      // not the recovery has had a turn yet. Asserting before it runs is the
+      // proof that the create did not block on the recovery.
+      const tasks: Array<() => Promise<void>> = [];
       const result = await dispatchAgentWork(stewardWork, {
         client,
         sleep: async () => {
@@ -1838,12 +1841,12 @@ describe("dispatchAgentWork", () => {
         },
         createReadyTimeoutMs: 50,
         scheduleRecover: (task) => {
-          tasks.push(task());
+          tasks.push(task);
         },
       });
       expect(result.action).toBe("create");
       expect(created).toHaveLength(1);
-      await Promise.all(tasks);
+      await Promise.all(tasks.map((task) => task()));
       expect(created).toHaveLength(2);
       expect(deleted).toEqual(["sess-1"]);
     } finally {
