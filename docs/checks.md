@@ -77,6 +77,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | Daily role create-time env | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
+| A conversation session's mention-wake create-or-prompt flow | `relay/dispatch.ts` — `dispatchConversationSession` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 | A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |
 | Overlay pane rules | `gitlab-overlay/overlay/app/views/kit/kit-logic.js` — `window.__kitLogic` | `src/overlay/shipped-rules.test.ts` |
@@ -137,6 +138,23 @@ The cleanup pair is the same rule one level up. `cleanup-projects` archives test
 target's access level. A sweep keeps only what it selects and what it does to that selection; a
 second copy of the walk means a fix made to one nightly job and not the other. The two copies have
 already drifted once, which is why `scripts/cleanup-access.ts` exists.
+
+The steward and the operator are the relay's two conversation-scoped roles, and neither can use the
+trigger route: a create carries create-time env, and there is no MR session to clone for.
+`dispatchConversationSession` writes the mention wake's flow once — look the session up, create it
+when missing and schedule the stuck-create recovery, otherwise wake a parked session on its home
+first and prompt it, and delete plus recreate only when a prompt fails on a dead session. Each role
+supplies a `ConversationRoleSpec`: its create function, its mention prompt, and the log suffix that
+names it. The two branches differed only in those three things, so a change to the order or the
+failure handling would otherwise be written twice and drift. Its test holds the recovery task and
+starts it after the first assertion, so the proof that a create does not wait on the recovery no
+longer rests on microtask ordering.
+
+The start route — the dashboard's Start button and the `operator-start` CLI — keeps a second copy of
+that ladder in `dispatchOperatorStart` (`src/cli/operator-start.ts`), which `startOperatorSession` in
+`relay/dispatch.ts` delegates to. It is deliberately smaller than the mention wake: no stuck-create
+recovery, no wake marker or relay event, because a person pressed Start rather than a webhook waking
+the role, and the prompt travels inside the create's `work` rather than as a separate `prompt` call.
 
 The operator's OpenCode process loads a copied tree rather than `src/`, so
 `layers/operator-kit/default.nix` lists each file the adapters and the ACL row in
