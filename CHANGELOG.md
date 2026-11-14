@@ -103,6 +103,34 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A pipeline schedule that runs no daily job no longer deploys production. A
+  `Daily janitor survey (kit:janitor-survey)` row left by an older bootstrap,
+  with no variables, started a pipeline at 07:03 whose only jobs were `deploy`
+  and `wait`: a rollout on an unchanged commit, one minute before the pipeline
+  that did the work. The survey job cannot run on a schedule at all, so no
+  variable would have made the row useful. A schedule belongs to the lane whose
+  `kit:` job its description names, read against one catalog of the daily lanes:
+  the lane keeps its own description, deletes a differently worded row naming
+  one of its own jobs with one line naming the id, the description, the job and
+  the gate variable (or `gate=none`), leaves another lane's row untouched,
+  fails before deleting anything when a `kit:` job belongs to no lane, and
+  leaves a row naming no `kit:` job alone. The dry run —
+  `KIT_SCHEDULE_DRY_RUN=1` on the job, `--dry-run` from a checkout — prints
+  those same lines and changes nothing.
+- A nightly handoff outlasts a runtime rollout instead of dying inside it. Two
+  of the three scheduled lanes — the steward's morning review and the
+  janitor's — gave up after three `503`s in forty seconds and lost that
+  morning's work to a fourteen-minute outage; the guardian's 06:00 run sat
+  before it. A dispatch now makes six calls over 3:20–6:40 with each wait
+  jittered inside its upper half, so the lanes do not retry in lockstep against
+  one runtime. A handoff that still cannot reach it exits `75`
+  (`EX_TEMPFAIL`), and `kit:janitor-review`, `kit:guardian-review` and
+  `steward-review` retry that exit twice; a refusal such as `401`, `403`, `404`,
+  including one met by the read that follows a failed dispatch, and a
+  configuration error such as a missing `KIT_TOKEN_JANITOR` exit `1` and are
+  never retried. Each attempt repeats the same read of the same session name,
+  so a retry finds the earlier attempt's session rather than creating a second.
+  Child projects pick the template up on their next `agency_ref` bump.
 - The integration suite's relay gate passes when the live relay serves a
   revision the forge proves contains the pipeline's commit, so a merge that
   moved `main` past the pipeline is no longer read as a dead relay. It prints
