@@ -1,4 +1,4 @@
-import { isKitAgentUsername, roleFromLabels } from "../agents/identities.ts";
+import { isMachineUsername, roleFromLabels } from "../agents/identities.ts";
 import {
   isHumanLabel,
   isKitLabel,
@@ -69,9 +69,6 @@ export type PreflightDecision =
   | { skip: true; reason: string }
   | { skip: false; message: string; priorSuccessAt: string | null };
 
-const BOT_USERNAME =
-  /(?:^|_)bot(?:_|$)|_bot_|project_\d+_bot|group_\d+_bot/i;
-
 const MR_NOTES_PROMPT_MAX = 50;
 const MR_DISCUSSIONS_PER_PAGE = 100;
 
@@ -138,10 +135,7 @@ export function isBotUser(
   user?: { username?: string; bot?: boolean } | null,
 ): boolean {
   if (!user) return false;
-  if (user.bot === true) return true;
-  const name = user.username || "";
-  if (isKitAgentUsername(name)) return true;
-  return BOT_USERNAME.test(name);
+  return user.bot === true || isMachineUsername(user.username);
 }
 
 /**

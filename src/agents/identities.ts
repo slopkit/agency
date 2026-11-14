@@ -270,6 +270,43 @@ export function isKitAgentUsername(username: string | undefined): boolean {
 }
 
 /**
+ * The name a group or project access token acts under:
+ * `group_<n>_bot_<name>` / `project_<n>_bot_<name>`.
+ *
+ * Anchored where the answer decides whether a pipeline is created from an
+ * issue, because a person whose username merely contains "bot" must still sync;
+ * the broader machine-name test below stays unanchored.
+ */
+const ACCESS_TOKEN_USERNAME = /^(?:group|project)_\d+_bot_?/i;
+
+/**
+ * Every machine account name the forge uses: access tokens and our own `kit-*`
+ * roles. Unanchored on purpose — a name that merely contains the shape still
+ * reads as machinery to a note-author test.
+ */
+const MACHINE_USERNAME =
+  /(?:^|_)bot(?:_|$)|_bot_|(?:group|project)_\d+_bot_?/i;
+
+/** Whether this name belongs to a machine account rather than a person. */
+export function isMachineUsername(username: string | undefined): boolean {
+  return !!username &&
+    (MACHINE_USERNAME.test(username) || isKitAgentUsername(username));
+}
+
+/**
+ * Only the access-token half of {@link isMachineUsername}: our own machine
+ * bookkeeping, never a `kit-*` role.
+ *
+ * The narrower rule is for the issue branch, which turns an event into a
+ * pipeline. `isMachineUsername` matches every `kit-*` user too, so reusing it
+ * there would stop the guardian's and janitor's own issue findings from being
+ * mirrored.
+ */
+export function isAccessTokenUsername(username: string | undefined): boolean {
+  return !!username && ACCESS_TOKEN_USERNAME.test(username);
+}
+
+/**
  * Pick which agent should handle an MR from kit/status labels only.
  * Dispatch also uses mentions / previous-agent; never `next::*`.
  */
