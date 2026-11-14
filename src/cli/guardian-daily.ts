@@ -8,6 +8,7 @@ import {
 import { guardianCreateEnv } from "../runtime/guardian-env.ts";
 import {
   dispatchDailySession,
+  dispatchExitCode,
   dispatchLine,
   reportDispatchError,
   type DailySessionClient,
@@ -41,7 +42,7 @@ export async function dispatchGuardianDaily(opts: {
   env?: Record<string, string>;
   /** The CI pipeline that dispatched this run, named in a failure line. */
   pipeline?: string;
-  /** The wait between retries; a test injects a no-op (production: 10 s, 30 s). */
+  /** The waits between retries; a test injects a no-op (see dispatch-retry.ts). */
   retrySleep?: (ms: number) => Promise<void>;
 }): Promise<DailySessionResult> {
   return dispatchDailySession({
@@ -91,6 +92,6 @@ async function main(): Promise<void> {
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((err) => {
     reportDispatchError(err);
-    process.exit(1);
+    process.exit(dispatchExitCode(err));
   });
 }

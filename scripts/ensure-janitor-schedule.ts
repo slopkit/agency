@@ -1,27 +1,24 @@
 #!/usr/bin/env node
 /**
  * Create (or reconcile) the daily janitor review pipeline schedule on the
- * current CI project. Idempotent: re-running it reuses the existing schedule
- * and deletes duplicate janitor schedules instead of stacking more.
+ * current CI project. Idempotent: re-running it reuses the lane's own row and
+ * deletes a leftover naming a janitor job under another description — the
+ * `Daily janitor survey (kit:janitor-survey)` row an older bootstrap left
+ * behind, which every 07:03 deployed production on an unchanged commit.
  *
  * Env: GITLAB_TOKEN, CI_PROJECT_ID, CI_DEFAULT_BRANCH, GITLAB_HOST
- * Flags: --dry-run
+ * Flags: --dry-run, or KIT_SCHEDULE_DRY_RUN=1 in a job, which takes no
+ * arguments: report what the pass would do and change nothing.
  */
-import { defineDailySchedule } from "./pipeline-schedule.ts";
+import { janitorLane } from "./daily-lanes.ts";
+import { defineDailySchedule, scheduleDryRun } from "./pipeline-schedule.ts";
 
-const janitorSchedule = defineDailySchedule({
-  description: "Daily janitor review (kit:janitor-review)",
-  variable: { key: "KIT_RUN_JANITOR", value: "1" },
-  cron: "0 7 * * *",
-  label: "janitor",
-  ref: process.env.CI_DEFAULT_BRANCH || "main",
-});
+const janitorSchedule = defineDailySchedule(janitorLane);
 
 export const janitorSchedulePayload = janitorSchedule.payload;
-export const selectJanitorSchedules = janitorSchedule.select;
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  janitorSchedule.ensure(process.argv.includes("--dry-run")).catch((err) => {
+  janitorSchedule.ensure(scheduleDryRun()).catch((err) => {
     console.error(err);
     process.exit(1);
   });

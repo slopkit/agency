@@ -578,6 +578,14 @@ steward-review:
     # session's own report needs to say which one it read.
     - echo "steward-daily pipeline=$CI_PIPELINE_ID scheduled_at=$CI_PIPELINE_CREATED_AT"
     - node --experimental-strip-types src/cli/steward-daily.ts
+  # 75 is the handoff's own "the runtime was not there": the command could not
+  # reach it, so the work is undone and a retry can do it. A refusal exits 1 and
+  # a missing token exits 1, and neither is retried. GitLab refuses
+  # `retry: when` beside `exit_codes`, so there is no `when` list here.
+  retry:
+    max: 2
+    exit_codes:
+      - 75
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always
