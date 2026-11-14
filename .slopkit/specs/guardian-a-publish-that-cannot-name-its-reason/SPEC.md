@@ -1,8 +1,8 @@
 ---
-title: "A publish that fails cannot name its reason"
+title: A publish that fails cannot name its reason
 kind: spec
+mr_iid: 222
 ---
-
 # A publish that fails cannot name its reason
 
 Guardian review, 2026-11-14. This project does not consume protector — no `.protector/`, no legacy
