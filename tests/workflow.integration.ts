@@ -1092,9 +1092,14 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     record("Spec MR merged", true);
 
     console.log("\n[8] Waiting for scaffolder to open a split MR…");
-    const split = await waitFor("scaffolder split MR", async () => {
-      return pickSplitChildMr(await listOpenedMrs(projectId), specMr.iid);
-    });
+    const split = await waitFor(
+      "scaffolder split MR",
+      async () => {
+        return pickSplitChildMr(await listOpenedMrs(projectId), specMr.iid);
+      },
+      AGENT_WAIT_MS,
+      { onTimeout: () => dumpRelayEvents(projectId) },
+    );
     record(
       "Scaffolder opened kit::task or kit::epic (test did not create it)",
       true,
