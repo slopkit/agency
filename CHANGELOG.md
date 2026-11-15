@@ -63,6 +63,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The janitor's lane is wider than a tidy batch. A direct `kit::refactor` MR is
+  either the three-move batch it already had or one larger move on a seam that
+  already exists: an API layer promoted into its own module, package, or crate;
+  one maintained dependency adopted in place of hand-written code, with the
+  lockfile in the same MR and the old code deleted; or a structural change
+  whose only behavior deltas are declared in the MR (HTML nesting that renders
+  the same, log or error wording). Public APIs, CLI flags, config keys,
+  persisted fields, and user-visible results stay out, an undeclared delta is
+  refused, a test is never weakened to ship one, and a diagnosed bug is
+  reported rather than fixed in this lane. The line is the seam, not the line
+  count; a destination that still needs deciding stays planned.
+- A janitor survey proves its claims in the project's own dev shell. The skill
+  enters it before judging the code, runs the checks there, pushes a validated
+  change as soon as it exists, and reports a missing tool instead of claiming a
+  green result it never observed.
 - A planner's handoff is the planning block plus `status::ready`; it no longer
   asks a person to confirm a written plan. `mr_ask_human` is for a decision that
   changes the plan and that the plan cannot settle, and a question is not a step
@@ -103,6 +118,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A session can enter a project's dev shell. `layers/devenv` documented that the
+  runtime provides `nix`; it does not in practice, because `ensure_store_nix`
+  returns `None` when the host's nix is not a `/nix/store` path, which a
+  nix-portable launcher is not. Every janitor session in the recorded corpus
+  had `devenv` with no engine: eight probed `which nix`, found nothing, and
+  concluded the project had no dev environment, and twelve recorded no `cargo`
+  for the same reason. The layer ships `pkgs.nix` now, so `devenv shell` works
+  whatever the host resolves.
+- A session's dev shell can install a dependency. The sandbox reached the Nix
+  substituters and GitLab but no package registry, so an adoption could not
+  fetch what it adopted: npm, crates.io, the Go module proxy, PyPI, and the
+  Rust toolchain host are allowed now. `~/.cache/nix` and `~/.npm` survive a
+  recycle, so the next session substitutes instead of re-downloading, and
+  `jq`, `python3`, and `tar` join the image because scripts in project docs
+  reach for them.
 - A pipeline schedule that runs no daily job no longer deploys production. A
   `Daily janitor survey (kit:janitor-survey)` row left by an older bootstrap,
   with no variables, started a pipeline at 07:03 whose only jobs were `deploy`
