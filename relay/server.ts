@@ -34,6 +34,7 @@ import {
   withoutLiveWorkLabels,
 } from "../src/gitlab/labels.ts";
 import { gitlabApiUrl, gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { gitlabHeaders } from "../src/gitlab/http.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
   buildSubscriptionPrompt,
@@ -443,7 +444,7 @@ export async function fetchPreviousNoteAuthor(
       encodeURIComponent(opts.projectId)
     }/merge_requests/${opts.mrIid}/notes?sort=desc&per_page=50`;
   const res = await fetch(url, {
-    headers: { "PRIVATE-TOKEN": opts.token, Accept: "application/json" },
+    headers: gitlabHeaders(opts.token),
   });
   if (!res.ok) {
     console.error(
