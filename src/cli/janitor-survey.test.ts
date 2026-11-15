@@ -62,7 +62,7 @@ describe("buildSurveyPrompt", () => {
     const prompt = buildSurveyPrompt("slopkit/agency", "2026-11-09");
     expect(prompt).toContain("kit::refactor");
     expect(prompt).toContain("kit::spec");
-    expect(prompt).toContain("behavior-preserving");
+    expect(prompt).toContain("dev shell");
     expect(prompt).toContain("stop");
   });
 

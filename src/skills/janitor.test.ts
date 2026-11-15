@@ -9,11 +9,33 @@ describe("refactoring skill", () => {
     expect(skill).toContain("**Planned.**");
   });
 
-  it("requires behavior preservation and a before/after check", () => {
-    expect(skill).toContain("without changing behavior");
+  it("defines the three classes of change and requires a before/after check", () => {
+    expect(skill).toContain("changes structure without changing what a caller");
+    expect(skill).toContain("**Structure**");
+    expect(skill).toContain("**Declared micro-delta**");
+    expect(skill).toContain("**Contract**");
     expect(skill).toContain("Run them");
     expect(skill).toContain("before you edit");
-    expect(skill).toContain("structure only");
+  });
+
+  it("bounds a declared micro-delta", () => {
+    expect(skill).toContain("## Declared micro-deltas");
+    expect(skill).toContain("No test, snapshot, type, or documented example asserts the old form");
+    expect(skill).toContain("It is not a bug fix");
+  });
+
+  it("says when an abstraction or a new package earns its place", () => {
+    expect(skill).toContain("## Adding a layer of abstraction");
+    expect(skill).toContain("A boundary already exists and is leaking");
+    expect(skill).toContain("release cadence");
+    expect(skill).toContain("An abstraction with one\ncaller and no such boundary is speculative");
+  });
+
+  it("gates a dependency on maintenance and a way out", () => {
+    expect(skill).toContain("official SDK");
+    expect(skill).toContain("last twelve months");
+    expect(skill).toContain("**Pinning.**");
+    expect(skill).toContain("**Exit.**");
   });
 
   it("carries the smell sweep and the abstraction guidance", () => {
@@ -49,14 +71,46 @@ describe("janitor skill", () => {
     expect(skill).toContain("## State lane");
   });
 
-  it("caps the direct batch and prefers no MR over an empty one", () => {
-    expect(skill).toContain("at most three tidyings");
+  it("caps the tidy batch and prefers no MR over an empty one", () => {
+    expect(skill).toContain("Up to three structural moves");
     expect(skill).toContain("never open\n   an empty MR");
+  });
+
+  it("allows one larger move on an existing seam", () => {
+    expect(skill).toContain("**One move.**");
+    expect(skill).toContain("**Extraction.**");
+    expect(skill).toContain("The seam must already exist");
+    expect(skill).toContain("release cadence");
+  });
+
+  it("allows adopting a maintained dependency and requires deleting what it replaces", () => {
+    expect(skill).toContain("**Dependency adoption.**");
+    expect(skill).toContain("preferably the official SDK");
+    expect(skill).toContain("last twelve months");
+    expect(skill).toContain("Delete the old code in the same MR");
+  });
+
+  it("allows a declared micro-delta and forbids an undeclared one", () => {
+    expect(skill).toContain("**Declared micro-delta.**");
+    expect(skill).toContain("## Behavior deltas");
+    expect(skill).toContain("do not weaken the assertion to ship it");
+    expect(skill).toContain("Ship an undeclared behavior change");
+  });
+
+  it("keeps contracts and bug fixes out of the lane", () => {
+    expect(skill).toContain("do not rename\n  one for taste");
+    expect(skill).toContain("Diagnose a bug and report it");
+  });
+
+  it("requires the project's dev shell for proof", () => {
+    expect(skill).toContain("`devenv shell -- <command>`");
+    expect(skill).toContain("Checks run outside the\n   dev shell are not proof");
+    expect(skill).toContain("A missing tool is a fact about your session");
   });
 
   it("owns the kit::refactor merge lane", () => {
     expect(skill).toContain("kit::refactor");
-    expect(skill).toContain("you own this\n  lane");
+    expect(skill).toContain("you own this lane");
     expect(skill).toContain("Never merge an MR that lacks `kit::refactor`");
   });
 });
