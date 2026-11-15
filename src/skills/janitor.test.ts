@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 
 describe("refactoring skill", () => {
   const skill = readFileSync("src/skills/refactoring/SKILL.md", "utf8");
+  // Prose reflows; assertions read the same text on one line.
+  const flat = skill.replaceAll(/\s+/g, " ");
 
   it("separates direct and planned work", () => {
     expect(skill).toContain("**Direct.**");
@@ -28,7 +30,7 @@ describe("refactoring skill", () => {
     expect(skill).toContain("## Adding a layer of abstraction");
     expect(skill).toContain("A boundary already exists and is leaking");
     expect(skill).toContain("release cadence");
-    expect(skill).toContain("An abstraction with one\ncaller and no such boundary is speculative");
+    expect(flat).toContain("An abstraction with one caller and no such boundary is speculative");
   });
 
   it("gates a dependency on maintenance and a way out", () => {
@@ -64,6 +66,8 @@ describe("refactoring skill", () => {
 
 describe("janitor skill", () => {
   const skill = readFileSync("src/skills/janitor/SKILL.md", "utf8");
+  // Prose reflows; assertions read the same text on one line.
+  const flat = skill.replaceAll(/\s+/g, " ");
 
   it("covers survey, mention, and state modes", () => {
     expect(skill).toContain("## Survey mode");
@@ -73,7 +77,7 @@ describe("janitor skill", () => {
 
   it("caps the tidy batch and prefers no MR over an empty one", () => {
     expect(skill).toContain("Up to three structural moves");
-    expect(skill).toContain("never open\n   an empty MR");
+    expect(flat).toContain("never open an empty MR");
   });
 
   it("allows one larger move on an existing seam", () => {
@@ -98,13 +102,13 @@ describe("janitor skill", () => {
   });
 
   it("keeps contracts and bug fixes out of the lane", () => {
-    expect(skill).toContain("do not rename\n  one for taste");
+    expect(flat).toContain("do not rename one for taste");
     expect(skill).toContain("Diagnose a bug and report it");
   });
 
   it("requires the project's dev shell for proof", () => {
     expect(skill).toContain("`devenv shell -- <command>`");
-    expect(skill).toContain("Checks run outside the\n   dev shell are not proof");
+    expect(flat).toContain("Checks run outside the dev shell are not proof");
     expect(skill).toContain("A missing tool is a fact about your session");
   });
 

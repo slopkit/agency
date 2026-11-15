@@ -121,7 +121,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - A session can enter a project's dev shell. `layers/devenv` documented that the
   runtime provides `nix`; it does not in practice, because `ensure_store_nix`
   returns `None` when the host's nix is not a `/nix/store` path, which a
-  nix-portable launcher is not. Every janitor session in the recorded corpus
+  nix-portable launcher is not. All 33 janitor sessions in the recorded corpus
   had `devenv` with no engine: eight probed `which nix`, found nothing, and
   concluded the project had no dev environment, and twelve recorded no `cargo`
   for the same reason. The layer ships `pkgs.nix` now, so `devenv shell` works

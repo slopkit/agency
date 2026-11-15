@@ -202,6 +202,12 @@ Then prove it: the existing tests still pass, the declared deltas are listed,
 and the hand-written code it replaced is deleted in the same MR. A dependency
 added beside the old code is not a refactor, it is a second implementation.
 
+Install with lifecycle scripts off (`npm install --ignore-scripts`). `postinstall`
+and build scripts from a package you have not read would otherwise run in a
+session that holds the role's `GITLAB_TOKEN`; resolving the tree and the lockfile
+is the part you need here, and the project's CI runs the rest under its own
+controls.
+
 ## Legacy code
 
 Untested code is legacy code, whatever its age. Use the legacy change loop
@@ -226,7 +232,9 @@ Rank by consequence and reach, not by how easy the diff is:
 5. Readability: names, guard clauses, composed steps, comments.
 
 A cleanup in code nobody will touch again is usually not worth it. A cleanup in
-the path of the next change is (Beck, *Tidy First?*).## Good practices
+the path of the next change is (Beck, *Tidy First?*).
+
+## Good practices
 
 - **Small, reversible steps.** A refactoring is a sequence of moves too small
   to be worth mentioning, each verified by the suite (Fowler). If you cannot

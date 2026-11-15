@@ -6,10 +6,11 @@
 # runtime injects its own `nix` into PATH when it can resolve one that lives in
 # the shared store (`ensure_store_nix`), but that injection is optional: on a
 # host whose nix is a nix-portable launcher outside `/nix/store` it resolves to
-# nothing, and the session then has `devenv` with no engine. Thirty-three
-# janitor sessions and the tester sessions all hit that state. Shipping nix in
-# the layer makes `devenv shell` work whatever the host resolves, and when the
-# runtime does inject its own it is the same store, so the two agree.
+# nothing, and the session then has `devenv` with no engine. All 33 janitor
+# sessions in the recorded corpus hit that state — eight probed `which nix` and
+# found nothing — and the tester sessions hit it too. Shipping nix in the layer
+# makes `devenv shell` work whatever the host resolves, and when the runtime
+# does inject its own it is the same store, so the two agree.
 { lib, layers, pkgs, ... }:
 {
   description = "devenv CLI, Nix engine, package registries, and substituter config for project dev environments.";
@@ -37,8 +38,9 @@
       { domain = "codeload.github.com"; }
       # Package registries: adopting a dependency is part of the refactor lane,
       # so the install has to be able to reach the registry from the session.
+      # Named hosts only: `*.npmjs.org` would also admit `www.npmjs.com` and the
+      # rest of the domain, and `registry.npmjs.org` is what an install dials.
       { domain = "registry.npmjs.org"; }
-      { domain = "*.npmjs.org"; }
       { domain = "registry.yarnpkg.com"; }
       { domain = "crates.io"; }
       { domain = "index.crates.io"; }

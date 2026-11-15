@@ -24,10 +24,19 @@ package manager and lockfile (`npm ci`/`npm install`, `cargo add`, `go get`,
 no `pip install --user` into the image: a tool the project needs belongs in its
 `devenv.nix` or flake.
 
+Install with dependency lifecycle scripts off: `npm install --ignore-scripts`
+resolves the tree and writes the lockfile, and anything else the manager would
+run is left to the project's CI, under its own controls. This session holds the
+role's `GITLAB_TOKEN`, so a `postinstall` from a package you have not read is
+code execution beside a credential.
+
 ## What survives a wake
 
 A new session, and a recycled one, starts on a fresh checkout. `~/.cache/nix`,
 `~/.cache/devenv`, and `~/.npm` are preserved so substitution and install are
-cheap; `node_modules`, `.devenv/state`, and any uncommitted edit are not. Push
-a validated change as soon as it exists, and re-run the install when a lock
-directory is gone.
+cheap; `node_modules`, `.devenv/state`, and any uncommitted edit are not. The
+Nix store's upper layer belongs to one session, so a recycled session starts
+again from the shared store: expect substitution and evaluation to run again,
+and re-run a check whose result predates the recycle rather than trusting it.
+Push a validated change as soon as it exists, and re-run the install when a
+lock directory is gone.

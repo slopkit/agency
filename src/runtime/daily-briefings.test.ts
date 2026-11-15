@@ -73,9 +73,14 @@ describe("janitorSurveyBriefing", () => {
     expect(briefing).toContain("never ship an undeclared delta");
   });
 
-  it("requires the project's dev shell before judging anything", () => {
+  it("requires the project's dev shell, and only for a project that has one", () => {
     expect(briefing).toContain("enter its own dev shell");
     expect(briefing).toContain("`devenv shell -- <command>`");
+    // The briefing and the janitor skill must not disagree: the skill scopes the
+    // shell to a project that declares one, with `nix develop` as the fallback.
+    expect(briefing).toContain("a `devenv.nix`, a `devenv.yaml`, or a `flake.nix`");
+    expect(briefing).toContain("`nix develop` when `devenv` is not part of it");
+    expect(briefing).toContain("a project with none has no shell to enter, so say so");
   });
 
   it("is a function of the focus alone", () => {

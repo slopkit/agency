@@ -34,6 +34,20 @@ describe("devenv layer", () => {
     }
   });
 
+  it("installs with lifecycle scripts off, beside the role token", () => {
+    // The session carries the role's GITLAB_TOKEN, so a package's postinstall is
+    // code execution in the same process as a credential. The guidance is part
+    // of the layer's job, not a footnote in the skill.
+    expect(agents).toContain("npm install --ignore-scripts");
+    expect(agents).toContain("GITLAB_TOKEN");
+  });
+
+  it("names the registry host instead of the whole npm domain", () => {
+    // The wildcard also admits www.npmjs.com and every sibling; an install only
+    // dials registry.npmjs.org, so the wildcard is a wider door than it looks.
+    expect(nix).not.toContain('"*.npmjs.org"');
+  });
+
   it("keeps the caches a fresh checkout rebuilds", () => {
     expect(nix).toContain('".cache/nix"');
     expect(nix).toContain('".npm"');
