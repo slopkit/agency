@@ -192,8 +192,10 @@ one. `node_modules` has fewer files but takes more disk, because both tools ship
 
 ## Checks outside this loop
 
-Three checks on `main` name a condition that `lint`, `check:types` and `test` cannot see: the
-scheduled `stalled-merges` report, the daily maintenance jobs, and the `agency-layer-npm` flake check
-that fails by name on a stale `npmDepsHash` before an agent image build does. See
+Four checks on `main` name a condition that `lint`, `check:types` and `test` cannot see: the
+scheduled `stalled-merges` report, the daily maintenance jobs, the `agency-layer-npm` flake check
+that fails by name on a stale `npmDepsHash` before an agent image build does, and the
+`agency-devenv-layers` check that fails when a role's dev-shell image loses its `nix` engine or the
+package registry an install dials. See
 [`maintenance-checks.md`](maintenance-checks.md) for what each one runs on, what it reports, and why a
 finding does not turn the job red.

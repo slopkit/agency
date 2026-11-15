@@ -2,9 +2,9 @@
 
 <!-- cspell:ignore code_paths -->
 
-Five checks on `main` exist to name a condition instead of leaving it in a log or a slow build. Only
-one of them runs on every non-schedule push; the rest run on a schedule or on a code change, so none
-can be run from the pre-push loop in `docs/checks.md` except by reading this page.
+Every check below runs on `main` to name a condition instead of leaving it in a log or a slow build.
+Only one runs on every non-schedule push; the rest run on a schedule or on a code change, so none can
+be reached from the pre-push loop in `docs/checks.md` except by reading this page.
 
 The first section is the exception in kind: it is not a scheduled job but the deploy guard
 (`.deploy_guard`), and it returns to this page whenever a red `main` needs a name.
@@ -17,6 +17,7 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `janitor-review` | daily janitor schedule | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's refactoring backlog, one direct MR and/or one planned spec |
 | `janitor-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand quality pass; optional, so it never blocks the pipeline |
 | `agency-layer-npm` | MR or `main` push that touches `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a stale `npmDepsHash` |
+| `agency-devenv-layers` | the same gate: `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a dev-shell image with no `nix` engine, a missing package registry, or a role on the wrong side of the `devenv` layer |
 | `pipeline-scope` | every non-schedule `main` push | `.gitlab-ci.yml`, `stage: maintenance` | which half of the pipeline its rules skipped, and why |
 | `default-branch` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the default branch's head, its newest pipeline, and the last red on it |
 
@@ -287,6 +288,42 @@ This is the same rule `docs/checks.md` states for a dependency bump, now enforce
 reviewed. Its companion is the first line `scripts/ci-publish-agents.sh` writes: `publish-agents
 ref=… sha=… mode=dry-run|publish`. A green MR job and a real publish no longer read the same at the
 top of the trace.
+
+## A dev shell with no engine
+
+`layers/devenv` gives a session the `devenv` CLI, a `nix` engine, the caches and the package
+registries it needs to enter a cloned project's dev environment. It used to leave `nix` to the
+runtime, and that injection is optional: `ensure_store_nix` returns nothing when the host's nix is
+not a `/nix/store` path, which a nix-portable launcher is not. All 33 janitor sessions in the
+recorded corpus had `devenv` with no engine. Eight probed `which nix` and found nothing, twelve
+recorded no `cargo`, and a survey told to run the project's own checks concluded the project had no
+dev environment.
+
+`agency-devenv-layers` in `flake.nix` realizes the developer, tester and janitor roots and asserts,
+per role, that the image carries both executables, the layer's Nix config, and the four registries an
+install dials (`registry.npmjs.org`, `index.crates.io`, `proxy.golang.org`, `pypi.org`). It also
+asserts the compose list in both directions: those three roles have the layer, and the planner,
+scaffolder, reviewer, documenter, steward and guardian do not. The Nix config half matters as much as
+the binaries. The session runs as root with no `nixbld` group, so an inherited `build-users-group`
+default breaks every `devenv` build.
+
+The assertions are bare `test`, `grep -q` and `jq -e` calls under `set -e`, so a red trace says
+`error: builder failed` and names no role. Run the check to see which one:
+
+```
+nix build --no-link --print-out-paths --inputs-from . '.#checks.x86_64-linux.agency-devenv-layers'
+```
+
+The build is not cheap: it materializes the tester, so it substitutes chromium from the cache the
+default-branch `publish-agents` run fills. `flake-checks` therefore keeps it behind the same path
+gate as the other flake checks, and a `layers/devenv/` edit always runs it.
+
+The fix lives in `layers/devenv/default.nix`: `packages` for a missing executable, `sandbox.network`
+for a registry, `nix.conf` for the Nix settings, `lifecycle.keepPaths` for what a recycled session
+should keep.
+
+A registry on that list is a named host, not a wildcard domain: `registry.npmjs.org` is what an
+install dials, while `*.npmjs.org` would also admit the website.
 
 ## A red `deploy` is exit 127 before it is a missing secret
 
