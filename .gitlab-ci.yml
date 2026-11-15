@@ -160,7 +160,10 @@ test-node:
 # that the operator lane runs OpenCode with no Flue, and that both npmDepsHash
 # pins still match package-lock.json (a stale one otherwise fails a ten-minute
 # image build with no name attached). Without this a dropped package or a
-# shared-layer regression only shows up in a live session.
+# shared-layer regression only shows up in a live session. The devenv check
+# proves the dev-shell engine, the registries, and the Nix config reach the
+# roles that run project tooling; it materializes the tester, so it substitutes
+# chromium from the cache the default-branch agent publish fills.
 flake-checks:
   extends: .test_node
   stage: test
@@ -170,7 +173,8 @@ flake-checks:
         '.#checks.x86_64-linux.agency-session-tools' \
         '.#checks.x86_64-linux.agency-steward-layers' \
         '.#checks.x86_64-linux.agency-operator-opencode' \
-        '.#checks.x86_64-linux.agency-layer-npm'
+        '.#checks.x86_64-linux.agency-layer-npm' \
+        '.#checks.x86_64-linux.agency-devenv-layers'
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: &flake_check_paths
