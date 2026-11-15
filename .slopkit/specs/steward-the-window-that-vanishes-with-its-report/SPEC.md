@@ -8,10 +8,6 @@ was asked to check came back clean: `stalled-merges` green in 13.8 s, `cleanup-p
 with `deleted=17 failed=0`, `deploy` and `wait` green, `kit:assert-secrets` green. The steward page is
 the only job that is still running, because it is waiting for this file.
 
-The clean report is the finding. Two merge requests still carry a live `status::*` label after they
-merged — one of them merged yesterday — and the job that exists to name exactly that printed
-`issue: none`.
-
 ## Problem Statement
 
 ### The escape check only runs while there is nothing to escape
@@ -26,10 +22,16 @@ issue: none
 
 There is no `merged-with-status` line. That line is the report's check for a merge request that merged
 while still carrying a `status::*` label, and tonight it did not run at all: it is gated on a scan
-marker that is stored inside the tracker issue's description, and there is no tracker issue, because
-the last run found nothing to report. The script's own comment calls this a known limit — the marker
-stops advancing once the tracker closes — and this is the first night the limit cost a find. The window
-that a quiet project would most need to re-check is the exact window that is thrown away.
+marker stored inside the tracker issue's description, and there is no tracker issue, because the last
+run found nothing to report. The script's own comment calls this a known limit — the marker stops
+advancing once the tracker closes — and this is the first night the limit cost a find. The window that
+a quiet project would most need to re-check is the exact window that is thrown away.
+
+The behaviour is not an oversight nobody wrote down. The script's suite
+([`report-stalled-merges.test.ts`](../../../scripts/report-stalled-merges.test.ts)) asserts today that
+the merged read is *not* attempted when no scan marker exists, with the reason given as "an unbounded
+read this guard forbids". The intent is recorded; only the conclusion is wrong, because a missing marker
+can widen to a bounded default instead of collapsing to nothing.
 
 What it could not see, as of this run:
 
@@ -45,22 +47,22 @@ tonight is the run that could not look.
 ### A merged plan whose next level was never created has no owner and no watcher
 
 A spec or epic is an instruction to produce the next level, and the product of that instruction lives
-in the repository: a plan file whose frontmatter names the spec it came from and the merge request it
+in the repository: a plan record whose frontmatter names the spec it came from and the merge request it
 split from. Reading that record is a direct question with a direct answer.
 
 Two of the three merge requests above answer it badly.
 
-`!68` merged 26 days ago and did split: `.slopkit/plans/epics/durable-split-intents/plan.md` carries
+`!68` merged 26 days ago and did split: the epic plan `durable-split-intents` carries
 `spec: steward-unsplit-epics`, `source_mr_iid: 68`, `mr_iid: 70`. `!70` merged the same evening and did
 not: no task plan anywhere carries `split_from_mr_iid: 70`, so the epic whose subject is "a merged spec
 or epic cannot lose its split" has owed its tasks for 26 days. `!222` did not split at all: no plan
 names `guardian-a-publish-that-cannot-name-its-reason`, and no other merge request mentions it, so the
 publish-failure verdict has no work item behind it.
 
-None of these is visible anywhere a person looks. They are not open merge requests, so the console
-does not list them; nothing is approved, so the stall report has no candidate; and both merge requests
-keep a status label that says the opposite of what happened. Asking the same script the same night
-gives the answer in one repository read.
+None of these is visible anywhere a person looks. They are not open merge requests, so the console does
+not list them; nothing is approved, so the stall report has no candidate; and all three keep a status
+label that says the opposite of what happened. Asking the same script the same night, with the same
+checkout, gives the answer in one repository read.
 
 ## Solution
 
@@ -97,21 +99,36 @@ line saying the marker was unreadable, never an empty read. The report prints th
 (`marker` or `default`), and the count of merge requests it covered, so the trace distinguishes "checked
 nothing" from "found nothing".
 
+**One window, three reads.** The derived window is the "since" timestamp for every read that has one:
+the status-escape pass, and the existing merged-since and closed-since counts. Today those two print
+`0` whenever there is no marker, which reads as "nothing merged" in the same way the missing escape
+line reads as "nothing escaped". They should describe the interval the run actually covered.
+
 **The default span is a product choice, stated in one place.** Seven days: long enough to cover a merge
 that happened while two nightly runs failed, short enough that a per-run cost stays small. A run that
 falls back to the default says so every time; falling back is normal, and a report that hid it would be
 the same silence in a new shape.
 
-**The successor check reads the plan tree, not merge-request text.** For a merged `kit::spec`, the next
-level exists when a plan under the plans tree names that spec's slug in its frontmatter (`spec:`) or
-splits from the spec's merge request (`split_from_mr_iid:` or `source_mr_iid:`). For a merged
-`kit::epic`, the next level exists when some task plan splits from that epic's merge request. The
-checks are answered from the default-branch checkout the job already has, so nothing is guessed from a
-description or a title.
+**The successor check reads the plan tree, not merge-request text.** The merge-request number is the
+signal the split machinery always writes, so it is the primary match. For a merged `kit::spec`, the next
+level exists when a plan record carries that spec's merge request (`source_mr_iid:` or
+`split_from_mr_iid:`), or names its slug in `spec:`; the slug, where the check wants it, comes from the
+spec record on the default branch, whose frontmatter already names the merge request that carried it.
+For a merged `kit::epic`, the next level exists when some task plan carries that epic's merge request.
+Both checks are answered from the default-branch checkout the job already has, so nothing is guessed
+from a merge request's description or title.
 
-**A grace period, then it is a stall.** A spec or epic merged less than twelve hours ago is not a
-stall; the split is allowed to be working. Past that, absence is a finding, and the issue line names the
-merged merge request, its title, and the level it owes ("no epic or task plan, 26 days").
+**The successor check has its own horizon, and it is not the escape window.** An owed next level does
+not stop being owed after seven days: `!70` is 26 days old. The check therefore covers merged
+`kit::spec` and `kit::epic` merge requests from the last thirty days, independent of the marker, so it
+re-asks the same question every night and answers it again once the work exists. Thirty days is the
+product choice: long enough to catch a split lost weeks ago, short enough that the per-page read stays
+small. A trace line names this horizon separately from the escape window, so the two cannot be confused
+when one of them is quiet.
+
+**A grace period, then it is a stall.** A spec or epic merged less than twelve hours ago is not a stall;
+the split is allowed to be working. Past that, absence is a finding, and the issue line names the merged
+merge request, its title, and the level it owes ("no epic or task plan, 26 days").
 
 **Unreadable is its own answer.** A plan tree that cannot be read, a merge-request read that fails, or a
 label-event read that fails yields a named line in the trace and in the issue body, never an empty
@@ -123,16 +140,22 @@ gone. The issue body gains a section per kind so a reader sees which of the thre
 
 ## Testing Decisions
 
-The pure parts get unit tests at their existing seams, following `src/integration/stall-issue.test.ts`
-for the digest and the marker, and `approved-merge-latency.test.ts` for the stall record: window
-derivation with a marker, without one, with an unreadable one, and with a marker older than the default
-span; and the successor check against a plan tree fixture with a spec→epic plan, an epic→task plan, a
-merged spec with nothing, and a task plan whose `split_from_mr_iid` names a different merge request.
+The window derivation and the successor check are pure functions over their inputs, and they are tested
+at the seam the script's suite already uses: a stubbed GitLab API and a plan-tree fixture, following
+[`report-stalled-merges.test.ts`](../../../scripts/report-stalled-merges.test.ts) for the run, and
+[`stall-issue.test.ts`](../../../src/integration/stall-issue.test.ts) and
+[`approved-merge-latency.test.ts`](../../../src/integration/approved-merge-latency.test.ts) for the
+digest and the stall record.
 
-The GitLab reads keep the script's current shape: the client is narrowed to what the run needs and the
-script's test drives it with a stub, so the new checks are asserted through the same seam the
-`merged-with-status` pass already uses. One end-to-end assertion matters more than the rest: a run with
-no tracker issue and no marker still prints a window and still reports a merged-request escape.
+One existing case changes its meaning rather than its shape: the run with no scan marker now reads a
+default window. It has to be rewritten to assert the window and the merged read that follows from it,
+because leaving it in place would keep the old intent green. The rest is added beside it, at the same
+seam, and the fixture should carry the cases the tree actually has — a spec whose epic names it, an
+epic whose task names it, a spec with nothing behind it, a task that names a different merge request,
+and a spec merged outside the escape window but inside the successor horizon.
+
+The end-to-end assertion that matters most: a run with no tracker issue and no marker still prints a
+window and still reports a merged request that kept a status label.
 
 ## Out of Scope
 
