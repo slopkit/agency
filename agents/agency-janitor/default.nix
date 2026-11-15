@@ -4,7 +4,7 @@
   imports = [
     (import ../role.nix {
       role = "janitor";
-      description = "Agency janitor: survey quality, ship small refactors, plan larger ones.";
+      description = "Agency janitor: survey quality, ship structural refactors, plan larger ones.";
     })
   ];
   agent.compose = [

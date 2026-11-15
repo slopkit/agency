@@ -1,5 +1,5 @@
 {
-  description = "rig agent: agency-janitor — quality survey and behavior-preserving refactors";
+  description = "rig agent: agency-janitor — quality survey, structural refactors, and planned improvements";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -10,7 +10,7 @@
     import ../role-outputs.nix {
       inherit nixpkgs kit;
       role = "janitor";
-      description = "Agency janitor: survey quality, ship small refactors, plan larger ones.";
+      description = "Agency janitor: survey quality, ship structural refactors, plan larger ones.";
       extraLayerModules = {
         writing = import ../../layers/writing/default.nix;
         review-writing = import ../../layers/review-writing/default.nix;

@@ -35,7 +35,9 @@ be read on its own terms.
 
 **Scout rule.** Fix broken windows only in code you are already changing.
 Propose larger refactors instead of doing them — an unrelated cleanup in this
-MR is a review comment waiting to happen.
+MR is a review comment waiting to happen. That holds for every role but the
+janitor, whose lane is exactly one such move when a seam already exists; see
+the `refactoring` skill for when that is.
 
 **Tests.** Behavior, not implementation (Khorikov): assert what the code
 promises, not how it does it. `tdd` owns how tests are written; this bar only
