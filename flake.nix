@@ -286,6 +286,15 @@
                 grep -q '^build-users-group =$' "$role/.config/nix/nix.conf"
                 ! grep -q 'local-overlay-store' "$role/.config/nix/nix.conf"
                 test -x "$(jq -r .path "$role/runtime.json")/devenv"
+                # `devenv` shells out to `nix`; the runtime's PATH injection is
+                # optional, so the image must carry an engine of its own.
+                test -x "$(jq -r .path "$role/runtime.json")/nix"
+                # Adopting a dependency is part of the janitor's lane, so the
+                # session has to reach the registries an install uses.
+                for registry in registry.npmjs.org index.crates.io proxy.golang.org pypi.org; do
+                  jq -e --arg r "$registry" \
+                    '.networkAllow | map(.domain) | index($r)' "$role/sandbox.json" >/dev/null
+                done
               done
               touch "$out"
             '';

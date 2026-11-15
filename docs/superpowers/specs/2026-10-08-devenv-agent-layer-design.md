@@ -67,6 +67,14 @@ implements. A plain overlayfs plus a seeded local-store DB works on all of them.
 | Persistence | Upper/state under the session dir, so `keepPaths`/wipe and `recycleAfterMs` already govern it. |
 | Upper cap | Runtime soft cap (monitor the upper's size, `nix store gc` the session store, stop the session if over). Hard caps are filesystem-specific (project quota on ext4/XFS, qgroup on btrfs) and applied opportunistically when detected; bwrap cannot cap on-disk usage. |
 
+> **Amendment (2026-11-15).** The runtime's nix injection is optional in
+> practice: `ensure_store_nix` returns `None` when the runtime host's nix is not
+> a `/nix/store` path (a nix-portable launcher is not), and every janitor
+> session and every tester session in the recorded corpus then had `devenv`
+> with no engine. `layers/devenv` therefore ships `pkgs.nix` as well. When the
+> runtime does inject its own, both resolve to the same shared store, so the
+> layer's copy only decides which client version runs.
+
 ## Current state (why this is safe to change)
 
 - The runtime keeps its own local store at `$RIG_DATA_DIR/store` and fills it
