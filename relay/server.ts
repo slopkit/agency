@@ -53,7 +53,6 @@ import { runPushSync } from "../src/sync/run-push.ts";
 import { recordSessionOnMr } from "../src/relay/session-index.ts";
 import {
   dispatchAgentWork,
-  isResumableStatus,
   resolveCloneFromEnv,
   transcriptReaderFromEnv,
   type DispatchDeps,
@@ -93,6 +92,7 @@ import {
   requireStartAuth,
 } from "./operator-api.ts";
 import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
+import { isResumableStatus } from "../src/runtime/session.ts";
 export type TriggerVars = Record<string, string>;
 
 /** Shape the dashboard needs from the project list. */
