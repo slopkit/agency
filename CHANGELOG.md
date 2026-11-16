@@ -60,6 +60,21 @@ All notable changes to this project are documented here. The format follows [Kee
   instead of counted as a break. The job is green whatever the line says; it
   exits non-zero only when it cannot read the default branch, because that is a
   broken check rather than a finding.
+- The nightly `stalled-merges` report asks a second question: which open work
+  merge request has sat on a status label for twelve hours or more with no
+  report note from the role that label names. A merge request ready for review
+  for eighteen hours while every attempt to wake its agent answered `503` was
+  named by nothing, because the report only looked at the two approval labels.
+  The lane line carries the merge request, its status, the role that owes the
+  move and how many hours it has owed it, and shares the `kit::stalled-merges`
+  issue with the stranded merges under its own marker and its own heading, so a
+  change in one is not read as a change in the other. The role is the one the
+  relay's own label rule picks, and "ran" means a note from that role's
+  identity after the status was added: a start note, a system note, and the
+  relay's `Dispatch to <role> failed:` sentence do not count. Twelve hours is
+  `--lane-min-age-hours`; a merge request whose label history or notes could not
+  be read is counted `lane-unjudged` and keeps the tracker open instead of
+  closing it on an answer nobody got.
 
 ### Changed
 
@@ -108,6 +123,14 @@ All notable changes to this project are documented here. The format follows [Kee
   a violation. The janitor's wake gains the cap of three tidyings or roughly
   300 changed lines and the rule never to open an empty MR. The steward's wake
   gains the planning block.
+- A `split` or `epic-split` wake the runtime refuses leaves one note on the
+  merge request the merge came from, `Dispatch to scaffolder failed: …`, so a
+  merge that produced no plans says so where a reader looks instead of only in
+  the relay log. A split that reached a run and then went quiet still writes
+  nothing, and a fan-out with no source merge request has nowhere to write. The
+  runtime's detail in that sentence is redacted for the role's token before it
+  is posted, and the nightly report reads the sentence back by its head so it
+  never counts the relay's own words as work by the role it names.
 
 ### Removed
 
