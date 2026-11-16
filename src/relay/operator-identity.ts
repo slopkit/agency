@@ -1,5 +1,6 @@
 import { errorMessage } from "../errors.ts";
 import { gitlabApiUrl } from "../gitlab/env.ts";
+import { gitlabHeaders } from "../gitlab/http.ts";
 
 /**
  * Which GitLab actor is the operator, for the relay's one bot exception.
@@ -79,7 +80,7 @@ export function createOperatorIdentity(
     let res: Response;
     try {
       res = await read(`${gitlabApiUrl(env)}${path}`, {
-        headers: { "PRIVATE-TOKEN": token, Accept: "application/json" },
+        headers: gitlabHeaders(token),
       });
     } catch (error) {
       log(`operator identity unknown (user read failed: ${errorMessage(error)})`);

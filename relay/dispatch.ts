@@ -224,7 +224,7 @@ function sessionNameFor(work: AgentWork, env: NodeJS.ProcessEnv): string {
  * the prompt itself.
  */
 function mentionContextLines(work: AgentWork): string[] {
-  return [...mrContextLines(work), ...noteContextLines(work)];
+  return [...mrHeadLines(work), ...noteContextLines(work)];
 }
 
 /**
@@ -246,11 +246,6 @@ function mrHeadLines(mr: {
     "MR URL: " + (mr.mrUrl ?? "(unknown)"),
     "Author: " + (mr.author ?? "unknown"),
   ];
-}
-
-/** The MR half of a mention prompt. */
-function mrContextLines(work: AgentWork): string[] {
-  return mrHeadLines(work);
 }
 
 /** The note half: who said what, and the message when the wake came from one. */

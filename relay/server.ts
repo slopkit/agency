@@ -415,10 +415,7 @@ export async function createProjectPipeline(opts: {
   }));
   return fetch(url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "PRIVATE-TOKEN": opts.token,
-    },
+    headers: gitlabHeaders(opts.token, true),
     body: JSON.stringify({
       ref: opts.ref,
       variables,
