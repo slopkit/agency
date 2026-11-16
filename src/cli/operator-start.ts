@@ -10,7 +10,11 @@ import {
   OPERATOR_REPO_URL_DEFAULT,
   operatorCreateEnv,
 } from "../runtime/operator-env.ts";
-import { agencyOperatorSessionName, isLiveStatus } from "../runtime/session.ts";
+import {
+  agencyOperatorSessionName,
+  isLiveStatus,
+  isResumableStatus,
+} from "../runtime/session.ts";
 
 /**
  * A convenience for scripting a conversation start. The happy path is the Rig
@@ -38,13 +42,6 @@ export type OperatorRuntimeClient = {
   resume?: (id: string) => Promise<{ id: string; status: string }>;
   delete: (id: string) => Promise<void>;
 };
-
-/**
- * Statuses whose home survives and that the runtime can wake in place, so the
- * next turn continues the same conversation. A start must resume one of these
- * rather than delete it: the transcript is the conversation.
- */
-const PARKED_STATUSES = new Set(["stopped", "suspended", "archived"]);
 
 export function buildStartPrompt(conversationId: string): string {
   return [
@@ -78,7 +75,7 @@ export async function dispatchOperatorStart(opts: {
   }
   // A parked session is woken where it lives, so the conversation continues
   // instead of starting over. A failed resume falls through to the recreate.
-  if (existing && PARKED_STATUSES.has(existing.status) && opts.client.resume) {
+  if (existing && isResumableStatus(existing.status) && opts.client.resume) {
     try {
       const woken = await opts.client.resume(existing.id);
       if (isLiveStatus(woken.status)) {

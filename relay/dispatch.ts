@@ -123,21 +123,12 @@ import {
   agencySessionPrefix,
   agencyStewardSessionName,
   isLiveStatus,
+  isResumableStatus,
   isWorkingStatus,
   parseAgencySessionName,
 } from "../src/runtime/session.ts";
 
 export { agencyOperatorSessionName, agencySessionName, agencySessionPrefix, agencyStewardSessionName };
-
-/**
- * Statuses whose home survives and that the runtime can wake in place: the
- * harness transcript is kept and the next turn continues the same conversation.
- * `failed` is excluded — there is nothing to wake.
- */
-export function isResumableStatus(status: string): boolean {
-  return status === "stopped" || status === "suspended" ||
-    status === "archived";
-}
 
 /**
  * The operator's chat-stack clone URL. The default literal lives once, in

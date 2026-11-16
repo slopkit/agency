@@ -74,6 +74,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | What counts as a `kit-*` identity | `src/agents/identities.ts` — `isKitAgentUsername` | Review |
 | Note and label-event time order | `src/agent-ci/preflight.ts` — `byCreatedAt` | Review |
 | Session name shape | `src/runtime/session.ts` — `agencySessionName`, `agencySessionPrefix`, `parseAgencySessionName` | Review |
+| A session's live, working, and resumable status | `src/runtime/session.ts` — `isLiveStatus`, `isWorkingStatus`, `isResumableStatus` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | Daily role create-time env | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |

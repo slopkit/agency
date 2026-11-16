@@ -8,6 +8,7 @@
 import { KIT, STATUS } from "../../src/gitlab/labels.ts";
 import { MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
 import { ROUND_STATUSES } from "../../src/gitlab/status-machine.ts";
+import { isWorkingStatus } from "../../src/runtime/session.ts";
 
 export type ConsoleMr = {
   projectId: number;
@@ -52,7 +53,6 @@ export type InboxItem = ConsoleMr & {
   severity: number;
 };
 
-const LIVE = new Set(["creating", "running"]);
 /**
  * Which statuses get their rounds read.
  *
@@ -76,7 +76,10 @@ export function wantsRounds(status: string): boolean {
 }
 
 export function classify(mr: ConsoleMr): InboxItem {
-  const live = mr.session !== null && LIVE.has(mr.session.status);
+  // "A turn is in flight" is the runtime's rule (`isWorkingStatus`), not a set
+  // written here: the band this feeds claims an agent is working, and a second
+  // copy of the status vocabulary would let that claim outlive the rule.
+  const live = mr.session !== null && isWorkingStatus(mr.session.status);
   const base = {
     ...mr,
     roundBudget: mr.roundBudget ?? MAX_REVIEW_TEST_ROUNDS,
