@@ -12,8 +12,10 @@ import {
 import { createOperatorIdentity } from "../src/relay/operator-identity.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
+  createProjectPipeline,
   createRelayHandler,
   defaultRecordSession,
+  fetchPreviousNoteAuthor,
   hasKitOrStatusLabelChange,
   makeTrigger,
   mapWebhookToTriggerVars,
@@ -3526,5 +3528,105 @@ describe("defaultRecordSession", () => {
   it("does not read or write without a token", async () => {
     const calls = await capture({});
     expect(calls).toEqual([]);
+  });
+});
+
+/**
+ * The relay's GitLab reads and writes go through `gitlabHeaders`, and the point
+ * of one home is one wire format: a hand-rolled map that drifts shows up here as
+ * a literal mismatch rather than in a call that 401s in production.
+ */
+describe("GitLab request headers", () => {
+  async function captured<T>(
+    run: () => Promise<T>,
+    body: unknown = [],
+  ): Promise<{ url: string; init: RequestInit; result: T }> {
+    let call: { url: string; init: RequestInit } | undefined;
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      call = { url: String(url), init: init ?? {} };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const result = await run();
+      if (call === undefined) throw new Error("no request was sent");
+      return { ...call, result };
+    } finally {
+      globalThis.fetch = original;
+    }
+  }
+
+  it("createProjectPipeline posts the shared header set and a variables body", async () => {
+    const { url, init } = await captured(() =>
+      createProjectPipeline({
+        gitlabUrl: "https://gitlab.example",
+        projectId: "102",
+        token: "relay-pat",
+        ref: "main",
+        variables: { KIT_RUN_MAINTENANCE: "1" },
+      })
+    );
+    expect(url).toBe("https://gitlab.example/api/v4/projects/102/pipeline");
+    expect(init.method).toBe("POST");
+    // `Accept` rides along now that the header map is the shared one; GitLab
+    // ignores it on a POST. The credential and the JSON content type do not move.
+    expect(init.headers).toEqual({
+      Accept: "application/json",
+      "PRIVATE-TOKEN": "relay-pat",
+      "Content-Type": "application/json",
+    });
+    expect(JSON.parse(String(init.body))).toEqual({
+      ref: "main",
+      variables: [{ key: "KIT_RUN_MAINTENANCE", value: "1" }],
+    });
+  });
+
+  it("fetchPreviousNoteAuthor reads notes with the shared header set", async () => {
+    const { url, init, result } = await captured(
+      () =>
+        fetchPreviousNoteAuthor({
+          gitlabUrl: "https://gitlab.example",
+          projectId: "102",
+          token: "relay-pat",
+          mrIid: 229,
+        }),
+      [
+        { id: 9, system: true, author: { username: "group_bot" } },
+        { id: 8, author: { username: "kit-janitor" } },
+      ],
+    );
+    expect(url).toBe(
+      "https://gitlab.example/api/v4/projects/102/merge_requests/229/notes?sort=desc&per_page=50",
+    );
+    expect(init.headers).toEqual({
+      Accept: "application/json",
+      "PRIVATE-TOKEN": "relay-pat",
+    });
+    expect(result).toBe("kit-janitor");
+  });
+
+  it("fetchPreviousNoteAuthor sends nothing without a token", async () => {
+    let sent = false;
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      sent = true;
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+    try {
+      await expect(
+        fetchPreviousNoteAuthor({
+          gitlabUrl: "https://gitlab.example",
+          projectId: "102",
+          token: "",
+          mrIid: 229,
+        }),
+      ).resolves.toBeNull();
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(sent).toBe(false);
   });
 });
