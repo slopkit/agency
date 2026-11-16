@@ -249,7 +249,7 @@ const SUBPROCESS_TIMEOUT_MS = 30_000;
 describe("publish-agents against a stub rig", () => {
   // Copying the real agents/ tree and spawning the script through bash is
   // seconds of work on an idle box and more than the 5s default on a loaded
-  // shared runner, so these two get their own budget.
+  // shared runner, so every test here that spawns it takes this budget.
   it("publishes both tags of every agents/ directory and reads them back", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
     const { calls, stdout, status } = runPublishScript();
     const published = calls.filter((c) => c.startsWith("publish "));
@@ -292,7 +292,7 @@ describe("publish-agents against a stub rig", () => {
     expect(status).toBe(0);
   });
 
-  it("prints the disk free before and after the publishes", () => {
+  it("prints the disk free before and after the publishes", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
     const { stdout } = runPublishScript();
     expect(stdout).toMatch(/^disk free before publish: \S+$/m);
     expect(stdout).toMatch(/^disk free after publish: \S+$/m);
