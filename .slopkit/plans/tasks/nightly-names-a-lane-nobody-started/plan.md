@@ -5,6 +5,7 @@ kind: task
 spec: steward-the-lane-that-never-started
 source_mr_iid: 232
 split_from_mr_iid: 232
+mr_iid: 234
 ---
 # A work merge request whose status role never ran is named the next night, and a refused split says so where it happened
 
