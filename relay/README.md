@@ -178,13 +178,26 @@ suppress every later one, since `reason` is a small fixed set.
 
 Which wakes expect a reply (`shouldNotifyMissingReply`, `src/relay/wake-delivery.ts`):
 
-| Wake | `wakeExpectsReply` | Failure note |
-|------|--------------------|--------------|
+| Wake | `wakeExpectsReply` | Refused-wake note |
+|------|--------------------|-------------------|
 | Human note, `status::*` transition, MR opened (`mode=agent`) | true | yes |
-| `kit::spec` / `kit::epic` merge (`mode=split` / `epic-split`) | false | no, the MR is already merged and this wake opens other MRs |
-| Documenter run (`mode=document`) | false | no, it replies on the MR the merge came from, not the merged one |
+| `kit::spec` / `kit::epic` merge (`mode=split` / `epic-split`) | false | yes, on the MR the merge came from: a refused split leaves no plan behind, and the merged MR is where a reader looks |
+| Documenter run (`mode=document`) | false | no, a branch push has no source MR to write to |
 | MR close / `kit::docs` merge (wipe) | false | no, a wipe never prompts |
 | Steward / operator mention | false | no, those are conversation-scoped |
+
+Owning a reply and owning a note are two facts, so they are two predicates. The
+table's last column is `notesRefusedDispatch`: every reply-expecting wake, plus
+the merge-time fan-out once it has an MR to write to. Silent wakes keep the
+stricter `shouldNotifyMissingReply`, so a split that was **delivered** and then
+stayed quiet still writes nothing — only a split that reached no run does.
+
+The note body is built by `dispatchFailureNote(role, detail)` and its detail
+passes `redactToken` like the ❌ marker does, because the sentence now lands on
+two more wake kinds and a trigger error must not carry a credential onto an MR.
+The nightly `stalled-merges` report reads the same sentence back through
+`isDispatchFailureNote` (head and role, not the runtime's detail) and refuses to
+count it as work by the role it names.
 
 #### The silent-wake detector
 

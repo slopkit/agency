@@ -11,7 +11,7 @@ The first section is the exception in kind: it is not a scheduled job but the de
 
 | Check | Runs when | Where | What it notices |
 | --- | --- | --- | --- |
-| `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left |
+| `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left, and work MRs whose status role never ran |
 | `cleanup-projects` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | leftover `dev-agency/test-*` projects |
 | `steward-review` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the steward's own review of this repo |
 | `janitor-review` | daily janitor schedule | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's refactoring backlog, one direct MR and/or one planned spec |
@@ -97,23 +97,39 @@ if it reports a missing page, check `steward-review`'s attempt count before beli
 ## Stalled merges
 
 `stalled-merges` runs `node --experimental-strip-types scripts/report-stalled-merges.ts
---min-age-hours 24`. It reads the project's open merge requests and looks for one thing: a work MR
-(`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `kit::protector`, `kit::refactor`) sitting at `status::approved`
-or `status::deploy-approved` where the merge cannot proceed.
+--min-age-hours 24 --lane-min-age-hours 12`. It reads the project's open merge requests and asks two
+questions about work MRs (`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `kit::protector`,
+`kit::refactor`):
 
-**It does not go red.** A red nightly job is a job people mute. The findings go into one GitLab issue
+1. **Is the merge stranded?** The MR sits at `status::approved` or `status::deploy-approved` where
+   the merge cannot proceed. A day's grace (`--min-age-hours`).
+2. **Did the role the status label names ever run?** `!229` was ready for review for 18 h while
+   every attempt to wake the developer answered 503: the relay noted the refusal, nobody was asked,
+   and the console called it "reviewing". Twelve hours' grace (`--lane-min-age-hours`), kept as its
+   own flag so neither horizon decides the other's answers.
+
+The role is the one the relay's own label rule picks, not whoever commented, and "ran" means a note
+from that role's `kit-*` identity after the status label's newest `add` — not a system note, not the
+start note a run posts before its first read, and not the relay's `Dispatch to <role> failed: …`
+sentence, which can be authored as the very role it reports. `kit::spec` at `status::ready` names no
+role, and `human::question` or `status::blocked` say a person is holding it: neither is a finding.
+A candidate whose label history or notes could not be read is counted `lane-unjudged` rather than
+guessed at.
+
+**It does not go red.** A red nightly job is a job people mute. Both questions share one GitLab issue
 labelled `kit::stalled-merges`, maintained by the runs that follow:
 
 | Last state | This run | Result |
 | --- | --- | --- |
-| no issue | nothing stalled | nothing |
-| no issue | stalls found | issue created, project members mentioned once |
-| issue open | same stalls | no comment |
-| issue open | stalls changed | one comment, description rewritten |
-| issue open | nothing stalled | issue closed |
+| no issue | nothing to report | nothing |
+| no issue | a stall or a lane | issue created, project members mentioned once |
+| issue open | the same findings | no comment |
+| issue open | a finding changed | one comment, description rewritten |
+| issue open | nothing to report, both reads complete | issue closed |
+| issue open | a lane candidate could not be judged | kept open, no comment |
 
 The job exits non-zero only when the report itself could not run — a missing token, a missing project,
-a bad `--min-age-hours`. A finding is not a failure; a broken check is.
+a bad `--min-age-hours` or `--lane-min-age-hours`. A finding is not a failure; a broken check is.
 
 ### Merged MRs that kept a status label
 

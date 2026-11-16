@@ -20,12 +20,15 @@ import {
   castWakeMarker,
   failureMarkerPlan,
   redactToken,
+  relayRoleToken,
   wakeMarkerLine,
   type WakeMarkerOutcome,
   type WakeMarkerPlan,
 } from "../src/relay/wake-markers.ts";
 import {
+  dispatchFailureNote,
   isConversationRole,
+  notesRefusedDispatch,
   shouldNotifyMissingReply,
   wakeMarker,
 } from "../src/relay/wake-delivery.ts";
@@ -807,8 +810,16 @@ function scheduleSilenceCheck(
 /**
  * Note on the MR when a dispatch cannot be delivered. Best-effort: a note
  * failure must not replace the real error. At most once per **wake** (see
- * `failureNoteKey`), and never for a wake that owes the MR nothing (split /
- * epic-split / document / wipe).
+ * `failureNoteKey`), and never for a wake that owes the MR nothing at all
+ * (document / wipe / the mentions) — `notesRefusedDispatch` decides, and it
+ * admits the split fan-out, whose refusal is a fact about the merged MR even
+ * though the wake itself replies elsewhere.
+ *
+ * The sentence is built by `dispatchFailureNote` so the nightly report can
+ * recognise it, and the detail passes the same token redaction the ❌ marker
+ * applies: this path now writes runtime text on two more wake kinds, and a
+ * trigger error must not carry a credential onto an MR. Recognition is by the
+ * sentence's head, so redaction cannot break the report's read.
  *
  * `undelivered` asks for ❌ beside the note, and only the call sites where the
  * wake reached no run may pass it: a dispatch that threw, a create that never
@@ -824,7 +835,17 @@ async function notifyDispatchFailure(
   opts?: { undelivered?: boolean },
 ): Promise<void> {
   const notify = deps.notifyFailure;
-  if (!shouldNotifyMissingReply(work)) return;
+  if (!notesRefusedDispatch(work)) {
+    relayLog(
+      `dispatch failure note skipped role=${work.role} mode=${work.mode ?? "agent"} ` +
+        `mr=!${work.mrIid} reason=${
+          work.mrIid > 0
+            ? "this wake owes the MR no note"
+            : "no source MR to write to"
+        }`,
+    );
+    return;
+  }
   const key = failureNoteKey(work, dispatchedAt);
   if (notedFailureKeys.has(key)) {
     relayLog(`dispatch failure note skipped (already sent) key=${key}`);
@@ -843,7 +864,10 @@ async function notifyDispatchFailure(
       projectId: work.projectId,
       mrIid: work.mrIid,
       role: work.role,
-      message: `Dispatch to ${work.role} failed: ${detail}`,
+      message: dispatchFailureNote(
+        work.role,
+        redactToken(detail, relayRoleToken(work.role)),
+      ),
     });
   } catch (error) {
     const message = errorMessage(error);

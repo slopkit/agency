@@ -3,11 +3,13 @@ import type { StalledMerge } from "./approved-merge-latency.ts";
 import {
   isMentionable,
   issueAlreadyRecords,
+  lanesMarker,
   recordedScan,
   syncStallIssue,
   stallDigest,
   type StallIssueApi,
 } from "./stall-issue.ts";
+import type { UnstartedLane } from "./unstarted-lanes.ts";
 
 function stall(iid: number, overrides: Partial<StalledMerge> = {}): StalledMerge {
   return {
@@ -35,20 +37,34 @@ const OPTS = {
   mergedSince: 0,
   closedSince: 0,
   mergedWithStatus: [] as readonly number[],
+  lanes: [] as UnstartedLane[],
+  laneUnjudged: 0,
 };
 
 /** A description recording a scan of `n` MRs at a fixed time. */
 function recorded(n: number): string {
-  return `<!-- stalls: -->\n<!-- merged-with-status: -->\n` +
+  return `<!-- stalls: -->\n<!-- lanes: -->\n<!-- merged-with-status: -->\n` +
     `<!-- scanned:${n} at:2026-10-29T02:03:39Z -->\nold body`;
 }
 
-/** A description that records exactly these stalls and merged records. */
+function lane(iid: number, overrides: Partial<UnstartedLane> = {}): UnstartedLane {
+  return {
+    iid,
+    statusLabel: "status::ready-for-review",
+    role: "reviewer",
+    ageHours: 18,
+    ...overrides,
+  };
+}
+
+/** A description that records exactly these stalls, merged records and lanes. */
 function described(
   stalled: StalledMerge[],
   mergedWithStatus: readonly number[] = [],
+  lanes: UnstartedLane[] = [],
 ): string {
   return `<!-- stalls:${stallDigest(stalled).key} -->\n` +
+    `${lanesMarker(lanes)}\n` +
     `<!-- merged-with-status:${mergedWithStatus.join(",")} -->\nold body`;
 }
 
@@ -125,6 +141,20 @@ describe("issueAlreadyRecords", () => {
     const key = stallDigest([stall(59)]).key;
     expect(issueAlreadyRecords(`<!-- stalls:${key} -->`, "other")).toBe(false);
     expect(issueAlreadyRecords(null, key)).toBe(false);
+  });
+
+  it("is false when the lane list differs, same stalls and merged list or not", () => {
+    const key = stallDigest([stall(59)]).key;
+    const body = described([stall(59)], [], [lane(229)]);
+    expect(issueAlreadyRecords(body, key, [], [lane(229)])).toBe(true);
+    expect(issueAlreadyRecords(body, key, [], [lane(229, { ageHours: 19 })])).toBe(
+      false,
+    );
+    expect(issueAlreadyRecords(body, key, [], [])).toBe(false);
+    // A description from before the lane marker existed records no list at all.
+    expect(
+      issueAlreadyRecords(`<!-- stalls:${key} -->`, key, [], []),
+    ).toBe(false);
   });
 
   it("is false when the merged-with-status list differs, same stalls or not", () => {
@@ -515,5 +545,157 @@ describe("isMentionable", () => {
       [stall(59)],
     );
     expect(calls.created[0]?.description).not.toContain("@");
+  });
+});
+
+describe("the lane that never started", () => {
+  it("renders its own section and marker beside the stall key", async () => {
+    const { api, calls } = fakeApi();
+    await syncStallIssue(api, { ...OPTS, lanes: [lane(229)] }, [stall(59)]);
+    const body = calls.created[0]?.description ?? "";
+    expect(body).toContain("<!-- lanes:229:status::ready-for-review:reviewer:18 -->");
+    expect(body).toContain("Waiting on a role that never ran:");
+    expect(body).toContain("- !229 `status::ready-for-review` reviewer 18h");
+    // Two questions, two markers: the stall key never carries a lane.
+    expect(body).toContain(`<!-- stalls:${stallDigest([stall(59)]).key} -->`);
+    expect(body).toContain("<!-- lanes:229");
+  });
+
+  it("leaves the section out when no lane is waiting", async () => {
+    const { api, calls } = fakeApi();
+    await syncStallIssue(api, OPTS, [stall(59)]);
+    const body = calls.created[0]?.description ?? "";
+    expect(body).toContain("<!-- lanes: -->");
+    expect(body).not.toContain("Waiting on a role that never ran:");
+  });
+
+  it("opens the tracker on a lane finding with no approval finding", async () => {
+    // The other direction of the close condition: the approval question is
+    // clean and the lane question is not, so the issue must exist.
+    const { api, calls } = fakeApi();
+    const result = await syncStallIssue(api, { ...OPTS, lanes: [lane(229)] }, []);
+    expect(result).toEqual({ action: "created", issueIid: 101 });
+    expect(calls.created[0]?.title).toContain("(1)");
+    expect(calls.created[0]?.description).toContain("!229");
+  });
+
+  it("keeps the tracker open on a lane finding with no approval finding", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 42, description: recorded(38) },
+    ]);
+    const result = await syncStallIssue(api, { ...OPTS, lanes: [lane(229)] }, []);
+    expect(result.action).not.toBe("closed");
+    expect(calls.notes).toHaveLength(1);
+    expect(calls.notes[0]?.body).toContain("1 work merge request(s)");
+    expect(calls.notes[0]?.body).toContain("!229");
+  });
+
+  it("keeps the tracker open on an approval finding with no lane finding", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 42, description: recorded(38) },
+    ]);
+    const result = await syncStallIssue(api, OPTS, [stall(59)]);
+    expect(result.action).toBe("commented");
+    expect(calls.notes).toHaveLength(1);
+  });
+
+  it("closes only when both questions are clean", async () => {
+    const { api } = fakeApi([{ iid: 42, description: recorded(38) }]);
+    const result = await syncStallIssue(api, OPTS, []);
+    expect(result.action).toBe("closed");
+  });
+
+  it("does not close while a lane candidate is unjudged", async () => {
+    // A read that could not judge one merge request must not report itself as a
+    // clean night. Silent: the CI trace carries the count.
+    const { api, calls } = fakeApi([{ iid: 42, description: recorded(38) }]);
+    const result = await syncStallIssue(api, { ...OPTS, laneUnjudged: 1 }, []);
+    expect(result).toEqual({
+      action: "kept-open",
+      issueIid: 42,
+      reason: expect.stringContaining("1 lane candidate(s) unjudged"),
+    });
+    expect(calls.updates).toHaveLength(0);
+    expect(calls.notes).toHaveLength(0);
+  });
+
+  it("comments once when a lane joins the issue", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 42, description: described([stall(59)]) },
+    ]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, lanes: [lane(229)] },
+      [stall(59)],
+    );
+    expect(result.action).toBe("commented");
+    expect(calls.notes).toHaveLength(1);
+    expect(calls.updates[0]?.body.description).toContain("!229");
+  });
+
+  it("does not comment twice for the same lane", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 42, description: described([stall(59)], [], [lane(229)]) },
+    ]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, lanes: [lane(229)] },
+      [stall(59)],
+    );
+    expect(result).toEqual({ action: "unchanged", issueIid: 42 });
+    expect(calls.notes).toHaveLength(0);
+    expect(calls.updates).toHaveLength(0);
+  });
+
+  it("comments when the same lane gets older", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 42, description: described([stall(59)], [], [lane(229)]) },
+    ]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, lanes: [lane(229, { ageHours: 42 })] },
+      [stall(59)],
+    );
+    expect(result.action).toBe("commented");
+    expect(calls.notes[0]?.body).toContain("42h");
+  });
+
+  it("writes the lane marker into a description that predates it, silently", async () => {
+    // The cost of the first run after this ships: the description gains the
+    // marker and the thread is told nothing, exactly like the merged list.
+    const key = stallDigest([stall(59)]).key;
+    const legacy = `<!-- stalls:${key} -->\n<!-- merged-with-status: -->\nold body`;
+    const { api, calls } = fakeApi([{ iid: 42, description: legacy }]);
+    const result = await syncStallIssue(api, OPTS, [stall(59)]);
+    expect(result).toEqual({ action: "unchanged", issueIid: 42 });
+    expect(calls.notes).toHaveLength(0);
+    expect(calls.updates).toHaveLength(1);
+    expect(calls.updates[0]?.body.description).toContain("<!-- lanes: -->");
+  });
+
+  it("comments a lane finding into a description that predates the marker", async () => {
+    // A lane nobody has been told about is news even on the first run after
+    // the marker shipped.
+    const key = stallDigest([stall(59)]).key;
+    const legacy = `<!-- stalls:${key} -->\n<!-- merged-with-status: -->\nold body`;
+    const { api, calls } = fakeApi([{ iid: 42, description: legacy }]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, lanes: [lane(229)] },
+      [stall(59)],
+    );
+    expect(result.action).toBe("commented");
+    expect(calls.notes[0]?.body).toContain("!229");
+  });
+
+  it("keeps an already-open tracker's title", async () => {
+    // Renaming somebody's thread is not this job's business; only a new issue
+    // carries the heading that names both questions.
+    const { api, calls } = fakeApi([
+      { iid: 42, description: recorded(38) },
+    ]);
+    await syncStallIssue(api, { ...OPTS, lanes: [lane(229)] }, []);
+    expect(calls.created).toHaveLength(0);
+    expect(calls.updates.every((u) => !("title" in u.body))).toBe(true);
   });
 });

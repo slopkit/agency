@@ -455,8 +455,14 @@ pipeline-scope:
       when: always
     - when: never
 
-# Daily stalled-merge report: approved MRs (status::approved or
-# status::deploy-approved) whose merge status says no merge step will run.
+# Daily report on the work nobody is moving. Two questions, one ledger issue:
+#
+#   1. approved MRs (status::approved or status::deploy-approved) whose merge
+#      status says no merge step will run — a day's grace, `--min-age-hours`;
+#   2. open work MRs sitting on a status label whose role never ran — an MR
+#      like !229, ready for review for 18 h while every attempt to wake the
+#      developer answered 503. Twelve hours' grace, `--lane-min-age-hours`,
+#      kept separate so neither horizon decides the other's answers.
 #
 # The job is green by design. Stalls go to one GitLab issue per project instead
 # (created on the first bad run with a member mention, commented on when the set
@@ -473,7 +479,7 @@ stalled-merges:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
   script:
-    - node --experimental-strip-types scripts/report-stalled-merges.ts --min-age-hours 24
+    - node --experimental-strip-types scripts/report-stalled-merges.ts --min-age-hours 24 --lane-min-age-hours 12
   rules:
     # The maintenance gate matters: the guardian's per-project schedule would
     # otherwise run this report against the wrong project.

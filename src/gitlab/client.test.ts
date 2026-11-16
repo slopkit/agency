@@ -151,6 +151,87 @@ describe("listOpenMergeRequests", () => {
   });
 });
 
+describe("listMrNotesSince", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** One page per entry, each answered with the given notes and next page. */
+  function paged(pages: unknown[][]) {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      urls.push(String(url));
+      const page = Number(/[?&]page=(\d+)/.exec(String(url))?.[1] ?? "1");
+      return Promise.resolve(
+        new Response(JSON.stringify(pages[page - 1] ?? []), {
+          status: 200,
+          headers: page < pages.length ? { "x-next-page": String(page + 1) } : {},
+        }),
+      );
+    });
+    return urls;
+  }
+
+  const at = (iso: string, id = 1) => ({
+    id,
+    body: "note",
+    system: false,
+    created_at: iso,
+    author: { username: "kit-developer" },
+  });
+
+  it("asks newest first and stops at the first note older than the clock", async () => {
+    const urls = paged([
+      [at("2026-11-15T09:00:00.000Z", 3), at("2026-11-15T08:00:00.000Z", 2)],
+      // Older than the clock: everything after it is older still, so the walk
+      // ends here rather than reading the third page.
+      [at("2026-11-15T07:00:00.000Z", 1)],
+      [at("2026-11-14T00:00:00.000Z", 0)],
+    ]);
+    const notes = await createGitLabClient(CONFIG).listMrNotesSince(
+      229,
+      "2026-11-15T07:21:12.000Z",
+    );
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain("sort=desc&order_by=created_at");
+    expect(urls[1]).toContain("page=2");
+    expect(notes.map((n) => n.id)).toEqual([3, 2]);
+  });
+
+  it("walks every page when the whole thread is newer than the clock", async () => {
+    const urls = paged([
+      [at("2026-11-15T09:00:00.000Z", 3)],
+      [at("2026-11-15T08:00:00.000Z", 2)],
+      [at("2026-11-15T07:30:00.000Z", 1)],
+    ]);
+    const notes = await createGitLabClient(CONFIG).listMrNotesSince(
+      229,
+      "2026-11-15T07:21:12.000Z",
+    );
+    expect(urls).toHaveLength(3);
+    expect(notes.map((n) => n.id)).toEqual([3, 2, 1]);
+  });
+
+  it("keeps a note written in the same second as the clock", async () => {
+    paged([[at("2026-11-15T07:21:12.000Z", 1)]]);
+    const notes = await createGitLabClient(CONFIG).listMrNotesSince(
+      229,
+      "2026-11-15T07:21:12.000Z",
+    );
+    expect(notes).toHaveLength(1);
+  });
+
+  it("surfaces a refused read instead of reporting an empty thread", async () => {
+    // An empty answer means "no such note", so a failed read must not look
+    // like one: the caller counts it as unjudged.
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("nope", { status: 403 })));
+    await expect(
+      createGitLabClient(CONFIG).listMrNotesSince(229, "2026-11-15T07:21:12.000Z"),
+    ).rejects.toThrow(/list notes on !229: 403/);
+  });
+});
+
 describe("listMergeRequestsByLabels", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

@@ -63,6 +63,72 @@ export function shouldNotifyMissingReply(work: {
   return wakeOrigin(work) === "agent" && wakeExpectsReply(work);
 }
 
+/** The scaffolder's merge-time fan-out: it reports on the MRs it opens, not this one. */
+const FAN_OUT_MODES = new Set(["split", "epic-split"]);
+
+/**
+ * The MR-facing sentence for a wake that reached no run: one builder, so the
+ * nightly report can recognise it instead of guessing.
+ *
+ * Recognition matches a prefix of this text (see `isDispatchFailureNote`),
+ * because everything after the colon is runtime text.
+ */
+export function dispatchFailureNote(role: string, detail: string): string {
+  return `Dispatch to ${role} failed: ${detail}`;
+}
+
+/**
+ * The fixed head of `dispatchFailureNote`, with the role matched as a token.
+ *
+ * A role is letters and hyphens (`developer`, `janitor`); the detail that
+ * follows the colon is the runtime's own words and may be redacted, truncated
+ * or empty, so only the head and the role that names the wake are matched.
+ */
+const DISPATCH_FAILURE_HEAD = /^Dispatch to [a-z][a-z-]* failed: /;
+
+/**
+ * Whether a note body is the relay's dispatch-failure sentence rather than work
+ * somebody did.
+ *
+ * The author of that note is not evidence: the poster falls back to the
+ * documenter token and then the bot token when a role's PAT is absent, so the
+ * same sentence can be authored as the very role whose wake it reports. A
+ * reader asking "did this role run?" has to exclude the sentence by body, and
+ * `role` narrows it to the wake that names that role when a caller wants that.
+ */
+export function isDispatchFailureNote(
+  body: string | null | undefined,
+  role?: string,
+): boolean {
+  const text = (body ?? "").trimStart();
+  if (!DISPATCH_FAILURE_HEAD.test(text)) return false;
+  if (role === undefined) return true;
+  return text.startsWith(dispatchFailureNote(role, ""));
+}
+
+/**
+ * Whether a dispatch that **reached no run** is worth a note on the MR.
+ *
+ * Delivery and "owes a reply" are two facts. A split / epic-split owes the
+ * merged MR no answer — its consumers are the MRs it opens — but a split the
+ * runtime refused leaves nothing behind at all, so the refusal belongs on the
+ * MR the merge came from. Only the refused path asks this: the silent-wake
+ * detector keeps using `shouldNotifyMissingReply`, so a split that was
+ * delivered and then stayed quiet still writes nothing.
+ *
+ * A fan-out wake with no source MR has nowhere to write, so it is not a note.
+ */
+export function notesRefusedDispatch(work: {
+  role: string;
+  mode?: string;
+  mrIid?: number;
+}): boolean {
+  if (work.mode !== undefined && FAN_OUT_MODES.has(work.mode)) {
+    return (work.mrIid ?? 0) > 0;
+  }
+  return shouldNotifyMissingReply(work);
+}
+
 /** The two marker fields as they appear on a delivered trigger payload. */
 export function wakeMarker(work: {
   role: string;
