@@ -246,11 +246,13 @@ function runPublishScript(env: Record<string, string> = {}): ScriptRun {
 /** Budget for a test that spawns the publish script through bash. */
 const SUBPROCESS_TIMEOUT_MS = 30_000;
 
-describe("publish-agents against a stub rig", () => {
-  // Copying the real agents/ tree and spawning the script through bash is
-  // seconds of work on an idle box and more than the 5s default on a loaded
-  // shared runner, so every test here that spawns it takes this budget.
-  it("publishes both tags of every agents/ directory and reads them back", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+// Copying the real agents/ tree and spawning the script through bash is
+// seconds of work on an idle box and more than the 5s default on a loaded
+// shared runner. The budget sits on the block, not on each test: per-test
+// opt-in is how the disk-free test below was written without one and timed out
+// at 5s while its two siblings, which had one, passed.
+describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  it("publishes both tags of every agents/ directory and reads them back", () => {
     const { calls, stdout, status } = runPublishScript();
     const published = calls.filter((c) => c.startsWith("publish "));
     const expected = ROLE_DIRS.flatMap((role) => [
@@ -274,7 +276,7 @@ describe("publish-agents against a stub rig", () => {
     );
   });
 
-  it("names the browser layer and the role when a publish wrote it again", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  it("names the browser layer and the role when a publish wrote it again", () => {
     // What a changed `chromium` layer looks like: the CLI prints the evaluating
     // line and never the unchanged one.
     const { stdout, status } = runPublishScript({ LAYER_CHROMIUM: "evaluating" });
@@ -292,7 +294,7 @@ describe("publish-agents against a stub rig", () => {
     expect(status).toBe(0);
   });
 
-  it("prints the disk free before and after the publishes", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  it("prints the disk free before and after the publishes", () => {
     const { stdout } = runPublishScript();
     expect(stdout).toMatch(/^disk free before publish: \S+$/m);
     expect(stdout).toMatch(/^disk free after publish: \S+$/m);
