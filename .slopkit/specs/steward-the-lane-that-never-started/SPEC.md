@@ -144,7 +144,9 @@ place, from the moment it is lost rather than from the next nightly check.
   plan owns the retry, the durable intent and the dashboard row for a lost split, and it lists the
   refusal note as a step of its own first task. This spec delivers only the note at the moment of
   refusal. Whichever lands second reuses the seam: the epic's note step becomes the abandonment note
-  after its retries, not a second sentence for a refusal this already reports.
+  after its retries, not a second sentence for a refusal this already reports. The project owner
+  confirmed on this merge request (2026-11-16) that the note is delivered here rather than waiting for
+  that epic, so both halves of this spec ship together.
 
 ## Testing Decisions
 
