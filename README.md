@@ -88,11 +88,14 @@ its row in `src/tools/acl.ts`. See [The operator session](#the-operator-session)
 [Session control](#session-control-transcripts-and-stop) for the transcripts and stop tools, and
 [Operator dispatch](#operator-dispatch) for starting an agent from the operator.
 
-Approved work merge requests whose merge cannot run are named by the daily `stalled-merges` job,
-which files one issue labelled `kit::stalled-merges` per project; it names merged MRs that kept a
-`status::*` label in the same issue and trace, and it counts closed MRs beside merged ones so a
-backlog that people cleared closes the tracker instead of holding it open. See
-`docs/maintenance-checks.md`.
+The daily `stalled-merges` job asks two questions and files their answers in one issue labelled
+`kit::stalled-merges` per project: which approved work merge requests have no merge step left, and
+which open work merge requests sit on a status label whose role never ran (`!229` was ready for
+review for 18 h while every attempt to wake the developer answered 503). The second names the merge
+request, its status label, the role that owes the move and how many hours it has owed it. It also
+names merged MRs that kept a `status::*` label in the same issue and trace, and it counts closed MRs
+beside merged ones so a backlog that people cleared closes the tracker instead of holding it open.
+See `docs/maintenance-checks.md`.
 
 Plans and merge-request descriptions follow one contract from `slopkit/skills`: `write-tech-spec`,
 `write-tech-epic-plan`, `write-tech-task-plan`, and `write-tech-pr-description`. `layers/writing`

@@ -8,11 +8,17 @@
  * log. The issue closes itself when a run comes back clean, so the next
  * failure starts a fresh one instead of appending to a thread about old work.
  *
- * Split in two on purpose: `stallDigest` is the comparison key (pure, no I/O),
- * and `syncStallIssue` is the thin GitLab sequence around it.
+ * It answers two questions, and one ledger carries both because a project wants
+ * one tracker: approved merge requests nobody merges, and work merge requests
+ * whose status label names a role that never ran. Each has its own marker and
+ * its own section, so a change in one is not read as a change in the other.
+ *
+ * Split in two on purpose: the digests are the comparison keys (pure, no I/O),
+ * and `syncStallIssue` is the thin GitLab sequence around them.
  */
 import { isKitAgentUsername } from "../agents/identities.ts";
 import type { StalledMerge } from "./approved-merge-latency.ts";
+import type { UnstartedLane } from "./unstarted-lanes.ts";
 
 /** Only what the sink needs, so a unit test can drive it without a client. */
 export type StallIssueApi = {
@@ -85,6 +91,27 @@ export type StallIssueOpts = {
    */
   closedSince: number;
   /**
+   * Work merge requests whose status role never ran this run.
+   *
+   * The report's second question. It rides this issue because one project wants
+   * one tracker and one comment per change; it keeps its own marker, so a night
+   * where only this moved is still news but not the same news as a stall.
+   *
+   * Required, not optional, for the same reason as `read`: a caller that forgot
+   * it would print a clean lane section it never checked, and the close path
+   * would shut a tracker on an answer nobody looked for.
+   */
+  lanes: readonly UnstartedLane[];
+  /**
+   * Lane candidates whose label-event or note read failed, or whose status has
+   * no recorded `add`.
+   *
+   * A partial pass is not a clean night: these are merge requests the report
+   * could not judge, so an open tracker stays open rather than closing on a
+   * question it did not finish asking.
+   */
+  laneUnjudged: number;
+  /**
    * MRs already merged that still carry a `status::*` label.
    *
    * Hygiene, not a stall: the work landed and nothing waits on it, but the
@@ -151,24 +178,58 @@ export function mergedWithStatusMarker(iids: readonly number[]): string {
 }
 
 /**
- * True when the issue already describes exactly these stalls and, when asked,
- * exactly these merged records.
+ * The lines a human reads for the second question, and its comparison key.
  *
- * A description written before the merged marker existed has none, so it does
- * not record an empty list either: the next run writes one and says nothing,
- * which is the cost of the first run after this ships.
+ * Its own digest rather than a line inside the stall key, for the same reason
+ * the merged list has one: the stalls open and close the issue and the lanes
+ * are a separate fact, so folding them together would make a change in either
+ * read as a change in both.
+ */
+export function laneDigest(lanes: readonly UnstartedLane[]): {
+  lines: string[];
+  key: string;
+} {
+  const lines = lanes.map((lane) =>
+    `!${lane.iid} \`${lane.statusLabel}\` ${lane.role} ${lane.ageHours}h`
+  );
+  const key = lanes
+    .map((l) => `${l.iid}:${l.statusLabel}:${l.role}:${l.ageHours}`)
+    .join(" | ");
+  return { lines, key };
+}
+
+/** The prefix every description carrying a lane list starts its marker with. */
+const LANES_MARKER_PREFIX = "<!-- lanes:";
+
+/** The HTML marker a description carries for the lane list, terminator included. */
+export function lanesMarker(lanes: readonly UnstartedLane[]): string {
+  return `${LANES_MARKER_PREFIX}${laneDigest(lanes).key} -->`;
+}
+
+/**
+ * True when the issue already describes exactly these stalls and, when asked,
+ * exactly these merged records and this lane list.
+ *
+ * A description written before the merged or lane marker existed has none, so
+ * it does not record an empty list either: the next run writes one and says
+ * nothing, which is the cost of the first run after each ships.
  */
 export function issueAlreadyRecords(
   description: string | null | undefined,
   key: string,
   mergedWithStatus?: readonly number[],
+  lanes?: readonly UnstartedLane[],
 ): boolean {
   if (!description) return false;
   if (!description.includes(`<!-- stalls:${key} -->`)) return false;
-  // Omitted means "do not compare the merged list". The sink asks that to tell
-  // a comment-worthy stall change from a description-only hygiene update.
+  // Omitted means "do not compare". The sink asks that to tell a
+  // comment-worthy change from a description-only update.
   if (mergedWithStatus === undefined) return true;
-  return description.includes(mergedWithStatusMarker(mergedWithStatus));
+  if (!description.includes(mergedWithStatusMarker(mergedWithStatus))) {
+    return false;
+  }
+  if (lanes === undefined) return true;
+  return description.includes(lanesMarker(lanes));
 }
 
 /**
@@ -221,14 +282,25 @@ function bodyFor(
   digest: ReturnType<typeof stallDigest>,
 ): string {
   const mergedLines = opts.mergedWithStatus.map((iid) => `- !${iid}`);
+  const lanes = laneDigest(opts.lanes);
   return [
     `<!-- stalls:${digest.key} -->`,
+    lanesMarker(opts.lanes),
     mergedWithStatusMarker(opts.mergedWithStatus),
     `<!-- read:${opts.read} pages:${opts.pages} merged:${opts.mergedSince} closed:${opts.closedSince} -->`,
     `<!-- scanned:${opts.scanned} at:${opts.now} -->`,
-    `Approved merge requests on \`${opts.projectPath}\` with no merge step.`,
+    `Merge requests on \`${opts.projectPath}\` that nobody is moving: approved with`,
+    "no merge step, or sitting on a status whose role never ran.",
     "",
     ...digest.lines.map((line) => `- ${line}`),
+    ...(lanes.lines.length > 0
+      ? [
+        "",
+        "Waiting on a role that never ran:",
+        "",
+        ...lanes.lines.map((line) => `- ${line}`),
+      ]
+      : []),
     ...(mergedLines.length > 0
       ? [
         "",
@@ -239,7 +311,8 @@ function bodyFor(
       : []),
     "",
     `Since the last scan: ${opts.mergedSince} merged, ${opts.closedSince} closed.`,
-    "Read: approval label, `detailedMergeStatus`, conflicts, and the latest pipeline.",
+    "Read: approval label, `detailedMergeStatus`, conflicts, the latest pipeline,",
+    "and every open work merge request's status label, label events and notes.",
     "This issue is maintained by the scheduled `stalled-merges` job: it gains a",
     "comment when something changes, and closes when a run finds nothing.",
     mentionLine(opts.mentions),
@@ -256,24 +329,30 @@ export type StallIssueResult = {
 /**
  * Keep the project's stall issue in step with this run.
  *
- * - nothing stalled, issue open, this scan covered the last recorded one →
- *   close it (nothing to report is the goal).
- * - nothing stalled, issue open, this scan read less than the last one did →
- *   keep it open and say why: a read that could not look must not report itself
- *   as a read that found nothing.
- * - nothing stalled, no issue → do nothing.
- * - stalled, no issue → create it and mention the members once.
- * - stalled, issue describes the same thing → no comment. A nightly "still
- *   broken" ping trains people to filter the issue out; a comment means
- *   something changed.
- * - stalled, changed → comment, and rewrite the description so the next run
- *   compares against the current state.
- * - stalled, same stalls, merged-with-status moved → rewrite the description,
- *   comment nothing. Hygiene is not news for the thread.
+ * Clean means both questions came back empty. With either having findings the
+ * tracker opens or stays open; with neither, and no lane candidate left
+ * unjudged, it closes.
  *
- * The merged-with-status list stays out of `stallDigest`'s key on purpose: a
- * stale record is hygiene, and keeping the tracker open for it would outlive
- * the stalls the issue exists for.
+ * - nothing stalled and no lane finding, issue open, this scan covered the last
+ *   recorded one → close it (nothing to report is the goal).
+ * - the same, but a lane candidate could not be read → keep it open and say
+ *   why: a partial pass must not report itself as a clean night.
+ * - nothing to report, issue open, this scan read less than the last one did →
+ *   keep it open and say why, for the same reason.
+ * - nothing to report, no issue → do nothing.
+ * - anything to report, no issue → create it and mention the members once.
+ * - the issue describes the same thing → no comment. A nightly "still broken"
+ *   ping trains people to filter the issue out; a comment means something
+ *   changed.
+ * - stalls or lanes changed → comment, and rewrite the description so the next
+ *   run compares against the current state.
+ * - only the merged-with-status list moved, or the description predates a
+ *   marker → rewrite the description, comment nothing. Hygiene is not news for
+ *   the thread, and neither is a marker this run just introduced.
+ *
+ * The merged-with-status list and the lane list stay out of `stallDigest`'s key
+ * on purpose: they are separate facts, and their markers are compared
+ * separately so a change in one cannot be read as a change in the other.
  */
 export async function syncStallIssue(
   api: StallIssueApi,
@@ -282,9 +361,21 @@ export async function syncStallIssue(
 ): Promise<StallIssueResult> {
   const open = await api.listOpenIssues();
   const existing = open[0];
+  const nothingToReport = stalled.length === 0 && opts.lanes.length === 0;
 
-  if (stalled.length === 0) {
+  if (nothingToReport) {
     if (!existing) return { action: "none" };
+    if (opts.laneUnjudged > 0) {
+      // A merge request the report could not judge is not a merge request it
+      // found nothing on. Silent: the CI trace carries the count, and a nightly
+      // comment on an unchanged tracker is the noise this issue replaces.
+      return {
+        action: "kept-open",
+        issueIid: existing.iid,
+        reason:
+          `kept open: ${opts.laneUnjudged} lane candidate(s) unjudged; a partial pass is not a clean night`,
+      };
+    }
     const last = recordedScan(existing.description);
     if (last === null) {
       // A first run closes nothing: there is no earlier read to say this one
@@ -326,23 +417,38 @@ export async function syncStallIssue(
   }
 
   const digest = stallDigest(stalled);
+  const lanes = laneDigest(opts.lanes);
   if (!existing) {
     const created = await api.createIssue({
-      title: `Approved merge requests with no merge step (${stalled.length})`,
+      title:
+        `Merge requests nobody is moving (${stalled.length + opts.lanes.length})`,
       description: bodyFor(opts, digest),
       labels: [...opts.labels],
     });
     return { action: "created", issueIid: created.iid };
   }
 
-  if (issueAlreadyRecords(existing.description, digest.key, opts.mergedWithStatus)) {
+  const description = existing.description ?? "";
+  const stallsRecorded = issueAlreadyRecords(description, digest.key);
+  const lanesRecorded = description.includes(lanesMarker(opts.lanes));
+  if (
+    stallsRecorded &&
+    lanesRecorded &&
+    description.includes(mergedWithStatusMarker(opts.mergedWithStatus))
+  ) {
     return { action: "unchanged", issueIid: existing.iid };
   }
 
-  // The comment is news about the *stalls*, so a moved merged list alone does
-  // not post one: the description follows it and the next run compares against
-  // the new list. Zero-stall nights therefore stay trace-only, as before.
-  if (issueAlreadyRecords(existing.description, digest.key)) {
+  // The comment is news about the two findings. A moved merged list alone is
+  // hygiene: the description follows it and the next run compares against the
+  // new state. A description written before the lane marker existed records no
+  // lane state either, so the first run after this ships writes the marker
+  // quietly — unless it found a lane, which nobody has been told about and so
+  // is news like any other.
+  const laneMarkerWritten = description.includes(LANES_MARKER_PREFIX);
+  const lanesAreNews = !lanesRecorded &&
+    (laneMarkerWritten || opts.lanes.length > 0);
+  if (stallsRecorded && !lanesAreNews) {
     await api.updateIssue(existing.iid, { description: bodyFor(opts, digest) });
     return { action: "unchanged", issueIid: existing.iid };
   }
@@ -350,9 +456,12 @@ export async function syncStallIssue(
   await api.createIssueNote(
     existing.iid,
     [
-      `Run at ${opts.now} — ${stalled.length} approved merge request(s) with no merge step (read=${opts.read} pages=${opts.pages}):`,
+      `Run at ${opts.now} — ${stalled.length} approved merge request(s) with no merge step; ` +
+      `${opts.lanes.length} work merge request(s) with a status role that never ran ` +
+      `(read=${opts.read} pages=${opts.pages}):`,
       "",
       ...digest.lines.map((line) => `- ${line}`),
+      ...lanes.lines.map((line) => `- ${line}`),
     ].join("\n"),
   );
   // The description is the comparison key, so it moves with the comment.

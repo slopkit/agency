@@ -1,9 +1,18 @@
 #!/usr/bin/env node
 /**
- * Report merge requests that are approved and still nobody merges.
+ * Report the merge requests nobody is moving.
  *
  *   node --experimental-strip-types scripts/report-stalled-merges.ts \
- *     [--min-age-hours 24] [--project slopkit/agency] [--no-issue]
+ *     [--min-age-hours 24] [--lane-min-age-hours 12] \
+ *     [--project slopkit/agency] [--no-issue]
+ *
+ * Two questions, one ledger. The first is the stranded-merge lane: approved,
+ * and no step left that would merge it. The second is the lane that never
+ * started: an open work merge request sitting on a status label whose role was
+ * never asked to run (`!229`, ready for review for 18 h while every attempt to
+ * wake the developer answered 503). Its horizon is its own flag because the two
+ * questions age differently: a day is right for an approved merge and too slow
+ * for a lane that never began.
  *
  * The report is not the failure signal any more: the scheduled job stays green
  * and the stalls become a GitLab issue instead. One open issue per project,
@@ -45,6 +54,14 @@ import {
   syncStallIssue,
   type StallIssueApi,
 } from "../src/integration/stall-issue.ts";
+import {
+  isLaneCandidate,
+  reportUnstartedLanes,
+  statusClock,
+  unstartedLanes,
+  type LaneCandidate,
+  type LaneLabelEvent,
+} from "../src/integration/unstarted-lanes.ts";
 import { isStatusLabel } from "../src/gitlab/labels.ts";
 
 export type RunOptions = {
@@ -84,6 +101,62 @@ async function approvedAt(
     log(`!${mr.iid}: label events unreadable (${message.slice(0, 160)})`);
     return null;
   }
+}
+
+/** The default horizon for the lane question, in hours. */
+const LANE_MIN_AGE_HOURS = 12;
+
+/**
+ * The newest `add` of a status label the MR still carries, or null.
+ *
+ * A failed read is null, and the judgement counts that merge request as
+ * unjudged: the age is the finding's own evidence here, so a clock nobody could
+ * read must not become "0 h old".
+ */
+async function clockFor(
+  client: GitLabClient,
+  mr: { iid: number; labels: string[] },
+  log: (...args: unknown[]) => void,
+): Promise<{ label: string; at: string } | null> {
+  let events: LaneLabelEvent[];
+  try {
+    events = await client.fetchMrLabelEvents(mr.iid);
+  } catch (error) {
+    const message = errorMessage(error);
+    log(`!${mr.iid}: label events unreadable (${message.slice(0, 160)})`);
+    return null;
+  }
+  return statusClock(mr.labels, events);
+}
+
+/**
+ * Every open merge request that carries a work kind and a status.
+ *
+ * One plain open listing, filtered here: the approval-labelled read the report
+ * already does asks about two labels that everything in this question is
+ * earlier than, so it cannot answer it.
+ */
+async function laneCandidates(
+  client: GitLabClient,
+  log: (...args: unknown[]) => void,
+): Promise<LaneCandidate[]> {
+  const open = await client.listOpenMergeRequests("opened");
+  const candidates: LaneCandidate[] = [];
+  for (const mr of open) {
+    if (!isLaneCandidate(mr.labels)) continue;
+    const clock = await clockFor(client, mr, log);
+    let notes: LaneCandidate["notes"] = null;
+    if (clock !== null) {
+      try {
+        notes = await client.listMrNotesSince(mr.iid, clock.at);
+      } catch (error) {
+        const message = errorMessage(error);
+        log(`!${mr.iid}: notes unreadable (${message.slice(0, 160)})`);
+      }
+    }
+    candidates.push({ iid: mr.iid, labels: mr.labels, clock, notes });
+  }
+  return candidates;
 }
 
 /**
@@ -287,6 +360,9 @@ export async function main({
   const api = gitlabApiUrl(env, "pipeline");
   const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
   const minAgeHours = Number(flag(args, "min-age-hours") ?? 24);
+  const laneMinAgeHours = Number(
+    flag(args, "lane-min-age-hours") ?? LANE_MIN_AGE_HOURS,
+  );
   const fileIssue = !args.includes("--no-issue");
   const mentionMembers = !args.includes("--no-mentions") &&
     env.GITLAB_MENTIONS !== "false";
@@ -306,6 +382,10 @@ export async function main({
   }
   if (!Number.isFinite(minAgeHours) || minAgeHours < 0) {
     logError("ERROR: --min-age-hours must be a number >= 0");
+    return 1;
+  }
+  if (!Number.isFinite(laneMinAgeHours) || laneMinAgeHours < 0) {
+    logError("ERROR: --lane-min-age-hours must be a number >= 0");
     return 1;
   }
 
@@ -336,9 +416,16 @@ export async function main({
   const candidates = mrs.filter((mr) =>
     mr.labels.some((l) => WORK_LABELS.includes(l))
   );
+  // The second question reads its own listing: an open MR whose status role
+  // never ran is in an earlier state than either approval label.
+  const lanes = await laneCandidates(client, log);
+  const now = new Date();
+  const laneReport = unstartedLanes(lanes, now, laneMinAgeHours);
   log(
     `report-stalled-merges: read=${mrs.length} approved=${candidates.length} pages=${pages}` +
-      ` merged-since=${mergedSince} closed-since=${closedSince}`,
+      ` merged-since=${mergedSince} closed-since=${closedSince}` +
+      ` lanes=${lanes.length} lane-findings=${laneReport.findings.length}` +
+      ` lane-unjudged=${laneReport.unjudged.length}`,
   );
 
   const approved: ApprovedMr[] = [];
@@ -354,8 +441,9 @@ export async function main({
     });
   }
 
-  const stalled = stalledApprovedMerges(approved, new Date(), minAgeHours);
+  const stalled = stalledApprovedMerges(approved, now, minAgeHours);
   reportStalledMerges(stalled, (line) => log(line));
+  reportUnstartedLanes(laneReport.findings, (line) => log(line));
   if (!fileIssue) return 0;
 
   await ensureStallLabel(client, log);
@@ -375,6 +463,8 @@ export async function main({
     mergedSince,
     closedSince,
     mergedWithStatus: mergedEscaped,
+    lanes: laneReport.findings,
+    laneUnjudged: laneReport.unjudged.length,
   }, stalled);
   log(
     `issue: ${result.action}${result.issueIid ? ` #${result.issueIid}` : ""}` +

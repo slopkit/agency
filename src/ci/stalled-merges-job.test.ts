@@ -30,6 +30,9 @@ describe("stalled-merges CI job", () => {
       "node --experimental-strip-types scripts/report-stalled-merges.ts",
     );
     expect(job).toContain("--min-age-hours 24");
+    // The lane question's horizon is its own input: a job that passes only the
+    // approval flag would silently age every lane by a day.
+    expect(job).toContain("--lane-min-age-hours 12");
   });
 
   it("reads with a token that can list MRs, not one that can write", () => {
