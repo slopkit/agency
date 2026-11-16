@@ -129,8 +129,8 @@ All notable changes to this project are documented here. The format follows [Kee
   the relay log. A split that reached a run and then went quiet still writes
   nothing, and a fan-out with no source merge request has nowhere to write. The
   runtime's detail in that sentence is redacted for the role's token before it
-  is posted, and the nightly report reads the sentence back by its head and role
-  so it never counts the relay's own words as work by the role it names.
+  is posted, and the nightly report reads the sentence back by its head so it
+  never counts the relay's own words as work by the role it names.
 
 ### Removed
 

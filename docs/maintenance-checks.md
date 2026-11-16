@@ -118,9 +118,10 @@ guessed at.
 
 The lane answer has its own marker and its own heading in the issue
 (`<!-- lanes:229:status::ready-for-review:reviewer:18 -->` above `Waiting on a role that never
-ran:`), and the title counts both findings as `Merge requests nobody is moving (N)`. Each marker is
-compared separately, so a night where only the lane list moved is news about the lanes, and a stale
-record elsewhere is never read as a cleared lane.
+ran:`), and the title of the issue it creates counts both findings as `Merge requests nobody is
+moving (N)`; an issue a run already opened keeps the title it has. Each marker is compared
+separately, so a night where only the lane list moved is news about the lanes, and a stale record
+elsewhere is never read as a cleared lane.
 
 **It does not go red.** A red nightly job is a job people mute. Both questions share one GitLab issue
 labelled `kit::stalled-merges`, maintained by the runs that follow:
@@ -144,11 +145,12 @@ A merge clears every `status::*` label, whether it came from `mr_merge` or from 
 here: since the recorded scan's timestamp the job also reads `state=merged` MRs and names each one
 that still carries a status, as `merged-with-status <iid> <labels>` in the trace.
 
-That list is the description's last marker (`<!-- merged-with-status:133,137 -->`, written after the
-stall key and the lane list), so the description follows it while the thread stays quiet: a stale
-record is hygiene, not a stall, and it never keeps the issue open or comments on its own. Without a recorded scan there is no "since"
-to ask about, so the pass does not run at all. A refused read logs `merged-with-status unreadable`
-and counts as none — the job stays green, like the rest of the report.
+That list is the last of the compared markers (`<!-- merged-with-status:133,137 -->`, written after
+the stall key and the lane list and before the `read:` and `scanned:` records), so the description
+follows it while the thread stays quiet: a stale record is hygiene, not a stall, and it never keeps
+the issue open or comments on its own. Without a recorded scan there is no "since" to ask about, so
+the pass does not run at all. A refused read logs `merged-with-status unreadable` and counts as
+none — the job stays green, like the rest of the report.
 
 **Known limit — the window only moves with a stall run.** The timestamp comes from a description the
 report rewrites, and it stops rewriting once the tracker has closed. In a project that stays quiet
