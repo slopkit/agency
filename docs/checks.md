@@ -79,6 +79,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | Daily role create-time env | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | A conversation session's mention-wake create-or-prompt flow | `relay/dispatch.ts` — `dispatchConversationSession` | Review |
+| The relay's environment-bound side effects | `relay/env-deps.ts` — every `default*` implementation of a `RelayDeps` field | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 | A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |
 | Overlay pane rules | `gitlab-overlay/overlay/app/views/kit/kit-logic.js` — `window.__kitLogic` | `src/overlay/shipped-rules.test.ts` |
