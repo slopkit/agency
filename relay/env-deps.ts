@@ -1,13 +1,18 @@
 /**
- * The relay's production dependencies: the implementations `createRelayHandler`
- * wires in when `RelayDeps` injects nothing.
+ * The relay's production side effects: the defaults behind every `RelayDeps`
+ * field, the helpers those defaults and the handler share, and the
+ * process-lifetime state they keep.
  *
- * Every function here reads the process environment and talks to GitLab or the
- * Rig runtime, and every one of them is a value of a `RelayDeps` field. They
- * live in this module rather than in `relay/server.ts` so that the HTTP
- * boundary answers routing questions and this file answers "what does the relay
- * do in production"; a GitLab endpoint change and a route change no longer
- * share one diff.
+ * What a default needs from outside — the environment, GitLab, the Rig
+ * runtime — is read here, never through `relay/server.ts`. Not every export is
+ * a `RelayDeps` field: `MISSING_RUNTIME` is the error for a runtime the
+ * environment cannot address, `ciCapNotified` is process-lifetime state, and
+ * `ciCapKey`, `gitlabForProject`, `resolveClient` and `makeTrigger` are helpers
+ * (the last two also serve the handler, which is why they live beside the
+ * defaults that call them). They live in this module rather than in
+ * `relay/server.ts` so that the HTTP boundary answers routing questions and
+ * this file answers "what does the relay do in production"; a GitLab endpoint
+ * change and a route change no longer share one diff.
  *
  * The handler keeps the wiring (which default fills which deps field) and the
  * decisions that need it: `dispatchDocumenterForDirectPush`, `wipeWork`, and

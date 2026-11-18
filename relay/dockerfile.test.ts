@@ -4,9 +4,10 @@ import { describe, expect, it } from "vitest";
 
 /**
  * The relay image lists its files one by one, so a new module that `server.ts`
- * imports and the Dockerfile forgets is a crash at startup — the container dies
- * while the deploy job still reports success, and the review app answers 503
- * until someone reads the pod log. This pins the two lists together.
+ * or `env-deps.ts` imports and the Dockerfile forgets is a crash at startup —
+ * the container dies while the deploy job still reports success, and the review
+ * app answers 503 until someone reads the pod log. This pins the two lists
+ * together.
  */
 const ROOT = import.meta.dirname;
 
@@ -29,9 +30,10 @@ function localImports(file: string): string[] {
 }
 
 describe("relay/Dockerfile copies what the server imports", () => {
-  it("copies every relay module server.ts imports", () => {
+  it("copies every relay module the relay loads at startup imports", () => {
     const sources = copiedSources(readFileSync(join(ROOT, "Dockerfile"), "utf8"));
-    const missing = localImports("server.ts")
+    const missing = ["server.ts", "env-deps.ts"]
+      .flatMap(localImports)
       // `../src/...` comes in with `COPY src ./src`.
       .filter((spec) => !spec.startsWith("../"))
       // `./console/app.ts` is covered by `COPY relay/console`.

@@ -75,7 +75,6 @@ import {
   defaultSyncPushFromRef,
   defaultWriteMrLabels,
   gitlabForProject,
-  makeTrigger,
   resolveClient,
 } from "./env-deps.ts";
 import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
@@ -101,16 +100,6 @@ import {
   requireStartAuth,
 } from "./operator-api.ts";
 import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
-
-/**
- * The two production dependencies this module used to define, still exported
- * from it.
- *
- * Their bodies moved to `relay/env-deps.ts` with the rest of the relay's
- * environment-bound work. `relay/server.test.ts` reaches both by this path;
- * keeping the address means the move changes no test.
- */
-export { defaultRecordSession, makeTrigger };
 
 export type TriggerVars = Record<string, string>;
 
@@ -578,7 +567,6 @@ export function projectFromWebhook(event: unknown): {
   };
 }
 
-
 async function dispatchDocumenterForDirectPush(opts: {
   env: NodeJS.ProcessEnv;
   deps: RelayDeps;
@@ -664,7 +652,6 @@ async function dispatchDocumenterForDirectPush(opts: {
     });
   }
 }
-
 
 function wipeWork(
   opts: {

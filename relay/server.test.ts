@@ -13,15 +13,14 @@ import { createOperatorIdentity } from "../src/relay/operator-identity.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
   createRelayHandler,
-  defaultRecordSession,
   hasKitOrStatusLabelChange,
-  makeTrigger,
   mapWebhookToTriggerVars,
   projectFromWebhook,
   pushCheckoutSha,
   webhookHookUrl,
   type RelayDeps,
 } from "./server.ts";
+import { defaultRecordSession, makeTrigger } from "./env-deps.ts";
 import type {
   CreateSessionInputWithEnv,
   RuntimeApi,
