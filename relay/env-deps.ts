@@ -1,6 +1,6 @@
 /**
- * The relay's production side effects: the defaults behind every `RelayDeps`
- * field, the helpers those defaults and the handler share, and the
+ * The relay's production side effects: the defaults `createRelayHandler` wires
+ * from this module, the helpers those defaults and the handler share, and the
  * process-lifetime state they keep.
  *
  * What a default needs from outside — the environment, GitLab, the Rig

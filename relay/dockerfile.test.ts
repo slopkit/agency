@@ -30,7 +30,7 @@ function localImports(file: string): string[] {
 }
 
 describe("relay/Dockerfile copies what the server imports", () => {
-  it("copies every relay module the relay loads at startup imports", () => {
+  it("copies every relay module `server.ts` and `env-deps.ts` import", () => {
     const sources = copiedSources(readFileSync(join(ROOT, "Dockerfile"), "utf8"));
     const missing = ["server.ts", "env-deps.ts"]
       .flatMap(localImports)
