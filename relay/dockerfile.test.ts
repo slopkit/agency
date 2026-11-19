@@ -29,7 +29,7 @@ function localImports(file: string): string[] {
   return [...source.matchAll(/from "(\.[^"]+)"/g)].map((m) => m[1]);
 }
 
-describe("relay/Dockerfile copies what the server imports", () => {
+describe("relay/Dockerfile copies what the relay loads at startup", () => {
   it("copies every relay module `server.ts` and `env-deps.ts` import", () => {
     const sources = copiedSources(readFileSync(join(ROOT, "Dockerfile"), "utf8"));
     const missing = ["server.ts", "env-deps.ts"]
