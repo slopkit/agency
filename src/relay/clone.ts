@@ -2,6 +2,8 @@
  * Resolve clone URL + MR branch from the GitLab API.
  */
 
+import { gitlabHeaders } from "../gitlab/http.ts";
+
 export type JobCloneTarget = {
   cloneUrl: string;
   branch: string;
@@ -40,10 +42,7 @@ export async function resolveJobClone(
   opts: ResolveJobCloneOpts,
 ): Promise<JobCloneTarget> {
   const fetchFn = opts.fetchFn ?? fetch;
-  const headers = {
-    "PRIVATE-TOKEN": opts.token,
-    Accept: "application/json",
-  };
+  const headers = gitlabHeaders(opts.token);
   const projectPath = `${opts.apiUrl}/projects/${
     encodeURIComponent(opts.projectId)
   }`;

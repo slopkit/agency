@@ -36,6 +36,7 @@ note’s agent when that differs from state.
 | Human reply on an MR with `human::question` | Clear the label, then dispatch the role that was waiting |
 | `human::question` removed by a human | Wake the state role: the question was answered |
 | `kit::spec` / `kit::epic` merge | Prompt the warm scaffolder session (`split` / `epic-split`); do not wipe |
+| `kit::refactor` merge | Documenter and wipe like any other merge, then start the janitor's next survey when neither the refactor nor a janitor plan is already open |
 | Other default-branch merge | Create documenter (`document`) on the merged MR, then wipe the MR's other sessions |
 | `kit::docs` merge | Wipe only |
 | MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*` |

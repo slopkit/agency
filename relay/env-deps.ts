@@ -27,6 +27,8 @@ import {
 import { errorMessage } from "../src/errors.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
+import { KIT } from "../src/gitlab/labels.ts";
 import { recordSessionOnMr } from "../src/relay/session-index.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import { isResumableStatus } from "../src/runtime/session.ts";
@@ -426,6 +428,15 @@ export async function defaultReadMrPipelines(opts: {
 }): Promise<Array<{ status: string }>> {
   return await gitlabForProject(opts.projectId, opts.token)
     .listMergeRequestPipelines(opts.mrIid);
+}
+
+export async function defaultReadOpenJanitorMrs(opts: {
+  projectId: string;
+  token: string;
+}): Promise<JanitorLaneMr[]> {
+  const { mrs } = await gitlabForProject(opts.projectId, opts.token)
+    .listMergeRequestsByLabels([KIT.refactor, KIT.spec]);
+  return mrs;
 }
 
 export async function defaultPreflight(

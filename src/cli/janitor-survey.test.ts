@@ -77,6 +77,21 @@ describe("buildSurveyPrompt", () => {
     expect(prompt).toContain('A manual run pointed you at: "src/relay".');
     expect(prompt).toContain(janitorSurveyBriefing("src/relay"));
   });
+
+  it("appends the wake's own note after the briefing", () => {
+    const prompt = buildSurveyPrompt(
+      "slopkit/agency",
+      "2026-11-09",
+      undefined,
+      "A refactor merged; run `git fetch origin`.",
+    );
+    expect(prompt).toContain(
+      "A refactor merged; run `git fetch origin`.",
+    );
+    expect(prompt.endsWith("A refactor merged; run `git fetch origin`.")).toBe(
+      true,
+    );
+  });
 });
 
 describe("assertJanitorConfigured", () => {

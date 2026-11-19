@@ -29,11 +29,15 @@ export function buildSurveyPrompt(
   projectPath: string,
   date: string,
   focus?: string,
+  /** Extra framing for this run, e.g. the merge that started it. */
+  note?: string,
 ): string {
-  return [
+  const text = [
     `Code-quality survey for ${projectPath} on ${date}.`,
     janitorSurveyBriefing(focus),
   ].join(" ");
+  const extra = (note ?? "").trim();
+  return extra ? `${text} ${extra}` : text;
 }
 
 /**
@@ -61,6 +65,8 @@ export async function dispatchJanitorSurvey(opts: {
   projectPath: string;
   /** Optional path or area a manual run was pointed at. */
   focus?: string;
+  /** Extra framing appended after the briefing (e.g. the merge that woke it). */
+  promptNote?: string;
   /** Extra create-time env (see `janitorCreateEnv`). */
   env?: Record<string, string>;
   /** The CI pipeline that dispatched this run, named in a failure line. */
@@ -76,7 +82,12 @@ export async function dispatchJanitorSurvey(opts: {
     prefix: agencyJanitorSessionPrefix(opts.projectId),
     date: opts.date,
     agent: AGENT,
-    prompt: buildSurveyPrompt(opts.projectPath, opts.date, focus),
+    prompt: buildSurveyPrompt(
+      opts.projectPath,
+      opts.date,
+      focus,
+      opts.promptNote,
+    ),
     context: {
       conversationId: janitorConversationId(opts.projectId, opts.date),
       projectId: opts.projectId,
