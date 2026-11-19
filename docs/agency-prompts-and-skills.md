@@ -450,7 +450,10 @@ text the session already has instead of paraphrasing it.
 | `steward-review` (daily maintenance pipeline) | "Daily steward review for `<date>`", the pipeline sentence when the job knows it ("read that run's stalled-merges and cleanup jobs first"), then the briefing | Steward |
 
 The janitor's briefing carries the optional focus of a manual run, because the
-focus is part of the job rather than of the framing.
+focus is part of the job rather than of the framing. The relay's post-merge
+sweep uses the same dispatcher and appends one note naming the merged MR and the
+`git fetch origin` / checkout step, so a session that started on this morning's
+clone surveys the merged tree.
 
 ## 6. Coverage matrix
 

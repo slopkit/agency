@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- A merged `kit::refactor` starts the janitor's next survey from the relay's
+  merge webhook, so a fresh refactor is waiting instead of the lane sitting
+  empty until the next daily cron. The sweep runs only when neither a
+  `kit::refactor` nor a janitor-authored `kit::spec` is open; a full lane waits
+  for the daily cron. Each lane holds one MR: `mr_open_draft` refuses a second
+  `kit::refactor` or a second janitor plan, so overlapping surveys cannot build
+  a queue.
 - An agent that starts work says so. `mr_announce` posts one short note naming
   what the wake is about to change, before the read that takes minutes, so a
   long silent run reads as work instead of a dead session. A wake that asks

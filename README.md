@@ -78,7 +78,10 @@ and plans structural work that needs a design decision as a `kit::spec` MR it do
 Public APIs, config keys, and user-visible results stay out of its lane. A `kit::refactor` MR still
 goes through reviewer and tester; the janitor merges it at
 `status::deploy-approved` with a green pipeline, and only that lane, because the tool scopes the
-janitor's merge to `kit::refactor`. A survey that finds nothing writes one wiki note and opens no MR.
+janitor's merge to `kit::refactor`. A merged refactor starts the next survey through the relay, so a
+fresh refactor is waiting instead of the lane sitting empty until the next cron. The janitor keeps one
+open MR per lane: at most one `kit::refactor` and at most one planned `kit::spec`, and `mr_open_draft`
+refuses a second. A survey that finds nothing writes one wiki note and opens no MR.
 
 Two roles are outside that MR chain and are never resolved from a label: the **steward**
 (`@kit-steward`, daily maintenance review) and the **operator** (`@kit-operator`, a chat session
