@@ -14,6 +14,10 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { undraftTitle } from "../../gitlab/client.ts";
 import {
+  openJanitorLaneMr,
+  type JanitorLane,
+} from "../../gitlab/janitor-lane.ts";
+import {
   HUMAN,
   KIT,
   STATUS,
@@ -334,6 +338,40 @@ const OPEN_DRAFT_RULES: Record<OpenDraftInput["kind"], OpenDraftRules> = {
   },
 };
 
+/**
+ * Refuse a second MR in a lane the janitor already has open.
+ *
+ * Read before the first write, so a refused open leaves no branch, commit, or
+ * MR behind. Only the janitor is scoped: the scaffolder opens many specs, and
+ * the documenter opens docs MRs, so the rule follows the role rather than the
+ * kind.
+ *
+ * The error is the instruction: a run that cannot open its MR must say what is
+ * already waiting instead of inventing a second slot. The relay's post-merge
+ * sweep reads the same rule from `src/gitlab/janitor-lane.ts`, so the gate and
+ * the refusal cannot drift.
+ */
+async function assertJanitorLaneFree(
+  ctx: ToolContext,
+  kind: OpenDraftInput["kind"],
+): Promise<void> {
+  if (ctx.role !== "janitor") return;
+  const lane: JanitorLane | null = kind === "refactor"
+    ? "refactor"
+    : kind === "spec"
+    ? "plan"
+    : null;
+  if (!lane) return;
+  const label = lane === "refactor" ? KIT.refactor : KIT.spec;
+  const { mrs } = await ctx.gitlab.listMergeRequestsByLabels([label]);
+  const holder = openJanitorLaneMr(lane, mrs);
+  if (!holder) return;
+  throw new Error(
+    `an open ${label} MR (!${holder.iid}) already fills the janitor's ${lane} lane; ` +
+      `only one is open at a time — leave that lane to its MR`,
+  );
+}
+
 export async function openDraft(
   ctx: ToolContext,
   data: OpenDraftInput,
@@ -346,6 +384,8 @@ export async function openDraft(
   const defaultBranch = process.env.CI_DEFAULT_BRANCH || "main";
   const commitPaths = rules.commitPaths(data);
   if (commitPaths.length === 0) throw new Error(rules.missingPaths);
+
+  await assertJanitorLaneFree(ctx, data.kind);
 
   await step.do("create-branch", async () => {
     await ctx.gitlab.createBranch(branch, defaultBranch);

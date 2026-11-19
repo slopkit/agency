@@ -60,6 +60,13 @@ skill is the practice; this skill is the procedure.
 4. **Open at most one direct MR and at most one planned spec per run.** Prefer
    direct work. If there is nothing worth shipping, say so and stop; never open
    an empty MR.
+5. **One open MR per lane.** The project carries at most one open
+   `kit::refactor` MR and at most one open planned `kit::spec` MR from you.
+   `mr_open_draft` refuses a second one, so a lane that is already occupied is
+   not a retry problem: leave it to its MR and finish the run with the work you
+   can still do (survey, wiki note, the other lane). A sweep triggered by a
+   merged refactor is the normal way the next refactor starts; the daily cron is
+   the fallback when a lane is still full.
 
 ### Direct lane
 

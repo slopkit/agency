@@ -35,7 +35,9 @@ distinguishes the agency's own maintenance schedule from every other scheduled p
 The janitor cron is gated separately by `KIT_RUN_JANITOR=1`, which `kit:ensure-janitor-schedule`
 sets on the 07:00 UTC schedule (`kit:janitor-review`). `kit:janitor-survey` is the manual job on the
 default branch, so a human can ask for a survey now; `KIT_JANITOR_FOCUS` narrows it to a path or
-area. The manual job is `allow_failure: true` because a `when: manual` job with `allow_failure:
+area. A merged `kit::refactor` MR also starts a survey from the relay's merge webhook, so the cron is
+the fallback for the case where a refactor or a janitor plan is already open. The manual job is
+`allow_failure: true` because a `when: manual` job with `allow_failure:
 false` blocks every later stage; the daily job is the one that must be red. Neither writes a
 `status::*` label outside a `kit::refactor` MR, and neither merges a non-refactor MR.
 

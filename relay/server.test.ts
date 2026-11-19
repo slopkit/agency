@@ -21,6 +21,7 @@ import {
   mapWebhookToTriggerVars,
   projectFromWebhook,
   pushCheckoutSha,
+  resetJanitorSweeps,
   webhookHookUrl,
   type RelayDeps,
 } from "./server.ts";
@@ -269,6 +270,7 @@ async function postHook(
 // by an earlier file — otherwise a case can pass through another one's lane.
 afterEach(() => {
   setRelayObservability(createRelayObservability({ persisted: null }));
+  resetJanitorSweeps();
 });
 
 describe("createRelayHandler — health", () => {
@@ -1093,6 +1095,151 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(created).toEqual([]);
     expect(getByName).toEqual([]);
     expect(listCalls).toBe(1);
+  });
+
+  describe("janitor post-merge sweep", () => {
+    const refactorMerge = {
+      object_kind: "merge_request",
+      project: { ...project, path_with_namespace: "slopkit/child" },
+      object_attributes: {
+        action: "merge",
+        id: 2020,
+        iid: 30,
+        title: "refactor: extract reader",
+        labels: [{ title: "kit::refactor" }, { title: "status::deploy-approved" }],
+      },
+    };
+    const env = {
+      GITLAB_TOKEN: "test-token",
+      GITLAB_HOST: "gitlab.example",
+      RIG_RUNTIME_URL: "https://rig.example",
+      RIG_RUNTIME_TOKEN: "rig-token",
+      KIT_WEBHOOK_TOKEN: "test-token",
+      KIT_TOKEN_JANITOR: "janitor-pat",
+    };
+
+    function survey(
+      created: CreateSessionInputWithEnv[],
+    ): CreateSessionInputWithEnv | undefined {
+      return created.find((input) => input.agent.includes("agency-janitor"));
+    }
+
+    it("starts the next survey when the merged refactor emptied the lane", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => []);
+      const { created, triggered } = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      // The documenter still wakes for the code that merged.
+      expect(triggered.map((t) => t.sessionName)).toEqual([
+        "agency-42-30-documenter",
+      ]);
+      const request = survey(created);
+      expect(request).toBeDefined();
+      expect(request?.name).toBe(
+        `agency-janitor-42-${new Date().toISOString().slice(0, 10)}`,
+      );
+      expect(request?.work?.context).toEqual(expect.objectContaining({
+        mode: "survey",
+        role: "janitor",
+        projectId: "42",
+        projectPath: "slopkit/child",
+      }));
+      // Full history, like the scheduled survey.
+      expect(request?.workdir).toEqual(expect.objectContaining({ depth: 0 }));
+      expect(request?.env?.GITLAB_TOKEN).toBe("janitor-pat");
+      expect(readOpenJanitorMrs).toHaveBeenCalledWith({
+        projectId: "42",
+        token: "test-token",
+      });
+    });
+
+    it("does not sweep while a refactor is already open", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => [
+        { iid: 31, labels: ["kit::refactor"] },
+      ]);
+      const { created } = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      expect(survey(created)).toBeUndefined();
+    });
+
+    it("does not sweep while a janitor plan is already open", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => [
+        {
+          iid: 32,
+          labels: ["kit::spec"],
+          author: { username: "kit-janitor" },
+        },
+      ]);
+      const { created } = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      expect(survey(created)).toBeUndefined();
+    });
+
+    it("ignores another role's open spec", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => [
+        {
+          iid: 33,
+          labels: ["kit::spec"],
+          author: { username: "kit-steward" },
+        },
+      ]);
+      const { created } = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      expect(survey(created)).toBeDefined();
+    });
+
+    it("does not sweep for a non-refactor merge", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => []);
+      const { created } = await postHook({
+        object_kind: "merge_request",
+        project,
+        object_attributes: {
+          action: "merge",
+          id: 2021,
+          iid: 31,
+          labels: [{ title: "kit::task" }],
+        },
+      }, { readOpenJanitorMrs }, env);
+      expect(survey(created)).toBeUndefined();
+      expect(readOpenJanitorMrs).not.toHaveBeenCalled();
+    });
+
+    it("sweeps once for one merged MR, however often the hook is retried", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => []);
+      const first = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      expect(survey(first.created)).toBeDefined();
+      const retry = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      expect(survey(retry.created)).toBeUndefined();
+    });
+
+    it("skips when the janitor has no PAT", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => []);
+      const { created } = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        { ...env, KIT_TOKEN_JANITOR: "" },
+      );
+      expect(survey(created)).toBeUndefined();
+    });
   });
 
   it("does not post a failure note for a document-mode wake", async () => {
