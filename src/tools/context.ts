@@ -9,6 +9,7 @@
  */
 import { createGitLabClient, undraftTitle } from "../gitlab/client.ts";
 import { gitlabEnvConfig } from "../gitlab/env.ts";
+import { isStatusLabel } from "../gitlab/labels.ts";
 import type { KitRole } from "../roles.ts";
 import { attachSessionFooter } from "./core/gitlab-actions.ts";
 import type { ToolContext } from "./types.ts";
@@ -54,9 +55,7 @@ export function toolContextFromEnv(
         return;
       }
       const mr = await gitlab.getMergeRequest(mrIid);
-      const next = mr.labels.filter((l) => !l.startsWith("status::")).concat([
-        to,
-      ]);
+      const next = mr.labels.filter((l) => !isStatusLabel(l)).concat([to]);
       // Combined labels+draft PUT left GitLab `Draft:` titles in place.
       await gitlab.updateMergeRequest(mrIid, { labels: next.join(",") });
       if (

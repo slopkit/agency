@@ -218,17 +218,27 @@ function sessionNameFor(work: AgentWork, env: NodeJS.ProcessEnv): string {
  * the prompt itself.
  */
 function mentionContextLines(work: AgentWork): string[] {
-  return [...mrContextLines(work), ...noteContextLines(work)];
+  return [...mrHeadLines(work), ...noteContextLines(work)];
 }
 
-/** The MR half of a mention prompt. */
-function mrContextLines(work: AgentWork): string[] {
-  const project = work.projectPath ?? "(unknown)";
+/**
+ * The four MR lines every long-lived session's prompt carries.
+ *
+ * One home, because the steward/operator mention prompts and an MR role's
+ * mention prompt both show a person the same block; a second copy is how the
+ * two vocabularies drift.
+ */
+function mrHeadLines(mr: {
+  projectPath?: string;
+  mrTitle?: string;
+  mrUrl?: string;
+  author?: string;
+}): string[] {
   return [
-    "Project: " + project,
-    "MR title: " + (work.mrTitle ?? "(unknown)"),
-    "MR URL: " + (work.mrUrl ?? "(unknown)"),
-    "Author: " + (work.author ?? "unknown"),
+    "Project: " + (mr.projectPath ?? "(unknown)"),
+    "MR title: " + (mr.mrTitle ?? "(unknown)"),
+    "MR URL: " + (mr.mrUrl ?? "(unknown)"),
+    "Author: " + (mr.author ?? "unknown"),
   ];
 }
 
@@ -255,10 +265,7 @@ export function operatorMrContextLines(input: {
   const project = input.projectPath ?? "(unknown)";
   const id = input.mrId != null ? ` (id ${input.mrId})` : "";
   return [
-    "Project: " + project,
-    "MR title: " + (input.mrTitle ?? "(unknown)"),
-    "MR URL: " + (input.mrUrl ?? "(unknown)"),
-    "Author: " + (input.author ?? "unknown"),
+    ...mrHeadLines(input),
     `Reply on MR !${input.mrIid}${id} via ` +
     `\`glab mr note -R ${project} ${input.mrIid}\` (the checkout is not this ` +
     "project, so -R is required).",

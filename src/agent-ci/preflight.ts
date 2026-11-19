@@ -1,4 +1,5 @@
 import { isMachineUsername, roleFromLabels } from "../agents/identities.ts";
+import { gitlabHeaders } from "../gitlab/http.ts";
 import {
   isHumanLabel,
   isKitLabel,
@@ -218,7 +219,7 @@ export function statusAt(
   let status: string | null = null;
   for (const event of sorted) {
     if (event.createdAt > atIso) break;
-    if (!event.label.startsWith("status::")) continue;
+    if (!isStatusLabel(event.label)) continue;
     if (event.action === "add") status = event.label;
     else if (event.action === "remove" && event.label === status) {
       status = null;
@@ -406,10 +407,7 @@ async function apiJson<T>(
   return await withRetry(
     async () => {
       const res = await fetch(`${env.apiUrl}${path}`, {
-        headers: {
-          "PRIVATE-TOKEN": env.token,
-          Accept: "application/json",
-        },
+        headers: gitlabHeaders(env.token),
       });
       if (!res.ok) {
         throw new Error(`GET ${path} → ${res.status}: ${await res.text()}`);

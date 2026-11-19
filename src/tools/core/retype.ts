@@ -14,7 +14,12 @@
  * Escalate (planner/developer, task → spec): a task that turned out bigger than
  * its description goes back to the scaffolder to size and split.
  */
-import { KIT, STATUS, parseMrStatus } from "../../gitlab/labels.ts";
+import {
+  KIT,
+  STATUS,
+  isStatusLabel,
+  parseMrStatus,
+} from "../../gitlab/labels.ts";
 import { undraftTitle } from "../../gitlab/client.ts";
 import { assertAllowed } from "./acl.ts";
 import type { StepRunner } from "../step.ts";
@@ -67,7 +72,7 @@ export async function retypeMr(
   const nextStatus = escalation ? STATUS.draft : status;
   const nextLabels = mr.labels
     .filter((label) => !KIND_LABELS.includes(label))
-    .filter((label) => !label.startsWith("status::"))
+    .filter((label) => !isStatusLabel(label))
     .concat([target, nextStatus]);
   const stripped = undraftTitle(mr.title);
   const title = data.title?.trim() || stripped;
