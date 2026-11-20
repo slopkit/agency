@@ -1,29 +1,17 @@
 /** HTML dashboard for kit-relay (ephemeral sessions / events / logs). */
+import type {
+  RelayEvent,
+  RelayLogLine,
+  RelaySessionSummary,
+} from "./observability.ts";
 
 export type DashboardView = {
   commit: string;
   runtimeUrl: string;
-  sessions: Array<{
-    name: string;
-    id?: string;
-    projectId?: string;
-    mrIid?: number;
-    role?: string;
-    lastAt: string;
-  }>;
-  events: Array<{
-    at: string;
-    kind: string;
-    projectId?: string;
-    mrIid?: number;
-    role?: string;
-    action?: string;
-    sessionName?: string;
-    sessionId?: string;
-    detail?: string;
-    ok?: boolean;
-  }>;
-  logs: Array<{ at: string; level: string; text: string }>;
+  /** The ring's own row type, so the renderer cannot miss a field it adds. */
+  sessions: RelaySessionSummary[];
+  events: RelayEvent[];
+  logs: RelayLogLine[];
   /**
    * Where the events above came from — `postgres`, `memory`, or `memory (event
    * log behind)` — so "the log is unreachable" cannot read as "nothing

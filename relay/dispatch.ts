@@ -20,12 +20,15 @@ import {
   castWakeMarker,
   failureMarkerPlan,
   redactToken,
+  relayRoleToken,
   wakeMarkerLine,
   type WakeMarkerOutcome,
   type WakeMarkerPlan,
 } from "../src/relay/wake-markers.ts";
 import {
+  dispatchFailureNote,
   isConversationRole,
+  notesRefusedDispatch,
   shouldNotifyMissingReply,
   wakeMarker,
 } from "../src/relay/wake-delivery.ts";
@@ -123,21 +126,12 @@ import {
   agencySessionPrefix,
   agencyStewardSessionName,
   isLiveStatus,
+  isResumableStatus,
   isWorkingStatus,
   parseAgencySessionName,
 } from "../src/runtime/session.ts";
 
 export { agencyOperatorSessionName, agencySessionName, agencySessionPrefix, agencyStewardSessionName };
-
-/**
- * Statuses whose home survives and that the runtime can wake in place: the
- * harness transcript is kept and the next turn continues the same conversation.
- * `failed` is excluded — there is nothing to wake.
- */
-export function isResumableStatus(status: string): boolean {
-  return status === "stopped" || status === "suspended" ||
-    status === "archived";
-}
 
 /**
  * The operator's chat-stack clone URL. The default literal lives once, in
@@ -224,17 +218,27 @@ function sessionNameFor(work: AgentWork, env: NodeJS.ProcessEnv): string {
  * the prompt itself.
  */
 function mentionContextLines(work: AgentWork): string[] {
-  return [...mrContextLines(work), ...noteContextLines(work)];
+  return [...mrHeadLines(work), ...noteContextLines(work)];
 }
 
-/** The MR half of a mention prompt. */
-function mrContextLines(work: AgentWork): string[] {
-  const project = work.projectPath ?? "(unknown)";
+/**
+ * The four MR lines every long-lived session's prompt carries.
+ *
+ * One home, because the steward/operator mention prompts and an MR role's
+ * mention prompt both show a person the same block; a second copy is how the
+ * two vocabularies drift.
+ */
+function mrHeadLines(mr: {
+  projectPath?: string;
+  mrTitle?: string;
+  mrUrl?: string;
+  author?: string;
+}): string[] {
   return [
-    "Project: " + project,
-    "MR title: " + (work.mrTitle ?? "(unknown)"),
-    "MR URL: " + (work.mrUrl ?? "(unknown)"),
-    "Author: " + (work.author ?? "unknown"),
+    "Project: " + (mr.projectPath ?? "(unknown)"),
+    "MR title: " + (mr.mrTitle ?? "(unknown)"),
+    "MR URL: " + (mr.mrUrl ?? "(unknown)"),
+    "Author: " + (mr.author ?? "unknown"),
   ];
 }
 
@@ -261,10 +265,7 @@ export function operatorMrContextLines(input: {
   const project = input.projectPath ?? "(unknown)";
   const id = input.mrId != null ? ` (id ${input.mrId})` : "";
   return [
-    "Project: " + project,
-    "MR title: " + (input.mrTitle ?? "(unknown)"),
-    "MR URL: " + (input.mrUrl ?? "(unknown)"),
-    "Author: " + (input.author ?? "unknown"),
+    ...mrHeadLines(input),
     `Reply on MR !${input.mrIid}${id} via ` +
     `\`glab mr note -R ${project} ${input.mrIid}\` (the checkout is not this ` +
     "project, so -R is required).",
@@ -812,8 +813,16 @@ function scheduleSilenceCheck(
 /**
  * Note on the MR when a dispatch cannot be delivered. Best-effort: a note
  * failure must not replace the real error. At most once per **wake** (see
- * `failureNoteKey`), and never for a wake that owes the MR nothing (split /
- * epic-split / document / wipe).
+ * `failureNoteKey`), and never for a wake that owes the MR nothing at all
+ * (document / wipe / the mentions) — `notesRefusedDispatch` decides, and it
+ * admits the split fan-out, whose refusal is a fact about the merged MR even
+ * though the wake itself replies elsewhere.
+ *
+ * The sentence is built by `dispatchFailureNote` so the nightly report can
+ * recognise it, and the detail passes the same token redaction the ❌ marker
+ * applies: this path now writes runtime text on two more wake kinds, and a
+ * trigger error must not carry a credential onto an MR. Recognition is by the
+ * sentence's head, so redaction cannot break the report's read.
  *
  * `undelivered` asks for ❌ beside the note, and only the call sites where the
  * wake reached no run may pass it: a dispatch that threw, a create that never
@@ -829,7 +838,17 @@ async function notifyDispatchFailure(
   opts?: { undelivered?: boolean },
 ): Promise<void> {
   const notify = deps.notifyFailure;
-  if (!shouldNotifyMissingReply(work)) return;
+  if (!notesRefusedDispatch(work)) {
+    relayLog(
+      `dispatch failure note skipped role=${work.role} mode=${work.mode ?? "agent"} ` +
+        `mr=!${work.mrIid} reason=${
+          work.mrIid > 0
+            ? "this wake owes the MR no note"
+            : "no source MR to write to"
+        }`,
+    );
+    return;
+  }
   const key = failureNoteKey(work, dispatchedAt);
   if (notedFailureKeys.has(key)) {
     relayLog(`dispatch failure note skipped (already sent) key=${key}`);
@@ -848,7 +867,10 @@ async function notifyDispatchFailure(
       projectId: work.projectId,
       mrIid: work.mrIid,
       role: work.role,
-      message: `Dispatch to ${work.role} failed: ${detail}`,
+      message: dispatchFailureNote(
+        work.role,
+        redactToken(detail, relayRoleToken(work.role)),
+      ),
     });
   } catch (error) {
     const message = errorMessage(error);

@@ -174,3 +174,18 @@ export function isLiveStatus(status: string): boolean {
 export function isWorkingStatus(status: string): boolean {
   return status !== "idle" && isLiveStatus(status);
 }
+
+/**
+ * Statuses whose home survives and that the runtime can wake in place: the
+ * harness transcript is kept and the next turn continues the same conversation.
+ * `failed` is excluded — there is nothing to wake.
+ *
+ * The operator start (`dispatchOperatorStart`) and the relay's wake path
+ * (`resumeIfParked`) share this one rule: one of them treating a parked session
+ * as dead while the other resumes it would delete the transcript the other just
+ * continued.
+ */
+export function isResumableStatus(status: string): boolean {
+  return status === "stopped" || status === "suspended" ||
+    status === "archived";
+}

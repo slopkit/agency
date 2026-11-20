@@ -1239,7 +1239,11 @@ describe("dispatchAgentWork", () => {
     ).rejects.toThrow("Rig 502");
   });
 
-  it("does not note the MR for a wake that owes it nothing", async () => {
+  it("notes the MR for a refused split, and casts no marker", async () => {
+    // !228 merged into a runtime that was refusing wakes: no plan was ever
+    // split and no note said so, which is why the loss had to be inferred from
+    // an empty plan tree weeks later. The wake still owes the merged MR no
+    // reply — delivery is the fact that earns the note here.
     resetFailureNotes();
     const mock = mockClient();
     mock.client.trigger = async () => {
@@ -1253,8 +1257,95 @@ describe("dispatchAgentWork", () => {
         { client: mock.client, notifyFailure, castMarker },
       ),
     ).rejects.toThrow("Rig 502");
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+    expect(notifyFailure).toHaveBeenCalledWith({
+      projectId: "42",
+      mrIid: 3,
+      role: "scaffolder",
+      message: "Dispatch to scaffolder failed: Rig 502",
+    });
+    // The plan still refuses the ❌: it answers a comment a reader is watching,
+    // and a split has none.
+    expect(castMarker).toHaveBeenCalledTimes(1);
+    expect(castMarker.mock.calls[0]?.[0]?.skip).toBe("wake-expects-no-reply");
+  });
+
+  it("notes the MR for a refused epic-split, once per wake", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 503");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    // The once-per-wake key is what keeps a second failure path quiet, and it
+    // is the note id or the dispatch stamp that separates two wakes. Same
+    // wake, sent twice: one sentence.
+    const epicSplit: AgentWork = {
+      ...work,
+      role: "scaffolder",
+      mode: "epic-split",
+      noteId: 9001,
+    };
+    for (const _ of [1, 2]) {
+      await expect(
+        dispatchAgentWork(epicSplit, {
+          client: mock.client,
+          notifyFailure,
+          castMarker: markerRecorder(),
+        }),
+      ).rejects.toThrow("Rig 503");
+    }
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+    expect(notifyFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: "Dispatch to scaffolder failed: Rig 503",
+      }),
+    );
+  });
+
+  it("writes nothing for a split that was delivered and then stayed silent", async () => {
+    // The other half of the widening: the silent-wake path keeps its split
+    // exemption, so a delivered split that never speaks is not a night's note.
+    resetFailureNotes();
+    const mock = mockClient();
+    const notifyFailure = vi.fn(async () => undefined);
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(
+      { ...work, role: "scaffolder", mode: "split" },
+      {
+        client: mock.client,
+        notifyFailure,
+        castMarker: markerRecorder(),
+        transcripts: { streamEntriesSince: async () => 0 },
+        silentWakeWindowMs: 0,
+        sleep: async () => {},
+        scheduleRecover: (task) => {
+          tasks.push(task());
+        },
+      },
+    );
+    await Promise.all(tasks);
     expect(notifyFailure).not.toHaveBeenCalled();
-    expect(castMarker).not.toHaveBeenCalled();
+  });
+
+  it("notes and marks a refused documenter wake, which now works on this MR", async () => {
+    // The documenter is no longer a post-merge branch run: it documents the MR
+    // in front of it, so a refused dispatch owes that MR a note and a ❌.
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    const castMarker = markerRecorder();
+    await expect(
+      dispatchAgentWork(
+        { ...work, role: "documenter" },
+        { client: mock.client, notifyFailure, castMarker },
+      ),
+    ).rejects.toThrow("Rig 502");
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+    expect(castMarker).toHaveBeenCalled();
   });
 
   it("notes the MR once when the wake is silent on both attempts", async () => {

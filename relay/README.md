@@ -36,6 +36,7 @@ note’s agent when that differs from state.
 | Human reply on an MR with `human::question` | Clear the label, then dispatch the role that was waiting |
 | `human::question` removed by a human | Wake the state role: the question was answered |
 | `kit::spec` / `kit::epic` merge | Prompt the warm scaffolder session (`split` / `epic-split`); do not wipe |
+| `kit::refactor` merge | Wipe the MR's sessions, then start the janitor's next survey when neither the refactor nor a janitor plan is already open |
 | Other default-branch merge | Wipe the MR's other sessions; nothing else runs, because the documentation step already happened on the branch |
 | `status::testing-done` | Wake the documenter with the in-MR docs-step prompt |
 | `status::documented` | Wake the reviewer with the docs-review prompt, in the session that reviewed the code |
@@ -180,13 +181,26 @@ suppress every later one, since `reason` is a small fixed set.
 
 Which wakes expect a reply (`shouldNotifyMissingReply`, `src/relay/wake-delivery.ts`):
 
-| Wake | `wakeExpectsReply` | Failure note |
-|------|--------------------|--------------|
+| Wake | `wakeExpectsReply` | Refused-wake note |
+|------|--------------------|-------------------|
 | Human note, `status::*` transition, MR opened (`mode=agent`) | true | yes |
-| `kit::spec` / `kit::epic` merge (`mode=split` / `epic-split`) | false | no, the MR is already merged and this wake opens other MRs |
+| `kit::spec` / `kit::epic` merge (`mode=split` / `epic-split`) | false | yes, on the MR the merge came from: a refused split leaves no plan behind, and the merged MR is where a reader looks |
 | Documentation step (`status::testing-done` / `status::documented`) | true | yes, it works on this MR |
 | MR close / `kit::docs` merge (wipe) | false | no, a wipe never prompts |
 | Steward / operator mention | false | no, those are conversation-scoped |
+
+Owning a reply and owning a note are two facts, so they are two predicates. The
+table's last column is `notesRefusedDispatch`: every reply-expecting wake, plus
+the merge-time fan-out once it has an MR to write to. Silent wakes keep the
+stricter `shouldNotifyMissingReply`, so a split that was **delivered** and then
+stayed quiet still writes nothing — only a split that reached no run does.
+
+The note body is built by `dispatchFailureNote(role, detail)` and its detail
+passes `redactToken` like the ❌ marker does, because the sentence now lands on
+two more wake kinds and a trigger error must not carry a credential onto an MR.
+The nightly `stalled-merges` report reads the same sentence back through
+`isDispatchFailureNote` (head and role, not the runtime's detail) and refuses to
+count it as work by the role it names.
 
 #### The silent-wake detector
 

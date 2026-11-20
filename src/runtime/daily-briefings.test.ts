@@ -50,7 +50,7 @@ describe("janitorSurveyBriefing", () => {
 
   it("names the refactoring skill and not the janitor skill", () => {
     expect(briefing).toContain(
-      "the `refactoring` skill for the smell catalog and safety protocol",
+      "the `refactoring` skill for the smell catalog, the safety protocol",
     );
     expect(briefing).not.toContain("janitor skill");
     expect(briefing).not.toContain("`janitor`");
@@ -65,8 +65,22 @@ describe("janitorSurveyBriefing", () => {
     expect(briefing).toContain("Never open an empty MR");
   });
 
-  it("keeps the tidyings behavior-preserving", () => {
-    expect(briefing).toContain("small behavior-preserving tidyings");
+  it("allows one larger move and a declared delta, and forbids an undeclared one", () => {
+    expect(briefing).toContain("one larger move");
+    expect(briefing).toContain("module/package extraction");
+    expect(briefing).toContain("one dependency adoption");
+    expect(briefing).toContain("only behavior deltas are declared");
+    expect(briefing).toContain("never ship an undeclared delta");
+  });
+
+  it("requires the project's dev shell, and only for a project that has one", () => {
+    expect(briefing).toContain("enter its own dev shell");
+    expect(briefing).toContain("`devenv shell -- <command>`");
+    // The briefing and the janitor skill must not disagree: the skill scopes the
+    // shell to a project that declares one, with `nix develop` as the fallback.
+    expect(briefing).toContain("a `devenv.nix`, a `devenv.yaml`, or a `flake.nix`");
+    expect(briefing).toContain("`nix develop` when `devenv` is not part of it");
+    expect(briefing).toContain("a project with none has no shell to enter, so say so");
   });
 
   it("is a function of the focus alone", () => {

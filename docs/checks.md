@@ -74,9 +74,11 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | What counts as a `kit-*` identity | `src/agents/identities.ts` — `isKitAgentUsername` | Review |
 | Note and label-event time order | `src/agent-ci/preflight.ts` — `byCreatedAt` | Review |
 | Session name shape | `src/runtime/session.ts` — `agencySessionName`, `agencySessionPrefix`, `parseAgencySessionName` | Review |
+| A session's live, working, and resumable status | `src/runtime/session.ts` — `isLiveStatus`, `isWorkingStatus`, `isResumableStatus` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | Daily role create-time env | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
+| The four MR prompt lines | `relay/dispatch.ts` — `mrHeadLines` | Review |
 | A conversation session's mention-wake create-or-prompt flow | `relay/dispatch.ts` — `dispatchConversationSession` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 | A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |
@@ -192,8 +194,10 @@ one. `node_modules` has fewer files but takes more disk, because both tools ship
 
 ## Checks outside this loop
 
-Three checks on `main` name a condition that `lint`, `check:types` and `test` cannot see: the
-scheduled `stalled-merges` report, the daily maintenance jobs, and the `agency-layer-npm` flake check
-that fails by name on a stale `npmDepsHash` before an agent image build does. See
+Four checks on `main` name a condition that `lint`, `check:types` and `test` cannot see: the
+scheduled `stalled-merges` report, the daily maintenance jobs, the `agency-layer-npm` flake check
+that fails by name on a stale `npmDepsHash` before an agent image build does, and the
+`agency-devenv-layers` check that fails when a role's dev-shell image loses its `nix` engine or the
+package registry an install dials. See
 [`maintenance-checks.md`](maintenance-checks.md) for what each one runs on, what it reports, and why a
 finding does not turn the job red.

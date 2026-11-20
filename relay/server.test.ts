@@ -12,13 +12,16 @@ import {
 import { createOperatorIdentity } from "../src/relay/operator-identity.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
+  createProjectPipeline,
   createRelayHandler,
   defaultRecordSession,
+  fetchPreviousNoteAuthor,
   hasKitOrStatusLabelChange,
   makeTrigger,
   mapWebhookToTriggerVars,
   projectFromWebhook,
   pushCheckoutSha,
+  resetJanitorSweeps,
   webhookHookUrl,
   type RelayDeps,
 } from "./server.ts";
@@ -267,6 +270,7 @@ async function postHook(
 // by an earlier file — otherwise a case can pass through another one's lane.
 afterEach(() => {
   setRelayObservability(createRelayObservability({ persisted: null }));
+  resetJanitorSweeps();
 });
 
 describe("createRelayHandler — health", () => {
@@ -1081,6 +1085,150 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(created).toEqual([]);
     expect(getByName).toEqual([]);
     expect(listCalls).toBe(1);
+  });
+
+  describe("janitor post-merge sweep", () => {
+    const refactorMerge = {
+      object_kind: "merge_request",
+      project: { ...project, path_with_namespace: "slopkit/child" },
+      object_attributes: {
+        action: "merge",
+        id: 2020,
+        iid: 30,
+        title: "refactor: extract reader",
+        labels: [{ title: "kit::refactor" }, { title: "status::deploy-approved" }],
+      },
+    };
+    const env = {
+      GITLAB_TOKEN: "test-token",
+      GITLAB_HOST: "gitlab.example",
+      RIG_RUNTIME_URL: "https://rig.example",
+      RIG_RUNTIME_TOKEN: "rig-token",
+      KIT_WEBHOOK_TOKEN: "test-token",
+      KIT_TOKEN_JANITOR: "janitor-pat",
+    };
+
+    function survey(
+      created: CreateSessionInputWithEnv[],
+    ): CreateSessionInputWithEnv | undefined {
+      return created.find((input) => input.agent.includes("agency-janitor"));
+    }
+
+    it("starts the next survey when the merged refactor emptied the lane", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => []);
+      const { created, triggered } = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      // Nothing documents a refactor merge: the documentation step runs before
+      // a merge, and a refactor has no documentation lane of its own.
+      expect(triggered).toEqual([]);
+      const request = survey(created);
+      expect(request).toBeDefined();
+      expect(request?.name).toBe(
+        `agency-janitor-42-${new Date().toISOString().slice(0, 10)}`,
+      );
+      expect(request?.work?.context).toEqual(expect.objectContaining({
+        mode: "survey",
+        role: "janitor",
+        projectId: "42",
+        projectPath: "slopkit/child",
+      }));
+      // Full history, like the scheduled survey.
+      expect(request?.workdir).toEqual(expect.objectContaining({ depth: 0 }));
+      expect(request?.env?.GITLAB_TOKEN).toBe("janitor-pat");
+      expect(readOpenJanitorMrs).toHaveBeenCalledWith({
+        projectId: "42",
+        token: "test-token",
+      });
+    });
+
+    it("does not sweep while a refactor is already open", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => [
+        { iid: 31, labels: ["kit::refactor"] },
+      ]);
+      const { created } = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      expect(survey(created)).toBeUndefined();
+    });
+
+    it("does not sweep while a janitor plan is already open", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => [
+        {
+          iid: 32,
+          labels: ["kit::spec"],
+          author: { username: "kit-janitor" },
+        },
+      ]);
+      const { created } = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      expect(survey(created)).toBeUndefined();
+    });
+
+    it("ignores another role's open spec", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => [
+        {
+          iid: 33,
+          labels: ["kit::spec"],
+          author: { username: "kit-steward" },
+        },
+      ]);
+      const { created } = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      expect(survey(created)).toBeDefined();
+    });
+
+    it("does not sweep for a non-refactor merge", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => []);
+      const { created } = await postHook({
+        object_kind: "merge_request",
+        project,
+        object_attributes: {
+          action: "merge",
+          id: 2021,
+          iid: 31,
+          labels: [{ title: "kit::task" }],
+        },
+      }, { readOpenJanitorMrs }, env);
+      expect(survey(created)).toBeUndefined();
+      expect(readOpenJanitorMrs).not.toHaveBeenCalled();
+    });
+
+    it("sweeps once for one merged MR, however often the hook is retried", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => []);
+      const first = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      expect(survey(first.created)).toBeDefined();
+      const retry = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        env,
+      );
+      expect(survey(retry.created)).toBeUndefined();
+    });
+
+    it("skips when the janitor has no PAT", async () => {
+      const readOpenJanitorMrs = vi.fn(async () => []);
+      const { created } = await postHook(
+        refactorMerge,
+        { readOpenJanitorMrs },
+        { ...env, KIT_TOKEN_JANITOR: "" },
+      );
+      expect(survey(created)).toBeUndefined();
+    });
   });
 
   it("dispatches the documenter at testing-done with the docs step prompt", async () => {
@@ -3470,5 +3618,105 @@ describe("defaultRecordSession", () => {
   it("does not read or write without a token", async () => {
     const calls = await capture({});
     expect(calls).toEqual([]);
+  });
+});
+
+/**
+ * The relay's GitLab reads and writes go through `gitlabHeaders`, and the point
+ * of one home is one wire format: a hand-rolled map that drifts shows up here as
+ * a literal mismatch rather than in a call that 401s in production.
+ */
+describe("GitLab request headers", () => {
+  async function captured<T>(
+    run: () => Promise<T>,
+    body: unknown = [],
+  ): Promise<{ url: string; init: RequestInit; result: T }> {
+    let call: { url: string; init: RequestInit } | undefined;
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      call = { url: String(url), init: init ?? {} };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const result = await run();
+      if (call === undefined) throw new Error("no request was sent");
+      return { ...call, result };
+    } finally {
+      globalThis.fetch = original;
+    }
+  }
+
+  it("createProjectPipeline posts the shared header set and a variables body", async () => {
+    const { url, init } = await captured(() =>
+      createProjectPipeline({
+        gitlabUrl: "https://gitlab.example",
+        projectId: "102",
+        token: "relay-pat",
+        ref: "main",
+        variables: { KIT_RUN_MAINTENANCE: "1" },
+      })
+    );
+    expect(url).toBe("https://gitlab.example/api/v4/projects/102/pipeline");
+    expect(init.method).toBe("POST");
+    // `Accept` rides along now that the header map is the shared one; GitLab
+    // ignores it on a POST. The credential and the JSON content type do not move.
+    expect(init.headers).toEqual({
+      Accept: "application/json",
+      "PRIVATE-TOKEN": "relay-pat",
+      "Content-Type": "application/json",
+    });
+    expect(JSON.parse(String(init.body))).toEqual({
+      ref: "main",
+      variables: [{ key: "KIT_RUN_MAINTENANCE", value: "1" }],
+    });
+  });
+
+  it("fetchPreviousNoteAuthor reads notes with the shared header set", async () => {
+    const { url, init, result } = await captured(
+      () =>
+        fetchPreviousNoteAuthor({
+          gitlabUrl: "https://gitlab.example",
+          projectId: "102",
+          token: "relay-pat",
+          mrIid: 229,
+        }),
+      [
+        { id: 9, system: true, author: { username: "group_bot" } },
+        { id: 8, author: { username: "kit-janitor" } },
+      ],
+    );
+    expect(url).toBe(
+      "https://gitlab.example/api/v4/projects/102/merge_requests/229/notes?sort=desc&per_page=50",
+    );
+    expect(init.headers).toEqual({
+      Accept: "application/json",
+      "PRIVATE-TOKEN": "relay-pat",
+    });
+    expect(result).toBe("kit-janitor");
+  });
+
+  it("fetchPreviousNoteAuthor sends nothing without a token", async () => {
+    let sent = false;
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      sent = true;
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+    try {
+      await expect(
+        fetchPreviousNoteAuthor({
+          gitlabUrl: "https://gitlab.example",
+          projectId: "102",
+          token: "",
+          mrIid: 229,
+        }),
+      ).resolves.toBeNull();
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(sent).toBe(false);
   });
 });

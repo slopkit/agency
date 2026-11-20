@@ -23,7 +23,10 @@ import {
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { stateWakeMessage } from "../src/relay/docs-step-message.ts";
+import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
+import type { DailySessionClient } from "../src/runtime/daily-session.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
+import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
 import {
   HUMAN,
   KIT,
@@ -34,6 +37,7 @@ import {
   withoutLiveWorkLabels,
 } from "../src/gitlab/labels.ts";
 import { gitlabApiUrl, gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { gitlabHeaders } from "../src/gitlab/http.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
   buildSubscriptionPrompt,
@@ -53,7 +57,6 @@ import { runPushSync } from "../src/sync/run-push.ts";
 import { recordSessionOnMr } from "../src/relay/session-index.ts";
 import {
   dispatchAgentWork,
-  isResumableStatus,
   resolveCloneFromEnv,
   transcriptReaderFromEnv,
   type DispatchDeps,
@@ -93,6 +96,7 @@ import {
   requireStartAuth,
 } from "./operator-api.ts";
 import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
+import { isResumableStatus } from "../src/runtime/session.ts";
 export type TriggerVars = Record<string, string>;
 
 /** Shape the dashboard needs from the project list. */
@@ -185,6 +189,15 @@ export type RelayDeps = {
     mrIid: number;
     token: string;
   }) => Promise<Array<{ status: string }>>;
+  /**
+   * Open `kit::refactor` / `kit::spec` MRs, for the janitor's post-merge sweep.
+   * The default reads GitLab; tests inject the list so no handler test reaches
+   * the network.
+   */
+  readOpenJanitorMrs?: (opts: {
+    projectId: string;
+    token: string;
+  }) => Promise<JanitorLaneMr[]>;
   /**
    * Prompt the operator's conversation session. Resolves `false` when the
    * session does not exist, so the relay only logs the skip.
@@ -405,10 +418,7 @@ export async function createProjectPipeline(opts: {
   }));
   return fetch(url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "PRIVATE-TOKEN": opts.token,
-    },
+    headers: gitlabHeaders(opts.token, true),
     body: JSON.stringify({
       ref: opts.ref,
       variables,
@@ -434,7 +444,7 @@ export async function fetchPreviousNoteAuthor(
       encodeURIComponent(opts.projectId)
     }/merge_requests/${opts.mrIid}/notes?sort=desc&per_page=50`;
   const res = await fetch(url, {
-    headers: { "PRIVATE-TOKEN": opts.token, Accept: "application/json" },
+    headers: gitlabHeaders(opts.token),
   });
   if (!res.ok) {
     console.error(
@@ -898,6 +908,117 @@ async function defaultReadMrPipelines(opts: {
 }): Promise<Array<{ status: string }>> {
   return await gitlabForProject(opts.projectId, opts.token)
     .listMergeRequestPipelines(opts.mrIid);
+}
+
+async function defaultReadOpenJanitorMrs(opts: {
+  projectId: string;
+  token: string;
+}): Promise<JanitorLaneMr[]> {
+  const { mrs } = await gitlabForProject(opts.projectId, opts.token)
+    .listMergeRequestsByLabels([KIT.refactor, KIT.spec]);
+  return mrs;
+}
+
+/**
+ * One merged MR starts at most one post-merge sweep in this process.
+ *
+ * GitLab can retry a webhook, and the sweep opens no MR before the session has
+ * read the tree, so an open-list check alone cannot tell a retry from the first
+ * delivery. The key is the merged MR, which is what the sweep is for: a second
+ * refactor merge is a different key and still gets its own sweep.
+ */
+const janitorSweepsDispatched = new Set<string>();
+
+/** Test helper: forget which merges already started a sweep. */
+export function resetJanitorSweeps(): void {
+  janitorSweepsDispatched.clear();
+}
+
+/**
+ * Ask for the next refactor when this merge emptied the janitor's direct lane.
+ *
+ * Best-effort by design: the merge is already recorded and the documenter wake
+ * already went out, so a refused GitLab read, a missing janitor PAT, or an
+ * unready runtime is one log line — never a failed delivery for a merge that
+ * happened.
+ */
+async function maybeSweepJanitorAfterRefactorMerge(opts: {
+  labels: readonly string[];
+  projectId: string;
+  projectPath?: string;
+  mrIid: number;
+  gitlabUrl: string;
+  defaultBranch: string;
+  apiToken: string;
+  client: RuntimeApi;
+  readOpenJanitorMrs?: RelayDeps["readOpenJanitorMrs"];
+  env: NodeJS.ProcessEnv;
+}): Promise<number> {
+  if (!opts.labels.includes(KIT.refactor)) return 0;
+  const key = `${opts.projectId}:${opts.mrIid}`;
+  if (janitorSweepsDispatched.has(key)) {
+    console.log(
+      `relay: janitor sweep skipped project=${opts.projectId} mr=!${opts.mrIid} ` +
+        `reason=already_ran`,
+    );
+    return 0;
+  }
+  const projectPath = (opts.projectPath || "").trim();
+  if (!projectPath) {
+    console.log(
+      `relay: janitor sweep skipped project=${opts.projectId} mr=!${opts.mrIid} ` +
+        `reason=no_project_path`,
+    );
+    return 0;
+  }
+  if (!opts.apiToken) {
+    console.log(
+      `relay: janitor sweep skipped project=${opts.projectId} mr=!${opts.mrIid} ` +
+        `reason=no_gitlab_token`,
+    );
+    return 0;
+  }
+  const repoUrl = (opts.env.KIT_JANITOR_REPO_URL || "").trim() ||
+    `${opts.gitlabUrl.replace(/\/$/, "")}/${projectPath}.git`;
+  try {
+    const readOpenJanitorMrs = opts.readOpenJanitorMrs ??
+      defaultReadOpenJanitorMrs;
+    const openMrs = await readOpenJanitorMrs({
+      projectId: opts.projectId,
+      token: opts.apiToken,
+    });
+    const outcome = await dispatchJanitorSweep({
+      projectId: opts.projectId,
+      projectPath,
+      repoUrl,
+      defaultBranch: opts.defaultBranch,
+      mrIid: opts.mrIid,
+      mergedLabels: opts.labels,
+      openMrs,
+      client: opts.client as unknown as DailySessionClient,
+      env: opts.env,
+    });
+    if (!outcome.ran) {
+      console.log(
+        `relay: janitor sweep skipped project=${opts.projectId} mr=!${opts.mrIid} ` +
+          `reason=${outcome.reason}`,
+      );
+      return 0;
+    }
+    janitorSweepsDispatched.add(key);
+    console.log(
+      `relay: janitor sweep ${outcome.action} project=${opts.projectId} ` +
+        `mr=!${opts.mrIid} session=${outcome.session}`,
+    );
+    return 1;
+  } catch (error) {
+    console.error(
+      `relay: janitor sweep failed project=${opts.projectId} mr=!${opts.mrIid}: ${
+        errorMessage(error)
+      }`,
+    );
+    return 0;
+  }
 }
 
 async function defaultPreflight(
@@ -1467,6 +1588,10 @@ export function createRelayHandler(
           ...(deps.readMrPipelines
             ? { readMrPipelines: deps.readMrPipelines }
             : {}),
+          ...(deps.readOpenJanitorMrs
+            ? { readOpenJanitorMrs: deps.readOpenJanitorMrs }
+            : {}),
+          env,
           subscriptionLine,
         });
         if (!handled) {
@@ -1685,6 +1810,9 @@ async function handleAgentWebhook(
     readMr?: RelayDeps["readMr"];
     writeMrLabels?: RelayDeps["writeMrLabels"];
     readMrPipelines?: RelayDeps["readMrPipelines"];
+    readOpenJanitorMrs?: RelayDeps["readOpenJanitorMrs"];
+    /** The handler's environment: janitor create env, repo URL override. */
+    env: NodeJS.ProcessEnv;
     /**
      * Set when a stored subscription matched this event, so the operator does
      * not get a second session for its own MR. Prepended to the MR dispatch
@@ -2009,6 +2137,22 @@ async function handleAgentWebhook(
         }));
         n += 1;
       }
+      // A merged refactor empties the janitor's direct lane, so ask for the
+      // next one now instead of at the next cron. The helper refuses while a
+      // refactor or a janitor plan is already open, and leaves the schedule to
+      // cover that case.
+      n += await maybeSweepJanitorAfterRefactorMerge({
+        labels,
+        projectId: ctx.projectId,
+        projectPath: ctx.projectPath,
+        mrIid,
+        gitlabUrl: ctx.gitlabUrl,
+        defaultBranch,
+        apiToken: ctx.apiToken,
+        client: ctx.dispatchDeps.client,
+        readOpenJanitorMrs: ctx.readOpenJanitorMrs,
+        env: ctx.env,
+      });
       return { dispatched: n };
     }
 

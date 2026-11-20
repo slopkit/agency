@@ -27,6 +27,22 @@ export type RelayLogLine = {
   text: string;
 };
 
+/**
+ * One row of the dashboard's session list: the newest event per session name.
+ *
+ * The ring, the API route, and the renderer all read this shape, so it is
+ * declared once here — a field added to a session row that the renderer's own
+ * copy does not know about is a row that silently loses it.
+ */
+export type RelaySessionSummary = {
+  name: string;
+  id?: string;
+  projectId?: string;
+  mrIid?: number;
+  role?: string;
+  lastAt: string;
+};
+
 /** The bucket of `readEvents` a read answered from, and how trustworthy it is. */
 export type EventRead = {
   eventSource: "postgres" | "memory";
@@ -50,14 +66,7 @@ export type RelayObservability = {
   ) => RelayLogLine;
   events: (limit?: number) => RelayEvent[];
   logs: (limit?: number) => RelayLogLine[];
-  sessions: () => Array<{
-    name: string;
-    id?: string;
-    projectId?: string;
-    mrIid?: number;
-    role?: string;
-    lastAt: string;
-  }>;
+  sessions: () => RelaySessionSummary[];
   /**
    * The durable log this ring persists into — `null` when it has none, and
    * `undefined` on a ring nobody built for the relay. That third state is what
@@ -217,17 +226,7 @@ export function createRelayObservability(
       return { eventSource: "memory", caughtUp: false, events: eventBuf.slice(-limit).reverse() };
     },
     sessions() {
-      const byName = new Map<
-        string,
-        {
-          name: string;
-          id?: string;
-          projectId?: string;
-          mrIid?: number;
-          role?: string;
-          lastAt: string;
-        }
-      >();
+      const byName = new Map<string, RelaySessionSummary>();
       for (const event of eventBuf) {
         if (!event.sessionName) continue;
         byName.set(event.sessionName, {

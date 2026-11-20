@@ -247,6 +247,7 @@ in
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
   files.".opencode/kit/gitlab/env.ts".source = ../../src/gitlab/env.ts;
   files.".opencode/kit/gitlab/http.ts".source = ../../src/gitlab/http.ts;
+  files.".opencode/kit/gitlab/janitor-lane.ts".source = ../../src/gitlab/janitor-lane.ts;
   files.".opencode/kit/gitlab/labels.ts".source = ../../src/gitlab/labels.ts;
   files.".opencode/kit/gitlab/mr-history.ts".source = ../../src/gitlab/mr-history.ts;
   files.".opencode/kit/gitlab/status-machine.ts".source = ../../src/gitlab/status-machine.ts;

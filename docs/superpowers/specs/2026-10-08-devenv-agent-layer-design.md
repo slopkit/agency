@@ -12,8 +12,9 @@ The tester (and developer) sessions cannot run project tooling. A session's
 tester read the diff and approved with no run, and said so in its note.
 
 Fix it with a standalone **`layers/devenv`** layer that ships `devenv` and the
-Nix configuration, while the **runtime provides `nix`**. A session then enters
-the cloned project's dev environment (`devenv shell`, `devenv test`) and
+Nix configuration, while the **runtime provides `nix`** *(superseded
+2026-11-15: the layer ships `nix` as well — see the amendment)*. A session then
+enters the cloned project's dev environment (`devenv shell`, `devenv test`) and
 installs project dependencies. The layer stands alone — no `compose`, because
 the roles that use it already compose `agency` (flue + git + node). Compose it
 on the tester and developer role flakes.
@@ -31,9 +32,10 @@ implements. A plain overlayfs plus a seeded local-store DB works on all of them.
 
 ## Goals
 
-- `layers/devenv` is host-agnostic: it ships no `nix` (the runtime provides it)
-  and does not depend on a host `nix-daemon` or on `nix-portable` virtualizing
-  `/nix` inside the session.
+- `layers/devenv` is host-agnostic and does not depend on a host `nix-daemon`
+  or on `nix-portable` virtualizing `/nix` inside the session. *(The original
+  wording — "it ships no `nix` (the runtime provides it)" — is superseded by
+  the 2026-11-15 amendment: the layer ships `pkgs.nix`.)*
 - A tester/developer session can run `devenv shell` and have the project's
   dependencies (compilers, linters, test runners) appear.
 - Writes the session makes to the store persist for the life of the session
@@ -56,7 +58,7 @@ implements. A plain overlayfs plus a seeded local-store DB works on all of them.
 
 | # | Decision |
 |---|----------|
-| Layer | New `layers/devenv/`, **standalone** (`compose` omitted; the rig engine always prepends `base`). Ships `pkgs.devenv` + `NIX_CONFIG` + sandbox + AGENTS.md. No `pkgs.nix`. |
+| Layer | New `layers/devenv/`, **standalone** (`compose` omitted; the rig engine always prepends `base`). Ships `pkgs.devenv` + `NIX_CONFIG` + sandbox + AGENTS.md. No `pkgs.nix` *(superseded 2026-11-15: it ships `pkgs.nix` too — see the amendment)*. |
 | Consumers | `agents/agency-tester` and `agents/agency-developer` add `layers.devenv` to `agent.compose`. |
 | Runtime nix | The runtime injects the `nix` it already resolves (`resolve_nix()`: host nix/Lix, or nix-portable on a non-Nix host) into the session. Version consistency across hosts is a known risk. |
 | Store | Plain overlayfs: lower = runtime shared store `$RIG_DATA_DIR/store/nix/store` (read-only), upper = per-session `$RIG_DATA_DIR/sessions/<id>/nix/upper`. Logical store stays `/nix/store`. |
@@ -66,6 +68,14 @@ implements. A plain overlayfs plus a seeded local-store DB works on all of them.
 | Pull caching | On session end, push to Attic only paths used in the session that carry a verified upstream signature. Verification uses the runtime's own nix and trusted keys, never the session DB. |
 | Persistence | Upper/state under the session dir, so `keepPaths`/wipe and `recycleAfterMs` already govern it. |
 | Upper cap | Runtime soft cap (monitor the upper's size, `nix store gc` the session store, stop the session if over). Hard caps are filesystem-specific (project quota on ext4/XFS, qgroup on btrfs) and applied opportunistically when detected; bwrap cannot cap on-disk usage. |
+
+> **Amendment (2026-11-15).** The runtime's nix injection is optional in
+> practice: `ensure_store_nix` returns `None` when the runtime host's nix is not
+> a `/nix/store` path (a nix-portable launcher is not), and all 33 janitor
+> sessions, and the tester sessions, in the recorded corpus then had `devenv`
+> with no engine. `layers/devenv` therefore ships `pkgs.nix` as well. When the
+> runtime does inject its own, both resolve to the same shared store, so the
+> layer's copy only decides which client version runs.
 
 ## Current state (why this is safe to change)
 
@@ -102,7 +112,8 @@ reuse.
 
 ### Layer contents (`layers/devenv/`)
 
-- `packages = [ pkgs.devenv ]` (no `pkgs.nix`; the runtime provides nix).
+- `packages = [ pkgs.nix pkgs.devenv ]` (the original `[ pkgs.devenv ]`, which
+  left `nix` to the runtime, is superseded by the 2026-11-15 amendment).
 - `env` / `NIX_CONFIG` (static parts only):
   - `experimental-features = nix-command flakes`
   - `substituters = https://cache.slopkit.dev/slopkit https://cache.nixos.org`
@@ -242,7 +253,9 @@ promoted.
 
 ## Host-agnosticism
 
-- The layer ships no `nix`; the runtime injects the nix it already resolves.
+- The layer ships `nix` as well as `devenv` (superseded 2026-11-15: it
+  originally shipped no `nix` and relied on the runtime's injection), so it
+  works whatever the host resolves.
 - The store is the runtime's own `$RIG_DATA_DIR/store`, populated and overlaid
   the same way on NixOS (agentix, discworld, both Lix) and on a plain Linux
   host (where the runtime's `nix` is nix-portable).

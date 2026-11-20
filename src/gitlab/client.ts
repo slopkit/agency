@@ -258,6 +258,55 @@ export class GitLabClient {
     return items;
   }
 
+  /**
+   * Notes created at or after `since` (an ISO timestamp), newest first.
+   *
+   * The nightly report asks, per candidate, whether the role its status label
+   * names wrote anything since that label arrived — and a busy thread runs to
+   * hundreds of notes. Newest-first order is what bounds the walk: the first
+   * note older than `since` ends it, and everything after it is older still by
+   * construction. Stopping early therefore only happens once every newer note
+   * has been read, so an empty answer means "there is no such note" rather than
+   * "the read gave up". Timestamps are compared as times, not as strings, so a
+   * host that formats `created_at` with different sub-second precision cannot
+   * decide the boundary by accident.
+   */
+  async listMrNotesSince(mrIid: number, since: string): Promise<GitLabNote[]> {
+    const boundary = Date.parse(since);
+    const notes: GitLabNote[] = [];
+    let page = 1;
+    for (;;) {
+      const res = await this.fetchFn(
+        `${this.config.apiUrl}${
+          this.projectPath(
+            `/merge_requests/${mrIid}/notes?sort=desc&order_by=created_at` +
+              `&per_page=100&page=${page}`,
+          )
+        }`,
+        { headers: this.headers() },
+      );
+      if (!res.ok) {
+        throw new Error(
+          `list notes on !${mrIid}: ${res.status} ${await res.text()}`,
+        );
+      }
+      let reachedOlder = false;
+      for (const note of await res.json() as GitLabNote[]) {
+        const at = Date.parse(note.created_at);
+        if (!Number.isFinite(at) || at < boundary) {
+          reachedOlder = true;
+          break;
+        }
+        notes.push(note);
+      }
+      if (reachedOlder) break;
+      const next = Number(res.headers.get("x-next-page"));
+      if (!Number.isFinite(next) || next < 1) break;
+      page = next;
+    }
+    return notes;
+  }
+
   async createMrNote(mrIid: number, body: string): Promise<{ id: number }> {
     return await this.request<{ id: number }>(
       "POST",

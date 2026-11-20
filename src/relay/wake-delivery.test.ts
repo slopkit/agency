@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   WAKE_EXPECTS_REPLY_KEY,
   WAKE_ORIGIN_KEY,
+  dispatchFailureNote,
   isConversationRole,
+  isDispatchFailureNote,
+  notesRefusedDispatch,
   shouldNotifyMissingReply,
   wakeExpectsReply,
   wakeMarker,
@@ -68,5 +71,81 @@ describe("wakeMarker", () => {
       [WAKE_ORIGIN_KEY]: "split",
       [WAKE_EXPECTS_REPLY_KEY]: false,
     });
+  });
+});
+
+describe("dispatchFailureNote / isDispatchFailureNote", () => {
+  it("writes one sentence and reads it back", () => {
+    const body = dispatchFailureNote(
+      "developer",
+      "trigger failed name=agency-102-229-developer status=503",
+    );
+    expect(body).toBe(
+      "Dispatch to developer failed: trigger failed name=agency-102-229-developer status=503",
+    );
+    expect(isDispatchFailureNote(body)).toBe(true);
+    expect(isDispatchFailureNote(body, "developer")).toBe(true);
+  });
+
+  it("recognises the head whatever the detail became", () => {
+    // Redaction, truncation and a runtime's own wording all live after the
+    // colon; the head and the role are the fixed part.
+    expect(
+      isDispatchFailureNote("Dispatch to tester failed: [redacted]"),
+    ).toBe(true);
+    expect(
+      isDispatchFailureNote("Dispatch to reviewer failed: "),
+    ).toBe(true);
+  });
+
+  it("does not read a report note as the failure sentence", () => {
+    expect(
+      isDispatchFailureNote("Looks good. Found one thing: `Dispatch to …`"),
+    ).toBe(false);
+    expect(isDispatchFailureNote("")).toBe(false);
+    expect(isDispatchFailureNote(null)).toBe(false);
+  });
+
+  it("can narrow to one role's wake", () => {
+    // The note on !229 was authored as the developer while the label named the
+    // reviewer; a caller that asks about one role must not match the other.
+    const body = dispatchFailureNote("developer", "status=503");
+    expect(isDispatchFailureNote(body, "developer")).toBe(true);
+    expect(isDispatchFailureNote(body, "reviewer")).toBe(false);
+  });
+});
+
+describe("notesRefusedDispatch", () => {
+  it("keeps every reply-expecting wake", () => {
+    expect(notesRefusedDispatch({ role: "developer", mode: "agent", mrIid: 3 }))
+      .toBe(true);
+    expect(notesRefusedDispatch({ role: "reviewer", mrIid: 3 })).toBe(true);
+  });
+
+  it("adds the merge-time fan-out, which owes the merged MR no reply", () => {
+    expect(notesRefusedDispatch({ role: "scaffolder", mode: "split", mrIid: 228 }))
+      .toBe(true);
+    expect(
+      notesRefusedDispatch({ role: "scaffolder", mode: "epic-split", mrIid: 4 }),
+    ).toBe(true);
+  });
+
+  it("still refuses a fan-out wake with no MR to write to", () => {
+    expect(notesRefusedDispatch({ role: "scaffolder", mode: "split", mrIid: 0 }))
+      .toBe(false);
+    expect(notesRefusedDispatch({ role: "scaffolder", mode: "split" })).toBe(
+      false,
+    );
+  });
+
+  it("leaves wipe, document and the mentions silent", () => {
+    expect(notesRefusedDispatch({ role: "wipe", mode: "wipe", mrIid: 3 })).toBe(
+      false,
+    );
+    expect(
+      notesRefusedDispatch({ role: "documenter", mode: "document", mrIid: 3 }),
+    ).toBe(false);
+    expect(notesRefusedDispatch({ role: "steward", mode: "agent", mrIid: 3 }))
+      .toBe(false);
   });
 });

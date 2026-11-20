@@ -288,14 +288,24 @@ Quality pass in two lanes: direct refactors and planned structural work.
   `verification-before-completion`, `diagnosing-bugs`; layer
   `write-tech-spec`, `write-tech-pr-description`, `write-tech-pr-comment`,
   `write-tech-commit-message`, `security-and-hardening`. Runs in `devenv`, and
-  its workdir is a full clone (depth 0) so history is part of the survey.
-- **Prompt emphasis:** survey (manual or daily) reads the project's rules and
-  checks first, ranks the smells, and opens at most one direct `kit::refactor`
-  MR (three tidyings or ~300 lines, behavior-preserving) and at most one planned
-  `kit::spec` MR it does not implement. A mention improves that MR and opens no
-  status edges. The state lane owns a `kit::refactor` MR: ready → in-progress →
-  ready-for-review, fix at changes-requested, merge at `deploy-approved` with a
-  green pipeline. Never merge a non-refactor MR.
+  its workdir is a full clone (depth 0) so history is part of the survey. The
+  `devenv` layer ships `nix` as well as the CLI, so the dev shell works even
+  when the runtime injects no nix, and its sandbox reaches the npm, crates.io,
+  Go, and PyPI registries so a dependency adoption can actually install.
+- **Prompt emphasis:** survey (manual or daily) enters the project's own dev
+  shell first, reads its rules and checks, ranks the smells, and opens at most
+  one direct `kit::refactor` MR and at most one planned `kit::spec` MR it does
+  not implement. The direct MR is either a tidy batch (three moves or ~300
+  lines) or one larger move on a seam that already exists: an API layer
+  extracted into its own module/package/crate, one maintained dependency
+  adopted in place of hand-written code (lockfile included, old code deleted),
+  or a structural change whose only behavior deltas are declared in the MR.
+  Contracts stay out: no public API, CLI flag, config key, persisted field, or
+  user-visible result, no undeclared delta, no bug fix. A mention improves that
+  MR and opens no status edges. The state lane owns a `kit::refactor` MR: ready
+  → in-progress → ready-for-review, fix at changes-requested, merge at
+  `deploy-approved` with a green pipeline once the diff is structure plus its
+  declared deltas. Never merge a non-refactor MR.
 - **Tools:** announce, comment, set status, open draft, update description,
   push branch, merge, ask human, memory.
 
@@ -344,8 +354,8 @@ Conversation-scoped orchestrator across projects.
 | `testing` | Tester | Verify acceptance criteria; preview; browser procedure; UI design gate; deploy signal |
 | `steward` | Steward | The daily audit: evidence, ranking, one draft spec |
 | `guardian` | Guardian | Protector layout, expect backlog, spec, merge verification |
-| `janitor` | Janitor | The survey / mention / state-lane procedure and the refactor batch cap |
-| `refactoring` | Janitor | Behavior-preserving moves, smell sweep, abstraction and legacy-code guidance |
+| `janitor` | Janitor | The survey / mention / state-lane procedure, the three change classes, and the direct-MR shapes |
+| `refactoring` | Janitor | Structure vs declared deltas vs contract, the smell sweep, abstraction and extraction rules, dependency criteria |
 | `unslop` | Every Flue role | Remove AI tells from human-facing prose |
 | `brainstorming` | **Nobody** | A hard approval gate before creative work — currently unmounted |
 
@@ -442,7 +452,10 @@ text the session already has instead of paraphrasing it.
 | `steward-review` (daily maintenance pipeline) | "Daily steward review for `<date>`", the pipeline sentence when the job knows it ("read that run's stalled-merges and cleanup jobs first"), then the briefing | Steward |
 
 The janitor's briefing carries the optional focus of a manual run, because the
-focus is part of the job rather than of the framing.
+focus is part of the job rather than of the framing. The relay's post-merge
+sweep uses the same dispatcher and appends one note naming the merged MR and the
+`git fetch origin` / checkout step, so a session that started on this morning's
+clone surveys the merged tree.
 
 ## 6. Coverage matrix
 

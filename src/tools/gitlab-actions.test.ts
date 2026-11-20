@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolStep } from "@flue/runtime";
@@ -34,6 +34,7 @@ function mockGitlab() {
       target_branch: "main",
     })),
     getMergeRequest: vi.fn(),
+    listMergeRequestsByLabels: vi.fn(async () => ({ mrs: [], pages: 0 })),
   } as unknown as ToolContext["gitlab"];
 }
 
@@ -1293,6 +1294,113 @@ describe("mr_open_draft refactor", () => {
       },
       ...runOpts,
     })).rejects.toThrow(/refactor MR needs paths/);
+  });
+
+  it("refuses a second refactor while one is open, before any write", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-refactor-open-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_DEFAULT_BRANCH = "main";
+    await writeFile(join(dir, "a.ts"), "export const a = 1;\n", "utf8");
+    const gitlab = mockGitlab();
+    vi.mocked(gitlab.listMergeRequestsByLabels).mockResolvedValue({
+      mrs: [{ iid: 12, labels: [KIT.refactor] }],
+      pages: 1,
+    } as never);
+    const tool = createOpenDraftTool(makeCtx({ role: "janitor", gitlab }));
+    await expect(tool.run({
+      data: {
+        kind: "refactor",
+        slug: "second",
+        title: "refactor: second",
+        paths: ["a.ts"],
+      },
+      ...runOpts,
+    })).rejects.toThrow(
+      /an open kit::refactor MR \(!12\) already fills the janitor's refactor lane/,
+    );
+    expect(gitlab.createBranch).not.toHaveBeenCalled();
+    expect(gitlab.createMergeRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe("mr_open_draft janitor plan lane", () => {
+  let dir: string;
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+    delete process.env.CI_PROJECT_DIR;
+    delete process.env.CI_DEFAULT_BRANCH;
+  });
+
+  function specFile(slug: string): string {
+    return `.slopkit/specs/${slug}/SPEC.md`;
+  }
+
+  it("refuses a second janitor plan while one is open", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-spec-lane-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_DEFAULT_BRANCH = "main";
+    const { mkdir } = await import("node:fs/promises");
+    const planPath = specFile("janitor-first");
+    await mkdir(join(dir, ".slopkit/specs/janitor-first"), {
+      recursive: true,
+    });
+    await writeFile(join(dir, planPath), "# Spec\n", "utf8");
+    const gitlab = mockGitlab();
+    vi.mocked(gitlab.listMergeRequestsByLabels).mockResolvedValue({
+      mrs: [{
+        iid: 13,
+        labels: [KIT.spec],
+        author: { username: "kit-janitor" },
+      }],
+      pages: 1,
+    } as never);
+    const tool = createOpenDraftTool(makeCtx({ role: "janitor", gitlab }));
+    await expect(tool.run({
+      data: {
+        kind: "spec",
+        slug: "janitor-first",
+        title: "spec: second",
+        planPath,
+      },
+      ...runOpts,
+    })).rejects.toThrow(
+      /an open kit::spec MR \(!13\) already fills the janitor's plan lane/,
+    );
+    expect(gitlab.createBranch).not.toHaveBeenCalled();
+    expect(gitlab.createMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("ignores another role's open spec", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-spec-other-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_DEFAULT_BRANCH = "main";
+    const { mkdir } = await import("node:fs/promises");
+    const planPath = specFile("janitor-first");
+    await mkdir(join(dir, ".slopkit/specs/janitor-first"), {
+      recursive: true,
+    });
+    await writeFile(join(dir, planPath), "# Spec\n", "utf8");
+    const gitlab = mockGitlab();
+    vi.mocked(gitlab.listMergeRequestsByLabels).mockResolvedValue({
+      mrs: [{
+        iid: 14,
+        labels: [KIT.spec],
+        author: { username: "kit-steward" },
+      }],
+      pages: 1,
+    } as never);
+    const tool = createOpenDraftTool(makeCtx({ role: "janitor", gitlab }));
+    const result = await tool.run({
+      data: {
+        kind: "spec",
+        slug: "janitor-first",
+        title: "spec: first",
+        planPath,
+      },
+      ...runOpts,
+    }) as { output: { mrIid: number } };
+    expect(result.output.mrIid).toBe(7);
+    expect(gitlab.createMergeRequest).toHaveBeenCalled();
   });
 });
 

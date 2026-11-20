@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { errorMessage } from "../src/errors.ts";
-import { LABEL_CATALOG, STATUS } from "../src/gitlab/labels.ts";
+import { LABEL_CATALOG, STATUS, isStatusLabel } from "../src/gitlab/labels.ts";
 import {
   isTransientGitLabError,
   isTransientHttpStatus,
@@ -233,8 +233,8 @@ async function kickKitStatusDispatch(
   const mr = await apiJson<{ labels: string[] }>(
     `/projects/${projectId}/merge_requests/${mrIid}`,
   );
-  const kit = mr.labels.filter((l) => !l.startsWith("status::"));
-  const status = mr.labels.filter((l) => l.startsWith("status::"));
+  const kit = mr.labels.filter((l) => !isStatusLabel(l));
+  const status = mr.labels.filter(isStatusLabel);
   const restore = status.length > 0 ? status : [STATUS.draft];
   if (status.length > 0) {
     await apiJson(`/projects/${projectId}/merge_requests/${mrIid}`, {
@@ -255,7 +255,7 @@ async function approveToReady(projectId: number, mrIid: number): Promise<string[
     `/projects/${projectId}/merge_requests/${mrIid}`,
   );
   const next = [
-    ...mr.labels.filter((l) => !l.startsWith("status::")),
+    ...mr.labels.filter((l) => !isStatusLabel(l)),
     STATUS.ready,
   ];
   await apiJson(`/projects/${projectId}/merge_requests/${mrIid}`, {

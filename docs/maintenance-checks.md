@@ -2,21 +2,22 @@
 
 <!-- cspell:ignore code_paths -->
 
-Five checks on `main` exist to name a condition instead of leaving it in a log or a slow build. Only
-one of them runs on every non-schedule push; the rest run on a schedule or on a code change, so none
-can be run from the pre-push loop in `docs/checks.md` except by reading this page.
+Every check below runs on `main` to name a condition instead of leaving it in a log or a slow build.
+Only one runs on every non-schedule push; the rest run on a schedule or on a code change, so none can
+be reached from the pre-push loop in `docs/checks.md` except by reading this page.
 
 The first section is the exception in kind: it is not a scheduled job but the deploy guard
 (`.deploy_guard`), and it returns to this page whenever a red `main` needs a name.
 
 | Check | Runs when | Where | What it notices |
 | --- | --- | --- | --- |
-| `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left |
+| `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left, and work MRs whose status role never ran |
 | `cleanup-projects` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | leftover `dev-agency/test-*` projects |
 | `steward-review` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the steward's own review of this repo |
 | `janitor-review` | daily janitor schedule | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's refactoring backlog, one direct MR and/or one planned spec |
 | `janitor-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand quality pass; optional, so it never blocks the pipeline |
 | `agency-layer-npm` | MR or `main` push that touches `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a stale `npmDepsHash` |
+| `agency-devenv-layers` | the same gate: `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a dev-shell image with no `nix` engine, a missing package registry, or a role on the wrong side of the `devenv` layer |
 | `pipeline-scope` | every non-schedule `main` push | `.gitlab-ci.yml`, `stage: maintenance` | which half of the pipeline its rules skipped, and why |
 | `default-branch` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the default branch's head, its newest pipeline, and the last red on it |
 
@@ -34,7 +35,9 @@ distinguishes the agency's own maintenance schedule from every other scheduled p
 The janitor cron is gated separately by `KIT_RUN_JANITOR=1`, which `kit:ensure-janitor-schedule`
 sets on the 07:00 UTC schedule (`kit:janitor-review`). `kit:janitor-survey` is the manual job on the
 default branch, so a human can ask for a survey now; `KIT_JANITOR_FOCUS` narrows it to a path or
-area. The manual job is `allow_failure: true` because a `when: manual` job with `allow_failure:
+area. A merged `kit::refactor` MR also starts a survey from the relay's merge webhook, so the cron is
+the fallback for the case where a refactor or a janitor plan is already open. The manual job is
+`allow_failure: true` because a `when: manual` job with `allow_failure:
 false` blocks every later stage; the daily job is the one that must be red. Neither writes a
 `status::*` label outside a `kit::refactor` MR, and neither merges a non-refactor MR.
 
@@ -96,23 +99,46 @@ if it reports a missing page, check `steward-review`'s attempt count before beli
 ## Stalled merges
 
 `stalled-merges` runs `node --experimental-strip-types scripts/report-stalled-merges.ts
---min-age-hours 24`. It reads the project's open merge requests and looks for one thing: a work MR
-(`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `kit::protector`, `kit::refactor`) sitting at `status::approved`
-or `status::deploy-approved` where the merge cannot proceed.
+--min-age-hours 24 --lane-min-age-hours 12`. It reads the project's open merge requests and asks two
+questions about work MRs (`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `kit::protector`,
+`kit::refactor`):
 
-**It does not go red.** A red nightly job is a job people mute. The findings go into one GitLab issue
+1. **Is the merge stranded?** The MR sits at `status::approved` or `status::deploy-approved` where
+   the merge cannot proceed. A day's grace (`--min-age-hours`).
+2. **Did the role the status label names ever run?** `!229` was ready for review for 18 h while
+   every attempt to wake the developer answered 503: the relay noted the refusal, nobody was asked,
+   and the console called it "reviewing". Twelve hours' grace (`--lane-min-age-hours`), kept as its
+   own flag so neither horizon decides the other's answers.
+
+The role is the one the relay's own label rule picks, not whoever commented, and "ran" means a note
+from that role's `kit-*` identity after the status label's newest `add` — not a system note, not the
+start note a run posts before its first read, and not the relay's `Dispatch to <role> failed: …`
+sentence, which can be authored as the very role it reports. `kit::spec` at `status::ready` names no
+role, and `human::question` or `status::blocked` say a person is holding it: neither is a finding.
+A candidate whose label history or notes could not be read is counted `lane-unjudged` rather than
+guessed at.
+
+The lane answer has its own marker and its own heading in the issue
+(`<!-- lanes:229:status::ready-for-review:reviewer:18 -->` above `Waiting on a role that never
+ran:`), and the title of the issue it creates counts both findings as `Merge requests nobody is
+moving (N)`; an issue a run already opened keeps the title it has. Each marker is compared
+separately, so a night where only the lane list moved is news about the lanes, and a stale record
+elsewhere is never read as a cleared lane.
+
+**It does not go red.** A red nightly job is a job people mute. Both questions share one GitLab issue
 labelled `kit::stalled-merges`, maintained by the runs that follow:
 
 | Last state | This run | Result |
 | --- | --- | --- |
-| no issue | nothing stalled | nothing |
-| no issue | stalls found | issue created, project members mentioned once |
-| issue open | same stalls | no comment |
-| issue open | stalls changed | one comment, description rewritten |
-| issue open | nothing stalled | issue closed |
+| no issue | nothing to report | nothing |
+| no issue | a stall or a lane | issue created, project members mentioned once |
+| issue open | the same findings | no comment |
+| issue open | a finding changed | one comment, description rewritten |
+| issue open | nothing to report, both reads complete | issue closed |
+| issue open | a lane candidate could not be judged | kept open, no comment |
 
 The job exits non-zero only when the report itself could not run — a missing token, a missing project,
-a bad `--min-age-hours`. A finding is not a failure; a broken check is.
+a bad `--min-age-hours` or `--lane-min-age-hours`. A finding is not a failure; a broken check is.
 
 ### Merged MRs that kept a status label
 
@@ -121,11 +147,12 @@ A merge clears every `status::*` label, whether it came from `mr_merge` or from 
 here: since the recorded scan's timestamp the job also reads `state=merged` MRs and names each one
 that still carries a status, as `merged-with-status <iid> <labels>` in the trace.
 
-That list is the second marker in the issue description (`<!-- merged-with-status:133,137 -->`), so
-the description follows it while the thread stays quiet: a stale record is hygiene, not a stall, and
-it never keeps the issue open or comments on its own. Without a recorded scan there is no "since"
-to ask about, so the pass does not run at all. A refused read logs `merged-with-status unreadable`
-and counts as none — the job stays green, like the rest of the report.
+That list is the last of the compared markers (`<!-- merged-with-status:133,137 -->`, written after
+the stall key and the lane list and before the `read:` and `scanned:` records), so the description
+follows it while the thread stays quiet: a stale record is hygiene, not a stall, and it never keeps
+the issue open or comments on its own. Without a recorded scan there is no "since" to ask about, so
+the pass does not run at all. A refused read logs `merged-with-status unreadable` and counts as
+none — the job stays green, like the rest of the report.
 
 **Known limit — the window only moves with a stall run.** The timestamp comes from a description the
 report rewrites, and it stops rewriting once the tracker has closed. In a project that stays quiet
@@ -287,6 +314,42 @@ This is the same rule `docs/checks.md` states for a dependency bump, now enforce
 reviewed. Its companion is the first line `scripts/ci-publish-agents.sh` writes: `publish-agents
 ref=… sha=… mode=dry-run|publish`. A green MR job and a real publish no longer read the same at the
 top of the trace.
+
+## A dev shell with no engine
+
+`layers/devenv` gives a session the `devenv` CLI, a `nix` engine, the caches and the package
+registries it needs to enter a cloned project's dev environment. It used to leave `nix` to the
+runtime, and that injection is optional: `ensure_store_nix` returns nothing when the host's nix is
+not a `/nix/store` path, which a nix-portable launcher is not. All 33 janitor sessions in the
+recorded corpus had `devenv` with no engine. Eight probed `which nix` and found nothing, twelve
+recorded no `cargo`, and a survey told to run the project's own checks concluded the project had no
+dev environment.
+
+`agency-devenv-layers` in `flake.nix` realizes the developer, tester and janitor roots and asserts,
+per role, that the image carries both executables, the layer's Nix config, and the four registries an
+install dials (`registry.npmjs.org`, `index.crates.io`, `proxy.golang.org`, `pypi.org`). It also
+asserts the compose list in both directions: those three roles have the layer, and the planner,
+scaffolder, reviewer, documenter, steward and guardian do not. The Nix config half matters as much as
+the binaries. The session runs as root with no `nixbld` group, so an inherited `build-users-group`
+default breaks every `devenv` build.
+
+The assertions are bare `test`, `grep -q` and `jq -e` calls under `set -e`, so a red trace says
+`error: builder failed` and names no role. Run the check to see which one:
+
+```
+nix build --no-link --print-out-paths --inputs-from . '.#checks.x86_64-linux.agency-devenv-layers'
+```
+
+The build is not cheap: it materializes the tester, so it substitutes chromium from the cache the
+default-branch `publish-agents` run fills. `flake-checks` therefore keeps it behind the same path
+gate as the other flake checks, and a `layers/devenv/` edit always runs it.
+
+The fix lives in `layers/devenv/default.nix`: `packages` for a missing executable, `sandbox.network`
+for a registry, `nix.conf` for the Nix settings, `lifecycle.keepPaths` for what a recycled session
+should keep.
+
+A registry on that list is a named host, not a wildcard domain: `registry.npmjs.org` is what an
+install dials, while `*.npmjs.org` would also admit the website.
 
 ## A red `deploy` is exit 127 before it is a missing secret
 

@@ -72,11 +72,18 @@ without the tool, since its daily run has no MR: a mention on a merge request ge
 `glab mr note`.
 
 The **janitor** is a parallel quality lane, not a step in that chain. It surveys the project (manual
-`kit:janitor-survey`, the daily `kit:janitor-review` cron, or `@kit-janitor` on an MR), ships small
-behavior-preserving tidyings as one `kit::refactor` MR, and plans larger structural work as a
-`kit::spec` MR it does not implement. A `kit::refactor` MR still goes through reviewer and tester; the janitor merges it at
+`kit:janitor-survey`, the daily `kit:janitor-review` cron, or `@kit-janitor` on an MR) and ships one
+`kit::refactor` MR: a tidy batch, or one larger move — extracting an API layer into its own module,
+package, or crate, adopting a maintained dependency in place of hand-written code, or a structural
+change whose only behavior deltas are declared (HTML nesting that renders the same, log wording) —
+and plans structural work that needs a design decision as a `kit::spec` MR it does not implement.
+Public APIs, config keys, and user-visible results stay out of its lane. A `kit::refactor` MR still
+goes through reviewer and tester; the janitor merges it at
 `status::deploy-approved` with a green pipeline, and only that lane, because the tool scopes the
-janitor's merge to `kit::refactor`. A survey that finds nothing writes one wiki note and opens no MR.
+janitor's merge to `kit::refactor`. A merged refactor starts the next survey through the relay, so a
+fresh refactor is waiting instead of the lane sitting empty until the next cron. The janitor keeps one
+open MR per lane: at most one `kit::refactor` and at most one planned `kit::spec`, and `mr_open_draft`
+refuses a second. A survey that finds nothing writes one wiki note and opens no MR.
 
 Two roles are outside that MR chain and are never resolved from a label: the **steward**
 (`@kit-steward`, daily maintenance review) and the **operator** (`@kit-operator`, a chat session
@@ -86,11 +93,14 @@ its row in `src/tools/acl.ts`. See [The operator session](#the-operator-session)
 [Session control](#session-control-transcripts-and-stop) for the transcripts and stop tools, and
 [Operator dispatch](#operator-dispatch) for starting an agent from the operator.
 
-Approved work merge requests whose merge cannot run are named by the daily `stalled-merges` job,
-which files one issue labelled `kit::stalled-merges` per project; it names merged MRs that kept a
-`status::*` label in the same issue and trace, and it counts closed MRs beside merged ones so a
-backlog that people cleared closes the tracker instead of holding it open. See
-`docs/maintenance-checks.md`.
+The daily `stalled-merges` job asks two questions and files their answers in one issue labelled
+`kit::stalled-merges` per project: which approved work merge requests have no merge step left, and
+which open work merge requests sit on a status label whose role never ran (`!229` was ready for
+review for 18 h while every attempt to wake the developer answered 503). The second names the merge
+request, its status label, the role that owes the move and how many hours it has owed it. It also
+names merged MRs that kept a `status::*` label in the same issue and trace, and it counts closed MRs
+beside merged ones so a backlog that people cleared closes the tracker instead of holding it open.
+See `docs/maintenance-checks.md`.
 
 Plans and merge-request descriptions follow one contract from `slopkit/skills`: `write-tech-spec`,
 `write-tech-epic-plan`, `write-tech-task-plan`, and `write-tech-pr-description`. `layers/writing`

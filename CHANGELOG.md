@@ -30,6 +30,13 @@ All notable changes to this project are documented here. The format follows [Kee
   judge an architecture page. The documenter writes against it and the reviewer
   judges by it, so the writer and the reviewer cannot drift into two standards.
 
+- A merged `kit::refactor` starts the janitor's next survey from the relay's
+  merge webhook, so a fresh refactor is waiting instead of the lane sitting
+  empty until the next daily cron. The sweep runs only when neither a
+  `kit::refactor` nor a janitor-authored `kit::spec` is open; a full lane waits
+  for the daily cron. Each lane holds one MR: `mr_open_draft` refuses a second
+  `kit::refactor` or a second janitor plan, so overlapping surveys cannot build
+  a queue.
 - An agent that starts work says so. `mr_announce` posts one short note naming
   what the wake is about to change, before the read that takes minutes, so a
   long silent run reads as work instead of a dead session. A wake that asks
@@ -84,9 +91,39 @@ All notable changes to this project are documented here. The format follows [Kee
   instead of counted as a break. The job is green whatever the line says; it
   exits non-zero only when it cannot read the default branch, because that is a
   broken check rather than a finding.
+- The nightly `stalled-merges` report asks a second question: which open work
+  merge request has sat on a status label for twelve hours or more with no
+  report note from the role that label names. A merge request ready for review
+  for eighteen hours while every attempt to wake its agent answered `503` was
+  named by nothing, because the report only looked at the two approval labels.
+  The lane line carries the merge request, its status, the role that owes the
+  move and how many hours it has owed it, and shares the `kit::stalled-merges`
+  issue with the stranded merges under its own marker and its own heading, so a
+  change in one is not read as a change in the other. The role is the one the
+  relay's own label rule picks, and "ran" means a note from that role's
+  identity after the status was added: a start note, a system note, and the
+  relay's `Dispatch to <role> failed:` sentence do not count. Twelve hours is
+  `--lane-min-age-hours`; a merge request whose label history or notes could not
+  be read is counted `lane-unjudged` and keeps the tracker open instead of
+  closing it on an answer nobody got.
 
 ### Changed
 
+- The janitor's lane is wider than a tidy batch. A direct `kit::refactor` MR is
+  either the three-move batch it already had or one larger move on a seam that
+  already exists: an API layer promoted into its own module, package, or crate;
+  one maintained dependency adopted in place of hand-written code, with the
+  lockfile in the same MR and the old code deleted; or a structural change
+  whose only behavior deltas are declared in the MR (HTML nesting that renders
+  the same, log or error wording). Public APIs, CLI flags, config keys,
+  persisted fields, and user-visible results stay out, an undeclared delta is
+  refused, a test is never weakened to ship one, and a diagnosed bug is
+  reported rather than fixed in this lane. The line is the seam, not the line
+  count; a destination that still needs deciding stays planned.
+- A janitor survey proves its claims in the project's own dev shell. The skill
+  enters it before judging the code, runs the checks there, pushes a validated
+  change as soon as it exists, and reports a missing tool instead of claiming a
+  green result it never observed.
 - A planner's handoff is the planning block plus `status::ready`; it no longer
   asks a person to confirm a written plan. `mr_ask_human` is for a decision that
   changes the plan and that the plan cannot settle, and a question is not a step
@@ -117,6 +154,14 @@ All notable changes to this project are documented here. The format follows [Kee
   a violation. The janitor's wake gains the cap of three tidyings or roughly
   300 changed lines and the rule never to open an empty MR. The steward's wake
   gains the planning block.
+- A `split` or `epic-split` wake the runtime refuses leaves one note on the
+  merge request the merge came from, `Dispatch to scaffolder failed: …`, so a
+  merge that produced no plans says so where a reader looks instead of only in
+  the relay log. A split that reached a run and then went quiet still writes
+  nothing, and a fan-out with no source merge request has nowhere to write. The
+  runtime's detail in that sentence is redacted for the role's token before it
+  is posted, and the nightly report reads the sentence back by its head so it
+  never counts the relay's own words as work by the role it names.
 
 ### Removed
 
@@ -137,6 +182,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A session can enter a project's dev shell. `layers/devenv` documented that the
+  runtime provides `nix`; it does not in practice, because `ensure_store_nix`
+  returns `None` when the host's nix is not a `/nix/store` path, which a
+  nix-portable launcher is not. All 33 janitor sessions in the recorded corpus
+  had `devenv` with no engine: eight probed `which nix`, found nothing, and
+  concluded the project had no dev environment, and twelve recorded no `cargo`
+  for the same reason. The layer ships `pkgs.nix` now, so `devenv shell` works
+  whatever the host resolves.
+- A session's dev shell can install a dependency. The sandbox reached the Nix
+  substituters and GitLab but no package registry, so an adoption could not
+  fetch what it adopted: npm, crates.io, the Go module proxy, PyPI, and the
+  Rust toolchain host are allowed now. `~/.cache/nix` and `~/.npm` survive a
+  recycle, so the next session substitutes instead of re-downloading, and
+  `jq`, `python3`, and `tar` join the image because scripts in project docs
+  reach for them.
 - A pipeline schedule that runs no daily job no longer deploys production. A
   `Daily janitor survey (kit:janitor-survey)` row left by an older bootstrap,
   with no variables, started a pipeline at 07:03 whose only jobs were `deploy`
