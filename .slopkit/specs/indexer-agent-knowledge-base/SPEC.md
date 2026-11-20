@@ -113,8 +113,10 @@ nesting, and signatures come from `textDocument/documentSymbol` over a language
 server; import edges come from a syntax pass, because the protocol has no
 "list imports" capability and deriving edges from per-symbol references costs one
 round trip per symbol. Servers resolve in this order: the project's own dev
-shell, then an agency-side set (`typescript-language-server`, `rust-analyzer`,
-`gopls`, `pyright-langserver`, `clangd`), then tree-sitter tags. `_meta.md`
+shell, then an agency-side set (`typescript-language-server`, `rust-analyzer`),
+then a syntax scan. The set carries only the languages an enrolled project
+actually uses; Go, Python, and C/C++ join it with the project that needs one,
+because an image that ships a server nothing runs is a cost with no reader. `_meta.md`
 records which extractor and which server version produced the page, because a
 map from an unnamed server is not reproducible.
 
