@@ -10,5 +10,6 @@
   janitor = "https://agency.slopkit.dev/avatars/winston.png";
   steward = "https://agency.slopkit.dev/avatars/alfred.png";
   operator = "https://agency.slopkit.dev/avatars/mycroft.png";
+  indexer = "https://agency.slopkit.dev/avatars/ada.png";
   debugger = "https://agency.slopkit.dev/avatars/sherlock.png";
 }

@@ -51,3 +51,14 @@ function focusClause(focus: string | undefined): string {
   if (!target) return "";
   return ` A manual run pointed you at: "${target.replaceAll('"', "'")}".`;
 }
+
+/**
+ * The indexer's daily job: bring one project's page up to date, or leave it.
+ *
+ * The order is the job. Retiring a stale entry before adding new ones keeps the
+ * page from growing a new truth beside an old one, and the check rule is what
+ * makes "still true" mean something a later run can test.
+ */
+export function indexerDailyBriefing(): string {
+  return "Bring this project's knowledge base up to date in the memory wiki. Read `shared/projects/<slug>/index.md`, `meta.md`, and the code map the map job wrote. Mine what changed since your last run — MR description blocks first, then human comments, then human turns in session transcripts, then commits — and record the decisions behind the change with the options that were rejected. Then retire what stopped being true: every fact, known issue, and runbook command you keep must have a check from the fixed catalog (`path-exists`, `path-gone`, `grep`, `script <name>`, `pipeline-green`); an entry whose check fails or whose link no longer resolves leaves the active page and gains one line in `history.md` naming the wiki revision that held it. Decisions are superseded, never deleted. Keep `index.md` under about 40 lines, update this project's row in `shared/projects/index.md`, and never write `notes.md`, the code map, or `meta.md`. Never write architecture prose or a diagram: module structure comes from the map. If nothing changed and nothing is stale, write one line saying so and stop.";
+}

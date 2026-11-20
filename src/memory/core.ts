@@ -4,6 +4,8 @@
  * with `noStep`.
  */
 import { errorMessage } from "../errors.ts";
+import { parseProjectRegistry, type ProjectRegistryEntry } from "../indexer/registry.ts";
+import { PROJECT_REGISTRY_PATH } from "../indexer/slug.ts";
 import { assertAllowed } from "../tools/core/acl.ts";
 import type { StepRunner } from "../tools/step.ts";
 import type { ToolContext } from "../tools/types.ts";
@@ -42,6 +44,7 @@ async function repoFor(ctx: ToolContext): Promise<MemoryRepo | { error: string }
 export function resetMemoryRepoCache(): void {
   cachedRepo = null;
 }
+
 
 export type MemoryReadOutput = { content: string; error: string };
 export type MemoryWriteOutput = {
@@ -159,4 +162,47 @@ export async function memoryListTool(
       error: errorMessage(err),
     };
   }
+}
+
+export type MemoryProjectListOutput = {
+  projects: ProjectRegistryEntry[];
+  error: string;
+};
+
+/**
+ * Every project's knowledge base, from the registry page.
+ *
+ * A registry that does not exist yet is an empty list, not an error: the first
+ * project's first run creates it, and every role calls this before any project
+ * has. A `project` argument accepts the GitLab path or the slug, because a
+ * caller reading a page path has the slug and a caller reading a task has the
+ * path.
+ */
+export async function memoryProjectListTool(
+  ctx: ToolContext,
+  data: { project?: string } = {},
+): Promise<MemoryProjectListOutput> {
+  assertAllowed(ctx, "memory.projects");
+  const repo = await repoFor(ctx);
+  if ("error" in repo) return { projects: [], error: repo.error };
+  let markdown: string;
+  try {
+    markdown = await memoryRead(repo, {
+      scope: "shared",
+      role: ctx.role,
+      path: PROJECT_REGISTRY_PATH,
+    });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { projects: [], error: "" };
+    }
+    return { projects: [], error: errorMessage(err) };
+  }
+  const wanted = data.project?.trim().toLowerCase();
+  const projects = parseProjectRegistry(markdown).filter((entry) =>
+    !wanted ||
+    entry.project.toLowerCase() === wanted ||
+    entry.slug.toLowerCase() === wanted
+  );
+  return { projects, error: "" };
 }

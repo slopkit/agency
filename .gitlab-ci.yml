@@ -682,3 +682,19 @@ kit:check-agent-access:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual
   allow_failure: true
+
+# The indexer's eval: prepare the question set and the map for a human-run
+# comparison. Manual on purpose — it produces an artefact, not a verdict, and
+# the verdict needs two agent arms in separate checkouts.
+kit:indexer-eval:
+  extends: .kit_node
+  stage: maintenance
+  tags:
+    - nix
+    - k8s
+  script:
+    - npm run eval:indexer -- prepare
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true

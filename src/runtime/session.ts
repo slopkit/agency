@@ -99,6 +99,36 @@ export function agencyJanitorSessionPrefix(projectId: string): string {
   return `agency-janitor-${projectId}-`;
 }
 
+/**
+ * A mention reaches the indexer as a conversation, not as an MR session: the
+ * work is the page, and the merge request that carried the mention is only its
+ * context. Keyed like the operator's, so a second mention on the same MR joins
+ * the conversation instead of paying for another checkout.
+ */
+export function agencyIndexerMentionSessionName(conversationId: string): string {
+  return `agency-indexer-${conversationId}`;
+}
+
+export function agencyIndexerMentionSessionPrefix(): string {
+  return "agency-indexer-";
+}
+
+/**
+ * One indexer session per project per UTC day. The manual job and the daily
+ * schedule target it, so a second run prompts the live session instead of
+ * paying for another checkout.
+ */
+export function agencyIndexerSessionName(
+  projectId: string,
+  date: string,
+): string {
+  return `agency-indexer-${projectId}-${date}`;
+}
+
+export function agencyIndexerSessionPrefix(projectId: string): string {
+  return `agency-indexer-${projectId}-`;
+}
+
 export function agencySessionUrl(opts: {
   projectId: string;
   mrIid: number;

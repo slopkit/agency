@@ -19,6 +19,7 @@ describe("AGENT_IDENTITIES", () => {
       "guardian",
       "janitor",
       "steward",
+      "indexer",
       "operator",
       "debugger",
     ]);
