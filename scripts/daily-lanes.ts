@@ -70,6 +70,19 @@ const janitor: DailyLane = {
   jobs: ["kit:janitor-review", "kit:janitor-survey"],
 };
 
+/**
+ * The documentation sweep runs after the janitor so the day's merges have
+ * settled. Its job is the one thing the merge flow cannot do: catch a merge
+ * that skipped the documentation step, and prune docs that went stale.
+ */
+const documenter: DailyLane = {
+  label: "documenter",
+  description: "Daily documentation sweep (kit:documenter-sweep)",
+  cron: "0 8 * * *",
+  gate: { key: "KIT_RUN_DOCS_SWEEP", value: "1" },
+  jobs: ["kit:documenter-sweep"],
+};
+
 /** Runs an hour before the others so the daily crons do not collide. */
 const webhook: DailyLane = {
   label: "webhook",
@@ -79,8 +92,14 @@ const webhook: DailyLane = {
   jobs: ["kit:refresh-webhooks"],
 };
 
-export const DAILY_LANES: readonly DailyLane[] = [guardian, janitor, webhook];
+export const DAILY_LANES: readonly DailyLane[] = [
+  documenter,
+  guardian,
+  janitor,
+  webhook,
+];
 
+export const documenterLane = documenter;
 export const guardianLane = guardian;
 export const janitorLane = janitor;
 export const webhookLane = webhook;

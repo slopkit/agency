@@ -32,7 +32,7 @@ describe("wakeExpectsReply", () => {
   it("is false for the fan-out modes, the wipe, and the mentions", () => {
     expect(wakeExpectsReply({ role: "scaffolder", mode: "split" })).toBe(false);
     expect(wakeExpectsReply({ role: "scaffolder", mode: "epic-split" })).toBe(false);
-    expect(wakeExpectsReply({ role: "documenter", mode: "document" })).toBe(false);
+    expect(wakeExpectsReply({ role: "documenter", mode: "agent" })).toBe(true);
     expect(wakeExpectsReply({ role: "wipe", mode: "wipe" })).toBe(false);
     expect(wakeExpectsReply({ role: "steward", mode: "agent" })).toBe(false);
     expect(wakeExpectsReply({ role: "operator", mode: "agent" })).toBe(false);

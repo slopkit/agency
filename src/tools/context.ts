@@ -9,6 +9,7 @@
  */
 import { createGitLabClient, undraftTitle } from "../gitlab/client.ts";
 import { gitlabEnvConfig } from "../gitlab/env.ts";
+import { KIT } from "../gitlab/labels.ts";
 import type { KitRole } from "../roles.ts";
 import { attachSessionFooter } from "./core/gitlab-actions.ts";
 import type { ToolContext } from "./types.ts";
@@ -57,6 +58,14 @@ export function toolContextFromEnv(
       const next = mr.labels.filter((l) => !l.startsWith("status::")).concat([
         to,
       ]);
+      // The documentation marker outlives the status it was born from: the
+      // merge strip removes `status::*` and leaves this, which is how a merged
+      // MR still reports whether the documentation step ran.
+      if (
+        sideEffects.includes("mark_documented") && !next.includes(KIT.documented)
+      ) {
+        next.push(KIT.documented);
+      }
       // Combined labels+draft PUT left GitLab `Draft:` titles in place.
       await gitlab.updateMergeRequest(mrIid, { labels: next.join(",") });
       if (

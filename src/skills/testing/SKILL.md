@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Verify work against plans after preview deploy or when preview envs are disabled. Use to request fixes or deploy-approve.
+description: Verify work against plans after preview deploy or when preview envs are disabled. Use to request fixes, or to hand the MR to the documentation step.
 ---
 
 # Testing
@@ -19,11 +19,14 @@ description: Verify work against plans after preview deploy or when preview envs
    `DESIGN.md` and the plan. If the UI is not up to that standard,
    `mr_set_status` → `status::changes-requested` with specific **mandatory**
    comments naming what to fix. The developer fixes and returns. Only a passing
-   UI gets `deploy-approved`.
+   UI goes on to `testing-done`.
 5. On failures, `mr_set_status` → `status::changes-requested` (Developer must
    re-enter review afterward).
-6. On success, `mr_set_status` → `status::deploy-approved`. That is the merge
-   signal; no human approval follows it. Never approve an MR yourself.
+6. On success, `mr_set_status` → `status::testing-done`. That hands the MR to
+   the documenter, and the reviewer's documentation pass follows; you do not
+   deploy-approve a code MR. A `kit::docs` MR is already documentation and has no
+   documenting step, so it goes `testing` → `deploy-approved` from you. Never
+   approve an MR yourself.
 7. If a question only a person can answer blocks the verification, call
    `mr_ask_human` — do not invent the answer and do not merge over the question.
 8. You cannot set `status::approved` (that is Reviewer-only). Round budget is 10

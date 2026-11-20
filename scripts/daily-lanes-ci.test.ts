@@ -59,6 +59,7 @@ describe("the schedule catalog covers the CI config", () => {
       "cleanup-projects",
       "default-branch",
       "kit:assert-secrets",
+      "kit:documenter-sweep",
       "kit:guardian-review",
       "kit:janitor-review",
       "kit:refresh-webhooks",

@@ -741,9 +741,16 @@ export async function merge(
   // A guardian spec is documentation only. Do not block its merge on the
   // project's (slow, unrelated) CI — that wait can exceed the runtime's
   // per-turn work timeout. Fix MRs still require a green pipeline.
+  // A documentation commit is markdown only, so its pipeline is `skipped` — and
+  // so, on some projects, is every job of the pipeline for the commit before it.
+  // The gate therefore reads the newest pipeline that actually ran: green there
+  // means the tree that was built is the tree that lands, and "nothing ran" is
+  // not a failure.
   if (!specMerge) {
     const pipelines = await ctx.gitlab.listMergeRequestPipelines(mrIid);
-    const latest = pipelines[0];
+    const latest = pipelines.find((pipeline) =>
+      pipeline.status !== "skipped" && pipeline.status !== "manual"
+    );
     if (latest && latest.status !== "success") {
       return {
         merged: false,

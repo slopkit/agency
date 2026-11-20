@@ -27,7 +27,7 @@ export type ResolveJobCloneOpts = {
   token: string;
   /** Post-merge split/epic-split need the landing branch, not the MR source. */
   branch?: "source" | "target";
-  /** Direct-push documenter: clone this branch and skip the MR lookup. */
+  /** A wake with no MR (the sweep): clone this branch instead of a source branch. */
   defaultBranch?: string;
   fetchFn?: typeof fetch;
 };

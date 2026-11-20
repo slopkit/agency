@@ -770,6 +770,61 @@ export class GitLabClient {
     return null;
   }
 
+  /**
+   * Commits on `ref` since `since`, newest first.
+   *
+   * The sweep uses it to find a change that landed without a merge request at
+   * all: `parent_ids` is what separates a real change from the merge commit
+   * that carries one.
+   */
+  async listCommitsSince(opts: {
+    ref: string;
+    since: string;
+    perPage?: number;
+  }): Promise<Array<{ id: string; title: string; parent_ids: string[] }>> {
+    const res = await this.fetchFn(
+      `${this.config.apiUrl}${
+        this.projectPath(
+          `/repository/commits?ref_name=${encodeURIComponent(opts.ref)}` +
+            `&since=${encodeURIComponent(opts.since)}` +
+            `&per_page=${opts.perPage ?? 100}`,
+        )
+      }`,
+      { headers: this.headers() },
+    );
+    if (!res.ok) {
+      throw new Error(`list commits: ${res.status} ${await res.text()}`);
+    }
+    return await res.json() as Array<{
+      id: string;
+      title: string;
+      parent_ids: string[];
+    }>;
+  }
+
+  /**
+   * The merge requests a commit belongs to, of any state.
+   *
+   * A squash merge links its single commit to the MR; a direct push links
+   * nothing. Five per page is plenty: a commit belongs to one MR in practice,
+   * and the sweep only asks whether the list is empty.
+   */
+  async mergeRequestsForCommit(sha: string): Promise<GitLabMr[]> {
+    const res = await this.fetchFn(
+      `${this.config.apiUrl}${
+        this.projectPath(
+          `/repository/commits/${encodeURIComponent(sha)}/merge_requests`,
+        )
+      }`,
+      { headers: this.headers() },
+    );
+    if (!res.ok) {
+      throw new Error(`commit merge requests: ${res.status} ${await res.text()}`);
+    }
+    const list = await res.json() as GitLabMr[];
+    return list.map((mr) => ({ ...mr, labels: mr.labels ?? [] }));
+  }
+
   async listMergeRequestPipelines(
     mrIid: number,
   ): Promise<GitLabPipeline[]> {

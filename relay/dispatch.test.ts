@@ -191,8 +191,11 @@ describe("wake delivery markers", () => {
   it("does not expect a reply from the fan-out modes or a wipe", () => {
     expect(wakeExpectsReply({ role: "scaffolder", mode: "split" })).toBe(false);
     expect(wakeExpectsReply({ role: "scaffolder", mode: "epic-split" })).toBe(false);
-    expect(wakeExpectsReply({ role: "documenter", mode: "document" })).toBe(false);
     expect(wakeExpectsReply({ role: "wipe", mode: "wipe" })).toBe(false);
+  });
+
+  it("expects a reply from the documenter, which now works on its own MR", () => {
+    expect(wakeExpectsReply({ role: "documenter", mode: "agent" })).toBe(true);
   });
 
   it("does not expect a reply from the conversation-scoped mentions", () => {
@@ -426,10 +429,10 @@ describe("dispatchAgentWork", () => {
         expectsReply: false,
       },
       {
-        label: "documenter run",
-        work: { ...work, role: "documenter", mode: "document" },
-        origin: "document",
-        expectsReply: false,
+        label: "documenter in-MR run",
+        work: { ...work, role: "documenter" },
+        origin: "agent",
+        expectsReply: true,
       },
     ];
     for (const testCase of cases) {
@@ -1666,7 +1669,7 @@ describe("dispatchAgentWork", () => {
       void task();
     });
     await dispatchAgentWork(
-      { ...work, role: "documenter", mode: "document" },
+      { ...work, role: "scaffolder", mode: "split" },
       {
         client: mock.client,
         notifyFailure,
@@ -1992,7 +1995,7 @@ describe("resolveCloneFromEnv", () => {
     globalThis.fetch = fetchFn as typeof fetch;
     try {
       const result = await resolveCloneFromEnv(
-        { ...work, mode: "document", role: "documenter" },
+        { ...work, mode: "split", role: "scaffolder" },
         { GITLAB_TOKEN: "tok", GITLAB_HOST: "gitlab.example" },
       );
       expect(result.branch).toBe("main");

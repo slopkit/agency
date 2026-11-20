@@ -99,6 +99,24 @@ export function agencyJanitorSessionPrefix(projectId: string): string {
   return `agency-janitor-${projectId}-`;
 }
 
+/**
+ * One documentation-sweep session per project per UTC day.
+ *
+ * The sweep has no MR, so it takes the `push` slot the console parser already
+ * understands (`agency-<project>-push-<role>`) rather than inventing a fourth
+ * shape. A second run the same day prompts the live session.
+ */
+export function agencyDocumenterSweepSessionName(
+  projectId: string,
+  date: string,
+): string {
+  return `agency-documenter-${projectId}-${date}`;
+}
+
+export function agencyDocumenterSweepSessionPrefix(projectId: string): string {
+  return `agency-documenter-${projectId}-`;
+}
+
 export function agencySessionUrl(opts: {
   projectId: string;
   mrIid: number;

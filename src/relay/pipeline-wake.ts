@@ -64,6 +64,8 @@ const IMPLEMENTING = new Set<string>([
   STATUS.changesRequested,
   STATUS.approved,
   STATUS.testing,
+  STATUS.testingDone,
+  STATUS.documented,
   STATUS.deployApproved,
 ]);
 

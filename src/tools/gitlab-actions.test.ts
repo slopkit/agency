@@ -660,6 +660,83 @@ describe("mr_merge", () => {
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 
+  it("merges when every pipeline was skipped", async () => {
+    // A documentation commit is markdown only, so its pipeline is skipped. The
+    // newest pipeline that actually ran is the pre-docs build, and green there
+    // is the intent.
+    const gitlab = mergeGitlab({
+      listMergeRequestPipelines: vi.fn(async () => [
+        { id: 12, status: "skipped", web_url: "https://example/p/12" },
+        { id: 11, status: "skipped", web_url: "https://example/p/11" },
+      ]),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(true);
+  });
+
+  it("reads the newest non-skipped pipeline, not the newest one", async () => {
+    const gitlab = mergeGitlab({
+      listMergeRequestPipelines: vi.fn(async () => [
+        { id: 12, status: "skipped", web_url: "https://example/p/12" },
+        { id: 11, status: "success", web_url: "https://example/p/11" },
+      ]),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(true);
+  });
+
+  it("refuses when a skipped pipeline hides a red build", async () => {
+    const gitlab = mergeGitlab({
+      listMergeRequestPipelines: vi.fn(async () => [
+        { id: 12, status: "skipped", web_url: "https://example/p/12" },
+        { id: 11, status: "failed", web_url: "https://example/p/11" },
+      ]),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("pipeline_not_green");
+  });
+
+  it("refuses a canceled newest pipeline", async () => {
+    const gitlab = mergeGitlab({
+      listMergeRequestPipelines: vi.fn(async () => [
+        { id: 13, status: "canceled", web_url: "https://example/p/13" },
+        { id: 11, status: "success", web_url: "https://example/p/11" },
+      ]),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      gitlab,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("pipeline_not_green");
+  });
+
   it("merges when there is no pipeline", async () => {
     const gitlab = mergeGitlab({
       listMergeRequestPipelines: vi.fn(async () => []),

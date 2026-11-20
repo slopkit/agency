@@ -12,9 +12,7 @@ export function flueConversationId(opts: {
   const sha = (opts.commitSha || "").trim();
   if (sha && (!Number.isFinite(opts.mrId) || opts.mrId <= 0)) {
     const short = sha.slice(0, 12);
-    const base = `kit-push-${short}-${opts.role}`;
-    if (opts.mode === "document") return `${base}-document`;
-    return base;
+    return `kit-push-${short}-${opts.role}`;
   }
   if (!Number.isFinite(opts.mrId) || opts.mrId <= 0) {
     throw new Error(`flueConversationId: mrId must be a positive GitLab MR id (got ${opts.mrId})`);
@@ -22,7 +20,6 @@ export function flueConversationId(opts: {
   const base = `kit-mr-${opts.mrId}-${opts.role}`;
   if (opts.mode === "split") return `${base}-split`;
   if (opts.mode === "epic-split") return `${base}-epic-split`;
-  if (opts.mode === "document") return `${base}-document`;
   return base;
 }
 
@@ -40,6 +37,19 @@ export function guardianConversationId(projectId: string, date: string): string 
     throw new Error(`guardianConversationId: date must be YYYY-MM-DD (got ${date})`);
   }
   return `kit-cron-guardian-${projectId}-${date}`;
+}
+
+/** Daily documentation sweep thread, scoped by project and calendar date. */
+export function documenterSweepConversationId(
+  projectId: string,
+  date: string,
+): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error(
+      `documenterSweepConversationId: date must be YYYY-MM-DD (got ${date})`,
+    );
+  }
+  return `kit-cron-documenter-${projectId}-${date}`;
 }
 
 /** Daily janitor survey thread, scoped by project and calendar date. */

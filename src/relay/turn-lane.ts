@@ -25,7 +25,7 @@ export type WakeMarkers = {
 };
 
 /**
- * A human's turn reads as chat. A machine wake — split, epic-split, document,
+ * A human's turn reads as chat. A machine wake — split, epic-split,
  * or a wipe — is *activity*: visible, but not pretending to be a person asking
  * a question. `agent` is the shared mode for a human note and a label
  * transition, so it is chat.

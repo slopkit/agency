@@ -29,7 +29,7 @@ export type ToolContext = {
   role: KitRole;
   projectId: string;
   mrIid: number;
-  /** Direct-push documenter: comment this SHA when there is no MR. */
+  /** A wake with no MR: `mr_comment` posts a commit comment on this SHA. */
   commitSha?: string;
   gitlab: GitLabClient;
   getCurrentLabels: () => Promise<string[]>;
