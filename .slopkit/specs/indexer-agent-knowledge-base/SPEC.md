@@ -88,7 +88,10 @@ away instead of one archaeology expedition away.
 **The role has no merge lane.** The indexer is a `KitRole` like the steward: no
 `status::*` edges, no `kit::*` kind, and no ability to merge, comment, or ask a
 human. Its output is the wiki. It wakes on a daily cron, on a manual survey job,
-and on an `@kit-indexer` mention that points at a page to correct.
+and on an `@kit-indexer` mention that points at a page to correct. The mention
+reaches a conversation-scoped session, the way the steward's and the operator's
+do, because the work is the page and never the merge request that carried the
+mention.
 
 **Two halves, disjoint ownership.** A deterministic CI job in the project's own
 pipeline builds the code map. The agent session writes the knowledge pages.
@@ -181,9 +184,12 @@ relay-delivered turn is marked as a wake, but a human's MR comment arrives
 mounts on the indexer, the steward, and the operator; the first two are Flue
 agents, the operator runs on OpenCode and needs its own adapters.
 
-**Every role's brief names its project page.** The brief carries the concrete
-path for the session's project and one instruction to read it before planning or
-changing code. A registry-only pointer is a hop an agent will skip.
+**A per-project session's brief names that project's page.** The brief carries
+the concrete path and one instruction to read it before planning or changing
+code. A registry-only pointer is a hop an agent will skip. The steward and the
+operator span projects, so their brief carries the registry plus the instruction
+to open the page of whichever project is under discussion: one concrete path
+that is wrong for the next project is worse than a named registry.
 
 **The map is measured, not assumed.** An eval script runs fifteen questions per
 run across five kinds (definition site, references, a config value and where it
@@ -192,9 +198,7 @@ independently of the map and asserted to exist before a question is used. Two
 arms run in separate checkouts: one with the map and `grep`, one with `grep`
 only, same model, same prompt minus the map line, same budget, identical order.
 Scoring is exact path match, not a judge model. The map passes when accuracy is
-no worse than the baseline and median tokens are at most 60% of it. The eval is
-manual until the numbers are stable, then becomes a nightly job that fails on
-regression.
+no worse than the baseline and median tokens are at most 60% of it.
 
 **Backfill is bounded.** The first run reads the last six months of MRs or 300
 of them, whichever comes first, and the page says it is partially backfilled
@@ -230,7 +234,10 @@ Role registration, the lane row, and dispatch follow the seams the guardian and
 janitor already established: the lane catalog, the briefing functions, the
 identity table, the ACL table, and the dispatch tests that assert each role's
 tool surface. The eval script is the acceptance instrument for the map; it is
-not a unit test and does not run in the pipeline.
+not a unit test and never runs in a per-project pipeline. Its manual form is a
+maintenance job; once the numbers hold it becomes a nightly entry on the agency
+maintenance schedule beside the steward's, using the model credential the agent
+jobs already carry, and it fails the night on regression.
 
 ## Out of Scope
 
