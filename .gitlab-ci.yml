@@ -167,6 +167,12 @@ test-node:
 flake-checks:
   extends: .test_node
   stage: test
+  # The five checks below pull the agent images in through their layer
+  # derivations, so a change to the agency package rebuilds every role's home.
+  # On a cold store that exceeds the one-hour default and the job is killed at
+  # exactly 3600s, which blocks every merge for the day (pipelines 18162 and
+  # 18184 both died that way).
+  timeout: 2h
   script:
     - |
       nix build --no-link --print-out-paths --inputs-from . \
