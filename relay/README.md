@@ -41,7 +41,7 @@ note’s agent when that differs from state.
 | `kit::docs` merge | Wipe only |
 | MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
 | MR reopen | Cold-start marker for the next wake |
-| MR pipeline failed / green | Wake the developer: fix a red pipeline; merge a green one when it is deploy-approved. Three consecutive failures switch to one "ask a human" wake |
+| MR pipeline failed / green | Wake the MR's merge owner: the developer on a code MR at any implementing status, the documenter on a `kit::docs` MR the merge gate would accept. A red pipeline is that owner's fix, a green one its merge. The wake reaches the role even after its own note — "merging once the pipeline is green" is not a reason to swallow the result — and three consecutive failures switch to one "ask a human" wake |
 | Pipeline / matched MR (operator subscription) | Prompt the operator session that owns the matching subscription; a subscription never creates one |
 | Start panel (`POST /api/operator/start`) | Create or prompt `agency-operator-<conversationId>` for a project, optionally with one of its MRs |
 

@@ -63,6 +63,18 @@ export type PreflightInput = {
    * wake and then skip it — the exact case the mention exists for.
    */
   requestedByOperator?: boolean;
+  /**
+   * The wake carries a pipeline result, not a note or a label.
+   *
+   * A pipeline result is a new fact even when this role has posted since the
+   * last label change — the role's own "merging once the pipeline is green" is
+   * exactly what follows a pipeline wait, so the latch would swallow the very
+   * result it promised to act on. The skip rule therefore does not apply. The
+   * loop stays bounded by GitLab sending one webhook per status transition and
+   * by the relay's consecutive-failure cap; the prompt is still the one built
+   * here, with the MR snapshot, notes and commits.
+   */
+  pipelineResult?: boolean;
   now?: Date;
 };
 
@@ -261,7 +273,7 @@ export function peerStatusHandoffAfter(
 export function decidePreflight(input: PreflightInput): PreflightDecision {
   const prior = lastSuccessfulAgentNote(input.notes, input.role);
 
-  if (prior?.createdAt) {
+  if (prior?.createdAt && !input.pipelineResult) {
     const humanLabel = humanLabelChangeAfter(
       input.labelEvents,
       prior.createdAt,
@@ -295,6 +307,7 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
       priorNoteId: prior?.id ?? null,
       labelEvents: input.labelEvents,
       requestedByOperator: input.requestedByOperator,
+      pipelineResult: input.pipelineResult,
     }),
   };
 }
@@ -310,6 +323,8 @@ export function buildAgentMessage(args: {
   labelEvents: LabelEventWithUser[];
   /** The operator asked for this run; the re-run line must say so. */
   requestedByOperator?: boolean;
+  /** A pipeline result carried this run; the re-run line must say so. */
+  pipelineResult?: boolean;
 }): string {
   const lines: string[] = [args.baseMessage.trim(), "", "## MR context"];
   lines.push(`- Role: ${args.role}`);
@@ -319,18 +334,10 @@ export function buildAgentMessage(args: {
     `- Labels: ${args.mr.labels.length ? args.mr.labels.join(", ") : "(none)"}`,
   );
   if (args.priorSuccessAt) {
-    // The reason for the re-run is a claim the agent will act on. When the
-    // operator asked, the human-change sentence would be false in the ordinary
-    // case and would send the agent looking for a change that is not there; the
-    // notes and label events below still carry any change that did happen.
-    const why = args.requestedByOperator
-      ? "The operator asked for this run by mentioning " +
-        `@${kitRoleUsername(args.role)} on this MR`
-      : "A human changed status/kit labels or commented since then";
     lines.push(
       `- Re-run: previous @${kitRoleUsername(args.role)} note at ${args.priorSuccessAt}` +
         (args.priorNoteId ? ` (note #${args.priorNoteId})` : "") +
-        `. ${why} — continue from that; do not redo discovery already reflected below.`,
+        `. ${rerunReason(args)} — continue from that; do not redo discovery already reflected below.`,
     );
   } else {
     lines.push("- First run for this role on this MR (no prior success).");
@@ -386,6 +393,28 @@ export function buildAgentMessage(args: {
     "Use this context first. Only call tools when you need something not covered here or to apply changes.",
   );
   return lines.join("\n");
+}
+
+/**
+ * Why this role is running again.
+ *
+ * The reason is a claim the agent will act on, so it has to name the thing that
+ * actually happened: the human-change sentence would be false when the operator
+ * asked or a pipeline result carried the wake, and would send the agent looking
+ * for a change that is not there. The notes and label events in the prompt still
+ * carry any change that did happen.
+ */
+function rerunReason(args: {
+  role: string;
+  requestedByOperator?: boolean;
+  pipelineResult?: boolean;
+}): string {
+  if (args.requestedByOperator) {
+    return "The operator asked for this run by mentioning " +
+      `@${kitRoleUsername(args.role)} on this MR`;
+  }
+  if (args.pipelineResult) return "A pipeline result arrived since then";
+  return "A human changed status/kit labels or commented since then";
 }
 
 function truncate(text: string, max: number): string {
@@ -533,6 +562,8 @@ export async function gatherPreflightFromGitLab(args: {
   baseMessage: string;
   /** The operator named this role on the MR; see `PreflightInput`. */
   requestedByOperator?: boolean;
+  /** A pipeline result carried this wake; see `PreflightInput`. */
+  pipelineResult?: boolean;
 }): Promise<PreflightDecision> {
   const [labelEvents, mr, notes, commits] = await Promise.all([
     fetchMrLabelEventsWithUsers(args.env),
@@ -548,5 +579,6 @@ export async function gatherPreflightFromGitLab(args: {
     commits,
     baseMessage: args.baseMessage,
     requestedByOperator: args.requestedByOperator,
+    pipelineResult: args.pipelineResult,
   });
 }

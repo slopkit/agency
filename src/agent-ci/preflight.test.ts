@@ -503,6 +503,53 @@ describe("decidePreflight", () => {
     }
   });
 
+  /**
+   * The `!239` shape: the documenter posted "merging once the pipeline is
+   * green", no human touched the MR afterwards, and the pipeline then failed.
+   */
+  const docsAfterPromise = {
+    role: "documenter",
+    mr: {
+      title: "docs: relay table",
+      labels: ["kit::docs", "status::approved"],
+      description: "One page and one relay table row.",
+    },
+    notes: [{
+      id: 1,
+      body: "Merging once its pipeline is green.",
+      createdAt: "2026-11-19T06:36:42Z",
+      author: "kit-documenter",
+    }],
+    commits: [],
+    baseMessage: "MR !239 pipeline failed.",
+    labelEvents: [],
+  };
+
+  it("still skips a note wake when the role already posted", () => {
+    const decision = decidePreflight(docsAfterPromise);
+    expect(decision.skip).toBe(true);
+  });
+
+  it("dispatches a pipeline-result wake past the latch, saying why", () => {
+    const decision = decidePreflight({
+      ...docsAfterPromise,
+      pipelineResult: true,
+    });
+    expect(decision.skip).toBe(false);
+    if (decision.skip) return;
+    expect(decision.priorSuccessAt).toBe("2026-11-19T06:36:42Z");
+    expect(decision.message).toContain("note #1");
+    expect(decision.message).toContain("A pipeline result arrived since then");
+    // The human-change claim would be false for this wake.
+    expect(decision.message).not.toContain(
+      "A human changed status/kit labels or commented since then",
+    );
+    // The prompt is still the one preflight builds for this MR.
+    expect(decision.message).toContain("MR !239 pipeline failed.");
+    expect(decision.message).toContain("kit::docs");
+    expect(decision.message).toContain("One page and one relay table row.");
+  });
+
   it("says first run when the operator requests a role that never posted", () => {
     const decision = decidePreflight({
       role: "developer",

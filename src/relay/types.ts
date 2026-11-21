@@ -17,6 +17,14 @@ export type AgentWork = {
    * unlocks a role that already posted on this MR.
    */
   requestedByOperator?: boolean;
+  /**
+   * A pipeline result carried this wake, not a note or a label.
+   *
+   * Reaches the preflight decision, where the already-posted latch lives: the
+   * role's own "merging once the pipeline is green" is the ordinary note to
+   * leave after a pipeline wait, so a pipeline result must reach it anyway.
+   */
+  pipelineResult?: boolean;
   mode?: JobMode;
   /**
    * Wipe only: keep sessions of this role. A merge wakes the documenter first

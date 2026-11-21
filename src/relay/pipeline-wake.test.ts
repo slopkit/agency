@@ -90,7 +90,14 @@ describe("decidePipelineWake", () => {
   });
 
   it("wakes the developer on any failure of a live code MR", () => {
-    for (const status of [STATUS.inProgress, STATUS.readyForReview, STATUS.testing]) {
+    for (const status of [
+      STATUS.inProgress,
+      STATUS.readyForReview,
+      STATUS.changesRequested,
+      STATUS.approved,
+      STATUS.testing,
+      STATUS.deployApproved,
+    ]) {
       expect(decidePipelineWake({
         ...base,
         pipelineStatus: "failed",
@@ -99,7 +106,7 @@ describe("decidePipelineWake", () => {
     }
   });
 
-  it("does not wake for a merged, closed or docs MR", () => {
+  it("does not wake for a merged or closed MR", () => {
     expect(decidePipelineWake({
       ...base,
       pipelineStatus: "failed",
@@ -107,9 +114,54 @@ describe("decidePipelineWake", () => {
     }).wake).toBe(false);
     expect(decidePipelineWake({
       ...base,
-      pipelineStatus: "failed",
-      labels: [KIT.docs, STATUS.readyForReview],
+      pipelineStatus: "success",
+      mrState: "closed",
     }).wake).toBe(false);
+  });
+
+  it("wakes the documenter on a failed docs MR the merge gate accepts", () => {
+    for (const status of [STATUS.approved, STATUS.deployApproved]) {
+      expect(decidePipelineWake({
+        ...base,
+        pipelineStatus: "failed",
+        labels: [KIT.docs, status],
+      })).toEqual({ wake: true, role: "documenter", reason: "ci_failed" });
+    }
+  });
+
+  it("leaves a docs MR nobody may merge yet alone", () => {
+    for (const labels of [
+      [KIT.docs, STATUS.readyForReview],
+      [KIT.docs, STATUS.changesRequested],
+      [KIT.docs, STATUS.testing],
+      [KIT.docs, STATUS.inProgress],
+      [KIT.docs],
+      // A preview docs MR waits for deploy approval, exactly as on green.
+      [KIT.docs, KIT.preview, STATUS.approved],
+    ]) {
+      const decision = decidePipelineWake({
+        ...base,
+        pipelineStatus: "failed",
+        labels,
+      });
+      expect(decision.wake).toBe(false);
+    }
+  });
+
+  it("gives a docs MR the same failure cap as a code MR", () => {
+    const atCap = {
+      ...base,
+      pipelineStatus: "failed",
+      labels: [KIT.docs, STATUS.approved],
+      consecutiveFailures: MAX_CONSECUTIVE_CI_FAILURES,
+    };
+    expect(decidePipelineWake(atCap)).toEqual({
+      wake: true,
+      role: "documenter",
+      reason: "ci_failed_cap",
+    });
+    expect(decidePipelineWake({ ...atCap, capAlreadyNotified: true }).wake)
+      .toBe(false);
   });
 
   it("delivers the cap wake once, then stops", () => {
@@ -144,6 +196,21 @@ describe("ciWakeMessage", () => {
     );
     expect(message).toContain("mr_ask_human");
     expect(message).not.toContain("Fix it");
+  });
+
+  it("says the same words for a docs failure and a code failure", () => {
+    const code = ciWakeMessage(
+      { wake: true, role: "developer", reason: "ci_failed" },
+      4,
+    );
+    const docs = ciWakeMessage(
+      { wake: true, role: "documenter", reason: "ci_failed" },
+      4,
+    );
+    expect(docs).toBe(code);
+    expect(docs).toContain("!4");
+    expect(docs).toContain("Fix it, push, and wait");
+    expect(docs).toContain("mr_ask_human");
   });
 
   it("asks for a merge only on green", () => {

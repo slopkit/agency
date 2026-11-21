@@ -1169,6 +1169,7 @@ async function defaultPreflight(
     role: work.role,
     baseMessage: work.message,
     ...(work.requestedByOperator ? { requestedByOperator: true } : {}),
+    ...(work.pipelineResult ? { pipelineResult: true } : {}),
   });
 }
 
@@ -2152,6 +2153,10 @@ async function handleAgentWebhook(
       mode: "agent",
       message: ciWakeMessage(decision, mrIid),
       reason: decision.reason,
+      // A pipeline result is a new fact even when the role posted since the
+      // last label change; the preflight latch would drop exactly the wake the
+      // role promised to act on.
+      pipelineResult: true,
     });
     return { dispatched: 1 };
   }
