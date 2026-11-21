@@ -41,7 +41,8 @@
       };
 
       layerModules = {
-        inherit (kit.layers) base flue git unslop chromium agent-browser gitlab opencode;
+        inherit (kit.layers) base flue git unslop agent-browser gitlab opencode;
+        chromium = import ./layers/chromium/default.nix;
         agency = import ./layers/agency/default.nix;
         inherit (fetchedSkills) superpowers osmani-browser osmani-security
           impeccable mattpocock-research;
