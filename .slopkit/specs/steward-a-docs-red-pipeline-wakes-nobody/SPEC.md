@@ -1,3 +1,6 @@
+---
+mr_iid: 244
+---
 # A docs merge request whose pipeline goes red wakes nobody
 
 Steward review, 2026-11-21 (pipeline `18220`, scheduled 02:03, sha `2c9af3c`). The night came back
