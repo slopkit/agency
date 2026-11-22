@@ -16,8 +16,10 @@ describe("guardian skill", () => {
 
   it("covers a red pipeline without pretending it can push", () => {
     // The relay wakes the guardian on a failed pipeline, not just at
-    // deploy-approved, and its ACL has no branch write.
+    // deploy-approved, and its ACL has no branch write. Its one status edge
+    // runs from deploy-approved, so the advice has to be scoped to it.
     expect(skill).toContain("pipeline is red");
     expect(skill).toContain("mr_ask_human");
+    expect(skill).toContain("mr_comment");
   });
 });
