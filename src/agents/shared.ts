@@ -85,7 +85,10 @@ export const guardianInitialDataSchema = v.object({
   mrIid: v.optional(v.number()),
   commitSha: v.optional(v.string()),
   date: v.optional(v.string()),
-  mode: v.optional(v.picklist(["daily", "merge"])),
+  // `agent` is the relay's generic MR-wake mode (a label transition, a red
+  // pipeline). It is not a different kind of work — the wake message says
+  // which — but parsing it keeps `mrIid` and the rest of the seed.
+  mode: v.optional(v.picklist(["daily", "merge", "agent"])),
 });
 export type GuardianInitialData = v.InferOutput<
   typeof guardianInitialDataSchema

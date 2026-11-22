@@ -13,4 +13,11 @@ describe("guardian skill", () => {
   it("tells the guardian to regenerate with protector sync on drift", () => {
     expect(skill).toContain("protector sync");
   });
+
+  it("covers a red pipeline without pretending it can push", () => {
+    // The relay wakes the guardian on a failed pipeline, not just at
+    // deploy-approved, and its ACL has no branch write.
+    expect(skill).toContain("pipeline is red");
+    expect(skill).toContain("mr_ask_human");
+  });
 });

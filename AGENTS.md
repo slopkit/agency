@@ -214,8 +214,10 @@ applies `human::question` and posts the question on the MR. The relay clears the
 replies (or the person removes it by hand) and wakes the role; `mr_merge` refuses while the label is
 present, so a question cannot be merged over. `status::blocked` stays a person's stop — no agent edge
 enters or leaves it. Agents are woken on the events that unblock a merge: `deploy-approved`, a
-cleared `human::question`, a green pipeline, and any red pipeline (with a cap of three consecutive
-failures before the developer is told to ask).
+cleared `human::question`, a green pipeline, and any red pipeline on a work merge request in a state
+that is still being worked (any state but `draft` and `blocked`) — which wakes the kind's green
+owner: the janitor on a `kit::refactor`, the guardian on a `kit::protector`, the developer otherwise,
+with a cap of three consecutive failures before a human is asked to step in.
 
 **Round budget:** max 10 review/test cycle label events since the last human answer or `status::blocked` (from MR
 history API). `ROUND_STATUSES` in `src/gitlab/status-machine.ts` is the single list: the same set is
