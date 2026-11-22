@@ -1,3 +1,6 @@
+---
+mr_iid: 245
+---
 # A red pipeline in the state a task starts in wakes nobody
 
 Steward review, 2026-11-22 (pipeline `18282`, scheduled 02:03 UTC). Evidence for the seven days to
