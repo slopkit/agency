@@ -134,6 +134,7 @@
           steward = self.packages.${system}.agents-agency-steward;
           guardian = self.packages.${system}.agents-agency-guardian;
           janitor = self.packages.${system}.agents-agency-janitor;
+          indexer = self.packages.${system}.agents-agency-indexer;
           operator = self.packages.${system}.agents-agency-operator;
           developerRoot = self.packages.${system}.agents-agency-developer-root;
           stewardRoot = self.packages.${system}.agents-agency-steward-root;
