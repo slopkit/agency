@@ -32,6 +32,7 @@ note’s agent when that differs from state.
 | Issue notes written by a bot or a `kit-*` role | Nothing: no pipeline, so `mr_comment` cannot loop |
 | MR notes / kit/status changes | Preflight, then create or prompt the role session |
 | MR note written by the operator naming `@kit-<role>` | Dispatch the named roles (mentions only, never the operator itself); no label write, no `human::question` clear |
+| MR note naming `@kit-indexer` | Create or prompt `agency-indexer-<conversationId>`, a conversation-scoped session: the indexer checks the claim against the code and answers with `glab mr note` |
 | MR opened by a human with a `kit::*` kind | Add `status::draft` if absent (that write dispatches), else wake the state role |
 | Human reply on an MR with `human::question` | Clear the label, then dispatch the role that was waiting |
 | `human::question` removed by a human | Wake the state role: the question was answered |
@@ -185,7 +186,7 @@ Which wakes expect a reply (`shouldNotifyMissingReply`, `src/relay/wake-delivery
 | `kit::spec` / `kit::epic` merge (`mode=split` / `epic-split`) | false | yes, on the MR the merge came from: a refused split leaves no plan behind, and the merged MR is where a reader looks |
 | Documenter run (`mode=document`) | false | no, a branch push has no source MR to write to |
 | MR close / `kit::docs` merge (wipe) | false | no, a wipe never prompts |
-| Steward / operator mention | false | no, those are conversation-scoped |
+| Steward / operator / indexer mention | false | no, those are conversation-scoped |
 
 Owning a reply and owning a note are two facts, so they are two predicates. The
 table's last column is `notesRefusedDispatch`: every reply-expecting wake, plus
@@ -477,17 +478,19 @@ this GitLab instance without relying on the shared Rig runtime env.
 | `GITLAB_HOST` | `GITLAB_HOST` from the relay env, default `gitlab.techtailors.net` | Always. |
 | `KIT_MEMORY_GROUP` | `KIT_MEMORY_GROUP`, else `CI_PROJECT_NAMESPACE` | When the relay can resolve it. `memory_*` tools target this group's `kit-memory` wiki. |
 
-The guardian, janitor, and steward daily lanes send the same three names on
-create through one forwarder, `roleCreateEnv` in `src/runtime/role-env.ts`. Each
-lane passes its own PAT variable and its extras, so a fourth daily lane is one
-call rather than a fourth copy of the routine. The memory group follows the
+The guardian, janitor, steward, and indexer daily lanes send the same three
+names on create through one forwarder, `roleCreateEnv` in `src/runtime/role-env.ts`.
+Each lane passes its own PAT variable and its extras, so a new daily lane is one
+call rather than another copy of the routine. The memory group follows the
 shared `memoryGroupFromEnv` rule: `KIT_MEMORY_GROUP`, else
 `CI_PROJECT_NAMESPACE`, else the directory part of `CI_PROJECT_PATH`. A lane
 adds only what it needs: the guardian and janitor add `KIT_COMMIT_SHA`
 (`KIT_COMMIT_SHA`, else `CI_COMMIT_SHA`), which `mr_comment` needs on a run with
-no MR, and the steward adds `BRAVE_API_KEY` for `web_search`. Extras are applied
-last, so a lane that names one of the three shared variables gets what it asked
-for.
+no MR; the steward adds `BRAVE_API_KEY` for `web_search`; and the indexer adds
+`FLUE_DATABASE_URL` (else `DATABASE_URL`) so its transcript window can read a
+session's stream, plus the same commit so a page can name the tree its claims
+describe. Extras are applied last, so a lane that names one of the three shared
+variables gets what it asked for.
 
 Session resolvers (`toolContextFromEnv`, `memoryConfigFromEnv`, and the relay's
 `resolveCloneFromEnv`) build the API URL from `GITLAB_HOST` first, then
