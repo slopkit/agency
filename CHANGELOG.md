@@ -104,6 +104,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- A red pipeline wakes whoever owns green on that kind of merge request, in
+  every state the work waits in. `status::ready` joins the waiting states: it is
+  the state a work MR starts in and where a developer does its whole
+  implementation, and leaving it out meant a task sat with a red pipeline and
+  its fix already on the branch, no role woken. The recipient follows the kind
+  instead of defaulting to the developer — the janitor on a `kit::refactor`, the
+  guardian on a `kit::protector`, the developer otherwise — the same ownership
+  the merge gate enforces. `draft` and `blocked` still wake nobody, a `kit::docs`
+  MR keeps its green wake only, and the guardian's red-pipeline wake asks for
+  triage plus `mr_ask_human` when the fix needs a branch write, because its lane
+  has no branch write to offer.
 - The janitor's lane is wider than a tidy batch. A direct `kit::refactor` MR is
   either the three-move batch it already had or one larger move on a seam that
   already exists: an API layer promoted into its own module, package, or crate;

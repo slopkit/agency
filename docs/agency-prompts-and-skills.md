@@ -102,8 +102,10 @@ intent:
   `kit::spec` + `kit::protector`, janitor only `kit::refactor`.
 - Docs MRs may merge from `status::approved` when there is no `kit::preview`;
   with a preview they take the usual deploy-approval path.
-- An open `human::question` refuses the merge. A red pipeline is a fix job.
-  Conflicts are resolved by merging the target branch into the MR.
+- An open `human::question` refuses the merge. A red pipeline is a fix job for
+  the role that owns green on the kind (developer, or the janitor/guardian on
+  its own lane), in any waiting state but `draft` and `blocked`. Conflicts are
+  resolved by merging the target branch into the MR.
 
 **Questions and communication**
 
@@ -276,7 +278,12 @@ Daily protector maintenance.
 - **Prompt emphasis:** make the protector layout current first; otherwise rank
   `.protector/expect.nix` findings, open one `kit::spec` MR for the top 1–5,
   merge it; at `deploy-approved`, verify the expect entry was removed and merge
-  only then. Refactors only; never silence a violation.
+  only then. A red pipeline on a `kit::protector` MR wakes the guardian in any
+  waiting state: it reads the failing job and the `protector check` result and
+  says whether it is a flake or a violation the fix still has. Its one status
+  edge is `deploy-approved` → `changes-requested`, so outside that state it
+  comments, and because its lane has no branch write it asks a human when the
+  fix needs one. Refactors only; never silence a violation.
 - **Tools:** announce, comment, set status, open draft, update description,
   merge, ask human, memory.
 
@@ -305,7 +312,9 @@ Quality pass in two lanes: direct refactors and planned structural work.
   MR and opens no status edges. The state lane owns a `kit::refactor` MR: ready
   → in-progress → ready-for-review, fix at changes-requested, merge at
   `deploy-approved` with a green pipeline once the diff is structure plus its
-  declared deltas. Never merge a non-refactor MR.
+  declared deltas. A red pipeline in any waiting state is a fix job: push the
+  fix and wait, and only at `deploy-approved` does a red pipeline move the MR to
+  `changes-requested`. Never merge a non-refactor MR.
 - **Tools:** announce, comment, set status, open draft, update description,
   push branch, merge, ask human, memory.
 
