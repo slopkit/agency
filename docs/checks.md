@@ -141,16 +141,18 @@ target's access level. A sweep keeps only what it selects and what it does to th
 second copy of the walk means a fix made to one nightly job and not the other. The two copies have
 already drifted once, which is why `scripts/cleanup-access.ts` exists.
 
-The steward and the operator are the relay's two conversation-scoped roles, and neither can use the
+The steward, the operator and the indexer are the relay's three conversation-scoped roles
+(`CONVERSATION_ROLES` in `src/relay/wake-delivery.ts`), and none can use the
 trigger route: a create carries create-time env, and there is no MR session to clone for.
 `dispatchConversationSession` writes the mention wake's flow once — look the session up, create it
 when missing and schedule the stuck-create recovery, otherwise wake a parked session on its home
 first and prompt it, and delete plus recreate only when a prompt fails on a dead session. Each role
-supplies a `ConversationRoleSpec`: its create function, its mention prompt, and the log suffix that
-names it. The two branches differed only in those three things, so a change to the order or the
-failure handling would otherwise be written twice and drift. Its test holds the recovery task and
-starts it after the first assertion, so the proof that a create does not wait on the recovery no
-longer rests on microtask ordering.
+supplies a `ConversationRoleSpec` — `STEWARD_CONVERSATION`, `OPERATOR_CONVERSATION` and
+`INDEXER_CONVERSATION` in `relay/dispatch.ts`: its create function, its mention prompt, and the log
+suffix that names it. The branches differed only in those three things, so a change to the order or
+the failure handling would otherwise be written once per role and drift. Its test holds the recovery
+task and starts it after the first assertion, so the proof that a create does not wait on the
+recovery no longer rests on microtask ordering.
 
 The start route — the dashboard's Start button and the `operator-start` CLI — keeps a second copy of
 that ladder in `dispatchOperatorStart` (`src/cli/operator-start.ts`), which `startOperatorSession` in

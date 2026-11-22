@@ -222,11 +222,13 @@ input, each result as a size and an `out:<batch>.<index>` reference — and ends
 or after 20 lines, returning the cursor for the next window. `session_transcript_output` resolves one
 of those references by re-reading the record from the Postgres stream, so it survives a restart and
 works from another machine. Human is a payload question, not only an entry-name one: a turn typed into
-the runtime UI is human, and a relay-delivered turn is human when its text carries the note the relay
-built — so a person's merge-request comment opens the window even though it arrived inside a
-dispatched wake, and a scheduled run does not. The indexer and the steward carry both tools beside
-the operator: the indexer reads a person's words to learn a decision, the steward reads other agents'
-work.
+the runtime UI is human, and a relay-delivered turn is human when its text carries the relay's
+`Note:` line, which the steward, operator and indexer mention prompts write. So a person's mention
+opens the window even though it arrived inside a dispatched wake, and a scheduled run does not. An
+ordinary merge-request-note wake is a different shape: the preflight prompt lists that comment under
+`### Recent MR notes` with no `Note:` line, so it reads as machinery and the window opens on some
+later turn or not at all. The indexer and the steward carry both tools beside the operator: the
+indexer reads a person's words to learn a decision, the steward reads other agents' work.
 
 `session_stop` names its target two ways: an exact `sessionName`, or `projectId` plus `role` with an
 optional `mrIid`. The triple goes through `agencySessionName`, the same helper the relay builds

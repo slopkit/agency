@@ -63,9 +63,9 @@ daily wiki entry.
 5. **Memory digest** — the latest relevance-filtered wiki pages for the role.
 6. **Wake prompt** — the event text, appended as the turn.
 
-The operator and steward are conversation-scoped, so later turns keep their
-original create-time context and the relay prepends the MR facts to each
-mention prompt instead.
+The operator, the steward and the indexer are conversation-scoped, so later
+turns keep their original create-time context and the relay prepends the MR
+facts to each mention prompt instead.
 
 ## 2. The universal rules
 
@@ -482,7 +482,7 @@ text the session already has instead of paraphrasing it.
 | Job | Framing, then the briefing | Role |
 | --- | --- | --- |
 | `kit:guardian-review` (daily cron) | "Daily guardian review for `<project>` on `<date>`." | Guardian |
-| `kit:indexer-review` (daily cron) | "Knowledge-base run for `<project>` on `<date>`.", the map job's summary line when it wrote one, then the briefing | Indexer |
+| `kit:indexer-review` (daily cron) | "Knowledge-base run for `<project>` on `<date>`.", then the briefing. A second slot takes a map summary line from `KIT_INDEXER_MAP_LINE`, which nothing sets today; the session learns what the map did from `meta.md`, which its skill tells it to read | Indexer |
 | `kit:janitor-review` (daily cron) and `kit:janitor-survey` (manual job) | "Code-quality survey for `<project>` on `<date>`." | Janitor |
 | `steward-review` (daily maintenance pipeline) | "Daily steward review for `<date>`", the pipeline sentence when the job knows it ("read that run's stalled-merges and cleanup jobs first"), then the briefing | Steward |
 
@@ -586,11 +586,13 @@ intended state until it lands.
 1. **`brainstorming` has no caller.** The skill exists in `src/skills/` and
    enforces an approval gate before creative work. No role mounts it. The
    scaffolder has `grilling` and `scaffolding` instead.
-2. **`write-tech-core` is still mounted on no planning role.** `layers/writing`
-   installs it, the layer comment calls it the shared base, and only the
-   documenter mounts it. Scaffolder, planner, developer, guardian, and steward
-   use the specialized skills without the base rules they are supposed to
-   share.
+2. **The writing-skills table lists `write-tech-core` on the documenter alone.**
+   `layers/writing` ships it to every role that mounts that layer, and
+   `agency-writing-skills` proves the scaffolder, planner, developer, guardian
+   and steward trees carry it; the janitor, indexer and operator get it through
+   the same layer. The reviewer is the role without core: it mounts only
+   `write-tech-commit-message` and `write-tech-pr-comment` from
+   `layers/review-writing`.
 3. **`.slopkit/agents/` and `.slopkit/skills/` are documented but not loaded.**
    The repository `AGENTS.md` describes them as optional per-project overlays.
    No code reads them. A child project cannot adjust a role prompt or add a

@@ -261,7 +261,7 @@
             '';
           agency-devenv-layers = pkgs.runCommand "check-agency-devenv-layers"
             {
-              inherit tester developer planner scaffolder reviewer documenter steward guardian janitor;
+              inherit tester developer planner scaffolder reviewer documenter steward guardian janitor indexer;
               nativeBuildInputs = [ pkgs.jq ];
             }
             ''
@@ -272,7 +272,8 @@
               for role in "$developer" "$tester" "$janitor"; do
                 jq -e '.compose | index("devenv")' "$role/compose.json" >/dev/null
               done
-              for role in "$planner" "$scaffolder" "$reviewer" "$documenter" "$steward" "$guardian"; do
+              for role in "$planner" "$scaffolder" "$reviewer" "$documenter" "$steward" \
+                "$guardian" "$indexer"; do
                 jq -e '.compose | index("devenv") | not' "$role/compose.json" >/dev/null
               done
               # The layer's guidance reaches the materialized instructions, and

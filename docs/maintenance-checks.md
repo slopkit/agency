@@ -51,10 +51,14 @@ reading yesterday's; it is `allow_failure: false`. `kit:indexer-map` (`KIT_INDEX
 does not stop at an unchanged default branch) and `kit:indexer-survey` are the manual halves on the
 default branch, both optional. The indexer has no MR lane and writes no `status::*` label: its output
 is the page in the memory wiki. `kit:ensure-identities` in the agency repository mints the
-`kit-indexer` user and the group-wide `KIT_TOKEN_INDEXER` variable that every indexer job exports in
-`script:`. Per project, one manual `kit:ensure-indexer-schedule` run on the default branch creates
-the cron row. Until the token exists, the daily job fails with that name instead of writing the wiki
-as the bot.
+`kit-indexer` user and the group-wide `KIT_TOKEN_INDEXER` variable that the two jobs writing the
+wiki export in `script:` (`kit:indexer-review` and `kit:indexer-map`). `kit:indexer-survey`
+dispatches without an export and works because the PAT is forwarded on session create, so a survey
+missing the line is not misconfigured. When the `kit-indexer` identity exists but the variable does
+not, that script refuses to mint a PAT unless it is given `--rotate`, which is where a project that
+has already run the identity step stands. Per project, one manual `kit:ensure-indexer-schedule` run
+on the default branch creates the cron row. Until the token exists, the daily job fails with that
+name instead of writing the wiki as the bot.
 
 ## Which schedule belongs to which lane
 
@@ -350,9 +354,9 @@ dev environment.
 per role, that the image carries both executables, the layer's Nix config, and the four registries an
 install dials (`registry.npmjs.org`, `index.crates.io`, `proxy.golang.org`, `pypi.org`). It also
 asserts the compose list in both directions: those three roles have the layer, and the planner,
-scaffolder, reviewer, documenter, steward and guardian do not. The Nix config half matters as much as
-the binaries. The session runs as root with no `nixbld` group, so an inherited `build-users-group`
-default breaks every `devenv` build.
+scaffolder, reviewer, documenter, steward, guardian and indexer do not. The Nix config half matters
+as much as the binaries. The session runs as root with no `nixbld` group, so an inherited
+`build-users-group` default breaks every `devenv` build.
 
 The assertions are bare `test`, `grep -q` and `jq -e` calls under `set -e`, so a red trace says
 `error: builder failed` and names no role. Run the check to see which one:
