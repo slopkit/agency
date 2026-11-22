@@ -60,6 +60,7 @@ describe("the schedule catalog covers the CI config", () => {
       "default-branch",
       "kit:assert-secrets",
       "kit:guardian-review",
+      "kit:indexer-review",
       "kit:janitor-review",
       "kit:refresh-webhooks",
       "stalled-merges",

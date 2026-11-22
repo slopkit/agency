@@ -6,6 +6,7 @@ const MEMORY_TOOLS = [
   "memory.write",
   "memory.search",
   "memory.list",
+  "memory.projects",
 ] as const satisfies readonly ToolName[];
 
 const ALLOWED: Record<KitRole, readonly ToolName[]> = {
@@ -93,7 +94,18 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
     "mr.updateDescription",
     "mr.askHuman",
     "session.transcripts",
+    "session.transcriptWindow",
+    "session.transcriptOutput",
     "web.search",
+    ...MEMORY_TOOLS,
+  ],
+  // The indexer writes the project knowledge base. No MR lane: no comment, no
+  // status, no merge, no human question — its reader is a later session, not a
+  // person waiting on a review.
+  indexer: [
+    "session.transcripts",
+    "session.transcriptWindow",
+    "session.transcriptOutput",
     ...MEMORY_TOOLS,
   ],
   // The operator is not a Flue role, so `createToolsForRole` never reads this
@@ -111,6 +123,8 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
     "git.pushBranch",
     "spec.splitToPlans",
     "session.transcripts",
+    "session.transcriptWindow",
+    "session.transcriptOutput",
     "session.subscribe",
     "session.unsubscribe",
     "session.stop",
