@@ -3542,6 +3542,52 @@ describe("createRelayHandler — pipeline wakes", () => {
     expect(String(triggered[0]?.payload.message)).toContain("pipeline failed");
   });
 
+  it("wakes the developer on a failure while the MR still says ready", async () => {
+    // !244's own case: the developer implements at `status::ready`.
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(["kit::task", "status::ready"], [{ status: "failed" }]),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-12-developer");
+  });
+
+  it("wakes the janitor on a refactor failure", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(["kit::refactor", "status::ready"], [{ status: "failed" }]),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-12-janitor");
+    expect(String(triggered[0]?.payload.message)).toContain("push");
+  });
+
+  it("wakes the guardian on a protector failure, with no push advice", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(
+        ["kit::spec", "kit::protector", "status::in-progress"],
+        [{ status: "failed" }],
+      ),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-12-guardian");
+    const message = String(triggered[0]?.payload.message);
+    expect(message).toContain("mr_ask_human");
+    expect(message).not.toContain("push");
+  });
+
+  it("wakes nobody for a docs failure", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(
+        ["kit::docs", "status::in-progress"],
+        [{ status: "failed" }],
+      ),
+    );
+    expect(triggered).toEqual([]);
+  });
+
   it("stops the fix loop at the consecutive-failure cap", async () => {
     const { triggered } = await postHook(
       pipelineEvent("failed"),

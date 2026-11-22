@@ -414,8 +414,8 @@ These are the texts the relay hands a role as the turn that woke it.
 | `kit::spec` merge | 9-step split: size, epics only (or one tiny task), write plans, open drafts, comment | Scaffolder (`split`) |
 | `kit::epic` merge | 7-step split: task plans under the epic only (`write-tech-task-plan`), dependency order, open drafts, comment | Scaffolder (`epic-split`) |
 | Feature merge or direct push | "Fetch origin and check out the branch; follow persona-documenter; one source note; do not merge the feature MR" | Documenter |
-| Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, ask a human" | Developer |
-| Third consecutive failure | "Do not attempt another fix; call `mr_ask_human` and name what keeps failing" | Developer |
+| Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, ask a human" | The kind's green owner: developer, janitor on a `kit::refactor`, guardian on a `kit::protector` (guardian: triage only, no push, ask a human when the fix needs a branch write) |
+| Third consecutive failure | "Do not attempt another fix; call `mr_ask_human` and name what keeps failing" | The same owner that got the first two |
 | Green pipeline + deploy-approved | "Call `mr_merge` now; if it refuses, say why and stop" | Developer (Documenter for docs) |
 | Human answered an open question | "human::question cleared — read their reply and continue" | Role resolved from the labels |
 | Steward mention | "Ignore daily mode; act on this MR; reply with `glab mr note -R`" | Steward |
@@ -572,8 +572,8 @@ intended state until it lands.
    `CHANGELOG.md`, but nothing bumps a version, tags a release, or turns
    `Unreleased` into release notes. The project publishes a package and a
    public site.
-4. **CI triage has no skill.** The relay wakes the developer on a red pipeline
-   and says "fix it", but there is no procedure for reading the failed job,
+4. **CI triage has no skill.** The relay wakes the pipeline's green owner on a
+   red pipeline and says "fix it", but there is no procedure for reading the failed job,
    separating flake from regression, or deciding when a failure is not theirs.
 5. **The developer has no comment contract for blockers.** The round budget and
    `blocked` state are in the shared prompt, but the shape of a good blocker or
