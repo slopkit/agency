@@ -398,7 +398,7 @@ Conversation-scoped orchestrator across projects.
 
 | Skill | Mounted on | Covers |
 | --- | --- | --- |
-| `write-tech-core` | Documenter | Shared evidence, audience, structure, style, verification rules |
+| `write-tech-core` | Every role mounting `layers/writing` (Scaffolder, Planner, Developer, Guardian, Janitor, Steward, Indexer, Operator), and the Documenter | Shared evidence, audience, structure, style, verification rules |
 | `write-tech-spec` | Scaffolder, Guardian, Janitor, Steward, Indexer | Problem, outcome, user stories, decisions, out of scope |
 | `write-tech-epic-plan` | Scaffolder, Planner | Epic outcome, task boundaries, dependencies, acceptance, proof |
 | `write-tech-task-plan` | Scaffolder, Planner | Task problem, behaviour, risks, acceptance, proof |
@@ -586,13 +586,11 @@ intended state until it lands.
 1. **`brainstorming` has no caller.** The skill exists in `src/skills/` and
    enforces an approval gate before creative work. No role mounts it. The
    scaffolder has `grilling` and `scaffolding` instead.
-2. **The writing-skills table lists `write-tech-core` on the documenter alone.**
-   `layers/writing` ships it to every role that mounts that layer, and
-   `agency-writing-skills` proves the scaffolder, planner, developer, guardian
-   and steward trees carry it; the janitor, indexer and operator get it through
-   the same layer. The reviewer is the role without core: it mounts only
+2. **The reviewer carries no `write-tech-core`.** It mounts only
    `write-tech-commit-message` and `write-tech-pr-comment` from
-   `layers/review-writing`.
+   `layers/review-writing`, so its review comments follow the specialized
+   skill without the base evidence and style rules. The artifact roles get core
+   with `layers/writing`.
 3. **`.slopkit/agents/` and `.slopkit/skills/` are documented but not loaded.**
    The repository `AGENTS.md` describes them as optional per-project overlays.
    No code reads them. A child project cannot adjust a role prompt or add a
