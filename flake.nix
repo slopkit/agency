@@ -539,27 +539,30 @@
               for adapter in mr-comment mr-set-status mr-open-draft mr-update-description \
                 mr-merge mr-ask-human \
                 git-push-branch spec-split-to-plans session-transcripts \
+                session-transcript-window session-transcript-output \
                 session-stop session-subscribe session-unsubscribe \
-                web-search memory-read memory-write memory-search memory-list; do
+                web-search memory-read memory-write memory-search memory-list \
+                memory-projects; do
                 assert "operator OpenCode tool '$adapter' is materialized" \
                   test -f "$operator/.opencode/tools/$adapter.ts"
               done
-              # Exactly the seventeen declared adapters; the layer installs only
+              # Exactly the twenty declared adapters; the layer installs only
               # declared tools, so a stray file would mean a tool OpenCode is
               # not told about (the shared helper lives in the mirrored kit).
               assert "operator has no unlisted OpenCode tool" \
-                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 17
+                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 20
               # The layer installs the mirrored tool core beside the adapters as
               # `files`, so their `../kit/...` resolves. A missing member is the
               # "empty surface again" failure this task exists to close, so check
               # the core entry points, not just the directory.
               for kitfile in tools/core/gitlab-actions.ts tools/core/description.ts \
                 tools/core/set-status.ts \
-                tools/core/session-transcripts.ts tools/core/session-stop.ts \
+                tools/core/session-transcripts.ts tools/core/transcript-window.ts \
+                tools/core/session-stop.ts \
                 tools/core/subscriptions.ts tools/core/web-search.ts \
                 runtime/session.ts runtime/session-control.ts \
                 subscriptions/match.ts subscriptions/store.ts subscriptions/types.ts \
-                agent-ci/conversation-id.ts \
+                agent-ci/conversation-id.ts indexer/registry.ts indexer/slug.ts \
                 tools/step.ts tools/context.ts tools/opencode/shared.ts \
                 tools/metadata.ts errors.ts util/process.ts \
                 gitlab/labels.ts gitlab/client.ts gitlab/env.ts gitlab/http.ts \
