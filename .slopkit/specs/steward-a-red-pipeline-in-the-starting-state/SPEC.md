@@ -1,7 +1,7 @@
 ---
 mr_iid: 245
 ---
-# A red pipeline in the state a task starts in wakes nobody
+# A red pipeline on a work merge request wakes the role that owns green
 
 Steward review, 2026-11-22 (pipeline `18282`, scheduled 02:03 UTC). Evidence for the seven days to
 2026-11-21, tonight's `stalled-merges` and `cleanup-projects` jobs read first, every open `kit::*`
@@ -43,45 +43,49 @@ and `status::ready-for-review` five seconds later. The whole implementation — 
 and so the first pipeline result — happened in the state the failure rule does not count. A session
 that dies before its final two label calls leaves an MR whose only red-pipeline wake can never fire.
 
-The same rule also names the wrong owner for one kind of work. On a `kit::refactor` merge request the
-janitor owns green; the failure rule wakes the developer for it, because it decides the recipient
-from a fixed list of statuses rather than from the kind of merge request.
+The rule also names the wrong owner on two kinds of work. On a `kit::refactor` merge request the
+janitor owns green, and on a `kit::protector` merge request the guardian does; the failure rule wakes
+the developer for both, because it decides the recipient from a fixed list of statuses rather than
+from the kind of merge request.
 
 ## Solution
 
-A failed pipeline on a work merge request wakes the role that has to make it green. That is the
-developer on a task or epic, and the janitor on a refactor; the states it recognises cover the whole
-range a work merge request waits in, starting with `status::ready`, which is where every task's first
-push happens. A draft, a merged or closed request, and a documentation request (which the open
-`!244` covers) are unchanged.
+A failed pipeline on a work merge request wakes the one role that has to make it green: the developer
+on a task or epic, the janitor on a refactor, the guardian on a protector change. It recognises every
+state a work merge request waits in, starting with `status::ready`, where every task's first push
+happens. A draft, a blocked merge request, a merged or closed one, and a documentation request stay
+quiet, the last one because `!244` owns it.
 
 ## Delivery shape
 
 - Size: tiny
 - Shape: single-task
-- Rationale: one decision table in one pure rule, with the role taken from the kind instead of a
-  second hard-coded list.
+- Rationale: one decision table in one pure rule, with the recipient taken from the merge request's
+  kind instead of a second hard-coded list; small enough to retype in place and ship as one task.
 
 ## User Stories
 
 1. As the developer that pushed a fix and then lost its session, I want the red pipeline my own push
    created to wake me, so the merge request does not wait a day for a person to notice it.
-2. As a janitor, I want a red pipeline on my refactor woken to me and not to the developer, so the
-   role that touched the branch is the one that fixes it.
+2. As a janitor or a guardian, I want a red pipeline on my own merge request woken to me and not to
+   the developer, so the role that touched the branch is the one that fixes it.
 3. As the steward reading the nightly report, I want the report's "the role never ran" line and the
    wake rule to agree about who owes the next move, so a stall is a fact rather than a guess.
 
 ## Implementation Decisions
 
-- The failure rule keeps its current shape: a pure decision fed the MR's labels, its state and its
-  leading run of failed pipelines, with the three-failure cap and its "ask a human" message
+- The failure rule keeps its current shape: a pure decision fed the merge request's labels, its state
+  and its leading run of failed pipelines, with the three-failure cap and its "ask a human" message
   unchanged.
-- The recipient is decided by the merge request's kind: a `kit::refactor` is the janitor's, any other
-  work merge request is the developer's. The decision grows that one role value rather than
-  inventing a second rule.
+- The recipient is decided by the merge request's kind, because the kind is what says who owns green:
+  a `kit::refactor` belongs to the janitor, a `kit::protector` to the guardian, and every other
+  non-docs work merge request to the developer. Each owner already owns its lane at merge time, so
+  this adds a role value to the decision rather than a second rule.
 - "Implementing" means every state a work merge request waits in: `ready`, `in-progress`,
-  `ready-for-review`, `changes-requested`, `approved`, `testing`, `deploy-approved`. `draft` still
-  wakes nobody, because a draft is not work under review yet.
+  `ready-for-review`, `changes-requested`, `approved`, `testing`, `deploy-approved`. `ready` is the
+  state that was missing. `draft` and `blocked` still wake nobody: a draft is not work under review,
+  and blocked is a person's stop.
+- The consecutive-failure cap wakes the same owner as an ordinary failure, not always the developer.
 - The documentation branch of the rule is out of this change; `!244` is open on it and merging both
   would produce a conflict for nothing.
 - The wake message stays role-neutral and its advice stays "fix it, push, and wait; if the failure is
@@ -89,12 +93,11 @@ push happens. A draft, a merged or closed request, and a documentation request (
 
 ## Testing Decisions
 
-The rule is already pure and tested through that seam; the change belongs in the same table-driven
-test. The case worth pinning is the one that was missing: each state a work merge request can wait
-in, against each kind, asserting the recipient and whether anything is woken at all — including
-`ready` on a task (developer), `ready` on a refactor (janitor), `ready-for-review` on a refactor
-(janitor, not developer), and `draft` (nobody). Replay `!244`'s own label set and state as one of
-those rows, so the regression has the date it was found.
+The rule is already pure and exercised through its decision table, so the change belongs in that
+same table rather than a new seam. The table grows to cover each waiting state against each kind,
+and the relay-side dispatch test gains the row that proves the session actually prompted is the
+owner's, not the developer's. Replay `!244`'s own label set and state as one named row, so the
+regression carries the date it was found. The cap, green and docs cases stay as they are.
 
 ## Out of Scope
 
@@ -104,6 +107,8 @@ those rows, so the regression has the date it was found.
   2026-11-17.
 - A review round that ends on the status it started from, and a merge request held by an open
   question — `!238`, open since 2026-11-19.
+- Making the scaffolder the green owner of its own spec merge requests: those change no code, and
+  every other non-docs kind keeps the developer it already has.
 - Why `!244`'s pipeline was red at all: the `publish-agents` dry-run build of `agency-developer` ran
   past its two-hour budget from a cold Nix store. No MR pipeline in this project has gone green
   since 2026-11-19, which is a CI budget and runner-capacity question, not a wake question. It
