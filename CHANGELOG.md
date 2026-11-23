@@ -25,8 +25,8 @@ All notable changes to this project are documented here. The format follows [Kee
   the marker. A clean window dispatches no session and posts no note; gaps
   dispatch one documenter session that opens one `kit::docs` MR holding the
   gap-fill and the pruning of documentation that no longer matches the code.
-  `kit:ensure-documenter-sweep` creates the daily row and the `KIT_RUN_DOCS_SWEEP`
-  gate.
+  `kit:ensure-documenter-sweep` creates the daily row and the
+  `KIT_RUN_DOCS_SWEEP` gate.
 - `review-documentation` is the one criterion for documentation: what earns a
   page, what the source already says, how to judge a changelog entry, and how to
   judge an architecture page. The documenter writes against it and the reviewer

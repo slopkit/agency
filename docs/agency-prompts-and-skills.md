@@ -4,7 +4,7 @@ A reference for what the Agency agents are told, which skills they carry, and
 where the guidance has holes. It covers the runtime prompts (what an agent sees
 in a session), not the prompts used to develop Agency itself.
 
-There are ten roles. Nine run on Flue; the operator runs on OpenCode. Most of
+There are eleven roles. Ten run on Flue; the operator runs on OpenCode. Most of
 them get their guidance from five places; a role with a daily job adds a sixth.
 
 ## 1. Where guidance comes from
@@ -15,7 +15,7 @@ them get their guidance from five places; a role with a daily job adds a sixth.
 | **Role module** (`src/agents/<role>.ts`) | One role blurb, the shared rules, the persisted session block, and the memory digest. | `agentInstructions()` in `src/agents/shared.ts` |
 | **Skills** | Short, triggerable procedures. Repo-local skills live in `src/skills/` and are mounted with `useSkill`; layer skills are pinned and mounted with `useLayerSkill`. | Role modules and layer definitions |
 | **Relay wake prompt** | The one-off text for the event that woke the session: a human note, a label flip, a split, a merge, a green pipeline, a mention, a subscription. | `relay/server.ts`, `relay/dispatch.ts`, `src/relay/*-message.ts` |
-| **Daily dispatch prompt** | The wake for a scheduled or manual daily job: the run's framing (project, date, pipeline) plus the role's job text. | `src/cli/guardian-daily.ts`, `src/cli/janitor-survey.ts`, `src/cli/steward-daily.ts` |
+| **Daily dispatch prompt** | The wake for a scheduled or manual daily job: the run's framing (project, date, pipeline) plus the role's job text. | `src/cli/guardian-daily.ts`, `src/cli/indexer-daily.ts`, `src/cli/janitor-survey.ts`, `src/cli/steward-daily.ts` |
 | **Project files** | The child project's own `AGENTS.md`, `SECURITY.md`, `docs/`, `CODING_STANDARDS.md`, `.slopkit/` plans and specs. | The checkout; the skills tell the agent to read them |
 
 The repository's own root `AGENTS.md` is for agents editing Agency. It is not
@@ -23,13 +23,14 @@ mounted into a role session.
 
 ### A daily role's job text has one home
 
-The guardian's, janitor's, and steward's daily jobs are written once in
-`src/runtime/daily-briefings.ts`. Two consumers read it:
+The guardian's, janitor's, steward's, and indexer's daily jobs are written once
+in `src/runtime/daily-briefings.ts`. Two consumers read it:
 
-- the role module (`src/agents/guardian.ts`, `janitor.ts`, `steward.ts`) joins
-  it to the persona sentence for the session's system brief;
+- the role module (`src/agents/guardian.ts`, `janitor.ts`, `steward.ts`,
+  `indexer.ts`) joins it to the persona sentence for the session's system brief;
 - the daily dispatcher (`src/cli/guardian-daily.ts`, `janitor-survey.ts`,
-  `steward-daily.ts`) joins it to the run's framing for the wake.
+  `steward-daily.ts`, `indexer-daily.ts`) joins it to the run's framing for the
+  wake.
 
 Neither restates the job. Before the briefing existed, the guardian's wake said
 nothing about the ranking order for a day's violations, the `write-tech-spec`
@@ -46,9 +47,9 @@ environment, or network, and is reached by relative path from both sides, so the
 dispatcher never loads the Flue agent runtime.
 
 Non-daily modes keep their own text: the guardian's merge brief, the janitor's
-mention and `kit::refactor` lane briefs, and the steward's mention brief. A
-mention session must not be told to gather a seven-day window or finish with a
-daily wiki entry.
+mention and `kit::refactor` lane briefs, the steward's mention brief, and the
+indexer's mention brief. A mention session must not be told to gather a
+seven-day window or finish with a daily wiki entry.
 
 ### The prompt an MR agent actually receives
 
@@ -60,8 +61,8 @@ daily wiki entry.
 5. **Memory digest** — the latest relevance-filtered wiki pages for the role.
 6. **Wake prompt** — the event text, appended as the turn.
 
-The operator and steward are conversation-scoped, so later turns keep their
-original create-time context and the relay prepends the MR facts to each
+The operator, steward, and indexer are conversation-scoped, so later turns keep
+their original create-time context and the relay prepends the MR facts to each
 mention prompt instead.
 
 ## 2. The universal rules
@@ -316,6 +317,26 @@ Quality pass in two lanes: direct refactors and planned structural work.
 - **Tools:** announce, comment, set status, open draft, update description,
   push branch, merge, ask human, memory.
 
+### Indexer — Ada
+
+Daily knowledge-base maintenance, one project at a time.
+
+- **Skills:** `indexer`; layer `write-tech-spec` for the decision entries.
+- **Prompt emphasis:** read the project's page and the code map the map job
+  wrote, then mine what changed since the last run in order — MR description
+  blocks, human comments, human turns in session transcripts, commits. Record
+  the decisions with the options that were rejected, and keep only what a check
+  from the fixed catalog can prove (`path-exists`, `path-gone`, `grep`,
+  `script <name>`, `pipeline-green`). An entry whose check fails moves out of
+  the active page into one line of `history.md`; a superseded decision is
+  replaced, never deleted. Never write `notes.md`, the code map, or `meta.md`,
+  and never restate module structure in prose. A day with nothing changed and
+  nothing stale is one line, then stop. A mention is a correction to one page:
+  check the claim against the code, fix the page or defend it, and answer with
+  `glab mr note`.
+- **Tools:** session transcripts, memory. No comment, status, or merge, because
+  its output is a wiki page rather than a merge request.
+
 ### Operator — Mycroft
 
 Conversation-scoped orchestrator across projects.
@@ -363,6 +384,7 @@ Conversation-scoped orchestrator across projects.
 | `guardian` | Guardian | Protector layout, expect backlog, spec, merge verification |
 | `janitor` | Janitor | The survey / mention / state-lane procedure, the three change classes, and the direct-MR shapes |
 | `refactoring` | Janitor | Structure vs declared deltas vs contract, the smell sweep, abstraction and extraction rules, dependency criteria |
+| `indexer` | Indexer | The knowledge pass: the source order, the decision entry with rejected options, the fixed check catalog, retirement into `history.md`, and the mention reply |
 | `unslop` | Every Flue role | Remove AI tells from human-facing prose |
 | `brainstorming` | **Nobody** | A hard approval gate before creative work — currently unmounted |
 
@@ -429,6 +451,7 @@ These are the texts the relay hands a role as the turn that woke it.
 | Human answered an open question | "human::question cleared — read their reply and continue" | Role resolved from the labels |
 | Steward mention | "Ignore daily mode; act on this MR; reply with `glab mr note -R`" | Steward |
 | Janitor mention | MR context, the note, and "improve this MR; push small fixes, do not change its status or merge it" | Janitor |
+| Indexer mention | "Indexer mention: a human corrected this project's knowledge base", the MR context, and "fix the page or defend it; do not change this MR's status or merge it; reply with `glab mr note`" | Indexer |
 | Operator mention | MR context, note, and the warning that the checkout is not this MR | Operator |
 | Operator start | "Start or continue the operator conversation; one chat-stack checkout; clone projects on demand" | Operator |
 | Subscription hit | Project, object, status, URL, ref, and "decide whether to act; you may ignore it" | Operator |
@@ -457,6 +480,7 @@ text the session already has instead of paraphrasing it.
 | `kit:guardian-review` (daily cron) | "Daily guardian review for `<project>` on `<date>`." | Guardian |
 | `kit:janitor-review` (daily cron) and `kit:janitor-survey` (manual job) | "Code-quality survey for `<project>` on `<date>`." | Janitor |
 | `steward-review` (daily maintenance pipeline) | "Daily steward review for `<date>`", the pipeline sentence when the job knows it ("read that run's stalled-merges and cleanup jobs first"), then the briefing | Steward |
+| `kit:indexer-review` (daily cron) | "Knowledge-base run for `<project>` on `<date>`", then the briefing | Indexer |
 
 The janitor's briefing carries the optional focus of a manual run, because the
 focus is part of the job rather than of the framing. The relay's post-merge
@@ -464,33 +488,34 @@ sweep uses the same dispatcher and appends one note naming the merged MR and the
 `git fetch origin` / checkout step, so a session that started on this morning's
 clone surveys the merged tree.
 
-`kit:documenter-sweep` runs on that dispatcher without a briefing: its turn is
-built in `src/cli/documenter-sweep.ts` and names the changes the sweep found,
+`kit:documenter-sweep` (daily) and `kit:documenter-sweep-now` (manual job) are
+the one daily lane that runs on that dispatcher without a briefing: their turn
+is built in `src/cli/documenter-sweep.ts` and names the changes the sweep found,
 because that list is the run's whole input and a day with nothing missing
 dispatches nothing.
 
 ## 6. Coverage matrix
 
-| Discipline | Scaf | Plan | Dev | Rev | Test | Doc | Stew | Guard | Jan | Ops |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Discovery / interview | ✓ | | | | | | | | | |
-| Spec writing | ✓ | | | | | | ✓ | ✓ | ✓ | ✓ |
-| Plan writing | ✓ | ✓ | | | | | | | ✓ | ✓ |
-| Test-first implementation | | | ✓ | | | | | | ✓ | |
-| Debugging loop | | | ✓ | | ✓ | | | | | |
-| Code quality bar | | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
-| Code review | | | ✓ | ✓ | | | | | ✓ | ✓ |
-| Security hardening | | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
-| Browser / preview testing | | | ✓ | ✓ | ✓ | | | | | ✓ |
-| UI design critique | | | ✓ | ✓ | ✓ | | | | | ✓ |
-| Documentation | | | | | | ✓ | | | | ✓ |
-| Changelog | | | | | | ✓ | | | | ✓ |
-| Research (primary sources) | | | | | | | ✓ | | | ✓ |
-| Agent audit | | | | | | | ✓ | | | |
-| Protector / refactor | | | | | | | | ✓ | ✓ | ✓ |
-| Repo orchestration | | | | | | | | | | ✓ |
-| Prose style (`unslop`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Memory wiki | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Discipline | Scaf | Plan | Dev | Rev | Test | Doc | Stew | Guard | Jan | Idx | Ops |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Discovery / interview | ✓ | | | | | | | | | | |
+| Spec writing | ✓ | | | | | | ✓ | ✓ | ✓ | | ✓ |
+| Plan writing | ✓ | ✓ | | | | | | | ✓ | | ✓ |
+| Test-first implementation | | | ✓ | | | | | | ✓ | | |
+| Debugging loop | | | ✓ | | ✓ | | | | | | |
+| Code quality bar | | ✓ | ✓ | ✓ | | | | | ✓ | | ✓ |
+| Code review | | | ✓ | ✓ | | | | | ✓ | | ✓ |
+| Security hardening | | ✓ | ✓ | ✓ | | | | | ✓ | | ✓ |
+| Browser / preview testing | | | ✓ | ✓ | ✓ | | | | | | ✓ |
+| UI design critique | | | ✓ | ✓ | ✓ | | | | | | ✓ |
+| Documentation | | | | | | ✓ | | | | ✓ | ✓ |
+| Changelog | | | | | | ✓ | | | | | ✓ |
+| Research (primary sources) | | | | | | | ✓ | | | | ✓ |
+| Agent audit | | | | | | | ✓ | | | | |
+| Protector / refactor | | | | | | | | ✓ | ✓ | | ✓ |
+| Repo orchestration | | | | | | | | | | | ✓ |
+| Prose style (`unslop`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Memory wiki | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 ## 7. What is missing
 
@@ -577,6 +602,10 @@ intended state until it lands.
 5. **The changelog contract is merged.** `write-tech-changelog` is on
    `slopkit/skills` main, and the Agency pin points at a commit that is an
    ancestor of that main.
+6. **The indexer's map line is never set.** The daily dispatcher reads
+   `KIT_INDEXER_MAP_LINE` and no job sets it, so the wake carries the framing
+   and the briefing only; what the map did reaches the session through
+   `meta.md`.
 
 ### Gaps in coverage
 
