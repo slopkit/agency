@@ -37,12 +37,14 @@ note’s agent when that differs from state.
 | Human reply on an MR with `human::question` | Clear the label, then dispatch the role that was waiting |
 | `human::question` removed by a human | Wake the state role: the question was answered |
 | `kit::spec` / `kit::epic` merge | Prompt the warm scaffolder session (`split` / `epic-split`); do not wipe |
-| `kit::refactor` merge | Documenter and wipe like any other merge, then start the janitor's next survey when neither the refactor nor a janitor plan is already open |
-| Other default-branch merge | Create documenter (`document`) on the merged MR, then wipe the MR's other sessions |
+| `kit::refactor` merge | Wipe the MR's sessions, then start the janitor's next survey when neither the refactor nor a janitor plan is already open |
+| Other default-branch merge | Wipe the MR's other sessions; nothing else runs, because the documentation step already happened on the branch |
+| `status::testing-done` | Wake the documenter with the in-MR docs-step prompt |
+| `status::documented` | Wake the reviewer with the docs-review prompt, in the session that reviewed the code |
 | `kit::docs` merge | Wipe only |
 | MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
 | MR reopen | Cold-start marker for the next wake |
-| MR pipeline failed / green | Wake the developer: fix a red pipeline; merge a green one when it is deploy-approved. Three consecutive failures switch to one "ask a human" wake |
+| MR pipeline failed / green | Wake the kind's green owner — the developer, the janitor on a `kit::refactor`, the guardian on a `kit::protector` — for any waiting state but `draft` and `blocked`: fix a red pipeline; merge a green one when it is deploy-approved. Three consecutive failures switch to one "ask a human" wake |
 | Pipeline / matched MR (operator subscription) | Prompt the operator session that owns the matching subscription; a subscription never creates one |
 | Start panel (`POST /api/operator/start`) | Create or prompt `agency-operator-<conversationId>` for a project, optionally with one of its MRs |
 
@@ -64,7 +66,7 @@ as `reason=operator_note`. The rule and its reasoning are in `README.md` § Oper
 
 Every wake the relay dispatches is delivered as a **chat-shaped turn** in the
 Rig UI's primary chat lane — a human note, a `status::*` transition, a merge-time
-split, a documenter run. No wake waits on Flue's signal classification to
+split, the documentation step. No wake waits on Flue's signal classification to
 appear, and none of them is hidden.
 
 The rendering path (read from the pinned `slopkit/rig`) is:
@@ -93,12 +95,12 @@ guess from the prompt text:
 
 | Field | Meaning |
 |--------|---------|
-| `wakeOrigin` | Who sent it — mirrors the `mode` on the wire (`agent`, `split`, `epic-split`, `document`); `agent` is the default |
+| `wakeOrigin` | Who sent it — mirrors the `mode` on the wire (`agent`, `split`, `epic-split`, `wipe`); `agent` is the default |
 | `wakeExpectsReply` | Whether this wake owes the MR a visible reply |
 
-Origin and expectation are different axes: a human note and a documenter run are
-both dispatched wakes, but only the note replies on that MR. Split / epic-split
-and document fan-outs point at other MRs, and the wipe never prompts at all.
+Origin and expectation are different axes: a human note and a documentation-step
+wake are both dispatched wakes, and both reply on the MR in front of them. Split /
+epic-split fan-outs point at other MRs, and the wipe never prompts at all.
 Both fields ride the payload → `context.json`, so a lane that wants the old
 compact "activity" rendering can read them without re-deriving the wake.
 
@@ -131,7 +133,7 @@ about this role's wake — and never replaces a ✅ with 👀.
 `src/relay/turn-lane.ts` is the one place that decision lives (`turnLane`,
 `formatTurnLine` in `src/relay/turn-lane.ts`), so the next presenter does not
 re-derive it from the prompt text: a human note is chat, a `split` /
-`epic-split` / `document` wake is **activity** — visible, labelled with its
+`epic-split` wake is **activity** — visible, labelled with its
 origin, but not pretending to be somebody's question.
 
 Only the test imports it today. It is exported from the package as
@@ -184,7 +186,7 @@ Which wakes expect a reply (`shouldNotifyMissingReply`, `src/relay/wake-delivery
 |------|--------------------|-------------------|
 | Human note, `status::*` transition, MR opened (`mode=agent`) | true | yes |
 | `kit::spec` / `kit::epic` merge (`mode=split` / `epic-split`) | false | yes, on the MR the merge came from: a refused split leaves no plan behind, and the merged MR is where a reader looks |
-| Documenter run (`mode=document`) | false | no, a branch push has no source MR to write to |
+| Documentation step (`status::testing-done` / `status::documented`) | true | yes, it works on this MR |
 | MR close / `kit::docs` merge (wipe) | false | no, a wipe never prompts |
 | Steward / operator / indexer mention | false | no, those are conversation-scoped |
 
@@ -248,7 +250,7 @@ and, when the window closes empty, asks the runtime what the session is doing.
   create that unexpectedly lands — delivering the wake twice — or is rejected and
   reported as "could not be re-sent". Both beat telling the MR nothing, and the
   create paths keep their own rule of never prompting a create inside its budget.
-- **Scope.** Only reply-expecting wakes: a split / epic-split / document wake,
+- **Scope.** Only reply-expecting wakes: a split / epic-split wake,
   a wipe, and the conversation-scoped mentions are never checked.
 - **Failure is not silence.** A stream read or a session read that fails (no
   DSN, query error, runtime blip) stands down and logs it. Only a stream that
@@ -278,7 +280,7 @@ shape it:
   as-is. A description that would come out identical is not written at all.
 - **No agent owns it.** `replaceBlock` touches only its own block, and a docs
   MR's whole-body write carries the owned blocks through, so a plan write, an
-  execution write and a documenter run all leave the index alone.
+  execution write and a documentation write all leave the index alone.
 - **Push sync reads the same table.** `applyPushSync` strips every owned block
   before comparing the plan mirror and re-appends them when it writes, so a
   relay-written line is not a body change and a plan-file push cannot drop it.

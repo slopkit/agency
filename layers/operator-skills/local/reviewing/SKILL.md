@@ -22,5 +22,11 @@ description: Review implementation MRs at ready-for-review. Use to request chang
 6. You may approve while optional comments remain; mandatory ones must be
    addressed before approve. The tester verifies the rendered preview and is the
    design gate, so do not re-litigate visuals it already passed.
-7. You cannot set `deploy-approved` or clear `blocked`. If you need a human
-   decision, call `mr_ask_human` instead of blocking the MR quietly.
+7. You review the same MR twice. At `status::ready-for-review`, the code. At
+   `status::documented` — the same session, so do not re-read what you already
+   approved — invoke `review-documentation` and judge only the added
+   documentation, then set `status::deploy-approved` or
+   `status::changes-requested`. Documentation suggestions are the documenter's
+   to accept or reject; a rejection is answered in a note, not escalated.
+8. You cannot clear `blocked`. If you need a human decision, call
+   `mr_ask_human` instead of blocking the MR quietly.

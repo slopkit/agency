@@ -4,8 +4,8 @@
  * A pipeline event reaches the relay for every push, schedule and merge. Only
  * two of those need an agent:
  *
- * - a failure on an MR that is still being implemented (the developer owns
- *   green), and
+ * - a failure on an MR that is still being implemented (the role that owns
+ *   green on its kind), and
  * - a success on an MR that is deploy-approved, because the merge cannot happen
  *   until the pipeline finishes and nothing else would wake the developer for
  *   it.
@@ -16,15 +16,20 @@
 import { KIT, STATUS, parseMrStatus } from "../gitlab/labels.ts";
 import { MAX_CONSECUTIVE_CI_FAILURES } from "../gitlab/mr-history.ts";
 
+export type PipelineWakeRole = "developer" | "janitor" | "guardian";
+
 export type PipelineWakeDecision =
   | { wake: false; reason: string }
   | {
       wake: true;
-      role: "developer" | "documenter";
+      role: PipelineWakeRole | "documenter";
       reason: "ci_green";
     }
-  | { wake: true; role: "developer"; reason: "ci_failed" }
-  | { wake: true; role: "developer"; reason: "ci_failed_cap" };
+  | {
+      wake: true;
+      role: PipelineWakeRole;
+      reason: "ci_failed" | "ci_failed_cap";
+    };
 
 /**
  * MR iid named by a pipeline webhook, or null.
@@ -57,15 +62,37 @@ export function pipelineStatus(event: unknown): string {
   return String(attrs?.status ?? "");
 }
 
-/** Statuses where a red pipeline is the developer's problem, not a closed MR's. */
-const IMPLEMENTING = new Set<string>([
+/** Statuses where a red pipeline is the kind's problem, not a closed MR's. */
+export const WAITING_STATUSES: ReadonlySet<string> = new Set<string>([
+  // `ready` is the state a work MR starts in, and the developer does its whole
+  // implementation there. It is the case that made this list exist.
+  STATUS.ready,
   STATUS.inProgress,
   STATUS.readyForReview,
   STATUS.changesRequested,
   STATUS.approved,
   STATUS.testing,
+  STATUS.testingDone,
+  STATUS.documented,
   STATUS.deployApproved,
+  // Deliberately absent: `draft` is not work under review, and `blocked` is a
+  // person's stop — nobody is woken for either.
 ]);
+
+/**
+ * Who owns a green pipeline on this kind of MR.
+ *
+ * Null for `kit::docs`: the documenter's green wake is the deploy-approved
+ * branch below, not the failure lane. The refactor and the protector fix each
+ * belong to the role that merges them, the same ownership the merge gate
+ * enforces; every other kind is the developer's.
+ */
+export function greenOwner(labels: string[]): PipelineWakeRole | null {
+  if (labels.includes(KIT.docs)) return null;
+  if (labels.includes(KIT.refactor)) return "janitor";
+  if (labels.includes(KIT.protector)) return "guardian";
+  return "developer";
+}
 
 export type PipelineDecisionInput = {
   pipelineStatus: string;
@@ -87,16 +114,17 @@ export function decidePipelineWake(
   const kind = input.labels.includes(KIT.docs) ? "docs" : "code";
 
   if (input.pipelineStatus === "failed") {
-    if (kind === "docs") return { wake: false, reason: "docs_mr" };
-    if (!status || !IMPLEMENTING.has(status)) {
+    const owner = greenOwner(input.labels);
+    if (!owner) return { wake: false, reason: "docs_mr" };
+    if (!status || !WAITING_STATUSES.has(status)) {
       return { wake: false, reason: "no_implementing_status" };
     }
     if (input.consecutiveFailures >= MAX_CONSECUTIVE_CI_FAILURES) {
       return input.capAlreadyNotified
         ? { wake: false, reason: "ci_failure_cap_notified" }
-        : { wake: true, role: "developer", reason: "ci_failed_cap" };
+        : { wake: true, role: owner, reason: "ci_failed_cap" };
     }
-    return { wake: true, role: "developer", reason: "ci_failed" };
+    return { wake: true, role: owner, reason: "ci_failed" };
   }
 
   if (input.pipelineStatus === "success") {
@@ -145,6 +173,17 @@ export function ciWakeMessage(
       `MR !${mrIid} has failed CI ${MAX_CONSECUTIVE_CI_FAILURES} times in a row without merging.`,
       "Do not attempt another fix. Call `mr_ask_human` with what keeps failing and stop;",
       "a human answer opens a fresh budget.",
+    ].join(" ");
+  }
+  if (decision.role === "guardian") {
+    // The guardian's lane has no branch write (`src/tools/acl.ts`), so the
+    // push advice below would hand it an instruction it cannot follow.
+    return [
+      `MR !${mrIid} pipeline failed.`,
+      "Read the failing job and the `protector check` result, and say which it is:",
+      "a flake, or a violation the fix still has.",
+      "A violation that needs a change to this branch is not yours to make:",
+      "call `mr_ask_human` with one note.",
     ].join(" ");
   }
   return [

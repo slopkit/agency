@@ -378,7 +378,6 @@ function mrEvent(work: AgentWork): Record<string, unknown> {
       mrId: work.mrId,
       role: work.role,
       mode: work.mode,
-      commitSha: work.commitSha,
     }),
     projectId: work.projectId,
     mrIid: work.mrIid,
@@ -387,7 +386,6 @@ function mrEvent(work: AgentWork): Record<string, unknown> {
     mode: work.mode ?? "agent",
     ...(work.projectPath ? { projectPath: work.projectPath } : {}),
     ...(namespace ? { namespace } : {}),
-    ...(work.commitSha ? { commitSha: work.commitSha } : {}),
   };
 }
 
@@ -521,7 +519,6 @@ export function resetFailureNotes(): void {
 function wakeDiscriminator(work: AgentWork, dispatchedAt?: string): string {
   if (work.noteId != null) return `note-${work.noteId}`;
   if (dispatchedAt) return `at-${dispatchedAt}`;
-  if (work.commitSha) return `sha-${work.commitSha}`;
   return "wake";
 }
 
@@ -568,7 +565,6 @@ export function wakeConversationId(work: AgentWork): string {
     mrId: work.mrId,
     role: work.role,
     mode: work.mode,
-    commitSha: work.commitSha,
   });
 }
 
@@ -1678,7 +1674,7 @@ const INDEXED_ACTIONS: ReadonlySet<DispatchAction> = new Set([
  * and a delivered wake reports as delivered whatever the description write
  * does. Only MR-named sessions are indexed: `parseAgencySessionName` is the one
  * definition of that shape, and it rejects the conversation- and day-scoped
- * names (operator, steward, push documenter) the index deliberately leaves out.
+ * names (operator, steward) the index deliberately leaves out.
  */
 async function recordSessionIndex(
   work: AgentWork,
@@ -1730,7 +1726,6 @@ async function dispatchWork(
       deps.client,
       work.projectId,
       work.mrIid,
-      work.keepRole ? { exceptRole: work.keepRole } : undefined,
     );
     relayLog(
       `dispatch done action=wipe project=${work.projectId} mr=!${work.mrIid} deleted=${n}`,
@@ -1909,10 +1904,7 @@ export async function resolveCloneFromEnv(
     throw new Error("GITLAB_TOKEN required to resolve MR clone URL");
   }
   const branch =
-    work.mode === "split" || work.mode === "epic-split" ||
-      work.mode === "document"
-      ? "target"
-      : "source";
+    work.mode === "split" || work.mode === "epic-split" ? "target" : "source";
   return resolveJobClone({
     projectId: work.projectId,
     mrIid: work.mrIid,

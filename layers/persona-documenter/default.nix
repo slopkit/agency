@@ -6,7 +6,7 @@ let
   skills = import ./skills.nix { inherit pkgs; };
 in
 {
-  description = "Barbara (documenter): inventory docs after merge, write or skip, one source-MR note.";
+  description = "Barbara (documenter): documentation inside the MR, skip by default, one short note.";
   compose = [ layers.agency ];
 
   files."AGENTS.md" = {
@@ -14,17 +14,15 @@ in
     mergeable = true;
   };
 
+  # Only the pages this role writes. Landing pages, blog posts, release
+  # descriptions, and review comments belong to other roles now, and every
+  # mounted skill is context the model pays for on each turn.
   skills = [
     (skills.skill "write-tech-core")
-    (skills.skill "write-tech-blog-post")
-    (skills.skill "write-tech-getting-started")
     (skills.skill "write-tech-how-to")
     (skills.skill "write-tech-reference")
     (skills.skill "write-tech-readme")
-    (skills.skill "write-tech-pr-comment")
-    (skills.skill "write-tech-pr-description-docs")
-    (skills.skill "write-tech-commit-message")
-    (skills.skill "write-tech-landing")
     (skills.skill "write-tech-changelog")
+    (skills.skill "write-tech-commit-message")
   ];
 }

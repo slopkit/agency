@@ -254,8 +254,9 @@
                   exit 1
                 fi
               done
-              [ -f "$documenter/skills/write-tech-pr-description-docs/SKILL.md" ]
-              [ -f "$documenter/skills/write-tech-landing/SKILL.md" ]
+              [ -f "$documenter/skills/write-tech-changelog/SKILL.md" ]
+              test ! -e "$documenter/skills/write-tech-landing/SKILL.md"
+              test ! -e "$documenter/skills/write-tech-pr-description-docs/SKILL.md"
               test ! -e "$documenter/skills/write-tech-task-plan/SKILL.md"
               test ! -e "$reviewer/skills/write-tech-task-plan/SKILL.md"
               echo "ok: writing skills mounted and rendered" > "$out"
@@ -311,22 +312,19 @@
               set -euo pipefail
               jq -e '.compose | index("persona-documenter")' "$documenter/compose.json" >/dev/null
               jq -e '.compose | index("persona-documenter") | not' "$developer/compose.json" >/dev/null
-              for skill in write-tech-core write-tech-blog-post write-tech-getting-started \
-                write-tech-how-to write-tech-reference write-tech-readme \
-                write-tech-pr-comment write-tech-pr-description-docs \
-                write-tech-commit-message write-tech-landing write-tech-changelog; do
+              for skill in write-tech-core write-tech-how-to write-tech-reference \
+                write-tech-readme write-tech-changelog write-tech-commit-message; do
                 [ -f "$documenter/skills/$skill/SKILL.md" ]
               done
-              # Developer writes artifacts and reviews, so core/description/
-              # commit-message/pr-comment are shared. The documenter-only pages
-              # stay off its tree.
+              # Pages this role no longer writes stay off its tree: every mounted
+              # skill is context the model pays for on each turn.
               for skill in write-tech-blog-post write-tech-getting-started \
-                write-tech-how-to write-tech-reference write-tech-readme \
-                write-tech-landing write-tech-changelog; do
-                test ! -e "$developer/skills/$skill/SKILL.md"
+                write-tech-pr-comment write-tech-pr-description-docs \
+                write-tech-landing; do
+                test ! -e "$documenter/skills/$skill/SKILL.md"
               done
               grep -q 'write-tech-core' "$documenter/skills/write-tech-core/SKILL.md"
-              grep -q 'write-tech-landing' "$documenter/skills/write-tech-landing/SKILL.md"
+              grep -q 'Documented-by: kit-documenter' "$documenter/AGENTS.md"
               grep -q 'kit:layer:persona-documenter' "$documenter/AGENTS.md"
               touch "$out"
             '';

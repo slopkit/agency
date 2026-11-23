@@ -335,6 +335,11 @@ export function isAccessTokenUsername(username: string | undefined): boolean {
 export function roleFromLabels(labels: string[]): AgentRole | null {
   const set = new Set(labels);
   if (set.has(STATUS.readyForReview)) return "reviewer";
+  // The documentation step's two handoffs. `documenting` is deliberately absent:
+  // it is the documenter's own transient state, and dispatching on it would wake
+  // the role that just wrote it.
+  if (set.has(STATUS.testingDone)) return "documenter";
+  if (set.has(STATUS.documented)) return "reviewer";
   if (set.has(KIT.docs)) {
     if (set.has(STATUS.changesRequested)) return "documenter";
     if (set.has(STATUS.deployApproved)) return "documenter";

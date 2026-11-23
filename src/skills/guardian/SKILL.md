@@ -64,6 +64,18 @@ At `status::deploy-approved` on a `kit::protector` MR:
    remain, and reviews+tests are green. Otherwise `mr_set_status` to
    `changes-requested` with a note explaining why.
 
+## When the pipeline is red
+The relay wakes you on a failed pipeline as well as at `status::deploy-approved`.
+Read the failing job and the `protector check` result and say which it is: a flake
+(a failure unrelated to the fix — network, cache, a cold Nix build), or a violation
+the fix still has.
+
+Your only status edge is `status::deploy-approved` → `status::changes-requested`, so
+use it only from there. In any other state the wake can find you in — `ready`,
+`in-progress`, `ready-for-review`, `approved`, `testing` — say what the fix still
+needs with `mr_comment`. This lane has no branch write: when the fix needs a change
+to the branch itself, `mr_ask_human` with one note instead of attempting it.
+
 ## Finish
 Comment on the spec MR (or the fix MR) with what you did. Write a one-line
 `daily/<date>.md` via `memory_write` (role scope `guardian`).

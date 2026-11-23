@@ -100,6 +100,24 @@ export function agencyJanitorSessionPrefix(projectId: string): string {
 }
 
 /**
+ * One documentation-sweep session per project per UTC day.
+ *
+ * The sweep has no MR, so it takes the `push` slot the console parser already
+ * understands (`agency-<project>-push-<role>`) rather than inventing a fourth
+ * shape. A second run the same day prompts the live session.
+ */
+export function agencyDocumenterSweepSessionName(
+  projectId: string,
+  date: string,
+): string {
+  return `agency-documenter-${projectId}-${date}`;
+}
+
+export function agencyDocumenterSweepSessionPrefix(projectId: string): string {
+  return `agency-documenter-${projectId}-`;
+}
+
+/**
  * A mention reaches the indexer as a conversation, not as an MR session: the
  * work is the page, and the merge request that carried the mention is only its
  * context. Keyed like the operator's, so a second mention on the same MR joins
