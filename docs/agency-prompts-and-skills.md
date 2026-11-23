@@ -230,25 +230,25 @@ Verifies behaviour and sends the deploy signal.
 
 ### Documenter — Barbara
 
-Follows up after a merge or a direct default-branch push.
+Works inside the merge request, after the tester and before the final review.
 
-- **Skills:** `write-tech-core`, `-blog-post`, `-getting-started`, `-how-to`,
-  `-reference`, `-readme`, `-pr-comment`, `-pr-description-docs`,
-  `-commit-message`, `-changelog`, `-landing`; plus the `persona-documenter`
-  layer prompt.
-- **Prompt emphasis:** inventory docs, write or skip, always leave one source
-  note; one docs MR per repo per source merge; wiki pushes include a diff and a
-  revert line; never merge the feature MR; never touch agent instruction files.
-  Maintain the repository's existing changelog under `write-tech-changelog`:
-  use the file the repo already has and match its style; never rewrite it to
-  our template or start a second changelog. If none exists, create root
-  `CHANGELOG.md`. Every user-visible merged change gets an entry where the file
-  puts unreleased work, never with an invented version or date; internal-only
-  changes, tests, CI, formatting, and `.slopkit/` plans do not. A breaking
-  change gets a migration note in the file's style. The changelog ships in the
-  same docs MR.
-- **Tools:** announce, comment, set status, open draft, update description,
-  push branch, merge, ask human, memory.
+- **Skills:** `write-tech-core`, `-how-to`, `-reference`, `-readme`,
+  `-changelog`, `-commit-message`, plus `review-documentation` (the shared
+  criteria it writes against and the reviewer judges by) and the
+  `persona-documenter` layer prompt.
+- **Prompt emphasis:** set `documenting`, document on the MR's own branch or
+  skip, set `documented`. Skip is the default, and only two things earn a
+  write: a page that is now false, or a user-visible change that needs a
+  changelog line. Nothing derivable from the code — no export or flag tables,
+  no precedence chains, no call graphs, no counts. Architecture is the one page
+  allowed to describe structure, and it must stay true. The docs may not exceed
+  `max(5, added + removed lines)` of the code change, and above 200 lines the
+  run asks a human. Commits carry `Documented-by: kit-documenter`; the note is
+  at most 400 characters. Never merges the feature MR; never edits agent
+  instruction files, `.slopkit/`, or a spec under `docs/superpowers/`.
+- **Tools:** announce, comment, set status, open draft (the sweep's `kit::docs`
+  MR), update description, push branch, merge (`kit::docs` only), ask human,
+  memory (lessons only).
 
 ### Steward — Alfred
 
@@ -373,17 +373,18 @@ Conversation-scoped orchestrator across projects.
 | Skill | Mounted on | Covers |
 | --- | --- | --- |
 | `write-tech-core` | Documenter | Shared evidence, audience, structure, style, verification rules |
+| `review-documentation` | Documenter, Reviewer | What earns a page, what the code already says, and how to judge a docs diff |
 | `write-tech-spec` | Scaffolder, Guardian, Janitor, Steward | Problem, outcome, user stories, decisions, out of scope |
 | `write-tech-epic-plan` | Scaffolder, Planner | Epic outcome, task boundaries, dependencies, acceptance, proof |
 | `write-tech-task-plan` | Scaffolder, Planner | Task problem, behaviour, risks, acceptance, proof |
 | `write-tech-pr-description` | Scaffolder, Planner, Developer, Guardian, Janitor, Steward | The change, its reason, review boundaries, verified evidence |
-| `write-tech-pr-description-docs` | Documenter | What was documented and what was deliberately not |
+| `write-tech-pr-description-docs` | (unmounted) | A docs-MR description; the documenter writes no MR descriptions now |
 | `write-tech-readme` | Documenter | Understand, try, use, navigate |
-| `write-tech-getting-started` | Documenter | One verified path to first success |
+| `write-tech-getting-started` | (unmounted) | One verified path to first success |
 | `write-tech-how-to` | Documenter | One goal-oriented task |
 | `write-tech-reference` | Documenter | Commands, APIs, flags, schemas |
-| `write-tech-landing` | Documenter | Public product landing page |
-| `write-tech-blog-post` | Documenter | A focused claim and verified examples |
+| `write-tech-landing` | (unmounted) | Public product landing page |
+| `write-tech-blog-post` | (unmounted) | A focused claim and verified examples |
 | `write-tech-pr-comment` | Documenter, Reviewer | Evidenced, actionable review comments |
 | `write-tech-commit-message` | Documenter, Developer, Reviewer | One coherent change, reason, verified consequences |
 | `write-tech-changelog` | Documenter | Existing changelog first, matching its style; new root `CHANGELOG.md` only when none exists |
@@ -422,7 +423,8 @@ These are the texts the relay hands a role as the turn that woke it.
 | `kit::*` or `status::*` label change | "MR !N kit/status labels updated" | Role resolved from labels |
 | `kit::spec` merge | 9-step split: size, epics only (or one tiny task), write plans, open drafts, comment | Scaffolder (`split`) |
 | `kit::epic` merge | 7-step split: task plans under the epic only (`write-tech-task-plan`), dependency order, open drafts, comment | Scaffolder (`epic-split`) |
-| Feature merge or direct push | "Fetch origin and check out the branch; follow persona-documenter; one source note; do not merge the feature MR" | Documenter |
+| `status::testing-done` | "Document this change on this branch or skip; commit with a `Documented-by` trailer; set `documented`; do not merge this MR" | Documenter |
+| `status::documented` | "Invoke `review-documentation`; judge the documentation, then set `deploy-approved` or `changes-requested`" | Reviewer |
 | Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, ask a human" | The kind's green owner: developer, janitor on a `kit::refactor`, guardian on a `kit::protector` (guardian: triage only, no push, ask a human when the fix needs a branch write) |
 | Third consecutive failure | "Do not attempt another fix; call `mr_ask_human` and name what keeps failing" | The same owner that got the first two |
 | Green pipeline + deploy-approved | "Call `mr_merge` now; if it refuses, say why and stop" | Developer (Documenter for docs) |
@@ -511,7 +513,11 @@ intended state until it lands.
   The tester runs `critique`/`audit` against the preview and is the design gate.
 - **The documenter owns the changelog.** `write-tech-changelog` is mounted and
   the persona prompt defines the existing-changelog contract and the new
-  root `CHANGELOG.md` fallback.
+  root `CHANGELOG.md` fallback. Its size is bounded by the change, not by the
+  size of the file.
+- **Documentation has one criterion.** `review-documentation` says what earns a
+  page; the documenter writes against it and the reviewer judges by it, so the
+  two cannot drift into different standards.
 - **Writing contracts sit on the roles that write.** `write-tech-commit-message`
   is on the developer and reviewer; `write-tech-pr-comment` is on the reviewer.
   Both stay on the documenter.

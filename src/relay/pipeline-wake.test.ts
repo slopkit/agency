@@ -222,6 +222,10 @@ describe("greenOwner", () => {
         STATUS.changesRequested,
         STATUS.approved,
         STATUS.testing,
+        // The documentation step: a red pipeline on the branch is still the
+        // developer's to fix, and the branch is neither draft nor blocked.
+        STATUS.testingDone,
+        STATUS.documented,
         STATUS.deployApproved,
       ].sort(),
     );

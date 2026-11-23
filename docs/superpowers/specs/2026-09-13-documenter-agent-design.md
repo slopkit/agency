@@ -1,7 +1,12 @@
 # Documenter agent (Barbara)
 
 Date: 2026-09-13  
-Status: approved for implementation
+Status: partly superseded by [`2026-11-15-documenter-as-an-mr-step.md`](2026-11-15-documenter-as-an-mr-step.md)
+
+The cast, identity, and `persona-documenter` layer sections still stand. The
+post-merge trigger, follow-up docs MRs, wiki push, sibling-website inventory, and
+the "when unsure, open the docs MR" rule are replaced. Read the newer spec for
+how the documenter runs now.
 
 Depends on: identities + dispatch, relay-hosted agents, agency layer / role flakes
 

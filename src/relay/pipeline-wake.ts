@@ -72,6 +72,8 @@ export const WAITING_STATUSES: ReadonlySet<string> = new Set<string>([
   STATUS.changesRequested,
   STATUS.approved,
   STATUS.testing,
+  STATUS.testingDone,
+  STATUS.documented,
   STATUS.deployApproved,
   // Deliberately absent: `draft` is not work under review, and `blocked` is a
   // person's stop — nobody is woken for either.

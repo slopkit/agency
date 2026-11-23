@@ -1054,7 +1054,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(triggered[0]?.payload.message).toContain(".kit-split-epic-mr-9");
   });
 
-  it("on merge without spec/epic wipes then starts the documenter", async () => {
+  it("on merge without spec/epic only wipes: the docs step already happened", async () => {
     const { triggered, listCalls, getByName } = await postHook({
       object_kind: "merge_request",
       project,
@@ -1063,22 +1063,12 @@ describe("createRelayHandler — Rig dispatch", () => {
         id: 2003,
         iid: 10,
         title: "Lower timeout",
-        labels: [{ title: "kit::task" }],
+        labels: [{ title: "kit::task" }, { title: "kit::documented" }],
       },
     });
     expect(listCalls).toBe(1);
     expect(getByName).toEqual([]);
-    expect(triggered).toHaveLength(1);
-    expect(triggered[0]?.sessionName).toBe("agency-42-10-documenter");
-    expect(triggered[0]?.payload.message).toContain("persona-documenter");
-    expect(triggered[0]?.payload.message).toContain("!10");
-    expect(triggered[0]?.payload).toEqual(
-      expect.objectContaining({
-        role: "documenter",
-        mode: "document",
-        conversationId: "kit-mr-2003-documenter-document",
-      }),
-    );
+    expect(triggered).toEqual([]);
   });
 
   it("on kit::docs merge wipes only", async () => {
@@ -1131,10 +1121,9 @@ describe("createRelayHandler — Rig dispatch", () => {
         { readOpenJanitorMrs },
         env,
       );
-      // The documenter still wakes for the code that merged.
-      expect(triggered.map((t) => t.sessionName)).toEqual([
-        "agency-42-30-documenter",
-      ]);
+      // Nothing documents a refactor merge: the documentation step runs before
+      // a merge, and a refactor has no documentation lane of its own.
+      expect(triggered).toEqual([]);
       const request = survey(created);
       expect(request).toBeDefined();
       expect(request?.name).toBe(
@@ -1242,60 +1231,60 @@ describe("createRelayHandler — Rig dispatch", () => {
     });
   });
 
-  it("does not post a failure note for a document-mode wake", async () => {
-    // `mode=document` replies on the source MR, not the merged one, so a failed
-    // default-branch dispatch leaves the merged MR silent by design.
-    const postMrNote = vi.fn(async () => undefined);
-    const mock = mockRuntimeClient();
-    mock.client.trigger = async () => {
-      throw new Error("Flue service ready timeout");
-    };
-    const handler = createRelayHandler(
-      {
-        GITLAB_TOKEN: "test-token",
-        GITLAB_HOST: "gitlab.example",
-        RIG_RUNTIME_URL: "https://rig.example",
-        RIG_RUNTIME_TOKEN: "rig-token",
-        KIT_WEBHOOK_TOKEN: "test-token",
+  it("dispatches the documenter at testing-done with the docs step prompt", async () => {
+    const labels = [{ title: "kit::task" }, { title: "status::testing-done" }];
+    const { status, triggered } = await postHook({
+      object_kind: "merge_request",
+      project,
+      object_attributes: {
+        action: "update",
+        id: 2011,
+        iid: 21,
+        title: "feat",
+        labels,
       },
-      {
-        client: mock.client,
-        preflight: async (work) => ({
-          skip: false,
-          message: work.message,
-          priorSuccessAt: null,
-        }),
-        resolveClone: async () => ({
-          cloneUrl: "https://gitlab.example/g/p.git",
-          branch: "main",
-        }),
-        fetchPreviousNoteAuthor: async () => null,
-        // No test may reach the network through the description write.
-        recordSession: async () => {},
-        postMrNote,
-      },
-    );
-    const { req, res, done } = mockReqRes(
-      {
-        object_kind: "merge_request",
-        project,
-        object_attributes: {
-          action: "merge",
-          id: 2011,
-          iid: 21,
-          title: "feat",
-          labels: [{ title: "kit::task" }],
+      changes: {
+        labels: {
+          previous: [{ title: "kit::task" }, { title: "status::testing" }],
+          current: labels,
         },
       },
-      "POST",
-      "/hooks/gitlab",
-      { "x-gitlab-token": "test-token" },
-    );
-    const handlerPromise = handler(req, res);
-    const result = await done;
-    await handlerPromise;
-    expect(result.status).toBe(204);
-    expect(postMrNote).not.toHaveBeenCalled();
+    });
+    expect(status).toBe(204);
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-21-documenter",
+    ]);
+    const message = String(triggered[0]?.payload.message);
+    expect(message).toContain("persona-documenter");
+    expect(message).toContain("Documented-by: kit-documenter");
+    expect(message).toContain("status::documented");
+  });
+
+  it("dispatches the reviewer at documented with the docs review prompt", async () => {
+    const labels = [{ title: "kit::task" }, { title: "status::documented" }];
+    const { triggered } = await postHook({
+      object_kind: "merge_request",
+      project,
+      object_attributes: {
+        action: "update",
+        id: 2012,
+        iid: 22,
+        title: "feat",
+        labels,
+      },
+      changes: {
+        labels: {
+          previous: [{ title: "kit::task" }, { title: "status::documenting" }],
+          current: labels,
+        },
+      },
+    });
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-22-reviewer",
+    ]);
+    const message = String(triggered[0]?.payload.message);
+    expect(message).toContain("review-documentation");
+    expect(message).toContain("status::deploy-approved");
   });
 
   it("posts a role-named failure note when an agent dispatch fails", async () => {
@@ -1729,8 +1718,8 @@ describe("createRelayHandler — Rig dispatch", () => {
     });
   });
 
-  it("starts the documenter on a direct default-branch push", async () => {
-    const findMergedMrByCommit = vi.fn(async () => null);
+  it("starts nothing on a direct default-branch push", async () => {
+    const syncPushFromRef = vi.fn(async () => undefined);
     const { status, triggered, getByName } = await postHook(
       {
         object_kind: "push",
@@ -1739,47 +1728,11 @@ describe("createRelayHandler — Rig dispatch", () => {
         after: "deadbeef0123456789abcd",
         project: { id: 42, default_branch: "master" },
       },
-      { findMergedMrByCommit, syncPushFromRef: async () => undefined },
+      { syncPushFromRef },
     );
     expect(status).toBe(204);
-    expect(findMergedMrByCommit).toHaveBeenCalledWith({
-      projectId: "42",
-      sha: "deadbeef0123456789abcd",
-    });
-    expect(getByName).toEqual([]);
-    expect(triggered).toHaveLength(1);
-    expect(triggered[0]?.sessionName).toBe("agency-42-push-documenter");
-    expect(triggered[0]?.payload.message).toContain("pushed directly to master");
-    expect(triggered[0]?.payload).toEqual(
-      expect.objectContaining({
-        role: "documenter",
-        mode: "document",
-        conversationId: "kit-push-deadbeef0123-documenter-document",
-        commitSha: "deadbeef0123456789abcd",
-      }),
-    );
-  });
-
-  it("does not start the documenter when a default-branch push is an MR merge", async () => {
-    const findMergedMrByCommit = vi.fn(async () => ({
-      id: 2003,
-      iid: 10,
-      title: "Lower timeout",
-      labels: ["kit::task"],
-    }));
-    const { status, created, getByName } = await postHook(
-      {
-        object_kind: "push",
-        ref: "refs/heads/master",
-        checkout_sha: "cafef00d0123456789abcd",
-        after: "cafef00d0123456789abcd",
-        project: { id: 42, default_branch: "master" },
-      },
-      { findMergedMrByCommit, syncPushFromRef: async () => undefined },
-    );
-    expect(status).toBe(204);
-    expect(findMergedMrByCommit).toHaveBeenCalled();
-    expect(created).toEqual([]);
+    expect(syncPushFromRef).toHaveBeenCalled();
+    expect(triggered).toEqual([]);
     expect(getByName).toEqual([]);
   });
 
@@ -2490,16 +2443,9 @@ describe("createRelayHandler — operator subscriptions", () => {
     expect(status).toBe(204);
     expect(promptOperator).toHaveBeenCalledTimes(1);
     expect(promptOperator.mock.calls[0]?.[0].prompt).toContain("MR !13");
-    // Existing merge path: wipe then documenter, unchanged and un-enriched.
-    expect(triggered.map((t) => t.sessionName)).toEqual([
-      "agency-42-13-documenter",
-    ]);
-    const docTrigger = triggered.find((t) =>
-      t.sessionName?.endsWith("documenter")
-    );
-    expect(String(docTrigger?.payload.message)).not.toContain(
-      "Subscribed event:",
-    );
+    // The merge path dispatches nobody now; the operator's prompt is the only
+    // line a subscription adds.
+    expect(triggered).toEqual([]);
   });
 
   it("does not prepend the subscription block to a scaffolder split prompt", async () => {
@@ -3417,10 +3363,9 @@ describe("createRelayHandler — a merge clears the status label", () => {
     );
     expect(status).toBe(204);
     expect(written).toEqual([["kit::task"]]);
-    // The wake the merge exists for is not delayed by the label write.
-    expect(triggered.map((t) => t.sessionName)).toContain(
-      "agency-42-10-documenter",
-    );
+    // No wake rides the merge any more, and the strip still runs before it
+    // would have.
+    expect(triggered).toEqual([]);
   });
 
   it("believes the re-read over the stale webhook snapshot", async () => {
@@ -3473,9 +3418,7 @@ describe("createRelayHandler — a merge clears the status label", () => {
         deps,
       );
       expect(status).toBe(204);
-      expect(triggered.map((t) => t.sessionName)).toContain(
-        "agency-42-10-documenter",
-      );
+      expect(triggered).toEqual([]);
       const logged = error.mock.calls.map((call) => call.join(" ")).join("\n");
       expect(logged).toContain("merge live-work labels not cleared");
     } finally {

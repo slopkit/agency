@@ -1204,14 +1204,14 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
         const afterTest = await waitForMrLabels(
           projectId,
           taskMr.iid,
-          [STATUS.deployApproved, STATUS.changesRequested],
+          [STATUS.testingDone, STATUS.changesRequested],
           `tester resolution on !${taskMr.iid}`,
         );
         recordLabelWait(
-          "kit-tester set deploy-approved or changes-requested",
+          "kit-tester set testing-done or changes-requested",
           afterTest,
           labelsIncludeAny(afterTest.labels, [
-            STATUS.deployApproved,
+            STATUS.testingDone,
             STATUS.changesRequested,
           ]),
         );
@@ -1222,9 +1222,56 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
           taskMr.id,
         );
         if (afterTest.question) {
-          recordSkip("merge", `not attempted: ${afterTest.question.message}`);
-        } else if (afterTest.labels.includes(STATUS.deployApproved)) {
-          await mergeStep(projectId, taskMr);
+          recordSkip("documenter", `not attempted: ${afterTest.question.message}`);
+        } else if (afterTest.labels.includes(STATUS.testingDone)) {
+          console.log("\n[11a] Waiting for kit-documenter…");
+          const afterDocs = await waitForMrLabels(
+            projectId,
+            taskMr.iid,
+            [STATUS.documented, STATUS.changesRequested],
+            `documenter resolution on !${taskMr.iid}`,
+          );
+          recordLabelWait(
+            "kit-documenter set documented or changes-requested",
+            afterDocs,
+            labelsIncludeAny(afterDocs.labels, [
+              STATUS.documented,
+              STATUS.changesRequested,
+            ]),
+          );
+          await recordRigSessionIfConfigured(
+            projectId,
+            taskMr.iid,
+            "documenter",
+            taskMr.id,
+          );
+          if (afterDocs.question) {
+            recordSkip("merge", `not attempted: ${afterDocs.question.message}`);
+          } else if (afterDocs.labels.includes(STATUS.documented)) {
+            console.log("\n[11b] Waiting for the docs review…");
+            const afterDocsReview = await waitForMrLabels(
+              projectId,
+              taskMr.iid,
+              [STATUS.deployApproved, STATUS.changesRequested],
+              `docs review on !${taskMr.iid}`,
+            );
+            recordLabelWait(
+              "kit-reviewer set deploy-approved or changes-requested after the docs",
+              afterDocsReview,
+              labelsIncludeAny(afterDocsReview.labels, [
+                STATUS.deployApproved,
+                STATUS.changesRequested,
+              ]),
+            );
+            if (afterDocsReview.question) {
+              recordSkip(
+                "merge",
+                `not attempted: ${afterDocsReview.question.message}`,
+              );
+            } else if (afterDocsReview.labels.includes(STATUS.deployApproved)) {
+              await mergeStep(projectId, taskMr);
+            }
+          }
         }
       } else {
         recordSkip(

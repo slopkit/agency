@@ -191,8 +191,11 @@ describe("wake delivery markers", () => {
   it("does not expect a reply from the fan-out modes or a wipe", () => {
     expect(wakeExpectsReply({ role: "scaffolder", mode: "split" })).toBe(false);
     expect(wakeExpectsReply({ role: "scaffolder", mode: "epic-split" })).toBe(false);
-    expect(wakeExpectsReply({ role: "documenter", mode: "document" })).toBe(false);
     expect(wakeExpectsReply({ role: "wipe", mode: "wipe" })).toBe(false);
+  });
+
+  it("expects a reply from the documenter, which now works on its own MR", () => {
+    expect(wakeExpectsReply({ role: "documenter", mode: "agent" })).toBe(true);
   });
 
   it("does not expect a reply from the conversation-scoped mentions", () => {
@@ -426,10 +429,10 @@ describe("dispatchAgentWork", () => {
         expectsReply: false,
       },
       {
-        label: "documenter run",
-        work: { ...work, role: "documenter", mode: "document" },
-        origin: "document",
-        expectsReply: false,
+        label: "documenter in-MR run",
+        work: { ...work, role: "documenter" },
+        origin: "agent",
+        expectsReply: true,
       },
     ];
     for (const testCase of cases) {
@@ -1325,10 +1328,9 @@ describe("dispatchAgentWork", () => {
     expect(notifyFailure).not.toHaveBeenCalled();
   });
 
-  it("keeps a refused documenter run note-free", async () => {
-    // The mode the widening deliberately leaves alone: a documenter branch run
-    // has no source MR to write to. A wipe never prompts at all, so the
-    // predicate test in `wake-delivery.test.ts` is where it is covered.
+  it("notes and marks a refused documenter wake, which now works on this MR", async () => {
+    // The documenter is no longer a post-merge branch run: it documents the MR
+    // in front of it, so a refused dispatch owes that MR a note and a ❌.
     resetFailureNotes();
     const mock = mockClient();
     mock.client.trigger = async () => {
@@ -1338,12 +1340,12 @@ describe("dispatchAgentWork", () => {
     const castMarker = markerRecorder();
     await expect(
       dispatchAgentWork(
-        { ...work, role: "documenter", mode: "document" },
+        { ...work, role: "documenter" },
         { client: mock.client, notifyFailure, castMarker },
       ),
     ).rejects.toThrow("Rig 502");
-    expect(notifyFailure).not.toHaveBeenCalled();
-    expect(castMarker).not.toHaveBeenCalled();
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+    expect(castMarker).toHaveBeenCalled();
   });
 
   it("notes the MR once when the wake is silent on both attempts", async () => {
@@ -1758,7 +1760,7 @@ describe("dispatchAgentWork", () => {
       void task();
     });
     await dispatchAgentWork(
-      { ...work, role: "documenter", mode: "document" },
+      { ...work, role: "scaffolder", mode: "split" },
       {
         client: mock.client,
         notifyFailure,
@@ -2084,7 +2086,7 @@ describe("resolveCloneFromEnv", () => {
     globalThis.fetch = fetchFn as typeof fetch;
     try {
       const result = await resolveCloneFromEnv(
-        { ...work, mode: "document", role: "documenter" },
+        { ...work, mode: "split", role: "scaffolder" },
         { GITLAB_TOKEN: "tok", GITLAB_HOST: "gitlab.example" },
       );
       expect(result.branch).toBe("main");

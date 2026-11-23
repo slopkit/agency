@@ -172,7 +172,7 @@ const JANITOR_MERGE_RULE =
   "- You merge only `kit::refactor` MRs, at `status::deploy-approved` with a green latest pipeline and no conflicts. Never merge any other MR. Never approve or unapprove an MR yourself. A red pipeline is a fix job, not a merge.";
 
 const MERGE_GATE_RULE =
-  "- Merging needs `status::deploy-approved` and a green latest pipeline (or none). No human approval is involved — agents merge their own work. Documenter may also merge `kit::docs` from `status::approved` when `kit::preview` is absent. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.";
+  "- Merging needs `status::deploy-approved` and a green latest pipeline (or none). No human approval is involved — agents merge their own work. Documenter may also merge `kit::docs` from `status::approved` when `kit::preview` is absent; it never merges the feature MR it documented. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.";
 
 const ASK_HUMAN_RULE =
   "- Human interaction is for questions only. When a decision, a missing credential, or an ambiguity stops you, call `mr_ask_human` with the question: it applies `human::question` and posts the question on the MR. A human reply clears the label and wakes you. An open question blocks `mr_merge`, so never merge over one.";

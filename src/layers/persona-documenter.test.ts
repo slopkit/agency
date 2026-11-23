@@ -4,21 +4,16 @@ import { describe, expect, it } from "vitest";
 describe("persona-documenter layer", () => {
   const nix = readFileSync("layers/persona-documenter/default.nix", "utf8");
   const prompt = readFileSync("layers/persona-documenter/AGENTS.md", "utf8");
+  const documenter = readFileSync("src/agents/documenter.ts", "utf8");
 
-  it("pins write-tech skills from GitLab slopkit/skills", () => {
-    const documenter = readFileSync("src/agents/documenter.ts", "utf8");
+  it("pins only the write-tech skills this role writes with", () => {
     const writeTech = [
       "write-tech-core",
-      "write-tech-blog-post",
-      "write-tech-getting-started",
       "write-tech-how-to",
       "write-tech-reference",
       "write-tech-readme",
-      "write-tech-pr-comment",
-      "write-tech-pr-description-docs",
-      "write-tech-commit-message",
       "write-tech-changelog",
-      "write-tech-landing",
+      "write-tech-commit-message",
     ];
     // The rev and hash live in the layer itself; the persona layer resolves the
     // same pin as `layers/writing`, and the self-contained test keeps them equal.
@@ -29,22 +24,45 @@ describe("persona-documenter layer", () => {
       expect(nix).toContain(skill);
       expect(documenter).toContain(skill);
     }
-    expect(prompt).toContain("write-tech-landing");
+    // Pages owned by other roles stay off this tree.
+    for (const skill of [
+      "write-tech-landing",
+      "write-tech-blog-post",
+      "write-tech-pr-comment",
+      "write-tech-pr-description-docs",
+    ]) {
+      expect(nix).not.toContain(skill);
+      expect(documenter).not.toContain(skill);
+    }
     expect(prompt).toContain("write-tech-changelog");
     expect(prompt).toContain("CHANGELOG.md");
     expect(existsSync("src/identities/avatars/barbara.png")).toBe(true);
   });
 
-  it("requires a source-MR comment and forbids merging the feature MR", () => {
+  it("runs inside the MR and judges against the shared skill", () => {
     expect(prompt).toContain("kit:layer:persona-documenter");
-    expect(prompt).toContain("leave **one** note");
-    expect(prompt).toContain("**commit comment** on the pushed SHA");
-    expect(prompt).toContain("Do not merge the feature MR");
-    expect(prompt).toContain("@kit-documenter revert");
+    expect(prompt).toContain("status::documenting");
+    expect(prompt).toContain("status::documented");
+    expect(prompt).toContain("Documented-by: kit-documenter");
+    expect(prompt).toContain("review-documentation");
+    expect(prompt).toContain("Never merge the");
+    expect(prompt).toContain("Skip is the default");
+    expect(documenter).toContain("review-documentation");
+  });
+
+  it("rejects what the code already says", () => {
+    for (const banned of [
+      "export",
+      "precedence",
+      "call graphs",
+      "counts",
+    ]) {
+      expect(prompt.toLowerCase()).toContain(banned);
+    }
+    expect(prompt).toContain("Architecture");
   });
 
   it("forbids editing agent instruction files", () => {
-    const documenter = readFileSync("src/agents/documenter.ts", "utf8");
     expect(prompt).toContain("Never touch agent instruction files");
     for (const target of [
       "AGENTS.md",

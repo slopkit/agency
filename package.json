@@ -72,6 +72,7 @@
     "steward:daily": "node --experimental-strip-types src/cli/steward-daily.ts",
     "guardian:daily": "node --experimental-strip-types src/cli/guardian-daily.ts",
     "janitor:survey": "node --experimental-strip-types src/cli/janitor-survey.ts",
+    "documenter:sweep": "node --experimental-strip-types src/cli/documenter-sweep.ts",
     "operator:start": "node --experimental-strip-types src/cli/operator-start.ts",
     "sync:push": "node --experimental-strip-types src/cli/sync-push.ts",
     "sync:pull": "node --experimental-strip-types src/cli/sync-pull.ts",

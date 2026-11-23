@@ -42,14 +42,10 @@ describe("flueConversationId", () => {
     ).toBe("kit-mr-8444-scaffolder-epic-split");
   });
 
-  it("uses a distinct document suffix under the same MR+role", () => {
+  it("keeps one thread for the documenter's in-MR step", () => {
     expect(
-      flueConversationId({
-        mrId: 8444,
-        role: "documenter",
-        mode: "document",
-      }),
-    ).toBe("kit-mr-8444-documenter-document");
+      flueConversationId({ mrId: 8444, role: "documenter", mode: "agent" }),
+    ).toBe("kit-mr-8444-documenter");
   });
 
   it("rejects non-positive MR ids", () => {
@@ -58,15 +54,14 @@ describe("flueConversationId", () => {
     );
   });
 
-  it("scopes a direct-push document run by commit SHA", () => {
+  it("scopes a commit-keyed conversation by commit SHA", () => {
     expect(
       flueConversationId({
         mrId: 0,
         role: "documenter",
-        mode: "document",
         commitSha: "deadbeef0123456789abcd",
       }),
-    ).toBe("kit-push-deadbeef0123-documenter-document");
+    ).toBe("kit-push-deadbeef0123-documenter");
   });
 });
 
