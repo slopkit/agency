@@ -1,3 +1,6 @@
+---
+mr_iid: 248
+---
 # A job that publishes nothing must not hold the publish lock
 
 Steward review, 2026-11-23 (pipeline `18362`, scheduled 02:03 UTC). Evidence for the seven days to
