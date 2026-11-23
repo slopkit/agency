@@ -20,11 +20,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - A merge that skipped the documentation step is caught the next day.
   `kit:documenter-sweep` reads the merge requests from the last 24 hours and
   treats one without the permanent `kit::documented` marker, and without
-  `status::documented` in its label history, as a gap. A clean window dispatches
-  no session and posts no note; gaps dispatch one documenter session that opens
-  one `kit::docs` MR holding the gap-fill and the pruning of documentation that
-  no longer matches the code. `kit:ensure-documenter-sweep` creates the daily
-  row and the `KIT_RUN_DOCS_SWEEP` gate.
+  `status::documented` in its label history, as a gap. A commit pushed straight
+  to the default branch is the other gap, because it never had an MR to carry
+  the marker. A clean window dispatches no session and posts no note; gaps
+  dispatch one documenter session that opens one `kit::docs` MR holding the
+  gap-fill and the pruning of documentation that no longer matches the code.
+  `kit:ensure-documenter-sweep` creates the daily row and the
+  `KIT_RUN_DOCS_SWEEP` gate.
 - `review-documentation` is the one criterion for documentation: what earns a
   page, what the source already says, how to judge a changelog entry, and how to
   judge an architecture page. The documenter writes against it and the reviewer
