@@ -18,10 +18,61 @@ KIT_FLAKE="${KIT_FLAKE:-git+https://gitlab.techtailors.net/slopkit/rig?ref=main}
 # for a one-script run.
 STARTED="${CI_PIPELINE_CREATED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 
+# A budget belongs to the call that can hang, not to the job that contains it.
+# The job's `timeout:` is the outer backstop and the anonymous verdict this
+# change exists to replace: a wedged `rig` call inside it prints one intent line
+# and then nothing until the runner kills the whole job two hours later. Each
+# hangable call gets its own bound, printed before it starts, so a wedge ends in
+# a line naming the step, the role and the budget while someone is still working.
+#
+# The warm path is 21 to 43 s. Ten times the worst of that is 430 s, so the two
+# build-shaped bounds sit an order of magnitude above it and well below the 2h
+# job timeout. The dry run builds one image and gets the shorter bound; a role
+# publish writes tags for the same 21 to 43 s normally, near ten minutes.
+# Overridable so a check can trip a bound in seconds.
+UPDATE_BUDGET="${KIT_PUBLISH_UPDATE_BUDGET:-600}"
+BUILD_BUDGET="${KIT_PUBLISH_BUILD_BUDGET:-600}"
+ROLE_BUDGET="${KIT_PUBLISH_ROLE_BUDGET:-900}"
+# A bound alone lets a child that ignores TERM survive it; the grace is what
+# ends such a child. `timeout --kill-after` sends KILL once the grace is up.
+KILL_GRACE="${KIT_PUBLISH_KILL_GRACE:-30}"
+
+# Every bound is coreutils `timeout`. Name a missing one here rather than
+# letting ten roles' publishes fail with 127 and call it a registry problem.
+if ! command -v timeout >/dev/null 2>&1; then
+  echo "ERROR: coreutils timeout not found; every rig call below is bounded with it"
+  exit 1
+fi
+
 # First line of the trace: which ref, which commit, dry-run or publish. The
 # dry-run exit sits several dozen lines into the log, so without this a green
 # MR job and a real publish read the same at the top.
 echo "publish-agents ref=${CI_COMMIT_REF_NAME:-?} sha=${CI_COMMIT_SHA:-?} mode=$([[ -n "$DRY" ]] && echo dry-run || echo publish) started=$STARTED"
+echo "budgets: update=${UPDATE_BUDGET}s build=${BUILD_BUDGET}s role=${ROLE_BUDGET}s grace=${KILL_GRACE}s"
+
+# One bounded `rig` call. Prints the step and its budget first, so the trace
+# says what it was waiting for; on a trip prints a line naming the step and the
+# budget and returns 124, which the caller reports as a budget rather than as a
+# plain `rig` failure. `out`, when non-empty, keeps a copy of the call's output
+# while still printing it: the layer-reuse lines live in `rig`'s stderr and only
+# a kept copy can be read back.
+bounded() { # budget label out cmd...
+  local budget="$1" label="$2" out="$3" status=0
+  shift 3
+  echo "rig call: ${label} budget=${budget}s grace=${KILL_GRACE}s"
+  if [[ -n "$out" ]]; then
+    timeout --kill-after="$KILL_GRACE" "$budget" "$@" 2>&1 | tee "$out" || status=$?
+  else
+    timeout --kill-after="$KILL_GRACE" "$budget" "$@" || status=$?
+  fi
+  # 124 is the budget itself, 137 the KILL the grace sent after TERM was
+  # ignored. Anything else is the call's own verdict and is passed through.
+  if [[ $status -eq 124 || $status -eq 137 ]]; then
+    echo "ERROR: ${label} exceeded its ${budget}s budget; killed after a ${KILL_GRACE}s grace"
+    return 124
+  fi
+  return "$status"
+}
 
 export RIG_ROOT="${RIG_ROOT:-$PWD}"
 
@@ -36,12 +87,17 @@ fi
 chmod +x ./rig
 ./rig help >/dev/null
 
+# The workspace update fetches the kit flake and can hang on the network just as
+# a publish can, so it is bounded too: `set -e` ends the run on its trip, and the
+# line above the exit names it.
 echo "update workspace and agent flake inputs"
-./rig workspace update --input kit --ref "$KIT_FLAKE"
+bounded "$UPDATE_BUDGET" "workspace update (kit input)" "" \
+  ./rig workspace update --input kit --ref "$KIT_FLAKE"
 
 if [[ -n "$DRY" ]]; then
   echo "dry-run: build agency-developer against latest kit (no S3)"
-  ./rig agent build agency-developer --system "$SYSTEM"
+  bounded "$BUILD_BUDGET" "dry-run build agency-developer" "" \
+    ./rig agent build agency-developer --system "$SYSTEM" || exit $?
   exit 0
 fi
 
@@ -104,8 +160,10 @@ REUSED_LAYERS=0
 NOT_REUSED_LAYERS=()
 
 # One publish, with its output kept: the reuse lines are only in rig's stderr.
+# Bounded like every other hangable call, and the bound prints the ref it gave
+# up on, so a wedged registry write names its role instead of the job timeout.
 publish_ref() { # ref out
-  ./rig publish "$1" --system "$SYSTEM" 2>&1 | tee "$2"
+  bounded "$ROLE_BUDGET" "publish $1" "$2" ./rig publish "$1" --system "$SYSTEM"
 }
 
 # The store path the CLI reported for an unchanged layer, or nothing.
@@ -137,7 +195,8 @@ for role in "${ROLES[@]}"; do
   for tag in latest "$TAG"; do
     ref="$HOST/agents/agency-${role}@${tag}"
     out="$(mktemp)"
-    echo "publish ${ref}"
+    # No separate intent line: the bounded call prints the step, the ref and its
+    # budget before it starts.
     if publish_ref "$ref" "$out"; then
       report_layer_reuse "$role" "$out"
     else
