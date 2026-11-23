@@ -5,8 +5,7 @@ where the guidance has holes. It covers the runtime prompts (what an agent sees
 in a session), not the prompts used to develop Agency itself.
 
 There are ten roles. Nine run on Flue; the operator runs on OpenCode. Most of
-them get their guidance from five places; the three roles with a daily job add a
-sixth.
+them get their guidance from five places; a role with a daily job adds a sixth.
 
 ## 1. Where guidance comes from
 
@@ -24,9 +23,8 @@ mounted into a role session.
 
 ### A daily role's job text has one home
 
-The guardian, janitor, and steward are the three roles with a daily job, and
-each job is written once in `src/runtime/daily-briefings.ts`. Two consumers
-read it:
+The guardian's, janitor's, and steward's daily jobs are written once in
+`src/runtime/daily-briefings.ts`. Two consumers read it:
 
 - the role module (`src/agents/guardian.ts`, `janitor.ts`, `steward.ts`) joins
   it to the persona sentence for the session's system brief;
@@ -449,8 +447,8 @@ rule, and `src/relay/wake-markers.ts` the implementation.
 
 ### Daily dispatch prompts
 
-The three daily jobs are CI jobs that dispatch their session from a CLI, not
-through the relay. Each prompt is the run's framing followed by that role's
+The daily jobs are CI jobs that dispatch their session from a CLI, not
+through the relay. These prompts are the run's framing followed by that role's
 briefing from `src/runtime/daily-briefings.ts`, so the wake repeats the job
 text the session already has instead of paraphrasing it.
 
@@ -465,6 +463,11 @@ focus is part of the job rather than of the framing. The relay's post-merge
 sweep uses the same dispatcher and appends one note naming the merged MR and the
 `git fetch origin` / checkout step, so a session that started on this morning's
 clone surveys the merged tree.
+
+`kit:documenter-sweep` runs on that dispatcher without a briefing: its turn is
+built in `src/cli/documenter-sweep.ts` and names the changes the sweep found,
+because that list is the run's whole input and a day with nothing missing
+dispatches nothing.
 
 ## 6. Coverage matrix
 
