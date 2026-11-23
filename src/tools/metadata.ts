@@ -69,6 +69,15 @@ export const MEMORY_SEARCH_DESCRIPTION =
 export const MEMORY_LIST_DESCRIPTION =
   "List markdown pages under a memory wiki scope.";
 
+export const TRANSCRIPT_WINDOW_DESCRIPTION =
+  "Read one session stream as a line-addressed window. Starts at a human turn, keeps the log that follows, compresses a tool call to its name and a short input with a reference to its output, and ends at the next human turn or after `maxLines` lines. The last field is the cursor for the next window. Use `session_transcripts` to find a stream path.";
+
+export const TRANSCRIPT_OUTPUT_DESCRIPTION =
+  "Resolve an `out:<batch>.<index>` reference printed by a transcript window into the tool output that produced it. The record is re-read from the session stream, so the reference survives a restart and works from another machine.";
+
+export const MEMORY_PROJECTS_DESCRIPTION =
+  "List the project knowledge bases in the memory wiki: slug, GitLab project path, page path, one-line summary, and last update. Pass `project` (a GitLab path or a slug) for one row.";
+
 export const PLAN_ITEM_KINDS = ["milestone", "epic", "task"] as const;
 export const OPEN_DRAFT_KINDS = [
   "epic",

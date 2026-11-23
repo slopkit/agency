@@ -102,8 +102,10 @@ intent:
   `kit::spec` + `kit::protector`, janitor only `kit::refactor`.
 - Docs MRs may merge from `status::approved` when there is no `kit::preview`;
   with a preview they take the usual deploy-approval path.
-- An open `human::question` refuses the merge. A red pipeline is a fix job.
-  Conflicts are resolved by merging the target branch into the MR.
+- An open `human::question` refuses the merge. A red pipeline is a fix job for
+  the role that owns green on the kind (developer, or the janitor/guardian on
+  its own lane), in any waiting state but `draft` and `blocked`. Conflicts are
+  resolved by merging the target branch into the MR.
 
 **Questions and communication**
 
@@ -276,7 +278,12 @@ Daily protector maintenance.
 - **Prompt emphasis:** make the protector layout current first; otherwise rank
   `.protector/expect.nix` findings, open one `kit::spec` MR for the top 1–5,
   merge it; at `deploy-approved`, verify the expect entry was removed and merge
-  only then. Refactors only; never silence a violation.
+  only then. A red pipeline on a `kit::protector` MR wakes the guardian in any
+  waiting state: it reads the failing job and the `protector check` result and
+  says whether it is a flake or a violation the fix still has. Its one status
+  edge is `deploy-approved` → `changes-requested`, so outside that state it
+  comments, and because its lane has no branch write it asks a human when the
+  fix needs one. Refactors only; never silence a violation.
 - **Tools:** announce, comment, set status, open draft, update description,
   merge, ask human, memory.
 
@@ -305,7 +312,9 @@ Quality pass in two lanes: direct refactors and planned structural work.
   MR and opens no status edges. The state lane owns a `kit::refactor` MR: ready
   → in-progress → ready-for-review, fix at changes-requested, merge at
   `deploy-approved` with a green pipeline once the diff is structure plus its
-  declared deltas. Never merge a non-refactor MR.
+  declared deltas. A red pipeline in any waiting state is a fix job: push the
+  fix and wait, and only at `deploy-approved` does a red pipeline move the MR to
+  `changes-requested`. Never merge a non-refactor MR.
 - **Tools:** announce, comment, set status, open draft, update description,
   push branch, merge, ask human, memory.
 
@@ -416,9 +425,9 @@ These are the texts the relay hands a role as the turn that woke it.
 | `kit::epic` merge | 7-step split: task plans under the epic only (`write-tech-task-plan`), dependency order, open drafts, comment | Scaffolder (`epic-split`) |
 | `status::testing-done` | "Document this change on this branch or skip; commit with a `Documented-by` trailer; set `documented`; do not merge this MR" | Documenter |
 | `status::documented` | "Invoke `review-documentation`; judge the documentation, then set `deploy-approved` or `changes-requested`" | Reviewer |
-| Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, ask a human" | Developer |
-| Third consecutive failure | "Do not attempt another fix; call `mr_ask_human` and name what keeps failing" | Developer |
-| Green pipeline + deploy-approved | "Call `mr_merge` now; if it refuses, say why and stop" | Developer (Documenter for `kit::docs`) |
+| Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, ask a human" | The kind's green owner: developer, janitor on a `kit::refactor`, guardian on a `kit::protector` (guardian: triage only, no push, ask a human when the fix needs a branch write) |
+| Third consecutive failure | "Do not attempt another fix; call `mr_ask_human` and name what keeps failing" | The same owner that got the first two |
+| Green pipeline + deploy-approved | "Call `mr_merge` now; if it refuses, say why and stop" | Developer (Documenter for docs) |
 | Human answered an open question | "human::question cleared — read their reply and continue" | Role resolved from the labels |
 | Steward mention | "Ignore daily mode; act on this MR; reply with `glab mr note -R`" | Steward |
 | Janitor mention | MR context, the note, and "improve this MR; push small fixes, do not change its status or merge it" | Janitor |
@@ -578,8 +587,8 @@ intended state until it lands.
    `CHANGELOG.md`, but nothing bumps a version, tags a release, or turns
    `Unreleased` into release notes. The project publishes a package and a
    public site.
-4. **CI triage has no skill.** The relay wakes the developer on a red pipeline
-   and says "fix it", but there is no procedure for reading the failed job,
+4. **CI triage has no skill.** The relay wakes the pipeline's green owner on a
+   red pipeline and says "fix it", but there is no procedure for reading the failed job,
    separating flake from regression, or deciding when a failure is not theirs.
 5. **The developer has no comment contract for blockers.** The round budget and
    `blocked` state are in the shared prompt, but the shape of a good blocker or

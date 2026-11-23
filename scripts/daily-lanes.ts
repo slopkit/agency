@@ -92,14 +92,29 @@ const webhook: DailyLane = {
   jobs: ["kit:refresh-webhooks"],
 };
 
+/**
+ * The indexer runs before the other daily roles so the guardian and the janitor
+ * read a page written the same morning. It owns no MR lane, so its schedule row
+ * is the only trigger besides a manual run.
+ */
+const indexer: DailyLane = {
+  label: "indexer",
+  description: "Daily indexer review (kit:indexer-review)",
+  cron: "0 5 * * *",
+  gate: { key: "KIT_RUN_INDEXER", value: "1" },
+  jobs: ["kit:indexer-review", "kit:indexer-map", "kit:indexer-survey"],
+};
+
 export const DAILY_LANES: readonly DailyLane[] = [
   documenter,
+  indexer,
   guardian,
   janitor,
   webhook,
 ];
 
 export const documenterLane = documenter;
+export const indexerLane = indexer;
 export const guardianLane = guardian;
 export const janitorLane = janitor;
 export const webhookLane = webhook;

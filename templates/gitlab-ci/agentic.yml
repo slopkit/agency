@@ -303,6 +303,74 @@ kit:ensure-documenter-sweep:
       when: manual
   allow_failure: true
 
+# Daily indexer: the deterministic code map, then the session that writes the
+# knowledge pages. Both in one job because the order is the contract — a map
+# that failed must not be followed by a session reading yesterday's, and the
+# schedule test requires one scheduled job per lane.
+#
+# GITLAB_TOKEN is assigned in `script:` rather than through `variables:`: a
+# group variable outranks a job's `variables:` block, so `GITLAB_TOKEN: $KIT_TOKEN_INDEXER`
+# would silently run as the shared bot and the wiki commit would lose its author.
+kit:indexer-review:
+  extends: .kit_node
+  stage: sync
+  tags:
+    - nix
+    - k8s
+  script:
+    - export GITLAB_TOKEN="$KIT_TOKEN_INDEXER"
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/indexer-map.ts"
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/indexer-daily.ts"
+  retry:
+    max: 2
+    exit_codes:
+      - 75
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_INDEXER == "1"
+      when: always
+    - when: never
+  allow_failure: false
+
+# Manual map rebuild, no session. Answers "the map is wrong or missing" without
+# paying for a knowledge run; forces past the unchanged-branch gate.
+kit:indexer-map:
+  extends: .kit_node
+  stage: sync
+  tags:
+    - nix
+    - k8s
+  script:
+    - export GITLAB_TOKEN="$KIT_TOKEN_INDEXER"
+    - KIT_INDEXER_FORCE=1 node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/indexer-map.ts"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true
+
+# Manual knowledge run, no map. A person who wants the pages refreshed today.
+kit:indexer-survey:
+  extends: .kit_node
+  stage: sync
+  tags:
+    - nix
+    - k8s
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/indexer-daily.ts"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true
+
+kit:ensure-indexer-schedule:
+  extends: .kit_node
+  stage: sync
+  script:
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-indexer-schedule.ts"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true
+
 # Daily relay webhook refresh: re-run `ensureProjectWebhook` on every enrolled
 # project so a hook created before `pipeline_events` learns about it. Gated by
 # the KIT_RUN_WEBHOOK_REFRESH variable that `ensure-webhook-schedule` sets on the

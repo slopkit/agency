@@ -6,6 +6,7 @@ import { defineTool } from "@flue/runtime";
 import * as v from "valibot";
 import {
   memoryListTool,
+  memoryProjectListTool,
   memoryReadTool,
   memorySearchTool,
   memoryWriteTool,
@@ -13,6 +14,7 @@ import {
 import type { ToolContext } from "../tools/types.ts";
 import {
   MEMORY_LIST_DESCRIPTION,
+  MEMORY_PROJECTS_DESCRIPTION,
   MEMORY_READ_DESCRIPTION,
   MEMORY_READ_SCOPES,
   MEMORY_SEARCH_DESCRIPTION,
@@ -92,5 +94,21 @@ export function createMemoryTools(ctx: ToolContext) {
     },
   });
 
-  return [read, write, search, list];
+  const projects = defineTool({
+    name: "memory_project_list",
+    description: MEMORY_PROJECTS_DESCRIPTION,
+    input: v.object({
+      project: v.optional(v.string()),
+    }),
+    async run({ data }) {
+      return {
+        output: await memoryProjectListTool(
+          ctx,
+          data.project !== undefined ? { project: data.project } : {},
+        ),
+      };
+    },
+  });
+
+  return [read, write, search, list, projects];
 }

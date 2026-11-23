@@ -20,7 +20,7 @@ export const WAKE_ORIGIN_KEY = "wakeOrigin";
 export const WAKE_EXPECTS_REPLY_KEY = "wakeExpectsReply";
 
 /** Roles whose mention dispatches are conversation-scoped, not MR-scoped. */
-const CONVERSATION_ROLES = new Set(["steward", "operator"]);
+const CONVERSATION_ROLES = new Set(["steward", "operator", "indexer"]);
 
 /** Whether a role's mention dispatch reaches a conversation-scoped session. */
 export function isConversationRole(role: string): boolean {

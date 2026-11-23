@@ -29,7 +29,24 @@ All notable changes to this project are documented here. The format follows [Kee
   page, what the source already says, how to judge a changelog entry, and how to
   judge an architecture page. The documenter writes against it and the reviewer
   judges by it, so the writer and the reviewer cannot drift into two standards.
-
+- The indexer (Ada) keeps one knowledge base per project in the memory wiki
+  under `shared/projects/<slug>/`: a code map built from language-server
+  symbols plus a syntax pass for import edges, the decisions behind the code
+  with the options already rejected, the known issues that are still real, a
+  runbook, ownership as a suggestion, a glossary, and the deliberate oddities an
+  agent would otherwise "fix". A deterministic map job stops when the default
+  branch has not moved; the session retires what stopped being true and records
+  the wiki revision that held it. Checks are a closed catalog, not shell,
+  because the page is model-authored and the job executes it.
+- `memory_project_list` reads the project registry, and every role's brief now
+  names its own project's knowledge page.
+- `session_transcript_window` and `session_transcript_output` read a session
+  from a human turn: the prompt, the log that follows, tool inputs truncated to
+  100 characters with a reference into the Postgres stream, and a cursor for the
+  next window. Mounted on the indexer, the steward, and the operator.
+- `npm run eval:indexer` compares an agent with the map against one with `grep`
+  only: 15 questions derived from the source, exact path matching, and a gate of
+  no accuracy loss plus median tokens at 60% or less.
 - A merged `kit::refactor` starts the janitor's next survey from the relay's
   merge webhook, so a fresh refactor is waiting instead of the lane sitting
   empty until the next daily cron. The sweep runs only when neither a

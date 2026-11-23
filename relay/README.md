@@ -43,7 +43,7 @@ note’s agent when that differs from state.
 | `kit::docs` merge | Wipe only |
 | MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
 | MR reopen | Cold-start marker for the next wake |
-| MR pipeline failed / green | Wake the developer: fix a red pipeline; merge a green one when it is deploy-approved. Three consecutive failures switch to one "ask a human" wake |
+| MR pipeline failed / green | Wake the kind's green owner — the developer, the janitor on a `kit::refactor`, the guardian on a `kit::protector` — for any waiting state but `draft` and `blocked`: fix a red pipeline; merge a green one when it is deploy-approved. Three consecutive failures switch to one "ask a human" wake |
 | Pipeline / matched MR (operator subscription) | Prompt the operator session that owns the matching subscription; a subscription never creates one |
 | Start panel (`POST /api/operator/start`) | Create or prompt `agency-operator-<conversationId>` for a project, optionally with one of its MRs |
 

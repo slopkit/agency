@@ -60,7 +60,9 @@
     "./runtime/session.ts": "./src/runtime/session.ts",
     "./runtime/session-control.ts": "./src/runtime/session-control.ts",
     "./sync/frontmatter.ts": "./src/sync/frontmatter.ts",
-    "./tools/opencode/shared.ts": "./src/tools/opencode/shared.ts"
+    "./tools/opencode/shared.ts": "./src/tools/opencode/shared.ts",
+    "./agents/indexer": "./src/agents/indexer.ts",
+    "./tools/core/transcript-window.ts": "./src/tools/core/transcript-window.ts"
   },
   "scripts": {
     "test": "vitest run",
@@ -77,7 +79,10 @@
     "test:integration": "node --experimental-strip-types tests/workflow.integration.ts",
     "link:plans": "node --experimental-strip-types scripts/link-plan-mrs.ts",
     "cleanup:projects": "node --experimental-strip-types scripts/cleanup-projects.ts",
-    "cleanup:archived": "node --experimental-strip-types scripts/remove-archived-projects.ts"
+    "cleanup:archived": "node --experimental-strip-types scripts/remove-archived-projects.ts",
+    "indexer:map": "node --experimental-strip-types src/cli/indexer-map.ts",
+    "indexer:daily": "node --experimental-strip-types src/cli/indexer-daily.ts",
+    "eval:indexer": "node --experimental-strip-types scripts/eval-indexer.ts"
   },
   "dependencies": {
     "@slopkit/runtime-client": "^0.4.145",

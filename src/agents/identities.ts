@@ -5,7 +5,12 @@ import {
   STATUS,
   type AgentRole,
 } from "../gitlab/labels.ts";
-import { type KitRole, OPERATOR_ROLE, STEWARD_ROLE } from "../roles.ts";
+import {
+  type KitRole,
+  INDEXER_ROLE,
+  OPERATOR_ROLE,
+  STEWARD_ROLE,
+} from "../roles.ts";
 
 const avatarsDir = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -219,6 +224,23 @@ export const AGENT_IDENTITIES: readonly AgentIdentity[] = [
     shirtColor: "2c3e50",
     baseColor: "f9c9b6",
     backgroundColor: "e8f0f2",
+  }),
+  // Ada Lovelace — the first programmer: dark hair, round glasses, teal collar.
+  identity(INDEXER_ROLE, "Ada", "ada.png", {
+    ...cleanFace,
+    glasses: "round",
+    glassesProbability: 100,
+    hair: "full",
+    hairProbability: 100,
+    hairColor: "3d2314",
+    eyebrows: "eyelashesUp",
+    eyes: "eyes",
+    mouth: "smile",
+    nose: "curve",
+    shirt: "collared",
+    shirtColor: "0e7490",
+    baseColor: "f9c9b6",
+    backgroundColor: "e8f0f5",
   }),
   // Mycroft Holmes — the older Holmes brother: greying side-parted hair, grey collared shirt.
   // Runs the network and delegates; no collision with Sherlock's black hair and dark collared coat.
