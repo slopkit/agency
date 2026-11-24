@@ -7,10 +7,13 @@ import {
   agencyOperatorSessionName,
   agencyOperatorSessionPrefix,
   agencySessionName,
+  agencySessionNameFor,
   agencySessionPrefix,
   agencySessionUrl,
+  agencyStewardSessionDay,
   agencyStewardSessionName,
   agencyStewardSessionPrefix,
+  mentionConversationKey,
   parseAgencySessionName,
   withSessionFooter,
 } from "./session.ts";
@@ -78,6 +81,128 @@ describe("agencyStewardSessionName", () => {
       "agency-steward-2026-10-03",
     );
     expect(agencyStewardSessionPrefix()).toBe("agency-steward-");
+  });
+});
+
+describe("mentionConversationKey", () => {
+  it("derives a URL-safe key from the mentioning MR", () => {
+    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toBe(
+      "47-102",
+    );
+    // No `/` or `:` can reach a session name.
+    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toMatch(
+      /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+    );
+  });
+
+  it("refuses a project id a session name cannot carry", () => {
+    expect(() => mentionConversationKey({ projectId: "a/b", mrIid: 47 }))
+      .toThrow(/id must be non-empty and match/);
+  });
+});
+
+describe("agencyStewardSessionDay", () => {
+  it("takes KIT_STEWARD_DATE over the clock, and names the same day", () => {
+    expect(agencyStewardSessionDay({
+      env: { KIT_STEWARD_DATE: "2026-10-03" },
+      now: new Date("2026-10-09T12:00:00.000Z"),
+    })).toEqual({
+      date: "2026-10-03",
+      name: "agency-steward-2026-10-03",
+    });
+  });
+
+  it("resolves the UTC day from the given instant, either side of midnight", () => {
+    // A fixed instant, so the near-midnight case cannot race the wall clock.
+    expect(agencyStewardSessionDay({
+      env: {},
+      now: new Date("2026-10-03T23:59:59.999Z"),
+    })).toEqual({
+      date: "2026-10-03",
+      name: "agency-steward-2026-10-03",
+    });
+    expect(agencyStewardSessionDay({
+      env: {},
+      now: new Date("2026-10-04T00:00:00.001Z"),
+    })).toEqual({
+      date: "2026-10-04",
+      name: "agency-steward-2026-10-04",
+    });
+  });
+});
+
+describe("agencySessionNameFor", () => {
+  it("names sessions agency-{project}-{mr}-{role}", () => {
+    expect(agencySessionNameFor({ projectId: "42", mrIid: 3, role: "developer" }))
+      .toBe("agency-42-3-developer");
+  });
+
+  it("round-trips every MR role through the parser", () => {
+    for (
+      const role of [
+        "scaffolder",
+        "planner",
+        "developer",
+        "reviewer",
+        "tester",
+        "documenter",
+        "guardian",
+        "janitor",
+      ]
+    ) {
+      const name = agencySessionNameFor({
+        projectId: "102",
+        mrIid: 259,
+        role,
+      });
+      expect(parseAgencySessionName(name)).toEqual({
+        projectId: "102",
+        mrIid: 259,
+        role,
+      });
+    }
+  });
+
+  it("round-trips the push form to the push slot", () => {
+    const name = agencySessionNameFor({
+      projectId: "102",
+      mrIid: 0,
+      role: "documenter",
+    });
+    expect(name).toBe("agency-102-push-documenter");
+    expect(parseAgencySessionName(name)).toEqual({
+      projectId: "102",
+      mrIid: "push",
+      role: "documenter",
+    });
+  });
+
+  it("keys the operator and indexer mentions by the mentioning MR", () => {
+    // Byte-identical to what the relay produced before the derivation moved,
+    // and outside the MR grammar the console groups by.
+    const operator = agencySessionNameFor({
+      projectId: "102",
+      mrIid: 47,
+      role: "operator",
+    });
+    const indexer = agencySessionNameFor({
+      projectId: "102",
+      mrIid: 47,
+      role: "indexer",
+    });
+    expect(operator).toBe("agency-operator-47-102");
+    expect(indexer).toBe("agency-indexer-47-102");
+    expect(parseAgencySessionName(operator)).toBeNull();
+    expect(parseAgencySessionName(indexer)).toBeNull();
+  });
+
+  it("names the steward by its UTC day, outside the MR grammar", () => {
+    const name = agencySessionNameFor(
+      { projectId: "102", mrIid: 47, role: "steward" },
+      { env: { KIT_STEWARD_DATE: "2026-10-03" } },
+    );
+    expect(name).toBe("agency-steward-2026-10-03");
+    expect(parseAgencySessionName(name)).toBeNull();
   });
 });
 

@@ -2,11 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import {
   agencyImageRef,
-  agencySessionName,
   defaultConversationId,
   startOperatorSession,
   dispatchAgentWork,
-  mentionConversationKey,
   operatorMentionPrompt,
   resolveCloneFromEnv,
   resetFailureNotes,
@@ -15,6 +13,7 @@ import {
   type CreateSessionInputWithEnv,
   type RuntimeApi,
 } from "./dispatch.ts";
+import { mentionConversationKey } from "../src/runtime/session.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
   WAKE_EXPECTS_REPLY_KEY,
@@ -204,17 +203,7 @@ describe("wake delivery markers", () => {
   });
 });
 
-describe("mentionConversationKey / operatorMentionPrompt", () => {
-  it("derives a URL-safe key from the mentioning MR", () => {
-    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toBe(
-      "47-102",
-    );
-    // No `/` or `:` can reach a session name.
-    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toMatch(
-      /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
-    );
-  });
-
+describe("operatorMentionPrompt", () => {
   it("carries the MR context and the chat-stack checkout note", () => {
     const prompt = operatorMentionPrompt(operatorWork, "please look");
     expect(prompt).toContain("Project: slopkit/agency");
@@ -260,13 +249,7 @@ describe("mentionConversationKey / operatorMentionPrompt", () => {
   });
 });
 
-describe("agencySessionName / agencyImageRef", () => {
-  it("names sessions agency-{project}-{mr}-{role}", () => {
-    expect(agencySessionName("42", 3, "developer")).toBe(
-      "agency-42-3-developer",
-    );
-  });
-
+describe("agencyImageRef", () => {
   it("maps roles onto repo.slopkit.dev images", () => {
     expect(agencyImageRef("planner")).toBe(
       "repo.slopkit.dev/agency-planner:latest",
