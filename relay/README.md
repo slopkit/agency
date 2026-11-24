@@ -322,10 +322,16 @@ into the wake.
 What it adds is the ability to bypass the preflight's own-note latch, so its own re-checks are the
 brake. Before dispatching it re-reads the merge request and refuses when it is not open, when a
 person holds it (`human::question` or `status::blocked`), or when the labels no longer name the
-requested role; it answers `skipped` when a session for that role and merge request is `running` or
-`creating`. The wake is an ordinary dispatch (`reason=nightly_redrive`) with the waiting period in
-the prompt and the latch unlocked; it writes no label, merges nothing, undrafts nothing, and its
-markers land on the merge request because no comment carried it.
+requested role; it answers `skipped` when a session for that role and merge request is a live turn. The wake is an
+ordinary dispatch (`reason=nightly_redrive`) with the waiting period in the prompt and the latch
+unlocked; it writes no label, merges nothing, undrafts nothing, and its markers land on the merge
+request because no comment carried it.
+
+Those refusals and the skip are answered before anything is created. The dispatch itself is answered
+*before* it finishes — the relay is Cloudflare-proxied and an origin slower than about 100 s gets a
+524, which a cold session create can outlive. So `{ outcome: "sent" }` means the relay took the wake;
+a dispatch that fails afterwards leaves its failure note on the merge request rather than changing
+the answer.
 
 The nightly `stalled-merges` job in `slopkit/agency` is its only caller. See
 [`../docs/maintenance-checks.md`](../docs/maintenance-checks.md#the-nightly-re-drive).

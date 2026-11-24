@@ -400,29 +400,26 @@ export type RedriveAnswer =
 /**
  * How long one request may wait for the relay's answer.
  *
- * Above the relay's worst case, not near its normal one. The route answers only
- * after it dispatched, and that dispatch retries a transient trigger refusal
- * three times with 5 s and 20 s backoff (`TRIGGER_RETRY_ATTEMPTS` and
- * `TRIGGER_RETRY_BACKOFF_MS` in `relay/dispatch.ts`), on top of a cold create
- * that its own comment says can outlive Cloudflare's 100 s origin timeout — and
- * a cold create is the normal case here, because a lane finding is usually a
- * role that never got a session at all. A budget under that would record
- * `refused` for a wake that did land, lose the attempt and drive the same key
- * again the next night, which is the one mistake this ledger must not make. Six
- * minutes leaves room for the preflight reads beside the retry ladder; a night
- * whose cap's worth of requests all go unanswered therefore costs at most about
- * eighteen minutes before it files, and no night hangs on one.
+ * The route answers before it dispatches, so this covers the guard reads only —
+ * the merge request, its label events, the project path and the session state —
+ * and never a session create. It is deliberately below Cloudflare's ~100 s
+ * origin timeout: the relay is proxied, and a budget above that would turn a
+ * slow guard read into a 524 with no body instead of a refusal the ledger can
+ * record. Sixty seconds is far above four reads.
  */
-export const REDRIVE_TIMEOUT_MS = 360_000;
+export const REDRIVE_TIMEOUT_MS = 60_000;
 
 /**
  * Ask the relay to re-drive one key.
  *
  * The request names project, merge request and role only: the relay composes the
  * prompt from what it reads itself, so the holder of a webhook token cannot put
- * words in a role's mouth. Every failure — unknown token, unreadable session
- * state, an unreachable relay, no answer at all — is a refusal, which the caller
- * records as a line and retries tomorrow rather than counting as an attempt.
+ * words in a role's mouth. `sent` is the relay's word for "taken": it answers
+ * before it dispatches, so the answer cannot be held past an origin timeout by a
+ * cold session create. Every failure — unknown token, a person on the merge
+ * request, a live session, an unreadable read, an unreachable relay, no answer at
+ * all — is a refusal or a skip, which the caller records as a line and retries
+ * tomorrow rather than counting as an attempt.
  */
 export async function requestRedrive(input: {
   endpoint: string;

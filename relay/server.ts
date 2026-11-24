@@ -2099,32 +2099,34 @@ async function serveRedriveRequest(
         : {}),
     }),
   };
+  // Ack before the dispatch, the way the webhook route acks before its own. The
+  // relay sits behind Cloudflare, whose origin timeout turns any answer slower
+  // than ~100 s into a 524 with no body — and a cold create is exactly the case
+  // that outlives it. Answering first means `sent` is "the relay took it", which
+  // is what the ledger's `sent` records; the alternative records `refused` for a
+  // wake that landed, loses the attempt and drives the same key again tomorrow.
+  //
+  // Everything that can refuse is decided above this line and still answers
+  // synchronously. What this trades away is a dispatch that throws after the
+  // ack: the relay's failure note names the role and the reason on the merge
+  // request, and the next night escalates that clock — which is the outcome a
+  // second night on it wants anyway.
+  answer(200, { outcome: "sent", session: sessionName });
+  log(
+    `accepted project=${projectId} mr=!${mrIid} role=${role} ` +
+      `session=${sessionName}`,
+  );
   try {
     const dispatched = await dispatchAgentWork(work, dispatchDeps);
-    if (dispatched.action === "skip") {
-      log(
-        `skipped project=${projectId} mr=!${mrIid} role=${role} ` +
-          "reason=preflight",
-      );
-      answer(200, {
-        outcome: "skipped",
-        reason: "preflight skipped",
-        session: dispatched.id,
-      });
-      return;
-    }
     log(
-      `sent project=${projectId} mr=!${mrIid} role=${role} ` +
+      `dispatched project=${projectId} mr=!${mrIid} role=${role} ` +
         `action=${dispatched.action} session=${dispatched.id}`,
     );
-    answer(200, { outcome: "sent", session: dispatched.id });
   } catch (error) {
-    const message = errorMessage(error);
     log(
-      `refused project=${projectId} mr=!${mrIid} role=${role} ` +
-        `(${message.slice(0, 160)})`,
+      `dispatch failed project=${projectId} mr=!${mrIid} role=${role} ` +
+        `(${errorMessage(error).slice(0, 160)})`,
     );
-    refuse(502, `dispatch failed (${message.slice(0, 160)})`);
   }
 }
 

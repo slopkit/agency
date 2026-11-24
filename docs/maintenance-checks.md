@@ -134,6 +134,13 @@ that role, and that no session for it is live, then wakes the role through the o
 path with the preflight latch unlocked. The wake writes no label, merges nothing and undrafts
 nothing; its 👀/✅ markers land on the merge request, since no comment carried it.
 
+Every refusal and the live-session skip are decided before anything is created and answered
+synchronously; the dispatch itself is answered *before* it finishes, because the relay is behind
+Cloudflare and an origin slower than about 100 s gets a 524 with no body — which a cold create can
+easily be. So a `sent` answer means the relay took the wake, not that a session came up: a dispatch
+that fails after the ack leaves its failure note on the merge request, and the next night escalates
+that clock.
+
 What happened is recorded in the same issue, in `<!-- attempts:… -->` beside the lane list: per
 waiting period, the clock, the UTC night and the outcome (`sent`, `skipped` with a reason, `refused`
 with a reason, `escalated`). The rules the ledger drives:

@@ -4038,14 +4038,59 @@ describe("POST /api/redrive — the nightly re-drive", () => {
     );
   });
 
-  it("answers a failed dispatch as a refusal", async () => {
-    // 400 and not 5xx: a transient status is retried with real backoff, which
-    // is the retry's own test and not this one's.
-    const { handler } = harness({
-      trigger: async () => ({ ok: false, status: 400 }),
+  it("answers sent before the dispatch finishes, so a slow create cannot become a 524", async () => {
+    // The relay is Cloudflare-proxied and an origin slower than ~100 s gets a 524
+    // with no body, so a synchronous answer would record `refused` for a wake that
+    // landed. The ack goes out while the trigger is still parked.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
     });
+    let entered!: () => void;
+    const triggered = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const { handler, mock } = harness();
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      entered();
+      await gate;
+      return { ok: true, status: 202, session: input.sessionName };
+    };
+    const { req, res, done } = mockReqRes(BODY, "POST", "/api/redrive", {
+      "x-gitlab-token": TOKEN,
+    });
+    const handlerPromise = handler(req, res);
+    const first = await Promise.race([
+      done.then(() => "answered"),
+      triggered.then(() => "triggered"),
+    ]);
+    expect(first).toBe("answered");
+    const result = await done;
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body)).toMatchObject({
+      outcome: "sent",
+      session: "agency-102-244-developer",
+    });
+    await triggered;
+    expect(mock.triggered).toHaveLength(1);
+    release();
+    await handlerPromise;
+  });
+
+  it("keeps the answer sent when the dispatch fails after the ack", async () => {
+    // 400 and not 5xx: a transient status is retried with real backoff, which
+    // is the retry's own test and not this one's. The failure is the relay's log
+    // and the failure note on the MR; the night's ledger already says sent, and
+    // the next night escalates that clock.
+    const { handler, mock } = harness();
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      return { ok: false, status: 400 };
+    };
     const result = await post(BODY, { handler });
-    expect(result.status).toBe(502);
-    expect(result.body).toContain("dispatch failed");
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body).outcome).toBe("sent");
+    expect(mock.triggered).toHaveLength(1);
   });
 });
