@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { ALL_AGENT_ROLES } from "../gitlab/labels.ts";
 import {
   agencyGuardianSessionName,
   agencyGuardianSessionPrefix,
@@ -138,18 +139,9 @@ describe("agencySessionNameFor", () => {
   });
 
   it("round-trips every MR role through the parser", () => {
-    for (
-      const role of [
-        "scaffolder",
-        "planner",
-        "developer",
-        "reviewer",
-        "tester",
-        "documenter",
-        "guardian",
-        "janitor",
-      ]
-    ) {
+    // The role list is the dispatcher's, not a copy of it: a ninth agent role
+    // joins this proof when it joins ALL_AGENT_ROLES.
+    for (const role of ALL_AGENT_ROLES) {
       const name = agencySessionNameFor({
         projectId: "102",
         mrIid: 259,

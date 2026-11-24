@@ -154,9 +154,10 @@ export function agencyIndexerSessionPrefix(projectId: string): string {
  *
  * The date comes back beside the name because the steward's create keys its
  * conversation by the same day, and a second resolution can straddle midnight
- * into a different one. `KIT_STEWARD_DATE` pins it; the wall clock otherwise.
- * `now` exists so a test can put a fixed instant on either side of UTC midnight;
- * no caller passes it, so the name stays on the clock it has always read.
+ * into a different one. `KIT_STEWARD_DATE` pins it; the wall clock otherwise,
+ * and `env` defaults to `process.env` like the rest of this module. `now` exists
+ * so a test can put a fixed instant on either side of UTC midnight; no caller
+ * passes it, so the name stays on the clock it has always read.
  */
 export function agencyStewardSessionDay(
   opts: { env?: NodeJS.ProcessEnv; now?: Date } = {},
@@ -184,7 +185,8 @@ export function mentionConversationKey(
  * One branch, in this module, because the parser beside it reads the result:
  * a shape and the choice of shape cannot land in different files. The
  * conversation-scoped roles are keyed by the mentioning MR rather than the MR's
- * own slot, and the steward by its UTC day.
+ * own slot, and the steward by its UTC day. `env` and `now` reach the steward's
+ * date resolution; both default to the ambient value.
  */
 export function agencySessionNameFor(
   work: { projectId: string; mrIid: number; role: string },

@@ -952,7 +952,7 @@ async function createStewardSession(
   prompt: string,
   deps: DispatchDeps,
 ): Promise<RuntimeSession> {
-  const day = agencyStewardSessionDay();
+  const day = agencyStewardSessionDay({ env: process.env });
   const name = day.name;
   const steward = stewardCreateSettings(work, process.env);
   const host = deps.imageHost ?? "repo.slopkit.dev";
