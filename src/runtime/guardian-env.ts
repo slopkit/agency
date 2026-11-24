@@ -15,6 +15,7 @@ export function guardianCreateEnv(
   return roleCreateEnv({
     token: env.KIT_TOKEN_GUARDIAN,
     env,
+    emptyAnswer: "group-and-host",
     extra: { KIT_COMMIT_SHA: env.KIT_COMMIT_SHA || env.CI_COMMIT_SHA },
   });
 }

@@ -14,6 +14,7 @@ export function stewardCreateEnv(
   return roleCreateEnv({
     token: env.KIT_TOKEN_STEWARD,
     env,
+    emptyAnswer: "group-and-host",
     extra: { BRAVE_API_KEY: env.BRAVE_API_KEY },
   });
 }

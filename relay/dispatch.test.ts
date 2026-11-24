@@ -10,7 +10,6 @@ import {
   operatorMentionPrompt,
   resolveCloneFromEnv,
   resetFailureNotes,
-  roleSessionEnv,
   wipeMrSessions,
   type CreateSessionInputWithEnv,
   type RuntimeApi,
@@ -323,32 +322,6 @@ describe("dispatchAgentWork", () => {
     }
   });
 
-  it("builds session env from the role PAT", () => {
-    expect(
-      roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "doc-pat" }),
-    ).toEqual({
-      GITLAB_TOKEN: "doc-pat",
-      GITLAB_HOST: "gitlab.techtailors.net",
-    });
-    expect(roleSessionEnv("documenter", {})).toBeUndefined();
-    expect(roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "  " }))
-      .toBeUndefined();
-  });
-
-  it("forwards the agency host and the memory group", () => {
-    expect(
-      roleSessionEnv("developer", {
-        KIT_TOKEN_DEVELOPER: "pat",
-        GITLAB_HOST: "gitlab.example",
-        KIT_MEMORY_GROUP: "slopkit",
-      }),
-    ).toEqual({
-      GITLAB_TOKEN: "pat",
-      GITLAB_HOST: "gitlab.example",
-      KIT_MEMORY_GROUP: "slopkit",
-    });
-  });
-
   it("triggers a session upsert when none exists", async () => {
     const mock = mockClient();
     const result = await dispatchAgentWork(work, {
@@ -409,6 +382,27 @@ describe("dispatchAgentWork", () => {
       if (saved === undefined) delete process.env.KIT_TOKEN_DEVELOPER;
       else process.env.KIT_TOKEN_DEVELOPER = saved;
     }
+  });
+
+  it("sends no env for a role with no PAT, even with a group and another PAT", async () => {
+    await withEnv(
+      {
+        KIT_TOKEN_DEVELOPER: undefined,
+        KIT_TOKEN_REVIEWER: "reviewer-pat",
+        KIT_MEMORY_GROUP: "slopkit",
+        CI_PROJECT_NAMESPACE: undefined,
+        CI_PROJECT_PATH: undefined,
+        GITLAB_HOST: "gitlab.example",
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(work, { client: mock.client });
+        expect(mock.triggered).toHaveLength(1);
+        // No env payload at all: a session without its own PAT must not pick up
+        // the group, the host, or a different role's token.
+        expect(mock.triggered[0]?.env).toBeUndefined();
+      },
+    );
   });
 
   it("puts projectPath on the trigger payload for memory group", async () => {
