@@ -3787,6 +3787,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
     existing?: RuntimeSession[];
     readMr?: RelayDeps["readMr"];
     readMrLabelEvents?: RelayDeps["readMrLabelEvents"];
+    readProjectPath?: RelayDeps["readProjectPath"];
     trigger?: RuntimeApi["trigger"];
   } = {}) {
     const mock = mockRuntimeClient(opts.existing ?? []);
@@ -3812,7 +3813,10 @@ describe("POST /api/redrive — the nightly re-drive", () => {
           id: 9,
           labels: opts.labels ?? ["kit::task", "status::ready"],
           state: opts.state ?? "opened",
+          title: "A stall the nightly names",
+          webUrl: "https://gitlab.example/g/p/-/merge_requests/244",
         })),
+      readProjectPath: opts.readProjectPath ?? (async () => "g/p"),
       readMrLabelEvents: opts.readMrLabelEvents ??
         (async () => [{
           action: "add" as const,
@@ -3879,6 +3883,17 @@ describe("POST /api/redrive — the nightly re-drive", () => {
     expect(result.body).toContain("unknown field prompt");
     expect(mock.triggered).toEqual([]);
     expect(labelWrites).toEqual([]);
+  });
+
+  it("refuses a project id that is not numeric, since it names the session", async () => {
+    const { handler, mock } = harness();
+    const result = await post(
+      { ...BODY, projectId: "g/p" },
+      { handler },
+    );
+    expect(result.status).toBe(400);
+    expect(result.body).toContain("projectId must be the numeric project id");
+    expect(mock.triggered).toEqual([]);
   });
 
   it("refuses a body that is not JSON and a role that is not an MR agent", async () => {
@@ -3974,13 +3989,39 @@ describe("POST /api/redrive — the nightly re-drive", () => {
     const triggered = mock.triggered[0]!;
     expect(triggered.sessionName).toBe("agency-102-244-developer");
     const message = String(triggered.payload.message);
-    expect(message).toContain("Nightly re-drive of MR !244 for the developer");
+    expect(message).toContain(
+      "Nightly re-drive of MR !244 for the developer on g/p",
+    );
+    expect(message).toContain("MR !244: A stall the nightly names");
     expect(message).toContain("`status::ready` has been set since 2026-11-21T02:13:32.000Z");
     expect(message).toContain("nightly `stalled-merges` report");
+    // The session context a label-driven wake carries, so a recreated session is
+    // attributed to its project and MR.
+    expect(triggered.payload.projectPath).toBe("g/p");
+    expect(triggered.payload.namespace).toBe("g");
+    expect(triggered.payload.mrTitle).toBe("A stall the nightly names");
+    expect(triggered.payload.mrUrl).toBe(
+      "https://gitlab.example/g/p/-/merge_requests/244",
+    );
     // The wake carries no comment, so its markers land on the merge request.
     expect(triggered.payload.noteId).toBeNull();
     // Nothing about a re-drive writes a label.
     expect(labelWrites).toEqual([]);
+  });
+
+  it("still wakes the role when the project path cannot be read", async () => {
+    const { handler, mock } = harness({
+      readProjectPath: async () => {
+        throw new Error("project read failed");
+      },
+    });
+    const result = await post(BODY, { handler });
+    expect(result.status).toBe(200);
+    expect(mock.triggered).toHaveLength(1);
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).toContain("Nightly re-drive of MR !244 for the developer.");
+    expect(message).not.toContain("for the developer on");
+    expect(mock.triggered[0]?.payload.projectPath).toBeUndefined();
   });
 
   it("still wakes the role when the label history cannot be read", async () => {

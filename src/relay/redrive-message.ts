@@ -11,6 +11,7 @@
  */
 
 export type RedriveWakeContext = {
+  /** `group/project`, so the wake names where it happens like a label wake. */
   projectPath?: string;
   mrIid: number;
   mrTitle?: string;
@@ -44,9 +45,10 @@ function waitedSentence(context: RedriveWakeContext): string {
  * decide what is left instead of repeating work already on the branch.
  */
 export function redriveWakeMessage(context: RedriveWakeContext): string {
+  const where = context.projectPath ? ` on ${context.projectPath}` : "";
   const head = context.mrTitle ? `MR !${context.mrIid}: ${context.mrTitle}` : "";
   return [
-    `Nightly re-drive of MR !${context.mrIid} for the ${context.role}.`,
+    `Nightly re-drive of MR !${context.mrIid} for the ${context.role}${where}.`,
     ...(head ? [head] : []),
     ...(context.mrUrl ? [context.mrUrl] : []),
     "",

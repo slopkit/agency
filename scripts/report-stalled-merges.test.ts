@@ -687,6 +687,7 @@ describe("report-stalled-merges — the nightly re-drive", () => {
     ...ENV,
     KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab",
     KIT_WEBHOOK_TOKEN: "hook-token",
+    CI_PROJECT_ID: "102",
   };
 
   /** `!244`'s shape: finished branch, status never moved, nobody ran. */
@@ -750,7 +751,8 @@ describe("report-stalled-merges — the nightly re-drive", () => {
     expect(stub.redrives).toHaveLength(1);
     expect(stub.redrives[0]?.url).toBe("https://relay.example/api/redrive");
     expect(stub.redrives[0]?.body).toEqual({
-      projectId: PROJECT,
+      // The numeric id, not `--project`: the relay names sessions by it.
+      projectId: "102",
       mrIid: 244,
       role: "developer",
     });
@@ -1000,9 +1002,25 @@ describe("report-stalled-merges — the nightly re-drive", () => {
   it("says it cannot act when the relay URL or token is missing", async () => {
     for (
       const env of [
-        { ...ENV, KIT_WEBHOOK_TOKEN: "hook-token" },
-        { ...ENV, KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab" },
-        { ...ENV, KIT_WEBHOOK_URL: "https://relay.example", KIT_WEBHOOK_TOKEN: "t" },
+        // URL, token, hook path, and the numeric project id the session name
+        // is built from: each missing one is a night that cannot act.
+        { ...ENV, KIT_WEBHOOK_TOKEN: "hook-token", CI_PROJECT_ID: "102" },
+        {
+          ...ENV,
+          KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab",
+          CI_PROJECT_ID: "102",
+        },
+        {
+          ...ENV,
+          KIT_WEBHOOK_URL: "https://relay.example",
+          KIT_WEBHOOK_TOKEN: "t",
+          CI_PROJECT_ID: "102",
+        },
+        {
+          ...ENV,
+          KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab",
+          KIT_WEBHOOK_TOKEN: "t",
+        },
       ]
     ) {
       const { log, text } = capture();

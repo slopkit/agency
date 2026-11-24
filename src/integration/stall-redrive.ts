@@ -397,8 +397,23 @@ export type RedriveAnswer =
   | { outcome: "sent" }
   | { outcome: "skipped" | "refused"; reason: string };
 
-/** A refusal that never reached a relay is still a refusal, not a hang. */
-const DEFAULT_TIMEOUT_MS = 60_000;
+/**
+ * How long one request may wait for the relay's answer.
+ *
+ * Above the relay's worst case, not near its normal one. The route answers only
+ * after it dispatched, and that dispatch retries a transient trigger refusal
+ * three times with 5 s and 20 s backoff (`TRIGGER_RETRY_ATTEMPTS` and
+ * `TRIGGER_RETRY_BACKOFF_MS` in `relay/dispatch.ts`), on top of a cold create
+ * that its own comment says can outlive Cloudflare's 100 s origin timeout — and
+ * a cold create is the normal case here, because a lane finding is usually a
+ * role that never got a session at all. A budget under that would record
+ * `refused` for a wake that did land, lose the attempt and drive the same key
+ * again the next night, which is the one mistake this ledger must not make. Six
+ * minutes leaves room for the preflight reads beside the retry ladder; a night
+ * whose cap's worth of requests all go unanswered therefore costs at most about
+ * eighteen minutes before it files, and no night hangs on one.
+ */
+export const REDRIVE_TIMEOUT_MS = 360_000;
 
 /**
  * Ask the relay to re-drive one key.
@@ -418,7 +433,7 @@ export async function requestRedrive(input: {
   timeoutMs?: number;
 }): Promise<RedriveAnswer> {
   const doFetch = input.fetchImpl ?? fetch;
-  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = input.timeoutMs ?? REDRIVE_TIMEOUT_MS;
   let response: Response;
   try {
     response = await doFetch(input.endpoint, {

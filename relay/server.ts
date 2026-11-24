@@ -32,7 +32,7 @@ import {
   waitsOnAPerson,
   type LaneLabelEvent,
 } from "../src/integration/unstarted-lanes.ts";
-import { agencySessionName } from "../src/runtime/session.ts";
+import { agencySessionName, isWorkingStatus } from "../src/runtime/session.ts";
 import type { DailySessionClient } from "../src/runtime/daily-session.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
@@ -180,7 +180,21 @@ export type RelayDeps = {
     projectId: string;
     mrIid: number;
     token: string;
-  }) => Promise<{ id: number; labels: string[]; state: string } | null>;
+  }) => Promise<{
+    id: number;
+    labels: string[];
+    state: string;
+    title?: string;
+    webUrl?: string;
+  } | null>;
+  /**
+   * `group/project` for one project id, for the re-drive's session context.
+   * Tests inject it so no handler test reaches GitLab.
+   */
+  readProjectPath?: (opts: {
+    projectId: string;
+    token: string;
+  }) => Promise<string | null>;
   /**
    * Write an MR's full label list. Used by the merge strip and by the
    * `human::question` clear, so it is not merge-only; tests assert on the
@@ -846,10 +860,32 @@ async function defaultReadMr(opts: {
   projectId: string;
   mrIid: number;
   token: string;
-}): Promise<{ id: number; labels: string[]; state: string } | null> {
+}): Promise<{
+  id: number;
+  labels: string[];
+  state: string;
+  title?: string;
+  webUrl?: string;
+} | null> {
   const mr = await gitlabForProject(opts.projectId, opts.token)
     .getMergeRequest(opts.mrIid);
-  return { id: mr.id, labels: mr.labels, state: mr.state };
+  return {
+    id: mr.id,
+    labels: mr.labels,
+    state: mr.state,
+    ...(mr.title ? { title: mr.title } : {}),
+    ...(mr.web_url ? { webUrl: mr.web_url } : {}),
+  };
+}
+
+/** The project path a re-drive's session context needs, or null. */
+async function defaultReadProjectPath(opts: {
+  projectId: string;
+  token: string;
+}): Promise<string | null> {
+  const project = await gitlabForProject(opts.projectId, opts.token)
+    .getProject();
+  return project.path_with_namespace ?? null;
 }
 
 async function defaultReadMrLabelEvents(opts: {
@@ -1321,6 +1357,7 @@ export function createRelayHandler(
         dispatchDeps: client ? buildDispatchDeps(client) : null,
         readMr: deps.readMr ?? defaultReadMr,
         readMrLabelEvents: deps.readMrLabelEvents ?? defaultReadMrLabelEvents,
+        readProjectPath: deps.readProjectPath ?? defaultReadProjectPath,
         ...(deps.now ? { now: deps.now } : {}),
       });
       return;
@@ -1821,9 +1858,6 @@ async function clearLiveWorkLabelsAfterMerge(
   }
 }
 
-/** The session states in which a role is already working this merge request. */
-const LIVE_SESSION_STATES = new Set(["running", "creating"]);
-
 /** The only fields a re-drive request may carry; anything else is refused. */
 const REDRIVE_FIELDS = new Set(["projectId", "mrIid", "role"]);
 
@@ -1859,12 +1893,23 @@ async function serveRedriveRequest(
       projectId: string;
       mrIid: number;
       token: string;
-    }) => Promise<{ id: number; labels: string[]; state: string } | null>;
+    }) => Promise<{
+      id: number;
+      labels: string[];
+      state: string;
+      title?: string;
+      webUrl?: string;
+    } | null>;
     readMrLabelEvents: (args: {
       projectId: string;
       mrIid: number;
       token: string;
     }) => Promise<LaneLabelEvent[]>;
+    /** `group/project`, for the session context a label-driven wake carries. */
+    readProjectPath: (args: {
+      projectId: string;
+      token: string;
+    }) => Promise<string | null>;
     now?: () => number;
   },
 ): Promise<void> {
@@ -1908,6 +1953,12 @@ async function serveRedriveRequest(
     refuse(400, "projectId required");
     return;
   }
+  if (!/^\d+$/.test(projectId)) {
+    // The id is the session-name segment (`agency-<id>-<iid>-<role>`), so a
+    // project path would name a session no run ever had.
+    refuse(400, "projectId must be the numeric project id");
+    return;
+  }
   if (!Number.isInteger(mrIid) || mrIid <= 0) {
     refuse(400, "mrIid must be a positive integer");
     return;
@@ -1928,7 +1979,7 @@ async function serveRedriveRequest(
     return;
   }
 
-  let mr: { id: number; labels: string[]; state: string } | null;
+  let mr: Awaited<ReturnType<typeof opts.readMr>>;
   try {
     mr = await opts.readMr({ projectId, mrIid, token: apiToken });
   } catch (error) {
@@ -1972,7 +2023,9 @@ async function serveRedriveRequest(
     );
     return;
   }
-  if (session && LIVE_SESSION_STATES.has(String(session.status))) {
+  // The runtime's own live-turn rule, not a second copy of it: a status added or
+  // renamed there must not silently disarm this guard.
+  if (session && isWorkingStatus(String(session.status))) {
     log(
       `skipped project=${projectId} mr=!${mrIid} role=${role} ` +
         `state=${session.status} session=${sessionName}`,
@@ -2009,6 +2062,18 @@ async function serveRedriveRequest(
     0,
     Math.floor((nowMs - Date.parse(clockAt)) / 3_600_000),
   );
+  // A label-driven wake gets the project path from the webhook; this one has to
+  // read it, because the session context and the memory project both key on it
+  // and `Project: (unknown)` is what a recreated session would otherwise record.
+  let projectPath: string | null = null;
+  try {
+    projectPath = await opts.readProjectPath({ projectId, token: apiToken });
+  } catch (error) {
+    log(
+      `project path unreadable project=${projectId} ` +
+        `(${errorMessage(error).slice(0, 120)})`,
+    );
+  }
 
   const work: AgentWork = {
     projectId,
@@ -2018,11 +2083,17 @@ async function serveRedriveRequest(
     mode: "agent",
     reason: "nightly_redrive",
     redrive: { statusLabel, clockAt },
+    ...(projectPath ? { projectPath } : {}),
+    ...(mr.title ? { mrTitle: mr.title } : {}),
+    ...(mr.webUrl ? { mrUrl: mr.webUrl } : {}),
     message: redriveWakeMessage({
       mrIid,
       role,
       statusLabel,
       clockAt,
+      ...(projectPath ? { projectPath } : {}),
+      ...(mr.title ? { mrTitle: mr.title } : {}),
+      ...(mr.webUrl ? { mrUrl: mr.webUrl } : {}),
       ...(waited !== undefined && Number.isFinite(waited)
         ? { waitedHours: waited }
         : {}),

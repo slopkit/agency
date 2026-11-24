@@ -480,13 +480,17 @@ export async function main({
   reportRedrivePlan(plan, (line) => log(line));
   const endpoint = redriveEndpoint(env.KIT_WEBHOOK_URL);
   const relayToken = (env.KIT_WEBHOOK_TOKEN || "").trim();
-  // The project the relay reads: the pipeline's own id when it has one, the
-  // `--project` path otherwise. A path is what GitLab accepts for the same read.
-  const relayProject = (env.CI_PROJECT_ID || "").trim() || project;
+  // The numeric id, never `--project`: the relay names the session
+  // `agency-<projectId>-<iid>-<role>`, so a path here would wake a session no run
+  // ever had. A pipeline always has `CI_PROJECT_ID`; a hand run without it says
+  // it cannot act instead of guessing.
+  const relayProject = (env.CI_PROJECT_ID || "").trim();
   const cannotAct = endpoint === null
     ? "relay URL unset or carries no hook path (KIT_WEBHOOK_URL)"
     : !relayToken
     ? "KIT_WEBHOOK_TOKEN unset"
+    : !/^\d+$/.test(relayProject)
+    ? "CI_PROJECT_ID unset or not the numeric project id"
     : "";
   const results: RedriveResult[] = [];
   // Only a night that had something to drive can say it could not: on a night

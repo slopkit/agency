@@ -148,10 +148,15 @@ with a reason, `escalated`). The rules the ledger drives:
 - attempts whose keys tonight's findings no longer hold are pruned, which can cost a key one further
   drive later and never an escalation.
 
-With `KIT_WEBHOOK_URL` or `KIT_WEBHOOK_TOKEN` unset — or a URL with no `/hooks/` path — the report
-still reads and files its ledger, exits 0, and says `redrive: cannot act (…)` in the trace and in
-the issue. The trace ends its night with
-`redrive: driven=… skipped=… escalated=… deferred=… refused=… already=…`.
+With `KIT_WEBHOOK_URL`, `KIT_WEBHOOK_TOKEN` or a numeric `CI_PROJECT_ID` missing — or a URL with no
+`/hooks/` path — the report still reads and files its ledger and exits 0. On a night that had a
+finding to drive it says `redrive: cannot act (…)` in the trace and in the issue; on a night whose
+findings all wait on a person there is nothing an unconfigured relay is stopping, so it says
+nothing. `CI_PROJECT_ID` has to be the numeric id because the relay names the session
+`agency-<projectId>-<iid>-<role>`; a `--project` path would name one no run ever had.
+
+The trace prints `redrive: driven=… skipped=… escalated=… deferred=… refused=… already=…` once, just
+before the `issue: …` line — not as the last line, because filing the ledger comes after it.
 
 The lane answer has its own marker and its own heading in the issue
 (`<!-- lanes:229:status::ready-for-review:reviewer:18 -->` above `Waiting on a role that never
