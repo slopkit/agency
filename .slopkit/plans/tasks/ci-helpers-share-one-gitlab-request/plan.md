@@ -5,6 +5,7 @@ kind: task
 spec: janitor-one-gitlab-request-shape
 source_mr_iid: 253
 split_from_mr_iid: 253
+mr_iid: 254
 ---
 # Every CI helper asks one GitLab request shape
 
