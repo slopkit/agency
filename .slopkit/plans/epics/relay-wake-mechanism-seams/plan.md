@@ -195,8 +195,10 @@ waits.
   parses back to the project, MR (or `push`) and role it was built from.
 - `docs/checks.md` names the module that owns the MR prompt lines and the mention
   create-or-prompt flow; no row points at the dispatcher for a rule that moved.
-- Every name a caller imports today resolves from the address it imports today, except
-  `roleSessionEnv`; no moved helper is re-exported without a caller; no new module imports the
+- Every name the two production importers import today still resolves after the epic, with the one
+  exception the spec names: `roleSessionEnv` is gone. The stream reader is the only production name
+  whose address may change, updated in the task that moves it; the relay's test call sites move with
+  their module. No moved helper is re-exported without a caller, and no new module imports the
   dispatcher.
 - No new label, route, prompt sentence, marker cast, retry timing or configuration key exists after
   the epic. A reviewer reading the whole diff finds moves and one deletion.
@@ -209,7 +211,7 @@ waits.
 - No assertion moves weakened. Compare the set of assertion lines on `main` with the set on the
   branch, across every relay test file:
   `diff <(git ls-tree -r --name-only main relay | grep '\.test\.ts$' | xargs -I{} git show main:{} | grep -o 'expect(.*' | sort) <(cat relay/*.test.ts | grep -o 'expect(.*' | sort)`
-  prints only the expected fixture helper differences, and the MR body says what each is.
+  is empty, or the task body names each changed assertion as a declared behaviour delta.
 - Log lines are constants. Every added log template in the diff exists verbatim on `main`:
   `diff <(git diff main -- relay | grep '^-' | grep -E 'relayLog|console\.error' | sed 's/^-//' | sort) <(git diff main -- relay | grep '^+' | grep -E 'relayLog|console\.error' | sed 's/^+//' | sort)`
   is empty at every task.
