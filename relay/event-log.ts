@@ -113,7 +113,7 @@ export function createEventLog(pool: Pool): RelayEventLog {
 }
 
 /**
- * A dedicated pool, not `dispatch.ts`'s private `relayPool`.
+ * A dedicated pool, not `wake-silence.ts`'s `relayPool`.
  *
  * The transcript detector holds that pool for its own reads; handing a
  * fire-and-forget writer on every webhook the same two connections would let a
