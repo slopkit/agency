@@ -1,3 +1,5 @@
+import type { RedrivePreflight } from "../agent-ci/preflight.ts";
+
 export type JobMode = "agent" | "split" | "epic-split" | "wipe";
 
 export type AgentWork = {
@@ -17,6 +19,14 @@ export type AgentWork = {
    * unlocks a role that already posted on this MR.
    */
   requestedByOperator?: boolean;
+  /**
+   * The nightly re-drive asked for this run, for this waiting period.
+   *
+   * A separate field rather than `requestedByOperator`: the two unlock the same
+   * preflight latch, but the prompt must not tell a role that a person woke it,
+   * and the dispatch log must name which explicit request unlocked the run.
+   */
+  redrive?: RedrivePreflight;
   mode?: JobMode;
   defaultBranch?: string;
   // Steward mention context (role === "steward")

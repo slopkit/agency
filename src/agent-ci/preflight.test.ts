@@ -503,6 +503,71 @@ describe("decidePreflight", () => {
     }
   });
 
+  it("unlocks the latch for the nightly re-drive without claiming a person woke it", () => {
+    const prior = {
+      id: 71,
+      body: "Implementation done.",
+      createdAt: "2026-01-02T10:00:00Z",
+      author: "kit-developer",
+    };
+    const input = {
+      role: "developer",
+      mr: {
+        title: "A stall the nightly names",
+        labels: ["kit::task", "status::ready"],
+        description: "",
+      },
+      notes: [prior],
+      commits: [],
+      baseMessage: "Nightly re-drive of MR !244 for the developer.",
+      labelEvents: [],
+    };
+
+    expect(decidePreflight(input).skip).toBe(true);
+
+    const decision = decidePreflight({
+      ...input,
+      redrive: { statusLabel: "status::ready", clockAt: "2026-11-21T02:13:32Z" },
+    });
+    expect(decision.skip).toBe(false);
+    if (!decision.skip) {
+      expect(decision.priorSuccessAt).toBe("2026-01-02T10:00:00Z");
+      expect(decision.message).toContain(
+        "The nightly re-drive asked for this run: `status::ready` has been set since 2026-11-21T02:13:32Z",
+      );
+      // Neither false claim: no person commented, and the operator never spoke.
+      expect(decision.message).not.toContain(
+        "A human changed status/kit labels or commented since then",
+      );
+      expect(decision.message).not.toContain("The operator asked for this run");
+    }
+  });
+
+  it("says the label is set when the re-drive could not read the clock", () => {
+    const decision = decidePreflight({
+      role: "developer",
+      mr: {
+        title: "A stall the nightly names",
+        labels: ["kit::task", "status::ready"],
+        description: "",
+      },
+      notes: [{
+        id: 72,
+        body: "Implementation done.",
+        createdAt: "2026-01-02T10:00:00Z",
+        author: "kit-developer",
+      }],
+      commits: [],
+      baseMessage: "Nightly re-drive",
+      labelEvents: [],
+      redrive: { statusLabel: "status::ready", clockAt: null },
+    });
+    expect(decision.skip).toBe(false);
+    if (!decision.skip) {
+      expect(decision.message).toContain("`status::ready` is set");
+    }
+  });
+
   it("says first run when the operator requests a role that never posted", () => {
     const decision = decidePreflight({
       role: "developer",
@@ -595,6 +660,83 @@ describe("gatherPreflightFromGitLab", () => {
       expect(paths.some((p) => p.includes("/jobs"))).toBe(false);
       expect(paths.some((p) => p.includes("/trace"))).toBe(false);
       expect(paths).toHaveLength(4);
+    } finally {
+      globalThis.fetch = prev;
+    }
+  });
+
+  it("carries the nightly re-drive into the decision and unlocks the latch", async () => {
+    const prev = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/resource_label_events")) {
+        return new Response(
+          JSON.stringify([{
+            action: "add",
+            label: { name: "status::ready" },
+            created_at: "2026-11-21T02:13:32.000Z",
+            user: { username: "kit-planner" },
+          }]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/discussions")) {
+        return new Response(
+          JSON.stringify([{
+            id: "d1",
+            notes: [{
+              id: 61,
+              system: false,
+              body: "Implementation done.",
+              created_at: "2026-11-21T03:00:00.000Z",
+              author: { username: "kit-developer" },
+            }],
+          }]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/commits")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/merge_requests/3")) {
+        return new Response(
+          JSON.stringify({
+            title: "A stall the nightly names",
+            labels: ["kit::task", "status::ready"],
+            description: "",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("unexpected", { status: 500 });
+    }) as typeof fetch;
+    try {
+      const env = {
+        apiUrl: "https://gitlab.example/api/v4",
+        token: "tok",
+        projectId: "42",
+        mrIid: 3,
+      };
+      const plain = await gatherPreflightFromGitLab({
+        env,
+        role: "developer",
+        baseMessage: "nightly",
+      });
+      expect(plain.skip).toBe(true);
+
+      const decision = await gatherPreflightFromGitLab({
+        env,
+        role: "developer",
+        baseMessage: "nightly",
+        redrive: {
+          statusLabel: "status::ready",
+          clockAt: "2026-11-21T02:13:32.000Z",
+        },
+      });
+      expect(decision.skip).toBe(false);
+      if (!decision.skip) {
+        expect(decision.message).toContain("The nightly re-drive asked for this run");
+      }
     } finally {
       globalThis.fetch = prev;
     }

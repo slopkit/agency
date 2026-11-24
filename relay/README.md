@@ -305,10 +305,36 @@ The relay serves a signed-in console at `/` and keeps the machine routes public.
 | `GET /debug` | The old dashboard, now signed in like the console: Rig session links, recent events, teed `relay:` logs (in-memory), and the operator start panel |
 | `GET /health` | Probe (`ok` / `ok <commit>`) — Push health checks, public |
 | `POST /hooks/gitlab` | GitLab webhook, public |
+| `POST /api/redrive` | The nightly report asking for one more wake (below) |
+| `GET /api/events` | Recent events for CI, `x-gitlab-token` = `KIT_WEBHOOK_TOKEN` |
 | `GET /api/operator/projects` | `{ projects: [{ id, path, name }] }`, 60s cache |
 | `GET /api/operator/mrs?projectId=` | `{ mrs: [{ iid, title, url, author, branch, labels }] }`, 25s cache per project |
 | `GET /api/operator/env` | `{ names: [{ name, present }] }` — nine names, never a value |
 | `POST /api/operator/start` | Start or continue an operator session (below) |
+
+**The re-drive route.** `POST /api/redrive` is the one route a CI job has that can create a session.
+It is gated exactly like `GET /api/events` — `x-gitlab-token` must equal `KIT_WEBHOOK_TOKEN`, and an
+unset token refuses — because the holder of that token could already forge a webhook payload that
+dispatches a role. Its body is `{ projectId, mrIid, role }` and nothing else: the relay composes the
+prompt from what it reads, so a body carrying prompt or status text is refused rather than merged
+into the wake.
+
+What it adds is the ability to bypass the preflight's own-note latch, so its own re-checks are the
+brake. Before dispatching it re-reads the merge request and refuses when it is not open, when a
+person holds it (`human::question` or `status::blocked`), or when the labels no longer name the
+requested role; it answers `skipped` when a session for that role and merge request is a live turn. The wake is an
+ordinary dispatch (`reason=nightly_redrive`) with the waiting period in the prompt and the latch
+unlocked; it writes no label, merges nothing, undrafts nothing, and its markers land on the merge
+request because no comment carried it.
+
+Those refusals and the skip are answered before anything is created. The dispatch itself is answered
+*before* it finishes — the relay is Cloudflare-proxied and an origin slower than about 100 s gets a
+524, which a cold session create can outlive. So `{ outcome: "sent" }` means the relay took the wake;
+a dispatch that fails afterwards leaves its failure note on the merge request rather than changing
+the answer.
+
+The nightly `stalled-merges` job in `slopkit/agency` is its only caller. See
+[`../docs/maintenance-checks.md`](../docs/maintenance-checks.md#the-nightly-re-drive).
 
 The console needs `KIT_CONSOLE_OAUTH_CLIENT_ID`, `KIT_CONSOLE_OAUTH_CLIENT_SECRET`,
 `KIT_CONSOLE_SECRET`, and `RELAY_PUBLIC_ORIGIN` (see [Secrets](#secrets-push--k8s-secret)). Without
