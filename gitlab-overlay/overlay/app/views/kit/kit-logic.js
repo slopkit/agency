@@ -12,6 +12,9 @@
     changesRequested: "status::changes-requested",
     approved: "status::approved",
     testing: "status::testing",
+    testingDone: "status::testing-done",
+    documenting: "status::documenting",
+    documented: "status::documented",
     deployApproved: "status::deploy-approved",
     blocked: "status::blocked",
   };

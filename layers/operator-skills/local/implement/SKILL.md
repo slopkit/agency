@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement a ready task on its plan MR/branch and carry it through review and merge. Use when status is ready, changes-requested, or deploy-approved.
+description: Implement a ready task on its plan MR/branch and carry it through review, testing, the documentation step, and merge. Use when status is ready, changes-requested, or deploy-approved.
 ---
 
 # Implement
@@ -57,6 +57,10 @@ fits one MR should not be forced through it.
 ## Merge step
 
 At `status::deploy-approved`, this is the **merge step**, not more feature work.
+The tester hands the MR to the documenter at `status::testing-done`, the
+documenter works on this branch, and the reviewer approves the documentation
+before this status arrives — so the diff you merge may contain a documentation
+commit that is not yours.
 Call `mr_merge`, which requires a green latest pipeline (or none). No human
 approval is involved.
 

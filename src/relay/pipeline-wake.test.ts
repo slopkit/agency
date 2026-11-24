@@ -4,9 +4,12 @@ import { MAX_CONSECUTIVE_CI_FAILURES } from "../gitlab/mr-history.ts";
 import {
   ciWakeMessage,
   decidePipelineWake,
+  greenOwner,
+  mergeOwner,
   leadingFailures,
   pipelineMrIid,
   pipelineStatus,
+  WAITING_STATUSES,
 } from "./pipeline-wake.ts";
 
 function event(ref: string, status = "success") {
@@ -89,20 +92,59 @@ describe("decidePipelineWake", () => {
     }).wake).toBe(false);
   });
 
-  it("wakes the developer on any failure of a live code MR", () => {
-    for (const status of [
-      STATUS.inProgress,
-      STATUS.readyForReview,
-      STATUS.changesRequested,
-      STATUS.approved,
-      STATUS.testing,
-      STATUS.deployApproved,
-    ]) {
+  it("wakes the developer on a failure in every state work waits in", () => {
+    for (const status of WAITING_STATUSES) {
       expect(decidePipelineWake({
         ...base,
         pipelineStatus: "failed",
         labels: [KIT.task, status],
-      })).toEqual({ wake: true, role: "developer", reason: "ci_failed" });
+      }), status).toEqual({ wake: true, role: "developer", reason: "ci_failed" });
+    }
+  });
+
+  it("wakes the developer on !244: a failure while the MR still says ready", () => {
+    // The reference case: the developer's whole implementation happens at
+    // `status::ready`, so a red pipeline on that state must reach it.
+    expect(decidePipelineWake({
+      ...base,
+      pipelineStatus: "failed",
+      labels: [KIT.task, STATUS.ready],
+    })).toEqual({ wake: true, role: "developer", reason: "ci_failed" });
+  });
+
+  it("wakes nobody on a failure at draft or blocked", () => {
+    for (const status of [STATUS.draft, STATUS.blocked]) {
+      expect(decidePipelineWake({
+        ...base,
+        pipelineStatus: "failed",
+        labels: [KIT.task, status],
+      }), status).toEqual({ wake: false, reason: "no_implementing_status" });
+    }
+  });
+
+  it("wakes the kind's owner on a failure", () => {
+    for (const status of WAITING_STATUSES) {
+      expect(decidePipelineWake({
+        ...base,
+        pipelineStatus: "failed",
+        labels: [KIT.refactor, status],
+      }), status).toEqual({ wake: true, role: "janitor", reason: "ci_failed" });
+      expect(decidePipelineWake({
+        ...base,
+        pipelineStatus: "failed",
+        labels: [KIT.protector, KIT.spec, status],
+      }), status).toEqual({ wake: true, role: "guardian", reason: "ci_failed" });
+      for (const kind of [KIT.task, KIT.epic, KIT.spec]) {
+        expect(decidePipelineWake({
+          ...base,
+          pipelineStatus: "failed",
+          labels: [kind, status],
+        }), `${kind} ${status}`).toEqual({
+          wake: true,
+          role: "developer",
+          reason: "ci_failed",
+        });
+      }
     }
   });
 
@@ -114,7 +156,7 @@ describe("decidePipelineWake", () => {
     }).wake).toBe(false);
     expect(decidePipelineWake({
       ...base,
-      pipelineStatus: "success",
+      pipelineStatus: "failed",
       mrState: "closed",
     }).wake).toBe(false);
   });
@@ -125,11 +167,15 @@ describe("decidePipelineWake", () => {
         ...base,
         pipelineStatus: "failed",
         labels: [KIT.docs, status],
-      })).toEqual({ wake: true, role: "documenter", reason: "ci_failed" });
+      }), status).toEqual({
+        wake: true,
+        role: "documenter",
+        reason: "ci_failed",
+      });
     }
   });
 
-  it("leaves a docs MR nobody may merge yet alone", () => {
+  it("leaves a docs MR nobody may merge yet alone on a failure", () => {
     for (const labels of [
       [KIT.docs, STATUS.readyForReview],
       [KIT.docs, STATUS.changesRequested],
@@ -139,29 +185,15 @@ describe("decidePipelineWake", () => {
       // A preview docs MR waits for deploy approval, exactly as on green.
       [KIT.docs, KIT.preview, STATUS.approved],
     ]) {
-      const decision = decidePipelineWake({
+      expect(decidePipelineWake({
         ...base,
         pipelineStatus: "failed",
         labels,
+      }), labels.join(",")).toEqual({
+        wake: false,
+        reason: "docs_not_merge_ready",
       });
-      expect(decision.wake).toBe(false);
     }
-  });
-
-  it("gives a docs MR the same failure cap as a code MR", () => {
-    const atCap = {
-      ...base,
-      pipelineStatus: "failed",
-      labels: [KIT.docs, STATUS.approved],
-      consecutiveFailures: MAX_CONSECUTIVE_CI_FAILURES,
-    };
-    expect(decidePipelineWake(atCap)).toEqual({
-      wake: true,
-      role: "documenter",
-      reason: "ci_failed_cap",
-    });
-    expect(decidePipelineWake({ ...atCap, capAlreadyNotified: true }).wake)
-      .toBe(false);
   });
 
   it("delivers the cap wake once, then stops", () => {
@@ -180,11 +212,93 @@ describe("decidePipelineWake", () => {
       .toBe(false);
   });
 
+  it("gives a docs MR the same one-shot cap as a work MR", () => {
+    const atCap = {
+      ...base,
+      pipelineStatus: "failed",
+      labels: [KIT.docs, STATUS.approved],
+      consecutiveFailures: MAX_CONSECUTIVE_CI_FAILURES,
+    };
+    expect(decidePipelineWake(atCap)).toEqual({
+      wake: true,
+      role: "documenter",
+      reason: "ci_failed_cap",
+    });
+    expect(decidePipelineWake({ ...atCap, capAlreadyNotified: true }).wake)
+      .toBe(false);
+  });
+
+  it("caps to the same owner the ordinary failures woke", () => {
+    for (const [kind, role] of [
+      [KIT.task, "developer"],
+      [KIT.refactor, "janitor"],
+      [KIT.protector, "guardian"],
+    ] as const) {
+      expect(decidePipelineWake({
+        ...base,
+        pipelineStatus: "failed",
+        labels: [kind, STATUS.ready],
+        consecutiveFailures: MAX_CONSECUTIVE_CI_FAILURES,
+      })).toEqual({ wake: true, role, reason: "ci_failed_cap" });
+    }
+  });
+
   it("ignores running and canceled pipelines", () => {
     expect(decidePipelineWake({ ...base, pipelineStatus: "running" }).wake)
       .toBe(false);
     expect(decidePipelineWake({ ...base, pipelineStatus: "canceled" }).wake)
       .toBe(false);
+  });
+});
+
+describe("greenOwner", () => {
+  it("answers the role that owns green per kind", () => {
+    expect(greenOwner([KIT.task, STATUS.ready])).toBe("developer");
+    expect(greenOwner([KIT.epic, STATUS.ready])).toBe("developer");
+    expect(greenOwner([KIT.spec, STATUS.ready])).toBe("developer");
+    expect(greenOwner([KIT.refactor, STATUS.ready])).toBe("janitor");
+    expect(greenOwner([KIT.protector, KIT.spec, STATUS.ready])).toBe("guardian");
+  });
+
+  it("gives docs MRs no owner in this lane", () => {
+    // The documenter's green wake is the deploy-approved branch, not this one.
+    expect(greenOwner([KIT.docs, STATUS.approved])).toBeNull();
+  });
+
+  it("counts every waiting state and no other", () => {
+    expect([...WAITING_STATUSES].sort()).toEqual(
+      [
+        STATUS.ready,
+        STATUS.inProgress,
+        STATUS.readyForReview,
+        STATUS.changesRequested,
+        STATUS.approved,
+        STATUS.testing,
+        // The documentation step: a red pipeline on the branch is still the
+        // developer's to fix, and the branch is neither draft nor blocked.
+        STATUS.testingDone,
+        STATUS.documented,
+        STATUS.deployApproved,
+      ].sort(),
+    );
+  });
+});
+
+describe("mergeOwner", () => {
+  it("answers the merge gate's docs lane", () => {
+    expect(mergeOwner([KIT.docs, STATUS.approved])).toBe("documenter");
+    expect(mergeOwner([KIT.docs, STATUS.deployApproved])).toBe("documenter");
+  });
+
+  it("leaves a preview docs MR to deploy approval", () => {
+    expect(mergeOwner([KIT.docs, KIT.preview, STATUS.approved])).toBeNull();
+    expect(mergeOwner([KIT.docs, STATUS.readyForReview])).toBeNull();
+  });
+
+  it("answers the developer at deploy approval, on any other kind", () => {
+    expect(mergeOwner([KIT.task, STATUS.deployApproved])).toBe("developer");
+    expect(mergeOwner([KIT.refactor, STATUS.deployApproved])).toBe("developer");
+    expect(mergeOwner([KIT.task, STATUS.ready])).toBeNull();
   });
 });
 
@@ -198,25 +312,45 @@ describe("ciWakeMessage", () => {
     expect(message).not.toContain("Fix it");
   });
 
-  it("says the same words for a docs failure and a code failure", () => {
-    const code = ciWakeMessage(
-      { wake: true, role: "developer", reason: "ci_failed" },
-      4,
-    );
-    const docs = ciWakeMessage(
-      { wake: true, role: "documenter", reason: "ci_failed" },
-      4,
-    );
-    expect(docs).toBe(code);
-    expect(docs).toContain("!4");
-    expect(docs).toContain("Fix it, push, and wait");
-    expect(docs).toContain("mr_ask_human");
-  });
-
   it("asks for a merge only on green", () => {
     expect(ciWakeMessage(
       { wake: true, role: "developer", reason: "ci_green" },
       4,
     )).toContain("mr_merge");
+  });
+
+  it("tells a push-capable owner to fix and push", () => {
+    for (const role of ["developer", "janitor"] as const) {
+      const message = ciWakeMessage({ wake: true, role, reason: "ci_failed" }, 4);
+      expect(message).toContain("pipeline failed");
+      expect(message).toContain("push");
+    }
+  });
+
+  it("says the same words for a docs failure as for a code failure", () => {
+    expect(ciWakeMessage(
+      { wake: true, role: "documenter", reason: "ci_failed" },
+      4,
+    )).toBe(ciWakeMessage({ wake: true, role: "developer", reason: "ci_failed" }, 4));
+  });
+
+  it("gives the guardian only actions it has: no push, ask a human", () => {
+    const message = ciWakeMessage(
+      { wake: true, role: "guardian", reason: "ci_failed" },
+      4,
+    );
+    expect(message).toContain("pipeline failed");
+    expect(message).toContain("mr_ask_human");
+    expect(message).not.toContain("push");
+    expect(message).not.toContain("git_push_branch");
+  });
+
+  it("caps the guardian to a human too", () => {
+    const message = ciWakeMessage(
+      { wake: true, role: "guardian", reason: "ci_failed_cap" },
+      4,
+    );
+    expect(message).toContain("mr_ask_human");
+    expect(message).not.toContain("Fix it");
   });
 });

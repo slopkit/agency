@@ -40,6 +40,7 @@ import {
   operatorCreateEnv,
 } from "../src/runtime/operator-env.ts";
 import { stewardCreateEnv } from "../src/runtime/steward-env.ts";
+import { indexerCreateEnv } from "../src/runtime/indexer-env.ts";
 import {
   buildStartPrompt,
   dispatchOperatorStart,
@@ -121,6 +122,7 @@ export type TranscriptReader = {
 const FAILED_STATUSES = new Set(["failed", "stopped", "suspended"]);
 
 import {
+  agencyIndexerMentionSessionName,
   agencyOperatorSessionName,
   agencySessionName,
   agencySessionPrefix,
@@ -209,6 +211,9 @@ function sessionNameFor(work: AgentWork, env: NodeJS.ProcessEnv): string {
   if (work.role === "operator") {
     return agencyOperatorSessionName(mentionConversationKey(work));
   }
+  if (work.role === "indexer") {
+    return agencyIndexerMentionSessionName(mentionConversationKey(work));
+  }
   return agencySessionName(work.projectId, work.mrIid, work.role);
 }
 
@@ -287,6 +292,22 @@ function stewardMentionPrompt(work: AgentWork, prompt: string): string {
 }
 
 /**
+ * The indexer's mention is a correction to a page, and the session is scoped to
+ * the conversation rather than the merge request: the MR is context, the page is
+ * the work. The reply goes through `glab` because the role has no `mr_comment`.
+ */
+function indexerMentionPrompt(work: AgentWork, prompt: string): string {
+  const projectPath = work.projectPath ?? "(unknown)";
+  const context = [
+    "Indexer mention: a human corrected this project's knowledge base.",
+    "Check the claim against this project's code, then fix the page or defend what it says with evidence. Do not change this MR's status and do not merge it.",
+    `Reply on MR !${work.mrIid} (id ${work.mrId}) via \`glab mr note -R ${projectPath} ${work.mrIid}\`.`,
+    ...mentionContextLines(work),
+  ];
+  return `${context.join("\n")}\n\n${prompt}`;
+}
+
+/**
  * The operator session is long-lived and conversation-scoped, so a mention
  * cannot rely on its original `initialData`: the prompt carries this MR's
  * context. The checkout is one chat-stack scratch clone, not this MR's project.
@@ -357,7 +378,6 @@ function mrEvent(work: AgentWork): Record<string, unknown> {
       mrId: work.mrId,
       role: work.role,
       mode: work.mode,
-      commitSha: work.commitSha,
     }),
     projectId: work.projectId,
     mrIid: work.mrIid,
@@ -366,7 +386,6 @@ function mrEvent(work: AgentWork): Record<string, unknown> {
     mode: work.mode ?? "agent",
     ...(work.projectPath ? { projectPath: work.projectPath } : {}),
     ...(namespace ? { namespace } : {}),
-    ...(work.commitSha ? { commitSha: work.commitSha } : {}),
   };
 }
 
@@ -500,7 +519,6 @@ export function resetFailureNotes(): void {
 function wakeDiscriminator(work: AgentWork, dispatchedAt?: string): string {
   if (work.noteId != null) return `note-${work.noteId}`;
   if (dispatchedAt) return `at-${dispatchedAt}`;
-  if (work.commitSha) return `sha-${work.commitSha}`;
   return "wake";
 }
 
@@ -547,7 +565,6 @@ export function wakeConversationId(work: AgentWork): string {
     mrId: work.mrId,
     role: work.role,
     mode: work.mode,
-    commitSha: work.commitSha,
   });
 }
 
@@ -1076,6 +1093,73 @@ async function createOperatorSession(
   );
 }
 
+/**
+ * Create the indexer's conversation for a mention.
+ *
+ * The workdir is the mentioned project at its default branch, because the claim
+ * being corrected is about that project's current tree. A source-branch clone
+ * would let the session "verify" a claim against the change rather than against
+ * the code the page describes.
+ */
+async function createIndexerSession(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+): Promise<RuntimeSession> {
+  const name = sessionNameFor(work, process.env);
+  const host = deps.imageHost ?? "repo.slopkit.dev";
+  const agent = agencyImageRef(work.role, host);
+  relayLog(
+    `create begin name=${name} agent=${agent} mode=mention ` +
+      `reason=${work.reason} ${promptMeta(prompt)}`,
+  );
+  const resolved = deps.resolveClone
+    ? await deps.resolveClone(work)
+    : await resolveCloneFromEnv(work);
+  const branch = work.defaultBranch ?? "main";
+  const clone = { cloneUrl: resolved.cloneUrl, branch };
+  relayLog(
+    `create clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch} ` +
+      `(indexer)`,
+  );
+  const today = new Date(deps.now?.() ?? Date.now()).toISOString().slice(0, 10);
+  const context = {
+    conversationId: mentionConversationKey(work),
+    projectId: work.projectId,
+    ...(work.projectPath ? { projectPath: work.projectPath } : {}),
+    role: "indexer",
+    date: today,
+    mode: "mention",
+    ...wakeMarker(work),
+    mentionProjectId: work.projectId,
+    ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
+    mrIid: work.mrIid,
+    mrId: work.mrId,
+    noteId: work.noteId,
+    noteBody: work.noteBody,
+    author: work.author,
+    mrTitle: work.mrTitle,
+    mrUrl: work.mrUrl,
+  };
+  const createEnv = indexerCreateEnv(process.env);
+  return await createOrJoinSession(
+    work,
+    prompt,
+    deps,
+    name,
+    () =>
+      deps.client.create({
+        name,
+        agent,
+        backend: "nix",
+        work: { prompt, context },
+        workdir: { kind: "clone", url: clone.cloneUrl, ref: clone.branch },
+        ...(createEnv ? { env: createEnv } : {}),
+      }),
+    " (indexer)",
+  );
+}
+
 /** What a conversation-scoped role adds to the shared create-or-prompt flow. */
 type ConversationRoleSpec = {
   /** Create this role's session: name, agent, workdir, and create-time env. */
@@ -1100,6 +1184,12 @@ const OPERATOR_CONVERSATION: ConversationRoleSpec = {
   createSession: createOperatorSession,
   mentionPrompt: operatorMentionPrompt,
   logSuffix: " (operator)",
+};
+
+const INDEXER_CONVERSATION: ConversationRoleSpec = {
+  createSession: createIndexerSession,
+  mentionPrompt: indexerMentionPrompt,
+  logSuffix: " (indexer)",
 };
 
 /**
@@ -1584,7 +1674,7 @@ const INDEXED_ACTIONS: ReadonlySet<DispatchAction> = new Set([
  * and a delivered wake reports as delivered whatever the description write
  * does. Only MR-named sessions are indexed: `parseAgencySessionName` is the one
  * definition of that shape, and it rejects the conversation- and day-scoped
- * names (operator, steward, push documenter) the index deliberately leaves out.
+ * names (operator, steward) the index deliberately leaves out.
  */
 async function recordSessionIndex(
   work: AgentWork,
@@ -1636,7 +1726,6 @@ async function dispatchWork(
       deps.client,
       work.projectId,
       work.mrIid,
-      work.keepRole ? { exceptRole: work.keepRole } : undefined,
     );
     relayLog(
       `dispatch done action=wipe project=${work.projectId} mr=!${work.mrIid} deleted=${n}`,
@@ -1734,6 +1823,16 @@ async function dispatchWork(
         baseEvent,
       );
     }
+    if (work.role === "indexer") {
+      return await dispatchConversationSession(
+        work,
+        prompt,
+        deps,
+        INDEXER_CONVERSATION,
+        obs,
+        baseEvent,
+      );
+    }
 
     const triggered = await triggerWork(work, prompt, deps);
     relayLog(
@@ -1805,10 +1904,7 @@ export async function resolveCloneFromEnv(
     throw new Error("GITLAB_TOKEN required to resolve MR clone URL");
   }
   const branch =
-    work.mode === "split" || work.mode === "epic-split" ||
-      work.mode === "document"
-      ? "target"
-      : "source";
+    work.mode === "split" || work.mode === "epic-split" ? "target" : "source";
   return resolveJobClone({
     projectId: work.projectId,
     mrIid: work.mrIid,

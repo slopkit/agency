@@ -1,4 +1,4 @@
-export type JobMode = "agent" | "split" | "epic-split" | "wipe" | "document";
+export type JobMode = "agent" | "split" | "epic-split" | "wipe";
 
 export type AgentWork = {
   projectId: string;
@@ -26,14 +26,6 @@ export type AgentWork = {
    */
   pipelineResult?: boolean;
   mode?: JobMode;
-  /**
-   * Wipe only: keep sessions of this role. A merge wakes the documenter first
-   * and then wipes the MR's other sessions, so the fresh documenter session
-   * must survive the wipe that follows it.
-   */
-  keepRole?: string;
-  /** Direct default-branch push (no source MR). */
-  commitSha?: string;
   defaultBranch?: string;
   // Steward mention context (role === "steward")
   noteId?: number;

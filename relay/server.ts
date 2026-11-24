@@ -22,7 +22,7 @@ import {
 } from "../src/agents/identities.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
-import { buildDocumentModeMessage } from "../src/relay/document-message.ts";
+import { stateWakeMessage } from "../src/relay/docs-step-message.ts";
 import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
 import type { DailySessionClient } from "../src/runtime/daily-session.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
@@ -159,15 +159,6 @@ export type RelayDeps = {
   silentWakeWindowMs?: number;
   /** Sleep override for the detector's poll loop (tests). */
   sleep?: DispatchDeps["sleep"];
-  findMergedMrByCommit?: (opts: {
-    projectId: string;
-    sha: string;
-  }) => Promise<{ id: number; iid: number; title: string } | null>;
-  postCommitNote?: (opts: {
-    projectId: string;
-    sha: string;
-    body: string;
-  }) => Promise<void>;
   /**
    * Subscriptions for a project, for the subscription branch. Defaults to the
    * operator's store (one indexed query per event).
@@ -658,7 +649,7 @@ async function defaultEnsureWebhook(
 /**
  * Read the operator's subscriptions for a project. An unreachable store is
  * logged and treated as "no subscriptions": a broken store must not turn a
- * webhook into a 500 (same failure policy as the push/documenter paths).
+ * webhook into a 500 (same failure policy as the push path).
  */
 async function defaultReadSubscriptions(
   opts: { projectId: string },
@@ -780,131 +771,10 @@ async function defaultSyncPushFromRef(
   }
 }
 
-async function defaultFindMergedMrByCommit(
-  opts: { projectId: string; sha: string },
-  env: NodeJS.ProcessEnv,
-): Promise<{ id: number; iid: number; title: string } | null> {
-  const token = gitlabToken(env);
-  if (!token) return null;
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
-  const mr = await gitlab.findMergedMrByCommit(opts.sha);
-  if (!mr) return null;
-  return { id: mr.id, iid: mr.iid, title: mr.title };
-}
-
-async function defaultPostCommitNote(
-  opts: { projectId: string; sha: string; body: string },
-  env: NodeJS.ProcessEnv,
-): Promise<void> {
-  const token = (env.KIT_TOKEN_DOCUMENTER || gitlabToken(env)).trim();
-  if (!token) {
-    console.error(
-      `relay: documenter failure note skipped project=${opts.projectId} sha=${opts.sha.slice(0, 8)} (no token)`,
-    );
-    return;
-  }
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
-  await gitlab.createCommitComment(opts.sha, opts.body);
-}
-
-async function dispatchDocumenterForDirectPush(opts: {
-  env: NodeJS.ProcessEnv;
-  deps: RelayDeps;
-  projectId: string;
-  projectPath?: string;
-  sha: string;
-  defaultBranch: string;
-}): Promise<void> {
-  const findMerged = opts.deps.findMergedMrByCommit ??
-    ((args: { projectId: string; sha: string }) =>
-      defaultFindMergedMrByCommit(args, opts.env));
-  let merged: { id: number; iid: number; title: string } | null;
-  try {
-    merged = await findMerged({ projectId: opts.projectId, sha: opts.sha });
-  } catch (error) {
-    const message = errorMessage(error);
-    console.error(
-      `relay: push merge-lookup failed project=${opts.projectId} sha=${opts.sha.slice(0, 8)}: ${message}`,
-    );
-    return;
-  }
-  if (merged) {
-    console.log(
-      `relay: push skip documenter (merged !${merged.iid}) ` +
-        `project=${opts.projectId} sha=${opts.sha.slice(0, 8)}`,
-    );
-    return;
-  }
-
-  const client = resolveClient(opts.env, opts.deps);
-  if (!client) {
-    console.error(
-      `relay: push documenter skipped project=${opts.projectId} (${MISSING_RUNTIME})`,
-    );
-    return;
-  }
-  const dispatchDeps: DispatchDeps = {
-    client,
-    preflight: opts.deps.preflight ??
-      ((work) => defaultPreflight(work, opts.env)),
-    resolveClone: opts.deps.resolveClone ??
-      ((work) => resolveCloneFromEnv(work, opts.env)),
-    consumeColdStart: opts.deps.consumeColdStart,
-    ...(opts.deps.transcripts
-      ? { transcripts: opts.deps.transcripts }
-      : {}),
-  };
-  console.log(
-    `relay: push → documenter project=${opts.projectId} ` +
-      `sha=${opts.sha.slice(0, 8)} branch=${opts.defaultBranch}`,
-  );
-  try {
-    await dispatchAgentWork(
-      {
-        projectId: opts.projectId,
-        projectPath: opts.projectPath,
-        mrIid: 0,
-        mrId: 0,
-        role: "documenter",
-        mode: "document",
-        message: buildDocumentModeMessage({
-          commitSha: opts.sha,
-          defaultBranch: opts.defaultBranch,
-        }),
-        reason: "direct_push",
-        commitSha: opts.sha,
-        defaultBranch: opts.defaultBranch,
-      },
-      dispatchDeps,
-    );
-  } catch (error) {
-    const message = errorMessage(error);
-    console.error(
-      `relay: documenter dispatch failed project=${opts.projectId} sha=${opts.sha.slice(0, 8)}: ${message}`,
-    );
-    const postNote = opts.deps.postCommitNote ??
-      ((args: { projectId: string; sha: string; body: string }) =>
-        defaultPostCommitNote(args, opts.env));
-    await postNote({
-      projectId: opts.projectId,
-      sha: opts.sha,
-      body: `Documenter run failed: ${message}`,
-    });
-  }
-}
-
 /**
  * Post a relay failure note as the role that could not start, so the MR says
- * who stalled without a pod log. The documenter merge path keeps the same
- * function with its default role.
+ * who stalled without a pod log. The role defaults to the documenter, the
+ * one role whose wakes used to run without an MR to reply on.
  */
 async function defaultPostRelayNote(
   opts: {
@@ -1179,7 +1049,6 @@ function wipeWork(
     mrIid: number;
     mrId: number;
     reason: string;
-    keepRole?: string;
   },
 ): AgentWork {
   return {
@@ -1190,7 +1059,6 @@ function wipeWork(
     mode: "wipe",
     message: "",
     reason: opts.reason,
-    ...(opts.keepRole ? { keepRole: opts.keepRole } : {}),
   };
 }
 
@@ -1549,26 +1417,18 @@ export function createRelayHandler(
           /^refs\/heads\//,
           "",
         );
-        // Ack before the (possibly slow) documenter Rig trigger: the trigger
-        // can outlive GitLab's ~10s webhook timeout, which is recorded as a
-        // delivery failure and can auto-disable the hook.
+        // Ack before the (possibly slow) sync above: a slow handler can outlive
+        // GitLab's ~10s webhook timeout, which is recorded as a delivery
+        // failure and can auto-disable the hook.
         res.writeHead(204).end();
+        // A direct push to the default branch starts nothing. Documentation
+        // happens on a merge request before its merge; a commit that skipped
+        // one is found by the daily sweep, which opens a docs MR with the
+        // evidence in front of a reviewer.
         if (pushedBranch === defaultBranch) {
-          try {
-            await dispatchDocumenterForDirectPush({
-              env,
-              deps,
-              projectId,
-              projectPath: fromHook?.pathWithNamespace,
-              sha: pushSha,
-              defaultBranch,
-            });
-          } catch (error) {
-            const message = errorMessage(error);
-            console.error(
-              `relay: documenter dispatch failed project=${projectId}: ${message}`,
-            );
-          }
+          console.log(
+            `relay: push to ${defaultBranch} project=${projectId} sha=${pushSha.slice(0, 8)} (no dispatch)`,
+          );
         }
         return;
       }
@@ -2271,41 +2131,14 @@ async function handleAgentWebhook(
           `relay: mr merge wipe-only ${KIT.docs} project=${ctx.projectId} mr=!${mrIid}`,
         );
       } else {
-        // Wake the documenter first and wipe around it afterwards. The old
-        // order wiped first and dispatched second, so a lost dispatch left a
-        // merged MR with no session and nobody to retry from.
-        console.log(
-          `relay: mr merge documenter then wipe project=${ctx.projectId} mr=!${mrIid}`,
-        );
-        try {
-          await run({
-            projectId: ctx.projectId,
-            mrIid,
-            mrId,
-            role: "documenter",
-            mode: "document",
-            message: buildDocumentModeMessage({
-              mrIid,
-              title,
-              defaultBranch,
-            }),
-            reason: "mr_merged",
-          });
-          n += 1;
-        } catch (error) {
-          // dispatchAgentWork already left a role-named failure note on the MR
-          // (SPEC Item 4: one note per undeliverable dispatch); only log here.
-          const message = errorMessage(error);
-          console.error(
-            `relay: documenter dispatch failed project=${ctx.projectId} mr=!${mrIid}: ${message}`,
-          );
-        }
+        // Nothing runs after a merge now. The documentation step happened on
+        // the branch, before this merge, so the only work left is clearing the
+        // MR's sessions.
         await run(wipeWork({
           projectId: ctx.projectId,
           mrIid,
           mrId,
           reason: "mr_merged",
-          keepRole: "documenter",
         }));
         n += 1;
       }
@@ -2399,16 +2232,21 @@ async function handleAgentWebhook(
       );
       if (roles.length === 0) return { dispatched: 0 };
       let n = 0;
+      const stateRole = roleFromLabels(labels);
       for (const role of roles) {
+        const tailored = role === stateRole
+          ? stateWakeMessage(role, labels, mrIid)
+          : null;
         await run({
           projectId: ctx.projectId,
           mrIid,
           mrId,
           role,
           mode: "agent",
-          message: answered
-            ? `MR !${mrIid} human::question cleared — a human answered. Read their reply and continue.`
-            : `MR !${mrIid} kit/status labels updated`,
+          message: tailored ??
+            (answered
+              ? `MR !${mrIid} human::question cleared — a human answered. Read their reply and continue.`
+              : `MR !${mrIid} kit/status labels updated`),
           reason: answered ? "human_question_answered" : "label_update",
         });
         n += 1;

@@ -124,8 +124,8 @@ describe("resolveWakeMarkerPlan", () => {
     for (const noteId of [9001, null]) {
       const resolved = resolveWakeMarkerPlan({
         moment: "start",
-        role: "documenter",
-        mode: "document",
+        role: "scaffolder",
+        mode: "split",
         projectId: "42",
         mrIid: 3,
         noteId,

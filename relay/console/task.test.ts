@@ -85,9 +85,9 @@ describe("buildTask", () => {
         note({ id: 3, system: true, body: "changed the description" }),
       ],
       labelEvents: [
-        labelEvent(STATUS.readyForReview, "2026-10-20T10:00:00Z"),
-        labelEvent(STATUS.changesRequested, "2026-10-20T11:00:00Z"),
-        labelEvent(STATUS.readyForReview, "2026-10-21T10:00:00Z"),
+        labelEvent(STATUS.changesRequested, "2026-10-20T10:00:00Z"),
+        labelEvent(STATUS.approved, "2026-10-20T11:00:00Z"),
+        labelEvent(STATUS.changesRequested, "2026-10-21T10:00:00Z"),
       ],
       session: null,
     });

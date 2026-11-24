@@ -3,8 +3,8 @@
  *
  * Origin and expectation are different axes. `AgentWork.mode` says *who* sent
  * the wake (`agent` for a note or label transition, `split` / `epic-split` for
- * the scaffolder's own fan-out, `document` for the documenter) — it is the
- * origin marker the delivered turn carries. Whether the wake expects a reply is
+ * the scaffolder's own fan-out) — it is the origin marker the delivered turn
+ * carries. Whether the wake expects a reply is
  * a separate question: a human note expects one, a wipe does not, and a
  * merge-time dispatch does not reply on the merged MR at all (its consumer MRs
  * are opened by the same run).
@@ -20,7 +20,7 @@ export const WAKE_ORIGIN_KEY = "wakeOrigin";
 export const WAKE_EXPECTS_REPLY_KEY = "wakeExpectsReply";
 
 /** Roles whose mention dispatches are conversation-scoped, not MR-scoped. */
-const CONVERSATION_ROLES = new Set(["steward", "operator"]);
+const CONVERSATION_ROLES = new Set(["steward", "operator", "indexer"]);
 
 /** Whether a role's mention dispatch reaches a conversation-scoped session. */
 export function isConversationRole(role: string): boolean {
@@ -35,10 +35,11 @@ export function wakeOrigin(work: { mode?: string }): string {
 /**
  * Whether `work` should leave an MR note when its reply never arrives.
  *
- * Excluded: the scaffolder's split / epic-split fan-out and the documenter's
- * default-branch run (their consumer is another MR), the wipe (it deletes
- * sessions and never prompts), and the steward / operator mentions (they reply
- * through their own session, and the MR context reaches them by `-R`).
+ * Excluded: the scaffolder's split / epic-split fan-out (its consumer is
+ * another MR), the wipe (it deletes sessions and never prompts), and the
+ * steward / operator mentions (they reply through their own session, and the MR
+ * context reaches them by `-R`). The documenter is no longer excluded: it now
+ * works on the MR in front of it and owes that MR a reply.
  */
 export function wakeExpectsReply(work: {
   role: string;
@@ -48,7 +49,7 @@ export function wakeExpectsReply(work: {
   if (work.mode === "wipe" || work.mode === "split" || work.mode === "epic-split") {
     return false;
   }
-  return work.mode !== "document";
+  return true;
 }
 
 /**

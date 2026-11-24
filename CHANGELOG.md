@@ -6,6 +6,49 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Documentation became a step inside the merge request. After the tester sets
+  `status::testing-done`, the documenter sets `status::documenting`, writes on
+  the MR's own branch, or skips, and sets `status::documented`; the reviewer then
+  judges the documentation in the session that already reviewed the code and
+  sets `status::deploy-approved` or `status::changes-requested`. `deploy-approved`
+  is the reviewer's verdict now, and the tester's preview check moved into
+  `testing-done`. Skip is the default: a run writes only when a page is now false
+  or a user-visible change needs a changelog line, and never restates exports,
+  flags, precedence, call order, or counts the code already carries. Its size is
+  bounded by `max(5, added + removed lines)` of the change, and above 200 lines
+  it asks a human.
+- A merge that skipped the documentation step is caught the next day.
+  `kit:documenter-sweep` reads the merge requests from the last 24 hours and
+  treats one without the permanent `kit::documented` marker, and without
+  `status::documented` in its label history, as a gap. A commit pushed straight
+  to the default branch is the other gap, because it never had an MR to carry
+  the marker. A clean window dispatches no session and posts no note; gaps
+  dispatch one documenter session that opens one `kit::docs` MR holding the
+  gap-fill and the pruning of documentation that no longer matches the code.
+  `kit:ensure-documenter-sweep` creates the daily row and the
+  `KIT_RUN_DOCS_SWEEP` gate.
+- `review-documentation` is the one criterion for documentation: what earns a
+  page, what the source already says, how to judge a changelog entry, and how to
+  judge an architecture page. The documenter writes against it and the reviewer
+  judges by it, so the writer and the reviewer cannot drift into two standards.
+- The indexer (Ada) keeps one knowledge base per project in the memory wiki
+  under `shared/projects/<slug>/`: a code map built from language-server
+  symbols plus a syntax pass for import edges, the decisions behind the code
+  with the options already rejected, the known issues that are still real, a
+  runbook, ownership as a suggestion, a glossary, and the deliberate oddities an
+  agent would otherwise "fix". A deterministic map job stops when the default
+  branch has not moved; the session retires what stopped being true and records
+  the wiki revision that held it. Checks are a closed catalog, not shell,
+  because the page is model-authored and the job executes it.
+- `memory_project_list` reads the project registry, and every role's brief now
+  names its own project's knowledge page.
+- `session_transcript_window` and `session_transcript_output` read a session
+  from a human turn: the prompt, the log that follows, tool inputs truncated to
+  100 characters with a reference into the Postgres stream, and a cursor for the
+  next window. Mounted on the indexer, the steward, and the operator.
+- `npm run eval:indexer` compares an agent with the map against one with `grep`
+  only: 15 questions derived from the source, exact path matching, and a gate of
+  no accuracy loss plus median tokens at 60% or less.
 - A merged `kit::refactor` starts the janitor's next survey from the relay's
   merge webhook, so a fresh refactor is waiting instead of the lane sitting
   empty until the next daily cron. The sweep runs only when neither a
@@ -140,6 +183,16 @@ All notable changes to this project are documented here. The format follows [Kee
   never counts the relay's own words as work by the role it names.
 
 ### Removed
+
+- The post-merge documenter run, its `document` mode, the direct-push documenter
+  slot, and the commit comment it left. Nothing runs after a merge but the wipe.
+- Follow-up `kit::docs` MRs opened from a feature merge, sibling-website
+  inventory, project-wiki pushes, and the per-merge inventory in the memory
+  store. Lessons stay, one short file each.
+- The write-tech pages the documenter no longer writes (`write-tech-landing`,
+  `write-tech-blog-post`, `write-tech-getting-started`, `write-tech-pr-comment`,
+  `write-tech-pr-description-docs`) are off its layer: every mounted skill is
+  context it pays for on each turn.
 
 - The `human::approved` gate is gone, and with it the relay's approval mirror,
   the `mr_revoke_approval` tool, and the console's Approve action and

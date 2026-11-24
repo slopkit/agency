@@ -40,9 +40,11 @@ Optional: deploy `relay/` to forward GitLab webhooks into `kit:sync-webhook`.
 
 ## Agents
 
-Scaffolder → Planner → Developer → Reviewer → Tester → Documenter. Status is a state machine;
-`mr_set_status` applies labels plus draft side effects. A merge needs `status::deploy-approved` and a
-green pipeline — no human approval. Agents merge their own work. The one thing that asks for a person
+Scaffolder → Planner → Developer → Reviewer → Tester → Documenter → Reviewer. Status is a state
+machine; `mr_set_status` applies labels plus draft side effects. The documentation step happens
+inside the MR: after the tester sets `status::testing-done`, the documenter writes on the MR's own
+branch or skips, and the reviewer approves the documentation before `status::deploy-approved`. A merge
+needs `status::deploy-approved` and a green pipeline — no human approval. Agents merge their own work. The one thing that asks for a person
 is a question: `mr_ask_human` applies `human::question` and posts the question, a human reply clears
 the label and wakes the agent, and `mr_merge` refuses while the question is open. A merge also clears
 every `status::*` label — status describes live work, and a merged MR has none — whether it came from
@@ -83,13 +85,24 @@ fresh refactor is waiting instead of the lane sitting empty until the next cron.
 open MR per lane: at most one `kit::refactor` and at most one planned `kit::spec`, and `mr_open_draft`
 refuses a second. A survey that finds nothing writes one wiki note and opens no MR.
 
-Two roles are outside that MR chain and are never resolved from a label: the **steward**
-(`@kit-steward`, daily maintenance review) and the **operator** (`@kit-operator`, a chat session
-across projects). The operator composes OpenCode as its work service rather than Flue, so it has no
+Three roles are outside that MR chain and are never resolved from a label: the **steward**
+(`@kit-steward`, daily maintenance review), the **indexer** (`@kit-indexer`, the per-project
+knowledge base), and the **operator** (`@kit-operator`, a chat session across projects). The operator composes OpenCode as its work service rather than Flue, so it has no
 agent module and no status-machine edges; its tools reach it through the OpenCode adapters scoped by
 its row in `src/tools/acl.ts`. See [The operator session](#the-operator-session) for how it starts,
 [Session control](#session-control-transcripts-and-stop) for the transcripts and stop tools, and
 [Operator dispatch](#operator-dispatch) for starting an agent from the operator.
+
+The indexer keeps one page per project in the memory wiki under `shared/projects/<slug>/`. Its map
+job builds the code map from `textDocument/documentSymbol` answers plus a syntax pass for import
+edges, caps the global page at 600 lines, and writes one page per module; the session writes the
+knowledge pages (`index.md`, `decisions.md`, `known-issues.md`, `runbook.md`, `ownership.md`,
+`glossary.md`, `invariants.md`, `history.md`) and never touches `notes.md`, the map, or `meta.md`.
+Checks are a closed catalog (`path-exists`, `path-gone`, `grep`, `script`, `pipeline-green`) because
+the page is model-authored and the job executes what it names. `memory_project_list` reads the
+registry; every role's brief names its own project's page. The map is measured by
+`npm run eval:indexer`, which compares an agent with the map against one with `grep` only and passes
+only when accuracy holds and median tokens fall to 60% or less.
 
 The daily `stalled-merges` job asks two questions and files their answers in one issue labelled
 `kit::stalled-merges` per project: which approved work merge requests have no merge step left, and
@@ -102,8 +115,9 @@ See `docs/maintenance-checks.md`.
 
 Plans and merge-request descriptions follow one contract from `slopkit/skills`: `write-tech-spec`,
 `write-tech-epic-plan`, `write-tech-task-plan`, and `write-tech-pr-description`. `layers/writing`
-mounts them on the roles that write artifacts; `layers/persona-documenter` mounts the technical
-writing set. Each layer carries the same pin in its own `skills.nix`, because `rig publish`
+mounts them on the roles that write artifacts; `layers/persona-documenter` mounts the pages the
+documenter writes, and `src/skills/review-documentation` is the shared criterion the documenter writes
+against and the reviewer judges by. Each layer carries the same pin in its own `skills.nix`, because `rig publish`
 archives a layer as a self-contained flake; a test fails if the two copies drift. A plan names
 behaviour, risks, dependencies, acceptance criteria, and proof — never what changes in each file. A
 description carries a planning block (outcome, plan link, problem, what changes, acceptance) and an

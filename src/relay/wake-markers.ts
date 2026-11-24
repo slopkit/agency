@@ -88,7 +88,7 @@ export type WakeMarkerPlan = {
  *
  * `expectsReply` defaults to the existing predicate (`wakeExpectsReply`), so the
  * marker decision reuses the one list that already excludes the split fan-out,
- * the documenter's push run, the wipe and the conversation roles. Every caller
+ * the fan-out wakes, the wipe and the conversation roles. Every caller
  * passes the wake's own note id — never a setting.
  */
 export function resolveWakeMarkerPlan(input: {
