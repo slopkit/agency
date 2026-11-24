@@ -24,13 +24,13 @@
  * operator's group-Owner row is included here without repeating that mapping).
  */
 import { AGENT_IDENTITIES, type AgentIdentity } from "../src/agents/identities.ts";
-import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { gitlabFetch, gitlabPages } from "../src/gitlab/http.ts";
 import { accessForRole } from "./ensure-agent-identities.ts";
 
-// Reading members needs Reporter, nothing more: name the narrow variable first
-// so an inherited wider token in the environment cannot silently be used.
-const TOKEN = process.env.GITLAB_TOKEN ||
-  process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
+// Reading members needs Reporter, nothing more, and `gitlabToken` names the
+// narrow variable first — so an inherited wider token cannot silently be used.
+// It is read per request, not at import, so a test can vary the credential.
 const GROUP = process.env.KIT_IDENTITIES_GROUP || "slopkit";
 const dryRun = process.argv.includes("--dry-run");
 
@@ -73,8 +73,12 @@ export function diffAccess(
   return rows;
 }
 
-function headers(): Record<string, string> {
-  return { "PRIVATE-TOKEN": TOKEN, Accept: "application/json" };
+function call() {
+  return {
+    apiUrl: gitlabApiUrl(process.env, "pipeline"),
+    token: gitlabToken(process.env),
+    fetchFn: apiFetch,
+  };
 }
 
 /** Test seam: one fetch for every API call, so a test can stub the instance. */
@@ -84,17 +88,18 @@ export function setApiFetch(fn: typeof fetch): void {
 }
 
 /**
- * One GET against the pipeline's instance. The endpoint is read here, not at
- * import: this runs as a CI job, so `CI_API_V4_URL` names the instance that
- * dispatched it and `GITLAB_HOST` is only the fallback.
+ * One GET against the pipeline's instance.
+ *
+ * The status comes back rather than throwing, because "not a member" is a 404
+ * this check reports as drift; only the callers that cannot tell a 404 from a
+ * refusal throw. The endpoint and credential are read per call: this runs as a
+ * CI job, so `CI_API_V4_URL` names the instance that dispatched it and
+ * `GITLAB_HOST` is only the fallback.
  */
 export async function apiGet(
   path: string,
 ): Promise<{ status: number; json: unknown }> {
-  const res = await apiFetch(`${gitlabApiUrl(process.env, "pipeline")}${path}`, {
-    method: "GET",
-    headers: headers(),
-  });
+  const res = await gitlabFetch({ ...call(), path });
   const text = await res.text();
   let json: unknown = null;
   if (text) {
@@ -121,19 +126,13 @@ async function userIdFor(username: string): Promise<number | null> {
 type Member = { id: number; access_level: number };
 
 async function groupMembers(): Promise<Map<number, number>> {
-  const out = new Map<number, number>();
-  for (let page = 1; ; page++) {
-    const { status, json } = await apiGet(
-      `/groups/${encodeURIComponent(GROUP)}/members/all?per_page=100&page=${page}`,
-    );
-    if (status !== 200 || !Array.isArray(json)) {
-      throw new Error(`list group members ${GROUP}: ${status}`);
-    }
-    const batch = json as Member[];
-    for (const m of batch) out.set(m.id, m.access_level);
-    if (batch.length < 100) break;
-  }
-  return out;
+  const { items } = await gitlabPages<Member>({
+    ...call(),
+    path: `/groups/${encodeURIComponent(GROUP)}/members/all?per_page=100`,
+    pageSize: 100,
+    error: `list group members ${GROUP}`,
+  });
+  return new Map(items.map((m) => [m.id, m.access_level]));
 }
 
 async function projectLevel(
@@ -181,7 +180,7 @@ async function main() {
     }
     return;
   }
-  if (!TOKEN) {
+  if (!call().token) {
     console.error("ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set");
     process.exit(1);
   }

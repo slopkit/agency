@@ -15,6 +15,7 @@
 
 import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabFetch, gitlabPages } from "../src/gitlab/http.ts";
 import { readAccessLevel, shortfallLine } from "./cleanup-access.ts";
 import type { AccessRule, ProbeBody } from "./cleanup-access.ts";
 
@@ -24,8 +25,6 @@ export type FetchImpl = (
 ) => Promise<Response>;
 
 export type Log = (...args: unknown[]) => void;
-
-export const REQUEST_TIMEOUT_MS = 30_000;
 
 /** The fields both sweeps read off a project; the rest of the listing is ignored. */
 export type CleanupProject = {
@@ -45,7 +44,6 @@ export type CleanupRun = {
   olderThanDays: number;
   dryRun: boolean;
   cutoff: Date;
-  headers: { "PRIVATE-TOKEN": string };
   fetchImpl: FetchImpl;
   log: Log;
   logError: Log;
@@ -85,6 +83,9 @@ export function readCleanupRun(opts: {
   // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
   // `GITLAB_HOST`, which is only the fallback.
   const api = gitlabApiUrl(env, "pipeline");
+  // The pair owns this order: the narrower cleanup token is tried before the
+  // general one, which is the override `CLEANUP_ACCESS` documents. The shape
+  // takes an already-resolved credential and ranks no variables itself.
   const token = opts.tokenVars
     .map((name) => env[name] ?? "")
     .find((value) => value !== "") ?? "";
@@ -113,7 +114,6 @@ export function readCleanupRun(opts: {
     olderThanDays,
     dryRun,
     cutoff,
-    headers: { "PRIVATE-TOKEN": token },
     fetchImpl,
     log,
     logError,
@@ -129,10 +129,15 @@ export async function listGroupProjects(
   run: CleanupRun,
   opts: { archived: boolean; what: string },
 ): Promise<CleanupProject[] | null> {
-  const groupRes = await run.fetchImpl(
-    `${run.api}/groups/${encodeURIComponent(run.groupPath)}`,
-    { headers: run.headers },
-  );
+  const call = {
+    apiUrl: run.api,
+    token: run.token,
+    fetchFn: run.fetchImpl,
+  };
+  const groupRes = await gitlabFetch({
+    ...call,
+    path: `/groups/${encodeURIComponent(run.groupPath)}`,
+  });
   if (!groupRes.ok) {
     run.logError(
       `Failed to get group: ${groupRes.status} ${await groupRes.text()}`,
@@ -141,26 +146,20 @@ export async function listGroupProjects(
   }
   const group = await groupRes.json() as { id: number };
 
-  const projects: CleanupProject[] = [];
-  for (let page = 1; ; page++) {
-    const res = await run.fetchImpl(
-      `${run.api}/groups/${group.id}/projects?per_page=100&page=${page}` +
+  try {
+    const { items } = await gitlabPages<CleanupProject>({
+      ...call,
+      path: `/groups/${group.id}/projects?per_page=100` +
         `&include_subgroups=true&archived=${opts.archived}`,
-      { headers: run.headers },
-    );
-    if (!res.ok) {
-      run.logError(
-        `Failed to list ${opts.what}: ${res.status} ${await res.text()}`,
-      );
-      return null;
-    }
-    const batch = await res.json() as CleanupProject[];
-    // GitLab pages are finite: stop on an empty page or a short page.
-    if (!batch.length) break;
-    projects.push(...batch);
-    if (batch.length < 100) break;
+      pageSize: 100,
+      error: `Failed to list ${opts.what}`,
+    });
+    return items;
+  } catch (e) {
+    // A sweep that could not read its selection must not report a clean one.
+    run.logError(errorMessage(e));
+    return null;
   }
-  return projects;
 }
 
 /**
@@ -179,9 +178,11 @@ export async function probeCleanupAccess(
 ): Promise<boolean> {
   let res: Response | null = null;
   try {
-    res = await run.fetchImpl(`${run.api}/projects/${target.id}`, {
-      headers: run.headers,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    res = await gitlabFetch({
+      apiUrl: run.api,
+      token: run.token,
+      path: `/projects/${target.id}`,
+      fetchFn: run.fetchImpl,
     });
   } catch (e) {
     run.logError(`probe: aborted: ${errorMessage(e)}`);

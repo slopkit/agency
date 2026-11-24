@@ -1,5 +1,11 @@
-import { gitlabHeaders, gitlabRequest } from "./http.ts";
+import { gitlabHeaders, gitlabPages, gitlabRequest } from "./http.ts";
 import type { LabelEvent } from "./mr-history.ts";
+
+/**
+ * The page size every listing in this client asks for. `pages()` ends a short
+ * batch, so this number and each suffix's `per_page` must stay the same.
+ */
+const PAGE_SIZE = 100;
 
 export type GitLabClientConfig = {
   apiUrl: string;
@@ -159,11 +165,12 @@ export class GitLabClient {
   }
 
   /**
-   * Every page of one project-relative listing.
+   * Every page of one project-relative listing, through the shared walk.
    *
-   * `suffix` is the path and query without `page`; the helper appends it.
-   * GitLab's `x-next-page` header is the only cursor, and an absent, empty, or
-   * unusable value ends the walk.
+   * `suffix` is the path and query without `page`; the walk appends it. Every
+   * suffix here asks `per_page=100`, and the walk ends a batch shorter than the
+   * page size, so `PAGE_SIZE` and those queries have to agree — a mismatch would
+   * read one page and call it the last.
    *
    * `allowStatus` ends the walk and returns what was read — for a listing whose
    * "no such path" is an ordinary empty answer (a tree read on a fresh branch).
@@ -173,29 +180,15 @@ export class GitLabClient {
     suffix: string,
     opts: { error: string; allowStatus?: readonly number[] },
   ): Promise<{ items: T[]; pages: number }> {
-    const items: T[] = [];
-    let pages = 0;
-    let page = 1;
-    for (;;) {
-      const res = await this.fetchFn(
-        `${this.config.apiUrl}${this.projectPath(`${suffix}&page=${page}`)}`,
-        { headers: this.headers() },
-      );
-      if (opts.allowStatus?.includes(res.status)) return { items, pages };
-      if (!res.ok) {
-        throw new Error(
-          `${opts.error}: ${res.status} ${await res.text()}`,
-        );
-      }
-      pages++;
-      items.push(...await res.json() as T[]);
-      const next = res.headers.get("x-next-page");
-      if (!next) break;
-      const nextPage = Number(next);
-      if (!Number.isFinite(nextPage) || nextPage < 1) break;
-      page = nextPage;
-    }
-    return { items, pages };
+    return await gitlabPages<T>({
+      apiUrl: this.config.apiUrl,
+      token: this.config.token,
+      authScheme: this.config.authScheme ?? "private-token",
+      fetchFn: this.fetchFn,
+      path: this.projectPath(suffix),
+      pageSize: PAGE_SIZE,
+      ...opts,
+    });
   }
 
   async fetchMrLabelEvents(mrIid: number): Promise<LabelEvent[]> {

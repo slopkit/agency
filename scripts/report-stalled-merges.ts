@@ -40,7 +40,7 @@
  * read is still an approved MR nobody merged.
  */
 import { errorMessage } from "../src/errors.ts";
-import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import {
   GitLabClient,
   type GitLabMr,
@@ -373,7 +373,7 @@ export async function main({
   // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
   // `GITLAB_HOST`, which is only the fallback.
   const api = gitlabApiUrl(env, "pipeline");
-  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const token = gitlabToken(env);
   const minAgeHours = Number(flag(args, "min-age-hours") ?? 24);
   const laneMinAgeHours = Number(
     flag(args, "lane-min-age-hours") ?? LANE_MIN_AGE_HOURS,

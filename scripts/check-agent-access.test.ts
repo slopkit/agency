@@ -130,6 +130,29 @@ describe("which instance a request asks", () => {
   });
 });
 
+describe("which credential a request carries", () => {
+  afterEach(() => {
+    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllEnvs();
+  });
+
+  it("follows a credential set after import instead of freezing its own", async () => {
+    const seen: string[] = [];
+    setApiFetch((async (_url: string, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      seen.push(headers["PRIVATE-TOKEN"] ?? "");
+      return new Response("[]", { status: 200 });
+    }) as unknown as typeof fetch);
+
+    vi.stubEnv("GITLAB_TOKEN", "first-token");
+    await apiGet("/users?username=kit-steward");
+    vi.stubEnv("GITLAB_TOKEN", "second-token");
+    await apiGet("/users?username=kit-steward");
+
+    expect(seen).toEqual(["first-token", "second-token"]);
+  });
+});
+
 describe("--dry-run writes nothing and warns about absent variables", () => {
   it("exits 0 without a token and performs no request", async () => {
     const { spawnSync } = await import("node:child_process");

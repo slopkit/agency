@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { gitlabHeaders, gitlabRequest } from "./http.ts";
+import { gitlabFetch, gitlabHeaders, gitlabPages, gitlabRequest } from "./http.ts";
 import { createGitLabClient } from "./client.ts";
 
 describe("gitlabHeaders", () => {
@@ -87,5 +87,152 @@ describe("gitlabRequest", () => {
       expect(headers.Authorization).toBe("Bearer oauth-x");
       expect(headers["PRIVATE-TOKEN"]).toBeUndefined();
     }
+  });
+});
+
+describe("gitlabRequest behaviours the helpers rely on", () => {
+  const base = { apiUrl: "https://gitlab.example/api/v4", token: "glpat-x" };
+
+  /** A stub that answers `body` with `status` for every call. */
+  function answer(body: string, status = 200) {
+    return vi.fn(async () =>
+      new Response(body, { status })
+    ) as unknown as typeof fetch;
+  }
+
+  it("returns null for a status the caller tolerates instead of throwing", async () => {
+    const fetchFn = answer(JSON.stringify({ message: "no such path" }), 404);
+    await expect(
+      gitlabRequest({ ...base, path: "/x", error: "get x", allowStatus: [404], fetchFn }),
+    ).resolves.toBeNull();
+  });
+
+  it("parses nothing for a body-less 204", async () => {
+    const fetchFn = vi.fn(async () => new Response(null, { status: 204 })) as
+      unknown as typeof fetch;
+    await expect(
+      gitlabRequest({ ...base, path: "/x", method: "POST", body: {}, error: "post x", fetchFn }),
+    ).resolves.toBeNull();
+  });
+
+  it("names the call and carries the status on a failure", async () => {
+    const fetchFn = answer("no", 403);
+    await expect(
+      gitlabRequest({ ...base, path: "/x", error: "get x", fetchFn }),
+    ).rejects.toMatchObject({ message: "get x: 403 no", status: 403 });
+  });
+
+  it("turns the named timeout on: a stub that never answers rejects", async () => {
+    // The stub honours only the signal, like a socket that stopped sending.
+    // Without the shape applying a budget this promise would never settle.
+    const hanging = ((_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new Error("aborted")));
+      })) as unknown as typeof fetch;
+    await expect(
+      gitlabRequest({ ...base, path: "/x", error: "get x", fetchFn: hanging, timeoutMs: 5 }),
+    ).rejects.toThrow();
+  });
+
+  it("sends a FormData body without claiming a content type", async () => {
+    const fetchFn = answer(JSON.stringify({ id: 1 }), 200);
+    const form = new FormData();
+    form.append("avatar", new Blob([new Uint8Array([137, 80])], { type: "image/png" }), "x.png");
+    await gitlabFetch({ ...base, path: "/users/1", method: "PUT", body: form, fetchFn });
+    const init = vi.mocked(fetchFn).mock.calls[0][1] as RequestInit;
+    expect(init.headers).toEqual({
+      Accept: "application/json",
+      "PRIVATE-TOKEN": "glpat-x",
+    });
+    expect(init.body).toBe(form);
+  });
+});
+
+describe("gitlabPages", () => {
+  const base = {
+    apiUrl: "https://gitlab.example/api/v4",
+    token: "glpat-x",
+    pageSize: 2,
+    error: "list rows",
+  };
+
+  /** One response per page, chosen by the `page=` the request carried. */
+  function stubPages(
+    pages: Array<{ rows: unknown[]; next?: string }>,
+  ) {
+    const urls: string[] = [];
+    const fetchFn = vi.fn(async (url: string) => {
+      urls.push(String(url));
+      const page = Number(/[?&](?:page|p)=(\d+)/.exec(String(url))?.[1] ?? "1");
+      const answer = pages[page - 1] ?? { rows: [] };
+      return new Response(JSON.stringify(answer.rows), {
+        status: 200,
+        headers: answer.next === undefined ? {} : { "x-next-page": answer.next },
+      });
+    }) as unknown as typeof fetch;
+    return { urls, fetchFn };
+  }
+
+  it("follows the cursor while a full batch announces one", async () => {
+    const { urls, fetchFn } = stubPages([
+      { rows: [{ id: 1 }, { id: 2 }], next: "2" },
+      { rows: [{ id: 3 }] },
+    ]);
+    const read = await gitlabPages({ ...base, path: "/rows?per_page=2", fetchFn });
+    expect(read.items).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    expect(read.pages).toBe(2);
+    expect(urls[1]).toBe("https://gitlab.example/api/v4/rows?per_page=2&page=2");
+  });
+
+  it("ends on a short batch that still announces a next page", async () => {
+    // GitLab only sets `x-next-page` on a page it filled. A host that sets it on
+    // a short page is announcing rows it does not have, and the walk trusts the
+    // count it just read rather than the header.
+    const { urls, fetchFn } = stubPages([{ rows: [{ id: 1 }], next: "2" }]);
+    const read = await gitlabPages({ ...base, path: "/rows", fetchFn });
+    expect(read.items).toEqual([{ id: 1 }]);
+    expect(read.pages).toBe(1);
+    expect(urls).toHaveLength(1);
+  });
+
+  it("ends on an empty batch", async () => {
+    const { urls, fetchFn } = stubPages([{ rows: [] }]);
+    const read = await gitlabPages({ ...base, path: "/rows", fetchFn });
+    expect(read).toEqual({ items: [], pages: 1 });
+    expect(urls).toHaveLength(1);
+  });
+
+  it("ends when no cursor arrives", async () => {
+    const { urls, fetchFn } = stubPages([
+      { rows: [{ id: 1 }, { id: 2 }] },
+      { rows: [{ id: 3 }, { id: 4 }] },
+    ]);
+    const read = await gitlabPages({ ...base, path: "/rows", fetchFn });
+    expect(read.items).toHaveLength(2);
+    expect(urls).toHaveLength(1);
+  });
+
+  it("throws on a cursor it cannot use instead of ending quietly", async () => {
+    const { fetchFn } = stubPages([{ rows: [{ id: 1 }, { id: 2 }], next: "two" }]);
+    await expect(gitlabPages({ ...base, path: "/rows", fetchFn }))
+      .rejects.toThrow(/list rows: x-next-page "two" is not a page/);
+  });
+
+  it("returns what it read for a tolerated status", async () => {
+    const fetchFn = vi.fn(async () =>
+      new Response("not found", { status: 404 })) as unknown as typeof fetch;
+    await expect(
+      gitlabPages({ ...base, path: "/rows", fetchFn, allowStatus: [404] }),
+    ).resolves.toEqual({ items: [], pages: 0 });
+  });
+
+  it("asks the page parameter the caller names", async () => {
+    const { urls, fetchFn } = stubPages([
+      { rows: [{ id: 1 }, { id: 2 }], next: "2" },
+      { rows: [] },
+    ]);
+    await gitlabPages({ ...base, path: "/rows", pageParam: "p", fetchFn });
+    expect(urls[1]).toBe("https://gitlab.example/api/v4/rows?p=2");
   });
 });

@@ -1,19 +1,77 @@
-/** Shared GitLab REST request shape: auth headers, status checks, JSON parse. */
-export type GitLabRequestOptions = {
+/**
+ * Shared GitLab REST request shape: auth headers, the named timeout, raw and
+ * parsed requests, and the page walk.
+ *
+ * The levels exist because call sites need different amounts of the answer, and
+ * a shape that only hands back a parsed body would push the rest back into
+ * copies:
+ *
+ * - `gitlabFetch` answers the raw `Response` — a page walk that must read
+ *   `x-next-page`, a trace read bounded by `content-range`, a probe that reads
+ *   the status only, an upload whose body is `FormData`, and a caller that
+ *   tolerates a `409` body.
+ * - `gitlabRequest` answers the parsed body, or throws the named failure.
+ * - `gitlabPages` answers every page of one listing.
+ *
+ * All three build the request through `gitlabFetch`, so the credential header,
+ * the timeout and the failure text are one edit.
+ */
+
+/** The default budget for one request. A call may name its own. */
+export const GITLAB_REQUEST_TIMEOUT_MS = 30_000;
+
+/** What every level needs to reach the instance: where, as whom, with what. */
+export type GitLabCall = {
+  /** Instance base, already ending in `/api/v4`. */
   apiUrl: string;
+  /** An already-resolved credential; this module does not rank variables. */
   token: string;
   /** How `token` is presented; see `gitlabHeaders`. */
   authScheme?: GitLabAuthScheme;
+  /** Inject a fake or retrying fetch. */
+  fetchFn?: typeof fetch;
+  /** Abort after this many milliseconds; defaults to the named budget. */
+  timeoutMs?: number;
+};
+
+export type GitLabFetchOptions = GitLabCall & {
+  /** Path under `apiUrl`, query included. */
   path: string;
   method?: string;
+  /**
+   * A plain object or array is sent as JSON with `Content-Type`. Anything else
+   * — `FormData` for the avatar upload, a string, a `URLSearchParams` — is sent
+   * as it is, so `fetch` sets its own boundary and this module never claims a
+   * content type it did not write.
+   */
   body?: unknown;
+  /** Extra request headers beside the auth header, e.g. `Range`. */
+  headers?: Record<string, string>;
+};
+
+export type GitLabRequestOptions = GitLabFetchOptions & {
   /** Return null instead of throwing for these statuses. */
   allowStatus?: readonly number[];
   /** "none" skips JSON parsing (void/empty responses). */
   parse?: "json" | "none";
   /** Error prefix, e.g. `get MR !3`. */
   error: string;
-  fetchFn?: typeof fetch;
+};
+
+export type GitLabPagesOptions = GitLabCall & {
+  /** Instance-absolute path with its query, without the page parameter. */
+  path: string;
+  /** The query parameter that carries the page number. Default `page`. */
+  pageParam?: string;
+  /**
+   * Rows per page the caller asks GitLab for. A batch shorter than this is the
+   * last one: GitLab only announces a next page when it filled this one.
+   */
+  pageSize: number;
+  /** Return what was read instead of throwing for these statuses. */
+  allowStatus?: readonly number[];
+  /** Error prefix, e.g. `list open MRs`. */
+  error: string;
 };
 
 /**
@@ -40,23 +98,124 @@ export function gitlabHeaders(
   return headers;
 }
 
+/**
+ * A failed call, carrying the status as a field as well as in the text.
+ *
+ * A caller that reports rather than throws reads `status` and keeps its own
+ * line; a caller that only greps a red job reads `message`, which keeps the
+ * verb and prefix of the call it came from.
+ */
+export class GitLabRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "GitLabRequestError";
+    this.status = status;
+  }
+}
+
+/** True when the body is a plain value this module should JSON-encode. */
+function isJsonBody(body: unknown): boolean {
+  if (typeof body !== "object" || body === null) return false;
+  return !(body instanceof FormData) &&
+    !(body instanceof URLSearchParams) &&
+    !(body instanceof Blob);
+}
+
+/** One request, as `fetch` sees it. The auth header and budget are built here. */
+export async function gitlabFetch(
+  opts: GitLabFetchOptions,
+): Promise<Response> {
+  const fetchFn = opts.fetchFn ?? fetch;
+  const json = isJsonBody(opts.body);
+  return await fetchFn(`${opts.apiUrl}${opts.path}`, {
+    method: opts.method ?? "GET",
+    headers: {
+      ...gitlabHeaders(
+        opts.token,
+        json,
+        opts.authScheme ?? "private-token",
+      ),
+      ...opts.headers,
+    },
+    ...(opts.body === undefined
+      ? {}
+      : { body: json ? JSON.stringify(opts.body) : opts.body as RequestInit["body"] }),
+    signal: AbortSignal.timeout(opts.timeoutMs ?? GITLAB_REQUEST_TIMEOUT_MS),
+  });
+}
+
+/** One request, with the body parsed and a failure that names the call. */
 export async function gitlabRequest<T>(
   opts: GitLabRequestOptions,
 ): Promise<T | null> {
-  const fetchFn = opts.fetchFn ?? fetch;
-  const res = await fetchFn(`${opts.apiUrl}${opts.path}`, {
-    method: opts.method ?? "GET",
-    headers: gitlabHeaders(
-      opts.token,
-      opts.body !== undefined,
-      opts.authScheme ?? "private-token",
-    ),
-    ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
-  });
+  const res = await gitlabFetch(opts);
   if (opts.allowStatus?.includes(res.status)) return null;
   if (!res.ok) {
-    throw new Error(`${opts.error}: ${res.status} ${await res.text()}`.trim());
+    throw new GitLabRequestError(
+      `${opts.error}: ${res.status} ${await res.text()}`.trim(),
+      res.status,
+    );
   }
   if (opts.parse === "none" || res.status === 204) return null;
   return await res.json() as T;
+}
+
+/**
+ * Every page of one listing.
+ *
+ * The caller supplies the path and its query convention — the page parameter
+ * and the page size — so a project listing, a group listing and a group member
+ * list share one stop rule without this function learning about paths.
+ *
+ * The walk ends on an absent `x-next-page` or on a batch shorter than the page
+ * size, which is the same answer a real GitLab gives. A cursor that is present
+ * but unusable — not an integer, or below 1 — is not a page-out: the walk
+ * throws, because ending there would drop rows from a report without saying so.
+ *
+ * `allowStatus` ends the walk and returns what was read, for a listing whose
+ * "no such path" is an ordinary empty answer (a tree read on a fresh branch).
+ * `pages` counts the pages read, so a caller can say how much it looked at.
+ */
+export async function gitlabPages<T>(
+  opts: GitLabPagesOptions,
+): Promise<{ items: T[]; pages: number }> {
+  const items: T[] = [];
+  let pages = 0;
+  let page = 1;
+  const pageParam = opts.pageParam ?? "page";
+  const joiner = opts.path.includes("?") ? "&" : "?";
+  for (;;) {
+    const res = await gitlabFetch({
+      apiUrl: opts.apiUrl,
+      token: opts.token,
+      authScheme: opts.authScheme,
+      fetchFn: opts.fetchFn,
+      timeoutMs: opts.timeoutMs,
+      path: `${opts.path}${joiner}${pageParam}=${page}`,
+    });
+    if (opts.allowStatus?.includes(res.status)) return { items, pages };
+    if (!res.ok) {
+      throw new GitLabRequestError(
+        `${opts.error}: ${res.status} ${await res.text()}`.trim(),
+        res.status,
+      );
+    }
+    pages++;
+    const batch = await res.json() as T[];
+    items.push(...batch);
+    if (batch.length < opts.pageSize) break;
+    const next = res.headers.get("x-next-page");
+    if (!next) break;
+    const nextPage = Number(next);
+    if (!Number.isInteger(nextPage) || nextPage < 1) {
+      throw new GitLabRequestError(
+        `${opts.error}: x-next-page ${JSON.stringify(next)} is not a page`,
+        res.status,
+      );
+    }
+    page = nextPage;
+  }
+  return { items, pages };
 }

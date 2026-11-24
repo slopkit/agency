@@ -68,8 +68,8 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | --- | --- | --- |
 | Caught-value text | `src/errors.ts` — `errorMessage` | Review |
 | GitLab endpoint and token rules | `src/gitlab/env.ts` — `gitlabApiUrl`, `gitlabToken` | Review |
-| GitLab REST call shape | `src/gitlab/http.ts` | Review |
-| GitLab listing pagination | `src/gitlab/client.ts` — `pages()` | Review |
+| GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRequest`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts` |
+| GitLab listing pagination | `src/gitlab/http.ts` — `gitlabPages` | `scripts/request-shape.test.ts` |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
 | What counts as a `kit-*` identity | `src/agents/identities.ts` — `isKitAgentUsername` | Review |
 | Note and label-event time order | `src/agent-ci/preflight.ts` — `byCreatedAt` | Review |
@@ -111,18 +111,33 @@ A new `src/` module starts from the shared one: read `src/errors.ts` before writ
 `CI_API_V4_URL || https://${GITLAB_HOST}/api/v4` fallback, `src/gitlab/labels.ts` before a
 `"kit::"` or `"status::"` literal or a prefix test of your own, `src/tools/metadata.ts` before a
 copy of a tool description, `src/runtime/daily-session.ts` before a fourth `src/cli/*-daily.ts`
-writes its own find → prune → prompt-or-replace, and `src/gitlab/client.ts` before a listing grows
-a second `x-next-page` walk: the private `pages()` builds the page URL, reads it, allows a status
-that means "nothing here", parses the batch, and stops on an absent or unusable cursor. A caller
-differs only in its URL query, its error text, its mapping, and its `allowStatus`; `listTree` passes
-`[404]` because a branch with no `.slopkit/` yet is an ordinary empty answer, and `listTree`'s tests
-pin that alongside two joined pages and a surfaced 500. Tool text in two frameworks is the common
+writes its own find → prune → prompt-or-replace, and `src/gitlab/http.ts` before a listing grows a
+second `x-next-page` walk: `gitlabPages` appends the page parameter, reads the batch, allows a
+status that means "nothing here", and stops on a short or empty batch or an absent cursor. A caller
+differs only in its path, its page-query convention, its error text, and its `allowStatus`; the
+client's `listTree` passes `[404]` because a branch with no `.slopkit/` yet is an ordinary empty
+answer, and `listTree`'s tests pin that alongside two joined pages and a surfaced 500. Tool text in two frameworks is the common
 case: the Flue wrappers and the OpenCode adapters build their own schemas but import the same
 strings, and the OpenCode side reaches them through the `@slopkit/agency/tools/metadata.ts` export.
 
 Not everything reaches these files. A `scripts/` CI helper does not build its own endpoint: the
 access, identity, label, hook, schedule, cleanup, and report scripts ask `gitlabApiUrl` in pipeline
 mode. The relay imports `src/gitlab/env.ts` but then appends `/api/v4` to the base URL itself.
+
+A CI helper that lists or writes GitLab asks `src/gitlab/http.ts` for the rest, and writes none of
+it: `gitlabFetch` returns the raw `Response` for the four call sites that need it (the avatar upload
+whose body is `FormData`, the trace read bounded by `Range` and `content-range`, the steward-page
+probe that reads a status, and a label write that tolerates a `409` body), `gitlabRequest` returns
+the parsed body or throws `GitLabRequestError` with the call's prefix and the status, and
+`gitlabPages` walks a listing. Every level builds the auth header from `gitlabHeaders`, applies the
+named `GITLAB_REQUEST_TIMEOUT_MS` unless the caller names its own, and reads an already-resolved
+credential: `gitlabToken` stays the one rule, and the two admin overrides (`KIT_ADMIN_TOKEN`,
+`GITLAB_CLEANUP_TOKEN`) are resolved by the helper that owns them. A review should no longer accept
+a helper that spells `PRIVATE-TOKEN`, a `GITLAB_TOKEN ||` chain, or `AbortSignal.timeout`; a new one
+that does fails `scripts/request-shape.test.ts`, which reads every helper's source and exempts only
+the registry probe in `assert-publish-freshness.ts`, whose 15-second budget is not a GitLab request.
+`scripts/wait-relay-ready.sh` is shell and cannot import TypeScript, so its `curl` config keeps its
+own header.
 
 `src/gitlab/env.ts` holds two rules, and the endpoint rule has two named modes. In `pipeline` mode
 `CI_API_V4_URL` wins and `GITLAB_HOST` is the fallback, because that is the instance which

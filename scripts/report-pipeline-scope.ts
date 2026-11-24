@@ -29,14 +29,16 @@
 import { errorMessage } from "../src/errors.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { gitlabFetch } from "../src/gitlab/http.ts";
 
 type FetchImpl = (
   input: string | URL | Request,
   init?: RequestInit,
 ) => Promise<Response>;
 
-const REQUEST_TIMEOUT_MS = 30_000;
+/** The pipeline's instance, credential and fetch, resolved once per run. */
+type Api = { apiUrl: string; token: string; fetchFn: FetchImpl };
 // The anchor line, and the one line under it that opened its YAML sequence
 // (`changes: &code_changes` / `- src/**/*` in block style, `[` in flow style).
 const ANCHOR = /\bchanges:\s*&code_changes\b/;
@@ -190,21 +192,17 @@ type Read<T> = { ok: true; value: T } | { ok: false; message: string };
 
 /** Every path the compare names, new and old side, or why it could not. */
 async function comparedPaths(
-  api: string,
+  api: Api,
   project: string,
   from: string,
   to: string,
-  headers: Record<string, string>,
-  fetchImpl: FetchImpl,
 ): Promise<Read<string[]>> {
-  const url = `${api}/projects/${encodeURIComponent(project)}` +
+  const path = `/projects/${encodeURIComponent(project)}` +
     `/repository/compare?from=${encodeURIComponent(from)}` +
     `&to=${encodeURIComponent(to)}&per_page=100`;
   try {
-    const res = await fetchImpl(url, {
-      headers,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    // The raw level: this report keeps its own `"<status> <statusText>"` line.
+    const res = await gitlabFetch({ ...api, path });
     if (!res.ok) {
       return { ok: false, message: await failure(res) };
     }
@@ -236,25 +234,20 @@ async function failure(res: Response): Promise<string> {
  * sent none (a first push carries 40 zeroes).
  */
 async function fromSha(
-  api: string,
+  api: Api,
   project: string,
   env: Record<string, string | undefined>,
-  headers: Record<string, string>,
-  fetchImpl: FetchImpl,
 ): Promise<Read<string>> {
   const before = env.CI_COMMIT_BEFORE_SHA?.trim() ?? "";
   if (before && !ZERO_SHA.test(before)) return { ok: true, value: before };
 
   const branch = env.CI_DEFAULT_BRANCH?.trim() || "main";
   const to = env.CI_COMMIT_SHA?.trim() ?? "";
-  const url = `${api}/projects/${encodeURIComponent(project)}` +
+  const path = `/projects/${encodeURIComponent(project)}` +
     `/repository/merge_base?refs[]=${encodeURIComponent(branch)}` +
     `&refs[]=${encodeURIComponent(to)}`;
   try {
-    const res = await fetchImpl(url, {
-      headers,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const res = await gitlabFetch({ ...api, path });
     if (!res.ok) return { ok: false, message: await failure(res) };
     const body = await res.json() as { id?: string };
     return body.id
@@ -283,9 +276,13 @@ export async function main({
 }: RunOptions): Promise<number> {
   // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
   // `GITLAB_HOST`, which is only the fallback.
-  const api = gitlabApiUrl(env, "pipeline");
+  const api: Api = {
+    apiUrl: gitlabApiUrl(env, "pipeline"),
+    token: gitlabToken(env),
+    fetchFn: fetchImpl,
+  };
   const project = env.GITLAB_PROJECT_ID || env.CI_PROJECT_ID || "";
-  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const token = api.token;
   if (!token || !project) {
     logError(
       "report-pipeline-scope: no GITLAB_TOKEN or GITLAB_PROJECT_ID, no line",
@@ -295,10 +292,9 @@ export async function main({
 
   const to = env.CI_COMMIT_SHA?.trim() ?? "";
   const source = env.CI_PIPELINE_SOURCE || "push";
-  const headers = { "PRIVATE-TOKEN": token };
   const globs = await anchorGlobs(root);
 
-  const from = await fromSha(api, project, env, headers, fetchImpl);
+  const from = await fromSha(api, project, env);
   if (!from.ok) {
     log(renderScope({
       source,
@@ -311,7 +307,7 @@ export async function main({
     return 0;
   }
 
-  const paths = await comparedPaths(api, project, from.value, to, headers, fetchImpl);
+  const paths = await comparedPaths(api, project, from.value, to);
   if (!paths.ok) {
     log(renderScope({
       source,

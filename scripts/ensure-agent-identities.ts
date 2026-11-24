@@ -16,6 +16,7 @@ import {
   micahAvatarUrl,
 } from "../src/agents/identities.ts";
 import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabFetch } from "../src/gitlab/http.ts";
 import { OPERATOR_ROLE } from "../src/roles.ts";
 
 /**
@@ -43,7 +44,6 @@ export function pickToken(
   return { token: "", source: "KIT_ADMIN_TOKEN" };
 }
 
-const { token: TOKEN, source: TOKEN_VAR } = pickToken(process.env);
 const GROUP = process.env.KIT_IDENTITIES_GROUP || "slopkit";
 const MAINTAINER = 40;
 const OWNER = 50;
@@ -77,13 +77,21 @@ export function accessForRole(
   return { group: MAINTAINER, projects: {} };
 }
 
-function headers(json = false, multipart = false): Record<string, string> {
-  const h: Record<string, string> = {
-    "PRIVATE-TOKEN": TOKEN,
-    Accept: "application/json",
+/**
+ * The admin credential, the pipeline's instance and the fetch seam, read per
+ * call. `pickToken` keeps the override order this helper owns: the shape takes
+ * an already-resolved credential and never ranks variables itself.
+ */
+function adminToken(): { token: string; source: string } {
+  return pickToken(process.env);
+}
+
+function call() {
+  return {
+    ...adminToken(),
+    apiUrl: gitlabApiUrl(process.env, "pipeline"),
+    fetchFn: apiFetch,
   };
-  if (json && !multipart) h["Content-Type"] = "application/json";
-  return h;
 }
 
 /** Test seam: one fetch for every API call, so a test can stub the instance. */
@@ -97,18 +105,9 @@ async function api(
   path: string,
   body?: unknown,
 ): Promise<{ status: number; json: unknown; text: string }> {
-  const res = await apiFetch(
-    `${gitlabApiUrl(process.env, "pipeline")}${path}`,
-    {
-      method,
-      headers: headers(body !== undefined && !(body instanceof FormData)),
-      body: body instanceof FormData
-        ? body
-        : body !== undefined
-        ? JSON.stringify(body)
-        : undefined,
-    },
-  );
+  // A `FormData` body goes as it is, so `fetch` writes the multipart boundary;
+  // everything else is JSON with the content type the shape adds.
+  const res = await gitlabFetch({ ...call(), method, path, body });
   const text = await res.text();
   let json: unknown = null;
   if (text) {
@@ -231,14 +230,12 @@ async function ensureAvatar(userId: number, id: AgentIdentity): Promise<void> {
     new Blob([buf], { type: "image/png" }),
     `${id.role}.png`,
   );
-  const res = await fetch(
-    `${gitlabApiUrl(process.env, "pipeline")}/users/${userId}`,
-    {
-      method: "PUT",
-      headers: headers(false, true),
-      body: form,
-    },
-  );
+  const res = await gitlabFetch({
+    ...call(),
+    path: `/users/${userId}`,
+    method: "PUT",
+    body: form,
+  });
   if (!res.ok) {
     console.warn(
       `avatar ${id.username}: upload failed ${res.status} ${await res.text()}`,
@@ -322,7 +319,7 @@ export async function getGroupVar(key: string): Promise<string | null> {
     // variables needs Owner/Maintainer on the group — the general group access
     // token is not enough, which is the 403 this used to report opaquely.
     throw new Error(
-      `get var ${key}: ${status} (token: ${TOKEN_VAR}; needs Owner or Maintainer on the group to read group variables)`,
+      `get var ${key}: ${status} (token: ${adminToken().source}; needs Owner or Maintainer on the group to read group variables)`,
     );
   }
   return (json as { value?: string }).value ?? null;
@@ -347,7 +344,7 @@ export async function setGroupVar(key: string, value: string): Promise<void> {
     const { status, text } = await api("POST", `/groups/${enc}/variables`, body);
     if (status !== 201) {
       throw new Error(
-        `create var ${key}: ${status} (token: ${TOKEN_VAR}; needs Owner or Maintainer on the group to write group variables) ${text}`,
+        `create var ${key}: ${status} (token: ${adminToken().source}; needs Owner or Maintainer on the group to write group variables) ${text}`,
       );
     }
     console.log(`var ${key}: created (masked)`);
@@ -359,7 +356,7 @@ export async function setGroupVar(key: string, value: string): Promise<void> {
     );
     if (status !== 200) {
       throw new Error(
-        `update var ${key}: ${status} (token: ${TOKEN_VAR}; needs Owner or Maintainer on the group to write group variables) ${text}`,
+        `update var ${key}: ${status} (token: ${adminToken().source}; needs Owner or Maintainer on the group to write group variables) ${text}`,
       );
     }
     console.log(`var ${key}: updated (masked)`);
@@ -407,7 +404,7 @@ export async function ensurePat(
   if (!rotate && !identityIsNew) {
     throw new Error(
       `${id.tokenVar} is missing and --rotate was not passed; refusing to mint a PAT. ` +
-        `Fix group-variable access first (token: ${TOKEN_VAR}), ` +
+        `Fix group-variable access first (token: ${adminToken().source}), ` +
         `then re-run; or pass --rotate to mint a new one deliberately.`,
     );
   }
@@ -435,7 +432,7 @@ export async function ensurePat(
 }
 
 async function main() {
-  if (!TOKEN) {
+  if (!adminToken().token) {
     throw new Error(
       "an admin token is required: set KIT_ADMIN_TOKEN to an instance-admin PAT with api scope",
     );
