@@ -518,6 +518,9 @@ stalled-merges:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
   script:
+    # The re-drive reads the relay base off `KIT_WEBHOOK_URL` and authenticates
+    # with `KIT_WEBHOOK_TOKEN` (both group variables). With either missing the
+    # report still reads and files its ledger, and says it cannot act.
     - node --experimental-strip-types scripts/report-stalled-merges.ts --min-age-hours 24 --lane-min-age-hours 12
   rules:
     # The maintenance gate matters: the guardian's per-project schedule would

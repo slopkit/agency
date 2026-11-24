@@ -118,6 +118,41 @@ role, and `human::question` or `status::blocked` say a person is holding it: nei
 A candidate whose label history or notes could not be read is counted `lane-unjudged` rather than
 guessed at.
 
+### The nightly re-drive
+
+Naming a lane that never started changed nothing on its own, because the relay is edge-driven: a
+session that ended after its last event has no next event to wake it, and the dispatch preflight
+refuses to prompt a role that already posted with no human write since (the loop guard doing its
+job). So the second question also acts, once.
+
+A lane finding gets **one** re-drive per waiting period, where the period is the merge request, the
+role and the newest `add` of the status label it carries — never the age, which moves every night.
+The job sends `POST /api/redrive` to the relay (derived from `KIT_WEBHOOK_URL` up to `/hooks/`) with
+the project, merge request and role and nothing else, gated by `KIT_WEBHOOK_TOKEN`. The relay
+composes the prompt, re-checks that no person holds the merge request, that the labels still name
+that role, and that no session for it is live, then wakes the role through the ordinary dispatch
+path with the preflight latch unlocked. The wake writes no label, merges nothing and undrafts
+nothing; its 👀/✅ markers land on the merge request, since no comment carried it.
+
+What happened is recorded in the same issue, in `<!-- attempts:… -->` beside the lane list: per
+waiting period, the clock, the UTC night and the outcome (`sent`, `skipped` with a reason, `refused`
+with a reason, `escalated`). The rules the ledger drives:
+
+- an accepted attempt from an earlier night turns tonight into a line naming the merge request as
+  needing a person, and nothing is attempted for that key until the clock moves;
+- a skip (live session) or a refusal (bad token, unreachable relay, no answer) is **not** an
+  attempt: the next night tries again;
+- a second run the same UTC night sends nothing for a key it already handled, whatever that
+  outcome was;
+- at most three findings are driven per night; the rest are named as deferred and are untried;
+- attempts whose keys tonight's findings no longer hold are pruned, which can cost a key one further
+  drive later and never an escalation.
+
+With `KIT_WEBHOOK_URL` or `KIT_WEBHOOK_TOKEN` unset — or a URL with no `/hooks/` path — the report
+still reads and files its ledger, exits 0, and says `redrive: cannot act (…)` in the trace and in
+the issue. The trace ends its night with
+`redrive: driven=… skipped=… escalated=… deferred=… refused=… already=…`.
+
 The lane answer has its own marker and its own heading in the issue
 (`<!-- lanes:229:status::ready-for-review:reviewer:18 -->` above `Waiting on a role that never
 ran:`), and the title of the issue it creates counts both findings as `Merge requests nobody is
@@ -213,10 +248,11 @@ form to use locally:
 node --experimental-strip-types scripts/report-stalled-merges.ts --project slopkit/agency --no-issue
 ```
 
-The script never touches a merge request: no merge, no MR comment, no relabel (it reads merged MRs,
-it does not write them). The only writes are
-the issue it owns, and the `kit::stalled-merges` label it creates on first use. It runs as the group
-token, not as a `kit-*` identity.
+The script never touches a merge request: no merge, no MR comment, no relabel, no draft change (it
+reads merged MRs, it does not write them). Its writes are the issue it owns, the
+`kit::stalled-merges` label it creates on first use, and — when the relay is configured — one
+re-drive request per lane finding, which the relay turns into a wake. It runs as the group token, not
+as a `kit-*` identity, and `--no-issue` stops before the re-drive as well.
 
 ## The default branch's head
 

@@ -58,6 +58,13 @@ export type LaneCandidate = {
 export type UnstartedLane = {
   iid: number;
   statusLabel: string;
+  /**
+   * The newest `add` of `statusLabel`, as GitLab sent it.
+   *
+   * The waiting period the nightly re-drive keys on: the label plus the moment
+   * it was set. The age beside it moves every night and is not part of a key.
+   */
+  clockAt: string;
   /** The role the relay's own label rule picks, so it is the one that is late. */
   role: AgentRole;
   ageHours: number;
@@ -200,6 +207,7 @@ export function unstartedLanes(
     findings.push({
       iid: candidate.iid,
       statusLabel: candidate.clock.label,
+      clockAt: candidate.clock.at,
       role,
       ageHours,
     });
