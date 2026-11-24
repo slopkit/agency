@@ -1766,10 +1766,20 @@ async function dispatchWork(
       return { id: "skip", action: "skip" };
     }
     prompt = decision.message;
+    // Which explicit request unlocked the latch, when one did: a pipeline
+    // result, the re-drive and the operator's mention all pass it, and a reader
+    // has to be able to tell a nightly wake from a person's.
+    const unlockedBy = work.pipelineResult
+      ? "pipeline_result"
+      : work.redrive
+      ? "nightly_redrive"
+      : work.requestedByOperator
+      ? "operator_mention"
+      : "none";
     relayLog(
       `dispatch preflight ok project=${work.projectId} mr=!${work.mrIid} ` +
         `role=${work.role} priorSuccessAt=${decision.priorSuccessAt ?? "none"} ` +
-        `${promptMeta(prompt)}`,
+        `unlockedBy=${unlockedBy} ${promptMeta(prompt)}`,
     );
   } else if (work.mode === "split" || work.mode === "epic-split") {
     relayLog(

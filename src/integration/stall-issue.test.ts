@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { StalledMerge } from "./approved-merge-latency.ts";
 import {
+  attemptsMarker,
+  type RedriveAttempt,
+} from "./stall-redrive.ts";
+import {
   isMentionable,
   issueAlreadyRecords,
   lanesMarker,
@@ -39,11 +43,13 @@ const OPTS = {
   mergedWithStatus: [] as readonly number[],
   lanes: [] as UnstartedLane[],
   laneUnjudged: 0,
+  attempts: [] as RedriveAttempt[],
 };
 
 /** A description recording a scan of `n` MRs at a fixed time. */
 function recorded(n: number): string {
-  return `<!-- stalls: -->\n<!-- lanes: -->\n<!-- merged-with-status: -->\n` +
+  return `<!-- stalls: -->\n<!-- lanes: -->\n<!-- attempts: -->\n` +
+    `<!-- merged-with-status: -->\n` +
     `<!-- scanned:${n} at:2026-10-29T02:03:39Z -->\nold body`;
 }
 
@@ -51,6 +57,7 @@ function lane(iid: number, overrides: Partial<UnstartedLane> = {}): UnstartedLan
   return {
     iid,
     statusLabel: "status::ready-for-review",
+    clockAt: "2026-10-23T08:00:00Z",
     role: "reviewer",
     ageHours: 18,
     ...overrides,
@@ -62,9 +69,11 @@ function described(
   stalled: StalledMerge[],
   mergedWithStatus: readonly number[] = [],
   lanes: UnstartedLane[] = [],
+  attempts: RedriveAttempt[] = [],
 ): string {
   return `<!-- stalls:${stallDigest(stalled).key} -->\n` +
     `${lanesMarker(lanes)}\n` +
+    `${attemptsMarker(attempts)}\n` +
     `<!-- merged-with-status:${mergedWithStatus.join(",")} -->\nold body`;
 }
 
@@ -697,5 +706,111 @@ describe("the lane that never started", () => {
     await syncStallIssue(api, { ...OPTS, lanes: [lane(229)] }, []);
     expect(calls.created).toHaveLength(0);
     expect(calls.updates.every((u) => !("title" in u.body))).toBe(true);
+  });
+});
+
+describe("the nightly re-drive ledger", () => {
+  function attempt(
+    overrides: Partial<RedriveAttempt> = {},
+  ): RedriveAttempt {
+    return {
+      iid: 244,
+      role: "developer",
+      statusLabel: "status::ready",
+      clockAt: "2026-11-21T02:13:32.000Z",
+      night: "2026-11-24",
+      outcome: "sent",
+      ...overrides,
+    };
+  }
+
+  it("renders its own marker and section beside the lane list", async () => {
+    const { api, calls } = fakeApi();
+    await syncStallIssue(
+      api,
+      { ...OPTS, lanes: [lane(229)], attempts: [attempt()] },
+      [stall(59)],
+    );
+    const body = calls.created[0]?.description ?? "";
+    expect(body).toContain("<!-- attempts:244,developer,status::ready,");
+    expect(body).toContain("2026-11-21T02:13:32.000Z,2026-11-24,sent");
+    expect(body).toContain("Nightly re-drive:");
+    expect(body).toContain(
+      "- !244 `status::ready` developer set 2026-11-21T02:13:32.000Z, 2026-11-24: sent",
+    );
+    // A change in the ledger is not a change in the findings.
+    expect(body).toContain(`<!-- stalls:${stallDigest([stall(59)]).key} -->`);
+    expect(body).toContain("<!-- lanes:229:");
+  });
+
+  it("rewrites the description and adds no comment when only the ledger moves", async () => {
+    // Two nights with identical findings: the first drove, the second
+    // escalates. The thread is told nothing, because nothing it reports changed.
+    const { api, calls } = fakeApi([
+      {
+        iid: 42,
+        description: `${described([stall(59)], [], [lane(229)])}\n` +
+          `${attemptsMarker([
+            attempt({
+              iid: 229,
+              role: "reviewer",
+              statusLabel: "status::ready-for-review",
+              clockAt: "2026-10-23T08:00:00Z",
+              night: "2026-11-23",
+            }),
+          ])}`,
+      },
+    ]);
+    const result = await syncStallIssue(
+      api,
+      {
+        ...OPTS,
+        lanes: [lane(229)],
+        attempts: [
+          attempt({
+            iid: 229,
+            role: "reviewer",
+            statusLabel: "status::ready-for-review",
+            clockAt: "2026-10-23T08:00:00Z",
+            outcome: "escalated",
+          }),
+        ],
+      },
+      [stall(59)],
+    );
+    expect(result.action).toBe("unchanged");
+    expect(calls.notes).toHaveLength(0);
+    expect(calls.updates).toHaveLength(1);
+    expect(String(calls.updates[0]?.body.description)).toContain(
+      "2026-11-24,escalated",
+    );
+  });
+
+  it("reads a description written before this shipped as no attempts and writes the marker silently", async () => {
+    const key = stallDigest([stall(59)]).key;
+    const legacy = `<!-- stalls:${key} -->\n<!-- lanes: -->\n` +
+      `<!-- merged-with-status: -->\nold body`;
+    const { api, calls } = fakeApi([{ iid: 42, description: legacy }]);
+    const result = await syncStallIssue(api, OPTS, [stall(59)]);
+    expect(result).toEqual({ action: "unchanged", issueIid: 42 });
+    expect(calls.notes).toHaveLength(0);
+    expect(String(calls.updates[0]?.body.description)).toContain(
+      "<!-- attempts: -->",
+    );
+  });
+
+  it("files the reason it could not act beside the findings", async () => {
+    const { api, calls } = fakeApi();
+    await syncStallIssue(
+      api,
+      {
+        ...OPTS,
+        lanes: [lane(229)],
+        redriveCannotAct: "KIT_WEBHOOK_TOKEN unset",
+      },
+      [stall(59)],
+    );
+    const body = calls.created[0]?.description ?? "";
+    expect(body).toContain("Nightly re-drive: cannot act (KIT_WEBHOOK_TOKEN unset).");
   });
 });

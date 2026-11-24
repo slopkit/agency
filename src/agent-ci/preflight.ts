@@ -75,7 +75,24 @@ export type PreflightInput = {
    * here, with the MR snapshot, notes and commits.
    */
   pipelineResult?: boolean;
+  /**
+   * The nightly re-drive asked for this run, for this waiting period.
+   *
+   * The third way the latch unlocks, beside a human write and the operator's
+   * mention: the relay sends it after the job found the role's own last note and
+   * no human write since, which is exactly the case the latch exists to skip. It
+   * carries the status label and its clock, so the prompt can say what the wait
+   * is instead of claiming a human changed something.
+   */
+  redrive?: RedrivePreflight;
   now?: Date;
+};
+
+/** What the re-drive tells the preflight about the waiting period. */
+export type RedrivePreflight = {
+  statusLabel: string;
+  /** Null when the label history could not be read this run. */
+  clockAt: string | null;
 };
 
 export type PreflightDecision =
@@ -273,7 +290,7 @@ export function peerStatusHandoffAfter(
 export function decidePreflight(input: PreflightInput): PreflightDecision {
   const prior = lastSuccessfulAgentNote(input.notes, input.role);
 
-  if (prior?.createdAt && !input.pipelineResult) {
+  if (prior?.createdAt) {
     const humanLabel = humanLabelChangeAfter(
       input.labelEvents,
       prior.createdAt,
@@ -285,7 +302,10 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
       input.role,
       input.mr.labels,
     );
-    if (!humanLabel && !humanNote && !handoff && !input.requestedByOperator) {
+    if (
+      !humanLabel && !humanNote && !handoff && !input.requestedByOperator &&
+      !input.redrive && !input.pipelineResult
+    ) {
       return {
         skip: true,
         reason:
@@ -308,6 +328,7 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
       labelEvents: input.labelEvents,
       requestedByOperator: input.requestedByOperator,
       pipelineResult: input.pipelineResult,
+      ...(input.redrive ? { redrive: input.redrive } : {}),
     }),
   };
 }
@@ -325,6 +346,8 @@ export function buildAgentMessage(args: {
   requestedByOperator?: boolean;
   /** A pipeline result carried this run; the re-run line must say so. */
   pipelineResult?: boolean;
+  /** The nightly re-drive asked for this run; the re-run line must say so. */
+  redrive?: RedrivePreflight;
 }): string {
   const lines: string[] = [args.baseMessage.trim(), "", "## MR context"];
   lines.push(`- Role: ${args.role}`);
@@ -408,12 +431,20 @@ function rerunReason(args: {
   role: string;
   requestedByOperator?: boolean;
   pipelineResult?: boolean;
+  redrive?: RedrivePreflight;
 }): string {
   if (args.requestedByOperator) {
     return "The operator asked for this run by mentioning " +
       `@${kitRoleUsername(args.role)} on this MR`;
   }
   if (args.pipelineResult) return "A pipeline result arrived since then";
+  if (args.redrive) {
+    const wait = args.redrive.clockAt
+      ? `\`${args.redrive.statusLabel}\` has been set since ${args.redrive.clockAt}`
+      : `\`${args.redrive.statusLabel}\` is set`;
+    return `The nightly re-drive asked for this run: ${wait} and nothing moved ` +
+      "since — no human change, no peer handoff";
+  }
   return "A human changed status/kit labels or commented since then";
 }
 
@@ -564,6 +595,8 @@ export async function gatherPreflightFromGitLab(args: {
   requestedByOperator?: boolean;
   /** A pipeline result carried this wake; see `PreflightInput`. */
   pipelineResult?: boolean;
+  /** The nightly re-drive asked for this run; see `PreflightInput`. */
+  redrive?: RedrivePreflight;
 }): Promise<PreflightDecision> {
   const [labelEvents, mr, notes, commits] = await Promise.all([
     fetchMrLabelEventsWithUsers(args.env),
@@ -580,5 +613,6 @@ export async function gatherPreflightFromGitLab(args: {
     baseMessage: args.baseMessage,
     requestedByOperator: args.requestedByOperator,
     pipelineResult: args.pipelineResult,
+    ...(args.redrive ? { redrive: args.redrive } : {}),
   });
 }

@@ -370,6 +370,37 @@ describe("dispatchAgentWork", () => {
     expect(mock.prompted).toEqual([]);
   });
 
+  it("names the explicit request that unlocked the preflight latch", async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(" "));
+    });
+    try {
+      for (
+        const [extra, expected] of [
+          [{ redrive: { statusLabel: "status::ready", clockAt: null } }, "nightly_redrive"],
+          [{ requestedByOperator: true }, "operator_mention"],
+          [{ pipelineResult: true }, "pipeline_result"],
+          [{}, "none"],
+        ] as const
+      ) {
+        const mock = mockClient();
+        await dispatchAgentWork({ ...work, ...extra }, {
+          client: mock.client,
+          preflight: async () => ({
+            skip: false as const,
+            message: work.message,
+            priorSuccessAt: "2026-01-02T10:00:00Z",
+          }),
+        });
+        expect(lines.some((line) => line.includes(`unlockedBy=${expected}`)))
+          .toBe(true);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("builds session env from the role PAT", () => {
     expect(
       roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "doc-pat" }),
