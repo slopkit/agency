@@ -84,10 +84,20 @@ of the label-event stream reads one row, with the actor optional.
   and one mapping serve both readers. `LabelEvent` keeps its current shape: the
   tool-facing read projects the row down, so no exported type changes and the
   round budget is untouched.
-- The reader uses the shared request shape rather than building a request, and
-  the shared page walk rather than a page size of its own.
-- The error line keeps the shape it has today, `<what failed>: <status> <body>`,
-  because the transient matcher decides a retry from that text.
+- The reader builds no request of its own: it uses the shared request shape and
+  the page walk the checks map already names as the one home, so the same read
+  cannot grow a third spelling.
+- No read grows longer. Each of the four reads stops where it stops today, and
+  that bound is an argument the read is given, not a page size spelled at the
+  call site: label events one page of a hundred, discussions one page of a
+  hundred, commits eight. Reusing the shared walk must not turn a bounded read
+  into an unbounded one; if the walk cannot carry the bound, it gains the
+  argument rather than a second copy.
+- Every failed read names what it read and carries the status and body, because
+  the transient matcher decides a retry from that text. The shared request shape
+  already produces such a line; the wake's current `GET <path> →` prefix may
+  become the read's name, which no decision reads. What must hold is that a
+  transient status is still classified from the message the reader throws.
 - The pure decision stays where it is: role resolution, the latch, the note
   filter, the merge-request block of the prompt. It imports the shapes, never
   the reader.
@@ -100,6 +110,11 @@ of the label-event stream reads one row, with the actor optional.
   the client's tests use. The wake tests stop stubbing the global and pass the
   stub in.
 - Each row mapping is tested once, at the reader, not through the decision.
+- The wake's read budget is tested as behaviour: one gather makes four reads,
+  each bounded as today, so a shared walk cannot quietly lengthen the wake.
+- Patience is tested where the policy meets the read: a transient failure is
+  retried under the wake's policy and surfaced at once when a caller passes
+  none, classified from the message the reader throws.
 - Prior art: the client's own tests for paging and status handling, and the
   preflight's decision cases for the pure half.
 
@@ -109,8 +124,8 @@ of the label-event stream reads one row, with the actor optional.
   spellings of that gate (recorded on 2026-11-21). One precedence is a config
   decision and the other half is a relay edit, not this reader.
 - Whether a wake needs more than one page of label events or discussions. Both
-  readers stop at one page today; making them agree is this work, making them
-  longer is a decision for whoever owns the round budget.
+  readers stop at one page today and this work keeps that bound; raising it is a
+  decision for whoever owns the round budget.
 - Prompt text and where it lives: a relay task is in flight on that.
 - The CI helpers' request shape (its own spec is in flight) and the console's
   per-user bearer client, which already uses the shared shape.
@@ -127,6 +142,6 @@ wake's call graph, and three of the four wake reads are not tool reads at all
 commits of the merge request). A reader beside the client keeps one transport
 and two named policies instead.
 
-No behaviour delta is intended. The reader returns the same rows and the same
-error lines, the wake waits exactly as long, and every tool call keeps its
-single attempt.
+No behaviour delta is intended. The reader returns the same rows, reports a
+failure the transient matcher still classifies, the wake waits exactly as long
+and reads exactly as much, and every tool call keeps its single attempt.
