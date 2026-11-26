@@ -10,5 +10,9 @@ import { roleCreateEnv } from "./role-env.ts";
 export function documenterCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {
-  return roleCreateEnv({ token: env.KIT_TOKEN_DOCUMENTER, env });
+  return roleCreateEnv({
+    token: env.KIT_TOKEN_DOCUMENTER,
+    env,
+    emptyAnswer: "group-and-host",
+  });
 }

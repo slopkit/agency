@@ -33,7 +33,7 @@ import {
   wakeMarker,
 } from "../src/relay/wake-delivery.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
-import { memoryGroupFromEnv } from "../src/memory/gitlab-api.ts";
+import { roleCreateEnv } from "../src/runtime/role-env.ts";
 import {
   OPERATOR_AGENT,
   OPERATOR_REPO_URL_DEFAULT,
@@ -340,32 +340,6 @@ export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string 
 /** Leaf agent name for the trigger route (`:agent` path segment). */
 export function agencyLeaf(role: string): string {
   return `agency-${role}`;
-}
-
-/**
- * Session env for a role. The relay holds the group `KIT_TOKEN_<ROLE>` and
- * forwards it as the session's `GITLAB_TOKEN`, so the credential lives on the
- * session rather than the shared Rig runtime.
- *
- * `GITLAB_HOST` is always forwarded (defaulting to the agency-owned instance)
- * so the resolvers pick this instance even when the session inherits a
- * `CI_API_V4_URL` from gitlab.com; `KIT_MEMORY_GROUP` is forwarded when it can
- * be resolved, so `memory_*` tools target the wiki without depending on the
- * layer's env mapping.
- */
-export function roleSessionEnv(
-  role: string,
-  env: NodeJS.ProcessEnv = process.env,
-): Record<string, string> | undefined {
-  const token = (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
-  if (!token) return undefined;
-  const out: Record<string, string> = {
-    GITLAB_TOKEN: token,
-    GITLAB_HOST: (env.GITLAB_HOST || "gitlab.techtailors.net").trim(),
-  };
-  const memoryGroup = memoryGroupFromEnv(env);
-  if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
-  return out;
 }
 
 /** Structured context for a non-steward role — becomes the session `context`. */
@@ -1581,7 +1555,14 @@ async function triggerWork(
 ): Promise<{ id: string; action: "trigger" }> {
   const name = sessionNameFor(work, process.env);
   const payload = mrPayload(work, prompt);
-  const env = roleSessionEnv(work.role);
+  // The token lookup stays here: `KIT_TOKEN_<ROLE>` is the relay's spelling of
+  // a role's PAT, while a daily lane names its own variable at its call site.
+  // `omit-env` is this path's empty answer — a role with no PAT gets no env at
+  // all, not a group-only payload.
+  const env = roleCreateEnv({
+    token: relayRoleToken(work.role),
+    emptyAnswer: "omit-env",
+  });
   const input: TriggerInput = {
     agent: agencyLeaf(work.role),
     sessionName: name,

@@ -77,7 +77,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | A session's live, working, and resumable status | `src/runtime/session.ts` — `isLiveStatus`, `isWorkingStatus`, `isResumableStatus` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
-| Daily role create-time env | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
+| Create-time session env, relay trigger and daily lanes | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | The four MR prompt lines | `relay/dispatch.ts` — `mrHeadLines` | Review |
 | A conversation session's mention-wake create-or-prompt flow | `relay/dispatch.ts` — `dispatchConversationSession` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
