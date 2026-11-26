@@ -91,6 +91,19 @@ describe("guardianInitialDataSchema", () => {
     const p = v.parse(guardianInitialDataSchema, { projectId: "12", role: "guardian", mrIid: 9 });
     expect(p.mrIid).toBe(9);
   });
+  it("accepts the relay's generic agent wake and keeps its MR", () => {
+    // The relay sends `mode: "agent"` on every MR wake, including the new
+    // red-pipeline one. Dropping it on parse would lose `mrIid` and hand the
+    // guardian the daily briefing on a protector MR.
+    const p = v.parse(guardianInitialDataSchema, {
+      projectId: "12",
+      role: "guardian",
+      mrIid: 9,
+      mode: "agent",
+    });
+    expect(p.mode).toBe("agent");
+    expect(p.mrIid).toBe(9);
+  });
 });
 
 describe("janitorInitialDataSchema", () => {

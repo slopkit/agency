@@ -5,9 +5,9 @@
  * no Flue tool.
  */
 import { describe, expect, it, vi } from "vitest";
-import { STATUS } from "../../gitlab/labels.ts";
+import { KIT, STATUS } from "../../gitlab/labels.ts";
 import { sideEffectsFor } from "../../gitlab/status-machine.ts";
-import { setStatusAny } from "./set-status.ts";
+import { setStatus, setStatusAny } from "./set-status.ts";
 import { noStep } from "../step.ts";
 import type { ToolContext } from "../types.ts";
 
@@ -93,5 +93,97 @@ describe("setStatusAny", () => {
       to: STATUS.readyForReview,
       sideEffects: ["undraft"],
     });
+  });
+});
+
+describe("setStatus: the documentation step", () => {
+  it("lets the documenter start the step from testing-done", async () => {
+    const applyStatusChange = vi.fn(() => Promise.resolve());
+    const ctx = mockCtx({
+      role: "documenter",
+      applyStatusChange,
+      getCurrentLabels: () => Promise.resolve([STATUS.testingDone]),
+    });
+    const out = await setStatus(
+      "documenter",
+      ctx,
+      { to: STATUS.documenting },
+      noStep,
+    );
+    expect(out).toEqual({
+      from: STATUS.testingDone,
+      to: STATUS.documenting,
+      sideEffects: [],
+    });
+  });
+
+  it("carries the documented marker as the step finishes", async () => {
+    const applyStatusChange = vi.fn(() => Promise.resolve());
+    const ctx = mockCtx({
+      role: "documenter",
+      applyStatusChange,
+      getCurrentLabels: () => Promise.resolve([STATUS.documenting]),
+    });
+    await setStatus("documenter", ctx, { to: STATUS.documented }, noStep);
+    expect(applyStatusChange).toHaveBeenCalledWith({
+      from: STATUS.documenting,
+      to: STATUS.documented,
+      sideEffects: ["mark_documented"],
+    });
+  });
+
+  it("refuses the step on a kit::docs MR, which is already documentation", async () => {
+    const ctx = mockCtx({
+      role: "documenter",
+      getCurrentLabels: () =>
+        Promise.resolve([KIT.docs, STATUS.testingDone]),
+    });
+    await expect(
+      setStatus("documenter", ctx, { to: STATUS.documenting }, noStep),
+    ).rejects.toThrow(/cannot transition/);
+  });
+
+  it("keeps the step to the documenter", async () => {
+    const ctx = mockCtx({
+      role: "developer",
+      getCurrentLabels: () => Promise.resolve([STATUS.testingDone]),
+    });
+    await expect(
+      setStatus("developer", ctx, { to: STATUS.documenting }, noStep),
+    ).rejects.toThrow(/cannot transition/);
+  });
+});
+
+describe("setStatus: the merge gate cannot skip the step", () => {
+  it("refuses a tester deploy-approve on a task MR", async () => {
+    const ctx = mockCtx({
+      role: "tester",
+      getCurrentLabels: async () => [KIT.task, STATUS.testing],
+    });
+    await expect(
+      setStatus("tester", ctx, { to: STATUS.deployApproved }, noStep),
+    ).rejects.toThrow(/cannot transition/);
+  });
+
+  it("keeps the tester deploy-approve on the lanes without a docs step", async () => {
+    for (const kind of [KIT.refactor, KIT.protector, KIT.spec]) {
+      const ctx = mockCtx({
+        role: "tester",
+        getCurrentLabels: async () => [kind, STATUS.testing],
+      });
+      await expect(
+        setStatus("tester", ctx, { to: STATUS.deployApproved }, noStep),
+      ).resolves.toMatchObject({ to: STATUS.deployApproved });
+    }
+  });
+
+  it("keeps the tester deploy-approve for a kit::docs MR", async () => {
+    const ctx = mockCtx({
+      role: "tester",
+      getCurrentLabels: async () => [KIT.docs, STATUS.testing],
+    });
+    await expect(
+      setStatus("tester", ctx, { to: STATUS.deployApproved }, noStep),
+    ).resolves.toMatchObject({ to: STATUS.deployApproved });
   });
 });

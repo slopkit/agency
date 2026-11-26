@@ -4,11 +4,12 @@
  * A pipeline event reaches the relay for every push, schedule and merge. Only
  * two of those need an agent:
  *
- * - a failure on an MR that is still being implemented (the developer owns
- *   green), and
- * - a success on an MR that is deploy-approved, because the merge cannot happen
- *   until the pipeline finishes and nothing else would wake the developer for
- *   it.
+ * - a failure on an MR that is still being implemented: the role that owns its
+ *   kind (the developer on a work MR, the janitor on `kit::refactor`, the
+ *   guardian on its protector spec), and the documenter on a `kit::docs` MR the
+ *   merge gate would accept, and
+ * - a success on an MR the merge gate would accept, because the merge cannot
+ *   happen until the pipeline finishes and nothing else would wake its owner.
  *
  * Everything else is noise. The module is pure so the rules are testable
  * without a GitLab or a runtime.
@@ -16,15 +17,20 @@
 import { KIT, STATUS, parseMrStatus } from "../gitlab/labels.ts";
 import { MAX_CONSECUTIVE_CI_FAILURES } from "../gitlab/mr-history.ts";
 
+export type PipelineWakeRole = "developer" | "janitor" | "guardian";
+
 export type PipelineWakeDecision =
   | { wake: false; reason: string }
   | {
       wake: true;
-      role: "developer" | "documenter";
+      role: PipelineWakeRole | "documenter";
       reason: "ci_green";
     }
-  | { wake: true; role: "developer"; reason: "ci_failed" }
-  | { wake: true; role: "developer"; reason: "ci_failed_cap" };
+  | {
+      wake: true;
+      role: PipelineWakeRole | "documenter";
+      reason: "ci_failed" | "ci_failed_cap";
+    };
 
 /**
  * MR iid named by a pipeline webhook, or null.
@@ -57,15 +63,37 @@ export function pipelineStatus(event: unknown): string {
   return String(attrs?.status ?? "");
 }
 
-/** Statuses where a red pipeline is the developer's problem, not a closed MR's. */
-const IMPLEMENTING = new Set<string>([
+/** Statuses where a red pipeline is the kind's problem, not a closed MR's. */
+export const WAITING_STATUSES: ReadonlySet<string> = new Set<string>([
+  // `ready` is the state a work MR starts in, and the developer does its whole
+  // implementation there. It is the case that made this list exist.
+  STATUS.ready,
   STATUS.inProgress,
   STATUS.readyForReview,
   STATUS.changesRequested,
   STATUS.approved,
   STATUS.testing,
+  STATUS.testingDone,
+  STATUS.documented,
   STATUS.deployApproved,
+  // Deliberately absent: `draft` is not work under review, and `blocked` is a
+  // person's stop — nobody is woken for either.
 ]);
+
+/**
+ * Who owns a green pipeline on this kind of MR.
+ *
+ * Null for `kit::docs`: the documenter's green wake is the deploy-approved
+ * branch below, not the failure lane. The refactor and the protector fix each
+ * belong to the role that merges them, the same ownership the merge gate
+ * enforces; every other kind is the developer's.
+ */
+export function greenOwner(labels: string[]): PipelineWakeRole | null {
+  if (labels.includes(KIT.docs)) return null;
+  if (labels.includes(KIT.refactor)) return "janitor";
+  if (labels.includes(KIT.protector)) return "guardian";
+  return "developer";
+}
 
 export type PipelineDecisionInput = {
   pipelineStatus: string;
@@ -77,6 +105,26 @@ export type PipelineDecisionInput = {
   capAlreadyNotified: boolean;
 };
 
+/**
+ * Who may merge this MR once its pipeline settles, or null when nobody may yet.
+ *
+ * This is the merge gate's own lane: a `kit::docs` MR belongs to the documenter
+ * at `status::approved` without `kit::preview`, or at `status::deploy-approved`,
+ * and every other MR to the developer at deploy approval. Both pipeline
+ * outcomes read this one rule, so a change to the docs merge lane moves the
+ * green and the red wake together.
+ */
+export function mergeOwner(
+  labels: string[],
+): PipelineWakeRole | "documenter" | null {
+  const status = parseMrStatus(labels);
+  const docsMerge = labels.includes(KIT.docs) &&
+    (status === STATUS.deployApproved ||
+      (status === STATUS.approved && !labels.includes(KIT.preview)));
+  if (docsMerge) return "documenter";
+  return status === STATUS.deployApproved ? "developer" : null;
+}
+
 export function decidePipelineWake(
   input: PipelineDecisionInput,
 ): PipelineWakeDecision {
@@ -84,36 +132,35 @@ export function decidePipelineWake(
     return { wake: false, reason: `mr_${input.mrState || "unknown"}` };
   }
   const status = parseMrStatus(input.labels);
-  const kind = input.labels.includes(KIT.docs) ? "docs" : "code";
+  const docs = input.labels.includes(KIT.docs);
 
   if (input.pipelineStatus === "failed") {
-    if (kind === "docs") return { wake: false, reason: "docs_mr" };
-    if (!status || !IMPLEMENTING.has(status)) {
+    // A docs MR has nothing to implement: a red pipeline is the documenter's
+    // errand only once the merge gate would accept the MR, and the note the
+    // documenter left waiting on that pipeline is one a note wake cannot make
+    // up for — no human has written since.
+    const owner = docs ? mergeOwner(input.labels) : greenOwner(input.labels);
+    if (!owner) {
+      return {
+        wake: false,
+        reason: docs ? "docs_not_merge_ready" : "no_kind_owner",
+      };
+    }
+    if (!status || !WAITING_STATUSES.has(status)) {
       return { wake: false, reason: "no_implementing_status" };
     }
     if (input.consecutiveFailures >= MAX_CONSECUTIVE_CI_FAILURES) {
       return input.capAlreadyNotified
         ? { wake: false, reason: "ci_failure_cap_notified" }
-        : { wake: true, role: "developer", reason: "ci_failed_cap" };
+        : { wake: true, role: owner, reason: "ci_failed_cap" };
     }
-    return { wake: true, role: "developer", reason: "ci_failed" };
+    return { wake: true, role: owner, reason: "ci_failed" };
   }
 
   if (input.pipelineStatus === "success") {
-    const deployApproved = input.labels.includes(STATUS.deployApproved);
-    const docsApproved = kind === "docs" &&
-      (status === STATUS.deployApproved ||
-        (status === STATUS.approved && !input.labels.includes(KIT.preview)));
-    if (!deployApproved && !docsApproved) {
-      return { wake: false, reason: "not_deploy_approved" };
-    }
-    // The documenter owns kit::docs MRs and is the only role the merge gate
-    // accepts for them; waking the developer leaves the MR stuck.
-    return {
-      wake: true,
-      role: kind === "docs" ? "documenter" : "developer",
-      reason: "ci_green",
-    };
+    const owner = mergeOwner(input.labels);
+    if (!owner) return { wake: false, reason: "not_deploy_approved" };
+    return { wake: true, role: owner, reason: "ci_green" };
   }
 
   return { wake: false, reason: `pipeline_${input.pipelineStatus || "unknown"}` };
@@ -145,6 +192,17 @@ export function ciWakeMessage(
       `MR !${mrIid} has failed CI ${MAX_CONSECUTIVE_CI_FAILURES} times in a row without merging.`,
       "Do not attempt another fix. Call `mr_ask_human` with what keeps failing and stop;",
       "a human answer opens a fresh budget.",
+    ].join(" ");
+  }
+  if (decision.role === "guardian") {
+    // The guardian's lane has no branch write (`src/tools/acl.ts`), so the
+    // push advice below would hand it an instruction it cannot follow.
+    return [
+      `MR !${mrIid} pipeline failed.`,
+      "Read the failing job and the `protector check` result, and say which it is:",
+      "a flake, or a violation the fix still has.",
+      "A violation that needs a change to this branch is not yours to make:",
+      "call `mr_ask_human` with one note.",
     ].join(" ");
   }
   return [

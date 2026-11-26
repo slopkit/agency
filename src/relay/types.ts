@@ -1,4 +1,6 @@
-export type JobMode = "agent" | "split" | "epic-split" | "wipe" | "document";
+import type { RedrivePreflight } from "../agent-ci/preflight.ts";
+
+export type JobMode = "agent" | "split" | "epic-split" | "wipe";
 
 export type AgentWork = {
   projectId: string;
@@ -17,15 +19,23 @@ export type AgentWork = {
    * unlocks a role that already posted on this MR.
    */
   requestedByOperator?: boolean;
-  mode?: JobMode;
   /**
-   * Wipe only: keep sessions of this role. A merge wakes the documenter first
-   * and then wipes the MR's other sessions, so the fresh documenter session
-   * must survive the wipe that follows it.
+   * A pipeline result carried this wake, not a note or a label.
+   *
+   * Reaches the preflight decision, where the already-posted latch lives: the
+   * role's own "merging once the pipeline is green" is the ordinary note to
+   * leave after a pipeline wait, so a pipeline result must reach it anyway.
    */
-  keepRole?: string;
-  /** Direct default-branch push (no source MR). */
-  commitSha?: string;
+  pipelineResult?: boolean;
+  /**
+   * The nightly re-drive asked for this run, for this waiting period.
+   *
+   * A separate field rather than `requestedByOperator`: the two unlock the same
+   * preflight latch, but the prompt must not tell a role that a person woke it,
+   * and the dispatch log must name which explicit request unlocked the run.
+   */
+  redrive?: RedrivePreflight;
+  mode?: JobMode;
   defaultBranch?: string;
   // Steward mention context (role === "steward")
   noteId?: number;

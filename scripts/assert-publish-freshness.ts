@@ -5,13 +5,16 @@
  *
  *   node --experimental-strip-types scripts/assert-publish-freshness.ts \
  *     --started 2026-11-11T16:00:00Z [--host repo.slopkit.dev] \
- *     [--tag latest] [--tag 1a2b3c4] [--role developer ...] [--skew-s 300]
+ *     [--tag latest] [--tag 1a2b3c4] [--role developer ...] [--layer chromium ...] \
+ *     [--unchanged chromium ...] [--skew-s 300]
  *
  * `rig publish` exits 0 for every role it accepted, and says nothing about the
  * ones it skipped: on 2026-11-11 the developer, reviewer and operator images
  * were three days old beside a green pipeline. The registry's `last-modified`
  * on each tag is what it actually holds, so this reads both tags of every role
- * back and compares them with the pipeline that published them.
+ * back and compares them with the pipeline that published them. A layer
+ * (`--layer chromium`) is read the same way: the chromium publish runs alone on
+ * the default branch so its closure reaches the cache before the roles publish.
  *
  * Verdicts per tag:
  *
@@ -19,6 +22,10 @@
  * - `already-published` — an immutable tag (`--immutable-tag`, the commit tag)
  *   that the registry answers for: it names this commit, so an older timestamp
  *   is the same artifact and a retried job must not red on it
+ * - `unchanged` — a target the run named with `--unchanged`: the publish itself
+ *   printed `unchanged (<storePath>)`, so the registry holding an older tag is
+ *   the same artifact. A layer publish by name takes this path when the layer
+ *   was already there, and its tag is deliberately not rewritten.
  * - `stale` — the tag is older than the run start beyond the skew tolerance
  * - `absent` — the registry answers `404` for the tag
  * - `unreadable` — another status, no `last-modified`, an unparseable one, or
@@ -45,7 +52,7 @@ const DEFAULT_SKEW_S = 300;
 const PROBE_TIMEOUT_MS = 15_000;
 
 export const USAGE =
-  "usage: assert-publish-freshness.ts --started ISO [--host H] [--tag T]... [--immutable-tag T]... [--role R]... [--skew-s S]";
+  "usage: assert-publish-freshness.ts --started ISO [--host H] [--tag T]... [--immutable-tag T]... [--role R]... [--layer L]... [--unchanged T]... [--skew-s S]";
 
 /** One answer: what the registry said about a tag, or the error the read threw. */
 export type ReadAnswer =
@@ -56,6 +63,12 @@ export type ReadAnswer =
 export type TagVerdict =
   | "moved"
   | "already-published"
+  /**
+   * The publish itself reported this layer's storePath unchanged, so the older
+   * tag is the same artifact the registry already held. Only a layer the run
+   * named with `--unchanged` can reach this; a silent skip still reads stale.
+   */
+  | "unchanged"
   | "stale"
   | "absent"
   | "unreadable";
@@ -72,6 +85,10 @@ export type TagReading = {
 export type Options = {
   host: string;
   roles: string[];
+  /** Composed layers published on their own, read like a role. */
+  layers: string[];
+  /** Targets whose publish reported the artifact unchanged; an old tag is fine. */
+  unchanged: string[];
   tags: string[];
   /** Tags that name a commit: their presence is the proof, not their age. */
   immutableTags: string[];
@@ -89,6 +106,11 @@ export function workspaceRoles(dir = "agents"): string[] {
 
 export function imageUrl(host: string, role: string, tag: string): string {
   return `https://${host}/agents/agency-${role}@${tag}`;
+}
+
+/** A layer image, which the registry keys under `layers/` rather than `agents/`. */
+export function layerImageUrl(host: string, layer: string, tag: string): string {
+  return `https://${host}/layers/${layer}@${tag}`;
 }
 
 /**
@@ -181,12 +203,10 @@ export function failureLine(reading: TagReading): string {
 /** One HEAD, with its headers: what the registry holds for this tag. */
 async function readTag(
   fetchImpl: FetchImpl,
-  host: string,
-  role: string,
-  tag: string,
+  url: string,
 ): Promise<ReadAnswer> {
   try {
-    const res = await fetchImpl(imageUrl(host, role, tag), {
+    const res = await fetchImpl(url, {
       method: "HEAD",
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
@@ -201,6 +221,10 @@ async function readTag(
 export type FreshnessOptions = {
   host: string;
   roles: string[];
+  /** Composed layers published on their own; empty in the role read-back. */
+  layers?: string[];
+  /** Targets whose publish reported the artifact unchanged; an old tag is fine. */
+  unchanged?: string[];
   tags: string[];
   /** Tags that name a commit; see `classifyTagAnswer`. */
   immutableTags?: string[];
@@ -217,10 +241,10 @@ export type FreshnessRun = {
 };
 
 /**
- * Read every role's every tag back, print one line per probe, and print a red
- * line for each tag that did not move.
+ * Read every role's (and every named layer's) every tag back, print one line
+ * per probe, and print a red line for each tag that did not move.
  *
- * Every probe runs even after a failure: one run's log should name every role
+ * Every probe runs even after a failure: one run's log should name every target
  * whose image did not ship, not just the first.
  */
 export async function checkPublishFreshness(
@@ -232,23 +256,48 @@ export async function checkPublishFreshness(
   const startedMs = opts.started.getTime();
   const readings: TagReading[] = [];
 
-  for (const role of opts.roles) {
+  const targets = [
+    ...opts.roles.map((role) => ({
+      name: role,
+      url: (tag: string) => imageUrl(opts.host, role, tag),
+    })),
+    ...(opts.layers ?? []).map((layer) => ({
+      name: layer,
+      url: (tag: string) => layerImageUrl(opts.host, layer, tag),
+    })),
+  ];
+  for (const target of targets) {
     for (const tag of opts.tags) {
-      const answer = await readTag(opts.fetchImpl, opts.host, role, tag);
-      const { verdict, detail } = classifyTagAnswer(
+      const answer = await readTag(opts.fetchImpl, target.url(tag));
+      const classified = classifyTagAnswer(
         answer,
         startedMs,
         skewMs,
         (opts.immutableTags ?? []).includes(tag),
       );
-      const reading: TagReading = { role, tag, answer, verdict, detail };
+      const reading: TagReading = {
+        role: target.name,
+        tag,
+        answer,
+        ...(classified.verdict === "stale" &&
+            (opts.unchanged ?? []).includes(target.name)
+          ? {
+            verdict: "unchanged" as const,
+            detail:
+              `${classified.detail} — the publish printed this storePath unchanged, so the tag was not rewritten`,
+          }
+          : classified),
+      };
       readings.push(reading);
       log(probeLine(reading));
     }
   }
 
   const failures = readings.filter(
-    (r) => r.verdict !== "moved" && r.verdict !== "already-published",
+    (r) =>
+      r.verdict !== "moved" &&
+      r.verdict !== "already-published" &&
+      r.verdict !== "unchanged",
   );
   for (const failure of failures) logError(failureLine(failure));
   const satisfied = readings.length - failures.length;
@@ -267,6 +316,8 @@ export function parseArgs(argv: string[]): Options | { error: string } {
   const tags: string[] = [];
   const immutableTags: string[] = [];
   const roles: string[] = [];
+  const layers: string[] = [];
+  const unchanged: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const [flag, inline] = arg.includes("=")
@@ -304,6 +355,14 @@ export function parseArgs(argv: string[]): Options | { error: string } {
       const v = value();
       if (!v) return { error: "--role needs a role name" };
       roles.push(v);
+    } else if (flag === "--layer") {
+      const v = value();
+      if (!v) return { error: "--layer needs a layer name" };
+      layers.push(v);
+    } else if (flag === "--unchanged") {
+      const v = value();
+      if (!v) return { error: "--unchanged needs a target name" };
+      unchanged.push(v);
     } else {
       return { error: `unknown argument: ${arg}` };
     }
@@ -311,7 +370,15 @@ export function parseArgs(argv: string[]): Options | { error: string } {
   if (!started) return { error: "--started is required (the pipeline's creation time)" };
   return {
     host,
-    roles: roles.length > 0 ? roles : workspaceRoles(),
+    // A layer run names its targets and has no roles; a bare run still reads the
+    // agents tree.
+    roles: roles.length > 0
+      ? roles
+      : layers.length > 0
+      ? []
+      : workspaceRoles(),
+    layers,
+    unchanged,
     tags: tags.length > 0 ? tags : ["latest"],
     immutableTags,
     started,
@@ -338,16 +405,20 @@ export async function run({
     logError(USAGE);
     return 2;
   }
-  if (options.roles.length === 0) {
+  if (options.roles.length === 0 && options.layers.length === 0) {
     logError(
-      "assert-publish-freshness: no roles — no directory under agents/ starts with agency-",
+      "assert-publish-freshness: no targets — pass --role, --layer, or a directory under agents/ that starts with agency-",
     );
     return 2;
   }
+  const targets = [
+    ...options.roles.map((role) => `role:${role}`),
+    ...options.layers.map((layer) => `layer:${layer}`),
+  ];
   log(
     `publish freshness host=${options.host} started=${
       options.started.toISOString()
-    } roles=${options.roles.join(",")} tags=${options.tags.join(",")}`,
+    } targets=${targets.join(",")} tags=${options.tags.join(",")}`,
   );
   const { failures } = await checkPublishFreshness({
     ...options,

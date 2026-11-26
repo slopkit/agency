@@ -6,6 +6,9 @@ export const STATUS = {
   changesRequested: "status::changes-requested",
   approved: "status::approved",
   testing: "status::testing",
+  testingDone: "status::testing-done",
+  documenting: "status::documenting",
+  documented: "status::documented",
   deployApproved: "status::deploy-approved",
   blocked: "status::blocked",
 } as const;
@@ -34,6 +37,13 @@ export const KIT = {
   preview: "kit::preview",
   protector: "kit::protector",
   refactor: "kit::refactor",
+  /**
+   * Permanent marker: this MR's documentation step completed, whether it wrote
+   * or deliberately skipped. The merge strip clears `status::*` only, so this
+   * is what survives the merge and what the daily sweep reads to tell a
+   * documented merge from one that never ran the step.
+   */
+  documented: "kit::documented",
 } as const;
 
 /** A GitLab label with the palette the agency applies to every project. */
@@ -62,6 +72,11 @@ export const LABEL_CATALOG: readonly LabelDefinition[] = [
   { name: KIT.protector, color: "#6F42C1", description: "Protector refactor-only change" },
   { name: KIT.refactor, color: "#008B8B", description: "Behavior-preserving refactor by the janitor" },
   {
+    name: KIT.documented,
+    color: "#2ECC71",
+    description: "Documentation step done — permanent marker the merge keeps",
+  },
+  {
     name: HUMAN.question,
     color: "#B8860B",
     description: "An agent asked a human — reply on the MR to clear it",
@@ -73,6 +88,9 @@ export const LABEL_CATALOG: readonly LabelDefinition[] = [
   { name: STATUS.changesRequested, color: "#E11D21", description: "Changes requested" },
   { name: STATUS.approved, color: "#2EBE4E", description: "Approved" },
   { name: STATUS.testing, color: "#00BBDD", description: "Being tested" },
+  { name: STATUS.testingDone, color: "#4E9A06", description: "Tested — waiting on documentation" },
+  { name: STATUS.documenting, color: "#8E44AD", description: "The documenter is writing docs on this branch" },
+  { name: STATUS.documented, color: "#2E8B57", description: "Docs written, or deliberately skipped" },
   { name: STATUS.deployApproved, color: "#0E8A16", description: "Deploy approved" },
   {
     name: STATUS.blocked,

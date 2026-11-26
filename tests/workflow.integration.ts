@@ -583,12 +583,32 @@ type LabelWaitResult = {
   labels: string[];
   question?: QuestionFinding;
   /**
+   * Why a wait for the new flow's label found only the previous flow's: the
+   * images this pipeline pulled predate the change. On an MR pipeline that is a
+   * skip — agent images publish from `main` only — while the same finding on
+   * `main` is left to time out and fail.
+   */
+  staleImage?: string;
+  /**
    * True when this run cannot judge the finding: agent images publish only
    * from `main` (`RIG_PUBLISH_DRY_RUN` on MR pipelines), so an MR's suite
    * drives the previously published planner prompt and an ask it no longer
    * contains says nothing about this change.
    */
   previousImages?: boolean;
+};
+
+/**
+ * A label only the previously published images set.
+ *
+ * `newFlowLabel` is what the current images set first on the same walk: if the
+ * MR's label history never carried it, the previous images drove the MR.
+ */
+type StaleImageFinding = {
+  label: string;
+  newFlowLabel: string;
+  /** Why the old label names the old images, in the words the skip carries. */
+  reason: string;
 };
 
 /**
@@ -628,8 +648,10 @@ async function waitForMrLabels(
   mrIid: number,
   wanted: readonly string[],
   label: string,
+  staleImage?: StaleImageFinding,
 ): Promise<LabelWaitResult> {
   let question: QuestionFinding | undefined;
+  let stale: string | undefined;
   try {
     const labels = await waitFor(
       label,
@@ -638,6 +660,29 @@ async function waitForMrLabels(
           `/projects/${projectId}/merge_requests/${mrIid}`,
         );
         if (labelsIncludeAny(mr.labels, wanted)) return mr.labels;
+        // The MR carries the previous flow's label, or it was merged without
+        // ever walking the new one. Its history decides: a current image sets
+        // `newFlowLabel` first and the label is removed on the way, so the
+        // label's absence is what names the old images.
+        if (
+          staleImage &&
+          (mr.labels.includes(staleImage.label) || mr.state === "merged")
+        ) {
+          const events = await readLabelEvents(projectId, mrIid);
+          const walkedNewFlow = events === null
+            ? true
+            : events.some((event) =>
+              event.action === "add" &&
+              event.label?.name === staleImage.newFlowLabel
+            );
+          if (
+            !walkedNewFlow &&
+            process.env.CI_PIPELINE_SOURCE === "merge_request_event"
+          ) {
+            stale = staleImage.reason;
+            throw new PollFinding(staleImage.reason);
+          }
+        }
         // `wanted` has not arrived, and the same read carries the one label
         // that makes it unreachable — so this poll can answer it.
         question = humanQuestionFinding(
@@ -654,7 +699,13 @@ async function waitForMrLabels(
     );
     return { labels };
   } catch (error) {
-    if (!(error instanceof PollFinding) || !question) throw error;
+    if (!(error instanceof PollFinding)) throw error;
+    if (stale) {
+      console.log(`  ${label}: ${stale}`);
+      await dumpRelayEvents(projectId);
+      return { labels: [], staleImage: stale, previousImages: true };
+    }
+    if (!question) throw error;
     console.log(`  ${label}: ${question.message}`);
     await dumpRelayEvents(projectId);
     return {
@@ -675,10 +726,12 @@ function recordLabelWait(
   result: LabelWaitResult,
   passed: boolean,
 ): void {
-  if (result.question && result.previousImages) {
+  if (result.previousImages) {
+    const why = result.staleImage ?? result.question?.message ??
+      result.labels.join(",");
     recordSkip(
       name,
-      `agent images predate this MR: ${result.question.message}. ` +
+      `agent images predate this MR: ${why}. ` +
         "test-integration-main proves it after publish-agents",
     );
     return;
@@ -1204,14 +1257,24 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
         const afterTest = await waitForMrLabels(
           projectId,
           taskMr.iid,
-          [STATUS.deployApproved, STATUS.changesRequested],
+          [STATUS.testingDone, STATUS.changesRequested],
           `tester resolution on !${taskMr.iid}`,
+          // The tester the published images carry took `approved`/`testing`
+          // straight to deploy-approved, skipping the documentation step the
+          // current status machine refuses. That label without `testing-done`
+          // in the MR's history is those images, not this change.
+          {
+            label: STATUS.deployApproved,
+            newFlowLabel: STATUS.testingDone,
+            reason:
+              `kit-tester set ${STATUS.deployApproved} without ${STATUS.testingDone}`,
+          },
         );
         recordLabelWait(
-          "kit-tester set deploy-approved or changes-requested",
+          "kit-tester set testing-done or changes-requested",
           afterTest,
           labelsIncludeAny(afterTest.labels, [
-            STATUS.deployApproved,
+            STATUS.testingDone,
             STATUS.changesRequested,
           ]),
         );
@@ -1222,9 +1285,61 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
           taskMr.id,
         );
         if (afterTest.question) {
-          recordSkip("merge", `not attempted: ${afterTest.question.message}`);
-        } else if (afterTest.labels.includes(STATUS.deployApproved)) {
-          await mergeStep(projectId, taskMr);
+          recordSkip("documenter", `not attempted: ${afterTest.question.message}`);
+        } else if (afterTest.previousImages) {
+          recordSkip(
+            "kit-documenter, docs review, and merge",
+            `not attempted: ${afterTest.staleImage}`,
+          );
+        } else if (afterTest.labels.includes(STATUS.testingDone)) {
+          console.log("\n[11a] Waiting for kit-documenter…");
+          const afterDocs = await waitForMrLabels(
+            projectId,
+            taskMr.iid,
+            [STATUS.documented, STATUS.changesRequested],
+            `documenter resolution on !${taskMr.iid}`,
+          );
+          recordLabelWait(
+            "kit-documenter set documented or changes-requested",
+            afterDocs,
+            labelsIncludeAny(afterDocs.labels, [
+              STATUS.documented,
+              STATUS.changesRequested,
+            ]),
+          );
+          await recordRigSessionIfConfigured(
+            projectId,
+            taskMr.iid,
+            "documenter",
+            taskMr.id,
+          );
+          if (afterDocs.question) {
+            recordSkip("merge", `not attempted: ${afterDocs.question.message}`);
+          } else if (afterDocs.labels.includes(STATUS.documented)) {
+            console.log("\n[11b] Waiting for the docs review…");
+            const afterDocsReview = await waitForMrLabels(
+              projectId,
+              taskMr.iid,
+              [STATUS.deployApproved, STATUS.changesRequested],
+              `docs review on !${taskMr.iid}`,
+            );
+            recordLabelWait(
+              "kit-reviewer set deploy-approved or changes-requested after the docs",
+              afterDocsReview,
+              labelsIncludeAny(afterDocsReview.labels, [
+                STATUS.deployApproved,
+                STATUS.changesRequested,
+              ]),
+            );
+            if (afterDocsReview.question) {
+              recordSkip(
+                "merge",
+                `not attempted: ${afterDocsReview.question.message}`,
+              );
+            } else if (afterDocsReview.labels.includes(STATUS.deployApproved)) {
+              await mergeStep(projectId, taskMr);
+            }
+          }
         }
       } else {
         recordSkip(

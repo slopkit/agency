@@ -2,20 +2,19 @@ import { describe, expect, it, vi } from "vitest";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import {
   agencyImageRef,
-  agencySessionName,
   defaultConversationId,
   startOperatorSession,
   dispatchAgentWork,
-  mentionConversationKey,
   operatorMentionPrompt,
   resolveCloneFromEnv,
   resetFailureNotes,
-  roleSessionEnv,
   wipeMrSessions,
   type CreateSessionInputWithEnv,
   type RuntimeApi,
 } from "./dispatch.ts";
+import { mentionConversationKey } from "../src/runtime/session.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import { decidePreflight } from "../src/agent-ci/preflight.ts";
 import {
   WAKE_EXPECTS_REPLY_KEY,
   WAKE_ORIGIN_KEY,
@@ -191,8 +190,11 @@ describe("wake delivery markers", () => {
   it("does not expect a reply from the fan-out modes or a wipe", () => {
     expect(wakeExpectsReply({ role: "scaffolder", mode: "split" })).toBe(false);
     expect(wakeExpectsReply({ role: "scaffolder", mode: "epic-split" })).toBe(false);
-    expect(wakeExpectsReply({ role: "documenter", mode: "document" })).toBe(false);
     expect(wakeExpectsReply({ role: "wipe", mode: "wipe" })).toBe(false);
+  });
+
+  it("expects a reply from the documenter, which now works on its own MR", () => {
+    expect(wakeExpectsReply({ role: "documenter", mode: "agent" })).toBe(true);
   });
 
   it("does not expect a reply from the conversation-scoped mentions", () => {
@@ -201,17 +203,7 @@ describe("wake delivery markers", () => {
   });
 });
 
-describe("mentionConversationKey / operatorMentionPrompt", () => {
-  it("derives a URL-safe key from the mentioning MR", () => {
-    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toBe(
-      "47-102",
-    );
-    // No `/` or `:` can reach a session name.
-    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toMatch(
-      /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
-    );
-  });
-
+describe("operatorMentionPrompt", () => {
   it("carries the MR context and the chat-stack checkout note", () => {
     const prompt = operatorMentionPrompt(operatorWork, "please look");
     expect(prompt).toContain("Project: slopkit/agency");
@@ -257,13 +249,7 @@ describe("mentionConversationKey / operatorMentionPrompt", () => {
   });
 });
 
-describe("agencySessionName / agencyImageRef", () => {
-  it("names sessions agency-{project}-{mr}-{role}", () => {
-    expect(agencySessionName("42", 3, "developer")).toBe(
-      "agency-42-3-developer",
-    );
-  });
-
+describe("agencyImageRef", () => {
   it("maps roles onto repo.slopkit.dev images", () => {
     expect(agencyImageRef("planner")).toBe(
       "repo.slopkit.dev/agency-planner:latest",
@@ -290,30 +276,111 @@ describe("dispatchAgentWork", () => {
     expect(mock.listCalls).toBe(0);
   });
 
-  it("builds session env from the role PAT", () => {
-    expect(
-      roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "doc-pat" }),
-    ).toEqual({
-      GITLAB_TOKEN: "doc-pat",
-      GITLAB_HOST: "gitlab.techtailors.net",
+  it("lets a pipeline-result wake reach the runtime past the posted-latch", async () => {
+    const mock = mockClient();
+    const documenterWork: AgentWork = {
+      ...work,
+      role: "documenter",
+      message: "MR !3 pipeline failed. Fix it, push, and wait.",
+      reason: "ci_failed",
+      pipelineResult: true,
+    };
+    const result = await dispatchAgentWork(documenterWork, {
+      client: mock.client,
+      resolveClone: async () => ({
+        cloneUrl: "https://gitlab.example/g/p.git",
+        branch: "docs/relay-table",
+      }),
+      preflight: async (w) =>
+        decidePreflight({
+          role: w.role,
+          mr: {
+            title: "docs: relay table",
+            labels: ["kit::docs", "status::approved"],
+            description: "",
+          },
+          notes: [{
+            id: 1,
+            body: "Merging once its pipeline is green.",
+            createdAt: "2026-11-19T06:36:42Z",
+            author: "kit-documenter",
+          }],
+          commits: [],
+          baseMessage: w.message,
+          labelEvents: [],
+          pipelineResult: w.pipelineResult,
+        }),
     });
-    expect(roleSessionEnv("documenter", {})).toBeUndefined();
-    expect(roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "  " }))
-      .toBeUndefined();
+    expect(result.action).toBe("trigger");
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).toContain("docs: relay table");
+    expect(message).toContain("A pipeline result arrived since then");
   });
 
-  it("forwards the agency host and the memory group", () => {
-    expect(
-      roleSessionEnv("developer", {
-        KIT_TOKEN_DEVELOPER: "pat",
-        GITLAB_HOST: "gitlab.example",
-        KIT_MEMORY_GROUP: "slopkit",
-      }),
-    ).toEqual({
-      GITLAB_TOKEN: "pat",
-      GITLAB_HOST: "gitlab.example",
-      KIT_MEMORY_GROUP: "slopkit",
+  it("keeps the latch for a note wake with the same history", async () => {
+    const mock = mockClient();
+    const result = await dispatchAgentWork(
+      { ...work, role: "documenter", reason: "human_note" },
+      {
+        client: mock.client,
+        resolveClone: async () => ({
+          cloneUrl: "https://gitlab.example/g/p.git",
+          branch: "docs/relay-table",
+        }),
+        preflight: async (w) =>
+          decidePreflight({
+            role: w.role,
+            mr: {
+              title: "docs: relay table",
+              labels: ["kit::docs", "status::approved"],
+              description: "",
+            },
+            notes: [{
+              id: 1,
+              body: "Merging once its pipeline is green.",
+              createdAt: "2026-11-19T06:36:42Z",
+              author: "kit-documenter",
+            }],
+            commits: [],
+            baseMessage: w.message,
+            labelEvents: [],
+          }),
+      },
+    );
+    expect(result).toEqual({ id: "skip", action: "skip" });
+    expect(mock.triggered).toEqual([]);
+    expect(mock.prompted).toEqual([]);
+  });
+
+  it("names the explicit request that unlocked the preflight latch", async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(" "));
     });
+    try {
+      for (
+        const [extra, expected] of [
+          [{ redrive: { statusLabel: "status::ready", clockAt: null } }, "nightly_redrive"],
+          [{ requestedByOperator: true }, "operator_mention"],
+          [{ pipelineResult: true }, "pipeline_result"],
+          [{}, "none"],
+        ] as const
+      ) {
+        const mock = mockClient();
+        await dispatchAgentWork({ ...work, ...extra }, {
+          client: mock.client,
+          preflight: async () => ({
+            skip: false as const,
+            message: work.message,
+            priorSuccessAt: "2026-01-02T10:00:00Z",
+          }),
+        });
+        expect(lines.some((line) => line.includes(`unlockedBy=${expected}`)))
+          .toBe(true);
+      }
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("triggers a session upsert when none exists", async () => {
@@ -378,6 +445,27 @@ describe("dispatchAgentWork", () => {
     }
   });
 
+  it("sends no env for a role with no PAT, even with a group and another PAT", async () => {
+    await withEnv(
+      {
+        KIT_TOKEN_DEVELOPER: undefined,
+        KIT_TOKEN_REVIEWER: "reviewer-pat",
+        KIT_MEMORY_GROUP: "slopkit",
+        CI_PROJECT_NAMESPACE: undefined,
+        CI_PROJECT_PATH: undefined,
+        GITLAB_HOST: "gitlab.example",
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(work, { client: mock.client });
+        expect(mock.triggered).toHaveLength(1);
+        // No env payload at all: a session without its own PAT must not pick up
+        // the group, the host, or a different role's token.
+        expect(mock.triggered[0]?.env).toBeUndefined();
+      },
+    );
+  });
+
   it("puts projectPath on the trigger payload for memory group", async () => {
     const mock = mockClient();
     await dispatchAgentWork(
@@ -426,10 +514,10 @@ describe("dispatchAgentWork", () => {
         expectsReply: false,
       },
       {
-        label: "documenter run",
-        work: { ...work, role: "documenter", mode: "document" },
-        origin: "document",
-        expectsReply: false,
+        label: "documenter in-MR run",
+        work: { ...work, role: "documenter" },
+        origin: "agent",
+        expectsReply: true,
       },
     ];
     for (const testCase of cases) {
@@ -1325,10 +1413,9 @@ describe("dispatchAgentWork", () => {
     expect(notifyFailure).not.toHaveBeenCalled();
   });
 
-  it("keeps a refused documenter run note-free", async () => {
-    // The mode the widening deliberately leaves alone: a documenter branch run
-    // has no source MR to write to. A wipe never prompts at all, so the
-    // predicate test in `wake-delivery.test.ts` is where it is covered.
+  it("notes and marks a refused documenter wake, which now works on this MR", async () => {
+    // The documenter is no longer a post-merge branch run: it documents the MR
+    // in front of it, so a refused dispatch owes that MR a note and a ❌.
     resetFailureNotes();
     const mock = mockClient();
     mock.client.trigger = async () => {
@@ -1338,12 +1425,12 @@ describe("dispatchAgentWork", () => {
     const castMarker = markerRecorder();
     await expect(
       dispatchAgentWork(
-        { ...work, role: "documenter", mode: "document" },
+        { ...work, role: "documenter" },
         { client: mock.client, notifyFailure, castMarker },
       ),
     ).rejects.toThrow("Rig 502");
-    expect(notifyFailure).not.toHaveBeenCalled();
-    expect(castMarker).not.toHaveBeenCalled();
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+    expect(castMarker).toHaveBeenCalled();
   });
 
   it("notes the MR once when the wake is silent on both attempts", async () => {
@@ -1758,7 +1845,7 @@ describe("dispatchAgentWork", () => {
       void task();
     });
     await dispatchAgentWork(
-      { ...work, role: "documenter", mode: "document" },
+      { ...work, role: "scaffolder", mode: "split" },
       {
         client: mock.client,
         notifyFailure,
@@ -2084,7 +2171,7 @@ describe("resolveCloneFromEnv", () => {
     globalThis.fetch = fetchFn as typeof fetch;
     try {
       const result = await resolveCloneFromEnv(
-        { ...work, mode: "document", role: "documenter" },
+        { ...work, mode: "split", role: "scaffolder" },
         { GITLAB_TOKEN: "tok", GITLAB_HOST: "gitlab.example" },
       );
       expect(result.branch).toBe("main");

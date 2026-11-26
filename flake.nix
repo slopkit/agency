@@ -32,6 +32,7 @@
         guardian = "Agency guardian: daily protector-backlog review.";
         janitor = "Agency janitor: quality survey, small refactors, planned structural work.";
         operator = "Agency operator: chat-driven multi-repo orchestrator.";
+        indexer = "Agency indexer: keep each project's knowledge base true.";
       };
 
       agentOut = role: (import (./agents + "/agency-${role}/flake.nix")).outputs {
@@ -40,7 +41,8 @@
       };
 
       layerModules = {
-        inherit (kit.layers) base flue git unslop chromium agent-browser gitlab opencode;
+        inherit (kit.layers) base flue git unslop agent-browser gitlab opencode;
+        chromium = import ./layers/chromium/default.nix;
         agency = import ./layers/agency/default.nix;
         inherit (fetchedSkills) superpowers osmani-browser osmani-security
           impeccable mattpocock-research;
@@ -105,11 +107,32 @@
               }
             )
             roles;
+
+          # The layer names the kit flake provides. Every other name in
+          # `layerModules` is defined or overridden here, and its root must be
+          # computed from this module: `kit.packages.layers-<name>-root` is
+          # built against the kit's own layer, so reusing it for an override
+          # publishes the kit's layer in place of this one. Chromium is the case
+          # that bit: the kit's root carries its slim, source-built browser, and
+          # every publish compiled Chromium for an hour.
+          kitLayerNames = [
+            "base"
+            "flue"
+            "git"
+            "unslop"
+            "agent-browser"
+            "gitlab"
+            "opencode"
+          ];
+          reuseKitRoot = name:
+            builtins.elem name kitLayerNames
+            && kit.packages.${system} ? "layers-${name}-root";
+
           layerRoots = lib.mapAttrs'
             (name: _: {
               name = "layers-${name}-root";
               value =
-                if kit.packages.${system} ? "layers-${name}-root"
+                if reuseKitRoot name
                 then kit.packages.${system}."layers-${name}-root"
                 else eng.sessionRootLayer {
                   inherit layerModules name;
@@ -251,8 +274,9 @@
                   exit 1
                 fi
               done
-              [ -f "$documenter/skills/write-tech-pr-description-docs/SKILL.md" ]
-              [ -f "$documenter/skills/write-tech-landing/SKILL.md" ]
+              [ -f "$documenter/skills/write-tech-changelog/SKILL.md" ]
+              test ! -e "$documenter/skills/write-tech-landing/SKILL.md"
+              test ! -e "$documenter/skills/write-tech-pr-description-docs/SKILL.md"
               test ! -e "$documenter/skills/write-tech-task-plan/SKILL.md"
               test ! -e "$reviewer/skills/write-tech-task-plan/SKILL.md"
               echo "ok: writing skills mounted and rendered" > "$out"
@@ -307,22 +331,19 @@
               set -euo pipefail
               jq -e '.compose | index("persona-documenter")' "$documenter/compose.json" >/dev/null
               jq -e '.compose | index("persona-documenter") | not' "$developer/compose.json" >/dev/null
-              for skill in write-tech-core write-tech-blog-post write-tech-getting-started \
-                write-tech-how-to write-tech-reference write-tech-readme \
-                write-tech-pr-comment write-tech-pr-description-docs \
-                write-tech-commit-message write-tech-landing write-tech-changelog; do
+              for skill in write-tech-core write-tech-how-to write-tech-reference \
+                write-tech-readme write-tech-changelog write-tech-commit-message; do
                 [ -f "$documenter/skills/$skill/SKILL.md" ]
               done
-              # Developer writes artifacts and reviews, so core/description/
-              # commit-message/pr-comment are shared. The documenter-only pages
-              # stay off its tree.
+              # Pages this role no longer writes stay off its tree: every mounted
+              # skill is context the model pays for on each turn.
               for skill in write-tech-blog-post write-tech-getting-started \
-                write-tech-how-to write-tech-reference write-tech-readme \
-                write-tech-landing write-tech-changelog; do
-                test ! -e "$developer/skills/$skill/SKILL.md"
+                write-tech-pr-comment write-tech-pr-description-docs \
+                write-tech-landing; do
+                test ! -e "$documenter/skills/$skill/SKILL.md"
               done
               grep -q 'write-tech-core' "$documenter/skills/write-tech-core/SKILL.md"
-              grep -q 'write-tech-landing' "$documenter/skills/write-tech-landing/SKILL.md"
+              grep -q 'Documented-by: kit-documenter' "$documenter/AGENTS.md"
               grep -q 'kit:layer:persona-documenter' "$documenter/AGENTS.md"
               touch "$out"
             '';
@@ -537,27 +558,30 @@
               for adapter in mr-comment mr-set-status mr-open-draft mr-update-description \
                 mr-merge mr-ask-human \
                 git-push-branch spec-split-to-plans session-transcripts \
+                session-transcript-window session-transcript-output \
                 session-stop session-subscribe session-unsubscribe \
-                web-search memory-read memory-write memory-search memory-list; do
+                web-search memory-read memory-write memory-search memory-list \
+                memory-projects; do
                 assert "operator OpenCode tool '$adapter' is materialized" \
                   test -f "$operator/.opencode/tools/$adapter.ts"
               done
-              # Exactly the seventeen declared adapters; the layer installs only
+              # Exactly the twenty declared adapters; the layer installs only
               # declared tools, so a stray file would mean a tool OpenCode is
               # not told about (the shared helper lives in the mirrored kit).
               assert "operator has no unlisted OpenCode tool" \
-                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 17
+                test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 20
               # The layer installs the mirrored tool core beside the adapters as
               # `files`, so their `../kit/...` resolves. A missing member is the
               # "empty surface again" failure this task exists to close, so check
               # the core entry points, not just the directory.
               for kitfile in tools/core/gitlab-actions.ts tools/core/description.ts \
                 tools/core/set-status.ts \
-                tools/core/session-transcripts.ts tools/core/session-stop.ts \
+                tools/core/session-transcripts.ts tools/core/transcript-window.ts \
+                tools/core/session-stop.ts \
                 tools/core/subscriptions.ts tools/core/web-search.ts \
                 runtime/session.ts runtime/session-control.ts \
                 subscriptions/match.ts subscriptions/store.ts subscriptions/types.ts \
-                agent-ci/conversation-id.ts \
+                agent-ci/conversation-id.ts indexer/registry.ts indexer/slug.ts \
                 tools/step.ts tools/context.ts tools/opencode/shared.ts \
                 tools/metadata.ts errors.ts util/process.ts \
                 gitlab/labels.ts gitlab/client.ts gitlab/env.ts gitlab/http.ts \

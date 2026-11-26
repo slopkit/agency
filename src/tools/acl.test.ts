@@ -147,6 +147,8 @@ describe("operator acl", () => {
       "git.pushBranch",
       "spec.splitToPlans",
       "session.transcripts",
+      "session.transcriptWindow",
+      "session.transcriptOutput",
       "session.subscribe",
       "session.unsubscribe",
       "session.stop",
@@ -155,6 +157,7 @@ describe("operator acl", () => {
       "memory.write",
       "memory.search",
       "memory.list",
+      "memory.projects",
     ]));
   });
 

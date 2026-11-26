@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import {
+  attemptsMarker,
+  type RedriveAttempt,
+} from "../src/integration/stall-redrive.ts";
 import { main } from "./report-stalled-merges.ts";
 
 const PROJECT = "slopkit/agency";
@@ -320,6 +324,13 @@ type LaneStubOpts = {
     has_conflicts?: boolean;
   }>;
   openIssues?: Array<{ iid: number; description: string | null }>;
+  /**
+   * What the relay answers to a re-drive request. Omitted means it accepted
+   * one; `"throw"` is a relay that never answered.
+   */
+  relay?: { status: number; body: unknown } | "throw";
+  /** The description write fails, after the relay already accepted a wake. */
+  issueWriteFails?: boolean;
 };
 
 /**
@@ -329,11 +340,24 @@ type LaneStubOpts = {
 function laneFetch(opts: LaneStubOpts) {
   const urls: string[] = [];
   const issueWrites: Array<{ method: string; path: string; body: unknown }> = [];
+  const redrives: Array<{ url: string; body: unknown }> = [];
   const noteReads: number[] = [];
   const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     urls.push(`${method} ${url}`);
+    if (url.includes("/api/redrive")) {
+      redrives.push({
+        url,
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      if (opts.relay === "throw") throw new Error("connect ECONNREFUSED");
+      const answer = opts.relay ?? {
+        status: 200,
+        body: { outcome: "sent", session: "agency-102-244-developer" },
+      };
+      return json(answer.body, answer.status);
+    }
     const counted = /[?&]state=(\w+)&updated_after=/.exec(url);
     if (counted && url.includes("per_page=1&page=1")) return json([]);
     const events = /\/merge_requests\/(\d+)\/resource_label_events/.exec(url);
@@ -367,9 +391,18 @@ function laneFetch(opts: LaneStubOpts) {
       path: url,
       body: init?.body ? JSON.parse(String(init.body)) : null,
     });
+    if (opts.issueWriteFails) {
+      return new Response("Forbidden", { status: 403 });
+    }
     return json({ iid: 7 });
   };
-  return { fetchImpl: fetchImpl as typeof fetch, urls, issueWrites, noteReads };
+  return {
+    fetchImpl: fetchImpl as typeof fetch,
+    urls,
+    issueWrites,
+    redrives,
+    noteReads,
+  };
 }
 
 /** `!229`'s shape: ready for review for eighteen hours, nobody ran. */
@@ -645,5 +678,423 @@ describe("report-stalled-merges — the lane that never started", () => {
     expect(code).toBe(0);
     expect(text()).toContain("lane-findings=1");
     expect(stub.noteReads).toEqual([229, 229, 229]);
+  });
+});
+
+describe("report-stalled-merges — the nightly re-drive", () => {
+  /** The group's hook URL, the value the job already carries. */
+  const RELAY_ENV = {
+    ...ENV,
+    KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab",
+    KIT_WEBHOOK_TOKEN: "hook-token",
+    CI_PROJECT_ID: "102",
+  };
+
+  /** `!244`'s shape: finished branch, status never moved, nobody ran. */
+  function candidate244(clockAt: string = hoursAgo(71)) {
+    return {
+      open: [{ iid: 244, labels: ["kit::task", "status::ready"] }],
+      events: {
+        244: [
+          {
+            action: "add",
+            label: { name: "status::ready" },
+            created_at: clockAt,
+            user: { username: "kit-planner" },
+          },
+        ],
+      },
+      notes: { 244: [[]] },
+    };
+  }
+
+  function tonight(): string {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  /** The tracker with the same findings and tonight's ledger. */
+  function ledger(
+    attempts: RedriveAttempt[],
+    lanes = "244:status::ready:developer:71",
+  ): string {
+    return `<!-- stalls: -->\n<!-- lanes:${lanes} -->\n` +
+      `${attemptsMarker(attempts)}\n<!-- merged-with-status: -->\nold body`;
+  }
+
+  function attempt(
+    overrides: Partial<RedriveAttempt> = {},
+  ): RedriveAttempt {
+    return {
+      iid: 244,
+      role: "developer",
+      statusLabel: "status::ready",
+      clockAt: "2026-01-01T00:00:00.000Z",
+      night: "2026-01-02",
+      outcome: "sent",
+      ...overrides,
+    };
+  }
+
+  it("drives one finding and records the night, the clock and the outcome", async () => {
+    const { log, text } = capture();
+    const stub = laneFetch({
+      ...candidate244(),
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(stub.redrives).toHaveLength(1);
+    expect(stub.redrives[0]?.url).toBe("https://relay.example/api/redrive");
+    expect(stub.redrives[0]?.body).toEqual({
+      // The numeric id, not `--project`: the relay names sessions by it.
+      projectId: "102",
+      mrIid: 244,
+      role: "developer",
+    });
+    expect(text()).toContain("redrive !244 status::ready developer sent");
+    expect(text()).toContain("redrive: driven=1 skipped=0 escalated=0 deferred=0");
+    const update = stub.issueWrites.find((w) => w.method === "PUT");
+    const body = JSON.stringify(update?.body);
+    expect(body).toContain("<!-- attempts:244,developer,status::ready,");
+    expect(body).toContain(`,${tonight()},sent`);
+  });
+
+  it("names a person instead of driving the same clock a second night", async () => {
+    const { log, text } = capture();
+    const clockAt = hoursAgo(71);
+    const stub = laneFetch({
+      ...candidate244(clockAt),
+      openIssues: [
+        {
+          iid: 5,
+          description: ledger([attempt({ clockAt, night: "2026-01-02" })]),
+        },
+      ],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(stub.redrives).toEqual([]);
+    expect(text()).toContain(
+      "redrive !244 status::ready developer escalated: attempted 2026-01-02, needs a person",
+    );
+    expect(text()).toContain("escalated=1 deferred=0 refused=0");
+    const update = stub.issueWrites.find((w) => w.method === "PUT");
+    expect(JSON.stringify(update?.body)).toContain(`,${tonight()},escalated`);
+    // An escalation is a ledger line, never a comment on the thread.
+    expect(stub.issueWrites.some((w) => w.method === "POST" && w.path.includes("/notes")))
+      .toBe(false);
+  });
+
+  it("drives nothing on a second run the same night", async () => {
+    const { log, text } = capture();
+    const clockAt = hoursAgo(71);
+    const stub = laneFetch({
+      ...candidate244(clockAt),
+      openIssues: [
+        {
+          iid: 5,
+          description: ledger([attempt({ clockAt, night: tonight() })]),
+        },
+      ],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(stub.redrives).toEqual([]);
+    expect(text()).toContain("redrive !244 status::ready developer already attempted tonight");
+    expect(text()).toContain("driven=0");
+  });
+
+  it("drives a new key once the role moved the status clock", async () => {
+    const { log, text } = capture();
+    const clockAt = hoursAgo(20);
+    const stub = laneFetch({
+      ...candidate244(clockAt),
+      openIssues: [
+        {
+          iid: 5,
+          description: ledger([
+            attempt({ clockAt: hoursAgo(60), night: "2026-01-02" }),
+          ]),
+        },
+      ],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(stub.redrives).toHaveLength(1);
+    expect(text()).toContain("sent");
+    expect(text()).not.toContain("escalated:");
+  });
+
+  it("records a refusal and tries again the next night", async () => {
+    const { log, text } = capture();
+    const clockAt = hoursAgo(71);
+    const stub = laneFetch({
+      ...candidate244(clockAt),
+      openIssues: [{ iid: 5, description: ledger([]) }],
+      relay: {
+        status: 409,
+        body: { outcome: "refused", reason: "a person holds this merge request" },
+      },
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain(
+      "redrive !244 status::ready developer refused: a person holds this merge request",
+    );
+    expect(text()).toContain("refused=1");
+    const update = stub.issueWrites.find((w) => w.method === "PUT");
+    expect(JSON.stringify(update?.body)).toContain(",refused,a person holds this merge request");
+
+    // A refusal burns no escalation: the next night drives it again.
+    const next = laneFetch({
+      ...candidate244(clockAt),
+      openIssues: [
+        {
+          iid: 5,
+          description: ledger([
+            attempt({
+              clockAt,
+              night: "2026-01-02",
+              outcome: "refused",
+              reason: "a person holds this merge request",
+            }),
+          ]),
+        },
+      ],
+    });
+    const second = capture();
+    const code2 = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: next.fetchImpl,
+      log: second.log,
+    });
+    expect(code2).toBe(0);
+    expect(next.redrives).toHaveLength(1);
+    expect(second.text()).not.toContain("escalated:");
+  });
+
+  it("records a live-session skip as no attempt, so tomorrow drives it", async () => {
+    const { log, text } = capture();
+    const clockAt = hoursAgo(71);
+    const stub = laneFetch({
+      ...candidate244(clockAt),
+      openIssues: [{ iid: 5, description: ledger([]) }],
+      relay: {
+        status: 200,
+        body: { outcome: "skipped", reason: "session running" },
+      },
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("redrive !244 status::ready developer skipped: session running");
+    expect(text()).toContain("skipped=1");
+    const update = stub.issueWrites.find((w) => w.method === "PUT");
+    expect(JSON.stringify(update?.body)).toContain(",skipped,session running");
+
+    const next = laneFetch({
+      ...candidate244(clockAt),
+      openIssues: [
+        {
+          iid: 5,
+          description: ledger([
+            attempt({
+              clockAt,
+              night: "2026-01-02",
+              outcome: "skipped",
+              reason: "session running",
+            }),
+          ]),
+        },
+      ],
+    });
+    const second = capture();
+    await main({ args: [], env: RELAY_ENV, fetchImpl: next.fetchImpl, log: second.log });
+    expect(next.redrives).toHaveLength(1);
+  });
+
+  it("ends the night on a relay that never answers, and files the ledger", async () => {
+    const { log, text } = capture();
+    const stub = laneFetch({
+      ...candidate244(),
+      openIssues: [{ iid: 5, description: ledger([]) }],
+      relay: "throw",
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("refused: relay unreachable");
+    expect(text()).toContain("refused=1");
+    const update = stub.issueWrites.find((w) => w.method === "PUT");
+    expect(JSON.stringify(update?.body)).toContain(",refused,relay unreachable");
+  });
+
+  it("drives the cap and names the rest as deferred", async () => {
+    const { log, text } = capture();
+    const at = hoursAgo(50);
+    const stub = laneFetch({
+      open: [1, 2, 3, 4].map((n) => ({
+        iid: 300 + n,
+        labels: ["kit::task", "status::ready"],
+      })),
+      events: Object.fromEntries(
+        [1, 2, 3, 4].map((n) => [
+          300 + n,
+          [{
+            action: "add",
+            label: { name: "status::ready" },
+            created_at: at,
+            user: { username: "kit-planner" },
+          }],
+        ]),
+      ),
+      notes: Object.fromEntries([1, 2, 3, 4].map((n) => [300 + n, [[]]])),
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(stub.redrives.map((r) => (r.body as { mrIid: number }).mrIid))
+      .toEqual([301, 302, 303]);
+    expect(text()).toContain("redrive !304 status::ready developer deferred: cap of 3 reached");
+    expect(text()).toContain("driven=3");
+    expect(text()).toContain("deferred=1");
+  });
+
+  it("says it cannot act when the relay URL or token is missing", async () => {
+    for (
+      const env of [
+        // URL, token, hook path, and the numeric project id the session name
+        // is built from: each missing one is a night that cannot act.
+        { ...ENV, KIT_WEBHOOK_TOKEN: "hook-token", CI_PROJECT_ID: "102" },
+        {
+          ...ENV,
+          KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab",
+          CI_PROJECT_ID: "102",
+        },
+        {
+          ...ENV,
+          KIT_WEBHOOK_URL: "https://relay.example",
+          KIT_WEBHOOK_TOKEN: "t",
+          CI_PROJECT_ID: "102",
+        },
+        {
+          ...ENV,
+          KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab",
+          KIT_WEBHOOK_TOKEN: "t",
+        },
+      ]
+    ) {
+      const { log, text } = capture();
+      const stub = laneFetch({
+        ...candidate244(),
+        openIssues: [{ iid: 5, description: TRACKER }],
+      });
+      const code = await main({ args: [], env, fetchImpl: stub.fetchImpl, log });
+      expect(code).toBe(0);
+      expect(stub.redrives).toEqual([]);
+      expect(text()).toContain("redrive: cannot act");
+      expect(text()).toContain("driven=0");
+      const update = stub.issueWrites.find((w) => w.method === "PUT");
+      expect(JSON.stringify(update?.body)).toContain("cannot act");
+    }
+  });
+
+  it("does not act on a print-only run", async () => {
+    const { log, text } = capture();
+    const stub = laneFetch(candidate244());
+    const code = await main({
+      args: ["--no-issue"],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(stub.redrives).toEqual([]);
+    expect(text()).toContain("redrive: not run (--no-issue)");
+  });
+
+  it("leaves a merge request a person holds alone", async () => {
+    const { log, text } = capture();
+    const stub = laneFetch({
+      open: [{
+        iid: 244,
+        labels: ["kit::task", "status::ready", "human::question"],
+      }],
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(stub.redrives).toEqual([]);
+    expect(text()).not.toContain("redrive !244");
+  });
+
+  it("leaves no attempt when the ledger write fails after an accepted wake", async () => {
+    // The cost of writing the ledger once, at the end: a crash between the
+    // accepted request and the write leaves no record, and the next night drives
+    // the same key again rather than escalating it.
+    const { log } = capture();
+    const stub = laneFetch({
+      ...candidate244(),
+      openIssues: [{ iid: 5, description: TRACKER }],
+      issueWriteFails: true,
+    });
+    await expect(
+      main({ args: [], env: RELAY_ENV, fetchImpl: stub.fetchImpl, log }),
+    ).rejects.toThrow();
+    expect(stub.redrives).toHaveLength(1);
+
+    // TRACKER is the description that survived, so its ledger is still empty.
+    const next = laneFetch({
+      ...candidate244(),
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    const second = capture();
+    await main({ args: [], env: RELAY_ENV, fetchImpl: next.fetchImpl, log: second.log });
+    expect(next.redrives).toHaveLength(1);
+    expect(second.text()).not.toContain("escalated:");
   });
 });
