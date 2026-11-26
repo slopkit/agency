@@ -107,11 +107,53 @@
               }
             )
             roles;
+
+          # The layer names the kit flake provides. Every other name in
+          # `layerModules` is defined or overridden here.
+          kitLayerNames = [
+            "base"
+            "flue"
+            "git"
+            "unslop"
+            "agent-browser"
+            "gitlab"
+            "opencode"
+          ];
+          localLayerNames = lib.attrNames (lib.removeAttrs layerModules kitLayerNames);
+
+          # Every layer `name` composes, itself included.
+          composeClosure = name:
+            let
+              go = seen: pending:
+                if pending == [ ]
+                then seen
+                else
+                  let n = lib.head pending;
+                  in if builtins.elem n seen
+                  then go seen (lib.tail pending)
+                  else go (seen ++ [ n ])
+                    (lib.tail pending ++ (catalogLayers.${n}.compose or [ ]));
+            in
+            go [ ] [ name ];
+
+          # A kit-published layer root is only reusable when its whole compose
+          # closure is kit's. `agent-browser` composes `chromium`, and this repo
+          # overrides that layer with stock nixpkgs chromium; kit built its
+          # `layers-agent-browser-root` against the kit's own slim chromium,
+          # whose overlay changes the derivation hash so the binary cache cannot
+          # serve it. Reusing that root compiles chromium from source in every
+          # publish — longer than the job timeout.
+          reuseKitRoot = name:
+            !(builtins.any
+              (dep: builtins.elem dep localLayerNames)
+              (composeClosure name))
+            && kit.packages.${system} ? "layers-${name}-root";
+
           layerRoots = lib.mapAttrs'
             (name: _: {
               name = "layers-${name}-root";
               value =
-                if kit.packages.${system} ? "layers-${name}-root"
+                if reuseKitRoot name
                 then kit.packages.${system}."layers-${name}-root"
                 else eng.sessionRootLayer {
                   inherit layerModules name;

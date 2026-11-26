@@ -256,14 +256,15 @@ publish-agents:
       changes: *publish_paths
 
 # Default branch: publish the chromium layer alone, before every role. Stock
-# nixpkgs chromium is a ~213 MB NAR and a ~1.8 GB closure, so a role publish
-# that must upload it competes with eleven sibling layer uploads for one 900 s
-# budget and trips it before any tag is written — which is how every browser
-# image went unrepublished after the switch from the source-built layer. A layer
-# publish by name gives that upload a job of its own and a budget sized for one
-# cold closure; once its NARs are in the repo cache each role publish finds the
-# layer card unchanged and leaves it alone. Gated on chromium's own inputs, so a
-# push that cannot move the layer costs nothing.
+# nixpkgs chromium is a ~213 MB NAR and a ~1.8 GB closure. `flake.nix` computes
+# this layer's root — and `agent-browser`'s, which composes it — from the local
+# module, so the package comes from the binary cache instead of a source build;
+# what remains is the upload, and a role publish that must upload it competes
+# with eleven sibling layer uploads for one 900 s budget and trips it before any
+# tag is written. A layer publish by name gives that upload a job of its own and
+# a budget sized for one cold closure; once its NARs are in the repo cache each
+# role publish finds the layer card unchanged and leaves it alone. Gated on
+# chromium's own inputs, so a push that cannot move the layer costs nothing.
 publish-chromium:
   tags:
     - nix
@@ -289,6 +290,9 @@ publish-chromium:
         - layers/chromium/**/*
         # The pin that decides chromium's derivation: a bump is a new closure.
         - flake.lock
+        # The root derivation and the layer table that picks it: flake.nix
+        # decides whether kit's prebuilt root is reused or rebuilt here.
+        - flake.nix
         # The job's own definition and the script it runs, so the merge that
         # adds or changes them exercises the job.
         - .gitlab-ci.yml

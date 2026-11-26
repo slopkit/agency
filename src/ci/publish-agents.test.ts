@@ -260,6 +260,9 @@ describe("publish-agents CI jobs", () => {
     // Gated on its own inputs: the merge that adds the job runs it.
     expect(chromium).toContain("layers/chromium/**/*");
     expect(chromium).toContain("flake.lock");
+    // `flake.nix` decides whether kit's prebuilt root is reused; a change there
+    // can turn the layer back into a source build.
+    expect(chromium).toContain("flake.nix");
   });
 });
 

@@ -367,22 +367,28 @@ top of the trace.
 
 Every agent publish ends in a named line: `ERROR: publish <ref> exceeded its <budget>s budget`. The
 budget is deliberately small (900 s), because a `rig` call that wedges used to leave one intent line
-and then nothing until the runner killed the 2 h job. One package does not fit that budget: stock
-nixpkgs chromium is a 213 MB NAR and a 1.8 GB closure, and a role publish that must upload it does so
-beside eleven sibling layer uploads.
+and then nothing until the runner killed the 2 h job.
 
-So chromium is published alone, first. `publish-chromium` on the default branch runs
-`scripts/ci-publish-agents.sh --layer chromium` with a budget sized for one cold closure, and
-`publish-agents` waits for it. Once the NARs are in `repo.slopkit.dev/cache`, every role publish finds
-the chromium card unchanged and skips the layer, which is what keeps a role publish inside 900 s. The
-job is gated on `layers/chromium/**/*`, `flake.lock` and its own script, so a push that cannot move
-the layer does not run it.
+Two things made the chromium layer exceed it. The first was a silent source build:
+`packages.layers-*-root` reused the kit's prebuilt root whenever the kit published one, and
+`agent-browser` composes `chromium`. The kit built that root against its own slim-GStreamer chromium,
+whose overlay changes the derivation hash, so the binary cache cannot serve it and the publish
+compiled Chromium — an hour, and more disk than the runner has. `flake.nix` now computes a root locally
+whenever its compose closure contains a layer this repo defines; the stock package substitutes from
+`cache.nixos.org`.
 
-The failure it repairs: after the switch from the source-built trimmed chromium to `pkgs.chromium`,
-every browser image (developer, tester, reviewer, operator) stayed on its pre-switch build while the
-publish loop timed out on the closure. The symptoms are separate-looking — a live integration run
-whose tester takes `testing` straight to `deploy-approved` because the image still carries the old
-prompt, and `publish-agents` red on `main`. The read-back is where the image age is stated:
+The second is the upload: stock nixpkgs chromium is a 213 MB NAR and a 1.8 GB closure, and a role
+publish that must upload it does so beside eleven sibling layer uploads. So `publish-chromium` on the
+default branch runs `scripts/ci-publish-agents.sh --layer chromium` with a budget sized for one cold
+closure, and `publish-agents` waits for it. Once the NARs are in `repo.slopkit.dev/cache`, every role
+publish finds the chromium card unchanged and skips the layer, which is what keeps a role publish
+inside 900 s. The job is gated on `layers/chromium/**/*`, `flake.lock`, `flake.nix` and its own
+script, so a push that cannot move the layer does not run it.
+
+The failure it repaired: every browser image (developer, tester, reviewer, operator) stayed on its
+build from before the chromium switch. The symptoms looked separate — a live integration run whose
+tester took `testing` straight to `deploy-approved` because the image still carried the old prompt,
+and `publish-agents` red on `main`. The read-back is where the image age is stated:
 `read developer@latest status=200 verdict=stale`.
 
 ## A dev shell with no engine
