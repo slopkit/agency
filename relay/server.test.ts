@@ -1660,6 +1660,34 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(triggered).toHaveLength(1);
   });
 
+  it("checks the project webhook once per project, not on every event", async () => {
+    const ensureWebhook = vi.fn(async () => undefined);
+    const env = {
+      GITLAB_TOKEN: "test-token",
+      GITLAB_HOST: "gitlab.example",
+      RIG_RUNTIME_URL: "https://rig.example",
+      RIG_RUNTIME_TOKEN: "rig-token",
+      KIT_WEBHOOK_TOKEN: "test-token",
+      KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab",
+    };
+    const handler = createRelayHandler(env, {
+      client: mockRuntimeClient().client,
+      ensureWebhook,
+    });
+    for (let i = 0; i < 3; i++) {
+      const { req, res, done } = mockReqRes(
+        { object_kind: "push", ref: "refs/tags/v1", project },
+        "POST",
+        "/hooks/gitlab",
+        { "x-gitlab-token": "test-token" },
+      );
+      await handler(req, res);
+      await done;
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(ensureWebhook).toHaveBeenCalledTimes(1);
+  });
+
   it("derives hook URL from Host when KIT_WEBHOOK_URL is unset", async () => {
     const ensureWebhook = vi.fn(async () => undefined);
     const mock = mockRuntimeClient();
@@ -1954,7 +1982,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(syncPushFromRef).not.toHaveBeenCalled();
   });
 
-  it("returns 500 when push sync fails", async () => {
+  it("acks a push before the sync and only logs a failed sync", async () => {
     const { status, body } = await postHook(
       {
         object_kind: "push",
@@ -1969,8 +1997,10 @@ describe("createRelayHandler — Rig dispatch", () => {
         },
       },
     );
-    expect(status).toBe(500);
-    expect(body).toContain("update MR failed");
+    // Acked before the sync ran: GitLab never retries a 500, and a sync that
+    // holds the delivery open delays every hook queued behind it.
+    expect(status).toBe(204);
+    expect(body).toBe("");
   });
 
   it("issue events still create a sync pipeline", async () => {
