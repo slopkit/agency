@@ -216,7 +216,10 @@ describe("gitlabPages", () => {
   it("throws on a cursor it cannot use instead of ending quietly", async () => {
     const { fetchFn } = stubPages([{ rows: [{ id: 1 }, { id: 2 }], next: "two" }]);
     await expect(gitlabPages({ ...base, path: "/rows", fetchFn }))
-      .rejects.toThrow(/list rows: x-next-page "two" is not a page/);
+      .rejects.toMatchObject({
+        message: 'list rows: x-next-page "two" is not a page',
+        status: 0,
+      });
   });
 
   it("returns what it read for a tolerated status", async () => {

@@ -103,12 +103,14 @@ export function gitlabHeaders(
  *
  * A caller that reports rather than throws reads `status` and keeps its own
  * line; a caller that only greps a red job reads `message`, which keeps the
- * verb and prefix of the call it came from.
+ * verb and prefix of the call it came from. A status of 0 is not an HTTP
+ * answer — it is a request that never arrived (a thrown fetch) or an answer the
+ * walk could not use, which is why the cursor case below reports it that way.
  */
 export class GitLabRequestError extends Error {
   readonly status: number;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status = 0) {
     super(message);
     this.name = "GitLabRequestError";
     this.status = status;
@@ -210,9 +212,10 @@ export async function gitlabPages<T>(
     if (!next) break;
     const nextPage = Number(next);
     if (!Number.isInteger(nextPage) || nextPage < 1) {
+      // The request was fine; its cursor was not. Nothing HTTP-shaped to
+      // report, so the status stays 0 rather than claiming the page's 200.
       throw new GitLabRequestError(
         `${opts.error}: x-next-page ${JSON.stringify(next)} is not a page`,
-        res.status,
       );
     }
     page = nextPage;
