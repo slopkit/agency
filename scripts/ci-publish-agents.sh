@@ -117,20 +117,55 @@ set -a
 . ./.env
 set +a
 
-# The publish loop's role list is the workspace itself: every directory under
-# agents/. A list typed into this script is what cost four images a day — the
-# version that pinned `--all` was one role short and blessed the skip.
-ROLES=()
-for dir in agents/agency-*/; do
-  [[ -d "$dir" ]] || continue
-  role="${dir#agents/agency-}"
-  ROLES+=("${role%/}")
+# Two target kinds share this script. The default is every role directory under
+# agents/; `--layer NAME` publishes one composed layer by itself. Chromium needs
+# the second kind: stock nixpkgs chromium is a ~213 MB NAR and a ~1.8 GB closure,
+# so a role publish that must upload it competes with eleven sibling layers for
+# one 900 s budget and trips it before any tag is written. Publishing the layer
+# alone, on the default branch, puts its closure in the repo cache once; every
+# role publish after that finds the layer card unchanged and skips it.
+LAYERS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --layer)
+      if [[ -z "${2:-}" ]]; then
+        echo "ERROR: --layer needs a layer name"
+        exit 1
+      fi
+      LAYERS+=("$2")
+      shift 2
+      ;;
+    *)
+      echo "ERROR: unknown argument: $1"
+      exit 1
+      ;;
+  esac
 done
-if [[ ${#ROLES[@]} -eq 0 ]]; then
-  echo "ERROR: no agents/agency-* directories to publish"
-  exit 1
+
+if [[ ${#LAYERS[@]} -gt 0 ]]; then
+  KIND="layer"
+  TARGETS=("${LAYERS[@]}")
+  target_ref() { echo "$HOST/layers/$1@$2"; }
+  echo "publish ${#TARGETS[@]} layer(s) by name: ${TARGETS[*]}"
+else
+  KIND="agent"
+  # The role list is the workspace itself: every directory under agents/. A list
+  # typed into this script is what cost four images a day — the version that
+  # pinned `--all` was one role short and blessed the skip.
+  ROLES=()
+  for dir in agents/agency-*/; do
+    [[ -d "$dir" ]] || continue
+    role="${dir#agents/agency-}"
+    ROLES+=("${role%/}")
+  done
+  if [[ ${#ROLES[@]} -eq 0 ]]; then
+    echo "ERROR: no agents/agency-* directories to publish"
+    exit 1
+  fi
+  TARGETS=("${ROLES[@]}")
+  target_ref() { echo "$HOST/agents/agency-$1@$2"; }
+  echo "publish ${#TARGETS[@]} roles by name: ${TARGETS[*]}"
 fi
-echo "publish ${#ROLES[@]} roles by name: ${ROLES[*]}"
 
 # Production references the agents as `repo.slopkit.dev/agency-<role>:latest`, so
 # every role gets the moving tag and the immutable revision tag. `rig publish`
@@ -191,17 +226,27 @@ free_space() {
 
 echo "disk free before publish: $(free_space)"
 FAILED=()
-for role in "${ROLES[@]}"; do
+# Layers this run found already published. The CLI read the remote card and
+# printed `unchanged (<storePath>)`, which is the proof the read-back needs: the
+# older tag is the same artifact, and the tag is deliberately not rewritten.
+UNCHANGED_LAYERS=()
+for target in "${TARGETS[@]}"; do
   for tag in latest "$TAG"; do
-    ref="$HOST/agents/agency-${role}@${tag}"
+    ref="$(target_ref "$target" "$tag")"
     out="$(mktemp)"
     # No separate intent line: the bounded call prints the step, the ref and its
     # budget before it starts.
     if publish_ref "$ref" "$out"; then
-      report_layer_reuse "$role" "$out"
+      # The reuse read-back is about the browser layers an *agent* composes; a
+      # layer publish is that layer.
+      if [[ "$KIND" == "agent" ]]; then
+        report_layer_reuse "$target" "$out"
+      elif grep -q "^rig: layer ${target}: unchanged" "$out"; then
+        UNCHANGED_LAYERS+=("$target")
+      fi
     else
       echo "ERROR: publish failed for ${ref}"
-      FAILED+=("$role")
+      FAILED+=("$target")
     fi
     rm -f "$out"
   done
@@ -221,10 +266,25 @@ if command -v nix >/dev/null 2>&1; then
 else
   NODE=node
 fi
-ROLE_ARGS=()
-for role in "${ROLES[@]}"; do
-  ROLE_ARGS+=(--role "$role")
-done
+TARGET_ARGS=()
+if [[ "$KIND" == "layer" ]]; then
+  for layer in "${TARGETS[@]}"; do
+    TARGET_ARGS+=(--layer "$layer")
+  done
+else
+  for role in "${TARGETS[@]}"; do
+    TARGET_ARGS+=(--role "$role")
+  done
+fi
+# A layer the publish reported unchanged keeps its older tag on purpose, so the
+# read-back must not call that stale. Each name is passed once however many tags
+# the loop published for it.
+UNCHANGED_ARGS=()
+if [[ ${#UNCHANGED_LAYERS[@]} -gt 0 ]]; then
+  while IFS= read -r name; do
+    UNCHANGED_ARGS+=(--unchanged "$name")
+  done < <(printf '%s\n' "${UNCHANGED_LAYERS[@]}" | sort -u)
+fi
 # The commit tag is immutable: on a retry of the same commit the registry holds
 # the artifact the first attempt wrote, and its older timestamp is the same
 # image, not a stale one. Only a genuine commit tag gets that reading — a
@@ -235,12 +295,20 @@ if [[ -n "${CI_COMMIT_SHORT_SHA:-}" && "$TAG" == "$CI_COMMIT_SHORT_SHA" ]]; then
 fi
 READ_BACK=0
 "$NODE" --experimental-strip-types scripts/assert-publish-freshness.ts \
-  --host "$HOST" --started "$STARTED" "${TAG_ARGS[@]}" "${ROLE_ARGS[@]}" || READ_BACK=$?
+  --host "$HOST" --started "$STARTED" "${TAG_ARGS[@]}" "${TARGET_ARGS[@]}" \
+  "${UNCHANGED_ARGS[@]}" || READ_BACK=$?
+
+# The summary's count is named for what this run published: a layer run has no
+# roles, and `roles=0` beside a successful layer publish would read as a skip.
+COUNT_KEY="roles"
+if [[ "$KIND" == "layer" ]]; then
+  COUNT_KEY="layers"
+fi
 
 if [[ ${#FAILED[@]} -gt 0 ]]; then
-  # Sorted and de-duplicated: a role whose both calls failed is named once.
-  failed_roles="$(printf '%s\n' "${FAILED[@]}" | sort -u | tr '\n' ' ')"
-  echo "ERROR: publish failed for roles: ${failed_roles% }"
+  # Sorted and de-duplicated: a target whose both calls failed is named once.
+  failed_targets="$(printf '%s\n' "${FAILED[@]}" | sort -u | tr '\n' ' ')"
+  echo "ERROR: publish failed for ${KIND}s: ${failed_targets% }"
 fi
 if [[ ${#NOT_REUSED_LAYERS[@]} -gt 0 ]]; then
   # Sorted and de-duplicated: a role published twice for both tags names its
@@ -248,7 +316,7 @@ if [[ ${#NOT_REUSED_LAYERS[@]} -gt 0 ]]; then
   not_reused="$(printf '%s\n' "${NOT_REUSED_LAYERS[@]}" | sort -u | tr '\n' ' ')"
   echo "WARNING: browser layer(s) not reused: ${not_reused% }"
 fi
-echo "publish-agents summary: roles=${#ROLES[@]} failed_calls=${#FAILED[@]} layers_reused=${REUSED_LAYERS} layers_not_reused=${#NOT_REUSED_LAYERS[@]} freshness=$([[ $READ_BACK -eq 0 ]] && echo ok || echo red)"
+echo "publish-agents summary: ${COUNT_KEY}=${#TARGETS[@]} failed_calls=${#FAILED[@]} layers_reused=${REUSED_LAYERS} layers_not_reused=${#NOT_REUSED_LAYERS[@]} freshness=$([[ $READ_BACK -eq 0 ]] && echo ok || echo red)"
 if [[ ${#FAILED[@]} -gt 0 || $READ_BACK -ne 0 ]]; then
   exit 1
 fi

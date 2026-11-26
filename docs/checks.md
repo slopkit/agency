@@ -24,9 +24,9 @@ On the default branch the gate runs on every non-schedule push, whatever the pus
 branch pipeline `changes:` compares the push with the previous commit on the branch, so a
 markdown-only merge tested nothing: pipeline `17412` went green five minutes after `17411` had caught
 `main` failing to typecheck, and the green one is the pipeline a reader sees. Only this check runs
-unconditionally: `flake-checks`, `test-integration-main` and `publish-agents` keep their path gates,
-because they are expensive and a break in a type lives in this one. The jobs that do run on every
-non-schedule `main` push beside it are not checks — `deploy`, `pipeline-scope` and
+unconditionally: `flake-checks`, `test-integration-main`, `publish-agents` and `publish-chromium` keep
+their path gates, because they are expensive and a break in a type lives in this one. The jobs that
+do run on every non-schedule `main` push beside it are not checks — `deploy`, `pipeline-scope` and
 `kit:assert-secrets`. `deploy` needs this job, so a docs-only push to `main` waits roughly 40 to 150
 seconds for the gate, and a typecheck failure on `main` blocks that pipeline's deploy instead of
 shipping.
