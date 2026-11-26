@@ -139,7 +139,7 @@ Every role, the operator included, composes `layers/quickpage`. It mounts the `q
 `slopkit/skills`, which teaches an agent to publish an MDX page to quickpage, keep notes beside it,
 look pages up, and answer a reader's comment. The agent never builds MDX locally: it pushes, and the
 remote rejects a bad page with `remote: build failed:` and the compile error. The layer allows egress to
-`quickpage.slopkit.dev` and `roast.slopkit.dev` only. `GAWK_PUSH_TOKEN` is optional: without it the skill
+`quickpage.slopkit.dev` and `roast.slopkit.dev` only. `GAWK_PUSH_TOKEN` is optional (the relay forwards it from its own env to every session): without it the skill
 still loads and an agent that needs to publish reports the missing token. The skill passes the token to
 git per command and never writes it to a file. The layer carries the same `skills.nix` pin as the
 other skill layers, so a test fails if the copies drift.
@@ -210,6 +210,7 @@ which returns `undefined` when it would be empty so callers can omit `env`:
 | `DEEPSEEK_API_KEY` | `DEEPSEEK_API_KEY` | The model key. Rig sessions do not inherit the runtime's env, so the first model call fails without it. |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | same names | Ride along when the human configured another provider. |
 | `BRAVE_API_KEY` | `BRAVE_API_KEY` | Web search. Missing only disables search. |
+| `GAWK_PUSH_TOKEN` | `GAWK_PUSH_TOKEN` | quickpage push token (`layers/quickpage`). Missing only stops page publishing; not in the readiness audit. Every role session gets it too, from `roleCreateEnv`. |
 | `KIT_WEBHOOK_TOKEN` (else `GITLAB_WEBHOOK_TOKEN`) | `GITLAB_WEBHOOK_TOKEN` | Forwarded under the name the operator-kit layer declares, because a name nothing resolves is as good as no secret. The relay's own spelling wins; a child project's `GITLAB_WEBHOOK_TOKEN` is the fallback. |
 | `KIT_OPERATOR_REPO_URL` | `KIT_OPERATOR_REPO_URL` | The chat-stack clone the session owns, when the caller overrides the default. |
 | `GITLAB_HOST` | `GITLAB_HOST` | Always set last, defaulting to `gitlab.techtailors.net`, so resolvers do not fall back to an inherited `CI_API_V4_URL`. |

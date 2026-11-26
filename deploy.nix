@@ -104,6 +104,10 @@
       # BRAVE_API_KEY is not, because a missing one only disables web_search.
       DEEPSEEK_API_KEY = variables.DEEPSEEK_API_KEY or "";
       BRAVE_API_KEY = variables.BRAVE_API_KEY or "";
+      # The quickpage push token, forwarded to every session on create
+      # (`quickpageCreateEnv`). Not guarded: without it a session starts and
+      # the quickpage skill says it cannot publish.
+      GAWK_PUSH_TOKEN = variables.GAWK_PUSH_TOKEN or "";
       # Full SHA so integration can wait for this revision (not an old Ready pod).
       RELAY_GIT_COMMIT = variables.CI_COMMIT_SHA;
     } // (

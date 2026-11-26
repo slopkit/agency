@@ -160,4 +160,44 @@ describe("roleCreateEnv", () => {
       ).toBeUndefined();
     });
   });
+
+  describe("quickpage forwards", () => {
+    it("forwards the push token and a site override to any role", () => {
+      expect(
+        roleCreateEnv({
+          token: "pat",
+          env: env({
+            GAWK_PUSH_TOKEN: " push ",
+            QUICKPAGE_URL: "https://quickpage.example",
+          }),
+          emptyAnswer: "omit-env",
+        }),
+      ).toEqual({
+        GITLAB_TOKEN: "pat",
+        GITLAB_HOST: "gitlab.techtailors.net",
+        GAWK_PUSH_TOKEN: "push",
+        QUICKPAGE_URL: "https://quickpage.example",
+      });
+    });
+
+    it("sends nothing for a blank token", () => {
+      expect(
+        roleCreateEnv({
+          token: "pat",
+          env: env({ GAWK_PUSH_TOKEN: "  " }),
+          emptyAnswer: "omit-env",
+        }),
+      ).toEqual({ GITLAB_TOKEN: "pat", GITLAB_HOST: "gitlab.techtailors.net" });
+    });
+
+    it("still sends no env at all for a role with no PAT", () => {
+      expect(
+        roleCreateEnv({
+          token: "",
+          env: env({ GAWK_PUSH_TOKEN: "push" }),
+          emptyAnswer: "omit-env",
+        }),
+      ).toBeUndefined();
+    });
+  });
 });
