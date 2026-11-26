@@ -31,6 +31,7 @@ export function Guardian(options?: { model?: string }) {
   useLayerSkill("protector");
   useLayerSkill("write-tech-spec");
   useLayerSkill("write-tech-pr-description");
+  useLayerSkill("quickpage");
   const mode = input.mode === "daily" || base.mrIid <= 0 ? "daily" : "mr";
   const blurb = mode === "daily"
     ? `You are House (guardian). ${guardianDailyBriefing()}`

@@ -12,5 +12,6 @@
     layers.review-writing
     layers.impeccable
     layers.agent-browser
+    layers.quickpage
   ];
 }

@@ -133,6 +133,17 @@ names the role and the session and carries no link. A session with no MR in cont
 scheduled steward run, passes the `mrIid` that `mr_open_draft` returned, and may write only an MR
 its own identity opened.
 
+### Publishing pages: the `quickpage` layer
+
+Every role, the operator included, composes `layers/quickpage`. It mounts the `quickpage` skill from
+`slopkit/skills`, which teaches an agent to publish an MDX page to quickpage, keep notes beside it,
+look pages up, and answer a reader's comment. The agent never builds MDX locally: it pushes, and the
+remote rejects a bad page with `remote: build failed:` and the compile error. The layer allows egress to
+`quickpage.slopkit.dev` and `roast.slopkit.dev` only. `GAWK_PUSH_TOKEN` is optional: without it the skill
+still loads and an agent that needs to publish reports the missing token. The skill passes the token to
+git per command and never writes it to a file. The layer carries the same `skills.nix` pin as the
+other skill layers, so a test fails if the copies drift.
+
 ## The operator session
 
 The operator is not tied to one MR or one project. It is one long-lived conversation that works out

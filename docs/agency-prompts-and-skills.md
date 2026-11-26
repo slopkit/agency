@@ -422,6 +422,7 @@ Conversation-scoped orchestrator across projects.
 | `brave-search` | `layers/brave-search` | Steward, Operator |
 | `protector` | `layers/protector` | Guardian, Operator |
 | `writing` layer | `layers/writing` | Scaffolder, Planner, Developer, Guardian, Janitor, Steward, Operator |
+| `quickpage` | `layers/quickpage` (skill from `slopkit/skills`) | Every role, Operator included |
 | `review-writing` layer | `layers/review-writing` | Developer, Reviewer, Janitor |
 | `operator-skills` layer | `layers/operator-skills` | Operator (every Agency-owned skill plus the write-tech docs set) |
 | `unslop` layer | kit layer | Operator |

@@ -2,12 +2,12 @@
 #
 # This copy lives in the layer tree because `rig publish` archives a layer as a
 # self-contained flake: an import of `../slopkit-skills` escapes the archive.
-# The other write-tech layer carries a byte-identical copy; the
+# The other layers that mount slopkit skills carry a byte-identical copy; the
 # `layer-flake-archives` test fails if the two pins drift.
 { pkgs }:
 let
-  rev = "3c64b673008d41a740695c6696ceaa55180ab935";
-  hash = "sha256-/H5D2FJ9kJongzVbu6AmirJIh5fs2lPHTJMBQwEKLxY=";
+  rev = "6fbf44e9f5ed4569392261cff7ba357b5e25739e";
+  hash = "sha256-7IUDVJknPqJGcs0J0/bbsnocWOaIoPCvpwhXMkHZ4Cc=";
   src = pkgs.fetchgit {
     url = "https://gitlab.techtailors.net/slopkit/skills.git";
     inherit rev hash;

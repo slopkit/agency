@@ -12,5 +12,6 @@
     layers.brave-search
     layers.writing
     layers.mattpocock-research
+    layers.quickpage
   ];
 }

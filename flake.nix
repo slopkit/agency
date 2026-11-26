@@ -52,6 +52,7 @@
         devenv = import ./layers/devenv/default.nix;
         protector = import ./layers/protector/default.nix { inherit protector; };
         writing = import ./layers/writing/default.nix;
+        quickpage = import ./layers/quickpage/default.nix;
         review-writing = import ./layers/review-writing/default.nix;
         operator-skills = import ./layers/operator-skills/default.nix;
       };
