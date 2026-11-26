@@ -153,7 +153,7 @@ trimmed and must match `[A-Za-z0-9][A-Za-z0-9._-]*`: they become a session-name 
 `:`, and spaces are rejected.
 
 A mention is the case with no human to pick an id. The relay derives one from the mentioning MR
-(`mentionConversationKey` in `relay/dispatch.ts`), so two mentions on the same MR reach the same
+(`mentionConversationKey` in `src/runtime/session.ts`), so two mentions on the same MR reach the same
 session and a mention on another MR gets another. The operator is never an MR-scoped session: the
 generic path's `agency-<projectId>-<iid>-operator` and its `kit-mr-<iid>-operator` thread stay
 unused.
