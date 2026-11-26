@@ -20,6 +20,14 @@ export type AgentWork = {
    */
   requestedByOperator?: boolean;
   /**
+   * A pipeline result carried this wake, not a note or a label.
+   *
+   * Reaches the preflight decision, where the already-posted latch lives: the
+   * role's own "merging once the pipeline is green" is the ordinary note to
+   * leave after a pipeline wait, so a pipeline result must reach it anyway.
+   */
+  pipelineResult?: boolean;
+  /**
    * The nightly re-drive asked for this run, for this waiting period.
    *
    * A separate field rather than `requestedByOperator`: the two unlock the same
