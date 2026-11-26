@@ -60,8 +60,18 @@ describe("publish-agents layout", () => {
     expect(sh).not.toMatch(/rig publish --all/);
     expect(sh).not.toContain("agency-tester@");
     expect(sh).toContain('for tag in latest "$TAG"; do');
-    expect(sh).toContain('ref="$HOST/agents/agency-${role}@${tag}"');
+    expect(sh).toContain('echo "$HOST/agents/agency-$1@$2"');
+    expect(sh).toContain('ref="$(target_ref "$target" "$tag")"');
     expect(sh).toContain('./rig publish "$1" --system "$SYSTEM"');
+  });
+
+  it("publishes a named layer alone with the same bounded call", () => {
+    // Chromium is one closure no role publish can upload inside its budget, so
+    // `--layer` exists and a layer run writes the layer ref, never an agent.
+    expect(sh).toContain("--layer");
+    expect(sh).toContain("LAYERS+=(\"$2\")");
+    expect(sh).toContain('echo "$HOST/layers/$1@$2"');
+    expect(sh).toContain("publish ${#TARGETS[@]} layer(s) by name");
   });
 
   it("reads the CLI's own verdict on the browser layers back", () => {
@@ -80,8 +90,8 @@ describe("publish-agents layout", () => {
 
   it("collects publish failures instead of exiting on the first", () => {
     expect(sh).toContain("FAILED=()");
-    expect(sh).toContain('FAILED+=("$role")');
-    expect(sh).toContain("publish failed for roles:");
+    expect(sh).toContain('FAILED+=("$target")');
+    expect(sh).toContain('publish failed for ${KIND}s:');
   });
 
   it("reads every role's tags back against this run's start", () => {
@@ -191,12 +201,13 @@ describe("publish-agents CI jobs", () => {
     expect(base).not.toContain("resource_group:");
   });
 
-  it("serializes the publisher, and nothing else, on kit-publish", () => {
+  it("serializes every tag-writing job, and nothing else, on kit-publish", () => {
     expect(publisher).toContain("resource_group: kit-publish");
     expect(publisher).not.toContain("kit-publish-dry-run");
+    expect(ci.match(/resource_group: kit-publish$/gm) ?? []).toHaveLength(2);
     // A dry run back on this group is the wedge: it queues behind a publisher
     // that writes nothing the dry run needs.
-    expect(ci.match(/resource_group: kit-publish$/gm) ?? []).toHaveLength(1);
+    expect(dryRun).not.toMatch(/resource_group: kit-publish$/m);
   });
 
   it("runs the merge request dry run on its own group", () => {
@@ -228,6 +239,28 @@ describe("publish-agents CI jobs", () => {
       expect(jobBlock).toContain("optional: true");
     }
   });
+
+  it("publishes chromium alone on the default branch, before the roles", () => {
+    const chromium = block("publish-chromium");
+    expect(chromium).toContain("stage: publish");
+    expect(chromium).toContain("scripts/ci-publish-agents.sh --layer chromium");
+    expect(chromium).toContain('if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH');
+    expect(chromium).not.toContain("merge_request_event");
+    expect(chromium).not.toContain("RIG_PUBLISH_DRY_RUN");
+    // It writes tags like the role publisher, so it takes the same lock.
+    expect(chromium).toContain("resource_group: kit-publish");
+    // A cold chromium closure needs more than one role publish's 900 s budget.
+    const budget = Number(
+      chromium.match(/KIT_PUBLISH_ROLE_BUDGET: "(\d+)"/)?.[1] ?? "0",
+    );
+    expect(budget).toBeGreaterThan(900);
+    // The role publisher waits for it, so the closure is cached before the
+    // roles build the same layer.
+    expect(publisher).toContain("job: publish-chromium");
+    // Gated on its own inputs: the merge that adds the job runs it.
+    expect(chromium).toContain("layers/chromium/**/*");
+    expect(chromium).toContain("flake.lock");
+  });
 });
 
 /**
@@ -250,6 +283,12 @@ if [[ -n "\${SLEEP_ON:-}" && "$*" == *"$SLEEP_ON"* ]]; then
   sleep "\${SLEEP_FOR:-60}"
 fi
 if [[ "$1" == "publish" ]]; then
+  if [[ "$2" == */layers/* ]]; then
+    layer="\${2#*/layers/}"
+    layer="\${layer%@*}"
+    echo "rig: layer \${layer}: \${LAYER_PUBLISH:-unchanged (/nix/store/ddd-\${layer})}" >&2
+    exit 0
+  fi
   role="\${2#*/agents/agency-}"
   role="\${role%@*}"
   case "$role" in
@@ -278,7 +317,10 @@ type ScriptRun = {
  * role being skipped, and the check that blessed the nine-role list is what
  * this replaces.
  */
-function runPublishScript(env: Record<string, string> = {}): ScriptRun {
+function runPublishScript(
+  env: Record<string, string> = {},
+  args: string[] = [],
+): ScriptRun {
   const dir = mkdtempSync(join(tmpdir(), "publish-agents-"));
   try {
     mkdirSync(join(dir, "scripts"), { recursive: true });
@@ -309,7 +351,7 @@ function runPublishScript(env: Record<string, string> = {}): ScriptRun {
     writeFileSync(join(dir, "fake-rig"), STUB_RIG);
     chmodSync(join(dir, "fake-rig"), 0o755);
 
-    const result = spawnSync("bash", ["scripts/ci-publish-agents.sh"], {
+    const result = spawnSync("bash", ["scripts/ci-publish-agents.sh", ...args], {
       cwd: dir,
       encoding: "utf8",
       env: {
@@ -381,6 +423,37 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(stdout).toContain(
       `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 layers_reused=16 layers_not_reused=0 freshness=ok`,
     );
+  });
+
+  it("publishes a named layer alone and reads it back", () => {
+    const { calls, stdout, status } = runPublishScript({}, ["--layer", "chromium"]);
+    const published = calls.filter((c) => c.startsWith("publish "));
+    // Only the layer, both tags: a role ref here would put chromium's closure
+    // back inside an eleven-way race.
+    expect(published).toEqual([
+      "publish repo.test/layers/chromium@latest --system x86_64-linux",
+      "publish repo.test/layers/chromium@1a2b3c4 --system x86_64-linux",
+    ]);
+    const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
+    expect(readBack).toBeDefined();
+    expect(readBack).toContain("--layer chromium");
+    expect(readBack).not.toContain("--role");
+    // The CLI said the layer was already there, so the read-back must accept the
+    // older tag instead of calling it stale.
+    expect(readBack).toContain("--unchanged chromium");
+    expect(stdout).toContain("publish 1 layer(s) by name: chromium");
+    expect(stdout).toContain("layers=1 failed_calls=0");
+    expect(status).toBe(0);
+  });
+
+  it("asks the read-back for a fresh tag when the layer was written again", () => {
+    const { calls } = runPublishScript(
+      { LAYER_PUBLISH: "evaluating" },
+      ["--layer", "chromium"],
+    );
+    const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
+    expect(readBack).toContain("--layer chromium");
+    expect(readBack).not.toContain("--unchanged");
   });
 
   it("names the browser layer and the role when a publish wrote it again", () => {
@@ -470,7 +543,7 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(calls.some((call) => call.includes("assert-publish-freshness.ts"))).toBe(
       true,
     );
-    expect(stdout).toContain("ERROR: publish failed for roles: developer");
+    expect(stdout).toContain("ERROR: publish failed for agents: developer");
     expect(stdout).toContain("failed_calls=1");
     expect(status).toBe(1);
   });
