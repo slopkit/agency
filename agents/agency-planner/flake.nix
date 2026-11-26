@@ -11,6 +11,7 @@
       inherit nixpkgs kit;
       role = "planner";
       extraLayerModules = {
+        quickpage = import ../../layers/quickpage/default.nix;
         writing = import ../../layers/writing/default.nix;
         osmani-security = (import ../../layers/fetched-skills/default.nix).osmani-security;
       };

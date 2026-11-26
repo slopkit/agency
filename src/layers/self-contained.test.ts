@@ -69,7 +69,7 @@ describe("layer flake archives", () => {
   });
 
   it("keeps each copy inside the layer that mounts it", () => {
-    for (const name of ["writing", "persona-documenter"]) {
+    for (const name of ["writing", "persona-documenter", "quickpage"]) {
       expect(existsSync(resolve(layersDir, name, "skills.nix"))).toBe(true);
     }
   });

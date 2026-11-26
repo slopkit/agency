@@ -1,4 +1,5 @@
 import { memoryGroupFromEnv } from "../memory/gitlab-api.ts";
+import { quickpageCreateEnv } from "./quickpage-env.ts";
 
 /**
  * The create-time env a created session forwards.
@@ -18,6 +19,9 @@ import { memoryGroupFromEnv } from "../memory/gitlab-api.ts";
  *     without it.
  *   - `GITLAB_HOST` — the agency-owned instance, so the session's resolvers do
  *     not fall back to a `CI_API_V4_URL` inherited from the runtime.
+ *
+ * Every session also gets the quickpage forwards (`quickpageCreateEnv`) when the
+ * relay holds them, so any role can publish a page.
  *
  * A role adds what only it needs through `extra` (the guardian and janitor add
  * the scheduled commit SHA that `mr_comment` falls back to; the steward adds the
@@ -54,6 +58,7 @@ export function roleCreateEnv(opts: {
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
   if (Object.keys(out).length === 0) return undefined;
   out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
+  Object.assign(out, quickpageCreateEnv(env));
   for (const [name, value] of Object.entries(opts.extra ?? {})) {
     const trimmed = (value || "").trim();
     if (trimmed) out[name] = trimmed;

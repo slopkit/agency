@@ -163,6 +163,23 @@ describe("operatorCreateEnv", () => {
     });
   });
 
+  it("forwards the quickpage push token without auditing it", () => {
+    const env = {
+      KIT_TOKEN_OPERATOR: "pat",
+      GAWK_PUSH_TOKEN: "push",
+    } as NodeJS.ProcessEnv;
+    expect(operatorCreateEnv(env)).toMatchObject({ GAWK_PUSH_TOKEN: "push" });
+    expect(operatorEnvAudit(env).map((entry) => entry.name)).not.toContain(
+      "GAWK_PUSH_TOKEN",
+    );
+    expect(
+      operatorCreateEnv({
+        KIT_TOKEN_OPERATOR: "pat",
+        GAWK_PUSH_TOKEN: " ",
+      } as NodeJS.ProcessEnv),
+    ).not.toHaveProperty("GAWK_PUSH_TOKEN");
+  });
+
   it("omits the new keys when absent or blank", () => {
     expect(
       operatorCreateEnv({

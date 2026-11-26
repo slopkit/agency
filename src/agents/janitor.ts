@@ -58,6 +58,7 @@ export function Janitor(options?: { model?: string }) {
   useLayerSkill("write-tech-pr-comment");
   useLayerSkill("write-tech-commit-message");
   useLayerSkill("security-and-hardening");
+  useLayerSkill("quickpage");
   const mode = resolveJanitorMode(input, session.mrIid);
   const blurb = mode === "mention"
     ? mentionBlurb(input)

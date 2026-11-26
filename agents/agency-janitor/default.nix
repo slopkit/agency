@@ -12,5 +12,6 @@
     layers.writing
     layers.review-writing
     layers.osmani-security
+    layers.quickpage
   ];
 }

@@ -487,6 +487,7 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 | `KIT_TOKEN_STEWARD` (and the other roles) | Forwarded as that session's `GITLAB_TOKEN` at dispatch |
 | `DEEPSEEK_API_KEY` | **Required.** The operator's model key; a started session cannot run without it. Guarded by `kit:assert-secrets` |
 | `BRAVE_API_KEY` | `web_search` for the operator session. Not guarded: missing only disables search |
+| `GAWK_PUSH_TOKEN` | quickpage push token, forwarded to every session (operator and role) as `GAWK_PUSH_TOKEN` so the `quickpage` skill can publish. Not guarded and not in the readiness list: missing only stops page publishing. `QUICKPAGE_URL` is forwarded too when set |
 
 The relay is a secret holder now: it holds the operator's model key and that one only, plus the per-role PATs and the tokens it already needed. It forwards the model key to the operator session on create and uses the rest itself. The other agents' model keys stay off the relay entirely. Per-agent PATs (`KIT_TOKEN_OPERATOR`, `KIT_TOKEN_STEWARD`, …) *are* set here, because the relay forwards the matching one as each session's `GITLAB_TOKEN` at dispatch: the steward via `stewardCreateEnv`, the operator via `operatorCreateEnv`, every other role in the trigger request's session env. Without `KIT_TOKEN_OPERATOR` the operator session has no GitLab credential.
 
@@ -503,6 +504,7 @@ this GitLab instance without relying on the shared Rig runtime env.
 |----------|-------|-----------|
 | `GITLAB_TOKEN` | `KIT_TOKEN_<ROLE>` from the relay env | When that role's PAT is set; otherwise the relay sends no env at all. |
 | `GITLAB_HOST` | `GITLAB_HOST` from the relay env, default `gitlab.techtailors.net` | Always. |
+| `GAWK_PUSH_TOKEN` | `GAWK_PUSH_TOKEN` from the relay env | When set. Optional: without it the `quickpage` skill reports the missing token. `QUICKPAGE_URL` rides along when set. |
 | `KIT_MEMORY_GROUP` | `KIT_MEMORY_GROUP`, else `CI_PROJECT_NAMESPACE` | When the relay can resolve it. `memory_*` tools target this group's `kit-memory` wiki. |
 
 The guardian, janitor, and steward daily lanes send the same three names on
