@@ -660,6 +660,9 @@ export function makeTrigger(
   };
 }
 
+/** How long a successful webhook check holds before the next event re-checks. */
+const WEBHOOK_ENSURE_TTL_MS = 60 * 60 * 1000;
+
 async function defaultEnsureWebhook(
   opts: { projectId: string; hookUrl: string },
   env: NodeJS.ProcessEnv,
@@ -1146,6 +1149,24 @@ export function createRelayHandler(
     ((opts) => defaultEnsureWebhook(opts, env));
   const syncPushFromRef = deps.syncPushFromRef ??
     ((opts) => defaultSyncPushFromRef(opts, env));
+  const ensuredWebhooks = new Map<string, number>();
+  const ensureWebhookOnce = (opts: { projectId: string; hookUrl: string }) => {
+    const key = `${opts.projectId} ${opts.hookUrl}`;
+    const now = Date.now();
+    const last = ensuredWebhooks.get(key);
+    if (last !== undefined && now - last < WEBHOOK_ENSURE_TTL_MS) return;
+    ensuredWebhooks.set(key, now);
+    void Promise.resolve()
+      .then(() => ensureWebhook(opts))
+      .catch((error) => {
+        ensuredWebhooks.delete(key);
+        console.error(
+          `relay: ensure-webhook failed project=${opts.projectId}: ${
+            errorMessage(error)
+          }`,
+        );
+      });
+  };
 
   // The event ring outlives the process that kept it. Built once per handler,
   // next to the other process singletons, so a second handler in the same
@@ -1506,15 +1527,12 @@ export function createRelayHandler(
         return;
       }
 
-      const hookUrl = webhookHookUrl(env, req.headers);
-      try {
-        await ensureWebhook({ projectId, hookUrl });
-      } catch (error) {
-        const message = errorMessage(error);
-        console.error(
-          `relay: ensure-webhook failed project=${projectId}: ${message}`,
-        );
-      }
+      // Off the hot path: the hook that delivered this event exists, so the
+      // check only repairs drift (URL, token, triggers). It is a GitLab list
+      // call (~0.5-1s) that used to run before every ack and every dispatch;
+      // it now runs in the background, at most once per project and URL per
+      // `WEBHOOK_ENSURE_TTL_MS`, and a failure clears the slot for a retry.
+      ensureWebhookOnce({ projectId, hookUrl: webhookHookUrl(env, req.headers) });
 
       const pushSha = pushCheckoutSha(event);
       if (kind === "push") {
@@ -1527,6 +1545,13 @@ export function createRelayHandler(
           res.writeHead(204).end();
           return;
         }
+        // Ack before the (possibly slow) sync: it reads and writes the MR, and
+        // a handler that outlives GitLab's ~10s webhook timeout is recorded as
+        // a delivery failure (four in a row auto-disable the hook). A webhook
+        // worker held for the whole sync also delays every hook queued behind
+        // it, mentions included. GitLab does not retry a 500, so a failed sync
+        // is only logged.
+        res.writeHead(204).end();
         try {
           await syncPushFromRef({
             projectId,
@@ -1538,7 +1563,6 @@ export function createRelayHandler(
           console.error(
             `relay: push sync failed project=${projectId}: ${message}`,
           );
-          res.writeHead(500).end(message);
           return;
         }
         const defaultBranch = fromHook?.defaultBranch ||
@@ -1548,10 +1572,6 @@ export function createRelayHandler(
           /^refs\/heads\//,
           "",
         );
-        // Ack before the (possibly slow) sync above: a slow handler can outlive
-        // GitLab's ~10s webhook timeout, which is recorded as a delivery
-        // failure and can auto-disable the hook.
-        res.writeHead(204).end();
         // A direct push to the default branch starts nothing. Documentation
         // happens on a merge request before its merge; a commit that skipped
         // one is found by the daily sweep, which opens a docs MR with the
