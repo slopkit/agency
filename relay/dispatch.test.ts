@@ -14,6 +14,7 @@ import {
 } from "./dispatch.ts";
 import { mentionConversationKey } from "../src/runtime/session.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import { decidePreflight } from "../src/agent-ci/preflight.ts";
 import {
   WAKE_EXPECTS_REPLY_KEY,
   WAKE_ORIGIN_KEY,
@@ -275,6 +276,82 @@ describe("dispatchAgentWork", () => {
     expect(mock.listCalls).toBe(0);
   });
 
+  it("lets a pipeline-result wake reach the runtime past the posted-latch", async () => {
+    const mock = mockClient();
+    const documenterWork: AgentWork = {
+      ...work,
+      role: "documenter",
+      message: "MR !3 pipeline failed. Fix it, push, and wait.",
+      reason: "ci_failed",
+      pipelineResult: true,
+    };
+    const result = await dispatchAgentWork(documenterWork, {
+      client: mock.client,
+      resolveClone: async () => ({
+        cloneUrl: "https://gitlab.example/g/p.git",
+        branch: "docs/relay-table",
+      }),
+      preflight: async (w) =>
+        decidePreflight({
+          role: w.role,
+          mr: {
+            title: "docs: relay table",
+            labels: ["kit::docs", "status::approved"],
+            description: "",
+          },
+          notes: [{
+            id: 1,
+            body: "Merging once its pipeline is green.",
+            createdAt: "2026-11-19T06:36:42Z",
+            author: "kit-documenter",
+          }],
+          commits: [],
+          baseMessage: w.message,
+          labelEvents: [],
+          pipelineResult: w.pipelineResult,
+        }),
+    });
+    expect(result.action).toBe("trigger");
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).toContain("docs: relay table");
+    expect(message).toContain("A pipeline result arrived since then");
+  });
+
+  it("keeps the latch for a note wake with the same history", async () => {
+    const mock = mockClient();
+    const result = await dispatchAgentWork(
+      { ...work, role: "documenter", reason: "human_note" },
+      {
+        client: mock.client,
+        resolveClone: async () => ({
+          cloneUrl: "https://gitlab.example/g/p.git",
+          branch: "docs/relay-table",
+        }),
+        preflight: async (w) =>
+          decidePreflight({
+            role: w.role,
+            mr: {
+              title: "docs: relay table",
+              labels: ["kit::docs", "status::approved"],
+              description: "",
+            },
+            notes: [{
+              id: 1,
+              body: "Merging once its pipeline is green.",
+              createdAt: "2026-11-19T06:36:42Z",
+              author: "kit-documenter",
+            }],
+            commits: [],
+            baseMessage: w.message,
+            labelEvents: [],
+          }),
+      },
+    );
+    expect(result).toEqual({ id: "skip", action: "skip" });
+    expect(mock.triggered).toEqual([]);
+    expect(mock.prompted).toEqual([]);
+  });
+
   it("names the explicit request that unlocked the preflight latch", async () => {
     const lines: string[] = [];
     const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
@@ -285,6 +362,7 @@ describe("dispatchAgentWork", () => {
         const [extra, expected] of [
           [{ redrive: { statusLabel: "status::ready", clockAt: null } }, "nightly_redrive"],
           [{ requestedByOperator: true }, "operator_mention"],
+          [{ pipelineResult: true }, "pipeline_result"],
           [{}, "none"],
         ] as const
       ) {

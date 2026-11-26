@@ -1714,10 +1714,12 @@ async function dispatchWork(
       return { id: "skip", action: "skip" };
     }
     prompt = decision.message;
-    // Which explicit request unlocked the latch, when one did: the re-drive and
-    // the operator's mention both pass it, and a reader has to be able to tell
-    // a nightly wake from a person's.
-    const unlockedBy = work.redrive
+    // Which explicit request unlocked the latch, when one did: a pipeline
+    // result, the re-drive and the operator's mention all pass it, and a reader
+    // has to be able to tell a nightly wake from a person's.
+    const unlockedBy = work.pipelineResult
+      ? "pipeline_result"
+      : work.redrive
       ? "nightly_redrive"
       : work.requestedByOperator
       ? "operator_mention"
