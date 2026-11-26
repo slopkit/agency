@@ -109,7 +109,12 @@
             roles;
 
           # The layer names the kit flake provides. Every other name in
-          # `layerModules` is defined or overridden here.
+          # `layerModules` is defined or overridden here, and its root must be
+          # computed from this module: `kit.packages.layers-<name>-root` is
+          # built against the kit's own layer, so reusing it for an override
+          # publishes the kit's layer in place of this one. Chromium is the case
+          # that bit: the kit's root carries its slim, source-built browser, and
+          # every publish compiled Chromium for an hour.
           kitLayerNames = [
             "base"
             "flue"
@@ -119,34 +124,8 @@
             "gitlab"
             "opencode"
           ];
-          localLayerNames = lib.attrNames (lib.removeAttrs layerModules kitLayerNames);
-
-          # Every layer `name` composes, itself included.
-          composeClosure = name:
-            let
-              go = seen: pending:
-                if pending == [ ]
-                then seen
-                else
-                  let n = lib.head pending;
-                  in if builtins.elem n seen
-                  then go seen (lib.tail pending)
-                  else go (seen ++ [ n ])
-                    (lib.tail pending ++ (catalogLayers.${n}.compose or [ ]));
-            in
-            go [ ] [ name ];
-
-          # A kit-published layer root is only reusable when its whole compose
-          # closure is kit's. `agent-browser` composes `chromium`, and this repo
-          # overrides that layer with stock nixpkgs chromium; kit built its
-          # `layers-agent-browser-root` against the kit's own slim chromium,
-          # whose overlay changes the derivation hash so the binary cache cannot
-          # serve it. Reusing that root compiles chromium from source in every
-          # publish — longer than the job timeout.
           reuseKitRoot = name:
-            !(builtins.any
-              (dep: builtins.elem dep localLayerNames)
-              (composeClosure name))
+            builtins.elem name kitLayerNames
             && kit.packages.${system} ? "layers-${name}-root";
 
           layerRoots = lib.mapAttrs'
