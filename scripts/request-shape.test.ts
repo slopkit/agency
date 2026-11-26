@@ -13,9 +13,15 @@
  * change: every `scripts/*.ts` outside a test is checked.
  */
 import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const SCRIPTS = "scripts";
+/**
+ * This test lives in the directory it reads, so the check follows the file
+ * rather than the working directory: a run from anywhere else would otherwise
+ * read nothing and pass forever.
+ */
+const SCRIPTS = import.meta.dirname;
 
 /**
  * The one helper that may name its own budget, and why: it probes the package
@@ -38,7 +44,7 @@ function helpers(): Array<{ name: string; code: string }> {
     .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
     .map((name) => ({
       name,
-      code: code(readFileSync(`${SCRIPTS}/${name}`, "utf8")),
+      code: code(readFileSync(join(SCRIPTS, name), "utf8")),
     }));
 }
 
@@ -52,6 +58,13 @@ function matches(pattern: RegExp): string[] {
 }
 
 describe("a CI helper imports the GitLab request shape", () => {
+  it("reads the helpers, so an empty directory cannot pass", () => {
+    // A guard that checks nothing is worse than no guard: it reports green
+    // while the copy it exists to catch lands.
+    expect(helpers().length).toBeGreaterThan(20);
+    expect(helpers().map((h) => h.name)).toContain("cleanup-group.ts");
+  });
+
   it("builds no auth header of its own", () => {
     // `gitlabHeaders` knows both schemes; a helper that spells either one has
     // copied the rule it was meant to import.
