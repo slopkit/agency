@@ -482,6 +482,87 @@ describe("wait-relay-ready: the decision without a relay", () => {
   });
 });
 
+describe("wait-relay-ready: a preview deploy", () => {
+  /**
+   * The review deploy's shape: no RELAY_BASE, the host it handed the app, exact
+   * equality, two attempts so the budget is visible in the log.
+   */
+  const PREVIEW_ENV: Record<string, string | undefined> = {
+    RELAY_BASE: undefined,
+    RELAY_PUBLIC_ORIGIN: "https://kit-relay-rev-branch.slopkit.dev",
+    RELAY_PREVIEW: "1",
+    RELAY_READY_ATTEMPTS: "2",
+    RELAY_READY_SLEEP_S: "0",
+  };
+
+  it("reds the job that deployed it, naming host and commit, when nothing serves", () => {
+    withFixture((fx) => {
+      // The measured failure: the ingress answers 503 through curl's exit code.
+      fx.setHealth(null);
+      const run = fx.run(PREVIEW_ENV);
+      expect(run.status).toBe(1);
+      const verdict = lines(run.stderr).filter((l) => l.startsWith("ERROR: preview"));
+      // One line: the host, the deployed commit, and the one thing the gate can
+      // rule out. A cause is not claimed — the cluster is invisible from here.
+      expect(verdict).toHaveLength(1);
+      expect(verdict[0]).toContain("https://kit-relay-rev-branch.slopkit.dev");
+      expect(verdict[0]).toContain(WANT);
+      expect(verdict[0]).toContain("not implicated");
+      expect(run.stderr).not.toContain("ERROR: relay not ready");
+      expect(fx.healthRequests().length).toBeGreaterThanOrEqual(2);
+      expect(fx.forgeRequests()).toHaveLength(0);
+    });
+  });
+
+  it("passes when the preview serves the deployed commit, on the host the deploy named", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${WANT}`);
+      const run = fx.run(PREVIEW_ENV);
+      expect(run.status).toBe(0);
+      expect(lines(run.stdout).at(-1)).toBe(`relay ready: ok ${WANT}`);
+      expect(fx.healthRequests()).toHaveLength(1);
+      expect(fx.healthRequests()[0]).toContain(
+        "https://kit-relay-rev-branch.slopkit.dev/health",
+      );
+      // The decision never leaves the machine, so the gate carries no token.
+      expect(fx.forgeRequests()).toHaveLength(0);
+    });
+  });
+
+  it("does not accept another commit, even though a forge read could prove ancestry", () => {
+    withFixture((fx) => {
+      fx.setHealth(`ok ${SERVED}`);
+      // In tolerant mode this would prove SERVED contains WANT and pass it.
+      fx.setForge(200, WANT);
+      const run = fx.run(PREVIEW_ENV);
+      expect(run.status).toBe(1);
+      expect(fx.forgeRequests()).toHaveLength(0);
+      expect(lines(run.stdout).filter((l) => l.includes("wrong revision")))
+        .toHaveLength(2);
+      expect(lines(run.stderr).find((l) => l.startsWith("ERROR: preview")))
+        .toContain(WANT);
+    });
+  });
+
+  it("bounds each health read by the spacing, so a silent preview costs one cycle", () => {
+    withFixture((fx) => {
+      fx.setHealth(null);
+      fx.run({ ...PREVIEW_ENV, RELAY_READY_ATTEMPTS: "1", RELAY_READY_SLEEP_S: "6" });
+      expect(fx.healthRequests()[0]).toContain("--max-time 6");
+    });
+  });
+
+  it("bounds the read with ten seconds when the spacing is not one", () => {
+    withFixture((fx) => {
+      fx.setHealth(null);
+      fx.run({ ...PREVIEW_ENV, RELAY_READY_ATTEMPTS: "1" });
+      // curl reads `--max-time 0` as "no limit", which is the opposite of a
+      // bound; a spacing that is not a positive number must not produce one.
+      expect(fx.healthRequests()[0]).toContain("--max-time 10");
+    });
+  });
+});
+
 describe("wait-relay-ready: the retry spacing", () => {
   const spacing = (
     spentUs: number,
@@ -516,5 +597,76 @@ describe("wait-relay-ready: the retry spacing", () => {
 
   it("hands a spacing that is not a number to sleep unchanged", () => {
     expect(spacing(0, { RELAY_READY_SLEEP_S: "6s" })).toBe("6s");
+  });
+});
+
+const CI = readFileSync(join(ROOT, ".gitlab-ci.yml"), "utf8");
+
+/** Body of a top-level job block, from its key to the next line at column 0. */
+function jobBlock(name: string): string {
+  const lines = CI.split("\n");
+  const start = lines.findIndex((l) => l === `${name}:`);
+  if (start < 0) throw new Error(`job ${name} not found`);
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^[^\s#]/.test(l) || l.startsWith("#"));
+  return (end < 0 ? rest : rest.slice(0, end)).join("\n");
+}
+
+/** The entries of a job's `script:` list, in the order GitLab runs them. */
+function scriptItems(block: string): string[] {
+  const lines = block.split("\n");
+  const at = lines.findIndex((l) => /^\s+script:$/.test(l));
+  if (at < 0) throw new Error("no script:");
+  const items: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    const item = /^\s+- (.*)$/.exec(line);
+    if (item) items.push(item[1].trim());
+    else if (line.trim() && !/^\s{4,}/.test(line)) break;
+  }
+  return items;
+}
+
+describe("wait-relay-ready: the review deploy runs it", () => {
+  it("composes the component's deploy script, then gates on the preview", () => {
+    const items = scriptItems(jobBlock("deploy_review"));
+    // `script:` is replaced, not merged: a job that lost the reference would
+    // either ship nothing or drift from the component on its next bump.
+    expect(items).toEqual([
+      "!reference [.push:deploy, script]",
+      "bash scripts/wait-relay-ready.sh",
+    ]);
+  });
+
+  it("gates in script, because a failing after_script still exits 0", () => {
+    const job = jobBlock("deploy_review");
+    expect(job).not.toMatch(/^\s+after_script:/m);
+    // A copy of the deploy command is the drift this avoids.
+    expect(job).not.toContain("run-deploy.sh");
+    // Swallowing the verdict would make the gate a log line.
+    expect(job).not.toMatch(/\|\|\s*(true|:)/);
+  });
+
+  it("asks for the preview mode and the three-minute budget", () => {
+    const job = jobBlock("deploy_review");
+    expect(job).toContain('RELAY_PREVIEW: "1"');
+    expect(job).toContain('RELAY_READY_ATTEMPTS: "30"');
+    expect(job).toContain('RELAY_READY_SLEEP_S: "6"');
+    // The gate asks the host the deploy gave the app, and the commit defaults
+    // to CI_COMMIT_SHA — the variable deploy.nix stamps into the preview, so
+    // equality is exact by construction rather than by another declaration.
+    expect(job).toContain('RELAY_PUBLIC_ORIGIN: "https://kit-relay-rev-');
+    expect(job).not.toMatch(/RELAY_STRICT_SHA|RELAY_BASE|RELAY_EXPECT_SHA/);
+  });
+
+  it("shares the review resource group with the stop job", () => {
+    const group = (block: string) =>
+      /^\s+resource_group:\s*(\S+)/m.exec(block)?.[1];
+    expect(group(jobBlock("deploy_review"))).toBe("kit-relay-review");
+    // GitLab offers an environment's stop action only when the stop job names
+    // the deploy's resource group. Without it a wedged preview has no way out
+    // that does not need kubectl.
+    expect(group(jobBlock("stop_review"))).toBe(
+      group(jobBlock("deploy_review")),
+    );
   });
 });
