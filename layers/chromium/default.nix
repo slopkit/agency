@@ -10,6 +10,12 @@
 # reports 244 paths to fetch and nothing to build. The cost is a larger closure
 # and the desktop share files the kit layer was avoiding; the benefit is a layer
 # that builds in seconds on a runner that has fetched it once.
+#
+# `flake.nix` must compute this layer's root — and `agent-browser`'s, which
+# composes it — from this module. The kit publishes roots built against its own
+# slim chromium, and reusing one of those compiles Chromium from source however
+# clean the package below is: the root's closure, not this file, is what the
+# publish builds.
 { pkgs, ... }:
 {
   description = "Chromium from nixpkgs: the binary cache carries the build, so nothing compiles.";

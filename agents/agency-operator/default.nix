@@ -36,6 +36,7 @@ in
     layers.mattpocock-research
     layers.brave-search
     layers.protector
+    layers.quickpage
     layers.agent-browser
     layers.operator-kit
   ];

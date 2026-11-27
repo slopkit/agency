@@ -298,14 +298,20 @@ Quality pass in two lanes: direct refactors and planned structural work.
   `devenv` layer ships `nix` as well as the CLI, so the dev shell works even
   when the runtime injects no nix, and its sandbox reaches the npm, crates.io,
   Go, and PyPI registries so a dependency adoption can actually install.
-- **Prompt emphasis:** survey (manual or daily) enters the project's own dev
-  shell first, reads its rules and checks, ranks the smells, and opens at most
-  one direct `kit::refactor` MR and at most one planned `kit::spec` MR it does
-  not implement. The direct MR is either a tidy batch (three moves or ~300
-  lines) or one larger move on a seam that already exists: an API layer
-  extracted into its own module/package/crate, one maintained dependency
-  adopted in place of hand-written code (lockfile included, old code deleted),
-  or a structural change whose only behavior deltas are declared in the MR.
+- **Prompt emphasis:** survey (manual, the daily cron, or the sweep a merged
+  `kit::refactor` starts) enters the project's own dev shell first, reads its
+  rules and checks, ranks the smells, and opens at most one direct
+  `kit::refactor` MR and at most one planned `kit::spec` MR it does not
+  implement. The project carries at most one open `kit::refactor` MR and at
+  most one planned `kit::spec` MR, and `mr_open_draft` refuses a second. While
+  a lane is occupied no survey opens anything there, so a refactor merge that
+  finds the lane full starts no sweep and the daily cron is the fallback —
+  refused in turn if the lane is still full. The direct MR is either a tidy
+  batch (three moves or ~300 lines) or one larger move on a seam that already
+  exists: an API layer extracted into its own module/package/crate, one
+  maintained dependency adopted in place of hand-written code (lockfile
+  included, old code deleted), or a structural change whose only behavior
+  deltas are declared in the MR.
   Contracts stay out: no public API, CLI flag, config key, persisted field, or
   user-visible result, no undeclared delta, no bug fix. A mention improves that
   MR and opens no status edges. The state lane owns a `kit::refactor` MR: ready
@@ -422,6 +428,7 @@ Conversation-scoped orchestrator across projects.
 | `brave-search` | `layers/brave-search` | Steward, Operator |
 | `protector` | `layers/protector` | Guardian, Operator |
 | `writing` layer | `layers/writing` | Scaffolder, Planner, Developer, Guardian, Janitor, Steward, Operator |
+| `quickpage` | `layers/quickpage` (skill from `slopkit/skills`) | Every role, Operator included |
 | `review-writing` layer | `layers/review-writing` | Developer, Reviewer, Janitor |
 | `operator-skills` layer | `layers/operator-skills` | Operator (every Agency-owned skill plus the write-tech docs set) |
 | `unslop` layer | kit layer | Operator |

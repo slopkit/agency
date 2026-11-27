@@ -36,14 +36,14 @@ note’s agent when that differs from state.
 | Human reply on an MR with `human::question` | Clear the label, then dispatch the role that was waiting |
 | `human::question` removed by a human | Wake the state role: the question was answered |
 | `kit::spec` / `kit::epic` merge | Prompt the warm scaffolder session (`split` / `epic-split`); do not wipe |
-| `kit::refactor` merge | Wipe the MR's sessions, then start the janitor's next survey when neither the refactor nor a janitor plan is already open |
+| `kit::refactor` merge | Wipe the MR's sessions, then start the janitor's next survey when no other `kit::refactor` and no janitor plan is open |
 | Other default-branch merge | Wipe the MR's other sessions; nothing else runs, because the documentation step already happened on the branch |
 | `status::testing-done` | Wake the documenter with the in-MR docs-step prompt |
 | `status::documented` | Wake the reviewer with the docs-review prompt, in the session that reviewed the code |
 | `kit::docs` merge | Wipe only |
 | MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
 | MR reopen | Cold-start marker for the next wake |
-| MR pipeline failed / green | Wake the kind's green owner — the developer, the janitor on a `kit::refactor`, the guardian on a `kit::protector` — for any waiting state but `draft` and `blocked`: fix a red pipeline; merge a green one when it is deploy-approved. Three consecutive failures switch to one "ask a human" wake |
+| MR pipeline failed / green | Wake the kind's green owner — the developer, the janitor on a `kit::refactor`, the guardian on a `kit::protector` — for any waiting state but `draft` and `blocked`, and the documenter on a `kit::docs` MR the merge gate would accept: fix a red pipeline; merge a green one when the gate accepts it. The wake reaches the role even after its own note — "merging once the pipeline is green" is not a reason to swallow the result — and three consecutive failures switch to one "ask a human" wake |
 | Pipeline / matched MR (operator subscription) | Prompt the operator session that owns the matching subscription; a subscription never creates one |
 | Start panel (`POST /api/operator/start`) | Create or prompt `agency-operator-<conversationId>` for a project, optionally with one of its MRs |
 
@@ -487,6 +487,7 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 | `KIT_TOKEN_STEWARD` (and the other roles) | Forwarded as that session's `GITLAB_TOKEN` at dispatch |
 | `DEEPSEEK_API_KEY` | **Required.** The operator's model key; a started session cannot run without it. Guarded by `kit:assert-secrets` |
 | `BRAVE_API_KEY` | `web_search` for the operator session. Not guarded: missing only disables search |
+| `GAWK_PUSH_TOKEN` | quickpage push token, forwarded to every session (operator and role) as `GAWK_PUSH_TOKEN` so the `quickpage` skill can publish. Not guarded and not in the readiness list: missing only stops page publishing. `QUICKPAGE_URL` is forwarded too when set |
 
 The relay is a secret holder now: it holds the operator's model key and that one only, plus the per-role PATs and the tokens it already needed. It forwards the model key to the operator session on create and uses the rest itself. The other agents' model keys stay off the relay entirely. Per-agent PATs (`KIT_TOKEN_OPERATOR`, `KIT_TOKEN_STEWARD`, …) *are* set here, because the relay forwards the matching one as each session's `GITLAB_TOKEN` at dispatch: the steward via `stewardCreateEnv`, the operator via `operatorCreateEnv`, every other role in the trigger request's session env. Without `KIT_TOKEN_OPERATOR` the operator session has no GitLab credential.
 
@@ -503,6 +504,7 @@ this GitLab instance without relying on the shared Rig runtime env.
 |----------|-------|-----------|
 | `GITLAB_TOKEN` | `KIT_TOKEN_<ROLE>` from the relay env | When that role's PAT is set; otherwise the relay sends no env at all. |
 | `GITLAB_HOST` | `GITLAB_HOST` from the relay env, default `gitlab.techtailors.net` | Always. |
+| `GAWK_PUSH_TOKEN` | `GAWK_PUSH_TOKEN` from the relay env | When set. Optional: without it the `quickpage` skill reports the missing token. `QUICKPAGE_URL` rides along when set. |
 | `KIT_MEMORY_GROUP` | `KIT_MEMORY_GROUP`, else `CI_PROJECT_NAMESPACE` | When the relay can resolve it. `memory_*` tools target this group's `kit-memory` wiki. |
 
 The guardian, janitor, and steward daily lanes send the same three names on

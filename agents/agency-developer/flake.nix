@@ -12,6 +12,7 @@
       role = "developer";
       description = "Agency developer: implement on the plan MR.";
       extraLayerModules = {
+        quickpage = import ../../layers/quickpage/default.nix;
         agent-browser = kit.layers.agent-browser;
         chromium = import ../../layers/chromium/default.nix;
         writing = import ../../layers/writing/default.nix;

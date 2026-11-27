@@ -12,6 +12,7 @@
       role = "documenter";
       description = "Agency documenter: inventory docs after merge, write or skip, one source-MR note.";
       extraLayerModules = {
+        quickpage = import ../../layers/quickpage/default.nix;
         persona-documenter = import ../../layers/persona-documenter/default.nix;
       };
     };

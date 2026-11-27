@@ -1660,6 +1660,34 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(triggered).toHaveLength(1);
   });
 
+  it("checks the project webhook once per project, not on every event", async () => {
+    const ensureWebhook = vi.fn(async () => undefined);
+    const env = {
+      GITLAB_TOKEN: "test-token",
+      GITLAB_HOST: "gitlab.example",
+      RIG_RUNTIME_URL: "https://rig.example",
+      RIG_RUNTIME_TOKEN: "rig-token",
+      KIT_WEBHOOK_TOKEN: "test-token",
+      KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab",
+    };
+    const handler = createRelayHandler(env, {
+      client: mockRuntimeClient().client,
+      ensureWebhook,
+    });
+    for (let i = 0; i < 3; i++) {
+      const { req, res, done } = mockReqRes(
+        { object_kind: "push", ref: "refs/tags/v1", project },
+        "POST",
+        "/hooks/gitlab",
+        { "x-gitlab-token": "test-token" },
+      );
+      await handler(req, res);
+      await done;
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(ensureWebhook).toHaveBeenCalledTimes(1);
+  });
+
   it("derives hook URL from Host when KIT_WEBHOOK_URL is unset", async () => {
     const ensureWebhook = vi.fn(async () => undefined);
     const mock = mockRuntimeClient();
@@ -1954,7 +1982,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(syncPushFromRef).not.toHaveBeenCalled();
   });
 
-  it("returns 500 when push sync fails", async () => {
+  it("acks a push before the sync and only logs a failed sync", async () => {
     const { status, body } = await postHook(
       {
         object_kind: "push",
@@ -1969,8 +1997,10 @@ describe("createRelayHandler — Rig dispatch", () => {
         },
       },
     );
-    expect(status).toBe(500);
-    expect(body).toContain("update MR failed");
+    // Acked before the sync ran: GitLab never retries a 500, and a sync that
+    // holds the delivery open delays every hook queued behind it.
+    expect(status).toBe(204);
+    expect(body).toBe("");
   });
 
   it("issue events still create a sync pipeline", async () => {
@@ -3434,11 +3464,11 @@ describe("createRelayHandler — pipeline wakes", () => {
     default_branch: "main",
   };
 
-  function pipelineEvent(status: string) {
+  function pipelineEvent(status: string, mrIid = 12) {
     return {
       object_kind: "pipeline",
       project,
-      ref: "refs/merge-requests/12/head",
+      ref: `refs/merge-requests/${mrIid}/head`,
       object_attributes: { id: 900, status },
     };
   }
@@ -3520,7 +3550,7 @@ describe("createRelayHandler — pipeline wakes", () => {
     expect(message).not.toContain("push");
   });
 
-  it("wakes nobody for a docs failure", async () => {
+  it("wakes nobody for a docs failure that is still being written", async () => {
     const { triggered } = await postHook(
       pipelineEvent("failed"),
       pipelineDeps(
@@ -3529,6 +3559,124 @@ describe("createRelayHandler — pipeline wakes", () => {
       ),
     );
     expect(triggered).toEqual([]);
+  });
+
+  it("wakes nobody on a failed docs MR with no merge step yet", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(
+        ["kit::docs", "status::ready-for-review"],
+        [{ status: "failed" }],
+      ),
+    );
+    expect(triggered).toEqual([]);
+  });
+
+  it("wakes the documenter on a failed docs MR the documenter may merge", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(["kit::docs", "status::approved"], [{ status: "failed" }]),
+    );
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-12-documenter",
+    ]);
+    const message = String(triggered[0]?.payload.message);
+    expect(message).toContain("!12");
+    expect(message).toContain("pipeline failed");
+    expect(message).toContain("mr_ask_human");
+  });
+
+  it("lets that docs wake through the real latch the documenter closed on itself", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      {
+        ...pipelineDeps(
+          ["kit::docs", "status::approved"],
+          [{ status: "failed" }],
+        ),
+        // The real preflight decision over the `!239` fixture: the documenter
+        // promised a merge, no human wrote since, and the pipeline then broke.
+        preflight: async (work) =>
+          decidePreflight({
+            role: work.role,
+            mr: {
+              title: "docs: relay table",
+              labels: ["kit::docs", "status::approved"],
+              description: "",
+            },
+            notes: [{
+              id: 1,
+              body: "Merging once its pipeline is green.",
+              createdAt: "2026-11-19T06:36:42Z",
+              author: "kit-documenter",
+            }],
+            commits: [],
+            baseMessage: work.message,
+            labelEvents: [],
+            pipelineResult: work.pipelineResult,
+          }),
+      },
+    );
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-12-documenter",
+    ]);
+    expect(String(triggered[0]?.payload.message)).toContain(
+      "A pipeline result arrived since then",
+    );
+  });
+
+  it("wakes a developer who already posted when a code MR goes red", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed", 14),
+      {
+        ...pipelineDeps(["kit::task", "status::in-progress"], [
+          { status: "failed" },
+        ]),
+        preflight: async (work) =>
+          decidePreflight({
+            role: work.role,
+            mr: {
+              title: "Add the relay table",
+              labels: ["kit::task", "status::in-progress"],
+              description: "",
+            },
+            notes: [{
+              id: 4,
+              body: "Pushed the fix; waiting on CI.",
+              createdAt: "2026-11-19T06:36:42Z",
+              author: "kit-developer",
+            }],
+            commits: [],
+            baseMessage: work.message,
+            labelEvents: [],
+            pipelineResult: work.pipelineResult,
+          }),
+      },
+    );
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-14-developer",
+    ]);
+    expect(String(triggered[0]?.payload.message)).toContain(
+      "A pipeline result arrived since then",
+    );
+  });
+
+  it("gives a docs MR the same cap wake as a work MR", async () => {
+    // A second MR: the cap is remembered per merge request for the life of the
+    // relay process, so one MR's cap wake cannot stand in for another's.
+    const { triggered } = await postHook(
+      pipelineEvent("failed", 13),
+      pipelineDeps(["kit::docs", "status::approved"], [
+        { status: "failed" },
+        { status: "failed" },
+        { status: "failed" },
+      ]),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-13-documenter");
+    const message = String(triggered[0]?.payload.message);
+    expect(message).toContain("mr_ask_human");
+    expect(message).not.toContain("Fix it");
   });
 
   it("stops the fix loop at the consecutive-failure cap", async () => {

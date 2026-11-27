@@ -15,6 +15,7 @@ export function indexerCreateEnv(
   return roleCreateEnv({
     token: env.KIT_TOKEN_INDEXER,
     env,
+    emptyAnswer: "group-and-host",
     extra: {
       KIT_COMMIT_SHA: env.KIT_COMMIT_SHA || env.CI_COMMIT_SHA,
       FLUE_DATABASE_URL: env.FLUE_DATABASE_URL || env.DATABASE_URL,

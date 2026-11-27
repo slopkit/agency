@@ -111,6 +111,15 @@
         janitor = variables.KIT_TOKEN_JANITOR or "";
       in
       if janitor == "" then { } else { KIT_TOKEN_JANITOR = janitor; }
+    ) // (
+      # The quickpage push token, forwarded to every session on create
+      # (`quickpageCreateEnv`). Left out when the variable is unset, because
+      # Push rejects an empty app.env value; without it a session starts and
+      # the quickpage skill says it cannot publish.
+      let
+        gawkPush = variables.GAWK_PUSH_TOKEN or "";
+      in
+      if gawkPush == "" then { } else { GAWK_PUSH_TOKEN = gawkPush; }
     );
 
     resources = {

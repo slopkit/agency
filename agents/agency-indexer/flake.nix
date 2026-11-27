@@ -12,6 +12,7 @@
       role = "indexer";
       description = "Agency indexer: keep each project's knowledge base true — code map, decisions, known issues.";
       extraLayerModules = {
+        quickpage = import ../../layers/quickpage/default.nix;
         writing = import ../../layers/writing/default.nix;
       };
     };

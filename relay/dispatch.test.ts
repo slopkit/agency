@@ -2,19 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import {
   agencyImageRef,
-  agencySessionName,
   defaultConversationId,
   startOperatorSession,
   dispatchAgentWork,
-  mentionConversationKey,
   resolveCloneFromEnv,
   resetFailureNotes,
-  roleSessionEnv,
   wipeMrSessions,
   type CreateSessionInputWithEnv,
   type RuntimeApi,
 } from "./dispatch.ts";
+import { mentionConversationKey } from "../src/runtime/session.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import { decidePreflight } from "../src/agent-ci/preflight.ts";
 import {
   WAKE_EXPECTS_REPLY_KEY,
   WAKE_ORIGIN_KEY,
@@ -203,25 +202,7 @@ describe("wake delivery markers", () => {
   });
 });
 
-describe("mentionConversationKey", () => {
-  it("derives a URL-safe key from the mentioning MR", () => {
-    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toBe(
-      "47-102",
-    );
-    // No `/` or `:` can reach a session name.
-    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toMatch(
-      /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
-    );
-  });
-});
-
-describe("agencySessionName / agencyImageRef", () => {
-  it("names sessions agency-{project}-{mr}-{role}", () => {
-    expect(agencySessionName("42", 3, "developer")).toBe(
-      "agency-42-3-developer",
-    );
-  });
-
+describe("agencyImageRef", () => {
   it("maps roles onto repo.slopkit.dev images", () => {
     expect(agencyImageRef("planner")).toBe(
       "repo.slopkit.dev/agency-planner:latest",
@@ -248,6 +229,82 @@ describe("dispatchAgentWork", () => {
     expect(mock.listCalls).toBe(0);
   });
 
+  it("lets a pipeline-result wake reach the runtime past the posted-latch", async () => {
+    const mock = mockClient();
+    const documenterWork: AgentWork = {
+      ...work,
+      role: "documenter",
+      message: "MR !3 pipeline failed. Fix it, push, and wait.",
+      reason: "ci_failed",
+      pipelineResult: true,
+    };
+    const result = await dispatchAgentWork(documenterWork, {
+      client: mock.client,
+      resolveClone: async () => ({
+        cloneUrl: "https://gitlab.example/g/p.git",
+        branch: "docs/relay-table",
+      }),
+      preflight: async (w) =>
+        decidePreflight({
+          role: w.role,
+          mr: {
+            title: "docs: relay table",
+            labels: ["kit::docs", "status::approved"],
+            description: "",
+          },
+          notes: [{
+            id: 1,
+            body: "Merging once its pipeline is green.",
+            createdAt: "2026-11-19T06:36:42Z",
+            author: "kit-documenter",
+          }],
+          commits: [],
+          baseMessage: w.message,
+          labelEvents: [],
+          pipelineResult: w.pipelineResult,
+        }),
+    });
+    expect(result.action).toBe("trigger");
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).toContain("docs: relay table");
+    expect(message).toContain("A pipeline result arrived since then");
+  });
+
+  it("keeps the latch for a note wake with the same history", async () => {
+    const mock = mockClient();
+    const result = await dispatchAgentWork(
+      { ...work, role: "documenter", reason: "human_note" },
+      {
+        client: mock.client,
+        resolveClone: async () => ({
+          cloneUrl: "https://gitlab.example/g/p.git",
+          branch: "docs/relay-table",
+        }),
+        preflight: async (w) =>
+          decidePreflight({
+            role: w.role,
+            mr: {
+              title: "docs: relay table",
+              labels: ["kit::docs", "status::approved"],
+              description: "",
+            },
+            notes: [{
+              id: 1,
+              body: "Merging once its pipeline is green.",
+              createdAt: "2026-11-19T06:36:42Z",
+              author: "kit-documenter",
+            }],
+            commits: [],
+            baseMessage: w.message,
+            labelEvents: [],
+          }),
+      },
+    );
+    expect(result).toEqual({ id: "skip", action: "skip" });
+    expect(mock.triggered).toEqual([]);
+    expect(mock.prompted).toEqual([]);
+  });
+
   it("names the explicit request that unlocked the preflight latch", async () => {
     const lines: string[] = [];
     const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
@@ -258,6 +315,7 @@ describe("dispatchAgentWork", () => {
         const [extra, expected] of [
           [{ redrive: { statusLabel: "status::ready", clockAt: null } }, "nightly_redrive"],
           [{ requestedByOperator: true }, "operator_mention"],
+          [{ pipelineResult: true }, "pipeline_result"],
           [{}, "none"],
         ] as const
       ) {
@@ -276,32 +334,6 @@ describe("dispatchAgentWork", () => {
     } finally {
       spy.mockRestore();
     }
-  });
-
-  it("builds session env from the role PAT", () => {
-    expect(
-      roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "doc-pat" }),
-    ).toEqual({
-      GITLAB_TOKEN: "doc-pat",
-      GITLAB_HOST: "gitlab.techtailors.net",
-    });
-    expect(roleSessionEnv("documenter", {})).toBeUndefined();
-    expect(roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "  " }))
-      .toBeUndefined();
-  });
-
-  it("forwards the agency host and the memory group", () => {
-    expect(
-      roleSessionEnv("developer", {
-        KIT_TOKEN_DEVELOPER: "pat",
-        GITLAB_HOST: "gitlab.example",
-        KIT_MEMORY_GROUP: "slopkit",
-      }),
-    ).toEqual({
-      GITLAB_TOKEN: "pat",
-      GITLAB_HOST: "gitlab.example",
-      KIT_MEMORY_GROUP: "slopkit",
-    });
   });
 
   it("triggers a session upsert when none exists", async () => {
@@ -364,6 +396,27 @@ describe("dispatchAgentWork", () => {
       if (saved === undefined) delete process.env.KIT_TOKEN_DEVELOPER;
       else process.env.KIT_TOKEN_DEVELOPER = saved;
     }
+  });
+
+  it("sends no env for a role with no PAT, even with a group and another PAT", async () => {
+    await withEnv(
+      {
+        KIT_TOKEN_DEVELOPER: undefined,
+        KIT_TOKEN_REVIEWER: "reviewer-pat",
+        KIT_MEMORY_GROUP: "slopkit",
+        CI_PROJECT_NAMESPACE: undefined,
+        CI_PROJECT_PATH: undefined,
+        GITLAB_HOST: "gitlab.example",
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(work, { client: mock.client });
+        expect(mock.triggered).toHaveLength(1);
+        // No env payload at all: a session without its own PAT must not pick up
+        // the group, the host, or a different role's token.
+        expect(mock.triggered[0]?.env).toBeUndefined();
+      },
+    );
   });
 
   it("puts projectPath on the trigger payload for memory group", async () => {

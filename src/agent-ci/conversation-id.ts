@@ -75,15 +75,15 @@ export function indexerConversationId(projectId: string, date: string): string {
  * `kit-operator-` suffix, so it must be non-empty and free of `/`, `:`, spaces,
  * and other unsafe characters.
  *
- * `assertConversationId` is exported separately because the relay derives the
- * id from a mentioning MR (`${mrIid}-${projectId}`) and must validate the same
- * way before it names a session.
+ * `assertConversationId` is exported separately because the runtime session
+ * module derives the id from a mentioning MR (`mentionConversationKey`) and must
+ * validate the same way before it names a session.
  */
 export function operatorConversationId(conversationId: string): string {
   return `kit-operator-${assertConversationId(conversationId)}`;
 }
 
-/** Shared guard for `operatorConversationId` and the relay's MR-derived key. */
+/** Shared guard for `operatorConversationId` and the MR-derived mention key. */
 export function assertConversationId(id: string): string {
   const trimmed = (id || "").trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed)) {

@@ -33,7 +33,7 @@ import {
   wakeMarker,
 } from "../src/relay/wake-delivery.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
-import { memoryGroupFromEnv } from "../src/memory/gitlab-api.ts";
+import { roleCreateEnv } from "../src/runtime/role-env.ts";
 import {
   OPERATOR_AGENT,
   OPERATOR_REPO_URL_DEFAULT,
@@ -129,18 +129,16 @@ export type TranscriptReader = {
 const FAILED_STATUSES = new Set(["failed", "stopped", "suspended"]);
 
 import {
-  agencyIndexerMentionSessionName,
   agencyOperatorSessionName,
-  agencySessionName,
+  agencySessionNameFor,
   agencySessionPrefix,
-  agencyStewardSessionName,
+  agencyStewardSessionDay,
   isLiveStatus,
   isResumableStatus,
   isWorkingStatus,
+  mentionConversationKey,
   parseAgencySessionName,
 } from "../src/runtime/session.ts";
-
-export { agencyOperatorSessionName, agencySessionName, agencySessionPrefix, agencyStewardSessionName };
 
 /**
  * The operator's chat-stack clone URL. The default literal lives once, in
@@ -157,9 +155,10 @@ export function operatorChatStackUrl(
 /**
  * The conversation id a relay start uses when the human did not type one.
  *
- * With an MR it is `<mrIid>-<projectId>` — the same key `mentionConversationKey`
- * derives, so a start on an MR that was already mentioned joins that
- * conversation instead of starting a second one for the same work. Intended.
+ * With an MR it is `<mrIid>-<projectId>` — the same key the runtime session
+ * module derives for a mention (`mentionConversationKey`), so a start on an MR
+ * that was already mentioned joins that conversation instead of starting a
+ * second one for the same work. Intended.
  * Without an MR there is nothing stable to key on, so the UTC start timestamp
  * fills in. Both halves are URL-safe (no colons), because the id becomes a Rig
  * session name.
@@ -180,48 +179,15 @@ export function defaultConversationId(
   return assertConversationId(`${mrIid}-${projectId}`);
 }
 
-function todayUtc(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function stewardSessionParts(work: AgentWork, env: NodeJS.ProcessEnv) {
-  const date = env.KIT_STEWARD_DATE || todayUtc();
+/** The steward's create-time settings: the clone it works in and the project it reports as. */
+function stewardCreateSettings(work: AgentWork, env: NodeJS.ProcessEnv) {
   return {
-    date,
-    name: agencyStewardSessionName(date),
     repoUrl: env.KIT_AGENCY_REPO_URL ||
       "https://gitlab.techtailors.net/slopkit/agency.git",
     projectId: env.KIT_AGENCY_PROJECT_ID || "",
     projectPath: env.KIT_AGENCY_PROJECT_PATH || "slopkit/agency",
     defaultBranch: work.defaultBranch || "main",
   };
-}
-
-/**
- * Conversation key for a mention-driven operator session.
- *
- * The operator has no project scope, and a webhook has no human to pick a
- * conversation id, so derive it from the mentioning MR: two mentions on the same
- * MR reach the same long-lived session, a mention on another MR gets another.
- * Both halves are digits, so the key is URL-safe in a Rig session name.
- */
-export function mentionConversationKey(
-  work: Pick<AgentWork, "mrIid" | "projectId">,
-): string {
-  return assertConversationId(`${work.mrIid}-${work.projectId}`);
-}
-
-function sessionNameFor(work: AgentWork, env: NodeJS.ProcessEnv): string {
-  if (work.role === "steward") {
-    return stewardSessionParts(work, env).name;
-  }
-  if (work.role === "operator") {
-    return agencyOperatorSessionName(mentionConversationKey(work));
-  }
-  if (work.role === "indexer") {
-    return agencyIndexerMentionSessionName(mentionConversationKey(work));
-  }
-  return agencySessionName(work.projectId, work.mrIid, work.role);
 }
 
 export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string {
@@ -231,32 +197,6 @@ export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string 
 /** Leaf agent name for the trigger route (`:agent` path segment). */
 export function agencyLeaf(role: string): string {
   return `agency-${role}`;
-}
-
-/**
- * Session env for a role. The relay holds the group `KIT_TOKEN_<ROLE>` and
- * forwards it as the session's `GITLAB_TOKEN`, so the credential lives on the
- * session rather than the shared Rig runtime.
- *
- * `GITLAB_HOST` is always forwarded (defaulting to the agency-owned instance)
- * so the resolvers pick this instance even when the session inherits a
- * `CI_API_V4_URL` from gitlab.com; `KIT_MEMORY_GROUP` is forwarded when it can
- * be resolved, so `memory_*` tools target the wiki without depending on the
- * layer's env mapping.
- */
-export function roleSessionEnv(
-  role: string,
-  env: NodeJS.ProcessEnv = process.env,
-): Record<string, string> | undefined {
-  const token = (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
-  if (!token) return undefined;
-  const out: Record<string, string> = {
-    GITLAB_TOKEN: token,
-    GITLAB_HOST: (env.GITLAB_HOST || "gitlab.techtailors.net").trim(),
-  };
-  const memoryGroup = memoryGroupFromEnv(env);
-  if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
-  return out;
 }
 
 export type DispatchDeps = {
@@ -563,7 +503,7 @@ async function retryTriggeredWake(
   prompt: string,
   deps: DispatchDeps,
 ): Promise<string> {
-  const name = sessionNameFor(work, process.env);
+  const name = agencySessionNameFor(work);
   const existing = await deps.client.getByName(name);
   // Live means a turn can take another prompt where it stands: `idle` (the turn
   // ended), or `creating` when the create has already blown its ready budget —
@@ -615,7 +555,7 @@ async function notifyIfWakeStaysSilent(
   const watch: WakeWatch = {
     transcripts,
     client: deps.client,
-    sessionName: sessionNameFor(work, process.env),
+    sessionName: agencySessionNameFor(work),
     path,
     windowMs,
     sleep,
@@ -839,8 +779,9 @@ async function createStewardSession(
   prompt: string,
   deps: DispatchDeps,
 ): Promise<RuntimeSession> {
-  const steward = stewardSessionParts(work, process.env);
-  const name = steward.name;
+  const day = agencyStewardSessionDay({ env: process.env });
+  const name = day.name;
+  const steward = stewardCreateSettings(work, process.env);
   const host = deps.imageHost ?? "repo.slopkit.dev";
   const agent = agencyImageRef(work.role, host);
   relayLog(
@@ -853,11 +794,11 @@ async function createStewardSession(
       `(steward)`,
   );
   const context = {
-    conversationId: stewardConversationId(steward.date),
+    conversationId: stewardConversationId(day.date),
     projectId: steward.projectId,
     projectPath: steward.projectPath,
     role: "steward",
-    date: steward.date,
+    date: day.date,
     mode: "mention",
     ...wakeMarker(work),
     mentionProjectId: work.projectId,
@@ -959,7 +900,7 @@ async function createIndexerSession(
   prompt: string,
   deps: DispatchDeps,
 ): Promise<RuntimeSession> {
-  const name = sessionNameFor(work, process.env);
+  const name = agencySessionNameFor(work);
   const host = deps.imageHost ?? "repo.slopkit.dev";
   const agent = agencyImageRef(work.role, host);
   relayLog(
@@ -1066,7 +1007,7 @@ async function dispatchConversationSession(
   obs: RelayObservability,
   event: Omit<RelayEvent, "at">,
 ): Promise<{ id: string; action: DispatchAction }> {
-  const name = sessionNameFor(work, process.env);
+  const name = agencySessionNameFor(work);
   const existing = await deps.client.getByName(name);
   relayLog(
     `dispatch lookup name=${name} existing=${
@@ -1333,7 +1274,7 @@ async function recoverIfCreateFails(
   deps: DispatchDeps,
   created: RuntimeSession,
 ): Promise<void> {
-  const name = created.name ?? sessionNameFor(work, process.env);
+  const name = created.name ?? agencySessionNameFor(work);
   const sleep = deps.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = deps.now ?? Date.now;
@@ -1432,9 +1373,16 @@ async function triggerWork(
   prompt: string,
   deps: DispatchDeps,
 ): Promise<{ id: string; action: "trigger" }> {
-  const name = sessionNameFor(work, process.env);
+  const name = agencySessionNameFor(work);
   const payload = mrPayload(work, prompt);
-  const env = roleSessionEnv(work.role);
+  // The token lookup stays here: `KIT_TOKEN_<ROLE>` is the relay's spelling of
+  // a role's PAT, while a daily lane names its own variable at its call site.
+  // `omit-env` is this path's empty answer — a role with no PAT gets no env at
+  // all, not a group-only payload.
+  const env = roleCreateEnv({
+    token: relayRoleToken(work.role),
+    emptyAnswer: "omit-env",
+  });
   const input: TriggerInput = {
     agent: agencyLeaf(work.role),
     sessionName: name,
@@ -1536,7 +1484,7 @@ async function recordSessionIndex(
 ): Promise<void> {
   const record = deps.recordSession;
   if (!record || !INDEXED_ACTIONS.has(action) || !(work.mrIid > 0)) return;
-  const sessionName = sessionNameFor(work, process.env);
+  const sessionName = agencySessionNameFor(work);
   const ref = parseAgencySessionName(sessionName);
   if (!ref || ref.mrIid !== work.mrIid || ref.projectId !== work.projectId) {
     return;
@@ -1612,17 +1560,19 @@ async function dispatchWork(
       obs.recordEvent({
         ...baseEvent,
         action: "skip",
-        sessionName: sessionNameFor(work, process.env),
+        sessionName: agencySessionNameFor(work),
         detail: decision.reason,
         ok: true,
       });
       return { id: "skip", action: "skip" };
     }
     prompt = decision.message;
-    // Which explicit request unlocked the latch, when one did: the re-drive and
-    // the operator's mention both pass it, and a reader has to be able to tell
-    // a nightly wake from a person's.
-    const unlockedBy = work.redrive
+    // Which explicit request unlocked the latch, when one did: a pipeline
+    // result, the re-drive and the operator's mention all pass it, and a reader
+    // has to be able to tell a nightly wake from a person's.
+    const unlockedBy = work.pipelineResult
+      ? "pipeline_result"
+      : work.redrive
       ? "nightly_redrive"
       : work.requestedByOperator
       ? "operator_mention"
