@@ -269,5 +269,13 @@ All notable changes to this project are documented here. The format follows [Kee
   tampered token differs from the sealed one before it expects the refusal.
 - A wake that is genuinely silent is re-sent once instead of being reported
   after a single attempt, and the note names both attempts.
+- A review deploy that never serves fails its own job. `deploy_review` went
+  green when the manifest was applied and nothing answered, so a review
+  environment could stand as successfully deployed while it answered
+  `503 no available server`. The job now asks the preview it just deployed for
+  `/health` at the commit it deployed and, when that never arrives, reds naming
+  the host and the commit and saying the branch's code is not implicated.
+  GitLab records no successful deployment for a preview that does not serve,
+  and a wedged preview can still be stopped from its environment page.
 
 [Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/commits/main
