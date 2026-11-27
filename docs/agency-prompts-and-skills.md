@@ -14,7 +14,7 @@ them get their guidance from five places; a role with a daily job adds a sixth.
 | **Layer `AGENTS.md`** | Long-form job instructions merged into the session's agent file. Four exist: `layers/agency`, `layers/devenv`, `layers/operator-kit`, `layers/persona-documenter`. | `rig` materialize (`files."AGENTS.md"`, mergeable) |
 | **Role module** (`src/agents/<role>.ts`) | One role blurb, the shared rules, the persisted session block, and the memory digest. | `agentInstructions()` in `src/agents/shared.ts` |
 | **Skills** | Short, triggerable procedures. Repo-local skills live in `src/skills/` and are mounted with `useSkill`; layer skills are pinned and mounted with `useLayerSkill`. | Role modules and layer definitions |
-| **Relay wake prompt** | The one-off text for the event that woke the session: a human note, a label flip, a split, a merge, a green pipeline, a mention, a subscription. | `relay/server.ts`, `relay/dispatch.ts`, `src/relay/*-message.ts` |
+| **Relay wake prompt** | The one-off text for the event that woke the session: a human note, a label flip, a split, a merge, a green pipeline, a mention, a subscription. | `relay/prompts.ts`, `relay/server.ts`, `src/relay/*-message.ts` |
 | **Daily dispatch prompt** | The wake for a scheduled or manual daily job: the run's framing (project, date, pipeline) plus the role's job text. | `src/cli/guardian-daily.ts`, `src/cli/indexer-daily.ts`, `src/cli/janitor-survey.ts`, `src/cli/steward-daily.ts` |
 | **Project files** | The child project's own `AGENTS.md`, `SECURITY.md`, `docs/`, `CODING_STANDARDS.md`, `.slopkit/` plans and specs. | The checkout; the skills tell the agent to read them |
 
