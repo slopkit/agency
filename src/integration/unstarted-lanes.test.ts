@@ -224,6 +224,7 @@ describe("unstartedLanes", () => {
       {
         iid: 229,
         statusLabel: STATUS.readyForReview,
+        clockAt: "2026-11-15T07:21:12.000Z",
         role: "reviewer",
         ageHours: 18,
       },
@@ -396,8 +397,20 @@ describe("reportUnstartedLanes", () => {
     const lines: string[] = [];
     const written = reportUnstartedLanes(
       [
-        { iid: 229, statusLabel: STATUS.readyForReview, role: "reviewer", ageHours: 18 },
-        { iid: 230, statusLabel: STATUS.approved, role: "tester", ageHours: 12 },
+        {
+          iid: 229,
+          statusLabel: STATUS.readyForReview,
+          clockAt: "2026-11-23T10:00:00Z",
+          role: "reviewer",
+          ageHours: 18,
+        },
+        {
+          iid: 230,
+          statusLabel: STATUS.approved,
+          clockAt: "2026-11-23T16:00:00Z",
+          role: "tester",
+          ageHours: 12,
+        },
       ],
       (line) => lines.push(line),
     );

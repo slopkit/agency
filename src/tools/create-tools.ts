@@ -16,6 +16,10 @@ import {
 } from "./gitlab-actions.ts";
 import { createSetStatusTool } from "./set-status.ts";
 import { createSessionTranscriptsTool } from "./session-transcripts.ts";
+import {
+  createTranscriptOutputTool,
+  createTranscriptWindowTool,
+} from "./transcript-window.ts";
 import { createWebSearchTool } from "./web-search.ts";
 import type { ToolContext } from "./types.ts";
 
@@ -76,6 +80,12 @@ export function createToolsForRole(
   }
   if (isToolAllowed(role, "session.transcripts")) {
     tools.push(createSessionTranscriptsTool(bound));
+  }
+  if (isToolAllowed(role, "session.transcriptWindow")) {
+    tools.push(createTranscriptWindowTool(bound));
+  }
+  if (isToolAllowed(role, "session.transcriptOutput")) {
+    tools.push(createTranscriptOutputTool(bound));
   }
   if (isToolAllowed(role, "web.search")) {
     tools.push(createWebSearchTool(bound));

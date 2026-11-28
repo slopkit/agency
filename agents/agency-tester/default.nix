@@ -12,5 +12,6 @@
     layers.osmani-browser
     layers.devenv
     layers.impeccable
+    layers.quickpage
   ];
 }

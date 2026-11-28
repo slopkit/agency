@@ -118,6 +118,53 @@ role, and `human::question` or `status::blocked` say a person is holding it: nei
 A candidate whose label history or notes could not be read is counted `lane-unjudged` rather than
 guessed at.
 
+### The nightly re-drive
+
+Naming a lane that never started changed nothing on its own, because the relay is edge-driven: a
+session that ended after its last event has no next event to wake it, and the dispatch preflight
+refuses to prompt a role that already posted with no human write since (the loop guard doing its
+job). So the second question also acts, once.
+
+A lane finding gets **one** re-drive per waiting period, where the period is the merge request, the
+role and the newest `add` of the status label it carries — never the age, which moves every night.
+The job sends `POST /api/redrive` to the relay (derived from `KIT_WEBHOOK_URL` up to `/hooks/`) with
+the project, merge request and role and nothing else, gated by `KIT_WEBHOOK_TOKEN`. The relay
+composes the prompt, re-checks that no person holds the merge request, that the labels still name
+that role, and that no session for it is live, then wakes the role through the ordinary dispatch
+path with the preflight latch unlocked. The wake writes no label, merges nothing and undrafts
+nothing; its 👀/✅ markers land on the merge request, since no comment carried it.
+
+Every refusal and the live-session skip are decided before anything is created and answered
+synchronously; the dispatch itself is answered *before* it finishes, because the relay is behind
+Cloudflare and an origin slower than about 100 s gets a 524 with no body — which a cold create can
+easily be. So a `sent` answer means the relay took the wake, not that a session came up: a dispatch
+that fails after the ack leaves its failure note on the merge request, and the next night escalates
+that clock.
+
+What happened is recorded in the same issue, in `<!-- attempts:… -->` beside the lane list: per
+waiting period, the clock, the UTC night and the outcome (`sent`, `skipped` with a reason, `refused`
+with a reason, `escalated`). The rules the ledger drives:
+
+- an accepted attempt from an earlier night turns tonight into a line naming the merge request as
+  needing a person, and nothing is attempted for that key until the clock moves;
+- a skip (live session) or a refusal (bad token, unreachable relay, no answer) is **not** an
+  attempt: the next night tries again;
+- a second run the same UTC night sends nothing for a key it already handled, whatever that
+  outcome was;
+- at most three findings are driven per night; the rest are named as deferred and are untried;
+- attempts whose keys tonight's findings no longer hold are pruned, which can cost a key one further
+  drive later and never an escalation.
+
+With `KIT_WEBHOOK_URL`, `KIT_WEBHOOK_TOKEN` or a numeric `CI_PROJECT_ID` missing — or a URL with no
+`/hooks/` path — the report still reads and files its ledger and exits 0. On a night that had a
+finding to drive it says `redrive: cannot act (…)` in the trace and in the issue; on a night whose
+findings all wait on a person there is nothing an unconfigured relay is stopping, so it says
+nothing. `CI_PROJECT_ID` has to be the numeric id because the relay names the session
+`agency-<projectId>-<iid>-<role>`; a `--project` path would name one no run ever had.
+
+The trace prints `redrive: driven=… skipped=… escalated=… deferred=… refused=… already=…` once, just
+before the `issue: …` line — not as the last line, because filing the ledger comes after it.
+
 The lane answer has its own marker and its own heading in the issue
 (`<!-- lanes:229:status::ready-for-review:reviewer:18 -->` above `Waiting on a role that never
 ran:`), and the title of the issue it creates counts both findings as `Merge requests nobody is
@@ -213,10 +260,11 @@ form to use locally:
 node --experimental-strip-types scripts/report-stalled-merges.ts --project slopkit/agency --no-issue
 ```
 
-The script never touches a merge request: no merge, no MR comment, no relabel (it reads merged MRs,
-it does not write them). The only writes are
-the issue it owns, and the `kit::stalled-merges` label it creates on first use. It runs as the group
-token, not as a `kit-*` identity.
+The script never touches a merge request: no merge, no MR comment, no relabel, no draft change (it
+reads merged MRs, it does not write them). Its writes are the issue it owns, the
+`kit::stalled-merges` label it creates on first use, and — when the relay is configured — one
+re-drive request per lane finding, which the relay turns into a wake. It runs as the group token, not
+as a `kit-*` identity, and `--no-issue` stops before the re-drive as well.
 
 ## The default branch's head
 
@@ -315,6 +363,34 @@ reviewed. Its companion is the first line `scripts/ci-publish-agents.sh` writes:
 ref=… sha=… mode=dry-run|publish`. A green MR job and a real publish no longer read the same at the
 top of the trace.
 
+## A publish that outlives its budget
+
+Every agent publish ends in a named line: `ERROR: publish <ref> exceeded its <budget>s budget`. The
+budget is deliberately small (900 s), because a `rig` call that wedges used to leave one intent line
+and then nothing until the runner killed the 2 h job.
+
+Two things made the chromium layer exceed it. The first was a silent source build:
+`packages.layers-*-root` reused the kit's prebuilt root whenever the kit published one, and
+`agent-browser` composes `chromium`. The kit built that root against its own slim-GStreamer chromium,
+whose overlay changes the derivation hash, so the binary cache cannot serve it and the publish
+compiled Chromium — an hour, and more disk than the runner has. `flake.nix` now computes a root locally
+whenever its compose closure contains a layer this repo defines; the stock package substitutes from
+`cache.nixos.org`.
+
+The second is the upload: stock nixpkgs chromium is a 213 MB NAR and a 1.8 GB closure, and a role
+publish that must upload it does so beside eleven sibling layer uploads. So `publish-chromium` on the
+default branch runs `scripts/ci-publish-agents.sh --layer chromium` with a budget sized for one cold
+closure, and `publish-agents` waits for it. Once the NARs are in `repo.slopkit.dev/cache`, every role
+publish finds the chromium card unchanged and skips the layer, which is what keeps a role publish
+inside 900 s. The job is gated on `layers/chromium/**/*`, `flake.lock`, `flake.nix` and its own
+script, so a push that cannot move the layer does not run it.
+
+The failure it repaired: every browser image (developer, tester, reviewer, operator) stayed on its
+build from before the chromium switch. The symptoms looked separate — a live integration run whose
+tester took `testing` straight to `deploy-approved` because the image still carried the old prompt,
+and `publish-agents` red on `main`. The read-back is where the image age is stated:
+`read developer@latest status=200 verdict=stale`.
+
 ## A dev shell with no engine
 
 `layers/devenv` gives a session the `devenv` CLI, a `nix` engine, the caches and the package
@@ -341,7 +417,7 @@ nix build --no-link --print-out-paths --inputs-from . '.#checks.x86_64-linux.age
 ```
 
 The build is not cheap: it materializes the tester, so it substitutes chromium from the cache the
-default-branch `publish-agents` run fills. `flake-checks` therefore keeps it behind the same path
+default-branch `publish-chromium` job fills. `flake-checks` therefore keeps it behind the same path
 gate as the other flake checks, and a `layers/devenv/` edit always runs it.
 
 The fix lives in `layers/devenv/default.nix`: `packages` for a missing executable, `sandbox.network`

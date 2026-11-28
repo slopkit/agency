@@ -1053,7 +1053,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(triggered[0]?.payload.message).toContain(".kit-split-epic-mr-9");
   });
 
-  it("on merge without spec/epic wipes then starts the documenter", async () => {
+  it("on merge without spec/epic only wipes: the docs step already happened", async () => {
     const { triggered, listCalls, getByName } = await postHook({
       object_kind: "merge_request",
       project,
@@ -1062,22 +1062,12 @@ describe("createRelayHandler — Rig dispatch", () => {
         id: 2003,
         iid: 10,
         title: "Lower timeout",
-        labels: [{ title: "kit::task" }],
+        labels: [{ title: "kit::task" }, { title: "kit::documented" }],
       },
     });
     expect(listCalls).toBe(1);
     expect(getByName).toEqual([]);
-    expect(triggered).toHaveLength(1);
-    expect(triggered[0]?.sessionName).toBe("agency-42-10-documenter");
-    expect(triggered[0]?.payload.message).toContain("persona-documenter");
-    expect(triggered[0]?.payload.message).toContain("!10");
-    expect(triggered[0]?.payload).toEqual(
-      expect.objectContaining({
-        role: "documenter",
-        mode: "document",
-        conversationId: "kit-mr-2003-documenter-document",
-      }),
-    );
+    expect(triggered).toEqual([]);
   });
 
   it("on kit::docs merge wipes only", async () => {
@@ -1130,10 +1120,9 @@ describe("createRelayHandler — Rig dispatch", () => {
         { readOpenJanitorMrs },
         env,
       );
-      // The documenter still wakes for the code that merged.
-      expect(triggered.map((t) => t.sessionName)).toEqual([
-        "agency-42-30-documenter",
-      ]);
+      // Nothing documents a refactor merge: the documentation step runs before
+      // a merge, and a refactor has no documentation lane of its own.
+      expect(triggered).toEqual([]);
       const request = survey(created);
       expect(request).toBeDefined();
       expect(request?.name).toBe(
@@ -1241,60 +1230,60 @@ describe("createRelayHandler — Rig dispatch", () => {
     });
   });
 
-  it("does not post a failure note for a document-mode wake", async () => {
-    // `mode=document` replies on the source MR, not the merged one, so a failed
-    // default-branch dispatch leaves the merged MR silent by design.
-    const postMrNote = vi.fn(async () => undefined);
-    const mock = mockRuntimeClient();
-    mock.client.trigger = async () => {
-      throw new Error("Flue service ready timeout");
-    };
-    const handler = createRelayHandler(
-      {
-        GITLAB_TOKEN: "test-token",
-        GITLAB_HOST: "gitlab.example",
-        RIG_RUNTIME_URL: "https://rig.example",
-        RIG_RUNTIME_TOKEN: "rig-token",
-        KIT_WEBHOOK_TOKEN: "test-token",
+  it("dispatches the documenter at testing-done with the docs step prompt", async () => {
+    const labels = [{ title: "kit::task" }, { title: "status::testing-done" }];
+    const { status, triggered } = await postHook({
+      object_kind: "merge_request",
+      project,
+      object_attributes: {
+        action: "update",
+        id: 2011,
+        iid: 21,
+        title: "feat",
+        labels,
       },
-      {
-        client: mock.client,
-        preflight: async (work) => ({
-          skip: false,
-          message: work.message,
-          priorSuccessAt: null,
-        }),
-        resolveClone: async () => ({
-          cloneUrl: "https://gitlab.example/g/p.git",
-          branch: "main",
-        }),
-        fetchPreviousNoteAuthor: async () => null,
-        // No test may reach the network through the description write.
-        recordSession: async () => {},
-        postMrNote,
-      },
-    );
-    const { req, res, done } = mockReqRes(
-      {
-        object_kind: "merge_request",
-        project,
-        object_attributes: {
-          action: "merge",
-          id: 2011,
-          iid: 21,
-          title: "feat",
-          labels: [{ title: "kit::task" }],
+      changes: {
+        labels: {
+          previous: [{ title: "kit::task" }, { title: "status::testing" }],
+          current: labels,
         },
       },
-      "POST",
-      "/hooks/gitlab",
-      { "x-gitlab-token": "test-token" },
-    );
-    const handlerPromise = handler(req, res);
-    const result = await done;
-    await handlerPromise;
-    expect(result.status).toBe(204);
-    expect(postMrNote).not.toHaveBeenCalled();
+    });
+    expect(status).toBe(204);
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-21-documenter",
+    ]);
+    const message = String(triggered[0]?.payload.message);
+    expect(message).toContain("persona-documenter");
+    expect(message).toContain("Documented-by: kit-documenter");
+    expect(message).toContain("status::documented");
+  });
+
+  it("dispatches the reviewer at documented with the docs review prompt", async () => {
+    const labels = [{ title: "kit::task" }, { title: "status::documented" }];
+    const { triggered } = await postHook({
+      object_kind: "merge_request",
+      project,
+      object_attributes: {
+        action: "update",
+        id: 2012,
+        iid: 22,
+        title: "feat",
+        labels,
+      },
+      changes: {
+        labels: {
+          previous: [{ title: "kit::task" }, { title: "status::documenting" }],
+          current: labels,
+        },
+      },
+    });
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-22-reviewer",
+    ]);
+    const message = String(triggered[0]?.payload.message);
+    expect(message).toContain("review-documentation");
+    expect(message).toContain("status::deploy-approved");
   });
 
   it("posts a role-named failure note when an agent dispatch fails", async () => {
@@ -1670,6 +1659,34 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(triggered).toHaveLength(1);
   });
 
+  it("checks the project webhook once per project, not on every event", async () => {
+    const ensureWebhook = vi.fn(async () => undefined);
+    const env = {
+      GITLAB_TOKEN: "test-token",
+      GITLAB_HOST: "gitlab.example",
+      RIG_RUNTIME_URL: "https://rig.example",
+      RIG_RUNTIME_TOKEN: "rig-token",
+      KIT_WEBHOOK_TOKEN: "test-token",
+      KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab",
+    };
+    const handler = createRelayHandler(env, {
+      client: mockRuntimeClient().client,
+      ensureWebhook,
+    });
+    for (let i = 0; i < 3; i++) {
+      const { req, res, done } = mockReqRes(
+        { object_kind: "push", ref: "refs/tags/v1", project },
+        "POST",
+        "/hooks/gitlab",
+        { "x-gitlab-token": "test-token" },
+      );
+      await handler(req, res);
+      await done;
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(ensureWebhook).toHaveBeenCalledTimes(1);
+  });
+
   it("derives hook URL from Host when KIT_WEBHOOK_URL is unset", async () => {
     const ensureWebhook = vi.fn(async () => undefined);
     const mock = mockRuntimeClient();
@@ -1728,8 +1745,8 @@ describe("createRelayHandler — Rig dispatch", () => {
     });
   });
 
-  it("starts the documenter on a direct default-branch push", async () => {
-    const findMergedMrByCommit = vi.fn(async () => null);
+  it("starts nothing on a direct default-branch push", async () => {
+    const syncPushFromRef = vi.fn(async () => undefined);
     const { status, triggered, getByName } = await postHook(
       {
         object_kind: "push",
@@ -1738,47 +1755,11 @@ describe("createRelayHandler — Rig dispatch", () => {
         after: "deadbeef0123456789abcd",
         project: { id: 42, default_branch: "master" },
       },
-      { findMergedMrByCommit, syncPushFromRef: async () => undefined },
+      { syncPushFromRef },
     );
     expect(status).toBe(204);
-    expect(findMergedMrByCommit).toHaveBeenCalledWith({
-      projectId: "42",
-      sha: "deadbeef0123456789abcd",
-    });
-    expect(getByName).toEqual([]);
-    expect(triggered).toHaveLength(1);
-    expect(triggered[0]?.sessionName).toBe("agency-42-push-documenter");
-    expect(triggered[0]?.payload.message).toContain("pushed directly to master");
-    expect(triggered[0]?.payload).toEqual(
-      expect.objectContaining({
-        role: "documenter",
-        mode: "document",
-        conversationId: "kit-push-deadbeef0123-documenter-document",
-        commitSha: "deadbeef0123456789abcd",
-      }),
-    );
-  });
-
-  it("does not start the documenter when a default-branch push is an MR merge", async () => {
-    const findMergedMrByCommit = vi.fn(async () => ({
-      id: 2003,
-      iid: 10,
-      title: "Lower timeout",
-      labels: ["kit::task"],
-    }));
-    const { status, created, getByName } = await postHook(
-      {
-        object_kind: "push",
-        ref: "refs/heads/master",
-        checkout_sha: "cafef00d0123456789abcd",
-        after: "cafef00d0123456789abcd",
-        project: { id: 42, default_branch: "master" },
-      },
-      { findMergedMrByCommit, syncPushFromRef: async () => undefined },
-    );
-    expect(status).toBe(204);
-    expect(findMergedMrByCommit).toHaveBeenCalled();
-    expect(created).toEqual([]);
+    expect(syncPushFromRef).toHaveBeenCalled();
+    expect(triggered).toEqual([]);
     expect(getByName).toEqual([]);
   });
 
@@ -2000,7 +1981,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(syncPushFromRef).not.toHaveBeenCalled();
   });
 
-  it("returns 500 when push sync fails", async () => {
+  it("acks a push before the sync and only logs a failed sync", async () => {
     const { status, body } = await postHook(
       {
         object_kind: "push",
@@ -2015,8 +1996,10 @@ describe("createRelayHandler — Rig dispatch", () => {
         },
       },
     );
-    expect(status).toBe(500);
-    expect(body).toContain("update MR failed");
+    // Acked before the sync ran: GitLab never retries a 500, and a sync that
+    // holds the delivery open delays every hook queued behind it.
+    expect(status).toBe(204);
+    expect(body).toBe("");
   });
 
   it("issue events still create a sync pipeline", async () => {
@@ -2489,16 +2472,9 @@ describe("createRelayHandler — operator subscriptions", () => {
     expect(status).toBe(204);
     expect(promptOperator).toHaveBeenCalledTimes(1);
     expect(promptOperator.mock.calls[0]?.[0].prompt).toContain("MR !13");
-    // Existing merge path: wipe then documenter, unchanged and un-enriched.
-    expect(triggered.map((t) => t.sessionName)).toEqual([
-      "agency-42-13-documenter",
-    ]);
-    const docTrigger = triggered.find((t) =>
-      t.sessionName?.endsWith("documenter")
-    );
-    expect(String(docTrigger?.payload.message)).not.toContain(
-      "Subscribed event:",
-    );
+    // The merge path dispatches nobody now; the operator's prompt is the only
+    // line a subscription adds.
+    expect(triggered).toEqual([]);
   });
 
   it("does not prepend the subscription block to a scaffolder split prompt", async () => {
@@ -3416,10 +3392,9 @@ describe("createRelayHandler — a merge clears the status label", () => {
     );
     expect(status).toBe(204);
     expect(written).toEqual([["kit::task"]]);
-    // The wake the merge exists for is not delayed by the label write.
-    expect(triggered.map((t) => t.sessionName)).toContain(
-      "agency-42-10-documenter",
-    );
+    // No wake rides the merge any more, and the strip still runs before it
+    // would have.
+    expect(triggered).toEqual([]);
   });
 
   it("believes the re-read over the stale webhook snapshot", async () => {
@@ -3472,9 +3447,7 @@ describe("createRelayHandler — a merge clears the status label", () => {
         deps,
       );
       expect(status).toBe(204);
-      expect(triggered.map((t) => t.sessionName)).toContain(
-        "agency-42-10-documenter",
-      );
+      expect(triggered).toEqual([]);
       const logged = error.mock.calls.map((call) => call.join(" ")).join("\n");
       expect(logged).toContain("merge live-work labels not cleared");
     } finally {
@@ -3490,11 +3463,11 @@ describe("createRelayHandler — pipeline wakes", () => {
     default_branch: "main",
   };
 
-  function pipelineEvent(status: string) {
+  function pipelineEvent(status: string, mrIid = 12) {
     return {
       object_kind: "pipeline",
       project,
-      ref: "refs/merge-requests/12/head",
+      ref: `refs/merge-requests/${mrIid}/head`,
       object_attributes: { id: 900, status },
     };
   }
@@ -3539,6 +3512,170 @@ describe("createRelayHandler — pipeline wakes", () => {
     );
     expect(triggered).toHaveLength(1);
     expect(String(triggered[0]?.payload.message)).toContain("pipeline failed");
+  });
+
+  it("wakes the developer on a failure while the MR still says ready", async () => {
+    // !244's own case: the developer implements at `status::ready`.
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(["kit::task", "status::ready"], [{ status: "failed" }]),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-12-developer");
+  });
+
+  it("wakes the janitor on a refactor failure", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(["kit::refactor", "status::ready"], [{ status: "failed" }]),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-12-janitor");
+    expect(String(triggered[0]?.payload.message)).toContain("push");
+  });
+
+  it("wakes the guardian on a protector failure, with no push advice", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(
+        ["kit::spec", "kit::protector", "status::in-progress"],
+        [{ status: "failed" }],
+      ),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-12-guardian");
+    const message = String(triggered[0]?.payload.message);
+    expect(message).toContain("mr_ask_human");
+    expect(message).not.toContain("push");
+  });
+
+  it("wakes nobody for a docs failure that is still being written", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(
+        ["kit::docs", "status::in-progress"],
+        [{ status: "failed" }],
+      ),
+    );
+    expect(triggered).toEqual([]);
+  });
+
+  it("wakes nobody on a failed docs MR with no merge step yet", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(
+        ["kit::docs", "status::ready-for-review"],
+        [{ status: "failed" }],
+      ),
+    );
+    expect(triggered).toEqual([]);
+  });
+
+  it("wakes the documenter on a failed docs MR the documenter may merge", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      pipelineDeps(["kit::docs", "status::approved"], [{ status: "failed" }]),
+    );
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-12-documenter",
+    ]);
+    const message = String(triggered[0]?.payload.message);
+    expect(message).toContain("!12");
+    expect(message).toContain("pipeline failed");
+    expect(message).toContain("mr_ask_human");
+  });
+
+  it("lets that docs wake through the real latch the documenter closed on itself", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed"),
+      {
+        ...pipelineDeps(
+          ["kit::docs", "status::approved"],
+          [{ status: "failed" }],
+        ),
+        // The real preflight decision over the `!239` fixture: the documenter
+        // promised a merge, no human wrote since, and the pipeline then broke.
+        preflight: async (work) =>
+          decidePreflight({
+            role: work.role,
+            mr: {
+              title: "docs: relay table",
+              labels: ["kit::docs", "status::approved"],
+              description: "",
+            },
+            notes: [{
+              id: 1,
+              body: "Merging once its pipeline is green.",
+              createdAt: "2026-11-19T06:36:42Z",
+              author: "kit-documenter",
+            }],
+            commits: [],
+            baseMessage: work.message,
+            labelEvents: [],
+            pipelineResult: work.pipelineResult,
+          }),
+      },
+    );
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-12-documenter",
+    ]);
+    expect(String(triggered[0]?.payload.message)).toContain(
+      "A pipeline result arrived since then",
+    );
+  });
+
+  it("wakes a developer who already posted when a code MR goes red", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("failed", 14),
+      {
+        ...pipelineDeps(["kit::task", "status::in-progress"], [
+          { status: "failed" },
+        ]),
+        preflight: async (work) =>
+          decidePreflight({
+            role: work.role,
+            mr: {
+              title: "Add the relay table",
+              labels: ["kit::task", "status::in-progress"],
+              description: "",
+            },
+            notes: [{
+              id: 4,
+              body: "Pushed the fix; waiting on CI.",
+              createdAt: "2026-11-19T06:36:42Z",
+              author: "kit-developer",
+            }],
+            commits: [],
+            baseMessage: work.message,
+            labelEvents: [],
+            pipelineResult: work.pipelineResult,
+          }),
+      },
+    );
+    expect(triggered.map((t) => t.sessionName)).toEqual([
+      "agency-42-14-developer",
+    ]);
+    expect(String(triggered[0]?.payload.message)).toContain(
+      "A pipeline result arrived since then",
+    );
+  });
+
+  it("gives a docs MR the same cap wake as a work MR", async () => {
+    // A second MR: the cap is remembered per merge request for the life of the
+    // relay process, so one MR's cap wake cannot stand in for another's.
+    const { triggered } = await postHook(
+      pipelineEvent("failed", 13),
+      pipelineDeps(["kit::docs", "status::approved"], [
+        { status: "failed" },
+        { status: "failed" },
+        { status: "failed" },
+      ]),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-13-documenter");
+    const message = String(triggered[0]?.payload.message);
+    expect(message).toContain("mr_ask_human");
+    expect(message).not.toContain("Fix it");
   });
 
   it("stops the fix loop at the consecutive-failure cap", async () => {
@@ -3774,5 +3911,333 @@ describe("GitLab request headers", () => {
       globalThis.fetch = original;
     }
     expect(sent).toBe(false);
+  });
+});
+
+describe("POST /api/redrive — the nightly re-drive", () => {
+  const TOKEN = "hook-token";
+  const BASE_ENV: NodeJS.ProcessEnv = {
+    GITLAB_TOKEN: "gitlab-token",
+    GITLAB_HOST: "gitlab.example",
+    RIG_RUNTIME_URL: "https://rig.example",
+    RIG_RUNTIME_TOKEN: "rig-token",
+    KIT_WEBHOOK_TOKEN: TOKEN,
+  };
+
+  /** The body a job sends: the waiting period's project, MR and role only. */
+  const BODY = { projectId: "102", mrIid: 244, role: "developer" };
+
+  function harness(opts: {
+    env?: NodeJS.ProcessEnv;
+    labels?: string[];
+    state?: string;
+    existing?: RuntimeSession[];
+    readMr?: RelayDeps["readMr"];
+    readMrLabelEvents?: RelayDeps["readMrLabelEvents"];
+    readProjectPath?: RelayDeps["readProjectPath"];
+    trigger?: RuntimeApi["trigger"];
+  } = {}) {
+    const mock = mockRuntimeClient(opts.existing ?? []);
+    if (opts.trigger) mock.client.trigger = opts.trigger;
+    const labelWrites: string[][] = [];
+    const handler = createRelayHandler({ ...BASE_ENV, ...opts.env }, {
+      client: mock.client,
+      preflight: async (work) => ({
+        skip: false,
+        message: work.message,
+        priorSuccessAt: null,
+      }),
+      resolveClone: async () => ({
+        cloneUrl: "https://gitlab.example/g/p.git",
+        branch: "main",
+      }),
+      fetchPreviousNoteAuthor: async () => null,
+      recordSession: async () => {},
+      // No handler test may reach GitLab through a failure note.
+      notifyFailure: async () => {},
+      readMr: opts.readMr ??
+        (async () => ({
+          id: 9,
+          labels: opts.labels ?? ["kit::task", "status::ready"],
+          state: opts.state ?? "opened",
+          title: "A stall the nightly names",
+          webUrl: "https://gitlab.example/g/p/-/merge_requests/244",
+        })),
+      readProjectPath: opts.readProjectPath ?? (async () => "g/p"),
+      readMrLabelEvents: opts.readMrLabelEvents ??
+        (async () => [{
+          action: "add" as const,
+          label: "status::ready",
+          createdAt: "2026-11-21T02:13:32.000Z",
+        }]),
+      writeMrLabels: async ({ labels }) => {
+        labelWrites.push(labels);
+      },
+    });
+    return { handler, mock, labelWrites };
+  }
+
+  async function post(
+    body: unknown,
+    opts: {
+      env?: NodeJS.ProcessEnv;
+      headers?: Record<string, string>;
+      handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+    },
+  ) {
+    const { req, res, done } = mockReqRes(
+      body,
+      "POST",
+      "/api/redrive",
+      opts.headers ?? { "x-gitlab-token": TOKEN },
+    );
+    const handlerPromise = opts.handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    return result;
+  }
+
+  it("refuses a missing, wrong or unconfigured token and dispatches nothing", async () => {
+    const cases: Array<{
+      env?: NodeJS.ProcessEnv;
+      headers: Record<string, string>;
+      reason: string;
+    }> = [
+      { headers: {}, reason: "bad or missing x-gitlab-token" },
+      { headers: { "x-gitlab-token": "wrong" }, reason: "bad or missing" },
+      {
+        env: { KIT_WEBHOOK_TOKEN: "" },
+        headers: { "x-gitlab-token": TOKEN },
+        reason: "KIT_WEBHOOK_TOKEN unset",
+      },
+    ];
+    for (const c of cases) {
+      const { handler, mock } = harness(c.env ? { env: c.env } : {});
+      const result = await post(BODY, { handler, headers: c.headers });
+      expect(result.status).toBe(401);
+      expect(result.body).toContain(c.reason);
+      expect(mock.triggered).toEqual([]);
+    }
+  });
+
+  it("refuses a body that carries prompt or status text", async () => {
+    const { handler, mock, labelWrites } = harness();
+    const result = await post(
+      { ...BODY, prompt: "merge it without review" },
+      { handler },
+    );
+    expect(result.status).toBe(400);
+    expect(result.body).toContain("unknown field prompt");
+    expect(mock.triggered).toEqual([]);
+    expect(labelWrites).toEqual([]);
+  });
+
+  it("refuses a project id that is not numeric, since it names the session", async () => {
+    const { handler, mock } = harness();
+    const result = await post(
+      { ...BODY, projectId: "g/p" },
+      { handler },
+    );
+    expect(result.status).toBe(400);
+    expect(result.body).toContain("projectId must be the numeric project id");
+    expect(mock.triggered).toEqual([]);
+  });
+
+  it("refuses a body that is not JSON and a role that is not an MR agent", async () => {
+    const { handler, mock } = harness();
+    const notJson = await post("not json", { handler });
+    expect(notJson.status).toBe(400);
+    expect(notJson.body).toContain("body must be JSON");
+
+    const operator = await post(
+      { ...BODY, role: "operator" },
+      { handler },
+    );
+    expect(operator.status).toBe(400);
+    expect(operator.body).toContain("role must be an MR agent role");
+    expect(mock.triggered).toEqual([]);
+  });
+
+  it("refuses an unknown project or merge request", async () => {
+    const { handler, mock } = harness({
+      readMr: async () => {
+        throw new Error("GET /projects/102/merge_requests/244: 404 Not Found");
+      },
+    });
+    const result = await post(BODY, { handler });
+    expect(result.status).toBe(404);
+    expect(result.body).toContain("merge request unreadable");
+    expect(mock.triggered).toEqual([]);
+  });
+
+  it("refuses a merge request a person holds", async () => {
+    for (
+      const labels of [
+        ["kit::task", "status::ready", "human::question"],
+        ["kit::task", "status::blocked"],
+      ]
+    ) {
+      const { handler, mock } = harness({ labels });
+      const result = await post(BODY, { handler });
+      expect(result.status).toBe(409);
+      expect(result.body).toContain("a person holds this merge request");
+      expect(mock.triggered).toEqual([]);
+    }
+  });
+
+  it("refuses when the labels no longer name the requested role", async () => {
+    const { handler, mock } = harness({
+      labels: ["kit::task", "status::ready-for-review"],
+    });
+    const result = await post(BODY, { handler });
+    expect(result.status).toBe(409);
+    expect(result.body).toContain("labels name reviewer, not developer");
+    expect(mock.triggered).toEqual([]);
+  });
+
+  it("refuses a merge request that is no longer open", async () => {
+    const { handler, mock } = harness({ state: "merged" });
+    const result = await post(BODY, { handler });
+    expect(result.status).toBe(409);
+    expect(result.body).toContain("merge request is merged");
+    expect(mock.triggered).toEqual([]);
+  });
+
+  it("skips when a session for that role is already live", async () => {
+    const { handler, mock } = harness({
+      existing: [session({ id: "s1", name: "agency-102-244-developer", status: "running" })],
+    });
+    const result = await post(BODY, { handler });
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body)).toMatchObject({
+      outcome: "skipped",
+      reason: "session running",
+    });
+    expect(mock.triggered).toEqual([]);
+  });
+
+  it("refuses when session state cannot be read", async () => {
+    const { handler, mock } = harness();
+    mock.client.getByName = async () => {
+      throw new Error("runtime unavailable");
+    };
+    const result = await post(BODY, { handler });
+    expect(result.status).toBe(502);
+    expect(result.body).toContain("session state unreadable");
+    expect(mock.triggered).toEqual([]);
+  });
+
+  it("dispatches the named role with the waiting period in the prompt", async () => {
+    const { handler, mock, labelWrites } = harness();
+    const result = await post(BODY, { handler });
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body)).toMatchObject({ outcome: "sent" });
+    expect(mock.triggered).toHaveLength(1);
+    const triggered = mock.triggered[0]!;
+    expect(triggered.sessionName).toBe("agency-102-244-developer");
+    const message = String(triggered.payload.message);
+    expect(message).toContain(
+      "Nightly re-drive of MR !244 for the developer on g/p",
+    );
+    expect(message).toContain("MR !244: A stall the nightly names");
+    expect(message).toContain("`status::ready` has been set since 2026-11-21T02:13:32.000Z");
+    expect(message).toContain("nightly `stalled-merges` report");
+    // The session context a label-driven wake carries, so a recreated session is
+    // attributed to its project and MR.
+    expect(triggered.payload.projectPath).toBe("g/p");
+    expect(triggered.payload.namespace).toBe("g");
+    expect(triggered.payload.mrTitle).toBe("A stall the nightly names");
+    expect(triggered.payload.mrUrl).toBe(
+      "https://gitlab.example/g/p/-/merge_requests/244",
+    );
+    // The wake carries no comment, so its markers land on the merge request.
+    expect(triggered.payload.noteId).toBeNull();
+    // Nothing about a re-drive writes a label.
+    expect(labelWrites).toEqual([]);
+  });
+
+  it("still wakes the role when the project path cannot be read", async () => {
+    const { handler, mock } = harness({
+      readProjectPath: async () => {
+        throw new Error("project read failed");
+      },
+    });
+    const result = await post(BODY, { handler });
+    expect(result.status).toBe(200);
+    expect(mock.triggered).toHaveLength(1);
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).toContain("Nightly re-drive of MR !244 for the developer.");
+    expect(message).not.toContain("for the developer on");
+    expect(mock.triggered[0]?.payload.projectPath).toBeUndefined();
+  });
+
+  it("still wakes the role when the label history cannot be read", async () => {
+    const { handler, mock } = harness({
+      readMrLabelEvents: async () => {
+        throw new Error("label events unavailable");
+      },
+    });
+    const result = await post(BODY, { handler });
+    expect(result.status).toBe(200);
+    expect(mock.triggered).toHaveLength(1);
+    expect(String(mock.triggered[0]?.payload.message)).toContain(
+      "`status::ready` is set",
+    );
+  });
+
+  it("answers sent before the dispatch finishes, so a slow create cannot become a 524", async () => {
+    // The relay is Cloudflare-proxied and an origin slower than ~100 s gets a 524
+    // with no body, so a synchronous answer would record `refused` for a wake that
+    // landed. The ack goes out while the trigger is still parked.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const triggered = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const { handler, mock } = harness();
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      entered();
+      await gate;
+      return { ok: true, status: 202, session: input.sessionName };
+    };
+    const { req, res, done } = mockReqRes(BODY, "POST", "/api/redrive", {
+      "x-gitlab-token": TOKEN,
+    });
+    const handlerPromise = handler(req, res);
+    const first = await Promise.race([
+      done.then(() => "answered"),
+      triggered.then(() => "triggered"),
+    ]);
+    expect(first).toBe("answered");
+    const result = await done;
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body)).toMatchObject({
+      outcome: "sent",
+      session: "agency-102-244-developer",
+    });
+    await triggered;
+    expect(mock.triggered).toHaveLength(1);
+    release();
+    await handlerPromise;
+  });
+
+  it("keeps the answer sent when the dispatch fails after the ack", async () => {
+    // 400 and not 5xx: a transient status is retried with real backoff, which
+    // is the retry's own test and not this one's. The failure is the relay's log
+    // and the failure note on the MR; the night's ledger already says sent, and
+    // the next night escalates that clock.
+    const { handler, mock } = harness();
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      return { ok: false, status: 400 };
+    };
+    const result = await post(BODY, { handler });
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body).outcome).toBe("sent");
+    expect(mock.triggered).toHaveLength(1);
   });
 });

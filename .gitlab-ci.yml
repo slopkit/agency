@@ -153,8 +153,9 @@ test-node:
     # run unconditionally, and only this one is what the break would have hit.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
 
-# Flake checks are otherwise unrun: `publish-agents` (dry-run on MRs) builds
-# agency-developer only, and nothing builds a steward root. These checks prove
+# Flake checks are otherwise unrun: the merge request dry run
+# (`kit-publish-dry-run`) builds agency-developer only, and nothing builds a
+# steward root. These checks prove
 # every role root still resolves the tools the shipped docs call, that the
 # steward root — the one that also composes `layers.gitlab` — still builds, and
 # that the operator lane runs OpenCode with no Flue, and that both npmDepsHash
@@ -163,10 +164,16 @@ test-node:
 # shared-layer regression only shows up in a live session. The devenv check
 # proves the dev-shell engine, the registries, and the Nix config reach the
 # roles that run project tooling; it materializes the tester, so it substitutes
-# chromium from the cache the default-branch agent publish fills.
+# chromium from the cache the default-branch `publish-chromium` job fills.
 flake-checks:
   extends: .test_node
   stage: test
+  # The five checks below pull the agent images in through their layer
+  # derivations, so a change to the agency package rebuilds every role's home.
+  # On a cold store that exceeds the one-hour default and the job is killed at
+  # exactly 3600s, which blocks every merge for the day (pipelines 18162 and
+  # 18184 both died that way).
+  timeout: 2h
   script:
     - |
       nix build --no-link --print-out-paths --inputs-from . \
@@ -189,47 +196,128 @@ flake-checks:
       changes: *flake_check_paths
 
 # Download `rig`, compose/publish agency-* images to repo.slopkit.dev.
-# Default branch always publishes (SHA, and latest via card write).
-# Merge requests dry-run only when image inputs change. A plan-only MR
-# (`.slopkit/plans`, docs) does not build or push agent images.
-publish-agents:
+#
+# Two jobs over one base, the shape `.test_node` → `test-node` already uses in
+# this file. `extends` replaces `rules` and `variables` rather than merging
+# them, so neither run's rule and neither run's flag may live here: a base that
+# carried the merge request rule would hand the default branch publish
+# `RIG_PUBLISH_DRY_RUN` and make it publish nothing while staying green.
+#
+# The image inputs both runs are gated on, anchored once: the publisher's gate
+# and the dry run's reference the same list, so a path added to one cannot leave
+# the other behind.
+.publish_paths: &publish_paths
+  - agents/**/*
+  - layers/**/*
+  - src/**/*
+  - package.json
+  - package-lock.json
+  - .npmrc
+  - flue.config.ts
+  - db.ts
+  - flake.nix
+  - flake.lock
+  - scripts/ci-publish-agents.sh
+  - scripts/assert-publish-freshness.ts
+
+.publish_agents:
   tags:
     - nix
     - k8s
   stage: publish
-  # Publishing builds/pushes every agency-* image and is disk-heavy; serialize
-  # it so overlapping main pushes cannot exhaust the agentix disk.
-  resource_group: kit-publish
   # Ten roles × two tags is twenty named publishes where the four-call version
   # published with one `--all` and one exception. The project default (1h) is
-  # the budget the four-call version needed, so the loop gets its own.
+  # the budget the four-call version needed, so the loop gets its own. This is
+  # the outer backstop for a run where several calls wedge; the script bounds
+  # each `rig` call below it so one wedge ends in a named line instead.
   timeout: 2h
+  script:
+    - chmod +x scripts/ci-publish-agents.sh
+    - scripts/ci-publish-agents.sh
+
+# Default branch: publishes every agency-* image, revision tag and `latest`.
+publish-agents:
+  extends: .publish_agents
+  # Publishing builds/pushes every agency-* image and is disk-heavy; serialize
+  # it so overlapping main pushes cannot exhaust the agentix disk. Only the job
+  # that writes tags takes the lock.
+  resource_group: kit-publish
+  needs:
+    - job: test-node
+      optional: true
+    # Runs first when this push moves chromium: its closure has to be in the
+    # cache before a role publish builds the same layer. Optional because the
+    # chromium job has its own, narrower path gate.
+    - job: publish-chromium
+      optional: true
+  rules:
+    # Default branch: only when image inputs changed, and never on schedules.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      changes: *publish_paths
+
+# Default branch: publish the chromium layer alone, before every role. Stock
+# nixpkgs chromium is a ~213 MB NAR and a ~1.8 GB closure. `flake.nix` computes
+# this layer's root — and `agent-browser`'s, which composes it — from the local
+# module, so the package comes from the binary cache instead of a source build;
+# what remains is the upload, and a role publish that must upload it competes
+# with eleven sibling layer uploads for one 900 s budget and trips it before any
+# tag is written. A layer publish by name gives that upload a job of its own and
+# a budget sized for one cold closure; once its NARs are in the repo cache each
+# role publish finds the layer card unchanged and leaves it alone. Gated on
+# chromium's own inputs, so a push that cannot move the layer costs nothing.
+publish-chromium:
+  tags:
+    - nix
+    - k8s
+  stage: publish
+  # The same tag-writing lock as the role publisher: two of these at once is the
+  # disk and catalog hazard the lock exists for.
+  resource_group: kit-publish
+  timeout: 3h
+  variables:
+    # One cold closure per tag call, well under the 3h backstop. The warm path
+    # is a card read and a skip.
+    KIT_PUBLISH_ROLE_BUDGET: "4800"
   needs:
     - job: test-node
       optional: true
   script:
     - chmod +x scripts/ci-publish-agents.sh
-    - scripts/ci-publish-agents.sh
+    - scripts/ci-publish-agents.sh --layer chromium
   rules:
-    # Default branch: only when image inputs changed, and never on schedules.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
-      changes: &publish_paths
-        - agents/**/*
-        - layers/**/*
-        - src/**/*
-        - package.json
-        - package-lock.json
-        - .npmrc
-        - flue.config.ts
-        - db.ts
-        - flake.nix
+      changes:
+        - layers/chromium/**/*
+        # The pin that decides chromium's derivation: a bump is a new closure.
         - flake.lock
+        # The root derivation and the layer table that picks it: flake.nix
+        # decides whether kit's prebuilt root is reused or rebuilt here.
+        - flake.nix
+        # The job's own definition and the script it runs, so the merge that
+        # adds or changes them exercises the job.
+        - .gitlab-ci.yml
         - scripts/ci-publish-agents.sh
         - scripts/assert-publish-freshness.ts
+
+# Merge request: build one image, publish no tag, read nothing back. A plan-only
+# MR (`.slopkit/plans`, docs) does not build or push agent images.
+kit-publish-dry-run:
+  extends: .publish_agents
+  # Deliberately not `kit-publish`. This run writes no tag, so the disk hazard
+  # the publisher's lock exists for is not in it, and serializing it behind a
+  # wedged publisher is what held !246's documenter on a green MR for an hour.
+  # Its own group still serializes two dry runs, which do share a store and a
+  # disk; a wedged one holds it only for its own bound.
+  resource_group: kit-publish-dry-run
+  needs:
+    - job: test-node
+      optional: true
+  # At job level, not on the rule: a retry of the job is still a dry run.
+  variables:
+    RIG_PUBLISH_DRY_RUN: "1"
+  rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: *publish_paths
-      variables:
-        RIG_PUBLISH_DRY_RUN: "1"
 
 .test_integration:
   extends: .test_node
@@ -479,6 +567,11 @@ stalled-merges:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
   script:
+    # The re-drive reads the relay base off `KIT_WEBHOOK_URL`, authenticates with
+    # `KIT_WEBHOOK_TOKEN` (both group variables) and names sessions by the
+    # numeric `CI_PROJECT_ID` (predefined). With any of the three missing the
+    # report still reads and files its ledger and exits 0, and — when it had a
+    # finding to drive — says `redrive: cannot act (…)` in trace and issue.
     - node --experimental-strip-types scripts/report-stalled-merges.ts --min-age-hours 24 --lane-min-age-hours 12
   rules:
     # The maintenance gate matters: the guardian's per-project schedule would
@@ -678,6 +771,22 @@ kit:check-agent-access:
   script:
     - npm ci
     - node --experimental-strip-types scripts/check-agent-access.ts
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+  allow_failure: true
+
+# The indexer's eval: prepare the question set and the map for a human-run
+# comparison. Manual on purpose — it produces an artefact, not a verdict, and
+# the verdict needs two agent arms in separate checkouts.
+kit:indexer-eval:
+  extends: .kit_node
+  stage: maintenance
+  tags:
+    - nix
+    - k8s
+  script:
+    - npm run eval:indexer -- prepare
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual

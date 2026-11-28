@@ -63,7 +63,36 @@ export type PreflightInput = {
    * wake and then skip it — the exact case the mention exists for.
    */
   requestedByOperator?: boolean;
+  /**
+   * The wake carries a pipeline result, not a note or a label.
+   *
+   * A pipeline result is a new fact even when this role has posted since the
+   * last label change — the role's own "merging once the pipeline is green" is
+   * exactly what follows a pipeline wait, so the latch would swallow the very
+   * result it promised to act on. The skip rule therefore does not apply. The
+   * loop stays bounded by GitLab sending one webhook per status transition and
+   * by the relay's consecutive-failure cap; the prompt is still the one built
+   * here, with the MR snapshot, notes and commits.
+   */
+  pipelineResult?: boolean;
+  /**
+   * The nightly re-drive asked for this run, for this waiting period.
+   *
+   * The third way the latch unlocks, beside a human write and the operator's
+   * mention: the relay sends it after the job found the role's own last note and
+   * no human write since, which is exactly the case the latch exists to skip. It
+   * carries the status label and its clock, so the prompt can say what the wait
+   * is instead of claiming a human changed something.
+   */
+  redrive?: RedrivePreflight;
   now?: Date;
+};
+
+/** What the re-drive tells the preflight about the waiting period. */
+export type RedrivePreflight = {
+  statusLabel: string;
+  /** Null when the label history could not be read this run. */
+  clockAt: string | null;
 };
 
 export type PreflightDecision =
@@ -273,7 +302,10 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
       input.role,
       input.mr.labels,
     );
-    if (!humanLabel && !humanNote && !handoff && !input.requestedByOperator) {
+    if (
+      !humanLabel && !humanNote && !handoff && !input.requestedByOperator &&
+      !input.redrive && !input.pipelineResult
+    ) {
       return {
         skip: true,
         reason:
@@ -295,6 +327,8 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
       priorNoteId: prior?.id ?? null,
       labelEvents: input.labelEvents,
       requestedByOperator: input.requestedByOperator,
+      pipelineResult: input.pipelineResult,
+      ...(input.redrive ? { redrive: input.redrive } : {}),
     }),
   };
 }
@@ -310,6 +344,10 @@ export function buildAgentMessage(args: {
   labelEvents: LabelEventWithUser[];
   /** The operator asked for this run; the re-run line must say so. */
   requestedByOperator?: boolean;
+  /** A pipeline result carried this run; the re-run line must say so. */
+  pipelineResult?: boolean;
+  /** The nightly re-drive asked for this run; the re-run line must say so. */
+  redrive?: RedrivePreflight;
 }): string {
   const lines: string[] = [args.baseMessage.trim(), "", "## MR context"];
   lines.push(`- Role: ${args.role}`);
@@ -319,18 +357,10 @@ export function buildAgentMessage(args: {
     `- Labels: ${args.mr.labels.length ? args.mr.labels.join(", ") : "(none)"}`,
   );
   if (args.priorSuccessAt) {
-    // The reason for the re-run is a claim the agent will act on. When the
-    // operator asked, the human-change sentence would be false in the ordinary
-    // case and would send the agent looking for a change that is not there; the
-    // notes and label events below still carry any change that did happen.
-    const why = args.requestedByOperator
-      ? "The operator asked for this run by mentioning " +
-        `@${kitRoleUsername(args.role)} on this MR`
-      : "A human changed status/kit labels or commented since then";
     lines.push(
       `- Re-run: previous @${kitRoleUsername(args.role)} note at ${args.priorSuccessAt}` +
         (args.priorNoteId ? ` (note #${args.priorNoteId})` : "") +
-        `. ${why} — continue from that; do not redo discovery already reflected below.`,
+        `. ${rerunReason(args)} — continue from that; do not redo discovery already reflected below.`,
     );
   } else {
     lines.push("- First run for this role on this MR (no prior success).");
@@ -386,6 +416,36 @@ export function buildAgentMessage(args: {
     "Use this context first. Only call tools when you need something not covered here or to apply changes.",
   );
   return lines.join("\n");
+}
+
+/**
+ * Why this role is running again.
+ *
+ * The reason is a claim the agent will act on, so it has to name the thing that
+ * actually happened: the human-change sentence would be false when the operator
+ * asked or a pipeline result carried the wake, and would send the agent looking
+ * for a change that is not there. The notes and label events in the prompt still
+ * carry any change that did happen.
+ */
+function rerunReason(args: {
+  role: string;
+  requestedByOperator?: boolean;
+  pipelineResult?: boolean;
+  redrive?: RedrivePreflight;
+}): string {
+  if (args.requestedByOperator) {
+    return "The operator asked for this run by mentioning " +
+      `@${kitRoleUsername(args.role)} on this MR`;
+  }
+  if (args.pipelineResult) return "A pipeline result arrived since then";
+  if (args.redrive) {
+    const wait = args.redrive.clockAt
+      ? `\`${args.redrive.statusLabel}\` has been set since ${args.redrive.clockAt}`
+      : `\`${args.redrive.statusLabel}\` is set`;
+    return `The nightly re-drive asked for this run: ${wait} and nothing moved ` +
+      "since — no human change, no peer handoff";
+  }
+  return "A human changed status/kit labels or commented since then";
 }
 
 function truncate(text: string, max: number): string {
@@ -533,6 +593,10 @@ export async function gatherPreflightFromGitLab(args: {
   baseMessage: string;
   /** The operator named this role on the MR; see `PreflightInput`. */
   requestedByOperator?: boolean;
+  /** A pipeline result carried this wake; see `PreflightInput`. */
+  pipelineResult?: boolean;
+  /** The nightly re-drive asked for this run; see `PreflightInput`. */
+  redrive?: RedrivePreflight;
 }): Promise<PreflightDecision> {
   const [labelEvents, mr, notes, commits] = await Promise.all([
     fetchMrLabelEventsWithUsers(args.env),
@@ -548,5 +612,7 @@ export async function gatherPreflightFromGitLab(args: {
     commits,
     baseMessage: args.baseMessage,
     requestedByOperator: args.requestedByOperator,
+    pipelineResult: args.pipelineResult,
+    ...(args.redrive ? { redrive: args.redrive } : {}),
   });
 }

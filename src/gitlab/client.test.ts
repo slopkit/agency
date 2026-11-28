@@ -7,6 +7,20 @@ const CONFIG = {
   token: "api-token",
 };
 
+/**
+ * `rows` followed by filler up to the 100-row page every listing here asks for.
+ *
+ * The shared walk ends a short batch, and GitLab announces a next page only on
+ * a page it filled. A fixture that wants a second page therefore has to answer
+ * a full first one; the second page can stay short, which is how the walk ends.
+ */
+function page<T>(rows: T[], filler: (i: number) => T): T[] {
+  return [
+    ...rows,
+    ...Array.from({ length: 100 - rows.length }, (_, i) => filler(i)),
+  ];
+}
+
 /** Stub `fetch`, recording every request so we can read the JSON bodies. */
 function stubFetch(existingHooks: Array<{ id: number; url: string }>) {
   const calls: Array<{ method: string; url: string; body?: unknown }> = [];
@@ -117,18 +131,16 @@ describe("listOpenMergeRequests", () => {
     const urls: string[] = [];
     vi.stubGlobal("fetch", (url: string) => {
       urls.push(String(url));
-      if (urls.length === 1) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify([{ iid: 53, title: "a", labels: ["kit::docs"] }]),
-            { status: 200, headers: { "x-next-page": "2" } },
-          ),
-        );
-      }
+      const body = urls.length === 1
+        ? page(
+          [{ iid: 53, title: "a", labels: ["kit::docs"] }],
+          (i) => ({ iid: 53, title: `filler ${i}`, labels: [] }),
+        )
+        : [{ iid: 59, title: "b" }];
       return Promise.resolve(
-        new Response(JSON.stringify([{ iid: 59, title: "b" }]), {
+        new Response(JSON.stringify(body), {
           status: 200,
-          headers: { "x-next-page": "" },
+          headers: urls.length === 1 ? { "x-next-page": "2" } : {},
         }),
       );
     });
@@ -136,10 +148,12 @@ describe("listOpenMergeRequests", () => {
     expect(urls).toHaveLength(2);
     expect(urls[0]).toContain("state=opened");
     expect(urls[1]).toContain("page=2");
-    expect(mrs.map((m) => m.iid)).toEqual([53, 59]);
+    expect(mrs[0]?.iid).toBe(53);
+    expect(mrs.at(-1)?.iid).toBe(59);
+    expect(mrs).toHaveLength(101);
     expect(mrs[0]?.labels).toEqual(["kit::docs"]);
     // A host that omits labels must not make the caller's filter throw.
-    expect(mrs[1]?.labels).toEqual([]);
+    expect(mrs.at(-1)?.labels).toEqual([]);
   });
 
   it("surfaces a non-OK response instead of an empty list", async () => {
@@ -246,13 +260,22 @@ describe("listMergeRequestsByLabels", () => {
       urls.push(String(url));
       const page2 = urls.length % 2 === 0;
       const approved = urls.length <= 2;
+      // Page one repeats its own row to fill the page: the shared walk ends a
+      // short batch, and what this case is about is the union across two labels
+      // and two pages, so a repeated row must still be counted once.
       const body = approved
         ? (page2
           ? [{ iid: 59, labels: ["status::approved"] }]
-          : [{ iid: 57, labels: ["status::approved"] }])
+          : page(
+            [{ iid: 57, labels: ["status::approved"] }],
+            () => ({ iid: 57, labels: ["status::approved"] }),
+          ))
         : (page2
           ? [{ iid: 65, labels: ["status::deploy-approved"] }, { iid: 59 }]
-          : []);
+          : page(
+            [{ iid: 65, labels: ["status::deploy-approved"] }],
+            () => ({ iid: 65, labels: ["status::deploy-approved"] }),
+          ));
       return Promise.resolve(
         new Response(JSON.stringify(body), {
           status: 200,
@@ -307,30 +330,25 @@ describe("listTree", () => {
     const urls: string[] = [];
     vi.stubGlobal("fetch", (url: string) => {
       urls.push(String(url));
-      if (urls.length === 1) {
-        return Promise.resolve(
-          new Response(JSON.stringify([{ path: ".slopkit", type: "tree" }]), {
-            status: 200,
-            headers: { "x-next-page": "2" },
-          }),
-        );
-      }
+      const body = urls.length === 1
+        ? page(
+          [{ path: ".slopkit", type: "tree" }],
+          (i) => ({ path: `.slopkit/dir${i}`, type: "tree" }),
+        )
+        : [{ path: ".slopkit/config.ts", type: "blob", name: "config.ts" }];
       return Promise.resolve(
-        new Response(
-          JSON.stringify([
-            { path: ".slopkit/config.ts", type: "blob", name: "config.ts" },
-          ]),
-          { status: 200 },
-        ),
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: urls.length === 1 ? { "x-next-page": "2" } : {},
+        }),
       );
     });
     const entries = await createGitLabClient(CONFIG).listTree(".slopkit", "main");
     expect(urls[0]).toContain("recursive=true");
     expect(urls[1]).toContain("page=2");
-    expect(entries.map((entry) => entry.path)).toEqual([
-      ".slopkit",
-      ".slopkit/config.ts",
-    ]);
+    expect(entries[0]?.path).toBe(".slopkit");
+    expect(entries.at(-1)?.path).toBe(".slopkit/config.ts");
+    expect(entries).toHaveLength(101);
   });
 
   it("returns an empty list for a path that does not exist yet", async () => {
@@ -487,27 +505,24 @@ describe("stall-issue surface", () => {
     const urls: string[] = [];
     vi.stubGlobal("fetch", (url: string) => {
       urls.push(String(url));
-      if (urls.length === 1) {
-        return Promise.resolve(
-          new Response(JSON.stringify([{ iid: 42, description: "a" }]), {
-            status: 200,
-            headers: { "x-next-page": "2" },
-          }),
-        );
-      }
+      const body = urls.length === 1
+        ? page(
+          [{ iid: 42, description: "a" }],
+          (i) => ({ iid: 1000 + i, description: "filler" }),
+        )
+        : [{ iid: 43, description: null }];
       return Promise.resolve(
-        new Response(JSON.stringify([{ iid: 43, description: null }]), {
+        new Response(JSON.stringify(body), {
           status: 200,
+          headers: urls.length === 1 ? { "x-next-page": "2" } : {},
         }),
       );
     });
     const issues = await createGitLabClient(CONFIG)
       .listOpenIssuesByLabels(["kit::stalled-merges"]);
-    expect(issues).toEqual([
-      { iid: 42, description: "a" },
-      // A missing description must not become `undefined` and crash a compare.
-      { iid: 43, description: null },
-    ]);
+    expect(issues[0]).toEqual({ iid: 42, description: "a" });
+    // A missing description must not become `undefined` and crash a compare.
+    expect(issues.at(-1)).toEqual({ iid: 43, description: null });
     expect(urls[0]).toContain("state=opened");
     expect(urls[0]).toContain("kit%3A%3Astalled-merges");
     expect(urls[1]).toContain("page=2");

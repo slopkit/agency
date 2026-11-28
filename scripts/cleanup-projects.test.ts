@@ -315,3 +315,42 @@ describe("cleanup-projects", () => {
     expect(calls.some((c) => /\/projects\/\d+(\?|$)/.test(c))).toBe(false);
   });
 });
+
+describe("the credential a sweep carries", () => {
+  it("keeps its own override order, and none of it frozen at import", async () => {
+    const seen: string[] = [];
+    const fetchImpl = async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      const headers = init?.headers as Record<string, string>;
+      if (url.includes("/groups/") && !url.includes("/projects")) {
+        seen.push(headers["PRIVATE-TOKEN"] ?? "");
+        return json({ id: 7 });
+      }
+      return json([]);
+    };
+    const capture = () => ({ log: () => {}, logError: () => {} });
+
+    // The archive sweep accepts the narrower cleanup token first.
+    await main({
+      args: ["--dry-run"],
+      env: {
+        GITLAB_CLEANUP_TOKEN: "cleanup-token",
+        GITLAB_TOKEN: "general-token",
+      },
+      fetchImpl,
+      ...capture(),
+    });
+    // Without it, the general one is used; nothing was resolved at import.
+    await main({
+      args: ["--dry-run"],
+      env: { GITLAB_TOKEN: "second-token" },
+      fetchImpl,
+      ...capture(),
+    });
+
+    expect(seen).toEqual(["cleanup-token", "second-token"]);
+  });
+});

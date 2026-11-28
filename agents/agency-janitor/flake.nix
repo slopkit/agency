@@ -12,6 +12,7 @@
       role = "janitor";
       description = "Agency janitor: survey quality, ship structural refactors, plan larger ones.";
       extraLayerModules = {
+        quickpage = import ../../layers/quickpage/default.nix;
         writing = import ../../layers/writing/default.nix;
         review-writing = import ../../layers/review-writing/default.nix;
         devenv = import ../../layers/devenv/default.nix;

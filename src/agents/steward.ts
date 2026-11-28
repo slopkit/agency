@@ -40,6 +40,7 @@ export function Steward(options?: { model?: string }) {
   useLayerSkill("research");
   useLayerSkill("write-tech-spec");
   useLayerSkill("write-tech-pr-description");
+  useLayerSkill("quickpage");
   useSkill(stewardSkill);
   const ctx = toolContextFromEnv("steward", { projectId: base.projectId, mrIid: 0 });
   for (const tool of createStewardTools({ ...ctx, role: "steward" })) {
@@ -49,6 +50,7 @@ export function Steward(options?: { model?: string }) {
     round: base.round,
     notes: base.notes,
     role: "steward",
+    projectPath: base.projectPath,
   });
 }
 Steward.initialData = stewardInitialDataSchema;

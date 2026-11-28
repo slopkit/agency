@@ -7,5 +7,5 @@
       description = "Agency scaffolder: size specs, split to epics or one tiny task.";
     })
   ];
-  agent.compose = [ layers.writing ];
+  agent.compose = [ layers.writing layers.quickpage ];
 }

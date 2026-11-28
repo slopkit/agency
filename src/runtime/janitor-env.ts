@@ -14,6 +14,7 @@ export function janitorCreateEnv(
   return roleCreateEnv({
     token: env.KIT_TOKEN_JANITOR,
     env,
+    emptyAnswer: "group-and-host",
     extra: { KIT_COMMIT_SHA: env.KIT_COMMIT_SHA || env.CI_COMMIT_SHA },
   });
 }

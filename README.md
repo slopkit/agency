@@ -40,9 +40,11 @@ Optional: deploy `relay/` to forward GitLab webhooks into `kit:sync-webhook`.
 
 ## Agents
 
-Scaffolder → Planner → Developer → Reviewer → Tester → Documenter. Status is a state machine;
-`mr_set_status` applies labels plus draft side effects. A merge needs `status::deploy-approved` and a
-green pipeline — no human approval. Agents merge their own work. The one thing that asks for a person
+Scaffolder → Planner → Developer → Reviewer → Tester → Documenter → Reviewer. Status is a state
+machine; `mr_set_status` applies labels plus draft side effects. The documentation step happens
+inside the MR: after the tester sets `status::testing-done`, the documenter writes on the MR's own
+branch or skips, and the reviewer approves the documentation before `status::deploy-approved`. A merge
+needs `status::deploy-approved` and a green pipeline — no human approval. Agents merge their own work. The one thing that asks for a person
 is a question: `mr_ask_human` applies `human::question` and posts the question, a human reply clears
 the label and wakes the agent, and `mr_merge` refuses while the question is open. A merge also clears
 every `status::*` label — status describes live work, and a merged MR has none — whether it came from
@@ -83,13 +85,24 @@ fresh refactor is waiting instead of the lane sitting empty until the next cron.
 open MR per lane: at most one `kit::refactor` and at most one planned `kit::spec`, and `mr_open_draft`
 refuses a second. A survey that finds nothing writes one wiki note and opens no MR.
 
-Two roles are outside that MR chain and are never resolved from a label: the **steward**
-(`@kit-steward`, daily maintenance review) and the **operator** (`@kit-operator`, a chat session
-across projects). The operator composes OpenCode as its work service rather than Flue, so it has no
+Three roles are outside that MR chain and are never resolved from a label: the **steward**
+(`@kit-steward`, daily maintenance review), the **indexer** (`@kit-indexer`, the per-project
+knowledge base), and the **operator** (`@kit-operator`, a chat session across projects). The operator composes OpenCode as its work service rather than Flue, so it has no
 agent module and no status-machine edges; its tools reach it through the OpenCode adapters scoped by
 its row in `src/tools/acl.ts`. See [The operator session](#the-operator-session) for how it starts,
 [Session control](#session-control-transcripts-and-stop) for the transcripts and stop tools, and
 [Operator dispatch](#operator-dispatch) for starting an agent from the operator.
+
+The indexer keeps one page per project in the memory wiki under `shared/projects/<slug>/`. Its map
+job builds the code map from `textDocument/documentSymbol` answers plus a syntax pass for import
+edges, caps the global page at 600 lines, and writes one page per module; the session writes the
+knowledge pages (`index.md`, `decisions.md`, `known-issues.md`, `runbook.md`, `ownership.md`,
+`glossary.md`, `invariants.md`, `history.md`) and never touches `notes.md`, the map, or `meta.md`.
+Checks are a closed catalog (`path-exists`, `path-gone`, `grep`, `script`, `pipeline-green`) because
+the page is model-authored and the job executes what it names. `memory_project_list` reads the
+registry; every role's brief names its own project's page. The map is measured by
+`npm run eval:indexer`, which compares an agent with the map against one with `grep` only and passes
+only when accuracy holds and median tokens fall to 60% or less.
 
 The daily `stalled-merges` job asks two questions and files their answers in one issue labelled
 `kit::stalled-merges` per project: which approved work merge requests have no merge step left, and
@@ -98,12 +111,15 @@ review for 18 h while every attempt to wake the developer answered 503). The sec
 request, its status label, the role that owes the move and how many hours it has owed it. It also
 names merged MRs that kept a `status::*` label in the same issue and trace, and it counts closed MRs
 beside merged ones so a backlog that people cleared closes the tracker instead of holding it open.
-See `docs/maintenance-checks.md`.
+A lane finding gets one re-drive wake per waiting period through the relay's token-gated
+`POST /api/redrive`; the second night on the same status clock names the merge request for a person
+instead, and the issue's ledger records what each attempt did. See `docs/maintenance-checks.md`.
 
 Plans and merge-request descriptions follow one contract from `slopkit/skills`: `write-tech-spec`,
 `write-tech-epic-plan`, `write-tech-task-plan`, and `write-tech-pr-description`. `layers/writing`
-mounts them on the roles that write artifacts; `layers/persona-documenter` mounts the technical
-writing set. Each layer carries the same pin in its own `skills.nix`, because `rig publish`
+mounts them on the roles that write artifacts; `layers/persona-documenter` mounts the pages the
+documenter writes, and `src/skills/review-documentation` is the shared criterion the documenter writes
+against and the reviewer judges by. Each layer carries the same pin in its own `skills.nix`, because `rig publish`
 archives a layer as a self-contained flake; a test fails if the two copies drift. A plan names
 behaviour, risks, dependencies, acceptance criteria, and proof — never what changes in each file. A
 description carries a planning block (outcome, plan link, problem, what changes, acceptance) and an
@@ -116,6 +132,17 @@ and a session the runtime wiped on merge stays in it as a record. Without `RIG_R
 names the role and the session and carries no link. A session with no MR in context, such as a
 scheduled steward run, passes the `mrIid` that `mr_open_draft` returned, and may write only an MR
 its own identity opened.
+
+### Publishing pages: the `quickpage` layer
+
+Every role, the operator included, composes `layers/quickpage`. It mounts the `quickpage` skill from
+`slopkit/skills`, which teaches an agent to publish an MDX page to quickpage, keep notes beside it,
+look pages up, and answer a reader's comment. The agent never builds MDX locally: it pushes, and the
+remote rejects a bad page with `remote: build failed:` and the compile error. The layer allows egress to
+`quickpage.slopkit.dev` and `roast.slopkit.dev` only. `GAWK_PUSH_TOKEN` is optional (the relay forwards it from its own env to every session): without it the skill
+still loads and an agent that needs to publish reports the missing token. The skill passes the token to
+git per command and never writes it to a file. The layer carries the same `skills.nix` pin as the
+other skill layers, so a test fails if the copies drift.
 
 ## The operator session
 
@@ -137,7 +164,7 @@ trimmed and must match `[A-Za-z0-9][A-Za-z0-9._-]*`: they become a session-name 
 `:`, and spaces are rejected.
 
 A mention is the case with no human to pick an id. The relay derives one from the mentioning MR
-(`mentionConversationKey` in `relay/dispatch.ts`), so two mentions on the same MR reach the same
+(`mentionConversationKey` in `src/runtime/session.ts`), so two mentions on the same MR reach the same
 session and a mention on another MR gets another. The operator is never an MR-scoped session: the
 generic path's `agency-<projectId>-<iid>-operator` and its `kit-mr-<iid>-operator` thread stay
 unused.
@@ -183,6 +210,7 @@ which returns `undefined` when it would be empty so callers can omit `env`:
 | `DEEPSEEK_API_KEY` | `DEEPSEEK_API_KEY` | The model key. Rig sessions do not inherit the runtime's env, so the first model call fails without it. |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | same names | Ride along when the human configured another provider. |
 | `BRAVE_API_KEY` | `BRAVE_API_KEY` | Web search. Missing only disables search. |
+| `GAWK_PUSH_TOKEN` | `GAWK_PUSH_TOKEN` | quickpage push token (`layers/quickpage`). Missing only stops page publishing; not in the readiness audit. Every role session gets it too, from `roleCreateEnv`. |
 | `KIT_WEBHOOK_TOKEN` (else `GITLAB_WEBHOOK_TOKEN`) | `GITLAB_WEBHOOK_TOKEN` | Forwarded under the name the operator-kit layer declares, because a name nothing resolves is as good as no secret. The relay's own spelling wins; a child project's `GITLAB_WEBHOOK_TOKEN` is the fallback. |
 | `KIT_OPERATOR_REPO_URL` | `KIT_OPERATOR_REPO_URL` | The chat-stack clone the session owns, when the caller overrides the default. |
 | `GITLAB_HOST` | `GITLAB_HOST` | Always set last, defaulting to `gitlab.techtailors.net`, so resolvers do not fall back to an inherited `CI_API_V4_URL`. |

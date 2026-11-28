@@ -1,7 +1,8 @@
 import { memoryGroupFromEnv } from "../memory/gitlab-api.ts";
+import { quickpageCreateEnv } from "./quickpage-env.ts";
 
 /**
- * The create-time env every daily role session forwards.
+ * The create-time env a created session forwards.
  *
  * A scheduled CI job holds its role's per-role PAT and the memory group, so it
  * forwards them on session create instead of relying on the shared Rig runtime
@@ -19,11 +20,20 @@ import { memoryGroupFromEnv } from "../memory/gitlab-api.ts";
  *   - `GITLAB_HOST` — the agency-owned instance, so the session's resolvers do
  *     not fall back to a `CI_API_V4_URL` inherited from the runtime.
  *
+ * Every session also gets the quickpage forwards (`quickpageCreateEnv`) when the
+ * relay holds them, so any role can publish a page.
+ *
  * A role adds what only it needs through `extra` (the guardian and janitor add
  * the scheduled commit SHA that `mr_comment` falls back to; the steward adds the
  * search key). Extras are applied last and trimmed, so a role that names one of
- * the three above deliberately gets what it asked for. Returns undefined when
- * the token and the memory group are both absent, so callers omit `env`.
+ * the three above deliberately gets what it asked for. A session with nothing to
+ * forward never gets the extras either.
+ *
+ * `emptyAnswer` is required because the two callers answer "no PAT" differently
+ * and the difference is invisible at the call site: the relay's trigger path
+ * sends no env at all for a role whose PAT is unset, even when the memory group
+ * resolves, while a daily lane still reaches the wiki and the instance. A
+ * default would let a new caller inherit the wrong answer silently.
  */
 export function roleCreateEnv(opts: {
   /** The role's own PAT, e.g. `env.KIT_TOKEN_JANITOR`. */
@@ -31,15 +41,24 @@ export function roleCreateEnv(opts: {
   /** Role-specific names to forward verbatim, trimmed, when set. */
   extra?: Record<string, string | undefined>;
   env?: NodeJS.ProcessEnv;
+  /**
+   * What a session with no PAT receives. `"omit-env"` is the relay's answer for
+   * a triggered MR-role session: nothing at all, so no credential-less session
+   * is created with a partial env. `"group-and-host"` is a daily lane's answer:
+   * the memory group and the instance host, which need no PAT of their own.
+   */
+  emptyAnswer: "omit-env" | "group-and-host";
 }): Record<string, string> | undefined {
   const env = opts.env ?? process.env;
   const out: Record<string, string> = {};
   const token = (opts.token || "").trim();
   if (token) out.GITLAB_TOKEN = token;
+  if (!token && opts.emptyAnswer === "omit-env") return undefined;
   const memoryGroup = memoryGroupFromEnv(env);
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
   if (Object.keys(out).length === 0) return undefined;
   out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
+  Object.assign(out, quickpageCreateEnv(env));
   for (const [name, value] of Object.entries(opts.extra ?? {})) {
     const trimmed = (value || "").trim();
     if (trimmed) out[name] = trimmed;

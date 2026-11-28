@@ -1,14 +1,11 @@
 import { errorMessage } from "../src/errors.ts";
 import {
   assertConversationId,
-  flueConversationId,
   operatorConversationId,
   stewardConversationId,
 } from "../src/agent-ci/conversation-id.ts";
-import { Pool } from "pg";
 import {
   streamEntriesSince,
-  streamPathForConversation,
   type QueryFn,
 } from "../src/tools/core/session-transcripts.ts";
 import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
@@ -17,29 +14,28 @@ import { gitlabEnvConfig } from "../src/gitlab/env.ts";
 import { cloneDepthForRole, resolveJobClone } from "../src/relay/clone.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
-  castWakeMarker,
-  failureMarkerPlan,
-  redactToken,
   relayRoleToken,
-  wakeMarkerLine,
   type WakeMarkerOutcome,
   type WakeMarkerPlan,
 } from "../src/relay/wake-markers.ts";
+import { isConversationRole, wakeMarker } from "../src/relay/wake-delivery.ts";
 import {
-  dispatchFailureNote,
-  isConversationRole,
-  notesRefusedDispatch,
-  shouldNotifyMissingReply,
-  wakeMarker,
-} from "../src/relay/wake-delivery.ts";
+  notifyDispatchFailure,
+  scheduleSilenceCheck,
+  transcriptReadPool,
+  type TranscriptReader,
+  type WakeFailureReport,
+  type WakeSilenceOptions,
+} from "./wake-silence.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
-import { memoryGroupFromEnv } from "../src/memory/gitlab-api.ts";
+import { roleCreateEnv } from "../src/runtime/role-env.ts";
 import {
   OPERATOR_AGENT,
   OPERATOR_REPO_URL_DEFAULT,
   operatorCreateEnv,
 } from "../src/runtime/operator-env.ts";
 import { stewardCreateEnv } from "../src/runtime/steward-env.ts";
+import { indexerCreateEnv } from "../src/runtime/indexer-env.ts";
 import {
   buildStartPrompt,
   dispatchOperatorStart,
@@ -49,6 +45,13 @@ import {
   type RelayEvent,
   type RelayObservability,
 } from "./observability.ts";
+import {
+  indexerMentionPrompt,
+  mrPayload,
+  operatorMrContextLines,
+  operatorMentionPrompt,
+  stewardMentionPrompt,
+} from "./prompts.ts";
 
 export type DispatchAction = "create" | "prompt" | "trigger" | "wipe" | "skip";
 
@@ -101,37 +104,24 @@ export type RuntimeApi = {
   trigger: (input: TriggerInput) => Promise<TriggerResult>;
 };
 
-/**
- * Read-only view of a conversation's durable Flue stream.
- *
- * The relay's `RuntimeApi` speaks Rig sessions only, so "the runtime took the
- * wake and produced nothing visible" is not answerable from it. This seam is
- * that answer: `streamEntriesSince` counts the entries a turn makes visible —
- * assistant text deltas and tool outcomes — at or after a given instant, and
- * returns `null` when the read itself failed (no DSN, query error) so a detector
- * outage never fabricates a silent-wake note.
- */
-export type TranscriptReader = {
-  streamEntriesSince: (
-    streamPath: string,
-    sinceIso: string,
-  ) => Promise<number | null>;
-};
-
 const FAILED_STATUSES = new Set(["failed", "stopped", "suspended"]);
 
 import {
   agencyOperatorSessionName,
-  agencySessionName,
+  agencySessionNameFor,
   agencySessionPrefix,
-  agencyStewardSessionName,
+  agencyStewardSessionDay,
   isLiveStatus,
   isResumableStatus,
-  isWorkingStatus,
+  mentionConversationKey,
   parseAgencySessionName,
 } from "../src/runtime/session.ts";
 
-export { agencyOperatorSessionName, agencySessionName, agencySessionPrefix, agencyStewardSessionName };
+/**
+ * Moved with the silence rule; the webhook server and the operator API import
+ * the type from here, so its address is part of their contract.
+ */
+export type { TranscriptReader };
 
 /**
  * The operator's chat-stack clone URL. The default literal lives once, in
@@ -148,9 +138,10 @@ export function operatorChatStackUrl(
 /**
  * The conversation id a relay start uses when the human did not type one.
  *
- * With an MR it is `<mrIid>-<projectId>` — the same key `mentionConversationKey`
- * derives, so a start on an MR that was already mentioned joins that
- * conversation instead of starting a second one for the same work. Intended.
+ * With an MR it is `<mrIid>-<projectId>` — the same key the runtime session
+ * module derives for a mention (`mentionConversationKey`), so a start on an MR
+ * that was already mentioned joins that conversation instead of starting a
+ * second one for the same work. Intended.
  * Without an MR there is nothing stable to key on, so the UTC start timestamp
  * fills in. Both halves are URL-safe (no colons), because the id becomes a Rig
  * session name.
@@ -171,15 +162,9 @@ export function defaultConversationId(
   return assertConversationId(`${mrIid}-${projectId}`);
 }
 
-function todayUtc(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function stewardSessionParts(work: AgentWork, env: NodeJS.ProcessEnv) {
-  const date = env.KIT_STEWARD_DATE || todayUtc();
+/** The steward's create-time settings: the clone it works in and the project it reports as. */
+function stewardCreateSettings(work: AgentWork, env: NodeJS.ProcessEnv) {
   return {
-    date,
-    name: agencyStewardSessionName(date),
     repoUrl: env.KIT_AGENCY_REPO_URL ||
       "https://gitlab.techtailors.net/slopkit/agency.git",
     projectId: env.KIT_AGENCY_PROJECT_ID || "",
@@ -188,130 +173,6 @@ function stewardSessionParts(work: AgentWork, env: NodeJS.ProcessEnv) {
   };
 }
 
-/**
- * Conversation key for a mention-driven operator session.
- *
- * The operator has no project scope, and a webhook has no human to pick a
- * conversation id, so derive it from the mentioning MR: two mentions on the same
- * MR reach the same long-lived session, a mention on another MR gets another.
- * Both halves are digits, so the key is URL-safe in a Rig session name.
- */
-export function mentionConversationKey(
-  work: Pick<AgentWork, "mrIid" | "projectId">,
-): string {
-  return assertConversationId(`${work.mrIid}-${work.projectId}`);
-}
-
-function sessionNameFor(work: AgentWork, env: NodeJS.ProcessEnv): string {
-  if (work.role === "steward") {
-    return stewardSessionParts(work, env).name;
-  }
-  if (work.role === "operator") {
-    return agencyOperatorSessionName(mentionConversationKey(work));
-  }
-  return agencySessionName(work.projectId, work.mrIid, work.role);
-}
-
-/**
- * Shared MR/note lines for a long-lived session prompt. These sessions keep the
- * `initialData` of their create, so a later mention must carry its MR context in
- * the prompt itself.
- */
-function mentionContextLines(work: AgentWork): string[] {
-  return [...mrHeadLines(work), ...noteContextLines(work)];
-}
-
-/**
- * The four MR lines every long-lived session's prompt carries.
- *
- * One home, because the steward/operator mention prompts and an MR role's
- * mention prompt both show a person the same block; a second copy is how the
- * two vocabularies drift.
- */
-function mrHeadLines(mr: {
-  projectPath?: string;
-  mrTitle?: string;
-  mrUrl?: string;
-  author?: string;
-}): string[] {
-  return [
-    "Project: " + (mr.projectPath ?? "(unknown)"),
-    "MR title: " + (mr.mrTitle ?? "(unknown)"),
-    "MR URL: " + (mr.mrUrl ?? "(unknown)"),
-    "Author: " + (mr.author ?? "unknown"),
-  ];
-}
-
-/** The note half: who said what, and the message when the wake came from one. */
-function noteContextLines(work: AgentWork): string[] {
-  return [
-    "Note id: " + (work.noteId ?? "unknown"),
-    "Note: " + (work.noteBody ?? work.message),
-  ];
-}
-
-/**
- * The MR block an operator prompt carries: a mention on a live conversation,
- * and a relay start that picked an MR. It lives once so the two cannot drift.
- */
-export function operatorMrContextLines(input: {
-  projectPath?: string;
-  mrIid: number;
-  mrId?: number;
-  mrTitle?: string;
-  mrUrl?: string;
-  author?: string;
-}): string[] {
-  const project = input.projectPath ?? "(unknown)";
-  const id = input.mrId != null ? ` (id ${input.mrId})` : "";
-  return [
-    ...mrHeadLines(input),
-    `Reply on MR !${input.mrIid}${id} via ` +
-    `\`glab mr note -R ${project} ${input.mrIid}\` (the checkout is not this ` +
-    "project, so -R is required).",
-  ];
-}
-
-/**
- * Flue only applies `initialData` at create time. A reused day session keeps
- * the daily event, so a mention prompt must carry the MR context itself.
- */
-function stewardMentionPrompt(work: AgentWork, prompt: string): string {
-  const mentionProject = work.projectPath ?? "(unknown)";
-  const context = [
-    "Steward mention override: ignore the daily review mode and act on this MR mention.",
-    `Reply on MR !${work.mrIid} (id ${work.mrId}) via \`glab mr note -R ${mentionProject} ${work.mrIid}\` (the checkout is slopkit/agency, so -R is required).`,
-    ...mentionContextLines(work),
-  ];
-  return `${context.join("\n")}\n\n${prompt}`;
-}
-
-/**
- * The operator session is long-lived and conversation-scoped, so a mention
- * cannot rely on its original `initialData`: the prompt carries this MR's
- * context. The checkout is one chat-stack scratch clone, not this MR's project.
- */
-function operatorMentionPrompt(work: AgentWork, prompt: string): string {
-  const context = [
-    "Operator mention: a human mentioned @kit-operator on this MR.",
-    "You are one conversation-scoped session with a single slopkit/chat-stack checkout — the MR below is not your clone, and this conversation may already be mid-work on another project. Do not treat it as the current directory.",
-    ...operatorMrContextLines({
-      projectPath: work.projectPath,
-      mrIid: work.mrIid,
-      mrId: work.mrId,
-      mrTitle: work.mrTitle,
-      mrUrl: work.mrUrl,
-      author: work.author,
-    }),
-    // Named, not sliced: the note lines follow the MR block, in the order the
-    // mention carried before that block was shared with the start prompt.
-    ...noteContextLines(work),
-  ];
-  return `${context.join("\n")}\n\n${prompt}`;
-}
-
-export { operatorMentionPrompt, stewardMentionPrompt };
-
 export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string {
   return `${host}/agency-${role}:latest`;
 }
@@ -319,73 +180,6 @@ export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string 
 /** Leaf agent name for the trigger route (`:agent` path segment). */
 export function agencyLeaf(role: string): string {
   return `agency-${role}`;
-}
-
-/**
- * Session env for a role. The relay holds the group `KIT_TOKEN_<ROLE>` and
- * forwards it as the session's `GITLAB_TOKEN`, so the credential lives on the
- * session rather than the shared Rig runtime.
- *
- * `GITLAB_HOST` is always forwarded (defaulting to the agency-owned instance)
- * so the resolvers pick this instance even when the session inherits a
- * `CI_API_V4_URL` from gitlab.com; `KIT_MEMORY_GROUP` is forwarded when it can
- * be resolved, so `memory_*` tools target the wiki without depending on the
- * layer's env mapping.
- */
-export function roleSessionEnv(
-  role: string,
-  env: NodeJS.ProcessEnv = process.env,
-): Record<string, string> | undefined {
-  const token = (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
-  if (!token) return undefined;
-  const out: Record<string, string> = {
-    GITLAB_TOKEN: token,
-    GITLAB_HOST: (env.GITLAB_HOST || "gitlab.techtailors.net").trim(),
-  };
-  const memoryGroup = memoryGroupFromEnv(env);
-  if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
-  return out;
-}
-
-/** Structured context for a non-steward role — becomes the session `context`. */
-function mrEvent(work: AgentWork): Record<string, unknown> {
-  const namespace = work.projectPath?.includes("/")
-    ? work.projectPath.slice(0, work.projectPath.lastIndexOf("/"))
-    : undefined;
-  return {
-    conversationId: flueConversationId({
-      mrId: work.mrId,
-      role: work.role,
-      mode: work.mode,
-      commitSha: work.commitSha,
-    }),
-    projectId: work.projectId,
-    mrIid: work.mrIid,
-    mrId: work.mrId,
-    role: work.role,
-    mode: work.mode ?? "agent",
-    ...(work.projectPath ? { projectPath: work.projectPath } : {}),
-    ...(namespace ? { namespace } : {}),
-    ...(work.commitSha ? { commitSha: work.commitSha } : {}),
-  };
-}
-
-/** Trigger payload: structured context plus the human-facing message bits. */
-function mrPayload(work: AgentWork, prompt: string): Record<string, unknown> {
-  return {
-    ...mrEvent(work),
-    ...wakeMarker(work),
-    message: prompt,
-    // Always present, `null` when no comment carried this wake. The runtime
-    // deep-merges the payload into the session context, so an omitted key would
-    // leave a previous wake's note id in place — and a label wake would mark
-    // the last mention's comment instead of the MR.
-    noteId: work.noteId ?? null,
-    ...(work.noteBody ? { noteBody: work.noteBody } : {}),
-    ...(work.author ? { author: work.author } : {}),
-    ...(work.mrTitle ? { mrTitle: work.mrTitle } : {}),
-    ...(work.mrUrl ? { mrUrl: work.mrUrl } : {}),
-  };
 }
 
 export type DispatchDeps = {
@@ -419,7 +213,7 @@ export type DispatchDeps = {
   transcripts?: TranscriptReader;
   /**
    * How long to watch the conversation for a visible reply before calling the
-   * wake silent. Defaults to `SILENT_WAKE_WINDOW_MS`.
+   * wake silent. Defaults to the silence module's `SILENT_WAKE_WINDOW_MS`.
    */
   silentWakeWindowMs?: number;
   /**
@@ -460,210 +254,42 @@ function relayLog(message: string): void {
   console.log(`relay: ${message}`);
 }
 
-/**
- * Wake keys whose dispatch-failure note already went out.
- *
- * The throw path in `dispatchAgentWork` and the background create-timeout path
- * in `recoverIfCreateFails` can both run for one wake (the create is accepted,
- * then times out, then the caller's own path also fails). The plan requires at
- * most one note per wake, so the first poster wins and the second stays silent.
- * Module-lifetime is the right scope: the key is unique per wake
- * (`projectId:mrIid:role:mode:reason`), so a later wake on the same MR is a
- * different key and still gets its note.
- */
-const notedFailureKeys = new Set<string>();
-
-/**
- * The relay's shared Flue read pool, created on first use. `transcriptReaderFromEnv`
- * runs on every webhook, so building a pool per call would leak connections on
- * a busy hook; the reader closes over this instead.
- */
-let relayPool: Pool | undefined;
-
-/** Test helper: forget which wakes already posted a failure note. */
-export function resetFailureNotes(): void {
-  notedFailureKeys.clear();
-}
-
-/**
- * A per-wake discriminator, so "at most once per wake" means the wake, not the
- * `(MR, role, mode, reason)` tuple it happens to share with its neighbours.
- *
- * `reason` is a small fixed set (`human_note`, `label_update`, …), so keying on
- * it alone would let the first silent wake on an MR suppress every later one —
- * the exact bug this note class exists to report.
- *
- * Candidates in order: the note id (a human note is one wake per note), the
- * dispatch timestamp the caller stamps, then the commit sha. Two wakes that
- * genuinely share all of those are the same wake as far as the relay can tell.
- */
-function wakeDiscriminator(work: AgentWork, dispatchedAt?: string): string {
-  if (work.noteId != null) return `note-${work.noteId}`;
-  if (dispatchedAt) return `at-${dispatchedAt}`;
-  if (work.commitSha) return `sha-${work.commitSha}`;
-  return "wake";
-}
-
-/**
- * Failure-note key for one **wake**, not one `(MR, role, mode, reason)`.
- *
- * The throw path and the background silence check must agree for the same wake
- * (the plan's at-most-once), and must not collide across wakes. Both call sites
- * pass the same discriminator: the note id when there is one, else the dispatch
- * timestamp computed before the dispatch.
- */
-function failureNoteKey(work: AgentWork, dispatchedAt?: string): string {
-  return [
-    work.projectId,
-    work.mrIid,
-    work.role,
-    work.mode ?? "agent",
-    work.reason,
-    wakeDiscriminator(work, dispatchedAt),
-  ].join(":");
-}
-
-/**
- * How long the relay watches a conversation for a visible reply before calling
- * the wake silent. Long enough that a normal turn has started streaming (the
- * Flue client flush is 1s, and a cold session's first model call dominates the
- * window), short enough that a silent wake still lands the note while the MR is
- * being worked. The plan requires the window be named on the MR.
- */
-const SILENT_WAKE_WINDOW_MS = 120_000;
-const SILENT_WAKE_POLL_MS = 5_000;
-
-/**
- * The Flue conversation a dispatched wake writes into.
- *
- * The warm session service derives it from `context.conversationId`, falling
- * back to the Rig session id; `mrEvent` and the mention contexts always set it,
- * so the fallback only matters for a payload built elsewhere. The stream path
- * Flue uses is `agents/<agentName>/<conversationId>` — the agent's `agentName`
- * (`developer`), not its image name (`agency-developer`).
- */
-export function wakeConversationId(work: AgentWork): string {
-  return flueConversationId({
-    mrId: work.mrId,
-    role: work.role,
-    mode: work.mode,
-    commitSha: work.commitSha,
-  });
-}
-
-/** The durable stream path a wake's conversation writes to. */
-export function wakeStreamPath(work: AgentWork): string {
-  return streamPathForConversation(work.role, wakeConversationId(work));
-}
-
-/** What one attempt at a wake looks like from outside the runtime. */
-type WakeVerdict =
-  /** A visible entry arrived inside the window. */
-  | "visible"
-  /** The window closed empty, but the session is still producing a turn. */
-  | "working"
-  /** The window closed empty and nothing is running: the wake is silent. */
-  | "silent"
-  /** A read failed, so the relay stands down rather than guessing. */
-  | "unknown";
-
-/** Everything one attempt's watch needs, so the attempt is a single call. */
-type WakeWatch = {
-  transcripts: TranscriptReader;
-  client: RuntimeApi;
-  sessionName: string;
-  path: string;
-  windowMs: number;
-  sleep: (ms: number) => Promise<void>;
-  now: () => number;
-};
-
-/**
- * Watch one dispatch attempt from `sinceIso` and decide what it did.
- *
- * Two reads, in this order, because they cover different blind spots. The
- * stream is what the turn made visible; it is polled, so an entry arriving
- * early ends the attempt as `visible`. When the window closes empty, the
- * session is what separates "no output yet" from "nothing is running": a long
- * tool call writes nothing until it returns, and a `running` / `creating`
- * session means the work is alive, so the attempt is `working` and owes the MR
- * nothing. Only a deadline with no entry and no working session is `silent`.
- *
- * Both reads are best-effort. A failed stream read or a failed status read is
- * `unknown` — never silence — because a detector outage must not manufacture a
- * note, and a status read that throws is a runtime blip, not proof the session
- * died. A `creating` session that has outlived `CREATE_READY_TIMEOUT_MS` is the
- * exception to "creating means working": its create is not going to land, and
- * reading it as work in flight would leave the MR told nothing at all.
- */
-async function awaitWakeVerdict(
-  watch: WakeWatch,
-  sinceIso: string,
-): Promise<WakeVerdict> {
-  const deadline = watch.now() + watch.windowMs;
-  for (;;) {
-    const entries = await watch.transcripts.streamEntriesSince(
-      watch.path,
-      sinceIso,
-    );
-    if (entries === null) {
-      relayLog(
-        `silent-wake check skipped (stream read failed) path=${watch.path}`,
-      );
-      return "unknown";
-    }
-    if (entries > 0) {
-      relayLog(`wake visible path=${watch.path} entries=${entries}`);
-      return "visible";
-    }
-    if (watch.now() >= deadline) break;
-    await watch.sleep(
-      Math.min(SILENT_WAKE_POLL_MS, Math.max(0, deadline - watch.now())),
-    );
-  }
-  let session: RuntimeSession | null;
-  try {
-    session = await watch.client.getByName(watch.sessionName);
-  } catch (error) {
-    const message = errorMessage(error);
-    relayLog(
-      `silent-wake check stood down (session read failed) ` +
-        `name=${watch.sessionName} path=${watch.path}: ${message}`,
-    );
-    return "unknown";
-  }
-  if (session && isWorkingStatus(session.status)) {
-    // A `creating` session that has outlived the create-ready budget is not
-    // working, it is stuck: the same window `recoverIfCreateFails` gives a
-    // create, so a retry whose session never comes up is reported instead of
-    // being read as work in flight forever.
-    const creatingFor = watch.now() - Date.parse(sinceIso);
-    if (
-      session.status === "creating" && creatingFor >= CREATE_READY_TIMEOUT_MS
-    ) {
-      relayLog(
-        `wake create stuck path=${watch.path} name=${watch.sessionName} ` +
-          `creatingMs=${creatingFor}`,
-      );
-      return "silent";
-    }
-    relayLog(
-      `wake in progress path=${watch.path} name=${watch.sessionName} ` +
-        `status=${session.status}`,
-    );
-    return "working";
-  }
-  return "silent";
-}
-
-/** The MR-facing half of the verdict: the window, the conversation, the retry. */
-function silentWakeDetail(
+/** Where an undelivered wake's note and ❌ go, from the dispatcher's deps. */
+function wakeFailure(
   work: AgentWork,
-  windowMs: number,
-  retryOutcome: string,
-): string {
-  return `no visible reply within ${Math.round(windowMs / 1000)}s ` +
-    `(conversation ${wakeConversationId(work)}); ${retryOutcome}`;
+  deps: DispatchDeps,
+): WakeFailureReport {
+  return {
+    work,
+    notifyFailure: deps.notifyFailure,
+    castMarker: deps.castMarker,
+  };
+}
+
+/**
+ * One wake's watch inputs, from the dispatcher's dependency object.
+ *
+ * The session name is resolved here — the runtime module's derivation, on this
+ * process's env — so the rule receives it as data and task 4 can move the
+ * derivation without reopening the module. The create-ready budget is the same
+ * number the recovery ladder waits out, so a `creating` session is called stuck
+ * by both at the same instant.
+ */
+function wakeSilence(
+  work: AgentWork,
+  deps: DispatchDeps,
+): WakeSilenceOptions {
+  return {
+    ...wakeFailure(work, deps),
+    sessionName: agencySessionNameFor(work),
+    readSession: (name) => deps.client.getByName(name),
+    createReadyTimeoutMs: deps.createReadyTimeoutMs ?? CREATE_READY_TIMEOUT_MS,
+    transcripts: deps.transcripts,
+    now: deps.now,
+    sleep: deps.sleep,
+    windowMs: deps.silentWakeWindowMs,
+    schedule: deps.scheduleRecover,
+  };
 }
 
 /**
@@ -679,21 +305,22 @@ function silentWakeDetail(
  * found. Only an absent (or unrecoverable) session is triggered again.
  *
  * The one `creating` session that reaches here is a create that already outlived
- * its ready budget (`awaitWakeVerdict` only calls it silent in that case). It is
- * prompted anyway, which is the only re-send available: the create is presumed
- * dead, so the prompt is either queued for a session that lands (the wake then
- * runs twice, once for the create's own prompt and once for this one) or
- * rejected, and the retry reports "could not be re-sent". Both are accepted over
- * telling the MR nothing. `createStewardSession` deliberately does the opposite
- * for a create still inside its budget — it skips the prompt rather than risk a
- * double delivery — so this branch is not a template for the create paths.
+ * its ready budget (`wake-silence.ts`'s `awaitWakeVerdict` only calls it silent
+ * in that case). It is prompted anyway, which is the only re-send available: the
+ * create is presumed dead, so the prompt is either queued for a session that
+ * lands (the wake then runs twice, once for the create's own prompt and once for
+ * this one) or rejected, and the retry reports "could not be re-sent". Both are
+ * accepted over telling the MR nothing. `createStewardSession` deliberately does
+ * the opposite for a create still inside its budget — it skips the prompt rather
+ * than risk a double delivery — so this branch is not a template for the create
+ * paths.
  */
 async function retryTriggeredWake(
   work: AgentWork,
   prompt: string,
   deps: DispatchDeps,
 ): Promise<string> {
-  const name = sessionNameFor(work, process.env);
+  const name = agencySessionNameFor(work);
   const existing = await deps.client.getByName(name);
   // Live means a turn can take another prompt where it stands: `idle` (the turn
   // ended), or `creating` when the create has already blown its ready budget —
@@ -711,205 +338,6 @@ async function retryTriggeredWake(
   return "triggered the session again";
 }
 
-/**
- * Post the note when the runtime accepted a wake and the conversation stayed
- * silent past the window (SPEC Item 1, option (a)).
- *
- * A silence verdict earns one retry, and the note is written only if the retry
- * is silent too. The retry's window is stamped when the retry starts, so late
- * work from the first attempt cannot read as the second attempt's reply; the
- * note keeps the original stamp, so one wake still has one note key.
- *
- * The reader returns `null` on a failed read, and `null` is deliberately *not*
- * silence: a detector outage must never produce a note. The check shares
- * `notedFailureKeys`, so a wake that already posted (its dispatch threw) cannot
- * also post here.
- */
-async function notifyIfWakeStaysSilent(
-  work: AgentWork,
-  deps: DispatchDeps,
-  dispatchedAt: string,
-  retry: () => Promise<string>,
-): Promise<void> {
-  const transcripts = deps.transcripts;
-  const notify = deps.notifyFailure;
-  if (!transcripts || !notify) return;
-  if (!shouldNotifyMissingReply(work)) return;
-  const key = failureNoteKey(work, dispatchedAt);
-  if (notedFailureKeys.has(key)) return;
-  const path = wakeStreamPath(work);
-  const windowMs = deps.silentWakeWindowMs ?? SILENT_WAKE_WINDOW_MS;
-  const sleep = deps.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const now = deps.now ?? Date.now;
-  const watch: WakeWatch = {
-    transcripts,
-    client: deps.client,
-    sessionName: sessionNameFor(work, process.env),
-    path,
-    windowMs,
-    sleep,
-    now,
-  };
-
-  if (await awaitWakeVerdict(watch, dispatchedAt) !== "silent") return;
-
-  const retriedAt = new Date(now()).toISOString();
-  let retryOutcome: string;
-  try {
-    retryOutcome = await retry();
-  } catch (error) {
-    const message = errorMessage(error);
-    relayLog(
-      `wake silent path=${path} windowMs=${windowMs} → retry failed: ${message}`,
-    );
-    await notifyDispatchFailure(
-      work,
-      deps,
-      silentWakeDetail(
-        work,
-        windowMs,
-        `retried once and could not be re-sent: ${message}`,
-      ),
-      dispatchedAt,
-    );
-    return;
-  }
-  relayLog(`wake silent path=${path} windowMs=${windowMs} → ${retryOutcome}`);
-  if (await awaitWakeVerdict(watch, retriedAt) !== "silent") return;
-  relayLog(`wake silent twice path=${path} → note`);
-  await notifyDispatchFailure(
-    work,
-    deps,
-    silentWakeDetail(
-      work,
-      windowMs,
-      `retried once (${retryOutcome}) and stayed silent`,
-    ),
-    dispatchedAt,
-  );
-}
-
-/**
- * Run the silence check in the background. Failures are logged, never thrown:
- * a detector problem must not fail a dispatch that succeeded.
- */
-function scheduleSilenceCheck(
-  work: AgentWork,
-  deps: DispatchDeps,
-  dispatchedAt: string,
-  retry: () => Promise<string>,
-): void {
-  if (!deps.transcripts || !deps.notifyFailure) return;
-  const schedule = deps.scheduleRecover ?? ((task) => {
-    void task();
-  });
-  schedule(() =>
-    notifyIfWakeStaysSilent(work, deps, dispatchedAt, retry).catch((error) => {
-      const message = errorMessage(error);
-      console.error(
-        `relay: silent-wake check failed role=${work.role} mr=!${work.mrIid}: ${message}`,
-      );
-    })
-  );
-}
-
-/**
- * Note on the MR when a dispatch cannot be delivered. Best-effort: a note
- * failure must not replace the real error. At most once per **wake** (see
- * `failureNoteKey`), and never for a wake that owes the MR nothing at all
- * (document / wipe / the mentions) — `notesRefusedDispatch` decides, and it
- * admits the split fan-out, whose refusal is a fact about the merged MR even
- * though the wake itself replies elsewhere.
- *
- * The sentence is built by `dispatchFailureNote` so the nightly report can
- * recognise it, and the detail passes the same token redaction the ❌ marker
- * applies: this path now writes runtime text on two more wake kinds, and a
- * trigger error must not carry a credential onto an MR. Recognition is by the
- * sentence's head, so redaction cannot break the report's read.
- *
- * `undelivered` asks for ❌ beside the note, and only the call sites where the
- * wake reached no run may pass it: a dispatch that threw, a create that never
- * became ready, a prompt the runtime refused. The silent-wake and still-working
- * paths are reached after delivery, so they keep the note and leave the
- * markers alone — per wake a reader sees ❌ or the 👀/✅ pair, never both.
- */
-async function notifyDispatchFailure(
-  work: AgentWork,
-  deps: DispatchDeps,
-  detail: string,
-  dispatchedAt?: string,
-  opts?: { undelivered?: boolean },
-): Promise<void> {
-  const notify = deps.notifyFailure;
-  if (!notesRefusedDispatch(work)) {
-    relayLog(
-      `dispatch failure note skipped role=${work.role} mode=${work.mode ?? "agent"} ` +
-        `mr=!${work.mrIid} reason=${
-          work.mrIid > 0
-            ? "this wake owes the MR no note"
-            : "no source MR to write to"
-        }`,
-    );
-    return;
-  }
-  const key = failureNoteKey(work, dispatchedAt);
-  if (notedFailureKeys.has(key)) {
-    relayLog(`dispatch failure note skipped (already sent) key=${key}`);
-    return;
-  }
-  notedFailureKeys.add(key);
-  // Before the note: a failing award must leave the note untouched, and a
-  // failing note must not swallow the marker. Both share this once-per-wake
-  // gate, so one wake still makes one ❌ attempt; the marker does not share the
-  // note sink's availability, so a relay with no note configured still reports
-  // the wake it could not deliver.
-  if (opts?.undelivered) await castFailureMarker(work, deps);
-  if (!notify) return;
-  try {
-    await notify({
-      projectId: work.projectId,
-      mrIid: work.mrIid,
-      role: work.role,
-      message: dispatchFailureNote(
-        work.role,
-        redactToken(detail, relayRoleToken(work.role)),
-      ),
-    });
-  } catch (error) {
-    const message = errorMessage(error);
-    console.error(
-      `relay: dispatch failure note failed role=${work.role} mr=!${work.mrIid}: ${message}`,
-    );
-  }
-}
-
-/**
- * Cast ❌ on a wake the relay could not deliver. Bounded and swallowing by
- * design (`castWakeMarker` owns both), so a GitLab outage cannot change what
- * the dispatch reports or whether the note lands. The caster logs through the
- * relay's own log, so the decision lands in the same stream as every other
- * `relay:` line (and the dashboard's tee) instead of on bare stdout.
- */
-async function castFailureMarker(
-  work: AgentWork,
-  deps: DispatchDeps,
-): Promise<void> {
-  const cast = deps.castMarker ??
-    ((plan: WakeMarkerPlan) => castWakeMarker(plan, { log: relayLog }));
-  const plan = failureMarkerPlan({ work });
-  try {
-    await cast(plan);
-  } catch (error) {
-    relayLog(
-      wakeMarkerLine(
-        plan,
-        "failed",
-        ` error=${redactToken(errorMessage(error), plan.token)}`,
-      ),
-    );
-  }
-}
 
 function promptMeta(prompt: string): string {
   const first = prompt.replace(/\s+/g, " ").trim().slice(0, 80);
@@ -969,8 +397,9 @@ async function createStewardSession(
   prompt: string,
   deps: DispatchDeps,
 ): Promise<RuntimeSession> {
-  const steward = stewardSessionParts(work, process.env);
-  const name = steward.name;
+  const day = agencyStewardSessionDay({ env: process.env });
+  const name = day.name;
+  const steward = stewardCreateSettings(work, process.env);
   const host = deps.imageHost ?? "repo.slopkit.dev";
   const agent = agencyImageRef(work.role, host);
   relayLog(
@@ -983,11 +412,11 @@ async function createStewardSession(
       `(steward)`,
   );
   const context = {
-    conversationId: stewardConversationId(steward.date),
+    conversationId: stewardConversationId(day.date),
     projectId: steward.projectId,
     projectPath: steward.projectPath,
     role: "steward",
-    date: steward.date,
+    date: day.date,
     mode: "mention",
     ...wakeMarker(work),
     mentionProjectId: work.projectId,
@@ -1076,6 +505,73 @@ async function createOperatorSession(
   );
 }
 
+/**
+ * Create the indexer's conversation for a mention.
+ *
+ * The workdir is the mentioned project at its default branch, because the claim
+ * being corrected is about that project's current tree. A source-branch clone
+ * would let the session "verify" a claim against the change rather than against
+ * the code the page describes.
+ */
+async function createIndexerSession(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+): Promise<RuntimeSession> {
+  const name = agencySessionNameFor(work);
+  const host = deps.imageHost ?? "repo.slopkit.dev";
+  const agent = agencyImageRef(work.role, host);
+  relayLog(
+    `create begin name=${name} agent=${agent} mode=mention ` +
+      `reason=${work.reason} ${promptMeta(prompt)}`,
+  );
+  const resolved = deps.resolveClone
+    ? await deps.resolveClone(work)
+    : await resolveCloneFromEnv(work);
+  const branch = work.defaultBranch ?? "main";
+  const clone = { cloneUrl: resolved.cloneUrl, branch };
+  relayLog(
+    `create clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch} ` +
+      `(indexer)`,
+  );
+  const today = new Date(deps.now?.() ?? Date.now()).toISOString().slice(0, 10);
+  const context = {
+    conversationId: mentionConversationKey(work),
+    projectId: work.projectId,
+    ...(work.projectPath ? { projectPath: work.projectPath } : {}),
+    role: "indexer",
+    date: today,
+    mode: "mention",
+    ...wakeMarker(work),
+    mentionProjectId: work.projectId,
+    ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
+    mrIid: work.mrIid,
+    mrId: work.mrId,
+    noteId: work.noteId,
+    noteBody: work.noteBody,
+    author: work.author,
+    mrTitle: work.mrTitle,
+    mrUrl: work.mrUrl,
+  };
+  const createEnv = indexerCreateEnv(process.env);
+  return await createOrJoinSession(
+    work,
+    prompt,
+    deps,
+    name,
+    () =>
+      deps.client.create({
+        name,
+        agent,
+        backend: "nix",
+        work: { prompt, context },
+        workdir: { kind: "clone", url: clone.cloneUrl, ref: clone.branch },
+        ...(createEnv ? { env: createEnv } : {}),
+      }),
+    " (indexer)",
+  );
+}
+
 /** What a conversation-scoped role adds to the shared create-or-prompt flow. */
 type ConversationRoleSpec = {
   /** Create this role's session: name, agent, workdir, and create-time env. */
@@ -1102,6 +598,12 @@ const OPERATOR_CONVERSATION: ConversationRoleSpec = {
   logSuffix: " (operator)",
 };
 
+const INDEXER_CONVERSATION: ConversationRoleSpec = {
+  createSession: createIndexerSession,
+  mentionPrompt: indexerMentionPrompt,
+  logSuffix: " (indexer)",
+};
+
 /**
  * The create-or-prompt flow both conversation-scoped roles share.
  *
@@ -1123,7 +625,7 @@ async function dispatchConversationSession(
   obs: RelayObservability,
   event: Omit<RelayEvent, "at">,
 ): Promise<{ id: string; action: DispatchAction }> {
-  const name = sessionNameFor(work, process.env);
+  const name = agencySessionNameFor(work);
   const existing = await deps.client.getByName(name);
   relayLog(
     `dispatch lookup name=${name} existing=${
@@ -1390,7 +892,7 @@ async function recoverIfCreateFails(
   deps: DispatchDeps,
   created: RuntimeSession,
 ): Promise<void> {
-  const name = created.name ?? sessionNameFor(work, process.env);
+  const name = created.name ?? agencySessionNameFor(work);
   const sleep = deps.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = deps.now ?? Date.now;
@@ -1411,8 +913,7 @@ async function recoverIfCreateFails(
       // predicate refuses the note (and this marker with it) first, so the
       // flag is the invariant written down for whoever needs it next.
       await notifyDispatchFailure(
-        work,
-        deps,
+        wakeFailure(work, deps),
         "Flue service ready timeout",
         undefined,
         { undelivered: true },
@@ -1452,7 +953,7 @@ async function recoverIfCreateFails(
     await createRoleSession(work, prompt, deps);
   } catch (error) {
     const message = errorMessage(error);
-    await notifyDispatchFailure(work, deps, message, undefined, {
+    await notifyDispatchFailure(wakeFailure(work, deps), message, undefined, {
       undelivered: true,
     });
     throw error;
@@ -1489,9 +990,16 @@ async function triggerWork(
   prompt: string,
   deps: DispatchDeps,
 ): Promise<{ id: string; action: "trigger" }> {
-  const name = sessionNameFor(work, process.env);
+  const name = agencySessionNameFor(work);
   const payload = mrPayload(work, prompt);
-  const env = roleSessionEnv(work.role);
+  // The token lookup stays here: `KIT_TOKEN_<ROLE>` is the relay's spelling of
+  // a role's PAT, while a daily lane names its own variable at its call site.
+  // `omit-env` is this path's empty answer — a role with no PAT gets no env at
+  // all, not a group-only payload.
+  const env = roleCreateEnv({
+    token: relayRoleToken(work.role),
+    emptyAnswer: "omit-env",
+  });
   const input: TriggerInput = {
     agent: agencyLeaf(work.role),
     sessionName: name,
@@ -1584,7 +1092,7 @@ const INDEXED_ACTIONS: ReadonlySet<DispatchAction> = new Set([
  * and a delivered wake reports as delivered whatever the description write
  * does. Only MR-named sessions are indexed: `parseAgencySessionName` is the one
  * definition of that shape, and it rejects the conversation- and day-scoped
- * names (operator, steward, push documenter) the index deliberately leaves out.
+ * names (operator, steward) the index deliberately leaves out.
  */
 async function recordSessionIndex(
   work: AgentWork,
@@ -1593,7 +1101,7 @@ async function recordSessionIndex(
 ): Promise<void> {
   const record = deps.recordSession;
   if (!record || !INDEXED_ACTIONS.has(action) || !(work.mrIid > 0)) return;
-  const sessionName = sessionNameFor(work, process.env);
+  const sessionName = agencySessionNameFor(work);
   const ref = parseAgencySessionName(sessionName);
   if (!ref || ref.mrIid !== work.mrIid || ref.projectId !== work.projectId) {
     return;
@@ -1636,7 +1144,6 @@ async function dispatchWork(
       deps.client,
       work.projectId,
       work.mrIid,
-      work.keepRole ? { exceptRole: work.keepRole } : undefined,
     );
     relayLog(
       `dispatch done action=wipe project=${work.projectId} mr=!${work.mrIid} deleted=${n}`,
@@ -1670,17 +1177,27 @@ async function dispatchWork(
       obs.recordEvent({
         ...baseEvent,
         action: "skip",
-        sessionName: sessionNameFor(work, process.env),
+        sessionName: agencySessionNameFor(work),
         detail: decision.reason,
         ok: true,
       });
       return { id: "skip", action: "skip" };
     }
     prompt = decision.message;
+    // Which explicit request unlocked the latch, when one did: a pipeline
+    // result, the re-drive and the operator's mention all pass it, and a reader
+    // has to be able to tell a nightly wake from a person's.
+    const unlockedBy = work.pipelineResult
+      ? "pipeline_result"
+      : work.redrive
+      ? "nightly_redrive"
+      : work.requestedByOperator
+      ? "operator_mention"
+      : "none";
     relayLog(
       `dispatch preflight ok project=${work.projectId} mr=!${work.mrIid} ` +
         `role=${work.role} priorSuccessAt=${decision.priorSuccessAt ?? "none"} ` +
-        `${promptMeta(prompt)}`,
+        `unlockedBy=${unlockedBy} ${promptMeta(prompt)}`,
     );
   } else if (work.mode === "split" || work.mode === "epic-split") {
     relayLog(
@@ -1734,6 +1251,16 @@ async function dispatchWork(
         baseEvent,
       );
     }
+    if (work.role === "indexer") {
+      return await dispatchConversationSession(
+        work,
+        prompt,
+        deps,
+        INDEXER_CONVERSATION,
+        obs,
+        baseEvent,
+      );
+    }
 
     const triggered = await triggerWork(work, prompt, deps);
     relayLog(
@@ -1748,23 +1275,27 @@ async function dispatchWork(
     // Watch the conversation for the visible reply: a wake the runtime took and
     // left silent posts its note (option (a)). Scheduled, not awaited — the
     // webhook must not hold the connection for the window.
-    scheduleSilenceCheck(work, deps, dispatchedAt, () =>
+    scheduleSilenceCheck(wakeSilence(work, deps), dispatchedAt, () =>
       retryTriggeredWake(work, prompt, deps));
     return triggered;
   } catch (error) {
     const message = errorMessage(error);
-    await notifyDispatchFailure(work, deps, message, dispatchedAt, {
-      undelivered: true,
-    });
+    await notifyDispatchFailure(
+      wakeFailure(work, deps),
+      message,
+      dispatchedAt,
+      { undelivered: true },
+    );
     throw error;
   }
 }
 
 /**
  * A `TranscriptReader` backed by the Flue Postgres DSN the group already ships
- * (`FLUE_DATABASE_URL`). One pool for the process: reads are small counts on an
- * indexed path, and creating a pool per wake would leak connections on a busy
- * webhook.
+ * (`FLUE_DATABASE_URL`). The connections come from the silence module's
+ * `transcriptReadPool`: one pool for the process, because reads are small
+ * counts on an indexed path and a pool per wake would leak connections on a
+ * busy webhook.
  *
  * Returns `undefined` when no DSN is configured — the detector is then simply
  * off, and only a failed dispatch or an unready session posts a note.
@@ -1781,14 +1312,10 @@ export function transcriptReaderFromEnv(
   }
   const dsn = (env.FLUE_DATABASE_URL || env.DATABASE_URL || "").trim();
   if (!dsn) return undefined;
-  const pool = () => {
-    relayPool ??= new Pool({ connectionString: dsn, max: 2 });
-    return relayPool;
-  };
   return {
     streamEntriesSince: (path, sinceIso) =>
       streamEntriesSince(
-        (sql, params) => pool().query(sql, params as never[]),
+        (sql, params) => transcriptReadPool(dsn).query(sql, params as never[]),
         path,
         sinceIso,
       ),
@@ -1805,10 +1332,7 @@ export async function resolveCloneFromEnv(
     throw new Error("GITLAB_TOKEN required to resolve MR clone URL");
   }
   const branch =
-    work.mode === "split" || work.mode === "epic-split" ||
-      work.mode === "document"
-      ? "target"
-      : "source";
+    work.mode === "split" || work.mode === "epic-split" ? "target" : "source";
   return resolveJobClone({
     projectId: work.projectId,
     mrIid: work.mrIid,

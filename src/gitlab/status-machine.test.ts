@@ -127,6 +127,35 @@ describe("status machine", () => {
     }
   });
 
+  it("walks the documentation step between testing and the final approval", () => {
+    expect(canTransition("tester", STATUS.testing, STATUS.testingDone)).toBe(true);
+    expect(canTransition("documenter", STATUS.testingDone, STATUS.documenting))
+      .toBe(true);
+    expect(canTransition("documenter", STATUS.documenting, STATUS.documented))
+      .toBe(true);
+    expect(canTransition("reviewer", STATUS.documented, STATUS.deployApproved))
+      .toBe(true);
+    expect(canTransition("reviewer", STATUS.documented, STATUS.changesRequested))
+      .toBe(true);
+    // A rejected docs pass comes back to the documenter, not to the reviewer's
+    // ready-for-review step.
+    expect(canTransition("documenter", STATUS.changesRequested, STATUS.documenting))
+      .toBe(true);
+    // Nobody else may walk the step.
+    expect(canTransition("developer", STATUS.testingDone, STATUS.documenting))
+      .toBe(false);
+    expect(canTransition("tester", STATUS.documented, STATUS.deployApproved))
+      .toBe(false);
+    expect(canTransition("documenter", STATUS.documented, STATUS.deployApproved))
+      .toBe(false);
+  });
+
+  it("marks the documented label as a side effect of finishing the step", () => {
+    expect(sideEffectsFor(STATUS.documenting, STATUS.documented)).toEqual([
+      "mark_documented",
+    ]);
+  });
+
   it("only guardian and janitor request changes from deploy-approved", () => {
     expect(canTransition("guardian", STATUS.deployApproved, STATUS.changesRequested))
       .toBe(true);

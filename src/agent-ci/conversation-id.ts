@@ -12,9 +12,7 @@ export function flueConversationId(opts: {
   const sha = (opts.commitSha || "").trim();
   if (sha && (!Number.isFinite(opts.mrId) || opts.mrId <= 0)) {
     const short = sha.slice(0, 12);
-    const base = `kit-push-${short}-${opts.role}`;
-    if (opts.mode === "document") return `${base}-document`;
-    return base;
+    return `kit-push-${short}-${opts.role}`;
   }
   if (!Number.isFinite(opts.mrId) || opts.mrId <= 0) {
     throw new Error(`flueConversationId: mrId must be a positive GitLab MR id (got ${opts.mrId})`);
@@ -22,7 +20,6 @@ export function flueConversationId(opts: {
   const base = `kit-mr-${opts.mrId}-${opts.role}`;
   if (opts.mode === "split") return `${base}-split`;
   if (opts.mode === "epic-split") return `${base}-epic-split`;
-  if (opts.mode === "document") return `${base}-document`;
   return base;
 }
 
@@ -42,12 +39,33 @@ export function guardianConversationId(projectId: string, date: string): string 
   return `kit-cron-guardian-${projectId}-${date}`;
 }
 
+/** Daily documentation sweep thread, scoped by project and calendar date. */
+export function documenterSweepConversationId(
+  projectId: string,
+  date: string,
+): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error(
+      `documenterSweepConversationId: date must be YYYY-MM-DD (got ${date})`,
+    );
+  }
+  return `kit-cron-documenter-${projectId}-${date}`;
+}
+
 /** Daily janitor survey thread, scoped by project and calendar date. */
 export function janitorConversationId(projectId: string, date: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error(`janitorConversationId: date must be YYYY-MM-DD (got ${date})`);
   }
   return `kit-cron-janitor-${projectId}-${date}`;
+}
+
+/** Daily indexer cron thread, scoped by project and calendar date. */
+export function indexerConversationId(projectId: string, date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error(`indexerConversationId: date must be YYYY-MM-DD (got ${date})`);
+  }
+  return `kit-cron-indexer-${projectId}-${date}`;
 }
 
 /**
@@ -57,15 +75,15 @@ export function janitorConversationId(projectId: string, date: string): string {
  * `kit-operator-` suffix, so it must be non-empty and free of `/`, `:`, spaces,
  * and other unsafe characters.
  *
- * `assertConversationId` is exported separately because the relay derives the
- * id from a mentioning MR (`${mrIid}-${projectId}`) and must validate the same
- * way before it names a session.
+ * `assertConversationId` is exported separately because the runtime session
+ * module derives the id from a mentioning MR (`mentionConversationKey`) and must
+ * validate the same way before it names a session.
  */
 export function operatorConversationId(conversationId: string): string {
   return `kit-operator-${assertConversationId(conversationId)}`;
 }
 
-/** Shared guard for `operatorConversationId` and the relay's MR-derived key. */
+/** Shared guard for `operatorConversationId` and the MR-derived mention key. */
 export function assertConversationId(id: string): string {
   const trimmed = (id || "").trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed)) {

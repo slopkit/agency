@@ -8,6 +8,7 @@
 import {
   type AgentRole,
   type MrStatus,
+  KIT,
   parseMrStatus,
   STATUS,
 } from "../../gitlab/labels.ts";
@@ -90,6 +91,24 @@ export async function setStatus(
   }
   const to = data.to;
   if (!canTransition(role, from, to)) {
+    throw new InvalidTransitionError(role, from, to);
+  }
+  // A `kit::docs` MR is already documentation. Sending it through the
+  // documenting step would have the documenter document the documentation, so
+  // the exemption is enforced here rather than left to the prompt.
+  if (to === STATUS.documenting && labels.includes(KIT.docs)) {
+    throw new InvalidTransitionError(role, from, to);
+  }
+  // The inverse hole: a task MR cannot reach `deploy-approved` from the tester.
+  // It walks `testing-done → documenting → documented` and the reviewer closes
+  // it, so the merge gate cannot be reached while the documentation step was
+  // skipped. The lanes that carry no documentation step — a `kit::docs` MR, the
+  // janitor's `kit::refactor`, a guardian spec, a plan — keep the tester's
+  // verdict.
+  if (
+    role === "tester" && to === STATUS.deployApproved &&
+    labels.includes(KIT.task)
+  ) {
     throw new InvalidTransitionError(role, from, to);
   }
 

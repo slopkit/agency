@@ -16,11 +16,10 @@
  */
 import { errorMessage } from "../src/errors.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
-import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { gitlabFetch, gitlabPages } from "../src/gitlab/http.ts";
 import { resolveWebhookToken } from "../src/cli/ensure-webhook.ts";
 
-const TOKEN = process.env.GITLAB_TOKEN ||
-  process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
 const GROUP = process.env.KIT_GROUP || "slopkit";
 const dryRun = process.argv.includes("--dry-run");
 
@@ -104,13 +103,17 @@ export async function listGroupProjects(
 ): Promise<EnrollableProject[]> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   // Resolved per call, not at import: a test that varies the environment must
-  // see the request move, and this helper reads the process environment.
-  const api = opts.api ?? gitlabApiUrl(process.env, "pipeline");
-  const token = opts.token ?? TOKEN;
-  const headers = { "PRIVATE-TOKEN": token };
+  // see the request move, and this helper reads the process environment. The
+  // credential comes from the shared rule, so this file ranks no variables.
+  const call = {
+    apiUrl: opts.api ?? gitlabApiUrl(process.env, "pipeline"),
+    token: opts.token ?? gitlabToken(process.env),
+    fetchFn: fetchImpl,
+  };
 
-  const groupRes = await fetchImpl(`${api}/groups/${encodeURIComponent(group)}`, {
-    headers,
+  const groupRes = await gitlabFetch({
+    ...call,
+    path: `/groups/${encodeURIComponent(group)}`,
   });
   if (!groupRes.ok) {
     throw new Error(`resolve group ${group}: ${groupRes.status} ${await groupRes.text()}`);
@@ -123,25 +126,18 @@ export async function listGroupProjects(
     throw new Error(`resolve group ${group}: no numeric id in response`);
   }
 
-  const projects: EnrollableProject[] = [];
-  for (let page = 1; ; page++) {
-    const res = await fetchImpl(
-      `${api}/groups/${id}/projects` +
-        `?per_page=100&page=${page}&include_subgroups=true`,
-      { headers },
-    );
-    if (!res.ok) {
-      throw new Error(`list projects: ${res.status} ${await res.text()}`);
-    }
-    const batch = await res.json() as EnrollableProject[];
-    if (!batch.length) break;
-    projects.push(...batch);
-  }
-  return projects;
+  const { items } = await gitlabPages<EnrollableProject>({
+    ...call,
+    path: `/groups/${id}/projects?per_page=100&include_subgroups=true`,
+    pageSize: 100,
+    error: "list projects",
+  });
+  return items;
 }
 
 async function main() {
-  if (!TOKEN) {
+  const token = gitlabToken(process.env);
+  if (!token) {
     console.error("ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set");
     process.exit(1);
   }
@@ -176,7 +172,7 @@ async function main() {
     const gitlab = createGitLabClient({
       apiUrl: api,
       projectId: String(project.id),
-      token: TOKEN,
+      token,
     });
     await gitlab.ensureProjectWebhook({ url: hookUrl, token: webhookToken });
   });

@@ -191,6 +191,14 @@ in
       description = "Read other agents' Flue session history (Postgres).";
       source = rewriteTool ../../src/tools/opencode/session-transcripts.ts;
     };
+    "session-transcript-window" = {
+      description = "Read one session stream as a line-addressed window from a human turn.";
+      source = rewriteTool ../../src/tools/opencode/session-transcript-window.ts;
+    };
+    "session-transcript-output" = {
+      description = "Resolve a transcript window's out:<batch>.<index> reference.";
+      source = rewriteTool ../../src/tools/opencode/session-transcript-output.ts;
+    };
     "session-stop" = {
       description = "Stop a Rig agent session by deleting it (aborts the run and wipes it). Never re-dispatches.";
       source = rewriteTool ../../src/tools/opencode/session-stop.ts;
@@ -223,6 +231,10 @@ in
       description = "List pages under a memory wiki scope.";
       source = rewriteTool ../../src/tools/opencode/memory-list.ts;
     };
+    "memory-projects" = {
+      description = "List the project knowledge bases in the memory wiki.";
+      source = rewriteTool ../../src/tools/opencode/memory-projects.ts;
+    };
   };
 
   # `$HOME/.opencode/kit` holds the mirrored tool core, and `node_modules` the
@@ -251,6 +263,8 @@ in
   files.".opencode/kit/gitlab/labels.ts".source = ../../src/gitlab/labels.ts;
   files.".opencode/kit/gitlab/mr-history.ts".source = ../../src/gitlab/mr-history.ts;
   files.".opencode/kit/gitlab/status-machine.ts".source = ../../src/gitlab/status-machine.ts;
+  files.".opencode/kit/indexer/registry.ts".source = ../../src/indexer/registry.ts;
+  files.".opencode/kit/indexer/slug.ts".source = ../../src/indexer/slug.ts;
   files.".opencode/kit/memory/core.ts".source = ../../src/memory/core.ts;
   files.".opencode/kit/memory/gitlab-api.ts".source = ../../src/memory/gitlab-api.ts;
   files.".opencode/kit/memory/paths.ts".source = ../../src/memory/paths.ts;
@@ -270,6 +284,7 @@ in
   files.".opencode/kit/tools/core/description.ts".source = ../../src/tools/core/description.ts;
   files.".opencode/kit/tools/core/gitlab-actions.ts".source = ../../src/tools/core/gitlab-actions.ts;
   files.".opencode/kit/tools/core/session-transcripts.ts".source = ../../src/tools/core/session-transcripts.ts;
+  files.".opencode/kit/tools/core/transcript-window.ts".source = ../../src/tools/core/transcript-window.ts;
   files.".opencode/kit/tools/core/session-stop.ts".source = ../../src/tools/core/session-stop.ts;
   files.".opencode/kit/tools/core/set-status.ts".source = ../../src/tools/core/set-status.ts;
   files.".opencode/kit/tools/core/subscriptions.ts".source = ../../src/tools/core/subscriptions.ts;

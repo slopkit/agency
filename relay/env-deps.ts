@@ -3,9 +3,9 @@
  * from this module, the helpers those defaults and the handler share, and the
  * process-lifetime state they keep.
  *
- * What a default needs from outside — the environment, GitLab, the Rig
- * runtime — is read here, never through `relay/server.ts`. Not every export is
- * a `RelayDeps` field: `MISSING_RUNTIME` is the error for a runtime the
+ * What a default needs from outside — the environment, GitLab, the Rig runtime
+ * — is read here, never through `relay/server.ts`. Not every export is a
+ * `RelayDeps` field: `MISSING_RUNTIME` is the error for a runtime the
  * environment cannot address, `ciCapNotified` is process-lifetime state, and
  * `ciCapKey`, `gitlabForProject`, `resolveClient` and `makeTrigger` are helpers
  * (the last two also serve the handler, which is why they live beside the
@@ -15,9 +15,10 @@
  * change and a route change no longer share one diff.
  *
  * The handler keeps the wiring (which default fills which deps field) and the
- * decisions that need it: `dispatchDocumenterForDirectPush`, `wipeWork`, and
- * `handleAgentWebhook` stay in `relay/server.ts`. Nothing here may import that
- * module.
+ * decisions that need it: `ensureWebhookOnce`,
+ * `maybeSweepJanitorAfterRefactorMerge`, `wipeWork` and `handleAgentWebhook`
+ * stay in `relay/server.ts`, as does the webhook-check TTL that wiring owns.
+ * Nothing here may import that module.
  */
 import { RuntimeClient, type CreateSessionInput } from "@slopkit/runtime-client";
 import {
@@ -29,6 +30,7 @@ import { createGitLabClient } from "../src/gitlab/client.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
 import { KIT } from "../src/gitlab/labels.ts";
+import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
 import { recordSessionOnMr } from "../src/relay/session-index.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import { isResumableStatus } from "../src/runtime/session.ts";
@@ -72,7 +74,6 @@ export function resolveClient(
   };
 }
 
-/** POST a normalized work body to the runtime trigger endpoint. */
 export function makeTrigger(
   env: NodeJS.ProcessEnv,
 ): (input: TriggerInput) => Promise<TriggerResult> {
@@ -135,7 +136,7 @@ export async function defaultEnsureWebhook(
 /**
  * Read the operator's subscriptions for a project. An unreachable store is
  * logged and treated as "no subscriptions": a broken store must not turn a
- * webhook into a 500 (same failure policy as the push/documenter paths).
+ * webhook into a 500 (same failure policy as the push path).
  */
 export async function defaultReadSubscriptions(
   opts: { projectId: string },
@@ -164,6 +165,7 @@ export async function defaultReadSubscriptions(
 export async function defaultPromptOperator(
   opts: { session: string; prompt: string },
   env: NodeJS.ProcessEnv,
+  /** Whatever carries the handler's client seam; `RelayDeps` qualifies. */
   deps: { client?: RuntimeApi },
 ): Promise<boolean> {
   const client = resolveClient(env, deps);
@@ -257,44 +259,10 @@ export async function defaultSyncPushFromRef(
   }
 }
 
-export async function defaultFindMergedMrByCommit(
-  opts: { projectId: string; sha: string },
-  env: NodeJS.ProcessEnv,
-): Promise<{ id: number; iid: number; title: string } | null> {
-  const token = gitlabToken(env);
-  if (!token) return null;
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
-  const mr = await gitlab.findMergedMrByCommit(opts.sha);
-  if (!mr) return null;
-  return { id: mr.id, iid: mr.iid, title: mr.title };
-}
-
-export async function defaultPostCommitNote(
-  opts: { projectId: string; sha: string; body: string },
-  env: NodeJS.ProcessEnv,
-): Promise<void> {
-  const token = (env.KIT_TOKEN_DOCUMENTER || gitlabToken(env)).trim();
-  if (!token) {
-    console.error(
-      `relay: documenter failure note skipped project=${opts.projectId} sha=${opts.sha.slice(0, 8)} (no token)`,
-    );
-    return;
-  }
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
-  await gitlab.createCommitComment(opts.sha, opts.body);
-}
 /**
  * Post a relay failure note as the role that could not start, so the MR says
- * who stalled without a pod log. The documenter merge path keeps the same
- * function with its default role.
+ * who stalled without a pod log. The role defaults to the documenter, the
+ * one role whose wakes used to run without an MR to reply on.
  */
 export async function defaultPostRelayNote(
   opts: {
@@ -345,10 +313,40 @@ export async function defaultReadMr(opts: {
   projectId: string;
   mrIid: number;
   token: string;
-}): Promise<{ id: number; labels: string[]; state: string } | null> {
+}): Promise<{
+  id: number;
+  labels: string[];
+  state: string;
+  title?: string;
+  webUrl?: string;
+} | null> {
   const mr = await gitlabForProject(opts.projectId, opts.token)
     .getMergeRequest(opts.mrIid);
-  return { id: mr.id, labels: mr.labels, state: mr.state };
+  return {
+    id: mr.id,
+    labels: mr.labels,
+    state: mr.state,
+    ...(mr.title ? { title: mr.title } : {}),
+    ...(mr.web_url ? { webUrl: mr.web_url } : {}),
+  };
+}
+
+export async function defaultReadProjectPath(opts: {
+  projectId: string;
+  token: string;
+}): Promise<string | null> {
+  const project = await gitlabForProject(opts.projectId, opts.token)
+    .getProject();
+  return project.path_with_namespace ?? null;
+}
+
+export async function defaultReadMrLabelEvents(opts: {
+  projectId: string;
+  mrIid: number;
+  token: string;
+}): Promise<LaneLabelEvent[]> {
+  return await gitlabForProject(opts.projectId, opts.token)
+    .fetchMrLabelEvents(opts.mrIid);
 }
 
 export async function defaultWriteMrLabels(opts: {
@@ -457,5 +455,7 @@ export async function defaultPreflight(
     role: work.role,
     baseMessage: work.message,
     ...(work.requestedByOperator ? { requestedByOperator: true } : {}),
+    ...(work.pipelineResult ? { pipelineResult: true } : {}),
+    ...(work.redrive ? { redrive: work.redrive } : {}),
   });
 }

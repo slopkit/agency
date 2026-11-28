@@ -4,9 +4,8 @@ A reference for what the Agency agents are told, which skills they carry, and
 where the guidance has holes. It covers the runtime prompts (what an agent sees
 in a session), not the prompts used to develop Agency itself.
 
-There are ten roles. Nine run on Flue; the operator runs on OpenCode. Most of
-them get their guidance from five places; the three roles with a daily job add a
-sixth.
+There are eleven roles. Ten run on Flue; the operator runs on OpenCode. Most of
+them get their guidance from five places; a role with a daily job adds a sixth.
 
 ## 1. Where guidance comes from
 
@@ -15,8 +14,8 @@ sixth.
 | **Layer `AGENTS.md`** | Long-form job instructions merged into the session's agent file. Four exist: `layers/agency`, `layers/devenv`, `layers/operator-kit`, `layers/persona-documenter`. | `rig` materialize (`files."AGENTS.md"`, mergeable) |
 | **Role module** (`src/agents/<role>.ts`) | One role blurb, the shared rules, the persisted session block, and the memory digest. | `agentInstructions()` in `src/agents/shared.ts` |
 | **Skills** | Short, triggerable procedures. Repo-local skills live in `src/skills/` and are mounted with `useSkill`; layer skills are pinned and mounted with `useLayerSkill`. | Role modules and layer definitions |
-| **Relay wake prompt** | The one-off text for the event that woke the session: a human note, a label flip, a split, a merge, a green pipeline, a mention, a subscription. | `relay/server.ts`, `relay/dispatch.ts`, `src/relay/*-message.ts` |
-| **Daily dispatch prompt** | The wake for a scheduled or manual daily job: the run's framing (project, date, pipeline) plus the role's job text. | `src/cli/guardian-daily.ts`, `src/cli/janitor-survey.ts`, `src/cli/steward-daily.ts` |
+| **Relay wake prompt** | The one-off text for the event that woke the session: a human note, a label flip, a split, a merge, a green pipeline, a mention, a subscription. | `relay/prompts.ts`, `relay/server.ts`, `src/relay/*-message.ts` |
+| **Daily dispatch prompt** | The wake for a scheduled or manual daily job: the run's framing (project, date, pipeline) plus the role's job text. | `src/cli/guardian-daily.ts`, `src/cli/indexer-daily.ts`, `src/cli/janitor-survey.ts`, `src/cli/steward-daily.ts` |
 | **Project files** | The child project's own `AGENTS.md`, `SECURITY.md`, `docs/`, `CODING_STANDARDS.md`, `.slopkit/` plans and specs. | The checkout; the skills tell the agent to read them |
 
 The repository's own root `AGENTS.md` is for agents editing Agency. It is not
@@ -24,14 +23,14 @@ mounted into a role session.
 
 ### A daily role's job text has one home
 
-The guardian, janitor, and steward are the three roles with a daily job, and
-each job is written once in `src/runtime/daily-briefings.ts`. Two consumers
-read it:
+The guardian's, janitor's, steward's, and indexer's daily jobs are written once
+in `src/runtime/daily-briefings.ts`. Two consumers read it:
 
-- the role module (`src/agents/guardian.ts`, `janitor.ts`, `steward.ts`) joins
-  it to the persona sentence for the session's system brief;
+- the role module (`src/agents/guardian.ts`, `janitor.ts`, `steward.ts`,
+  `indexer.ts`) joins it to the persona sentence for the session's system brief;
 - the daily dispatcher (`src/cli/guardian-daily.ts`, `janitor-survey.ts`,
-  `steward-daily.ts`) joins it to the run's framing for the wake.
+  `steward-daily.ts`, `indexer-daily.ts`) joins it to the run's framing for the
+  wake.
 
 Neither restates the job. Before the briefing existed, the guardian's wake said
 nothing about the ranking order for a day's violations, the `write-tech-spec`
@@ -48,9 +47,9 @@ environment, or network, and is reached by relative path from both sides, so the
 dispatcher never loads the Flue agent runtime.
 
 Non-daily modes keep their own text: the guardian's merge brief, the janitor's
-mention and `kit::refactor` lane briefs, and the steward's mention brief. A
-mention session must not be told to gather a seven-day window or finish with a
-daily wiki entry.
+mention and `kit::refactor` lane briefs, the steward's mention brief, and the
+indexer's mention brief. A mention session must not be told to gather a
+seven-day window or finish with a daily wiki entry.
 
 ### The prompt an MR agent actually receives
 
@@ -62,8 +61,8 @@ daily wiki entry.
 5. **Memory digest** — the latest relevance-filtered wiki pages for the role.
 6. **Wake prompt** — the event text, appended as the turn.
 
-The operator and steward are conversation-scoped, so later turns keep their
-original create-time context and the relay prepends the MR facts to each
+The operator, steward, and indexer are conversation-scoped, so later turns keep
+their original create-time context and the relay prepends the MR facts to each
 mention prompt instead.
 
 ## 2. The universal rules
@@ -102,8 +101,10 @@ intent:
   `kit::spec` + `kit::protector`, janitor only `kit::refactor`.
 - Docs MRs may merge from `status::approved` when there is no `kit::preview`;
   with a preview they take the usual deploy-approval path.
-- An open `human::question` refuses the merge. A red pipeline is a fix job.
-  Conflicts are resolved by merging the target branch into the MR.
+- An open `human::question` refuses the merge. A red pipeline is a fix job for
+  the role that owns green on the kind (developer, or the janitor/guardian on
+  its own lane), in any waiting state but `draft` and `blocked`. Conflicts are
+  resolved by merging the target branch into the MR.
 
 **Questions and communication**
 
@@ -228,25 +229,25 @@ Verifies behaviour and sends the deploy signal.
 
 ### Documenter — Barbara
 
-Follows up after a merge or a direct default-branch push.
+Works inside the merge request, after the tester and before the final review.
 
-- **Skills:** `write-tech-core`, `-blog-post`, `-getting-started`, `-how-to`,
-  `-reference`, `-readme`, `-pr-comment`, `-pr-description-docs`,
-  `-commit-message`, `-changelog`, `-landing`; plus the `persona-documenter`
-  layer prompt.
-- **Prompt emphasis:** inventory docs, write or skip, always leave one source
-  note; one docs MR per repo per source merge; wiki pushes include a diff and a
-  revert line; never merge the feature MR; never touch agent instruction files.
-  Maintain the repository's existing changelog under `write-tech-changelog`:
-  use the file the repo already has and match its style; never rewrite it to
-  our template or start a second changelog. If none exists, create root
-  `CHANGELOG.md`. Every user-visible merged change gets an entry where the file
-  puts unreleased work, never with an invented version or date; internal-only
-  changes, tests, CI, formatting, and `.slopkit/` plans do not. A breaking
-  change gets a migration note in the file's style. The changelog ships in the
-  same docs MR.
-- **Tools:** announce, comment, set status, open draft, update description,
-  push branch, merge, ask human, memory.
+- **Skills:** `write-tech-core`, `-how-to`, `-reference`, `-readme`,
+  `-changelog`, `-commit-message`, plus `review-documentation` (the shared
+  criteria it writes against and the reviewer judges by) and the
+  `persona-documenter` layer prompt.
+- **Prompt emphasis:** set `documenting`, document on the MR's own branch or
+  skip, set `documented`. Skip is the default, and only two things earn a
+  write: a page that is now false, or a user-visible change that needs a
+  changelog line. Nothing derivable from the code — no export or flag tables,
+  no precedence chains, no call graphs, no counts. Architecture is the one page
+  allowed to describe structure, and it must stay true. The docs may not exceed
+  `max(5, added + removed lines)` of the code change, and above 200 lines the
+  run asks a human. Commits carry `Documented-by: kit-documenter`; the note is
+  at most 400 characters. Never merges the feature MR; never edits agent
+  instruction files, `.slopkit/`, or a spec under `docs/superpowers/`.
+- **Tools:** announce, comment, set status, open draft (the sweep's `kit::docs`
+  MR), update description, push branch, merge (`kit::docs` only), ask human,
+  memory (lessons only).
 
 ### Steward — Alfred
 
@@ -276,7 +277,12 @@ Daily protector maintenance.
 - **Prompt emphasis:** make the protector layout current first; otherwise rank
   `.protector/expect.nix` findings, open one `kit::spec` MR for the top 1–5,
   merge it; at `deploy-approved`, verify the expect entry was removed and merge
-  only then. Refactors only; never silence a violation.
+  only then. A red pipeline on a `kit::protector` MR wakes the guardian in any
+  waiting state: it reads the failing job and the `protector check` result and
+  says whether it is a flake or a violation the fix still has. Its one status
+  edge is `deploy-approved` → `changes-requested`, so outside that state it
+  comments, and because its lane has no branch write it asks a human when the
+  fix needs one. Refactors only; never silence a violation.
 - **Tools:** announce, comment, set status, open draft, update description,
   merge, ask human, memory.
 
@@ -292,22 +298,50 @@ Quality pass in two lanes: direct refactors and planned structural work.
   `devenv` layer ships `nix` as well as the CLI, so the dev shell works even
   when the runtime injects no nix, and its sandbox reaches the npm, crates.io,
   Go, and PyPI registries so a dependency adoption can actually install.
-- **Prompt emphasis:** survey (manual or daily) enters the project's own dev
-  shell first, reads its rules and checks, ranks the smells, and opens at most
-  one direct `kit::refactor` MR and at most one planned `kit::spec` MR it does
-  not implement. The direct MR is either a tidy batch (three moves or ~300
-  lines) or one larger move on a seam that already exists: an API layer
-  extracted into its own module/package/crate, one maintained dependency
-  adopted in place of hand-written code (lockfile included, old code deleted),
-  or a structural change whose only behavior deltas are declared in the MR.
+- **Prompt emphasis:** survey (manual, the daily cron, or the sweep a merged
+  `kit::refactor` starts) enters the project's own dev shell first, reads its
+  rules and checks, ranks the smells, and opens at most one direct
+  `kit::refactor` MR and at most one planned `kit::spec` MR it does not
+  implement. The project carries at most one open `kit::refactor` MR and at
+  most one planned `kit::spec` MR, and `mr_open_draft` refuses a second. While
+  a lane is occupied no survey opens anything there, so a refactor merge that
+  finds the lane full starts no sweep and the daily cron is the fallback —
+  refused in turn if the lane is still full. The direct MR is either a tidy
+  batch (three moves or ~300 lines) or one larger move on a seam that already
+  exists: an API layer extracted into its own module/package/crate, one
+  maintained dependency adopted in place of hand-written code (lockfile
+  included, old code deleted), or a structural change whose only behavior
+  deltas are declared in the MR.
   Contracts stay out: no public API, CLI flag, config key, persisted field, or
   user-visible result, no undeclared delta, no bug fix. A mention improves that
   MR and opens no status edges. The state lane owns a `kit::refactor` MR: ready
   → in-progress → ready-for-review, fix at changes-requested, merge at
   `deploy-approved` with a green pipeline once the diff is structure plus its
-  declared deltas. Never merge a non-refactor MR.
+  declared deltas. A red pipeline in any waiting state is a fix job: push the
+  fix and wait, and only at `deploy-approved` does a red pipeline move the MR to
+  `changes-requested`. Never merge a non-refactor MR.
 - **Tools:** announce, comment, set status, open draft, update description,
   push branch, merge, ask human, memory.
+
+### Indexer — Ada
+
+Daily knowledge-base maintenance, one project at a time.
+
+- **Skills:** `indexer`; layer `write-tech-spec` for the decision entries.
+- **Prompt emphasis:** read the project's page and the code map the map job
+  wrote, then mine what changed since the last run in order — MR description
+  blocks, human comments, human turns in session transcripts, commits. Record
+  the decisions with the options that were rejected, and keep only what a check
+  from the fixed catalog can prove (`path-exists`, `path-gone`, `grep`,
+  `script <name>`, `pipeline-green`). An entry whose check fails moves out of
+  the active page into one line of `history.md`; a superseded decision is
+  replaced, never deleted. Never write `notes.md`, the code map, or `meta.md`,
+  and never restate module structure in prose. A day with nothing changed and
+  nothing stale is one line, then stop. A mention is a correction to one page:
+  check the claim against the code, fix the page or defend it, and answer with
+  `glab mr note`.
+- **Tools:** session transcripts, memory. No comment, status, or merge, because
+  its output is a wiki page rather than a merge request.
 
 ### Operator — Mycroft
 
@@ -356,6 +390,7 @@ Conversation-scoped orchestrator across projects.
 | `guardian` | Guardian | Protector layout, expect backlog, spec, merge verification |
 | `janitor` | Janitor | The survey / mention / state-lane procedure, the three change classes, and the direct-MR shapes |
 | `refactoring` | Janitor | Structure vs declared deltas vs contract, the smell sweep, abstraction and extraction rules, dependency criteria |
+| `indexer` | Indexer | The knowledge pass: the source order, the decision entry with rejected options, the fixed check catalog, retirement into `history.md`, and the mention reply |
 | `unslop` | Every Flue role | Remove AI tells from human-facing prose |
 | `brainstorming` | **Nobody** | A hard approval gate before creative work — currently unmounted |
 
@@ -364,17 +399,18 @@ Conversation-scoped orchestrator across projects.
 | Skill | Mounted on | Covers |
 | --- | --- | --- |
 | `write-tech-core` | Documenter | Shared evidence, audience, structure, style, verification rules |
+| `review-documentation` | Documenter, Reviewer | What earns a page, what the code already says, and how to judge a docs diff |
 | `write-tech-spec` | Scaffolder, Guardian, Janitor, Steward | Problem, outcome, user stories, decisions, out of scope |
 | `write-tech-epic-plan` | Scaffolder, Planner | Epic outcome, task boundaries, dependencies, acceptance, proof |
 | `write-tech-task-plan` | Scaffolder, Planner | Task problem, behaviour, risks, acceptance, proof |
 | `write-tech-pr-description` | Scaffolder, Planner, Developer, Guardian, Janitor, Steward | The change, its reason, review boundaries, verified evidence |
-| `write-tech-pr-description-docs` | Documenter | What was documented and what was deliberately not |
+| `write-tech-pr-description-docs` | (unmounted) | A docs-MR description; the documenter writes no MR descriptions now |
 | `write-tech-readme` | Documenter | Understand, try, use, navigate |
-| `write-tech-getting-started` | Documenter | One verified path to first success |
+| `write-tech-getting-started` | (unmounted) | One verified path to first success |
 | `write-tech-how-to` | Documenter | One goal-oriented task |
 | `write-tech-reference` | Documenter | Commands, APIs, flags, schemas |
-| `write-tech-landing` | Documenter | Public product landing page |
-| `write-tech-blog-post` | Documenter | A focused claim and verified examples |
+| `write-tech-landing` | (unmounted) | Public product landing page |
+| `write-tech-blog-post` | (unmounted) | A focused claim and verified examples |
 | `write-tech-pr-comment` | Documenter, Reviewer | Evidenced, actionable review comments |
 | `write-tech-commit-message` | Documenter, Developer, Reviewer | One coherent change, reason, verified consequences |
 | `write-tech-changelog` | Documenter | Existing changelog first, matching its style; new root `CHANGELOG.md` only when none exists |
@@ -392,6 +428,7 @@ Conversation-scoped orchestrator across projects.
 | `brave-search` | `layers/brave-search` | Steward, Operator |
 | `protector` | `layers/protector` | Guardian, Operator |
 | `writing` layer | `layers/writing` | Scaffolder, Planner, Developer, Guardian, Janitor, Steward, Operator |
+| `quickpage` | `layers/quickpage` (skill from `slopkit/skills`) | Every role, Operator included |
 | `review-writing` layer | `layers/review-writing` | Developer, Reviewer, Janitor |
 | `operator-skills` layer | `layers/operator-skills` | Operator (every Agency-owned skill plus the write-tech docs set) |
 | `unslop` layer | kit layer | Operator |
@@ -413,13 +450,15 @@ These are the texts the relay hands a role as the turn that woke it.
 | `kit::*` or `status::*` label change | "MR !N kit/status labels updated" | Role resolved from labels |
 | `kit::spec` merge | 9-step split: size, epics only (or one tiny task), write plans, open drafts, comment | Scaffolder (`split`) |
 | `kit::epic` merge | 7-step split: task plans under the epic only (`write-tech-task-plan`), dependency order, open drafts, comment | Scaffolder (`epic-split`) |
-| Feature merge or direct push | "Fetch origin and check out the branch; follow persona-documenter; one source note; do not merge the feature MR" | Documenter |
-| Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, ask a human" | Developer |
-| Third consecutive failure | "Do not attempt another fix; call `mr_ask_human` and name what keeps failing" | Developer |
+| `status::testing-done` | "Document this change on this branch or skip; commit with a `Documented-by` trailer; set `documented`; do not merge this MR" | Documenter |
+| `status::documented` | "Invoke `review-documentation`; judge the documentation, then set `deploy-approved` or `changes-requested`" | Reviewer |
+| Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, ask a human" | The kind's green owner: developer, janitor on a `kit::refactor`, guardian on a `kit::protector` (guardian: triage only, no push, ask a human when the fix needs a branch write) |
+| Third consecutive failure | "Do not attempt another fix; call `mr_ask_human` and name what keeps failing" | The same owner that got the first two |
 | Green pipeline + deploy-approved | "Call `mr_merge` now; if it refuses, say why and stop" | Developer (Documenter for docs) |
 | Human answered an open question | "human::question cleared — read their reply and continue" | Role resolved from the labels |
 | Steward mention | "Ignore daily mode; act on this MR; reply with `glab mr note -R`" | Steward |
 | Janitor mention | MR context, the note, and "improve this MR; push small fixes, do not change its status or merge it" | Janitor |
+| Indexer mention | "Indexer mention: a human corrected this project's knowledge base", the MR context, and "fix the page or defend it; do not change this MR's status or merge it; reply with `glab mr note`" | Indexer |
 | Operator mention | MR context, note, and the warning that the checkout is not this MR | Operator |
 | Operator start | "Start or continue the operator conversation; one chat-stack checkout; clone projects on demand" | Operator |
 | Subscription hit | Project, object, status, URL, ref, and "decide whether to act; you may ignore it" | Operator |
@@ -438,8 +477,8 @@ rule, and `src/relay/wake-markers.ts` the implementation.
 
 ### Daily dispatch prompts
 
-The three daily jobs are CI jobs that dispatch their session from a CLI, not
-through the relay. Each prompt is the run's framing followed by that role's
+The daily jobs are CI jobs that dispatch their session from a CLI, not
+through the relay. These prompts are the run's framing followed by that role's
 briefing from `src/runtime/daily-briefings.ts`, so the wake repeats the job
 text the session already has instead of paraphrasing it.
 
@@ -448,6 +487,7 @@ text the session already has instead of paraphrasing it.
 | `kit:guardian-review` (daily cron) | "Daily guardian review for `<project>` on `<date>`." | Guardian |
 | `kit:janitor-review` (daily cron) and `kit:janitor-survey` (manual job) | "Code-quality survey for `<project>` on `<date>`." | Janitor |
 | `steward-review` (daily maintenance pipeline) | "Daily steward review for `<date>`", the pipeline sentence when the job knows it ("read that run's stalled-merges and cleanup jobs first"), then the briefing | Steward |
+| `kit:indexer-review` (daily cron) | "Knowledge-base run for `<project>` on `<date>`", then the briefing | Indexer |
 
 The janitor's briefing carries the optional focus of a manual run, because the
 focus is part of the job rather than of the framing. The relay's post-merge
@@ -455,28 +495,34 @@ sweep uses the same dispatcher and appends one note naming the merged MR and the
 `git fetch origin` / checkout step, so a session that started on this morning's
 clone surveys the merged tree.
 
+`kit:documenter-sweep` (daily) and `kit:documenter-sweep-now` (manual job) are
+the one daily lane that runs on that dispatcher without a briefing: their turn
+is built in `src/cli/documenter-sweep.ts` and names the changes the sweep found,
+because that list is the run's whole input and a day with nothing missing
+dispatches nothing.
+
 ## 6. Coverage matrix
 
-| Discipline | Scaf | Plan | Dev | Rev | Test | Doc | Stew | Guard | Jan | Ops |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Discovery / interview | ✓ | | | | | | | | | |
-| Spec writing | ✓ | | | | | | ✓ | ✓ | ✓ | ✓ |
-| Plan writing | ✓ | ✓ | | | | | | | ✓ | ✓ |
-| Test-first implementation | | | ✓ | | | | | | ✓ | |
-| Debugging loop | | | ✓ | | ✓ | | | | | |
-| Code quality bar | | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
-| Code review | | | ✓ | ✓ | | | | | ✓ | ✓ |
-| Security hardening | | ✓ | ✓ | ✓ | | | | | ✓ | ✓ |
-| Browser / preview testing | | | ✓ | ✓ | ✓ | | | | | ✓ |
-| UI design critique | | | ✓ | ✓ | ✓ | | | | | ✓ |
-| Documentation | | | | | | ✓ | | | | ✓ |
-| Changelog | | | | | | ✓ | | | | ✓ |
-| Research (primary sources) | | | | | | | ✓ | | | ✓ |
-| Agent audit | | | | | | | ✓ | | | |
-| Protector / refactor | | | | | | | | ✓ | ✓ | ✓ |
-| Repo orchestration | | | | | | | | | | ✓ |
-| Prose style (`unslop`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Memory wiki | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Discipline | Scaf | Plan | Dev | Rev | Test | Doc | Stew | Guard | Jan | Idx | Ops |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Discovery / interview | ✓ | | | | | | | | | | |
+| Spec writing | ✓ | | | | | | ✓ | ✓ | ✓ | | ✓ |
+| Plan writing | ✓ | ✓ | | | | | | | ✓ | | ✓ |
+| Test-first implementation | | | ✓ | | | | | | ✓ | | |
+| Debugging loop | | | ✓ | | ✓ | | | | | | |
+| Code quality bar | | ✓ | ✓ | ✓ | | | | | ✓ | | ✓ |
+| Code review | | | ✓ | ✓ | | | | | ✓ | | ✓ |
+| Security hardening | | ✓ | ✓ | ✓ | | | | | ✓ | | ✓ |
+| Browser / preview testing | | | ✓ | ✓ | ✓ | | | | | | ✓ |
+| UI design critique | | | ✓ | ✓ | ✓ | | | | | | ✓ |
+| Documentation | | | | | | ✓ | | | | ✓ | ✓ |
+| Changelog | | | | | | ✓ | | | | | ✓ |
+| Research (primary sources) | | | | | | | ✓ | | | | ✓ |
+| Agent audit | | | | | | | ✓ | | | | |
+| Protector / refactor | | | | | | | | ✓ | ✓ | | ✓ |
+| Repo orchestration | | | | | | | | | | | ✓ |
+| Prose style (`unslop`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Memory wiki | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 ## 7. What is missing
 
@@ -502,7 +548,11 @@ intended state until it lands.
   The tester runs `critique`/`audit` against the preview and is the design gate.
 - **The documenter owns the changelog.** `write-tech-changelog` is mounted and
   the persona prompt defines the existing-changelog contract and the new
-  root `CHANGELOG.md` fallback.
+  root `CHANGELOG.md` fallback. Its size is bounded by the change, not by the
+  size of the file.
+- **Documentation has one criterion.** `review-documentation` says what earns a
+  page; the documenter writes against it and the reviewer judges by it, so the
+  two cannot drift into different standards.
 - **Writing contracts sit on the roles that write.** `write-tech-commit-message`
   is on the developer and reviewer; `write-tech-pr-comment` is on the reviewer.
   Both stay on the documenter.
@@ -559,6 +609,10 @@ intended state until it lands.
 5. **The changelog contract is merged.** `write-tech-changelog` is on
    `slopkit/skills` main, and the Agency pin points at a commit that is an
    ancestor of that main.
+6. **The indexer's map line is never set.** The daily dispatcher reads
+   `KIT_INDEXER_MAP_LINE` and no job sets it, so the wake carries the framing
+   and the briefing only; what the map did reaches the session through
+   `meta.md`.
 
 ### Gaps in coverage
 
@@ -572,8 +626,8 @@ intended state until it lands.
    `CHANGELOG.md`, but nothing bumps a version, tags a release, or turns
    `Unreleased` into release notes. The project publishes a package and a
    public site.
-4. **CI triage has no skill.** The relay wakes the developer on a red pipeline
-   and says "fix it", but there is no procedure for reading the failed job,
+4. **CI triage has no skill.** The relay wakes the pipeline's green owner on a
+   red pipeline and says "fix it", but there is no procedure for reading the failed job,
    separating flake from regression, or deciding when a failure is not theirs.
 5. **The developer has no comment contract for blockers.** The round budget and
    `blocked` state are in the shared prompt, but the shape of a good blocker or

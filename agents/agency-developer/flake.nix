@@ -12,7 +12,9 @@
       role = "developer";
       description = "Agency developer: implement on the plan MR.";
       extraLayerModules = {
-        inherit (kit.layers) chromium agent-browser;
+        quickpage = import ../../layers/quickpage/default.nix;
+        agent-browser = kit.layers.agent-browser;
+        chromium = import ../../layers/chromium/default.nix;
         writing = import ../../layers/writing/default.nix;
         review-writing = import ../../layers/review-writing/default.nix;
         devenv = import ../../layers/devenv/default.nix;

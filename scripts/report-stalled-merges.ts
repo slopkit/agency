@@ -21,9 +21,13 @@
  * finds nothing. A job that goes red every night is a job people mute; an issue
  * in the inbox is not.
  *
- * It never touches merge requests: no merge, no MR comment, no relabel. The
- * only writes are the issue it owns. The job exits non-zero only when the
- * report itself could not run, which is a broken check rather than a finding.
+ * It never touches merge requests: no merge, no MR comment, no relabel. Its
+ * writes are the issue it owns and, when the relay's URL and token are
+ * configured, one request per lane finding to the relay's re-drive route. A
+ * lane that has already been driven once for the same waiting period is not
+ * driven again: the ledger names the merge request for a person instead. The job
+ * exits non-zero only when the report itself could not run, which is a broken
+ * check rather than a finding.
  *
  * `--min-age-hours 0` reports every stall including one approved a minute ago.
  * `--no-issue` prints only, for a local run that should not speak in GitLab.
@@ -36,7 +40,7 @@
  * read is still an approved MR nobody merged.
  */
 import { errorMessage } from "../src/errors.ts";
-import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import {
   GitLabClient,
   type GitLabMr,
@@ -63,6 +67,17 @@ import {
   type LaneLabelEvent,
 } from "../src/integration/unstarted-lanes.ts";
 import { isStatusLabel } from "../src/gitlab/labels.ts";
+import {
+  nextAttempts,
+  planRedrive,
+  readAttempts,
+  redriveCounts,
+  redriveEndpoint,
+  redriveSummaryLine,
+  reportRedrivePlan,
+  requestRedrive,
+  type RedriveResult,
+} from "../src/integration/stall-redrive.ts";
 
 export type RunOptions = {
   args: string[];
@@ -358,7 +373,7 @@ export async function main({
   // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
   // `GITLAB_HOST`, which is only the fallback.
   const api = gitlabApiUrl(env, "pipeline");
-  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const token = gitlabToken(env);
   const minAgeHours = Number(flag(args, "min-age-hours") ?? 24);
   const laneMinAgeHours = Number(
     flag(args, "lane-min-age-hours") ?? LANE_MIN_AGE_HOURS,
@@ -444,7 +459,77 @@ export async function main({
   const stalled = stalledApprovedMerges(approved, now, minAgeHours);
   reportStalledMerges(stalled, (line) => log(line));
   reportUnstartedLanes(laneReport.findings, (line) => log(line));
-  if (!fileIssue) return 0;
+  if (!fileIssue) {
+    // Print-only means "do not speak in GitLab", and a wake is the loudest way
+    // this job can speak.
+    log("redrive: not run (--no-issue)");
+    return 0;
+  }
+
+  // --- the nightly re-drive -------------------------------------------------
+  // One read of the tracker, at the start, and one decision from it: the same
+  // description this run read is the one it rewrites below, so the ledger cannot
+  // disagree with the plan that produced it.
+  const tonight = now.toISOString().slice(0, 10);
+  const previous = readAttempts(openIssues[0]?.description);
+  const plan = planRedrive({
+    findings: laneReport.findings,
+    attempts: previous,
+    tonight,
+  });
+  reportRedrivePlan(plan, (line) => log(line));
+  const endpoint = redriveEndpoint(env.KIT_WEBHOOK_URL);
+  const relayToken = (env.KIT_WEBHOOK_TOKEN || "").trim();
+  // The numeric id, never `--project`: the relay names the session
+  // `agency-<projectId>-<iid>-<role>`, so a path here would wake a session no run
+  // ever had. A pipeline always has `CI_PROJECT_ID`; a hand run without it says
+  // it cannot act instead of guessing.
+  const relayProject = (env.CI_PROJECT_ID || "").trim();
+  const cannotAct = endpoint === null
+    ? "relay URL unset or carries no hook path (KIT_WEBHOOK_URL)"
+    : !relayToken
+    ? "KIT_WEBHOOK_TOKEN unset"
+    : !/^\d+$/.test(relayProject)
+    ? "CI_PROJECT_ID unset or not the numeric project id"
+    : "";
+  const results: RedriveResult[] = [];
+  // Only a night that had something to drive can say it could not: on a night
+  // whose findings all wait on a person there is nothing an unconfigured relay
+  // is stopping.
+  const missedWork = cannotAct !== "" && plan.sends.length > 0;
+  if (cannotAct !== "") {
+    // A report that silently stopped acting would look exactly like a quiet
+    // night, so this is said in the trace and filed in the ledger.
+    if (missedWork) log(`redrive: cannot act (${cannotAct})`);
+  } else if (endpoint !== null) {
+    for (const key of plan.sends) {
+      const answer = await requestRedrive({
+        endpoint,
+        token: relayToken,
+        projectId: relayProject,
+        key,
+        ...(fetchImpl ? { fetchImpl } : {}),
+      });
+      const reason = answer.outcome === "sent" ? "" : answer.reason;
+      log(
+        `redrive !${key.iid} ${key.statusLabel} ${key.role} ${answer.outcome}` +
+          `${reason ? `: ${reason}` : ""}`,
+      );
+      results.push({
+        ...key,
+        outcome: answer.outcome,
+        ...(reason ? { reason } : {}),
+      });
+    }
+  }
+  const attempts = nextAttempts({
+    previous,
+    findings: laneReport.findings,
+    plan,
+    results,
+    tonight,
+  });
+  log(redriveSummaryLine(redriveCounts(plan, results)));
 
   await ensureStallLabel(client, log);
   // Mentioned once, when the issue is created. A reader who joins later is not
@@ -465,6 +550,8 @@ export async function main({
     mergedWithStatus: mergedEscaped,
     lanes: laneReport.findings,
     laneUnjudged: laneReport.unjudged.length,
+    attempts,
+    ...(missedWork ? { redriveCannotAct: cannotAct } : {}),
   }, stalled);
   log(
     `issue: ${result.action}${result.issueIid ? ` #${result.issueIid}` : ""}` +

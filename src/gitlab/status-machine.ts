@@ -7,7 +7,12 @@ import {
 export type StatusSideEffect =
   | "ensure_draft"
   | "undraft"
-  | "note_changes_requested";
+  | "note_changes_requested"
+  /**
+   * Add the permanent `kit::documented` marker. It survives the merge strip, so
+   * a merged MR still says whether the documentation step ran.
+   */
+  | "mark_documented";
 
 export type StatusTransition = {
   from: MrStatus;
@@ -24,11 +29,13 @@ export type StatusTransition = {
  * for exactly these). They used to be two lists, so `approved` and
  * `deploy-approved` were gated but never counted — a gate that could not spend
  * its budget.
+ *
+ * The list holds verdicts, not flow steps. `testing-done`, `documenting`, and
+ * `documented` arrive once per pass by a machine that is following the flow, so
+ * counting them would spend the budget on the walk instead of on the work.
  */
 export const ROUND_STATUSES: readonly MrStatus[] = [
-  STATUS.readyForReview,
   STATUS.changesRequested,
-  STATUS.testing,
   STATUS.approved,
   STATUS.deployApproved,
 ];
@@ -82,6 +89,48 @@ const baseTransitions: StatusTransition[] = [
     from: STATUS.approved,
     to: STATUS.testing,
     roles: ["tester"],
+    sideEffects: [],
+  },
+  {
+    // The code path ends the tester's part. Documentation starts from here, so
+    // the documenter never reads an MR the tester has not signed off.
+    from: STATUS.testing,
+    to: STATUS.testingDone,
+    roles: ["tester"],
+    sideEffects: [],
+  },
+  {
+    // A `kit::docs` MR never reaches this edge: it is already documentation.
+    // `setStatus` refuses it there, so the exemption lives in one place.
+    from: STATUS.testingDone,
+    to: STATUS.documenting,
+    roles: ["documenter"],
+    sideEffects: [],
+  },
+  {
+    from: STATUS.documenting,
+    to: STATUS.documented,
+    roles: ["documenter"],
+    sideEffects: ["mark_documented"],
+  },
+  {
+    // The docs pass. The reviewer already saw the code at ready-for-review, so
+    // this is the same session re-reading the diff with documentation in it.
+    from: STATUS.documented,
+    to: STATUS.deployApproved,
+    roles: ["reviewer"],
+    sideEffects: [],
+  },
+  {
+    from: STATUS.documented,
+    to: STATUS.changesRequested,
+    roles: ["reviewer"],
+    sideEffects: ["note_changes_requested"],
+  },
+  {
+    from: STATUS.changesRequested,
+    to: STATUS.documenting,
+    roles: ["documenter"],
     sideEffects: [],
   },
   {

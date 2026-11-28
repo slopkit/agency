@@ -12,7 +12,9 @@
       role = "tester";
       description = "Agency tester: preview verify, request fixes, or deploy-approve.";
       extraLayerModules = {
-        inherit (kit.layers) chromium agent-browser;
+        quickpage = import ../../layers/quickpage/default.nix;
+        agent-browser = kit.layers.agent-browser;
+        chromium = import ../../layers/chromium/default.nix;
         devenv = import ../../layers/devenv/default.nix;
         osmani-browser = (import ../../layers/fetched-skills/default.nix).osmani-browser;
         impeccable = (import ../../layers/fetched-skills/default.nix).impeccable;

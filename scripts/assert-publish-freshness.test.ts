@@ -160,6 +160,63 @@ describe("checkPublishFreshness", () => {
     expect(errors[1]).toBe("ERROR: ABSENT operator@latest the registry has no such tag");
   });
 
+  it("probes a named layer under layers/, and a layer run has no roles", async () => {
+    const fetched: string[] = [];
+    const fetchImpl = async (input: string | URL | Request) => {
+      fetched.push(String(input));
+      return head(200, "Wed, 11 Nov 2026 16:20:00 GMT");
+    };
+    const out = await checkPublishFreshness({
+      host: "repo.slopkit.dev",
+      roles: [],
+      layers: ["chromium"],
+      tags: ["latest"],
+      started: START,
+      fetchImpl,
+      log: () => {},
+      logError: () => {},
+    });
+    expect(fetched).toEqual([
+      "https://repo.slopkit.dev/layers/chromium@latest",
+    ]);
+    expect(out.failures).toHaveLength(0);
+
+    const parsed = parseArgs([
+      "--started",
+      "2026-11-11T16:00:00Z",
+      "--layer",
+      "chromium",
+    ]);
+    if ("error" in parsed) throw new Error(parsed.error);
+    expect(parsed.roles).toEqual([]);
+    expect(parsed.layers).toEqual(["chromium"]);
+  });
+
+  it("accepts an older layer tag only when the publish reported it unchanged", async () => {
+    const fetchImpl = async () =>
+      head(200, "Sun, 08 Nov 2026 07:49:54 GMT");
+    const base = {
+      host: "repo.slopkit.dev",
+      roles: [] as string[],
+      layers: ["chromium"],
+      tags: ["latest"],
+      started: START,
+      fetchImpl,
+      log: () => {},
+      logError: () => {},
+    };
+    const unchanged = await checkPublishFreshness({
+      ...base,
+      unchanged: ["chromium"],
+    });
+    expect(unchanged.failures).toHaveLength(0);
+    expect(unchanged.readings[0]!.verdict).toBe("unchanged");
+    // Without the CLI's own line, the same tag is the silent skip this check
+    // exists to catch.
+    const silent = await checkPublishFreshness(base);
+    expect(silent.failures.map((f) => f.verdict)).toEqual(["stale"]);
+  });
+
   it("counts an already-published commit tag as satisfied", async () => {
     const errors: string[] = [];
     const fetchImpl = async (input: string | URL | Request) =>

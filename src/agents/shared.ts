@@ -14,6 +14,7 @@ import * as v from "valibot";
 import { getProjectModel } from "../config/model.ts";
 import { errorMessage } from "../errors.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
+import { projectKnowledgeBlock } from "../indexer/prompt.ts";
 import { peekMemoryDigest } from "../memory/peek.ts";
 import { recordRunTimeline, timelineEnv } from "../memory/run-timeline.ts";
 import {
@@ -78,6 +79,30 @@ export type StewardInitialData = v.InferOutput<
   typeof stewardInitialDataSchema
 >;
 
+/**
+ * The indexer's creation seed. It runs per project on a daily cron, and a
+ * mention points it at one MR whose page it should correct.
+ */
+export const indexerInitialDataSchema = v.object({
+  projectId: v.string(),
+  projectPath: v.optional(v.string()),
+  role: v.string(),
+  date: v.string(),
+  mode: v.picklist(["daily", "mention"]),
+  mentionProjectId: v.optional(v.string()),
+  mentionProjectPath: v.optional(v.string()),
+  mrIid: v.optional(v.number()),
+  mrId: v.optional(v.number()),
+  noteId: v.optional(v.number()),
+  author: v.optional(v.string()),
+  noteBody: v.optional(v.string()),
+  mrTitle: v.optional(v.string()),
+  mrUrl: v.optional(v.string()),
+});
+export type IndexerInitialData = v.InferOutput<
+  typeof indexerInitialDataSchema
+>;
+
 export const guardianInitialDataSchema = v.object({
   projectId: v.string(),
   projectPath: v.optional(v.string()),
@@ -85,7 +110,10 @@ export const guardianInitialDataSchema = v.object({
   mrIid: v.optional(v.number()),
   commitSha: v.optional(v.string()),
   date: v.optional(v.string()),
-  mode: v.optional(v.picklist(["daily", "merge"])),
+  // `agent` is the relay's generic MR-wake mode (a label transition, a red
+  // pipeline). It is not a different kind of work — the wake message says
+  // which — but parsing it keeps `mrIid` and the rest of the seed.
+  mode: v.optional(v.picklist(["daily", "merge", "agent"])),
 });
 export type GuardianInitialData = v.InferOutput<
   typeof guardianInitialDataSchema
@@ -144,7 +172,7 @@ const JANITOR_MERGE_RULE =
   "- You merge only `kit::refactor` MRs, at `status::deploy-approved` with a green latest pipeline and no conflicts. Never merge any other MR. Never approve or unapprove an MR yourself. A red pipeline is a fix job, not a merge.";
 
 const MERGE_GATE_RULE =
-  "- Merging needs `status::deploy-approved` and a green latest pipeline (or none). No human approval is involved — agents merge their own work. Documenter may also merge `kit::docs` from `status::approved` when `kit::preview` is absent. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.";
+  "- Merging needs `status::deploy-approved` and a green latest pipeline (or none). No human approval is involved — agents merge their own work. Documenter may also merge `kit::docs` from `status::approved` when `kit::preview` is absent; it never merges the feature MR it documented. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.";
 
 const ASK_HUMAN_RULE =
   "- Human interaction is for questions only. When a decision, a missing credential, or an ambiguity stops you, call `mr_ask_human` with the question: it applies `human::question` and posts the question on the MR. A human reply clears the label and wakes you. An open question blocks `mr_merge`, so never merge over one.";
@@ -395,6 +423,7 @@ export function mountAgentBase(role: KitRole, options?: {
   return {
     initial,
     projectId,
+    projectPath,
     mrIid,
     commitSha,
     round,
@@ -434,7 +463,13 @@ export { toolContextFromEnv };
 
 export function agentInstructions(
   roleBlurb: string,
-  session?: { round: number; notes: string[]; role?: KitRole },
+  session?: {
+    round: number;
+    notes: string[];
+    role?: KitRole;
+    /** The project this session works on, when it is known at mount time. */
+    projectPath?: string;
+  },
 ): string {
   const sessionBlock = session
     ? `\n\n## Session (persisted)\n- Round: ${session.round}\n- Notes:\n${
@@ -446,5 +481,10 @@ export function agentInstructions(
   const role = session?.role;
   const digest = role ? peekMemoryDigest(role) : "";
   const digestBlock = digest ? `\n\n${digest}` : "";
-  return `${roleBlurb}\n\n${sharedInstructionsForRole(role)}${sessionBlock}${digestBlock}`;
+  const knowledgeBlock = projectKnowledgeBlock(
+    session?.projectPath ?? "",
+    role,
+  );
+  const knowledge = knowledgeBlock ? `\n\n${knowledgeBlock}` : "";
+  return `${roleBlurb}\n\n${sharedInstructionsForRole(role)}${knowledge}${sessionBlock}${digestBlock}`;
 }
