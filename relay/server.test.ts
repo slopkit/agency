@@ -14,10 +14,8 @@ import type { AgentWork } from "../src/relay/types.ts";
 import {
   createProjectPipeline,
   createRelayHandler,
-  defaultRecordSession,
   fetchPreviousNoteAuthor,
   hasKitOrStatusLabelChange,
-  makeTrigger,
   mapWebhookToTriggerVars,
   projectFromWebhook,
   pushCheckoutSha,
@@ -25,6 +23,7 @@ import {
   webhookHookUrl,
   type RelayDeps,
 } from "./server.ts";
+import { defaultRecordSession, makeTrigger } from "./env-deps.ts";
 import type {
   CreateSessionInputWithEnv,
   RuntimeApi,
