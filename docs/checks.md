@@ -125,13 +125,16 @@ A new `src/` module starts from the shared one: read `src/errors.ts` before writ
 copy of a tool description, `src/runtime/daily-session.ts` before a fourth `src/cli/*-daily.ts`
 writes its own find → prune → prompt-or-replace, and `src/gitlab/http.ts` before a listing grows a
 second `x-next-page` walk: `gitlabPages` appends the page parameter, reads the batch, allows a
-status that means "nothing here", and stops on an empty or absent cursor, or on a batch shorter
-than the page the host served (`x-per-page` when it sends one). A caller differs only in its path,
-its page-query convention, its error text, and its `allowStatus`; the client's `listTree` passes
-`[404]` because a branch with no `.slopkit/` yet is an ordinary empty answer, and `listTree`'s tests
-pin that alongside two joined pages and a surfaced 500. Tool text in two frameworks is the common
-case: the Flue wrappers and the OpenCode adapters build their own schemas but import the same
-strings, and the OpenCode side reaches them through the `@slopkit/agency/tools/metadata.ts` export.
+status that means "nothing here", and stops on an empty or absent cursor, on a batch shorter
+than the page the host served (`x-per-page` when it sends one), or on the page cap the caller
+named. A caller differs only in its path, its page-query convention, its error text, its
+`allowStatus` and that cap — one page for a batch read, none for a listing that means "every" —
+and a bounded batch is the same walk stopped rather than a walk of its own; the client's
+`listTree` passes `[404]` because a branch with no `.slopkit/` yet is an ordinary empty answer, and
+`listTree`'s tests pin that alongside two joined pages and a surfaced 500. Tool text in two
+frameworks is the common case: the Flue wrappers and the OpenCode adapters build their own schemas
+but import the same strings, and the OpenCode side reaches them through the
+`@slopkit/agency/tools/metadata.ts` export.
 
 Not everything reaches these files. A `scripts/` CI helper does not build its own endpoint: the
 access, identity, label, hook, schedule, cleanup, and report scripts ask `gitlabApiUrl` in pipeline
