@@ -3,8 +3,10 @@
 <!-- cspell:ignore code_paths -->
 
 Every check below runs on `main` to name a condition instead of leaving it in a log or a slow build.
-Only one runs on every non-schedule push; the rest run on a schedule or on a code change, so none can
-be reached from the pre-push loop in `docs/checks.md` except by reading this page.
+One exception runs earlier: the readiness gate also ends a merge request's review deploy, before
+anything merges. Only one check runs on every non-schedule push; the rest run on a schedule or on a
+code change, so none can be reached from the pre-push loop in `docs/checks.md` except by reading this
+page.
 
 The first section is the exception in kind: it is not a scheduled job but the deploy guard
 (`.deploy_guard`), and it returns to this page whenever a red `main` needs a name.
@@ -442,10 +444,12 @@ Read the trace's exit code before the variable names: exit 127 is a missing inte
 
 ## The relay readiness gate: a newer `main` commit is not a dead relay
 
-`scripts/wait-relay-ready.sh` is the last step of the setup in `test-integration` and
-`test-integration-main`, after `npm ci`, the runtime client install, and the token and webhook
-guards, and before the workflow test starts. It reads `GET /health`, which the relay answers
-`ok <commit>`, and decides one question: is this relay serving the pipeline's commit?
+`scripts/wait-relay-ready.sh` decides one question: is this relay serving the pipeline's commit? It
+reads `GET /health`, which the relay answers `ok <commit>`. It runs in three jobs: as the last step
+of the setup in `test-integration` and `test-integration-main`, after `npm ci`, the runtime client
+install, and the token and webhook guards, and before the workflow test starts; and as the last step
+of `deploy_review`, after the push component's deploy step, where the job's success is the claim that
+the preview it just stood up answers for the commit it deployed.
 
 Three answers, and only the first passes:
 
@@ -471,17 +475,35 @@ unreachable, or credential-less forge answer is "not fresh yet", never a pass. A
 project, token, or API base says so once — `ancestry cannot be checked here … a newer revision reads
 as a wrong one` — and then decides by equality alone, as this gate always did.
 
-Every wait that ends without a fresh answer ends with `ERROR: relay not ready at …` on stderr,
-followed by the relay's current `/health` body. `RELAY_STRICT_SHA=1` restores exact equality for a
-relay whose only meaningful answer is the exact deployed revision; a descendant then takes the
-not-fresh path. `RELAY_READY_ATTEMPTS` and `RELAY_READY_SLEEP_S` set the budget (50 × 6 s by
-default), and an attempt sleeps only what is left of its spacing after its own reads, so a slow forge
-cannot stretch the five minutes.
-
 Ancestry is asked of the forge rather than of the local clone because CI clones are shallow: the
 served commit is usually absent, and any depth guess would fail exactly like the race this tolerates.
 The forge is asked at most once per attempt, and only when the served revision differs from the
 expected one.
+
+Every wait that ends without a fresh answer ends on stderr with `ERROR: relay not ready at …`,
+followed by the relay's current `/health` body — except in preview mode, below, which has its own
+line. `RELAY_STRICT_SHA=1` restores exact equality for a relay whose only meaningful answer is the
+exact deployed revision; a descendant then takes the not-fresh path. `RELAY_READY_ATTEMPTS` and
+`RELAY_READY_SLEEP_S` set the budget (50 × 6 s by default, 30 × 6 s in the review deploy), and an
+attempt sleeps only what is left of its spacing after its own reads, so a slow forge cannot stretch
+it. Each `/health` read is bounded by that spacing as well: a relay that accepts the connection and
+never answers costs one attempt cycle instead of the job's timeout, which is what makes the budget
+the number it claims.
+
+`RELAY_PREVIEW=1` is the review deploy's mode, and it drops the ancestry half entirely: a preview
+serves one commit, the one its deploy stamped, so readiness is exact equality and the forge is never
+asked — the gate needs no token. The host is the `RELAY_PUBLIC_ORIGIN` that same job gave the app,
+and the commit is `CI_COMMIT_SHA`, which `deploy.nix` stamps into the preview as `RELAY_GIT_COMMIT`.
+A preview that never answers reds with its own line, naming the host and the commit and clearing the
+branch rather than guessing at a cause:
+
+```text
+ERROR: preview https://kit-relay-rev-<slug>.slopkit.dev did not serve /health for the deployed commit 8979fda5… after 30 attempts: the review environment failed, the branch's code is not implicated. Stop the preview from its environment page, then re-run this job.
+```
+
+`stop_review` shares `deploy_review`'s `resource_group`, which is the condition GitLab puts on the
+environment page's stop action; without it a wedged preview has no way out that does not need
+`kubectl`.
 
 ## The integration test's "did the agent work" probe
 

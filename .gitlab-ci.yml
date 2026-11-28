@@ -460,11 +460,32 @@ deploy:
 
 deploy_review:
   extends: .push:review
+  # GitLab replaces `script:` rather than merging it, so the component's deploy
+  # step has to come back by reference: a copy drifts on the next push bump, and
+  # a job that lost the ship step would go green without deploying anything.
+  script:
+    - !reference [.push:deploy, script]
+    # A green deploy means the manifest was applied, not that anything serves.
+    # This gate is what makes the review environment's "successful deployment"
+    # mean the preview answers /health for the commit that job deployed. It is
+    # in `script:`, not `after_script:`, because a failing after_script still
+    # exits 0 — a comment, not a check. The job's retry re-runs the whole
+    # script, so every attempt re-applies the preview before asking again.
+    - bash scripts/wait-relay-ready.sh
   variables:
     # Push names the app `kit-relay-rev-<branch-slug>`; sign-in has to come back
     # to that host, or the cookie lands on production and the preview stays
-    # signed out.
+    # signed out. The gate asks the same origin, and CI_COMMIT_SHA is the commit
+    # deploy.nix stamps into the preview (RELAY_GIT_COMMIT), so exact equality
+    # against it is exact by construction — no forge request, no token.
     RELAY_PUBLIC_ORIGIN: "https://kit-relay-rev-${CI_COMMIT_REF_SLUG}.slopkit.dev"
+    RELAY_PREVIEW: "1"
+    # Three minutes of attempts (30 × 6s), each read bounded by that spacing, so
+    # a preview that accepts the connection and never answers costs one cycle
+    # instead of holding the job to its timeout. With the retries below a wedged
+    # preview costs about nine minutes and then stops.
+    RELAY_READY_ATTEMPTS: "30"
+    RELAY_READY_SLEEP_S: "6"
   resource_group: kit-relay-review
   needs:
     - job: test-node
@@ -484,6 +505,11 @@ deploy_review:
 
 stop_review:
   extends: .push:stop-review
+  # GitLab only offers an environment's stop action when the stop job shares the
+  # deploy's resource group; without this the escape hatch for a wedged preview
+  # is unreachable even by a person. It queues behind an in-flight review job,
+  # which is the price of the action existing.
+  resource_group: kit-relay-review
   # Push's stop script takes PUSH_APP_NAME and PUSH_APP_TYPE from the deploy
   # job's dotenv. When GitLab stops an environment on its own it invents a new
   # pipeline for `on_stop`, where that artifact does not exist — the job then
