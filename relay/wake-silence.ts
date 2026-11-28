@@ -188,8 +188,9 @@ const SILENT_WAKE_POLL_MS = 5_000;
  * The Flue conversation a dispatched wake writes into.
  *
  * The warm session service derives it from `context.conversationId`, falling
- * back to the Rig session id; `mrEvent` and the mention contexts always set it,
- * so the fallback only matters for a payload built elsewhere. The stream path
+ * back to the Rig session id; the trigger payload in `relay/prompts.ts` and the
+ * mention contexts always set it, so the fallback only matters for a payload
+ * built elsewhere. The stream path
  * Flue uses is `agents/<agentName>/<conversationId>` — the agent's `agentName`
  * (`developer`), not its image name (`agency-developer`).
  */
