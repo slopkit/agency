@@ -8,7 +8,8 @@ RUN npm ci --omit=dev \
 
 COPY relay/server.ts relay/env-deps.ts relay/dispatch.ts \
   relay/observability.ts relay/web.ts relay/operator-api.ts \
-  relay/event-log.ts relay/prompts.ts relay/wake-silence.ts ./relay/
+  relay/event-log.ts relay/prompts.ts relay/wake-silence.ts \
+  relay/session-lifecycle.ts ./relay/
 COPY relay/console ./relay/console/
 COPY relay/ui ./relay/ui/
 COPY src ./src

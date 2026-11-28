@@ -110,7 +110,9 @@ Task boundaries, so two tasks cannot quietly own the same rule:
 - **Task 2** owns create/join, the three conversation create paths, the role create path,
   resume-if-parked, create recovery and the wipe. It reports an undelivered wake through the note
   poster the dispatcher hands it, so the registry stays in one place. It does not format a prompt,
-  derive a name, or decide silence.
+  derive a name, or decide silence. One declared correction rides with it: recovery recreates the
+  role whose create it recovered, so an indexer create that turns `failed` no longer recreates a
+  steward day session under the wrong name, context and env.
 - **Task 3** owns the MR and note context lines, the mention prompts and the payload that carries
   them. It decides no branching: the same wake yields the same text.
 - **Task 4** owns the derivation — the steward date parts, the mention key, and the steward,
