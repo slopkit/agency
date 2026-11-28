@@ -135,6 +135,16 @@ describe("gitlabRequest behaviours the helpers rely on", () => {
     ).rejects.toThrow();
   });
 
+  it("passes a binary body through untouched and claims no content type", async () => {
+    const fetchFn = answer(JSON.stringify({ id: 1 }), 200);
+    const bytes = new Uint8Array([137, 80, 78, 71]);
+    await gitlabFetch({ ...base, path: "/u", method: "PUT", body: bytes, fetchFn });
+    const init = vi.mocked(fetchFn).mock.calls[0][1] as RequestInit;
+    expect(init.body).toBe(bytes);
+    expect((init.headers as Record<string, string>)["Content-Type"])
+      .toBeUndefined();
+  });
+
   it("sends a FormData body without claiming a content type", async () => {
     const fetchFn = answer(JSON.stringify({ id: 1 }), 200);
     const form = new FormData();
@@ -228,6 +238,51 @@ describe("gitlabPages", () => {
     await expect(
       gitlabPages({ ...base, path: "/rows", fetchFn, allowStatus: [404] }),
     ).resolves.toEqual({ items: [], pages: 0 });
+  });
+
+  it("trusts the page size the host served over the one it asked for", async () => {
+    // A host that caps `per_page` answers a full page that looks short beside
+    // the request. `x-per-page` is the size it really used, and the walk would
+    // otherwise stop on page one having dropped the rest.
+    const urls: string[] = [];
+    const fetchFn = vi.fn(async (url: string) => {
+      urls.push(String(url));
+      const page = Number(/[?&]page=(\d+)/.exec(String(url))?.[1] ?? "1");
+      const rows = page === 1
+        ? Array.from({ length: 5 }, (_, i) => ({ id: i + 1 }))
+        : [{ id: 6 }];
+      return new Response(JSON.stringify(rows), {
+        status: 200,
+        headers: {
+          "x-per-page": "5",
+          ...(page === 1 ? { "x-next-page": "2" } : {}),
+        },
+      });
+    }) as unknown as typeof fetch;
+
+    const read = await gitlabPages({
+      ...base,
+      pageSize: 100,
+      path: "/rows",
+      fetchFn,
+    });
+    expect(read.items).toHaveLength(6);
+    expect(read.pages).toBe(2);
+    expect(urls).toHaveLength(2);
+  });
+
+  it("throws with the call's prefix when a page is not a list", async () => {
+    // A 200 carrying an object (an error envelope from a proxy, say) must not
+    // die inside a spread: the failure line names the listing.
+    const fetchFn = vi.fn(async () =>
+      new Response(JSON.stringify({ message: "nope" }), {
+        status: 200,
+      })) as unknown as typeof fetch;
+    await expect(gitlabPages({ ...base, path: "/rows", fetchFn }))
+      .rejects.toMatchObject({
+        message: "list rows: expected a page of rows, got object",
+        status: 200,
+      });
   });
 
   it("asks the page parameter the caller names", async () => {

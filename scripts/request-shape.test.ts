@@ -79,6 +79,14 @@ describe("a CI helper imports the GitLab request shape", () => {
     expect(ownTimeout).toEqual([]);
   });
 
+  it("walks no listing of its own", () => {
+    // Reading the cursor header or writing the page parameter is the signature
+    // of a private walk. The shared one ends on a short batch, a served
+    // `x-per-page` and a usable cursor; a copy ends wherever it was written to,
+    // which is how two jobs listing the same group disagreed before.
+    expect(matches(/x-next-page|page=\$\{/)).toEqual([]);
+  });
+
   it("ranks no credential variables of its own", () => {
     // An override the helper owns (`KIT_ADMIN_TOKEN`, `GITLAB_CLEANUP_TOKEN`)
     // is a list of names, not a `||` chain: the chain is the rule.

@@ -103,9 +103,8 @@ export function gitlabHeaders(
  *
  * A caller that reports rather than throws reads `status` and keeps its own
  * line; a caller that only greps a red job reads `message`, which keeps the
- * verb and prefix of the call it came from. A status of 0 is not an HTTP
- * answer — it is a request that never arrived (a thrown fetch) or an answer the
- * walk could not use, which is why the cursor case below reports it that way.
+ * verb and prefix of the call it came from. A status of 0 means there was no
+ * HTTP answer to report: the walk could not use the cursor it was given.
  */
 export class GitLabRequestError extends Error {
   readonly status: number;
@@ -117,12 +116,18 @@ export class GitLabRequestError extends Error {
   }
 }
 
-/** True when the body is a plain value this module should JSON-encode. */
+/**
+ * True only for a plain object or an array — the JSON shapes this module writes.
+ *
+ * A `Buffer`, `Uint8Array`, `ReadableStream`, `Blob` or `URLSearchParams` is a
+ * body in its own right: JSON-encoding one would send a different request than
+ * the caller asked for, with a content type this module invented. This is the
+ * function a future upload copies, so it says yes only to what it encodes.
+ */
 function isJsonBody(body: unknown): boolean {
-  if (typeof body !== "object" || body === null) return false;
-  return !(body instanceof FormData) &&
-    !(body instanceof URLSearchParams) &&
-    !(body instanceof Blob);
+  if (Array.isArray(body)) return true;
+  return typeof body === "object" && body !== null &&
+    Object.getPrototypeOf(body) === Object.prototype;
 }
 
 /** One request, as `fetch` sees it. The auth header and budget are built here. */
@@ -172,8 +177,12 @@ export async function gitlabRequest<T>(
  * list share one stop rule without this function learning about paths.
  *
  * The walk ends on an absent `x-next-page` or on a batch shorter than the page
- * size, which is the same answer a real GitLab gives. A cursor that is present
- * but unusable — not an integer, or below 1 — is not a page-out: the walk
+ * GitLab actually served: `x-per-page` when the host sends it, the caller's
+ * `pageSize` otherwise. Reading the served size matters because a host that
+ * caps `per_page` below the request (`100` is the maximum on most instances)
+ * would otherwise answer a full page that looks short, and the walk would end
+ * there having dropped the rest without saying so. A cursor that is present but
+ * unusable — not an integer, or below 1 — is not a page-out either: the walk
  * throws, because ending there would drop rows from a report without saying so.
  *
  * `allowStatus` ends the walk and returns what was read, for a listing whose
@@ -205,9 +214,24 @@ export async function gitlabPages<T>(
       );
     }
     pages++;
-    const batch = await res.json() as T[];
+    const body = await res.json() as unknown;
+    // A 200 with something other than a list is a read this walk cannot use;
+    // throwing keeps the call's prefix instead of dying inside a spread.
+    if (!Array.isArray(body)) {
+      throw new GitLabRequestError(
+        `${opts.error}: expected a page of rows, got ${
+          body === null ? "null" : typeof body
+        }`,
+        res.status,
+      );
+    }
+    const batch = body as T[];
     items.push(...batch);
-    if (batch.length < opts.pageSize) break;
+    const servedPerPage = Number(res.headers.get("x-per-page"));
+    const pageSize = Number.isInteger(servedPerPage) && servedPerPage > 0
+      ? servedPerPage
+      : opts.pageSize;
+    if (batch.length < pageSize) break;
     const next = res.headers.get("x-next-page");
     if (!next) break;
     const nextPage = Number(next);

@@ -113,10 +113,11 @@ A new `src/` module starts from the shared one: read `src/errors.ts` before writ
 copy of a tool description, `src/runtime/daily-session.ts` before a fourth `src/cli/*-daily.ts`
 writes its own find → prune → prompt-or-replace, and `src/gitlab/http.ts` before a listing grows a
 second `x-next-page` walk: `gitlabPages` appends the page parameter, reads the batch, allows a
-status that means "nothing here", and stops on a short or empty batch or an absent cursor. A caller
-differs only in its path, its page-query convention, its error text, and its `allowStatus`; the
-client's `listTree` passes `[404]` because a branch with no `.slopkit/` yet is an ordinary empty
-answer, and `listTree`'s tests pin that alongside two joined pages and a surfaced 500. Tool text in two frameworks is the common
+status that means "nothing here", and stops on an empty or absent cursor, or on a batch shorter
+than the page the host served (`x-per-page` when it sends one). A caller differs only in its path,
+its page-query convention, its error text, and its `allowStatus`; the client's `listTree` passes
+`[404]` because a branch with no `.slopkit/` yet is an ordinary empty answer, and `listTree`'s tests
+pin that alongside two joined pages and a surfaced 500. Tool text in two frameworks is the common
 case: the Flue wrappers and the OpenCode adapters build their own schemas but import the same
 strings, and the OpenCode side reaches them through the `@slopkit/agency/tools/metadata.ts` export.
 
@@ -133,9 +134,10 @@ the parsed body or throws `GitLabRequestError` with the call's prefix and the st
 named `GITLAB_REQUEST_TIMEOUT_MS` unless the caller names its own, and reads an already-resolved
 credential: `gitlabToken` stays the one rule, and the two admin overrides (`KIT_ADMIN_TOKEN`,
 `GITLAB_CLEANUP_TOKEN`) are resolved by the helper that owns them. A review should no longer accept
-a helper that spells `PRIVATE-TOKEN`, a `GITLAB_TOKEN ||` chain, or `AbortSignal.timeout`; a new one
-that does fails `scripts/request-shape.test.ts`, which reads every helper's source and exempts only
-the registry probe in `assert-publish-freshness.ts`, whose 15-second budget is not a GitLab request.
+a helper that spells `PRIVATE-TOKEN`, a `GITLAB_TOKEN ||` chain, `AbortSignal.timeout`, or its own
+`page=` walk reading `x-next-page`; a new one that does fails `scripts/request-shape.test.ts`, which
+reads every helper's source and exempts only the registry probe in `assert-publish-freshness.ts`,
+whose 15-second budget is not a GitLab request.
 `scripts/wait-relay-ready.sh` is shell and cannot import TypeScript, so its `curl` config keeps its
 own header.
 
