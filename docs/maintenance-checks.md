@@ -3,8 +3,10 @@
 <!-- cspell:ignore code_paths -->
 
 Every check below runs on `main` to name a condition instead of leaving it in a log or a slow build.
-Only one runs on every non-schedule push; the rest run on a schedule or on a code change, so none can
-be reached from the pre-push loop in `docs/checks.md` except by reading this page.
+One exception runs earlier: the readiness gate also ends a merge request's review deploy, before
+anything merges. Only one check runs on every non-schedule push; the rest run on a schedule or on a
+code change, so none can be reached from the pre-push loop in `docs/checks.md` except by reading this
+page.
 
 The first section is the exception in kind: it is not a scheduled job but the deploy guard
 (`.deploy_guard`), and it returns to this page whenever a red `main` needs a name.
