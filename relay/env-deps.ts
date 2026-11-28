@@ -21,10 +21,8 @@
  * Nothing here may import that module.
  */
 import { RuntimeClient, type CreateSessionInput } from "@slopkit/runtime-client";
-import {
-  gatherPreflightFromGitLab,
-  type PreflightDecision,
-} from "../src/agent-ci/preflight.ts";
+import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
+import { gatherPreflightFromGitLab } from "../src/agent-ci/wake-context.ts";
 import { errorMessage } from "../src/errors.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";

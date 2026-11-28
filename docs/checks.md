@@ -72,7 +72,9 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | GitLab listing pagination | `src/gitlab/http.ts` — `gitlabPages` | `scripts/request-shape.test.ts` |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
 | What counts as a `kit-*` identity | `src/agents/identities.ts` — `isKitAgentUsername` | Review |
-| Note and label-event time order | `src/agent-ci/preflight.ts` — `byCreatedAt` | Review |
+| Reading one merge request's context (label events with their actor, snapshot, notes with diff locations, recent commits) | `src/gitlab/mr-context.ts` — `readMrContext` | Review |
+| Mapping a merge request's context rows, including the actor on a label event | `src/gitlab/mr-context-rows.ts` — `mapLabelEvents`, `mapDiscussionNotes`, `mapMrSnapshot`, `mapCommits` | Review |
+| Note and label-event time order | `src/gitlab/mr-context-rows.ts` — `byCreatedAt` | Review |
 | Session name derivation and shape | `src/runtime/session.ts` — `agencySessionNameFor`, `agencyStewardSessionDay`, `mentionConversationKey`, `agencySessionName`, `agencySessionPrefix`, `parseAgencySessionName` | Review |
 | A session's live, working, and resumable status | `src/runtime/session.ts` — `isLiveStatus`, `isWorkingStatus`, `isResumableStatus` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
@@ -84,6 +86,14 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 | A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |
 | Overlay pane rules | `gitlab-overlay/overlay/app/views/kit/kit-logic.js` — `window.__kitLogic` | `src/overlay/shipped-rules.test.ts` |
+
+The merge request's context is the one read a wake makes four times, and it has three homes on
+purpose. `src/gitlab/mr-context.ts` builds the paths and the four reads; `src/gitlab/http.ts` owns
+the header, the request budget and the page walk, so the reader passes a page size and a bound and
+never builds a request; `src/gitlab/mr-context-rows.ts` owns the row shapes and the one mapping from
+GitLab's payload, which the client projects down to `LabelEvent` for the tools. The wake's patience
+— sixty attempts inside ten minutes — is written once, in `src/agent-ci/wake-context.ts`, beside the
+read that spends it; `src/agent-ci/preflight.ts` decides and imports the shapes, never the reader.
 
 Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
 from a person, so a second copy of the `kit-` username test lets an agent answer its own note.

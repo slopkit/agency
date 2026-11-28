@@ -1,12 +1,17 @@
 import { isMachineUsername, roleFromLabels } from "../agents/identities.ts";
-import { gitlabHeaders } from "../gitlab/http.ts";
 import {
   isHumanLabel,
   isKitLabel,
   isStatusLabel,
   parseMrStatus,
 } from "../gitlab/labels.ts";
-import { withRetry } from "../gitlab/retry.ts";
+import { byCreatedAt } from "../gitlab/mr-context-rows.ts";
+import type {
+  LabelEventWithUser,
+  MrCommit,
+  MrNote,
+  MrSnapshot,
+} from "../gitlab/mr-context-rows.ts";
 import { isStartNote } from "../gitlab/start-note.ts";
 
 /**
@@ -14,38 +19,13 @@ import { isStartNote } from "../gitlab/start-note.ts";
  * for the agent prompt when a run (or re-run) proceeds.
  *
  * Latch on the latest `kit-{role}` MR note, not historical `kit:agent:*` CI jobs.
+ *
+ * This module decides and never reads: the four shapes arrive as arguments
+ * (`LabelEventWithUser`, `MrSnapshot`, `MrNote`, `MrCommit`), the reader lives
+ * in `../gitlab/mr-context.ts`, and the one place that knows the wake's
+ * patience is `./wake-context.ts`. A change to the decision therefore never
+ * sits beside a page size or a retry rule.
  */
-
-export type LabelEventWithUser = {
-  action: "add" | "remove";
-  label: string;
-  createdAt: string;
-  user?: { username?: string; bot?: boolean } | null;
-};
-
-export type MrSnapshot = {
-  title: string;
-  labels: string[];
-  description: string;
-  webUrl?: string;
-};
-
-export type MrNote = {
-  id: number;
-  body: string;
-  createdAt: string;
-  author?: string;
-  system?: boolean;
-  /** Diff location like `src/foo.ts:42` when this is a review comment. */
-  location?: string;
-};
-
-export type MrCommit = {
-  shortId: string;
-  title: string;
-  authoredDate: string;
-  authorName: string;
-};
 
 export type PreflightInput = {
   role: string;
@@ -100,62 +80,6 @@ export type PreflightDecision =
   | { skip: false; message: string; priorSuccessAt: string | null };
 
 const MR_NOTES_PROMPT_MAX = 50;
-const MR_DISCUSSIONS_PER_PAGE = 100;
-
-type GitLabNotePosition = {
-  new_path?: string | null;
-  old_path?: string | null;
-  new_line?: number | null;
-  old_line?: number | null;
-  line_range?: {
-    start?: { new_line?: number | null; old_line?: number | null };
-    end?: { new_line?: number | null; old_line?: number | null };
-  };
-};
-
-function lineFromRange(
-  side?: { new_line?: number | null; old_line?: number | null },
-): number | undefined {
-  const n = side?.new_line ?? side?.old_line;
-  return n == null ? undefined : n;
-}
-
-/** `path:line` or `path:start-end` for a DiffNote position. */
-export function diffNoteLocation(
-  position?: GitLabNotePosition | null,
-): string | undefined {
-  if (!position) return undefined;
-  const path = position.new_path || position.old_path;
-  if (!path) return undefined;
-  const rangeStart = lineFromRange(position.line_range?.start);
-  const rangeEnd = lineFromRange(position.line_range?.end);
-  const line = position.new_line ?? position.old_line ?? rangeStart;
-  if (rangeStart != null && rangeEnd != null && rangeStart !== rangeEnd) {
-    return `${path}:${rangeStart}-${rangeEnd}`;
-  }
-  if (line != null) return `${path}:${line}`;
-  return path;
-}
-
-/**
- * A copy of `items`, ordered by `createdAt`.
- *
- * Every rule below walks notes and label events in time order, and the sort
- * direction is part of the rule: a "latest note" reads newest first, a replay
- * reads oldest first. One comparator keeps both directions — and its
- * `localeCompare` comparison — the same in every rule, and each call site
- * names the direction it needs.
- */
-function byCreatedAt<T extends { createdAt: string }>(
-  items: readonly T[],
-  order: "oldest" | "newest",
-): T[] {
-  return [...items].sort((a, b) =>
-    order === "newest"
-      ? b.createdAt.localeCompare(a.createdAt)
-      : a.createdAt.localeCompare(b.createdAt)
-  );
-}
 
 export function kitRoleUsername(role: string): string {
   return `kit-${role}`;
@@ -451,168 +375,4 @@ function rerunReason(args: {
 function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max - 1)}…`;
-}
-
-export type GitLabFetchEnv = {
-  apiUrl: string;
-  token: string;
-  projectId: string;
-  mrIid: number;
-};
-
-async function apiJson<T>(
-  env: GitLabFetchEnv,
-  path: string,
-): Promise<T> {
-  return await withRetry(
-    async () => {
-      const res = await fetch(`${env.apiUrl}${path}`, {
-        headers: gitlabHeaders(env.token),
-      });
-      if (!res.ok) {
-        throw new Error(`GET ${path} → ${res.status}: ${await res.text()}`);
-      }
-      return await res.json() as T;
-    },
-    {
-      attempts: 60,
-      baseDelayMs: 1_000,
-      maxDelayMs: 15_000,
-      maxElapsedMs: 10 * 60 * 1000,
-    },
-  );
-}
-
-export async function fetchMrLabelEventsWithUsers(
-  env: GitLabFetchEnv,
-): Promise<LabelEventWithUser[]> {
-  const raw = await apiJson<
-    Array<{
-      action: string;
-      created_at: string;
-      label?: { name?: string } | null;
-      user?: { username?: string; bot?: boolean } | null;
-    }>
-  >(
-    env,
-    `/projects/${
-      encodeURIComponent(env.projectId)
-    }/merge_requests/${env.mrIid}/resource_label_events?per_page=100`,
-  );
-  return raw
-    .filter((e) =>
-      e.label?.name && (e.action === "add" || e.action === "remove")
-    )
-    .map((e) => ({
-      action: e.action as "add" | "remove",
-      label: e.label!.name!,
-      createdAt: e.created_at,
-      user: e.user ?? null,
-    }));
-}
-
-export async function fetchMrSnapshot(env: GitLabFetchEnv): Promise<MrSnapshot> {
-  const mr = await apiJson<{
-    title: string;
-    labels?: string[];
-    description?: string;
-    web_url?: string;
-  }>(
-    env,
-    `/projects/${
-      encodeURIComponent(env.projectId)
-    }/merge_requests/${env.mrIid}`,
-  );
-  return {
-    title: mr.title || "",
-    labels: mr.labels ?? [],
-    description: mr.description || "",
-    webUrl: mr.web_url,
-  };
-}
-
-export async function fetchMrNotes(env: GitLabFetchEnv): Promise<MrNote[]> {
-  const raw = await apiJson<
-    Array<{
-      notes?: Array<{
-        id: number;
-        body: string;
-        created_at: string;
-        system?: boolean;
-        author?: { username?: string };
-        position?: GitLabNotePosition | null;
-      }>;
-    }>
-  >(
-    env,
-    `/projects/${
-      encodeURIComponent(env.projectId)
-    }/merge_requests/${env.mrIid}/discussions?per_page=${MR_DISCUSSIONS_PER_PAGE}`,
-  );
-  const notes: MrNote[] = [];
-  for (const discussion of raw) {
-    for (const n of discussion.notes ?? []) {
-      notes.push({
-        id: n.id,
-        body: n.body || "",
-        createdAt: n.created_at,
-        author: n.author?.username,
-        system: n.system,
-        location: diffNoteLocation(n.position),
-      });
-    }
-  }
-  return byCreatedAt(notes, "newest");
-}
-
-export async function fetchMrCommits(env: GitLabFetchEnv): Promise<MrCommit[]> {
-  const raw = await apiJson<
-    Array<{
-      short_id: string;
-      title: string;
-      authored_date: string;
-      author_name: string;
-    }>
-  >(
-    env,
-    `/projects/${
-      encodeURIComponent(env.projectId)
-    }/merge_requests/${env.mrIid}/commits?per_page=8`,
-  );
-  return raw.map((c) => ({
-    shortId: c.short_id,
-    title: c.title,
-    authoredDate: c.authored_date,
-    authorName: c.author_name,
-  }));
-}
-
-export async function gatherPreflightFromGitLab(args: {
-  env: GitLabFetchEnv;
-  role: string;
-  baseMessage: string;
-  /** The operator named this role on the MR; see `PreflightInput`. */
-  requestedByOperator?: boolean;
-  /** A pipeline result carried this wake; see `PreflightInput`. */
-  pipelineResult?: boolean;
-  /** The nightly re-drive asked for this run; see `PreflightInput`. */
-  redrive?: RedrivePreflight;
-}): Promise<PreflightDecision> {
-  const [labelEvents, mr, notes, commits] = await Promise.all([
-    fetchMrLabelEventsWithUsers(args.env),
-    fetchMrSnapshot(args.env),
-    fetchMrNotes(args.env),
-    fetchMrCommits(args.env),
-  ]);
-  return decidePreflight({
-    role: args.role,
-    labelEvents,
-    mr,
-    notes,
-    commits,
-    baseMessage: args.baseMessage,
-    requestedByOperator: args.requestedByOperator,
-    pipelineResult: args.pipelineResult,
-    ...(args.redrive ? { redrive: args.redrive } : {}),
-  });
 }
