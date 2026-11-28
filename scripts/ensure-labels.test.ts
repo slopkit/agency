@@ -62,3 +62,46 @@ describe("upsertLabel", () => {
     expect(urls[0]).toBe("https://child.example/api/v4/projects/7/labels");
   });
 });
+
+describe("the credential and the conflict branch a label write relies on", () => {
+  it("carries the shared rule's credential, read from the env it is given", async () => {
+    const tokens: string[] = [];
+    const fetchImpl = async (
+      _input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const headers = init?.headers as Record<string, string>;
+      tokens.push(headers["PRIVATE-TOKEN"] ?? "");
+      return new Response("{}", { status: 201 });
+    };
+    const env = { CI_PROJECT_ID: "7", GITLAB_TOKEN: "first-token" };
+    await upsertLabel(LABEL_CATALOG[0], { env, fetchImpl, dryRun: false });
+    await upsertLabel(LABEL_CATALOG[0], {
+      env: { ...env, GITLAB_TOKEN: "second-token" },
+      fetchImpl,
+      dryRun: false,
+    });
+    expect(tokens).toEqual(["first-token", "second-token"]);
+  });
+
+  it("updates instead of failing when the label already exists", async () => {
+    const calls: string[] = [];
+    const fetchImpl = async (
+      _input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      calls.push(init?.method ?? "GET");
+      return init?.method === "POST"
+        ? new Response('{"message":{"name":["has already been taken"]}}', {
+          status: 409,
+        })
+        : new Response("{}", { status: 200 });
+    };
+    await upsertLabel(LABEL_CATALOG[0], {
+      env: { CI_PROJECT_ID: "7", GITLAB_TOKEN: "t" },
+      fetchImpl,
+      dryRun: false,
+    });
+    expect(calls).toEqual(["POST", "PUT"]);
+  });
+});

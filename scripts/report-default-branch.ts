@@ -41,14 +41,17 @@
  * whose log limit is its own problem (`!208`), and a report must not inherit it.
  */
 import { errorMessage } from "../src/errors.ts";
-import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { gitlabFetch } from "../src/gitlab/http.ts";
 
 type FetchImpl = (
   input: string | URL | Request,
   init?: RequestInit,
 ) => Promise<Response>;
 
-const REQUEST_TIMEOUT_MS = 30_000;
+/** The pipeline's instance, credential and fetch, resolved once per run. */
+type Api = { apiUrl: string; token: string; fetchFn: FetchImpl };
+
 /**
  * How much of one job's trace this reads. Nine typecheck errors are 18 KB and a
  * full `test-node` trace is a few hundred; two mebibytes is a hundred times the
@@ -265,16 +268,11 @@ function failure(res: Response): string {
   return `${res.status} ${res.statusText}`.trim();
 }
 
-async function getJson<T>(
-  fetchImpl: FetchImpl,
-  url: string,
-  headers: Record<string, string>,
-): Promise<Read<T>> {
+async function getJson<T>(api: Api, path: string): Promise<Read<T>> {
   try {
-    const res = await fetchImpl(url, {
-      headers,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    // The raw level: this report keeps its own `"<status> <statusText>"` line,
+    // and its callers report a failed read rather than throwing it.
+    const res = await gitlabFetch({ ...api, path });
     if (!res.ok) return { ok: false, status: res.status, message: failure(res) };
     return { ok: true, value: await res.json() as T };
   } catch (error) {
@@ -294,15 +292,14 @@ type TraceRead = { ok: true; text: string } | { ok: false; reason: string };
  * ignores `Range` gets the same answer from the stream: stop at the bound and
  * cancel, so a 29-minute deploy log cannot become tonight's read.
  */
-async function readTrace(
-  fetchImpl: FetchImpl,
-  url: string,
-  headers: Record<string, string>,
-): Promise<TraceRead> {
+async function readTrace(api: Api, path: string): Promise<TraceRead> {
   try {
-    const res = await fetchImpl(url, {
-      headers: { ...headers, Range: `bytes=0-${MAX_TRACE_BYTES - 1}` },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    // `Range` is the caller's extra header; the auth header and the budget are
+    // still the shape's.
+    const res = await gitlabFetch({
+      ...api,
+      path,
+      headers: { Range: `bytes=0-${MAX_TRACE_BYTES - 1}` },
     });
     if (!res.ok) return { ok: false, reason: `trace ${failure(res)}` };
 
@@ -350,16 +347,13 @@ async function readTrace(
  * needs.
  */
 async function deployments(
-  api: string,
+  api: Api,
   project: string,
-  headers: Record<string, string>,
-  fetchImpl: FetchImpl,
 ): Promise<Deployment[] | null> {
   const read = await getJson<Deployment[]>(
-    fetchImpl,
-    `${api}/projects/${encodeURIComponent(project)}` +
+    api,
+    `/projects/${encodeURIComponent(project)}` +
       "/deployments?per_page=100&order_by=id&sort=desc",
-    headers,
   );
   return read.ok ? read.value : null;
 }
@@ -392,10 +386,8 @@ function failingJob(jobs: Job[]): Job | undefined {
 }
 
 async function lastRed(
-  api: string,
+  api: Api,
   project: string,
-  headers: Record<string, string>,
-  fetchImpl: FetchImpl,
   pipeline: Pipeline,
   environment: string,
   now: Date,
@@ -403,9 +395,8 @@ async function lastRed(
 ): Promise<LastRed> {
   const age = pipelineAge(pipeline, now);
   const jobsRead = await getJson<Job[]>(
-    fetchImpl,
-    `${api}/projects/${encodeURIComponent(project)}/pipelines/${pipeline.id}/jobs?per_page=100`,
-    headers,
+    api,
+    `/projects/${encodeURIComponent(project)}/pipelines/${pipeline.id}/jobs?per_page=100`,
   );
   const job = jobsRead.ok ? failingJob(jobsRead.value) : undefined;
   if (!job) {
@@ -416,7 +407,7 @@ async function lastRed(
 
   if (job.failure_reason === SUPERSEDED_DEPLOY) {
     const production = productionSha(
-      await deployments(api, project, headers, fetchImpl),
+      await deployments(api, project),
       job.id,
       environment,
     );
@@ -429,9 +420,8 @@ async function lastRed(
   }
 
   const trace = await readTrace(
-    fetchImpl,
-    `${api}/projects/${encodeURIComponent(project)}/jobs/${job.id}/trace`,
-    headers,
+    api,
+    `/projects/${encodeURIComponent(project)}/jobs/${job.id}/trace`,
   );
   if (!trace.ok) {
     log(`last-red: ${job.name} trace unreadable (${trace.reason})`);
@@ -459,11 +449,16 @@ export async function main({
   logError = console.error,
 }: RunOptions): Promise<number> {
   // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
-  // `GITLAB_HOST`, which is only the fallback.
-  const api = gitlabApiUrl(env, "pipeline");
+  // `GITLAB_HOST`, which is only the fallback, and the credential is the shared
+  // rule's.
   const project = env.GITLAB_PROJECT_ID || env.CI_PROJECT_ID ||
     env.GITLAB_PROJECT || env.CI_PROJECT_PATH || "";
-  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const api: Api = {
+    apiUrl: gitlabApiUrl(env, "pipeline"),
+    token: gitlabToken(env),
+    fetchFn: fetchImpl,
+  };
+  const token = api.token;
   const branch = env.CI_DEFAULT_BRANCH?.trim() || "main";
   const environment = flag(args, "environment") || env.KIT_DEPLOY_ENVIRONMENT ||
     "production";
@@ -474,15 +469,13 @@ export async function main({
     );
     return 1;
   }
-  const headers = { "PRIVATE-TOKEN": token };
-  const projectPath = `${api}/projects/${encodeURIComponent(project)}`;
+  const projectPath = `/projects/${encodeURIComponent(project)}`;
 
   // The branch head and its newest pipeline are the two facts that make the
   // line a report rather than a log: without them there is nothing to say.
   const head = await getJson<{ commit?: { id?: string } }>(
-    fetchImpl,
+    api,
     `${projectPath}/repository/branches/${encodeURIComponent(branch)}`,
-    headers,
   );
   if (!head.ok) {
     logError(`report-default-branch: could not read ${branch}: ${head.message}`);
@@ -491,10 +484,9 @@ export async function main({
   const sha = head.value.commit?.id ?? "";
 
   const pipelines = await getJson<Pipeline[]>(
-    fetchImpl,
+    api,
     `${projectPath}/pipelines?ref=${encodeURIComponent(branch)}` +
       `&source=${CODE_SOURCE}&per_page=5`,
-    headers,
   );
   if (!pipelines.ok) {
     logError(
@@ -505,10 +497,9 @@ export async function main({
   const latest = newestPush(pipelines.value);
 
   const reds = await getJson<Pipeline[]>(
-    fetchImpl,
+    api,
     `${projectPath}/pipelines?ref=${encodeURIComponent(branch)}` +
       `&source=${CODE_SOURCE}&status=failed&per_page=5`,
-    headers,
   );
   if (!reds.ok) {
     logError(
@@ -527,8 +518,6 @@ export async function main({
       ? await lastRed(
         api,
         project,
-        headers,
-        fetchImpl,
         red,
         environment,
         now,

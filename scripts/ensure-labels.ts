@@ -11,7 +11,8 @@
  * Runs as a CI job, so the endpoint is the pipeline's: `gitlabApiUrl` in
  * pipeline mode, where `CI_API_V4_URL` outranks `GITLAB_HOST`.
  */
-import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { gitlabFetch } from "../src/gitlab/http.ts";
 import { LABEL_CATALOG, type LabelDefinition } from "../src/gitlab/labels.ts";
 
 type FetchImpl = (
@@ -28,14 +29,6 @@ export function labelPayload(
     name: label.name,
     color: label.color,
     description: label.description,
-  };
-}
-
-function headers(token: string): Record<string, string> {
-  return {
-    "PRIVATE-TOKEN": token,
-    Accept: "application/json",
-    "Content-Type": "application/json",
   };
 }
 
@@ -56,17 +49,20 @@ export async function upsertLabel(
   const fetchImpl = opts.fetchImpl ?? fetch;
   const isDryRun = opts.dryRun ?? dryRun;
   const api = gitlabApiUrl(env, "pipeline");
-  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const token = gitlabToken(env);
   const project = env.CI_PROJECT_ID || "";
-  const path = `${api}/projects/${encodeURIComponent(project)}/labels`;
+  const path = `/projects/${encodeURIComponent(project)}/labels`;
   if (isDryRun) {
     console.log(`would upsert ${label.name} ${label.color}`);
     return;
   }
-  const res = await fetchImpl(path, {
+  const res = await gitlabFetch({
+    apiUrl: api,
+    token,
+    path,
     method: "POST",
-    headers: headers(token),
-    body: JSON.stringify(labelPayload(label)),
+    body: labelPayload(label),
+    fetchFn: fetchImpl,
   });
   if (res.status === 201) {
     console.log(`created ${label.name} ${label.color}`);
@@ -78,10 +74,13 @@ export async function upsertLabel(
   if (!exists) {
     throw new Error(`create label ${label.name}: ${res.status} ${text}`);
   }
-  const put = await fetchImpl(`${path}/${encodeURIComponent(label.name)}`, {
+  const put = await gitlabFetch({
+    apiUrl: api,
+    token,
+    path: `${path}/${encodeURIComponent(label.name)}`,
     method: "PUT",
-    headers: headers(token),
-    body: JSON.stringify(labelPayload(label)),
+    body: labelPayload(label),
+    fetchFn: fetchImpl,
   });
   if (!put.ok) {
     throw new Error(
@@ -92,7 +91,7 @@ export async function upsertLabel(
 }
 
 async function main(env: NodeJS.ProcessEnv = process.env) {
-  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const token = gitlabToken(env);
   const project = env.CI_PROJECT_ID || "";
   if (!token) throw new Error("GITLAB_TOKEN required");
   if (!project) throw new Error("CI_PROJECT_ID required");
