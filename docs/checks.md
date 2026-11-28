@@ -126,20 +126,18 @@ access, identity, label, hook, schedule, cleanup, and report scripts ask `gitlab
 mode. The relay imports `src/gitlab/env.ts` but then appends `/api/v4` to the base URL itself.
 
 A CI helper that lists or writes GitLab asks `src/gitlab/http.ts` for the rest, and writes none of
-it: `gitlabFetch` returns the raw `Response` for the four call sites that need it (the avatar upload
-whose body is `FormData`, the trace read bounded by `Range` and `content-range`, the steward-page
-probe that reads a status, and a label write that tolerates a `409` body), `gitlabRequest` returns
-the parsed body or throws `GitLabRequestError` with the call's prefix and the status, and
-`gitlabPages` walks a listing. Every level builds the auth header from `gitlabHeaders`, applies the
-named `GITLAB_REQUEST_TIMEOUT_MS` unless the caller names its own, and reads an already-resolved
-credential: `gitlabToken` stays the one rule, and the two admin overrides (`KIT_ADMIN_TOKEN`,
-`GITLAB_CLEANUP_TOKEN`) are resolved by the helper that owns them. A review should no longer accept
-a helper that spells `PRIVATE-TOKEN`, a `GITLAB_TOKEN ||` chain, `AbortSignal.timeout`, or its own
-`page=` walk reading `x-next-page`; a new one that does fails `scripts/request-shape.test.ts`, which
-reads every helper's source and exempts only the registry probe in `assert-publish-freshness.ts`,
-whose 15-second budget is not a GitLab request.
-`scripts/wait-relay-ready.sh` is shell and cannot import TypeScript, so its `curl` config keeps its
-own header.
+it: `gitlabFetch` returns the raw `Response` to a call that classifies by status, reads a response
+header, or sends a body that is not JSON, `gitlabRequest` returns the parsed body or throws
+`GitLabRequestError` with the call's prefix and the status, and `gitlabPages` walks a listing. Every
+level builds the auth header from `gitlabHeaders`, applies the named `GITLAB_REQUEST_TIMEOUT_MS`
+unless the caller names its own, and reads an already-resolved credential: `gitlabToken` stays the
+one rule, and the two admin overrides (`KIT_ADMIN_TOKEN`, `GITLAB_CLEANUP_TOKEN`) are resolved by
+the helper that owns them. A review should no longer accept a helper that spells `PRIVATE-TOKEN`, a
+`GITLAB_TOKEN ||` chain, `AbortSignal.timeout`, or its own `page=` walk reading `x-next-page`; a new
+one that does fails `scripts/request-shape.test.ts`, which reads every helper's source and exempts
+only the registry probe in `assert-publish-freshness.ts`, whose 15-second budget is not a GitLab
+request. `scripts/wait-relay-ready.sh` is shell and cannot import TypeScript, so its `curl` config
+keeps its own header.
 
 `src/gitlab/env.ts` holds two rules, and the endpoint rule has two named modes. In `pipeline` mode
 `CI_API_V4_URL` wins and `GITLAB_HOST` is the fallback, because that is the instance which
