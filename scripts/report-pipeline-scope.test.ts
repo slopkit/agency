@@ -307,3 +307,37 @@ describe("glob matching", () => {
     expect(matchesAnyGlob("docs/x.md", REAL_GLOBS)).toBe(false);
   });
 });
+
+describe("the credential the report carries", () => {
+  it("resolves it per run through the shared rule, so two runs can differ", async () => {
+    const seen: string[] = [];
+    const fetchImpl = async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seen.push(headers["PRIVATE-TOKEN"] ?? "");
+      return json({ diffs: [] });
+    };
+    const base = {
+      GITLAB_PROJECT_ID: "102",
+      CI_COMMIT_SHA: TO,
+      CI_COMMIT_BEFORE_SHA: BEFORE,
+      CI_PIPELINE_SOURCE: "push",
+    };
+    const runWith = (token: Record<string, string>) =>
+      main({
+        env: { ...base, ...token },
+        fetchImpl,
+        root: new URL("..", import.meta.url).pathname,
+        log: () => {},
+        logError: () => {},
+      });
+
+    // `GITLAB_TOKEN` first, then the group fallback: one rule, two answers.
+    await runWith({ GITLAB_TOKEN: "first-token" });
+    await runWith({ GITLAB_GROUP_ACCESS_TOKEN: "second-token" });
+
+    expect(seen).toEqual(["first-token", "second-token"]);
+  });
+});

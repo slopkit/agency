@@ -3,6 +3,7 @@ import type { AgentIdentity } from "../src/agents/identities.ts";
 import {
   accessForRole,
   ensurePat,
+  getGroupVar,
   pickToken,
   setApiFetch,
 } from "./ensure-agent-identities.ts";
@@ -129,5 +130,29 @@ describe("ensurePat fails closed", () => {
       "GET /groups/slopkit/variables/KIT_TOKEN_SCAFFOLDER",
       "POST /groups/slopkit/variables",
     ]);
+  });
+});
+
+describe("the credential the bootstrap carries", () => {
+  afterEach(() => {
+    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllEnvs();
+  });
+
+  it("resolves its admin override per request, not once at import", async () => {
+    const seen: string[] = [];
+    setApiFetch((async (_url: string, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      seen.push(headers["PRIVATE-TOKEN"] ?? "");
+      return new Response("{}", { status: 404 });
+    }) as unknown as typeof fetch);
+
+    vi.stubEnv("KIT_ADMIN_TOKEN", "first-admin");
+    await expect(getGroupVar("KIT_TOKEN_DEVELOPER")).resolves.toBeNull();
+    vi.stubEnv("KIT_ADMIN_TOKEN", "second-admin");
+    await expect(getGroupVar("KIT_TOKEN_DEVELOPER")).resolves.toBeNull();
+
+    // The override keeps its own priority; only when it is read changed.
+    expect(seen).toEqual(["first-admin", "second-admin"]);
   });
 });

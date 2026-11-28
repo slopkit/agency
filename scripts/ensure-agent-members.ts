@@ -13,7 +13,8 @@ import {
   AGENT_IDENTITIES,
   type AgentIdentity,
 } from "../src/agents/identities.ts";
-import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { gitlabFetch } from "../src/gitlab/http.ts";
 import { isAgentRole, OPERATOR_ROLE } from "../src/roles.ts";
 
 /**
@@ -60,9 +61,6 @@ export function memberGrants(
   return grants;
 }
 
-const TOKEN = process.env.GITLAB_TOKEN ||
-  process.env.GITLAB_GROUP_ACCESS_TOKEN || "";
-const PROJECT = process.env.CI_PROJECT_ID || "";
 const MAINTAINER = 40;
 const dryRun = process.argv.includes("--dry-run");
 
@@ -70,11 +68,17 @@ function accessLabel(level: number): string {
   return level === OWNER ? "owner" : level === MAINTAINER ? "maintainer" : `${level}`;
 }
 
-function headers(): Record<string, string> {
+/**
+ * The pipeline's instance, its credential and the project, read per call: this
+ * runs as a CI job, so `CI_API_V4_URL` names the instance that dispatched it,
+ * `GITLAB_HOST` is only the fallback, and the credential comes from the shared
+ * rule rather than a module-level copy a test cannot vary.
+ */
+function call() {
   return {
-    "PRIVATE-TOKEN": TOKEN,
-    Accept: "application/json",
-    "Content-Type": "application/json",
+    apiUrl: gitlabApiUrl(process.env, "pipeline"),
+    token: gitlabToken(process.env),
+    project: process.env.CI_PROJECT_ID || "",
   };
 }
 
@@ -85,11 +89,11 @@ export function setApiFetch(fn: typeof fetch): void {
 }
 
 async function findUserId(username: string): Promise<number | null> {
-  const api = gitlabApiUrl(process.env, "pipeline");
-  const res = await apiFetch(
-    `${api}/users?username=${encodeURIComponent(username)}`,
-    { headers: headers() },
-  );
+  const res = await gitlabFetch({
+    ...call(),
+    path: `/users?username=${encodeURIComponent(username)}`,
+    fetchFn: apiFetch,
+  });
   if (!res.ok) throw new Error(`users ${username}: ${res.status}`);
   const list = await res.json() as Array<{ id: number; username: string }>;
   return list.find((u) => u.username === username)?.id ?? null;
@@ -100,11 +104,12 @@ async function findUserId(username: string): Promise<number | null> {
  * membership included, or `null` when it cannot be read.
  */
 async function effectiveAccess(userId: number): Promise<number | null> {
-  const api = gitlabApiUrl(process.env, "pipeline");
-  const res = await apiFetch(
-    `${api}/projects/${encodeURIComponent(PROJECT)}/members/all/${userId}`,
-    { headers: headers() },
-  );
+  const { project } = call();
+  const res = await gitlabFetch({
+    ...call(),
+    path: `/projects/${encodeURIComponent(project)}/members/all/${userId}`,
+    fetchFn: apiFetch,
+  });
   if (!res.ok) return null;
   const body = await res.json() as { access_level?: number };
   return typeof body.access_level === "number" ? body.access_level : null;
@@ -139,8 +144,8 @@ export async function ensureProjectMember(
   username: string,
   accessLevel: number,
 ): Promise<void> {
-  const api = gitlabApiUrl(process.env, "pipeline");
-  const path = `${api}/projects/${encodeURIComponent(PROJECT)}/members`;
+  const { project } = call();
+  const path = `/projects/${encodeURIComponent(project)}/members`;
   const label = accessLabel(accessLevel);
   if (dryRun) {
     console.log(`would add ${username} (#${userId}) as ${label}`);
@@ -149,10 +154,12 @@ export async function ensureProjectMember(
   // Read before writing: a level already held needs no write, and provoking
   // the 403 the token cannot win is noise, not a grant.
   if (await alreadyHolds(userId, username, accessLevel)) return;
-  const res = await apiFetch(path, {
+  const res = await gitlabFetch({
+    ...call(),
+    path,
     method: "POST",
-    headers: headers(),
-    body: JSON.stringify({ user_id: userId, access_level: accessLevel }),
+    body: { user_id: userId, access_level: accessLevel },
+    fetchFn: apiFetch,
   });
   const text = await res.text();
   if (res.status === 201) {
@@ -163,10 +170,12 @@ export async function ensureProjectMember(
     res.status === 409 || res.status === 400 ||
     text.toLowerCase().includes("already")
   ) {
-    const put = await apiFetch(`${path}/${userId}`, {
+    const put = await gitlabFetch({
+      ...call(),
+      path: `${path}/${userId}`,
       method: "PUT",
-      headers: headers(),
-      body: JSON.stringify({ access_level: accessLevel }),
+      body: { access_level: accessLevel },
+      fetchFn: apiFetch,
     });
     const putText = await put.text();
     if (put.ok) {
@@ -184,10 +193,11 @@ export async function ensureProjectMember(
 }
 
 async function main() {
-  if (!TOKEN) throw new Error("GITLAB_TOKEN required");
-  if (!PROJECT) throw new Error("CI_PROJECT_ID required");
+  const { token, project } = call();
+  if (!token) throw new Error("GITLAB_TOKEN required");
+  if (!project) throw new Error("CI_PROJECT_ID required");
   console.log(
-    `ensure-agent-members project=${PROJECT} dryRun=${dryRun}`,
+    `ensure-agent-members project=${project} dryRun=${dryRun}`,
   );
   for (const { identity, accessLevel } of memberGrants()) {
     const userId = await findUserId(identity.username);

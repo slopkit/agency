@@ -1,5 +1,17 @@
-import { gitlabHeaders, gitlabRequest } from "./http.ts";
+import {
+  gitlabFetch,
+  gitlabHeaders,
+  gitlabPages,
+  gitlabRequest,
+} from "./http.ts";
 import type { LabelEvent } from "./mr-history.ts";
+
+/**
+ * The page size a suffix that names none would be read as. Every suffix here
+ * asks `per_page=100`; `pages()` reads the number out of the query itself, so
+ * this is the fallback rather than a second copy to keep in step.
+ */
+const DEFAULT_PAGE_SIZE = 100;
 
 export type GitLabClientConfig = {
   apiUrl: string;
@@ -159,11 +171,11 @@ export class GitLabClient {
   }
 
   /**
-   * Every page of one project-relative listing.
+   * Every page of one project-relative listing, through the shared walk.
    *
-   * `suffix` is the path and query without `page`; the helper appends it.
-   * GitLab's `x-next-page` header is the only cursor, and an absent, empty, or
-   * unusable value ends the walk.
+   * `suffix` is the path and query without `page`; the walk appends it. The
+   * page size comes out of that query, so a listing that asks for a different
+   * `per_page` is walked at the size it asked for.
    *
    * `allowStatus` ends the walk and returns what was read — for a listing whose
    * "no such path" is an ordinary empty answer (a tree read on a fresh branch).
@@ -173,29 +185,17 @@ export class GitLabClient {
     suffix: string,
     opts: { error: string; allowStatus?: readonly number[] },
   ): Promise<{ items: T[]; pages: number }> {
-    const items: T[] = [];
-    let pages = 0;
-    let page = 1;
-    for (;;) {
-      const res = await this.fetchFn(
-        `${this.config.apiUrl}${this.projectPath(`${suffix}&page=${page}`)}`,
-        { headers: this.headers() },
-      );
-      if (opts.allowStatus?.includes(res.status)) return { items, pages };
-      if (!res.ok) {
-        throw new Error(
-          `${opts.error}: ${res.status} ${await res.text()}`,
-        );
-      }
-      pages++;
-      items.push(...await res.json() as T[]);
-      const next = res.headers.get("x-next-page");
-      if (!next) break;
-      const nextPage = Number(next);
-      if (!Number.isFinite(nextPage) || nextPage < 1) break;
-      page = nextPage;
-    }
-    return { items, pages };
+    return await gitlabPages<T>({
+      apiUrl: this.config.apiUrl,
+      token: this.config.token,
+      authScheme: this.config.authScheme ?? "private-token",
+      fetchFn: this.fetchFn,
+      path: this.projectPath(suffix),
+      // The size is the one the suffix actually asks for, so the query and the
+      // walk's short-batch rule cannot drift apart.
+      pageSize: Number(/[?&]per_page=(\d+)/.exec(suffix)?.[1] ?? DEFAULT_PAGE_SIZE),
+      ...opts,
+    });
   }
 
   async fetchMrLabelEvents(mrIid: number): Promise<LabelEvent[]> {
@@ -270,21 +270,25 @@ export class GitLabClient {
    * "the read gave up". Timestamps are compared as times, not as strings, so a
    * host that formats `created_at` with different sub-second precision cannot
    * decide the boundary by accident.
+   *
+   * The request is the shared one; only the loop is this method's, because its
+   * end is a time boundary and a page count cannot express that.
    */
   async listMrNotesSince(mrIid: number, since: string): Promise<GitLabNote[]> {
     const boundary = Date.parse(since);
     const notes: GitLabNote[] = [];
     let page = 1;
     for (;;) {
-      const res = await this.fetchFn(
-        `${this.config.apiUrl}${
-          this.projectPath(
-            `/merge_requests/${mrIid}/notes?sort=desc&order_by=created_at` +
-              `&per_page=100&page=${page}`,
-          )
-        }`,
-        { headers: this.headers() },
-      );
+      const res = await gitlabFetch({
+        apiUrl: this.config.apiUrl,
+        token: this.config.token,
+        authScheme: this.config.authScheme ?? "private-token",
+        fetchFn: this.fetchFn,
+        path: this.projectPath(
+          `/merge_requests/${mrIid}/notes?sort=desc&order_by=created_at` +
+            `&per_page=100&page=${page}`,
+        ),
+      });
       if (!res.ok) {
         throw new Error(
           `list notes on !${mrIid}: ${res.status} ${await res.text()}`,

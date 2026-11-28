@@ -249,7 +249,7 @@ export function isLiveStatus(status: string): boolean {
  * Statuses where a dispatched turn may still be producing work: live, minus
  * `idle`.
  *
- * The distinction is the silent-wake detector's (`relay/dispatch.ts`). A
+ * The distinction is the silent-wake detector's (`relay/wake-silence.ts`). A
  * session that goes `idle` after a dispatch ended its turn, so a stream with no
  * entry is a silent wake rather than a slow one; `running` and `creating` mean
  * the turn is in flight, and a long tool call legitimately writes nothing until

@@ -3,6 +3,7 @@ import { attributeSchedules, janitorLane } from "./daily-lanes.ts";
 import {
   ensureSchedule,
   scheduleApi,
+  schedulePayload,
   scheduleDryRun,
   type ScheduleFetch,
 } from "./pipeline-schedule.ts";
@@ -252,5 +253,43 @@ describe("janitor attribution against the live rows", () => {
     expect(out.foreign.map((f) => f.schedule.id)).toEqual([12, 13]);
     expect(out.unattributed.map((s) => s.id)).toEqual([1]);
     expect(out.unowned).toEqual([]);
+  });
+});
+
+describe("the credential a schedule call carries", () => {
+  const payload = schedulePayload({
+    description: janitorLane.description,
+    variable: janitorLane.gate,
+  });
+
+  /** The `PRIVATE-TOKEN` every request carried, in order. */
+  function tokenSeen(): { seen: string[]; fetchFn: ScheduleFetch } {
+    const seen: string[] = [];
+    const fetchFn = (async (_url: string, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      seen.push(headers["PRIVATE-TOKEN"] ?? "");
+      return json(200, []);
+    }) as unknown as ScheduleFetch;
+    return { seen, fetchFn };
+  }
+
+  it("follows the shared rule twice over, so two jobs cannot disagree", async () => {
+    const { seen, fetchFn } = tokenSeen();
+    for (const env of [
+      { GITLAB_TOKEN: "first-token" },
+      { GITLAB_GROUP_ACCESS_TOKEN: "second-token" },
+    ]) {
+      const { api, token, project } = scheduleApi(env);
+      await ensureSchedule({
+        api,
+        token,
+        project: project || "102",
+        lane: janitorLane,
+        payload,
+        dryRun: true,
+        fetch: fetchFn,
+      });
+    }
+    expect(seen).toEqual(["first-token", "second-token"]);
   });
 });

@@ -29,7 +29,8 @@
  */
 
 import { errorMessage } from "../src/errors.ts";
-import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { gitlabFetch } from "../src/gitlab/http.ts";
 
 type FetchImpl = (
   input: string | URL | Request,
@@ -155,14 +156,23 @@ export function pagePath(date: string): string {
 }
 
 /**
+ * The page's raw path under the API root. `pageUrl` keeps the whole URL for the
+ * reader; the request itself takes the path, so the shape owns the base, the
+ * header and the timeout.
+ */
+function pagePathOnApi(path: string): string {
+  return `/projects/${
+    encodeURIComponent(MEMORY_PROJECT)
+  }/repository/files/${path.replaceAll("/", "%2F")}/raw?ref=main`;
+}
+
+/**
  * The page's raw URL. `api` is the base the shared endpoint rule resolved
  * (already ending in `/api/v4`), so this file never appends that segment or
  * names a host of its own.
  */
 export function pageUrl(api: string, path: string): string {
-  return `${api}/projects/${
-    encodeURIComponent(MEMORY_PROJECT)
-  }/repository/files/${path.replaceAll("/", "%2F")}/raw?ref=main`;
+  return `${api}${pagePathOnApi(path)}`;
 }
 
 export async function run({
@@ -184,9 +194,11 @@ export async function run({
   // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
   // `GITLAB_HOST`, which is only the fallback.
   const api = gitlabApiUrl(env, "pipeline");
-  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  // The probe reads the status and cancels the body, so it takes the raw level
+  // of the shape; the credential comes from the shared rule.
+  const token = gitlabToken(env);
   const path = pagePath(options.date);
-  const url = pageUrl(api, path);
+  const apiPath = pagePathOnApi(path);
   // Attempts are `ceil(waitS / attemptS)`, and the wait after the last attempt
   // is skipped: sleeping past the budget cannot learn anything.
   const attempts = Math.max(1, Math.ceil(options.waitS / options.attemptS));
@@ -202,9 +214,11 @@ export async function run({
   let verdict: Verdict = "could-not-read";
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const res = await fetchImpl(url, {
-        headers: { "PRIVATE-TOKEN": token },
-        signal: AbortSignal.timeout(30_000),
+      const res = await gitlabFetch({
+        apiUrl: api,
+        token,
+        path: apiPath,
+        fetchFn: fetchImpl,
       });
       code = String(res.status);
       await res.body?.cancel();
