@@ -70,6 +70,14 @@ export type GitLabPagesOptions = GitLabCall & {
   pageSize: number;
   /** Return what was read instead of throwing for these statuses. */
   allowStatus?: readonly number[];
+  /**
+   * Stop after this many pages. Absent means walk to the end, which is what a
+   * caller listing "every" something wants. A caller that reads one bounded
+   * batch — a wake's four reads — passes `1`: the walk still appends the page
+   * parameter and reads `x-per-page`, so a bound is the same walk stopped
+   * rather than a second implementation of it.
+   */
+  maxPages?: number;
   /** Error prefix, e.g. `list open MRs`. */
   error: string;
 };
@@ -227,6 +235,10 @@ export async function gitlabPages<T>(
     }
     const batch = body as T[];
     items.push(...batch);
+    // The bound is checked before the next page is built: a full page that
+    // announces a cursor still ends the walk here, so a caller that asked for
+    // one page made one request.
+    if (opts.maxPages != null && pages >= opts.maxPages) break;
     const servedPerPage = Number(res.headers.get("x-per-page"));
     const pageSize = Number.isInteger(servedPerPage) && servedPerPage > 0
       ? servedPerPage

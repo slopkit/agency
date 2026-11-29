@@ -285,6 +285,24 @@ describe("gitlabPages", () => {
       });
   });
 
+  it("stops at the caller's page cap before building the next page", async () => {
+    // A full page that announces a cursor still ends the walk here: a bound is
+    // this walk stopped, not a second walk, so the caller made one request and
+    // `pages` says how much it looked at.
+    const { urls, fetchFn } = stubPages([
+      { rows: [{ id: 1 }, { id: 2 }], next: "2" },
+      { rows: [{ id: 3 }] },
+    ]);
+    const read = await gitlabPages({
+      ...base,
+      path: "/rows?per_page=2",
+      maxPages: 1,
+      fetchFn,
+    });
+    expect(read).toEqual({ items: [{ id: 1 }, { id: 2 }], pages: 1 });
+    expect(urls).toHaveLength(1);
+  });
+
   it("asks the page parameter the caller names", async () => {
     const { urls, fetchFn } = stubPages([
       { rows: [{ id: 1 }, { id: 2 }], next: "2" },

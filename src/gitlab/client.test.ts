@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGitLabClient, webhookBody } from "./client.ts";
+import { readMrContext } from "./mr-context.ts";
+import { toLabelEvent } from "./mr-context-rows.ts";
+import { countReviewTestRounds } from "./mr-history.ts";
 
 const CONFIG = {
   apiUrl: "https://gitlab.example/api/v4",
@@ -119,6 +122,145 @@ describe("GitLabClient fetch injection", () => {
         headers: expect.objectContaining({ "PRIVATE-TOKEN": "api-token" }),
       }),
     );
+  });
+});
+
+describe("fetchMrLabelEvents", () => {
+  const EVENT_ROWS = [
+    {
+      action: "add",
+      label: { name: "status::ready-for-review" },
+      created_at: "2026-01-01T10:00:00Z",
+      user: { username: "kit-developer" },
+    },
+    {
+      action: "add",
+      label: { name: "status::changes-requested" },
+      created_at: "2026-01-02T10:00:00Z",
+      user: { username: "kit-reviewer" },
+    },
+    // Not a label change: no name, and no add/remove.
+    { action: "approved", label: null, created_at: "2026-01-03T10:00:00Z" },
+  ];
+
+  function clientAnswering(
+    answer: (url: string, headers: Record<string, string>) => Response,
+    authScheme?: "private-token" | "bearer",
+  ) {
+    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init: RequestInit = {},
+    ) => {
+      const url = String(input);
+      const headers = (init.headers ?? {}) as Record<string, string>;
+      calls.push({ url, headers });
+      return answer(url, headers);
+    }) as typeof fetch;
+    return {
+      calls,
+      client: createGitLabClient({ ...CONFIG, fetchFn, ...(authScheme ? { authScheme } : {}) }),
+    };
+  }
+
+  it("answers the tool-facing rows without the actor", async () => {
+    const { client } = clientAnswering(() =>
+      new Response(JSON.stringify(EVENT_ROWS), { status: 200 })
+    );
+    await expect(client.fetchMrLabelEvents(3)).resolves.toEqual([
+      {
+        action: "add",
+        label: "status::ready-for-review",
+        createdAt: "2026-01-01T10:00:00Z",
+      },
+      {
+        action: "add",
+        label: "status::changes-requested",
+        createdAt: "2026-01-02T10:00:00Z",
+      },
+    ]);
+  });
+
+  it("makes one request when the page announces a cursor", async () => {
+    const { client, calls } = clientAnswering((url) =>
+      new Response(
+        JSON.stringify(
+          url.includes("resource_label_events")
+            ? page([EVENT_ROWS[0]], (i) => ({
+              action: "add",
+              label: { name: "status::ready" },
+              created_at: `2026-01-01T10:00:${String(i).padStart(2, "0")}Z`,
+              user: { username: "kit-planner" },
+            }))
+            : [],
+        ),
+        { status: 200, headers: { "x-next-page": "2" } },
+      )
+    );
+    await client.fetchMrLabelEvents(3);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toContain("resource_label_events?per_page=100&page=1");
+  });
+
+  it("answers the console's bearer client the same rows", async () => {
+    // The console holds the signed-in person's OAuth token, which GitLab only
+    // accepts as a bearer; a PRIVATE-TOKEN request is a 401 there.
+    const strict = (url: string, headers: Record<string, string>) =>
+      headers["Authorization"] === "Bearer api-token"
+        ? new Response(JSON.stringify(EVENT_ROWS), { status: 200 })
+        : new Response("unauthorized", { status: 401 });
+
+    const bearer = clientAnswering(strict, "bearer");
+    const pat = clientAnswering(strict);
+    const expected = await bearer.client.fetchMrLabelEvents(3);
+
+    expect(bearer.calls[0]?.headers["Authorization"]).toBe(
+      "Bearer api-token",
+    );
+    expect(bearer.calls[0]?.headers["PRIVATE-TOKEN"]).toBeUndefined();
+    // Without the scheme the same stub answers 401, so the rows above are the
+    // bearer path's answer rather than an accidental one.
+    await expect(pat.client.fetchMrLabelEvents(3)).rejects.toThrow(
+      "list label events on !3: 401",
+    );
+    expect(expected).toHaveLength(2);
+  });
+
+  it("names the read and carries the status when it fails", async () => {
+    const { client } = clientAnswering(() =>
+      new Response("upstream down", { status: 503 })
+    );
+    await expect(client.fetchMrLabelEvents(3)).rejects.toThrow(
+      "list label events on !3: 503 upstream down",
+    );
+  });
+
+  it("counts the same rounds from the tool path and the wake's reader", async () => {
+    const answer = () =>
+      new Response(JSON.stringify(EVENT_ROWS), { status: 200 });
+    const { client } = clientAnswering(answer);
+    const fetchFn = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/resource_label_events")) return answer();
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as typeof fetch;
+
+    const toolRounds = countReviewTestRounds(
+      await client.fetchMrLabelEvents(3),
+    ).rounds;
+    const wake = await readMrContext({
+      apiUrl: CONFIG.apiUrl,
+      token: CONFIG.token,
+      projectId: CONFIG.projectId,
+      mrIid: 3,
+      fetchFn,
+    });
+    const wakeRounds = countReviewTestRounds(
+      wake.labelEvents.map(toLabelEvent),
+    ).rounds;
+
+    expect(wakeRounds).toBe(toolRounds);
+    expect(toolRounds).toBe(1);
   });
 });
 

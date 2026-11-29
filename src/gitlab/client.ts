@@ -5,6 +5,8 @@ import {
   gitlabRequest,
 } from "./http.ts";
 import type { LabelEvent } from "./mr-history.ts";
+import { readMrLabelEvents } from "./mr-context.ts";
+import { toLabelEvent } from "./mr-context-rows.ts";
 
 /**
  * The page size a suffix that names none would be read as. Every suffix here
@@ -198,25 +200,25 @@ export class GitLabClient {
     });
   }
 
+  /**
+   * Label events on an MR, tool-facing: the same rows the wake reads, with the
+   * actor projected away.
+   *
+   * The row and its filter live in `./mr-context-rows.ts` and the read in
+   * `./mr-context.ts`, so the tools, the console and the wake cannot disagree
+   * about who wrote a label event — a new field on that row is one edit. No
+   * patience is passed: a tool read fails fast, and this client never retries.
+   */
   async fetchMrLabelEvents(mrIid: number): Promise<LabelEvent[]> {
-    const raw = await this.request<Array<{
-      action: string;
-      created_at: string;
-      label?: { name?: string } | null;
-    }>>(
-      "GET",
-      `/merge_requests/${mrIid}/resource_label_events?per_page=100`,
-      { error: "GitLab label events failed" },
-    ) ?? [];
-    return raw
-      .filter((e) =>
-        e.label?.name && (e.action === "add" || e.action === "remove")
-      )
-      .map((e) => ({
-        action: e.action as "add" | "remove",
-        label: e.label!.name!,
-        createdAt: e.created_at,
-      }));
+    const rows = await readMrLabelEvents({
+      apiUrl: this.config.apiUrl,
+      token: this.config.token,
+      authScheme: this.config.authScheme ?? "private-token",
+      projectId: this.config.projectId,
+      mrIid,
+      fetchFn: this.fetchFn,
+    });
+    return rows.map(toLabelEvent);
   }
 
   async getMergeRequest(mrIid: number): Promise<GitLabMr> {
