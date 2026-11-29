@@ -1,6 +1,7 @@
 ---
 title: A run that answers and does nothing is prompted again, not waited on
 kind: spec
+mr_iid: 267
 ---
 # A run that answers and does nothing is prompted again, not waited on
 
