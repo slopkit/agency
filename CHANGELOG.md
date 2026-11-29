@@ -201,6 +201,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A failed create is recreated as its own role. The create-recovery ladder called
+  one shared recreate step that chose the operator or the steward, so an indexer
+  create that turned `failed` after the session was created deleted the indexer
+  session and created a steward day session — a different name, context and env.
+  The ladder in `relay/session-lifecycle.ts` now asks the role that created, so an
+  indexer mention is recovered as an indexer.
 - A session can enter a project's dev shell. `layers/devenv` documented that the
   runtime provides `nix`; it does not in practice, because `ensure_store_nix`
   returns `None` when the host's nix is not a `/nix/store` path, which a
