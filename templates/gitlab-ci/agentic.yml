@@ -12,9 +12,42 @@ spec:
       default: 'main'
 
 ---
-# Child-project sync only. Agents run via kit-relay → Rig sessions, not CI.
+# Child-project sync only. Agents run via kit-relay → Rig sessions, not CI; the
+# template's own jobs are enrolment and the scheduled handoffs.
+#
+# The one stage order for every project that includes this template. A project
+# may omit its own `stages:` to inherit this list; its own `stages:` still wins,
+# so include this template *after* any component that declares stages.
+#
+# Stages have no rules. GitLab creates only the stages that have at least one
+# included job, so a scheduled pipeline ends up with just the stage its agent
+# job lives in. A job is excluded from a pipeline by its `rules`, never by the
+# stage list; see `.kit:not-schedule`.
 stages:
   - sync
+  - test
+  - build
+  - package
+  - publish
+  - deploy
+  - integration
+  - maintenance
+
+# The shared spelling of "not the daily agent schedule". A project that defines
+# its own build, publish or deploy job prepends this to that job's rules:
+#
+#   rules:
+#     - !reference [.kit:not-schedule, rules]
+#     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+#
+# Rules are first-match-wins, so an excluded job stops at the reference and every
+# other pipeline falls through to the project's own rule. A template cannot set
+# rules on jobs it does not define, which is why this anchor exists rather than
+# the gate living only in the template's own jobs.
+.kit:not-schedule:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
 
 variables:
   KIT_AGENCY_PKG: '$[[ inputs.agency_package ]]'

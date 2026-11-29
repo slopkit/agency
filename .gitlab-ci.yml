@@ -19,9 +19,14 @@ include:
       agency_ref: "main"
       agency_project: "slopkit/agency"
 
+# The agentic template declares the shared stage order; this local list keeps
+# agency's own pipeline stable while the template is included from `main`.
+# Drop it in a follow-up once the template's list has landed.
 stages:
   - sync
   - test
+  - build
+  - package
   - publish
   - deploy
   - integration
@@ -453,10 +458,29 @@ deploy:
       - runner_system_failure
       - stuck_or_timeout_failure
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    # A schedule is the daily maintenance run, not a release. The deploy used
+    # to run on it, and `wait` then found the Deployment already past its
+    # progress deadline: kubectl rollout status fails immediately for a
+    # Deployment whose last rollout never became ready, so three schedules in a
+    # row reddened main on 2026-11-28 without anything new being deployed.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
   environment:
     name: production
     url: https://relay.slopkit.dev
+
+# The Push component's `wait` inherits a default-branch rule that includes
+# schedules, while this file's `deploy` excludes them. Without this override a
+# scheduled pipeline would wait on a job it does not have (or wait on a rollout
+# it did not start). Keep the need optional so a docs-only or skipped deploy
+# does not make the job unschedulable.
+wait:
+  extends: .push:wait
+  needs:
+    - job: deploy
+      optional: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
 
 deploy_review:
   extends: .push:review
