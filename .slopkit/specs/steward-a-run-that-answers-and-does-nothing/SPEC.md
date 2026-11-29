@@ -44,11 +44,11 @@ four.
 ## Solution
 
 A dispatch is not the work. The job that dispatches the steward session stays alive long enough to
-see the run begin — two page reads and one session read are enough to tell a working run from a
-finished one — and when the session has stopped without the page it is prompted once more, with a
-sentence that names what the last turn failed to do. The guard keeps its own job and its own red,
-so the pipeline still fails when neither attempt writes anything, and its line can now say the
-session finished rather than leaving a reader to guess between slow and dead.
+see the run begin — a page read and a session read are enough to tell a working run from a finished
+one — and when the session has stopped without the page it is prompted once more, with a sentence
+that names what the last turn failed to do. The guard keeps its own job and its own red, so the
+pipeline still fails when neither attempt writes anything, and its line can now say the session
+finished rather than leaving a reader to guess between slow and dead.
 
 ## Delivery shape
 
@@ -63,61 +63,70 @@ session finished rather than leaving a reader to guess between slow and dead.
    the session is working or finished without a page, so I know whether to wait or to act.
 2. As the steward who reads the wiki, I want a session that answers and stops to be prompted a
    second time in the same night, so a nightly review is not lost to one empty turn.
-3. As the maintainer of the guard, I want one reader for the page that both the dispatch job and the
-   guard use, so "missing" means the same thing on both sides.
+3. As the maintainer of the guard, I want one reader for the page that both the dispatch job and
+   the guard use, so "missing" means the same thing on both sides.
 
 ## Implementation Decisions
 
-**One page reader.** The page path and the status classification move out of
-[`scripts/assert-steward-page.ts`](../../../scripts/assert-steward-page.ts) into a dependency-free
-module under `src/memory/`, so the guard and the dispatch job read the page through the same
-function and the guard keeps its "imports nothing but node built-ins and this repo" property. The
-classification the guard already documents stays exactly as it is: `present`, `not-yet` (`404`),
-`cannot-read` (permanent `4xx`), `could-not-read` (transient `4xx`, `5xx`, thrown read).
+**One page reader, one classification.** The page path and the status classification are shared by
+the guard and the dispatch job instead of being restated for the second caller. The four classes the
+guard already documents stay exactly as they are: `present`, `not-yet` (`404`), `cannot-read`
+(permanent `4xx`), `could-not-read` (transient `4xx`, `5xx`, thrown read). The shared reader stays
+free of package dependencies, because the guard's job deliberately installs nothing, and it is the
+only place that knows where the page lives.
 
-**The dispatch job watches the run it dispatched.**
-[`src/cli/steward-daily.ts`](../../../src/cli/steward-daily.ts) gains a watch after a successful
-dispatch:
+**The dispatch job watches the run it dispatched.** After a successful dispatch, the job:
 
-- poll the page every 15 s for up to 12 minutes (`--watch-s`, default 720) — under the guard's
-  30-minute budget, so a re-prompt still lands while the guard is waiting;
-- on each miss, read the day's session by name through the client the dispatch already holds and
-  judge it with the status helpers the repo already uses for this question
-  (`src/runtime/session.ts`: working vs not);
-- a working session is waited on and nothing else is done;
-- a session that is not working (finished, failed, or gone) is prompted **once**, with one sentence
-  naming the missing page and instructing the next turn to write it and continue the review, and
-  the watch keeps polling to the end of its window;
-- a session read that throws is not a verdict: the watch keeps polling and never fails the job on a
-  read, which is the rule the dispatch's own read-back already follows.
+- polls the page on the guard's own 15-second spacing for up to 12 minutes (configurable, default
+  720 s) — deliberately under the guard's 30-minute budget, so a re-prompt still lands while the
+  guard is waiting rather than after it gave up;
+- on each miss, reads the day's session by the name it just dispatched, through the client it
+  already holds, and judges it with the working-versus-finished rule the repository already uses
+  for this question (the one the relay's silent-wake detector reads: a session is working while it
+  is live and not `idle`);
+- waits on a working session and does nothing else;
+- treats a session that is not working — finished, failed, or no longer there — as the recovery
+  case: one prompt, naming the day's page and telling the next turn to write it and continue the
+  review, then the watch keeps polling to the end of its window.
 
-**The watch never re-creates a session and never deletes one.** `create` is not idempotent and a
-second session on the same day would be two writers on one page; a prompt is the same recovery the
-relay already performs for a silent wake.
+**A prompt, not a re-create.** Resuming the same session continues the conversation the first turn
+already had, which is the recovery the relay already performs for a silent wake. A second session
+on the same day would mean a second clone, a second transcript, and two writers on one page. The
+watch creates nothing and deletes nothing; the dispatch's existing replacement of a stale same-day
+session happens before the watch and is unchanged.
 
-**The watch does not move the red.** A missing page at the end of the watch exits `0` and prints
-what it saw (`page=missing session=idle prompted=1`); `steward-page` remains the job that fails.
-The dispatch job's exit codes keep their current meanings, including `75` for a runtime it could
-not reach.
+**Reads never decide anything.** A page read that throws and a session read that throws are both
+"try again next poll", never a verdict — the same rule the dispatch's own read-back follows. A
+prompt the runtime refuses is reported and not retried: the watch prompts once, which is the whole
+recovery policy.
 
-**The ledger line is one line per event:** what was dispatched, when the session was read and what
-it said, whether a prompt was sent, and how the wait ended. Two nights of this shape are only
-legible in retrospect because the facts were in three different jobs.
+**The watch does not move the red.** Reaching the end of the window without a page exits `0` and
+prints one line saying what it saw (`page=missing session=<status> prompted=<n>`); the guard job
+remains the thing that fails the pipeline. The dispatch job's exit codes keep their current
+meanings, `75` included, so its existing retry-on-`75` rule still describes the same failure.
 
-**No new secret.** The dispatch job already holds the runtime URL and token
-(`stewardCreateEnv`); the guard still reads nothing but GitLab.
+**One line per event in the dispatch job's log:** what was dispatched, when the session was read
+and what it said, whether a prompt was sent, and how the wait ended. Two nights of this shape are
+only legible in retrospect because those facts were spread across three jobs.
+
+**No new credential and no pipeline change.** The dispatch job already holds the runtime URL and
+token and already reads the memory project with its GitLab token; the guard still reads nothing but
+GitLab. The two jobs already start together with no ordering between them, so widening the dispatch
+job's runtime costs wall-clock time and nothing else.
 
 ## Testing Decisions
 
-Behaviour is observed through the dispatch entry point, at the seam the existing test already
-takes: a fake runtime client and a fake page reader. The cases that matter are the four states —
-page present before the first miss (no prompt), session working to the end of the window (no
-prompt), session finished with no page (exactly one prompt, then a second read), and session read
-throwing (no prompt, no failure) — plus the guard's own suite staying green on the extracted
-reader, so the two callers cannot drift.
+Behaviour is observed through the dispatch entry point, at the seam its existing tests already
+take: a fake runtime client and a fake page reader. That keeps the four states observable without
+an HTTP hop: page present on the first read (no prompt), session working to the end of the window
+(no prompt, no re-create), session not working with no page (exactly one prompt, whose text names
+the day's page, and a further read afterwards), and a session read that throws (no prompt, no
+failure). A page read that throws belongs in the same suite, since it is the same rule.
 
-Prior art: [`src/cli/steward-daily.test.ts`](../../../src/cli/steward-daily.test.ts) for the fake
-client, and the guard's existing tests for the four page classes.
+The guard's own suite must stay green on the extracted reader, and it should assert the classes, not
+the module it imports, so the two callers cannot drift apart. Prior art: the existing steward daily
+dispatch tests for the fake client and the injected sleeper, and the guard's tests for the four page
+classes.
 
 ## Out of Scope
 
@@ -127,12 +136,17 @@ client, and the guard's existing tests for the four page classes.
   completed. The deploy lane owns that, and the night's work still ran.
 - Any change to the guard's 30-minute budget, its job name, or the `kit::docs` and `!246` lanes it
   is not about.
-- Re-dispatching on nights when the session is still working at the end of the watch: the guard is
-  the only thing that sees the whole half hour.
+- Re-dispatching, or re-prompting more than once, on nights when the session is still working at the
+  end of the watch: the guard is the only thing that sees the whole half hour.
+- The dispatch's existing rule for a stale same-day session (replace it), and its retry ladder for
+  reads that ran out. The watch sits after both.
 
 ## Further Notes
 
-The re-prompt is the relay's silent-wake recovery applied to the daily lane; the relay re-dispatches
-a silent wake exactly once with the same prompt, and this follows that trade rather than inventing a
-second one. Research notes for this item, with the primary sources, are in
-[RESEARCH.md](./RESEARCH.md).
+The rejected alternative was to let the guard judge the session instead of the page: it would need
+the runtime credential in the one job that deliberately holds nothing but its GitLab token, and it
+would move the "is it working?" question to the last moment instead of the first.
+
+The re-prompt is the relay's silent-wake recovery applied to the daily lane; the relay re-prompts a
+silent wake exactly once rather than inventing a second policy, and this follows that trade.
+Research notes for this item, with the primary sources, are in [RESEARCH.md](./RESEARCH.md).
