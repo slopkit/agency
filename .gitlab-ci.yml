@@ -11,6 +11,7 @@ include:
     inputs:
       deploy_nix: deploy.nix
       push_root_domain: slopkit.dev
+      environment_url: https://relay.slopkit.dev
   - project: "slopkit/agency"
     ref: "main"
     file: "/templates/gitlab-ci/agentic.yml"
@@ -431,10 +432,12 @@ test-integration-main:
       --require "$GUARD_REQUIRED_REFS"
 
 deploy:
+  # `.push:deploy` has to be named here: a consumer job that sets `extends`
+  # replaces the component's own `extends`, and `.deploy_guard` alone has no
+  # script. `.deploy_guard` comes last so its before_script wins.
   extends:
     - .push:deploy
     - .deploy_guard
-  stage: deploy
   # TEMP: see test-integration-main — shares kit-relay-2 to sidestep 71628.
   resource_group: kit-relay-2
   needs:
@@ -459,33 +462,7 @@ deploy:
       - script_failure
       - runner_system_failure
       - stuck_or_timeout_failure
-  rules:
-    # A schedule is the daily maintenance run, not a release. The deploy used
-    # to run on it, and `wait` then found the Deployment already past its
-    # progress deadline: kubectl rollout status fails immediately for a
-    # Deployment whose last rollout never became ready, so three schedules in a
-    # row reddened main on 2026-11-28 without anything new being deployed.
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
-  environment:
-    name: production
-    url: https://relay.slopkit.dev
-
-# The Push component's `wait` inherits a default-branch rule that includes
-# schedules, while this file's `deploy` excludes them. Without this override a
-# scheduled pipeline would wait on a job it does not have (or wait on a rollout
-# it did not start). Keep the need optional so a docs-only or skipped deploy
-# does not make the job unschedulable.
-wait:
-  extends: .push:wait
-  needs:
-    - job: deploy
-      optional: true
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "web"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
-
 deploy_review:
-  extends: .push:review
   # GitLab replaces `script:` rather than merging it, so the component's deploy
   # step has to come back by reference: a copy drifts on the next push bump, and
   # a job that lost the ship step would go green without deploying anything.
@@ -530,7 +507,6 @@ deploy_review:
       changes: *code_changes
 
 stop_review:
-  extends: .push:stop-review
   # GitLab only offers an environment's stop action when the stop job shares the
   # deploy's resource group; without this the escape hatch for a wedged preview
   # is unreachable even by a person. It queues behind an in-flight review job,
