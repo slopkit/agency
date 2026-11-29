@@ -11,6 +11,7 @@ include:
     inputs:
       deploy_nix: deploy.nix
       push_root_domain: slopkit.dev
+      environment_url: https://relay.slopkit.dev
   - project: "slopkit/agency"
     ref: "main"
     file: "/templates/gitlab-ci/agentic.yml"
@@ -19,10 +20,17 @@ include:
       agency_ref: "main"
       agency_project: "slopkit/agency"
 
+# Mirrors the stage order in templates/gitlab-ci/agentic.yml. It stays only
+# because this file includes the template from `main`; delete it once the
+# template's list is on `main` and the pipeline proves the inheritance.
 stages:
   - sync
+  - check
   - test
+  - build
+  - package
   - publish
+  - release
   - deploy
   - integration
   - maintenance
@@ -424,10 +432,12 @@ test-integration-main:
       --require "$GUARD_REQUIRED_REFS"
 
 deploy:
+  # `.push:deploy` has to be named here: a consumer job that sets `extends`
+  # replaces the component's own `extends`, and `.deploy_guard` alone has no
+  # script. `.deploy_guard` comes last so its before_script wins.
   extends:
     - .push:deploy
     - .deploy_guard
-  stage: deploy
   # TEMP: see test-integration-main — shares kit-relay-2 to sidestep 71628.
   resource_group: kit-relay-2
   needs:
@@ -452,14 +462,7 @@ deploy:
       - script_failure
       - runner_system_failure
       - stuck_or_timeout_failure
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-  environment:
-    name: production
-    url: https://relay.slopkit.dev
-
 deploy_review:
-  extends: .push:review
   # GitLab replaces `script:` rather than merging it, so the component's deploy
   # step has to come back by reference: a copy drifts on the next push bump, and
   # a job that lost the ship step would go green without deploying anything.
@@ -504,7 +507,6 @@ deploy_review:
       changes: *code_changes
 
 stop_review:
-  extends: .push:stop-review
   # GitLab only offers an environment's stop action when the stop job shares the
   # deploy's resource group; without this the escape hatch for a wedged preview
   # is unreachable even by a person. It queues behind an in-flight review job,
