@@ -201,12 +201,6 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- A failed create is recreated as its own role. The create-recovery ladder called
-  one shared recreate step that chose the operator or the steward, so an indexer
-  create that turned `failed` after the session was created deleted the indexer
-  session and created a steward day session — a different name, context and env.
-  The ladder in `relay/session-lifecycle.ts` now asks the role that created, so an
-  indexer mention is recovered as an indexer.
 - A session can enter a project's dev shell. `layers/devenv` documented that the
   runtime provides `nix`; it does not in practice, because `ensure_store_nix`
   returns `None` when the host's nix is not a `/nix/store` path, which a
@@ -283,5 +277,9 @@ All notable changes to this project are documented here. The format follows [Kee
   the host and the commit and saying the branch's code is not implicated.
   GitLab records no successful deployment for a preview that does not serve,
   and a wedged preview can still be stopped from its environment page.
+- An `@kit-indexer` mention whose session fails while it is being created is
+  recreated as an indexer session. The create recovery knew only the steward
+  and operator create steps, so the fallback built a steward session under the
+  indexer's conversation name.
 
 [Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/commits/main
