@@ -19,15 +19,17 @@ include:
       agency_ref: "main"
       agency_project: "slopkit/agency"
 
-# The agentic template declares the shared stage order; this local list keeps
-# agency's own pipeline stable while the template is included from `main`.
-# Drop it in a follow-up once the template's list has landed.
+# Mirrors the stage order in templates/gitlab-ci/agentic.yml. It stays only
+# because this file includes the template from `main`; delete it once the
+# template's list is on `main` and the pipeline proves the inheritance.
 stages:
   - sync
+  - check
   - test
   - build
   - package
   - publish
+  - release
   - deploy
   - integration
   - maintenance
