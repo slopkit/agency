@@ -79,7 +79,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | Create-time session env, relay trigger and daily lanes | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | The four MR prompt lines | `relay/prompts.ts` — `mrHeadLines` | Review |
-| A conversation session's mention-wake create-or-prompt flow | `relay/dispatch.ts` — `dispatchConversationSession` | Review |
+| A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
 | The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 | A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |
@@ -158,16 +158,16 @@ target's access level. A sweep keeps only what it selects and what it does to th
 second copy of the walk means a fix made to one nightly job and not the other. The two copies have
 already drifted once, which is why `scripts/cleanup-access.ts` exists.
 
-The steward and the operator are the relay's two conversation-scoped roles, and neither can use the
-trigger route: a create carries create-time env, and there is no MR session to clone for.
+The steward, the operator and the indexer are the relay's conversation-scoped roles, and none can
+use the trigger route: a create carries create-time env, and there is no MR session to clone for.
 `dispatchConversationSession` writes the mention wake's flow once — look the session up, create it
 when missing and schedule the stuck-create recovery, otherwise wake a parked session on its home
 first and prompt it, and delete plus recreate only when a prompt fails on a dead session. Each role
-supplies a `ConversationRoleSpec`: its create function, its mention prompt, and the log suffix that
-names it. The two branches differed only in those three things, so a change to the order or the
-failure handling would otherwise be written twice and drift. Its test holds the recovery task and
-starts it after the first assertion, so the proof that a create does not wait on the recovery no
-longer rests on microtask ordering.
+supplies a `ConversationRoleSpec` bound to its own session: its create function, its mention prompt,
+and the log suffix that names it. Those are the only places the roles' flows differ, so a change to
+the order or the failure handling would otherwise be written three times and drift. Its test holds
+the recovery task and starts it after the first assertion, so the proof that a create does not wait
+on the recovery no longer rests on microtask ordering.
 
 The start route — the dashboard's Start button and the `operator-start` CLI — keeps a second copy of
 that ladder in `dispatchOperatorStart` (`src/cli/operator-start.ts`), which `startOperatorSession` in

@@ -224,11 +224,11 @@ and, when the window closes empty, asks the runtime what the session is doing.
   writes nothing until it returns. At the deadline the relay reads the session.
   `running` and `creating` mean the turn is in flight, so the wake is *in
   progress*: no note, no retry. A `creating` session that has outlived the
-  create-ready budget (`CREATE_READY_TIMEOUT_MS`, the same window the
-  steward/operator recover path uses) is not in flight but stuck, so that wake is
-  *silent*. `idle` means the turn ended with no visible entry and any other
-  status means the session is gone, so the wake is *silent* too
-  (`isWorkingStatus` in `src/runtime/session.ts` — live minus `idle`).
+  create-ready budget (`CREATE_READY_TIMEOUT_MS`, the window the conversation
+  recover path in `relay/session-lifecycle.ts` uses) is not in flight but
+  stuck, so that wake is *silent*. `idle` means the turn ended with no visible
+  entry and any other status means the session is gone, so the wake is *silent*
+  too (`isWorkingStatus` in `src/runtime/session.ts` — live minus `idle`).
 - **One retry, never a loop.** A silent wake is re-sent once through the
   transport that carried it, with the same prompt, session name and conversation
   id, and its own window stamped when the retry starts. An existing session is

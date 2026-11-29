@@ -40,11 +40,7 @@ import {
   buildStartPrompt,
   dispatchOperatorStart,
 } from "../src/cli/operator-start.ts";
-import {
-  getRelayObservability,
-  type RelayEvent,
-  type RelayObservability,
-} from "./observability.ts";
+import { getRelayObservability } from "./observability.ts";
 import {
   indexerMentionPrompt,
   mrPayload,
@@ -52,22 +48,30 @@ import {
   operatorMentionPrompt,
   stewardMentionPrompt,
 } from "./prompts.ts";
+import {
+  CREATE_READY_TIMEOUT_MS,
+  createOrJoinSession,
+  dispatchConversationSession,
+  resumeIfParked,
+  wipeMrSessions,
+  type ConversationRoleSpec,
+  type SessionCreateRequest,
+  type SessionLifecycleDeps,
+  type SessionOutcome,
+} from "./session-lifecycle.ts";
 
 export type DispatchAction = "create" | "prompt" | "trigger" | "wipe" | "skip";
 
-/** Create input for the (steward-only) API path, matching the runtime contract. */
-export type CreateSessionInputWithEnv = {
-  name?: string;
-  agent: string;
-  backend?: "nix" | "firecracker";
-  work?: { prompt?: string; context?: unknown };
-  workdir?: {
-    kind: "clone";
-    url: string;
-    ref?: string;
-  } | { kind: "host"; path: string } | { kind: "persistent"; name: string };
-  env?: Record<string, string>;
-};
+/**
+ * Create input for the supervisor API, matching the runtime contract.
+ *
+ * The fields live once, in the lifecycle module that makes the relay's own
+ * creates; the API route may also create without a name, which the relay's
+ * callers never do.
+ */
+export type CreateSessionInputWithEnv =
+  & Omit<SessionCreateRequest, "name">
+  & { name?: string };
 
 /** One trigger POST to the runtime webhook endpoint. */
 export type TriggerInput = {
@@ -104,12 +108,10 @@ export type RuntimeApi = {
   trigger: (input: TriggerInput) => Promise<TriggerResult>;
 };
 
-const FAILED_STATUSES = new Set(["failed", "stopped", "suspended"]);
 
 import {
   agencyOperatorSessionName,
   agencySessionNameFor,
-  agencySessionPrefix,
   agencyStewardSessionDay,
   isLiveStatus,
   isResumableStatus,
@@ -236,8 +238,6 @@ export type DispatchDeps = {
   castMarker?: (plan: WakeMarkerPlan) => Promise<WakeMarkerOutcome>;
 };
 
-const CREATE_READY_TIMEOUT_MS = 90_000;
-const CREATE_READY_INTERVAL_MS = 2_000;
 
 // Rig creates sessions inline. A heavy agent image (tester's agent-browser)
 // can exceed Cloudflare's 100s origin timeout (524); retry so the warmed store
@@ -330,7 +330,11 @@ async function retryTriggeredWake(
     return `prompted the ${existing.status} session`;
   }
   if (existing && isResumableStatus(existing.status)) {
-    const resumed = await resumeIfParked(work, existing, deps);
+    const resumed = await resumeIfParked(
+      work,
+      existing,
+      lifecycleDeps(work, deps),
+    );
     await deps.client.prompt(resumed, prompt);
     return "prompted the resumed session";
   }
@@ -345,60 +349,14 @@ function promptMeta(prompt: string): string {
   return `promptBytes=${Buffer.byteLength(prompt, "utf8")} preview=${JSON.stringify(first + ellipsis)}`;
 }
 
-/**
- * Create this role's session, folding the runtime's duplicate-name race in.
- *
- * Two wakes for one conversation can reach create together. Rig rejects the
- * second name, so whichever session won is prompted instead — unless it is
- * still creating, where a prompt would race the create itself. `acceptedSuffix`
- * names the role on the accepted line; the rest of the handling is the same for
- * every conversation-scoped role.
- */
-async function createOrJoinSession(
-  work: AgentWork,
-  prompt: string,
-  deps: DispatchDeps,
-  name: string,
-  create: () => Promise<RuntimeSession>,
-  acceptedSuffix: string,
-): Promise<RuntimeSession> {
-  try {
-    const created = await create();
-    relayLog(
-      `create accepted name=${name} id=${created.id} status=${created.status}${acceptedSuffix}`,
-    );
-    return created;
-  } catch (error) {
-    const message = errorMessage(error);
-    if (/session name already exists/i.test(message)) {
-      const existing = await deps.client.getByName(name);
-      if (existing) {
-        if (existing.status === "creating") {
-          relayLog(
-            `create raced name=${name} → skip prompt id=${existing.id} (still creating)`,
-          );
-          return existing;
-        }
-        relayLog(
-          `create raced name=${name} → prompt id=${existing.id} status=${existing.status}`,
-        );
-        const session = await resumeIfParked(work, existing, deps);
-        await deps.client.prompt(session, prompt);
-        return session;
-      }
-    }
-    console.error(`relay: create failed name=${name}: ${message}`);
-    throw error;
-  }
-}
-
 async function createStewardSession(
   work: AgentWork,
   prompt: string,
   deps: DispatchDeps,
+  lifecycle: SessionLifecycleDeps,
+  name: string,
 ): Promise<RuntimeSession> {
   const day = agencyStewardSessionDay({ env: process.env });
-  const name = day.name;
   const steward = stewardCreateSettings(work, process.env);
   const host = deps.imageHost ?? "repo.slopkit.dev";
   const agent = agencyImageRef(work.role, host);
@@ -432,19 +390,16 @@ async function createStewardSession(
   const createEnv = stewardCreateEnv(process.env);
   return await createOrJoinSession(
     work,
-    prompt,
-    deps,
     name,
-    () =>
-      deps.client.create({
-        name,
-        agent,
-        backend: "nix",
-        work: { prompt, context },
-        workdir: { kind: "clone", url: clone.cloneUrl, ref: clone.branch },
-        ...(createEnv ? { env: createEnv } : {}),
-      }),
-    "",
+    {
+      agent,
+      backend: "nix",
+      work: { prompt, context },
+      workdir: { kind: "clone", url: clone.cloneUrl, ref: clone.branch },
+      ...(createEnv ? { env: createEnv } : {}),
+    },
+    { prompt, logSuffix: "" },
+    lifecycle,
   );
 }
 
@@ -461,9 +416,10 @@ async function createOperatorSession(
   work: AgentWork,
   prompt: string,
   deps: DispatchDeps,
+  lifecycle: SessionLifecycleDeps,
+  name: string,
 ): Promise<RuntimeSession> {
   const key = mentionConversationKey(work);
-  const name = agencyOperatorSessionName(key);
   const agent = OPERATOR_AGENT;
   const repoUrl = operatorChatStackUrl();
   const branch = work.defaultBranch || "main";
@@ -489,19 +445,16 @@ async function createOperatorSession(
   const createEnv = operatorCreateEnv(process.env, { ownerSession: name });
   return await createOrJoinSession(
     work,
-    prompt,
-    deps,
     name,
-    () =>
-      deps.client.create({
-        name,
-        agent,
-        backend: "nix",
-        work: { prompt, context },
-        workdir: { kind: "clone", url: repoUrl, ref: branch },
-        ...(createEnv ? { env: createEnv } : {}),
-      }),
-    " (operator)",
+    {
+      agent,
+      backend: "nix",
+      work: { prompt, context },
+      workdir: { kind: "clone", url: repoUrl, ref: branch },
+      ...(createEnv ? { env: createEnv } : {}),
+    },
+    { prompt, logSuffix: " (operator)" },
+    lifecycle,
   );
 }
 
@@ -517,8 +470,9 @@ async function createIndexerSession(
   work: AgentWork,
   prompt: string,
   deps: DispatchDeps,
+  lifecycle: SessionLifecycleDeps,
+  name: string,
 ): Promise<RuntimeSession> {
-  const name = agencySessionNameFor(work);
   const host = deps.imageHost ?? "repo.slopkit.dev";
   const agent = agencyImageRef(work.role, host);
   relayLog(
@@ -556,166 +510,100 @@ async function createIndexerSession(
   const createEnv = indexerCreateEnv(process.env);
   return await createOrJoinSession(
     work,
-    prompt,
-    deps,
     name,
-    () =>
-      deps.client.create({
-        name,
-        agent,
-        backend: "nix",
-        work: { prompt, context },
-        workdir: { kind: "clone", url: clone.cloneUrl, ref: clone.branch },
-        ...(createEnv ? { env: createEnv } : {}),
-      }),
-    " (indexer)",
+    {
+      agent,
+      backend: "nix",
+      work: { prompt, context },
+      workdir: { kind: "clone", url: clone.cloneUrl, ref: clone.branch },
+      ...(createEnv ? { env: createEnv } : {}),
+    },
+    { prompt, logSuffix: " (indexer)" },
+    lifecycle,
   );
 }
 
-/** What a conversation-scoped role adds to the shared create-or-prompt flow. */
-type ConversationRoleSpec = {
-  /** Create this role's session: name, agent, workdir, and create-time env. */
-  createSession: (
-    work: AgentWork,
-    prompt: string,
-    deps: DispatchDeps,
-  ) => Promise<RuntimeSession>;
-  /** The prompt that joins an existing session for this role. */
-  mentionPrompt: (work: AgentWork, prompt: string) => string;
-  /** The log suffix that names the role, `""` for the steward. */
-  logSuffix: string;
-};
-
-const STEWARD_CONVERSATION: ConversationRoleSpec = {
-  createSession: createStewardSession,
-  mentionPrompt: stewardMentionPrompt,
-  logSuffix: "",
-};
-
-const OPERATOR_CONVERSATION: ConversationRoleSpec = {
-  createSession: createOperatorSession,
-  mentionPrompt: operatorMentionPrompt,
-  logSuffix: " (operator)",
-};
-
-const INDEXER_CONVERSATION: ConversationRoleSpec = {
-  createSession: createIndexerSession,
-  mentionPrompt: indexerMentionPrompt,
-  logSuffix: " (indexer)",
-};
-
 /**
- * The create-or-prompt flow both conversation-scoped roles share.
+ * Bind the steward's create request and mention prompt.
  *
- * Neither role can use the trigger path: a create carries create-time env, and
- * there is no MR session to clone for. The relay looks the session up, creates
- * it when missing (scheduling the stuck-create recovery), and otherwise wakes
- * the parked session on its home first — a re-mention continues the same
- * conversation instead of failing the prompt and recreating. A prompt that
- * fails on a dead session is the one case that deletes and recreates.
- *
- * Only the session's own shape and its mention prompt differ, so they arrive as
- * `role`; the order and the failure handling are written once.
+ * The module owns the create-or-prompt flow; what a session is created *with*
+ * stays here, beside the environment reads it needs.
  */
-async function dispatchConversationSession(
+function stewardConversation(
   work: AgentWork,
   prompt: string,
   deps: DispatchDeps,
-  role: ConversationRoleSpec,
-  obs: RelayObservability,
-  event: Omit<RelayEvent, "at">,
-): Promise<{ id: string; action: DispatchAction }> {
+  lifecycle: SessionLifecycleDeps,
+): ConversationRoleSpec {
   const name = agencySessionNameFor(work);
-  const existing = await deps.client.getByName(name);
-  relayLog(
-    `dispatch lookup name=${name} existing=${
-      existing ? `id=${existing.id} status=${existing.status}` : "none"
-    }${role.logSuffix}`,
-  );
-  if (!existing) {
-    const created = await role.createSession(work, prompt, deps);
-    relayLog(
-      `dispatch done action=create name=${name} id=${created.id} ` +
-        `status=${created.status}${role.logSuffix}`,
-    );
-    obs.recordEvent({
-      ...event,
-      action: "create",
-      sessionName: name,
-      sessionId: created.id,
-      detail: `status=${created.status}`,
-      ok: true,
-    });
-    if (created.status === "creating" || FAILED_STATUSES.has(created.status)) {
-      const schedule = deps.scheduleRecover ?? ((task) => {
-        void task();
-      });
-      schedule(() =>
-        recoverIfCreateFails(work, prompt, deps, created).catch((error) => {
-          const message = errorMessage(error);
-          console.error(
-            `relay: create recover failed name=${name} id=${created.id}: ${message}`,
-          );
-        })
+  return {
+    name,
+    logSuffix: "",
+    mentionPrompt: (message) => stewardMentionPrompt(work, message),
+    createSession: () =>
+      createStewardSession(work, prompt, deps, lifecycle, name),
+  };
+}
+
+/** Bind the operator's create request and mention prompt. */
+function operatorConversation(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+  lifecycle: SessionLifecycleDeps,
+): ConversationRoleSpec {
+  const name = agencySessionNameFor(work);
+  return {
+    name,
+    logSuffix: " (operator)",
+    mentionPrompt: (message) => operatorMentionPrompt(work, message),
+    createSession: () =>
+      createOperatorSession(work, prompt, deps, lifecycle, name),
+  };
+}
+
+/** Bind the indexer's create request and mention prompt. */
+function indexerConversation(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+  lifecycle: SessionLifecycleDeps,
+): ConversationRoleSpec {
+  const name = agencySessionNameFor(work);
+  return {
+    name,
+    logSuffix: " (indexer)",
+    mentionPrompt: (message) => indexerMentionPrompt(work, message),
+    createSession: () =>
+      createIndexerSession(work, prompt, deps, lifecycle, name),
+  };
+}
+
+/**
+ * The conversation role this wake names.
+ *
+ * The three members of `isConversationRole` are named, and anything else throws:
+ * a fourth conversation role added to that set without a binding here must fail
+ * the wake, not quietly create a steward session under the wrong name.
+ */
+function conversationRole(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+  lifecycle: SessionLifecycleDeps,
+): ConversationRoleSpec {
+  switch (work.role) {
+    case "steward":
+      return stewardConversation(work, prompt, deps, lifecycle);
+    case "operator":
+      return operatorConversation(work, prompt, deps, lifecycle);
+    case "indexer":
+      return indexerConversation(work, prompt, deps, lifecycle);
+    default:
+      throw new Error(
+        `relay: ${work.role} is not a conversation role; isConversationRole and conversationRole disagree`,
       );
-    }
-    return { id: created.id, action: "create" };
   }
-  const session = await resumeIfParked(work, existing, deps);
-  const mentionPrompt = role.mentionPrompt(work, prompt);
-  relayLog(
-    `dispatch ${work.role} mention prompt name=${name} id=${session.id} ` +
-      `mr=!${work.mrIid} ${promptMeta(mentionPrompt)}`,
-  );
-  try {
-    await deps.client.prompt(session, mentionPrompt);
-  } catch (error) {
-    const message = errorMessage(error);
-    if (FAILED_STATUSES.has(session.status)) {
-      relayLog(
-        `dispatch recreate name=${name} prompt failed on ${session.status} ` +
-          `id=${session.id}: ${message}`,
-      );
-      await deps.client.delete(session.id);
-      const created = await role.createSession(work, prompt, deps);
-      relayLog(
-        `dispatch done action=create name=${name} id=${created.id} ` +
-          `status=${created.status} (recreated)`,
-      );
-      obs.recordEvent({
-        ...event,
-        action: "create",
-        sessionName: name,
-        sessionId: created.id,
-        detail: `recreated after prompt fail status=${created.status}`,
-        ok: true,
-      });
-      return { id: created.id, action: "create" };
-    }
-    console.error(
-      `relay: prompt failed name=${name} id=${session.id}: ${message}`,
-    );
-    obs.recordEvent({
-      ...event,
-      action: "prompt",
-      sessionName: name,
-      sessionId: session.id,
-      detail: message,
-      ok: false,
-    });
-    throw error;
-  }
-  relayLog(
-    `dispatch done action=prompt name=${name} id=${session.id}${role.logSuffix}`,
-  );
-  obs.recordEvent({
-    ...event,
-    action: "prompt",
-    sessionName: name,
-    sessionId: session.id,
-    ok: true,
-  });
-  return { id: session.id, action: "prompt" };
 }
 
 /** What a human picked in the relay's start panel. */
@@ -847,141 +735,35 @@ export async function startOperatorSession(
   return { action: result.action, id: result.id, name };
 }
 
-/** The two roles on the create/prompt path share their recreate step. */
-function createRoleSession(
-  work: AgentWork,
-  prompt: string,
-  deps: DispatchDeps,
-): Promise<RuntimeSession> {
-  return work.role === "operator"
-    ? createOperatorSession(work, prompt, deps)
-    : createStewardSession(work, prompt, deps);
-}
-
 /**
- * Wake a parked session (`stopped` / `suspended` / `archived`) on its existing
- * home before a mention prompt. The harness transcript lives in that home, so
- * resuming continues the same conversation; recreating the session would drop
- * it. A resume failure is logged and the caller prompts the parked session
- * anyway, so the original error is what surfaces.
+ * Everything the session-lifecycle module reads, bound to this wake.
+ *
+ * The module owns what the runtime does; this binds the things it must not
+ * reach for itself: the relay's log sink and `promptMeta` formatter (one copy
+ * each), the silence module's failure poster for *this* wake (so the
+ * at-most-once registry and the ❌ stay in one home), and the injected clock,
+ * sleep and create-ready budget.
  */
-async function resumeIfParked(
+function lifecycleDeps(
   work: AgentWork,
-  session: RuntimeSession,
   deps: DispatchDeps,
-): Promise<RuntimeSession> {
-  if (!isResumableStatus(session.status)) return session;
-  relayLog(
-    `dispatch resume name=${session.name ?? session.id} id=${session.id} ` +
-      `status=${session.status} role=${work.role}`,
-  );
-  try {
-    return await deps.client.resume(session.id);
-  } catch (error) {
-    const message = errorMessage(error);
-    console.error(
-      `relay: resume failed name=${session.name ?? session.id} id=${session.id}: ${message}`,
-    );
-    return session;
-  }
-}
-
-async function recoverIfCreateFails(
-  work: AgentWork,
-  prompt: string,
-  deps: DispatchDeps,
-  created: RuntimeSession,
-): Promise<void> {
-  const name = created.name ?? agencySessionNameFor(work);
-  const sleep = deps.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const now = deps.now ?? Date.now;
-  const timeoutMs = deps.createReadyTimeoutMs ?? CREATE_READY_TIMEOUT_MS;
-  const intervalMs = deps.createReadyIntervalMs ?? CREATE_READY_INTERVAL_MS;
-  const start = now();
-  let session = created;
-  for (;;) {
-    const latest = await deps.client.getByName(name);
-    if (latest) session = latest;
-    if (session.status !== "creating") break;
-    if (now() - start >= timeoutMs) {
-      relayLog(
-        `create recover timeout name=${name} id=${session.id} still=creating`,
-      );
-      // ❌ belongs here: the session never came up, so no run could cast 👀.
-      // Today only the conversation roles take the create path and their
-      // predicate refuses the note (and this marker with it) first, so the
-      // flag is the invariant written down for whoever needs it next.
-      await notifyDispatchFailure(
-        wakeFailure(work, deps),
-        "Flue service ready timeout",
-        undefined,
-        { undelivered: true },
-      );
-      return;
-    }
-    await sleep(intervalMs);
-  }
-  if (!FAILED_STATUSES.has(session.status)) return;
-  const extra = "error" in session && typeof session.error === "string"
-    ? ` error=${session.error}`
-    : "";
-  // A parked session keeps its home: resume it rather than delete and recreate.
-  if (isResumableStatus(session.status)) {
-    relayLog(
-      `create recover resume name=${name} id=${session.id} ` +
-        `status=${session.status}${extra}`,
-    );
-    try {
-      const resumed = await deps.client.resume(session.id);
-      await deps.client.prompt(resumed, prompt);
-      return;
-    } catch (error) {
-      const message = errorMessage(error);
-      relayLog(
-        `create recover resume failed name=${name} id=${session.id}: ${message}`,
-      );
-      // Fall through to recreate.
-    }
-  }
-  relayLog(
-    `create recover recreate name=${name} id=${session.id} ` +
-      `status=${session.status}${extra}`,
-  );
-  try {
-    await deps.client.delete(session.id);
-    await createRoleSession(work, prompt, deps);
-  } catch (error) {
-    const message = errorMessage(error);
-    await notifyDispatchFailure(wakeFailure(work, deps), message, undefined, {
-      undelivered: true,
-    });
-    throw error;
-  }
-}
-
-export async function wipeMrSessions(
-  client: RuntimeApi,
-  projectId: string,
-  mrIid: number,
-  opts?: { exceptRole?: string },
-): Promise<number> {
-  const prefix = agencySessionPrefix(projectId, mrIid);
-  const keep = opts?.exceptRole ? `${prefix}${opts.exceptRole}` : null;
-  const sessions = await client.list();
-  const matches = sessions.filter((s) => {
-    const name = s.name ?? "";
-    return name.startsWith(prefix) && (keep === null || !name.startsWith(keep));
-  });
-  relayLog(
-    `wipe begin project=${projectId} mr=!${mrIid} prefix=${prefix} ` +
-      `matches=${matches.map((s) => s.name ?? s.id).join(",") || "(none)"}`,
-  );
-  for (const session of matches) {
-    await client.delete(session.id);
-    relayLog(`wipe deleted id=${session.id} name=${session.name ?? ""}`);
-  }
-  return matches.length;
+): SessionLifecycleDeps {
+  return {
+    client: deps.client,
+    relayLog,
+    promptMeta,
+    notifyFailure: (detail, opts) =>
+      notifyDispatchFailure(wakeFailure(work, deps), detail, undefined, opts),
+    ...(deps.scheduleRecover ? { scheduleRecover: deps.scheduleRecover } : {}),
+    ...(deps.sleep ? { sleep: deps.sleep } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
+    ...(deps.createReadyTimeoutMs !== undefined
+      ? { createReadyTimeoutMs: deps.createReadyTimeoutMs }
+      : {}),
+    ...(deps.createReadyIntervalMs !== undefined
+      ? { createReadyIntervalMs: deps.createReadyIntervalMs }
+      : {}),
+  };
 }
 
 /** Trigger a session upsert; on a pinned-dead 409, delete and retry once. */
@@ -1141,7 +923,7 @@ async function dispatchWork(
   );
   if (work.mode === "wipe" || work.role === "wipe") {
     const n = await wipeMrSessions(
-      deps.client,
+      { client: deps.client, relayLog },
       work.projectId,
       work.mrIid,
     );
@@ -1231,34 +1013,18 @@ async function dispatchWork(
     // A conversation-scoped role needs create-time env (the role's PAT, the
     // operator's memory DSN) that a trigger cannot set, so it stays on the
     // create/prompt API path. Neither role has an MR session to clone for.
-    if (work.role === "steward") {
+    if (isConversationRole(work.role)) {
+      const lifecycle: SessionLifecycleDeps = {
+        ...lifecycleDeps(work, deps),
+        record: (outcome: SessionOutcome) => {
+          obs.recordEvent({ ...baseEvent, ...outcome });
+        },
+      };
       return await dispatchConversationSession(
         work,
         prompt,
-        deps,
-        STEWARD_CONVERSATION,
-        obs,
-        baseEvent,
-      );
-    }
-    if (work.role === "operator") {
-      return await dispatchConversationSession(
-        work,
-        prompt,
-        deps,
-        OPERATOR_CONVERSATION,
-        obs,
-        baseEvent,
-      );
-    }
-    if (work.role === "indexer") {
-      return await dispatchConversationSession(
-        work,
-        prompt,
-        deps,
-        INDEXER_CONVERSATION,
-        obs,
-        baseEvent,
+        conversationRole(work, prompt, deps, lifecycle),
+        lifecycle,
       );
     }
 

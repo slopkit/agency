@@ -277,5 +277,9 @@ All notable changes to this project are documented here. The format follows [Kee
   the host and the commit and saying the branch's code is not implicated.
   GitLab records no successful deployment for a preview that does not serve,
   and a wedged preview can still be stopped from its environment page.
+- An `@kit-indexer` mention whose session fails while it is being created is
+  recreated as an indexer session. The create recovery knew only the steward
+  and operator create steps, so the fallback built a steward session under the
+  indexer's conversation name.
 
 [Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/commits/main
