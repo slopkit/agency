@@ -51,20 +51,28 @@ wrote `@kit-documenter resolve conflicts`; six minutes later the documenter had 
 pushed `902ce4c8`, and reported the pipeline for it as failed. Nobody has written since. The work is
 one wake away, and the night that names it has no way to send one.
 
+The wake the relay would send also starts from the wrong premise. The re-drive prompt was written for
+a lane nobody had been asked to work on: it says the status has been set and that "no note from
+`@kit-<role>` has appeared since". For `!246` that is false — the documenter's own note is on the
+merge request, because this is a role that wrote, pushed and stopped. The sentence is true of an
+unasked lane and false of the stall this spec is about, so a drive built on it would repeat the
+defect the printed line has: naming a fact that is not the one that stopped the merge.
+
 ## Solution
 
 The nightly re-drive treats the two questions the report already asks the same way: an approved MR
-whose merge step is stuck is a waiting period, gets one wake to the role that owns the merge, and
-then names itself as needing a person instead of being named again in silence. The line it prints
-carries the refusal the merge endpoint would give first, so the wake and the sentence agree about
-what is wrong.
+whose merge step is stuck is a waiting period, gets one wake to the role that owns the merge, and then
+names itself as needing a person instead of being named again in silence. The line it prints carries
+the refusal the merge endpoint would give first, and the wake says it came for a stopped merge step
+and names that refusal, so the request a role receives agrees with the sentence a person reads. Two
+findings that describe the same waiting period are one key, one wake and one ledger line.
 
 ## Delivery shape
 
 - Size: medium
 - Shape: single-task
-- Rationale: one new key in an existing pure decision, one ranking rule on a line, and the tests
-  that pin both.
+- Rationale: one new class of finding through an existing pure decision, one ranking rule on a line,
+  and one wake sentence that must stop claiming silence; the seams and the ledger already exist.
 
 ## User Stories
 
@@ -74,46 +82,65 @@ what is wrong.
    so I fix the thing that matters rather than the thing the line happens to name.
 3. As the person on call, I want a stall that has already been driven once to say it needs a person,
    so I do not have to infer that from the absence of news.
-4. As the maintainer of the nightly job, I want the role woken to be the one the merge gate names, so
-   the report and the relay cannot disagree about who owns a merge.
+4. As the role woken for a stopped approval, I want the wake to say the merge step stopped and which
+   refusal holds it, so I am not told I never wrote on work that is already on the branch.
+5. As the maintainer of the nightly job, I want the role woken to be the one the labels name, so the
+   relay never refuses the wake the report sends.
 
 ## Implementation Decisions
 
 **One waiting period, two findings.** A key stays what it is today: the merge request, a role, the
-status label it still carries, and the newest add of that label. For a stall, that add is the
-approval clock the report already reads for the age it prints. Lane findings and stall findings enter
-the same plan, the same cap, and the same ledger, so the issue's single attempts marker describes
-every waiting period the night considered.
+status label it still carries, and the newest add of that label. For a stall, that add is the approval
+clock the report already reads for the age it prints. Lane findings and stall findings enter the same
+plan, the same cap, and the same ledger, so the issue's single attempts marker describes every waiting
+period the night considered. The key is the waiting period, not the finding: two findings that name
+the same key are one drive.
 
-**The role is the merge gate's, not a second table.** The role a stall drives is the one the labels
-already name — the same decision the relay re-checks before it accepts a re-drive and the same one the
-merge gate enforces. A stall whose labels name no role is named in the issue and not driven: that is
-a merge request a person holds, or a kind with no owner, and guessing a role would wake someone whose
-wake the relay then refuses.
+**The role is the one the labels name.** The role a stall drives is the one the relay's own label rule
+picks for the labels the merge request carries — the rule the relay re-checks before it dispatches a
+re-drive, and, wherever the merge gate would let anyone merge at all, the role it lets merge. A stall
+whose labels name no role is named in the issue and not driven: that is a merge request a person
+holds, or a kind with no owner, and guessing a role would wake someone whose wake the relay then
+refuses.
 
-**A conflict outranks a failed pipeline.** When either conflict signal is present, that is the reason
-printed, because it is the refusal the merge endpoint reports first and the one a pipeline repair
-cannot clear. The listing's flag staying false remains the documented lag it is; the point is that a
-conflict reported by the authoritative field is no longer hidden behind a CI failure. The reason stays
-one word, so the marker the issue carries remains greppable and the ledger's format does not move.
+**A waiting period needs a readable clock.** A stall whose approval clock the label history cannot
+supply is named in the issue and not driven. Without a clock there is no key, and a key written with
+an empty clock would not read back from the ledger, so the role would be woken every night and never
+escalated — the failure this spec removes. The report already counts such a merge request at age 0
+and says the history was unreadable; the drive is the one thing it loses.
 
-**The existing one-per-period rule carries over unchanged.** One accepted wake per waiting period;
-a skip or a refusal burns no attempt and is retried the next night; a second night on the same key is
-an escalation. An escalation is a line in the issue and in the trace, never a label, never a status
-change, never a merge, never a question applied on the merge request.
+**A conflict outranks a failed pipeline.** When either conflict signal is present — the listing's flag
+or the authoritative merge status — that is the reason printed, because it is the refusal the merge
+endpoint reports first and the one a pipeline repair cannot clear. The listing's flag staying false
+remains the documented lag it is; the point is that a conflict the authoritative field reports is no
+longer hidden behind a CI failure. The reason stays one word, so the marker the issue carries remains
+greppable and the ledger's format does not move.
 
-**The night still writes only what it owns.** The job's writes stay the tracker issue and one
-re-drive request per key. It merges nothing, labels nothing, undrafts nothing, and applies no
+**The wake says why it came.** A lane wake keeps today's premise: no role wrote since the clock. A
+stall wake does not claim that, because a stalled approval is usually one the role wrote on and then
+stopped; it says the merge step has been stuck since the clock and names the refusal the report
+printed. The relay still composes the prompt itself, from values it validates on arrival — the same
+kind of check the role already gets — so a token holder cannot put words in a role's mouth.
+
+**The existing one-per-period rule carries over unchanged.** One accepted wake per waiting period; a
+skip or a refusal burns no attempt and is retried the next night; a second night on the same key is an
+escalation. An escalation is a line in the issue's ledger and in the trace, never a label, never a
+status change, never a merge, never a question applied on the merge request.
+
+**The night still writes only what it owns.** The job's writes stay the tracker issue and one re-drive
+request per key. It merges nothing, labels nothing, undrafts nothing, and applies no
 `human::question`, so a wake it sends can be refused by every guard the relay already has.
 
 ## Testing Decisions
 
-Behaviour is observed at the seam the re-drive tests already take: a stubbed GitLab API and a stubbed
-relay answer, driven through the report script's entry point. That seam can show a night whose only
-finding is a stall, a night after the approval clock moved, a stall whose role the labels do not name,
-and a merge request that is both conflicted and red — the four cases where the old behaviour and the
-new one differ. The pure decision module keeps its unit tests, and the format of the issue's marker
-gets an assertion of its own, so a ledger change cannot silently stop the issue from commenting.
+Behaviour is observed at the seams the re-drive already uses. The report's entry point, with a stubbed
+GitLab API and a stubbed relay answer, shows one night's findings, requests and ledger together,
+including a night whose only finding is a stall, the night after the approval clock moved, and a merge
+request both questions find. The pure decision module keeps its unit tests for the plan and the ledger,
+and the marker keeps an assertion that a night's entry reads back unchanged, so an attempt cannot be
+lost between two nights. The relay's wake is tested where the prompt is composed: a lane wake and a
+stall wake must not say the same thing about the role's notes, and anything outside the validated
+values is refused rather than merged into the prompt.
 
 ## Out of Scope
 
@@ -122,11 +149,15 @@ gets an assertion of its own, so a ledger change cannot silently stop the issue 
 - The daily dispatch watch for a session that answers and does nothing (open spec `!267`), and the
   missing guardian pages for 2026-11-25 and 2026-11-27. Same shape, different surface.
 - Driving a stall a second time, or on a schedule shorter than one waiting period.
-- Any change to the relay's re-drive route, its guards, or its prompt.
+- Any other change to the relay's re-drive route or its guards: it keeps one wake per request, the
+  same token gate, the same live-state re-checks, and the same refusal to accept text for the prompt.
 - Merge requests a person holds with `human::question`, and drafts: neither is a stall.
 
 ## Further Notes
 
+- Rejected: reusing the lane prompt unchanged for a stall. Its silence sentence is true only where no
+  role wrote; sending it for an approval the role already wrote on would print a second wrong fact in
+  the same night.
 - Rejected: driving every stall every night. The ledger exists because a repeated wake is noise on
   the merge request and cost on the runtime; the escalation line is the answer to "still stuck".
 - Rejected: a second reason field in the marker. Two reasons in one token breaks the ledger's
