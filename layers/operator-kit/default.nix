@@ -26,7 +26,7 @@ let
         ../../.npmrc
       ];
     };
-    npmDepsHash = "sha256-NRthTN7IKg4EO3+gWrMvlKr+cIfxTHYn+P8sMSSJZEY=";
+    npmDepsHash = "sha256-OZ4l9XfgOvbswbIQoFw0igUmIgD9TqxaF7Do3br+PuE=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
     npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
