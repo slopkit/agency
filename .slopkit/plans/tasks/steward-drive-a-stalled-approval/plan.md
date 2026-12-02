@@ -5,6 +5,7 @@ kind: task
 spec: steward-the-stall-nobody-drives
 source_mr_iid: 269
 split_from_mr_iid: 269
+mr_iid: 270
 ---
 # A stalled approval is driven once, with the refusal that holds it
 
