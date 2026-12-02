@@ -201,6 +201,28 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A CI run installs the published runtime client again. `@slopkit/runtime-client`
+  went to `0.5.1` while the repository still declared `^0.4.145`, and the step
+  that proves the install — `npm ls` in
+  `scripts/install-latest-runtime-client.sh` — failed with npm's own
+  `ELSPROBLEMS` before a single check ran, so every pipeline stayed red on an
+  unchanged tree. The declared range is `^0.5.1` now, the lockfile with it, and
+  the child-project template installs the same version; the script names the
+  cause when a later minor lands outside the range instead of leaving the
+  cryptic error. The published `0.5.1` was checked against `0.4.290` first: its
+  `dist` is byte-identical, so this is a version bump, not a contract change.
+- A stalled approval is driven once, and its line names the refusal that holds
+  it. An approval whose merge step stopped was never a key the nightly re-drive
+  knew, so `!246` was named on seven nights and never woken: the drive was
+  handed the lane findings alone. An approved stall now gets the same one wake
+  per waiting period as a lane nobody started, keyed on the approval label's own
+  newest `add`, and the issue records the attempt; the second night on the same
+  clock names the merge request for a person. The line names the refusal the
+  merge endpoint reports first, so a conflict is no longer hidden behind a
+  failed pipeline, and the wake says the merge step stopped instead of saying no
+  note from the role appeared — false for a role whose note was on the merge
+  request all along. A draft, an open question, `status::blocked`, or an
+  approval clock the label history cannot supply is named and not driven.
 - A session can enter a project's dev shell. `layers/devenv` documented that the
   runtime provides `nix`; it does not in practice, because `ensure_store_nix`
   returns `None` when the host's nix is not a `/nix/store` path, which a

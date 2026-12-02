@@ -23,10 +23,17 @@ import { redriveWakeMessage } from "../src/relay/redrive-message.ts";
 import { REDRIVE_PATH } from "../src/integration/stall-redrive.ts";
 import { isAgentRole } from "../src/roles.ts";
 import {
+  newestAddOf,
   statusClock,
   waitsOnAPerson,
   type LaneLabelEvent,
 } from "../src/integration/unstarted-lanes.ts";
+import {
+  APPROVAL_LABELS,
+  mergeRefusal,
+  newestPipelineStatus,
+  type StalledReason,
+} from "../src/integration/approved-merge-latency.ts";
 import { agencySessionName, isWorkingStatus } from "../src/runtime/session.ts";
 import type { DailySessionClient } from "../src/runtime/daily-session.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
@@ -183,7 +190,14 @@ export type RelayDeps = {
   readSubscriptions?: (opts: {
     projectId: string;
   }) => Promise<Subscription[]>;
-  /** Read an MR's global id, labels and state; tests replace it. */
+  /**
+   * Read an MR's global id, labels and state; tests replace it.
+   *
+   * `hasConflicts` and `detailedMergeStatus` ride the same read because the
+   * re-drive's wake names the refusal the merge reports; a caller that only
+   * needs labels may leave them out, and the wake then names no refusal rather
+   * than inventing one.
+   */
   readMr?: (opts: {
     projectId: string;
     mrIid: number;
@@ -194,6 +208,8 @@ export type RelayDeps = {
     state: string;
     title?: string;
     webUrl?: string;
+    hasConflicts?: boolean;
+    detailedMergeStatus?: string | null;
   } | null>;
   /**
    * `group/project` for one project id, for the re-drive's session context.
@@ -226,12 +242,18 @@ export type RelayDeps = {
     mrIid: number;
     token: string;
   }) => Promise<LaneLabelEvent[]>;
-  /** The MR's pipelines, newest first; tests replace it. */
+  /**
+   * The MR's pipelines; tests replace it.
+   *
+   * The order is the host's business, so the id rides along and the newest is
+   * picked by id. A list with no ids cannot be ordered, which is answered with
+   * no pipeline fact rather than with a guess.
+   */
   readMrPipelines?: (opts: {
     projectId: string;
     mrIid: number;
     token: string;
-  }) => Promise<Array<{ status: string }>>;
+  }) => Promise<Array<{ id?: number; status: string }>>;
   /**
    * Open `kit::refactor` / `kit::spec` MRs, for the janitor's post-merge sweep.
    * The default reads GitLab; tests inject the list so no handler test reaches
@@ -995,6 +1017,7 @@ export function createRelayHandler(
         dispatchDeps: client ? buildDispatchDeps(client) : null,
         readMr: deps.readMr ?? defaultReadMr,
         readMrLabelEvents: deps.readMrLabelEvents ?? defaultReadMrLabelEvents,
+        readMrPipelines: deps.readMrPipelines ?? defaultReadMrPipelines,
         readProjectPath: deps.readProjectPath ?? defaultReadProjectPath,
         ...(deps.now ? { now: deps.now } : {}),
       });
@@ -1512,7 +1535,9 @@ const REDRIVE_FIELDS = new Set(["projectId", "mrIid", "role"]);
  * The body names project, merge request and role and nothing else. The prompt is
  * composed here from what the relay reads, so a token holder cannot put words in
  * a role's mouth; an unknown field is a refusal rather than text merged into the
- * wake.
+ * wake. An approval status on the labels makes it a *stall* wake — the merge
+ * step stopped rather than the role never being asked — and the refusal it names
+ * is recomputed here from the merge request's own fields and newest pipeline.
  *
  * It writes no label, merges nothing, undrafts nothing and applies no
  * `human::question`. The wake's markers land on the merge request, because no
@@ -1536,12 +1561,20 @@ async function serveRedriveRequest(
       state: string;
       title?: string;
       webUrl?: string;
+      hasConflicts?: boolean;
+      detailedMergeStatus?: string | null;
     } | null>;
     readMrLabelEvents: (args: {
       projectId: string;
       mrIid: number;
       token: string;
     }) => Promise<LaneLabelEvent[]>;
+    /** The MR's pipelines, for the refusal a stall wake names. */
+    readMrPipelines: (args: {
+      projectId: string;
+      mrIid: number;
+      token: string;
+    }) => Promise<Array<{ id?: number; status: string }>>;
     /** `group/project`, for the session context a label-driven wake carries. */
     readProjectPath: (args: {
       projectId: string;
@@ -1675,10 +1708,21 @@ async function serveRedriveRequest(
     return;
   }
 
+  // A wake on an approval is a *stall*: the merge step stopped after a sign-off,
+  // so the role usually wrote and then stopped, and the lane sentence about
+  // silence would be false. The labels are what the relay already validated, so
+  // an approval status on them is enough to know which sentence to compose.
+  const approvalLabel =
+    APPROVAL_LABELS.find((label) => mr.labels.includes(label)) ?? null;
+  const stall = approvalLabel !== null;
   // The waiting period the wake names: the status label the MR carries and its
   // newest `add`. A history nobody can read costs the prompt its timestamp, not
-  // the wake — the role still has the MR and its notes.
-  const statusLabel = parseMrStatus(mr.labels) ??
+  // the wake — the role still has the MR and its notes. For a stall the label is
+  // the approval label and the clock is *its* newest add: a sentence pairing
+  // `status::approved` with another status label's timestamp would be the same
+  // class of wrong fact the wake exists to stop.
+  const statusLabel = approvalLabel ??
+    parseMrStatus(mr.labels) ??
     mr.labels.find((label) => label.startsWith("status::")) ?? "status";
   let clockAt: string | null = null;
   try {
@@ -1687,12 +1731,41 @@ async function serveRedriveRequest(
       mrIid,
       token: apiToken,
     });
-    clockAt = statusClock(mr.labels, events)?.at ?? null;
+    clockAt = (stall
+      ? newestAddOf(events, statusLabel)
+      : statusClock(mr.labels, events)?.at) ?? null;
   } catch (error) {
     log(
       `clock unreadable project=${projectId} mr=!${mrIid} ` +
         `(${errorMessage(error).slice(0, 120)})`,
     );
+  }
+  // The refusal is recomputed from this read, never taken from the request: the
+  // night's finding and this read are minutes apart and may disagree, and the
+  // route accepts no text so a token holder cannot put words in a role's mouth.
+  // A read that cannot place the newest pipeline, or whose fields say nothing
+  // blocking, names no refusal rather than inventing one.
+  let refusal: StalledReason | null = null;
+  if (stall) {
+    let pipelineStatus: string | null = null;
+    try {
+      const pipelines = await opts.readMrPipelines({
+        projectId,
+        mrIid,
+        token: apiToken,
+      });
+      pipelineStatus = newestPipelineStatus(pipelines);
+    } catch (error) {
+      log(
+        `pipelines unreadable project=${projectId} mr=!${mrIid} ` +
+          `(${errorMessage(error).slice(0, 120)})`,
+      );
+    }
+    refusal = mergeRefusal({
+      hasConflicts: mr.hasConflicts,
+      detailedMergeStatus: mr.detailedMergeStatus,
+      latestPipelineStatus: pipelineStatus,
+    });
   }
   const nowMs = opts.now?.() ?? Date.now();
   const waited = clockAt === null ? undefined : Math.max(
@@ -1728,6 +1801,8 @@ async function serveRedriveRequest(
       role,
       statusLabel,
       clockAt,
+      ...(stall ? { stall: true } : {}),
+      ...(refusal ? { refusal } : {}),
       ...(projectPath ? { projectPath } : {}),
       ...(mr.title ? { mrTitle: mr.title } : {}),
       ...(mr.webUrl ? { mrUrl: mr.webUrl } : {}),

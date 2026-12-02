@@ -8,11 +8,21 @@
  * pure — the caller supplies what GitLab said and the clock — so every rule
  * below is a unit test rather than a live query.
  */
-import { KIT, STATUS } from "../gitlab/labels.ts";
+import { roleFromLabels } from "../agents/identities.ts";
+import { type AgentRole, KIT, STATUS } from "../gitlab/labels.ts";
+import { waitsOnAPerson } from "./unstarted-lanes.ts";
 
 export type ApprovedMr = {
   iid: number;
   labels: string[];
+  /**
+   * GitLab's `draft` flag from the same listing.
+   *
+   * A draft cannot be merged whoever writes next, so it is a merge the author
+   * has not finished rather than a lane a wake can end. Omitted by callers that
+   * do not read it: absent is "not a draft", the state before this existed.
+   */
+  draft?: boolean;
   detailedMergeStatus: string | null;
   /**
    * GitLab's `has_conflicts` from a *listing*. It lags: `!59` reports
@@ -125,12 +135,69 @@ const FAILED_PIPELINE_STATUSES = new Set([
   "skipped",
 ]);
 
-function stalledReason(mr: ApprovedMr): StalledReason | null {
-  if (mr.hasConflicts) return "conflict";
-  if (mr.latestPipelineStatus && FAILED_PIPELINE_STATUSES.has(mr.latestPipelineStatus)) {
+/**
+ * The one refusal word a merge reports, from the signals a read produced.
+ *
+ * The nightly report prints this word in its line and the relay composes it into
+ * a wake, from two reads minutes apart, so it is one function rather than two
+ * copies that can disagree about precedence.
+ *
+ * A conflict outranks everything: it is what the merge endpoint reports first,
+ * and repairing CI leaves a reader still unable to merge. Either conflict signal
+ * counts — the listing's `has_conflicts` flag is documented to lag, so a false
+ * proves nothing, while `detailed_merge_status` is authoritative when it says
+ * `conflict`. Only then does a failed pipeline outrank the status string, because
+ * `checking` freezes when nothing touches the MR and a frozen `checking` hides a
+ * dead lane. The answer is one of the four known words or nothing: a host string
+ * this module does not know is never returned, so it can never reach a prompt.
+ */
+export function mergeRefusal(input: {
+  hasConflicts?: boolean | null;
+  detailedMergeStatus?: string | null;
+  latestPipelineStatus?: string | null;
+}): StalledReason | null {
+  if (input.hasConflicts === true) return "conflict";
+  const status = input.detailedMergeStatus ?? null;
+  if (status === "conflict") return "conflict";
+  if (
+    input.latestPipelineStatus &&
+    FAILED_PIPELINE_STATUSES.has(input.latestPipelineStatus)
+  ) {
     return "pipeline";
   }
-  return isStalledStatus(mr.detailedMergeStatus) ? mr.detailedMergeStatus : null;
+  return isStalledStatus(status) ? status : null;
+}
+
+/**
+ * The status of the MR's newest pipeline, from a list a host may not have sorted.
+ *
+ * `!246` has an older failed pipeline and a newer one; naming the failure from
+ * whatever order the list arrived in would be the same falsehood as hiding the
+ * conflict. Pipelines are picked by id, not by position. A list whose entries
+ * carry no id cannot be ordered: one entry is unambiguous and answers, several
+ * are answered with nothing rather than with a guess.
+ */
+export function newestPipelineStatus(
+  pipelines: readonly { id?: number; status: string }[],
+): string | null {
+  if (pipelines.length === 0) return null;
+  if (pipelines.some((pipeline) => typeof pipeline.id !== "number")) {
+    return pipelines.length === 1 ? pipelines[0]!.status : null;
+  }
+  let newest = pipelines[0]!;
+  for (const pipeline of pipelines) {
+    if (pipeline.id! > newest.id!) newest = pipeline;
+  }
+  return newest.status;
+}
+
+
+function stalledReason(mr: ApprovedMr): StalledReason | null {
+  return mergeRefusal({
+    hasConflicts: mr.hasConflicts,
+    detailedMergeStatus: mr.detailedMergeStatus,
+    latestPipelineStatus: mr.latestPipelineStatus ?? null,
+  });
 }
 
 function ageInHours(approvedAt: string | null, now: Date): number {
@@ -177,6 +244,64 @@ export function stalledApprovedMerges(
   }
   stalled.sort((a, b) => b.ageHours - a.ageHours || a.iid - b.iid);
   return stalled;
+}
+
+/**
+ * One waiting period an approved stall hands to the nightly drive.
+ *
+ * The same four fields the lane question produces — merge request, role, status
+ * label, the label's newest `add` — plus the age the night orders by. Both
+ * questions feed one list so the plan, the cap and the ledger cannot tell them
+ * apart.
+ */
+export type StalledDrive = {
+  iid: number;
+  role: AgentRole;
+  statusLabel: string;
+  clockAt: string;
+  ageHours: number;
+};
+
+/**
+ * The stalls a wake could end: the ones a role owns and a clock can key.
+ *
+ * A stall is still named in the issue when it fails any of these; it is the
+ * drive it loses, because a key built from a guess would be woken every night
+ * and never escalated:
+ *
+ * - a draft cannot be merged whoever writes next;
+ * - `human::question` and `status::blocked` are a person holding it on purpose;
+ * - the labels must name a role. Today's rule names one for every approval, so
+ *   this is the same check the relay makes before it dispatches, kept in one
+ *   place: a rule that stopped naming one would not turn this into a nightly
+ *   wake the relay refuses;
+ * - the clock is the approval label's newest `add`; a history nobody could read
+ *   (or no recorded add at all) has no key.
+ */
+export function stalledDrives(
+  mrs: readonly ApprovedMr[],
+  stalled: readonly StalledMerge[],
+): StalledDrive[] {
+  const byIid = new Map(mrs.map((mr) => [mr.iid, mr] as const));
+  const drives: StalledDrive[] = [];
+  for (const merge of stalled) {
+    const mr = byIid.get(merge.iid);
+    if (!mr) continue;
+    if (mr.draft === true) continue;
+    if (waitsOnAPerson(mr.labels)) continue;
+    const clockAt = mr.approvedAt;
+    if (!clockAt || !Number.isFinite(Date.parse(clockAt))) continue;
+    const role = roleFromLabels([...mr.labels]);
+    if (role === null) continue;
+    drives.push({
+      iid: merge.iid,
+      role,
+      statusLabel: merge.statusLabel,
+      clockAt,
+      ageHours: merge.ageHours,
+    });
+  }
+  return drives;
 }
 
 /**

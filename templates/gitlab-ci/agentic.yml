@@ -106,7 +106,7 @@ variables:
       # untouched and never adds the dep — the guardian/steward/janitor/operator CLIs
       # then fail to import it from `.kit-agency-run`. Name it in the same
       # install so a stale cache cannot strand the daily jobs.
-      SDK="@slopkit/runtime-client@^0.4.2"
+      SDK="@slopkit/runtime-client@^0.5.1"
       if [ -f package.json ] && grep -q "\"$KIT_AGENCY_PKG\"" package.json 2>/dev/null && [ -f package-lock.json ]; then
         npm ci
         npm install @flue/cli@2.0.3 "$SDK" --no-save

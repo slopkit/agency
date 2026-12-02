@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   type ApprovedMr,
+  mergeRefusal,
+  newestPipelineStatus,
   reportStalledMerges,
   stalledApprovedMerges,
+  stalledDrives,
 } from "./approved-merge-latency.ts";
 
 const NOW = new Date("2026-10-23T12:00:00.000Z");
@@ -182,6 +185,123 @@ describe("stalledApprovedMerges", () => {
       0,
     );
     expect(out.map((s) => s.iid)).toEqual([59, 60, 65, 53]);
+  });
+});
+
+describe("mergeRefusal", () => {
+  it("names a conflict the authoritative merge status reports, beside a failed pipeline", () => {
+    // `!246`: `detailed_merge_status` said conflict and the head pipeline had
+    // failed. The pipeline outranked it, so a reader repaired CI and still could
+    // not merge.
+    expect(
+      mergeRefusal({
+        hasConflicts: false,
+        detailedMergeStatus: "conflict",
+        latestPipelineStatus: "failed",
+      }),
+    ).toBe("conflict");
+  });
+
+  it("names a conflict the listing's flag reports, whatever else says", () => {
+    expect(
+      mergeRefusal({ hasConflicts: true, detailedMergeStatus: "mergeable" }),
+    ).toBe("conflict");
+    expect(
+      mergeRefusal({ hasConflicts: true, latestPipelineStatus: "failed" }),
+    ).toBe("conflict");
+  });
+
+  it("names a failed pipeline when no conflict signal is present", () => {
+    expect(
+      mergeRefusal({ detailedMergeStatus: "checking", latestPipelineStatus: "failed" }),
+    ).toBe("pipeline");
+    expect(
+      mergeRefusal({ detailedMergeStatus: null, latestPipelineStatus: "canceled" }),
+    ).toBe("pipeline");
+  });
+
+  it("keeps the merges where nothing is blocking silent", () => {
+    expect(
+      mergeRefusal({ detailedMergeStatus: "mergeable", latestPipelineStatus: "success" }),
+    ).toBeNull();
+    expect(
+      mergeRefusal({ detailedMergeStatus: "ci_must_pass", latestPipelineStatus: "success" }),
+    ).toBeNull();
+  });
+
+  it("never returns a string this module does not know", () => {
+    // `detailed_merge_status` is host-supplied, and this word can reach a prompt.
+    expect(
+      mergeRefusal({ detailedMergeStatus: "some_future_status_xyz" }),
+    ).toBeNull();
+    expect(
+      mergeRefusal({ detailedMergeStatus: "not_approved", latestPipelineStatus: "manual" }),
+    ).toBe("pipeline");
+  });
+});
+
+describe("newestPipelineStatus", () => {
+  it("picks the newest by id, not by the order the host sent", () => {
+    expect(
+      newestPipelineStatus([
+        { id: 12, status: "failed" },
+        { id: 18, status: "success" },
+        { id: 15, status: "canceled" },
+      ]),
+    ).toBe("success");
+  });
+
+  it("answers nothing when a list without ids cannot be placed", () => {
+    expect(
+      newestPipelineStatus([{ status: "failed" }, { status: "success" }]),
+    ).toBeNull();
+    expect(newestPipelineStatus([{ status: "failed" }])).toBe("failed");
+    expect(newestPipelineStatus([])).toBeNull();
+  });
+});
+
+describe("stalledDrives", () => {
+  const stalled = [{
+    iid: 53,
+    statusLabel: "status::approved",
+    reason: "conflict" as const,
+    ageHours: 24,
+  }];
+
+  it("hands a stall the role its labels name and the approval clock", () => {
+    expect(stalledDrives([mr()], stalled)).toEqual([
+      {
+        iid: 53,
+        role: "documenter",
+        statusLabel: "status::approved",
+        clockAt: "2026-10-22T12:00:00.000Z",
+        ageHours: 24,
+      },
+    ]);
+  });
+
+  it("names a person-held stall in the issue but offers it to no drive", () => {
+    for (
+      const labels of [
+        ["kit::docs", "status::approved", "human::question"],
+        ["kit::docs", "status::approved", "status::blocked"],
+      ]
+    ) {
+      expect(stalledDrives([mr({ labels })], stalled)).toEqual([]);
+    }
+  });
+
+  it("does not drive a draft", () => {
+    expect(stalledDrives([mr({ draft: true })], stalled)).toEqual([]);
+  });
+
+  it("does not drive a stall whose approval clock cannot be read", () => {
+    expect(stalledDrives([mr({ approvedAt: null })], stalled)).toEqual([]);
+    expect(stalledDrives([mr({ approvedAt: "not a time" })], stalled)).toEqual([]);
+  });
+
+  it("drives the stalls it was handed and no others", () => {
+    expect(stalledDrives([mr({ iid: 59 })], stalled)).toEqual([]);
   });
 });
 

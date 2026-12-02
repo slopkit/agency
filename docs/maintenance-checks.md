@@ -106,7 +106,9 @@ questions about work MRs (`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `k
 `kit::refactor`):
 
 1. **Is the merge stranded?** The MR sits at `status::approved` or `status::deploy-approved` where
-   the merge cannot proceed. A day's grace (`--min-age-hours`).
+   the merge cannot proceed, oldest first, and its line names the refusal the merge endpoint would
+   report first: a conflict from either signal beats a failed pipeline, because repairing CI leaves a
+   conflicted merge just as unmergeable. A day's grace (`--min-age-hours`).
 2. **Did the role the status label names ever run?** `!229` was ready for review for 18 h while
    every attempt to wake the developer answered 503: the relay noted the refusal, nobody was asked,
    and the console called it "reviewing". Twelve hours' grace (`--lane-min-age-hours`), kept as its
@@ -120,6 +122,12 @@ role, and `human::question` or `status::blocked` say a person is holding it: nei
 A candidate whose label history or notes could not be read is counted `lane-unjudged` rather than
 guessed at.
 
+An approved stall is a waiting period of its own, keyed the same way: the merge request, the role the
+same label rule picks, the approval label and its newest `add`. A stall the labels name no role for,
+whose approval clock the label history cannot supply, which is a draft, or which carries
+`human::question` or `status::blocked` is still named in the issue and is not driven — a key built
+from a guess would be woken every night and never escalated.
+
 ### The nightly re-drive
 
 Naming a lane that never started changed nothing on its own, because the relay is edge-driven: a
@@ -127,14 +135,24 @@ session that ended after its last event has no next event to wake it, and the di
 refuses to prompt a role that already posted with no human write since (the loop guard doing its
 job). So the second question also acts, once.
 
-A lane finding gets **one** re-drive per waiting period, where the period is the merge request, the
-role and the newest `add` of the status label it carries — never the age, which moves every night.
+A finding from either question gets **one** re-drive per waiting period, where the period is the
+merge request, the role and the newest `add` of the status label it carries — never the age, which
+moves every night. Both questions' findings are one list: deduplicated by key before the cap and
+ordered oldest first, so a week-old approval is not deferred behind three young lanes.
+
 The job sends `POST /api/redrive` to the relay (derived from `KIT_WEBHOOK_URL` up to `/hooks/`) with
 the project, merge request and role and nothing else, gated by `KIT_WEBHOOK_TOKEN`. The relay
 composes the prompt, re-checks that no person holds the merge request, that the labels still name
 that role, and that no session for it is live, then wakes the role through the ordinary dispatch
 path with the preflight latch unlocked. The wake writes no label, merges nothing and undrafts
 nothing; its 👀/✅ markers land on the merge request, since no comment carried it.
+
+The two questions do not share a sentence. A lane wake says no note from the role has appeared since
+the clock, which is true of a lane nobody was asked to work on. A stall wake says that the merge step
+stopped at the clock, because a stalled approval is usually one the role wrote on and then stopped —
+and it names the refusal its own read produces, from the merge request's conflict signals and its
+newest pipeline by id. The request carries no reason, so the relay recomputes that word and names
+none when its read yields none.
 
 Every refusal and the live-session skip are decided before anything is created and answered
 synchronously; the dispatch itself is answered *before* it finishes, because the relay is behind
@@ -248,6 +266,9 @@ host did not say. New GitLab status strings are ignored rather than silently wid
 
 Two readings are deliberate, because both were seen on this project:
 
+- **A conflict outranks a failed pipeline.** It is the refusal the merge endpoint reports first, and a
+  reader who repairs CI still cannot merge. Either conflict signal counts; the listing's flag only
+  lagging means a `false` proves nothing, not that a `true` is ignored.
 - **A failed pipeline outranks `detailedMergeStatus`.** `checking` is a real, moving state only while
   GitLab is recomputing the merge ref. A host that never recomputes reports it forever: an MR sat on
   `checking` for eight days with a failed pipeline.
@@ -265,8 +286,8 @@ node --experimental-strip-types scripts/report-stalled-merges.ts --project slopk
 The script never touches a merge request: no merge, no MR comment, no relabel, no draft change (it
 reads merged MRs, it does not write them). Its writes are the issue it owns, the
 `kit::stalled-merges` label it creates on first use, and — when the relay is configured — one
-re-drive request per lane finding, which the relay turns into a wake. It runs as the group token, not
-as a `kit-*` identity, and `--no-issue` stops before the re-drive as well.
+re-drive request per finding from either question, which the relay turns into a wake. It runs as the
+group token, not as a `kit-*` identity, and `--no-issue` stops before the re-drive as well.
 
 ## The default branch's head
 

@@ -6,9 +6,18 @@
  * stopped with work left on the branch, and it must be told how long the status
  * has been set, since the MR reads exactly as it did the night the work stopped.
  *
+ * There are two reasons a lane stops, and they are not the same sentence. A lane
+ * nobody was ever asked to work on stopped *before* the role wrote, so "no note
+ * from @kit-<role> has appeared since" is true of it. An approved merge that
+ * stopped is usually one the role wrote on and then stopped, and that sentence
+ * would be false — the documenter's own note is on `!246` while its merge step
+ * sat. A stall says what actually stopped: the merge step, and the refusal the
+ * relay's own read reports.
+ *
  * Kept here, pure and outside the route, so the wording a role acts on is a
  * unit test and not a string built inline in an HTTP handler.
  */
+import type { StalledReason } from "../integration/approved-merge-latency.ts";
 
 export type RedriveWakeContext = {
   /** `group/project`, so the wake names where it happens like a label wake. */
@@ -23,18 +32,48 @@ export type RedriveWakeContext = {
   clockAt: string | null;
   /** Whole hours between the clock and the run, when the clock is known. */
   waitedHours?: number;
+  /**
+   * The lane stopped at a merge step, not before the role was ever asked.
+   *
+   * Set from the labels the route already validated: an approval status is
+   * present. It swaps the silence sentence, which is true only of an unasked
+   * lane, for the stopped merge step.
+   */
+  stall?: boolean;
+  /**
+   * What the relay's own read says refuses the merge, or absent.
+   *
+   * Recomputed here from the MR read and its newest pipeline, never taken from
+   * the request. Absent means this read could not tell — an unreadable field or
+   * pipeline list, or a merge that reports nothing blocking — and the wake then
+   * names no refusal rather than inventing one.
+   */
+  refusal?: StalledReason;
 };
 
-function waitedSentence(context: RedriveWakeContext): string {
+function since(context: RedriveWakeContext): string {
   if (!context.clockAt) {
     // The label is still named: a role must know what it is being woken for
     // even when the history behind the timestamp could not be read.
-    return `\`${context.statusLabel}\` is set, but its label history could not be read this run, so when is unknown.`;
+    return `\`${context.statusLabel}\` is set, but its label history could not be read this run, so when is unknown`;
   }
   const hours = context.waitedHours;
-  const since = `\`${context.statusLabel}\` has been set since ${context.clockAt}` +
-    (hours === undefined ? "" : ` (${hours} h)`);
-  return `${since}, and no note from @kit-${context.role} has appeared since.`;
+  const label = `\`${context.statusLabel}\` has been set since ${context.clockAt}`;
+  return label + (hours === undefined ? "" : ` (${hours} h)`);
+}
+
+function waitedSentence(context: RedriveWakeContext): string {
+  const label = since(context);
+  if (context.stall) {
+    const stopped = context.clockAt
+      ? `${label}, and the merge step stopped there.`
+      : `${label}. The merge step has stopped.`;
+    return context.refusal
+      ? `${stopped} The refusal that holds it is \`${context.refusal}\`.`
+      : stopped;
+  }
+  if (!context.clockAt) return `${label}.`;
+  return `${label}, and no note from @kit-${context.role} has appeared since.`;
 }
 
 /**

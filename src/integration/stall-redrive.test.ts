@@ -11,6 +11,7 @@ import {
   reportRedrivePlan,
   requestRedrive,
   type RedriveAttempt,
+  type RedriveFinding,
   type RedriveResult,
 } from "./stall-redrive.ts";
 import type { UnstartedLane } from "./unstarted-lanes.ts";
@@ -220,6 +221,88 @@ describe("planRedrive", () => {
       skipped: 1,
       refused: 1,
     });
+  });
+});
+
+describe("planRedrive — two questions, one night", () => {
+  /** An approved stall's key: the same shape the lane question produces. */
+  function stall(overrides: Partial<RedriveFinding> = {}): RedriveFinding {
+    return {
+      iid: 246,
+      statusLabel: "status::approved",
+      clockAt: "2026-11-22T02:13:32.000Z",
+      role: "documenter",
+      ageHours: 176,
+      ...overrides,
+    };
+  }
+
+  it("sends one wake for a waiting period both questions found", () => {
+    // An approval whose role never wrote since the clock is a lane finding and a
+    // stall: same MR, role, label and clock. One wake, one ledger line.
+    const findings = [stall(), stall()];
+    const plan = planRedrive({ findings, attempts: [], tonight: TONIGHT });
+    expect(plan.sends).toHaveLength(1);
+    expect(plan.deferred).toEqual([]);
+    const attempts = nextAttempts({
+      previous: [],
+      findings,
+      plan,
+      results: [{ ...plan.sends[0]!, outcome: "sent" }],
+      tonight: TONIGHT,
+    });
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]?.iid).toBe(246);
+  });
+
+  it("spends the cap on the oldest waiting periods, whichever question found them", () => {
+    // Three young lanes listed first must not defer a week-old approval.
+    const findings = [
+      lane({ iid: 301, ageHours: 13 }),
+      lane({ iid: 302, ageHours: 13 }),
+      lane({ iid: 303, ageHours: 13 }),
+      stall(),
+    ];
+    const plan = planRedrive({ findings, attempts: [], tonight: TONIGHT, cap: 3 });
+    expect(plan.sends.map((key) => key.iid)).toEqual([246, 301, 302]);
+    expect(plan.deferred.map((key) => key.iid)).toEqual([303]);
+    expect(lines(plan)).toEqual([
+      "redrive !303 status::ready developer deferred: cap of 3 reached",
+    ]);
+  });
+
+  it("keeps an accepted stall attempt in the ledger, so tomorrow escalates it", () => {
+    // The ledger is built from every finding the night considered, not from the
+    // lane list alone: pruning the stall would drive `!246` every night.
+    const stalls = [stall()];
+    const plan = planRedrive({ findings: stalls, attempts: [], tonight: TONIGHT });
+    const attempts = nextAttempts({
+      previous: [],
+      findings: stalls,
+      plan,
+      results: [{ ...plan.sends[0]!, outcome: "sent" }],
+      tonight: TONIGHT,
+    });
+    expect(attempts).toHaveLength(1);
+
+    const tomorrow = planRedrive({
+      findings: stalls,
+      attempts,
+      tonight: "2026-11-25",
+    });
+    expect(tomorrow.sends).toEqual([]);
+    expect(tomorrow.escalations).toEqual([
+      {
+        iid: 246,
+        role: "documenter",
+        statusLabel: "status::approved",
+        clockAt: "2026-11-22T02:13:32.000Z",
+        attemptedOn: TONIGHT,
+      },
+    ]);
+    expect(lines(tomorrow)).toEqual([
+      "redrive !246 status::approved documenter escalated: attempted 2026-11-24, needs a person",
+    ]);
   });
 });
 

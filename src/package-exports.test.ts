@@ -37,7 +37,11 @@ describe("package exports", () => {
     }
   });
 
-  it("pins @slopkit/runtime-client to the 0.4 supervisor contract", () => {
-    expect(pkg.dependencies["@slopkit/runtime-client"]).toMatch(/^\^0\.4\./);
+  it("pins @slopkit/runtime-client to the 0.5 supervisor contract", () => {
+    // Minor-pinned on purpose: CI installs whatever `latest` is, and
+    // `scripts/install-latest-runtime-client.sh` fails when that is outside this
+    // range, so a new 0.x minor arrives here as a deliberate bump instead of a
+    // silent upgrade of every run.
+    expect(pkg.dependencies["@slopkit/runtime-client"]).toMatch(/^\^0\.5\./);
   });
 });
