@@ -26,7 +26,7 @@ The wake a person had to ask for is on the record: the documenter merged `main` 
 - The decision sends at most one wake per key to that role, under the existing cap, ledger and one-per-night rules. A skip or a refusal still burns no attempt.
 - The ledger holds every finding the night considered, so an accepted stall attempt is still there the next night and becomes an escalation that says the merge request needs a person, instead of a second wake.
 - A merge request found by both the lane question and the approval question is one key: one wake and one attempt entry.
-- A stalled merge request whose labels name no role, whose approval clock the label history cannot supply, or which carries `human::question` or `status::blocked`, is still named in the issue but is not offered to the drive.
+- A stalled merge request whose labels name no role, whose approval clock the label history cannot supply, or which carries `human::question` or `status::blocked`, is not offered to the drive.
 - The printed reason is `conflict` whenever either conflict signal says so, even beside a failed pipeline. `pipeline` stays the reason when no conflict signal is present and the head pipeline failed. Every other ranking is unchanged, and the reason stays one word.
 - A stall wake says the merge step has been stuck since the clock and names the refusal the report printed. A lane wake keeps today's sentence that no note from the role appeared since the clock. Neither wake accepts text for the prompt from the caller.
 - The night writes what it writes today: the issue, and one request per driven key. No label, no merge request comment, no merge, no undraft, no `human::question`.
@@ -77,7 +77,7 @@ The wake sentence takes its premise from that decision. The lane keeps the sente
 - An approval clock that moved, because the status was removed and re-added or a later approval was added, is a new key, driven once; the old key's record does not block it.
 - A merge request found by both the lane and the approval question produces one request and one attempt entry.
 - A night with findings from both questions and more findings than the cap sends at most the cap, names the rest as deferred, and leaves no finding out of both the sends and the deferrals.
-- An approved merge request whose labels name no role, whose approval clock is unreadable, or which carries `human::question` or `status::blocked`, sends nothing, records no attempt, and is still named in the issue.
+- An approved merge request whose labels name no role, whose approval clock is unreadable, or which carries `human::question` or `status::blocked`, sends nothing and records no attempt.
 - A stall whose labels report a conflict and whose head pipeline failed prints `conflict` in its line, and `pipeline` remains the reason when no conflict signal is present.
 - A stall wake names the stuck merge step, the clock and the refusal; a lane wake keeps the sentence that no note appeared since the clock; neither wake carries the other's sentence.
 - The relay refuses a request carrying any field beyond project, merge request and role, and refuses a role the labels no longer name, dispatching nothing.
