@@ -85,7 +85,7 @@
     "eval:indexer": "node --experimental-strip-types scripts/eval-indexer.ts"
   },
   "dependencies": {
-    "@slopkit/runtime-client": "^0.4.145",
+    "@slopkit/runtime-client": "^0.5.1",
     "pg": "^8.23.0",
     "valibot": "^1.0.0"
   },

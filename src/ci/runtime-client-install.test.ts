@@ -23,7 +23,7 @@ describe("kit_node runtime-client install", () => {
       );
     expect(installs.length).toBeGreaterThan(0);
     const sdk = beforeScript.indexOf(
-      '@slopkit/runtime-client@^0.4.2',
+      '@slopkit/runtime-client@^0.5.1',
     );
     expect(sdk).toBeGreaterThanOrEqual(0);
     for (const line of installs) {

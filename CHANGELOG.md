@@ -201,6 +201,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A CI run installs the published runtime client again. `@slopkit/runtime-client`
+  went to `0.5.1` while the repository still declared `^0.4.145`, and the step
+  that proves the install — `npm ls` in
+  `scripts/install-latest-runtime-client.sh` — failed with npm's own
+  `ELSPROBLEMS` before a single check ran, so every pipeline stayed red on an
+  unchanged tree. The declared range is `^0.5.1` now, the lockfile with it, and
+  the child-project template installs the same version; the script names the
+  cause when a later minor lands outside the range instead of leaving the
+  cryptic error. The published `0.5.1` was checked against `0.4.290` first: its
+  `dist` is byte-identical, so this is a version bump, not a contract change.
 - A stalled approval is driven once, and its line names the refusal that holds
   it. An approval whose merge step stopped was never a key the nightly re-drive
   knew, so `!246` was named on seven nights and never woken: the drive was
