@@ -112,8 +112,9 @@ request, its status label, the role that owes the move and how many hours it has
 names merged MRs that kept a `status::*` label in the same issue and trace, and it counts closed MRs
 beside merged ones so a backlog that people cleared closes the tracker instead of holding it open.
 A finding from either question gets one re-drive wake per waiting period through the relay's
-token-gated `POST /api/redrive`; the second night on the same status clock names the merge request for a person
-instead, and the issue's ledger records what each attempt did. See `docs/maintenance-checks.md`.
+token-gated `POST /api/redrive`; the second night on the same status clock names the merge request
+for a person instead, and the issue's ledger records what each attempt did. See
+`docs/maintenance-checks.md`.
 
 Plans and merge-request descriptions follow one contract from `slopkit/skills`: `write-tech-spec`,
 `write-tech-epic-plan`, `write-tech-task-plan`, and `write-tech-pr-description`. `layers/writing`
