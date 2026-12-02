@@ -138,6 +138,29 @@ export function statusClock(
 }
 
 /**
+ * The newest `add` of one named label, as GitLab sent it, or null.
+ *
+ * `statusClock` answers "the newest status this MR carries". A stall names one
+ * label — the approval — and needs *that* label's clock, so its sentence cannot
+ * pair `status::approved` with another status label's timestamp, which is the
+ * same class of wrong fact as naming the wrong blocker.
+ */
+export function newestAddOf(
+  events: readonly LaneLabelEvent[],
+  label: string,
+): string | null {
+  let newest: string | null = null;
+  for (const event of events) {
+    if (event.action !== "add") continue;
+    if (event.label !== label) continue;
+    const at = Date.parse(event.createdAt);
+    if (!Number.isFinite(at)) continue;
+    if (newest === null || at >= Date.parse(newest)) newest = event.createdAt;
+  }
+  return newest;
+}
+
+/**
  * The role's own word since the clock, as opposed to anything that merely
  * carries its name.
  *

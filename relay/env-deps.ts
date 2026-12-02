@@ -317,6 +317,15 @@ export async function defaultReadMr(opts: {
   state: string;
   title?: string;
   webUrl?: string;
+  /**
+   * What the merge endpoint would refuse on, from the same read.
+   *
+   * The re-drive's wake names the refusal the merge reports, and these are the
+   * two signals it comes from. Everything else a caller reads this for only
+   * needs labels and state, so they are optional rather than a second read.
+   */
+  hasConflicts?: boolean;
+  detailedMergeStatus?: string | null;
 } | null> {
   const mr = await gitlabForProject(opts.projectId, opts.token)
     .getMergeRequest(opts.mrIid);
@@ -324,6 +333,8 @@ export async function defaultReadMr(opts: {
     id: mr.id,
     labels: mr.labels,
     state: mr.state,
+    hasConflicts: mr.has_conflicts === true,
+    detailedMergeStatus: mr.detailed_merge_status ?? null,
     ...(mr.title ? { title: mr.title } : {}),
     ...(mr.web_url ? { webUrl: mr.web_url } : {}),
   };

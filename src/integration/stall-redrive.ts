@@ -19,9 +19,13 @@
  * every night a new stall. The project is absent for the same reason the issue
  * it lives in carries it: one ledger per project, so the description's own
  * scope is the project.
+ *
+ * Both questions produce that key: a lane nobody was ever asked to start, and an
+ * approved merge whose step stopped. They are one list, one cap and one ledger,
+ * because a week-old approval must not be deferred behind three young lanes and
+ * a waiting period both questions found must send one wake rather than two.
  */
 import { errorMessage } from "../errors.ts";
-import type { UnstartedLane } from "./unstarted-lanes.ts";
 
 /**
  * How many findings one night may drive.
@@ -40,6 +44,17 @@ export type RedriveKey = {
   /** ISO timestamp of the newest `add` of `statusLabel`, as GitLab sent it. */
   clockAt: string;
 };
+
+/**
+ * One finding the night considered, from either question.
+ *
+ * The lane question's findings and an approved stall's are the same shape: the
+ * four key fields and the age that orders them. A stall's role is the rule the
+ * relay's own label check uses, and its clock is the approval label's newest
+ * `add`, so the key a stalled approval is driven on is the one the relay
+ * re-reads before it dispatches.
+ */
+export type RedriveFinding = RedriveKey & { ageHours: number };
 
 export type RedriveOutcome = "sent" | "skipped" | "refused" | "escalated";
 
@@ -79,13 +94,42 @@ export function redriveKey(key: RedriveKey): string {
 }
 
 /** The key a finding names. The lane's own role and clock, nothing guessed. */
-export function redriveKeyOf(lane: UnstartedLane): RedriveKey {
+export function redriveKeyOf(finding: RedriveFinding): RedriveKey {
   return {
-    iid: lane.iid,
-    role: lane.role,
-    statusLabel: lane.statusLabel,
-    clockAt: lane.clockAt,
+    iid: finding.iid,
+    role: finding.role,
+    statusLabel: finding.statusLabel,
+    clockAt: finding.clockAt,
   };
+}
+
+/**
+ * The night's one list: deduplicated by key, oldest waiting period first.
+ *
+ * Two questions can name the same waiting period — an approved MR whose role
+ * never wrote since the approval clock is a lane finding and a stall — and a key
+ * may only spend one slot, send one wake and hold one ledger line. Ordering by
+ * age before the cap is what keeps three young lane findings from deferring a
+ * week-old approval without a word.
+ */
+function orderedFindings(
+  findings: readonly RedriveFinding[],
+): RedriveFinding[] {
+  const seen = new Set<string>();
+  const ordered: RedriveFinding[] = [];
+  for (const finding of findings) {
+    const key = redriveKey(finding);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    ordered.push(finding);
+  }
+  return ordered.sort((a, b) =>
+    b.ageHours - a.ageHours ||
+    a.iid - b.iid ||
+    a.role.localeCompare(b.role) ||
+    a.statusLabel.localeCompare(b.statusLabel) ||
+    a.clockAt.localeCompare(b.clockAt)
+  );
 }
 
 /**
@@ -101,7 +145,7 @@ export function redriveKeyOf(lane: UnstartedLane): RedriveKey {
  * - no record → a drive, until the cap is reached; past it, deferred.
  */
 export function planRedrive(input: {
-  findings: readonly UnstartedLane[];
+  findings: readonly RedriveFinding[];
   attempts: readonly RedriveAttempt[];
   /** The UTC night this run belongs to, `YYYY-MM-DD`. */
   tonight: string;
@@ -116,8 +160,8 @@ export function planRedrive(input: {
   const escalations: RedriveEscalation[] = [];
   const already: RedrivePlan["already"] = [];
   const deferred: RedriveKey[] = [];
-  for (const lane of input.findings) {
-    const key = redriveKeyOf(lane);
+  for (const finding of orderedFindings(input.findings)) {
+    const key = redriveKeyOf(finding);
     const record = prior.get(redriveKey(key));
     if (record?.night === input.tonight) {
       already.push({ ...key, outcome: record.outcome });
@@ -151,12 +195,14 @@ export function planRedrive(input: {
  */
 export function nextAttempts(input: {
   previous: readonly RedriveAttempt[];
-  findings: readonly UnstartedLane[];
+  findings: readonly RedriveFinding[];
   plan: RedrivePlan;
   results: readonly RedriveResult[];
   tonight: string;
 }): RedriveAttempt[] {
-  const held = new Set(input.findings.map((lane) => redriveKey(redriveKeyOf(lane))));
+  const held = new Set(
+    input.findings.map((finding) => redriveKey(redriveKeyOf(finding))),
+  );
   const byKey = new Map<string, RedriveAttempt>();
   for (const attempt of input.previous) {
     const key = redriveKey(attempt);

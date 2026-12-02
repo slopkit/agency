@@ -316,6 +316,13 @@ type LaneStubOpts = {
   events?: Record<number, unknown[] | "fail">;
   /** Notes per MR, one array per page answered; `"fail"` refuses the read. */
   notes?: Record<number, unknown[][] | "fail">;
+  /**
+   * Pipelines per MR, in the order the host answers them.
+   *
+   * A list the host did not sort must still yield the newest, so a case can put
+   * an older failure after a newer success.
+   */
+  pipelines?: Record<number, Array<{ id?: number; status: string }>>;
   /** The approval-labelled listing, when a case needs both questions. */
   approved?: Array<{
     iid: number;
@@ -365,6 +372,10 @@ function laneFetch(opts: LaneStubOpts) {
       const answer = opts.events?.[Number(events[1])] ?? [];
       if (answer === "fail") return new Response("Forbidden", { status: 403 });
       return json(answer);
+    }
+    const pipelines = /\/merge_requests\/(\d+)\/pipelines/.exec(url);
+    if (pipelines) {
+      return json(opts.pipelines?.[Number(pipelines[1])] ?? []);
     }
     const notes = /\/merge_requests\/(\d+)\/notes\?sort=desc/.exec(url);
     if (notes) {
@@ -1070,6 +1081,273 @@ describe("report-stalled-merges — the nightly re-drive", () => {
     expect(code).toBe(0);
     expect(stub.redrives).toEqual([]);
     expect(text()).not.toContain("redrive !244");
+  });
+
+  /** `!246`'s shape: docs, approved, conflicted, and a failed head pipeline. */
+  function approved246(overrides: {
+    labels?: string[];
+    detailed?: string;
+    conflicts?: boolean;
+    draft?: boolean;
+  } = {}) {
+    return {
+      iid: 246,
+      labels: overrides.labels ?? ["kit::docs", "status::approved"],
+      detailed_merge_status: overrides.detailed ?? "conflict",
+      has_conflicts: overrides.conflicts ?? true,
+      ...(overrides.draft ? { draft: true } : {}),
+    };
+  }
+
+  /** The approval clock on the wire, as GitLab sends a label event. */
+  function approvalAdd(clockAt: string) {
+    return {
+      action: "add",
+      label: { name: "status::approved" },
+      created_at: clockAt,
+      user: { username: "kit-tester" },
+    };
+  }
+
+  it("drives a stalled approval once and records its key", async () => {
+    const { log, text } = capture();
+    const clockAt = hoursAgo(176);
+    const stub = laneFetch({
+      open: [],
+      approved: [approved246()],
+      events: { 246: [approvalAdd(clockAt)] },
+      // An older failed pipeline beside the conflict: the line names the
+      // refusal a repair of CI would not clear.
+      pipelines: { 246: [{ id: 18429, status: "failed" }] },
+      openIssues: [{ iid: 6, description: TRACKER }],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("stalled !246 status::approved conflict");
+    // The role the labels name is the one the relay re-checks, so it accepts.
+    expect(stub.redrives).toHaveLength(1);
+    expect(stub.redrives[0]?.body).toEqual({
+      projectId: "102",
+      mrIid: 246,
+      role: "documenter",
+    });
+    expect(text()).toContain("redrive !246 status::approved documenter sent");
+    expect(text()).toContain("redrive: driven=1 skipped=0 escalated=0");
+    const update = stub.issueWrites.find((w) => w.method === "PUT");
+    const body = JSON.stringify(update?.body);
+    expect(body).toContain("<!-- attempts:246,documenter,status::approved,");
+    expect(body).toContain(`,${tonight()},sent`);
+  });
+
+  it("names a person the next night on the same approval clock", async () => {
+    const { log, text } = capture();
+    const clockAt = hoursAgo(176);
+    const stub = laneFetch({
+      open: [],
+      approved: [approved246()],
+      events: { 246: [approvalAdd(clockAt)] },
+      pipelines: { 246: [{ id: 18429, status: "failed" }] },
+      openIssues: [{
+        iid: 6,
+        description: ledger([
+          attempt({
+            iid: 246,
+            role: "documenter",
+            statusLabel: "status::approved",
+            clockAt,
+            night: "2026-01-02",
+            outcome: "sent",
+          }),
+        ]),
+      }],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(stub.redrives).toEqual([]);
+    expect(text()).toContain(
+      "redrive !246 status::approved documenter escalated: attempted 2026-01-02, needs a person",
+    );
+    const update = stub.issueWrites.find((w) => w.method === "PUT");
+    expect(JSON.stringify(update?.body)).toContain(`,${tonight()},escalated`);
+  });
+
+  it("drives a new key when the approval clock moved", async () => {
+    const { log } = capture();
+    const clockAt = hoursAgo(48);
+    const stub = laneFetch({
+      open: [],
+      approved: [approved246()],
+      events: { 246: [approvalAdd(clockAt)] },
+      openIssues: [{
+        iid: 6,
+        description: ledger([
+          attempt({
+            iid: 246,
+            role: "documenter",
+            statusLabel: "status::approved",
+            clockAt: hoursAgo(176),
+            night: "2026-01-02",
+            outcome: "sent",
+          }),
+        ]),
+      }],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(stub.redrives).toHaveLength(1);
+  });
+
+  it("sends one request when both questions find the same waiting period", async () => {
+    const { log, text } = capture();
+    const clockAt = hoursAgo(176);
+    const stub = laneFetch({
+      // The lane question sees the same approved MR: `kit::docs` + a status,
+      // and the documenter wrote nothing since the clock.
+      open: [{ iid: 246, labels: ["kit::docs", "status::approved"] }],
+      notes: { 246: [[]] },
+      approved: [approved246()],
+      events: { 246: [approvalAdd(clockAt)] },
+      openIssues: [{ iid: 6, description: TRACKER }],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("lane !246 status::approved documenter");
+    expect(stub.redrives).toHaveLength(1);
+    expect(text()).toContain("driven=1");
+    const update = stub.issueWrites.find((w) => w.method === "PUT");
+    const attempts = /<!-- attempts:(.*?) -->/.exec(JSON.stringify(update?.body));
+    const entries = (attempts?.[1] ?? "").split(";").filter((e) => e.trim());
+    expect(entries).toHaveLength(1);
+  });
+
+  it("spends the cap on the oldest waiting periods across both questions", async () => {
+    const { log, text } = capture();
+    const young = hoursAgo(13);
+    const stub = laneFetch({
+      open: [1, 2, 3].map((n) => ({
+        iid: 300 + n,
+        labels: ["kit::task", "status::ready"],
+      })),
+      events: {
+        ...Object.fromEntries(
+          [1, 2, 3].map((n) => [
+            300 + n,
+            [{
+              action: "add",
+              label: { name: "status::ready" },
+              created_at: young,
+              user: { username: "kit-planner" },
+            }],
+          ]),
+        ),
+        246: [approvalAdd(hoursAgo(176))],
+      },
+      notes: Object.fromEntries([1, 2, 3].map((n) => [300 + n, [[]]])),
+      approved: [approved246()],
+      openIssues: [{ iid: 6, description: TRACKER }],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    // The week-old approval is not deferred behind three young lanes.
+    expect(stub.redrives.map((r) => (r.body as { mrIid: number }).mrIid))
+      .toEqual([246, 301, 302]);
+    expect(text()).toContain("redrive !303 status::ready developer deferred");
+    expect(text()).toContain("deferred=1");
+  });
+
+  it("names a stall it will not drive without a request", async () => {
+    const cases: Array<{
+      why: string;
+      approved: ReturnType<typeof approved246>;
+      events?: Record<number, unknown[] | "fail">;
+    }> = [
+      {
+        why: "a person holds it",
+        approved: approved246({
+          labels: ["kit::docs", "status::approved", "human::question"],
+        }),
+      },
+      {
+        why: "it is a draft",
+        approved: approved246({ draft: true }),
+      },
+      {
+        why: "the approval history is unreadable",
+        approved: approved246(),
+        events: { 246: "fail" },
+      },
+      {
+        why: "the approval has no recorded add",
+        approved: approved246(),
+        events: { 246: [] },
+      },
+    ];
+    for (const c of cases) {
+      const { log, text } = capture();
+      const stub = laneFetch({
+        open: [],
+        approved: [c.approved],
+        events: c.events ?? { 246: [approvalAdd(hoursAgo(176))] },
+        openIssues: [{ iid: 6, description: TRACKER }],
+      });
+      const code = await main({
+        args: [],
+        env: RELAY_ENV,
+        fetchImpl: stub.fetchImpl,
+        log,
+      });
+      expect(code, c.why).toBe(0);
+      expect(stub.redrives, c.why).toEqual([]);
+      expect(text(), c.why).toContain("stalled !246 status::approved conflict");
+      expect(text(), c.why).toContain("driven=0");
+      const update = stub.issueWrites.find((w) => w.method === "PUT");
+      expect(JSON.stringify(update?.body), c.why).not.toContain("attempts:246,");
+    }
+  });
+
+  it("names the pipeline when no conflict signal is present", async () => {
+    const { log, text } = capture();
+    const stub = laneFetch({
+      open: [],
+      approved: [approved246({ detailed: "checking", conflicts: false })],
+      events: { 246: [approvalAdd(hoursAgo(176))] },
+      pipelines: { 246: [{ id: 18429, status: "failed" }] },
+      openIssues: [{ iid: 6, description: TRACKER }],
+    });
+    const code = await main({
+      args: [],
+      env: RELAY_ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("stalled !246 status::approved pipeline");
+    expect(stub.redrives).toHaveLength(1);
   });
 
   it("leaves no attempt when the ledger write fails after an accepted wake", async () => {

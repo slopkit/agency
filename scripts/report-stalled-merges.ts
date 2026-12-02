@@ -23,11 +23,13 @@
  *
  * It never touches merge requests: no merge, no MR comment, no relabel. Its
  * writes are the issue it owns and, when the relay's URL and token are
- * configured, one request per lane finding to the relay's re-drive route. A
- * lane that has already been driven once for the same waiting period is not
- * driven again: the ledger names the merge request for a person instead. The job
- * exits non-zero only when the report itself could not run, which is a broken
- * check rather than a finding.
+ * configured, one request per waiting period to the relay's re-drive route. Both
+ * questions feed one finding list — an approved stall is keyed the same way a
+ * lane is, and a waiting period both questions found is one key — so the cap is
+ * spent on the oldest waits and a finding driven once is not driven again: the
+ * ledger names the merge request for a person instead. The job exits non-zero
+ * only when the report itself could not run, which is a broken check rather than
+ * a finding.
  *
  * `--min-age-hours 0` reports every stall including one approved a minute ago.
  * `--no-issue` prints only, for a local run that should not speak in GitLab.
@@ -41,16 +43,14 @@
  */
 import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
-import {
-  GitLabClient,
-  type GitLabMr,
-  type GitLabPipeline,
-} from "../src/gitlab/client.ts";
+import { GitLabClient, type GitLabMr } from "../src/gitlab/client.ts";
 import {
   APPROVAL_LABELS,
   type ApprovedMr,
+  newestPipelineStatus,
   reportStalledMerges,
   stalledApprovedMerges,
+  stalledDrives,
   WORK_LABELS,
 } from "../src/integration/approved-merge-latency.ts";
 import {
@@ -175,11 +175,14 @@ async function laneCandidates(
 }
 
 /**
- * The MR's newest pipeline status, or null when it has none.
+ * The MR's newest pipeline status, or null when it has none or none can be placed.
  *
- * One extra call per candidate, and only past the label filter. A read failure
- * logs and returns null: the report then falls back to GitLab's own
- * `detailedMergeStatus`, which is what it printed before this existed.
+ * One extra call per candidate, and only past the label filter. The newest is
+ * picked by `newestPipelineStatus`, the rule the relay's wake uses too, because
+ * the host does not promise an order and an older failure must not outrank a
+ * green head. A read failure logs and returns null: the report then falls back
+ * to GitLab's own `detailedMergeStatus`, which is what it printed before this
+ * existed.
  */
 async function latestPipeline(
   client: GitLabClient,
@@ -187,15 +190,9 @@ async function latestPipeline(
   log: (...args: unknown[]) => void,
 ): Promise<string | null> {
   try {
-    const pipelines: GitLabPipeline[] = await client.listMergeRequestPipelines(
-      mr.iid,
+    return newestPipelineStatus(
+      await client.listMergeRequestPipelines(mr.iid),
     );
-    // Newest first from GitLab; do not trust the order anyway.
-    const newest = pipelines.reduce<GitLabPipeline | null>(
-      (best, p) => (best === null || p.id > best.id ? p : best),
-      null,
-    );
-    return newest?.status ?? null;
   } catch (error) {
     const message = errorMessage(error);
     log(`!${mr.iid}: pipelines unreadable (${message.slice(0, 160)})`);
@@ -449,6 +446,7 @@ export async function main({
     approved.push({
       iid: mr.iid,
       labels: mr.labels,
+      draft: mr.draft === true,
       detailedMergeStatus: mr.detailed_merge_status ?? null,
       hasConflicts: mr.has_conflicts === true,
       latestPipelineStatus: await latestPipeline(client, mr, log),
@@ -457,6 +455,7 @@ export async function main({
   }
 
   const stalled = stalledApprovedMerges(approved, now, minAgeHours);
+  const stalls = stalledDrives(approved, stalled);
   reportStalledMerges(stalled, (line) => log(line));
   reportUnstartedLanes(laneReport.findings, (line) => log(line));
   if (!fileIssue) {
@@ -469,11 +468,14 @@ export async function main({
   // --- the nightly re-drive -------------------------------------------------
   // One read of the tracker, at the start, and one decision from it: the same
   // description this run read is the one it rewrites below, so the ledger cannot
-  // disagree with the plan that produced it.
+  // disagree with the plan that produced it. Both questions feed one finding
+  // list so an approved stall is a key the drive knows, and the cap and the
+  // ledger see the same night either question saw.
   const tonight = now.toISOString().slice(0, 10);
   const previous = readAttempts(openIssues[0]?.description);
+  const findings = [...laneReport.findings, ...stalls];
   const plan = planRedrive({
-    findings: laneReport.findings,
+    findings,
     attempts: previous,
     tonight,
   });
@@ -524,7 +526,7 @@ export async function main({
   }
   const attempts = nextAttempts({
     previous,
-    findings: laneReport.findings,
+    findings,
     plan,
     results,
     tonight,

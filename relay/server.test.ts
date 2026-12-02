@@ -3934,6 +3934,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
     existing?: RuntimeSession[];
     readMr?: RelayDeps["readMr"];
     readMrLabelEvents?: RelayDeps["readMrLabelEvents"];
+    readMrPipelines?: RelayDeps["readMrPipelines"];
     readProjectPath?: RelayDeps["readProjectPath"];
     trigger?: RuntimeApi["trigger"];
   } = {}) {
@@ -3970,6 +3971,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
           label: "status::ready",
           createdAt: "2026-11-21T02:13:32.000Z",
         }]),
+      readMrPipelines: opts.readMrPipelines ?? (async () => []),
       writeMrLabels: async ({ labels }) => {
         labelWrites.push(labels);
       },
@@ -4154,6 +4156,170 @@ describe("POST /api/redrive — the nightly re-drive", () => {
     expect(triggered.payload.noteId).toBeNull();
     // Nothing about a re-drive writes a label.
     expect(labelWrites).toEqual([]);
+  });
+
+  it("wakes an approved stall with the stopped merge step and the refusal it read", async () => {
+    // `!246`: a docs MR at `status::approved`, conflicted, with a failed head
+    // pipeline. The lane sentence — that the role never wrote — is false of a
+    // role that wrote and stopped, so the stall wake says what stopped.
+    const { handler, mock } = harness({
+      labels: ["kit::docs", "status::approved"],
+      readMr: async () => ({
+        id: 9,
+        labels: ["kit::docs", "status::approved"],
+        state: "opened",
+        title: "A docs merge nobody ran",
+        hasConflicts: false,
+        detailedMergeStatus: "conflict",
+      }),
+      readMrLabelEvents: async () => [{
+        action: "add" as const,
+        label: "status::approved",
+        createdAt: "2026-11-22T02:13:32.000Z",
+      }],
+      readMrPipelines: async () => [{ id: 18429, status: "failed" }],
+    });
+    const result = await post({ ...BODY, role: "documenter" }, { handler });
+    expect(result.status).toBe(200);
+    expect(mock.triggered).toHaveLength(1);
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).toContain(
+      "`status::approved` has been set since 2026-11-22T02:13:32.000Z",
+    );
+    expect(message).toContain("the merge step stopped there");
+    expect(message).toContain("The refusal that holds it is `conflict`");
+    // Neither wake carries the other's sentence.
+    expect(message).not.toContain("no note from @kit-documenter has appeared since");
+  });
+
+  it("names the newest pipeline, not an older failure", async () => {
+    const { handler, mock } = harness({
+      labels: ["kit::docs", "status::approved"],
+      readMr: async () => ({
+        id: 9,
+        labels: ["kit::docs", "status::approved"],
+        state: "opened",
+        hasConflicts: false,
+        detailedMergeStatus: "checking",
+      }),
+      readMrLabelEvents: async () => [{
+        action: "add" as const,
+        label: "status::approved",
+        createdAt: "2026-11-22T02:13:32.000Z",
+      }],
+      // The host's order is not the newest; id 18 is green and older 12 failed.
+      readMrPipelines: async () => [
+        { id: 12, status: "failed" },
+        { id: 18, status: "success" },
+      ],
+    });
+    const result = await post({ ...BODY, role: "documenter" }, { handler });
+    expect(result.status).toBe(200);
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).toContain("the merge step stopped there");
+    expect(message).not.toContain("`pipeline`");
+  });
+
+  it("names no refusal when its own read yields none", async () => {
+    const { handler, mock } = harness({
+      labels: ["kit::docs", "status::approved"],
+      readMr: async () => ({
+        id: 9,
+        labels: ["kit::docs", "status::approved"],
+        state: "opened",
+        hasConflicts: false,
+        detailedMergeStatus: "mergeable",
+      }),
+      readMrLabelEvents: async () => [{
+        action: "add" as const,
+        label: "status::approved",
+        createdAt: "2026-11-22T02:13:32.000Z",
+      }],
+    });
+    const result = await post({ ...BODY, role: "documenter" }, { handler });
+    expect(result.status).toBe(200);
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).toContain("the merge step stopped there");
+    expect(message).not.toContain("The refusal that holds it");
+  });
+
+  it("names the stopped merge step on a stall whose clock could not be read", async () => {
+    const { handler, mock } = harness({
+      labels: ["kit::docs", "status::approved"],
+      readMr: async () => ({
+        id: 9,
+        labels: ["kit::docs", "status::approved"],
+        state: "opened",
+        hasConflicts: false,
+        detailedMergeStatus: "conflict",
+      }),
+      readMrLabelEvents: async () => {
+        throw new Error("label events unavailable");
+      },
+    });
+    const result = await post({ ...BODY, role: "documenter" }, { handler });
+    expect(result.status).toBe(200);
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).toContain("`status::approved` is set");
+    expect(message).toContain("The merge step has stopped.");
+    expect(message).toContain("The refusal that holds it is `conflict`");
+  });
+
+  it("names no refusal from a merge status it does not know", async () => {
+    // `detailed_merge_status` is host-supplied and this prompt is read by an
+    // agent, so an unknown string must never be copied into it.
+    const { handler, mock } = harness({
+      labels: ["kit::docs", "status::approved"],
+      readMr: async () => ({
+        id: 9,
+        labels: ["kit::docs", "status::approved"],
+        state: "opened",
+        hasConflicts: false,
+        detailedMergeStatus: "some_future_status_xyz",
+      }),
+      readMrLabelEvents: async () => [{
+        action: "add" as const,
+        label: "status::approved",
+        createdAt: "2026-11-22T02:13:32.000Z",
+      }],
+    });
+    const result = await post({ ...BODY, role: "documenter" }, { handler });
+    expect(result.status).toBe(200);
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).not.toContain("some_future_status_xyz");
+    expect(message).not.toContain("The refusal that holds it");
+  });
+
+  it("still names the approval label and its own clock when another status is newer", async () => {
+    const { handler, mock } = harness({
+      labels: ["kit::docs", "status::approved", "status::ready"],
+      readMr: async () => ({
+        id: 9,
+        labels: ["kit::docs", "status::approved", "status::ready"],
+        state: "opened",
+        hasConflicts: false,
+        detailedMergeStatus: "conflict",
+      }),
+      readMrLabelEvents: async () => [
+        {
+          action: "add" as const,
+          label: "status::approved",
+          createdAt: "2026-11-22T02:13:32.000Z",
+        },
+        {
+          action: "add" as const,
+          label: "status::ready",
+          createdAt: "2026-11-30T09:00:00.000Z",
+        },
+      ],
+    });
+    const result = await post({ ...BODY, role: "documenter" }, { handler });
+    expect(result.status).toBe(200);
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).toContain(
+      "`status::approved` has been set since 2026-11-22T02:13:32.000Z",
+    );
+    expect(message).not.toContain("2026-11-30T09:00:00.000Z");
   });
 
   it("still wakes the role when the project path cannot be read", async () => {
