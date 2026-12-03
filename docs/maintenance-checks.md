@@ -408,8 +408,11 @@ The fix is one edit per stale pin: `nix build .#agents-agency-developer` or
 
 This is the same rule `docs/checks.md` states for a dependency bump, now enforced instead of
 reviewed. Its companion is the first line `scripts/ci-publish-agents.sh` writes: `publish-agents
-ref=… sha=… mode=dry-run|publish`. A green MR job and a real publish no longer read the same at the
-top of the trace.
+ref=… sha=… mode=dry-run|publish started=… cli=0.5.1 refs=name:tag`. A green MR job and a real
+publish no longer read the same at the top of the trace.
+
+`scripts/ci-publish-agents.sh --print-refs` prints the refs a run would write, one per line, before
+it downloads a CLI or reads a credential: the offline way to see the shape a publish sends.
 
 ## A publish that outlives its budget
 

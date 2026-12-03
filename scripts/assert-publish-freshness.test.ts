@@ -137,6 +137,16 @@ describe("checkPublishFreshness", () => {
       },
       logError: (line) => errors.push(line),
     });
+    // The card address, spelled out: this registry answers `name@tag` and 404s
+    // every other card form. A publish ref uses `:` now, so a tidy-up that
+    // replaced the separator everywhere would make a tag this run just wrote
+    // read `absent`.
+    expect(fetched).toEqual([
+      "https://repo.slopkit.dev/agents/agency-developer@latest",
+      "https://repo.slopkit.dev/agents/agency-developer@1a2b3c4",
+      "https://repo.slopkit.dev/agents/agency-operator@latest",
+      "https://repo.slopkit.dev/agents/agency-operator@1a2b3c4",
+    ]);
     expect(fetched).toEqual([
       imageUrl("repo.slopkit.dev", "developer", "latest"),
       imageUrl("repo.slopkit.dev", "developer", "1a2b3c4"),

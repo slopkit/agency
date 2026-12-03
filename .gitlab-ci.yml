@@ -227,6 +227,9 @@ flake-checks:
   - flake.lock
   - scripts/ci-publish-agents.sh
   - scripts/assert-publish-freshness.ts
+  # The refusal decision the publisher asks between calls: a shape it stops on
+  # is a change to the publish contract, so the dry run belongs on it.
+  - scripts/publish-shape.ts
 
 .publish_agents:
   tags:
@@ -306,6 +309,7 @@ publish-chromium:
         - .gitlab-ci.yml
         - scripts/ci-publish-agents.sh
         - scripts/assert-publish-freshness.ts
+        - scripts/publish-shape.ts
 
 # Merge request: build one image, publish no tag, read nothing back. A plan-only
 # MR (`.slopkit/plans`, docs) does not build or push agent images.

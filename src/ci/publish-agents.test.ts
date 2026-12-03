@@ -58,9 +58,14 @@ describe("publish-agents layout", () => {
     // that is the whole defect. Named refs, both tags, from the tree-derived
     // role list.
     expect(sh).not.toMatch(/rig publish --all/);
-    expect(sh).not.toContain("agency-tester@");
     expect(sh).toContain('for tag in latest "$TAG"; do');
-    expect(sh).toContain('echo "$HOST/agents/agency-$1@$2"');
+    // One builder for both kinds, and its tag follows `:`: the CLI reserved `@`
+    // for a runner in 0.5.1 and refused every ref this script built for three
+    // days. The printed refs are exercised against the real script below; this
+    // is the line a reader would edit back.
+    expect(sh).toContain('echo "$HOST/agents/agency-$1:$2"');
+    expect(sh).toContain("REF_SHAPE=");
+    expect(sh).not.toMatch(/\$HOST\/[^"\n]*\$1@/);
     expect(sh).toContain('ref="$(target_ref "$target" "$tag")"');
     expect(sh).toContain('./rig publish "$1" --system "$SYSTEM"');
   });
@@ -69,9 +74,41 @@ describe("publish-agents layout", () => {
     // Chromium is one closure no role publish can upload inside its budget, so
     // `--layer` exists and a layer run writes the layer ref, never an agent.
     expect(sh).toContain("--layer");
-    expect(sh).toContain("LAYERS+=(\"$2\")");
-    expect(sh).toContain('echo "$HOST/layers/$1@$2"');
+    expect(sh).toContain('LAYERS+=("$2")');
+    expect(sh).toContain('echo "$HOST/layers/$1:$2"');
     expect(sh).toContain("publish ${#TARGETS[@]} layer(s) by name");
+  });
+
+  it("prints what a run would write before it needs anything a run needs", () => {
+    // The shape is cheapest to check where it is built: a print run reaches no
+    // CLI, no credential, no registry and no Node, and `RIG_CLI_URL` is demanded
+    // after it, so the check runs in an empty environment.
+    const print = sh.slice(0, sh.indexOf("RIG_CLI_URL="));
+    expect(print).toContain("--print-refs");
+    expect(print).toContain("target_ref");
+  });
+
+  it("ends the run on a refused shape, and keeps every other failure", () => {
+    // One decision, shared with its check, over the calls the loop holds.
+    expect(sh).toContain("scripts/publish-shape.ts");
+    expect(sh).toContain('--planned "$PLANNED"');
+    expect(sh).toContain('STOPPED_LINE="$verdict_line"');
+    expect(sh).toContain("break 2");
+    // Nothing written, nothing to read back: stale verdicts would bury the one
+    // line the run exists to print.
+    expect(sh).toContain('FRESHNESS="skipped"');
+  });
+
+  it("names the CLI version and the ref shape in the trace's first line", () => {
+    const header = sh.split("\n").find((line) =>
+      line.startsWith('echo "publish-agents ref=')
+    );
+    expect(header).toBeDefined();
+    expect(header).toContain("cli=$RIG_VERSION");
+    expect(header).toContain("refs=$REF_SHAPE");
+    // The version is a label, never a gate: an older CLI still publishes.
+    expect(sh).toContain('RIG_VERSION="unknown"');
+    expect(sh).toContain("./rig --version");
   });
 
   it("reads the CLI's own verdict on the browser layers back", () => {
@@ -99,9 +136,9 @@ describe("publish-agents layout", () => {
     expect(sh).toContain('STARTED="${CI_PIPELINE_CREATED_AT:-');
     expect(sh).toContain('--started "$STARTED"');
     // After the publishes: a read-back before the writes compares nothing.
-    expect(sh.indexOf("assert-publish-freshness.ts")).toBeGreaterThan(
-      sh.indexOf('for tag in latest "$TAG"; do'),
-    );
+    expect(
+      sh.indexOf("--experimental-strip-types scripts/assert-publish-freshness.ts"),
+    ).toBeGreaterThan(sh.indexOf('for tag in latest "$TAG"; do'));
   });
 
   it("dry-run builds the developer image, publishes nothing, reads nothing back", () => {
@@ -178,6 +215,7 @@ describe("publish-agents CI jobs", () => {
     "db.ts",
     "scripts/ci-publish-agents.sh",
     "scripts/assert-publish-freshness.ts",
+    "scripts/publish-shape.ts",
   ];
 
   const base = block(".publish_agents");
@@ -267,10 +305,17 @@ describe("publish-agents CI jobs", () => {
 });
 
 /**
- * The stub `rig`. `publish` prints what the real CLI prints for the layers it
- * composes: `rig: layer <name>: unchanged (<storePath>)` for one the registry
- * already holds, and only `rig: layer <name>: evaluating` for one it writes
- * again. `LAYER_AGENT_BROWSER` / `LAYER_CHROMIUM` set the suffix of those lines.
+ * The stub `rig`. It speaks the two things the script reads back from the CLI:
+ * `--version` (three lines, unless `VERSION_FAIL` makes it exit 1) and
+ * `publish`'s layer lines — `rig: layer <name>: unchanged (<storePath>)` for a
+ * layer the registry already holds, `… : evaluating` for one it writes again.
+ * `LAYER_AGENT_BROWSER` / `LAYER_CHROMIUM` set the suffix of those lines.
+ *
+ * A publish ref carrying `@` is refused the way the real CLI refuses it, so an
+ * end-to-end run on a ref this CLI would not accept cannot be green here.
+ * `REFUSE_ON` refuses a ref the same way, a ref shape the loop must recognise
+ * and stop on; `FAIL_ON` fails one the way a registry failure fails — the same
+ * exit code and no refusal line, which is the difference under test.
  *
  * A call can also hang: `SLEEP_ON` names it by a substring of its arguments and
  * `SLEEP_FOR` is how long it sits. `TRAP_TERM_ON` makes that call ignore TERM,
@@ -285,15 +330,34 @@ if [[ -n "\${SLEEP_ON:-}" && "$*" == *"$SLEEP_ON"* ]]; then
   fi
   sleep "\${SLEEP_FOR:-60}"
 fi
+if [[ "$1" == "--version" ]]; then
+  if [[ -n "\${VERSION_FAIL:-}" ]]; then
+    echo "error: unknown flag --version" >&2
+    exit 1
+  fi
+  printf 'version: %s\\nbuilt: 2026-11-30T06:20:39Z\\ncommit: 6384ed6\\n' "\${STUB_VERSION:-0.5.1}"
+  exit 0
+fi
+refuse() {
+  echo "error: invalid image '$1' — tags use ':' (name:tag); '@' names a runner" >&2
+  exit 1
+}
 if [[ "$1" == "publish" ]]; then
-  if [[ "$2" == */layers/* ]]; then
-    layer="\${2#*/layers/}"
-    layer="\${layer%@*}"
+  ref="$2"
+  [[ "$ref" == *@* ]] && refuse "$ref"
+  [[ -n "\${REFUSE_ON:-}" && "$ref" == *"$REFUSE_ON"* ]] && refuse "$ref"
+  if [[ -n "\${FAIL_ON:-}" && "$ref" == *"$FAIL_ON"* ]]; then
+    echo "error: could not publish '$ref' from 1 candidate(s)" >&2
+    exit 1
+  fi
+  if [[ "$ref" == */layers/* ]]; then
+    layer="\${ref#*/layers/}"
+    layer="\${layer%%:*}"
     echo "rig: layer \${layer}: \${LAYER_PUBLISH:-unchanged (/nix/store/ddd-\${layer})}" >&2
     exit 0
   fi
-  role="\${2#*/agents/agency-}"
-  role="\${role%@*}"
+  role="\${ref#*/agents/agency-}"
+  role="\${role%%:*}"
   case "$role" in
     developer|operator|reviewer|tester)
       echo "rig: layer agent-browser: \${LAYER_AGENT_BROWSER:-unchanged (/nix/store/aaa-agent-browser)}" >&2
@@ -319,10 +383,15 @@ type ScriptRun = {
  * `node`, and read the refs it actually wrote. A static assertion cannot see a
  * role being skipped, and the check that blessed the nine-role list is what
  * this replaces.
+ *
+ * `classifier: false` leaves `scripts/publish-shape.ts` out of the workspace,
+ * which is how a host without the check looks: the loop must attempt every
+ * target and name each failure, never stop on a guess.
  */
 function runPublishScript(
   env: Record<string, string> = {},
   args: string[] = [],
+  options: { classifier?: boolean } = {},
 ): ScriptRun {
   const dir = mkdtempSync(join(tmpdir(), "publish-agents-"));
   try {
@@ -336,6 +405,12 @@ function runPublishScript(
       "scripts/assert-publish-freshness.ts",
       join(dir, "scripts/assert-publish-freshness.ts"),
     );
+    if (options.classifier !== false) {
+      cpSync(
+        "scripts/publish-shape.ts",
+        join(dir, "scripts/publish-shape.ts"),
+      );
+    }
     // The publish loop's input, and this check's: the real tree.
     cpSync("agents", join(dir, "agents"), { recursive: true });
 
@@ -344,7 +419,17 @@ function runPublishScript(
       writeFileSync(join(dir, "bin", name), `#!/usr/bin/env bash\n${body}\n`);
       chmodSync(join(dir, "bin", name), 0o755);
     };
-    stub("node", 'echo "node $*" >> "$CALL_LOG"');
+    // The read-back is faked: this check has no registry. The refusal decision
+    // is the real module, run by the real Node, because the point of the test
+    // is the pair — the loop's records and the one function over them.
+    stub(
+      "node",
+      `echo "node $*" >> "$CALL_LOG"
+case "$*" in
+  *publish-shape.ts*) exec "$REAL_NODE" "$@" ;;
+esac
+exit 0`,
+    );
     // `nix build … nixpkgs#nodejs_26` must resolve to the stub node, so the
     // read-back runs here instead of being skipped: the script appends
     // `/bin/node` to what nix prints.
@@ -363,6 +448,7 @@ function runPublishScript(
         // made the spawn fail with an ENOENT the log could not explain.
         PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`,
         CALL_LOG: log,
+        REAL_NODE: process.execPath,
         // curl copies the stub in; the script downloads `rig` to ./rig itself.
         RIG_CLI_URL: `file://${join(dir, "fake-rig")}`,
         RIG_IMAGE_HOST: "repo.test",
@@ -395,21 +481,100 @@ function runPublishScript(
   }
 }
 
+/**
+ * The print mode, spawned with nothing a publish needs: no `RIG_CLI_URL` (a run
+ * that reached the download would abort), no credential, no registry, no `nix`,
+ * and no `node` of its own. Only `PATH` survives, so bash can be found.
+ */
+function runPrintRefs(args: string[] = [], env: Record<string, string> = {}) {
+  const result = spawnSync(
+    "bash",
+    ["scripts/ci-publish-agents.sh", "--print-refs", ...args],
+    {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...env },
+    },
+  );
+  const stdout = result.stdout ?? "";
+  return {
+    lines: stdout.trim() === "" ? [] : stdout.trim().split("\n"),
+    stdout,
+    stderr: result.stderr ?? "",
+    status: result.status,
+  };
+}
+
 /** Budget for a test that spawns the publish script through bash. */
 const SUBPROCESS_TIMEOUT_MS = 30_000;
 
 // Copying the real agents/ tree and spawning the script through bash is
 // seconds of work on an idle box and more than the 5s default on a loaded
 // shared runner. The budget sits on the block, not on each test: per-test
-// opt-in is how the disk-free test below was written without one and timed out
+// opt-in is how the disk-free test was once written without one and timed out
 // at 5s while its two siblings, which had one, passed.
+
+// The shape a publish ref must have is cheapest to check where it is built, and
+// this runs on every merge request that touches the publisher: a ref the CLI
+// refuses reds the MR instead of the default branch three days later.
+describe("the refs a publish run would write", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  it("prints one ref per line, `:` between name and tag, `@` nowhere", () => {
+    const { lines, status, stderr } = runPrintRefs();
+    expect(status).toBe(0);
+    expect(stderr).toBe("");
+    expect(lines).toHaveLength(ROLE_DIRS.length * 2);
+    for (const line of lines) {
+      expect(line).toMatch(
+        /^repo\.slopkit\.dev\/agents\/agency-[a-z-]+:(latest|[0-9a-z]+)$/,
+      );
+      expect(line).not.toContain("@");
+    }
+    // Pinned, not merely shaped: the refs a reader would check by hand.
+    expect(lines).toContain("repo.slopkit.dev/agents/agency-developer:latest");
+    expect(lines).toContain("repo.slopkit.dev/agents/agency-developer:dev");
+  });
+
+  it("prints a layer run's refs, and nothing else", () => {
+    const { lines, stdout, status } = runPrintRefs(["--layer", "chromium"]);
+    expect(status).toBe(0);
+    expect(lines).toEqual([
+      "repo.slopkit.dev/layers/chromium:latest",
+      "repo.slopkit.dev/layers/chromium:dev",
+    ]);
+    expect(stdout).not.toContain("@");
+  });
+
+  it("answers with no CLI, no credential and no registry", () => {
+    // `RIG_CLI_URL` is demanded after the print mode, so a download here would
+    // abort: a zero exit with the URL pointing nowhere is the proof it reached
+    // neither the download nor anything behind it.
+    const result = spawnSync(
+      "bash",
+      ["scripts/ci-publish-agents.sh", "--print-refs"],
+      {
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          RIG_CLI_URL: "file:///nonexistent/rig",
+          AWS_ACCESS_KEY_ID: "leaked",
+          AWS_SECRET_ACCESS_KEY: "leaked",
+        },
+      },
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("repo.slopkit.dev/agents/agency-developer:latest");
+    expect(result.stdout).not.toContain("download");
+    expect(result.stdout).not.toContain("budgets:");
+    expect(result.stdout).not.toContain("leaked");
+  });
+});
+
 describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   it("publishes both tags of every agents/ directory and reads them back", () => {
     const { calls, stdout, status } = runPublishScript();
     const published = calls.filter((c) => c.startsWith("publish "));
     const expected = ROLE_DIRS.flatMap((role) => [
-      `publish repo.test/agents/agency-${role}@latest --system x86_64-linux`,
-      `publish repo.test/agents/agency-${role}@1a2b3c4 --system x86_64-linux`,
+      `publish repo.test/agents/agency-${role}:latest --system x86_64-linux`,
+      `publish repo.test/agents/agency-${role}:1a2b3c4 --system x86_64-linux`,
     ]);
     expect(published.sort()).toEqual(expected.sort());
     expect(published.join("\n")).not.toContain("--all");
@@ -424,8 +589,57 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
 
     expect(status).toBe(0);
     expect(stdout).toContain(
-      `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 layers_reused=16 layers_not_reused=0 freshness=ok`,
+      `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 attempted=${
+        ROLE_DIRS.length * 2
+      } skipped=0 layers_reused=16 layers_not_reused=0 freshness=ok`,
     );
+  });
+
+  it("opens the trace with the CLI version and the ref shape it will write", () => {
+    // The CLI a refusal belongs to is on the first line, next to the ref, the
+    // sha, the mode and the run's start — not inferred from the pipeline date.
+    const { stdout } = runPublishScript();
+    expect(stdout.split("\n")[0]).toBe(
+      "publish-agents ref=main sha=1a2b3c4 mode=publish started=2026-11-11T16:00:00Z cli=0.5.1 refs=name:tag",
+    );
+    // Both other modes carry it too: a dry run and a layer run.
+    const dry = runPublishScript({ RIG_PUBLISH_DRY_RUN: "1" });
+    expect(dry.stdout.split("\n")[0]).toContain("mode=dry-run");
+    expect(dry.stdout.split("\n")[0]).toContain("cli=0.5.1 refs=name:tag");
+    const layer = runPublishScript({}, ["--layer", "chromium"]);
+    expect(layer.stdout.split("\n")[0]).toContain(
+      "mode=publish started=2026-11-11T16:00:00Z cli=0.5.1 refs=name:tag",
+    );
+  });
+
+  it("prints exactly the refs the run writes", () => {
+    // Two spellings of one shape would drift: the print mode and the publish
+    // must name the same refs, in the same order.
+    const env = { RIG_IMAGE_HOST: "repo.test", RIG_TAG: "1a2b3c4" };
+    const { calls } = runPublishScript(env);
+    const written = calls
+      .filter((call) => call.startsWith("publish "))
+      .map((call) => call.split(" ")[1]!);
+    expect(runPrintRefs([], env).lines).toEqual(written);
+    const layer = runPublishScript(env, ["--layer", "chromium"]);
+    expect(runPrintRefs(["--layer", "chromium"], env).lines).toEqual(
+      layer.calls
+        .filter((call) => call.startsWith("publish "))
+        .map((call) => call.split(" ")[1]!),
+    );
+  });
+
+  it("publishes every tag when the CLI cannot report a version", () => {
+    // The version is a label on the trace, never a gate on publishing.
+    const { calls, stdout, status } = runPublishScript({ VERSION_FAIL: "1" });
+    expect(stdout.split("\n")[0]).toContain(
+      "cli=unknown refs=name:tag",
+    );
+    expect(calls.filter((c) => c.startsWith("publish "))).toHaveLength(
+      ROLE_DIRS.length * 2,
+    );
+    expect(stdout).toContain("freshness=ok");
+    expect(status).toBe(0);
   });
 
   it("publishes a named layer alone and reads it back", () => {
@@ -434,8 +648,8 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     // Only the layer, both tags: a role ref here would put chromium's closure
     // back inside an eleven-way race.
     expect(published).toEqual([
-      "publish repo.test/layers/chromium@latest --system x86_64-linux",
-      "publish repo.test/layers/chromium@1a2b3c4 --system x86_64-linux",
+      "publish repo.test/layers/chromium:latest --system x86_64-linux",
+      "publish repo.test/layers/chromium:1a2b3c4 --system x86_64-linux",
     ]);
     const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
     expect(readBack).toBeDefined();
@@ -445,7 +659,7 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     // older tag instead of calling it stale.
     expect(readBack).toContain("--unchanged chromium");
     expect(stdout).toContain("publish 1 layer(s) by name: chromium");
-    expect(stdout).toContain("layers=1 failed_calls=0");
+    expect(stdout).toContain("layers=1 failed_calls=0 attempted=2 skipped=0");
     expect(status).toBe(0);
   });
 
@@ -494,7 +708,7 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     for (const role of ROLE_DIRS) {
       expect(stdout).toMatch(
         new RegExp(
-          `^rig call: publish repo\\.test/agents/agency-${role}@latest budget=\\d+s grace=\\d+s$`,
+          `^rig call: publish repo\\.test/agents/agency-${role}:latest budget=\\d+s grace=\\d+s$`,
           "m",
         ),
       );
@@ -529,14 +743,14 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     const { calls, stdout, status } = runPublishScript({
       KIT_PUBLISH_ROLE_BUDGET: "1",
       KIT_PUBLISH_KILL_GRACE: "2",
-      SLEEP_ON: "agency-developer@latest",
+      SLEEP_ON: "agency-developer:latest",
       SLEEP_FOR: "60",
     });
     expect(stdout).toContain(
-      "ERROR: publish repo.test/agents/agency-developer@latest exceeded its 1s budget; killed after a 2s grace",
+      "ERROR: publish repo.test/agents/agency-developer:latest exceeded its 1s budget; killed after a 2s grace",
     );
     expect(stdout).toContain(
-      "ERROR: publish failed for repo.test/agents/agency-developer@latest",
+      "ERROR: publish failed for repo.test/agents/agency-developer:latest",
     );
     // The loop goes on: every role is still attempted for both tags, the
     // read-back still runs against the run's start, and the summary still names
@@ -547,6 +761,84 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
       true,
     );
     expect(stdout).toContain("ERROR: publish failed for agents: developer");
+    expect(stdout).toContain("failed_calls=1");
+    expect(status).toBe(1);
+  });
+
+  it("ends a refused run in one line and attempts nothing after it", () => {
+    // The shape is one fact about every ref this run writes, so the loop does
+    // not spend a minute per remaining call learning it again — and it does not
+    // print twenty-two failure lines over it.
+    const started = Date.now();
+    const { calls, stdout, status } = runPublishScript({
+      REFUSE_ON: "agency-developer:latest",
+    });
+    const elapsed = Date.now() - started;
+    expect(
+      calls.filter((call) => call.startsWith("publish ")),
+    ).toEqual([
+      "publish repo.test/agents/agency-developer:latest --system x86_64-linux",
+    ]);
+    const refusals = stdout.split("\n").filter((line) =>
+      line.startsWith("ERROR: publish-agents shape refusal:")
+    );
+    expect(refusals).toEqual([
+      "ERROR: publish-agents shape refusal: refs must be name:tag, cli=0.5.1 refused=1 attempted=1 skipped=21",
+    ]);
+    expect(stdout).not.toContain("ERROR: publish failed for");
+    // Nothing was written, so nothing is read back: stale verdicts would bury
+    // the line this run exists to print.
+    expect(calls.some((c) => c.includes("assert-publish-freshness.ts"))).toBe(
+      false,
+    );
+    expect(stdout).toContain("read-back skipped");
+    expect(stdout).toContain(
+      `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 attempted=1 skipped=21`,
+    );
+    expect(stdout).toContain("freshness=skipped");
+    expect(status).toBe(1);
+    expect(elapsed).toBeLessThan(20_000);
+  });
+
+  it("keeps today's behaviour for a failure that is not the ref shape", () => {
+    // A registry failure exits 1 exactly like a refusal does. Only the CLI's
+    // own invalid-image line, naming this ref, may stop the run: everything
+    // else still attempts every target and names each failure once.
+    const { calls, stdout, status } = runPublishScript({
+      FAIL_ON: "agency-developer:latest",
+    });
+    expect(calls.filter((c) => c.startsWith("publish "))).toHaveLength(
+      ROLE_DIRS.length * 2,
+    );
+    expect(stdout).toContain(
+      "ERROR: publish failed for repo.test/agents/agency-developer:latest",
+    );
+    expect(stdout).not.toContain("shape refusal");
+    expect(stdout).toContain("ERROR: publish failed for agents: developer");
+    expect(stdout).toContain(
+      `failed_calls=1 attempted=${ROLE_DIRS.length * 2} skipped=0`,
+    );
+    expect(calls.some((c) => c.includes("assert-publish-freshness.ts"))).toBe(
+      true,
+    );
+    expect(status).toBe(1);
+  });
+
+  it("attempts every target when the refusal check itself cannot run", () => {
+    // The check is an optimisation with one job; a host that cannot run it
+    // keeps the old behaviour and stays red for the publish failure alone.
+    const { calls, stdout, status } = runPublishScript(
+      { REFUSE_ON: "agency-developer:latest" },
+      [],
+      { classifier: false },
+    );
+    expect(calls.filter((c) => c.startsWith("publish "))).toHaveLength(
+      ROLE_DIRS.length * 2,
+    );
+    expect(stdout).toContain(
+      "ERROR: publish failed for repo.test/agents/agency-developer:latest",
+    );
+    expect(stdout).not.toContain("shape refusal");
     expect(stdout).toContain("failed_calls=1");
     expect(status).toBe(1);
   });
