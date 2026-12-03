@@ -640,11 +640,11 @@ export type MergeOutput = Record<string, string | boolean>;
  * Clear every live-work label from an MR this call just merged.
  *
  * The rule — read, filter, write, and what each failure may leave behind — is
- * `clearLiveWorkLabelsAfterMerge` in `src/gitlab/labels.ts`, shared with the
- * relay's merge webhook. What stays here is this door's transport and its
- * fallback: a failed read must not leave the status on the merged MR, so it
- * writes the pre-merge list with the same markers removed — the exact set that
- * was on the MR a moment before the merge, never a superset, and never a
+ * `clearLiveWorkLabelsAfterMerge` in `src/gitlab/merged-labels.ts`, shared
+ * with the relay's merge webhook. What stays here is this door's transport
+ * and its fallback: a failed read must not leave the status on the merged MR,
+ * so it writes the pre-merge list with the same markers removed — the exact set
+ * that was on the MR a moment before the merge, never a superset, and never a
  * status.
  *
  * Known window: `updateMergeRequest({ labels })` writes the whole list read a

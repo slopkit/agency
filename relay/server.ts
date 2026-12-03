@@ -1468,10 +1468,10 @@ async function dispatchHumanOpenedMr(
  * The GitLab console merge is the other door into the same state the `mr_merge`
  * tool leaves behind, so it gets the same record: a merged MR carries no status
  * and no open question. The rule itself lives in
- * `clearLiveWorkLabelsAfterMerge` (`src/gitlab/labels.ts`); what stays here is
- * this door's transport and its one difference from the tool — no fallback
- * list, because `attrs.labels` is a pre-merge snapshot and writing it back
- * could resurrect a label the merge path already changed.
+ * `clearLiveWorkLabelsAfterMerge` (`src/gitlab/merged-labels.ts`); what stays
+ * here is this door's transport and its one difference from the tool — no
+ * fallback list, because `attrs.labels` is a pre-merge snapshot and writing it
+ * back could resurrect a label the merge path already changed.
  *
  * It strips only a merge, never a close: `attrs` says which action fired, and a
  * closed MR's status is still the state someone needs to read. When the webhook

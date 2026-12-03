@@ -22,9 +22,12 @@ export type MergedMrLabels = {
   write: (labels: string[]) => Promise<void>;
 };
 
-/** What a clear could not do. Both fields stay empty when it did its job. */
+/** What a clear could not do. Empty when both the re-read and the write worked. */
 export type LiveWorkLabelClear = {
-  /** The re-read failed, so the caller's `fallback` was written instead. */
+  /**
+   * The re-read failed. With a `fallback`, the caller's list was written
+   * instead, so the labels were still cleared; without one, the MR keeps them.
+   */
   readError?: unknown;
   /** Writing the filtered list failed; the MR keeps its labels. */
   writeError?: unknown;
@@ -53,20 +56,17 @@ export async function clearLiveWorkLabelsAfterMerge(
   mr: MergedMrLabels,
   fallback: readonly string[] | null = null,
 ): Promise<LiveWorkLabelClear> {
-  let readError: unknown;
+  const clear: LiveWorkLabelClear = {};
   let current: readonly string[];
   try {
     const labels = await mr.read();
-    if (!labels) return {};
+    if (!labels) return clear;
     current = labels;
   } catch (error) {
-    if (!fallback) return { readError: error };
-    readError = error;
+    clear.readError = error;
+    if (!fallback) return clear;
     current = fallback;
   }
-  const clear: LiveWorkLabelClear = readError === undefined
-    ? {}
-    : { readError };
   const labels = withoutLiveWorkLabels(current);
   // Nothing removed means no write; on the fallback path that also means an
   // empty pre-merge list never blanks the merged MR's labels.
