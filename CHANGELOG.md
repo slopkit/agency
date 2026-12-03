@@ -201,6 +201,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A publish writes refs the CLI accepts, and a refusal ends the run in one
+  line. `scripts/ci-publish-agents.sh` built
+  `repo.slopkit.dev/agents/agency-<role>@latest` for both tags of every role,
+  and `rig` 0.5.1 reserved `@` for a runner, so the first publish after that
+  release refused all twenty-two refs in twelve seconds and every agent image
+  stayed on its 2026-11-29 build. One builder now serves the agent and layer
+  kinds with `:` between name and tag, and `--print-refs` prints what a run
+  would write with no CLI, credential, registry or Node, so a merge request
+  that walked back into the old separator is red before merge. The trace's
+  first line names the CLI version and the ref shape, and the first call the
+  CLI refuses on shape — its own `error: invalid image` line, for the ref that
+  call tried — ends the attempts with one line naming the shape, the version
+  and the counts, in place of twenty-two failures that each cost their own
+  budget. The registry's `@` tag card address is unchanged: it is the
+  read-back's form, not a publish ref.
 - A CI run installs the published runtime client again. `@slopkit/runtime-client`
   went to `0.5.1` while the repository still declared `^0.4.145`, and the step
   that proves the install — `npm ls` in

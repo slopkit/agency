@@ -3,14 +3,27 @@
 # slopkit/rig main. No slopkit-rig checkout: the CLI is the contract, so the
 # workspace/agent input locks, the image build, and the publish all go through
 # `rig` rather than hand-rolled nix invocations.
+#
+#   ci-publish-agents.sh                # every agents/agency-* role
+#   ci-publish-agents.sh --layer NAME   # one composed layer by itself
+#   ci-publish-agents.sh --print-refs   # the refs a run would write; needs nothing
 set -euo pipefail
 
 HOST="${RIG_IMAGE_HOST:-repo.slopkit.dev}"
 TAG="${RIG_TAG:-${CI_COMMIT_SHORT_SHA:-dev}}"
 SYSTEM="${RIG_SYSTEM:-x86_64-linux}"
 DRY="${RIG_PUBLISH_DRY_RUN:-}"
-RIG_CLI_URL="${RIG_CLI_URL:?set RIG_CLI_URL to the compiled rig download}"
 KIT_FLAKE="${KIT_FLAKE:-git+https://gitlab.techtailors.net/slopkit/rig?ref=main}"
+
+# The separator every publish ref uses, printed in the trace's first line and
+# emitted by `target_ref` below. The CLI reserved `@` for a runner on
+# 2026-11-29 (slopkit/rig docs/adr/2026-11-29-universal-address-oci-images-adr.md),
+# so a tag follows `:`; a ref with `@` is refused before the registry is read.
+# The freshness read-back still asks for tag *cards* as `name@tag` — that is the
+# only card form this registry answers, a different grammar in a different
+# place (`assert-publish-freshness.ts` owns it). Do not delete the character
+# everywhere: the publish ref and the card address are two forms on purpose.
+REF_SHAPE="name:tag"
 
 # This run's start, taken once and before anything is published: the read-back
 # compares every tag's registry timestamp with it. CI_PIPELINE_CREATED_AT is the
@@ -37,6 +50,88 @@ ROLE_BUDGET="${KIT_PUBLISH_ROLE_BUDGET:-900}"
 # ends such a child. `timeout --kill-after` sends KILL once the grace is up.
 KILL_GRACE="${KIT_PUBLISH_KILL_GRACE:-30}"
 
+# Arguments first, before this script needs a CLI, a credential, a registry or
+# Node: `--print-refs` answers with an empty environment, which is what makes it
+# a check a merge request can run. It sits above the `RIG_CLI_URL` requirement
+# and above the download on purpose — a print run that reached either would
+# prove nothing about the shape it prints.
+LAYERS=()
+PRINT_REFS=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --layer)
+      if [[ -z "${2:-}" ]]; then
+        echo "ERROR: --layer needs a layer name"
+        exit 1
+      fi
+      LAYERS+=("$2")
+      shift 2
+      ;;
+    --print-refs)
+      PRINT_REFS=1
+      shift
+      ;;
+    *)
+      echo "ERROR: unknown argument: $1"
+      exit 1
+      ;;
+  esac
+done
+
+# Two target kinds share this script. The default is every role directory under
+# agents/; `--layer NAME` publishes one composed layer by itself. Chromium needs
+# the second kind: stock nixpkgs chromium is a ~213 MB NAR and a ~1.8 GB closure,
+# so a role publish that must upload it competes with eleven sibling layers for
+# one 900 s budget and trips it before any tag is written. Publishing the layer
+# alone, on the default branch, puts its closure in the repo cache once; every
+# role publish after that finds the layer card unchanged and skips it.
+if [[ ${#LAYERS[@]} -gt 0 ]]; then
+  KIND="layer"
+  TARGETS=("${LAYERS[@]}")
+else
+  KIND="agent"
+  # The role list is the workspace itself: every directory under agents/. A list
+  # typed into this script is what cost four images a day — the version that
+  # pinned `--all` was one role short and blessed the skip.
+  ROLES=()
+  for dir in agents/agency-*/; do
+    [[ -d "$dir" ]] || continue
+    role="${dir#agents/agency-}"
+    ROLES+=("${role%/}")
+  done
+  if [[ ${#ROLES[@]} -eq 0 ]]; then
+    echo "ERROR: no agents/agency-* directories to publish"
+    exit 1
+  fi
+  TARGETS=("${ROLES[@]}")
+fi
+
+# One builder for both kinds: the ref a publish writes is the image host, the
+# kind's path, the target and its tag after `:`. Nothing else in this script
+# builds a publish ref, so a shape this CLI refuses can only be changed here —
+# and `src/ci/publish-agents.test.ts` pins the printed refs of an agent and of
+# the chromium layer so such a change reds the merge request that makes it.
+target_ref() { # target tag
+  if [[ "$KIND" == "layer" ]]; then
+    echo "$HOST/layers/$1:$2"
+  else
+    echo "$HOST/agents/agency-$1:$2"
+  fi
+}
+
+if [[ -n "$PRINT_REFS" ]]; then
+  # Refs and nothing else, one per line: the answer to "what would this run
+  # write", with no CLI, no credential, no registry read and no Node.
+  for target in "${TARGETS[@]}"; do
+    for tag in latest "$TAG"; do
+      target_ref "$target" "$tag"
+    done
+  done
+  exit 0
+fi
+
+RIG_CLI_URL="${RIG_CLI_URL:?set RIG_CLI_URL to the compiled rig download}"
+
 # Every bound is coreutils `timeout`. Name a missing one here rather than
 # letting ten roles' publishes fail with 127 and call it a registry problem.
 if ! command -v timeout >/dev/null 2>&1; then
@@ -44,10 +139,45 @@ if ! command -v timeout >/dev/null 2>&1; then
   exit 1
 fi
 
-# First line of the trace: which ref, which commit, dry-run or publish. The
-# dry-run exit sits several dozen lines into the log, so without this a green
-# MR job and a real publish read the same at the top.
-echo "publish-agents ref=${CI_COMMIT_REF_NAME:-?} sha=${CI_COMMIT_SHA:-?} mode=$([[ -n "$DRY" ]] && echo dry-run || echo publish) started=$STARTED"
+# The download stays silent on success: the trace's first line is the header, and
+# the header names the CLI version, which only the downloaded binary can answer.
+# It keeps a budget and a named failure all the same — a download that wedges
+# used to leave no line at all until the job timeout — and its error line carries
+# the URL and the status, which is everything the download knows.
+download_status=0
+timeout --kill-after="$KILL_GRACE" "$UPDATE_BUDGET" curl -fsSL \
+  -H "Cache-Control: no-cache" \
+  ${CI_JOB_TOKEN:+-H "JOB-TOKEN: ${CI_JOB_TOKEN}"} \
+  "$RIG_CLI_URL" -o ./rig || download_status=$?
+if [[ $download_status -eq 124 || $download_status -eq 137 ]]; then
+  echo "ERROR: rig CLI download from ${RIG_CLI_URL} exceeded its ${UPDATE_BUDGET}s budget; killed after a ${KILL_GRACE}s grace"
+  exit 124
+fi
+if [[ $download_status -ne 0 ]]; then
+  echo "ERROR: rig CLI download from ${RIG_CLI_URL} failed (status ${download_status}); slopkit/rig publish-cli must upload packages/generic/rig/latest/rig-linux-x64"
+  exit 1
+fi
+chmod +x ./rig
+./rig help >/dev/null
+
+# Which release refused a ref belongs on the same line as the failure, not
+# something a reader infers from the pipeline date. The read is best-effort: the
+# run's job is to publish tags, and the version is a label on the trace, never a
+# gate, so a CLI that cannot answer still publishes.
+RIG_VERSION="unknown"
+if version_out="$(./rig --version 2>&1)"; then
+  parsed_version="$(printf '%s\n' "$version_out" | sed -nE 's/^version:[[:space:]]*//p' | head -n 1)"
+  if [[ -n "$parsed_version" ]]; then
+    RIG_VERSION="$parsed_version"
+  fi
+fi
+
+# First line of the trace: which ref, which commit, dry-run or publish, the CLI
+# and the ref shape this run will write. The dry-run exit sits several dozen
+# lines into the log, so without this a green MR job and a real publish read the
+# same at the top; without the version a shape refusal names a failure no reader
+# can date.
+echo "publish-agents ref=${CI_COMMIT_REF_NAME:-?} sha=${CI_COMMIT_SHA:-?} mode=$([[ -n "$DRY" ]] && echo dry-run || echo publish) started=$STARTED cli=$RIG_VERSION refs=$REF_SHAPE"
 echo "budgets: update=${UPDATE_BUDGET}s build=${BUILD_BUDGET}s role=${ROLE_BUDGET}s grace=${KILL_GRACE}s"
 
 # One bounded `rig` call. Prints the step and its budget first, so the trace
@@ -76,16 +206,11 @@ bounded() { # budget label out cmd...
 
 export RIG_ROOT="${RIG_ROOT:-$PWD}"
 
-echo "download rig from $RIG_CLI_URL"
-if ! curl -fsSL \
-  -H "Cache-Control: no-cache" \
-  ${CI_JOB_TOKEN:+-H "JOB-TOKEN: ${CI_JOB_TOKEN}"} \
-  "$RIG_CLI_URL" -o ./rig; then
-  echo "ERROR: rig CLI download failed. slopkit/rig publish-cli must upload packages/generic/rig/latest/rig-linux-x64"
-  exit 1
+if [[ "$KIND" == "layer" ]]; then
+  echo "publish ${#TARGETS[@]} layer(s) by name: ${TARGETS[*]}"
+else
+  echo "publish ${#TARGETS[@]} roles by name: ${TARGETS[*]}"
 fi
-chmod +x ./rig
-./rig help >/dev/null
 
 # The workspace update fetches the kit flake and can hang on the network just as
 # a publish can, so it is bounded too: `set -e` ends the run on its trip, and the
@@ -117,79 +242,23 @@ set -a
 . ./.env
 set +a
 
-# Two target kinds share this script. The default is every role directory under
-# agents/; `--layer NAME` publishes one composed layer by itself. Chromium needs
-# the second kind: stock nixpkgs chromium is a ~213 MB NAR and a ~1.8 GB closure,
-# so a role publish that must upload it competes with eleven sibling layers for
-# one 900 s budget and trips it before any tag is written. Publishing the layer
-# alone, on the default branch, puts its closure in the repo cache once; every
-# role publish after that finds the layer card unchanged and skips it.
-LAYERS=()
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --layer)
-      if [[ -z "${2:-}" ]]; then
-        echo "ERROR: --layer needs a layer name"
-        exit 1
-      fi
-      LAYERS+=("$2")
-      shift 2
-      ;;
-    *)
-      echo "ERROR: unknown argument: $1"
-      exit 1
-      ;;
-  esac
-done
-
-if [[ ${#LAYERS[@]} -gt 0 ]]; then
-  KIND="layer"
-  TARGETS=("${LAYERS[@]}")
-  target_ref() { echo "$HOST/layers/$1@$2"; }
-  echo "publish ${#TARGETS[@]} layer(s) by name: ${TARGETS[*]}"
-else
-  KIND="agent"
-  # The role list is the workspace itself: every directory under agents/. A list
-  # typed into this script is what cost four images a day — the version that
-  # pinned `--all` was one role short and blessed the skip.
-  ROLES=()
-  for dir in agents/agency-*/; do
-    [[ -d "$dir" ]] || continue
-    role="${dir#agents/agency-}"
-    ROLES+=("${role%/}")
-  done
-  if [[ ${#ROLES[@]} -eq 0 ]]; then
-    echo "ERROR: no agents/agency-* directories to publish"
-    exit 1
+# Node answers two questions here: the shape refusal between calls and the tag
+# read-back at the end. It comes from the flake-locked nixpkgs the
+# shell-executor jobs use, and it is never a gate on publishing: when no Node can
+# be resolved the loop attempts every target and reports each failure exactly as
+# it always did, and the read-back says why it could not run. Resolved before the
+# loop because the refusal decision is asked from inside it.
+NODE=""
+if command -v nix >/dev/null 2>&1; then
+  if store_path="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#nodejs_26 2>/dev/null)" \
+    && [[ -x "$store_path/bin/node" ]]; then
+    NODE="$store_path/bin/node"
   fi
-  TARGETS=("${ROLES[@]}")
-  target_ref() { echo "$HOST/agents/agency-$1@$2"; }
-  echo "publish ${#TARGETS[@]} roles by name: ${TARGETS[*]}"
+fi
+if [[ -z "$NODE" ]] && command -v node >/dev/null 2>&1; then
+  NODE="$(command -v node)"
 fi
 
-# Production references the agents as `repo.slopkit.dev/agency-<role>:latest`, so
-# every role gets the moving tag and the immutable revision tag. `rig publish`
-# skips an agent composing a `publish = false` layer (chromium) under `--all` and
-# says so only on stdout, so each role is published by name instead: the layer is
-# uploaded together with its agent, and the tester is no longer an exception.
-# A named ref takes one tag per call, hence two calls per role.
-#
-# One role's failure does not stop the rest: the loop collects failures and the
-# job ends red naming every role it could not publish.
-#
-# The heavy half of the developer, reviewer, operator and tester images is the
-# chromium → agent-browser chain, and it is already published as layer images of
-# its own. A named publish of an agent publishes every layer that agent composes,
-# and the CLI skips one whose store path the registry already holds, saying so:
-#
-#   rig: layer agent-browser: unchanged (/nix/store/…)
-#
-# That line is the reuse, so it is read back for every browser layer of every
-# role: a layer that was written again is a closure fetch and an upload this job
-# must show by name rather than hide in its wall clock. There is deliberately no
-# `rig pull` step: `rig pull` realizes a layer image into rig's own data store
-# and `rig layer add` declares a flake input, while these layers come from the
-# kit flake — neither feeds this build.
 BROWSER_LAYERS=(agent-browser chromium)
 REUSED_LAYERS=0
 NOT_REUSED_LAYERS=()
@@ -224,19 +293,53 @@ free_space() {
   df -h . | awk 'NR==2 { print $4 }'
 }
 
+# The calls this run made, as `publish-shape.ts` reads them: the ref, its exit
+# status and the file holding its output. A success carries no file.
+RECORDS=()
+CALL_OUTPUT="$(mktemp -d)"
+trap 'rm -rf "$CALL_OUTPUT"' EXIT
+
+# Ask the one decision, over every call so far, whether the run stops here. A
+# refusal of the ref shape is a property of every ref this run would write, so
+# the answer ends the loop; any other failure keeps the loop's old behaviour.
+# Node missing, the module unreadable, a misconfiguration: the check can only
+# degrade to "keep going", never to "stop", because stopping on a guess would
+# leave tags unwritten behind a failure nobody classified.
+shape_verdict() { # prints the refusal line and exits 3 when the run must stop
+  [[ -n "$NODE" && -f scripts/publish-shape.ts ]] || return 0
+  local call_args=() record
+  for record in "${RECORDS[@]}"; do
+    call_args+=(--call "$record")
+  done
+  "$NODE" --experimental-strip-types scripts/publish-shape.ts \
+    --planned "$PLANNED" --cli "$RIG_VERSION" "${call_args[@]}"
+}
+
 echo "disk free before publish: $(free_space)"
 FAILED=()
+PUBLISHED=0
 # Layers this run found already published. The CLI read the remote card and
 # printed `unchanged (<storePath>)`, which is the proof the read-back needs: the
 # older tag is the same artifact, and the tag is deliberately not rewritten.
 UNCHANGED_LAYERS=()
+# What the run would have called if it ran to the end: both tags of every
+# target. An early stop reports the rest as skipped instead of leaving a reader
+# to subtract them.
+PLANNED=$(( ${#TARGETS[@]} * 2 ))
+ATTEMPTED=0
+STOPPED_LINE=""
+CALL_NO=0
 for target in "${TARGETS[@]}"; do
   for tag in latest "$TAG"; do
     ref="$(target_ref "$target" "$tag")"
-    out="$(mktemp)"
+    CALL_NO=$((CALL_NO + 1))
+    out="$CALL_OUTPUT/call-${CALL_NO}.log"
     # No separate intent line: the bounded call prints the step, the ref and its
     # budget before it starts.
     if publish_ref "$ref" "$out"; then
+      ATTEMPTED=$((ATTEMPTED + 1))
+      PUBLISHED=$((PUBLISHED + 1))
+      RECORDS+=("${ref}|0|")
       # The reuse read-back is about the browser layers an *agent* composes; a
       # layer publish is that layer.
       if [[ "$KIND" == "agent" ]]; then
@@ -245,27 +348,35 @@ for target in "${TARGETS[@]}"; do
         UNCHANGED_LAYERS+=("$target")
       fi
     else
+      status=$?
+      ATTEMPTED=$((ATTEMPTED + 1))
+      RECORDS+=("${ref}|${status}|${out}")
+      verdict_status=0
+      verdict_line="$(shape_verdict)" || verdict_status=$?
+      if [[ $verdict_status -eq 3 ]]; then
+        # One line for the class, in place of the failure line this target
+        # would have had: the loop does not spend a minute per remaining call
+        # on refs it now knows are refused.
+        STOPPED_LINE="$verdict_line"
+        break 2
+      fi
       echo "ERROR: publish failed for ${ref}"
       FAILED+=("$target")
     fi
-    rm -f "$out"
   done
 done
+if [[ -n "$STOPPED_LINE" ]]; then
+  echo "$STOPPED_LINE"
+fi
 echo "disk free after publish: $(free_space)"
 
 # Read the tags back even when a publish failed: the freshness check names the
 # role whose tag is still old, and the publish failure names the role whose call
 # went red, so one run's log carries both defects instead of the first hiding
-# the second.
-#
-# Node 26 is loaded from the flake-locked nixpkgs the shell-executor jobs use;
-# this job has no Node image of its own.
+# the second. A run that stopped on the ref shape before writing anything reads
+# nothing back: twenty-two `verdict=stale` lines would bury the one line it
+# exists to print, and nothing was written for them to be right about.
 echo "read back ${HOST} tags against ${STARTED}"
-if command -v nix >/dev/null 2>&1; then
-  NODE="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#nodejs_26)/bin/node"
-else
-  NODE=node
-fi
 TARGET_ARGS=()
 if [[ "$KIND" == "layer" ]]; then
   for layer in "${TARGETS[@]}"; do
@@ -294,9 +405,21 @@ if [[ -n "${CI_COMMIT_SHORT_SHA:-}" && "$TAG" == "$CI_COMMIT_SHORT_SHA" ]]; then
   TAG_ARGS+=(--immutable-tag "$TAG")
 fi
 READ_BACK=0
-"$NODE" --experimental-strip-types scripts/assert-publish-freshness.ts \
-  --host "$HOST" --started "$STARTED" "${TAG_ARGS[@]}" "${TARGET_ARGS[@]}" \
-  "${UNCHANGED_ARGS[@]}" || READ_BACK=$?
+FRESHNESS="ok"
+if [[ -n "$STOPPED_LINE" && $PUBLISHED -eq 0 ]]; then
+  echo "read-back skipped: the run stopped on the ref shape before writing a tag"
+  FRESHNESS="skipped"
+elif [[ -n "$NODE" ]]; then
+  "$NODE" --experimental-strip-types scripts/assert-publish-freshness.ts \
+    --host "$HOST" --started "$STARTED" "${TAG_ARGS[@]}" "${TARGET_ARGS[@]}" \
+    "${UNCHANGED_ARGS[@]}" || READ_BACK=$?
+else
+  echo "ERROR: no Node to read the tags back; nix build nixpkgs#nodejs_26 or node on PATH"
+  READ_BACK=1
+fi
+if [[ $READ_BACK -ne 0 ]]; then
+  FRESHNESS="red"
+fi
 
 # The summary's count is named for what this run published: a layer run has no
 # roles, and `roles=0` beside a successful layer publish would read as a skip.
@@ -316,7 +439,7 @@ if [[ ${#NOT_REUSED_LAYERS[@]} -gt 0 ]]; then
   not_reused="$(printf '%s\n' "${NOT_REUSED_LAYERS[@]}" | sort -u | tr '\n' ' ')"
   echo "WARNING: browser layer(s) not reused: ${not_reused% }"
 fi
-echo "publish-agents summary: ${COUNT_KEY}=${#TARGETS[@]} failed_calls=${#FAILED[@]} layers_reused=${REUSED_LAYERS} layers_not_reused=${#NOT_REUSED_LAYERS[@]} freshness=$([[ $READ_BACK -eq 0 ]] && echo ok || echo red)"
-if [[ ${#FAILED[@]} -gt 0 || $READ_BACK -ne 0 ]]; then
+echo "publish-agents summary: ${COUNT_KEY}=${#TARGETS[@]} failed_calls=${#FAILED[@]} attempted=${ATTEMPTED} skipped=$((PLANNED - ATTEMPTED)) layers_reused=${REUSED_LAYERS} layers_not_reused=${#NOT_REUSED_LAYERS[@]} freshness=${FRESHNESS}"
+if [[ -n "$STOPPED_LINE" || ${#FAILED[@]} -gt 0 || $READ_BACK -ne 0 ]]; then
   exit 1
 fi
