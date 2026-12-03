@@ -21,9 +21,9 @@ import {
   HUMAN,
   KIT,
   STATUS,
-  clearLiveWorkLabelsAfterMerge,
   parseMrStatus,
 } from "../../gitlab/labels.ts";
+import { clearLiveWorkLabelsAfterMerge } from "../../gitlab/merged-labels.ts";
 import { agencySessionUrl, withSessionFooter } from "../../runtime/session.ts";
 import {
   parseFrontmatter,

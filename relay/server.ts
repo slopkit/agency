@@ -43,9 +43,9 @@ import {
   STATUS,
   isKitLabel,
   isStatusLabel,
-  clearLiveWorkLabelsAfterMerge,
   parseMrStatus,
 } from "../src/gitlab/labels.ts";
+import { clearLiveWorkLabelsAfterMerge } from "../src/gitlab/merged-labels.ts";
 import { gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { gitlabHeaders } from "../src/gitlab/http.ts";
 import type { AgentWork } from "../src/relay/types.ts";

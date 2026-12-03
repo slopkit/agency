@@ -261,6 +261,7 @@ in
   files.".opencode/kit/gitlab/http.ts".source = ../../src/gitlab/http.ts;
   files.".opencode/kit/gitlab/janitor-lane.ts".source = ../../src/gitlab/janitor-lane.ts;
   files.".opencode/kit/gitlab/labels.ts".source = ../../src/gitlab/labels.ts;
+  files.".opencode/kit/gitlab/merged-labels.ts".source = ../../src/gitlab/merged-labels.ts;
   files.".opencode/kit/gitlab/mr-context-rows.ts".source = ../../src/gitlab/mr-context-rows.ts;
   files.".opencode/kit/gitlab/mr-context.ts".source = ../../src/gitlab/mr-context.ts;
   files.".opencode/kit/gitlab/mr-history.ts".source = ../../src/gitlab/mr-history.ts;
