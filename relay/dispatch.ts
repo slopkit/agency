@@ -349,6 +349,31 @@ function promptMeta(prompt: string): string {
   return `promptBytes=${Buffer.byteLength(prompt, "utf8")} preview=${JSON.stringify(first + ellipsis)}`;
 }
 
+/**
+ * The context every mention session carries, whatever role it is for: which
+ * note and merge request woke it, and the wake markers that say so.
+ *
+ * The three mention paths — steward, operator, indexer — add their own
+ * conversation id, role and project fields. This is the half that must never
+ * differ between them: the preflight latch reads the note id, and the marker
+ * caster reads the note id and the MR. A field added here reaches all three.
+ */
+function mentionContext(work: AgentWork): Record<string, unknown> {
+  return {
+    mode: "mention",
+    ...wakeMarker(work),
+    mentionProjectId: work.projectId,
+    ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
+    mrIid: work.mrIid,
+    mrId: work.mrId,
+    noteId: work.noteId,
+    noteBody: work.noteBody,
+    author: work.author,
+    mrTitle: work.mrTitle,
+    mrUrl: work.mrUrl,
+  };
+}
+
 async function createStewardSession(
   work: AgentWork,
   prompt: string,
@@ -375,17 +400,7 @@ async function createStewardSession(
     projectPath: steward.projectPath,
     role: "steward",
     date: day.date,
-    mode: "mention",
-    ...wakeMarker(work),
-    mentionProjectId: work.projectId,
-    ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
-    mrIid: work.mrIid,
-    mrId: work.mrId,
-    noteId: work.noteId,
-    noteBody: work.noteBody,
-    author: work.author,
-    mrTitle: work.mrTitle,
-    mrUrl: work.mrUrl,
+    ...mentionContext(work),
   };
   const createEnv = stewardCreateEnv(process.env);
   return await createOrJoinSession(
@@ -430,17 +445,7 @@ async function createOperatorSession(
   const context = {
     conversationId: operatorConversationId(key),
     role: "operator",
-    mode: "mention",
-    ...wakeMarker(work),
-    mentionProjectId: work.projectId,
-    ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
-    mrIid: work.mrIid,
-    mrId: work.mrId,
-    noteId: work.noteId,
-    noteBody: work.noteBody,
-    author: work.author,
-    mrTitle: work.mrTitle,
-    mrUrl: work.mrUrl,
+    ...mentionContext(work),
   };
   const createEnv = operatorCreateEnv(process.env, { ownerSession: name });
   return await createOrJoinSession(
@@ -495,17 +500,7 @@ async function createIndexerSession(
     ...(work.projectPath ? { projectPath: work.projectPath } : {}),
     role: "indexer",
     date: today,
-    mode: "mention",
-    ...wakeMarker(work),
-    mentionProjectId: work.projectId,
-    ...(work.projectPath ? { mentionProjectPath: work.projectPath } : {}),
-    mrIid: work.mrIid,
-    mrId: work.mrId,
-    noteId: work.noteId,
-    noteBody: work.noteBody,
-    author: work.author,
-    mrTitle: work.mrTitle,
-    mrUrl: work.mrUrl,
+    ...mentionContext(work),
   };
   const createEnv = indexerCreateEnv(process.env);
   return await createOrJoinSession(

@@ -43,8 +43,8 @@ import {
   STATUS,
   isKitLabel,
   isStatusLabel,
+  clearLiveWorkLabelsAfterMerge,
   parseMrStatus,
-  withoutLiveWorkLabels,
 } from "../src/gitlab/labels.ts";
 import { gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { gitlabHeaders } from "../src/gitlab/http.ts";
@@ -591,6 +591,26 @@ async function bodyOr413(
   }
 }
 
+/**
+ * Why a request's `x-gitlab-token` is refused, or `null` when it matches.
+ *
+ * Three routes are gated by the webhook token: the `/api/events` read, the
+ * re-drive write, and the GitLab webhook itself. They answer 401 in their own
+ * shapes, but what counts as a match, and that an unconfigured relay fails
+ * closed rather than open, is one rule. The answer is the message the route
+ * reports, so the wording cannot drift between them either.
+ */
+function webhookTokenRefusal(
+  req: IncomingMessage,
+  env: NodeJS.ProcessEnv,
+): "bad or missing x-gitlab-token" | "KIT_WEBHOOK_TOKEN unset" | null {
+  const expected = (env.KIT_WEBHOOK_TOKEN || "").trim();
+  // Fail closed: no token configured means no anonymous request is accepted.
+  if (!expected) return "KIT_WEBHOOK_TOKEN unset";
+  const got = String(req.headers["x-gitlab-token"] || "");
+  return got === expected ? null : "bad or missing x-gitlab-token";
+}
+
 export function projectFromWebhook(event: unknown): {
   id: string;
   defaultBranch: string;
@@ -968,16 +988,10 @@ export function createRelayHandler(
     // browser; the integration job has no cookie but does hold the webhook
     // token, so the read is gated exactly like the write it reports on.
     if (req.method === "GET" && path === "/api/events") {
-      const expected = (env.KIT_WEBHOOK_TOKEN || "").trim();
-      const got = String(req.headers["x-gitlab-token"] || "");
-      // Fail closed: no token configured means no anonymous read.
-      if (!expected || got !== expected) {
+      const refusal = webhookTokenRefusal(req, env);
+      if (refusal) {
         res.writeHead(401, { "Content-Type": "application/json" }).end(
-          JSON.stringify({
-            error: expected
-              ? "bad or missing x-gitlab-token"
-              : "KIT_WEBHOOK_TOKEN unset",
-          }),
+          JSON.stringify({ error: refusal }),
         );
         return;
       }
@@ -997,16 +1011,10 @@ export function createRelayHandler(
     // because the token holder could already forge a webhook that dispatches a
     // role. See `serveRedriveRequest` for what it re-checks.
     if (req.method === "POST" && path === REDRIVE_PATH) {
-      const expected = (env.KIT_WEBHOOK_TOKEN || "").trim();
-      const got = String(req.headers["x-gitlab-token"] || "");
-      if (!expected || got !== expected) {
+      const refusal = webhookTokenRefusal(req, env);
+      if (refusal) {
         res.writeHead(401, { "Content-Type": "application/json" }).end(
-          JSON.stringify({
-            outcome: "refused",
-            reason: expected
-              ? "bad or missing x-gitlab-token"
-              : "KIT_WEBHOOK_TOKEN unset",
-          }),
+          JSON.stringify({ outcome: "refused", reason: refusal }),
         );
         return;
       }
@@ -1136,17 +1144,10 @@ export function createRelayHandler(
       res.writeHead(404).end("not found");
       return;
     }
-    const expectedToken = (env.KIT_WEBHOOK_TOKEN || "").trim();
-    const gotToken = String(req.headers["x-gitlab-token"] || "");
+    const refusal = webhookTokenRefusal(req, env);
     // Fail closed: no token configured means no anonymous webhook is accepted.
-    if (!expectedToken || gotToken !== expectedToken) {
-      console.error(
-        `relay: reject webhook ${path} (${
-          expectedToken
-            ? "bad or missing x-gitlab-token"
-            : "KIT_WEBHOOK_TOKEN unset"
-        })`,
-      );
+    if (refusal) {
+      console.error(`relay: reject webhook ${path} (${refusal})`);
       res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
       return;
     }
@@ -1466,25 +1467,23 @@ async function dispatchHumanOpenedMr(
  *
  * The GitLab console merge is the other door into the same state the `mr_merge`
  * tool leaves behind, so it gets the same record: a merged MR carries no status
- * and no open question. Two things follow from *where* this runs.
+ * and no open question. The rule itself lives in
+ * `clearLiveWorkLabelsAfterMerge` (`src/gitlab/labels.ts`); what stays here is
+ * this door's transport and its one difference from the tool — no fallback
+ * list, because `attrs.labels` is a pre-merge snapshot and writing it back
+ * could resurrect a label the merge path already changed.
  *
  * It strips only a merge, never a close: `attrs` says which action fired, and a
  * closed MR's status is still the state someone needs to read. When the webhook
  * omits `state`, a non-null `merged_at` is the same fact.
  *
- * It re-reads before writing. `attrs.labels` is a snapshot from before the
- * merge, and writing that snapshot back could resurrect a label the merge path
- * already changed. Read, filter, write: the same order the tool uses.
- *
  * Best-effort by design: a label about a merge that already happened must never
- * fail the delivery or delay the split/documenter wake. Which also means a
- * failed read leaves the status in place — this path has no list to fall back
- * on that would not be the stale snapshot, and the nightly report names the
- * record while its window has moved. The write produces a
- * second `label_update` webhook on a merged MR, which resolves no state role
- * today and dispatches nobody.
+ * fail the delivery or delay the split/documenter wake. A failed read with no
+ * fallback leaves the status in place, and the nightly report names the record.
+ * The write produces a second `label_update` webhook on a merged MR, which
+ * resolves no state role today and dispatches nobody.
  */
-async function clearLiveWorkLabelsAfterMerge(
+async function clearMergedMrLabels(
   ctx: {
     projectId: string;
     apiToken: string;
@@ -1493,27 +1492,29 @@ async function clearLiveWorkLabelsAfterMerge(
   },
   mrIid: number,
 ): Promise<void> {
-  try {
-    const readMr = ctx.readMr ?? defaultReadMr;
-    const writeMrLabels = ctx.writeMrLabels ?? defaultWriteMrLabels;
-    const mr = await readMr({
-      projectId: ctx.projectId,
-      mrIid,
-      token: ctx.apiToken,
-    });
-    if (!mr) return;
-    const labels = withoutLiveWorkLabels(mr.labels);
-    if (labels.length === mr.labels.length) return;
-    await writeMrLabels({
-      projectId: ctx.projectId,
-      mrIid,
-      labels,
-      token: ctx.apiToken,
-    });
-  } catch (error) {
+  const readMr = ctx.readMr ?? defaultReadMr;
+  const writeMrLabels = ctx.writeMrLabels ?? defaultWriteMrLabels;
+  const clear = await clearLiveWorkLabelsAfterMerge({
+    read: async () =>
+      (await readMr({
+        projectId: ctx.projectId,
+        mrIid,
+        token: ctx.apiToken,
+      }))?.labels ?? null,
+    write: async (labels) => {
+      await writeMrLabels({
+        projectId: ctx.projectId,
+        mrIid,
+        labels,
+        token: ctx.apiToken,
+      });
+    },
+  });
+  const failed = clear.readError ?? clear.writeError;
+  if (failed !== undefined) {
     console.error(
       `relay: merge live-work labels not cleared ` +
-        `project=${ctx.projectId} mr=!${mrIid} (${errorMessage(error)})`,
+        `project=${ctx.projectId} mr=!${mrIid} (${errorMessage(failed)})`,
     );
   }
 }
@@ -2158,7 +2159,7 @@ async function handleAgentWebhook(
         const terminalMerge = attrs.state === "merged" ||
           attrs.merged_at != null;
         if (terminalMerge) {
-          await clearLiveWorkLabelsAfterMerge(ctx, mrIid);
+          await clearMergedMrLabels(ctx, mrIid);
         }
       }
       if (!ctx.dispatchDeps) return missingRuntime();
