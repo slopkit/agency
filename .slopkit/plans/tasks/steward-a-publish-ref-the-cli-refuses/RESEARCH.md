@@ -118,3 +118,42 @@ The CLI's contract changed on purpose, was released as a `0.5.x` minor, and the 
 were on the old side of it. A consumer-side test of the ref string would have failed on the merge
 request, and a one-line verdict would have named it on the default branch. Neither exists, so the
 only signal was a red job with twenty-two identical lines and eleven stale images.
+
+## 8. Probed again on 2026-12-03, against the binary the job downloads
+
+The CLI the publish job pulls from `packages/generic/rig/latest/rig-linux-x64` answers
+`rig --version` with:
+
+```text
+version: 0.5.1
+built: 2026-11-30T06:20:39Z
+commit: 6384ed6a6036db7581851864c4187fc633214ea0
+```
+
+The refusal and the accepted grammar, side by side:
+
+```text
+$ rig pull repo.slopkit.dev/agents/agency-developer@latest
+error: invalid image 'repo.slopkit.dev/agents/agency-developer@latest' — tags use ':' (name:tag); '@' names a runner
+$ rig pull repo.slopkit.dev/agents/agency-developer:latest
+error: could not pull 'repo.slopkit.dev/agents/agency-developer:latest' from 1 candidate(s)
+```
+
+The second line is the registry client, reached only because the grammar parsed. So the fix is the
+separator, and the CLI now names its own version in one command, which is what the trace header can
+print.
+
+The registry's tag cards were probed in the same pass:
+
+```text
+HEAD https://repo.slopkit.dev/agents/agency-developer@latest          → 200, last-modified Sun, 29 Nov 2026 21:06:32 GMT
+HEAD https://repo.slopkit.dev/agents/agency-developer:latest          → 404
+HEAD https://repo.slopkit.dev/agents/agency-developer/tags/latest     → 404
+HEAD https://repo.slopkit.dev/layers/chromium@latest                  → 200, last-modified Thu, 26 Nov 2026 07:55:39 GMT
+HEAD https://repo.slopkit.dev/layers/chromium/tags/latest             → 404
+```
+
+The `@` form stays: it is the only card address this registry answers, even though the CLI no longer
+accepts `@` in a ref. The read-back and the publish speak different grammars, and the plan keeps them
+apart instead of deleting the character everywhere. The ADR's `name/tags/<tag>` is not what
+`repo.slopkit.dev` serves today.
