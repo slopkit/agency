@@ -102,7 +102,12 @@ Checks are a closed catalog (`path-exists`, `path-gone`, `grep`, `script`, `pipe
 the page is model-authored and the job executes what it names. `memory_project_list` reads the
 registry; every role's brief names its own project's page. The map is measured by
 `npm run eval:indexer`, which compares an agent with the map against one with `grep` only and passes
-only when accuracy holds and median tokens fall to 60% or less.
+only when accuracy holds and median tokens fall to 60% or less. The daily cron runs the map job and
+then the session in one CI job (`kit:indexer-review`), so a failed map is never followed by a session
+reading yesterday's; `kit:indexer-map` and `kit:indexer-survey` are the manual halves, and
+`kit:ensure-indexer-schedule` creates the 05:00 cron. A mention on a merge request starts the
+indexer's correction session: check the claim against the code, then fix the page or defend it, and
+reply with `glab mr note`. See `docs/maintenance-checks.md` for the jobs and their gates.
 
 The daily `stalled-merges` job asks two questions and files their answers in one issue labelled
 `kit::stalled-merges` per project: which approved work merge requests have no merge step left, and
@@ -227,6 +232,21 @@ through `operatorChatStackUrl` (`relay/dispatch.ts`) or inline (`src/cli/operato
 
 The operator reads the Flue transcript of any agent and stops a session that is stuck, through the
 same OpenCode adapters as its other tools (`layers/operator-kit`).
+
+`session_transcripts` answers how much work a session did: counters, and the last forty stream rows.
+What was decided needs a different shape. `session_transcript_window` starts at a person's turn and
+prints the log that follows — assistant text, each tool call by name with 100 characters of its
+input, each result as a size and an `out:<batch>.<index>` reference — and ends at the next human turn
+or after 20 lines, returning the cursor for the next window. `session_transcript_output` resolves one
+of those references by re-reading the record from the Postgres stream, so it survives a restart and
+works from another machine. Human is a payload question, not only an entry-name one: a turn typed into
+the runtime UI is human, and a relay-delivered turn is human when its text carries the relay's
+`Note:` line, which the steward, operator and indexer mention prompts write. So a person's mention
+opens the window even though it arrived inside a dispatched wake, and a scheduled run does not. An
+ordinary merge-request-note wake is a different shape: the preflight prompt lists that comment under
+`### Recent MR notes` with no `Note:` line, so it reads as machinery and the window opens on some
+later turn or not at all. The indexer and the steward carry both tools beside the operator: the
+indexer reads a person's words to learn a decision, the steward reads other agents' work.
 
 `session_stop` names its target two ways: an exact `sessionName`, or `projectId` plus `role` with an
 optional `mrIid`. The triple goes through `agencySessionName`, the same helper the relay builds

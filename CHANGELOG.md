@@ -42,6 +42,13 @@ All notable changes to this project are documented here. The format follows [Kee
   because the page is model-authored and the job executes it.
 - `memory_project_list` reads the project registry, and every role's brief now
   names its own project's knowledge page.
+- The indexer's jobs ship in the CI template: `kit:indexer-review` runs the code
+  map and then the knowledge session on a 05:00 cron, one job because a failed
+  map must not be followed by a session reading yesterday's;
+  `kit:indexer-map` and `kit:indexer-survey` are the manual halves, and
+  `kit:ensure-indexer-schedule` creates the cron row. The group needs one
+  `kit:ensure-identities` run, which mints `KIT_TOKEN_INDEXER` so the wiki
+  commit carries the indexer's own name.
 - `session_transcript_window` and `session_transcript_output` read a session
   from a human turn: the prompt, the log that follows, tool inputs truncated to
   100 characters with a reference into the Postgres stream, and a cursor for the

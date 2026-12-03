@@ -398,7 +398,7 @@ Conversation-scoped orchestrator across projects.
 
 | Skill | Mounted on | Covers |
 | --- | --- | --- |
-| `write-tech-core` | Documenter | Shared evidence, audience, structure, style, verification rules |
+| `write-tech-core` | Every role mounting `layers/writing` (Scaffolder, Planner, Developer, Guardian, Janitor, Steward, Indexer, Operator), and the Documenter | Shared evidence, audience, structure, style, verification rules |
 | `review-documentation` | Documenter, Reviewer | What earns a page, what the code already says, and how to judge a docs diff |
 | `write-tech-spec` | Scaffolder, Guardian, Janitor, Steward | Problem, outcome, user stories, decisions, out of scope |
 | `write-tech-epic-plan` | Scaffolder, Planner | Epic outcome, task boundaries, dependencies, acceptance, proof |
@@ -593,11 +593,11 @@ intended state until it lands.
 1. **`brainstorming` has no caller.** The skill exists in `src/skills/` and
    enforces an approval gate before creative work. No role mounts it. The
    scaffolder has `grilling` and `scaffolding` instead.
-2. **`write-tech-core` is still mounted on no planning role.** `layers/writing`
-   installs it, the layer comment calls it the shared base, and only the
-   documenter mounts it. Scaffolder, planner, developer, guardian, and steward
-   use the specialized skills without the base rules they are supposed to
-   share.
+2. **The reviewer carries no `write-tech-core`.** It mounts only
+   `write-tech-commit-message`, `write-tech-pr-comment` and
+   `review-documentation`, so its review comments follow the specialized skills
+   without the base evidence and style rules. The artifact roles get core with
+   `layers/writing`.
 3. **`.slopkit/agents/` and `.slopkit/skills/` are documented but not loaded.**
    The repository `AGENTS.md` describes them as optional per-project overlays.
    No code reads them. A child project cannot adjust a role prompt or add a
@@ -643,8 +643,8 @@ If the goal is the largest gain per remaining change:
 
 1. Decide the fate of `.slopkit/agents` and `.slopkit/skills`: implement the
    loader, or delete the claim from `AGENTS.md`.
-2. Mount `write-tech-core` on the writing roles so the specialized skills sit on
-   their shared base.
+2. Give the reviewer `write-tech-core` so its comments sit on the same base as
+   the artifacts they judge.
 3. Add the disciplines with no owner: data migrations, compatibility, and CI
    triage.
 4. Add release automation on top of the changelog: version bump, tag, and

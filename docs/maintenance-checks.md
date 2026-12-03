@@ -16,6 +16,9 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left, and work MRs whose status role never ran |
 | `cleanup-projects` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | leftover `dev-agency/test-*` projects |
 | `steward-review` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the steward's own review of this repo |
+| `indexer-review` | daily indexer schedule | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's knowledge base: the code map, then the session that mines and retires entries |
+| `indexer-map` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | a forced rebuild of the code map, without a session |
+| `indexer-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand knowledge pass without a map rebuild; optional, so it never blocks the pipeline |
 | `janitor-review` | daily janitor schedule | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's refactoring backlog, one direct MR and/or one planned spec |
 | `janitor-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand quality pass; optional, so it never blocks the pipeline |
 | `agency-layer-npm` | MR or `main` push that touches `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a stale `npmDepsHash` |
@@ -29,9 +32,9 @@ All three scheduled jobs run only when `$CI_PIPELINE_SOURCE == "schedule" && $KI
 `stalled-merges` and `steward-review` carry `needs: []`, so a job that reads GitLab does not queue
 behind deploy or the live integration run; `cleanup-projects` still waits for the earlier stages.
 
-The `KIT_RUN_MAINTENANCE` half is not bookkeeping. Every enrolled project has its own guardian and
-janitor crons; without the gate, a project's scheduled pipeline would run this report against that
-project with the agency grouped token, and file its findings in the wrong place. The gate
+The `KIT_RUN_MAINTENANCE` half is not bookkeeping. Every enrolled project has its own guardian,
+janitor, and indexer crons; without the gate, a project's scheduled pipeline would run this report
+against that project with the agency grouped token, and file its findings in the wrong place. The gate
 distinguishes the agency's own maintenance schedule from every other scheduled pipeline.
 
 The janitor cron is gated separately by `KIT_RUN_JANITOR=1`, which `kit:ensure-janitor-schedule`
@@ -43,6 +46,22 @@ the fallback for the case where a refactor or a janitor plan is already open. Th
 false` blocks every later stage; the daily job is the one that must be red. Neither writes a
 `status::*` label outside a `kit::refactor` MR, and neither merges a non-refactor MR.
 
+The indexer cron is gated the same way by `KIT_RUN_INDEXER=1`, which `kit:ensure-indexer-schedule`
+sets on the 05:00 UTC schedule. `kit:indexer-review` runs the deterministic map job and then the
+knowledge session in that one job, because a map that failed must not be followed by a session
+reading yesterday's; it is `allow_failure: false`. `kit:indexer-map` (`KIT_INDEXER_FORCE=1`, so it
+does not stop at an unchanged default branch) and `kit:indexer-survey` are the manual halves on the
+default branch, both optional. The indexer has no MR lane and writes no `status::*` label: its output
+is the page in the memory wiki. `kit:ensure-identities` in the agency repository mints the
+`kit-indexer` user and the group-wide `KIT_TOKEN_INDEXER` variable that the two jobs writing the
+wiki export in `script:` (`kit:indexer-review` and `kit:indexer-map`). `kit:indexer-survey`
+dispatches without an export and works because the PAT is forwarded on session create, so a survey
+missing the line is not misconfigured. When the `kit-indexer` identity exists but the variable does
+not, that script refuses to mint a PAT unless it is given `--rotate`, which is where a project that
+has already run the identity step stands. Per project, one manual `kit:ensure-indexer-schedule` run
+on the default branch creates the cron row. Until the token exists, the daily job fails with that
+name instead of writing the wiki as the bot.
+
 ## Which schedule belongs to which lane
 
 A pipeline schedule is a GitLab row, not a line in the YAML: it outlives the bootstrap that created
@@ -52,7 +71,10 @@ production rollout on an unchanged commit, one minute before the pipeline that d
 The survey job cannot run on a schedule at all, so no variable would ever have made that row useful.
 
 Ownership is therefore the `kit:` job name in the description, read against the catalog in
-`scripts/daily-lanes.ts`. Each `kit:ensure-*-schedule` job reconciles its lane:
+`scripts/daily-lanes.ts`. The catalog holds four lanes: the indexer (05:00, `kit:indexer-review`),
+the guardian (06:00, `kit:guardian-review`), the janitor (07:00, `kit:janitor-review` and the
+manual `kit:janitor-survey`), and the webhook refresh (05:00, `kit:refresh-webhooks`). Each
+`kit:ensure-*-schedule` job reconciles its lane:
 
 - its own description: kept, created if absent, gate variable re-asserted;
 - a different description naming one of its jobs: deleted, with one line naming the id, the
@@ -63,7 +85,7 @@ Ownership is therefore the `kit:` job name in the description, read against the 
 - a description naming no `kit:` job (the maintenance row reads `Daily maintenance (cleanup +
   steward)`): untouched.
 
-All three are manual jobs on a default-branch pipeline. Play one with `KIT_SCHEDULE_DRY_RUN=1` to get
+The four are manual jobs on a default-branch pipeline. Play one with `KIT_SCHEDULE_DRY_RUN=1` to get
 the preview: it reads the project, prints the same lines the real pass would write, and changes
 nothing. From a checkout the same thing is a flag:
 
@@ -71,6 +93,9 @@ nothing. From a checkout the same thing is a flag:
 GITLAB_TOKEN=… CI_PROJECT_ID=102 node --experimental-strip-types \
   scripts/ensure-janitor-schedule.ts --dry-run
 ```
+
+The indexer's lane is `scripts/ensure-indexer-schedule.ts`; every lane's script takes the same
+`--dry-run` flag.
 
 Neither the job nor the script takes an argument in CI, so the variable is the only way to see the
 deletion before it happens. The job is `allow_failure: true`, so a reconcile that fails — on an
@@ -80,18 +105,18 @@ scheduled job fails a test instead of quietly dropping out of its lane.
 
 ## A handoff that outlasts a rollout
 
-`kit:janitor-review`, `kit:guardian-review` and `steward-review` dispatch a Rig session. A dispatch
-makes six calls and waits five times, 3:20–6:40 in total: the waits are bounded by 10, 30, 60, 120 and
-180 seconds, each jittered inside its upper half so the three lanes do not retry in lockstep against
-the same runtime. Three 503s inside forty seconds was the old budget, and it lost the night's review
-to a fourteen-minute outage.
+`kit:janitor-review`, `kit:guardian-review`, `kit:indexer-review`, and `steward-review`
+dispatch a Rig session. A dispatch makes six calls and waits five times, 3:20–6:40 in total: the waits
+are bounded by 10, 30, 60, 120 and 180 seconds, each jittered inside its upper half so the four lanes
+do not retry in lockstep against the same runtime. Three 503s inside forty seconds was the old budget,
+and it lost the night's review to a fourteen-minute outage.
 
-A refusal (`401`, `403`, `404`) and a configuration error such as a missing `KIT_TOKEN_JANITOR` exit
-`1` and are never retried: a credential problem has to reach a person on its first answer. A handoff
-that still cannot reach the runtime exits `75` (`EX_TEMPFAIL`), and each of those three jobs retries
-exit `75` twice — no `when` list, because GitLab takes one or the other. Each retried attempt starts
-with the same read of the same session name, so it finds the earlier attempt's session rather than
-creating a second one.
+A refusal (`401`, `403`, `404`) and a configuration error such as a missing
+`KIT_TOKEN_JANITOR` or `KIT_TOKEN_INDEXER` exit `1` and are never retried: a credential problem has
+to reach a person on its first answer. A handoff that still cannot reach the runtime exits `75`
+(`EX_TEMPFAIL`), and each of those four jobs retries exit `75` twice — no `when` list, because
+GitLab takes one or the other. Each retried attempt starts with the same read of the same session
+name, so it finds the earlier attempt's session rather than creating a second one.
 
 Budget the page guard against that: `steward-page` starts with the pipeline and waits 1800 s, and a
 `steward-review` that spends the whole budget on attempt 1 and gets a session on attempt 3 can start
@@ -428,9 +453,9 @@ dev environment.
 per role, that the image carries both executables, the layer's Nix config, and the four registries an
 install dials (`registry.npmjs.org`, `index.crates.io`, `proxy.golang.org`, `pypi.org`). It also
 asserts the compose list in both directions: those three roles have the layer, and the planner,
-scaffolder, reviewer, documenter, steward and guardian do not. The Nix config half matters as much as
-the binaries. The session runs as root with no `nixbld` group, so an inherited `build-users-group`
-default breaks every `devenv` build.
+scaffolder, reviewer, documenter, steward, guardian and indexer do not. The Nix config half matters
+as much as the binaries. The session runs as root with no `nixbld` group, so an inherited
+`build-users-group` default breaks every `devenv` build.
 
 The assertions are bare `test`, `grep -q` and `jq -e` calls under `set -e`, so a red trace says
 `error: builder failed` and names no role. Run the check to see which one:
