@@ -5,18 +5,20 @@ kind: task
 source_mr_iid: 271
 mr_iid: 271
 ---
-# A publish run either writes this commit's tags or ends in one line naming the ref the CLI refused
+# A publish run either writes this commit's tags or says in one line which ref the CLI refused
 
-**Outcome:** every image ref a publish builds uses the grammar the current `rig` CLI accepts, the
-trace opens with the CLI version beside the ref shape and the sha, and a run whose calls the CLI
-refuses for their shape ends in one line — shape, CLI version, refused count — instead of
-twenty-two per-role failures. After the first default-branch publish on the merged code,
-`agency-<role>:latest` names the merged commit, so a session created afterwards runs the code that
-merged.
+**Outcome:** every ref the publisher builds names its tag after `:`, for the eleven roles and for a
+layer published alone. The trace's first line names the CLI version the run speaks beside the ref
+shape, the sha, the mode and the run's start. A run whose refs the CLI refuses on shape abandons the
+remaining calls and closes with one line naming the shape, the CLI version and the counts, instead of
+twenty-two identical failures that each take their own budget. The freshness read-back keeps reading
+the registry's `@` card address, and nothing about it changes. After the first default-branch publish
+on the merged code every `agency-<role>:latest` carries that run's timestamp, so a session created
+afterwards boots the code that merged.
 
 This file is the whole brief. It supersedes the spec MR this branch started as
-(`!271`, `.slopkit/specs/steward-a-publish-ref-the-cli-refuses/`, retained here with `RESEARCH.md`);
-no other plan or spec item is behind it.
+(`.slopkit/specs/steward-a-publish-ref-the-cli-refuses/`, retained here with `RESEARCH.md`); no other
+plan or spec item is behind it.
 
 ## Problem and evidence
 
@@ -56,8 +58,8 @@ The cost is not a red job. The relay creates every session on `repo.slopkit.dev/
 so since 2026-11-29 all eleven roles have booted agent code from before the merge of `!270`. The
 fleet's own review runs against the checkout and stays current; the sessions do not.
 
-The failure is also unreadable as a class: twenty-two identical per-role lines bury the one fact
-that matters, and nothing in the job says which CLI version refused the ref.
+The failure is also unreadable as a class: twenty-two identical per-role lines bury the one fact that
+matters, and nothing in the job says which CLI version refused the ref.
 
 One thing the old shape does still buy: the freshness read-back fetches tag cards as
 `https://<host>/agents/agency-<role>@<tag>`, and that address is the only card form this registry
@@ -70,28 +72,34 @@ HEAD https://repo.slopkit.dev/layers/chromium/tags/latest                    →
 HEAD https://repo.slopkit.dev/layers/chromium@latest                         → 200, last-modified Thu, 26 Nov 2026 07:55:39 GMT
 ```
 
-So `@` is the CLI's old grammar and the registry's current card address at the same time. The
-publish ref and the read-back address are two different forms on purpose, and the task has to keep
-them apart rather than delete the character everywhere.
+So `@` is the CLI's old grammar and the registry's current card address at the same time. The publish
+ref and the read-back address are two different forms on purpose, and the task has to keep them
+apart rather than delete the character everywhere.
 
 ## In scope
 
 - Every ref the publish builds names its tag after `:`, for the agent kind and the layer kind alike;
   one builder serves both, and no ref it emits contains `@`.
-- That builder can print the refs a run would write, with no CLI download, no credential and no
-  registry read — so the shape is reviewable and testable offline.
-- The first trace line names the CLI version the run speaks, beside the ref, the sha, the mode and
-  the run's start, taken from the CLI's own version answer.
-- A failed call whose output carries the CLI's invalid-image refusal for the ref just tried is a
-  shape refusal. When the run's failures are all shape refusals, the loop stops instead of spending
-  a minute per remaining call, and the job ends with exactly one line naming the shape, the CLI
-  version, the number of refused calls, and how many it did not attempt.
-- Failures of any other kind keep today's behaviour: every role is still attempted, and each is
-  named once at the end.
-- The closing verdict is one pure decision over the per-call outcomes the loop already holds, in the
-  repo's `scripts/*.ts` style: exported, tested over recorded outcomes, no registry and no CLI.
+- A print mode on the publisher that prints the refs a run would write, one per line, and exits
+  before the CLI download, before any credential or registry read, and before Node. It answers with
+  an empty environment.
+- The first trace line names the CLI version the run speaks, beside the ref, the sha, the mode, the
+  run's start, and the ref shape the run will write. The version comes from the CLI's own answer.
+- The first call whose output carries the CLI's invalid-image refusal for the ref just tried is a
+  shape refusal. It ends the attempts: the loop does not spend a minute per remaining call, the run
+  prints one line naming the shape, the CLI version and the number of refused calls, the summary
+  reports what was attempted and what was skipped, and the job exits non-zero in seconds.
+- Failures of any other kind keep today's behaviour: every target is still attempted, each is named
+  once at the end, and the summary counts them.
+- The decision that an outcome is a shape refusal, and that a run should stop, is one pure function
+  over the per-call records the loop already holds, in the repo's `scripts/*.ts` style: exported,
+  tested over recorded outcomes, with no registry and no CLI. A merge request that changes the
+  publisher runs that test, so a ref shape this CLI refuses reds the MR that introduces it rather
+  than the default branch three days later.
 - The read-back keeps reading tag cards on the form this registry answers, with that address built
   in one place and pinned by a test.
+- The maintenance doc that already quotes the publisher's first line gains one sentence naming the
+  print mode as the offline way to see what a run would write.
 
 ## Out of scope
 
@@ -104,6 +112,8 @@ them apart rather than delete the character everywhere.
   range gate that also red `test-node` that day.
 - Switching the publisher to the CLI's `--all --tag` bulk mode. The per-name loop exists because
   `--all` skipped a role and said so only on stdout; a rework of the loop is its own task.
+- A new CI job for the offline check. The merge-request test job already runs on a publisher change,
+  and the dry-run publish job already speaks the real CLI.
 - Publishing on a schedule or on a merge request to discover a moved contract earlier.
 
 ## Risks and unknowns
@@ -114,74 +124,101 @@ them apart rather than delete the character everywhere.
   If a later CLI rewords the line, the run falls back to today's twenty-two lines and stays red —
   degraded, not silent. The check that reveals it: the recorded-outcome test, plus the first real
   refusal after a CLI bump showing per-role lines again. The shape test is the primary defence.
-- **Stopping early makes the read-back read `stale` for targets never attempted.** That is true (they
-  are stale) and wanted, but it must not read as a second defect: the one-line verdict comes first
-  and the summary reports `attempted=` and `skipped=`. Check: the all-refused recorded outcome set,
-  and the stub-CLI run.
-- **The closing verdict needs Node, and the script currently resolves it only after publishing.**
-  Keeping the ref builder in the script (not in Node) leaves that ordering as it is; if the verdict
-  moves the Node resolution earlier, a missing flake-locked Node would fail after the tags were
-  already written. Check: a run with `nix` unavailable still refuses before any publish.
-- **`--print-refs` must not sit behind `RIG_CLI_URL:?` or the S3 variables.** Otherwise the offline
-  seam silently requires what it exists to avoid. Check: the test invokes it with an empty
-  environment.
+- **Stopping early changes what the read-back sees.** Settled: the read-back is skipped only when the
+  run stopped on a shape refusal and no call succeeded, because nothing was written and twenty-two
+  `verdict=stale` lines would contradict the one line the run exists to print. Any run that wrote at
+  least one tag still reads back. The check that would expose a wrong call here: the all-refused stub
+  trace (no `read …verdict=` lines) and a mixed run (read-back lines present).
+- **The stop decision needs code the script only resolves after publishing.** Node 26 comes from a
+  flake-locked nixpkgs that the read-back resolves near the end. If the classifier becomes a hard
+  dependency before the tags are written, a host without `nix` fails a run that used to publish.
+  Fallback and check: when the classifier cannot run, the loop attempts every target and reports each
+  failure as today, and the run is red for the publish failure alone.
+- **The version read must never be fatal.** An older CLI, or one whose `--version` exits non-zero,
+  must not red a run that published fine. Check: a stub that answers `help` and `publish` but exits 1
+  on `--version` still publishes every tag and prints `version=unknown`.
+- **A blanket separator replacement is the tempting wrong edit.** The read-back's card addresses are
+  pinned by the existing freshness suite (`…/agency-developer@latest`, `…/layers/chromium@latest`);
+  if those move, a tag this run just wrote reads `absent` and the default branch reds for a second,
+  unrelated reason. Check: that suite stays green with its expectations unchanged.
+- **The stub has to be the CLI the script actually downloads.** The publisher fetches its binary from
+  `RIG_CLI_URL` and runs `./rig`; a stub on `PATH` is never executed and proves nothing. The offline
+  trace runs the whole script with `RIG_CLI_URL` pointing at the stub.
+- **The print mode sits in a job that holds AWS credentials.** It must exit before the credential
+  check and the `.env` write, and print refs and nothing else. Check: a print run with an empty
+  environment, whose output holds no key names and no values.
 
 ## Dependencies
 
-None. No other MR has to land first, and nothing here waits on `!236`.
+None. Nothing has to land first, and nothing here waits on `!236`.
 
 ## Approach
 
-The publish script already knows everything the verdict needs — each call's ref, status and kept
-output — so the classification belongs at the end of that loop, not in a new publisher. The decision
-of what the run's failures mean is a pure function over those records, exported and tested beside the
-freshness reader, which takes the same shape: a supplied answer decides, a live registry does not.
+The publish script already knows everything the stop decision needs — each call's ref, status and
+kept output — so the classification belongs at the end of that loop, not in a new publisher: one
+exported function over those records decides whether an outcome is a shape refusal and whether the
+run should continue, exactly as the freshness reader takes a supplied answer instead of a live
+registry. The script asks it between calls and stays the only place that runs a CLI.
 
-The shape itself is cheapest to hold where it is built: one builder in the script, used by both
-kinds, with a print mode that exits before the download. Rejected: moving ref building into Node so
-one TS module owns both forms — it buys a shared module at the price of a Node dependency before any
-publish, and the two forms (CLI ref, registry card address) are different grammars that cannot share
-one string anyway.
+The ref shape is cheapest to hold where it is built: one builder in the script, used by both kinds,
+with the print mode exiting before anything the run needs. Rejected: moving ref building into Node so
+one TypeScript module owns both forms — it buys a shared module at the price of a Node dependency
+before any publish, and the two forms (CLI ref, registry card address) are different grammars that
+cannot share one string anyway.
 
-The CLI version comes from the CLI itself, read once after the download and printed in the header, so
-the release a refusal belongs to is in the same line as the failure rather than something a reader has
-to infer from the pipeline date.
+The version comes from the CLI itself, read once after the download and printed in the header, so the
+release a refusal belongs to is in the same line as the failure rather than something a reader has to
+infer from the pipeline date. That read is best-effort: the run's job is to publish tags, and the
+version is a label on the trace, never a gate.
 
 ## Acceptance criteria
 
-- A default-branch publish on the merged code writes both tags for all eleven roles: the summary reads
-  `roles=11 failed_calls=0 … freshness=ok` and the read-back satisfies `22/22`, with every `latest`
-  `last-modified` inside that run.
+- A default-branch publish of the merged code writes both tags for all eleven roles: the summary reads
+  `roles=11 failed_calls=0 … freshness=ok`, the read-back satisfies `22/22`, every `latest`
+  `last-modified` is inside that run, and the same holds for a `--layer chromium` run that publishes
+  that layer.
 - The publish trace opens with one line naming the ref, the sha, the mode, the run's start, the CLI
-  version, and the ref shape the run will write — for both the agent and the layer run.
-- A run whose calls the CLI refuses for their shape ends in one line carrying the shape, the CLI
-  version and the number of refused calls; none of those calls gets its own failure line; the job
-  exits non-zero; the run reaches that line in seconds, not minutes.
-- A run where one role fails for a reason other than the shape still attempts every role and names
-  each failure once, as today, and its summary still counts the failures.
-- The refs a run would write, printed without the CLI or credentials, carry `:` between name and tag
-  and never `@` — pinned for one role and one layer, so a later edit to the builder cannot walk back
-  into the old separator.
-- The freshness read-back still decides each tag on the card address this registry answers, and a tag
-  the publish just wrote is not judged `red` by it.
+  version, and the ref shape the run will write, in both the agent and the layer run.
+- A run whose refs the CLI refuses on shape stops after the first such call, prints exactly one line
+  naming the shape, the CLI version and the number of refused calls, prints no per-target failure
+  line, reports the attempted and skipped counts in the summary, and ends non-zero within seconds.
+  The read-back is not run for that case.
+- A run where a call fails for a reason other than the shape still attempts every target, names each
+  failure once, and counts the failures in the summary.
+- A run whose CLI cannot report a version still publishes every tag and reports the version as
+  unknown; the version read alone never makes a run red.
+- When the classifier cannot run at all, the run behaves as it does today — every target attempted,
+  each failure named once — and does not fail earlier than it used to.
+- The refs a run would write are printable with no CLI, no credential, no registry read and no Node,
+  one per line; each carries `:` between name and tag and none contains `@`, pinned for one agent and
+  for the chromium layer so a later edit to the builder cannot walk back into the old separator.
+- A merge request that reintroduces an `@` publish ref is red before merge, without a registry call.
+- The freshness read-back still decides each tag on the card address this registry answers, a tag the
+  publish just wrote is not judged stale by it, and its existing expectations are unchanged.
 
 ## Proof
 
-- A stub `rig` on `PATH` that refuses `@` refs with the CLI's own message, run with an empty
-  environment: paste the whole trace — header line, one verdict line, summary — so the shape, the one
-  line, the seconds and the silence per role are all visible in evidence. This is the test that would
-  have caught tonight before the merge, run by hand once and by the test suite after.
-- The first default-branch `publish-agents` job on the merged code: its header line, `freshness=ok`,
-  and `curl -sI https://repo.slopkit.dev/agents/agency-developer@latest` and `…-tester@latest` showing
-  `last-modified` inside that run.
-- The unit suite: the printed refs (pinned developer ref, pinned chromium layer ref, no `@` in any
-  line) and the verdict over recorded outcomes (all refused, mixed, none failed).
-- A dry-run MR job still builds `agency-developer` and stays green: the ref change does not disturb
-  the build path.
+- The merge request's own `test-node` output: the new cases named in the passing run — the printed
+  agent ref, the printed chromium layer ref, no `@` in either, and the verdict over an all-refused, a
+  mixed and a clean set of recorded outcomes — plus the freshness suite green with its pinned card
+  addresses untouched.
+- A stub `rig` served the way the job gets its CLI (`RIG_CLI_URL` pointing at the stub), run through
+  the whole script with an empty AWS and registry environment: paste the entire trace — header line,
+  one verdict line, summary — so the shape, the single line, the seconds and the silence per target
+  are visible in one screenshot. This is the check that would have caught tonight before the merge.
+- The same stub answering `help` and `publish` but failing on `--version`: the trace shows the tag
+  calls attempted and `version=unknown`, and the run is green when the stub's publishes succeed.
+- A print run with an empty environment: one ref per line, no `@`, no credential names.
+- The merge request's `kit-publish-dry-run` job, which downloads the real `rig/latest`: its first
+  line carries `version: 0.5.1` and the shape, and the developer build stays green — the header works
+  against the real CLI, not only the stub.
+- The first default-branch `publish-agents` job on the merged code: its header line,
+  `freshness=ok`, and `curl -sI https://repo.slopkit.dev/agents/agency-developer@latest` and
+  `…-tester@latest` showing `last-modified` inside that run.
 
 ## Open decisions
 
-- Whether `--print-refs` is documented in `docs/maintenance-checks.md` as an operator knob or left as a
-  test seam that only the suite calls. Either is cheap; the reviewer's call when the diff is visible.
-- Whether the one-line verdict also prints the ADR's URL. The line already carries the shape and the
-  version; the link is for the next reader, and it can go in the comment above the decision instead.
+None. Settled while planning: the print mode gets one sentence in the maintenance doc, because the
+next person debugging a refusal reads that section; and the ADR link goes in the comment above the
+decision rather than in the verdict line, which carries the shape, the version and the counts, while
+the link is for whoever reads the code.
