@@ -1,3 +1,6 @@
+---
+mr_iid: 271
+---
 # Every agent image is four days old because the publish refs use a separator the CLI stopped accepting
 
 Steward review, 2026-12-03 (pipeline `19072`, scheduled 02:03:07Z, sha `46e60336`).
