@@ -24,9 +24,9 @@ On the default branch the gate runs on every non-schedule push, whatever the pus
 branch pipeline `changes:` compares the push with the previous commit on the branch, so a
 markdown-only merge tested nothing: pipeline `17412` went green five minutes after `17411` had caught
 `main` failing to typecheck, and the green one is the pipeline a reader sees. Only this check runs
-unconditionally: `flake-checks`, `test-integration-main` and `publish-agents` keep their path gates,
-because they are expensive and a break in a type lives in this one. The jobs that do run on every
-non-schedule `main` push beside it are not checks — `deploy`, `pipeline-scope` and
+unconditionally: `flake-checks`, `test-integration-main`, `publish-agents` and `publish-chromium` keep
+their path gates, because they are expensive and a break in a type lives in this one. The jobs that
+do run on every non-schedule `main` push beside it are not checks — `deploy`, `pipeline-scope` and
 `kit:assert-secrets`. `deploy` needs this job, so a docs-only push to `main` waits roughly 40 to 150
 seconds for the gate, and a typecheck failure on `main` blocks that pipeline's deploy instead of
 shipping.
@@ -68,28 +68,40 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | --- | --- | --- |
 | Caught-value text | `src/errors.ts` — `errorMessage` | Review |
 | GitLab endpoint and token rules | `src/gitlab/env.ts` — `gitlabApiUrl`, `gitlabToken` | Review |
-| GitLab REST call shape | `src/gitlab/http.ts` | Review |
-| GitLab listing pagination | `src/gitlab/client.ts` — `pages()` | Review |
+| GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRequest`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts` |
+| GitLab listing pagination | `src/gitlab/http.ts` — `gitlabPages` | `scripts/request-shape.test.ts` |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
 | What counts as a `kit-*` identity | `src/agents/identities.ts` — `isKitAgentUsername` | Review |
-| Note and label-event time order | `src/agent-ci/preflight.ts` — `byCreatedAt` | Review |
-| Session name shape | `src/runtime/session.ts` — `agencySessionName`, `agencySessionPrefix`, `parseAgencySessionName` | Review |
+| Reading one merge request's context (label events with their actor, snapshot, notes with diff locations, recent commits) | `src/gitlab/mr-context.ts` — `readMrContext` | Review |
+| Mapping a merge request's context rows, including the actor on a label event | `src/gitlab/mr-context-rows.ts` — `mapLabelEvents`, `mapDiscussionNotes`, `mapMrSnapshot`, `mapCommits` | Review |
+| Note and label-event time order | `src/gitlab/mr-context-rows.ts` — `byCreatedAt` | Review |
+| Session name derivation and shape | `src/runtime/session.ts` — `agencySessionNameFor`, `agencyStewardSessionDay`, `mentionConversationKey`, `agencySessionName`, `agencySessionPrefix`, `parseAgencySessionName` | Review |
 | A session's live, working, and resumable status | `src/runtime/session.ts` — `isLiveStatus`, `isWorkingStatus`, `isResumableStatus` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
-| Daily role create-time env | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
-| The four MR prompt lines | `relay/dispatch.ts` — `mrHeadLines` | Review |
-| A conversation session's mention-wake create-or-prompt flow | `relay/dispatch.ts` — `dispatchConversationSession` | Review |
+| Create-time session env, relay trigger and daily lanes | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
+| The four MR prompt lines | `relay/prompts.ts` — `mrHeadLines` | Review |
+| A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
+| The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 | A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |
 | Overlay pane rules | `gitlab-overlay/overlay/app/views/kit/kit-logic.js` — `window.__kitLogic` | `src/overlay/shipped-rules.test.ts` |
+
+The merge request's context is the one read a wake makes four times, and it has three homes on
+purpose. `src/gitlab/mr-context.ts` builds the paths and the four reads; `src/gitlab/http.ts` owns
+the header, the request budget and the page walk, so the reader passes a page size and a bound and
+never builds a request; `src/gitlab/mr-context-rows.ts` owns the row shapes and the one mapping from
+GitLab's payload, which the client projects down to `LabelEvent` for the tools. The wake's patience
+— sixty attempts inside ten minutes — is written once, in `src/agent-ci/wake-context.ts`, beside the
+read that spends it; `src/agent-ci/preflight.ts` decides and imports the shapes, never the reader.
 
 Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
 from a person, so a second copy of the `kit-` username test lets an agent answer its own note.
 `byCreatedAt` takes the sort direction as an argument beside the comparator, because "the latest
 note" and "a replay" differ only in that argument. `agencySessionName` and `agencySessionPrefix`
 write the name that `parseAgencySessionName` and the console read back, so the shape keeps one
-writer and one reader per direction.
+writer and one reader per direction, and `agencySessionNameFor` is the one branch that picks which
+shape a dispatch asks for.
 
 The overlay row is the one here that a check owns rather than a reviewer. Its rules ship as a
 classic script, so `src/overlay/shipped-rules.test.ts` evaluates the file GitLab inlines in a
@@ -111,18 +123,36 @@ A new `src/` module starts from the shared one: read `src/errors.ts` before writ
 `CI_API_V4_URL || https://${GITLAB_HOST}/api/v4` fallback, `src/gitlab/labels.ts` before a
 `"kit::"` or `"status::"` literal or a prefix test of your own, `src/tools/metadata.ts` before a
 copy of a tool description, `src/runtime/daily-session.ts` before a fourth `src/cli/*-daily.ts`
-writes its own find → prune → prompt-or-replace, and `src/gitlab/client.ts` before a listing grows
-a second `x-next-page` walk: the private `pages()` builds the page URL, reads it, allows a status
-that means "nothing here", parses the batch, and stops on an absent or unusable cursor. A caller
-differs only in its URL query, its error text, its mapping, and its `allowStatus`; `listTree` passes
-`[404]` because a branch with no `.slopkit/` yet is an ordinary empty answer, and `listTree`'s tests
-pin that alongside two joined pages and a surfaced 500. Tool text in two frameworks is the common
-case: the Flue wrappers and the OpenCode adapters build their own schemas but import the same
-strings, and the OpenCode side reaches them through the `@slopkit/agency/tools/metadata.ts` export.
+writes its own find → prune → prompt-or-replace, and `src/gitlab/http.ts` before a listing grows a
+second `x-next-page` walk: `gitlabPages` appends the page parameter, reads the batch, allows a
+status that means "nothing here", and stops on an empty or absent cursor, on a batch shorter
+than the page the host served (`x-per-page` when it sends one), or on the page cap the caller
+named. A caller differs only in its path, its page-query convention, its error text, its
+`allowStatus` and that cap — one page for a batch read, none for a listing that means "every" —
+and a bounded batch is the same walk stopped rather than a walk of its own; the client's
+`listTree` passes `[404]` because a branch with no `.slopkit/` yet is an ordinary empty answer, and
+`listTree`'s tests pin that alongside two joined pages and a surfaced 500. Tool text in two
+frameworks is the common case: the Flue wrappers and the OpenCode adapters build their own schemas
+but import the same strings, and the OpenCode side reaches them through the
+`@slopkit/agency/tools/metadata.ts` export.
 
 Not everything reaches these files. A `scripts/` CI helper does not build its own endpoint: the
 access, identity, label, hook, schedule, cleanup, and report scripts ask `gitlabApiUrl` in pipeline
 mode. The relay imports `src/gitlab/env.ts` but then appends `/api/v4` to the base URL itself.
+
+A CI helper that lists or writes GitLab asks `src/gitlab/http.ts` for the rest, and writes none of
+it: `gitlabFetch` returns the raw `Response` to a call that classifies by status, reads a response
+header, or sends a body that is not JSON, `gitlabRequest` returns the parsed body or throws
+`GitLabRequestError` with the call's prefix and the status, and `gitlabPages` walks a listing. Every
+level builds the auth header from `gitlabHeaders`, applies the named `GITLAB_REQUEST_TIMEOUT_MS`
+unless the caller names its own, and reads an already-resolved credential: `gitlabToken` stays the
+one rule, and the two admin overrides (`KIT_ADMIN_TOKEN`, `GITLAB_CLEANUP_TOKEN`) are resolved by
+the helper that owns them. A review should no longer accept a helper that spells `PRIVATE-TOKEN`, a
+`GITLAB_TOKEN ||` chain, `AbortSignal.timeout`, or its own `page=` walk reading `x-next-page`; a new
+one that does fails `scripts/request-shape.test.ts`, which reads every helper's source and exempts
+only the registry probe in `assert-publish-freshness.ts`, whose 15-second budget is not a GitLab
+request. `scripts/wait-relay-ready.sh` is shell and cannot import TypeScript, so its `curl` config
+keeps its own header.
 
 `src/gitlab/env.ts` holds two rules, and the endpoint rule has two named modes. In `pipeline` mode
 `CI_API_V4_URL` wins and `GITLAB_HOST` is the fallback, because that is the instance which
@@ -141,18 +171,16 @@ target's access level. A sweep keeps only what it selects and what it does to th
 second copy of the walk means a fix made to one nightly job and not the other. The two copies have
 already drifted once, which is why `scripts/cleanup-access.ts` exists.
 
-The steward, the operator and the indexer are the relay's three conversation-scoped roles
-(`CONVERSATION_ROLES` in `src/relay/wake-delivery.ts`), and none can use the
-trigger route: a create carries create-time env, and there is no MR session to clone for.
+The steward, the operator and the indexer are the relay's conversation-scoped roles, and none can
+use the trigger route: a create carries create-time env, and there is no MR session to clone for.
 `dispatchConversationSession` writes the mention wake's flow once — look the session up, create it
 when missing and schedule the stuck-create recovery, otherwise wake a parked session on its home
 first and prompt it, and delete plus recreate only when a prompt fails on a dead session. Each role
-supplies a `ConversationRoleSpec` — `STEWARD_CONVERSATION`, `OPERATOR_CONVERSATION` and
-`INDEXER_CONVERSATION` in `relay/dispatch.ts`: its create function, its mention prompt, and the log
-suffix that names it. The branches differed only in those three things, so a change to the order or
-the failure handling would otherwise be written once per role and drift. Its test holds the recovery
-task and starts it after the first assertion, so the proof that a create does not wait on the
-recovery no longer rests on microtask ordering.
+supplies a `ConversationRoleSpec` bound to its own session: its create function, its mention prompt,
+and the log suffix that names it. Those are the only places the roles' flows differ, so a change to
+the order or the failure handling would otherwise be written three times and drift. Its test holds
+the recovery task and starts it after the first assertion, so the proof that a create does not wait
+on the recovery no longer rests on microtask ordering.
 
 The start route — the dashboard's Start button and the `operator-start` CLI — keeps a second copy of
 that ladder in `dispatchOperatorStart` (`src/cli/operator-start.ts`), which `startOperatorSession` in

@@ -497,3 +497,38 @@ describe("renderLine", () => {
     ).toBe("default-branch: sha=fcb952f4 head=none | last-red=9 test-node (1 error) 1m ago");
   });
 });
+
+describe("the credential the report carries", () => {
+  it("resolves it per run through the shared rule, so two runs can differ", async () => {
+    const seen: string[] = [];
+    const stub = stubFetch({ headPipelines: HEAD });
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seen.push(headers["PRIVATE-TOKEN"] ?? "");
+      return await stub.fetchImpl(input, init);
+    }) as typeof fetch;
+    const runWith = (token: Record<string, string>) =>
+      main({
+        env: { GITLAB_PROJECT_ID: "102", CI_DEFAULT_BRANCH: "main", ...token },
+        fetchImpl,
+        now: new Date("2026-11-13T02:03:00Z"),
+        log: () => {},
+        logError: () => {},
+      });
+
+    // `GITLAB_TOKEN` first, then the group fallback: one rule, two answers.
+    await runWith({ GITLAB_TOKEN: "first-token" });
+    await runWith({ GITLAB_GROUP_ACCESS_TOKEN: "second-token" });
+
+    // Three reads per run (branch, pipelines, reds), each carrying the
+    // credential its own run resolved.
+    expect(seen).toEqual([
+      "first-token",
+      "first-token",
+      "first-token",
+      "second-token",
+      "second-token",
+      "second-token",
+    ]);
+  });
+});

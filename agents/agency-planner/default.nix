@@ -7,5 +7,5 @@
       description = "Agency planner: deepen draft epic and task plans.";
     })
   ];
-  agent.compose = [ layers.writing layers.osmani-security ];
+  agent.compose = [ layers.writing layers.osmani-security layers.quickpage ];
 }

@@ -1,15 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   decidePreflight,
-  diffNoteLocation,
-  gatherPreflightFromGitLab,
   humanLabelChangeAfter,
   isBotUser,
   kitRoleUsername,
   lastSuccessfulAgentNote,
-  type LabelEventWithUser,
-  type MrNote,
 } from "./preflight.ts";
+import type {
+  LabelEventWithUser,
+  MrNote,
+} from "../gitlab/mr-context-rows.ts";
 import { START_NOTE_MARKER } from "../gitlab/start-note.ts";
 
 describe("isBotUser / kitRoleUsername", () => {
@@ -59,34 +59,6 @@ describe("lastSuccessfulAgentNote", () => {
     expect(lastSuccessfulAgentNote(notes, "scaffolder")?.id).toBe(2);
     expect(lastSuccessfulAgentNote(notes, "planner")?.id).toBe(3);
     expect(lastSuccessfulAgentNote(notes, "developer")).toBeNull();
-  });
-});
-
-describe("diffNoteLocation", () => {
-  it("formats path:line from new_path/new_line", () => {
-    expect(diffNoteLocation({
-      new_path: "src/foo.ts",
-      old_path: "src/foo.ts",
-      new_line: 42,
-      old_line: 40,
-    })).toBe("src/foo.ts:42");
-  });
-
-  it("formats a line range when start and end differ", () => {
-    expect(diffNoteLocation({
-      new_path: "src/foo.ts",
-      line_range: {
-        start: { new_line: 10 },
-        end: { new_line: 15 },
-      },
-    })).toBe("src/foo.ts:10-15");
-  });
-
-  it("falls back to old_path:old_line for deletions", () => {
-    expect(diffNoteLocation({
-      old_path: "gone.ts",
-      old_line: 7,
-    })).toBe("gone.ts:7");
   });
 });
 
@@ -503,6 +475,118 @@ describe("decidePreflight", () => {
     }
   });
 
+  /**
+   * The `!239` shape: the documenter posted "merging once the pipeline is
+   * green", no human touched the MR afterwards, and the pipeline then failed.
+   */
+  const docsAfterPromise = {
+    role: "documenter",
+    mr: {
+      title: "docs: relay table",
+      labels: ["kit::docs", "status::approved"],
+      description: "One page and one relay table row.",
+    },
+    notes: [{
+      id: 1,
+      body: "Merging once its pipeline is green.",
+      createdAt: "2026-11-19T06:36:42Z",
+      author: "kit-documenter",
+    }],
+    commits: [],
+    baseMessage: "MR !239 pipeline failed.",
+    labelEvents: [],
+  };
+
+  it("still skips a note wake when the role already posted", () => {
+    const decision = decidePreflight(docsAfterPromise);
+    expect(decision.skip).toBe(true);
+  });
+
+  it("dispatches a pipeline-result wake past the latch, saying why", () => {
+    const decision = decidePreflight({
+      ...docsAfterPromise,
+      pipelineResult: true,
+    });
+    expect(decision.skip).toBe(false);
+    if (decision.skip) return;
+    expect(decision.priorSuccessAt).toBe("2026-11-19T06:36:42Z");
+    expect(decision.message).toContain("note #1");
+    expect(decision.message).toContain("A pipeline result arrived since then");
+    // The human-change claim would be false for this wake.
+    expect(decision.message).not.toContain(
+      "A human changed status/kit labels or commented since then",
+    );
+    // The prompt is still the one preflight builds for this MR.
+    expect(decision.message).toContain("MR !239 pipeline failed.");
+    expect(decision.message).toContain("kit::docs");
+    expect(decision.message).toContain("One page and one relay table row.");
+  });
+
+  it("unlocks the latch for the nightly re-drive without claiming a person woke it", () => {
+    const prior = {
+      id: 71,
+      body: "Implementation done.",
+      createdAt: "2026-01-02T10:00:00Z",
+      author: "kit-developer",
+    };
+    const input = {
+      role: "developer",
+      mr: {
+        title: "A stall the nightly names",
+        labels: ["kit::task", "status::ready"],
+        description: "",
+      },
+      notes: [prior],
+      commits: [],
+      baseMessage: "Nightly re-drive of MR !244 for the developer.",
+      labelEvents: [],
+    };
+
+    expect(decidePreflight(input).skip).toBe(true);
+
+    const decision = decidePreflight({
+      ...input,
+      redrive: { statusLabel: "status::ready", clockAt: "2026-11-21T02:13:32Z" },
+    });
+    expect(decision.skip).toBe(false);
+    if (!decision.skip) {
+      expect(decision.priorSuccessAt).toBe("2026-01-02T10:00:00Z");
+      expect(decision.message).toContain(
+        "The nightly re-drive asked for this run: `status::ready` has been set since 2026-11-21T02:13:32Z",
+      );
+      // Neither false claim: no person commented, and the operator never spoke.
+      expect(decision.message).not.toContain(
+        "A human changed status/kit labels or commented since then",
+      );
+      expect(decision.message).not.toContain("The operator asked for this run");
+    }
+  });
+
+  it("says the label is set when the re-drive could not read the clock", () => {
+    const decision = decidePreflight({
+      role: "developer",
+      mr: {
+        title: "A stall the nightly names",
+        labels: ["kit::task", "status::ready"],
+        description: "",
+      },
+      notes: [{
+        id: 72,
+        body: "Implementation done.",
+        createdAt: "2026-01-02T10:00:00Z",
+        author: "kit-developer",
+      }],
+      commits: [],
+      baseMessage: "Nightly re-drive",
+      labelEvents: [],
+      redrive: { statusLabel: "status::ready", clockAt: null },
+    });
+    expect(decision.skip).toBe(false);
+    if (!decision.skip) {
+      expect(decision.message).toContain("`status::ready` is set");
+    }
+  });
+
   it("says first run when the operator requests a role that never posted", () => {
     const decision = decidePreflight({
       role: "developer",
@@ -545,136 +629,6 @@ describe("decidePreflight", () => {
     expect(decision.message).not.toContain("note-51");
     expect(decision.message).toContain("src/foo.ts:42");
     expect(decision.message).toContain("rename this helper");
-  });
-});
-
-describe("gatherPreflightFromGitLab", () => {
-  it("does not list MR pipelines or job traces", async () => {
-    const paths: string[] = [];
-    const prev = globalThis.fetch;
-    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      paths.push(url);
-      if (url.includes("/resource_label_events")) {
-        return new Response(JSON.stringify([]), { status: 200 });
-      }
-      if (url.includes("/discussions")) {
-        return new Response(JSON.stringify([]), { status: 200 });
-      }
-      if (url.includes("/notes")) {
-        return new Response(JSON.stringify([]), { status: 200 });
-      }
-      if (url.includes("/commits")) {
-        return new Response(JSON.stringify([]), { status: 200 });
-      }
-      if (url.includes("/merge_requests/3")) {
-        return new Response(
-          JSON.stringify({
-            title: "SPEC: demo",
-            labels: ["kit::spec"],
-            description: "",
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response("unexpected", { status: 500 });
-    }) as typeof fetch;
-    try {
-      const decision = await gatherPreflightFromGitLab({
-        env: {
-          apiUrl: "https://gitlab.example/api/v4",
-          token: "tok",
-          projectId: "42",
-          mrIid: 3,
-        },
-        role: "scaffolder",
-        baseMessage: "go",
-      });
-      expect(decision.skip).toBe(false);
-      expect(paths.some((p) => p.includes("/pipelines"))).toBe(false);
-      expect(paths.some((p) => p.includes("/jobs"))).toBe(false);
-      expect(paths.some((p) => p.includes("/trace"))).toBe(false);
-      expect(paths).toHaveLength(4);
-    } finally {
-      globalThis.fetch = prev;
-    }
-  });
-
-  it("loads discussion threads with diff locations into the prompt", async () => {
-    const paths: string[] = [];
-    const prev = globalThis.fetch;
-    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      paths.push(url);
-      if (url.includes("/resource_label_events")) {
-        return new Response(JSON.stringify([]), { status: 200 });
-      }
-      if (url.includes("/discussions")) {
-        return new Response(
-          JSON.stringify([
-            {
-              id: "d1",
-              notes: [
-                {
-                  id: 1128,
-                  type: "DiffNote",
-                  body: "rename this helper",
-                  system: false,
-                  created_at: "2026-03-04T09:17:22.520Z",
-                  author: { username: "alice" },
-                  position: {
-                    old_path: "src/foo.ts",
-                    new_path: "src/foo.ts",
-                    old_line: 42,
-                    new_line: 42,
-                  },
-                },
-              ],
-            },
-          ]),
-          { status: 200 },
-        );
-      }
-      if (url.includes("/notes")) {
-        return new Response(JSON.stringify([]), { status: 200 });
-      }
-      if (url.includes("/commits")) {
-        return new Response(JSON.stringify([]), { status: 200 });
-      }
-      if (url.includes("/merge_requests/3")) {
-        return new Response(
-          JSON.stringify({
-            title: "feat: helpers",
-            labels: ["kit::task"],
-            description: "",
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response("unexpected", { status: 500 });
-    }) as typeof fetch;
-    try {
-      const decision = await gatherPreflightFromGitLab({
-        env: {
-          apiUrl: "https://gitlab.example/api/v4",
-          token: "tok",
-          projectId: "42",
-          mrIid: 3,
-        },
-        role: "developer",
-        baseMessage: "Address review comments.",
-      });
-      expect(decision.skip).toBe(false);
-      expect(paths.some((p) =>
-        p.includes("/discussions") && p.includes("per_page=100")
-      )).toBe(true);
-      if (!decision.skip) {
-        expect(decision.message).toContain("rename this helper");
-        expect(decision.message).toContain("src/foo.ts:42");
-      }
-    } finally {
-      globalThis.fetch = prev;
-    }
   });
 });
 

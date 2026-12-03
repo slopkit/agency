@@ -38,6 +38,7 @@ export function Indexer(options?: { model?: string }) {
   const input = (base.initial ?? {}) as IndexerInitialData;
   useSkill(indexer);
   useLayerSkill("write-tech-spec");
+  useLayerSkill("quickpage");
   const ctx = toolContextFromEnv("indexer", {
     projectId: base.projectId,
     mrIid: base.mrIid,

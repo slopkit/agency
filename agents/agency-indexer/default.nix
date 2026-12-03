@@ -12,5 +12,6 @@
   # project's own build (the map job does that in the project's pipeline).
   agent.compose = [
     layers.writing
+    layers.quickpage
   ];
 }

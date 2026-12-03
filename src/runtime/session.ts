@@ -1,3 +1,5 @@
+import { assertConversationId } from "../agent-ci/conversation-id.ts";
+
 const DEFAULT_RUNTIME_URL = "https://rig-runtime.slopkit.dev";
 const FOOTER_MARKER = "<!-- kit-session -->";
 
@@ -147,6 +149,59 @@ export function agencyIndexerSessionPrefix(projectId: string): string {
   return `agency-indexer-${projectId}-`;
 }
 
+/**
+ * The steward day session: its UTC date, and the name built from that date.
+ *
+ * The date comes back beside the name because the steward's create keys its
+ * conversation by the same day, and a second resolution can straddle midnight
+ * into a different one. `KIT_STEWARD_DATE` pins it; the wall clock otherwise,
+ * and `env` defaults to `process.env` like the rest of this module. `now` exists
+ * so a test can put a fixed instant on either side of UTC midnight; no caller
+ * passes it, so the name stays on the clock it has always read.
+ */
+export function agencyStewardSessionDay(
+  opts: { env?: NodeJS.ProcessEnv; now?: Date } = {},
+): { date: string; name: string } {
+  const date = (opts.env ?? process.env).KIT_STEWARD_DATE ||
+    (opts.now ?? new Date()).toISOString().slice(0, 10);
+  return { date, name: agencyStewardSessionName(date) };
+}
+
+/**
+ * Conversation key for a mention-driven session, derived from the mentioning
+ * MR: two mentions on the same MR reach the same long-lived session, a mention
+ * on another MR gets another. Both halves are digits, so the key is URL-safe in
+ * a Rig session name.
+ */
+export function mentionConversationKey(
+  work: { projectId: string; mrIid: number },
+): string {
+  return assertConversationId(`${work.mrIid}-${work.projectId}`);
+}
+
+/**
+ * The name a dispatch creates or prompts, chosen from the work's role.
+ *
+ * One branch, in this module, because the parser beside it reads the result:
+ * a shape and the choice of shape cannot land in different files. The
+ * conversation-scoped roles are keyed by the mentioning MR rather than the MR's
+ * own slot, and the steward by its UTC day. `env` and `now` reach the steward's
+ * date resolution; both default to the ambient value.
+ */
+export function agencySessionNameFor(
+  work: { projectId: string; mrIid: number; role: string },
+  opts: { env?: NodeJS.ProcessEnv; now?: Date } = {},
+): string {
+  if (work.role === "steward") return agencyStewardSessionDay(opts).name;
+  if (work.role === "operator") {
+    return agencyOperatorSessionName(mentionConversationKey(work));
+  }
+  if (work.role === "indexer") {
+    return agencyIndexerMentionSessionName(mentionConversationKey(work));
+  }
+  return agencySessionName(work.projectId, work.mrIid, work.role);
+}
+
 export function agencySessionUrl(opts: {
   projectId: string;
   mrIid: number;
@@ -194,7 +249,7 @@ export function isLiveStatus(status: string): boolean {
  * Statuses where a dispatched turn may still be producing work: live, minus
  * `idle`.
  *
- * The distinction is the silent-wake detector's (`relay/dispatch.ts`). A
+ * The distinction is the silent-wake detector's (`relay/wake-silence.ts`). A
  * session that goes `idle` after a dispatch ended its turn, so a stream with no
  * entry is a silent wake rather than a slow one; `running` and `creating` mean
  * the turn is in flight, and a long tool call legitimately writes nothing until

@@ -1,11 +1,28 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGitLabClient, webhookBody } from "./client.ts";
+import { readMrContext } from "./mr-context.ts";
+import { toLabelEvent } from "./mr-context-rows.ts";
+import { countReviewTestRounds } from "./mr-history.ts";
 
 const CONFIG = {
   apiUrl: "https://gitlab.example/api/v4",
   projectId: "102",
   token: "api-token",
 };
+
+/**
+ * `rows` followed by filler up to the 100-row page every listing here asks for.
+ *
+ * The shared walk ends a short batch, and GitLab announces a next page only on
+ * a page it filled. A fixture that wants a second page therefore has to answer
+ * a full first one; the second page can stay short, which is how the walk ends.
+ */
+function page<T>(rows: T[], filler: (i: number) => T): T[] {
+  return [
+    ...rows,
+    ...Array.from({ length: 100 - rows.length }, (_, i) => filler(i)),
+  ];
+}
 
 /** Stub `fetch`, recording every request so we can read the JSON bodies. */
 function stubFetch(existingHooks: Array<{ id: number; url: string }>) {
@@ -108,6 +125,145 @@ describe("GitLabClient fetch injection", () => {
   });
 });
 
+describe("fetchMrLabelEvents", () => {
+  const EVENT_ROWS = [
+    {
+      action: "add",
+      label: { name: "status::ready-for-review" },
+      created_at: "2026-01-01T10:00:00Z",
+      user: { username: "kit-developer" },
+    },
+    {
+      action: "add",
+      label: { name: "status::changes-requested" },
+      created_at: "2026-01-02T10:00:00Z",
+      user: { username: "kit-reviewer" },
+    },
+    // Not a label change: no name, and no add/remove.
+    { action: "approved", label: null, created_at: "2026-01-03T10:00:00Z" },
+  ];
+
+  function clientAnswering(
+    answer: (url: string, headers: Record<string, string>) => Response,
+    authScheme?: "private-token" | "bearer",
+  ) {
+    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init: RequestInit = {},
+    ) => {
+      const url = String(input);
+      const headers = (init.headers ?? {}) as Record<string, string>;
+      calls.push({ url, headers });
+      return answer(url, headers);
+    }) as typeof fetch;
+    return {
+      calls,
+      client: createGitLabClient({ ...CONFIG, fetchFn, ...(authScheme ? { authScheme } : {}) }),
+    };
+  }
+
+  it("answers the tool-facing rows without the actor", async () => {
+    const { client } = clientAnswering(() =>
+      new Response(JSON.stringify(EVENT_ROWS), { status: 200 })
+    );
+    await expect(client.fetchMrLabelEvents(3)).resolves.toEqual([
+      {
+        action: "add",
+        label: "status::ready-for-review",
+        createdAt: "2026-01-01T10:00:00Z",
+      },
+      {
+        action: "add",
+        label: "status::changes-requested",
+        createdAt: "2026-01-02T10:00:00Z",
+      },
+    ]);
+  });
+
+  it("makes one request when the page announces a cursor", async () => {
+    const { client, calls } = clientAnswering((url) =>
+      new Response(
+        JSON.stringify(
+          url.includes("resource_label_events")
+            ? page([EVENT_ROWS[0]], (i) => ({
+              action: "add",
+              label: { name: "status::ready" },
+              created_at: `2026-01-01T10:00:${String(i).padStart(2, "0")}Z`,
+              user: { username: "kit-planner" },
+            }))
+            : [],
+        ),
+        { status: 200, headers: { "x-next-page": "2" } },
+      )
+    );
+    await client.fetchMrLabelEvents(3);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toContain("resource_label_events?per_page=100&page=1");
+  });
+
+  it("answers the console's bearer client the same rows", async () => {
+    // The console holds the signed-in person's OAuth token, which GitLab only
+    // accepts as a bearer; a PRIVATE-TOKEN request is a 401 there.
+    const strict = (url: string, headers: Record<string, string>) =>
+      headers["Authorization"] === "Bearer api-token"
+        ? new Response(JSON.stringify(EVENT_ROWS), { status: 200 })
+        : new Response("unauthorized", { status: 401 });
+
+    const bearer = clientAnswering(strict, "bearer");
+    const pat = clientAnswering(strict);
+    const expected = await bearer.client.fetchMrLabelEvents(3);
+
+    expect(bearer.calls[0]?.headers["Authorization"]).toBe(
+      "Bearer api-token",
+    );
+    expect(bearer.calls[0]?.headers["PRIVATE-TOKEN"]).toBeUndefined();
+    // Without the scheme the same stub answers 401, so the rows above are the
+    // bearer path's answer rather than an accidental one.
+    await expect(pat.client.fetchMrLabelEvents(3)).rejects.toThrow(
+      "list label events on !3: 401",
+    );
+    expect(expected).toHaveLength(2);
+  });
+
+  it("names the read and carries the status when it fails", async () => {
+    const { client } = clientAnswering(() =>
+      new Response("upstream down", { status: 503 })
+    );
+    await expect(client.fetchMrLabelEvents(3)).rejects.toThrow(
+      "list label events on !3: 503 upstream down",
+    );
+  });
+
+  it("counts the same rounds from the tool path and the wake's reader", async () => {
+    const answer = () =>
+      new Response(JSON.stringify(EVENT_ROWS), { status: 200 });
+    const { client } = clientAnswering(answer);
+    const fetchFn = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/resource_label_events")) return answer();
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as typeof fetch;
+
+    const toolRounds = countReviewTestRounds(
+      await client.fetchMrLabelEvents(3),
+    ).rounds;
+    const wake = await readMrContext({
+      apiUrl: CONFIG.apiUrl,
+      token: CONFIG.token,
+      projectId: CONFIG.projectId,
+      mrIid: 3,
+      fetchFn,
+    });
+    const wakeRounds = countReviewTestRounds(
+      wake.labelEvents.map(toLabelEvent),
+    ).rounds;
+
+    expect(wakeRounds).toBe(toolRounds);
+    expect(toolRounds).toBe(1);
+  });
+});
+
 describe("listOpenMergeRequests", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -117,18 +273,16 @@ describe("listOpenMergeRequests", () => {
     const urls: string[] = [];
     vi.stubGlobal("fetch", (url: string) => {
       urls.push(String(url));
-      if (urls.length === 1) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify([{ iid: 53, title: "a", labels: ["kit::docs"] }]),
-            { status: 200, headers: { "x-next-page": "2" } },
-          ),
-        );
-      }
+      const body = urls.length === 1
+        ? page(
+          [{ iid: 53, title: "a", labels: ["kit::docs"] }],
+          (i) => ({ iid: 53, title: `filler ${i}`, labels: [] }),
+        )
+        : [{ iid: 59, title: "b" }];
       return Promise.resolve(
-        new Response(JSON.stringify([{ iid: 59, title: "b" }]), {
+        new Response(JSON.stringify(body), {
           status: 200,
-          headers: { "x-next-page": "" },
+          headers: urls.length === 1 ? { "x-next-page": "2" } : {},
         }),
       );
     });
@@ -136,10 +290,12 @@ describe("listOpenMergeRequests", () => {
     expect(urls).toHaveLength(2);
     expect(urls[0]).toContain("state=opened");
     expect(urls[1]).toContain("page=2");
-    expect(mrs.map((m) => m.iid)).toEqual([53, 59]);
+    expect(mrs[0]?.iid).toBe(53);
+    expect(mrs.at(-1)?.iid).toBe(59);
+    expect(mrs).toHaveLength(101);
     expect(mrs[0]?.labels).toEqual(["kit::docs"]);
     // A host that omits labels must not make the caller's filter throw.
-    expect(mrs[1]?.labels).toEqual([]);
+    expect(mrs.at(-1)?.labels).toEqual([]);
   });
 
   it("surfaces a non-OK response instead of an empty list", async () => {
@@ -246,13 +402,22 @@ describe("listMergeRequestsByLabels", () => {
       urls.push(String(url));
       const page2 = urls.length % 2 === 0;
       const approved = urls.length <= 2;
+      // Page one repeats its own row to fill the page: the shared walk ends a
+      // short batch, and what this case is about is the union across two labels
+      // and two pages, so a repeated row must still be counted once.
       const body = approved
         ? (page2
           ? [{ iid: 59, labels: ["status::approved"] }]
-          : [{ iid: 57, labels: ["status::approved"] }])
+          : page(
+            [{ iid: 57, labels: ["status::approved"] }],
+            () => ({ iid: 57, labels: ["status::approved"] }),
+          ))
         : (page2
           ? [{ iid: 65, labels: ["status::deploy-approved"] }, { iid: 59 }]
-          : []);
+          : page(
+            [{ iid: 65, labels: ["status::deploy-approved"] }],
+            () => ({ iid: 65, labels: ["status::deploy-approved"] }),
+          ));
       return Promise.resolve(
         new Response(JSON.stringify(body), {
           status: 200,
@@ -307,30 +472,25 @@ describe("listTree", () => {
     const urls: string[] = [];
     vi.stubGlobal("fetch", (url: string) => {
       urls.push(String(url));
-      if (urls.length === 1) {
-        return Promise.resolve(
-          new Response(JSON.stringify([{ path: ".slopkit", type: "tree" }]), {
-            status: 200,
-            headers: { "x-next-page": "2" },
-          }),
-        );
-      }
+      const body = urls.length === 1
+        ? page(
+          [{ path: ".slopkit", type: "tree" }],
+          (i) => ({ path: `.slopkit/dir${i}`, type: "tree" }),
+        )
+        : [{ path: ".slopkit/config.ts", type: "blob", name: "config.ts" }];
       return Promise.resolve(
-        new Response(
-          JSON.stringify([
-            { path: ".slopkit/config.ts", type: "blob", name: "config.ts" },
-          ]),
-          { status: 200 },
-        ),
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: urls.length === 1 ? { "x-next-page": "2" } : {},
+        }),
       );
     });
     const entries = await createGitLabClient(CONFIG).listTree(".slopkit", "main");
     expect(urls[0]).toContain("recursive=true");
     expect(urls[1]).toContain("page=2");
-    expect(entries.map((entry) => entry.path)).toEqual([
-      ".slopkit",
-      ".slopkit/config.ts",
-    ]);
+    expect(entries[0]?.path).toBe(".slopkit");
+    expect(entries.at(-1)?.path).toBe(".slopkit/config.ts");
+    expect(entries).toHaveLength(101);
   });
 
   it("returns an empty list for a path that does not exist yet", async () => {
@@ -487,27 +647,24 @@ describe("stall-issue surface", () => {
     const urls: string[] = [];
     vi.stubGlobal("fetch", (url: string) => {
       urls.push(String(url));
-      if (urls.length === 1) {
-        return Promise.resolve(
-          new Response(JSON.stringify([{ iid: 42, description: "a" }]), {
-            status: 200,
-            headers: { "x-next-page": "2" },
-          }),
-        );
-      }
+      const body = urls.length === 1
+        ? page(
+          [{ iid: 42, description: "a" }],
+          (i) => ({ iid: 1000 + i, description: "filler" }),
+        )
+        : [{ iid: 43, description: null }];
       return Promise.resolve(
-        new Response(JSON.stringify([{ iid: 43, description: null }]), {
+        new Response(JSON.stringify(body), {
           status: 200,
+          headers: urls.length === 1 ? { "x-next-page": "2" } : {},
         }),
       );
     });
     const issues = await createGitLabClient(CONFIG)
       .listOpenIssuesByLabels(["kit::stalled-merges"]);
-    expect(issues).toEqual([
-      { iid: 42, description: "a" },
-      // A missing description must not become `undefined` and crash a compare.
-      { iid: 43, description: null },
-    ]);
+    expect(issues[0]).toEqual({ iid: 42, description: "a" });
+    // A missing description must not become `undefined` and crash a compare.
+    expect(issues.at(-1)).toEqual({ iid: 43, description: null });
     expect(urls[0]).toContain("state=opened");
     expect(urls[0]).toContain("kit%3A%3Astalled-merges");
     expect(urls[1]).toContain("page=2");

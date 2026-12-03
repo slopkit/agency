@@ -15,5 +15,6 @@
     layers.osmani-security
     layers.impeccable
     layers.agent-browser
+    layers.quickpage
   ];
 }

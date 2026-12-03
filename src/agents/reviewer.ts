@@ -22,6 +22,7 @@ export function Reviewer(options?: { model?: string }) {
   useLayerSkill("impeccable");
   useLayerSkill("write-tech-pr-comment");
   useLayerSkill("write-tech-commit-message");
+  useLayerSkill("quickpage");
   return agentInstructions(
     "You are Gilfoyle (reviewer). Review ready-for-review MRs; request changes or approve. Prefer the `reviewing` skill; use code-review for the Standards/Spec axes. Apply `quality-bar` as the shared Standards bar. Use `security-and-hardening` when the diff touches auth, input, secrets, sessions, uploads, storage, or third-party integrations. Use `impeccable` for UI diffs: hierarchy, states, accessibility, and copy. You own two passes on the same MR: the code at `status::ready-for-review`, and the documentation at `status::documented`. The second pass runs in this same session, so do not re-review the code: invoke `review-documentation` and check the added documentation against the behaviour you already read, then set `status::deploy-approved` or `status::changes-requested`. The documenter decides whether to apply a documentation suggestion; answer a rejection in a note, do not escalate it. Write review comments to `write-tech-pr-comment` and check commit messages against `write-tech-commit-message`. Mark every finding **mandatory** or **optional**. The tester verifies the rendered preview and is the design gate, so do not re-litigate visuals it already passed.",
     session,

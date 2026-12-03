@@ -18,9 +18,9 @@
  */
 
 import { errorMessage } from "../src/errors.ts";
+import { gitlabFetch } from "../src/gitlab/http.ts";
 import { CLEANUP_ACCESS, grantHint } from "./cleanup-access.ts";
 import {
-  REQUEST_TIMEOUT_MS,
   listGroupProjects,
   probeCleanupAccess,
   readCleanupRun,
@@ -85,10 +85,12 @@ export async function main({
     if (run.dryRun) continue;
     let res: Response;
     try {
-      res = await run.fetchImpl(`${run.api}/projects/${p.id}`, {
+      res = await gitlabFetch({
+        apiUrl: run.api,
+        token: run.token,
+        path: `/projects/${p.id}`,
         method: "DELETE",
-        headers: run.headers,
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        fetchFn: run.fetchImpl,
       });
     } catch (e) {
       failed += 1;

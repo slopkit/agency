@@ -18,7 +18,8 @@
  * pipeline mode, where `CI_API_V4_URL` outranks `GITLAB_HOST`.
  */
 
-import { gitlabApiUrl } from "../src/gitlab/env.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { gitlabFetch, gitlabRequest } from "../src/gitlab/http.ts";
 import {
   attributeSchedules,
   DAILY_LANES,
@@ -62,13 +63,20 @@ export function scheduleApi(env: NodeJS.ProcessEnv = process.env): {
 } {
   return {
     api: gitlabApiUrl(env, "pipeline"),
-    token: env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "",
+    token: gitlabToken(env),
     project: env.CI_PROJECT_ID || "",
   };
 }
 
 /** Injected so a test reads the reconcile without HTTP. */
 export type ScheduleFetch = typeof fetch;
+
+/** The resolved endpoint, credential and fetch the reconcile's calls share. */
+type GitLabScheduleCall = {
+  apiUrl: string;
+  token: string;
+  fetchFn: ScheduleFetch;
+};
 
 export type EnsureScheduleOpts = {
   api: string;
@@ -99,17 +107,19 @@ export async function ensureSchedule(opts: EnsureScheduleOpts): Promise<void> {
   if (!opts.project) throw new Error("CI_PROJECT_ID required");
 
   const { lane } = opts;
-  const base = `${opts.api}/projects/${
+  // The path is the project listing, not a whole URL: the request home builds
+  // the URL, the auth header and the timeout, so this file names neither.
+  const base = `/projects/${
     encodeURIComponent(opts.project)
   }/pipeline_schedules`;
-  const auth = { "PRIVATE-TOKEN": opts.token };
+  const call = { apiUrl: opts.api, token: opts.token, fetchFn: doFetch };
 
   // A dry run still reads. Its job is to name the deletion before it happens.
-  const listRes = await doFetch(`${base}?per_page=100`, { headers: auth });
-  if (!listRes.ok) {
-    throw new Error(`list schedules: ${listRes.status} ${await listRes.text()}`);
-  }
-  const schedules = await listRes.json() as ScheduleRef[];
+  const schedules = await gitlabRequest<ScheduleRef[]>({
+    ...call,
+    path: `${base}?per_page=100`,
+    error: "list schedules",
+  }) ?? [];
   const attribution = attributeSchedules(
     schedules,
     lane,
@@ -128,14 +138,14 @@ export async function ensureSchedule(opts: EnsureScheduleOpts): Promise<void> {
       log(`would delete duplicate ${lane.label} schedule id=${duplicate.id}`);
       continue;
     }
-    await deleteSchedule(doFetch, base, auth, lane, duplicate.id);
+    await deleteSchedule(call, base, lane, duplicate.id);
     log(`deleted duplicate ${lane.label} schedule id=${duplicate.id}`);
   }
 
   for (const { schedule, job } of attribution.leftovers) {
     // The list endpoint carries no variables, so the row's gate — or the fact
     // that it has none — is one detail read, taken only for a row going away.
-    const gate = await leftoverGate(doFetch, auth, base, schedule.id, lane);
+    const gate = await leftoverGate(call, base, schedule.id, lane);
     const line = `leftover ${lane.label} schedule id=${schedule.id} description=${
       JSON.stringify(schedule.description ?? "")
     } job=${job} ${gate}`;
@@ -143,7 +153,7 @@ export async function ensureSchedule(opts: EnsureScheduleOpts): Promise<void> {
       log(`would delete ${line}`);
       continue;
     }
-    await deleteSchedule(doFetch, base, auth, lane, schedule.id);
+    await deleteSchedule(call, base, lane, schedule.id);
     log(`deleted ${line}`);
   }
 
@@ -156,10 +166,11 @@ export async function ensureSchedule(opts: EnsureScheduleOpts): Promise<void> {
   }
 
   if (!attribution.own) {
-    const res = await doFetch(base, {
+    const res = await gitlabFetch({
+      ...call,
+      path: base,
       method: "POST",
-      headers: { ...auth, "Content-Type": "application/json" },
-      body: JSON.stringify(opts.payload),
+      body: opts.payload,
     });
     if (res.status !== 201) {
       throw new Error(`create schedule: ${res.status} ${await res.text()}`);
@@ -170,10 +181,11 @@ export async function ensureSchedule(opts: EnsureScheduleOpts): Promise<void> {
   }
 
   const own = attribution.own;
-  const varRes = await doFetch(`${base}/${own.id}/variables`, {
+  const varRes = await gitlabFetch({
+    ...call,
+    path: `${base}/${own.id}/variables`,
     method: "POST",
-    headers: { ...auth, "Content-Type": "application/json" },
-    body: JSON.stringify({ ...lane.gate, variable_type: "env_var" }),
+    body: { ...lane.gate, variable_type: "env_var" },
   });
   if (!varRes.ok && varRes.status !== 400) {
     throw new Error(
@@ -201,18 +213,19 @@ function unownedRows(rows: readonly ScheduleLeftover[]): string | null {
 }
 
 async function deleteSchedule(
-  doFetch: ScheduleFetch,
+  call: GitLabScheduleCall,
   base: string,
-  auth: Record<string, string>,
   lane: DailyLane,
   id: number,
 ): Promise<void> {
-  const res = await doFetch(`${base}/${id}`, { method: "DELETE", headers: auth });
-  if (!res.ok && res.status !== 404) {
-    throw new Error(
-      `delete ${lane.label} schedule ${id}: ${res.status} ${await res.text()}`,
-    );
-  }
+  await gitlabRequest({
+    ...call,
+    path: `${base}/${id}`,
+    method: "DELETE",
+    allowStatus: [404],
+    parse: "none",
+    error: `delete ${lane.label} schedule ${id}`,
+  });
 }
 
 /**
@@ -223,19 +236,16 @@ async function deleteSchedule(
  * never have found it.
  */
 async function leftoverGate(
-  doFetch: ScheduleFetch,
-  auth: Record<string, string>,
+  call: GitLabScheduleCall,
   base: string,
   id: number,
   lane: DailyLane,
 ): Promise<string> {
-  const res = await doFetch(`${base}/${id}`, { headers: auth });
-  if (!res.ok) {
-    throw new Error(
-      `read schedule ${id} before deleting it: ${res.status} ${await res.text()}`,
-    );
-  }
-  const row = await res.json() as { variables?: ScheduleVariable[] };
+  const row = await gitlabRequest<{ variables?: ScheduleVariable[] }>({
+    ...call,
+    path: `${base}/${id}`,
+    error: `read schedule ${id} before deleting it`,
+  }) ?? {};
   const gate = (row.variables ?? []).find((v) => v.key === lane.gate.key);
   return gate ? `gate=${gate.key}=${gate.value}` : "gate=none";
 }

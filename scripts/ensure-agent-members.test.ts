@@ -155,3 +155,29 @@ describe("ensureProjectMember", () => {
       .rejects.toThrow(/add member kit-operator: 403/);
   });
 });
+
+describe("the credential a member write carries", () => {
+  afterEach(() => {
+    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllEnvs();
+  });
+
+  it("uses the shared rule at call time, not a copy taken at import", async () => {
+    const seen: string[] = [];
+    setApiFetch((async (_url: string, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      seen.push(headers["PRIVATE-TOKEN"] ?? "");
+      return new Response(JSON.stringify({ access_level: OWNER }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch);
+
+    vi.stubEnv("GITLAB_TOKEN", "first-token");
+    await ensureProjectMember(81, "kit-operator", 1);
+    vi.stubEnv("GITLAB_TOKEN", "second-token");
+    await ensureProjectMember(81, "kit-operator", 1);
+
+    expect(seen).toEqual(["first-token", "second-token"]);
+  });
+});

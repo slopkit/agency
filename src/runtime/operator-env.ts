@@ -1,3 +1,5 @@
+import { quickpageCreateEnv } from "./quickpage-env.ts";
+
 /**
  * Create-time env for an operator conversation session.
  *
@@ -38,6 +40,9 @@
  *     session gets the declared name, because a name nothing resolves is as
  *     good as no secret at all.
  *   - `KIT_OPERATOR_REPO_URL` — the chat-stack clone a started session owns.
+ *   - `GAWK_PUSH_TOKEN` (and `QUICKPAGE_URL` when overridden) — the quickpage
+ *     push token, through `quickpageCreateEnv`. Optional and not audited: a
+ *     missing one only means the session cannot publish a page.
  *
  * `operatorEnvAudit` reports which of those are present, by name only, so the
  * dashboard can warn before a start produces a session that cannot work.
@@ -159,6 +164,7 @@ export function operatorCreateEnv(
   const other = anthropicOrOpenai(env);
   if (other?.anthropic) out.ANTHROPIC_API_KEY = other.anthropic;
   if (other?.openai) out.OPENAI_API_KEY = other.openai;
+  Object.assign(out, quickpageCreateEnv(env));
   // The subscription tools read `ownerSession` from `KIT_SESSION_NAME` so a tool
   // call can never name another session. Forwarded only when the caller (M2's
   // entry point) supplies it; on its own it is not enough to be useful.

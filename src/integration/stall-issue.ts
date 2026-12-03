@@ -11,13 +11,20 @@
  * It answers two questions, and one ledger carries both because a project wants
  * one tracker: approved merge requests nobody merges, and work merge requests
  * whose status label names a role that never ran. Each has its own marker and
- * its own section, so a change in one is not read as a change in the other.
+ * its own section, so a change in one is not read as a change in the other. The
+ * nightly re-drive's own ledger rides beside them the same way: what was tried
+ * for a waiting period, and what the answer was.
  *
  * Split in two on purpose: the digests are the comparison keys (pure, no I/O),
  * and `syncStallIssue` is the thin GitLab sequence around them.
  */
 import { isKitAgentUsername } from "../agents/identities.ts";
 import type { StalledMerge } from "./approved-merge-latency.ts";
+import {
+  attemptLines,
+  attemptsMarker,
+  type RedriveAttempt,
+} from "./stall-redrive.ts";
 import type { UnstartedLane } from "./unstarted-lanes.ts";
 
 /** Only what the sink needs, so a unit test can drive it without a client. */
@@ -111,6 +118,25 @@ export type StallIssueOpts = {
    * question it did not finish asking.
    */
   laneUnjudged: number;
+  /**
+   * The nightly re-drive's ledger: one line per waiting period it decided on.
+   *
+   * Its own marker beside the lane list, so a night that only re-drove (or only
+   * escalated) is a description write and never a comment: the finding set did
+   * not change, and a comment means news.
+   *
+   * Required, not optional, for the same reason as `read`: a caller that forgot
+   * it would rewrite a description with every attempt erased, and the next night
+   * would drive keys it had already escalated.
+   */
+  attempts: readonly RedriveAttempt[];
+  /**
+   * Why the night could not act, when the relay's URL or token was missing.
+   *
+   * A report that silently stopped acting would look exactly like a quiet
+   * night, so the reason is filed beside the findings and not only in the trace.
+   */
+  redriveCannotAct?: string;
   /**
    * MRs already merged that still carry a `status::*` label.
    *
@@ -210,15 +236,16 @@ export function lanesMarker(lanes: readonly UnstartedLane[]): string {
  * True when the issue already describes exactly these stalls and, when asked,
  * exactly these merged records and this lane list.
  *
- * A description written before the merged or lane marker existed has none, so
- * it does not record an empty list either: the next run writes one and says
- * nothing, which is the cost of the first run after each ships.
+ * A description written before the merged, lane or attempts marker existed has
+ * none, so it does not record an empty list either: the next run writes one and
+ * says nothing, which is the cost of the first run after each ships.
  */
 export function issueAlreadyRecords(
   description: string | null | undefined,
   key: string,
   mergedWithStatus?: readonly number[],
   lanes?: readonly UnstartedLane[],
+  attempts?: readonly RedriveAttempt[],
 ): boolean {
   if (!description) return false;
   if (!description.includes(`<!-- stalls:${key} -->`)) return false;
@@ -229,7 +256,9 @@ export function issueAlreadyRecords(
     return false;
   }
   if (lanes === undefined) return true;
-  return description.includes(lanesMarker(lanes));
+  if (!description.includes(lanesMarker(lanes))) return false;
+  if (attempts === undefined) return true;
+  return description.includes(attemptsMarker(attempts));
 }
 
 /**
@@ -283,9 +312,11 @@ function bodyFor(
 ): string {
   const mergedLines = opts.mergedWithStatus.map((iid) => `- !${iid}`);
   const lanes = laneDigest(opts.lanes);
+  const attempts = attemptLines(opts.attempts);
   return [
     `<!-- stalls:${digest.key} -->`,
     lanesMarker(opts.lanes),
+    attemptsMarker(opts.attempts),
     mergedWithStatusMarker(opts.mergedWithStatus),
     `<!-- read:${opts.read} pages:${opts.pages} merged:${opts.mergedSince} closed:${opts.closedSince} -->`,
     `<!-- scanned:${opts.scanned} at:${opts.now} -->`,
@@ -299,6 +330,20 @@ function bodyFor(
         "Waiting on a role that never ran:",
         "",
         ...lanes.lines.map((line) => `- ${line}`),
+      ]
+      : []),
+    ...(attempts.length > 0
+      ? [
+        "",
+        "Nightly re-drive:",
+        "",
+        ...attempts.map((line) => `- ${line}`),
+      ]
+      : []),
+    ...(opts.redriveCannotAct
+      ? [
+        "",
+        `Nightly re-drive: cannot act (${opts.redriveCannotAct}).`,
       ]
       : []),
     ...(mergedLines.length > 0
@@ -350,9 +395,12 @@ export type StallIssueResult = {
  *   marker → rewrite the description, comment nothing. Hygiene is not news for
  *   the thread, and neither is a marker this run just introduced.
  *
- * The merged-with-status list and the lane list stay out of `stallDigest`'s key
- * on purpose: they are separate facts, and their markers are compared
- * separately so a change in one cannot be read as a change in the other.
+ * The merged-with-status list, the lane list and the re-drive ledger stay out of
+ * `stallDigest`'s key on purpose: they are separate facts, and their markers are
+ * compared separately so a change in one cannot be read as a change in the
+ * other. The re-drive ledger moves every night by design (the night it records
+ * is tonight), so comparing it in the description's own rewrite is what keeps it
+ * out of the thread.
  */
 export async function syncStallIssue(
   api: StallIssueApi,
@@ -434,6 +482,7 @@ export async function syncStallIssue(
   if (
     stallsRecorded &&
     lanesRecorded &&
+    description.includes(attemptsMarker(opts.attempts)) &&
     description.includes(mergedWithStatusMarker(opts.mergedWithStatus))
   ) {
     return { action: "unchanged", issueIid: existing.iid };

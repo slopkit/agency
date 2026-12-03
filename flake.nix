@@ -52,6 +52,7 @@
         devenv = import ./layers/devenv/default.nix;
         protector = import ./layers/protector/default.nix { inherit protector; };
         writing = import ./layers/writing/default.nix;
+        quickpage = import ./layers/quickpage/default.nix;
         review-writing = import ./layers/review-writing/default.nix;
         operator-skills = import ./layers/operator-skills/default.nix;
       };
@@ -107,11 +108,32 @@
               }
             )
             roles;
+
+          # The layer names the kit flake provides. Every other name in
+          # `layerModules` is defined or overridden here, and its root must be
+          # computed from this module: `kit.packages.layers-<name>-root` is
+          # built against the kit's own layer, so reusing it for an override
+          # publishes the kit's layer in place of this one. Chromium is the case
+          # that bit: the kit's root carries its slim, source-built browser, and
+          # every publish compiled Chromium for an hour.
+          kitLayerNames = [
+            "base"
+            "flue"
+            "git"
+            "unslop"
+            "agent-browser"
+            "gitlab"
+            "opencode"
+          ];
+          reuseKitRoot = name:
+            builtins.elem name kitLayerNames
+            && kit.packages.${system} ? "layers-${name}-root";
+
           layerRoots = lib.mapAttrs'
             (name: _: {
               name = "layers-${name}-root";
               value =
-                if kit.packages.${system} ? "layers-${name}-root"
+                if reuseKitRoot name
                 then kit.packages.${system}."layers-${name}-root"
                 else eng.sessionRootLayer {
                   inherit layerModules name;

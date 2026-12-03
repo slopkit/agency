@@ -29,6 +29,17 @@
 # RELAY_STRICT_SHA=1 restores exact-equality readiness, for a relay whose only
 # meaningful answer is the exact deployed revision.
 #
+# RELAY_PREVIEW=1 is the review deploy's mode, where the relay is a merge
+# request's preview: the base defaults to RELAY_PUBLIC_ORIGIN (the host the
+# deploy handed the app), readiness is exact equality — a preview serves exactly
+# one commit, so the forge is never asked and the gate needs no token — and a
+# failed wait names the preview host and the deployed commit and says the
+# branch's code is not implicated, because from here the cluster is invisible.
+#
+# Every health read is bounded by the retry spacing: an ingress that accepts the
+# connection and never answers costs one attempt cycle, not the job's timeout,
+# which is what lets the caller call this wait bounded.
+#
 # Usage:
 #   RELAY_BASE=https://relay.slopkit.dev ./scripts/wait-relay-ready.sh
 #   # or with KIT_WEBHOOK_URL ending in /hooks/gitlab
@@ -38,6 +49,14 @@
 set -euo pipefail
 
 RELAY_BASE="${RELAY_BASE:-}"
+PREVIEW="${RELAY_PREVIEW:-0}"
+if [ -z "$RELAY_BASE" ] && [ "$PREVIEW" = "1" ]; then
+  # The preview deploy already names the origin it gave the app; asking that
+  # host is the only way the gate and the deployment cannot disagree about
+  # which preview this is.
+  RELAY_BASE="${RELAY_PUBLIC_ORIGIN:-}"
+  RELAY_BASE="${RELAY_BASE%/}"
+fi
 if [ -z "$RELAY_BASE" ] && [ -n "${KIT_WEBHOOK_URL:-}" ]; then
   RELAY_BASE="${KIT_WEBHOOK_URL%/hooks/gitlab}"
 fi
@@ -47,6 +66,12 @@ WANT_SHA="${RELAY_EXPECT_SHA:-${CI_COMMIT_SHA:-}}"
 ATTEMPTS="${RELAY_READY_ATTEMPTS:-50}"
 SLEEP_S="${RELAY_READY_SLEEP_S:-6}"
 STRICT_SHA="${RELAY_STRICT_SHA:-0}"
+if [ "$PREVIEW" = "1" ]; then
+  # A preview serves the one commit its deploy stamped, or it is not the preview
+  # this pipeline stood up. Strict also keeps the decision local, so the gate
+  # needs no credential of its own.
+  STRICT_SHA=1
+fi
 
 # The forge read: API base, project, and the job's token, read once here so the
 # decision procedure has no hidden inputs. `GITLAB_TOKEN` arrives from the
@@ -190,9 +215,21 @@ spacing_after() {
   }'
 }
 
+# health_timeout — the bound on one `/health` read, in seconds curl accepts.
+# It is the retry spacing where that is a positive number, so an attempt cannot
+# outlast the cycle it belongs to; otherwise ten seconds (`--max-time 0` means
+# "no limit at all" to curl, which is the opposite of a bound).
+health_timeout() {
+  awk -v spacing="$SLEEP_S" 'BEGIN {
+    if (spacing ~ /^[0-9]+\.?[0-9]*$/ && spacing + 0 > 0) printf "%s", spacing
+    else printf "10"
+  }'
+}
+
 main() {
   if [ -z "$RELAY_BASE" ]; then
-    echo "ERROR: set RELAY_BASE or KIT_WEBHOOK_URL" >&2
+    echo "ERROR: set RELAY_BASE, RELAY_PUBLIC_ORIGIN (RELAY_PREVIEW=1), or" \
+      "KIT_WEBHOOK_URL" >&2
     exit 1
   fi
 
@@ -208,10 +245,11 @@ main() {
 
   # The loop breaks only on a fresh answer; the end of the wait below says what
   # that answer meant, and every other way the loop ends is "not ready".
-  local i body decision="" verdict reason started spent_us
+  local i body decision="" verdict reason started spent_us read_timeout
+  read_timeout="$(health_timeout)"
   for i in $(seq 1 "$ATTEMPTS"); do
     started="${EPOCHREALTIME:-}"
-    body="$(curl -fsS "${RELAY_BASE}/health" 2>/dev/null || true)"
+    body="$(curl -fsS --max-time "$read_timeout" "${RELAY_BASE}/health" 2>/dev/null || true)"
     decision="$(relay_freshness "$body")"
     verdict="${decision%% *}"
     reason="${decision#* }"
@@ -247,9 +285,20 @@ main() {
       ;;
   esac
 
-  echo "ERROR: relay not ready at ${RELAY_BASE}" \
-    "${WANT_SHA:+(expected commit ${WANT_SHA})}" >&2
-  curl -fsS "${RELAY_BASE}/health" >&2 || true
+  if [ "$PREVIEW" = "1" ]; then
+    # One line, and no cause: an image that never pulls, a pod that never
+    # schedules, and a half-applied manifest look identical from here. What the
+    # gate knows is that this preview does not serve the commit this pipeline
+    # deployed, which is why the branch's code is not the reason it is red.
+    echo "ERROR: preview ${RELAY_BASE} did not serve /health for the deployed" \
+      "commit ${WANT_SHA} after ${ATTEMPTS} attempts: the review environment" \
+      "failed, the branch's code is not implicated. Stop the preview from its" \
+      "environment page, then re-run this job." >&2
+  else
+    echo "ERROR: relay not ready at ${RELAY_BASE}" \
+      "${WANT_SHA:+(expected commit ${WANT_SHA})}" >&2
+  fi
+  curl -fsS --max-time "$(health_timeout)" "${RELAY_BASE}/health" >&2 || true
   exit 1
 }
 

@@ -3,8 +3,10 @@
 <!-- cspell:ignore code_paths -->
 
 Every check below runs on `main` to name a condition instead of leaving it in a log or a slow build.
-Only one runs on every non-schedule push; the rest run on a schedule or on a code change, so none can
-be reached from the pre-push loop in `docs/checks.md` except by reading this page.
+One exception runs earlier: the readiness gate also ends a merge request's review deploy, before
+anything merges. Only one check runs on every non-schedule push; the rest run on a schedule or on a
+code change, so none can be reached from the pre-push loop in `docs/checks.md` except by reading this
+page.
 
 The first section is the exception in kind: it is not a scheduled job but the deploy guard
 (`.deploy_guard`), and it returns to this page whenever a red `main` needs a name.
@@ -129,7 +131,9 @@ questions about work MRs (`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `k
 `kit::refactor`):
 
 1. **Is the merge stranded?** The MR sits at `status::approved` or `status::deploy-approved` where
-   the merge cannot proceed. A day's grace (`--min-age-hours`).
+   the merge cannot proceed, oldest first, and its line names the refusal the merge endpoint would
+   report first: a conflict from either signal beats a failed pipeline, because repairing CI leaves a
+   conflicted merge just as unmergeable. A day's grace (`--min-age-hours`).
 2. **Did the role the status label names ever run?** `!229` was ready for review for 18 h while
    every attempt to wake the developer answered 503: the relay noted the refusal, nobody was asked,
    and the console called it "reviewing". Twelve hours' grace (`--lane-min-age-hours`), kept as its
@@ -142,6 +146,69 @@ sentence, which can be authored as the very role it reports. `kit::spec` at `sta
 role, and `human::question` or `status::blocked` say a person is holding it: neither is a finding.
 A candidate whose label history or notes could not be read is counted `lane-unjudged` rather than
 guessed at.
+
+An approved stall is a waiting period of its own, keyed the same way: the merge request, the role the
+same label rule picks, the approval label and its newest `add`. A stall the labels name no role for,
+whose approval clock the label history cannot supply, which is a draft, or which carries
+`human::question` or `status::blocked` is still named in the issue and is not driven — a key built
+from a guess would be woken every night and never escalated.
+
+### The nightly re-drive
+
+Naming a lane that never started changed nothing on its own, because the relay is edge-driven: a
+session that ended after its last event has no next event to wake it, and the dispatch preflight
+refuses to prompt a role that already posted with no human write since (the loop guard doing its
+job). So the second question also acts, once.
+
+A finding from either question gets **one** re-drive per waiting period, where the period is the
+merge request, the role and the newest `add` of the status label it carries — never the age, which
+moves every night. Both questions' findings are one list: deduplicated by key before the cap and
+ordered oldest first, so a week-old approval is not deferred behind three young lanes.
+
+The job sends `POST /api/redrive` to the relay (derived from `KIT_WEBHOOK_URL` up to `/hooks/`) with
+the project, merge request and role and nothing else, gated by `KIT_WEBHOOK_TOKEN`. The relay
+composes the prompt, re-checks that no person holds the merge request, that the labels still name
+that role, and that no session for it is live, then wakes the role through the ordinary dispatch
+path with the preflight latch unlocked. The wake writes no label, merges nothing and undrafts
+nothing; its 👀/✅ markers land on the merge request, since no comment carried it.
+
+The two questions do not share a sentence. A lane wake says no note from the role has appeared since
+the clock, which is true of a lane nobody was asked to work on. A stall wake says that the merge step
+stopped at the clock, because a stalled approval is usually one the role wrote on and then stopped —
+and it names the refusal its own read produces, from the merge request's conflict signals and its
+newest pipeline by id. The request carries no reason, so the relay recomputes that word and names
+none when its read yields none.
+
+Every refusal and the live-session skip are decided before anything is created and answered
+synchronously; the dispatch itself is answered *before* it finishes, because the relay is behind
+Cloudflare and an origin slower than about 100 s gets a 524 with no body — which a cold create can
+easily be. So a `sent` answer means the relay took the wake, not that a session came up: a dispatch
+that fails after the ack leaves its failure note on the merge request, and the next night escalates
+that clock.
+
+What happened is recorded in the same issue, in `<!-- attempts:… -->` beside the lane list: per
+waiting period, the clock, the UTC night and the outcome (`sent`, `skipped` with a reason, `refused`
+with a reason, `escalated`). The rules the ledger drives:
+
+- an accepted attempt from an earlier night turns tonight into a line naming the merge request as
+  needing a person, and nothing is attempted for that key until the clock moves;
+- a skip (live session) or a refusal (bad token, unreachable relay, no answer) is **not** an
+  attempt: the next night tries again;
+- a second run the same UTC night sends nothing for a key it already handled, whatever that
+  outcome was;
+- at most three findings are driven per night; the rest are named as deferred and are untried;
+- attempts whose keys tonight's findings no longer hold are pruned, which can cost a key one further
+  drive later and never an escalation.
+
+With `KIT_WEBHOOK_URL`, `KIT_WEBHOOK_TOKEN` or a numeric `CI_PROJECT_ID` missing — or a URL with no
+`/hooks/` path — the report still reads and files its ledger and exits 0. On a night that had a
+finding to drive it says `redrive: cannot act (…)` in the trace and in the issue; on a night whose
+findings all wait on a person there is nothing an unconfigured relay is stopping, so it says
+nothing. `CI_PROJECT_ID` has to be the numeric id because the relay names the session
+`agency-<projectId>-<iid>-<role>`; a `--project` path would name one no run ever had.
+
+The trace prints `redrive: driven=… skipped=… escalated=… deferred=… refused=… already=…` once, just
+before the `issue: …` line — not as the last line, because filing the ledger comes after it.
 
 The lane answer has its own marker and its own heading in the issue
 (`<!-- lanes:229:status::ready-for-review:reviewer:18 -->` above `Waiting on a role that never
@@ -224,6 +291,9 @@ host did not say. New GitLab status strings are ignored rather than silently wid
 
 Two readings are deliberate, because both were seen on this project:
 
+- **A conflict outranks a failed pipeline.** It is the refusal the merge endpoint reports first, and a
+  reader who repairs CI still cannot merge. Either conflict signal counts; the listing's flag only
+  lagging means a `false` proves nothing, not that a `true` is ignored.
 - **A failed pipeline outranks `detailedMergeStatus`.** `checking` is a real, moving state only while
   GitLab is recomputing the merge ref. A host that never recomputes reports it forever: an MR sat on
   `checking` for eight days with a failed pipeline.
@@ -238,10 +308,11 @@ form to use locally:
 node --experimental-strip-types scripts/report-stalled-merges.ts --project slopkit/agency --no-issue
 ```
 
-The script never touches a merge request: no merge, no MR comment, no relabel (it reads merged MRs,
-it does not write them). The only writes are
-the issue it owns, and the `kit::stalled-merges` label it creates on first use. It runs as the group
-token, not as a `kit-*` identity.
+The script never touches a merge request: no merge, no MR comment, no relabel, no draft change (it
+reads merged MRs, it does not write them). Its writes are the issue it owns, the
+`kit::stalled-merges` label it creates on first use, and — when the relay is configured — one
+re-drive request per finding from either question, which the relay turns into a wake. It runs as the
+group token, not as a `kit-*` identity, and `--no-issue` stops before the re-drive as well.
 
 ## The default branch's head
 
@@ -340,6 +411,34 @@ reviewed. Its companion is the first line `scripts/ci-publish-agents.sh` writes:
 ref=… sha=… mode=dry-run|publish`. A green MR job and a real publish no longer read the same at the
 top of the trace.
 
+## A publish that outlives its budget
+
+Every agent publish ends in a named line: `ERROR: publish <ref> exceeded its <budget>s budget`. The
+budget is deliberately small (900 s), because a `rig` call that wedges used to leave one intent line
+and then nothing until the runner killed the 2 h job.
+
+Two things made the chromium layer exceed it. The first was a silent source build:
+`packages.layers-*-root` reused the kit's prebuilt root whenever the kit published one, and
+`agent-browser` composes `chromium`. The kit built that root against its own slim-GStreamer chromium,
+whose overlay changes the derivation hash, so the binary cache cannot serve it and the publish
+compiled Chromium — an hour, and more disk than the runner has. `flake.nix` now computes a root locally
+whenever its compose closure contains a layer this repo defines; the stock package substitutes from
+`cache.nixos.org`.
+
+The second is the upload: stock nixpkgs chromium is a 213 MB NAR and a 1.8 GB closure, and a role
+publish that must upload it does so beside eleven sibling layer uploads. So `publish-chromium` on the
+default branch runs `scripts/ci-publish-agents.sh --layer chromium` with a budget sized for one cold
+closure, and `publish-agents` waits for it. Once the NARs are in `repo.slopkit.dev/cache`, every role
+publish finds the chromium card unchanged and skips the layer, which is what keeps a role publish
+inside 900 s. The job is gated on `layers/chromium/**/*`, `flake.lock`, `flake.nix` and its own
+script, so a push that cannot move the layer does not run it.
+
+The failure it repaired: every browser image (developer, tester, reviewer, operator) stayed on its
+build from before the chromium switch. The symptoms looked separate — a live integration run whose
+tester took `testing` straight to `deploy-approved` because the image still carried the old prompt,
+and `publish-agents` red on `main`. The read-back is where the image age is stated:
+`read developer@latest status=200 verdict=stale`.
+
 ## A dev shell with no engine
 
 `layers/devenv` gives a session the `devenv` CLI, a `nix` engine, the caches and the package
@@ -366,7 +465,7 @@ nix build --no-link --print-out-paths --inputs-from . '.#checks.x86_64-linux.age
 ```
 
 The build is not cheap: it materializes the tester, so it substitutes chromium from the cache the
-default-branch `publish-agents` run fills. `flake-checks` therefore keeps it behind the same path
+default-branch `publish-chromium` job fills. `flake-checks` therefore keeps it behind the same path
 gate as the other flake checks, and a `layers/devenv/` edit always runs it.
 
 The fix lives in `layers/devenv/default.nix`: `packages` for a missing executable, `sandbox.network`
@@ -391,10 +490,12 @@ Read the trace's exit code before the variable names: exit 127 is a missing inte
 
 ## The relay readiness gate: a newer `main` commit is not a dead relay
 
-`scripts/wait-relay-ready.sh` is the last step of the setup in `test-integration` and
-`test-integration-main`, after `npm ci`, the runtime client install, and the token and webhook
-guards, and before the workflow test starts. It reads `GET /health`, which the relay answers
-`ok <commit>`, and decides one question: is this relay serving the pipeline's commit?
+`scripts/wait-relay-ready.sh` decides one question: is this relay serving the pipeline's commit? It
+reads `GET /health`, which the relay answers `ok <commit>`. It runs in three jobs: as the last step
+of the setup in `test-integration` and `test-integration-main`, after `npm ci`, the runtime client
+install, and the token and webhook guards, and before the workflow test starts; and as the last step
+of `deploy_review`, after the push component's deploy step, where the job's success is the claim that
+the preview it just stood up answers for the commit it deployed.
 
 Three answers, and only the first passes:
 
@@ -420,17 +521,35 @@ unreachable, or credential-less forge answer is "not fresh yet", never a pass. A
 project, token, or API base says so once — `ancestry cannot be checked here … a newer revision reads
 as a wrong one` — and then decides by equality alone, as this gate always did.
 
-Every wait that ends without a fresh answer ends with `ERROR: relay not ready at …` on stderr,
-followed by the relay's current `/health` body. `RELAY_STRICT_SHA=1` restores exact equality for a
-relay whose only meaningful answer is the exact deployed revision; a descendant then takes the
-not-fresh path. `RELAY_READY_ATTEMPTS` and `RELAY_READY_SLEEP_S` set the budget (50 × 6 s by
-default), and an attempt sleeps only what is left of its spacing after its own reads, so a slow forge
-cannot stretch the five minutes.
-
 Ancestry is asked of the forge rather than of the local clone because CI clones are shallow: the
 served commit is usually absent, and any depth guess would fail exactly like the race this tolerates.
 The forge is asked at most once per attempt, and only when the served revision differs from the
 expected one.
+
+Every wait that ends without a fresh answer ends on stderr with `ERROR: relay not ready at …`,
+followed by the relay's current `/health` body — except in preview mode, below, which has its own
+line. `RELAY_STRICT_SHA=1` restores exact equality for a relay whose only meaningful answer is the
+exact deployed revision; a descendant then takes the not-fresh path. `RELAY_READY_ATTEMPTS` and
+`RELAY_READY_SLEEP_S` set the budget (50 × 6 s by default, 30 × 6 s in the review deploy), and an
+attempt sleeps only what is left of its spacing after its own reads, so a slow forge cannot stretch
+it. Each `/health` read is bounded by that spacing as well: a relay that accepts the connection and
+never answers costs one attempt cycle instead of the job's timeout, which is what makes the budget
+the number it claims.
+
+`RELAY_PREVIEW=1` is the review deploy's mode, and it drops the ancestry half entirely: a preview
+serves one commit, the one its deploy stamped, so readiness is exact equality and the forge is never
+asked — the gate needs no token. The host is the `RELAY_PUBLIC_ORIGIN` that same job gave the app,
+and the commit is `CI_COMMIT_SHA`, which `deploy.nix` stamps into the preview as `RELAY_GIT_COMMIT`.
+A preview that never answers reds with its own line, naming the host and the commit and clearing the
+branch rather than guessing at a cause:
+
+```text
+ERROR: preview https://kit-relay-rev-<slug>.slopkit.dev did not serve /health for the deployed commit 8979fda5… after 30 attempts: the review environment failed, the branch's code is not implicated. Stop the preview from its environment page, then re-run this job.
+```
+
+`stop_review` shares `deploy_review`'s `resource_group`, which is the condition GitLab puts on the
+environment page's stop action; without it a wedged preview has no way out that does not need
+`kubectl`.
 
 ## The integration test's "did the agent work" probe
 

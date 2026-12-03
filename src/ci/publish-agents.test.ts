@@ -60,8 +60,18 @@ describe("publish-agents layout", () => {
     expect(sh).not.toMatch(/rig publish --all/);
     expect(sh).not.toContain("agency-tester@");
     expect(sh).toContain('for tag in latest "$TAG"; do');
-    expect(sh).toContain('ref="$HOST/agents/agency-${role}@${tag}"');
+    expect(sh).toContain('echo "$HOST/agents/agency-$1@$2"');
+    expect(sh).toContain('ref="$(target_ref "$target" "$tag")"');
     expect(sh).toContain('./rig publish "$1" --system "$SYSTEM"');
+  });
+
+  it("publishes a named layer alone with the same bounded call", () => {
+    // Chromium is one closure no role publish can upload inside its budget, so
+    // `--layer` exists and a layer run writes the layer ref, never an agent.
+    expect(sh).toContain("--layer");
+    expect(sh).toContain("LAYERS+=(\"$2\")");
+    expect(sh).toContain('echo "$HOST/layers/$1@$2"');
+    expect(sh).toContain("publish ${#TARGETS[@]} layer(s) by name");
   });
 
   it("reads the CLI's own verdict on the browser layers back", () => {
@@ -80,8 +90,8 @@ describe("publish-agents layout", () => {
 
   it("collects publish failures instead of exiting on the first", () => {
     expect(sh).toContain("FAILED=()");
-    expect(sh).toContain('FAILED+=("$role")');
-    expect(sh).toContain("publish failed for roles:");
+    expect(sh).toContain('FAILED+=("$target")');
+    expect(sh).toContain('publish failed for ${KIND}s:');
   });
 
   it("reads every role's tags back against this run's start", () => {
@@ -102,35 +112,157 @@ describe("publish-agents layout", () => {
     expect(block).not.toContain("rig publish");
     expect(block).not.toContain("assert-publish-freshness");
   });
-});
 
-describe("publish-agents CI rules", () => {
-  const ci = readFileSync(".gitlab-ci.yml", "utf8");
-  const job = ci.slice(ci.indexOf("\npublish-agents:"), ci.indexOf("\n.test_integration:"));
-
-  it("publishes on the default branch", () => {
-    expect(job).toContain('if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH');
+  it("bounds every rig call that can hang, with a grace behind the bound", () => {
+    // The job timeout is the anonymous verdict this replaces: a bound around
+    // the call is what lets the script name the step it gave up on.
+    expect(sh).toContain("timeout --kill-after=");
+    expect(sh).toContain('bounded "$UPDATE_BUDGET" "workspace update (kit input)"');
+    expect(sh).toContain('bounded "$BUILD_BUDGET" "dry-run build agency-developer"');
+    expect(sh).toContain('bounded "$ROLE_BUDGET" "publish $1"');
+    // A trip is reported as a budget, not passed through as a rig failure.
+    expect(sh).toContain("exceeded its ${budget}s budget");
+    expect(sh).toContain("killed after a ${KILL_GRACE}s grace");
   });
 
-  it("dry-runs merge requests only when image inputs change", () => {
-    expect(job).toContain('if: $CI_PIPELINE_SOURCE == "merge_request_event"');
-    expect(job).toContain("changes:");
-    expect(job).toContain("RIG_PUBLISH_DRY_RUN");
-    for (const path of [
-      "agents/**/*",
-      "layers/**/*",
-      "src/**/*",
-      "package.json",
-      "package-lock.json",
-      "flue.config.ts",
-      "db.ts",
-      "scripts/ci-publish-agents.sh",
-      "scripts/assert-publish-freshness.ts",
-    ]) {
-      expect(job).toContain(path);
+  it("orders the budgets: build under publish, both far above a warm run and under the job", () => {
+    const budgets = Object.fromEntries(
+      [
+        ...sh.matchAll(
+          /(UPDATE|BUILD|ROLE)_BUDGET="\$\{KIT_PUBLISH_\w+:-(\d+)\}"/g,
+        ),
+      ].map((m) => [m[1]!, Number(m[2])]),
+    );
+    // The warm path measured on the traces is 21 to 43 s; ten times the worst.
+    const WARM = 43;
+    expect(budgets.BUILD).toBeLessThan(budgets.ROLE!);
+    for (const budget of [budgets.UPDATE, budgets.BUILD, budgets.ROLE]) {
+      expect(budget).toBeGreaterThanOrEqual(10 * WARM);
+      expect(budget).toBeLessThan(2 * 60 * 60);
     }
-    expect(job).not.toContain(".slopkit");
-    expect(job).not.toContain("docs/");
+    // Overridable, which is how a check trips one in seconds.
+    expect(sh).toContain("${KIT_PUBLISH_KILL_GRACE:-");
+  });
+});
+
+describe("publish-agents CI jobs", () => {
+  const ci = readFileSync(".gitlab-ci.yml", "utf8");
+  const CI_LINES = ci.split("\n");
+
+  /**
+   * One top-level block: from its key to the next key at column 0, comments
+   * dropped. Endings are asserted on keys and values, and the comment above the
+   * next job names paths this block does not gate on.
+   */
+  function block(name: string): string {
+    const lines = CI_LINES;
+    const start = lines.findIndex((line) => line.startsWith(`${name}:`));
+    if (start < 0) return "";
+    const end = lines.findIndex(
+      (line, index) => index > start && /^[A-Za-z_.][\w.:-]*:/.test(line),
+    );
+    return lines
+      .slice(start, end < 0 ? undefined : end)
+      .filter((line) => !line.trimStart().startsWith("#"))
+      .join("\n");
+  }
+
+  /** The image inputs that both runs are gated on. */
+  const IMAGE_INPUTS = [
+    "agents/**/*",
+    "layers/**/*",
+    "src/**/*",
+    "package.json",
+    "package-lock.json",
+    "flue.config.ts",
+    "db.ts",
+    "scripts/ci-publish-agents.sh",
+    "scripts/assert-publish-freshness.ts",
+  ];
+
+  const base = block(".publish_agents");
+  const publisher = block("publish-agents");
+  const dryRun = block("kit-publish-dry-run");
+
+  it("exists as two jobs over one base", () => {
+    // One job serving both runs is the defect: a resource group belongs to a
+    // job, and rules cannot carry a second one.
+    expect(base).not.toBe("");
+    expect(publisher).toContain("extends: .publish_agents");
+    expect(dryRun).toContain("extends: .publish_agents");
+    // Shared keys live once. `extends` replaces `rules` and `variables`, so
+    // neither may sit here: a base carrying the merge request rule would hand
+    // the default branch publish the dry-run flag.
+    expect(base).toContain("stage: publish");
+    expect(base).toContain("timeout: 2h");
+    expect(base).toContain("scripts/ci-publish-agents.sh");
+    expect(base).not.toContain("rules:");
+    expect(base).not.toContain("variables:");
+    expect(base).not.toContain("resource_group:");
+  });
+
+  it("serializes every tag-writing job, and nothing else, on kit-publish", () => {
+    expect(publisher).toContain("resource_group: kit-publish");
+    expect(publisher).not.toContain("kit-publish-dry-run");
+    expect(ci.match(/resource_group: kit-publish$/gm) ?? []).toHaveLength(2);
+    // A dry run back on this group is the wedge: it queues behind a publisher
+    // that writes nothing the dry run needs.
+    expect(dryRun).not.toMatch(/resource_group: kit-publish$/m);
+  });
+
+  it("runs the merge request dry run on its own group", () => {
+    expect(dryRun).toContain("resource_group: kit-publish-dry-run");
+    expect(dryRun).not.toMatch(/resource_group: kit-publish$/m);
+    expect(dryRun).toContain('if: $CI_PIPELINE_SOURCE == "merge_request_event"');
+    expect(dryRun).not.toContain('$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH');
+    // Job level, so a retry of the job is still a dry run.
+    expect(dryRun).toMatch(/variables:\n\s+RIG_PUBLISH_DRY_RUN: "1"/);
+  });
+
+  it("publishes on the default branch, with no dry-run flag", () => {
+    expect(publisher).toContain('if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH');
+    expect(publisher).not.toContain("merge_request_event");
+    expect(publisher).not.toContain("RIG_PUBLISH_DRY_RUN");
+  });
+
+  it("gates both runs on one shared image path list", () => {
+    const paths = block(".publish_paths");
+    for (const path of IMAGE_INPUTS) expect(paths).toContain(path);
+    expect(paths).not.toContain(".slopkit");
+    expect(paths).not.toContain("docs/");
+    for (const jobBlock of [publisher, dryRun]) {
+      // Both reference the one anchored list, so neither gate can drift.
+      expect(jobBlock).toContain("changes: *publish_paths");
+      // The fast gate is optional in both: its rules can skip it, and a
+      // required need on a job that never runs reds the pipeline instead.
+      expect(jobBlock).toContain("job: test-node");
+      expect(jobBlock).toContain("optional: true");
+    }
+  });
+
+  it("publishes chromium alone on the default branch, before the roles", () => {
+    const chromium = block("publish-chromium");
+    expect(chromium).toContain("stage: publish");
+    expect(chromium).toContain("scripts/ci-publish-agents.sh --layer chromium");
+    expect(chromium).toContain('if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH');
+    expect(chromium).not.toContain("merge_request_event");
+    expect(chromium).not.toContain("RIG_PUBLISH_DRY_RUN");
+    // It writes tags like the role publisher, so it takes the same lock.
+    expect(chromium).toContain("resource_group: kit-publish");
+    // A cold chromium closure needs more than one role publish's 900 s budget.
+    const budget = Number(
+      chromium.match(/KIT_PUBLISH_ROLE_BUDGET: "(\d+)"/)?.[1] ?? "0",
+    );
+    expect(budget).toBeGreaterThan(900);
+    // The role publisher waits for it, so the closure is cached before the
+    // roles build the same layer.
+    expect(publisher).toContain("job: publish-chromium");
+    // Gated on its own inputs: the merge that adds the job runs it.
+    expect(chromium).toContain("layers/chromium/**/*");
+    expect(chromium).toContain("flake.lock");
+    // `flake.nix` decides whether kit's prebuilt root is reused; a change there
+    // can turn the layer back into a source build.
+    expect(chromium).toContain("flake.nix");
   });
 });
 
@@ -139,10 +271,27 @@ describe("publish-agents CI rules", () => {
  * composes: `rig: layer <name>: unchanged (<storePath>)` for one the registry
  * already holds, and only `rig: layer <name>: evaluating` for one it writes
  * again. `LAYER_AGENT_BROWSER` / `LAYER_CHROMIUM` set the suffix of those lines.
+ *
+ * A call can also hang: `SLEEP_ON` names it by a substring of its arguments and
+ * `SLEEP_FOR` is how long it sits. `TRAP_TERM_ON` makes that call ignore TERM,
+ * so only the kill grace can end it. Every call is logged before it sleeps, so
+ * the log still shows what the script attempted.
  */
 const STUB_RIG = `#!/usr/bin/env bash
 echo "$*" >> "$CALL_LOG"
+if [[ -n "\${SLEEP_ON:-}" && "$*" == *"$SLEEP_ON"* ]]; then
+  if [[ -n "\${TRAP_TERM_ON:-}" && "$*" == *"$TRAP_TERM_ON"* ]]; then
+    trap '' TERM
+  fi
+  sleep "\${SLEEP_FOR:-60}"
+fi
 if [[ "$1" == "publish" ]]; then
+  if [[ "$2" == */layers/* ]]; then
+    layer="\${2#*/layers/}"
+    layer="\${layer%@*}"
+    echo "rig: layer \${layer}: \${LAYER_PUBLISH:-unchanged (/nix/store/ddd-\${layer})}" >&2
+    exit 0
+  fi
   role="\${2#*/agents/agency-}"
   role="\${role%@*}"
   case "$role" in
@@ -171,7 +320,10 @@ type ScriptRun = {
  * role being skipped, and the check that blessed the nine-role list is what
  * this replaces.
  */
-function runPublishScript(env: Record<string, string> = {}): ScriptRun {
+function runPublishScript(
+  env: Record<string, string> = {},
+  args: string[] = [],
+): ScriptRun {
   const dir = mkdtempSync(join(tmpdir(), "publish-agents-"));
   try {
     mkdirSync(join(dir, "scripts"), { recursive: true });
@@ -202,7 +354,7 @@ function runPublishScript(env: Record<string, string> = {}): ScriptRun {
     writeFileSync(join(dir, "fake-rig"), STUB_RIG);
     chmodSync(join(dir, "fake-rig"), 0o755);
 
-    const result = spawnSync("bash", ["scripts/ci-publish-agents.sh"], {
+    const result = spawnSync("bash", ["scripts/ci-publish-agents.sh", ...args], {
       cwd: dir,
       encoding: "utf8",
       env: {
@@ -276,6 +428,37 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     );
   });
 
+  it("publishes a named layer alone and reads it back", () => {
+    const { calls, stdout, status } = runPublishScript({}, ["--layer", "chromium"]);
+    const published = calls.filter((c) => c.startsWith("publish "));
+    // Only the layer, both tags: a role ref here would put chromium's closure
+    // back inside an eleven-way race.
+    expect(published).toEqual([
+      "publish repo.test/layers/chromium@latest --system x86_64-linux",
+      "publish repo.test/layers/chromium@1a2b3c4 --system x86_64-linux",
+    ]);
+    const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
+    expect(readBack).toBeDefined();
+    expect(readBack).toContain("--layer chromium");
+    expect(readBack).not.toContain("--role");
+    // The CLI said the layer was already there, so the read-back must accept the
+    // older tag instead of calling it stale.
+    expect(readBack).toContain("--unchanged chromium");
+    expect(stdout).toContain("publish 1 layer(s) by name: chromium");
+    expect(stdout).toContain("layers=1 failed_calls=0");
+    expect(status).toBe(0);
+  });
+
+  it("asks the read-back for a fresh tag when the layer was written again", () => {
+    const { calls } = runPublishScript(
+      { LAYER_PUBLISH: "evaluating" },
+      ["--layer", "chromium"],
+    );
+    const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
+    expect(readBack).toContain("--layer chromium");
+    expect(readBack).not.toContain("--unchanged");
+  });
+
   it("names the browser layer and the role when a publish wrote it again", () => {
     // What a changed `chromium` layer looks like: the CLI prints the evaluating
     // line and never the unchanged one.
@@ -298,6 +481,91 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     const { stdout } = runPublishScript();
     expect(stdout).toMatch(/^disk free before publish: \S+$/m);
     expect(stdout).toMatch(/^disk free after publish: \S+$/m);
+  });
+
+  it("prints the step and its budget before every bounded call", () => {
+    const { stdout } = runPublishScript();
+    // The bound is the trace's own statement of what it will wait for, and the
+    // first line a wedge leaves behind.
+    expect(stdout).toMatch(/^budgets: update=\d+s build=\d+s role=\d+s grace=\d+s$/m);
+    expect(stdout).toMatch(
+      /^rig call: workspace update \(kit input\) budget=\d+s grace=\d+s$/m,
+    );
+    for (const role of ROLE_DIRS) {
+      expect(stdout).toMatch(
+        new RegExp(
+          `^rig call: publish repo\\.test/agents/agency-${role}@latest budget=\\d+s grace=\\d+s$`,
+          "m",
+        ),
+      );
+    }
+  });
+
+  it("ends the dry run on its own terms when the build outlives its budget", () => {
+    const started = Date.now();
+    const { calls, stdout, status } = runPublishScript({
+      RIG_PUBLISH_DRY_RUN: "1",
+      KIT_PUBLISH_BUILD_BUDGET: "1",
+      KIT_PUBLISH_KILL_GRACE: "2",
+      SLEEP_ON: "agent build",
+      SLEEP_FOR: "60",
+    });
+    const elapsed = Date.now() - started;
+    // A budget trip, not the job timeout: the step is named and the run is over.
+    expect(stdout).toContain(
+      "ERROR: dry-run build agency-developer exceeded its 1s budget; killed after a 2s grace",
+    );
+    expect(status).toBe(124);
+    // Nothing after the build: no tag written, no read-back to compare.
+    expect(calls.some((call) => call.startsWith("publish "))).toBe(false);
+    expect(calls.some((call) => call.includes("assert-publish-freshness.ts"))).toBe(
+      false,
+    );
+    // 3 s of budget and grace against a build that would sit for 60.
+    expect(elapsed).toBeLessThan(20_000);
+  });
+
+  it("names a role whose publish outlived its budget and keeps publishing the rest", () => {
+    const { calls, stdout, status } = runPublishScript({
+      KIT_PUBLISH_ROLE_BUDGET: "1",
+      KIT_PUBLISH_KILL_GRACE: "2",
+      SLEEP_ON: "agency-developer@latest",
+      SLEEP_FOR: "60",
+    });
+    expect(stdout).toContain(
+      "ERROR: publish repo.test/agents/agency-developer@latest exceeded its 1s budget; killed after a 2s grace",
+    );
+    expect(stdout).toContain(
+      "ERROR: publish failed for repo.test/agents/agency-developer@latest",
+    );
+    // The loop goes on: every role is still attempted for both tags, the
+    // read-back still runs against the run's start, and the summary still names
+    // the role it could not publish.
+    const published = calls.filter((call) => call.startsWith("publish "));
+    expect(published).toHaveLength(ROLE_DIRS.length * 2);
+    expect(calls.some((call) => call.includes("assert-publish-freshness.ts"))).toBe(
+      true,
+    );
+    expect(stdout).toContain("ERROR: publish failed for agents: developer");
+    expect(stdout).toContain("failed_calls=1");
+    expect(status).toBe(1);
+  });
+
+  it("takes a child that ignores TERM down within the grace, not the budget", () => {
+    const started = Date.now();
+    const { status } = runPublishScript({
+      RIG_PUBLISH_DRY_RUN: "1",
+      KIT_PUBLISH_BUILD_BUDGET: "1",
+      KIT_PUBLISH_KILL_GRACE: "2",
+      SLEEP_ON: "agent build",
+      SLEEP_FOR: "60",
+      TRAP_TERM_ON: "agent build",
+    });
+    const elapsed = Date.now() - started;
+    expect(status).toBe(124);
+    // Budget 1 s plus grace 2 s ends a child that would otherwise sit 60 s: the
+    // measurement, not a text match, is what proves the KILL was sent.
+    expect(elapsed).toBeLessThan(20_000);
   });
 });
 

@@ -12,6 +12,7 @@
       role = "reviewer";
       description = "Agency reviewer: request changes or approve.";
       extraLayerModules = {
+        quickpage = import ../../layers/quickpage/default.nix;
         agent-browser = kit.layers.agent-browser;
         chromium = import ../../layers/chromium/default.nix;
         osmani-security = (import ../../layers/fetched-skills/default.nix).osmani-security;

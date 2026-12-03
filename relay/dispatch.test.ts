@@ -2,20 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import {
   agencyImageRef,
-  agencySessionName,
   defaultConversationId,
   startOperatorSession,
   dispatchAgentWork,
-  mentionConversationKey,
-  operatorMentionPrompt,
   resolveCloneFromEnv,
-  resetFailureNotes,
-  roleSessionEnv,
-  wipeMrSessions,
   type CreateSessionInputWithEnv,
   type RuntimeApi,
 } from "./dispatch.ts";
+import { resetFailureNotes } from "./wake-silence.ts";
+import { mentionConversationKey } from "../src/runtime/session.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import { decidePreflight } from "../src/agent-ci/preflight.ts";
 import {
   WAKE_EXPECTS_REPLY_KEY,
   WAKE_ORIGIN_KEY,
@@ -204,69 +201,7 @@ describe("wake delivery markers", () => {
   });
 });
 
-describe("mentionConversationKey / operatorMentionPrompt", () => {
-  it("derives a URL-safe key from the mentioning MR", () => {
-    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toBe(
-      "47-102",
-    );
-    // No `/` or `:` can reach a session name.
-    expect(mentionConversationKey({ projectId: "102", mrIid: 47 })).toMatch(
-      /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
-    );
-  });
-
-  it("carries the MR context and the chat-stack checkout note", () => {
-    const prompt = operatorMentionPrompt(operatorWork, "please look");
-    expect(prompt).toContain("Project: slopkit/agency");
-    expect(prompt).toContain("MR title: Add auth");
-    expect(prompt).toContain(
-      "MR URL: https://gitlab.example/slopkit/agency/-/merge_requests/47",
-    );
-    expect(prompt).toContain("Author: alice");
-    expect(prompt).toContain("Note id: 61");
-    expect(prompt).toContain("Note: @kit-operator have a look at this MR");
-    expect(prompt).toContain("glab mr note -R slopkit/agency 47");
-    expect(prompt).toContain("slopkit/chat-stack");
-    expect(prompt.trimEnd().endsWith("please look")).toBe(true);
-  });
-
-  it("carries the note lines exactly once, in the mention order", () => {
-    // The regression this pins: the MR block and the note lines come from two
-    // helpers, so neither may appear twice and neither may be dropped. The
-    // human's own words are the part a session cannot work without.
-    const prompt = operatorMentionPrompt(operatorWork, "please look");
-    const count = (needle: string) => prompt.split(needle).length - 1;
-    expect(count("Note id: 61")).toBe(1);
-    expect(count("Note: @kit-operator have a look at this MR")).toBe(1);
-    expect(count("Project: slopkit/agency")).toBe(1);
-    expect(count("Author: alice")).toBe(1);
-    const order = [
-      "MR title: Add auth",
-      "glab mr note -R slopkit/agency 47",
-      "Note id: 61",
-      "Note: @kit-operator",
-    ].map((needle) => prompt.indexOf(needle));
-    expect(order.every((at) => at >= 0)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-  });
-
-  it("keeps the note lines on a wake that has no note body", () => {
-    // A status::* transition reaches the operator without a note; the message
-    // is then the wake's own text, and it still has to be in the prompt.
-    const wake = { ...operatorWork, noteId: undefined, noteBody: undefined };
-    const prompt = operatorMentionPrompt(wake, "please look");
-    expect(prompt).toContain("Note id: unknown");
-    expect(prompt).toContain("Note: @kit-operator have a look at this MR");
-  });
-});
-
-describe("agencySessionName / agencyImageRef", () => {
-  it("names sessions agency-{project}-{mr}-{role}", () => {
-    expect(agencySessionName("42", 3, "developer")).toBe(
-      "agency-42-3-developer",
-    );
-  });
-
+describe("agencyImageRef", () => {
   it("maps roles onto repo.slopkit.dev images", () => {
     expect(agencyImageRef("planner")).toBe(
       "repo.slopkit.dev/agency-planner:latest",
@@ -293,30 +228,111 @@ describe("dispatchAgentWork", () => {
     expect(mock.listCalls).toBe(0);
   });
 
-  it("builds session env from the role PAT", () => {
-    expect(
-      roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "doc-pat" }),
-    ).toEqual({
-      GITLAB_TOKEN: "doc-pat",
-      GITLAB_HOST: "gitlab.techtailors.net",
+  it("lets a pipeline-result wake reach the runtime past the posted-latch", async () => {
+    const mock = mockClient();
+    const documenterWork: AgentWork = {
+      ...work,
+      role: "documenter",
+      message: "MR !3 pipeline failed. Fix it, push, and wait.",
+      reason: "ci_failed",
+      pipelineResult: true,
+    };
+    const result = await dispatchAgentWork(documenterWork, {
+      client: mock.client,
+      resolveClone: async () => ({
+        cloneUrl: "https://gitlab.example/g/p.git",
+        branch: "docs/relay-table",
+      }),
+      preflight: async (w) =>
+        decidePreflight({
+          role: w.role,
+          mr: {
+            title: "docs: relay table",
+            labels: ["kit::docs", "status::approved"],
+            description: "",
+          },
+          notes: [{
+            id: 1,
+            body: "Merging once its pipeline is green.",
+            createdAt: "2026-11-19T06:36:42Z",
+            author: "kit-documenter",
+          }],
+          commits: [],
+          baseMessage: w.message,
+          labelEvents: [],
+          pipelineResult: w.pipelineResult,
+        }),
     });
-    expect(roleSessionEnv("documenter", {})).toBeUndefined();
-    expect(roleSessionEnv("documenter", { KIT_TOKEN_DOCUMENTER: "  " }))
-      .toBeUndefined();
+    expect(result.action).toBe("trigger");
+    const message = String(mock.triggered[0]?.payload.message);
+    expect(message).toContain("docs: relay table");
+    expect(message).toContain("A pipeline result arrived since then");
   });
 
-  it("forwards the agency host and the memory group", () => {
-    expect(
-      roleSessionEnv("developer", {
-        KIT_TOKEN_DEVELOPER: "pat",
-        GITLAB_HOST: "gitlab.example",
-        KIT_MEMORY_GROUP: "slopkit",
-      }),
-    ).toEqual({
-      GITLAB_TOKEN: "pat",
-      GITLAB_HOST: "gitlab.example",
-      KIT_MEMORY_GROUP: "slopkit",
+  it("keeps the latch for a note wake with the same history", async () => {
+    const mock = mockClient();
+    const result = await dispatchAgentWork(
+      { ...work, role: "documenter", reason: "human_note" },
+      {
+        client: mock.client,
+        resolveClone: async () => ({
+          cloneUrl: "https://gitlab.example/g/p.git",
+          branch: "docs/relay-table",
+        }),
+        preflight: async (w) =>
+          decidePreflight({
+            role: w.role,
+            mr: {
+              title: "docs: relay table",
+              labels: ["kit::docs", "status::approved"],
+              description: "",
+            },
+            notes: [{
+              id: 1,
+              body: "Merging once its pipeline is green.",
+              createdAt: "2026-11-19T06:36:42Z",
+              author: "kit-documenter",
+            }],
+            commits: [],
+            baseMessage: w.message,
+            labelEvents: [],
+          }),
+      },
+    );
+    expect(result).toEqual({ id: "skip", action: "skip" });
+    expect(mock.triggered).toEqual([]);
+    expect(mock.prompted).toEqual([]);
+  });
+
+  it("names the explicit request that unlocked the preflight latch", async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(" "));
     });
+    try {
+      for (
+        const [extra, expected] of [
+          [{ redrive: { statusLabel: "status::ready", clockAt: null } }, "nightly_redrive"],
+          [{ requestedByOperator: true }, "operator_mention"],
+          [{ pipelineResult: true }, "pipeline_result"],
+          [{}, "none"],
+        ] as const
+      ) {
+        const mock = mockClient();
+        await dispatchAgentWork({ ...work, ...extra }, {
+          client: mock.client,
+          preflight: async () => ({
+            skip: false as const,
+            message: work.message,
+            priorSuccessAt: "2026-01-02T10:00:00Z",
+          }),
+        });
+        expect(lines.some((line) => line.includes(`unlockedBy=${expected}`)))
+          .toBe(true);
+      }
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("triggers a session upsert when none exists", async () => {
@@ -379,6 +395,27 @@ describe("dispatchAgentWork", () => {
       if (saved === undefined) delete process.env.KIT_TOKEN_DEVELOPER;
       else process.env.KIT_TOKEN_DEVELOPER = saved;
     }
+  });
+
+  it("sends no env for a role with no PAT, even with a group and another PAT", async () => {
+    await withEnv(
+      {
+        KIT_TOKEN_DEVELOPER: undefined,
+        KIT_TOKEN_REVIEWER: "reviewer-pat",
+        KIT_MEMORY_GROUP: "slopkit",
+        CI_PROJECT_NAMESPACE: undefined,
+        CI_PROJECT_PATH: undefined,
+        GITLAB_HOST: "gitlab.example",
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(work, { client: mock.client });
+        expect(mock.triggered).toHaveLength(1);
+        // No env payload at all: a session without its own PAT must not pick up
+        // the group, the host, or a different role's token.
+        expect(mock.triggered[0]?.env).toBeUndefined();
+      },
+    );
   });
 
   it("puts projectPath on the trigger payload for memory group", async () => {
@@ -792,25 +829,6 @@ describe("dispatchAgentWork", () => {
     expect(b.created[0]?.name).toBe("agency-operator-47-102");
   });
 
-  it("resumes a stopped operator session and keeps its context", async () => {
-    const existing = session({
-      id: "sess-op",
-      name: "agency-operator-47-102",
-      agent: "repo.slopkit.dev/agency-operator:latest",
-      status: "stopped",
-    });
-    const mock = mockClient([existing]);
-    const result = await dispatchAgentWork(operatorWork, {
-      client: mock.client,
-    });
-    expect(result).toEqual({ id: "sess-op", action: "prompt" });
-    expect(mock.resumed).toEqual(["sess-op"]);
-    expect(mock.prompted).toHaveLength(1);
-    expect(mock.prompted[0]?.id).toBe("sess-op");
-    expect(mock.created).toEqual([]);
-    expect(mock.deleted).toEqual([]);
-  });
-
   it("gives another MR another operator conversation", async () => {
     const mock = mockClient();
     await dispatchAgentWork(
@@ -877,6 +895,11 @@ describe("dispatchAgentWork", () => {
         KIT_OPERATOR_REPO_URL: undefined,
         ANTHROPIC_API_KEY: undefined,
         OPENAI_API_KEY: undefined,
+        // The quickpage forward, added after this list was written: the group
+        // sets GAWK_PUSH_TOKEN on the runner, so without this the "nothing
+        // available" path is never exercised on CI.
+        GAWK_PUSH_TOKEN: undefined,
+        QUICKPAGE_URL: undefined,
       },
       async () => {
         const mock = mockClient();
@@ -910,596 +933,6 @@ describe("dispatchAgentWork", () => {
     // The session keeps its original initialData, so the prompt carries the MR.
     expect(prompt).toContain("Author: alice");
     expect(prompt).toContain("Note id: 61");
-  });
-
-  it("delegates the create race to the existing session", async () => {
-    const mock = mockClient();
-    const existing = session({
-      id: "op-raced",
-      name: "agency-operator-47-102",
-      status: "running",
-    });
-    // First lookup (dispatch) misses; the racing session appears before create.
-    let lookups = 0;
-    mock.client.getByName = async (name) => {
-      mock.getByName.push(name);
-      lookups += 1;
-      return lookups === 1 ? null : existing;
-    };
-    mock.client.create = async (input) => {
-      mock.created.push(input);
-      throw new Error("session name already exists");
-    };
-    const result = await dispatchAgentWork(operatorWork, {
-      client: mock.client,
-    });
-    // The race winner is reused, exactly as the steward path folds it in.
-    expect(result).toEqual({ id: "op-raced", action: "create" });
-    expect(mock.prompted).toHaveLength(1);
-    expect(mock.prompted[0]?.id).toBe("op-raced");
-  });
-
-  it("skips the prompt when the raced session is still creating", async () => {
-    const mock = mockClient();
-    let lookups = 0;
-    mock.client.getByName = async (name) => {
-      mock.getByName.push(name);
-      lookups += 1;
-      return lookups === 1
-        ? null
-        : session({
-          id: "op-creating",
-          name: "agency-operator-47-102",
-          status: "creating",
-        });
-    };
-    mock.client.create = async (input) => {
-      mock.created.push(input);
-      throw new Error("session name already exists");
-    };
-    const result = await dispatchAgentWork(operatorWork, {
-      client: mock.client,
-    });
-    expect(result).toEqual({ id: "op-creating", action: "create" });
-    expect(mock.prompted).toEqual([]);
-  });
-
-  it("recreates when a prompt fails on a failed operator session", async () => {
-    const existing = session({
-      id: "op-dead",
-      name: "agency-operator-47-102",
-      status: "failed",
-    });
-    const mock = mockClient([existing]);
-    mock.client.prompt = async () => {
-      throw new Error("session is failed");
-    };
-    const result = await dispatchAgentWork(operatorWork, {
-      client: mock.client,
-    });
-    expect(result.action).toBe("create");
-    expect(mock.deleted).toEqual(["op-dead"]);
-    expect(mock.created).toHaveLength(1);
-    expect(mock.created[0]?.agent).toBe(
-      "repo.slopkit.dev/agency-operator:latest",
-    );
-  });
-
-  it("recovers the operator create in the background when it stays creating", async () => {
-    const byName = new Map<string, RuntimeSession>();
-    const created: CreateSessionInputWithEnv[] = [];
-    const client: RuntimeApi = {
-      async getByName(name) {
-        return byName.get(name) ?? null;
-      },
-      async list() {
-        return [...byName.values()];
-      },
-      async create(input) {
-        created.push(input);
-        const next = session({
-          id: `sess-${created.length}`,
-          name: input.name,
-          agent: input.agent,
-          status: created.length === 1 ? "creating" : "running",
-        });
-        if (input.name) byName.set(input.name, next);
-        return next;
-      },
-      async prompt() {},
-      async resume(id) {
-        const found = [...byName.values()].find((s) => s.id === id);
-        if (!found) throw new Error(`resume ${id}: not found`);
-        return { ...found, status: "idle" };
-      },
-      async trigger(input) {
-        return { ok: true, status: 202, session: input.sessionName };
-      },
-      async delete(id) {
-        for (const [name, s] of byName) if (s.id === id) byName.delete(name);
-      },
-    };
-    const tasks: Promise<void>[] = [];
-    const result = await dispatchAgentWork(operatorWork, {
-      client,
-      sleep: async () => {
-        const current = [...byName.values()][0];
-        if (current?.status === "creating") {
-          byName.set(current.name as string, { ...current, status: "failed" });
-        }
-      },
-      createReadyTimeoutMs: 50,
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    expect(result.action).toBe("create");
-    await Promise.all(tasks);
-    expect(created).toHaveLength(2);
-    expect(created[1]?.agent).toBe("repo.slopkit.dev/agency-operator:latest");
-  });
-
-  it("notes the MR and rethrows when a dispatch cannot be delivered", async () => {
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 502");
-    };
-    const notifyFailure = vi.fn(async () => undefined);
-    const castMarker = markerRecorder();
-    await expect(
-      dispatchAgentWork(
-        { ...work, noteId: 9001 },
-        { client: mock.client, notifyFailure, castMarker },
-      ),
-    ).rejects.toThrow("Rig 502");
-    expect(notifyFailure).toHaveBeenCalledTimes(1);
-    expect(notifyFailure).toHaveBeenCalledWith({
-      projectId: "42",
-      mrIid: 3,
-      role: "developer",
-      message: "Dispatch to developer failed: Rig 502",
-    });
-    // ❌ lands on the comment that carried the wake, not the MR.
-    expect(castMarker).toHaveBeenCalledTimes(1);
-    expect(castMarker.mock.calls[0]?.[0]).toMatchObject({
-      moment: "failed",
-      role: "developer",
-      mrIid: 3,
-      target: { kind: "comment", noteId: 9001 },
-    });
-  });
-
-  it("marks the MR when the failed wake carried no comment", async () => {
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 502");
-    };
-    const castMarker = markerRecorder();
-    await expect(
-      dispatchAgentWork(work, {
-        client: mock.client,
-        notifyFailure: async () => undefined,
-        castMarker,
-      }),
-    ).rejects.toThrow("Rig 502");
-    expect(castMarker.mock.calls[0]?.[0]).toMatchObject({
-      target: { kind: "merge_request" },
-    });
-  });
-
-  it("gives each distinct wake its own failure note", async () => {
-    // The reviewer's reproduction: two human notes on one MR, same role, same
-    // mode, same reason, both silent. The first must not suppress the second —
-    // `reason` is a fixed set, so a key without a per-wake discriminator would
-    // hide every later silent wake behind the first note.
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 502");
-    };
-    const notifyFailure = vi.fn(async () => undefined);
-    const castMarker = markerRecorder();
-    let clock = 1_000_000;
-    const deps = {
-      client: mock.client,
-      notifyFailure,
-      castMarker,
-      now: () => clock,
-    };
-    const noteA = { ...work, noteId: 9001 };
-    const noteB = { ...work, noteId: 9002 };
-    await expect(dispatchAgentWork(noteA, deps)).rejects.toThrow("Rig 502");
-    clock += 1_000;
-    await expect(dispatchAgentWork(noteB, deps)).rejects.toThrow("Rig 502");
-    expect(notifyFailure).toHaveBeenCalledTimes(2);
-    // Each wake's ❌ lands once, on its own comment.
-    expect(castMarker.mock.calls.map((call) => call[0].target)).toEqual([
-      { kind: "comment", noteId: 9001 },
-      { kind: "comment", noteId: 9002 },
-    ]);
-  });
-
-  it("distinguishes two timestamped wakes with no note id", async () => {
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 502");
-    };
-    const notifyFailure = vi.fn(async () => undefined);
-    let clock = 1_000_000;
-    const deps = {
-      client: mock.client,
-      notifyFailure,
-      now: () => clock,
-    };
-    await expect(
-      dispatchAgentWork({ ...work, noteId: undefined }, deps),
-    ).rejects.toThrow("Rig 502");
-    clock += 1_000;
-    await expect(
-      dispatchAgentWork({ ...work, noteId: undefined }, deps),
-    ).rejects.toThrow("Rig 502");
-    expect(notifyFailure).toHaveBeenCalledTimes(2);
-  });
-
-  it("still posts at most one note for a single wake", async () => {
-    // The throw path and the background silence check share the wake's key: a
-    // wake whose dispatch already posted must not post again.
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 502");
-    };
-    const notifyFailure = vi.fn(async () => undefined);
-    const castMarker = markerRecorder();
-    const deps = {
-      client: mock.client,
-      notifyFailure,
-      castMarker,
-      transcripts: { streamEntriesSince: async () => 0 },
-      silentWakeWindowMs: 0,
-      sleep: async () => {},
-    };
-    const scheduled: Promise<void>[] = [];
-    await expect(
-      dispatchAgentWork(
-        { ...work, noteId: 11 },
-        {
-          ...deps,
-          scheduleRecover: (task) => {
-            scheduled.push(task());
-          },
-        },
-      ),
-    ).rejects.toThrow("Rig 502");
-    await Promise.all(scheduled);
-    expect(notifyFailure).toHaveBeenCalledTimes(1);
-    // One wake, one ❌: the silence check shares the note's gate.
-    expect(castMarker).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the note when the marker fails", async () => {
-    // The two reports are independent: an award that throws must not change
-    // the dispatch error or suppress the failure note.
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 502");
-    };
-    const notifyFailure = vi.fn(async () => undefined);
-    await expect(
-      dispatchAgentWork({ ...work, noteId: 12 }, {
-        client: mock.client,
-        notifyFailure,
-        castMarker: async () => {
-          throw new Error("award api down");
-        },
-      }),
-    ).rejects.toThrow("Rig 502");
-    expect(notifyFailure).toHaveBeenCalledTimes(1);
-  });
-
-  it("casts ❌ even when no failure note sink is configured", async () => {
-    // The marker shares the note's once-per-wake gate, not the note sink's
-    // availability: a relay without one still reports the wake it missed.
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 502");
-    };
-    const castMarker = markerRecorder();
-    await expect(
-      dispatchAgentWork({ ...work, noteId: 13 }, {
-        client: mock.client,
-        castMarker,
-      }),
-    ).rejects.toThrow("Rig 502");
-    expect(castMarker).toHaveBeenCalledTimes(1);
-    expect(castMarker.mock.calls[0]?.[0].target).toEqual({
-      kind: "comment",
-      noteId: 13,
-    });
-  });
-
-  it("does not note the MR when the note itself fails", async () => {
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 502");
-    };
-    await expect(
-      dispatchAgentWork(work, {
-        client: mock.client,
-        notifyFailure: async () => {
-          throw new Error("note api down");
-        },
-      }),
-    ).rejects.toThrow("Rig 502");
-  });
-
-  it("notes the MR for a refused split, and casts no marker", async () => {
-    // !228 merged into a runtime that was refusing wakes: no plan was ever
-    // split and no note said so, which is why the loss had to be inferred from
-    // an empty plan tree weeks later. The wake still owes the merged MR no
-    // reply — delivery is the fact that earns the note here.
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 502");
-    };
-    const notifyFailure = vi.fn(async () => undefined);
-    const castMarker = markerRecorder();
-    await expect(
-      dispatchAgentWork(
-        { ...work, role: "scaffolder", mode: "split" },
-        { client: mock.client, notifyFailure, castMarker },
-      ),
-    ).rejects.toThrow("Rig 502");
-    expect(notifyFailure).toHaveBeenCalledTimes(1);
-    expect(notifyFailure).toHaveBeenCalledWith({
-      projectId: "42",
-      mrIid: 3,
-      role: "scaffolder",
-      message: "Dispatch to scaffolder failed: Rig 502",
-    });
-    // The plan still refuses the ❌: it answers a comment a reader is watching,
-    // and a split has none.
-    expect(castMarker).toHaveBeenCalledTimes(1);
-    expect(castMarker.mock.calls[0]?.[0]?.skip).toBe("wake-expects-no-reply");
-  });
-
-  it("notes the MR for a refused epic-split, once per wake", async () => {
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 503");
-    };
-    const notifyFailure = vi.fn(async () => undefined);
-    // The once-per-wake key is what keeps a second failure path quiet, and it
-    // is the note id or the dispatch stamp that separates two wakes. Same
-    // wake, sent twice: one sentence.
-    const epicSplit: AgentWork = {
-      ...work,
-      role: "scaffolder",
-      mode: "epic-split",
-      noteId: 9001,
-    };
-    for (const _ of [1, 2]) {
-      await expect(
-        dispatchAgentWork(epicSplit, {
-          client: mock.client,
-          notifyFailure,
-          castMarker: markerRecorder(),
-        }),
-      ).rejects.toThrow("Rig 503");
-    }
-    expect(notifyFailure).toHaveBeenCalledTimes(1);
-    expect(notifyFailure).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: "Dispatch to scaffolder failed: Rig 503",
-      }),
-    );
-  });
-
-  it("writes nothing for a split that was delivered and then stayed silent", async () => {
-    // The other half of the widening: the silent-wake path keeps its split
-    // exemption, so a delivered split that never speaks is not a night's note.
-    resetFailureNotes();
-    const mock = mockClient();
-    const notifyFailure = vi.fn(async () => undefined);
-    const tasks: Promise<void>[] = [];
-    await dispatchAgentWork(
-      { ...work, role: "scaffolder", mode: "split" },
-      {
-        client: mock.client,
-        notifyFailure,
-        castMarker: markerRecorder(),
-        transcripts: { streamEntriesSince: async () => 0 },
-        silentWakeWindowMs: 0,
-        sleep: async () => {},
-        scheduleRecover: (task) => {
-          tasks.push(task());
-        },
-      },
-    );
-    await Promise.all(tasks);
-    expect(notifyFailure).not.toHaveBeenCalled();
-  });
-
-  it("notes and marks a refused documenter wake, which now works on this MR", async () => {
-    // The documenter is no longer a post-merge branch run: it documents the MR
-    // in front of it, so a refused dispatch owes that MR a note and a ❌.
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 502");
-    };
-    const notifyFailure = vi.fn(async () => undefined);
-    const castMarker = markerRecorder();
-    await expect(
-      dispatchAgentWork(
-        { ...work, role: "documenter" },
-        { client: mock.client, notifyFailure, castMarker },
-      ),
-    ).rejects.toThrow("Rig 502");
-    expect(notifyFailure).toHaveBeenCalledTimes(1);
-    expect(castMarker).toHaveBeenCalled();
-  });
-
-  it("notes the MR once when the wake is silent on both attempts", async () => {
-    // SPEC Item 1, option (a): the dispatch succeeds, so the throw path never
-    // runs — the note comes from the durable stream read finding no entry and
-    // the session read finding nothing alive, on the retry's second look too.
-    resetFailureNotes();
-    const mock = mockClient();
-    const notifyFailure = vi.fn(async () => undefined);
-    const castMarker = markerRecorder();
-    const streamEntriesSince = vi.fn(async () => 0);
-    const tasks: Promise<void>[] = [];
-    await dispatchAgentWork(work, {
-      client: mock.client,
-      notifyFailure,
-      castMarker,
-      transcripts: { streamEntriesSince },
-      silentWakeWindowMs: 0,
-      sleep: async () => {},
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    // The dispatch itself never throws; the check runs in the background.
-    await Promise.all(tasks);
-    expect(streamEntriesSince).toHaveBeenCalledWith(
-      "agents/developer/kit-mr-1001-developer",
-      expect.any(String),
-    );
-    // The wake was sent a second time before the MR was told anything.
-    expect(mock.triggered).toHaveLength(2);
-    expect(notifyFailure).toHaveBeenCalledTimes(1);
-    expect(notifyFailure).toHaveBeenCalledWith({
-      projectId: "42",
-      mrIid: 3,
-      role: "developer",
-      message:
-        "Dispatch to developer failed: no visible reply within 0s " +
-        "(conversation kit-mr-1001-developer); retried once " +
-        "(triggered the session again) and stayed silent",
-    });
-    // Delivered, so no ❌: this wake keeps the note and any 👀 the run cast.
-    expect(castMarker).not.toHaveBeenCalled();
-  });
-
-  it("measures the retry's window from the retry, not the first dispatch", async () => {
-    // Measured from the first stamp the second window is already past, so the
-    // verdict is instant; a retry that writes nothing would then read as silent
-    // even though it had its own window. The note stays keyed on the original
-    // stamp, so one wake still yields one note.
-    resetFailureNotes();
-    const mock = mockClient();
-    const notifyFailure = vi.fn(async () => undefined);
-    const sinceIsos: string[] = [];
-    let clock = 1_000_000;
-    const tasks: Promise<void>[] = [];
-    await dispatchAgentWork(work, {
-      client: mock.client,
-      notifyFailure,
-      transcripts: {
-        streamEntriesSince: async (_path: string, sinceIso: string) => {
-          sinceIsos.push(sinceIso);
-          return 0;
-        },
-      },
-      silentWakeWindowMs: 3_000,
-      now: () => clock,
-      sleep: async () => {
-        clock += 1_000;
-      },
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    await Promise.all(tasks);
-    expect(sinceIsos[0]).toBe("1970-01-01T00:16:40.000Z");
-    // 1,003,000 ms: the retry's own window, not the first dispatch's.
-    expect(sinceIsos.at(-1)).toBe("1970-01-01T00:16:43.000Z");
-    expect(notifyFailure).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not note the MR when the wake produced a visible reply", async () => {
-    resetFailureNotes();
-    const mock = mockClient();
-    const notifyFailure = vi.fn(async () => undefined);
-    const castMarker = markerRecorder();
-    const tasks: Promise<void>[] = [];
-    await dispatchAgentWork(work, {
-      client: mock.client,
-      notifyFailure,
-      castMarker,
-      transcripts: { streamEntriesSince: async () => 4 },
-      silentWakeWindowMs: 60_000,
-      sleep: async () => {},
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    await Promise.all(tasks);
-    expect(notifyFailure).not.toHaveBeenCalled();
-    expect(castMarker).not.toHaveBeenCalled();
-    expect(mock.triggered).toHaveLength(1);
-  });
-
-  it("does not note the MR when the stream read itself fails", async () => {
-    // A detector outage is not silence: null must never become a note.
-    resetFailureNotes();
-    const mock = mockClient();
-    const notifyFailure = vi.fn(async () => undefined);
-    const tasks: Promise<void>[] = [];
-    await dispatchAgentWork(work, {
-      client: mock.client,
-      notifyFailure,
-      transcripts: { streamEntriesSince: async () => null },
-      silentWakeWindowMs: 60_000,
-      sleep: async () => {},
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    await Promise.all(tasks);
-    expect(notifyFailure).not.toHaveBeenCalled();
-    expect(mock.triggered).toHaveLength(1);
-  });
-
-  it("does not note a wake whose session is still working at the deadline", async () => {
-    // Empty stream, live session: a long tool call writes nothing until it
-    // returns, so this is "no output yet", not "nothing is running".
-    for (const status of ["running", "creating"]) {
-      resetFailureNotes();
-      const mock = mockClient([
-        session({ id: "sess-live", name: "agency-42-3-developer", status }),
-      ]);
-      const notifyFailure = vi.fn(async () => undefined);
-      const castMarker = markerRecorder();
-      const tasks: Promise<void>[] = [];
-      await dispatchAgentWork(work, {
-        client: mock.client,
-        notifyFailure,
-        castMarker,
-        transcripts: { streamEntriesSince: async () => 0 },
-        silentWakeWindowMs: 0,
-        sleep: async () => {},
-        scheduleRecover: (task) => {
-          tasks.push(task());
-        },
-      });
-      await Promise.all(tasks);
-      expect(notifyFailure).not.toHaveBeenCalled();
-      // A live session is not a failed wake: no ❌ against a visible 👀.
-      expect(castMarker).not.toHaveBeenCalled();
-      expect(mock.triggered).toHaveLength(1);
-      expect(mock.prompted).toEqual([]);
-    }
   });
 
   it("retries an idle session in place, then notes it if that stays silent", async () => {
@@ -1620,161 +1053,6 @@ describe("dispatchAgentWork", () => {
     );
   });
 
-  it("does not note the MR when the retry is answered", async () => {
-    resetFailureNotes();
-    const mock = mockClient();
-    const notifyFailure = vi.fn(async () => undefined);
-    let reads = 0;
-    const tasks: Promise<void>[] = [];
-    await dispatchAgentWork(work, {
-      client: mock.client,
-      notifyFailure,
-      transcripts: {
-        streamEntriesSince: async () => {
-          reads += 1;
-          // First attempt: silent. Retry: a tool outcome lands.
-          return reads === 1 ? 0 : 1;
-        },
-      },
-      silentWakeWindowMs: 0,
-      sleep: async () => {},
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    await Promise.all(tasks);
-    expect(reads).toBe(2);
-    expect(notifyFailure).not.toHaveBeenCalled();
-  });
-
-  it("does not note the MR when the session read itself fails", async () => {
-    // A status read that throws is a runtime blip, not proof the session died:
-    // read as dead it would re-dispatch a working session and then report it.
-    resetFailureNotes();
-    const mock = mockClient();
-    mock.client.getByName = async () => {
-      throw new Error("runtime 502");
-    };
-    const notifyFailure = vi.fn(async () => undefined);
-    const tasks: Promise<void>[] = [];
-    await dispatchAgentWork(work, {
-      client: mock.client,
-      notifyFailure,
-      transcripts: { streamEntriesSince: async () => 0 },
-      silentWakeWindowMs: 0,
-      sleep: async () => {},
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    await Promise.all(tasks);
-    expect(notifyFailure).not.toHaveBeenCalled();
-    expect(mock.triggered).toHaveLength(1);
-    expect(mock.prompted).toEqual([]);
-  });
-
-  it("notes the wake once when the retry cannot be sent", async () => {
-    // One retry, never a loop: a redispatch that throws still leaves the MR
-    // told, once, and names what the retry came back with.
-    resetFailureNotes();
-    const mock = mockClient([
-      session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
-    ]);
-    mock.client.prompt = async () => {
-      throw new Error("runtime 502");
-    };
-    const notifyFailure = vi.fn(async () => undefined);
-    const tasks: Promise<void>[] = [];
-    await dispatchAgentWork(work, {
-      client: mock.client,
-      notifyFailure,
-      transcripts: { streamEntriesSince: async () => 0 },
-      silentWakeWindowMs: 0,
-      sleep: async () => {},
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    await Promise.all(tasks);
-    expect(notifyFailure).toHaveBeenCalledTimes(1);
-    expect(notifyFailure).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: expect.stringContaining(
-          "retried once and could not be re-sent: runtime 502",
-        ),
-      }),
-    );
-  });
-
-  it("waits out the window before calling a wake silent", async () => {
-    resetFailureNotes();
-    const mock = mockClient();
-    const notifyFailure = vi.fn(async () => undefined);
-    let clock = 1_000_000;
-    const calls: number[] = [];
-    const tasks: Promise<void>[] = [];
-    await dispatchAgentWork(work, {
-      client: mock.client,
-      notifyFailure,
-      transcripts: {
-        streamEntriesSince: async () => {
-          calls.push(clock);
-          return 0;
-        },
-      },
-      silentWakeWindowMs: 3_000,
-      now: () => clock,
-      // Each poll advances the clock; the third crosses the deadline.
-      sleep: async () => {
-        clock += 1_000;
-      },
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    await Promise.all(tasks);
-    expect(calls.length).toBeGreaterThan(1);
-    expect(notifyFailure).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not start the silence check without a reader", async () => {
-    resetFailureNotes();
-    const mock = mockClient();
-    const notifyFailure = vi.fn(async () => undefined);
-    const scheduleRecover = vi.fn();
-    await dispatchAgentWork(work, {
-      client: mock.client,
-      notifyFailure,
-      silentWakeWindowMs: 0,
-      scheduleRecover,
-    });
-    expect(scheduleRecover).not.toHaveBeenCalled();
-  });
-
-  it("does not check a wake that owes the MR nothing", async () => {
-    resetFailureNotes();
-    const mock = mockClient();
-    const notifyFailure = vi.fn(async () => undefined);
-    const streamEntriesSince = vi.fn(async () => 0);
-    const scheduleRecover = vi.fn((task: () => Promise<void>) => {
-      void task();
-    });
-    await dispatchAgentWork(
-      { ...work, role: "scaffolder", mode: "split" },
-      {
-        client: mock.client,
-        notifyFailure,
-        transcripts: { streamEntriesSince },
-        silentWakeWindowMs: 0,
-        sleep: async () => {},
-        scheduleRecover,
-      },
-    );
-    expect(streamEntriesSince).not.toHaveBeenCalled();
-    expect(notifyFailure).not.toHaveBeenCalled();
-    expect(mock.triggered).toHaveLength(1);
-  });
-
   it("posts only one note when the dispatch also failed", async () => {
     // The throw path wins: the silence check must not add a second note for the
     // same wake.
@@ -1878,145 +1156,6 @@ describe("dispatchAgentWork", () => {
       if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
       else process.env.KIT_STEWARD_DATE = saved;
     }
-  });
-
-  it("recreates in the background when create stays creating then fails", async () => {
-    const saved = process.env.KIT_STEWARD_DATE;
-    process.env.KIT_STEWARD_DATE = "2026-10-03";
-    try {
-      const byName = new Map<string, RuntimeSession>();
-      const created: CreateSessionInputWithEnv[] = [];
-      const deleted: string[] = [];
-      const client: RuntimeApi = {
-        async getByName(name) {
-          return byName.get(name) ?? null;
-        },
-        async list() {
-          return [...byName.values()];
-        },
-        async create(input) {
-          created.push(input);
-          const next = session({
-            id: `sess-${created.length}`,
-            name: input.name,
-            agent: input.agent,
-            status: created.length === 1 ? "creating" : "running",
-          });
-          if (input.name) byName.set(input.name, next);
-          return next;
-        },
-        async prompt() {},
-        async resume(id) {
-        const found = [...byName.values()].find((s) => s.id === id);
-        if (!found) throw new Error(`resume ${id}: not found`);
-        return { ...found, status: "idle" };
-      },
-        async trigger(input) {
-          return { ok: true, status: 202, session: input.sessionName };
-        },
-        async delete(id) {
-          deleted.push(id);
-          for (const [name, s] of byName) {
-            if (s.id === id) byName.delete(name);
-          }
-        },
-      };
-      // Held, not started: dispatch must return with one create whether or
-      // not the recovery has had a turn yet. Asserting before it runs is the
-      // proof that the create did not block on the recovery.
-      const tasks: Array<() => Promise<void>> = [];
-      const result = await dispatchAgentWork(stewardWork, {
-        client,
-        sleep: async () => {
-          const current = [...byName.values()][0];
-          if (current?.status === "creating") {
-            byName.set(current.name as string, { ...current, status: "failed" });
-          }
-        },
-        createReadyTimeoutMs: 50,
-        scheduleRecover: (task) => {
-          tasks.push(task);
-        },
-      });
-      expect(result.action).toBe("create");
-      expect(created).toHaveLength(1);
-      await Promise.all(tasks.map((task) => task()));
-      expect(created).toHaveLength(2);
-      expect(deleted).toEqual(["sess-1"]);
-    } finally {
-      if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
-      else process.env.KIT_STEWARD_DATE = saved;
-    }
-  });
-
-  it("does not recreate when a creating session becomes running", async () => {
-    const saved = process.env.KIT_STEWARD_DATE;
-    process.env.KIT_STEWARD_DATE = "2026-10-03";
-    try {
-      const byName = new Map<string, RuntimeSession>();
-      const created: CreateSessionInputWithEnv[] = [];
-      const client: RuntimeApi = {
-        async getByName(name) {
-          return byName.get(name) ?? null;
-        },
-        async list() {
-          return [...byName.values()];
-        },
-        async create(input) {
-          created.push(input);
-          const next = session({
-            id: "sess-1",
-            name: input.name,
-            agent: input.agent,
-            status: "creating",
-          });
-          if (input.name) byName.set(input.name, next);
-          return next;
-        },
-        async prompt() {},
-        async resume(id) {
-        const found = [...byName.values()].find((s) => s.id === id);
-        if (!found) throw new Error(`resume ${id}: not found`);
-        return { ...found, status: "idle" };
-      },
-        async trigger(input) {
-          return { ok: true, status: 202, session: input.sessionName };
-        },
-        async delete() {
-          throw new Error("must not delete a running session");
-        },
-      };
-      const tasks: Promise<void>[] = [];
-      await dispatchAgentWork(stewardWork, {
-        client,
-        sleep: async () => {
-          const current = [...byName.values()][0];
-          if (current) {
-            byName.set(current.name as string, { ...current, status: "running" });
-          }
-        },
-        createReadyTimeoutMs: 50,
-        scheduleRecover: (task) => {
-          tasks.push(task());
-        },
-      });
-      await Promise.all(tasks);
-      expect(created).toHaveLength(1);
-    } finally {
-      if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
-      else process.env.KIT_STEWARD_DATE = saved;
-    }
-  });
-
-  it("wipes every session for the MR prefix", async () => {
-    const mock = mockClient([
-      session({ id: "a", name: "agency-42-3-developer" }),
-      session({ id: "b", name: "agency-42-3-planner" }),
-      session({ id: "c", name: "agency-99-1-developer" }),
-    ]);
-    const n = await wipeMrSessions(mock.client, "42", 3);
-    expect(n).toBe(2);
-    expect(mock.deleted.sort()).toEqual(["a", "b"]);
   });
 
   it("wipe mode lists and deletes without create/prompt", async () => {

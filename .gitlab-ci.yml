@@ -11,6 +11,7 @@ include:
     inputs:
       deploy_nix: deploy.nix
       push_root_domain: slopkit.dev
+      environment_url: https://relay.slopkit.dev
   - project: "slopkit/agency"
     ref: "main"
     file: "/templates/gitlab-ci/agentic.yml"
@@ -19,10 +20,17 @@ include:
       agency_ref: "main"
       agency_project: "slopkit/agency"
 
+# Mirrors the stage order in templates/gitlab-ci/agentic.yml. It stays only
+# because this file includes the template from `main`; delete it once the
+# template's list is on `main` and the pipeline proves the inheritance.
 stages:
   - sync
+  - check
   - test
+  - build
+  - package
   - publish
+  - release
   - deploy
   - integration
   - maintenance
@@ -153,8 +161,9 @@ test-node:
     # run unconditionally, and only this one is what the break would have hit.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
 
-# Flake checks are otherwise unrun: `publish-agents` (dry-run on MRs) builds
-# agency-developer only, and nothing builds a steward root. These checks prove
+# Flake checks are otherwise unrun: the merge request dry run
+# (`kit-publish-dry-run`) builds agency-developer only, and nothing builds a
+# steward root. These checks prove
 # every role root still resolves the tools the shipped docs call, that the
 # steward root — the one that also composes `layers.gitlab` — still builds, and
 # that the operator lane runs OpenCode with no Flue, and that both npmDepsHash
@@ -163,7 +172,7 @@ test-node:
 # shared-layer regression only shows up in a live session. The devenv check
 # proves the dev-shell engine, the registries, and the Nix config reach the
 # roles that run project tooling; it materializes the tester, so it substitutes
-# chromium from the cache the default-branch agent publish fills.
+# chromium from the cache the default-branch `publish-chromium` job fills.
 flake-checks:
   extends: .test_node
   stage: test
@@ -195,47 +204,128 @@ flake-checks:
       changes: *flake_check_paths
 
 # Download `rig`, compose/publish agency-* images to repo.slopkit.dev.
-# Default branch always publishes (SHA, and latest via card write).
-# Merge requests dry-run only when image inputs change. A plan-only MR
-# (`.slopkit/plans`, docs) does not build or push agent images.
-publish-agents:
+#
+# Two jobs over one base, the shape `.test_node` → `test-node` already uses in
+# this file. `extends` replaces `rules` and `variables` rather than merging
+# them, so neither run's rule and neither run's flag may live here: a base that
+# carried the merge request rule would hand the default branch publish
+# `RIG_PUBLISH_DRY_RUN` and make it publish nothing while staying green.
+#
+# The image inputs both runs are gated on, anchored once: the publisher's gate
+# and the dry run's reference the same list, so a path added to one cannot leave
+# the other behind.
+.publish_paths: &publish_paths
+  - agents/**/*
+  - layers/**/*
+  - src/**/*
+  - package.json
+  - package-lock.json
+  - .npmrc
+  - flue.config.ts
+  - db.ts
+  - flake.nix
+  - flake.lock
+  - scripts/ci-publish-agents.sh
+  - scripts/assert-publish-freshness.ts
+
+.publish_agents:
   tags:
     - nix
     - k8s
   stage: publish
-  # Publishing builds/pushes every agency-* image and is disk-heavy; serialize
-  # it so overlapping main pushes cannot exhaust the agentix disk.
-  resource_group: kit-publish
   # Ten roles × two tags is twenty named publishes where the four-call version
   # published with one `--all` and one exception. The project default (1h) is
-  # the budget the four-call version needed, so the loop gets its own.
+  # the budget the four-call version needed, so the loop gets its own. This is
+  # the outer backstop for a run where several calls wedge; the script bounds
+  # each `rig` call below it so one wedge ends in a named line instead.
   timeout: 2h
+  script:
+    - chmod +x scripts/ci-publish-agents.sh
+    - scripts/ci-publish-agents.sh
+
+# Default branch: publishes every agency-* image, revision tag and `latest`.
+publish-agents:
+  extends: .publish_agents
+  # Publishing builds/pushes every agency-* image and is disk-heavy; serialize
+  # it so overlapping main pushes cannot exhaust the agentix disk. Only the job
+  # that writes tags takes the lock.
+  resource_group: kit-publish
+  needs:
+    - job: test-node
+      optional: true
+    # Runs first when this push moves chromium: its closure has to be in the
+    # cache before a role publish builds the same layer. Optional because the
+    # chromium job has its own, narrower path gate.
+    - job: publish-chromium
+      optional: true
+  rules:
+    # Default branch: only when image inputs changed, and never on schedules.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      changes: *publish_paths
+
+# Default branch: publish the chromium layer alone, before every role. Stock
+# nixpkgs chromium is a ~213 MB NAR and a ~1.8 GB closure. `flake.nix` computes
+# this layer's root — and `agent-browser`'s, which composes it — from the local
+# module, so the package comes from the binary cache instead of a source build;
+# what remains is the upload, and a role publish that must upload it competes
+# with eleven sibling layer uploads for one 900 s budget and trips it before any
+# tag is written. A layer publish by name gives that upload a job of its own and
+# a budget sized for one cold closure; once its NARs are in the repo cache each
+# role publish finds the layer card unchanged and leaves it alone. Gated on
+# chromium's own inputs, so a push that cannot move the layer costs nothing.
+publish-chromium:
+  tags:
+    - nix
+    - k8s
+  stage: publish
+  # The same tag-writing lock as the role publisher: two of these at once is the
+  # disk and catalog hazard the lock exists for.
+  resource_group: kit-publish
+  timeout: 3h
+  variables:
+    # One cold closure per tag call, well under the 3h backstop. The warm path
+    # is a card read and a skip.
+    KIT_PUBLISH_ROLE_BUDGET: "4800"
   needs:
     - job: test-node
       optional: true
   script:
     - chmod +x scripts/ci-publish-agents.sh
-    - scripts/ci-publish-agents.sh
+    - scripts/ci-publish-agents.sh --layer chromium
   rules:
-    # Default branch: only when image inputs changed, and never on schedules.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
-      changes: &publish_paths
-        - agents/**/*
-        - layers/**/*
-        - src/**/*
-        - package.json
-        - package-lock.json
-        - .npmrc
-        - flue.config.ts
-        - db.ts
-        - flake.nix
+      changes:
+        - layers/chromium/**/*
+        # The pin that decides chromium's derivation: a bump is a new closure.
         - flake.lock
+        # The root derivation and the layer table that picks it: flake.nix
+        # decides whether kit's prebuilt root is reused or rebuilt here.
+        - flake.nix
+        # The job's own definition and the script it runs, so the merge that
+        # adds or changes them exercises the job.
+        - .gitlab-ci.yml
         - scripts/ci-publish-agents.sh
         - scripts/assert-publish-freshness.ts
+
+# Merge request: build one image, publish no tag, read nothing back. A plan-only
+# MR (`.slopkit/plans`, docs) does not build or push agent images.
+kit-publish-dry-run:
+  extends: .publish_agents
+  # Deliberately not `kit-publish`. This run writes no tag, so the disk hazard
+  # the publisher's lock exists for is not in it, and serializing it behind a
+  # wedged publisher is what held !246's documenter on a green MR for an hour.
+  # Its own group still serializes two dry runs, which do share a store and a
+  # disk; a wedged one holds it only for its own bound.
+  resource_group: kit-publish-dry-run
+  needs:
+    - job: test-node
+      optional: true
+  # At job level, not on the rule: a retry of the job is still a dry run.
+  variables:
+    RIG_PUBLISH_DRY_RUN: "1"
+  rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: *publish_paths
-      variables:
-        RIG_PUBLISH_DRY_RUN: "1"
 
 .test_integration:
   extends: .test_node
@@ -342,10 +432,12 @@ test-integration-main:
       --require "$GUARD_REQUIRED_REFS"
 
 deploy:
+  # `.push:deploy` has to be named here: a consumer job that sets `extends`
+  # replaces the component's own `extends`, and `.deploy_guard` alone has no
+  # script. `.deploy_guard` comes last so its before_script wins.
   extends:
     - .push:deploy
     - .deploy_guard
-  stage: deploy
   # TEMP: see test-integration-main — shares kit-relay-2 to sidestep 71628.
   resource_group: kit-relay-2
   needs:
@@ -370,19 +462,33 @@ deploy:
       - script_failure
       - runner_system_failure
       - stuck_or_timeout_failure
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-  environment:
-    name: production
-    url: https://relay.slopkit.dev
-
 deploy_review:
-  extends: .push:review
+  # GitLab replaces `script:` rather than merging it, so the component's deploy
+  # step has to come back by reference: a copy drifts on the next push bump, and
+  # a job that lost the ship step would go green without deploying anything.
+  script:
+    - !reference [.push:deploy, script]
+    # A green deploy means the manifest was applied, not that anything serves.
+    # This gate is what makes the review environment's "successful deployment"
+    # mean the preview answers /health for the commit that job deployed. It is
+    # in `script:`, not `after_script:`, because a failing after_script still
+    # exits 0 — a comment, not a check. The job's retry re-runs the whole
+    # script, so every attempt re-applies the preview before asking again.
+    - bash scripts/wait-relay-ready.sh
   variables:
     # Push names the app `kit-relay-rev-<branch-slug>`; sign-in has to come back
     # to that host, or the cookie lands on production and the preview stays
-    # signed out.
+    # signed out. The gate asks the same origin, and CI_COMMIT_SHA is the commit
+    # deploy.nix stamps into the preview (RELAY_GIT_COMMIT), so exact equality
+    # against it is exact by construction — no forge request, no token.
     RELAY_PUBLIC_ORIGIN: "https://kit-relay-rev-${CI_COMMIT_REF_SLUG}.slopkit.dev"
+    RELAY_PREVIEW: "1"
+    # Three minutes of attempts (30 × 6s), each read bounded by that spacing, so
+    # a preview that accepts the connection and never answers costs one cycle
+    # instead of holding the job to its timeout. With the retries below a wedged
+    # preview costs about nine minutes and then stops.
+    RELAY_READY_ATTEMPTS: "30"
+    RELAY_READY_SLEEP_S: "6"
   resource_group: kit-relay-review
   needs:
     - job: test-node
@@ -401,7 +507,11 @@ deploy_review:
       changes: *code_changes
 
 stop_review:
-  extends: .push:stop-review
+  # GitLab only offers an environment's stop action when the stop job shares the
+  # deploy's resource group; without this the escape hatch for a wedged preview
+  # is unreachable even by a person. It queues behind an in-flight review job,
+  # which is the price of the action existing.
+  resource_group: kit-relay-review
   # Push's stop script takes PUSH_APP_NAME and PUSH_APP_TYPE from the deploy
   # job's dotenv. When GitLab stops an environment on its own it invents a new
   # pipeline for `on_stop`, where that artifact does not exist — the job then
@@ -485,6 +595,11 @@ stalled-merges:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
   script:
+    # The re-drive reads the relay base off `KIT_WEBHOOK_URL`, authenticates with
+    # `KIT_WEBHOOK_TOKEN` (both group variables) and names sessions by the
+    # numeric `CI_PROJECT_ID` (predefined). With any of the three missing the
+    # report still reads and files its ledger and exits 0, and — when it had a
+    # finding to drive — says `redrive: cannot act (…)` in trace and issue.
     - node --experimental-strip-types scripts/report-stalled-merges.ts --min-age-hours 24 --lane-min-age-hours 12
   rules:
     # The maintenance gate matters: the guardian's per-project schedule would

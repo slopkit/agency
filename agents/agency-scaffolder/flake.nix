@@ -11,6 +11,7 @@
       inherit nixpkgs kit;
       role = "scaffolder";
       extraLayerModules = {
+        quickpage = import ../../layers/quickpage/default.nix;
         writing = import ../../layers/writing/default.nix;
       };
       description = "Agency scaffolder: size specs, split to epics or one tiny task.";

@@ -58,6 +58,13 @@ export type LaneCandidate = {
 export type UnstartedLane = {
   iid: number;
   statusLabel: string;
+  /**
+   * The newest `add` of `statusLabel`, as GitLab sent it.
+   *
+   * The waiting period the nightly re-drive keys on: the label plus the moment
+   * it was set. The age beside it moves every night and is not part of a key.
+   */
+  clockAt: string;
   /** The role the relay's own label rule picks, so it is the one that is late. */
   role: AgentRole;
   ageHours: number;
@@ -126,6 +133,29 @@ export function statusClock(
     if (newest === null || at >= Date.parse(newest.at)) {
       newest = { label: event.label, at: event.createdAt };
     }
+  }
+  return newest;
+}
+
+/**
+ * The newest `add` of one named label, as GitLab sent it, or null.
+ *
+ * `statusClock` answers "the newest status this MR carries". A stall names one
+ * label — the approval — and needs *that* label's clock, so its sentence cannot
+ * pair `status::approved` with another status label's timestamp, which is the
+ * same class of wrong fact as naming the wrong blocker.
+ */
+export function newestAddOf(
+  events: readonly LaneLabelEvent[],
+  label: string,
+): string | null {
+  let newest: string | null = null;
+  for (const event of events) {
+    if (event.action !== "add") continue;
+    if (event.label !== label) continue;
+    const at = Date.parse(event.createdAt);
+    if (!Number.isFinite(at)) continue;
+    if (newest === null || at >= Date.parse(newest)) newest = event.createdAt;
   }
   return newest;
 }
@@ -200,6 +230,7 @@ export function unstartedLanes(
     findings.push({
       iid: candidate.iid,
       statusLabel: candidate.clock.label,
+      clockAt: candidate.clock.at,
       role,
       ageHours,
     });

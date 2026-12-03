@@ -21,9 +21,15 @@
  * finds nothing. A job that goes red every night is a job people mute; an issue
  * in the inbox is not.
  *
- * It never touches merge requests: no merge, no MR comment, no relabel. The
- * only writes are the issue it owns. The job exits non-zero only when the
- * report itself could not run, which is a broken check rather than a finding.
+ * It never touches merge requests: no merge, no MR comment, no relabel. Its
+ * writes are the issue it owns and, when the relay's URL and token are
+ * configured, one request per waiting period to the relay's re-drive route. Both
+ * questions feed one finding list — an approved stall is keyed the same way a
+ * lane is, and a waiting period both questions found is one key — so the cap is
+ * spent on the oldest waits and a finding driven once is not driven again: the
+ * ledger names the merge request for a person instead. The job exits non-zero
+ * only when the report itself could not run, which is a broken check rather than
+ * a finding.
  *
  * `--min-age-hours 0` reports every stall including one approved a minute ago.
  * `--no-issue` prints only, for a local run that should not speak in GitLab.
@@ -36,17 +42,15 @@
  * read is still an approved MR nobody merged.
  */
 import { errorMessage } from "../src/errors.ts";
-import { gitlabApiUrl } from "../src/gitlab/env.ts";
-import {
-  GitLabClient,
-  type GitLabMr,
-  type GitLabPipeline,
-} from "../src/gitlab/client.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { GitLabClient, type GitLabMr } from "../src/gitlab/client.ts";
 import {
   APPROVAL_LABELS,
   type ApprovedMr,
+  newestPipelineStatus,
   reportStalledMerges,
   stalledApprovedMerges,
+  stalledDrives,
   WORK_LABELS,
 } from "../src/integration/approved-merge-latency.ts";
 import {
@@ -63,6 +67,17 @@ import {
   type LaneLabelEvent,
 } from "../src/integration/unstarted-lanes.ts";
 import { isStatusLabel } from "../src/gitlab/labels.ts";
+import {
+  nextAttempts,
+  planRedrive,
+  readAttempts,
+  redriveCounts,
+  redriveEndpoint,
+  redriveSummaryLine,
+  reportRedrivePlan,
+  requestRedrive,
+  type RedriveResult,
+} from "../src/integration/stall-redrive.ts";
 
 export type RunOptions = {
   args: string[];
@@ -160,11 +175,14 @@ async function laneCandidates(
 }
 
 /**
- * The MR's newest pipeline status, or null when it has none.
+ * The MR's newest pipeline status, or null when it has none or none can be placed.
  *
- * One extra call per candidate, and only past the label filter. A read failure
- * logs and returns null: the report then falls back to GitLab's own
- * `detailedMergeStatus`, which is what it printed before this existed.
+ * One extra call per candidate, and only past the label filter. The newest is
+ * picked by `newestPipelineStatus`, the rule the relay's wake uses too, because
+ * the host does not promise an order and an older failure must not outrank a
+ * green head. A read failure logs and returns null: the report then falls back
+ * to GitLab's own `detailedMergeStatus`, which is what it printed before this
+ * existed.
  */
 async function latestPipeline(
   client: GitLabClient,
@@ -172,15 +190,9 @@ async function latestPipeline(
   log: (...args: unknown[]) => void,
 ): Promise<string | null> {
   try {
-    const pipelines: GitLabPipeline[] = await client.listMergeRequestPipelines(
-      mr.iid,
+    return newestPipelineStatus(
+      await client.listMergeRequestPipelines(mr.iid),
     );
-    // Newest first from GitLab; do not trust the order anyway.
-    const newest = pipelines.reduce<GitLabPipeline | null>(
-      (best, p) => (best === null || p.id > best.id ? p : best),
-      null,
-    );
-    return newest?.status ?? null;
   } catch (error) {
     const message = errorMessage(error);
     log(`!${mr.iid}: pipelines unreadable (${message.slice(0, 160)})`);
@@ -358,7 +370,7 @@ export async function main({
   // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
   // `GITLAB_HOST`, which is only the fallback.
   const api = gitlabApiUrl(env, "pipeline");
-  const token = env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "";
+  const token = gitlabToken(env);
   const minAgeHours = Number(flag(args, "min-age-hours") ?? 24);
   const laneMinAgeHours = Number(
     flag(args, "lane-min-age-hours") ?? LANE_MIN_AGE_HOURS,
@@ -434,6 +446,7 @@ export async function main({
     approved.push({
       iid: mr.iid,
       labels: mr.labels,
+      draft: mr.draft === true,
       detailedMergeStatus: mr.detailed_merge_status ?? null,
       hasConflicts: mr.has_conflicts === true,
       latestPipelineStatus: await latestPipeline(client, mr, log),
@@ -442,9 +455,83 @@ export async function main({
   }
 
   const stalled = stalledApprovedMerges(approved, now, minAgeHours);
+  const stalls = stalledDrives(approved, stalled);
   reportStalledMerges(stalled, (line) => log(line));
   reportUnstartedLanes(laneReport.findings, (line) => log(line));
-  if (!fileIssue) return 0;
+  if (!fileIssue) {
+    // Print-only means "do not speak in GitLab", and a wake is the loudest way
+    // this job can speak.
+    log("redrive: not run (--no-issue)");
+    return 0;
+  }
+
+  // --- the nightly re-drive -------------------------------------------------
+  // One read of the tracker, at the start, and one decision from it: the same
+  // description this run read is the one it rewrites below, so the ledger cannot
+  // disagree with the plan that produced it. Both questions feed one finding
+  // list so an approved stall is a key the drive knows, and the cap and the
+  // ledger see the same night either question saw.
+  const tonight = now.toISOString().slice(0, 10);
+  const previous = readAttempts(openIssues[0]?.description);
+  const findings = [...laneReport.findings, ...stalls];
+  const plan = planRedrive({
+    findings,
+    attempts: previous,
+    tonight,
+  });
+  reportRedrivePlan(plan, (line) => log(line));
+  const endpoint = redriveEndpoint(env.KIT_WEBHOOK_URL);
+  const relayToken = (env.KIT_WEBHOOK_TOKEN || "").trim();
+  // The numeric id, never `--project`: the relay names the session
+  // `agency-<projectId>-<iid>-<role>`, so a path here would wake a session no run
+  // ever had. A pipeline always has `CI_PROJECT_ID`; a hand run without it says
+  // it cannot act instead of guessing.
+  const relayProject = (env.CI_PROJECT_ID || "").trim();
+  const cannotAct = endpoint === null
+    ? "relay URL unset or carries no hook path (KIT_WEBHOOK_URL)"
+    : !relayToken
+    ? "KIT_WEBHOOK_TOKEN unset"
+    : !/^\d+$/.test(relayProject)
+    ? "CI_PROJECT_ID unset or not the numeric project id"
+    : "";
+  const results: RedriveResult[] = [];
+  // Only a night that had something to drive can say it could not: on a night
+  // whose findings all wait on a person there is nothing an unconfigured relay
+  // is stopping.
+  const missedWork = cannotAct !== "" && plan.sends.length > 0;
+  if (cannotAct !== "") {
+    // A report that silently stopped acting would look exactly like a quiet
+    // night, so this is said in the trace and filed in the ledger.
+    if (missedWork) log(`redrive: cannot act (${cannotAct})`);
+  } else if (endpoint !== null) {
+    for (const key of plan.sends) {
+      const answer = await requestRedrive({
+        endpoint,
+        token: relayToken,
+        projectId: relayProject,
+        key,
+        ...(fetchImpl ? { fetchImpl } : {}),
+      });
+      const reason = answer.outcome === "sent" ? "" : answer.reason;
+      log(
+        `redrive !${key.iid} ${key.statusLabel} ${key.role} ${answer.outcome}` +
+          `${reason ? `: ${reason}` : ""}`,
+      );
+      results.push({
+        ...key,
+        outcome: answer.outcome,
+        ...(reason ? { reason } : {}),
+      });
+    }
+  }
+  const attempts = nextAttempts({
+    previous,
+    findings,
+    plan,
+    results,
+    tonight,
+  });
+  log(redriveSummaryLine(redriveCounts(plan, results)));
 
   await ensureStallLabel(client, log);
   // Mentioned once, when the issue is created. A reader who joins later is not
@@ -465,6 +552,8 @@ export async function main({
     mergedWithStatus: mergedEscaped,
     lanes: laneReport.findings,
     laneUnjudged: laneReport.unjudged.length,
+    attempts,
+    ...(missedWork ? { redriveCannotAct: cannotAct } : {}),
   }, stalled);
   log(
     `issue: ${result.action}${result.issueIid ? ` #${result.issueIid}` : ""}` +

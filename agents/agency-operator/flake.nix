@@ -16,6 +16,7 @@
       # base map in role-outputs.nix still carries `flue` — it is unused because
       # the operator agent module composes neither `agency` nor `flue`.
       extraLayerModules = {
+        quickpage = import ../../layers/quickpage/default.nix;
         inherit (kit.layers) opencode gitlab agent-browser;
         chromium = import ../../layers/chromium/default.nix;
         writing = import ../../layers/writing/default.nix;

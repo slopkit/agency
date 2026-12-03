@@ -36,6 +36,21 @@ describe("layer flake archives", () => {
     .map((entry) => entry.name)
     .filter((name) => existsSync(resolve(layersDir, name, "flake.nix")));
 
+  it("gives every layer directory a flake to publish", () => {
+    // `rig publish` resolves a layer's source from `layers/<name>/flake.nix`.
+    // Without one the layer cannot be published by name at all: the CLI's
+    // eval-export fallback refuses a layer that carries packages, so the
+    // publish ends in "source directory is missing" — and every agent that
+    // composes the layer fails with it.
+    const dirs = readdirSync(layersDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    expect(dirs.length).toBeGreaterThan(0);
+    for (const name of dirs) {
+      expect(existsSync(resolve(layersDir, name, "flake.nix")), name).toBe(true);
+    }
+  });
+
   it("imports only files inside the layer", () => {
     // `rig publish` archives `layers/<name>` as a self-contained flake. An
     // import of a sibling such as `../slopkit-skills` is missing from that
@@ -54,7 +69,7 @@ describe("layer flake archives", () => {
   });
 
   it("keeps each copy inside the layer that mounts it", () => {
-    for (const name of ["writing", "persona-documenter"]) {
+    for (const name of ["writing", "persona-documenter", "quickpage"]) {
       expect(existsSync(resolve(layersDir, name, "skills.nix"))).toBe(true);
     }
   });

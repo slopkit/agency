@@ -26,7 +26,7 @@ let
         ../../.npmrc
       ];
     };
-    npmDepsHash = "sha256-NRthTN7IKg4EO3+gWrMvlKr+cIfxTHYn+P8sMSSJZEY=";
+    npmDepsHash = "sha256-OZ4l9XfgOvbswbIQoFw0igUmIgD9TqxaF7Do3br+PuE=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
     npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
@@ -261,7 +261,10 @@ in
   files.".opencode/kit/gitlab/http.ts".source = ../../src/gitlab/http.ts;
   files.".opencode/kit/gitlab/janitor-lane.ts".source = ../../src/gitlab/janitor-lane.ts;
   files.".opencode/kit/gitlab/labels.ts".source = ../../src/gitlab/labels.ts;
+  files.".opencode/kit/gitlab/mr-context-rows.ts".source = ../../src/gitlab/mr-context-rows.ts;
+  files.".opencode/kit/gitlab/mr-context.ts".source = ../../src/gitlab/mr-context.ts;
   files.".opencode/kit/gitlab/mr-history.ts".source = ../../src/gitlab/mr-history.ts;
+  files.".opencode/kit/gitlab/retry.ts".source = ../../src/gitlab/retry.ts;
   files.".opencode/kit/gitlab/status-machine.ts".source = ../../src/gitlab/status-machine.ts;
   files.".opencode/kit/indexer/registry.ts".source = ../../src/indexer/registry.ts;
   files.".opencode/kit/indexer/slug.ts".source = ../../src/indexer/slug.ts;

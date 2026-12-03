@@ -39,6 +39,34 @@ describe("isTransientGitLabError", () => {
     );
   });
 
+  it("classifies a failure that carries a status by that status", () => {
+    // `gitlabRequest` throws with the status as a field; a body that merely
+    // mentions a number must not decide the retry either way.
+    expect(
+      isTransientGitLabError(
+        Object.assign(new Error("list rows: 503"), { status: 503 }),
+      ),
+    ).toBe(true);
+    expect(
+      isTransientGitLabError(
+        Object.assign(new Error("list rows: 500 upstream said 503"), {
+          status: 404,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("treats a request the shared budget aborted as transient", () => {
+    // `AbortSignal.timeout` rejects with a TimeoutError carrying no status and
+    // no network word: the one stall a wake's retry exists to outlast.
+    expect(
+      isTransientGitLabError(new DOMException("timed out", "TimeoutError")),
+    ).toBe(true);
+    expect(
+      isTransientGitLabError(new DOMException("aborted", "AbortError")),
+    ).toBe(true);
+  });
+
   it("does not retry ordinary API errors", () => {
     expect(isTransientGitLabError(new Error("merge !1: 404 Not Found"))).toBe(
       false,

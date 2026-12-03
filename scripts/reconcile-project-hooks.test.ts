@@ -73,11 +73,14 @@ describe("refreshHooks", () => {
 });
 
 describe("listGroupProjects", () => {
-  const json = (body: unknown) => ({
+  // A page that announces no next one: the walk ends on the absent cursor as
+  // well as on a short batch, and reading a header is what tells them apart.
+  const json = (body: unknown, next?: string) => ({
     ok: true,
     status: 200,
     json: async () => body,
     text: async () => JSON.stringify(body),
+    headers: { get: (name: string) => (name === "x-next-page" ? next ?? null : null) },
   });
   // `href.includes("page=1")` would also match `per_page=100`; read the parameter.
   const pageOf = (href: string) =>
@@ -93,7 +96,14 @@ describe("listGroupProjects", () => {
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const href = String(url);
       if (href.endsWith("/groups/slopkit")) return json({ id: 42 });
-      if (pageOf(href) === 1) return json([project(1, "slopkit/agency")]);
+      // A full page, so the walk asks for the next one; it stops there because
+      // that page is empty.
+      if (pageOf(href) === 1) {
+        return json([
+          project(1, "slopkit/agency"),
+          ...Array.from({ length: 99 }, (_, i) => project(i + 2, `slopkit/p${i + 2}`)),
+        ], "2");
+      }
       return json([]);
     });
 
@@ -103,12 +113,13 @@ describe("listGroupProjects", () => {
       token: "t",
     });
 
-    expect(projects.map((p) => p.id)).toEqual([1]);
+    expect(projects[0]?.id).toBe(1);
+    expect(projects).toHaveLength(100);
     const urls = fetchImpl.mock.calls.map((c) => String(c[0]));
     expect(urls).toEqual([
       "https://gitlab.example/api/v4/groups/slopkit",
-      "https://gitlab.example/api/v4/groups/42/projects?per_page=100&page=1&include_subgroups=true",
-      "https://gitlab.example/api/v4/groups/42/projects?per_page=100&page=2&include_subgroups=true",
+      "https://gitlab.example/api/v4/groups/42/projects?per_page=100&include_subgroups=true&page=1",
+      "https://gitlab.example/api/v4/groups/42/projects?per_page=100&include_subgroups=true&page=2",
     ]);
     // The request that returns 500 on this instance must never be made.
     expect(urls.some((u) => u.includes("/groups/slopkit/projects"))).toBe(false);
@@ -167,7 +178,7 @@ describe("listGroupProjects", () => {
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const href = String(url);
       if (href.endsWith("/groups/slopkit")) return json({ id: 42 });
-      return pageOf(href) === 1 ? json(first) : json([]);
+      return pageOf(href) === 1 ? json(first, "2") : json([]);
     });
 
     const projects = await listGroupProjects("slopkit", {
@@ -179,6 +190,23 @@ describe("listGroupProjects", () => {
     expect(projects.map((p) => p.id)).toEqual(first.map((p) => p.id));
     const projectCalls = fetchImpl.mock.calls.filter((c) => !String(c[0]).endsWith("/groups/slopkit"));
     expect(projectCalls).toHaveLength(2);
+  });
+
+  it("takes its credential from the shared rule at call time", async () => {
+    const seen: string[] = [];
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seen.push(headers["PRIVATE-TOKEN"] ?? "");
+      return String(url).endsWith("/groups/slopkit") ? json({ id: 42 }) : json([]);
+    });
+
+    vi.stubEnv("GITLAB_TOKEN", "first-token");
+    await listGroupProjects("slopkit", { fetchImpl: fetchImpl as never });
+    vi.stubEnv("GITLAB_TOKEN", "second-token");
+    await listGroupProjects("slopkit", { fetchImpl: fetchImpl as never });
+
+    // Two requests per call: the group resolve, then one empty project page.
+    expect(seen).toEqual(["first-token", "first-token", "second-token", "second-token"]);
   });
 
   it("honours the injected api and token", async () => {
@@ -194,6 +222,9 @@ describe("listGroupProjects", () => {
 
     const [url, init] = fetchImpl.mock.calls[0];
     expect(String(url)).toBe("https://custom.example/api/v4/groups/slopkit");
-    expect(init?.headers).toEqual({ "PRIVATE-TOKEN": "secret-token" });
+    expect(init?.headers).toEqual({
+      Accept: "application/json",
+      "PRIVATE-TOKEN": "secret-token",
+    });
   });
 });

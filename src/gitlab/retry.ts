@@ -30,10 +30,31 @@ export function isTransientHttpStatus(status: number): boolean {
 }
 
 /**
- * True for GitLab 5xx/429 responses, Cloudflare origin 52x errors, and
- * connection-level failures. HTTP 4xx (other than 408/425/429) is permanent.
+ * A request the shared budget cut off. `AbortSignal.timeout` rejects with a
+ * `TimeoutError` that carries no status and no network word, so a matcher that
+ * only reads the text loses the one kind of stall a retry exists for.
+ */
+function isAbortedRequest(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const name = (error as { name?: unknown }).name;
+  return name === "TimeoutError" || name === "AbortError";
+}
+
+/**
+ * True for GitLab 5xx/429 responses, Cloudflare origin 52x errors, connection
+ * failures, and a request the shared budget aborted.
+ *
+ * A failure that carries a status is classified by it, so a read that reports
+ * `503` as a field is transient even if the text around it changed; the text is
+ * the fallback for errors that only mention a status. HTTP 4xx (other than
+ * 408/425/429) is permanent.
  */
 export function isTransientGitLabError(error: unknown): boolean {
+  if (isAbortedRequest(error)) return true;
+  const status = (error as { status?: unknown } | null)?.status;
+  if (typeof status === "number" && status > 0) {
+    return isTransientHttpStatus(status);
+  }
   const message = errorMessage(error);
   if (!message) return false;
   if (STATUS_IN_MESSAGE.test(message)) return true;
