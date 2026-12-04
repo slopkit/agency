@@ -97,7 +97,7 @@ GitLab's payload, which the client projects down to `LabelEvent` for the tools. 
 — sixty attempts inside ten minutes — is written once, in `src/agent-ci/wake-context.ts`, beside the
 read that spends it; `src/agent-ci/preflight.ts` decides and imports the shapes, never the reader.
 
-Two rows above have no module to point at, only the runtime's own answer. The entrypoint test is
+One row above has no module to point at, only the runtime's own answer. The entrypoint test is
 `import.meta.main`; the older `` import.meta.url === `file://${process.argv[1]}` `` spelling compares
 an encoded URL with a raw path, so a checkout under a path that needs encoding made the lane exit 0
 having run nothing (`/tmp/probe dir/…` reproduces it), and three spellings of one question is two too

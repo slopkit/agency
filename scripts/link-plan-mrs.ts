@@ -192,10 +192,12 @@ async function main(): Promise<number> {
   return unmatched.length + ambiguous.length + failed.length === 0 ? 0 : 1;
 }
 
-main().then(
-  (code) => process.exit(code),
-  (error) => {
-    console.error(`link-plan-mrs: ${String(error)}`);
-    process.exit(2);
-  },
-);
+if (import.meta.main) {
+  main().then(
+    (code) => process.exit(code),
+    (error) => {
+      console.error(`link-plan-mrs: ${String(error)}`);
+      process.exit(2);
+    },
+  );
+}
