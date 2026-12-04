@@ -105,17 +105,30 @@ many. The run's UTC day is `utcDay`, because that string keys a daily session's 
 the relay's sweep must compute the same one for the same morning, or that morning gets two sessions
 and two clones.
 
-The call shape has two gates because the client has two homes. `scripts/request-shape.test.ts`
-reads the helpers under `scripts/`; a second case in the same file reads `src/gitlab/*.ts` (skipping
-`http.ts`, the shape itself, and `*.test.ts`, which injects `fetch` as a fixture) and fails on a
-hand-built request's tells: an auth header, a local timeout, a `JSON.stringify` body, a path that
-starts at `config.apiUrl`, a direct `fetchFn` call. The client had drifted behind the first scan —
-ten methods built their own request, each carrying the auth header, the JSON body and the failure
-line, and none of them a timeout. Every request now comes from `http.ts` through the one `call()`
-that reads the client's config; four call sites keep the raw `Response` — an award's `400` body, a
-count's `x-total`, a commit fallback's status, and the notes walk, which ends on a time boundary —
-so each keeps only the status handling it needs. `src/gitlab/client.test.ts` asks five of those
-methods for a signal, so the conversion is proven on the wire as well as by the scan.
+The call shape has one gate with three readers. `scripts/request-shape.test.ts` reads the helpers
+under `scripts/`, the client's sources under `src/gitlab/` (skipping `http.ts`, which is the shape,
+and the `*.test.ts` files, which inject `fetch` as a fixture), and the relay's callers —
+`src/relay/`, `relay/` and `relay/console/`. Each set fails on the tells of a hand-built request: an
+auth header, a local timeout, a `JSON.stringify` body, a path spliced from the endpoint the module
+resolved, a direct `fetchFn` call. The relay rule names the tells that fit it — a credential header
+spelled by hand (`PRIVATE-TOKEN`, `Authorization: Bearer`) or `gitlabHeaders(`, a `/api/v4` the
+shape did not build, and a path that starts at
+`apiUrl`/`gitlabApiUrl`/`gitlabBaseUrl`/`gitlabApiUrlForBase`. One file is exempt from the header
+rule: `src/relay/wake-markers.ts` spells both names to redact them out of log text, not to send
+them. `gitlabApiUrlForBase` exists so a caller holding a base URL — the relay's clone URL is built
+from one, and the console's sign-in holds the instance it configured — does not respell `/api/v4` to
+avoid the rule. The console's OAuth form post to `/oauth/token` and its `/oauth/authorize` link stay
+outside, because neither is a REST call.
+
+Both gaps were live. The client had drifted behind the first scan: ten methods built their own
+request, each with the auth header, the JSON body and the failure line, and none with a timeout. The
+relay was behind every scan: the pipeline trigger and the previous-note read, on the dispatch path,
+built their own headers and paths with no timeout, so a stalled GitLab could hang a wake. Every
+GitLab request the scan owns now comes from `http.ts`; four client call sites keep the raw `Response`
+— an award's `400` body, a count's `x-total`, a commit fallback's status, and the notes walk, which
+ends on a time boundary — so each keeps only the status handling it needs.
+`src/gitlab/client.test.ts` asks five of those methods for a signal, so the conversion is proven on
+the wire as well as by the scan.
 
 Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
 from a person, so a second copy of the `kit-` username test lets an agent answer its own note.
@@ -160,7 +173,8 @@ but import the same strings, and the OpenCode side reaches them through the
 
 Not everything reaches these files. A `scripts/` CI helper does not build its own endpoint: the
 access, identity, label, hook, schedule, cleanup, and report scripts ask `gitlabApiUrl` in pipeline
-mode. The relay imports `src/gitlab/env.ts` but then appends `/api/v4` to the base URL itself.
+mode. The relay holds a base URL because its clone URL is built from one, so the two calls that need
+REST convert it with `gitlabApiUrlForBase` rather than spelling `/api/v4` a second time.
 
 A CI helper that lists or writes GitLab asks `src/gitlab/http.ts` for the rest, and writes none of
 it: `gitlabFetch` returns the raw `Response` to a call that classifies by status, reads a response

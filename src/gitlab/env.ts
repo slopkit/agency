@@ -35,12 +35,23 @@ export function gitlabApiUrl(
   return winner || fallback || DEFAULT_API_URL;
 }
 
-/** Base URL without `/api/v4`, for pipeline/note endpoints that append it. */
+/** Base URL without `/api/v4`: what a clone URL and a console login are built
+ * from. `gitlabApiUrlForBase` is its inverse, for the call that needs REST. */
 export function gitlabBaseUrl(
   env: NodeJS.ProcessEnv = process.env,
   mode: GitlabEndpointMode = "session",
 ): string {
   return gitlabApiUrl(env, mode).replace(/\/api\/v4\/?$/, "");
+}
+
+/**
+ * The REST endpoint behind a base URL this process already resolved — the
+ * inverse of `gitlabBaseUrl`, for a caller that holds the base (the relay's
+ * clone URL is built from it) and needs `/api/v4` without spelling the segment
+ * a second time.
+ */
+export function gitlabApiUrlForBase(baseUrl: string): string {
+  return `${baseUrl.replace(/\/$/, "")}/api/v4`;
 }
 
 /**

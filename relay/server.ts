@@ -45,8 +45,12 @@ import {
   parseMrStatus,
 } from "../src/gitlab/labels.ts";
 import { clearLiveWorkLabelsAfterMerge } from "../src/gitlab/merged-labels.ts";
-import { gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
-import { gitlabHeaders } from "../src/gitlab/http.ts";
+import {
+  gitlabApiUrlForBase,
+  gitlabBaseUrl,
+  gitlabToken,
+} from "../src/gitlab/env.ts";
+import { gitlabFetch } from "../src/gitlab/http.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
   buildSubscriptionPrompt,
@@ -470,21 +474,19 @@ export async function createProjectPipeline(opts: {
   ref: string;
   variables: TriggerVars;
 }): Promise<Response> {
-  const url =
-    `${opts.gitlabUrl}/api/v4/projects/${
-      encodeURIComponent(opts.projectId)
-    }/pipeline`;
   const variables = Object.entries(opts.variables).map(([key, value]) => ({
     key,
     value,
   }));
-  return fetch(url, {
+  return gitlabFetch({
+    apiUrl: gitlabApiUrlForBase(opts.gitlabUrl),
+    token: opts.token,
     method: "POST",
-    headers: gitlabHeaders(opts.token, true),
-    body: JSON.stringify({
+    path: `/projects/${encodeURIComponent(opts.projectId)}/pipeline`,
+    body: {
       ref: opts.ref,
       variables,
-    }),
+    },
   });
 }
 
@@ -501,12 +503,11 @@ export async function fetchPreviousNoteAuthor(
   },
 ): Promise<string | null> {
   if (!opts.token) return null;
-  const url =
-    `${opts.gitlabUrl}/api/v4/projects/${
-      encodeURIComponent(opts.projectId)
-    }/merge_requests/${opts.mrIid}/notes?sort=desc&per_page=50`;
-  const res = await fetch(url, {
-    headers: gitlabHeaders(opts.token),
+  const res = await gitlabFetch({
+    apiUrl: gitlabApiUrlForBase(opts.gitlabUrl),
+    token: opts.token,
+    path: `/projects/${encodeURIComponent(opts.projectId)}` +
+      `/merge_requests/${opts.mrIid}/notes?sort=desc&per_page=50`,
   });
   if (!res.ok) {
     console.error(

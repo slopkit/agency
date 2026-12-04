@@ -1,6 +1,6 @@
 import { errorMessage } from "../errors.ts";
 import { gitlabApiUrl } from "../gitlab/env.ts";
-import { gitlabHeaders } from "../gitlab/http.ts";
+import { gitlabFetch } from "../gitlab/http.ts";
 
 /**
  * Which GitLab actor is the operator, for the relay's one bot exception.
@@ -76,11 +76,13 @@ export function createOperatorIdentity(
   /** The operator's user id for this token, or `null` when it cannot be read. */
   async function operatorUserId(token: string): Promise<number | null> {
     if (cached?.token === token) return cached.userId;
-    const path = "/user";
     let res: Response;
     try {
-      res = await read(`${gitlabApiUrl(env)}${path}`, {
-        headers: gitlabHeaders(token),
+      res = await gitlabFetch({
+        apiUrl: gitlabApiUrl(env),
+        token,
+        fetchFn: read,
+        path: "/user",
       });
     } catch (error) {
       log(`operator identity unknown (user read failed: ${errorMessage(error)})`);

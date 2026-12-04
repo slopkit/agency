@@ -207,6 +207,35 @@ async function sleep(ms: number) {
   await new Promise((r) => setTimeout(r, ms));
 }
 
+/**
+ * Create a merge request, tolerating the one wrong answer GitLab gives here.
+ * On 2026-12-04 three runs got `400 source_branch: does not exist` for a branch
+ * `git push` had just created and `/repository/branches` already served — a
+ * window of a second or two behind the push, which killed a whole integration
+ * run for a step that never reached agent code. Retry only that answer; every
+ * other failure is thrown on the first attempt.
+ */
+async function createMergeRequestWhenBranchIsVisible(
+  projectId: number,
+  body: Record<string, unknown>,
+): Promise<{ id: number; iid: number; web_url: string }> {
+  const payload = JSON.stringify(body);
+  for (let attempt = 1;; attempt++) {
+    try {
+      return await apiJson(`/projects/${projectId}/merge_requests`, {
+        method: "POST",
+        body: payload,
+      });
+    } catch (error) {
+      const message = errorMessage(error);
+      const staleBranch = /"source_branch":\["does not exist"\]/.test(message);
+      if (!staleBranch || attempt >= 5) throw error;
+      console.log(`  ${message} — retrying the create`);
+      await sleep(2_000);
+    }
+  }
+}
+
 async function ensureLabel(projectId: number, name: string, color: string) {
   const res = await api(`/projects/${projectId}/labels`, {
     method: "POST",
@@ -1082,20 +1111,14 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     r = await run("git", ["push", "-u", "origin", "spec/demo"], work);
     if (!r.ok) throw new Error(`push spec branch: ${r.out}`);
 
-    const specMr = await apiJson<{ id: number; iid: number; web_url: string }>(
-      `/projects/${projectId}/merge_requests`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          source_branch: "spec/demo",
-          target_branch: "main",
-          title: "SPEC: demo",
-          // Opened by the test identity, so the relay stays silent on open;
-          // the kick below adds status::draft to wake the scaffolder.
-          labels: "kit::spec",
-        }),
-      },
-    );
+    const specMr = await createMergeRequestWhenBranchIsVisible(projectId, {
+      source_branch: "spec/demo",
+      target_branch: "main",
+      title: "SPEC: demo",
+      // Opened by the test identity, so the relay stays silent on open;
+      // the kick below adds status::draft to wake the scaffolder.
+      labels: "kit::spec",
+    });
     record("Create kit::spec MR", true);
     console.log(`  !${specMr.iid} ${specMr.web_url}`);
 

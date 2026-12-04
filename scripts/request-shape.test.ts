@@ -13,7 +13,7 @@
  * change: every `scripts/*.ts` outside a test is checked.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -66,6 +66,44 @@ function packageCallers(): Array<{ name: string; code: string }> {
       name,
       code: code(readFileSync(join(GITLAB, name), "utf8")),
     }));
+}
+
+/**
+ * The relay's GitLab callers: the modules a wake runs through and the console
+ * beside them. They were outside every rule here, and the two on the dispatch
+ * path — the pipeline trigger and the previous-note read — carried the auth
+ * header, a hand-built path and no timeout, so a stalled GitLab could hang a
+ * wake the client had just stopped hanging.
+ *
+ * The rules below name the shape's tells rather than "a GitLab call": an auth
+ * header it builds, a `/api/v4` it spells, and a path that starts at an
+ * endpoint it resolved. The console's OAuth exchange keeps its form post to
+ * `/oauth/token` and its `/oauth/authorize` link, which are not REST calls and
+ * carry neither tell; its `/user` read goes through the shape like the rest.
+ */
+const RELAY_DIRS = [
+  join(SCRIPTS, "..", "src", "relay"),
+  join(SCRIPTS, "..", "relay"),
+  join(SCRIPTS, "..", "relay", "console"),
+];
+
+/**
+ * The one relay file that may name a credential header in code: it redacts
+ * tokens out of log text (`\b(PRIVATE-TOKEN|Authorization)\s*:`), so it spells
+ * the header to remove it rather than to send it.
+ */
+const RELAY_HEADER_REDACTORS = new Set(["src/relay/wake-markers.ts"]);
+
+/** Every relay source that could reach GitLab, path-labelled for a red. */
+function relayCallers(): Array<{ name: string; code: string }> {
+  return RELAY_DIRS.flatMap((dir) =>
+    readdirSync(dir)
+      .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+      .map((name) => ({
+        name: relative(join(SCRIPTS, ".."), join(dir, name)),
+        code: code(readFileSync(join(dir, name), "utf8")),
+      }))
+  );
 }
 
 /** `file: matched line` for every source that matches, so a red names it. */
@@ -165,5 +203,48 @@ describe("the package's GitLab client imports the request shape", () => {
     // `this.fetchFn(` is the call; the constructor and `call()` pass the same
     // value along without invoking it.
     expect(matchesIn(packageCallers(), /this\.fetchFn\(/)).toEqual([]);
+  });
+});
+
+describe("the relay's GitLab callers import the request shape", () => {
+  it("reads the relay sources, so an empty read cannot pass", () => {
+    const names = relayCallers().map((file) => file.name);
+    expect(names.length).toBeGreaterThan(20);
+    expect(names).toContain("relay/server.ts");
+    expect(names).toContain("src/relay/clone.ts");
+    expect(names).toContain("relay/console/live.ts");
+  });
+
+  it("builds no auth header of its own", () => {
+    // `gitlabHeaders` is the shape's header, and the other two readers refuse
+    // the literal spellings. This rule grepped only the helper name until a
+    // probe found the gap: a hand-built `{ "PRIVATE-TOKEN": token }` map in
+    // `relay/console/oauth.ts` left it green. Case-insensitive because the
+    // console spelled its bearer one `authorization:`.
+    const ownHeader = matchesIn(
+      relayCallers(),
+      /gitlabHeaders\(|PRIVATE-TOKEN|Authorization:\s*`?Bearer/i,
+    ).filter((hit) => !RELAY_HEADER_REDACTORS.has(hit.slice(0, hit.indexOf(":"))));
+    expect(ownHeader).toEqual([]);
+  });
+
+  it("spells no `/api/v4` of its own", () => {
+    // The segment belongs to the shape, and `gitlabApiUrlForBase` derives it
+    // for a caller holding a base URL. After the console's `/user` read was
+    // converted, no relay source needs it: `/oauth/token` and
+    // `/oauth/authorize` never carry it.
+    expect(matchesIn(relayCallers(), /\/api\/v4/)).toEqual([]);
+  });
+
+  it("starts no request path at the endpoint it resolved", () => {
+    // The endpoint is `env.ts`'s product; a template that splices it into a
+    // `fetch` URL is the old shape in one line. `gitlabApiUrlForBase` exists so
+    // a caller holding a base URL does not respell `/api/v4` to avoid this.
+    expect(
+      matchesIn(
+        relayCallers(),
+        /\$\{[^}]*\b(?:apiUrl|gitlabApiUrl|gitlabBaseUrl|gitlabApiUrlForBase)\b/,
+      ),
+    ).toEqual([]);
   });
 });

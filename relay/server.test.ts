@@ -3815,9 +3815,10 @@ describe("defaultRecordSession", () => {
 });
 
 /**
- * The relay's GitLab reads and writes go through `gitlabHeaders`, and the point
- * of one home is one wire format: a hand-rolled map that drifts shows up here as
- * a literal mismatch rather than in a call that 401s in production.
+ * The relay's GitLab reads go through the shared request shape, and the point of
+ * one home is one wire format: a hand-rolled request that drifts shows up here
+ * as a literal mismatch rather than in a call that 401s — or hangs — in
+ * production.
  */
 describe("GitLab request headers", () => {
   async function captured<T>(
@@ -3889,6 +3890,30 @@ describe("GitLab request headers", () => {
       "PRIVATE-TOKEN": "relay-pat",
     });
     expect(result).toBe("kit-janitor");
+  });
+
+  it("gives both relay reads the shared request budget", async () => {
+    // The pipeline trigger and the previous-note read run on the wake path, so
+    // an unbounded one is a wake that hangs instead of failing.
+    const pipeline = await captured(() =>
+      createProjectPipeline({
+        gitlabUrl: "https://gitlab.example",
+        projectId: "102",
+        token: "relay-pat",
+        ref: "main",
+        variables: {},
+      })
+    );
+    const notes = await captured(() =>
+      fetchPreviousNoteAuthor({
+        gitlabUrl: "https://gitlab.example",
+        projectId: "102",
+        token: "relay-pat",
+        mrIid: 229,
+      })
+    );
+    expect(pipeline.init.signal).toBeInstanceOf(AbortSignal);
+    expect(notes.init.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("fetchPreviousNoteAuthor sends nothing without a token", async () => {

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { createLiveDeps, createLiveTaskDeps } from "./live.ts";
 
-type Call = { url: string; method: string; authorization: string | null };
+type Call = {
+  url: string;
+  method: string;
+  authorization: string | null;
+  /** The shared request shape's abort signal, absent before it was adopted. */
+  signal?: AbortSignal | null;
+};
 
 /** A fetch that records the call and answers the same JSON body every time. */
 function stubFetch(calls: Call[], body: unknown) {
@@ -10,6 +16,7 @@ function stubFetch(calls: Call[], body: unknown) {
       url: String(input),
       method: init?.method ?? "GET",
       authorization: new Headers(init?.headers).get("authorization"),
+      signal: init?.signal,
     });
     return new Response(JSON.stringify(body), {
       status: 200,
@@ -38,6 +45,9 @@ describe("console live deps", () => {
       "https://gitlab.example/api/v4/projects?membership=true",
     );
     expect(calls[0]?.authorization).toBe("Bearer person-token");
+    // The project list is the console's first paint; an unreachable
+    // GitLab ends the read at the shared budget instead of hanging it.
+    expect(calls[0]?.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("posts a comment as the person's bearer token", async () => {
