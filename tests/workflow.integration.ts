@@ -485,7 +485,10 @@ async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
     outcome.mr.state === "merged",
     outcome.mr.labels?.join(",") ?? "",
   );
-  await recordRigSessionIfConfigured(projectId, mr.iid, "developer", mr.id);
+  // No session probe here: the relay wipes an MR's sessions the moment it is
+  // merged, so this one is recorded where it was still live — before the
+  // developer set `status::ready-for-review`. Probing now races the wipe and
+  // reads a working session as absent.
 }
 
 /**

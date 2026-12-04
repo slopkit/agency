@@ -22,8 +22,8 @@ import {
   KIT,
   STATUS,
   parseMrStatus,
-  withoutLiveWorkLabels,
 } from "../../gitlab/labels.ts";
+import { clearLiveWorkLabelsAfterMerge } from "../../gitlab/merged-labels.ts";
 import { agencySessionUrl, withSessionFooter } from "../../runtime/session.ts";
 import {
   parseFrontmatter,
@@ -637,64 +637,53 @@ export async function askHuman(
 export type MergeOutput = Record<string, string | boolean>;
 
 /**
- * Clear every live-work label from an MR this call just merged: `status::*`
- * and an open `human::question`.
+ * Clear every live-work label from an MR this call just merged.
  *
- * Status says where an open MR sits in the review and test loop; the question
- * label says an answer is owed. On a merged MR both record a state nobody can
- * still be in, and `status::blocked` is a claim only a human may lift, left
- * standing on work that already landed. So merging is the last act on an MR,
- * and the live-work labels go with it.
- *
- * Re-read, then filter, then write. `labels` read before the merge is stale by
- * the time the merge returns: the merge webhook lands mid-step and the relay
- * strips status there too, so the re-read is the live list. Filtering the list
- * the gate judged could resurrect a status the relay already removed.
- *
- * Only the *write* is allowed to fail quietly. A failed *read* must not be: it
- * would leave the status on the merged MR, which is the defect this exists to
- * close. It falls back to the pre-merge list with its statuses removed — the
- * exact set that was on the MR a moment before the merge, never a superset, and
- * never a status, because the fallback strips the same prefix.
+ * The rule — read, filter, write, and what each failure may leave behind — is
+ * `clearLiveWorkLabelsAfterMerge` in `src/gitlab/merged-labels.ts`, shared
+ * with the relay's merge webhook. What stays here is this door's transport
+ * and its fallback: a failed read must not leave the status on the merged MR,
+ * so it writes the pre-merge list with the same markers removed — the exact set
+ * that was on the MR a moment before the merge, never a superset, and never a
+ * status.
  *
  * Known window: `updateMergeRequest({ labels })` writes the whole list read a
- * line earlier, so a human label edit landing between the re-read and the write
- * is lost. It is one call on an already-merged MR; a label-events round trip
- * would not close it.
+ * moment earlier, so a human label edit landing between the re-read and the
+ * write is lost. It is one call on an already-merged MR; a label-events round
+ * trip would not close it.
  *
  * A same-turn `mr_set_status` after this still re-adds a label, because the
  * status machine does not know the MR is merged. That is commented here, not
  * locked — the nightly stall report names any record that escaped.
  */
-async function clearLiveWorkLabelsAfterMerge(
+async function clearMergedMrLabels(
   ctx: ToolContext,
   mrIid: number,
   preMergeLabels: readonly string[],
 ): Promise<void> {
-  let current: string[];
-  try {
-    current = (await ctx.gitlab.getMergeRequest(mrIid)).labels;
-  } catch (error) {
-    current = [...preMergeLabels];
+  const clear = await clearLiveWorkLabelsAfterMerge(
+    {
+      read: async () => (await ctx.gitlab.getMergeRequest(mrIid)).labels,
+      write: async (labels) => {
+        await ctx.gitlab.updateMergeRequest(mrIid, {
+          labels: labels.join(","),
+        });
+      },
+    },
+    preMergeLabels,
+  );
+  if (clear.readError !== undefined) {
     console.error(
       `merge: labels unreadable after merge, using the pre-merge list ` +
-        `(${errorMessage(error).slice(0, 160)})`,
+        `(${errorMessage(clear.readError).slice(0, 160)})`,
     );
   }
-  const labels = withoutLiveWorkLabels(current);
-  // Nothing removed means no write; on the fallback path that also means an
-  // empty pre-merge list never blanks the merged MR's labels.
-  if (labels.length === current.length) return;
-  try {
-    await ctx.gitlab.updateMergeRequest(mrIid, {
-      labels: labels.join(","),
-    });
-  } catch (error) {
+  if (clear.writeError !== undefined) {
     // A label write never turns a successful merge into a failed tool call:
     // the merge happened, and the tracker is the alarm for the rest.
     console.error(
       `merge: live-work labels not cleared (${
-        errorMessage(error).slice(0, 160)
+        errorMessage(clear.writeError).slice(0, 160)
       })`,
     );
   }
@@ -823,7 +812,7 @@ export async function merge(
       return { state: result.state, web_url: result.web_url };
     });
     if (merged.state === "merged") {
-      await clearLiveWorkLabelsAfterMerge(ctx, mrIid, labels);
+      await clearMergedMrLabels(ctx, mrIid, labels);
     }
     return { merged: merged.state === "merged", webUrl: merged.web_url };
   } catch (error) {
