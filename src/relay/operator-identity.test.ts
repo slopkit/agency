@@ -34,6 +34,9 @@ describe("createOperatorIdentity", () => {
       "https://gitlab.example/api/v4/user",
       expect.objectContaining({
         headers: expect.objectContaining({ "PRIVATE-TOKEN": "operator-pat" }),
+        // The shared request shape's budget: an unreachable GitLab ends this
+        // read instead of holding the relay's bot exception open forever.
+        signal: expect.any(AbortSignal),
       }),
     );
   });
