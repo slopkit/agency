@@ -68,7 +68,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | --- | --- | --- |
 | Caught-value text | `src/errors.ts` — `errorMessage` | Review |
 | GitLab endpoint and token rules | `src/gitlab/env.ts` — `gitlabApiUrl`, `gitlabToken` | Review |
-| GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRequest`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts` |
+| GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRequest`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts`, `src/gitlab/client.test.ts` |
 | GitLab listing pagination | `src/gitlab/http.ts` — `gitlabPages` | `scripts/request-shape.test.ts` |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
 | What counts as a `kit-*` identity | `src/agents/identities.ts` — `isKitAgentUsername` | Review |
@@ -104,6 +104,18 @@ having run nothing (`/tmp/probe dir/…` reproduces it), and three spellings of 
 many. The run's UTC day is `utcDay`, because that string keys a daily session's name: the cron and
 the relay's sweep must compute the same one for the same morning, or that morning gets two sessions
 and two clones.
+
+The call shape has two gates because the client has two homes. `scripts/request-shape.test.ts`
+reads the helpers under `scripts/`; a second case in the same file reads `src/gitlab/*.ts` (skipping
+`http.ts`, the shape itself, and `*.test.ts`, which injects `fetch` as a fixture) and fails on a
+hand-built request's tells: an auth header, a local timeout, a `JSON.stringify` body, a path that
+starts at `config.apiUrl`, a direct `fetchFn` call. The client had drifted behind the first scan —
+ten methods built their own request, each carrying the auth header, the JSON body and the failure
+line, and none of them a timeout. Every request now comes from `http.ts` through the one `call()`
+that reads the client's config; four call sites keep the raw `Response` — an award's `400` body, a
+count's `x-total`, a commit fallback's status, and the notes walk, which ends on a time boundary —
+so each keeps only the status handling it needs. `src/gitlab/client.test.ts` asks five of those
+methods for a signal, so the conversion is proven on the wire as well as by the scan.
 
 Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
 from a person, so a second copy of the `kit-` username test lets an agent answer its own note.

@@ -1,8 +1,8 @@
 import {
   gitlabFetch,
-  gitlabHeaders,
   gitlabPages,
   gitlabRequest,
+  type GitLabCall,
 } from "./http.ts";
 import type { LabelEvent } from "./mr-history.ts";
 import { readMrLabelEvents } from "./mr-context.ts";
@@ -136,12 +136,21 @@ export class GitLabClient {
     this.fetchFn = config.fetchFn ?? fetch;
   }
 
-  private headers(json = false): Record<string, string> {
-    return gitlabHeaders(
-      this.config.token,
-      json,
-      this.config.authScheme ?? "private-token",
-    );
+  /**
+   * The one place this class turns its config into a request's call shape.
+   *
+   * Every request below starts here, so the instance base, the credential and
+   * the way that credential is presented are read once. `authScheme` matters:
+   * the per-user console client holds an OAuth token, which GitLab only accepts
+   * as a bearer, and a request that skipped this kept sending `PRIVATE-TOKEN`.
+   */
+  private call(): GitLabCall {
+    return {
+      apiUrl: this.config.apiUrl,
+      token: this.config.token,
+      authScheme: this.config.authScheme ?? "private-token",
+      fetchFn: this.fetchFn,
+    };
   }
 
   private projectPath(suffix: string): string {
@@ -159,15 +168,9 @@ export class GitLabClient {
     },
   ): Promise<T | null> {
     return gitlabRequest<T>({
-      apiUrl: this.config.apiUrl,
-      token: this.config.token,
-      // The per-user console client holds an OAuth token, which GitLab only
-      // accepts as a bearer. Without this every request()-based call (get
-      // project, get/update MR, label events) kept sending PRIVATE-TOKEN.
-      authScheme: this.config.authScheme ?? "private-token",
+      ...this.call(),
       path: this.projectPath(suffix),
       method,
-      fetchFn: this.fetchFn,
       ...opts,
     });
   }
@@ -188,10 +191,7 @@ export class GitLabClient {
     opts: { error: string; allowStatus?: readonly number[] },
   ): Promise<{ items: T[]; pages: number }> {
     return await gitlabPages<T>({
-      apiUrl: this.config.apiUrl,
-      token: this.config.token,
-      authScheme: this.config.authScheme ?? "private-token",
-      fetchFn: this.fetchFn,
+      ...this.call(),
       path: this.projectPath(suffix),
       // The size is the one the suffix actually asks for, so the query and the
       // walk's short-batch rule cannot drift apart.
@@ -211,12 +211,9 @@ export class GitLabClient {
    */
   async fetchMrLabelEvents(mrIid: number): Promise<LabelEvent[]> {
     const rows = await readMrLabelEvents({
-      apiUrl: this.config.apiUrl,
-      token: this.config.token,
-      authScheme: this.config.authScheme ?? "private-token",
+      ...this.call(),
       projectId: this.config.projectId,
       mrIid,
-      fetchFn: this.fetchFn,
     });
     return rows.map(toLabelEvent);
   }
@@ -282,10 +279,7 @@ export class GitLabClient {
     let page = 1;
     for (;;) {
       const res = await gitlabFetch({
-        apiUrl: this.config.apiUrl,
-        token: this.config.token,
-        authScheme: this.config.authScheme ?? "private-token",
-        fetchFn: this.fetchFn,
+        ...this.call(),
         path: this.projectPath(
           `/merge_requests/${mrIid}/notes?sort=desc&order_by=created_at` +
             `&per_page=100&page=${page}`,
@@ -349,14 +343,14 @@ export class GitLabClient {
   async awardEmoji(
     input: { mrIid: number; name: string; noteId?: number },
   ): Promise<{ duplicate: boolean }> {
-    const res = await this.fetchFn(
-      `${this.config.apiUrl}${this.projectPath(awardEmojiPath(input.mrIid, input.noteId))}`,
-      {
-        method: "POST",
-        headers: this.headers(true),
-        body: JSON.stringify({ name: input.name }),
-      },
-    );
+    // The raw response, not `gitlabRequest`: a repeat award is a `400` whose
+    // body says which failure it is, and only the response carries it.
+    const res = await gitlabFetch({
+      ...this.call(),
+      method: "POST",
+      path: this.projectPath(awardEmojiPath(input.mrIid, input.noteId)),
+      body: { name: input.name },
+    });
     if (res.ok) return { duplicate: false };
     const body = await res.text();
     if (res.status === 400 && /already been taken|already awarded/i.test(body)) {
@@ -468,27 +462,21 @@ export class GitLabClient {
     color: string,
     description?: string,
   ): Promise<void> {
-    const existing = await this.fetchFn(
-      `${this.config.apiUrl}${this.projectPath(`/labels/${encodeURIComponent(name)}`)}`,
-      { headers: this.headers() },
+    // A missing label is the ordinary answer, not a failure: 404 ends the read
+    // with null and the create below runs. Any other status throws.
+    const existing = await this.request<{ name: string }>(
+      "GET",
+      `/labels/${encodeURIComponent(name)}`,
+      { allowStatus: [404], error: `get label ${name}` },
     );
-    if (existing.ok) return;
-    if (existing.status !== 404) {
-      throw new Error(
-        `get label ${name}: ${existing.status} ${await existing.text()}`,
-      );
-    }
-    const res = await this.fetchFn(
-      `${this.config.apiUrl}${this.projectPath(`/labels`)}`,
-      {
-      method: "POST",
-      headers: this.headers(true),
-      body: JSON.stringify({ name, color, ...(description ? { description } : {}) }),
-    });
+    if (existing) return;
     // 409 is a concurrent create by the previous run's sibling job.
-    if (!res.ok && res.status !== 409) {
-      throw new Error(`create label ${name}: ${res.status} ${await res.text()}`);
-    }
+    await this.request("POST", `/labels`, {
+      body: { name, color, ...(description ? { description } : {}) },
+      allowStatus: [409],
+      parse: "none",
+      error: `create label ${name}`,
+    });
   }
 
   /**
@@ -526,40 +514,29 @@ export class GitLabClient {
     description: string;
     labels?: readonly string[];
   }): Promise<{ iid: number; web_url?: string }> {
-    const res = await this.fetchFn(
-      `${this.config.apiUrl}${this.projectPath(`/issues`)}`,
+    return await this.request<{ iid: number; web_url?: string }>(
+      "POST",
+      `/issues`,
       {
-      method: "POST",
-      headers: this.headers(true),
-      body: JSON.stringify({
-        title: input.title,
-        description: input.description,
-        labels: (input.labels ?? []).join(","),
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`create issue: ${res.status} ${await res.text()}`);
-    }
-    return await res.json() as { iid: number; web_url?: string };
+        body: {
+          title: input.title,
+          description: input.description,
+          labels: (input.labels ?? []).join(","),
+        },
+        error: "create issue",
+      },
+    ) as { iid: number; web_url?: string };
   }
 
   async createIssueNote(
     issueIid: number,
     body: string,
   ): Promise<{ id?: number }> {
-    const res = await this.fetchFn(
-      `${this.config.apiUrl}${this.projectPath(`/issues/${issueIid}/notes`)}`,
-      {
-      method: "POST",
-      headers: this.headers(true),
-      body: JSON.stringify({ body }),
-    });
-    if (!res.ok) {
-      throw new Error(
-        `create note on #${issueIid}: ${res.status} ${await res.text()}`,
-      );
-    }
-    return await res.json() as { id?: number };
+    return await this.request<{ id?: number }>(
+      "POST",
+      `/issues/${issueIid}/notes`,
+      { body: { body }, error: `create note on #${issueIid}` },
+    ) as { id?: number };
   }
 
   /** Every member who can see this project — human or bot — as usernames. */
@@ -665,16 +642,15 @@ export class GitLabClient {
     state: "opened" | "merged" | "locked" | "all",
     since: string,
   ): Promise<number | undefined> {
-    const res = await this.fetchFn(
-      `${this.config.apiUrl}${
-        this.projectPath(
-          `/merge_requests?state=${state}&updated_after=${
-            encodeURIComponent(since)
-          }` + `&per_page=1&page=1`,
-        )
-      }`,
-      { headers: this.headers() },
-    );
+    // The raw response: the answer is `x-total`, not a body this module parses.
+    const res = await gitlabFetch({
+      ...this.call(),
+      path: this.projectPath(
+        `/merge_requests?state=${state}&updated_after=${
+          encodeURIComponent(since)
+        }` + `&per_page=1&page=1`,
+      ),
+    });
     if (!res.ok) {
       throw new Error(
         `count ${state} MRs: ${res.status} ${await res.text()}`,
@@ -701,20 +677,13 @@ export class GitLabClient {
     perPage?: number;
   }): Promise<GitLabMr[]> {
     const perPage = opts.perPage ?? 100;
-    const res = await this.fetchFn(
-      `${this.config.apiUrl}${
-        this.projectPath(
-          `/merge_requests?state=merged` +
-            `&updated_after=${encodeURIComponent(opts.updatedAfter)}` +
-            `&per_page=${perPage}&page=1`,
-        )
-      }`,
-      { headers: this.headers() },
-    );
-    if (!res.ok) {
-      throw new Error(`list merged MRs: ${res.status} ${await res.text()}`);
-    }
-    const batch = await res.json() as GitLabMr[];
+    const batch = await this.request<GitLabMr[]>(
+      "GET",
+      `/merge_requests?state=merged` +
+        `&updated_after=${encodeURIComponent(opts.updatedAfter)}` +
+        `&per_page=${perPage}&page=1`,
+      { error: "list merged MRs" },
+    ) ?? [];
     return batch.map((mr) => ({ ...mr, labels: mr.labels ?? [] }));
   }
 
@@ -808,15 +777,15 @@ export class GitLabClient {
       }
     }
     // Fallback: commits API on each recent MR is heavy; try merge-base via
-    // commit MR refs endpoint when available.
-    const commitMrs = await this.fetchFn(
-      `${this.config.apiUrl}${
-        this.projectPath(
-          `/repository/commits/${encodeURIComponent(sha)}/merge_requests`,
-        )
-      }`,
-      { headers: this.headers() },
-    );
+    // commit MR refs endpoint when available. A failed fallback read is an
+    // ordinary "no such MR" here, not a failure, so this one reads the raw
+    // response and the check below decides.
+    const commitMrs = await gitlabFetch({
+      ...this.call(),
+      path: this.projectPath(
+        `/repository/commits/${encodeURIComponent(sha)}/merge_requests`,
+      ),
+    });
     if (commitMrs.ok) {
       const list = await commitMrs.json() as GitLabMr[];
       const merged = list.find((m) => m.state === "merged");
@@ -837,24 +806,17 @@ export class GitLabClient {
     since: string;
     perPage?: number;
   }): Promise<Array<{ id: string; title: string; parent_ids: string[] }>> {
-    const res = await this.fetchFn(
-      `${this.config.apiUrl}${
-        this.projectPath(
-          `/repository/commits?ref_name=${encodeURIComponent(opts.ref)}` +
-            `&since=${encodeURIComponent(opts.since)}` +
-            `&per_page=${opts.perPage ?? 100}`,
-        )
-      }`,
-      { headers: this.headers() },
-    );
-    if (!res.ok) {
-      throw new Error(`list commits: ${res.status} ${await res.text()}`);
-    }
-    return await res.json() as Array<{
+    return await this.request<Array<{
       id: string;
       title: string;
       parent_ids: string[];
-    }>;
+    }>>(
+      "GET",
+      `/repository/commits?ref_name=${encodeURIComponent(opts.ref)}` +
+        `&since=${encodeURIComponent(opts.since)}` +
+        `&per_page=${opts.perPage ?? 100}`,
+      { error: "list commits" },
+    ) ?? [];
   }
 
   /**
@@ -865,18 +827,11 @@ export class GitLabClient {
    * and the sweep only asks whether the list is empty.
    */
   async mergeRequestsForCommit(sha: string): Promise<GitLabMr[]> {
-    const res = await this.fetchFn(
-      `${this.config.apiUrl}${
-        this.projectPath(
-          `/repository/commits/${encodeURIComponent(sha)}/merge_requests`,
-        )
-      }`,
-      { headers: this.headers() },
-    );
-    if (!res.ok) {
-      throw new Error(`commit merge requests: ${res.status} ${await res.text()}`);
-    }
-    const list = await res.json() as GitLabMr[];
+    const list = await this.request<GitLabMr[]>(
+      "GET",
+      `/repository/commits/${encodeURIComponent(sha)}/merge_requests`,
+      { error: "commit merge requests" },
+    ) ?? [];
     return list.map((mr) => ({ ...mr, labels: mr.labels ?? [] }));
   }
 
