@@ -1082,20 +1082,6 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     r = await run("git", ["push", "-u", "origin", "spec/demo"], work);
     if (!r.ok) throw new Error(`push spec branch: ${r.out}`);
 
-    // GitLab has answered the create below with `400 source_branch: does not
-    // exist` for a branch the push had just created and the branch API already
-    // served — a stale ref read behind the merge-request endpoint, not a failed
-    // push. Wait until the merge-request endpoint's own source of truth can see
-    // it, so a slow read costs seconds instead of a red integration run.
-    await waitFor("spec/demo branch is visible to the API", async () => {
-      const res = await api(
-        `/projects/${projectId}/repository/branches/${
-          encodeURIComponent("spec/demo")
-        }`,
-      );
-      return res.ok ? true : null;
-    }, 60_000);
-
     const specMr = await apiJson<{ id: number; iid: number; web_url: string }>(
       `/projects/${projectId}/merge_requests`,
       {
