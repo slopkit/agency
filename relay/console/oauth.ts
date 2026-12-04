@@ -5,6 +5,8 @@
  * their token, so visibility and permissions come from GitLab itself.
  */
 import { pkcePair, randomState } from "./crypto.ts";
+import { gitlabApiUrlForBase } from "../../src/gitlab/env.ts";
+import { gitlabFetch } from "../../src/gitlab/http.ts";
 
 export type OAuthConfig = {
   /** e.g. https://gitlab.techtailors.net */
@@ -178,8 +180,12 @@ export async function fetchCurrentUser(
   accessToken: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<GitLabUser> {
-  const res = await fetchImpl(`${config.baseUrl}/api/v4/user`, {
-    headers: { authorization: `Bearer ${accessToken}` },
+  const res = await gitlabFetch({
+    apiUrl: gitlabApiUrlForBase(config.baseUrl),
+    token: accessToken,
+    authScheme: "bearer",
+    fetchFn: fetchImpl,
+    path: "/user",
   });
   if (!res.ok) {
     throw new GitLabOAuthError(`gitlab user lookup failed: ${res.status}`, {

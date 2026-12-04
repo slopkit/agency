@@ -110,12 +110,15 @@ under `scripts/`, the client's sources under `src/gitlab/` (skipping `http.ts`, 
 and the `*.test.ts` files, which inject `fetch` as a fixture), and the relay's callers —
 `src/relay/`, `relay/` and `relay/console/`. Each set fails on the tells of a hand-built request: an
 auth header, a local timeout, a `JSON.stringify` body, a path spliced from the endpoint the module
-resolved, a direct `fetchFn` call. The relay rule names the two tells that fit it — `gitlabHeaders(`
-and a path that starts at `apiUrl`/`gitlabApiUrl`/`gitlabBaseUrl` — because
-`relay/console/oauth.ts` legitimately posts a form to `/oauth/token` and reads the signed-in user
-against its own configured base URL, which is not the endpoint this shape resolves.
-`gitlabApiUrlForBase` exists so a caller holding a base URL (the relay's clone URL is built from it)
-does not respell `/api/v4` to avoid the rule.
+resolved, a direct `fetchFn` call. The relay rule names the tells that fit it — a credential header
+spelled by hand (`PRIVATE-TOKEN`, `Authorization: Bearer`) or `gitlabHeaders(`, a `/api/v4` the
+shape did not build, and a path that starts at
+`apiUrl`/`gitlabApiUrl`/`gitlabBaseUrl`/`gitlabApiUrlForBase`. One file is exempt from the header
+rule: `src/relay/wake-markers.ts` spells both names to redact them out of log text, not to send
+them. `gitlabApiUrlForBase` exists so a caller holding a base URL — the relay's clone URL is built
+from one, and the console's sign-in holds the instance it configured — does not respell `/api/v4` to
+avoid the rule. The console's OAuth form post to `/oauth/token` and its `/oauth/authorize` link stay
+outside, because neither is a REST call.
 
 Both gaps were live. The client had drifted behind the first scan: ten methods built their own
 request, each with the auth header, the JSON body and the failure line, and none with a timeout. The

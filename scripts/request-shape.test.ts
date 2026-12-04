@@ -76,16 +76,23 @@ function packageCallers(): Array<{ name: string; code: string }> {
  * wake the client had just stopped hanging.
  *
  * The rules below name the shape's tells rather than "a GitLab call": an auth
- * header it builds, and a path that starts at an endpoint it resolved. That
- * leaves the console's OAuth exchange legal by construction — it posts a form
- * to `/oauth/token` and looks the signed-in user up against its own configured
- * base URL, which is not the env endpoint `http.ts` resolves.
+ * header it builds, a `/api/v4` it spells, and a path that starts at an
+ * endpoint it resolved. The console's OAuth exchange keeps its form post to
+ * `/oauth/token` and its `/oauth/authorize` link, which are not REST calls and
+ * carry neither tell; its `/user` read goes through the shape like the rest.
  */
 const RELAY_DIRS = [
   join(SCRIPTS, "..", "src", "relay"),
   join(SCRIPTS, "..", "relay"),
   join(SCRIPTS, "..", "relay", "console"),
 ];
+
+/**
+ * The one relay file that may name a credential header in code: it redacts
+ * tokens out of log text (`\b(PRIVATE-TOKEN|Authorization)\s*:`), so it spells
+ * the header to remove it rather than to send it.
+ */
+const RELAY_HEADER_REDACTORS = new Set(["src/relay/wake-markers.ts"]);
 
 /** Every relay source that could reach GitLab, path-labelled for a red. */
 function relayCallers(): Array<{ name: string; code: string }> {
@@ -209,9 +216,24 @@ describe("the relay's GitLab callers import the request shape", () => {
   });
 
   it("builds no auth header of its own", () => {
-    // `gitlabHeaders` is the shape's header. A caller that reaches for it has
-    // the header and the URL, and is one line from the whole request.
-    expect(matchesIn(relayCallers(), /gitlabHeaders\(/)).toEqual([]);
+    // `gitlabHeaders` is the shape's header, and the other two readers refuse
+    // the literal spellings. This rule grepped only the helper name until a
+    // probe found the gap: a hand-built `{ "PRIVATE-TOKEN": token }` map in
+    // `relay/console/oauth.ts` left it green. Case-insensitive because the
+    // console spelled its bearer one `authorization:`.
+    const ownHeader = matchesIn(
+      relayCallers(),
+      /gitlabHeaders\(|PRIVATE-TOKEN|Authorization:\s*`?Bearer/i,
+    ).filter((hit) => !RELAY_HEADER_REDACTORS.has(hit.slice(0, hit.indexOf(":"))));
+    expect(ownHeader).toEqual([]);
+  });
+
+  it("spells no `/api/v4` of its own", () => {
+    // The segment belongs to the shape, and `gitlabApiUrlForBase` derives it
+    // for a caller holding a base URL. After the console's `/user` read was
+    // converted, no relay source needs it: `/oauth/token` and
+    // `/oauth/authorize` never carry it.
+    expect(matchesIn(relayCallers(), /\/api\/v4/)).toEqual([]);
   });
 
   it("starts no request path at the endpoint it resolved", () => {
