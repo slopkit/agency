@@ -95,6 +95,32 @@ describe("resolveJobClone", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
+  it("gives both reads the shared request budget", async () => {
+    // The wake path: a stalled GitLab used to leave these two reads with no
+    // abort, which is a create that never happens and never fails.
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const fetchFn = vi.fn(async (url: string, init: RequestInit = {}) => {
+      signals.push(init.signal);
+      return String(url).endsWith("/projects/42")
+        ? new Response(
+          JSON.stringify({ http_url_to_repo: "https://gitlab.example/g/p.git" }),
+          { status: 200 },
+        )
+        : new Response(JSON.stringify({ source_branch: "main" }), {
+          status: 200,
+        });
+    });
+    await resolveJobClone({
+      projectId: "42",
+      mrIid: 7,
+      apiUrl: "https://gitlab.example/api/v4",
+      token: "tok",
+      fetchFn: fetchFn as typeof fetch,
+    });
+    expect(signals).toHaveLength(2);
+    for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("throws when project fetch fails", async () => {
     const fetchFn = vi.fn(async () => new Response("nope", { status: 403 }));
     await expect(

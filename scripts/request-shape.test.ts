@@ -13,7 +13,7 @@
  * change: every `scripts/*.ts` outside a test is checked.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -66,6 +66,37 @@ function packageCallers(): Array<{ name: string; code: string }> {
       name,
       code: code(readFileSync(join(GITLAB, name), "utf8")),
     }));
+}
+
+/**
+ * The relay's GitLab callers: the modules a wake runs through and the console
+ * beside them. They were outside every rule here, and the two on the dispatch
+ * path — the pipeline trigger and the previous-note read — carried the auth
+ * header, a hand-built path and no timeout, so a stalled GitLab could hang a
+ * wake the client had just stopped hanging.
+ *
+ * The rules below name the shape's tells rather than "a GitLab call": an auth
+ * header it builds, and a path that starts at an endpoint it resolved. That
+ * leaves the console's OAuth exchange legal by construction — it posts a form
+ * to `/oauth/token` and looks the signed-in user up against its own configured
+ * base URL, which is not the env endpoint `http.ts` resolves.
+ */
+const RELAY_DIRS = [
+  join(SCRIPTS, "..", "src", "relay"),
+  join(SCRIPTS, "..", "relay"),
+  join(SCRIPTS, "..", "relay", "console"),
+];
+
+/** Every relay source that could reach GitLab, path-labelled for a red. */
+function relayCallers(): Array<{ name: string; code: string }> {
+  return RELAY_DIRS.flatMap((dir) =>
+    readdirSync(dir)
+      .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+      .map((name) => ({
+        name: relative(join(SCRIPTS, ".."), join(dir, name)),
+        code: code(readFileSync(join(dir, name), "utf8")),
+      }))
+  );
 }
 
 /** `file: matched line` for every source that matches, so a red names it. */
@@ -165,5 +196,33 @@ describe("the package's GitLab client imports the request shape", () => {
     // `this.fetchFn(` is the call; the constructor and `call()` pass the same
     // value along without invoking it.
     expect(matchesIn(packageCallers(), /this\.fetchFn\(/)).toEqual([]);
+  });
+});
+
+describe("the relay's GitLab callers import the request shape", () => {
+  it("reads the relay sources, so an empty read cannot pass", () => {
+    const names = relayCallers().map((file) => file.name);
+    expect(names.length).toBeGreaterThan(20);
+    expect(names).toContain("relay/server.ts");
+    expect(names).toContain("src/relay/clone.ts");
+    expect(names).toContain("relay/console/live.ts");
+  });
+
+  it("builds no auth header of its own", () => {
+    // `gitlabHeaders` is the shape's header. A caller that reaches for it has
+    // the header and the URL, and is one line from the whole request.
+    expect(matchesIn(relayCallers(), /gitlabHeaders\(/)).toEqual([]);
+  });
+
+  it("starts no request path at the endpoint it resolved", () => {
+    // The endpoint is `env.ts`'s product; a template that splices it into a
+    // `fetch` URL is the old shape in one line. `gitlabApiUrlForBase` exists so
+    // a caller holding a base URL does not respell `/api/v4` to avoid this.
+    expect(
+      matchesIn(
+        relayCallers(),
+        /\$\{[^}]*\b(?:apiUrl|gitlabApiUrl|gitlabBaseUrl|gitlabApiUrlForBase)\b/,
+      ),
+    ).toEqual([]);
   });
 });

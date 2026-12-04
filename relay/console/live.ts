@@ -4,6 +4,7 @@
  */
 import { createGitLabClient } from "../../src/gitlab/client.ts";
 import { gitlabApiUrl } from "../../src/gitlab/env.ts";
+import { gitlabFetch } from "../../src/gitlab/http.ts";
 import { RuntimeClient } from "@slopkit/runtime-client";
 import { collectPushItemsFromRepo } from "../../src/sync/collect-remote.ts";
 import type { CollectDeps, ProjectRef, RuntimeSessionRef } from "./collect.ts";
@@ -69,11 +70,14 @@ export function createLiveDeps(options: LiveDepsOptions): CollectDeps {
 
   return {
     async projects(token) {
-      const res = await fetchFn(
-        `${apiUrl}/projects?membership=true&min_access_level=10&simple=true` +
+      const res = await gitlabFetch({
+        apiUrl,
+        token,
+        authScheme: "bearer",
+        fetchFn,
+        path: `/projects?membership=true&min_access_level=10&simple=true` +
           `&per_page=100&order_by=last_activity_at`,
-        { headers: { authorization: `Bearer ${token}` } },
-      );
+      });
       if (!res.ok) {
         throw new Error(`list projects failed: ${res.status}`);
       }

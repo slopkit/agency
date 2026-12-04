@@ -105,17 +105,27 @@ many. The run's UTC day is `utcDay`, because that string keys a daily session's 
 the relay's sweep must compute the same one for the same morning, or that morning gets two sessions
 and two clones.
 
-The call shape has two gates because the client has two homes. `scripts/request-shape.test.ts`
-reads the helpers under `scripts/`; a second case in the same file reads `src/gitlab/*.ts` (skipping
-`http.ts`, the shape itself, and `*.test.ts`, which injects `fetch` as a fixture) and fails on a
-hand-built request's tells: an auth header, a local timeout, a `JSON.stringify` body, a path that
-starts at `config.apiUrl`, a direct `fetchFn` call. The client had drifted behind the first scan —
-ten methods built their own request, each carrying the auth header, the JSON body and the failure
-line, and none of them a timeout. Every request now comes from `http.ts` through the one `call()`
-that reads the client's config; four call sites keep the raw `Response` — an award's `400` body, a
-count's `x-total`, a commit fallback's status, and the notes walk, which ends on a time boundary —
-so each keeps only the status handling it needs. `src/gitlab/client.test.ts` asks five of those
-methods for a signal, so the conversion is proven on the wire as well as by the scan.
+The call shape has one gate with three readers. `scripts/request-shape.test.ts` reads the helpers
+under `scripts/`, the client's sources under `src/gitlab/` (skipping `http.ts`, which is the shape,
+and the `*.test.ts` files, which inject `fetch` as a fixture), and the relay's callers —
+`src/relay/`, `relay/` and `relay/console/`. Each set fails on the tells of a hand-built request: an
+auth header, a local timeout, a `JSON.stringify` body, a path spliced from the endpoint the module
+resolved, a direct `fetchFn` call. The relay rule names the two tells that fit it — `gitlabHeaders(`
+and a path that starts at `apiUrl`/`gitlabApiUrl`/`gitlabBaseUrl` — because
+`relay/console/oauth.ts` legitimately posts a form to `/oauth/token` and reads the signed-in user
+against its own configured base URL, which is not the endpoint this shape resolves.
+`gitlabApiUrlForBase` exists so a caller holding a base URL (the relay's clone URL is built from it)
+does not respell `/api/v4` to avoid the rule.
+
+Both gaps were live. The client had drifted behind the first scan: ten methods built their own
+request, each with the auth header, the JSON body and the failure line, and none with a timeout. The
+relay was behind every scan: the pipeline trigger and the previous-note read, on the dispatch path,
+built their own headers and paths with no timeout, so a stalled GitLab could hang a wake. Every
+request in those three sets now comes from `http.ts`; four client call sites keep the raw `Response`
+— an award's `400` body, a count's `x-total`, a commit fallback's status, and the notes walk, which
+ends on a time boundary — so each keeps only the status handling it needs.
+`src/gitlab/client.test.ts` asks five of those methods for a signal, so the conversion is proven on
+the wire as well as by the scan.
 
 Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
 from a person, so a second copy of the `kit-` username test lets an agent answer its own note.

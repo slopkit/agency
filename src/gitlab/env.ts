@@ -44,6 +44,16 @@ export function gitlabBaseUrl(
 }
 
 /**
+ * The REST endpoint behind a base URL this process already resolved — the
+ * inverse of `gitlabBaseUrl`, for a caller that holds the base (the relay's
+ * clone URL is built from it) and needs `/api/v4` without spelling the segment
+ * a second time.
+ */
+export function gitlabApiUrlForBase(baseUrl: string): string {
+  return `${baseUrl.replace(/\/$/, "")}/api/v4`;
+}
+
+/**
  * `GITLAB_TOKEN` is the per-session credential and wins by default. The
  * memory wiki prefers the group token because every role must read the shared
  * store even when its own PAT is project-scoped.

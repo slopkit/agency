@@ -2,7 +2,7 @@
  * Resolve clone URL + MR branch from the GitLab API.
  */
 
-import { gitlabHeaders } from "../gitlab/http.ts";
+import { gitlabFetch } from "../gitlab/http.ts";
 
 export type JobCloneTarget = {
   cloneUrl: string;
@@ -42,12 +42,14 @@ export async function resolveJobClone(
   opts: ResolveJobCloneOpts,
 ): Promise<JobCloneTarget> {
   const fetchFn = opts.fetchFn ?? fetch;
-  const headers = gitlabHeaders(opts.token);
-  const projectPath = `${opts.apiUrl}/projects/${
-    encodeURIComponent(opts.projectId)
-  }`;
+  const call = {
+    apiUrl: opts.apiUrl,
+    token: opts.token,
+    fetchFn,
+  };
+  const projectPath = `/projects/${encodeURIComponent(opts.projectId)}`;
 
-  const projectRes = await fetchFn(projectPath, { headers });
+  const projectRes = await gitlabFetch({ ...call, path: projectPath });
   if (!projectRes.ok) {
     throw new Error(
       `resolveJobClone project: ${projectRes.status} ${await projectRes.text()}`,
@@ -70,10 +72,10 @@ export async function resolveJobClone(
     return { cloneUrl, branch };
   }
 
-  const mrRes = await fetchFn(
-    `${projectPath}/merge_requests/${opts.mrIid}`,
-    { headers },
-  );
+  const mrRes = await gitlabFetch({
+    ...call,
+    path: `${projectPath}/merge_requests/${opts.mrIid}`,
+  });
   if (!mrRes.ok) {
     throw new Error(
       `resolveJobClone mr: ${mrRes.status} ${await mrRes.text()}`,
