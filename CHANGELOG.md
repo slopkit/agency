@@ -208,6 +208,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A lane started from a checkout path that holds a space, `#` or `%` runs now
+  instead of exiting 0 having done nothing: its entrypoint test compared an
+  encoded URL with the path as typed and read false there.
 - A publish writes refs the CLI accepts, and a refusal ends the run in one
   line. `scripts/ci-publish-agents.sh` built
   `repo.slopkit.dev/agents/agency-<role>@latest` for both tags of every role,
