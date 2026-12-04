@@ -121,7 +121,7 @@ Both gaps were live. The client had drifted behind the first scan: ten methods b
 request, each with the auth header, the JSON body and the failure line, and none with a timeout. The
 relay was behind every scan: the pipeline trigger and the previous-note read, on the dispatch path,
 built their own headers and paths with no timeout, so a stalled GitLab could hang a wake. Every
-request in those three sets now comes from `http.ts`; four client call sites keep the raw `Response`
+GitLab request the scan owns now comes from `http.ts`; four client call sites keep the raw `Response`
 — an award's `400` body, a count's `x-total`, a commit fallback's status, and the notes walk, which
 ends on a time boundary — so each keeps only the status handling it needs.
 `src/gitlab/client.test.ts` asks five of those methods for a signal, so the conversion is proven on
@@ -170,7 +170,8 @@ but import the same strings, and the OpenCode side reaches them through the
 
 Not everything reaches these files. A `scripts/` CI helper does not build its own endpoint: the
 access, identity, label, hook, schedule, cleanup, and report scripts ask `gitlabApiUrl` in pipeline
-mode. The relay imports `src/gitlab/env.ts` but then appends `/api/v4` to the base URL itself.
+mode. The relay holds a base URL because its clone URL is built from one, so the two calls that need
+REST convert it with `gitlabApiUrlForBase` rather than spelling `/api/v4` a second time.
 
 A CI helper that lists or writes GitLab asks `src/gitlab/http.ts` for the rest, and writes none of
 it: `gitlabFetch` returns the raw `Response` to a call that classifies by status, reads a response

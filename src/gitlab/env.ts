@@ -35,7 +35,8 @@ export function gitlabApiUrl(
   return winner || fallback || DEFAULT_API_URL;
 }
 
-/** Base URL without `/api/v4`, for pipeline/note endpoints that append it. */
+/** Base URL without `/api/v4`: what a clone URL and a console login are built
+ * from. `gitlabApiUrlForBase` is its inverse, for the call that needs REST. */
 export function gitlabBaseUrl(
   env: NodeJS.ProcessEnv = process.env,
   mode: GitlabEndpointMode = "session",
