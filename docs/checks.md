@@ -105,13 +105,17 @@ many. The run's UTC day is `utcDay`, because that string keys a daily session's 
 the relay's sweep must compute the same one for the same morning, or that morning gets two sessions
 and two clones.
 
-The call shape has two gates because it has two kinds of caller. `scripts/request-shape.test.ts`
-reads the helpers under `scripts/`; `src/gitlab/client.ts` had drifted behind that scanner and built
-ten requests of its own, each carrying the auth header, the JSON body and the failure line, and none
-of them a timeout. It now builds every request in `http.ts`, through the one `call()` that reads its
-config; only the two that need the raw response keep it — an award's `400` body, which says the emoji
-is already there, and a count's `x-total`. `src/gitlab/client.test.ts` asks each of those methods for
-a signal, so a new method that builds its own request fails a test instead of hanging a wake.
+The call shape has two gates because the client has two homes. `scripts/request-shape.test.ts`
+reads the helpers under `scripts/`; a second case in the same file reads `src/gitlab/*.ts` (skipping
+`http.ts`, the shape itself, and `*.test.ts`, which injects `fetch` as a fixture) and fails on a
+hand-built request's tells: an auth header, a local timeout, a `JSON.stringify` body, a path that
+starts at `config.apiUrl`, a direct `fetchFn` call. The client had drifted behind the first scan —
+ten methods built their own request, each carrying the auth header, the JSON body and the failure
+line, and none of them a timeout. Every request now comes from `http.ts` through the one `call()`
+that reads the client's config; four call sites keep the raw `Response` — an award's `400` body, a
+count's `x-total`, a commit fallback's status, and the notes walk, which ends on a time boundary —
+so each keeps only the status handling it needs. `src/gitlab/client.test.ts` asks five of those
+methods for a signal, so the conversion is proven on the wire as well as by the scan.
 
 Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
 from a person, so a second copy of the `kit-` username test lets an agent answer its own note.

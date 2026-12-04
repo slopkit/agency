@@ -48,13 +48,41 @@ function helpers(): Array<{ name: string; code: string }> {
     }));
 }
 
-/** `file: matched line` for every helper that matches, so a red names it. */
-function matches(pattern: RegExp): string[] {
-  return helpers().flatMap(({ name, code: body }) =>
+/**
+ * The package's own GitLab home, which had drifted behind the scan above: ten
+ * of `client.ts`'s methods built their own request while every rule here read
+ * `scripts/` only. `http.ts` is the shape itself, and a `*.test.ts` injects
+ * `fetch` as a fixture, so neither is a call site.
+ */
+const GITLAB = join(SCRIPTS, "..", "src", "gitlab");
+
+/** Every source under `src/gitlab/` that should call the shape, not copy it. */
+function packageCallers(): Array<{ name: string; code: string }> {
+  return readdirSync(GITLAB)
+    .filter((name) =>
+      name.endsWith(".ts") && !name.endsWith(".test.ts") && name !== "http.ts"
+    )
+    .map((name) => ({
+      name,
+      code: code(readFileSync(join(GITLAB, name), "utf8")),
+    }));
+}
+
+/** `file: matched line` for every source that matches, so a red names it. */
+function matchesIn(
+  sources: Array<{ name: string; code: string }>,
+  pattern: RegExp,
+): string[] {
+  return sources.flatMap(({ name, code: body }) =>
     body.split("\n")
       .filter((line) => pattern.test(line))
       .map((line) => `${name}: ${line.trim()}`)
   );
+}
+
+/** `matchesIn` over the CI helpers, the first home. */
+function matches(pattern: RegExp): string[] {
+  return matchesIn(helpers(), pattern);
 }
 
 describe("a CI helper imports the GitLab request shape", () => {
@@ -102,5 +130,40 @@ describe("a CI helper imports the GitLab request shape", () => {
     expect(typeof http.gitlabRequest).toBe("function");
     expect(typeof http.gitlabPages).toBe("function");
     expect(http.GITLAB_REQUEST_TIMEOUT_MS).toBe(30_000);
+  });
+});
+
+describe("the package's GitLab client imports the request shape", () => {
+  it("reads the client sources, so an empty directory cannot pass", () => {
+    expect(packageCallers().length).toBeGreaterThan(5);
+    expect(packageCallers().map((file) => file.name)).toContain("client.ts");
+  });
+
+  it("builds no auth header of its own", () => {
+    // `gitlabHeaders` owns both schemes; a client that spells either one has
+    // copied the rule it was meant to call.
+    expect(matchesIn(packageCallers(), /PRIVATE-TOKEN|Authorization:\s*`?Bearer/))
+      .toEqual([]);
+  });
+
+  it("declares no request timeout of its own", () => {
+    expect(matchesIn(packageCallers(), /AbortSignal\.timeout\(/)).toEqual([]);
+  });
+
+  it("encodes no request body of its own", () => {
+    // The shape decides when a body is JSON and sets its content type; a
+    // hand-encoded body arrives without that decision.
+    expect(matchesIn(packageCallers(), /JSON\.stringify\(/)).toEqual([]);
+  });
+
+  it("starts no request path at the config's API URL", () => {
+    // A path fed straight to `fetch` is the whole old shape in one line.
+    expect(matchesIn(packageCallers(), /\$\{[^}]*\bapiUrl\b\}/)).toEqual([]);
+  });
+
+  it("calls no fetch of its own", () => {
+    // `this.fetchFn(` is the call; the constructor and `call()` pass the same
+    // value along without invoking it.
+    expect(matchesIn(packageCallers(), /this\.fetchFn\(/)).toEqual([]);
   });
 });
