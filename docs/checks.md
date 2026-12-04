@@ -68,7 +68,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | --- | --- | --- |
 | Caught-value text | `src/errors.ts` — `errorMessage` | Review |
 | GitLab endpoint and token rules | `src/gitlab/env.ts` — `gitlabApiUrl`, `gitlabToken` | Review |
-| GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRequest`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts` |
+| GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRequest`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts`, `src/gitlab/client.test.ts` |
 | GitLab listing pagination | `src/gitlab/http.ts` — `gitlabPages` | `scripts/request-shape.test.ts` |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
 | What counts as a `kit-*` identity | `src/agents/identities.ts` — `isKitAgentUsername` | Review |
@@ -104,6 +104,14 @@ having run nothing (`/tmp/probe dir/…` reproduces it), and three spellings of 
 many. The run's UTC day is `utcDay`, because that string keys a daily session's name: the cron and
 the relay's sweep must compute the same one for the same morning, or that morning gets two sessions
 and two clones.
+
+The call shape has two gates because it has two kinds of caller. `scripts/request-shape.test.ts`
+reads the helpers under `scripts/`; `src/gitlab/client.ts` had drifted behind that scanner and built
+ten requests of its own, each carrying the auth header, the JSON body and the failure line, and none
+of them a timeout. It now builds every request in `http.ts`, through the one `call()` that reads its
+config; only the two that need the raw response keep it — an award's `400` body, which says the emoji
+is already there, and a count's `x-total`. `src/gitlab/client.test.ts` asks each of those methods for
+a signal, so a new method that builds its own request fails a test instead of hanging a wake.
 
 Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
 from a person, so a second copy of the `kit-` username test lets an agent answer its own note.

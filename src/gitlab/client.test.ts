@@ -831,3 +831,76 @@ describe("award emoji", () => {
     ).rejects.not.toThrow(CONFIG.token);
   });
 });
+
+describe("one request shape", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Answers every call, recording the request each method actually built. */
+  function recordingFetch(
+    answer: (call: { method: string; url: string }) => Response,
+  ): Array<{ method: string; url: string; signal?: AbortSignal | null }> {
+    const calls: Array<{
+      method: string;
+      url: string;
+      signal?: AbortSignal | null;
+    }> = [];
+    vi.stubGlobal("fetch", (url: string, init: RequestInit = {}) => {
+      const method = (init.method || "GET").toUpperCase();
+      calls.push({ method, url: String(url), signal: init.signal });
+      return Promise.resolve(answer({ method, url: String(url) }));
+    });
+    return calls;
+  }
+
+  it("gives every call the named timeout, including the ones that read a raw response", async () => {
+    // Five calls that used to build their own request: two need the raw
+    // response (an award's 400 body, a count's x-total) and three only a body.
+    const calls = recordingFetch(({ method, url }) => {
+      if (url.includes("/award_emoji")) return new Response("{}", { status: 201 });
+      if (url.includes("per_page=1")) {
+        return new Response("[]", { status: 200, headers: { "x-total": "2" } });
+      }
+      if (method === "POST") {
+        return new Response(JSON.stringify({ iid: 4 }), { status: 201 });
+      }
+      return new Response("[]", { status: 200 });
+    });
+    const client = createGitLabClient(CONFIG);
+    await client.awardEmoji({ mrIid: 3, name: "eyes" });
+    await client.createIssue({ title: "t", description: "d" });
+    await client.listCommitsSince({ ref: "main", since: "2026-10-29" });
+    await client.countMergeRequestsMergedSince("2026-10-29");
+    await client.mergeRequestsForCommit("abc123");
+
+    expect(calls.length).toBeGreaterThanOrEqual(5);
+    for (const call of calls) {
+      expect(call.signal, `${call.method} ${call.url} carries no signal`)
+        .toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  it("reads a missing label as the ordinary answer and creates it", async () => {
+    const calls = recordingFetch(({ method }) =>
+      method === "GET"
+        ? new Response("404 Not Found", { status: 404 })
+        : new Response("{}", { status: 201 })
+    );
+    await expect(
+      createGitLabClient(CONFIG).ensureLabel("kit::task", "#428BCA"),
+    ).resolves.toBeUndefined();
+    expect(calls.map((c) => c.method)).toEqual(["GET", "POST"]);
+  });
+
+  it("reads a concurrent label create as done, not as a failure", async () => {
+    recordingFetch(({ method }) =>
+      method === "GET"
+        ? new Response("404 Not Found", { status: 404 })
+        : new Response("{}", { status: 409 })
+    );
+    await expect(
+      createGitLabClient(CONFIG).ensureLabel("kit::task", "#428BCA"),
+    ).resolves.toBeUndefined();
+  });
+});
