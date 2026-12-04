@@ -1,7 +1,6 @@
 import { errorMessage } from "../src/errors.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
-import { pathToFileURL } from "node:url";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
 import { parseKitMentions } from "../src/dispatch/mentions.ts";
 import { roleFromKitUsername } from "../src/dispatch/previous-agent.ts";
@@ -2350,9 +2349,7 @@ async function handleAgentWebhook(
   return null;
 }
 
-if (
-  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (import.meta.main) {
   installRelayConsoleTee();
   const port = Number(process.env.PORT || 8787);
   const handler = createRelayHandler();

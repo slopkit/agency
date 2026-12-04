@@ -16,7 +16,7 @@ const guardianSchedule = defineDailySchedule(guardianLane);
 
 export const guardianSchedulePayload = guardianSchedule.payload;
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   guardianSchedule.ensure(scheduleDryRun()).catch((err) => {
     console.error(err);
     process.exit(1);

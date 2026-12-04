@@ -18,7 +18,7 @@ const webhookSchedule = defineDailySchedule(webhookLane);
 
 export const webhookSchedulePayload = webhookSchedule.payload;
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   webhookSchedule.ensure(scheduleDryRun()).catch((err) => {
     console.error(err);
     process.exit(1);

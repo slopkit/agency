@@ -16,7 +16,7 @@ const documenterSchedule = defineDailySchedule(documenterLane);
 
 export const documenterSchedulePayload = documenterSchedule.payload;
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   documenterSchedule.ensure(scheduleDryRun()).catch((err) => {
     console.error(err);
     process.exit(1);

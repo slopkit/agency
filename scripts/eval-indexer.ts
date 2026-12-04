@@ -28,6 +28,7 @@ import {
   type Question,
 } from "../src/eval/questions.ts";
 import { compareArms, formatReport, scoreArm } from "../src/eval/score.ts";
+import { utcDay } from "../src/util/day.ts";
 
 const ROOT = process.env.CI_PROJECT_DIR || process.cwd();
 const OUT = join(ROOT, ".kit-indexer-eval");
@@ -78,7 +79,7 @@ async function prepare(): Promise<number> {
     extractor: extracted.extractor,
     ...(extracted.server ? { server: extracted.server } : {}),
     commit: "eval",
-    generated: new Date().toISOString().slice(0, 10),
+    generated: utcDay(),
   };
   const { pages, modules } = buildMapPages(input);
 
@@ -183,7 +184,7 @@ async function main(): Promise<number> {
   return 2;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   main()
     .then((code) => process.exit(code))
     .catch((error) => {

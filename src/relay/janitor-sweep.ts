@@ -26,6 +26,7 @@ import {
 import { KIT } from "../gitlab/labels.ts";
 import type { DailySessionClient } from "../runtime/daily-session.ts";
 import { janitorCreateEnv } from "../runtime/janitor-env.ts";
+import { utcDay } from "../util/day.ts";
 
 /** What the pure decision needs: the merged MR's labels and the open list. */
 export type JanitorSweepInput = {
@@ -98,7 +99,7 @@ export async function dispatchJanitorSweep(opts: {
   if (!(env.KIT_TOKEN_JANITOR || "").trim()) {
     return { ran: false, reason: "no_janitor_token" };
   }
-  const date = opts.date ?? new Date().toISOString().slice(0, 10);
+  const date = opts.date ?? utcDay();
   const result = await dispatchJanitorSurvey({
     client: opts.client,
     date,

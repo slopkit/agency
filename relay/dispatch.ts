@@ -12,6 +12,7 @@ import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { gitlabEnvConfig } from "../src/gitlab/env.ts";
 import { cloneDepthForRole, resolveJobClone } from "../src/relay/clone.ts";
+import { utcDay } from "../src/util/day.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
   relayRoleToken,
@@ -493,7 +494,7 @@ async function createIndexerSession(
     `create clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch} ` +
       `(indexer)`,
   );
-  const today = new Date(deps.now?.() ?? Date.now()).toISOString().slice(0, 10);
+  const today = utcDay(deps.now?.() ?? Date.now());
   const context = {
     conversationId: mentionConversationKey(work),
     projectId: work.projectId,

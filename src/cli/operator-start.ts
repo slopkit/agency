@@ -154,7 +154,7 @@ async function main(): Promise<void> {
   console.log(`operator-start ${result.action} id=${result.id}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   main().catch((err) => {
     console.error(err);
     process.exit(1);

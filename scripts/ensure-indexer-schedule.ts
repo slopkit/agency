@@ -14,7 +14,7 @@ const indexerSchedule = defineDailySchedule(indexerLane);
 
 export const indexerSchedulePayload = indexerSchedule.payload;
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   indexerSchedule.ensure(scheduleDryRun()).catch((err) => {
     console.error(err);
     process.exit(1);

@@ -27,6 +27,7 @@ import { projectMetaPath, projectSlug } from "../indexer/slug.ts";
 import { memoryConfigFromEnv } from "../memory/gitlab-api.ts";
 import { commitAndPush, ensureMemoryRepo } from "../memory/repo.ts";
 import { memoryRead } from "../memory/store.ts";
+import { utcDay } from "../util/day.ts";
 import { runProcess } from "../util/process.ts";
 
 /**
@@ -131,7 +132,7 @@ export async function runIndexerMap(env: IndexerMapEnv): Promise<IndexerMapResul
     paths,
     ...(env.projectServer ? { projectServer: env.projectServer } : {}),
   });
-  const generated = env.now ?? new Date().toISOString().slice(0, 10);
+  const generated = env.now ?? utcDay();
   const input = {
     files: extracted.files,
     extractor: extracted.extractor,
@@ -222,7 +223,7 @@ export async function main(): Promise<number> {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   main()
     .then((code) => process.exit(code))
     .catch((error) => {
