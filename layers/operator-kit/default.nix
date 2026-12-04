@@ -296,6 +296,7 @@ in
   files.".opencode/kit/tools/step.ts".source = ../../src/tools/step.ts;
   files.".opencode/kit/tools/opencode/shared.ts".source = ../../src/tools/opencode/shared.ts;
   files.".opencode/kit/tools/types.ts".source = ../../src/tools/types.ts;
+  files.".opencode/kit/util/day.ts".source = ../../src/util/day.ts;
   files.".opencode/kit/util/process.ts".source = ../../src/util/process.ts;
 
   # `pg` backs the transcripts body and needs a store *tree*, so it goes

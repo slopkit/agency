@@ -67,6 +67,7 @@ import {
   type LaneLabelEvent,
 } from "../src/integration/unstarted-lanes.ts";
 import { isStatusLabel } from "../src/gitlab/labels.ts";
+import { utcDay } from "../src/util/day.ts";
 import {
   nextAttempts,
   planRedrive,
@@ -471,7 +472,7 @@ export async function main({
   // disagree with the plan that produced it. Both questions feed one finding
   // list so an approved stall is a key the drive knows, and the cap and the
   // ledger see the same night either question saw.
-  const tonight = now.toISOString().slice(0, 10);
+  const tonight = utcDay(now);
   const previous = readAttempts(openIssues[0]?.description);
   const findings = [...laneReport.findings, ...stalls];
   const plan = planRedrive({

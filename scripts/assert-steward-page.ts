@@ -31,6 +31,7 @@
 import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { gitlabFetch } from "../src/gitlab/http.ts";
+import { utcDay } from "../src/util/day.ts";
 
 type FetchImpl = (
   input: string | URL | Request,
@@ -60,10 +61,6 @@ export type RunOptions = {
   now?: () => Date;
 };
 
-function utcDate(now: Date): string {
-  return now.toISOString().slice(0, 10);
-}
-
 function positive(value: string | undefined): number | null {
   if (value === undefined || value === "") return null;
   const n = Number(value);
@@ -74,7 +71,7 @@ export function parseArgs(
   argv: string[],
   now: Date,
 ): Options | { error: string } {
-  let date = utcDate(now);
+  let date = utcDay(now);
   let waitS = DEFAULT_WAIT_S;
   let attemptS = DEFAULT_ATTEMPT_S;
   for (let i = 0; i < argv.length; i++) {

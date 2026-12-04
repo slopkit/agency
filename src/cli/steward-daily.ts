@@ -15,6 +15,7 @@ import {
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
 import { stewardDailyBriefing } from "../runtime/daily-briefings.ts";
+import { utcDay } from "../util/day.ts";
 
 const AGENT = "repo.slopkit.dev/agency-steward:latest";
 
@@ -91,7 +92,7 @@ export async function dispatchStewardDaily(opts: {
 }
 
 async function main(): Promise<void> {
-  const date = new Date().toISOString().slice(0, 10);
+  const date = utcDay();
   const client = RuntimeClient.fromEnv(process.env);
   const result = await dispatchStewardDaily({
     client: client as unknown as StewardRuntimeClient,
@@ -112,7 +113,7 @@ async function main(): Promise<void> {
   console.log(dispatchLine(result));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   main().catch((err) => {
     reportDispatchError(err);
     process.exit(dispatchExitCode(err));

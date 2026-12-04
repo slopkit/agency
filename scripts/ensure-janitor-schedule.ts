@@ -17,7 +17,7 @@ const janitorSchedule = defineDailySchedule(janitorLane);
 
 export const janitorSchedulePayload = janitorSchedule.payload;
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   janitorSchedule.ensure(scheduleDryRun()).catch((err) => {
     console.error(err);
     process.exit(1);

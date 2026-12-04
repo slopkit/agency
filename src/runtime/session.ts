@@ -1,4 +1,5 @@
 import { assertConversationId } from "../agent-ci/conversation-id.ts";
+import { utcDay } from "../util/day.ts";
 
 const DEFAULT_RUNTIME_URL = "https://rig-runtime.slopkit.dev";
 const FOOTER_MARKER = "<!-- kit-session -->";
@@ -163,7 +164,7 @@ export function agencyStewardSessionDay(
   opts: { env?: NodeJS.ProcessEnv; now?: Date } = {},
 ): { date: string; name: string } {
   const date = (opts.env ?? process.env).KIT_STEWARD_DATE ||
-    (opts.now ?? new Date()).toISOString().slice(0, 10);
+    utcDay(opts.now ?? new Date());
   return { date, name: agencyStewardSessionName(date) };
 }
 

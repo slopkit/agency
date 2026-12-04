@@ -23,6 +23,7 @@ import {
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
 import { indexerDailyBriefing } from "../runtime/daily-briefings.ts";
+import { utcDay } from "../util/day.ts";
 
 const AGENT = "repo.slopkit.dev/agency-indexer:latest";
 
@@ -98,7 +99,7 @@ export async function dispatchIndexerDaily(opts: {
 
 async function main(): Promise<void> {
   assertIndexerConfigured();
-  const date = new Date().toISOString().slice(0, 10);
+  const date = utcDay();
   const client = RuntimeClient.fromEnv(process.env);
   const projectUrl = process.env.CI_PROJECT_URL || "";
   const result = await dispatchIndexerDaily({
@@ -118,7 +119,7 @@ async function main(): Promise<void> {
   console.log(dispatchLine(result));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   main().catch((err) => {
     reportDispatchError(err);
     process.exit(dispatchExitCode(err));

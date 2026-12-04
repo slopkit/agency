@@ -1,6 +1,7 @@
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { KitRole } from "../roles.ts";
+import { utcDay } from "../util/day.ts";
 import { memoryConfigFromEnv } from "./gitlab-api.ts";
 import {
   commitAndPush,
@@ -15,10 +16,6 @@ export type TimelineRunSummary = {
   statusChange?: string;
   pushedCommits?: number;
 };
-
-function utcDate(d = new Date()): string {
-  return d.toISOString().slice(0, 10);
-}
 
 async function gitLogSubject(
   cwd: string,
@@ -79,7 +76,7 @@ export async function appendRoleTimeline(opts: {
     : "";
 
   const entry = formatTimelineEntry({
-    date: utcDate(),
+    date: utcDay(),
     repo: projectPath,
     mrIid,
     mrUrl,

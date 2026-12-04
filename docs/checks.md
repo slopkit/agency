@@ -78,6 +78,8 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Session name derivation and shape | `src/runtime/session.ts` — `agencySessionNameFor`, `agencyStewardSessionDay`, `mentionConversationKey`, `agencySessionName`, `agencySessionPrefix`, `parseAgencySessionName` | Review |
 | A session's live, working, and resumable status | `src/runtime/session.ts` — `isLiveStatus`, `isWorkingStatus`, `isResumableStatus` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
+| The test for "this module is the process entrypoint" | the runtime's `import.meta.main` | Review |
+| The UTC day a run belongs to | `src/util/day.ts` — `utcDay` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | Create-time session env, relay trigger and daily lanes | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | The four MR prompt lines | `relay/prompts.ts` — `mrHeadLines` | Review |
@@ -94,6 +96,14 @@ never builds a request; `src/gitlab/mr-context-rows.ts` owns the row shapes and 
 GitLab's payload, which the client projects down to `LabelEvent` for the tools. The wake's patience
 — sixty attempts inside ten minutes — is written once, in `src/agent-ci/wake-context.ts`, beside the
 read that spends it; `src/agent-ci/preflight.ts` decides and imports the shapes, never the reader.
+
+One row above has no module to point at, only the runtime's own answer. The entrypoint test is
+`import.meta.main`; the older `` import.meta.url === `file://${process.argv[1]}` `` spelling compares
+an encoded URL with a raw path, so a checkout under a path that needs encoding made the lane exit 0
+having run nothing (`/tmp/probe dir/…` reproduces it), and three spellings of one question is two too
+many. The run's UTC day is `utcDay`, because that string keys a daily session's name: the cron and
+the relay's sweep must compute the same one for the same morning, or that morning gets two sessions
+and two clones.
 
 Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
 from a person, so a second copy of the `kit-` username test lets an agent answer its own note.

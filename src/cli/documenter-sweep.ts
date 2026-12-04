@@ -35,6 +35,7 @@ import {
   type DailySessionClient,
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
+import { utcDay } from "../util/day.ts";
 
 const AGENT = "repo.slopkit.dev/agency-documenter:latest";
 
@@ -202,7 +203,7 @@ export async function dispatchDocumenterSweep(opts: {
 
 async function main(): Promise<void> {
   assertDocumenterConfigured();
-  const date = new Date().toISOString().slice(0, 10);
+  const date = utcDay();
   const since = new Date(
     Date.now() - SWEEP_WINDOW_HOURS * 60 * 60 * 1000,
   );
@@ -259,7 +260,7 @@ async function main(): Promise<void> {
   console.log(dispatchLine(result));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   main().catch((err) => {
     reportDispatchError(err);
     process.exit(dispatchExitCode(err));
