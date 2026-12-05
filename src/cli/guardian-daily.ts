@@ -54,19 +54,16 @@ export async function dispatchGuardianDaily(opts: {
     date: opts.date,
     agent: AGENT,
     prompt: buildDailyPrompt(opts.projectPath, opts.date),
-    context: {
-      conversationId: guardianConversationId(opts.projectId, opts.date),
-      projectId: opts.projectId,
-      projectPath: opts.projectPath,
-      role: "guardian",
-      date: opts.date,
-      mode: "daily",
-    },
+    role: "guardian",
+    mode: "daily",
+    conversationId: guardianConversationId(opts.projectId, opts.date),
+    projectId: opts.projectId,
+    projectPath: opts.projectPath,
     repoUrl: opts.repoUrl,
     defaultBranch: opts.defaultBranch,
-    ...(opts.env ? { env: opts.env } : {}),
-    ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
-    ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
+    env: opts.env,
+    pipeline: opts.pipeline,
+    retrySleep: opts.retrySleep,
   });
 }
 

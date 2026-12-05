@@ -185,19 +185,16 @@ export async function dispatchDocumenterSweep(opts: {
     date: opts.date,
     agent: AGENT,
     prompt: buildSweepPrompt(opts.projectPath, opts.date, opts.gaps),
-    context: {
-      conversationId: documenterSweepConversationId(opts.projectId, opts.date),
-      projectId: opts.projectId,
-      projectPath: opts.projectPath,
-      role: "documenter",
-      date: opts.date,
-      mode: "sweep",
-    },
+    role: "documenter",
+    mode: "sweep",
+    conversationId: documenterSweepConversationId(opts.projectId, opts.date),
+    projectId: opts.projectId,
+    projectPath: opts.projectPath,
     repoUrl: opts.repoUrl,
     defaultBranch: opts.defaultBranch,
-    ...(opts.env ? { env: opts.env } : {}),
-    ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
-    ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
+    env: opts.env,
+    pipeline: opts.pipeline,
+    retrySleep: opts.retrySleep,
   });
 }
 

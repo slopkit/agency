@@ -89,24 +89,21 @@ export async function dispatchJanitorSurvey(opts: {
       focus,
       opts.promptNote,
     ),
-    context: {
-      conversationId: janitorConversationId(opts.projectId, opts.date),
-      projectId: opts.projectId,
-      projectPath: opts.projectPath,
-      role: "janitor",
-      date: opts.date,
-      mode: "survey",
-      ...(focus ? { focus } : {}),
-    },
+    role: "janitor",
+    mode: "survey",
+    conversationId: janitorConversationId(opts.projectId, opts.date),
+    projectId: opts.projectId,
+    projectPath: opts.projectPath,
+    ...(focus ? { context: { focus } } : {}),
     repoUrl: opts.repoUrl,
     defaultBranch: opts.defaultBranch,
     // Full history, not a shallow snapshot: the survey reads blame, deleted
     // code, and how an abstraction evolved, and rig treats `depth: 0` as the
     // full clone. The relay sends the same depth for janitor MR sessions.
     workdirDepth: 0,
-    ...(opts.env ? { env: opts.env } : {}),
-    ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
-    ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
+    env: opts.env,
+    pipeline: opts.pipeline,
+    retrySleep: opts.retrySleep,
   });
 }
 

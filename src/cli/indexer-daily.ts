@@ -78,22 +78,19 @@ export async function dispatchIndexerDaily(opts: {
     date: opts.date,
     agent: AGENT,
     prompt: buildIndexerPrompt(opts.projectPath, opts.date, opts.mapLine),
-    context: {
-      conversationId: indexerConversationId(opts.projectId, opts.date),
-      projectId: opts.projectId,
-      projectPath: opts.projectPath,
-      role: "indexer",
-      date: opts.date,
-      mode: "daily",
-    },
+    role: "indexer",
+    mode: "daily",
+    conversationId: indexerConversationId(opts.projectId, opts.date),
+    projectId: opts.projectId,
+    projectPath: opts.projectPath,
     repoUrl: opts.repoUrl,
     defaultBranch: opts.defaultBranch,
     // A shallow clone is enough: the page is about the current tree, and the map
     // job already walked the history it needed.
     workdirDepth: 1,
-    ...(opts.env ? { env: opts.env } : {}),
-    ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
-    ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
+    env: opts.env,
+    pipeline: opts.pipeline,
+    retrySleep: opts.retrySleep,
   });
 }
 

@@ -173,8 +173,21 @@ export type DailySessionDispatch = {
   date: string;
   agent: string;
   prompt: string;
-  /** The runtime's `work.context`, i.e. the agent's initial data. */
-  context: Record<string, unknown>;
+  /**
+   * The role the session runs as, written to `work.context.role`.
+   *
+   * Together with `date` above, these are the agent's initial data; a lane that
+   * needs a seventh key (the janitor's focus) carries it in `context`.
+   */
+  role: string;
+  /** `work.context.mode`, e.g. `daily`, `survey`, `sweep`. */
+  mode: string;
+  /** This run's conversation id, written to `work.context.conversationId`. */
+  conversationId: string;
+  projectId: string;
+  projectPath: string;
+  /** Extra `work.context` entries beside the six above. */
+  context?: Record<string, unknown>;
   repoUrl: string;
   defaultBranch: string;
   /** Clone depth; `0` is a full clone. Omitted keeps the runtime default. */
@@ -220,6 +233,29 @@ function rejected(
 
 function pipelineTag(opts: DailySessionDispatch): string {
   return opts.pipeline ? ` pipeline=${opts.pipeline}` : "";
+}
+
+/**
+ * The runtime's `work.context` for a daily lane: the six fields every lane
+ * shares, then whatever this lane adds.
+ *
+ * The lanes differed only in their values and used to spell this object out
+ * five times, so a new context key was five edits and a lane could silently
+ * drop one. The key set is the agent's initial data, which is why it is stated
+ * beside the dispatch that sends it.
+ */
+function sessionContext(
+  opts: DailySessionDispatch,
+): Record<string, unknown> {
+  return {
+    conversationId: opts.conversationId,
+    projectId: opts.projectId,
+    projectPath: opts.projectPath,
+    role: opts.role,
+    date: opts.date,
+    mode: opts.mode,
+    ...opts.context,
+  };
 }
 
 export async function dispatchDailySession(
@@ -298,7 +334,7 @@ export async function dispatchDailySession(
       name: opts.name,
       agent: opts.agent,
       backend: "nix",
-      work: { prompt: opts.prompt, context: opts.context },
+      work: { prompt: opts.prompt, context: sessionContext(opts) },
       workdir: {
         kind: "clone",
         url: opts.repoUrl,

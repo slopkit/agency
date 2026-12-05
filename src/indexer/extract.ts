@@ -28,21 +28,6 @@ export const AGENCY_SERVERS: Record<string, ServerSpec> = {
   python: { command: "pyright-langserver", args: ["--stdio"] },
 };
 
-/** Extensions the map indexes. A file it cannot scan is not listed at all. */
-export const SOURCE_EXTENSIONS = [
-  "ts",
-  "tsx",
-  "js",
-  "jsx",
-  "mjs",
-  "cjs",
-  "mts",
-  "cts",
-  "rs",
-  "py",
-  "go",
-];
-
 /** Directories whose contents say nothing about the project's own structure. */
 const EXCLUDED = [
   "node_modules",

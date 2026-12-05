@@ -14,7 +14,6 @@ import { defineDailySchedule, scheduleDryRun } from "./pipeline-schedule.ts";
 
 const documenterSchedule = defineDailySchedule(documenterLane);
 
-export const documenterSchedulePayload = documenterSchedule.payload;
 
 if (import.meta.main) {
   documenterSchedule.ensure(scheduleDryRun()).catch((err) => {
