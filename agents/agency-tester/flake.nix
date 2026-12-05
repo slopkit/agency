@@ -18,8 +18,10 @@
         devenv = import ../../layers/devenv/default.nix;
         osmani-browser = (import ../../layers/fetched-skills/default.nix).osmani-browser;
         impeccable = (import ../../layers/fetched-skills/default.nix).impeccable;
-        # Hunt composes the kit's node layer and agent-browser (above).
-        node = kit.layers.node;
+        # Hunt composes the kit's node layer and agent-browser (above). The
+        # tester image already carries Node 26, so replace that layer's Node 24
+        # packages to avoid a `bin/node` buildEnv conflict.
+        node = import ./hunt-node.nix { base = kit.layers.node; };
         hunt = kit.layers.hunt;
       };
     };

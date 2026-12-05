@@ -41,7 +41,10 @@
       };
 
       layerModules = {
-        inherit (kit.layers) base flue git unslop agent-browser gitlab opencode hunt node;
+        inherit (kit.layers) base flue git unslop agent-browser gitlab opencode hunt;
+        node = import ./agents/agency-tester/hunt-node.nix {
+          base = kit.layers.node;
+        };
         chromium = import ./layers/chromium/default.nix;
         agency = import ./layers/agency/default.nix;
         inherit (fetchedSkills) superpowers osmani-browser osmani-security
@@ -125,7 +128,6 @@
             "gitlab"
             "opencode"
             "hunt"
-            "node"
           ];
           reuseKitRoot = name:
             builtins.elem name kitLayerNames
