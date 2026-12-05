@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The tester composes SlopKit Hunt. A project with a `hunt.toml` is verified
+  with its Gherkin Scenarios against the preview, and an MR that changes the
+  experience gets the Scenario it lacks: the tester writes it, reads the new
+  Snapshots, and pushes the Feature, Steps, and `.snap` files to the MR branch.
+  When the result is something a person should see, the tester uploads the
+  run's Scenario screenshots into an MR comment through `mr_comment` `images`,
+  captioned by Scenario and Screen, so review does not depend on rerunning the
+  suite or on a hosted Hunt server.
 - Documentation became a step inside the merge request. After the tester sets
   `status::testing-done`, the documenter sets `status::documenting`, writes on
   the MR's own branch, or skips, and sets `status::documented`; the reviewer then

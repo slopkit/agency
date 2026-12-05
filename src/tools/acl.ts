@@ -55,6 +55,7 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
     "mr.announce",
     "mr.askHuman",
     "mr.setStatus",
+    "git.pushBranch",
     ...MEMORY_TOOLS,
   ],
   documenter: [

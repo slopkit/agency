@@ -110,24 +110,56 @@ export type CommentOutput = {
   commitSha: string;
 };
 
+export type CommentImage = {
+  /** A local path the session can read, usually a Hunt run screenshot. */
+  path: string;
+  /** A short caption shown above the image. */
+  caption?: string;
+};
+
+/** Render the uploaded screenshots as one Markdown section. */
+async function screenshotSection(
+  ctx: ToolContext,
+  images: readonly CommentImage[],
+): Promise<string> {
+  const rendered: string[] = [];
+  for (const image of images) {
+    const uploaded = await ctx.gitlab.uploadFile(image.path);
+    const caption = image.caption?.trim();
+    rendered.push(
+      caption ? `**${caption}**\n\n${uploaded.markdown}` : uploaded.markdown,
+    );
+  }
+  return `### Screenshots\n\n${rendered.join("\n\n")}`;
+}
+
 export async function comment(
   ctx: ToolContext,
-  args: { body: string },
+  args: { body: string; images?: readonly CommentImage[] },
   step: StepRunner,
 ): Promise<CommentOutput> {
   assertAllowed(ctx, "mr.comment");
-  const body = attachSessionFooter(args.body, ctx);
   const mrIid = ctx.mrIid;
+  const images = args.images ?? [];
   if (mrIid > 0) {
-    const note = await step.do("comment", () =>
-      ctx.gitlab.createMrNote(mrIid, body),
-    );
+    const note = await step.do("comment", async () => {
+      const body = images.length > 0
+        ? `${args.body.trim()}\n\n${await screenshotSection(ctx, images)}`
+        : args.body;
+      return ctx.gitlab.createMrNote(mrIid, attachSessionFooter(body, ctx));
+    });
     return { posted: true, noteId: note.id, mrIid, commitSha: "" };
+  }
+  if (images.length > 0) {
+    throw new Error("Images need a merge request; a commit comment has no MR");
   }
   const commitSha = ctx.commitSha;
   if (commitSha) {
     const note = await step.do("comment", () =>
-      ctx.gitlab.createCommitComment(commitSha, body),
+      ctx.gitlab.createCommitComment(
+        commitSha,
+        attachSessionFooter(args.body, ctx),
+      ),
     );
     return { posted: true, noteId: note.id ?? 0, mrIid: 0, commitSha };
   }

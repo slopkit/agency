@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGitLabClient, webhookBody } from "./client.ts";
 import { readMrContext } from "./mr-context.ts";
@@ -122,6 +125,43 @@ describe("GitLabClient fetch injection", () => {
         headers: expect.objectContaining({ "PRIVATE-TOKEN": "api-token" }),
       }),
     );
+  });
+});
+
+describe("uploadFile", () => {
+  it("posts the file as multipart and returns GitLab's markdown", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gitlab-upload-"));
+    try {
+      const file = join(dir, "pricing.png");
+      await writeFile(file, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      const upload = {
+        alt: "pricing",
+        url: "/uploads/abc/pricing.png",
+        full_path: "/uploads/abc/pricing.png",
+        markdown: "![pricing](/uploads/abc/pricing.png)",
+      };
+      const fetchFn = vi.fn(async (
+        _url: string | URL | Request,
+        _init?: RequestInit,
+      ) => new Response(JSON.stringify(upload), { status: 201 }));
+      const client = createGitLabClient({
+        ...CONFIG,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+      await expect(client.uploadFile(file)).resolves.toEqual(upload);
+      const [url, init] = fetchFn.mock.calls[0] ?? [];
+      expect(String(url)).toBe(
+        "https://gitlab.example/api/v4/projects/102/uploads",
+      );
+      expect(init?.method).toBe("POST");
+      const form = init?.body as FormData;
+      expect(form).toBeInstanceOf(FormData);
+      const part = form.get("file") as File;
+      expect(part.name).toBe("pricing.png");
+      expect(part.type).toBe("image/png");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

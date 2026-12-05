@@ -11,6 +11,7 @@
     layers.agent-browser
     layers.osmani-browser
     layers.devenv
+    layers.hunt
     layers.impeccable
     layers.quickpage
   ];

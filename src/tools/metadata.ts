@@ -5,7 +5,9 @@
  */
 
 export const MR_COMMENT_DESCRIPTION =
-  "Post a comment on the current merge request so the human can read and reply. On a direct default-branch push (no source MR), this posts a commit comment instead. Use this to summarize progress and talk to the user; when you need an answer before you can continue, use `mr_ask_human` instead.";
+  "Post a comment on the current merge request so the human can read and reply. On a direct default-branch push (no source MR), this posts a commit comment instead. " +
+  "`images` uploads local files to the project and appends them as a Screenshots section, so a reviewer can see the result without leaving the MR; use it for Hunt scenario screenshots and other visual proof, with a `caption` naming the scenario, screen, and state. Images need a merge request. " +
+  "Use this to summarize progress and talk to the user; when you need an answer before you can continue, use `mr_ask_human` instead.";
 
 export const ANNOUNCE_DESCRIPTION =
   "Say what this wake is starting: one short sentence naming the work you are about to change, posted before the read that takes minutes. Call it only when the wake asks for a change that will land — a file, a branch, an MR, a merge; post nothing when it asks nothing of this role. One call per turn: a second call answers `already_announced` and posts nothing.";

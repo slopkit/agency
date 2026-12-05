@@ -18,6 +18,9 @@
         devenv = import ../../layers/devenv/default.nix;
         osmani-browser = (import ../../layers/fetched-skills/default.nix).osmani-browser;
         impeccable = (import ../../layers/fetched-skills/default.nix).impeccable;
+        # Hunt composes the kit's node layer and agent-browser (above).
+        node = kit.layers.node;
+        hunt = kit.layers.hunt;
       };
     };
 }
