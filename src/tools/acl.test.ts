@@ -56,6 +56,11 @@ describe("ACL", () => {
     expect(isToolAllowed("planner", "mr.merge")).toBe(false);
   });
 
+  it("lets the tester push the Hunt Scenarios it writes", () => {
+    expect(isToolAllowed("tester", "git.pushBranch")).toBe(true);
+    expect(isToolAllowed("tester", "mr.comment")).toBe(true);
+  });
+
   it("allows memory tools for all runtime roles", () => {
     for (
       const role of [

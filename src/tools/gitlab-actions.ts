@@ -37,10 +37,25 @@ export function createCommentTool(ctx: ToolContext) {
   return defineTool({
     name: "mr_comment",
     description: MR_COMMENT_DESCRIPTION,
-    input: v.object({ body: v.string() }),
+    input: v.object({
+      body: v.string(),
+      images: v.optional(v.array(v.object({
+        path: v.string(),
+        caption: v.optional(v.string()),
+      }))),
+    }),
     durable: true,
     async run({ data, step }) {
-      return { output: await comment(ctx, { body: data.body }, step) };
+      return {
+        output: await comment(
+          ctx,
+          {
+            body: data.body,
+            ...(data.images !== undefined ? { images: data.images } : {}),
+          },
+          step,
+        ),
+      };
     },
   });
 }

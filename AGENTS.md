@@ -71,7 +71,7 @@ prompts named Rig sessions. Flue runs inside those sessions.
 | Planner | Deepen draft `kit::epic` / `kit::task` plans |
 | Developer | Implement on the plan MR; ready-for-review; merge after tester deploy-approve when CI is green |
 | Reviewer | Request changes or approve |
-| Tester | Preview verify; request fixes or deploy-approve |
+| Tester | Preview verify with Hunt Scenarios; write new Scenarios and screenshot evidence; request fixes or deploy-approve |
 | Documenter | Inside the MR, after testing: document the change on its own branch or skip, one short note; the reviewer approves the docs; a daily sweep catches merges that skipped the step and prunes stale docs |
 | Steward | Daily: review every agency agent's setup/work, research practice, open one draft `kit::spec` MR. Mention `@kit-steward` on an MR for a one-off review. |
 | Guardian | Daily per enrolled project: align the protector layout (legacy root `protector.stack.nix`/`protector.expect.nix` → `.protector/`, regenerate with `protector sync`), then rank the `.protector/expect.nix` backlog, open + merge one `kit::spec` MR (refactor-only, `kit::protector`); at `deploy-approved` verify the fix resolves the violation and merge, else request changes. |

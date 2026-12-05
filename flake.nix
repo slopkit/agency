@@ -41,7 +41,10 @@
       };
 
       layerModules = {
-        inherit (kit.layers) base flue git unslop agent-browser gitlab opencode;
+        inherit (kit.layers) base flue git unslop agent-browser gitlab opencode hunt;
+        node = import ./agents/agency-tester/hunt-node.nix {
+          base = kit.layers.node;
+        };
         chromium = import ./layers/chromium/default.nix;
         agency = import ./layers/agency/default.nix;
         inherit (fetchedSkills) superpowers osmani-browser osmani-security
@@ -124,6 +127,7 @@
             "agent-browser"
             "gitlab"
             "opencode"
+            "hunt"
           ];
           reuseKitRoot = name:
             builtins.elem name kitLayerNames
@@ -248,6 +252,24 @@
               grep -q 'FLUE_DATABASE_URL' "$tester/secrets/agency.secretspec.toml"
               test -x "$(jq -r .path "$tester/runtime.json")/agent-browser"
               test -x "$(jq -r .path "$tester/runtime.json")/chromium"
+              touch "$out"
+            '';
+          agency-tester-hunt = pkgs.runCommand "check-agency-tester-hunt"
+            {
+              inherit tester developer;
+              nativeBuildInputs = [ pkgs.jq ];
+            }
+            ''
+              set -euo pipefail
+              # The tester runs Hunt scenarios against the preview and adds new
+              # ones to the MR. The CLI, the Step SDK secret, and the skill all
+              # have to reach the image; the developer does not need them.
+              jq -e '.compose | index("hunt")' "$tester/compose.json" >/dev/null
+              jq -e '.compose | index("hunt") | not' "$developer/compose.json" >/dev/null
+              [ -f "$tester/skills/hunt/SKILL.md" ]
+              grep -q 'hunt explore' "$tester/skills/hunt/SKILL.md"
+              grep -q 'HUNT_SDK' "$tester/secrets/hunt.secretspec.toml"
+              test -x "$(jq -r .path "$tester/runtime.json")/hunt"
               touch "$out"
             '';
           agency-writing-skills = pkgs.runCommand "check-agency-writing-skills"

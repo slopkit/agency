@@ -19,6 +19,12 @@ function mockGitlab() {
   return {
     createMrNote: vi.fn(async () => ({ id: 99 })),
     createCommitComment: vi.fn(async () => ({ id: 44 })),
+    uploadFile: vi.fn(async (path: string) => ({
+      alt: path,
+      url: `/uploads/secret/${path}`,
+      full_path: `/uploads/secret/${path}`,
+      markdown: `![${path}](/uploads/secret/${path})`,
+    })),
     getFile: vi.fn(async () => null),
     commitFiles: vi.fn(async () => undefined),
     createBranch: vi.fn(async () => undefined),
@@ -101,6 +107,55 @@ describe("mr_comment", () => {
       expect.stringContaining("internal change"),
     );
     expect(result.output.commitSha).toBe("deadbeef0123456789abcd");
+  });
+
+  it("uploads screenshots and appends them without moving the footer", async () => {
+    const gitlab = mockGitlab();
+    const tool = createCommentTool(makeCtx({ role: "tester", gitlab }));
+    await tool.run({
+      data: {
+        body: "Preview verified.",
+        images: [{
+          path: ".hunt/runs/ab12/pricing/screens/pricing.png",
+          caption: "Trial expiry · Pricing · trial expired",
+        }],
+      },
+      ...runOpts,
+    });
+    expect(gitlab.uploadFile).toHaveBeenCalledWith(
+      ".hunt/runs/ab12/pricing/screens/pricing.png",
+    );
+    const posted = vi.mocked(gitlab.createMrNote).mock.calls[0]?.[1] ?? "";
+    expect(posted.startsWith("Preview verified.")).toBe(true);
+    expect(posted).toContain("### Screenshots");
+    expect(posted).toContain("**Trial expiry · Pricing · trial expired**");
+    expect(posted).toContain(
+      "![.hunt/runs/ab12/pricing/screens/pricing.png]",
+    );
+    // The session footer stays last: a screenshot section is part of the
+    // comment body, not something appended after the sessions index.
+    expect(posted.indexOf("### Screenshots")).toBeLessThan(
+      posted.indexOf("[Runtime session]"),
+    );
+  });
+
+  it("refuses images on a commit comment with no MR", async () => {
+    const gitlab = mockGitlab();
+    const tool = createCommentTool(makeCtx({
+      role: "tester",
+      mrIid: 0,
+      commitSha: "deadbeef0123456789abcd",
+      gitlab,
+    }));
+    await expect(tool.run({
+      data: {
+        body: "internal change",
+        images: [{ path: "screen.png" }],
+      },
+      ...runOpts,
+    })).rejects.toThrow("Images need a merge request");
+    expect(gitlab.uploadFile).not.toHaveBeenCalled();
+    expect(gitlab.createCommitComment).not.toHaveBeenCalled();
   });
 });
 

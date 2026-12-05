@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { basename, extname } from "node:path";
 import {
   gitlabFetch,
   gitlabPages,
@@ -68,6 +70,30 @@ export type GitLabPipeline = {
   id: number;
   status: string;
   web_url?: string;
+};
+
+/**
+ * One project upload, as GitLab returns it.
+ *
+ * `markdown` is the ready-to-post image tag; `full_path` is the project-relative
+ * URL (`/uploads/<secret>/<name>`). Callers use `markdown` so the alt text and
+ * the URL stay GitLab's spelling.
+ */
+export type GitLabUpload = {
+  alt: string;
+  url: string;
+  full_path: string;
+  markdown: string;
+};
+
+/** MIME types for the screenshots and images an agent publishes on an MR. */
+const UPLOAD_CONTENT_TYPES: Record<string, string> = {
+  ".gif": "image/gif",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".webp": "image/webp",
 };
 
 /** One emoji award as GitLab returns it. */
@@ -313,6 +339,27 @@ export class GitLabClient {
       `/merge_requests/${mrIid}/notes`,
       { body: { body }, error: `create note on !${mrIid}` },
     ) as { id: number };
+  }
+
+  /**
+   * Upload a local file to the project, so an MR note can show it inline.
+   *
+   * GitLab's uploads endpoint takes multipart form data and answers with a
+   * `markdown` image tag whose relative `/uploads/...` URL renders on an MR.
+   * The caller passes a path the session can read; the file name is what GitLab
+   * records, and the extension picks the MIME type.
+   */
+  async uploadFile(filePath: string): Promise<GitLabUpload> {
+    const name = basename(filePath);
+    const contents = await readFile(filePath);
+    const contentType = UPLOAD_CONTENT_TYPES[extname(name).toLowerCase()] ??
+      "application/octet-stream";
+    const form = new FormData();
+    form.append("file", new Blob([contents], { type: contentType }), name);
+    return await this.request<GitLabUpload>("POST", "/uploads", {
+      body: form,
+      error: `upload ${name}`,
+    }) as GitLabUpload;
   }
 
   /**

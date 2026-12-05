@@ -6,9 +6,29 @@ import { MR_COMMENT_DESCRIPTION } from "@slopkit/agency/tools/metadata.ts";
 
 export default tool({
   description: MR_COMMENT_DESCRIPTION,
-  args: { body: tool.schema.string().describe("Comment body (markdown).") },
+  args: {
+    body: tool.schema.string().describe("Comment body (markdown)."),
+    images: tool.schema
+      .array(tool.schema.object({
+        path: tool.schema.string().describe("Local file path to upload."),
+        caption: tool.schema.string().optional().describe(
+          "Short caption shown above the image.",
+        ),
+      }))
+      .optional()
+      .describe(
+        "Local images to upload and append as a Screenshots section.",
+      ),
+  },
   async execute(args) {
-    const out = await comment(operatorContext(), { body: args.body }, noStep);
+    const out = await comment(
+      operatorContext(),
+      {
+        body: args.body,
+        ...(args.images !== undefined ? { images: args.images } : {}),
+      },
+      noStep,
+    );
     return jsonResult(out);
   },
 });

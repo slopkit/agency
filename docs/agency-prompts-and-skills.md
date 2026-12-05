@@ -215,17 +215,22 @@ Reviews implementation MRs.
 Verifies behaviour and sends the deploy signal.
 
 - **Skills:** `testing`, `verification-before-completion`, `diagnosing-bugs`;
-  layer `browser-testing-with-devtools`, `impeccable`. Runs with the
-  `agent-browser` CLI and chromium, plus `devenv`.
+  layer `browser-testing-with-devtools`, `hunt`, `impeccable`. Runs with the
+  `agent-browser` CLI and chromium, `hunt`, plus `devenv`.
 - **Prompt emphasis:** verify every acceptance criterion on the preview; say
-  which criterion could not be exercised; drive a real browser for UI work. The
-  tester is the human in the UI loop — no human is available in this automated
-  flow — so the design decision is the tester's. Run `impeccable critique` or
-  `audit` against the preview, compare it to `PRODUCT.md`/`DESIGN.md` and the
-  plan, and set `changes-requested` with specific mandatory comments when the UI
-  is not up to standard. Only a passing UI gets `deploy-approved`. Never approve
-  an MR.
-- **Tools:** announce, comment, set status, ask human, memory.
+  which criterion could not be exercised; drive a real browser for UI work.
+  When the project has a Hunt suite, run it against the preview, add a Scenario
+  for the user-visible behaviour the MR changes, and commit the Feature, Steps,
+  and read Snapshots to the MR branch. For an experience change, publish the
+  run's Scenario screenshots in an MR comment so a person can review the result.
+  The tester is the human in the UI loop — no human is available in this
+  automated flow — so the design decision is the tester's. Run
+  `impeccable critique` or `audit` against the preview, compare it to
+  `PRODUCT.md`/`DESIGN.md` and the plan, and set `changes-requested` with
+  specific mandatory comments when the UI is not up to standard. Only a passing
+  UI gets `deploy-approved`. Never approve an MR.
+- **Tools:** announce, comment (with screenshot attachments), set status, ask
+  human, push branch, memory.
 
 ### Documenter — Barbara
 
@@ -385,7 +390,7 @@ Conversation-scoped orchestrator across projects.
 | `verification-before-completion` | Developer, Tester, Janitor | No completion claim without fresh evidence |
 | `reviewing` | Reviewer | Two-axis review; `quality-bar` as the Standards bar; mandatory vs optional |
 | `code-review` | Reviewer, Janitor | Standards axis + Spec axis against the diff |
-| `testing` | Tester | Verify acceptance criteria; preview; browser procedure; UI design gate; deploy signal |
+| `testing` | Tester | Verify acceptance criteria; preview; browser procedure; Hunt Scenarios and screenshot evidence; UI design gate; deploy signal |
 | `steward` | Steward | The daily audit: evidence, ranking, one draft spec |
 | `guardian` | Guardian | Protector layout, expect backlog, spec, merge verification |
 | `janitor` | Janitor | The survey / mention / state-lane procedure, the three change classes, and the direct-MR shapes |
@@ -422,6 +427,7 @@ Conversation-scoped orchestrator across projects.
 | `executing-plans` | `obra/superpowers` | Developer, Operator |
 | `requesting-code-review` | `obra/superpowers` | Developer, Operator |
 | `browser-testing-with-devtools` | `addyosmani/agent-skills` | Tester, Operator |
+| `hunt` | `layers/hunt` (skill from `slopkit/skills`) | Tester |
 | `security-and-hardening` | `addyosmani/agent-skills` | Planner, Developer, Reviewer, Janitor, Operator |
 | `impeccable` | `pbakaus/impeccable` | Developer, Reviewer, Tester, Operator |
 | `research` | `mattpocock/skills` | Steward, Operator |
@@ -514,6 +520,7 @@ dispatches nothing.
 | Code review | | | ✓ | ✓ | | | | | ✓ | | ✓ |
 | Security hardening | | ✓ | ✓ | ✓ | | | | | ✓ | | ✓ |
 | Browser / preview testing | | | ✓ | ✓ | ✓ | | | | | | ✓ |
+| Hunt end-to-end Scenarios | | | | | ✓ | | | | | | |
 | UI design critique | | | ✓ | ✓ | ✓ | | | | | | ✓ |
 | Documentation | | | | | | ✓ | | | | ✓ | ✓ |
 | Changelog | | | | | | ✓ | | | | | ✓ |
@@ -578,6 +585,13 @@ intended state until it lands.
   `PRODUCT.md`/`DESIGN.md` and the plan, and requests changes on a bad result.
   The reviewer judges the diff; the developer fixes. Only a passing UI gets
   `deploy-approved`.
+- **The tester owns the Hunt scenario lane.** It composes the `hunt` layer, so
+  it runs the project's Gherkin Scenarios against the preview and writes the
+  Scenario an experience change needs. A Scenario the tester writes lands on the
+  MR branch with `git_push_branch`, and its run screenshots are uploaded into an
+  MR comment, so the developer reviews the failing product and a person reviews
+  the end result instead of trusting a green pipeline. The tester still does not
+  merge or approve; it hands a passing MR to the documenter.
 - **The browser is on the roles that need it.** `agent-browser` and chromium are
   composed by the developer, reviewer, and operator (the tester already had
   them) so `impeccable`'s browser-first critique and audit run against a real
