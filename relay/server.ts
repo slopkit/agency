@@ -9,7 +9,6 @@ import {
   type OperatorActor,
 } from "../src/relay/operator-identity.ts";
 import {
-  isAccessTokenUsername,
   isKitAgentUsername,
   isMachineUsername,
   roleFromLabels,
@@ -17,19 +16,22 @@ import {
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { stateWakeMessage } from "../src/relay/docs-step-message.ts";
+import {
+  hasKitOrStatusLabelChange,
+  labelDelta,
+  labelTitles,
+  labelsFrom,
+  mapWebhookToTriggerVars,
+  projectFromWebhook,
+  pushCheckoutSha,
+  type TriggerVars,
+} from "../src/relay/gitlab-payload.ts";
 import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
 import { REDRIVE_PATH } from "../src/integration/stall-redrive.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
 import type { DailySessionClient } from "../src/runtime/daily-session.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
-import {
-  HUMAN,
-  KIT,
-  STATUS,
-  isKitLabel,
-  isStatusLabel,
-  parseMrStatus,
-} from "../src/gitlab/labels.ts";
+import { HUMAN, KIT, STATUS, parseMrStatus } from "../src/gitlab/labels.ts";
 import { clearLiveWorkLabelsAfterMerge } from "../src/gitlab/merged-labels.ts";
 import {
   gitlabApiUrlForBase,
@@ -112,8 +114,6 @@ import {
   requireStartAuth,
 } from "./operator-api.ts";
 import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
-export type TriggerVars = Record<string, string>;
-
 /** Shape the dashboard needs from the project list. */
 type DashboardProjects = Array<{ id: string; path: string; name: string }>;
 
@@ -279,8 +279,6 @@ export type RelayDeps = {
   recordSession?: DispatchDeps["recordSession"];
 };
 
-const DELETED_SHA = "0000000000000000000000000000000000000000";
-
 /**
  * Persist one event without letting the database into the caller's path.
  *
@@ -350,107 +348,6 @@ export function webhookHookUrl(
   if (!host) return "";
   // Ingress talks to the pod over HTTP; public hook URLs stay https.
   return `https://${host}/hooks/gitlab`;
-}
-
-/** Branch push checkout SHA, or null for tags / deleted refs / non-push. */
-export function pushCheckoutSha(event: unknown): string | null {
-  if (!event || typeof event !== "object") return null;
-  const body = event as Record<string, unknown>;
-  if (body.object_kind !== "push") return null;
-  const ref = String(body.ref ?? "");
-  if (!ref.startsWith("refs/heads/")) return null;
-  const sha = String(body.checkout_sha ?? body.after ?? "").trim();
-  if (!sha || sha === DELETED_SHA) return null;
-  return sha;
-}
-
-function labelTitles(labels: unknown): string[] {
-  if (!Array.isArray(labels)) return [];
-  return labels
-    .map((l) => {
-      if (typeof l === "string") return l;
-      const o = l as { title?: string; name?: string };
-      return o.title || o.name || "";
-    })
-    .filter(Boolean);
-}
-
-function labelDelta(event: unknown): { added: string[]; removed: string[] } {
-  if (!event || typeof event !== "object") return { added: [], removed: [] };
-  const changes = (event as Record<string, unknown>).changes as
-    | { labels?: { previous?: unknown; current?: unknown } }
-    | undefined;
-  if (!changes?.labels) return { added: [], removed: [] };
-  const prev = new Set(labelTitles(changes.labels.previous));
-  const curr = new Set(labelTitles(changes.labels.current));
-  return {
-    added: [...curr].filter((l) => !prev.has(l)),
-    removed: [...prev].filter((l) => !curr.has(l)),
-  };
-}
-
-/** True when kit:: or status:: labels were added/removed (not next:: alone). */
-export function hasKitOrStatusLabelChange(event: unknown): boolean {
-  const { added, removed } = labelDelta(event);
-  return [...added, ...removed].some((l) =>
-    isKitLabel(l) || isStatusLabel(l)
-  );
-}
-
-function labelsFrom(source: unknown): string[] {
-  if (!source || typeof source !== "object") return [];
-  return labelTitles((source as Record<string, unknown>).labels);
-}
-
-/**
- * Map a GitLab webhook payload to pipeline trigger variables for **issue sync**
- * only (`kit:sync-webhook`). Agent MR events enqueue jobs instead.
- */
-export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
-  if (!event || typeof event !== "object") return null;
-  const body = event as Record<string, unknown>;
-  const objectKind = body.object_kind;
-  const user = body.user as { username?: string } | undefined;
-
-  if (objectKind === "issue") {
-    const attrs = body.object_attributes as Record<string, unknown> | undefined;
-    if (!attrs) return null;
-    // A pipeline per issue write is not free: the stall report's own nightly
-    // bookkeeping lands here and starts the full `main` pipeline seconds after
-    // the maintenance schedule starts the same work. Access-token actors are
-    // the only ones dropped — humans and `kit-*` roles keep syncing.
-    if (isAccessTokenUsername(user?.username)) return null;
-    return {
-      KIT_EVENT: "issue",
-      KIT_ACTION: String(attrs.action ?? ""),
-      KIT_IID: String(attrs.iid ?? ""),
-      KIT_MESSAGE: `Sync issue #${String(attrs.iid)} (${String(attrs.action)})`,
-    };
-  }
-
-  if (objectKind === "note") {
-    if (isMachineUsername(user?.username)) return null;
-    const attrs = body.object_attributes as Record<string, unknown> | undefined;
-    const issue = body.issue as Record<string, unknown> | undefined;
-    if (!attrs) return null;
-    if (attrs.system === true) return null;
-    // MR notes enqueue agent jobs; only issue notes still trigger sync.
-    if (body.merge_request) return null;
-    if (!issue) return null;
-    const noteBody = String(attrs.note ?? attrs.description ?? "").slice(
-      0,
-      4000,
-    );
-    return {
-      KIT_EVENT: "note",
-      KIT_ACTION: "note",
-      KIT_IID: String(issue.iid ?? ""),
-      KIT_NOTE_BODY: noteBody,
-      KIT_MESSAGE: `Issue note on #${String(issue.iid)}`,
-    };
-  }
-
-  return null;
 }
 
 /** Create a branch/tag pipeline (source=api). Custom variables work here. */
@@ -535,41 +432,6 @@ function webhookTokenRefusal(
   if (!expected) return "KIT_WEBHOOK_TOKEN unset";
   const got = String(req.headers["x-gitlab-token"] || "");
   return got === expected ? null : "bad or missing x-gitlab-token";
-}
-
-export function projectFromWebhook(event: unknown): {
-  id: string;
-  defaultBranch: string;
-  pathWithNamespace?: string;
-  namespace?: string;
-} | null {
-  if (!event || typeof event !== "object") return null;
-  const project = (event as Record<string, unknown>).project as
-    | {
-      id?: number | string;
-      default_branch?: string;
-      path_with_namespace?: string;
-      namespace?: string | { full_path?: string; path?: string };
-    }
-    | undefined;
-  if (!project?.id) return null;
-  const pathWithNamespace = project.path_with_namespace?.trim() || undefined;
-  let namespace: string | undefined;
-  if (typeof project.namespace === "string" && project.namespace.trim()) {
-    namespace = project.namespace.trim();
-  } else if (project.namespace && typeof project.namespace === "object") {
-    namespace =
-      project.namespace.full_path?.trim() || project.namespace.path?.trim() ||
-      undefined;
-  } else if (pathWithNamespace?.includes("/")) {
-    namespace = pathWithNamespace.slice(0, pathWithNamespace.lastIndexOf("/"));
-  }
-  return {
-    id: String(project.id),
-    defaultBranch: project.default_branch || "main",
-    ...(pathWithNamespace ? { pathWithNamespace } : {}),
-    ...(namespace ? { namespace } : {}),
-  };
 }
 
 /** How long a successful webhook check holds before the next event re-checks. */
