@@ -15,7 +15,7 @@ All agents also share one group token, so MR comments and commits look like one 
 
 - Relay (or API create-pipeline) sets `KIT_AGENT_ROLE` so CI runs the matching `kit:agent:*` job — no generic dispatcher.
 - `kit:sync-webhook` only for events that need GitLab→fs sync (v1: `KIT_EVENT == "issue"`).
-- One GitLab user per agent identity: display name `Name (role)`, username `kit-<role>`, unique avatar, own PAT.
+- One GitLab user per agent identity: display name `Name (role)`, username `bot-<role>`, unique avatar, own PAT.
 - Identity metadata lives in the agent specification / shared registry.
 - Agency: manual job on the default branch to create/update users, avatars, group membership, and PAT CI variables.
 - Children: manual job that adds those users as project members on that project.
@@ -32,14 +32,14 @@ All agents also share one group token, so MR comments and commits look like one 
 
 | Role | Display name | Username |
 |------|----------------|----------|
-| scaffolder | Richard (scaffolder) | `kit-scaffolder` |
-| planner | Hermione (planner) | `kit-planner` |
-| developer | Elliot (developer) | `kit-developer` |
-| reviewer | Gilfoyle (reviewer) | `kit-reviewer` |
-| tester | Donna (tester) | `kit-tester` |
-| debugger (later) | Sherlock (debugger) | `kit-debugger` |
+| scaffolder | Richard (scaffolder) | `bot-scaffolder` |
+| planner | Hermione (planner) | `bot-planner` |
+| developer | Elliot (developer) | `bot-developer` |
+| reviewer | Gilfoyle (reviewer) | `bot-reviewer` |
+| tester | Donna (tester) | `bot-tester` |
+| debugger (later) | Sherlock (debugger) | `bot-debugger` |
 
-Email pattern: `kit-<role>@users.noreply.<GITLAB_HOST>`.
+Email pattern: `bot-<role>@users.noreply.<GITLAB_HOST>`.
 
 ## Identity in agent specs
 
@@ -48,9 +48,9 @@ Each agent module exports a static identity (example):
 ```ts
 Scaffolder.identity = {
   role: "scaffolder",
-  username: "kit-scaffolder",
+  username: "bot-scaffolder",
   name: "Richard (scaffolder)",
-  email: "kit-scaffolder@users.noreply.gitlab.techtailors.net",
+  email: "bot-scaffolder@users.noreply.gitlab.techtailors.net",
   avatar: /* path or URL to PNG under src/identities/avatars/ */,
 };
 ```
@@ -106,7 +106,7 @@ Why project-level: covers membership locks and projects outside the home group e
 - `kit:agent:<role>` sets `GITLAB_TOKEN` from `KIT_TOKEN_<ROLE>` for that job.
 - Tools (`mr_comment`, labels, etc.) and `git_push_branch` use that token; commits use the identity name/email.
 - Relay / sync / ensure-members keep using the shared group token.
-- Bot detection: treat `kit-*` usernames as bots so agent notes do not re-fire the webhook relay.
+- Bot detection: treat `bot-*` usernames as bots so agent notes do not re-fire the webhook relay.
 
 ## Webhook dispatch
 

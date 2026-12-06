@@ -44,7 +44,7 @@ describe("mapLabelEvents", () => {
         action: "add",
         label: { name: "status::ready" },
         created_at: "2026-01-01T09:00:00Z",
-        user: { username: "kit-planner" },
+        user: { username: "bot-planner" },
       },
       {
         action: "remove",
@@ -65,7 +65,7 @@ describe("mapLabelEvents", () => {
         action: "add",
         label: "status::ready",
         createdAt: "2026-01-01T09:00:00Z",
-        user: { username: "kit-planner" },
+        user: { username: "bot-planner" },
       },
       {
         action: "remove",
@@ -82,7 +82,7 @@ describe("mapLabelEvents", () => {
         action: "add",
         label: "status::ready",
         createdAt: "2026-01-01T09:00:00Z",
-        user: { username: "kit-planner" },
+        user: { username: "bot-planner" },
       }),
     ).toEqual({
       action: "add",
@@ -121,7 +121,7 @@ describe("mapDiscussionNotes", () => {
             id: 2,
             body: "later",
             created_at: "2026-01-02T00:00:00Z",
-            author: { username: "kit-developer" },
+            author: { username: "bot-developer" },
             position: { new_path: "src/foo.ts", new_line: 42 },
           },
         ],
@@ -140,7 +140,7 @@ describe("mapDiscussionNotes", () => {
     expect(notes.map((n) => n.id)).toEqual([3, 2, 1]);
     expect(notes[1]).toMatchObject({
       body: "later",
-      author: "kit-developer",
+      author: "bot-developer",
       location: "src/foo.ts:42",
     });
   });

@@ -15,7 +15,7 @@ Repo: `dev-agency/gitlab-agency` (`@slopkit/agency`)
 ## Goals
 
 - Relay **accepts webhooks**; **separate workers** run Flue agents (no `kit:agent:*` for agent execution).
-- Drop **`next::`** entirely. Dispatch from **MR kit/status state** plus optional **@kit-\* mentions**.
+- Drop **`next::`** entirely. Dispatch from **MR kit/status state** plus optional **@bot-\* mentions**.
 - Per-agent sandboxes on a **50Gi PVC**, keyed by `(project, MR, role)`, built with **devenv** (composable imports), **SecretSpec** for secrets, **warm env while awake**, **local Nix file cache** on the PVC.
 - If the child repo has devenv, **import it by default**; allow **global and per-role disable** in `.slopkit/config.ts`.
 - Staged planning: **Spec merge → epics** (tiny → one task); **Epic merge → tasks**; then task work.
@@ -65,7 +65,7 @@ GitLab webhook
 
 | Piece | Role |
 |--------|------|
-| **Acceptor** | Today’s relay surface: validate webhook, ignore bots/`kit-*` authors, resolve roles, enqueue. No Flue, no Nix. |
+| **Acceptor** | Today’s relay surface: validate webhook, ignore bots/`bot-*` authors, resolve roles, enqueue. No Flue, no Nix. |
 | **Queue** | Durable enough not to drop jobs on pod restart (implementation choice: DB table, NATS, or Redis — pick during planning; must support per-`(project,mr,role)` serialization). |
 | **Workers** | Claim jobs; manage sandbox lifecycle; run devenv + Flue; post via role PATs. |
 | **PVC** | 50Gi shared by workers for `/var/lib/kit-agent/...`. |
@@ -77,8 +77,8 @@ GitLab webhook
 ### Role resolution
 
 1. **State-derived role** — same mapping spirit as today’s `roleFromLabels` / identities, driven by `kit::*` + `status::*` (and merge events for split modes). No `next::`.
-2. **Mentioned role** — parse note body for `@kit-scaffolder`, `@kit-planner`, `@kit-developer`, `@kit-reviewer`, `@kit-tester` (and stable aliases if any). Map username → role via `identities.ts`.
-3. **Previous-agent role** — look at the latest MR note **before** this event (skip system notes). If its author is a `kit-*` agent identity, map to that role.
+2. **Mentioned role** — parse note body for `@bot-scaffolder`, `@bot-planner`, `@bot-developer`, `@bot-reviewer`, `@bot-tester` (and stable aliases if any). Map username → role via `identities.ts`.
+3. **Previous-agent role** — look at the latest MR note **before** this event (skip system notes). If its author is a `bot-*` agent identity, map to that role.
 4. **Enqueue rules** (dedupe by role — at most one job per role per event)
    - Always enqueue **state-derived** when one exists for the event.
    - If a **mentioned** role exists and differs from roles already queued → also enqueue it.
@@ -90,7 +90,7 @@ GitLab webhook
 
 | Event | Behavior |
 |--------|----------|
-| Human MR note | State + optional mention + optional previous-agent (if last note was a different `kit-*`); message = note body (+ context). |
+| Human MR note | State + optional mention + optional previous-agent (if last note was a different `bot-*`); message = note body (+ context). |
 | kit/status label update | State-derived only (no mention). |
 | MR merged (`kit::spec`) | Scaffolder `split` (epics only / tiny task). |
 | MR merged (`kit::epic`) | Scaffolder `epic-split` (tasks for that epic). |
@@ -100,7 +100,7 @@ GitLab webhook
 
 ### Loop guards
 
-- Ignore notes from bots and `kit-*` usernames (same as today).
+- Ignore notes from bots and `bot-*` usernames (same as today).
 - Ignore system notes.
 - Do not create GitLab MR pipelines for agent dispatch.
 - Remove `next::` stamp/clear from acceptor and `agent-run`.

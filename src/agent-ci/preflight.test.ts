@@ -3,7 +3,7 @@ import {
   decidePreflight,
   humanLabelChangeAfter,
   isBotUser,
-  kitRoleUsername,
+  agentRoleUsername,
   lastSuccessfulAgentNote,
 } from "./preflight.ts";
 import type {
@@ -12,18 +12,18 @@ import type {
 } from "../gitlab/mr-context-rows.ts";
 import { START_NOTE_MARKER } from "../gitlab/start-note.ts";
 
-describe("isBotUser / kitRoleUsername", () => {
+describe("isBotUser / agentRoleUsername", () => {
   it("detects GitLab bot flag and username patterns", () => {
     expect(isBotUser({ bot: true, username: "alice" })).toBe(true);
     expect(isBotUser({ username: "group_158_bot_abc" })).toBe(true);
-    expect(isBotUser({ username: "kit-scaffolder" })).toBe(true);
+    expect(isBotUser({ username: "bot-scaffolder" })).toBe(true);
     expect(isBotUser({ username: "wsosnowski" })).toBe(false);
     expect(isBotUser(null)).toBe(false);
   });
 
-  it("maps role to kit-* username", () => {
-    expect(kitRoleUsername("scaffolder")).toBe("kit-scaffolder");
-    expect(kitRoleUsername("developer")).toBe("kit-developer");
+  it("maps role to bot-* username", () => {
+    expect(agentRoleUsername("scaffolder")).toBe("bot-scaffolder");
+    expect(agentRoleUsername("developer")).toBe("bot-developer");
   });
 });
 
@@ -34,25 +34,25 @@ describe("lastSuccessfulAgentNote", () => {
         id: 1,
         body: "old",
         createdAt: "2026-01-01T10:00:00Z",
-        author: "kit-scaffolder",
+        author: "bot-scaffolder",
       },
       {
         id: 2,
         body: "newer",
         createdAt: "2026-01-02T10:00:00Z",
-        author: "kit-scaffolder",
+        author: "bot-scaffolder",
       },
       {
         id: 3,
         body: "planner",
         createdAt: "2026-01-03T10:00:00Z",
-        author: "kit-planner",
+        author: "bot-planner",
       },
       {
         id: 4,
         body: "system",
         createdAt: "2026-01-04T10:00:00Z",
-        author: "kit-scaffolder",
+        author: "bot-scaffolder",
         system: true,
       },
     ];
@@ -142,14 +142,14 @@ describe("decidePreflight", () => {
     labelEvents: [] as LabelEventWithUser[],
   };
 
-  it("skips when prior kit-* note and no human label change", () => {
+  it("skips when prior bot-* note and no human label change", () => {
     const decision = decidePreflight({
       ...base,
       notes: [{
         id: 1,
         body: "refined the spec",
         createdAt: "2026-01-02T10:00:00Z",
-        author: "kit-scaffolder",
+        author: "bot-scaffolder",
       }],
       labelEvents: [
         {
@@ -178,7 +178,7 @@ describe("decidePreflight", () => {
         id: 1,
         body: "pushed the fix",
         createdAt: "2026-01-02T10:00:00Z",
-        author: "kit-developer",
+        author: "bot-developer",
       }],
       labelEvents: [{
         action: "remove",
@@ -197,7 +197,7 @@ describe("decidePreflight", () => {
         id: 1,
         body: "looking",
         createdAt: "2026-01-02T10:00:00Z",
-        author: "kit-planner",
+        author: "bot-planner",
       }],
     });
     expect(decision.skip).toBe(false);
@@ -215,7 +215,7 @@ describe("decidePreflight", () => {
         id: 1,
         body: "refined",
         createdAt: "2026-01-02T10:00:00Z",
-        author: "kit-scaffolder",
+        author: "bot-scaffolder",
       }],
       labelEvents: [
         {
@@ -242,7 +242,7 @@ describe("decidePreflight", () => {
           id: 1,
           body: "refined",
           createdAt: "2026-01-02T10:00:00Z",
-          author: "kit-scaffolder",
+          author: "bot-scaffolder",
         },
         {
           id: 9,
@@ -258,9 +258,9 @@ describe("decidePreflight", () => {
     }
   });
 
-  it("skips a re-mention when the last note is from kit-operator", () => {
+  it("skips a re-mention when the last note is from bot-operator", () => {
     // Locks decision 3: the operator bypasses preflight in the relay, so this
-    // latch is what would otherwise drop a second @kit-operator dispatch.
+    // latch is what would otherwise drop a second @bot-operator dispatch.
     const decision = decidePreflight({
       ...base,
       role: "operator",
@@ -268,7 +268,7 @@ describe("decidePreflight", () => {
         id: 1,
         body: "handled the mention",
         createdAt: "2026-01-02T10:00:00Z",
-        author: "kit-operator",
+        author: "bot-operator",
       }],
     });
     expect(decision.skip).toBe(true);
@@ -288,13 +288,13 @@ describe("decidePreflight", () => {
           id: 37735,
           body: "Implementation done. Status → ready-for-review.",
           createdAt: "2026-09-12T12:31:27.446Z",
-          author: "kit-developer",
+          author: "bot-developer",
         },
         {
           id: 37740,
           body: "Looks good.",
           createdAt: "2026-09-12T12:35:41.942Z",
-          author: "kit-tester",
+          author: "bot-tester",
         },
       ],
       commits: [],
@@ -304,7 +304,7 @@ describe("decidePreflight", () => {
           action: "add",
           label: "kit::task",
           createdAt: "2026-09-12T12:27:19.555Z",
-          user: { username: "kit-scaffolder" },
+          user: { username: "bot-scaffolder" },
         },
         {
           action: "add",
@@ -316,49 +316,49 @@ describe("decidePreflight", () => {
           action: "add",
           label: "status::in-progress",
           createdAt: "2026-09-12T12:30:35.160Z",
-          user: { username: "kit-developer" },
+          user: { username: "bot-developer" },
         },
         {
           action: "remove",
           label: "status::ready",
           createdAt: "2026-09-12T12:30:35.160Z",
-          user: { username: "kit-developer" },
+          user: { username: "bot-developer" },
         },
         {
           action: "add",
           label: "status::ready-for-review",
           createdAt: "2026-09-12T12:31:22.885Z",
-          user: { username: "kit-developer" },
+          user: { username: "bot-developer" },
         },
         {
           action: "remove",
           label: "status::in-progress",
           createdAt: "2026-09-12T12:31:22.885Z",
-          user: { username: "kit-developer" },
+          user: { username: "bot-developer" },
         },
         {
           action: "add",
           label: "status::approved",
           createdAt: "2026-09-12T12:32:57.575Z",
-          user: { username: "kit-reviewer" },
+          user: { username: "bot-reviewer" },
         },
         {
           action: "remove",
           label: "status::ready-for-review",
           createdAt: "2026-09-12T12:32:57.575Z",
-          user: { username: "kit-reviewer" },
+          user: { username: "bot-reviewer" },
         },
         {
           action: "add",
           label: "status::deploy-approved",
           createdAt: "2026-09-12T12:35:50.362Z",
-          user: { username: "kit-tester" },
+          user: { username: "bot-tester" },
         },
         {
           action: "remove",
           label: "status::approved",
           createdAt: "2026-09-12T12:35:50.362Z",
-          user: { username: "kit-tester" },
+          user: { username: "bot-tester" },
         },
       ],
     });
@@ -381,7 +381,7 @@ describe("decidePreflight", () => {
         id: 1,
         body: "Implementation done.",
         createdAt: "2026-01-02T10:00:00Z",
-        author: "kit-developer",
+        author: "bot-developer",
       }],
       commits: [],
       baseMessage: "labels updated",
@@ -390,19 +390,19 @@ describe("decidePreflight", () => {
           action: "add",
           label: "status::ready-for-review",
           createdAt: "2026-01-02T09:59:00Z",
-          user: { username: "kit-developer" },
+          user: { username: "bot-developer" },
         },
         {
           action: "add",
           label: "status::changes-requested",
           createdAt: "2026-01-02T11:00:00Z",
-          user: { username: "kit-reviewer" },
+          user: { username: "bot-reviewer" },
         },
         {
           action: "remove",
           label: "status::ready-for-review",
           createdAt: "2026-01-02T11:00:00Z",
-          user: { username: "kit-reviewer" },
+          user: { username: "bot-reviewer" },
         },
       ],
     });
@@ -421,7 +421,7 @@ describe("decidePreflight", () => {
         id: 1,
         body: "Implementation done.",
         createdAt: "2026-01-02T10:00:00Z",
-        author: "kit-developer",
+        author: "bot-developer",
       }],
       commits: [],
       baseMessage: "labels updated",
@@ -430,7 +430,7 @@ describe("decidePreflight", () => {
           action: "add",
           label: "status::ready-for-review",
           createdAt: "2026-01-02T09:59:00Z",
-          user: { username: "kit-developer" },
+          user: { username: "bot-developer" },
         },
       ],
     });
@@ -442,7 +442,7 @@ describe("decidePreflight", () => {
       id: 61,
       body: "Implementation done.",
       createdAt: "2026-01-02T10:00:00Z",
-      author: "kit-developer",
+      author: "bot-developer",
     };
     const input = {
       role: "developer",
@@ -453,7 +453,7 @@ describe("decidePreflight", () => {
       },
       notes: [prior],
       commits: [],
-      baseMessage: "@kit-developer retry the failing test",
+      baseMessage: "@bot-developer retry the failing test",
       labelEvents: [],
     };
 
@@ -466,7 +466,7 @@ describe("decidePreflight", () => {
       expect(forced.priorSuccessAt).toBe("2026-01-02T10:00:00Z");
       expect(forced.message).toContain("note #61");
       expect(forced.message).toContain(
-        "The operator asked for this run by mentioning @kit-developer",
+        "The operator asked for this run by mentioning @bot-developer",
       );
       // The human-change claim would be false for this wake.
       expect(forced.message).not.toContain(
@@ -490,7 +490,7 @@ describe("decidePreflight", () => {
       id: 1,
       body: "Merging once its pipeline is green.",
       createdAt: "2026-11-19T06:36:42Z",
-      author: "kit-documenter",
+      author: "bot-documenter",
     }],
     commits: [],
     baseMessage: "MR !239 pipeline failed.",
@@ -527,7 +527,7 @@ describe("decidePreflight", () => {
       id: 71,
       body: "Implementation done.",
       createdAt: "2026-01-02T10:00:00Z",
-      author: "kit-developer",
+      author: "bot-developer",
     };
     const input = {
       role: "developer",
@@ -574,7 +574,7 @@ describe("decidePreflight", () => {
         id: 72,
         body: "Implementation done.",
         createdAt: "2026-01-02T10:00:00Z",
-        author: "kit-developer",
+        author: "bot-developer",
       }],
       commits: [],
       baseMessage: "Nightly re-drive",
@@ -597,7 +597,7 @@ describe("decidePreflight", () => {
       },
       notes: [],
       commits: [],
-      baseMessage: "@kit-developer retry",
+      baseMessage: "@bot-developer retry",
       labelEvents: [],
       requestedByOperator: true,
     });
@@ -648,7 +648,7 @@ describe("start notes and the preflight anchor", () => {
     id: 2,
     body: "Fixed the anchor and pushed abc1234.",
     createdAt: "2026-01-02T10:00:00Z",
-    author: "kit-developer",
+    author: "bot-developer",
   };
   const humanNote: MrNote = {
     id: 3,
@@ -660,7 +660,7 @@ describe("start notes and the preflight anchor", () => {
     id: 4,
     body: `Rework the preflight anchor.\n\n${START_NOTE_MARKER}`,
     createdAt: "2026-01-02T10:06:00Z",
-    author: "kit-developer",
+    author: "bot-developer",
   };
 
   it("never anchors on a start note", () => {
@@ -680,7 +680,7 @@ describe("start notes and the preflight anchor", () => {
     if (decision.skip) return;
     expect(decision.priorSuccessAt).toBe(report.createdAt);
     expect(decision.message).toContain(
-      "previous @kit-developer note at 2026-01-02T10:00:00Z (note #2)",
+      "previous @bot-developer note at 2026-01-02T10:00:00Z (note #2)",
     );
   });
 

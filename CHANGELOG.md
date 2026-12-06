@@ -82,7 +82,7 @@ All notable changes to this project are documented here. The format follows [Kee
   it was serving: preflight reads the newest real report, and a start note stays
   out of later prompts. The steward keeps the rule without the tool, because its
   daily run has no MR to reply on: an MR mention gets one `glab mr note`.
-- A wake leaves a marker where it was asked. A comment naming `@kit-<role>`
+- A wake leaves a marker where it was asked. A comment naming `@bot-<role>`
   collects 👀 when that role's run for the wake starts and ✅ when it ends, cast
   as the role itself with its own token; a wake with no comment — a `status::*`
   transition, an approval, a pipeline result — collects the pair on the merge
@@ -105,11 +105,11 @@ All notable changes to this project are documented here. The format follows [Kee
   posts the question on the MR. Your reply, or removing the label, clears it and
   wakes the agent, and the console inbox lists an open question as needing you.
 - The operator starts an agent on a merge request by commenting and naming it,
-  `@kit-developer retry the failing test`. The role wakes with the normal MR
+  `@bot-developer retry the failing test`. The role wakes with the normal MR
   context even if it already posted there, so a session the operator stopped is
   restarted from the MR instead of waiting for a person to type "retry". An
   operator comment that names no role starts nothing, an operator comment
-  naming only `@kit-operator` starts no operator, and such a comment does not
+  naming only `@bot-operator` starts no operator, and such a comment does not
   answer an open `human::question`.
 - `mr_update_description` takes an optional `mrIid`, so a session with no merge
   request in context, such as the scheduled steward, writes the planning block
@@ -143,6 +143,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Every agent identity is now a `bot-<role>` user with a `bot-<role>@slopkit.dev`
+  address, in place of `kit-<role>` and the forge's `users.noreply.<host>` email.
+  Mentions follow (`@bot-developer`), and the next `kit:ensure-agent-identities`
+  run renames each existing `kit-*` account in place, keeping its id, access, and
+  PAT, rather than minting a second user.
 - The janitor's lane is wider than a tidy batch. A direct `kit::refactor` MR is
   either the three-move batch it already had or one larger move on a seam that
   already exists: an API layer promoted into its own module, package, or crate;
@@ -332,7 +337,7 @@ All notable changes to this project are documented here. The format follows [Kee
   the host and the commit and saying the branch's code is not implicated.
   GitLab records no successful deployment for a preview that does not serve,
   and a wedged preview can still be stopped from its environment page.
-- An `@kit-indexer` mention whose session fails while it is being created is
+- An `@bot-indexer` mention whose session fails while it is being created is
   recreated as an indexer session. The create recovery knew only the steward
   and operator create steps, so the fallback built a steward session under the
   indexer's conversation name.

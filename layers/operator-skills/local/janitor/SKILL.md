@@ -138,7 +138,7 @@ repositories.
 
 ## Mention mode
 
-`mode=mention` means a human mentioned `@kit-janitor` on an MR. Your scope is
+`mode=mention` means a human mentioned `@bot-janitor` on an MR. Your scope is
 that MR.
 
 - Read the MR description, the plan, and the diff. Apply the `refactoring`

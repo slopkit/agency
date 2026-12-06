@@ -17,7 +17,7 @@ export type ConversationEntry = {
   id: number;
   kind: "note" | "system";
   author: string;
-  /** `kit-developer`, `wsosnowski`, or "" for GitLab's own activity notes. */
+  /** `bot-developer`, `wsosnowski`, or "" for GitLab's own activity notes. */
   username: string;
   /** Which agency role posted it, when it is one of ours. */
   role: string;
@@ -50,14 +50,14 @@ export type TaskView = {
   counts: { notes: number; system: number; agents: number };
 };
 
-/** `kit-developer` → `developer`; a human username stays "". */
+/** `bot-developer` → `developer`; a human username stays "". */
 export function roleFromUsername(username: string): string {
-  const match = String(username || "").match(/^kit-([a-z]+)$/);
+  const match = String(username || "").match(/^bot-([a-z]+)$/);
   return match?.[1] ?? "";
 }
 
 export function isAgentUsername(username: string): boolean {
-  return /^kit-[a-z]+$/.test(String(username || ""));
+  return /^bot-[a-z]+$/.test(String(username || ""));
 }
 
 export function conversationFrom(notes: GitLabNote[]): ConversationEntry[] {

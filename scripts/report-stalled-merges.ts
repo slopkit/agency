@@ -209,8 +209,8 @@ async function latestPipeline(
  * marks a report issue rather than a work item. It is created here on first use
  * instead of shipped to every enrolled project.
  *
- * This job must keep running as the group token and never as a `kit-*`
- * identity: relay maps issue events to sync only, so a `kit-*` note on this
+ * This job must keep running as the group token and never as a `bot-*`
+ * identity: relay maps issue events to sync only, so a `bot-*` note on this
  * issue would come back through the sync path instead of being ignored.
  */
 const STALL_LABEL = "kit::stalled-merges";

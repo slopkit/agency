@@ -109,7 +109,7 @@ It wakes on the transition, in the MR's own session
 It sets `documenting`, works, then sets `documented`.
 
 **It writes on the MR branch.** The doc commit is pushed to the MR's source
-branch with a `Documented-by: kit-documenter` trailer, so history carries the
+branch with a `Documented-by: bot-documenter` trailer, so history carries the
 same fact the label carries.
 
 **Skip is the default.** It writes only against a named trigger:

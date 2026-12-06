@@ -69,9 +69,9 @@ describe("subscriptionFacts", () => {
     const facts = subscriptionFacts({
       object_kind: "merge_request",
       object_attributes: { action: "merge", iid: 3 },
-      merge_request: { author: { username: "kit-developer" } },
+      merge_request: { author: { username: "bot-developer" } },
     }, "42");
-    expect(facts?.actor).toBe("kit-developer");
+    expect(facts?.actor).toBe("bot-developer");
   });
 
   it("prints (unknown) for a missing url, never drops the line", () => {

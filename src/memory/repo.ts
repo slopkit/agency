@@ -76,7 +76,7 @@ export function memoryCommitIdentity(
   role?: KitRole,
 ): { name: string; email: string } {
   if (!role) return { name: "kit-memory", email: "kit@slopkit.dev" };
-  return { name: `kit-${role}`, email: `kit-${role}@slopkit.dev` };
+  return { name: `bot-${role}`, email: `bot-${role}@slopkit.dev` };
 }
 
 export function defaultRunGit(

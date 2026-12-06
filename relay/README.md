@@ -1,10 +1,10 @@
 # SlopKit webhook acceptor
 
 GitLab webhooks hit this HTTP service. It creates or prompts named Rig
-sessions. An issue change from a human or a `kit-*` role starts a
+sessions. An issue change from a human or a `bot-*` role starts a
 `kit:sync-webhook` pipeline; one from an access-token bot starts nothing, so a
 job's own bookkeeping cannot start `main`. Issue notes follow the note rule
-below: a human's note starts a sync, and a bot's or a `kit-*` role's note does
+below: a human's note starts a sync, and a bot's or a `bot-*` role's note does
 not.
 
 ```text
@@ -15,24 +15,24 @@ GitLab webhook
 
 | Piece | Role |
 |--------|------|
-| **Acceptor** (`kit-relay`) | Validate webhooks, ignore bots/`kit-*`, resolve roles, call Rig. No Flue, no Nix. |
+| **Acceptor** (`kit-relay`) | Validate webhooks, ignore bots/`bot-*`, resolve roles, call Rig. No Flue, no Nix. |
 | **Runtime** | Named sessions `agency-{projectId}-{mrIid}-{role}`. Image `repo.slopkit.dev/agency-<role>:latest`. Clone the MR branch. Run Flue. |
 
-No `next::` labels and no agent MR pipelines. Bot / `kit-*` note authors are
+No `next::` labels and no agent MR pipelines. Bot / `bot-*` note authors are
 ignored so `mr_comment` does not loop.
 
-Dispatch: MR **kit/status** labels, optional `@kit-*` mentions, and the previous
+Dispatch: MR **kit/status** labels, optional `@bot-*` mentions, and the previous
 note’s agent when that differs from state.
 
 | Event | Acceptor action |
 |--------|-----------------|
-| Issues written by a human or a `kit-*` role | Project pipeline for `kit:sync-webhook` |
+| Issues written by a human or a `bot-*` role | Project pipeline for `kit:sync-webhook` |
 | Issue notes written by a human | Project pipeline for `kit:sync-webhook` |
 | Issues written by an access-token bot (`group_<n>_bot_…` / `project_<n>_bot…`) | Nothing: no pipeline, so nightly bookkeeping cannot start `main` |
-| Issue notes written by a bot or a `kit-*` role | Nothing: no pipeline, so `mr_comment` cannot loop |
+| Issue notes written by a bot or a `bot-*` role | Nothing: no pipeline, so `mr_comment` cannot loop |
 | MR notes / kit/status changes | Preflight, then create or prompt the role session |
-| MR note written by the operator naming `@kit-<role>` | Dispatch the named roles (mentions only, never the operator itself); no label write, no `human::question` clear |
-| MR note naming `@kit-indexer` | Create or prompt `agency-indexer-<conversationId>`, a conversation-scoped session: the indexer checks the claim against the code and answers with `glab mr note` |
+| MR note written by the operator naming `@bot-<role>` | Dispatch the named roles (mentions only, never the operator itself); no label write, no `human::question` clear |
+| MR note naming `@bot-indexer` | Create or prompt `agency-indexer-<conversationId>`, a conversation-scoped session: the indexer checks the claim against the code and answers with `glab mr note` |
 | MR opened by a human with a `kit::*` kind | Add `status::draft` if absent (that write dispatches), else wake the state role |
 | Human reply on an MR with `human::question` | Clear the label, then dispatch the role that was waiting |
 | `human::question` removed by a human | Wake the state role: the question was answered |
@@ -113,7 +113,7 @@ when no run was reached).
 
 ### Wake markers
 
-A comment naming `@kit-<role>` collects 👀 and ✅ from that role's run, cast with
+A comment naming `@bot-<role>` collects 👀 and ✅ from that role's run, cast with
 that role's own PAT; a wake with no comment collects the same pair on the MR, and
 the relay casts ❌ on the same surface only when the wake never reached a run. A
 comment marks itself whatever woke the role — a mention, the MR's state label, or
@@ -125,7 +125,7 @@ The invariant is exclusivity: per wake a reader sees ❌ or the 👀/✅ pair, n
 both, which is why the silent-wake and still-working paths keep their note and
 cast no marker. Awards are per user, name and target, so a repeated or retried
 wake leaves one of each; the caster reads the target's awards first, scoped to the
-role's own `kit-<role>` identity — another role's ✅, or a person's, says nothing
+role's own `bot-<role>` identity — another role's ✅, or a person's, says nothing
 about this role's wake — and never replaces a ✅ with 👀.
 
 ### How a presenter tells the two apart
@@ -390,7 +390,7 @@ read renders as no pips rather than a guess.
 
 **Task screen.** `GET /api/task?projectId=<id>&iid=<n>` returns the MR with its conversation, read
 with the person's bearer token. GitLab activity notes render as quiet system lines; agent notes carry
-their `kit-` role. `POST /api/task/comment` posts as the person, so the note is theirs in GitLab and the
+their `bot-` role. `POST /api/task/comment` posts as the person, so the note is theirs in GitLab and the
 relay's preflight sees a human rather than a bot.
 
 The `/debug` page's state clears when the pod restarts. The operator start panel lives there too,
@@ -405,7 +405,7 @@ session is live in the Rig UI within a few seconds.
 
 - **Conversation id.** With an MR the id is `<mrIid>-<projectId>`, the same key a
   mention on that MR derives, so a start joins the conversation an
-  `@kit-operator` mention already opened. Without an MR it is
+  `@bot-operator` mention already opened. Without an MR it is
   `<yyyy-mm-ddThhmmss>-<projectId>` (UTC, no colons, because the id becomes a
   session name). The field is read-only unless you click "Customize id".
 - **What the session gets.** The chat-stack clone, the forwarded secrets

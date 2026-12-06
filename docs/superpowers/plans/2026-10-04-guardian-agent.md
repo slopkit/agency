@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add a `kit-guardian` agent ("House") that runs daily per enrolled project, turns the most impactful protector "expected" violations into a draft `kit::spec` MR (marker `kit::protector`), merges it, then acts as the final merge gate for its fixes — verifying the violation is actually resolved before merging or requesting changes.
+**Goal:** Add a `bot-guardian` agent ("House") that runs daily per enrolled project, turns the most impactful protector "expected" violations into a draft `kit::spec` MR (marker `kit::protector`), merges it, then acts as the final merge gate for its fixes — verifying the violation is actually resolved before merging or requesting changes.
 
 **Architecture:** The guardian is a **7th `AgentRole`** (not a steward-style `KitRole`), because it merges and requests-changes through the status machine. It reads `.protector/expect.nix`, ranks entries, and opens specs via `mr_open_draft`. A new `layers/protector` ships the `protector` binary + usage skill for the fallback verification path. A schedule-only `kit:guardian-review` job in `agentic.yml` dispatches a per-project session (`agency-guardian-<projectId>-<date>`), and `kit:ensure-guardian-schedule` creates the cron. No Rig change is required.
 
@@ -110,7 +110,7 @@ git commit -m "feat(labels): add guardian agent role and kit::protector marker"
 - Test: `src/roles.test.ts`, `src/agents/identities.test.ts`, `src/gitlab/status-machine.test.ts`
 
 **Interfaces:**
-- Produces: guardian `AgentIdentity` (`kit-guardian`, `House (guardian)`, `house.png`, `KIT_TOKEN_GUARDIAN`); `RUNTIME_AGENT_ROLES` includes `"guardian"`; `roleFromLabels` returns `"guardian"` for `deploy-approved`+`kit::protector` and `null` for `kit::spec`+`kit::protector`; `canTransition("guardian", "deploy-approved", "changes-requested")` is true and false for every other `AgentRole`.
+- Produces: guardian `AgentIdentity` (`bot-guardian`, `House (guardian)`, `house.png`, `KIT_TOKEN_GUARDIAN`); `RUNTIME_AGENT_ROLES` includes `"guardian"`; `roleFromLabels` returns `"guardian"` for `deploy-approved`+`kit::protector` and `null` for `kit::spec`+`kit::protector`; `canTransition("guardian", "deploy-approved", "changes-requested")` is true and false for every other `AgentRole`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -120,7 +120,7 @@ In `src/roles.test.ts` (extend):
 it("guardian is an MR AgentRole (unlike steward)", () => {
   expect(ALL_AGENT_ROLES).toContain("guardian");
   expect(isAgentRole("guardian")).toBe(true);
-  expect(AGENT_IDENTITIES.find((i) => i.role === "guardian")?.username).toBe("kit-guardian");
+  expect(AGENT_IDENTITIES.find((i) => i.role === "guardian")?.username).toBe("bot-guardian");
 });
 ```
 
@@ -1021,7 +1021,7 @@ git commit -m "docs: document the guardian agent"
 ### Task 10: Publish, provision, schedule (manual, not TDD)
 
 - [ ] **Step 1:** Run agency CI on `main` so `publish-agents` pushes `agency-guardian`; confirm `repo.slopkit.dev/agency-guardian:latest` exists.
-- [ ] **Step 2:** Run `kit:ensure-agent-identities` then `kit:ensure-agent-members` on each enrolled project to create `kit-guardian` (group Maintainer + project Maintainer) and set `KIT_TOKEN_GUARDIAN` (unprotected).
+- [ ] **Step 2:** Run `kit:ensure-agent-identities` then `kit:ensure-agent-members` on each enrolled project to create `bot-guardian` (group Maintainer + project Maintainer) and set `KIT_TOKEN_GUARDIAN` (unprotected).
 - [ ] **Step 3:** Run `kit:ensure-guardian-schedule` on each enrolled project that also has a `.protector/expect.nix`.
 - [ ] **Step 4:** Trigger one project's schedule and confirm a session `agency-guardian-<projectId>-<today>` is created and a `kit::spec` (+ `kit::protector`) MR is opened then merged.
 

@@ -16,7 +16,7 @@ describe("stateWakeMessage", () => {
     );
     expect(message).toContain("!21");
     expect(message).toContain("persona-documenter");
-    expect(message).toContain("Documented-by: kit-documenter");
+    expect(message).toContain("Documented-by: bot-documenter");
     expect(message).toContain(STATUS.documented);
     expect(message).toContain("Do not merge this MR");
   });

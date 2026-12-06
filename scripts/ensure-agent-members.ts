@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Add kit-* agent users to the current CI project (idempotent): the seven MR
+ * Add bot-* agent users to the current CI project (idempotent): the seven MR
  * roles as Maintainer, the operator as Owner.
  *
  * Env: GITLAB_TOKEN, CI_PROJECT_ID, CI_API_V4_URL, GITLAB_HOST

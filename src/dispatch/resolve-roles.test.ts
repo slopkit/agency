@@ -15,7 +15,7 @@ describe("resolveDispatchRoles", () => {
     expect(
       resolveDispatchRoles({
         labels: [KIT.task, STATUS.draft],
-        noteBody: "please @kit-developer take this",
+        noteBody: "please @bot-developer take this",
       }),
     ).toEqual(["planner", "developer"]);
   });
@@ -24,7 +24,7 @@ describe("resolveDispatchRoles", () => {
     expect(
       resolveDispatchRoles({
         labels: [KIT.task, STATUS.draft],
-        noteBody: "@kit-planner thoughts?",
+        noteBody: "@bot-planner thoughts?",
       }),
     ).toEqual(["planner"]);
   });
@@ -33,8 +33,8 @@ describe("resolveDispatchRoles", () => {
     expect(
       resolveDispatchRoles({
         labels: [KIT.task, STATUS.ready],
-        noteBody: "follow up @kit-tester",
-        previousNoteAuthor: "kit-planner",
+        noteBody: "follow up @bot-tester",
+        previousNoteAuthor: "bot-planner",
       }),
     ).toEqual(["developer", "tester", "planner"]);
   });
@@ -43,8 +43,8 @@ describe("resolveDispatchRoles", () => {
     expect(
       resolveDispatchRoles({
         labels: [KIT.task, STATUS.ready],
-        noteBody: "ping @kit-developer",
-        previousNoteAuthor: "kit-developer",
+        noteBody: "ping @bot-developer",
+        previousNoteAuthor: "bot-developer",
       }),
     ).toEqual(["developer"]);
   });
@@ -53,8 +53,8 @@ describe("resolveDispatchRoles", () => {
     expect(
       resolveDispatchRoles({
         labels: ["unrelated"],
-        noteBody: "@kit-reviewer check this",
-        previousNoteAuthor: "kit-tester",
+        noteBody: "@bot-reviewer check this",
+        previousNoteAuthor: "bot-tester",
       }),
     ).toEqual(["reviewer", "tester"]);
   });
@@ -89,7 +89,7 @@ describe("resolveDispatchRoles", () => {
     expect(
       resolveDispatchRoles({
         labels: [KIT.task, STATUS.deployApproved],
-        noteBody: "@kit-documenter revert",
+        noteBody: "@bot-documenter revert",
         ignoreStateRole: true,
       }),
     ).toEqual(["documenter"]);
@@ -103,11 +103,11 @@ describe("resolveDispatchRoles", () => {
     ).toEqual(["documenter"]);
   });
 
-  it("dispatches the steward on @kit-steward mention", () => {
+  it("dispatches the steward on @bot-steward mention", () => {
     expect(
       resolveDispatchRoles({
         labels: [],
-        noteBody: "@kit-steward sweep the board",
+        noteBody: "@bot-steward sweep the board",
       }),
     ).toEqual(["steward"]);
   });
@@ -116,16 +116,16 @@ describe("resolveDispatchRoles", () => {
     expect(
       resolveDispatchRoles({
         labels: [],
-        previousNoteAuthor: "kit-steward",
+        previousNoteAuthor: "bot-steward",
       }),
     ).toEqual(["steward"]);
   });
 
-  it("dispatches the operator on @kit-operator mention", () => {
+  it("dispatches the operator on @bot-operator mention", () => {
     expect(
       resolveDispatchRoles({
         labels: [],
-        noteBody: "@kit-operator look at this",
+        noteBody: "@bot-operator look at this",
       }),
     ).toEqual(["operator"]);
   });
@@ -154,8 +154,8 @@ describe("resolveDispatchRoles", () => {
     expect(
       resolveDispatchRoles({
         labels: [KIT.task, STATUS.ready],
-        noteBody: "@kit-reviewer look again",
-        previousNoteAuthor: "kit-developer",
+        noteBody: "@bot-reviewer look again",
+        previousNoteAuthor: "bot-developer",
         mentionsOnly: true,
       }),
     ).toEqual(["reviewer"]);
@@ -166,7 +166,7 @@ describe("resolveDispatchRoles", () => {
       resolveDispatchRoles({
         labels: [KIT.task, STATUS.ready],
         noteBody: "thanks",
-        previousNoteAuthor: "kit-developer",
+        previousNoteAuthor: "bot-developer",
         mentionsOnly: true,
       }),
     ).toEqual([]);
@@ -176,7 +176,7 @@ describe("resolveDispatchRoles", () => {
     expect(
       resolveDispatchRoles({
         labels: [KIT.task, STATUS.ready],
-        noteBody: "@kit-planner something else",
+        noteBody: "@bot-planner something else",
         mentions: ["reviewer"],
         mentionsOnly: true,
       }),

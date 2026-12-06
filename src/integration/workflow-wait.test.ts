@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  commitFromKitRole,
+  commitFromAgentRole,
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
-  isKitAgentNote,
-  isKitAgentReportNote,
+  isAgentNote,
+  isAgentReportNote,
   isSplitChildMr,
-  kitUsername,
+  agentUsername,
   labelsIncludeAny,
   missingNamespaceMessage,
   noteAfter,
@@ -16,18 +16,18 @@ import {
   PollFinding,
 } from "./workflow-wait.ts";
 
-describe("kitUsername", () => {
-  it("maps a role to the kit-* identity", () => {
-    expect(kitUsername("scaffolder")).toBe("kit-scaffolder");
-    expect(kitUsername("developer")).toBe("kit-developer");
+describe("agentUsername", () => {
+  it("maps a role to the bot-* identity", () => {
+    expect(agentUsername("scaffolder")).toBe("bot-scaffolder");
+    expect(agentUsername("developer")).toBe("bot-developer");
   });
 });
 
-describe("isKitAgentNote", () => {
+describe("isAgentNote", () => {
   it("accepts a human note from that kit role", () => {
     expect(
-      isKitAgentNote(
-        { system: false, author: { username: "kit-scaffolder" } },
+      isAgentNote(
+        { system: false, author: { username: "bot-scaffolder" } },
         "scaffolder",
       ),
     ).toBe(true);
@@ -35,36 +35,36 @@ describe("isKitAgentNote", () => {
 
   it("rejects system notes and other authors", () => {
     expect(
-      isKitAgentNote(
-        { system: true, author: { username: "kit-scaffolder" } },
+      isAgentNote(
+        { system: true, author: { username: "bot-scaffolder" } },
         "scaffolder",
       ),
     ).toBe(false);
     expect(
-      isKitAgentNote(
-        { system: false, author: { username: "kit-planner" } },
+      isAgentNote(
+        { system: false, author: { username: "bot-planner" } },
         "scaffolder",
       ),
     ).toBe(false);
   });
 });
 
-describe("commitFromKitRole", () => {
+describe("commitFromAgentRole", () => {
   it("matches kit username in author or committer fields", () => {
     expect(
-      commitFromKitRole(
-        { author_email: "kit-scaffolder@users.noreply.gitlab.techtailors.net" },
+      commitFromAgentRole(
+        { author_email: "bot-scaffolder@slopkit.dev" },
         "scaffolder",
       ),
     ).toBe(true);
     expect(
-      commitFromKitRole({ committer_name: "kit-developer" }, "developer"),
+      commitFromAgentRole({ committer_name: "bot-developer" }, "developer"),
     ).toBe(true);
   });
 
   it("rejects other authors", () => {
     expect(
-      commitFromKitRole({ author_name: "SlopKit Integration" }, "scaffolder"),
+      commitFromAgentRole({ author_name: "SlopKit Integration" }, "scaffolder"),
     ).toBe(false);
   });
 });
@@ -204,13 +204,13 @@ describe("humanQuestionFinding", () => {
     {
       action: "add",
       label: { name: "status::ready-for-review" },
-      user: { username: "kit-developer" },
+      user: { username: "bot-developer" },
       created_at: "2026-11-11T17:04:38.000Z",
     },
     {
       action: "add",
       label: { name: "human::question" },
-      user: { username: "kit-planner" },
+      user: { username: "bot-planner" },
       created_at: "2026-11-11T17:04:40.390Z",
     },
   ];
@@ -221,14 +221,14 @@ describe("humanQuestionFinding", () => {
       events,
     );
     expect(finding?.message).toContain("human::question");
-    expect(finding?.message).toContain("@kit-planner");
+    expect(finding?.message).toContain("@bot-planner");
     expect(finding?.message).toContain("2026-11-11T17:04:40.390Z");
   });
 
   it("carries the asker so a caller can tell whose question it is", () => {
     expect(
       humanQuestionFinding(["human::question"], events)?.asker,
-    ).toBe("kit-planner");
+    ).toBe("bot-planner");
   });
 
   it("is quiet on an MR without the question", () => {
@@ -396,32 +396,32 @@ describe("pollUntil last error", () => {
         {
           timeoutMs: 5,
           intervalMs: 1,
-          label: "kit-scaffolder on !1",
+          label: "bot-scaffolder on !1",
           sleep: async () => {},
         },
       ),
-    ).rejects.toThrow(/kit-scaffolder on !1 timed out.*GET notes → 500/);
+    ).rejects.toThrow(/bot-scaffolder on !1 timed out.*GET notes → 500/);
   });
 });
 
-describe("isKitAgentReportNote", () => {
+describe("isAgentReportNote", () => {
   const startNote = {
     system: false,
-    author: { username: "kit-developer" },
+    author: { username: "bot-developer" },
     body: "Rework the anchor.\n\n<!-- kit:start-note -->",
   };
 
   it("does not count an announcement as work", () => {
-    expect(isKitAgentNote(startNote, "developer")).toBe(true);
-    expect(isKitAgentReportNote(startNote, "developer")).toBe(false);
+    expect(isAgentNote(startNote, "developer")).toBe(true);
+    expect(isAgentReportNote(startNote, "developer")).toBe(false);
   });
 
   it("counts the report that closes the run", () => {
     expect(
-      isKitAgentReportNote(
+      isAgentReportNote(
         {
           system: false,
-          author: { username: "kit-developer" },
+          author: { username: "bot-developer" },
           body: "Pushed 0e4b707 and moved to ready-for-review.",
         },
         "developer",
@@ -431,14 +431,14 @@ describe("isKitAgentReportNote", () => {
 
   it("keeps the authorship and system rules", () => {
     expect(
-      isKitAgentReportNote(
-        { system: false, author: { username: "kit-planner" }, body: "done" },
+      isAgentReportNote(
+        { system: false, author: { username: "bot-planner" }, body: "done" },
         "developer",
       ),
     ).toBe(false);
     expect(
-      isKitAgentReportNote(
-        { system: true, author: { username: "kit-developer" }, body: "done" },
+      isAgentReportNote(
+        { system: true, author: { username: "bot-developer" }, body: "done" },
         "developer",
       ),
     ).toBe(false);

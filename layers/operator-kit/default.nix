@@ -49,7 +49,7 @@ let
   # `builtins.toFile` returns a store *path*, which is what
   # `tools.<name>.source` is typed as; a derivation here fails evaluation.
   rewriteTool = src:
-    builtins.toFile "kit-operator-tool-${baseNameOf src}"
+    builtins.toFile "bot-operator-tool-${baseNameOf src}"
       (builtins.replaceStrings
         [ "\"@slopkit/agency/" ]
         [ "\"../kit/" ]

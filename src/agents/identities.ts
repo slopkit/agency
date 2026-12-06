@@ -56,13 +56,14 @@ function identity(
   avatarFile: string,
   micah: MicahPin,
 ): AgentIdentity {
-  const username = `kit-${role}`;
-  const host = process.env.GITLAB_HOST || "gitlab.techtailors.net";
+  const username = `bot-${role}`;
   return {
     role,
     username,
     name: `${displayFirst} (${role})`,
-    email: `${username}@users.noreply.${host}`,
+    // The agents' own domain, matching the commits the memory wiki writes as
+    // `bot-<role>@slopkit.dev`; the forge host is not part of an identity.
+    email: `${username}@slopkit.dev`,
     avatarPath: join(avatarsDir, avatarFile),
     avatar: `https://agency.slopkit.dev/avatars/${avatarFile}`,
     tokenVar: `KIT_TOKEN_${role.toUpperCase()}`,
@@ -287,8 +288,17 @@ export function identityForRole(role: string): AgentIdentity | undefined {
   return AGENT_IDENTITIES.find((i) => i.role === role);
 }
 
-export function isKitAgentUsername(username: string | undefined): boolean {
-  return !!username && /^kit-[a-z0-9-]+$/i.test(username);
+/**
+ * The username an agent carried before the `bot-` rename. Only the identity
+ * bootstrap reads it, so an existing `kit-*` account is renamed in place
+ * instead of a second account being created beside it.
+ */
+export function legacyAgentUsername(role: IdentityRole): string {
+  return `kit-${role}`;
+}
+
+export function isAgentUsername(username: string | undefined): boolean {
+  return !!username && /^bot-[a-z0-9-]+$/i.test(username);
 }
 
 /**
@@ -302,25 +312,31 @@ export function isKitAgentUsername(username: string | undefined): boolean {
 const ACCESS_TOKEN_USERNAME = /^(?:group|project)_\d+_bot_?/i;
 
 /**
- * Every machine account name the forge uses: access tokens and our own `kit-*`
- * roles. Unanchored on purpose — a name that merely contains the shape still
- * reads as machinery to a note-author test.
+ * Every machine account name the forge uses: access tokens, our own `bot-*`
+ * roles, and the webhook acceptor's own `kit-relay` service account. Unanchored
+ * on purpose — a name that merely contains the shape still reads as machinery
+ * to a note-author test.
  */
 const MACHINE_USERNAME =
   /(?:^|_)bot(?:_|$)|_bot_|(?:group|project)_\d+_bot_?/i;
 
+/** The relay's own GitLab user, which is not an agent identity. */
+const RELAY_USERNAME = "kit-relay";
+
 /** Whether this name belongs to a machine account rather than a person. */
 export function isMachineUsername(username: string | undefined): boolean {
   return !!username &&
-    (MACHINE_USERNAME.test(username) || isKitAgentUsername(username));
+    (MACHINE_USERNAME.test(username) ||
+      username.toLowerCase() === RELAY_USERNAME ||
+      isAgentUsername(username));
 }
 
 /**
  * Only the access-token half of {@link isMachineUsername}: our own machine
- * bookkeeping, never a `kit-*` role.
+ * bookkeeping, never a `bot-*` role.
  *
  * The narrower rule is for the issue branch, which turns an event into a
- * pipeline. `isMachineUsername` matches every `kit-*` user too, so reusing it
+ * pipeline. `isMachineUsername` matches every `bot-*` user too, so reusing it
  * there would stop the guardian's and janitor's own issue findings from being
  * mirrored.
  */

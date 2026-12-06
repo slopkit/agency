@@ -67,7 +67,7 @@ describe("decideJanitorSweep", () => {
       openMrs: [mr({
         iid: 13,
         labels: [KIT.spec],
-        author: { username: "kit-janitor" },
+        author: { username: "bot-janitor" },
       })],
     })).toEqual({ run: false, reason: "open_plan !13" });
   });
@@ -78,7 +78,7 @@ describe("decideJanitorSweep", () => {
       openMrs: [mr({
         iid: 14,
         labels: [KIT.spec],
-        author: { username: "kit-steward" },
+        author: { username: "bot-steward" },
       })],
     })).toEqual({ run: true, reason: "lane_free" });
   });

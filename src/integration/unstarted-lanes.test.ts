@@ -22,7 +22,7 @@ function note(overrides: Partial<LaneNote> & { created_at?: string } = {}): Lane
     id: 1,
     created_at: "2026-11-15T07:22:00.000Z",
     system: false,
-    author: { username: "kit-developer" },
+    author: { username: "bot-developer" },
     body: "Deepened the plan and pushed.",
     ...overrides,
   };
@@ -127,7 +127,7 @@ describe("roleDidWorkSince", () => {
   it("ignores a report note from another role", () => {
     expect(
       roleDidWorkSince(
-        [note({ author: { username: "kit-planner" } })],
+        [note({ author: { username: "bot-planner" } })],
         "developer",
         CLOCK.at,
       ),
@@ -172,7 +172,7 @@ describe("roleDidWorkSince", () => {
       roleDidWorkSince(
         [
           note({
-            author: { username: "kit-tester" },
+            author: { username: "bot-tester" },
             body: dispatchFailureNote("tester", "Flue service ready timeout"),
           }),
         ],
@@ -208,7 +208,7 @@ describe("unstartedLanes", () => {
             note({
               id: 2,
               created_at: "2026-11-15T07:32:14.000Z",
-              author: { username: "kit-developer" },
+              author: { username: "bot-developer" },
               body: dispatchFailureNote(
                 "developer",
                 "trigger failed name=agency-102-229-developer status=503",
@@ -241,7 +241,7 @@ describe("unstartedLanes", () => {
           notes: [
             note({
               created_at: "2026-11-15T07:05:00.000Z",
-              author: { username: "kit-tester" },
+              author: { username: "bot-tester" },
               body: dispatchFailureNote("tester", "no visible reply within 120s"),
             }),
           ],
@@ -257,7 +257,7 @@ describe("unstartedLanes", () => {
     // The label names the reviewer here, so only a reviewer note answers it.
     expect(
       unstartedLanes(
-        [candidate({ notes: [note({ author: { username: "kit-reviewer" } })] })],
+        [candidate({ notes: [note({ author: { username: "bot-reviewer" } })] })],
         NOW,
         12,
       ).findings,
@@ -275,7 +275,7 @@ describe("unstartedLanes", () => {
         candidate({
           notes: [
             note({
-              author: { username: "kit-reviewer" },
+              author: { username: "bot-reviewer" },
               body: `👀 Reviewer picked this up.\n\n${START_NOTE_MARKER}`,
             }),
           ],

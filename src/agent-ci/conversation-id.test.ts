@@ -97,15 +97,15 @@ describe("janitorConversationId", () => {
 
 describe("operatorConversationId", () => {
   it("prefixes the human-chosen conversation id", () => {
-    expect(operatorConversationId("x")).toBe("kit-operator-x");
+    expect(operatorConversationId("x")).toBe("bot-operator-x");
     expect(operatorConversationId("design-review")).toBe(
-      "kit-operator-design-review",
+      "bot-operator-design-review",
     );
   });
 
   it("round-trips a multi-word id", () => {
     expect(operatorConversationId("ship_clickup-2026.10")).toBe(
-      "kit-operator-ship_clickup-2026.10",
+      "bot-operator-ship_clickup-2026.10",
     );
   });
 
@@ -116,7 +116,7 @@ describe("operatorConversationId", () => {
   });
 
   it("accepts the relay's MR-derived key", () => {
-    expect(operatorConversationId("7-99")).toBe("kit-operator-7-99");
+    expect(operatorConversationId("7-99")).toBe("bot-operator-7-99");
   });
 
   it("rejects empty, whitespace, and unsafe ids", () => {
@@ -127,18 +127,18 @@ describe("operatorConversationId", () => {
 
   it("round-trips the id through the Rig session name", () => {
     // The operator's Rig session is `agency-operator-<id>` and its conversation
-    // thread is `kit-operator-<id>`. A subscription row stores the conversation
+    // thread is `bot-operator-<id>`. A subscription row stores the conversation
     // id and the relay prompts by it, so the two spellings have to meet: this
     // is the join that a hand-rolled prefix strip would silently break.
     for (const id of ["c1", "ship_clickup-2026.10"]) {
       expect(conversationIdFromSession(`agency-operator-${id}`)).toBe(
-        `kit-operator-${id}`,
+        `bot-operator-${id}`,
       );
     }
   });
 
   it("refuses a session name that is not an operator session", () => {
-    for (const bad of ["agency-102-50-developer", "kit-developer", "c1", ""]) {
+    for (const bad of ["agency-102-50-developer", "bot-developer", "c1", ""]) {
       expect(() => conversationIdFromSession(bad)).toThrow(
         /conversationIdFromSession/,
       );

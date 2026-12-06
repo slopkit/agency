@@ -171,13 +171,13 @@ describe("fetchMrLabelEvents", () => {
       action: "add",
       label: { name: "status::ready-for-review" },
       created_at: "2026-01-01T10:00:00Z",
-      user: { username: "kit-developer" },
+      user: { username: "bot-developer" },
     },
     {
       action: "add",
       label: { name: "status::changes-requested" },
       created_at: "2026-01-02T10:00:00Z",
-      user: { username: "kit-reviewer" },
+      user: { username: "bot-reviewer" },
     },
     // Not a label change: no name, and no add/remove.
     { action: "approved", label: null, created_at: "2026-01-03T10:00:00Z" },
@@ -230,7 +230,7 @@ describe("fetchMrLabelEvents", () => {
               action: "add",
               label: { name: "status::ready" },
               created_at: `2026-01-01T10:00:${String(i).padStart(2, "0")}Z`,
-              user: { username: "kit-planner" },
+              user: { username: "bot-planner" },
             }))
             : [],
         ),
@@ -373,7 +373,7 @@ describe("listMrNotesSince", () => {
     body: "note",
     system: false,
     created_at: iso,
-    author: { username: "kit-developer" },
+    author: { username: "bot-developer" },
   });
 
   it("asks newest first and stops at the first note older than the clock", async () => {
@@ -769,7 +769,7 @@ describe("stall-issue surface", () => {
         new Response(
           JSON.stringify([
             { username: "wsosnowski", state: "active" },
-            { username: "kit-developer", state: "active" },
+            { username: "bot-developer", state: "active" },
             { username: "gone", state: "blocked" },
           ]),
           { status: 200 },
@@ -777,7 +777,7 @@ describe("stall-issue surface", () => {
       ));
     expect(
       await createGitLabClient(CONFIG).listProjectMemberUsernames(),
-    ).toEqual(["wsosnowski", "kit-developer"]);
+    ).toEqual(["wsosnowski", "bot-developer"]);
   });
 });
 

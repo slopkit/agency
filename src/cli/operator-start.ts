@@ -18,7 +18,7 @@ import {
 
 /**
  * A convenience for scripting a conversation start. The happy path is the Rig
- * runtime UI (start a conversation) or an `@kit-operator` mention — there is no
+ * runtime UI (start a conversation) or an `@bot-operator` mention — there is no
  * CI job, and nothing here is required for the operator lane to work.
  */
 

@@ -37,7 +37,7 @@ in prose.
 1. The MR description's planning and execution blocks (`glab mr view <iid>`,
    then the description). Written before the code and reviewed, so it is the
    highest-signal record of intent this workflow produces.
-2. Human MR comments (`glab api` notes, filter out `kit-*` authors and the
+2. Human MR comments (`glab api` notes, filter out `bot-*` authors and the
    relay's dispatch-failure sentences).
 3. Human turns in session transcripts. `session_transcripts` lists sessions and
    their paths; `session_transcript_window` reads one from a human turn, and

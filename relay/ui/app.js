@@ -550,7 +550,7 @@ function renderTask() {
 
     <form class="composer" data-task-reply data-project="${esc(task.projectId)}" data-iid="${esc(task.iid)}">
       <label class="sr-only" for="reply">Reply on !${esc(task.iid)}</label>
-      <textarea id="reply" name="body" placeholder="Reply on !${esc(task.iid)} — @kit-developer wakes the developer."></textarea>
+      <textarea id="reply" name="body" placeholder="Reply on !${esc(task.iid)} — @bot-developer wakes the developer."></textarea>
       <div class="composer-bar">
         <span class="hint">Markdown · posts as you</span>
         <span class="btns">

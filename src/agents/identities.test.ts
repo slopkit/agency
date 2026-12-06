@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_IDENTITIES,
   identityForRole,
-  isKitAgentUsername,
+  isAgentUsername,
+  isMachineUsername,
+  legacyAgentUsername,
   roleFromLabels,
 } from "./identities.ts";
 import { KIT, STATUS } from "../gitlab/labels.ts";
@@ -24,13 +26,16 @@ describe("AGENT_IDENTITIES", () => {
       "debugger",
     ]);
     expect(identityForRole("scaffolder")?.name).toBe("Richard (scaffolder)");
-    expect(identityForRole("scaffolder")?.username).toBe("kit-scaffolder");
+    expect(identityForRole("scaffolder")?.username).toBe("bot-scaffolder");
     expect(identityForRole("scaffolder")?.tokenVar).toBe("KIT_TOKEN_SCAFFOLDER");
+    expect(identityForRole("scaffolder")?.email).toBe(
+      "bot-scaffolder@slopkit.dev",
+    );
     expect(identityForRole("scaffolder")?.avatar).toBe(
       "https://agency.slopkit.dev/avatars/richard.png",
     );
     expect(identityForRole("documenter")?.name).toBe("Barbara (documenter)");
-    expect(identityForRole("documenter")?.username).toBe("kit-documenter");
+    expect(identityForRole("documenter")?.username).toBe("bot-documenter");
     expect(identityForRole("documenter")?.tokenVar).toBe(
       "KIT_TOKEN_DOCUMENTER",
     );
@@ -38,7 +43,7 @@ describe("AGENT_IDENTITIES", () => {
       "https://agency.slopkit.dev/avatars/barbara.png",
     );
     expect(identityForRole("operator")?.name).toBe("Mycroft (operator)");
-    expect(identityForRole("operator")?.username).toBe("kit-operator");
+    expect(identityForRole("operator")?.username).toBe("bot-operator");
     expect(identityForRole("operator")?.tokenVar).toBe("KIT_TOKEN_OPERATOR");
     expect(identityForRole("operator")?.avatar).toBe(
       "https://agency.slopkit.dev/avatars/mycroft.png",
@@ -46,7 +51,7 @@ describe("AGENT_IDENTITIES", () => {
     expect(identityForRole("operator")?.avatarPath.endsWith("/mycroft.png"))
       .toBe(true);
     expect(identityForRole("janitor")?.name).toBe("Winston (janitor)");
-    expect(identityForRole("janitor")?.username).toBe("kit-janitor");
+    expect(identityForRole("janitor")?.username).toBe("bot-janitor");
     expect(identityForRole("janitor")?.tokenVar).toBe("KIT_TOKEN_JANITOR");
     expect(identityForRole("janitor")?.avatar).toBe(
       "https://agency.slopkit.dev/avatars/winston.png",
@@ -54,13 +59,33 @@ describe("AGENT_IDENTITIES", () => {
     expect(identityForRole("janitor")?.avatarPath.endsWith("/winston.png"))
       .toBe(true);
   });
+
+  it("gives every agent an address on the agents' own domain", () => {
+    for (const identity of AGENT_IDENTITIES) {
+      expect(identity.email).toBe(`${identity.username}@slopkit.dev`);
+    }
+  });
 });
 
-describe("isKitAgentUsername", () => {
-  it("matches kit-* identities", () => {
-    expect(isKitAgentUsername("kit-scaffolder")).toBe(true);
-    expect(isKitAgentUsername("group_158_bot_x")).toBe(false);
-    expect(isKitAgentUsername("wsosnowski")).toBe(false);
+describe("isAgentUsername", () => {
+  it("matches bot-* identities", () => {
+    expect(isAgentUsername("bot-scaffolder")).toBe(true);
+    expect(isAgentUsername("group_158_bot_x")).toBe(false);
+    expect(isAgentUsername("wsosnowski")).toBe(false);
+  });
+});
+
+describe("isMachineUsername", () => {
+  it("counts the relay's own service account as machinery", () => {
+    expect(isMachineUsername("kit-relay")).toBe(true);
+    expect(isMachineUsername("bot-developer")).toBe(true);
+    expect(isMachineUsername("wsosnowski")).toBe(false);
+  });
+});
+
+describe("legacyAgentUsername", () => {
+  it("names the account the bootstrap renames in place", () => {
+    expect(legacyAgentUsername("scaffolder")).toBe("kit-scaffolder");
   });
 });
 

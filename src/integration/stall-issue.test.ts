@@ -28,7 +28,7 @@ function stall(iid: number, overrides: Partial<StalledMerge> = {}): StalledMerge
 const OPTS = {
   projectPath: "slopkit/agency",
   now: "2026-10-24T05:00:00.000Z",
-  mentions: ["wsosnowski", "someone-else", "kit-developer"],
+  mentions: ["wsosnowski", "someone-else", "bot-developer"],
   labels: ["kit::stalled-merges"],
   // Required, not defaulted: a case that forgets to say how much it read would
   // otherwise silently exercise the closing path with no evidence behind it.
@@ -206,7 +206,7 @@ describe("syncStallIssue", () => {
     expect(calls.created[0]?.labels).toEqual(["kit::stalled-merges"]);
     expect(calls.created[0]?.description).toContain("@wsosnowski @someone-else");
     // The agent identity in the fixture must not survive into the line.
-    expect(calls.created[0]?.description).not.toContain("@kit-developer");
+    expect(calls.created[0]?.description).not.toContain("@bot-developer");
     expect(calls.created[0]?.description).toContain("!59");
     // The next run's guard reads its size from here.
     expect(calls.created[0]?.description).toContain(
@@ -528,10 +528,10 @@ describe("isMentionable", () => {
   });
 
   it("drops agent identities: nothing wakes on an issue mention", () => {
-    // relay/server.ts maps issue events to sync only, so a @kit-* here starts
+    // relay/server.ts maps issue events to sync only, so a @bot-* here starts
     // no session — it just pushes the human's name off the line.
-    expect(isMentionable("kit-developer")).toBe(false);
-    expect(isMentionable("kit-steward")).toBe(false);
+    expect(isMentionable("bot-developer")).toBe(false);
+    expect(isMentionable("bot-steward")).toBe(false);
   });
 
   it("drops kit-relay, which is a bot and not an agent identity", () => {
@@ -549,7 +549,7 @@ describe("isMentionable", () => {
       api,
       {
         ...OPTS,
-        mentions: ["group_365_bot_abc", "project_1_bot_def", "kit-developer", "kit-relay"],
+        mentions: ["group_365_bot_abc", "project_1_bot_def", "bot-developer", "kit-relay"],
       },
       [stall(59)],
     );

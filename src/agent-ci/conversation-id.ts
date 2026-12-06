@@ -72,7 +72,7 @@ export function indexerConversationId(projectId: string, date: string): string {
  * One operator thread per human conversation. The human picks the id when
  * starting a conversation, so the same id always maps to the same session and a
  * second prompt reuses it. It becomes both a Rig session-name segment and a
- * `kit-operator-` suffix, so it must be non-empty and free of `/`, `:`, spaces,
+ * `bot-operator-` suffix, so it must be non-empty and free of `/`, `:`, spaces,
  * and other unsafe characters.
  *
  * `assertConversationId` is exported separately because the runtime session
@@ -80,7 +80,7 @@ export function indexerConversationId(projectId: string, date: string): string {
  * validate the same way before it names a session.
  */
 export function operatorConversationId(conversationId: string): string {
-  return `kit-operator-${assertConversationId(conversationId)}`;
+  return `bot-operator-${assertConversationId(conversationId)}`;
 }
 
 /** Shared guard for `operatorConversationId` and the MR-derived mention key. */
@@ -101,7 +101,7 @@ export const OPERATOR_SESSION_PREFIX = "agency-operator-";
  * The inverse of the session-name half of `operatorConversationId`: the `<id>`
  * in the Rig session `agency-operator-<id>`.
  *
- * A subscription row stores the conversation id (`kit-operator-<id>`) and the
+ * A subscription row stores the conversation id (`bot-operator-<id>`) and the
  * relay prompts by it, while the tool only has the session name in its env, so
  * this is the join between the two. It lives here, beside the forward mapping,
  * so the two spellings cannot drift. It validates through the same

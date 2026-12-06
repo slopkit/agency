@@ -422,7 +422,7 @@ const NOTED_229 = [
     id: 2,
     system: false,
     created_at: "",
-    author: { username: "kit-developer" },
+    author: { username: "bot-developer" },
     body: "Dispatch to developer failed: trigger failed status=503",
   },
 ];
@@ -439,13 +439,13 @@ describe("report-stalled-merges — the lane that never started", () => {
             action: "add",
             label: { name: "status::ready" },
             created_at: hoursAgo(40),
-            user: { username: "kit-planner" },
+            user: { username: "bot-planner" },
           },
           {
             action: "add",
             label: { name: "status::ready-for-review" },
             created_at: at,
-            user: { username: "kit-developer" },
+            user: { username: "bot-developer" },
           },
         ],
       },
@@ -496,7 +496,7 @@ describe("report-stalled-merges — the lane that never started", () => {
           id: 3,
           system: false,
           created_at: hoursAgo(17),
-          author: { username: "kit-reviewer" },
+          author: { username: "bot-reviewer" },
           body: "Reviewed the diff.",
         },
       ]]),
@@ -605,7 +605,7 @@ describe("report-stalled-merges — the lane that never started", () => {
             action: "add",
             label: { name: "status::approved" },
             created_at: hoursAgo(18),
-            user: { username: "kit-tester" },
+            user: { username: "bot-tester" },
           },
         ],
       },
@@ -631,21 +631,21 @@ describe("report-stalled-merges — the lane that never started", () => {
         id: from + i,
         system: false,
         created_at: hoursAgo(17),
-        author: { username: "kit-developer" },
+        author: { username: "bot-developer" },
         body: "still working",
       }));
     const report = {
       id: 9,
       system: false,
       created_at: hoursAgo(17),
-      author: { username: "kit-reviewer" },
+      author: { username: "bot-reviewer" },
       body: "Reviewed the diff.",
     };
     const crossed = {
       id: 500,
       system: false,
       created_at: hoursAgo(40),
-      author: { username: "kit-developer" },
+      author: { username: "bot-developer" },
       body: "old",
     };
     const stub = laneFetch(
@@ -676,7 +676,7 @@ describe("report-stalled-merges — the lane that never started", () => {
         id: from + i,
         system: false,
         created_at: hoursAgo(17),
-        author: { username: "kit-developer" },
+        author: { username: "bot-developer" },
         body: "still working",
       }));
     const stub = laneFetch(candidate229([page(1), page(101), page(201)]));
@@ -711,7 +711,7 @@ describe("report-stalled-merges — the nightly re-drive", () => {
             action: "add",
             label: { name: "status::ready" },
             created_at: clockAt,
-            user: { username: "kit-planner" },
+            user: { username: "bot-planner" },
           },
         ],
       },
@@ -989,7 +989,7 @@ describe("report-stalled-merges — the nightly re-drive", () => {
             action: "add",
             label: { name: "status::ready" },
             created_at: at,
-            user: { username: "kit-planner" },
+            user: { username: "bot-planner" },
           }],
         ]),
       ),
@@ -1105,7 +1105,7 @@ describe("report-stalled-merges — the nightly re-drive", () => {
       action: "add",
       label: { name: "status::approved" },
       created_at: clockAt,
-      user: { username: "kit-tester" },
+      user: { username: "bot-tester" },
     };
   }
 
@@ -1256,7 +1256,7 @@ describe("report-stalled-merges — the nightly re-drive", () => {
               action: "add",
               label: { name: "status::ready" },
               created_at: young,
-              user: { username: "kit-planner" },
+              user: { username: "bot-planner" },
             }],
           ]),
         ),

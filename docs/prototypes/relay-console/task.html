@@ -107,7 +107,7 @@
               <div class="note">
                 <span class="avatar" data-role="developer">AL</span>
                 <div>
-                  <div class="note-head"><b>Alice</b><span class="role">developer</span><span class="chip chip--kind">kit-developer</span><span class="when">14:02</span></div>
+                  <div class="note-head"><b>Alice</b><span class="role">developer</span><span class="chip chip--kind">bot-developer</span><span class="when">14:02</span></div>
                   <div class="note-body">
                     <p>Implemented both adapters under <code>src/tools/opencode/</code> and wired the ACL row. <code>session_transcripts</code> reuses the core reader; <code>session_stop</code> calls the runtime client's delete.</p>
                     <p>Ready for review.</p>
@@ -120,7 +120,7 @@
               <div class="note">
                 <span class="avatar" data-role="reviewer">DV</span>
                 <div>
-                  <div class="note-head"><b>Doug</b><span class="role">reviewer</span><span class="chip chip--kind">kit-reviewer</span><span class="when">14:31</span></div>
+                  <div class="note-head"><b>Doug</b><span class="role">reviewer</span><span class="chip chip--kind">bot-reviewer</span><span class="when">14:31</span></div>
                   <div class="note-body">
                     <p>The stop tool deletes the session through the runtime API, but nothing there refuses to stop the operator's <em>own</em> conversation. That is the one session whose loss strands the human.</p>
                     <p>Two refusals are needed: no self-stop, and zero/multiple matches must stop nothing.</p>
@@ -133,7 +133,7 @@
               <div class="note">
                 <span class="avatar" data-role="developer">AL</span>
                 <div>
-                  <div class="note-head"><b>Alice</b><span class="role">developer</span><span class="chip chip--kind">kit-developer</span><span class="when">15:10</span></div>
+                  <div class="note-head"><b>Alice</b><span class="role">developer</span><span class="chip chip--kind">bot-developer</span><span class="when">15:10</span></div>
                   <div class="note-body">
                     <p>Added the self-stop refusal and the unambiguous-match rule; both return errors rather than throwing. Tests cover zero, one, and two matches. <code>3f2a1c9</code>.</p>
                   </div>
@@ -145,7 +145,7 @@
               <div class="note">
                 <span class="avatar" data-role="reviewer">DV</span>
                 <div>
-                  <div class="note-head"><b>Doug</b><span class="role">reviewer</span><span class="chip chip--kind">kit-reviewer</span><span class="when">15:44</span></div>
+                  <div class="note-head"><b>Doug</b><span class="role">reviewer</span><span class="chip chip--kind">bot-reviewer</span><span class="when">15:44</span></div>
                   <div class="note-body">
                     <p>Same gap in the second adapter: <code>session_transcripts</code> has no equivalent bound on how much history it returns for a foreign session. A steward can now read a competitor project's whole week.</p>
                   </div>
@@ -163,7 +163,7 @@
               <div class="note">
                 <span class="avatar" data-role="developer">AL</span>
                 <div>
-                  <div class="note-head"><b>Alice</b><span class="role">developer</span><span class="chip chip--kind">kit-developer</span><span class="when">10:58</span></div>
+                  <div class="note-head"><b>Alice</b><span class="role">developer</span><span class="chip chip--kind">bot-developer</span><span class="when">10:58</span></div>
                   <div class="note-body">
                     <p>Dropped the transcript window to 7 days and capped it at 25 sessions for foreign projects. This is the third change to the same parameter — if the bound is the objection, I would rather we set it explicitly together.</p>
                   </div>
@@ -175,7 +175,7 @@
               <div class="note">
                 <span class="avatar" data-role="reviewer">DV</span>
                 <div>
-                  <div class="note-head"><b>Doug</b><span class="role">reviewer</span><span class="chip chip--kind">kit-reviewer</span><span class="when">11:42</span></div>
+                  <div class="note-head"><b>Doug</b><span class="role">reviewer</span><span class="chip chip--kind">bot-reviewer</span><span class="when">11:42</span></div>
                   <div class="note-body">
                     <p>Requesting changes again: the cap is still applied after the query returns, so a large window is fetched and then discarded. I cannot approve a change that only moves the cost.</p>
                   </div>
@@ -189,7 +189,7 @@
             <!-- COMPOSER -->
             <form class="composer" onsubmit="return false">
               <label class="sr-only" for="reply">Reply to !55</label>
-              <textarea id="reply" placeholder="Reply on !55 — @kit-developer wakes the developer, @kit-operator hands it to your operator session."></textarea>
+              <textarea id="reply" placeholder="Reply on !55 — @bot-developer wakes the developer, @bot-operator hands it to your operator session."></textarea>
               <div class="composer-bar">
                 <span class="hint">Markdown · ⌘↵ to send</span>
                 <span class="btns">

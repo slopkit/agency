@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Create/update kit-* GitLab users, avatars, group membership, and PAT CI vars.
+ * Create/update bot-* GitLab users, avatars, group membership, and PAT CI vars.
  *
  * Env: GITLAB_TOKEN (admin), CI_API_V4_URL, GITLAB_HOST, KIT_IDENTITIES_GROUP
  *      (default slopkit)
@@ -13,6 +13,7 @@ import { readFile } from "node:fs/promises";
 import {
   AGENT_IDENTITIES,
   type AgentIdentity,
+  legacyAgentUsername,
   micahAvatarUrl,
 } from "../src/agents/identities.ts";
 import { gitlabApiUrl } from "../src/gitlab/env.ts";
@@ -145,19 +146,26 @@ function randomPassword(): string {
   return Buffer.from(bytes).toString("base64url");
 }
 
-async function ensureUser(
+export async function ensureUser(
   id: AgentIdentity,
 ): Promise<{ id: number; created: boolean }> {
-  const existing = await findUserByUsername(id.username);
+  const existing = await findUserByUsername(id.username) ??
+    await findUserByUsername(legacyAgentUsername(id.role));
   if (existing) {
+    const renaming = existing.username !== id.username;
     if (!dryRun) {
       await api("PUT", `/users/${existing.id}`, {
+        ...(renaming ? { username: id.username } : {}),
         name: id.name,
         email: id.email,
         skip_reconfirmation: true,
       });
     }
-    console.log(`user ${id.username}: exists #${existing.id} → name=${id.name}`);
+    console.log(
+      renaming
+        ? `user ${id.username}: renamed #${existing.id} from ${existing.username} → name=${id.name}`
+        : `user ${id.username}: exists #${existing.id} → name=${id.name}`,
+    );
     return { id: existing.id, created: false };
   }
   if (dryRun) {
@@ -376,7 +384,7 @@ export async function setGroupVar(key: string, value: string): Promise<void> {
  *
  * A *newly created* identity is the exception: a user this run just minted has
  * no token by definition, so setting one is not a rotation and needs no
- * `--rotate`. Without that, rolling out a role (`kit-janitor`) would refuse at
+ * `--rotate`. Without that, rolling out a role (`bot-janitor`) would refuse at
  * the last step and never publish its `KIT_TOKEN_*`.
  */
 export async function ensurePat(

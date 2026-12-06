@@ -368,7 +368,7 @@
                 test ! -e "$documenter/skills/$skill/SKILL.md"
               done
               grep -q 'write-tech-core' "$documenter/skills/write-tech-core/SKILL.md"
-              grep -q 'Documented-by: kit-documenter' "$documenter/AGENTS.md"
+              grep -q 'Documented-by: bot-documenter' "$documenter/AGENTS.md"
               grep -q 'kit:layer:persona-documenter' "$documenter/AGENTS.md"
               touch "$out"
             '';

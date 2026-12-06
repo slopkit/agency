@@ -247,7 +247,7 @@ Works inside the merge request, after the tester and before the final review.
   no precedence chains, no call graphs, no counts. Architecture is the one page
   allowed to describe structure, and it must stay true. The docs may not exceed
   `max(5, added + removed lines)` of the code change, and above 200 lines the
-  run asks a human. Commits carry `Documented-by: kit-documenter`; the note is
+  run asks a human. Commits carry `Documented-by: bot-documenter`; the note is
   at most 400 characters. Never merges the feature MR; never edits agent
   instruction files, `.slopkit/`, or a spec under `docs/superpowers/`.
 - **Tools:** announce, comment, set status, open draft (the sweep's `kit::docs`
@@ -363,8 +363,8 @@ Conversation-scoped orchestrator across projects.
 - **Prompt emphasis:** name the project and object before acting; may set any
   status, but say so in a note; idle is normal; a subscription is a knock, not
   a task; your own writes do not come back to you, but one of them has an
-  effect: a comment that names `@kit-<role>` starts that role on its MR, which
-  is how you restart a stopped agent (a mention of `@kit-operator` in your own
+  effect: a comment that names `@bot-<role>` starts that role on its MR, which
+  is how you restart a stopped agent (a mention of `@bot-operator` in your own
   comment starts nothing); read a stuck agent's transcript before stopping it.
 - **Tools:** MR tools (including ask human), plans, session transcripts,
   subscriptions, session stop, web search, memory.
@@ -451,7 +451,7 @@ These are the texts the relay hands a role as the turn that woke it.
 | Trigger | Prompt essence | Role |
 | --- | --- | --- |
 | Human note | The note body, plus the subscription line when relevant; a re-run says a human changed labels or commented | Label/mention/previous-note role |
-| Operator note naming `@kit-<role>` | The note body and MR context; a re-run says the operator asked by mentioning the role | Each role the note names, never the operator |
+| Operator note naming `@bot-<role>` | The note body and MR context; a re-run says the operator asked by mentioning the role | Each role the note names, never the operator |
 | MR opened by a human with a `kit::*` kind | "MR !N opened by X with kit::task and status::draft"; the relay adds `draft` when no status exists | Role for that kind |
 | `kit::*` or `status::*` label change | "MR !N kit/status labels updated" | Role resolved from labels |
 | `kit::spec` merge | 9-step split: size, epics only (or one tiny task), write plans, open drafts, comment | Scaffolder (`split`) |

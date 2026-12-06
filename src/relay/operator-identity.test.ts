@@ -15,11 +15,11 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe("createOperatorIdentity", () => {
   it("matches only the user id behind the operator token", async () => {
-    const read = vi.fn(async () => jsonResponse({ id: 7, username: "kit-operator" }));
+    const read = vi.fn(async () => jsonResponse({ id: 7, username: "bot-operator" }));
     const { isOperator } = createOperatorIdentity({ env: ENV, fetch: read, log: () => {} });
 
-    expect(await isOperator({ id: 7, username: "kit-operator" })).toBe(true);
-    expect(await isOperator({ id: 8, username: "kit-operator" })).toBe(false);
+    expect(await isOperator({ id: 7, username: "bot-operator" })).toBe(true);
+    expect(await isOperator({ id: 8, username: "bot-operator" })).toBe(false);
   });
 
   it("reads /user once for two notes and sends the operator token", async () => {
@@ -98,13 +98,13 @@ describe("createOperatorIdentity", () => {
     const read = vi.fn(async () => jsonResponse({ id: 7 }));
     const { isOperator } = createOperatorIdentity({ env: ENV, fetch: read, log: () => {} });
 
-    expect(await isOperator({ username: "kit-operator" })).toBe(false);
+    expect(await isOperator({ username: "bot-operator" })).toBe(false);
     expect(await isOperator(undefined)).toBe(false);
     expect(read).not.toHaveBeenCalled();
   });
 
   it("treats a user body without an id as unknown", async () => {
-    const read = vi.fn(async () => jsonResponse({ username: "kit-operator" }));
+    const read = vi.fn(async () => jsonResponse({ username: "bot-operator" }));
     const { isOperator } = createOperatorIdentity({ env: ENV, fetch: read, log: () => {} });
 
     expect(await isOperator({ id: 7 })).toBe(false);

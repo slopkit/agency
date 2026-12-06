@@ -1405,7 +1405,7 @@ describe("mr_open_draft janitor plan lane", () => {
       mrs: [{
         iid: 13,
         labels: [KIT.spec],
-        author: { username: "kit-janitor" },
+        author: { username: "bot-janitor" },
       }],
       pages: 1,
     } as never);
@@ -1440,7 +1440,7 @@ describe("mr_open_draft janitor plan lane", () => {
       mrs: [{
         iid: 14,
         labels: [KIT.spec],
-        author: { username: "kit-steward" },
+        author: { username: "bot-steward" },
       }],
       pages: 1,
     } as never);

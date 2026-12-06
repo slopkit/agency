@@ -6,7 +6,7 @@
  *
  *   npm run eval:indexer -- prepare
  *     Builds the map, derives the question set from the source, and writes
- *     `.kit-indexer-eval/` with the questions, the map, and one prompt per arm.
+ *     `.bot-indexer-eval/` with the questions, the map, and one prompt per arm.
  *
  *   npm run eval:indexer -- score
  *     Reads the two answer files, scores them with exact path matching, prints
@@ -31,7 +31,7 @@ import { compareArms, formatReport, scoreArm } from "../src/eval/score.ts";
 import { utcDay } from "../src/util/day.ts";
 
 const ROOT = process.env.CI_PROJECT_DIR || process.cwd();
-const OUT = join(ROOT, ".kit-indexer-eval");
+const OUT = join(ROOT, ".bot-indexer-eval");
 const QUESTION_COUNT = Number(process.env.KIT_EVAL_QUESTIONS || "15");
 
 type Manifest = {
@@ -109,7 +109,7 @@ async function prepare(): Promise<number> {
     [
       "# Eval arm A — with the code map",
       "",
-      "You are in a checkout of this repository. A code map is at `.kit-indexer-eval/map/code-map/index.md`",
+      "You are in a checkout of this repository. A code map is at `.bot-indexer-eval/map/code-map/index.md`",
       "with one page per module beside it. You may read it. You may also use `grep`, `glob`, and read files.",
       "",
       "## Questions",

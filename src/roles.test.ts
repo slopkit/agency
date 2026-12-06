@@ -11,9 +11,9 @@ describe("roles", () => {
     expect(isAgentRole("steward")).toBe(false);
   });
 
-  it("has a kit-steward identity", () => {
+  it("has a bot-steward identity", () => {
     const id = AGENT_IDENTITIES.find((i) => i.role === "steward");
-    expect(id?.username).toBe("kit-steward");
+    expect(id?.username).toBe("bot-steward");
     expect(id?.tokenVar).toBe("KIT_TOKEN_STEWARD");
     expect(id?.avatarPath.endsWith("/alfred.png")).toBe(true);
   });
@@ -22,7 +22,7 @@ describe("roles", () => {
     expect(ALL_AGENT_ROLES).toContain("guardian");
     expect(isAgentRole("guardian")).toBe(true);
     expect(AGENT_IDENTITIES.find((i) => i.role === "guardian")?.username).toBe(
-      "kit-guardian",
+      "bot-guardian",
     );
   });
 
@@ -33,9 +33,9 @@ describe("roles", () => {
     expect(isAgentRole("operator")).toBe(false);
   });
 
-  it("has a kit-operator identity named Mycroft", () => {
+  it("has a bot-operator identity named Mycroft", () => {
     const id = AGENT_IDENTITIES.find((i) => i.role === "operator");
-    expect(id?.username).toBe("kit-operator");
+    expect(id?.username).toBe("bot-operator");
     expect(id?.name).toBe("Mycroft (operator)");
     expect(id?.tokenVar).toBe("KIT_TOKEN_OPERATOR");
     expect(id?.avatarPath.endsWith("/mycroft.png")).toBe(true);

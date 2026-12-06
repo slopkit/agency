@@ -71,7 +71,7 @@ describe("dispatchOperatorStart", () => {
     });
     expect(creates[0]?.env).toEqual({ GITLAB_TOKEN: "operator-pat" });
     expect(creates[0]?.work?.context).toEqual({
-      conversationId: "kit-operator-design-review",
+      conversationId: "bot-operator-design-review",
       role: "operator",
       mode: "start",
     });

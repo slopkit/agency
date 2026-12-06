@@ -18,7 +18,7 @@
 import { roleFromLabels } from "../agents/identities.ts";
 import { type AgentRole, HUMAN, STATUS } from "../gitlab/labels.ts";
 import { isDispatchFailureNote } from "../relay/wake-delivery.ts";
-import { isKitAgentReportNote, type NoteLike } from "./workflow-wait.ts";
+import { isAgentReportNote, type NoteLike } from "./workflow-wait.ts";
 
 /** One `add` (or `remove`) from an MR's label history. */
 export type LaneLabelEvent = {
@@ -178,7 +178,7 @@ export function roleDidWorkSince(
   return notes.some((note) =>
     atOrAfter(note.created_at, clock) &&
     !isDispatchFailureNote(note.body) &&
-    isKitAgentReportNote(note, role)
+    isAgentReportNote(note, role)
   );
 }
 

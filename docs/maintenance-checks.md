@@ -53,10 +53,10 @@ reading yesterday's; it is `allow_failure: false`. `kit:indexer-map` (`KIT_INDEX
 does not stop at an unchanged default branch) and `kit:indexer-survey` are the manual halves on the
 default branch, both optional. The indexer has no MR lane and writes no `status::*` label: its output
 is the page in the memory wiki. `kit:ensure-identities` in the agency repository mints the
-`kit-indexer` user and the group-wide `KIT_TOKEN_INDEXER` variable that the two jobs writing the
+`bot-indexer` user and the group-wide `KIT_TOKEN_INDEXER` variable that the two jobs writing the
 wiki export in `script:` (`kit:indexer-review` and `kit:indexer-map`). `kit:indexer-survey`
 dispatches without an export and works because the PAT is forwarded on session create, so a survey
-missing the line is not misconfigured. When the `kit-indexer` identity exists but the variable does
+missing the line is not misconfigured. When the `bot-indexer` identity exists but the variable does
 not, that script refuses to mint a PAT unless it is given `--rotate`, which is where a project that
 has already run the identity step stands. Per project, one manual `kit:ensure-indexer-schedule` run
 on the default branch creates the cron row. Until the token exists, the daily job fails with that
@@ -140,7 +140,7 @@ questions about work MRs (`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `k
    own flag so neither horizon decides the other's answers.
 
 The role is the one the relay's own label rule picks, not whoever commented, and "ran" means a note
-from that role's `kit-*` identity after the status label's newest `add` — not a system note, not the
+from that role's `bot-*` identity after the status label's newest `add` — not a system note, not the
 start note a run posts before its first read, and not the relay's `Dispatch to <role> failed: …`
 sentence, which can be authored as the very role it reports. `kit::spec` at `status::ready` names no
 role, and `human::question` or `status::blocked` say a person is holding it: neither is a finding.
@@ -253,7 +253,7 @@ until the next time stalls rewrite the description. The record is still wrong in
 the alarm, not a backstop, and it reads forward from the last scan it actually wrote.
 
 The mention goes out once, at creation, and only to people who can act on it: group and project
-access-token bots, `kit-*` agent identities, and `kit-relay` are filtered out. Agent issues are
+access-token bots, `bot-*` agent identities, and `kit-relay` are filtered out. Agent issues are
 reached by MR labels and comments, not by issue mentions, because the relay maps issue events to sync
 only.
 
@@ -312,7 +312,7 @@ The script never touches a merge request: no merge, no MR comment, no relabel, n
 reads merged MRs, it does not write them). Its writes are the issue it owns, the
 `kit::stalled-merges` label it creates on first use, and — when the relay is configured — one
 re-drive request per finding from either question, which the relay turns into a wake. It runs as the
-group token, not as a `kit-*` identity, and `--no-issue` stops before the re-drive as well.
+group token, not as a `bot-*` identity, and `--no-issue` stops before the re-drive as well.
 
 ## The default branch's head
 
@@ -556,11 +556,11 @@ environment page's stop action; without it a wedged preview has no way out that 
 
 ## The integration test's "did the agent work" probe
 
-`tests/workflow.integration.ts` waits for a `kit-*` role to act on an MR. A Rig session existing is
+`tests/workflow.integration.ts` waits for a `bot-*` role to act on an MR. A Rig session existing is
 not acting — the session is created before the first turn — so the wait only stops when one of these
 is true:
 
-- a non-system MR note authored by that role's `kit-*` identity;
+- a non-system MR note authored by that role's `bot-*` identity;
 - a commit authored or committed by it;
 - the session exists and its durable Flue stream holds at least one assistant turn.
 

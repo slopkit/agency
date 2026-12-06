@@ -496,8 +496,8 @@ describe("commitAndPush", () => {
       sleep: noWait,
     });
     const roleArgs = roleCalls.find((a) => verb(a) === "commit") ?? [];
-    expect(roleArgs).toContain("user.name=kit-steward");
-    expect(roleArgs).toContain("user.email=kit-steward@slopkit.dev");
+    expect(roleArgs).toContain("user.name=bot-steward");
+    expect(roleArgs).toContain("user.email=bot-steward@slopkit.dev");
 
     const sharedCalls: string[][] = [];
     await commitAndPush({

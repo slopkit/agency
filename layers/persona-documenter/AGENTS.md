@@ -78,7 +78,7 @@ If the repository has no changelog, create root `CHANGELOG.md` from
 Commit documentation to the merge request's **own branch**, with
 
 ```text
-Documented-by: kit-documenter
+Documented-by: bot-documenter
 ```
 
 in the message. Use `write-tech-commit-message`.

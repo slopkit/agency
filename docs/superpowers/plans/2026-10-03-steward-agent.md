@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add a `kit-steward` agent that runs daily, reviews all agency agents' setup and recent work, researches current agentic practice, and proposes improvements as one draft `kit::spec` MR.
+**Goal:** Add a `bot-steward` agent that runs daily, reviews all agency agents' setup and recent work, researches current agentic practice, and proposes improvements as one draft `kit::spec` MR.
 
-**Architecture:** The steward is a new dispatchable-but-non-MR role (identity + agent module + tools). A new `layers/brave-search` layer supplies the search secret/network/skill; the steward composes the existing `kit.layers.gitlab` for `glab`. `session_transcripts` reads Flue history from Postgres. A schedule-only CI job dispatches a date-keyed Rig session; `@kit-steward` mentions reuse that day's session through the relay. Prerequisite: rig must inject resolved layer secrets into the Flue agent env.
+**Architecture:** The steward is a new dispatchable-but-non-MR role (identity + agent module + tools). A new `layers/brave-search` layer supplies the search secret/network/skill; the steward composes the existing `kit.layers.gitlab` for `glab`. `session_transcripts` reads Flue history from Postgres. A schedule-only CI job dispatches a date-keyed Rig session; `@bot-steward` mentions reuse that day's session through the relay. Prerequisite: rig must inject resolved layer secrets into the Flue agent env.
 
 **Tech Stack:** TypeScript (Node 26, `--experimental-strip-types`), Flue runtime, valibot, `pg`, GitLab REST/glab, Nix flakes (Rig layers), Vitest.
 
@@ -172,9 +172,9 @@ describe("roles", () => {
     expect(isAgentRole("steward")).toBe(false);
   });
 
-  it("has a kit-steward identity", () => {
+  it("has a bot-steward identity", () => {
     const id = AGENT_IDENTITIES.find((i) => i.role === "steward");
-    expect(id?.username).toBe("kit-steward");
+    expect(id?.username).toBe("bot-steward");
     expect(id?.tokenVar).toBe("KIT_TOKEN_STEWARD");
     expect(id?.avatarPath.endsWith("/alfred.png")).toBe(true);
   });
@@ -268,7 +268,7 @@ git add src/roles.ts src/roles.test.ts src/agents/identities.ts agents/avatars.n
 git commit -m "feat(agents): add steward identity and role types"
 ```
 
-### Task 3: Make `@kit-steward` dispatchable
+### Task 3: Make `@bot-steward` dispatchable
 
 **Files:**
 - Modify: `src/dispatch/previous-agent.ts`
@@ -278,20 +278,20 @@ git commit -m "feat(agents): add steward identity and role types"
 
 **Interfaces:**
 - Consumes: `KitRole`, `isKitRole` (Task 2).
-- Produces: `roleFromKitUsername(username): KitRole | null`; `parseKitMentions(body): KitRole[]`; `resolveDispatchRoles(opts): KitRole[]`.
+- Produces: `roleFromAgentUsername(username): KitRole | null`; `parseAgentMentions(body): KitRole[]`; `resolveDispatchRoles(opts): KitRole[]`.
 
 - [ ] **Step 1: Write the failing test** in `src/dispatch/mentions.test.ts`
 
 ```ts
 import { describe, expect, it } from "vitest";
-import { parseKitMentions } from "./mentions.ts";
+import { parseAgentMentions } from "./mentions.ts";
 
-describe("parseKitMentions", () => {
-  it("recognizes @kit-steward", () => {
-    expect(parseKitMentions("hey @kit-steward please look")).toEqual(["steward"]);
+describe("parseAgentMentions", () => {
+  it("recognizes @bot-steward", () => {
+    expect(parseAgentMentions("hey @bot-steward please look")).toEqual(["steward"]);
   });
   it("still ignores unknown kit users", () => {
-    expect(parseKitMentions("cc @kit-nobody")).toEqual([]);
+    expect(parseAgentMentions("cc @bot-nobody")).toEqual([]);
   });
 });
 ```
@@ -299,7 +299,7 @@ describe("parseKitMentions", () => {
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `npm test -- src/dispatch/mentions.test.ts`
-Expected: FAIL — `@kit-steward` returns `[]`.
+Expected: FAIL — `@bot-steward` returns `[]`.
 
 - [ ] **Step 3: Update `src/dispatch/previous-agent.ts`**
 
@@ -308,7 +308,7 @@ import type { KitRole } from "../roles.ts";
 import { isKitRole } from "../roles.ts";
 import { identityForRole } from "../agents/identities.ts";
 
-export function roleFromKitUsername(username: string | undefined): KitRole | null {
+export function roleFromAgentUsername(username: string | undefined): KitRole | null {
   if (!username || !username.startsWith("kit-")) return null;
   const identity = identityForRole(username.replace(/^kit-/, ""));
   if (!identity) return null;
@@ -329,7 +329,7 @@ Expected: PASS.
 
 ```bash
 git add src/dispatch
-git commit -m "feat(dispatch): recognize @kit-steward mentions"
+git commit -m "feat(dispatch): recognize @bot-steward mentions"
 ```
 
 ### Task 4: Steward session and conversation names
@@ -1642,7 +1642,7 @@ git commit -m "ci: add daily steward-review schedule job"
 
 ## Phase 6 — Relay routing and auth
 
-### Task 15: Route `@kit-steward` mentions to the day session
+### Task 15: Route `@bot-steward` mentions to the day session
 
 **Files:**
 - Modify: `relay/dispatch.ts` (`createSession`, preflight bypass)
@@ -1759,7 +1759,7 @@ Expected: PASS.
 
 ```bash
 git add relay/dispatch.ts relay/server.ts src/relay/types.ts relay/dispatch.test.ts relay/server.test.ts
-git commit -m "feat(relay): route @kit-steward mentions to the day session"
+git commit -m "feat(relay): route @bot-steward mentions to the day session"
 ```
 
 ### Task 16: Verify inbound GitLab webhook token
@@ -1896,10 +1896,10 @@ git commit -m "feat(scripts): per-role identity access, steward read-all/write-t
 - [ ] **Step 1: Add** a "Steward" subsection under Agents (and the scheduling note)
 
 ```markdown
-| Steward | Daily: review every agency agent's setup/work, research practice, open one draft `kit::spec` MR. Mention `@kit-steward` on an MR for a one-off review. |
+| Steward | Daily: review every agency agent's setup/work, research practice, open one draft `kit::spec` MR. Mention `@bot-steward` on an MR for a one-off review. |
 ```
 
-And add rollout notes: the daily pipeline schedule runs the `steward-review` job with `KIT_RUN_STEWARD=1`; the steward is `kit-steward` with group Reporter and direct Developer/Maintainer on `slopkit/agency`/`slopkit/kit-memory`.
+And add rollout notes: the daily pipeline schedule runs the `steward-review` job with `KIT_RUN_STEWARD=1`; the steward is `bot-steward` with group Reporter and direct Developer/Maintainer on `slopkit/agency`/`slopkit/kit-memory`.
 
 - [ ] **Step 2: Commit**
 
@@ -1916,7 +1916,7 @@ git commit -m "docs: document the steward agent"
 
 - [ ] **Step 1:** Merge the `slopkit/rig` change (Task 1) and let its CI publish the runtime.
 - [ ] **Step 2:** Run agency CI on `main` so `publish-agents` pushes `agency-steward`; confirm `repo.slopkit.dev/agency-steward:latest` exists. Publish `layers/brave-search` with the rig CLI (`./rig publish .../layers/brave-search` — confirm the exact verb against `./rig help`; the agency CI currently only pushes agent images).
-- [ ] **Step 3:** Run `kit:ensure-identities` (manual, default branch) to create `kit-steward` with group Reporter and the two project memberships; set `KIT_TOKEN_STEWARD` (unprotected) and `BRAVE_API_KEY`.
+- [ ] **Step 3:** Run `kit:ensure-identities` (manual, default branch) to create `bot-steward` with group Reporter and the two project memberships; set `KIT_TOKEN_STEWARD` (unprotected) and `BRAVE_API_KEY`.
 - [ ] **Step 4:** Create the daily pipeline schedule via the GitLab API/glab: `POST /projects/:id/pipeline_schedules` with `cron: "0 6 * * *"`, `ref: main`, `active: true`, and `variables: [{ key: "KIT_RUN_STEWARD", value: "1" }]`.
 - [ ] **Step 5:** Trigger the schedule once and confirm a session `agency-steward-<today>` is created and a draft `kit::spec` MR appears (or a wiki no-op entry).
 

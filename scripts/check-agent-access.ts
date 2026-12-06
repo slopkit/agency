@@ -8,7 +8,7 @@
  * Exits 0 when every identity sits at its declared level, 1 when any row
  * drifted (or a read failed), and prints one line per mismatch:
  *
- *   kit-steward slopkit/kit-memory: have 30, want 40
+ *   bot-steward slopkit/kit-memory: have 30, want 40
  *
  * It performs **no writes**: every request in this file is a GET. Fixing drift
  * is `scripts/ensure-agent-identities.ts`'s job.

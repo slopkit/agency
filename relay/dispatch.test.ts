@@ -158,7 +158,7 @@ const stewardWork: AgentWork = {
   mrIid: 7,
   mrId: 900,
   role: "steward",
-  message: "@kit-steward please sweep",
+  message: "@bot-steward please sweep",
   reason: "human_note",
   mode: "agent",
 };
@@ -169,11 +169,11 @@ const operatorWork: AgentWork = {
   mrIid: 47,
   mrId: 4711,
   role: "operator",
-  message: "@kit-operator have a look at this MR",
+  message: "@bot-operator have a look at this MR",
   reason: "human_note",
   mode: "agent",
   noteId: 61,
-  noteBody: "@kit-operator have a look at this MR",
+  noteBody: "@bot-operator have a look at this MR",
   author: "alice",
   mrTitle: "Add auth",
   mrUrl: "https://gitlab.example/slopkit/agency/-/merge_requests/47",
@@ -255,7 +255,7 @@ describe("dispatchAgentWork", () => {
             id: 1,
             body: "Merging once its pipeline is green.",
             createdAt: "2026-11-19T06:36:42Z",
-            author: "kit-documenter",
+            author: "bot-documenter",
           }],
           commits: [],
           baseMessage: w.message,
@@ -291,7 +291,7 @@ describe("dispatchAgentWork", () => {
               id: 1,
               body: "Merging once its pipeline is green.",
               createdAt: "2026-11-19T06:36:42Z",
-              author: "kit-documenter",
+              author: "bot-documenter",
             }],
             commits: [],
             baseMessage: w.message,
@@ -602,11 +602,11 @@ describe("dispatchAgentWork", () => {
           mrIid: 7,
           mrId: 900,
           role: "steward",
-          message: "@kit-steward please sweep",
+          message: "@bot-steward please sweep",
           reason: "human_note",
           mode: "agent",
           noteId: 12,
-          noteBody: "@kit-steward please sweep",
+          noteBody: "@bot-steward please sweep",
           author: "alice",
           mrTitle: "Add auth",
           mrUrl: "https://gitlab.example/slopkit/child/-/merge_requests/7",
@@ -638,7 +638,7 @@ describe("dispatchAgentWork", () => {
         mrIid: 7,
         mrId: 900,
         noteId: 12,
-        noteBody: "@kit-steward please sweep",
+        noteBody: "@bot-steward please sweep",
         author: "alice",
         mrTitle: "Add auth",
         mrUrl: "https://gitlab.example/slopkit/child/-/merge_requests/7",
@@ -677,7 +677,7 @@ describe("dispatchAgentWork", () => {
           mrIid: 7,
           mrId: 900,
           role: "steward",
-          message: "@kit-steward hi",
+          message: "@bot-steward hi",
           reason: "human_note",
           mode: "agent",
         },
@@ -713,11 +713,11 @@ describe("dispatchAgentWork", () => {
           mrIid: 7,
           mrId: 900,
           role: "steward",
-          message: "@kit-steward please sweep",
+          message: "@bot-steward please sweep",
           reason: "human_note",
           mode: "agent",
           noteId: 12,
-          noteBody: "@kit-steward please sweep",
+          noteBody: "@bot-steward please sweep",
           author: "alice",
           mrTitle: "Add auth",
           mrUrl: "https://gitlab.example/slopkit/child/-/merge_requests/7",
@@ -733,7 +733,7 @@ describe("dispatchAgentWork", () => {
         "https://gitlab.example/slopkit/child/-/merge_requests/7",
       );
       expect(prompt).toContain("glab mr note -R slopkit/child 7");
-      expect(prompt).toContain("@kit-steward please sweep");
+      expect(prompt).toContain("@bot-steward please sweep");
     } finally {
       if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
       else process.env.KIT_STEWARD_DATE = saved;
@@ -787,7 +787,7 @@ describe("dispatchAgentWork", () => {
         },
       });
       expect(mock.created[0]?.work?.context).toMatchObject({
-        conversationId: "kit-operator-47-102",
+        conversationId: "bot-operator-47-102",
         role: "operator",
         mode: "mention",
         mentionProjectId: "102",
@@ -928,7 +928,7 @@ describe("dispatchAgentWork", () => {
       "https://gitlab.example/slopkit/agency/-/merge_requests/47",
     );
     expect(prompt).toContain("glab mr note -R slopkit/agency 47");
-    expect(prompt).toContain("@kit-operator have a look at this MR");
+    expect(prompt).toContain("@bot-operator have a look at this MR");
     expect(prompt).toContain("slopkit/chat-stack");
     // The session keeps its original initialData, so the prompt carries the MR.
     expect(prompt).toContain("Author: alice");

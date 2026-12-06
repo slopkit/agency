@@ -301,7 +301,7 @@ describe("castWakeMarker", () => {
   it("skips 👀 when this role's ✅ is already on the target", async () => {
     const gitlab = fakeGitlab({
       awards: () => [
-        { name: WAKE_MARKERS.finish, user: { username: "kit-developer" } },
+        { name: WAKE_MARKERS.finish, user: { username: "bot-developer" } },
       ],
     });
     const log = recorder();
@@ -317,7 +317,7 @@ describe("castWakeMarker", () => {
   it("stops at an already-present ✅ instead of writing again", async () => {
     const gitlab = fakeGitlab({
       awards: () => [
-        { name: WAKE_MARKERS.finish, user: { username: "kit-developer" } },
+        { name: WAKE_MARKERS.finish, user: { username: "bot-developer" } },
       ],
     });
     const log = recorder();
@@ -333,8 +333,8 @@ describe("castWakeMarker", () => {
     // Awards are per user: the reviewer's reproduction. A tester woken by the
     // same comment must still cast both markers after the developer finished.
     const awards: GitLabAward[] = [
-      { name: WAKE_MARKERS.start, user: { username: "kit-developer" } },
-      { name: WAKE_MARKERS.finish, user: { username: "kit-developer" } },
+      { name: WAKE_MARKERS.start, user: { username: "bot-developer" } },
+      { name: WAKE_MARKERS.finish, user: { username: "bot-developer" } },
     ];
     const gitlab = fakeGitlab({ awards: () => awards });
     const log = recorder();
@@ -391,10 +391,10 @@ describe("castWakeMarker", () => {
     await run("tester");
     await run("developer");
     expect(awards).toEqual([
-      { name: "eyes", user: { username: "kit-developer" } },
-      { name: "white_check_mark", user: { username: "kit-developer" } },
-      { name: "eyes", user: { username: "kit-tester" } },
-      { name: "white_check_mark", user: { username: "kit-tester" } },
+      { name: "eyes", user: { username: "bot-developer" } },
+      { name: "white_check_mark", user: { username: "bot-developer" } },
+      { name: "eyes", user: { username: "bot-tester" } },
+      { name: "white_check_mark", user: { username: "bot-tester" } },
     ]);
   });
 

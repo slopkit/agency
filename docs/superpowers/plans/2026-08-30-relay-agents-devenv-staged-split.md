@@ -27,7 +27,7 @@
 | Path | Responsibility |
 |------|----------------|
 | `src/dispatch/resolve-roles.ts` | State / mention / previous-agent → role list |
-| `src/dispatch/mentions.ts` | Parse `@kit-*` from note markdown |
+| `src/dispatch/mentions.ts` | Parse `@bot-*` from note markdown |
 | `src/dispatch/previous-agent.ts` | Map last note author → role |
 | `src/queue/schema.sql` + `src/queue/jobs.ts` | Postgres job table + claim/enqueue API |
 | `relay/server.ts` | Acceptor only: webhook → resolve → enqueue (+ issue sync trigger if still needed) |
@@ -62,11 +62,11 @@
 **Interfaces:**
 - Consumes: `AgentRole`, `AGENT_IDENTITIES` / username→role map, `roleFromLabels` (state only)
 - Produces:
-  - `parseKitMentions(body: string): AgentRole[]`
-  - `roleFromKitUsername(username: string): AgentRole | null`
+  - `parseAgentMentions(body: string): AgentRole[]`
+  - `roleFromAgentUsername(username: string): AgentRole | null`
   - `resolveDispatchRoles(opts: { labels: string[]; noteBody?: string; previousNoteAuthor?: string | null }): AgentRole[]` — ordered unique: state, then mention if new, then previous-agent if new
 
-- [ ] **Step 1: Write failing tests** for mention parsing (`@kit-developer`, markdown links), previous-agent mapping, and dedupe order (state always first when present; mention; previous).
+- [ ] **Step 1: Write failing tests** for mention parsing (`@bot-developer`, markdown links), previous-agent mapping, and dedupe order (state always first when present; mention; previous).
 
 - [ ] **Step 2: Implement** until green.
 
@@ -259,7 +259,7 @@ CREATE INDEX kit_agent_jobs_claim ON kit_agent_jobs (status, created_at)
 Unit/integration coverage for Tasks 1–9 is in-repo (185 tests at cutover). Live GitLab / cluster checks remain manual:
 
 - [ ] Note on draft `kit::task` enqueues planner (state) only when no mention/previous.
-- [ ] Note `@kit-developer` on planner draft enqueues planner + developer.
+- [ ] Note `@bot-developer` on planner draft enqueues planner + developer.
 - [ ] After planner note, human reply: state+previous dedupe behaves as designed.
 - [ ] Merge ready `kit::spec` (medium) opens epic MRs only; merge epic opens tasks.
 - [ ] Tiny spec opens one task MR.

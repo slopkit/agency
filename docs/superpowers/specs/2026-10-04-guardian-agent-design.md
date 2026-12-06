@@ -6,7 +6,7 @@
 
 ## Summary
 
-Add a **guardian** agent ("House", `kit-guardian`) that runs once a day per
+Add a **guardian** agent ("House", `bot-guardian`) that runs once a day per
 enrolled project and drives down the project's **protector "expected" backlog**.
 Protector stores suppressed violations in a data-only Nix file
 (`.protector/expect.nix`, falling back to `protector.expect.nix`); these are
@@ -44,7 +44,7 @@ verifies/merges fixes.
 - Reviewing non-protector issues, human-filed issues, or protector "unexpected"
   (new, unwaived) violations — the subject is the **expected** backlog only.
 - Research (Brave) or transcript inspection — those are steward concerns.
-- `@kit-guardian` mention routing — daily-only, no interactive mention path.
+- `@bot-guardian` mention routing — daily-only, no interactive mention path.
 - Any change that alters user-visible behavior.
 
 ## Decisions (settled during brainstorming)
@@ -53,7 +53,7 @@ verifies/merges fixes.
 |---|----------|
 | Scope | Every enrolled agency project that also runs protector — i.e. has a `.protector/expect.nix`. Skip projects without one. |
 | Role type | **`AgentRole`** (7th), not a steward-style `KitRole`: it merges and requests-changes through the status machine, which is `AgentRole`-typed. |
-| Identity | `kit-guardian`, display **House (guardian)**, Micah avatar `house.png`, `tokenVar: KIT_TOKEN_GUARDIAN`. |
+| Identity | `bot-guardian`, display **House (guardian)**, Micah avatar `house.png`, `tokenVar: KIT_TOKEN_GUARDIAN`. |
 | Ranking | Sample the expected list; guess consequence severity (typo = minor, missing types = medium, race/memory = high); security-relevant findings first; best-practices rubric, extensible for future security scanners. |
 | Volume | 1–5 issues per project per day, scaled to backlog size. One spec MR per project per day. |
 | Spec MR | Draft `kit::spec` + `kit::protector`; SPEC.md lists each fix (refactor-only, no UX change, "testers check for regressions", acceptance = fix code + delete expect entry). |
@@ -71,7 +71,7 @@ verifies/merges fixes.
   `ALL_AGENT_ROLES` (and therefore `ALL_KIT_ROLES`, `RUNTIME_AGENT_ROLES`, the
   status-machine block edges, and `scripts/ci-publish-agents.sh`) include it
   with no special-casing. `src/roles.ts` is unchanged.
-- `AGENT_IDENTITIES` gains a `guardian` entry (`House`, `kit-guardian`,
+- `AGENT_IDENTITIES` gains a `guardian` entry (`House`, `bot-guardian`,
   `house.png`). `ensure-agent-identities.ts` provisions it automatically;
   `ensure-agent-members.ts` grants it Maintainer on the current project because
   `isAgentRole("guardian")` is true.
@@ -240,6 +240,6 @@ prune old sessions.
    script in the agency repo.
 2. Publish the `agency-guardian` image (and the `protector` layer if published).
 3. Run `kit:ensure-agent-identities` then `kit:ensure-agent-members` on each
-   enrolled project to create `kit-guardian` and grant write.
+   enrolled project to create `bot-guardian` and grant write.
 4. Run `kit:ensure-guardian-schedule` on each enrolled project to create the
    daily cron.

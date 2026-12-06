@@ -16,7 +16,7 @@ function mr(partial: Partial<JanitorLaneMr> & Pick<JanitorLaneMr, "iid">): Janit
 
 describe("janitor lane", () => {
   it("names the janitor identity and not a hardcoded second copy", () => {
-    expect(JANITOR_USERNAME).toBe("kit-janitor");
+    expect(JANITOR_USERNAME).toBe("bot-janitor");
   });
 
   it("recognises the direct lane from the kind label", () => {
@@ -28,7 +28,7 @@ describe("janitor lane", () => {
     expect(isJanitorPlanMr(mr({
       iid: 2,
       labels: [KIT.spec],
-      author: { username: "kit-janitor" },
+      author: { username: "bot-janitor" },
     }))).toBe(true);
   });
 
@@ -49,7 +49,7 @@ describe("janitor lane", () => {
     expect(isJanitorPlanMr(mr({
       iid: 3,
       labels: [KIT.spec, KIT.protector],
-      author: { username: "kit-guardian" },
+      author: { username: "bot-guardian" },
     }))).toBe(false);
     expect(isJanitorPlanMr(mr({ iid: 4, labels: [KIT.refactor] }))).toBe(false);
   });
@@ -60,7 +60,7 @@ describe("janitor lane", () => {
       mr({
         iid: 6,
         labels: [KIT.spec],
-        author: { username: "kit-janitor" },
+        author: { username: "bot-janitor" },
       }),
     ];
     expect(openRefactorMr(open)?.iid).toBe(5);

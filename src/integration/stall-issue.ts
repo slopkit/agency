@@ -18,7 +18,7 @@
  * Split in two on purpose: the digests are the comparison keys (pure, no I/O),
  * and `syncStallIssue` is the thin GitLab sequence around them.
  */
-import { isKitAgentUsername } from "../agents/identities.ts";
+import { isAgentUsername } from "../agents/identities.ts";
 import type { StalledMerge } from "./approved-merge-latency.ts";
 import {
   attemptLines,
@@ -286,10 +286,10 @@ export function recordedScan(
  *
  * - group and project access tokens (`group_<id>_bot_<hash>`,
  *   `project_<id>_bot_<hash>`) — five of them are real members here;
- * - agent identities (`kit-*`, see `isKitAgentUsername`) — the planner's plan
+ * - agent identities (`bot-*`, see `isAgentUsername`) — the planner's plan
  *   filters them and its note to the human said so. They are woken by
  *   MR labels and comments, not by an issue mention: `relay/server.ts` maps
- *   issue events to sync only, so a `@kit-developer` here starts nothing and
+ *   issue events to sync only, so a `@bot-developer` here starts nothing and
  *   only pushes the human's name further along the line;
  * - `kit-relay`, the webhook bot, which is not an agent identity at all.
  *
@@ -297,7 +297,7 @@ export function recordedScan(
  */
 export function isMentionable(username: string): boolean {
   if (/^(?:group|project)_\d+_bot_/.test(username)) return false;
-  return !isKitAgentUsername(username) && username !== "kit-relay";
+  return !isAgentUsername(username) && username !== "kit-relay";
 }
 
 function mentionLine(usernames: readonly string[]): string {
