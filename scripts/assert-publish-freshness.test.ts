@@ -3,6 +3,7 @@ import {
   checkPublishFreshness,
   classifyTagAnswer,
   imageUrl,
+  layerImageUrl,
   parseArgs,
   probeLine,
   run,
@@ -20,6 +21,17 @@ function head(status: number, lastModified?: string): Response {
   if (lastModified !== undefined) headers.set("last-modified", lastModified);
   return new Response(null, { status, headers });
 }
+
+describe("cardUrl", () => {
+  it("reads an agent card as name@tag and a layer card as name/tags/tag", () => {
+    expect(imageUrl("repo.slopkit.dev", "developer", "1a2b3c4")).toBe(
+      "https://repo.slopkit.dev/agents/agency-developer@1a2b3c4",
+    );
+    expect(layerImageUrl("repo.slopkit.dev", "chromium", "1a2b3c4")).toBe(
+      "https://repo.slopkit.dev/layers/chromium/tags/1a2b3c4",
+    );
+  });
+});
 
 describe("classifyTagAnswer", () => {
   it("reads a tag written inside this run's window as moved", () => {
@@ -137,10 +149,10 @@ describe("checkPublishFreshness", () => {
       },
       logError: (line) => errors.push(line),
     });
-    // The card address, spelled out: this registry answers `name@tag` and 404s
-    // every other card form. A publish ref uses `:` now, so a tidy-up that
-    // replaced the separator everywhere would make a tag this run just wrote
-    // read `absent`.
+    // The agent card address, spelled out: this registry answers `name@tag`
+    // for an agent and `name/tags/tag` for a layer. A publish ref uses `:` now,
+    // so a tidy-up that replaced the separator everywhere would make a tag this
+    // run just wrote read `absent`.
     expect(fetched).toEqual([
       "https://repo.slopkit.dev/agents/agency-developer@latest",
       "https://repo.slopkit.dev/agents/agency-developer@1a2b3c4",
@@ -187,7 +199,7 @@ describe("checkPublishFreshness", () => {
       logError: () => {},
     });
     expect(fetched).toEqual([
-      "https://repo.slopkit.dev/layers/chromium@latest",
+      "https://repo.slopkit.dev/layers/chromium/tags/latest",
     ]);
     expect(out.failures).toHaveLength(0);
 
