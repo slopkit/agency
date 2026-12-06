@@ -382,6 +382,13 @@ test-integration:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_GROUP_ACCESS_TOKEN
       changes: *code_changes
 
+# The component's own review jobs follow `.push:review` rules and would still be
+# created without a deploy_review to wait for. Keep it in step with the gate
+# above; a wait with no deployment is a job that can only fail.
+wait_review:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_GROUP_ACCESS_TOKEN
+
 # Default branch: against prod relay after kit-relay deploy finishes. Wait for
 # publish-agents too: the live workflow pulls `agency-*:latest`, so racing it
 # would test the previous image and pass/fail on stale agent code.
@@ -539,7 +546,7 @@ stop_review:
     PUSH_APP_NAME: "kit-relay-rev-${CI_COMMIT_REF_SLUG}"
     PUSH_APP_TYPE: "dockerfile"
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_GROUP_ACCESS_TOKEN
       changes: *code_changes
       when: manual
 
