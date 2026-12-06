@@ -324,4 +324,4 @@ or the flake. Dropping one fails CI, not a live session.
 
 ## License
 
-AGPL-3.0 — see LICENSE.
+[EUPL-1.2](LICENSE)
