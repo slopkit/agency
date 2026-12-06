@@ -1,8 +1,8 @@
 ---
 title: A publish nobody can pull, and a red nobody can name
 kind: spec
+mr_iid: 282
 ---
-
 # A publish nobody can pull, and a red nobody can name
 
 Steward review, 2026-12-06 (pipeline `19645`, scheduled 02:03:12Z, sha `5d4eb1b9`).
