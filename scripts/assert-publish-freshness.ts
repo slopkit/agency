@@ -107,11 +107,11 @@ export function workspaceRoles(dir = "agents"): string[] {
 /**
  * The registry's tag-card address, and the one place it is built.
  *
- * `@` here is deliberate and is *not* a publish ref: `repo.slopkit.dev` answers
- * `name@tag` and 404s `name/tags/tag`, `name:tag` and `name@tag` under `/tags/`
- * (probed 2026-12-03). A publish ref uses `:` since the CLI reserved `@` for a
- * runner, so the two grammars live apart on purpose: this address reads, the
- * publisher writes.
+ * The registry keys the two kinds differently: an agent card is `name@tag`,
+ * while a layer card is `name/tags/tag` (probed 2026-12-06; a layer `@tag`
+ * answers 404 and an agent `/tags/tag` answers 404). Neither is a publish ref:
+ * the publisher writes `name:tag` since the CLI reserved `@` for a runner, so
+ * the write and read grammars live apart on purpose.
  */
 export function cardUrl(
   host: string,
@@ -120,7 +120,10 @@ export function cardUrl(
   tag: string,
 ): string {
   const image = kind === "agents" ? `agency-${name}` : name;
-  return `https://${host}/${kind}/${image}@${tag}`;
+  const card = kind === "layers"
+    ? `${kind}/${image}/tags/${tag}`
+    : `${kind}/${image}@${tag}`;
+  return `https://${host}/${card}`;
 }
 
 export function imageUrl(host: string, role: string, tag: string): string {
