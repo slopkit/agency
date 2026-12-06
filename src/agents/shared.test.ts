@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ALL_AGENT_ROLES } from "../gitlab/labels.ts";
 import * as v from "valibot";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ALL_KIT_ROLES } from "../roles.ts";
 import type { WakeMarkerOutcome, WakeMarkerPlan } from "../relay/wake-markers.ts";
 import { WAKE_MARKERS } from "../relay/wake-markers.ts";
@@ -314,11 +314,28 @@ async function withEnv<T>(
 }
 
 describe("run-hook wake markers", () => {
+  // The plan carries the session's own PAT from GITLAB_TOKEN and drops a ✅
+  // without one, so these tests must supply the env instead of inheriting
+  // whatever the pipeline happens to export. A protected group GITLAB_TOKEN
+  // exists on the default branch and nowhere else, which made the suite green
+  // on main and red on every merge request until the env was pinned here.
+  const savedEnv = {
+    GITLAB_TOKEN: process.env.GITLAB_TOKEN,
+    CI_PROJECT_ID: process.env.CI_PROJECT_ID,
+  };
   beforeEach(() => {
+    process.env.GITLAB_TOKEN = "role-token";
+    process.env.CI_PROJECT_ID = process.env.CI_PROJECT_ID || "1";
     flue.starts.length = 0;
     flue.finishes.length = 0;
     flue.initial = undefined;
     resetWakeMarkers();
+  });
+  afterAll(() => {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
 
   function mount(role: (typeof ALL_KIT_ROLES)[number], opts: {

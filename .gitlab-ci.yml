@@ -361,18 +361,33 @@ kit-publish-dry-run:
     - node --experimental-strip-types tests/workflow.integration.ts
 
 # MR: against the review kit-relay (needs deploy_review). Independent of prod deploy.
+#
+# Group credentials are protected, so a merge request pipeline carries none of
+# them: GITLAB_GROUP_ACCESS_TOKEN, the model key and the role PATs exist only on
+# protected refs. An MR job that started a live session therefore had nothing to
+# run with, and its own emptiness check reds the pipeline. The token doubles as
+# the readiness switch: present, the live workflow runs as before; absent, the
+# job is not created at all.
 test-integration:
   extends: .test_integration
   needs:
     - job: deploy_review
+      optional: true
   resource_group: kit-relay-review
   before_script:
     - !reference [.test_node, before_script]
     - source scripts/kit-preview-webhook.sh
   # Docs-only changes (docs/, .slopkit/, *.md) do not run the live workflow.
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_GROUP_ACCESS_TOKEN
       changes: *code_changes
+
+# The component's own review jobs follow `.push:review` rules and would still be
+# created without a deploy_review to wait for. Keep it in step with the gate
+# above; a wait with no deployment is a job that can only fail.
+wait_review:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_GROUP_ACCESS_TOKEN
 
 # Default branch: against prod relay after kit-relay deploy finishes. Wait for
 # publish-agents too: the live workflow pulls `agency-*:latest`, so racing it
@@ -506,8 +521,13 @@ deploy_review:
       - runner_system_failure
       - stuck_or_timeout_failure
   # Docs-only MRs (docs/, .slopkit/, *.md) do not stand up a review env.
+  #
+  # Same switch as test-integration: a review relay deployed into an MR
+  # pipeline would come up without a GitLab token, without a model key and
+  # without the role PATs, so it could accept webhooks and start nothing. Skip
+  # the environment instead of standing up a relay nobody can use.
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_GROUP_ACCESS_TOKEN
       changes: *code_changes
 
 stop_review:
@@ -526,7 +546,7 @@ stop_review:
     PUSH_APP_NAME: "kit-relay-rev-${CI_COMMIT_REF_SLUG}"
     PUSH_APP_TYPE: "dockerfile"
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_GROUP_ACCESS_TOKEN
       changes: *code_changes
       when: manual
 
