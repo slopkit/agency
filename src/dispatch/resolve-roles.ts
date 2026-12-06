@@ -1,7 +1,7 @@
 import { roleFromLabels } from "../agents/identities.ts";
 import type { KitRole } from "../roles.ts";
-import { parseKitMentions } from "./mentions.ts";
-import { roleFromKitUsername } from "./previous-agent.ts";
+import { parseAgentMentions } from "./mentions.ts";
+import { roleFromAgentUsername } from "./previous-agent.ts";
 
 export type ResolveDispatchRolesOpts = {
   labels: string[];
@@ -48,7 +48,7 @@ export function resolveDispatchRoles(
   }
 
   const mentions = opts.mentions ??
-    (opts.noteBody !== undefined ? parseKitMentions(opts.noteBody) : []);
+    (opts.noteBody !== undefined ? parseAgentMentions(opts.noteBody) : []);
   for (const role of mentions) {
     push(role);
   }
@@ -57,7 +57,7 @@ export function resolveDispatchRoles(
     !opts.mentionsOnly && opts.previousNoteAuthor != null &&
     opts.previousNoteAuthor !== ""
   ) {
-    push(roleFromKitUsername(opts.previousNoteAuthor));
+    push(roleFromAgentUsername(opts.previousNoteAuthor));
   }
 
   return roles;

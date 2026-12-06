@@ -72,7 +72,7 @@ unblock the stuck task, stop the silent session, merge the deploy-approved MR. N
 optionally add one sentence for the agent → the MR gets the label and the developer wakes with your
 sentence in the prompt.
 
-**Answer an agent.** Card → conversation → the question is the last note → reply inline. `@kit-*`
+**Answer an agent.** Card → conversation → the question is the last note → reply inline. `@bot-*`
 in the composer wakes that role; a plain reply wakes the previous agent.
 
 **Watch a run.** Spec → progress rail → the live row → last tool call. No transcript reading unless
@@ -136,7 +136,7 @@ of the way.
 | `NoteHeader` | author, role, identity chip, timestamp |
 | `SystemNote` | status transitions; quiet, inline, never a bubble |
 | `ReplyComposer` | empty, focused, sending, failed (retry), too long |
-| `MentionHint` | describes what `@kit-*` will wake, above the send button |
+| `MentionHint` | describes what `@bot-*` will wake, above the send button |
 | `InlineReply` | per-note disclosure |
 
 ### Diff

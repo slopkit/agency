@@ -77,7 +77,7 @@ describe("appendRoleTimeline", () => {
     expect(commits.length).toBeGreaterThan(0);
     // The timeline commit is authored by the role that owns the entry.
     const timelineCommit = commitCommands[commitCommands.length - 1] ?? [];
-    expect(timelineCommit).toContain("user.name=kit-developer");
-    expect(timelineCommit).toContain("user.email=kit-developer@slopkit.dev");
+    expect(timelineCommit).toContain("user.name=bot-developer");
+    expect(timelineCommit).toContain("user.email=bot-developer@slopkit.dev");
   });
 });

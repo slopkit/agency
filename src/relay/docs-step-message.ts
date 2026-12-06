@@ -26,7 +26,7 @@ export function buildDocumentStepMessage(opts: {
     `MR !${opts.mrIid} is tested (\`${STATUS.testingDone}\`).`,
     `Set \`${STATUS.documenting}\`, then follow persona-documenter: document this change on this branch, or skip.`,
     "Skip is the default. Write only when a page in this repository is now false, or a user-visible change needs a changelog line.",
-    "Commit to the MR's own branch with a `Documented-by: kit-documenter` trailer; write nothing derivable from the code.",
+    "Commit to the MR's own branch with a `Documented-by: bot-documenter` trailer; write nothing derivable from the code.",
     `Finish by setting \`${STATUS.documented}\` — with or without a commit. Do not merge this MR.`,
   ].join(" ");
 }

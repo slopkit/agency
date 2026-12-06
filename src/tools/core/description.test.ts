@@ -51,7 +51,7 @@ function ctx(
   const updateMergeRequest = vi.fn(
     async (_iid: number, _body: Record<string, unknown>) => ({}),
   );
-  const author = opts.author ?? "kit-planner";
+  const author = opts.author ?? "bot-planner";
   const gitlab = {
     getMergeRequest: vi.fn(async (iid: number) => ({
       id: iid,
@@ -554,7 +554,7 @@ describe("updateDescription and the session index", () => {
   it("carries it through a docs MR's whole-body write", async () => {
     const described = `${withSessionBlock([SESSION_LINE])}\n`;
     const { context, updateMergeRequest } = ctx(described, [KIT.docs], "documenter", {
-      author: "kit-documenter",
+      author: "bot-documenter",
     });
     await updateDescription(
       context,
@@ -573,7 +573,7 @@ describe("updateDescription named MR", () => {
   it("writes the MR a session with no context names", async () => {
     const { context, updateMergeRequest } = ctx("", [KIT.task], "steward", {
       sessionMrIid: 0,
-      author: "kit-steward",
+      author: "bot-steward",
     });
     const out = await updateDescription(
       context,
@@ -589,7 +589,7 @@ describe("updateDescription named MR", () => {
   it("refuses an MR another identity opened, naming both", async () => {
     const { context, updateMergeRequest } = ctx("", [KIT.task], "steward", {
       sessionMrIid: 0,
-      author: "kit-guardian",
+      author: "bot-guardian",
     });
     await expect(
       updateDescription(
@@ -597,14 +597,14 @@ describe("updateDescription named MR", () => {
         { section: "plan", markdown: PLAN, mrIid: 180 },
         stepStub,
       ),
-    ).rejects.toThrow(/opened by @kit-guardian; this session is kit-steward/);
+    ).rejects.toThrow(/opened by @bot-guardian; this session is bot-steward/);
     expect(updateMergeRequest).not.toHaveBeenCalled();
   });
 
   it("lets the guardian write the kit::spec MR it opened", async () => {
     const { context, updateMergeRequest } = ctx("", [KIT.spec], "guardian", {
       sessionMrIid: 0,
-      author: "kit-guardian",
+      author: "bot-guardian",
     });
     const out = await updateDescription(
       context,
@@ -618,7 +618,7 @@ describe("updateDescription named MR", () => {
   it("still refuses a section this role does not own", async () => {
     const { context, updateMergeRequest } = ctx("", [KIT.task], "developer", {
       sessionMrIid: 0,
-      author: "kit-developer",
+      author: "bot-developer",
     });
     await expect(
       updateDescription(

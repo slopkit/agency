@@ -16,7 +16,7 @@ Merged work can change public APIs, CLI output, defaults, and other front-facing
 
 ## Goals
 
-- New runtime role `documenter` with GitLab identity **Barbara (documenter)** (`kit-documenter`).
+- New runtime role `documenter` with GitLab identity **Barbara (documenter)** (`bot-documenter`).
 - Reusable Rig layer `persona-documenter`: persona prompt plus pinned write-tech skills from `slopkit/skills` (skills.slopkit.dev).
 - On merge to the default branch, run Barbara. She always comments on that merged MR.
 - Open follow-up MRs for in-git documentation. Push GitLab project wiki immediately, then review through comments.
@@ -35,9 +35,9 @@ Merged work can change public APIs, CLI output, defaults, and other front-facing
 
 | Role | Display name | Username |
 |------|----------------|----------|
-| documenter | Barbara (documenter) | `kit-documenter` |
+| documenter | Barbara (documenter) | `bot-documenter` |
 
-Barbara Gordon: Gotham librarian / Oracle. First name matches Richard, Hermione, Elliot, Donna, Sherlock. DiceBear Micah, same pipeline as the others (`scripts/fetch-agent-avatars.ts`): red hair, round glasses, collared shirt, light background. PNG at `src/identities/avatars/barbara.png`. Email `kit-documenter@users.noreply.<GITLAB_HOST>`. Group var `KIT_TOKEN_DOCUMENTER`.
+Barbara Gordon: Gotham librarian / Oracle. First name matches Richard, Hermione, Elliot, Donna, Sherlock. DiceBear Micah, same pipeline as the others (`scripts/fetch-agent-avatars.ts`): red hair, round glasses, collared shirt, light background. PNG at `src/identities/avatars/barbara.png`. Email `bot-documenter@users.noreply.<GITLAB_HOST>`. Group var `KIT_TOKEN_DOCUMENTER`.
 
 ## Layer `persona-documenter`
 
@@ -93,7 +93,7 @@ Relay `action === "merge"` after the existing wipe of implementation sessions:
 
 Not in v1: default-branch push with no MR.
 
-`@kit-documenter` still dispatches from notes. On **merged or closed** MRs, **ignore kit/status** when resolving roles. Only `@kit-*` mentions and the previous kit note author. Leftover `kit::task` + `status::deploy-approved` must not wake Elliot. That rule is for merged/closed MRs only. Open MRs keep today's label mapping.
+`@bot-documenter` still dispatches from notes. On **merged or closed** MRs, **ignore kit/status** when resolving roles. Only `@bot-*` mentions and the previous kit note author. Leftover `kit::task` + `status::deploy-approved` must not wake Elliot. That rule is for merged/closed MRs only. Open MRs keep today's label mapping.
 
 `kit::docs` merge does not start a documenter `document` run.
 
@@ -102,8 +102,8 @@ Not in v1: default-branch push with no MR.
 - Session name stays `agency-{projectId}-{mergedMrIid}-documenter`.
 - Mode `document` (add to `JobMode`). Clone default/target branch, not the deleted source branch.
 - Conversation id: distinct suffix like split (`kit-mr-{mrId}-documenter-document`) so Flue history is the post-merge docs pass.
-- Later notes on that merged MR (`revert`, `@kit-reviewer`, fixes) **prompt** that same session (`mode: agent` is fine; workdir already on default).
-- Preflight: skip if Barbara already posted a non-failure note on this MR unless a human commented or changed kit/status after that note, or the note is a `@kit-documenter` mention / revert. Relay failure notes count as a note from `kit-documenter`; a human comment after a failure unlocks a real run.
+- Later notes on that merged MR (`revert`, `@bot-reviewer`, fixes) **prompt** that same session (`mode: agent` is fine; workdir already on default).
+- Preflight: skip if Barbara already posted a non-failure note on this MR unless a human commented or changed kit/status after that note, or the note is a `@bot-documenter` mention / revert. Relay failure notes count as a note from `bot-documenter`; a human comment after a failure unlocks a real run.
 - Split/epic-split still skip the refine latch. `document` uses normal preflight except the merged-MR role rule above.
 
 Wipe order on a non-spec/epic merge: wipe existing sessions for that MR, **then** create documenter. Do not wipe the documenter session you just created.
@@ -118,7 +118,7 @@ The note contains, as applicable:
 - Wiki page URLs, wiki git SHA, collapsible diff (below).
 - If the sibling website project has no Agency webhook / kit config: still link the MR and **say that Agency is not configured there**; a human must review and merge it.
 - If skip: **one to three sentences** of reason, no evidence appendix, no "because the diff shows lines 12–40". Examples: `internal change without impact on external API`, `documentation changes only`, `tests and CI only`.
-- If the run failed: not a skip verdict. `Documenter run failed: <short error>.` Relay posts this as `kit-documenter` when create/prompt fails before she can comment.
+- If the run failed: not a skip verdict. `Documenter run failed: <short error>.` Relay posts this as `bot-documenter` when create/prompt fails before she can comment.
 
 Ask for wiki revert on wiki writes (see Wiki). Do not ask to revert unmerged docs MRs in that note.
 
@@ -203,11 +203,11 @@ GitLab has no useful wiki-commit web UI. Always include:
 - Page links (`/-/wikis/<slug>`)
 - Git SHA when git push worked
 - A collapsible unified diff (`git show` or old→new). Cap 200 lines or 8KiB, then `truncated`
-- `Reply @kit-documenter revert to undo this wiki commit.`
+- `Reply @bot-documenter revert to undo this wiki commit.`
 
 ### Revert
 
-A human note on the merged source MR with `@kit-documenter revert` (or a reply under Barbara's wiki note that asks to revert) undoes **wiki** commits from that documenter run: `git revert <sha>` + push, or API restore of the previous body. Then comment that it was undone.
+A human note on the merged source MR with `@bot-documenter revert` (or a reply under Barbara's wiki note that asks to revert) undoes **wiki** commits from that documenter run: `git revert <sha>` + push, or API restore of the previous body. Then comment that it was undone.
 
 Revert does not close or revert git docs MRs. Full source revert of the **feature** closes **open** docs MRs (see above).
 
@@ -216,7 +216,7 @@ Revert does not close or revert git docs MRs. Full source revert of the **featur
 No extra reviewer session and no fake wiki MR.
 
 - If she also opened a repo docs MR, Gilfoyle reviews that MR. The docs MR body should mention live wiki pages so he can ask wiki fixes there. Barbara fixes wiki + docs MR.
-- **Wiki-only** (no repo docs MR): the source-MR comment includes `@kit-reviewer` and the wiki URLs/diff. Mention dispatch starts Gilfoyle on the merged MR. He comments what to change. Barbara (mention or previous-author) edits the wiki. Cap 5, then `status::blocked` is awkward on a merged MR with leftover task labels; **do not** flip the merged feature MR to `status::blocked`. After 5 wiki review notes without agreement, Barbara comments that she is stopping and a human should revert or edit the wiki. Do not mutate kit/status on the merged feature MR.
+- **Wiki-only** (no repo docs MR): the source-MR comment includes `@bot-reviewer` and the wiki URLs/diff. Mention dispatch starts Gilfoyle on the merged MR. He comments what to change. Barbara (mention or previous-author) edits the wiki. Cap 5, then `status::blocked` is awkward on a merged MR with leftover task labels; **do not** flip the merged feature MR to `status::blocked`. After 5 wiki review notes without agreement, Barbara comments that she is stopping and a human should revert or edit the wiki. Do not mutate kit/status on the merged feature MR.
 
 ## Tools (new or extended)
 
@@ -234,7 +234,7 @@ No extra reviewer session and no fake wiki MR.
 4. Open/amend/close docs MRs as in this spec. Wiki push as in this spec.
 5. One source-MR comment, always.
 6. Do not merge the feature MR. Merge docs MRs only at the statuses above.
-7. `@kit-documenter revert` undoes wiki from this run.
+7. `@bot-documenter revert` undoes wiki from this run.
 
 ## Files (implementation sketch)
 
@@ -264,12 +264,12 @@ Not a plan; the expected touch list:
 | Surfaces | README, in-repo site, sibling GitLab website, project wiki |
 | Same-repo README + site | One MR |
 | Docs MR reuse | New per source merge; amend if same area and still open; full revert closes open docs MRs |
-| Wiki | Live git/API push; new pages allowed; diff + SHA in comment; `@kit-documenter revert` |
-| Wiki review | No extra session. Repo docs MR if any; else `@kit-reviewer` on the source MR |
+| Wiki | Live git/API push; new pages allowed; diff + SHA in comment; `@bot-documenter revert` |
+| Wiki review | No extra session. Repo docs MR if any; else `@bot-reviewer` on the source MR |
 | Tester | Only `kit::preview`. Markdown-only: Barbara merges from `approved` |
 | Docs merge actor | Barbara, not Elliot |
 | Round cap | 5 (not 3) |
 | Merged MR notes | Mentions + previous kit author only |
 | Sibling without Agency | Open MR, flag missing config, human merges |
-| Failure comment | Relay as `kit-documenter` |
+| Failure comment | Relay as `bot-documenter` |
 | Layer | `persona-documenter` + slopkit write-tech skills |

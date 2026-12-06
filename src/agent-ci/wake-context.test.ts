@@ -65,7 +65,7 @@ describe("gatherPreflightFromGitLab", () => {
           action: "add",
           label: { name: "status::ready" },
           created_at: "2026-11-28T14:53:46.414Z",
-          user: { username: "kit-planner" },
+          user: { username: "bot-planner" },
         },
       ],
       discussions: [
@@ -127,7 +127,7 @@ describe("gatherPreflightFromGitLab", () => {
     expect(decision.skip).toBe(false);
     if (decision.skip) return;
     expect(decision.message).toContain("- Title: One reader");
-    expect(decision.message).toContain("`status::ready` by kit-planner (bot)");
+    expect(decision.message).toContain("`status::ready` by bot-planner (bot)");
     expect(decision.message).toContain("src/foo.ts:42");
     expect(decision.message).toContain("rename this helper");
     expect(decision.message).toContain("86903cab plan: deepen");
@@ -139,7 +139,7 @@ describe("gatherPreflightFromGitLab", () => {
         action: "add",
         label: { name: "status::ready" },
         created_at: "2026-11-21T02:13:32.000Z",
-        user: { username: "kit-planner" },
+        user: { username: "bot-planner" },
       }],
       discussions: [{
         id: "d1",
@@ -148,7 +148,7 @@ describe("gatherPreflightFromGitLab", () => {
           system: false,
           body: "Implementation done.",
           created_at: "2026-11-21T03:00:00.000Z",
-          author: { username: "kit-developer" },
+          author: { username: "bot-developer" },
         }],
       }],
       snapshot: {

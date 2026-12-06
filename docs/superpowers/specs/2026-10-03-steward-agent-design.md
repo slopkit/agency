@@ -6,14 +6,14 @@
 
 ## Summary
 
-Add a **steward** agent ("Alfred", `kit-steward`) that runs once a day, reviews
+Add a **steward** agent ("Alfred", `bot-steward`) that runs once a day, reviews
 the work and setup of every agency agent at `gitlab.techtailors.net`, researches
 current agentic best practices, and proposes improvements as a single draft
 `kit::spec` merge request. The normal agency flow (scaffolder split → planner →
 developer) implements the proposals. The steward never changes MR status, never
 merges, and never applies changes itself.
 
-The steward is also reachable by `@kit-steward` mention on any MR. A mention
+The steward is also reachable by `@bot-steward` mention on any MR. A mention
 reuses that day's steward session and is given the mentioning MR's details.
 
 ## Goals
@@ -46,7 +46,7 @@ reuses that day's steward session and is given the mentioning MR's details.
 | MR gating | Open an MR only when there is ≥1 evidence-backed finding; otherwise no MR, wiki digest only. |
 | Output shape | Spec-only: `.slopkit/specs/<slug>/SPEC.md` with proposed diffs as text; no code edits on the branch. |
 | Session | Fresh session per run, `agency-steward-<YYYY-MM-DD>`, prune >7 days, continuity via kit-memory. |
-| Mention | `@kit-steward` reuses the day's session; the prompt carries the specific MR details. Routing stays in the relay (not a Rig-native trigger). |
+| Mention | `@bot-steward` reuses the day's session; the prompt carries the specific MR details. Routing stays in the relay (not a Rig-native trigger). |
 | Permissions | Steward identity: group **Reporter** (read all) + direct **Maintainer** on `slopkit/agency` and `slopkit/kit-memory` (both required: the spec MR in agency, the wiki digest in kit-memory); PAT scope `api`. Owned by `ensure-agent-identities.ts` via a per-role access map. Changed 2026-10-09 in !22: kit-memory went from Developer (30) to Maintainer (40), because `memory_write` pushes straight to the protected default branch. |
 | GitLab access | Full `glab` in the steward image (depends on the existing `kit.layers.gitlab` layer); no bespoke bounded read tool. Mention replies go through `glab mr note`. |
 | Writes | Keep the mounted agency tools for the structured artifact (`mr_open_draft` with `kind: "spec"`) and the wiki (`memory_*`); `glab` is used freely for reads and replies. No `mr_comment` (its context is pinned to the agency project, not the mentioned child project). |
@@ -60,16 +60,16 @@ reuses that day's steward session and is given the mentioning MR's details.
 ### 1. Identity and dispatch
 
 - `IdentityRole` gains `"steward"` (`src/agents/identities.ts`), alongside the
-  existing non-MR `debugger`. An `AGENT_IDENTITIES` entry defines `kit-steward`,
+  existing non-MR `debugger`. An `AGENT_IDENTITIES` entry defines `bot-steward`,
   display name **Alfred (steward)**, a Micah avatar (`alfred.png`), and
   `tokenVar: KIT_TOKEN_STEWARD`. `ensure-agent-identities.ts` provisions it
   automatically (it iterates `AGENT_IDENTITIES`).
 - The steward is **not** added to `AgentRole` / `ALL_AGENT_ROLES`, so the status
   machine, `roleFromLabels`, and block transitions never see it.
 - Mention dispatch introduces a dispatchable-role set that includes `steward`
-  without widening the status-machine role type. `parseKitMentions` and
-  `roleFromKitUsername` (and therefore `resolveDispatchRoles`) recognize
-  `@kit-steward`; state roles from labels remain the six MR roles.
+  without widening the status-machine role type. `parseAgentMentions` and
+  `roleFromAgentUsername` (and therefore `resolveDispatchRoles`) recognize
+  `@bot-steward`; state roles from labels remain the six MR roles.
 - The steward ACL grants `mr.openDraft`, `session.transcripts`, `web.search`,
   and `memory.*`. It never grants `mr.setStatus`, `mr.merge`, `git.pushBranch`,
   or `mr.comment`: the spec MR is created by `mr_open_draft` in the agency
@@ -98,7 +98,7 @@ reuses that day's steward session and is given the mentioning MR's details.
 
 ### 3. Mention path
 
-- The relay's note handler accepts `@kit-steward` mentions on MRs and routes
+- The relay's note handler accepts `@bot-steward` mentions on MRs and routes
   them to the steward. Because the steward works at repo scope, the mention
   reuses the day's session rather than creating a per-MR session. The relay
   builds the steward session/work specially: session name
@@ -257,7 +257,7 @@ collects evidence (source + glab + transcripts) → optional Brave research →
 writes `SPEC.md` → `mr_open_draft` (or no MR) → writes wiki digest → prune old
 sessions.
 
-**Mention:** GitLab note webhook → relay verifies token → parses `@kit-steward`
+**Mention:** GitLab note webhook → relay verifies token → parses `@bot-steward`
 → prompts day session (creating it if needed) with MR context → steward replies
 via `glab mr note`.
 
@@ -275,7 +275,7 @@ normal flow.
 
 ## Testing
 
-- Unit: identity list + `steward` not in `ALL_AGENT_ROLES`; `@kit-steward`
+- Unit: identity list + `steward` not in `ALL_AGENT_ROLES`; `@bot-steward`
   mention + resolve-roles; ACL isolation (steward cannot `mr.setStatus`/`mr.merge`;
   other roles cannot use steward tools); steward/cron session + conversation
   naming; `mr_open_draft` `kind: "spec"`; `session_transcripts` (mock `pg`);
@@ -316,7 +316,7 @@ normal flow.
 1. Land identity, agent, tools, layers, relay routing, and auth in the agency
    repo.
 2. Publish the `brave-search` layer and the `agency-steward` image.
-3. Run `ensure-agent-identities` to create `kit-steward` and its permissions.
+3. Run `ensure-agent-identities` to create `bot-steward` and its permissions.
 4. Set the Brave + DB secrets; create the daily pipeline schedule (06:00 UTC).
 </content>
 </invoke>

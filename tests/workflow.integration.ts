@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Integration test: create a child project, register the relay webhook, then
- * follow the live agency machine (kit-* sessions — not kit:agent CI jobs).
+ * follow the live agency machine (bot-* sessions — not kit:agent CI jobs).
  *
  * Usage:
  *   GITLAB_TOKEN=… node --experimental-strip-types tests/workflow.integration.ts [--cleanup]
@@ -38,11 +38,11 @@ import {
   probeSessionTurns,
 } from "../src/integration/agent-work.ts";
 import {
-  commitFromKitRole,
+  commitFromAgentRole,
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
-  isKitAgentReportNote,
-  kitUsername,
+  isAgentReportNote,
+  agentUsername,
   labelsIncludeAny,
   pickSplitChildMr,
   missingNamespaceMessage,
@@ -469,7 +469,7 @@ function namesHumanApprovalRefusal(body = ""): boolean {
     /only a human can|approve the MR in GitLab/i.test(body);
 }
 
-/** Newest real note from this role's kit-* identity (never a start note), or undefined. */
+/** Newest real note from this role's bot-* identity (never a start note), or undefined. */
 async function lastAgentNote(
   projectId: number,
   mrIid: number,
@@ -478,12 +478,12 @@ async function lastAgentNote(
   const notes = await apiJson<NoteLike[]>(
     `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=50&sort=desc`,
   ).catch(() => [] as NoteLike[]);
-  return notes.find((n) => isKitAgentReportNote(n, role));
+  return notes.find((n) => isAgentReportNote(n, role));
 }
 
 async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
-  const name = "kit-developer merged after deploy-approved";
-  console.log("\n[12] Waiting for kit-developer to merge…");
+  const name = "bot-developer merged after deploy-approved";
+  console.log("\n[12] Waiting for bot-developer to merge…");
   const outcome = await waitFor(
     `developer merged !${mr.iid}`,
     async () => {
@@ -521,7 +521,7 @@ async function mergeStep(projectId: number, mr: ListedMr): Promise<void> {
 }
 
 /**
- * Has kit-<role> done anything on this MR?
+ * Has bot-<role> done anything on this MR?
  *
  * A real note (a start note is not one) or a commit settles it. Only when
  * neither exists does the Rig session
@@ -539,11 +539,11 @@ async function agentDidWork(
   const notes = await apiJson<NoteLike[]>(
     `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=20`,
   );
-  const note = notes.some((n) => isKitAgentReportNote(n, role));
+  const note = notes.some((n) => isAgentReportNote(n, role));
   const commits = await apiJson<CommitLike[]>(
     `/projects/${projectId}/merge_requests/${mrIid}/commits?per_page=50`,
   );
-  const commit = commits.some((c) => commitFromKitRole(c, role));
+  const commit = commits.some((c) => commitFromAgentRole(c, role));
   if (note || commit) return true;
   const probe = await probeSessionTurns(
     {
@@ -572,7 +572,7 @@ async function waitForAgent(
   let lastKickAt = Date.now();
   let sawTransient = false;
   await waitFor(
-    `kit-${role} on !${mrIid}`,
+    `bot-${role} on !${mrIid}`,
     async () => (await agentDidWork(projectId, mrIid, role, mrId)) ? true : null,
     AGENT_WAIT_MS,
     {
@@ -589,7 +589,7 @@ async function waitForAgent(
         lastKickAt = Date.now();
         sawTransient = false;
         console.log(
-          `  re-kicking label dispatch for kit-${role} on !${mrIid} ` +
+          `  re-kicking label dispatch for bot-${role} on !${mrIid} ` +
             "(no agent work yet)",
         );
         try {
@@ -653,7 +653,7 @@ type StaleImageFinding = {
  * failure. Any other role's question is a genuine block on either ref.
  */
 function questionFromPreviousImages(question: QuestionFinding): boolean {
-  return question.asker === kitUsername("planner") &&
+  return question.asker === agentUsername("planner") &&
     process.env.CI_PIPELINE_SOURCE === "merge_request_event";
 }
 
@@ -1003,7 +1003,7 @@ async function main() {
         : "hook missing",
     );
 
-    console.log("\n[2c] Ensuring kit-* members on child…");
+    console.log("\n[2c] Ensuring bot-* members on child…");
     const members = await run(
       "node",
       [
@@ -1018,7 +1018,7 @@ async function main() {
       },
     );
     record(
-      "Ensure kit-* members on child",
+      "Ensure bot-* members on child",
       members.ok,
       members.ok ? members.out.trim().slice(-200) : members.out.slice(-400),
     );
@@ -1154,9 +1154,9 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     console.log("  kicking label dispatch (spec MR is test-opened)…");
     await kickKitStatusDispatch(projectId, specMr.iid);
 
-    console.log("\n[7] Waiting for kit-scaffolder on the draft spec…");
+    console.log("\n[7] Waiting for bot-scaffolder on the draft spec…");
     await waitForAgent(projectId, specMr.iid, "scaffolder", specMr.id);
-    record("kit-scaffolder worked on draft spec", true);
+    record("bot-scaffolder worked on draft spec", true);
 
     console.log("\n[7c] Approving kit::spec plan → status::ready…");
     const specLabels = await approveToReady(projectId, specMr.iid);
@@ -1189,9 +1189,9 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
 
     let taskMr = split;
     if (split.labels.includes("kit::epic") && !split.labels.includes("kit::task")) {
-      console.log("\n[8-epic] Waiting for kit-planner on epic, then merge…");
+      console.log("\n[8-epic] Waiting for bot-planner on epic, then merge…");
       await waitForAgent(projectId, split.iid, "planner", split.id);
-      record("kit-planner worked on epic", true);
+      record("bot-planner worked on epic", true);
       const epicLabels = await approveToReady(projectId, split.iid);
       record(
         "Epic MR approved to status::ready",
@@ -1217,9 +1217,9 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       // Agent-opened: the relay dispatched the planner on `open` (no kick).
     }
 
-    console.log("\n[8b] Waiting for kit-planner on the draft task…");
+    console.log("\n[8b] Waiting for bot-planner on the draft task…");
     await waitForAgent(projectId, taskMr.iid, "planner", taskMr.id);
-    record("kit-planner worked on draft task", true);
+    record("bot-planner worked on draft task", true);
 
     console.log("\n[8d] Approving kit::task plan → status::ready…");
     const taskLabels = await approveToReady(projectId, taskMr.iid);
@@ -1229,7 +1229,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       taskLabels.join(","),
     );
 
-    console.log("\n[9] Waiting for kit-developer → status::ready-for-review…");
+    console.log("\n[9] Waiting for bot-developer → status::ready-for-review…");
     const afterDev = await waitForMrLabels(
       projectId,
       taskMr.iid,
@@ -1237,7 +1237,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       `developer ${STATUS.readyForReview} on !${taskMr.iid}`,
     );
     recordLabelWait(
-      "kit-developer set status::ready-for-review",
+      "bot-developer set status::ready-for-review",
       afterDev,
       afterDev.labels.includes(STATUS.readyForReview),
     );
@@ -1247,11 +1247,11 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       // A lane held at a human question does not move again on its own, so the
       // stages behind it are reported as blocked, not polled to their deadlines.
       recordSkip(
-        "kit-reviewer, kit-tester, and merge",
+        "bot-reviewer, bot-tester, and merge",
         `not attempted: ${afterDev.question.message}`,
       );
     } else {
-      console.log("\n[10] Waiting for kit-reviewer…");
+      console.log("\n[10] Waiting for bot-reviewer…");
       const afterReview = await waitForMrLabels(
         projectId,
         taskMr.iid,
@@ -1259,7 +1259,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
         `reviewer resolution on !${taskMr.iid}`,
       );
       recordLabelWait(
-        "kit-reviewer set approved or changes-requested",
+        "bot-reviewer set approved or changes-requested",
         afterReview,
         labelsIncludeAny(afterReview.labels, [
           STATUS.approved,
@@ -1275,11 +1275,11 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
 
       if (afterReview.question) {
         recordSkip(
-          "kit-tester and merge",
+          "bot-tester and merge",
           `not attempted: ${afterReview.question.message}`,
         );
       } else if (afterReview.labels.includes(STATUS.approved)) {
-        console.log("\n[11] Waiting for kit-tester…");
+        console.log("\n[11] Waiting for bot-tester…");
         const afterTest = await waitForMrLabels(
           projectId,
           taskMr.iid,
@@ -1293,11 +1293,11 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
             label: STATUS.deployApproved,
             newFlowLabel: STATUS.testingDone,
             reason:
-              `kit-tester set ${STATUS.deployApproved} without ${STATUS.testingDone}`,
+              `bot-tester set ${STATUS.deployApproved} without ${STATUS.testingDone}`,
           },
         );
         recordLabelWait(
-          "kit-tester set testing-done or changes-requested",
+          "bot-tester set testing-done or changes-requested",
           afterTest,
           labelsIncludeAny(afterTest.labels, [
             STATUS.testingDone,
@@ -1314,11 +1314,11 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
           recordSkip("documenter", `not attempted: ${afterTest.question.message}`);
         } else if (afterTest.previousImages) {
           recordSkip(
-            "kit-documenter, docs review, and merge",
+            "bot-documenter, docs review, and merge",
             `not attempted: ${afterTest.staleImage}`,
           );
         } else if (afterTest.labels.includes(STATUS.testingDone)) {
-          console.log("\n[11a] Waiting for kit-documenter…");
+          console.log("\n[11a] Waiting for bot-documenter…");
           const afterDocs = await waitForMrLabels(
             projectId,
             taskMr.iid,
@@ -1326,7 +1326,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
             `documenter resolution on !${taskMr.iid}`,
           );
           recordLabelWait(
-            "kit-documenter set documented or changes-requested",
+            "bot-documenter set documented or changes-requested",
             afterDocs,
             labelsIncludeAny(afterDocs.labels, [
               STATUS.documented,
@@ -1350,7 +1350,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
               `docs review on !${taskMr.iid}`,
             );
             recordLabelWait(
-              "kit-reviewer set deploy-approved or changes-requested after the docs",
+              "bot-reviewer set deploy-approved or changes-requested after the docs",
               afterDocsReview,
               labelsIncludeAny(afterDocsReview.labels, [
                 STATUS.deployApproved,
@@ -1369,7 +1369,7 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
         }
       } else {
         recordSkip(
-          "kit-tester",
+          "bot-tester",
           `reviewer requested changes: ${afterReview.labels.join(",")}`,
         );
       }

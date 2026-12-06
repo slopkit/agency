@@ -25,18 +25,18 @@ function note(partial: Partial<GitLabNote> = {}): GitLabNote {
 
 describe("roleFromUsername", () => {
   it("reads the agency roles and leaves humans alone", () => {
-    expect(roleFromUsername("kit-developer")).toBe("developer");
-    expect(roleFromUsername("kit-reviewer")).toBe("reviewer");
+    expect(roleFromUsername("bot-developer")).toBe("developer");
+    expect(roleFromUsername("bot-reviewer")).toBe("reviewer");
     expect(roleFromUsername("wsosnowski")).toBe("");
     expect(roleFromUsername("")).toBe("");
-    expect(roleFromUsername("kit-operator")).toBe("operator");
+    expect(roleFromUsername("bot-operator")).toBe("operator");
     expect(roleFromUsername("kitbot")).toBe("");
   });
 });
 
 describe("isAgentUsername", () => {
   it("only matches the kit- identities", () => {
-    expect(isAgentUsername("kit-tester")).toBe(true);
+    expect(isAgentUsername("bot-tester")).toBe(true);
     expect(isAgentUsername("kit_developer")).toBe(false);
     expect(isAgentUsername("kit-")).toBe(false);
   });
@@ -45,7 +45,7 @@ describe("isAgentUsername", () => {
 describe("conversationFrom", () => {
   it("marks system activity and agent notes", () => {
     const entries = conversationFrom([
-      note({ id: 1, author: { username: "kit-developer", name: "Alice" } }),
+      note({ id: 1, author: { username: "bot-developer", name: "Alice" } }),
       note({ id: 2, system: true, body: "changed the description" }),
       note({ id: 3, author: { username: "wsosnowski", name: "Witold" } }),
     ]);
@@ -80,8 +80,8 @@ describe("buildTask", () => {
       projectId: 8,
       mr,
       notes: [
-        note({ id: 1, author: { username: "kit-developer", name: "Alice" } }),
-        note({ id: 2, author: { username: "kit-reviewer", name: "Doug" } }),
+        note({ id: 1, author: { username: "bot-developer", name: "Alice" } }),
+        note({ id: 2, author: { username: "bot-reviewer", name: "Doug" } }),
         note({ id: 3, system: true, body: "changed the description" }),
       ],
       labelEvents: [

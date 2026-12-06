@@ -35,11 +35,11 @@ describe("mapWebhookToTriggerVars", () => {
     }
   });
 
-  it("still syncs issue writes by a human or a kit-* role", () => {
+  it("still syncs issue writes by a human or a bot-* role", () => {
     // The actor rule exists so our bookkeeping starts no pipeline, not as a
     // security boundary: the guardian's and janitor's own findings must keep
     // mirroring, and a human whose name merely contains "bot" too.
-    for (const username of ["wsosnowski", "kit-guardian", "kit-janitor", "robotnic"]) {
+    for (const username of ["wsosnowski", "bot-guardian", "bot-janitor", "robotnic"]) {
       expect(
         mapWebhookToTriggerVars({
           object_kind: "issue",

@@ -117,7 +117,7 @@ export function operatorMentionPrompt(
   prompt: string,
 ): string {
   const context = [
-    "Operator mention: a human mentioned @kit-operator on this MR.",
+    "Operator mention: a human mentioned @bot-operator on this MR.",
     "You are one conversation-scoped session with a single slopkit/chat-stack checkout — the MR below is not your clone, and this conversation may already be mid-work on another project. Do not treat it as the current directory.",
     ...operatorMrContextLines({
       projectPath: work.projectPath,

@@ -664,7 +664,7 @@ export function operatorStartPrompt(
     lines.push(
       "No MR was picked, so this session cannot reply on an MR: mr_comment has " +
         "no merge-request iid. Pick an MR the next time you start it, or wait " +
-        "for an @kit-operator mention on one.",
+        "for an @bot-operator mention on one.",
     );
   }
   const opening = (input.prompt ?? "").trim();
@@ -938,7 +938,7 @@ async function dispatchWork(
   let prompt = work.message;
   const preflight = deps.preflight;
   // The steward and the operator are not MR-scoped: a re-mention is the normal
-  // way to hand them more work, so the `kit-<role>`-note latch must not skip it.
+  // way to hand them more work, so the `bot-<role>`-note latch must not skip it.
   // (That latch is about dispatch loops; `resolve-roles.ts`'s "never
   // label-driven" is a separate rule about how the role is resolved.)
   if (

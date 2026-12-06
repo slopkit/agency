@@ -55,7 +55,7 @@ const LABEL_EVENT = {
   action: "add",
   label: { name: "status::ready" },
   created_at: "2026-11-28T14:53:46.414Z",
-  user: { username: "kit-planner" },
+  user: { username: "bot-planner" },
 };
 
 const DISCUSSION = {
@@ -107,7 +107,7 @@ describe("readMrContext", () => {
       action: "add",
       label: "status::ready",
       createdAt: "2026-11-28T14:53:46.414Z",
-      user: { username: "kit-planner" },
+      user: { username: "bot-planner" },
     }]);
     expect(context.mr).toEqual({
       title: SNAPSHOT.title,

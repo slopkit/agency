@@ -3,6 +3,7 @@ import type { AgentIdentity } from "../src/agents/identities.ts";
 import {
   accessForRole,
   ensurePat,
+  ensureUser,
   getGroupVar,
   pickToken,
   setApiFetch,
@@ -48,9 +49,9 @@ describe("pickToken", () => {
 describe("ensurePat fails closed", () => {
   const identity = {
     role: "scaffolder",
-    username: "kit-scaffolder",
+    username: "bot-scaffolder",
     name: "Richard (scaffolder)",
-    email: "kit-scaffolder@users.noreply.example",
+    email: "bot-scaffolder@slopkit.dev",
     avatarPath: "",
     avatar: "",
     tokenVar: "KIT_TOKEN_SCAFFOLDER",
@@ -121,7 +122,7 @@ describe("ensurePat fails closed", () => {
 
     // A fresh identity has no token by definition, so setting one is not a
     // rotation and must not need --rotate — that is how a role rollout
-    // (`kit-janitor`) publishes its KIT_TOKEN_*.
+    // (`bot-janitor`) publishes its KIT_TOKEN_*.
     await ensurePat(7, identity, true);
 
     expect(calls).toEqual([
@@ -129,6 +130,68 @@ describe("ensurePat fails closed", () => {
       "POST /users/7/personal_access_tokens",
       "GET /groups/slopkit/variables/KIT_TOKEN_SCAFFOLDER",
       "POST /groups/slopkit/variables",
+    ]);
+  });
+});
+
+describe("ensureUser renames an existing legacy identity", () => {
+  afterEach(() => {
+    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllEnvs();
+  });
+
+  const identity = {
+    role: "scaffolder",
+    username: "bot-scaffolder",
+    name: "Richard (scaffolder)",
+    email: "bot-scaffolder@slopkit.dev",
+    avatarPath: "",
+    avatar: "",
+    tokenVar: "KIT_TOKEN_SCAFFOLDER",
+    micah: {},
+  } as unknown as AgentIdentity;
+
+  it("renames kit-scaffolder in place instead of creating a second account", async () => {
+    const calls: string[] = [];
+    const puts: Array<Record<string, unknown>> = [];
+    setApiFetch((async (url: string, init?: RequestInit) => {
+      const path = String(url).replace(/^.*\/api\/v4/, "");
+      calls.push(`${init?.method ?? "GET"} ${path}`);
+      if (path === "/users?username=bot-scaffolder") {
+        return new Response("[]", { status: 200 });
+      }
+      if (path === "/users?username=kit-scaffolder") {
+        return new Response(
+          JSON.stringify([
+            { id: 9, username: "kit-scaffolder", name: "Richard (scaffolder)" },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (path === "/users/9") {
+        puts.push(JSON.parse(String(init?.body)));
+        return new Response("{}", { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    }) as unknown as typeof fetch);
+    vi.stubEnv("CI_API_V4_URL", "https://pipeline.example/api/v4");
+
+    await expect(ensureUser(identity)).resolves.toEqual({
+      id: 9,
+      created: false,
+    });
+    expect(calls).toEqual([
+      "GET /users?username=bot-scaffolder",
+      "GET /users?username=kit-scaffolder",
+      "PUT /users/9",
+    ]);
+    expect(puts).toEqual([
+      {
+        username: "bot-scaffolder",
+        name: "Richard (scaffolder)",
+        email: "bot-scaffolder@slopkit.dev",
+        skip_reconfirmation: true,
+      },
     ]);
   });
 });

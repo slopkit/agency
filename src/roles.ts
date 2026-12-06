@@ -5,7 +5,7 @@ export type StewardRole = typeof STEWARD_ROLE;
 
 /**
  * The operator is an OpenCode role, not a Flue agent: it has no status-machine
- * edges, so it is not an `AgentRole`. It is reachable by `@kit-operator`
+ * edges, so it is not an `AgentRole`. It is reachable by `@bot-operator`
  * mention only — no label set ever names it.
  */
 export const OPERATOR_ROLE = "operator" as const;

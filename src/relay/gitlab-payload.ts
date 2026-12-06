@@ -87,7 +87,7 @@ export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
     // A pipeline per issue write is not free: the stall report's own nightly
     // bookkeeping lands here and starts the full `main` pipeline seconds after
     // the maintenance schedule starts the same work. Access-token actors are
-    // the only ones dropped — humans and `kit-*` roles keep syncing.
+    // the only ones dropped — humans and `bot-*` roles keep syncing.
     if (isAccessTokenUsername(user?.username)) return null;
     return {
       KIT_EVENT: "issue",

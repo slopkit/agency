@@ -71,7 +71,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRequest`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts`, `src/gitlab/client.test.ts` |
 | GitLab listing pagination | `src/gitlab/http.ts` — `gitlabPages` | `scripts/request-shape.test.ts` |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
-| What counts as a `kit-*` identity | `src/agents/identities.ts` — `isKitAgentUsername` | Review |
+| What counts as a `bot-*` identity | `src/agents/identities.ts` — `isAgentUsername` | Review |
 | Reading one merge request's context (label events with their actor, snapshot, notes with diff locations, recent commits) | `src/gitlab/mr-context.ts` — `readMrContext` | Review |
 | Mapping a merge request's context rows, including the actor on a label event | `src/gitlab/mr-context-rows.ts` — `mapLabelEvents`, `mapDiscussionNotes`, `mapMrSnapshot`, `mapCommits` | Review |
 | Note and label-event time order | `src/gitlab/mr-context-rows.ts` — `byCreatedAt` | Review |
@@ -130,8 +130,8 @@ ends on a time boundary — so each keeps only the status handling it needs.
 `src/gitlab/client.test.ts` asks five of those methods for a signal, so the conversion is proven on
 the wire as well as by the scan.
 
-Three of these rules break silently when copied. `isKitAgentUsername` decides whether an event came
-from a person, so a second copy of the `kit-` username test lets an agent answer its own note.
+Three of these rules break silently when copied. `isAgentUsername` decides whether an event came
+from a person, so a second copy of the `bot-` username test lets an agent answer its own note.
 `byCreatedAt` takes the sort direction as an argument beside the comparator, because "the latest
 note" and "a replay" differ only in that argument. `agencySessionName` and `agencySessionPrefix`
 write the name that `parseAgencySessionName` and the console read back, so the shape keeps one

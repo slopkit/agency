@@ -43,13 +43,13 @@ follow.
 - Your own writes mostly do not come back to you. The relay drops bot actors, so
   a push or a status write you make does not re-prompt this session, and you
   should not wait for an echo of your own action. The one exception is a comment
-  you write that names `@kit-<role>`: that dispatches the role you named. Use it
+  you write that names `@bot-<role>`: that dispatches the role you named. Use it
   to start or restart an agent; do not use it to prompt yourself, because
-  `@kit-operator` in your own comment dispatches nothing.
+  `@bot-operator` in your own comment dispatches nothing.
 - A stuck agent: read its transcript (`session_transcripts`) to see where it
   stalled, then decide. Stopping it (`session_stop`) is the last resort, since it
   aborts the run and wipes the session. To restart an agent on its MR, comment on
-  that MR naming the role — `@kit-developer retry the failing test` — and say
+  that MR naming the role — `@bot-developer retry the failing test` — and say
   what it should do; the relay wakes that role with the full MR context even if
   it already posted there, which is the same wake a person's mention gives. A
   stop followed by that comment is the normal retry: the stop is the delete, the

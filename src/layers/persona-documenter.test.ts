@@ -43,7 +43,7 @@ describe("persona-documenter layer", () => {
     expect(prompt).toContain("kit:layer:persona-documenter");
     expect(prompt).toContain("status::documenting");
     expect(prompt).toContain("status::documented");
-    expect(prompt).toContain("Documented-by: kit-documenter");
+    expect(prompt).toContain("Documented-by: bot-documenter");
     expect(prompt).toContain("review-documentation");
     expect(prompt).toContain("Never merge the");
     expect(prompt).toContain("Skip is the default");

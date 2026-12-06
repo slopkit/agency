@@ -162,9 +162,9 @@ describe("session_subscribe", () => {
     }, noStep);
     const list = await store.list("agency-operator-c1");
     if (!list.ok) throw new Error(list.reason);
-    // `agency-operator-c1` is the Rig session; `kit-operator-c1` is the thread
+    // `agency-operator-c1` is the Rig session; `bot-operator-c1` is the thread
     // id the relay reads. Both spellings come from one mapping.
-    expect(list.value[0].conversationId).toBe("kit-operator-c1");
+    expect(list.value[0].conversationId).toBe("bot-operator-c1");
   });
 
   it("rejects a non-operator role through the ACL", async () => {

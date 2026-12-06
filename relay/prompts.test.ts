@@ -16,11 +16,11 @@ const operatorWork: AgentWork = {
   mrIid: 47,
   mrId: 4711,
   role: "operator",
-  message: "@kit-operator have a look at this MR",
+  message: "@bot-operator have a look at this MR",
   reason: "human_note",
   mode: "agent",
   noteId: 61,
-  noteBody: "@kit-operator have a look at this MR",
+  noteBody: "@bot-operator have a look at this MR",
   author: "alice",
   mrTitle: "Add auth",
   mrUrl: "https://gitlab.example/slopkit/agency/-/merge_requests/47",
@@ -32,11 +32,11 @@ const stewardWork: AgentWork = {
   mrIid: 7,
   mrId: 900,
   role: "steward",
-  message: "@kit-steward please sweep",
+  message: "@bot-steward please sweep",
   reason: "human_note",
   mode: "agent",
   noteId: 12,
-  noteBody: "@kit-steward please sweep",
+  noteBody: "@bot-steward please sweep",
   author: "alice",
   mrTitle: "Add auth",
   mrUrl: "https://gitlab.example/slopkit/child/-/merge_requests/7",
@@ -45,8 +45,8 @@ const stewardWork: AgentWork = {
 const indexerWork: AgentWork = {
   ...stewardWork,
   role: "indexer",
-  message: "@kit-indexer the page is wrong",
-  noteBody: "@kit-indexer the page is wrong",
+  message: "@bot-indexer the page is wrong",
+  noteBody: "@bot-indexer the page is wrong",
 };
 
 describe("mrHeadLines", () => {
@@ -73,7 +73,7 @@ describe("noteContextLines", () => {
   it("carries the note id and the note body", () => {
     expect(noteContextLines(operatorWork)).toEqual([
       "Note id: 61",
-      "Note: @kit-operator have a look at this MR",
+      "Note: @bot-operator have a look at this MR",
     ]);
   });
 
@@ -81,7 +81,7 @@ describe("noteContextLines", () => {
     const wake = { ...operatorWork, noteId: undefined, noteBody: undefined };
     expect(noteContextLines(wake)).toEqual([
       "Note id: unknown",
-      "Note: @kit-operator have a look at this MR",
+      "Note: @bot-operator have a look at this MR",
     ]);
   });
 
@@ -133,7 +133,7 @@ describe("stewardMentionPrompt", () => {
         "MR URL: https://gitlab.example/slopkit/child/-/merge_requests/7",
         "Author: alice",
         "Note id: 12",
-        "Note: @kit-steward please sweep",
+        "Note: @bot-steward please sweep",
       ].join("\n") + "\n\nplease sweep",
     );
   });
@@ -152,7 +152,7 @@ describe("indexerMentionPrompt", () => {
         "MR URL: https://gitlab.example/slopkit/child/-/merge_requests/7",
         "Author: alice",
         "Note id: 12",
-        "Note: @kit-indexer the page is wrong",
+        "Note: @bot-indexer the page is wrong",
       ].join("\n") + "\n\nthe page is wrong",
     );
   });
@@ -168,7 +168,7 @@ describe("operatorMentionPrompt", () => {
     );
     expect(prompt).toContain("Author: alice");
     expect(prompt).toContain("Note id: 61");
-    expect(prompt).toContain("Note: @kit-operator have a look at this MR");
+    expect(prompt).toContain("Note: @bot-operator have a look at this MR");
     expect(prompt).toContain("glab mr note -R slopkit/agency 47");
     expect(prompt).toContain("slopkit/chat-stack");
     expect(prompt.trimEnd().endsWith("please look")).toBe(true);
@@ -181,14 +181,14 @@ describe("operatorMentionPrompt", () => {
     const prompt = operatorMentionPrompt(operatorWork, "please look");
     const count = (needle: string) => prompt.split(needle).length - 1;
     expect(count("Note id: 61")).toBe(1);
-    expect(count("Note: @kit-operator have a look at this MR")).toBe(1);
+    expect(count("Note: @bot-operator have a look at this MR")).toBe(1);
     expect(count("Project: slopkit/agency")).toBe(1);
     expect(count("Author: alice")).toBe(1);
     const order = [
       "MR title: Add auth",
       "glab mr note -R slopkit/agency 47",
       "Note id: 61",
-      "Note: @kit-operator",
+      "Note: @bot-operator",
     ].map((needle) => prompt.indexOf(needle));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -200,7 +200,7 @@ describe("operatorMentionPrompt", () => {
     const wake = { ...operatorWork, noteId: undefined, noteBody: undefined };
     const prompt = operatorMentionPrompt(wake, "please look");
     expect(prompt).toContain("Note id: unknown");
-    expect(prompt).toContain("Note: @kit-operator have a look at this MR");
+    expect(prompt).toContain("Note: @bot-operator have a look at this MR");
   });
 });
 
@@ -220,7 +220,7 @@ describe("mrPayload", () => {
       wakeExpectsReply: false,
       message: "please look",
       noteId: 61,
-      noteBody: "@kit-operator have a look at this MR",
+      noteBody: "@bot-operator have a look at this MR",
       author: "alice",
       mrTitle: "Add auth",
       mrUrl: "https://gitlab.example/slopkit/agency/-/merge_requests/47",

@@ -46,7 +46,7 @@ export function markerTargetLabel(target: MarkerTarget | null): string {
 }
 
 /**
- * The account a marker is cast as: the role's own `kit-<role>` identity, the one
+ * The account a marker is cast as: the role's own `bot-<role>` identity, the one
  * whose PAT the plan carries.
  *
  * Both the write and the read are scoped to it. GitLab awards are per user, so
@@ -56,7 +56,7 @@ export function markerTargetLabel(target: MarkerTarget | null): string {
  * other role on that comment, and every role on an MR for the MR's life.
  */
 export function markerUsername(role: string): string {
-  return identityForRole(role)?.username ?? `kit-${role}`;
+  return identityForRole(role)?.username ?? `bot-${role}`;
 }
 
 /** Why a plan casts nothing. A closed set, so the log line stays readable. */

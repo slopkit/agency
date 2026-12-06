@@ -8,7 +8,7 @@
  *
  * There are two reasons a lane stops, and they are not the same sentence. A lane
  * nobody was ever asked to work on stopped *before* the role wrote, so "no note
- * from @kit-<role> has appeared since" is true of it. An approved merge that
+ * from @bot-<role> has appeared since" is true of it. An approved merge that
  * stopped is usually one the role wrote on and then stopped, and that sentence
  * would be false — the documenter's own note is on `!246` while its merge step
  * sat. A stall says what actually stopped: the merge step, and the refusal the
@@ -73,7 +73,7 @@ function waitedSentence(context: RedriveWakeContext): string {
       : stopped;
   }
   if (!context.clockAt) return `${label}.`;
-  return `${label}, and no note from @kit-${context.role} has appeared since.`;
+  return `${label}, and no note from @bot-${context.role} has appeared since.`;
 }
 
 /**

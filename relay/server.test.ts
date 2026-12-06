@@ -530,13 +530,13 @@ describe("createRelayHandler — Rig dispatch", () => {
     const createProjectPipeline = vi.fn(async () =>
       new Response("{}", { status: 201 })
     );
-    const fetchPreviousNoteAuthor = vi.fn(async () => "kit-planner");
+    const fetchPreviousNoteAuthor = vi.fn(async () => "bot-planner");
     const { status, triggered } = await postHook(
       {
         object_kind: "note",
         user: { username: "alice" },
         project,
-        object_attributes: { id: 10, note: "please deepen @kit-developer" },
+        object_attributes: { id: 10, note: "please deepen @bot-developer" },
         merge_request: {
           id: 1001,
           iid: 3,
@@ -553,7 +553,7 @@ describe("createRelayHandler — Rig dispatch", () => {
       "agency-42-3-planner",
     ]);
     expect(
-      triggered.every((t) => t.payload.message === "please deepen @kit-developer"),
+      triggered.every((t) => t.payload.message === "please deepen @bot-developer"),
     ).toBe(true);
   });
 
@@ -564,7 +564,7 @@ describe("createRelayHandler — Rig dispatch", () => {
         object_kind: "note",
         user: { username: "alice" },
         project,
-        object_attributes: { id: 10, note: "please deepen @kit-developer" },
+        object_attributes: { id: 10, note: "please deepen @bot-developer" },
         merge_request: {
           id: 1001,
           iid: 3,
@@ -572,7 +572,7 @@ describe("createRelayHandler — Rig dispatch", () => {
         },
       },
       {
-        fetchPreviousNoteAuthor: async () => "kit-planner",
+        fetchPreviousNoteAuthor: async () => "bot-planner",
         recordSession: async (opts) => {
           recorded.push({ role: opts.role, sessionName: opts.sessionName });
         },
@@ -584,7 +584,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     ]);
   });
 
-  it("routes @kit-steward mentions to the agency day session with MR context", async () => {
+  it("routes @bot-steward mentions to the agency day session with MR context", async () => {
     const saved = process.env.KIT_STEWARD_DATE;
     process.env.KIT_STEWARD_DATE = "2026-10-03";
     try {
@@ -596,7 +596,7 @@ describe("createRelayHandler — Rig dispatch", () => {
           default_branch: "main",
           path_with_namespace: "slopkit/child",
         },
-        object_attributes: { id: 10, note: "@kit-steward please sweep" },
+        object_attributes: { id: 10, note: "@bot-steward please sweep" },
         merge_request: {
           id: 1001,
           iid: 3,
@@ -620,7 +620,7 @@ describe("createRelayHandler — Rig dispatch", () => {
         mrIid: 3,
         mrId: 1001,
         noteId: 10,
-        noteBody: "@kit-steward please sweep",
+        noteBody: "@bot-steward please sweep",
         author: "alice",
         mrTitle: "Add auth",
         mrUrl: "https://gitlab.example/g/p/-/merge_requests/3",
@@ -631,7 +631,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     }
   });
 
-  it("routes @kit-operator mentions to the conversation session, never an MR-scoped one", async () => {
+  it("routes @bot-operator mentions to the conversation session, never an MR-scoped one", async () => {
     const saved = {
       token: process.env.KIT_TOKEN_OPERATOR,
       repoUrl: process.env.KIT_OPERATOR_REPO_URL,
@@ -653,7 +653,7 @@ describe("createRelayHandler — Rig dispatch", () => {
             default_branch: "main",
             path_with_namespace: "slopkit/child",
           },
-          object_attributes: { id: 10, note: "@kit-operator have a look" },
+          object_attributes: { id: 10, note: "@bot-operator have a look" },
           merge_request: {
             id: 1001,
             iid: 3,
@@ -684,7 +684,7 @@ describe("createRelayHandler — Rig dispatch", () => {
       });
       expect(created[0]?.env).toMatchObject({ GITLAB_TOKEN: "operator-pat" });
       expect(created[0]?.work?.context).toMatchObject({
-        conversationId: "kit-operator-3-42",
+        conversationId: "bot-operator-3-42",
         role: "operator",
         mode: "mention",
         mentionProjectId: "42",
@@ -720,7 +720,7 @@ describe("createRelayHandler — Rig dispatch", () => {
           default_branch: "main",
           path_with_namespace: "slopkit/child",
         },
-        object_attributes: { id: 12, note: "@kit-operator one more thing" },
+        object_attributes: { id: 12, note: "@bot-operator one more thing" },
         merge_request: {
           id: 1001,
           iid: 3,
@@ -742,10 +742,10 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(prompted[0]?.prompt).toContain("one more thing");
   });
 
-  it("ignores kit-* agent notes", async () => {
+  it("ignores bot-* agent notes", async () => {
     const { status, created, getByName } = await postHook({
       object_kind: "note",
-      user: { username: "kit-developer" },
+      user: { username: "bot-developer" },
       project,
       object_attributes: { id: 11, note: "done" },
       merge_request: {
@@ -996,7 +996,7 @@ describe("createRelayHandler — Rig dispatch", () => {
         {
           iid: 32,
           labels: ["kit::spec"],
-          author: { username: "kit-janitor" },
+          author: { username: "bot-janitor" },
         },
       ]);
       const { created } = await postHook(
@@ -1012,7 +1012,7 @@ describe("createRelayHandler — Rig dispatch", () => {
         {
           iid: 33,
           labels: ["kit::spec"],
-          author: { username: "kit-steward" },
+          author: { username: "bot-steward" },
         },
       ]);
       const { created } = await postHook(
@@ -1091,7 +1091,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     ]);
     const message = String(triggered[0]?.payload.message);
     expect(message).toContain("persona-documenter");
-    expect(message).toContain("Documented-by: kit-documenter");
+    expect(message).toContain("Documented-by: bot-documenter");
     expect(message).toContain("status::documented");
   });
 
@@ -1273,7 +1273,7 @@ describe("createRelayHandler — Rig dispatch", () => {
       object_kind: "note",
       user: { username: "alice" },
       project,
-      object_attributes: { id: 88, note: "@kit-documenter revert" },
+      object_attributes: { id: 88, note: "@bot-documenter revert" },
       merge_request: {
         id: 2003,
         iid: 10,
@@ -1284,7 +1284,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(triggered.map((t) => t.sessionName)).toEqual([
       "agency-42-10-documenter",
     ]);
-    expect(triggered[0]?.payload.message).toContain("@kit-documenter revert");
+    expect(triggered[0]?.payload.message).toContain("@bot-documenter revert");
   });
 
   it("on MR close wipes sessions", async () => {
@@ -1347,7 +1347,7 @@ describe("createRelayHandler — Rig dispatch", () => {
   it("does not dispatch when the scaffolder opens its own draft spec MR", async () => {
     const { status, triggered } = await postHook({
       object_kind: "merge_request",
-      user: { username: "kit-scaffolder" },
+      user: { username: "bot-scaffolder" },
       project,
       object_attributes: {
         action: "open",
@@ -1363,10 +1363,10 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(triggered).toEqual([]);
   });
 
-  it("dispatches the lane role when a kit-* agent opens a labelled MR", async () => {
+  it("dispatches the lane role when a bot-* agent opens a labelled MR", async () => {
     const { status, triggered } = await postHook({
       object_kind: "merge_request",
-      user: { username: "kit-scaffolder" },
+      user: { username: "bot-scaffolder" },
       project,
       object_attributes: {
         action: "open",
@@ -1381,7 +1381,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(status).toBe(204);
     expect(triggered).toHaveLength(1);
     expect(triggered[0]?.sessionName).toBe("agency-42-17-planner");
-    expect(triggered[0]?.payload.message).toContain("opened by kit-scaffolder");
+    expect(triggered[0]?.payload.message).toContain("opened by bot-scaffolder");
   });
 
   it("wakes the state role when a human opens a labelled kit:: MR", async () => {
@@ -1424,7 +1424,7 @@ describe("createRelayHandler — Rig dispatch", () => {
   it("does not dispatch a guardian spec MR open (kit::spec + kit::protector)", async () => {
     const { triggered } = await postHook({
       object_kind: "merge_request",
-      user: { username: "kit-guardian" },
+      user: { username: "bot-guardian" },
       project,
       object_attributes: {
         action: "open",
@@ -1443,7 +1443,7 @@ describe("createRelayHandler — Rig dispatch", () => {
   it("dispatches the lane role when a kit::protector MR opens (guardian self-approving)", async () => {
     const { status, triggered } = await postHook({
       object_kind: "merge_request",
-      user: { username: "kit-guardian" },
+      user: { username: "bot-guardian" },
       project,
       object_attributes: {
         action: "open",
@@ -1459,7 +1459,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(status).toBe(204);
     expect(triggered).toHaveLength(1);
     expect(triggered[0]?.sessionName).toBe("agency-42-14-planner");
-    expect(triggered[0]?.payload.message).toContain("opened by kit-guardian");
+    expect(triggered[0]?.payload.message).toContain("opened by bot-guardian");
   });
 
   it("ensures the project webhook on first contact and keeps going if that fails", async () => {
@@ -1892,7 +1892,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     const { req, res, done } = mockReqRes(
       {
         object_kind: "note",
-        user: { id: 8, username: "kit-tester" },
+        user: { id: 8, username: "bot-tester" },
         project,
         object_attributes: {
           id: 11,
@@ -2189,7 +2189,7 @@ describe("createRelayHandler — operator subscriptions", () => {
 
   it("never prompts for a bot actor", async () => {
     const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
-    const { status } = await postHook(pipelineEvent("kit-operator"), {
+    const { status } = await postHook(pipelineEvent("bot-operator"), {
       readSubscriptions: async () => [subscription],
       promptOperator,
     });
@@ -2810,7 +2810,7 @@ describe("createRelayHandler — the human question label", () => {
         "update",
         ["kit::task", "status::ready"],
         ["kit::task", "status::ready", "human::question"],
-        "kit-developer",
+        "bot-developer",
       ),
     );
     expect(triggered).toEqual([]);
@@ -2882,7 +2882,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
   ) {
     return {
       object_kind: "note",
-      user: opts.user ?? { id: OPERATOR_ID, username: "kit-operator" },
+      user: opts.user ?? { id: OPERATOR_ID, username: "bot-operator" },
       project,
       merge_request: {
         id: 3001,
@@ -2912,7 +2912,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
 
   function operatorUser(id = OPERATOR_ID) {
     return vi.fn(async () =>
-      new Response(JSON.stringify({ id, username: "kit-operator" }), {
+      new Response(JSON.stringify({ id, username: "bot-operator" }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       })
@@ -2947,12 +2947,12 @@ describe("createRelayHandler — an operator mention dispatches the role it name
     id: 61,
     body: "Implementation done. Status → ready-for-review.",
     createdAt: "2026-11-12T16:00:00Z",
-    author: "kit-developer",
+    author: "bot-developer",
   };
 
   it("wakes a role that already posted, and says the operator asked", async () => {
     const { status, triggered } = await postHook(
-      noteEvent("@kit-developer retry the failing test"),
+      noteEvent("@bot-developer retry the failing test"),
       {
         isOperatorActor: identity(operatorUser()),
         preflight: preflightOver({ notes: [developerNote] }),
@@ -2972,7 +2972,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
 
   it("wakes a role that never ran as a first run", async () => {
     const { triggered } = await postHook(
-      noteEvent("@kit-developer retry the failing test"),
+      noteEvent("@bot-developer retry the failing test"),
       {
         isOperatorActor: identity(operatorUser()),
         preflight: preflightOver({}),
@@ -3001,7 +3001,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
 
   it("never dispatches the operator from its own note", async () => {
     const { triggered } = await postHook(
-      noteEvent("@kit-operator take a look"),
+      noteEvent("@bot-operator take a look"),
       { isOperatorActor: identity(operatorUser()) },
       env,
     );
@@ -3011,7 +3011,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
 
   it("dispatches only the other role when the note names both", async () => {
     const { triggered, created } = await postHook(
-      noteEvent("@kit-operator please have @kit-reviewer look again"),
+      noteEvent("@bot-operator please have @bot-reviewer look again"),
       { isOperatorActor: identity(operatorUser()) },
       env,
     );
@@ -3028,7 +3028,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
   it("wakes the role and leaves human::question set", async () => {
     const written: string[][] = [];
     const { triggered } = await postHook(
-      noteEvent("@kit-developer retry", {
+      noteEvent("@bot-developer retry", {
         labels: ["kit::task", "status::ready", "human::question"],
       }),
       {
@@ -3056,7 +3056,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
 
   it("still drops an access-token bot note naming roles", async () => {
     const { triggered, created } = await postHook(
-      noteEvent("@kit-developer retry", {
+      noteEvent("@bot-developer retry", {
         user: { id: 9, username: "group_365_bot_fcdbfc2d" },
       }),
       { isOperatorActor: identity(operatorUser()) },
@@ -3067,10 +3067,10 @@ describe("createRelayHandler — an operator mention dispatches the role it name
     expect(created).toEqual([]);
   });
 
-  it("still drops a kit-* role note naming roles", async () => {
+  it("still drops a bot-* role note naming roles", async () => {
     const { triggered } = await postHook(
-      noteEvent("@kit-developer take over", {
-        user: { id: 8, username: "kit-tester" },
+      noteEvent("@bot-developer take over", {
+        user: { id: 8, username: "bot-tester" },
       }),
       { isOperatorActor: identity(operatorUser()) },
       env,
@@ -3081,8 +3081,8 @@ describe("createRelayHandler — an operator mention dispatches the role it name
 
   it("drops a note that claims the operator's username under another id", async () => {
     const { triggered, created } = await postHook(
-      noteEvent("@kit-developer retry", {
-        user: { id: 99, username: "kit-operator" },
+      noteEvent("@bot-developer retry", {
+        user: { id: 99, username: "bot-operator" },
       }),
       { isOperatorActor: identity(operatorUser()) },
       env,
@@ -3096,7 +3096,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
     const logs: string[] = [];
     const read = operatorUser();
     const { triggered } = await postHook(
-      noteEvent("@kit-developer retry"),
+      noteEvent("@bot-developer retry"),
       {
         isOperatorActor: createOperatorIdentity({
           env: { ...env, KIT_TOKEN_OPERATOR: "" },
@@ -3122,7 +3122,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
     const isOperatorActor = identity(read);
 
     const first = await postHook(
-      noteEvent("@kit-developer retry"),
+      noteEvent("@bot-developer retry"),
       { isOperatorActor },
       env,
     );
@@ -3130,7 +3130,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
     expect(read).toHaveBeenCalledTimes(1);
 
     const second = await postHook(
-      noteEvent("@kit-developer retry"),
+      noteEvent("@bot-developer retry"),
       { isOperatorActor },
       env,
     );
@@ -3142,7 +3142,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
 
   it("keeps the latch for a human mention of a role that already posted", async () => {
     const { triggered } = await postHook(
-      noteEvent("@kit-developer take another look", {
+      noteEvent("@bot-developer take another look", {
         user: { id: 5, username: "alice" },
       }),
       {
@@ -3157,7 +3157,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
 
   it("records the operator reason on the dispatch event", async () => {
     await postHook(
-      noteEvent("@kit-developer retry"),
+      noteEvent("@bot-developer retry"),
       { isOperatorActor: identity(operatorUser()) },
       env,
     );
@@ -3443,7 +3443,7 @@ describe("createRelayHandler — pipeline wakes", () => {
               id: 1,
               body: "Merging once its pipeline is green.",
               createdAt: "2026-11-19T06:36:42Z",
-              author: "kit-documenter",
+              author: "bot-documenter",
             }],
             commits: [],
             baseMessage: work.message,
@@ -3479,7 +3479,7 @@ describe("createRelayHandler — pipeline wakes", () => {
               id: 4,
               body: "Pushed the fix; waiting on CI.",
               createdAt: "2026-11-19T06:36:42Z",
-              author: "kit-developer",
+              author: "bot-developer",
             }],
             commits: [],
             baseMessage: work.message,
@@ -3715,7 +3715,7 @@ describe("GitLab request headers", () => {
         }),
       [
         { id: 9, system: true, author: { username: "group_bot" } },
-        { id: 8, author: { username: "kit-janitor" } },
+        { id: 8, author: { username: "bot-janitor" } },
       ],
     );
     expect(url).toBe(
@@ -3725,7 +3725,7 @@ describe("GitLab request headers", () => {
       Accept: "application/json",
       "PRIVATE-TOKEN": "relay-pat",
     });
-    expect(result).toBe("kit-janitor");
+    expect(result).toBe("bot-janitor");
   });
 
   it("gives both relay reads the shared request budget", async () => {
@@ -4050,7 +4050,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
     expect(message).toContain("the merge step stopped there");
     expect(message).toContain("The refusal that holds it is `conflict`");
     // Neither wake carries the other's sentence.
-    expect(message).not.toContain("no note from @kit-documenter has appeared since");
+    expect(message).not.toContain("no note from @bot-documenter has appeared since");
   });
 
   it("names the newest pipeline, not an older failure", async () => {

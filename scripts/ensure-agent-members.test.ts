@@ -105,7 +105,7 @@ describe("ensureProjectMember", () => {
     stub(() => json({ access_level: OWNER }));
     vi.stubEnv("CI_API_V4_URL", "https://pipeline.example/api/v4");
     vi.stubEnv("GITLAB_HOST", "session.example");
-    await ensureProjectMember(81, "kit-operator", OWNER);
+    await ensureProjectMember(81, "bot-operator", OWNER);
     expect(calls[0]?.url.startsWith("https://pipeline.example/api/v4/"))
       .toBe(true);
     // The environment is read per request, not frozen at import.
@@ -114,7 +114,7 @@ describe("ensureProjectMember", () => {
 
   it("writes nothing when the level is already held", async () => {
     stub(() => json({ access_level: OWNER }));
-    await ensureProjectMember(81, "kit-operator", OWNER);
+    await ensureProjectMember(81, "bot-operator", OWNER);
     expect(calls.map((c) => c.method)).toEqual(["GET"]);
   });
 
@@ -124,7 +124,7 @@ describe("ensureProjectMember", () => {
         ? json({ message: "404 Not found" }, 404)
         : json({ id: 1 }, 201)
     );
-    await ensureProjectMember(55, "kit-scaffolder", 40);
+    await ensureProjectMember(55, "bot-scaffolder", 40);
     expect(calls.map((c) => c.method)).toEqual(["GET", "POST"]);
   });
 
@@ -140,7 +140,7 @@ describe("ensureProjectMember", () => {
       }
       return json({ message: "403 Forbidden" }, 403);
     });
-    await expect(ensureProjectMember(81, "kit-operator", OWNER))
+    await expect(ensureProjectMember(81, "bot-operator", OWNER))
       .resolves.toBeUndefined();
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
@@ -151,8 +151,8 @@ describe("ensureProjectMember", () => {
         ? json({ access_level: 40 })
         : json({ message: "403 Forbidden" }, 403)
     );
-    await expect(ensureProjectMember(81, "kit-operator", OWNER))
-      .rejects.toThrow(/add member kit-operator: 403/);
+    await expect(ensureProjectMember(81, "bot-operator", OWNER))
+      .rejects.toThrow(/add member bot-operator: 403/);
   });
 });
 
@@ -174,9 +174,9 @@ describe("the credential a member write carries", () => {
     }) as unknown as typeof fetch);
 
     vi.stubEnv("GITLAB_TOKEN", "first-token");
-    await ensureProjectMember(81, "kit-operator", 1);
+    await ensureProjectMember(81, "bot-operator", 1);
     vi.stubEnv("GITLAB_TOKEN", "second-token");
-    await ensureProjectMember(81, "kit-operator", 1);
+    await ensureProjectMember(81, "bot-operator", 1);
 
     expect(seen).toEqual(["first-token", "second-token"]);
   });

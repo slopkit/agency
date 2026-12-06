@@ -18,7 +18,7 @@ import { isStartNote } from "../gitlab/start-note.ts";
  * Preflight for agent runs — skip re-entry loops and build MR context
  * for the agent prompt when a run (or re-run) proceeds.
  *
- * Latch on the latest `kit-{role}` MR note, not historical `kit:agent:*` CI jobs.
+ * Latch on the latest `bot-{role}` MR note, not historical `kit:agent:*` CI jobs.
  *
  * This module decides and never reads: the four shapes arrive as arguments
  * (`LabelEventWithUser`, `MrSnapshot`, `MrNote`, `MrCommit`), the reader lives
@@ -81,8 +81,8 @@ export type PreflightDecision =
 
 const MR_NOTES_PROMPT_MAX = 50;
 
-export function kitRoleUsername(role: string): string {
-  return `kit-${role}`;
+export function agentRoleUsername(role: string): string {
+  return `bot-${role}`;
 }
 
 export function isBotUser(
@@ -104,7 +104,7 @@ export function isAgentRelevantLabel(label: string): boolean {
 }
 
 /**
- * Latest non-system note from this role's kit-* identity that is not a start
+ * Latest non-system note from this role's bot-* identity that is not a start
  * note.
  *
  * This is the skip rule's anchor, and it has to be the newest *real* note: a
@@ -117,7 +117,7 @@ export function lastSuccessfulAgentNote(
   notes: MrNote[],
   role: string,
 ): MrNote | null {
-  const author = kitRoleUsername(role).toLowerCase();
+  const author = agentRoleUsername(role).toLowerCase();
   const hits = notes.filter((n) =>
     !n.system &&
     (n.body || "").trim() &&
@@ -198,7 +198,7 @@ export function peerStatusHandoffAfter(
   if (!currentStatus || !previousStatus || currentStatus === previousStatus) {
     return null;
   }
-  const self = kitRoleUsername(role).toLowerCase();
+  const self = agentRoleUsername(role).toLowerCase();
   const sorted = byCreatedAt(events, "oldest");
   for (const event of sorted) {
     if (event.createdAt <= afterIso) continue;
@@ -233,7 +233,7 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
       return {
         skip: true,
         reason:
-          `kit-${input.role} already posted at ${prior.createdAt} (note #${prior.id}); no human status/kit/human label change, MR note, or peer status handoff since — skipping to avoid a loop`,
+          `bot-${input.role} already posted at ${prior.createdAt} (note #${prior.id}); no human status/kit/human label change, MR note, or peer status handoff since — skipping to avoid a loop`,
       };
     }
   }
@@ -282,7 +282,7 @@ export function buildAgentMessage(args: {
   );
   if (args.priorSuccessAt) {
     lines.push(
-      `- Re-run: previous @${kitRoleUsername(args.role)} note at ${args.priorSuccessAt}` +
+      `- Re-run: previous @${agentRoleUsername(args.role)} note at ${args.priorSuccessAt}` +
         (args.priorNoteId ? ` (note #${args.priorNoteId})` : "") +
         `. ${rerunReason(args)} — continue from that; do not redo discovery already reflected below.`,
     );
@@ -359,7 +359,7 @@ function rerunReason(args: {
 }): string {
   if (args.requestedByOperator) {
     return "The operator asked for this run by mentioning " +
-      `@${kitRoleUsername(args.role)} on this MR`;
+      `@${agentRoleUsername(args.role)} on this MR`;
   }
   if (args.pipelineResult) return "A pipeline result arrived since then";
   if (args.redrive) {

@@ -7,13 +7,13 @@ import { gitlabFetch } from "../gitlab/http.ts";
  *
  * The relay drops a note from any bot before it reads the body, because a bot
  * note is the loop signal the preflight latch exists for. The operator is the
- * one machine identity whose explicit `@kit-<role>` mention should dispatch: it
+ * one machine identity whose explicit `@bot-<role>` mention should dispatch: it
  * is how a person restarts a stopped session without visiting the MR. So the
  * drop needs one narrow exception, and this module answers the question that
  * exception asks — "is this note's author the operator's own GitLab user?"
  *
  * The answer is the **user id** behind `KIT_TOKEN_OPERATOR`, not the username
- * `kit-operator`. A webhook payload claims its author, so comparing usernames
+ * `bot-operator`. A webhook payload claims its author, so comparing usernames
  * would accept an impersonating payload; and the operator's credential may be a
  * group access token acting as `group_<n>_bot_…`, which no username check would
  * recognise. The id is read from `/user` once per token value and cached for

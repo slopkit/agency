@@ -50,7 +50,7 @@ the label and wakes the agent, and `mr_merge` refuses while the question is open
 every `status::*` label — status describes live work, and a merged MR has none — whether it came from
 `mr_merge` or from the GitLab console. See `AGENTS.md`.
 
-A wake leaves a marker where it was asked. A comment naming `@kit-<role>` gets 👀 when that role's run
+A wake leaves a marker where it was asked. A comment naming `@bot-<role>` gets 👀 when that role's run
 for the wake starts and ✅ when it ends, cast as the role with its own token; a wake with no comment —
 a `status::*` transition, an approval, a pipeline result — gets the pair on the MR. A comment marks
 itself whatever woke the role, and only the absence of a comment moves the marker to the MR. ❌ marks
@@ -72,7 +72,7 @@ without the tool, since its daily run has no MR: a mention on a merge request ge
 `glab mr note`.
 
 The **janitor** is a parallel quality lane, not a step in that chain. It surveys the project (manual
-`kit:janitor-survey`, the daily `kit:janitor-review` cron, or `@kit-janitor` on an MR) and ships one
+`kit:janitor-survey`, the daily `kit:janitor-review` cron, or `@bot-janitor` on an MR) and ships one
 `kit::refactor` MR: a tidy batch, or one larger move — extracting an API layer into its own module,
 package, or crate, adopting a maintained dependency in place of hand-written code, or a structural
 change whose only behavior deltas are declared (HTML nesting that renders the same, log wording) —
@@ -86,8 +86,8 @@ open MR per lane: at most one `kit::refactor` and at most one planned `kit::spec
 refuses a second. A survey that finds nothing writes one wiki note and opens no MR.
 
 Three roles are outside that MR chain and are never resolved from a label: the **steward**
-(`@kit-steward`, daily maintenance review), the **indexer** (`@kit-indexer`, the per-project
-knowledge base), and the **operator** (`@kit-operator`, a chat session across projects). The operator composes OpenCode as its work service rather than Flue, so it has no
+(`@bot-steward`, daily maintenance review), the **indexer** (`@bot-indexer`, the per-project
+knowledge base), and the **operator** (`@bot-operator`, a chat session across projects). The operator composes OpenCode as its work service rather than Flue, so it has no
 agent module and no status-machine edges; its tools reach it through the OpenCode adapters scoped by
 its row in `src/tools/acl.ts`. See [The operator session](#the-operator-session) for how it starts,
 [Session control](#session-control-transcripts-and-stop) for the transcripts and stop tools, and
@@ -162,10 +162,10 @@ There are three ways to reach the conversation, all of them producing the same s
 |---|---|---|
 | Rig runtime UI | You pick it | The conversation you open |
 | `npm run operator:start -- --conversation-id <id>` | You pick it (`KIT_OPERATOR_CONVERSATION` also works) | The flag, for scripting a start; no CI job |
-| `@kit-operator` mention on an MR | Derived | `` `${mrIid}-${projectId}` ``, so no human has to choose one |
+| `@bot-operator` mention on an MR | Derived | `` `${mrIid}-${projectId}` ``, so no human has to choose one |
 
 The same id always maps to the same session (`agency-operator-<id>`, conversation thread
-`kit-operator-<id>`), so a second prompt continues the thread instead of starting a new one. Ids are
+`bot-operator-<id>`), so a second prompt continues the thread instead of starting a new one. Ids are
 trimmed and must match `[A-Za-z0-9][A-Za-z0-9._-]*`: they become a session-name segment, so `/`,
 `:`, and spaces are rejected.
 
@@ -196,7 +196,7 @@ but not the three create-env extras. Such a session has no name to subscribe
 under and no runtime token to stop another session with. The tools say so rather
 than guessing an identity: the subscription tools return "no session name in
 env", and `session_stop` returns "runtime client not configured". Start those
-sessions through `operator-start` or an `@kit-operator` mention.
+sessions through `operator-start` or an `@bot-operator` mention.
 
 A Flue session keeps the `initialData` of its create. The operator session outlives the mention that
 started it, so a mention prompt carries its own MR context (`operatorMentionPrompt`): project, title,
@@ -258,7 +258,7 @@ Stop means delete. `RuntimeClient` exposes no stop route, and Rig's delete abort
 the session. The tool never writes a `status::` label on another MR (its authority is the runtime
 token, not a state-machine edge) and never re-dispatches. A stopped session comes back from the next
 label-driven relay event, from a fresh operator prompt, or — the route the operator has from inside
-the MR — from a comment the operator writes naming `@kit-<role>` (see § Operator dispatch).
+the MR — from a comment the operator writes naming `@bot-<role>` (see § Operator dispatch).
 
 Two refusals, both returned as an error rather than thrown, and both before the runtime call: the
 caller's own session, compared against `KIT_SESSION_NAME`, and any name under the operator's session
@@ -272,7 +272,7 @@ lands on the not-configured path.
 
 ## Operator dispatch
 
-An operator comment that names `@kit-<role>` starts that role on the MR, whether or not it has run
+An operator comment that names `@bot-<role>` starts that role on the MR, whether or not it has run
 there before. It is how the operator restarts a session it stopped without asking a person to visit
 the MR and type "retry": the stop is the delete, and the comment is the deliberate second step, so
 the transcript and the MR agree on who was asked to run the work again.
@@ -281,12 +281,12 @@ The relay's note path drops every bot author before it reads the body, because a
 signal the preflight latch exists for. The operator is the one exception, and it is decided by the
 GitLab **user id** behind `KIT_TOKEN_OPERATOR` — read once from `/user` per token value and cached for
 the process — never by username: a webhook payload claims its author, and the operator's credential
-may be a group access token whose bot username is not `kit-operator` at all. An unset token, a failed
+may be a group access token whose bot username is not `bot-operator` at all. An unset token, a failed
 `/user` read (not cached, so the next note retries), a read without an id, or a payload without an id
 all answer "not the operator", and the note is dropped as before.
 
 An operator note dispatches only the roles it names. Labels and the previous note's author contribute
-nothing (that is `resolveDispatchRoles` with `mentionsOnly`), `@kit-operator` never dispatches the
+nothing (that is `resolveDispatchRoles` with `mentionsOnly`), `@bot-operator` never dispatches the
 operator itself, and the note writes no label and does not answer a `human::question`. The wake is an
 explicit request, so it carries `requestedByOperator` into `decidePreflight`: a role that already
 posted would otherwise be skipped by the already-posted latch, and the re-run line in its prompt says

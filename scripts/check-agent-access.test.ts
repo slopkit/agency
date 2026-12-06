@@ -13,11 +13,11 @@ describe("diffAccess", () => {
     const rows = diffAccess(
       steward,
       { group: 20, projects: { "slopkit/agency": 40, "slopkit/kit-memory": 30 } },
-      "kit-steward",
+      "bot-steward",
     );
     expect(rows).toEqual([
       {
-        username: "kit-steward",
+        username: "bot-steward",
         scope: "slopkit/kit-memory",
         have: 30,
         want: 40,
@@ -30,7 +30,7 @@ describe("diffAccess", () => {
       diffAccess(
         steward,
         { group: 20, projects: { "slopkit/agency": 40, "slopkit/kit-memory": 40 } },
-        "kit-steward",
+        "bot-steward",
       ),
     ).toEqual([]);
   });
@@ -39,11 +39,11 @@ describe("diffAccess", () => {
     const rows = diffAccess(
       steward,
       { group: 20, projects: { "slopkit/agency": 40 } },
-      "kit-steward",
+      "bot-steward",
     );
     expect(rows).toEqual([
       {
-        username: "kit-steward",
+        username: "bot-steward",
         scope: "slopkit/kit-memory",
         have: 0,
         want: 40,
@@ -55,15 +55,15 @@ describe("diffAccess", () => {
     const rows = diffAccess(
       developer,
       { group: 30, projects: {} },
-      "kit-developer",
+      "bot-developer",
     );
     expect(rows).toEqual([
-      { username: "kit-developer", scope: "slopkit", have: 30, want: 40 },
+      { username: "bot-developer", scope: "slopkit", have: 30, want: 40 },
     ]);
   });
 
   it("treats an absent group member as level 0", () => {
-    const rows = diffAccess(developer, { group: 0, projects: {} }, "kit-guardian");
+    const rows = diffAccess(developer, { group: 0, projects: {} }, "bot-guardian");
     expect(rows[0]).toMatchObject({ have: 0, want: 40 });
   });
 });
@@ -83,9 +83,9 @@ describe("declared ladder used by the check", () => {
     const operator = AGENT_IDENTITIES.find((i) => i.role === "operator");
     expect(operator).toBeDefined();
     expect(
-      diffAccess(accessForRole("operator"), { group: 30, projects: {} }, "kit-operator"),
+      diffAccess(accessForRole("operator"), { group: 30, projects: {} }, "bot-operator"),
     ).toEqual([
-      { username: "kit-operator", scope: "slopkit", have: 30, want: 50 },
+      { username: "bot-operator", scope: "slopkit", have: 30, want: 50 },
     ]);
   });
 });
@@ -110,10 +110,10 @@ describe("which instance a request asks", () => {
     vi.stubEnv("CI_API_V4_URL", "https://pipeline.example/api/v4");
     vi.stubEnv("GITLAB_HOST", "session.example");
 
-    await apiGet("/users?username=kit-steward");
+    await apiGet("/users?username=bot-steward");
 
     expect(urls).toEqual([
-      "https://pipeline.example/api/v4/users?username=kit-steward",
+      "https://pipeline.example/api/v4/users?username=bot-steward",
     ]);
   });
 
@@ -122,10 +122,10 @@ describe("which instance a request asks", () => {
     vi.stubEnv("GITLAB_HOST", "");
     vi.stubEnv("CI_API_V4_URL", "https://child.example/api/v4/");
 
-    await apiGet("/users?username=kit-steward");
+    await apiGet("/users?username=bot-steward");
 
     expect(urls[0]).toBe(
-      "https://child.example/api/v4/users?username=kit-steward",
+      "https://child.example/api/v4/users?username=bot-steward",
     );
   });
 });
@@ -145,9 +145,9 @@ describe("which credential a request carries", () => {
     }) as unknown as typeof fetch);
 
     vi.stubEnv("GITLAB_TOKEN", "first-token");
-    await apiGet("/users?username=kit-steward");
+    await apiGet("/users?username=bot-steward");
     vi.stubEnv("GITLAB_TOKEN", "second-token");
-    await apiGet("/users?username=kit-steward");
+    await apiGet("/users?username=bot-steward");
 
     expect(seen).toEqual(["first-token", "second-token"]);
   });
@@ -170,6 +170,6 @@ describe("--dry-run writes nothing and warns about absent variables", () => {
     );
     // No token on a dry run: still a plan, not an error.
     expect(res.status).toBe(0);
-    expect(res.stdout).toContain("would check kit-steward");
+    expect(res.stdout).toContain("would check bot-steward");
   });
 });

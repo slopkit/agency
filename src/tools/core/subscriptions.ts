@@ -79,7 +79,7 @@ export async function sessionSubscribeTool(
 
   // The canonical conversation id comes from the repo's own mapping, not a
   // hand-rolled prefix strip: `agency-operator-c1` is the Rig session name and
-  // `kit-operator-c1` is the conversation/thread id. Deriving one from the
+  // `bot-operator-c1` is the conversation/thread id. Deriving one from the
   // other keeps the two spellings in sync for the relay that reads this column.
   let conversationId: string;
   try {

@@ -2,14 +2,14 @@ import { errorMessage } from "../src/errors.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
-import { parseKitMentions } from "../src/dispatch/mentions.ts";
-import { roleFromKitUsername } from "../src/dispatch/previous-agent.ts";
+import { parseAgentMentions } from "../src/dispatch/mentions.ts";
+import { roleFromAgentUsername } from "../src/dispatch/previous-agent.ts";
 import {
   createOperatorIdentity,
   type OperatorActor,
 } from "../src/relay/operator-identity.ts";
 import {
-  isKitAgentUsername,
+  isAgentUsername,
   isMachineUsername,
   roleFromLabels,
 } from "../src/agents/identities.ts";
@@ -1394,7 +1394,7 @@ async function handleAgentWebhook(
     );
     // Parsed once: the bot-drop guard and the operator note's role list are the
     // same answer to "which roles does this note name".
-    const mentions = parseKitMentions(noteBody);
+    const mentions = parseAgentMentions(noteBody);
 
     // The bot drop stays the default: a machine write never asks for an agent
     // run. One exception — the operator naming a role in a comment is how a
@@ -1696,12 +1696,12 @@ async function handleAgentWebhook(
     }
 
     if (action === "open") {
-      // A kit-* agent opens an MR already labelled, so no label-update event
+      // A bot-* agent opens an MR already labelled, so no label-update event
       // follows and the lane role would never wake. Dispatch those.
-      // The guardian is `kit-guardian`, so kit::protector self-advance flows
+      // The guardian is `bot-guardian`, so kit::protector self-advance flows
       // through this same path — no separate branch.
       const actor = (event.user as { username?: string } | undefined)?.username;
-      if (!isKitAgentUsername(actor)) {
+      if (!isAgentUsername(actor)) {
         return await dispatchHumanOpenedMr(ctx, {
           projectId: ctx.projectId,
           mrIid,
@@ -1714,7 +1714,7 @@ async function handleAgentWebhook(
       if (!ctx.dispatchDeps) return missingRuntime();
       // The opener already acted; without this a scaffolder-opened draft spec
       // would dispatch the scaffolder onto its own new MR.
-      const actingRole = roleFromKitUsername(actor);
+      const actingRole = roleFromAgentUsername(actor);
       const roles = resolveDispatchRoles({ labels })
         .filter((role) => role !== actingRole);
       console.log(
