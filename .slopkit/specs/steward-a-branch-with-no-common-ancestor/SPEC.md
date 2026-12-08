@@ -29,6 +29,11 @@ origin/main <branch>` exits 1 for every open branch. Both sides carry a 2026-03-
 identical tree, one signed (`59eff85`), one not (`e4d903b`); `main` descends from the unsigned one
 since 2026-12-06 13:33Z.
 
+Re-read today, all seven branches older than the split answer that same shape — `base_sha: null`, both
+other SHAs populated, `changes_count` 305+ to 334+ — so this is one state with seven instances, not a
+quirk of one merge request. The listing the report already reads carries no `diff_refs` at all; only
+the single merge request read does.
+
 What that costs:
 
 - **`!272`** is `status::deploy-approved`, its head pipeline is green, and it carries the fix for the
@@ -59,18 +64,21 @@ person.
 
 ## Solution
 
-The nightly report tells an unmergeable merge request apart from a conflicting one, by the field that
-actually distinguishes them, and says so in the line a person reads. The role that owns the merge is
-asked once per target head to re-cut the branch onto the target, with the branch's own commits named;
-when the replay stops, the escalation carries the paths that stopped it. After that, a frozen merge
-request is either being repaired or in front of a person with the files to finish, and never a word
-that means both.
+The nightly report tells a branch with no common ancestor apart from a conflicting one, by the field
+that actually distinguishes them, and says so in the line a person reads. The role that owns the merge
+is asked once per target head to replay the branch's own commits onto the target; the replay returns
+the commits it applied, and when it stops, the question a person reads names the paths that stopped
+it. After that, a frozen merge request is either being repaired or in front of a person with the files
+to finish, and never a word that means both.
 
 ## Delivery shape
 
 - Size: medium
 - Shape: single task
-- Rationale: one new classification, one new branch action, and the key the nightly drive looks up.
+- Rationale: one new state in the vocabulary the report, the wake and the merge gate already share,
+  the key the nightly drive looks up, one branch action with its return value, and the ACL rows for the
+  lanes that may merge. None of the four ships alone — a state nobody can act on is exactly the report
+  this spec already has.
 
 ## User Stories
 
@@ -79,50 +87,73 @@ that means both.
 2. As the role that owns a frozen merge request, I want one wake per target head telling me to replay
    my branch's own commits onto the target, so the lane attempts the repair instead of reporting that
    a person is needed for work a machine can do.
-3. As a person who has to finish what the replay could not, I want the escalation to name the paths
-   that stopped it, so I do not start from `needs a person` and an empty page.
+3. As a person who has to finish what the replay could not, I want the question waiting on the merge
+   request to name the paths that stopped it, so I do not start from `needs a person` and an empty
+   page.
 4. As the fleet, I want a rewrite of a published branch to refuse when someone else has pushed since
    my read, so a repair never costs another writer's commit.
 
 ## Implementation Decisions
 
-**Two states, one signal.** An open merge request with a populated `head_sha` and `start_sha` and a
-null `diff_refs.base_sha` is *orphaned*: no common ancestor with its target. One with a `base_sha` and
-`has_conflicts` true is *conflicting*: a real clash in a shared history. Both block a merge; only the
-first needs a replay. The empty-`diff_refs` state of a freshly created merge request is not orphaned —
-the difference is the two populated SHAs — and the report's minimum age already keeps it out of the
-findings.
+**Two states, one word today.** An open merge request with a populated `head_sha` and `start_sha` and
+a null `diff_refs.base_sha` is *orphaned*: no common ancestor with its target. One with a `base_sha`
+and `has_conflicts` true is *conflicting*: a real clash in a shared history. Both block a merge; only
+the first needs a replay. The empty-`diff_refs` state of a freshly created merge request is not
+orphaned — the difference is the two populated SHAs — and the report's minimum age already keeps it
+out of the findings. The state is read from the single merge request, because the listing carries no
+`diff_refs` at all; that is one extra read per approved candidate, past the filters the report already
+applies.
 
-**One line, two counts.** The report prints `orphaned !<iid> age=<h>h commits=<n>` where it prints
-`stalled … conflict` today, and its summary carries both counts, so a night with eight frozen merge
-requests says so in one number. The classification is read, never inferred from a listing's
-`has_conflicts`.
+**One vocabulary, three readers.** `orphaned` joins `conflict` in the refusal reason the report and the
+nightly wake share, and in the merge gate's own refusal, so one word means one thing in all three. It
+outranks `conflict`: a branch with no common ancestor reports the conflict too, and the conflict is the
+symptom. A caller that asks `mr_merge` why it refused gets `orphaned` where it gets `conflicts` today,
+which is the difference between "read the replay result" and "resolve the clash" without a second read
+of the merge request.
+
+**One line, one added word.** The report's existing line keeps its shape and names the new state where
+it named `conflict`: `stalled !272 status::deploy-approved orphaned 116h`. The closing summary says how
+many of the frozen merge requests are orphaned, so a night with all eight says so in one number. The
+number of commits to replay is deliberately absent from the line: it needs the branch's history, which
+the report's API read does not have and should not fetch to print a number. The replay returns it.
 
 **The finding is keyed on the target head.** The nightly drive keys a waiting period on the merge
 request, the role and the newest add of its status label. A branch that cannot merge never moves that
 label, which is why one send is final today and `!272` has read `needs a person` since 12-06. An
-orphaned finding is keyed on the target branch's head commit instead: a repair is asked once per
-target head, a successful replay moves the head's relationship and the next night reads it as
-ordinary, and a failed replay escalates once and stays escalated until the target moves again.
+orphaned finding is keyed on the target branch's head commit instead: a repair is asked once per target
+head, a successful replay moves the merge request out of the finding, and a failed attempt is asked
+again only when the target moves. The ledger records the target head on an orphaned line, and a line
+written before this change still reads as the waiting period it was — no migration, and the first night
+after this ships gives `!272` the attempt it never had. The relay's re-drive body is unchanged: it
+names the project, the merge request and the role, and the relay composes its own prompt.
+
+**The wake names the repair.** A stall wake today says which refusal holds the merge request and hands
+the role the merge request. For an orphaned finding that sentence has to name the next step: the branch
+shares no commit with its target, so the role replays its own commits onto the target head with the
+replay action, then merges when the base returns. A wake that says `orphaned` and nothing more leaves
+the role re-reading the dead page the report just read.
 
 **The repair is one new branch action, not a shell habit.** It replays the commits `git cherry` marks
 as the branch's own onto the target head, then updates the source branch. It is a forced update of a
 published ref, so it carries a lease on the tip the run read: if the remote tip moved, it re-reads and
-starts over rather than overwriting. It is available to the roles whose lane ends in a merge —
-developer for work merge requests, janitor for its refactor, guardian for its protector — and to no
-one else. It never merges, never writes a `status::` label, and never touches another branch.
+starts over rather than overwriting. It fetches the history it needs and never trusts the clone it runs
+in — a session's clone is shallow, where `git cherry` is wrong rather than merely slow. It never
+merges, never writes a `status::` label, and never touches another branch.
 
-**The replay reports what it did, and proves it.** After the push the action re-reads the merge
-request and asserts the base is populated again; a still-null base is a failed repair, not a success
-line. When the replay stops on a conflict it aborts, pushes nothing, and returns the paths.
+**It is granted to the lanes that merge.** Developer for work, janitor for its refactor, guardian for
+its protector — the guardian's first branch write — and documenter for its docs lane, because that lane
+also ends in a merge. No role that cannot merge gets it, and the test is one assertion over the ACL
+table: a role that later gains a merge lane has to declare whether it can repair one.
 
-**The escalation carries the paths.** The ledger line for an escalated orphaned key names the paths
-the replay stopped on (bounded, in the same field format the ledger already uses), so the issue
-comment and the trace answer "which files?" without a session.
+**The replay reports what it did, and proves it.** After the push the action re-reads the merge request
+and asserts the base is populated again; a still-null base is a failed repair, not a success line. When
+the replay stops on a conflict it aborts, pushes nothing, and returns the paths that stopped it and the
+commits it applied.
 
-**`mr_merge` keeps refusing, and says which refusal.** The merge gate already answers `conflicts`
-when it cannot merge. It distinguishes the orphaned state in its reason, so a caller can tell "read
-the replay result" from "resolve the clash" without a second read of the merge request.
+**The escalation is the question, so it carries the paths.** The action's return value names those
+paths, and the role escalates with `mr_ask_human` naming them. `human::question` already keeps the
+nightly drive off that merge request, so the next night says nothing about it and the merge request
+holds the files a person needs instead of the report holding one more word.
 
 ## Testing Decisions
 
@@ -130,15 +161,20 @@ The pure decision already lives in one module with unit tests: the plan that tur
 night's ledger into sends, escalations and deferrals. The new classification and the new key belong
 there, tested with fixtures shaped like the real API answers — a merge request with a null base and
 two populated SHAs, one with a base and `has_conflicts`, and one with an empty `diff_refs` from the
-moment of creation. A test per shape, asserting the state and the key, is the whole of that seam.
+moment of creation. One test per shape asserts the state; one more asserts the waiting period — the
+same target head is not driven twice, and a moved head is.
 
-The report's own line is tested at the client seam it already uses, with a fixture merge request: one
-line, one count, and the same ledger entry a rerun of the same night would read.
+The report's line is tested at the client seam it already uses: one line, one summary count, and the
+same ledger entry a rerun of the same night would read. A ledger line written before this change must
+still read as a key, or the first night after this ships forgets every earlier attempt.
 
-The branch action is tested at the same seam the existing push uses: the git client's read of the
-source branch and its write, with a fixture for a moved tip (refuse, re-read) and for a stopped replay
-(abort, no push, paths returned). The merge gate's two reasons are one assertion each, on the
-function that already returns a reason.
+The branch action is tested at the process seam the repository already runs git through: a fake git
+reporting a moved tip (refuse, re-read), a stopped replay (abort, no push, paths returned), and a
+shallow clone (the action deepens before it asks). Its push is asserted to be a lease on the tip that
+was read, not a bare force.
+
+The merge gate's two reasons are one assertion each, on the function that already returns a reason.
+The ACL row is one assertion per merge-owning role, and one for a role that must not have it.
 
 No new seam is introduced: every test above sits on a module that already has one.
 
@@ -150,6 +186,9 @@ No new seam is introduced: every test above sits on a module that already has on
 - **Migrating the eight open merge requests by a scheduled job.** Each repair is one wake to the role
   that owns that merge request; a batch rewrite across lanes is not proposed and would not be
   reviewable.
+- **The operator's chat lane.** The operator can merge and push content, but no nightly wake reaches
+  it and it is not a Flue role; giving it the replay means a separate OpenCode adapter, which this
+  spec does not propose.
 - **Who merges a spec.** Which merge request closes a steward spec is a separate question, open for
   weeks, and unchanged here.
 - **The fleet's image age, the publish read-back, and the default-branch reader's unnamed error.**
