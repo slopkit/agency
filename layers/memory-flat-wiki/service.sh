@@ -1,0 +1,24 @@
+# The memory-flat-wiki layer's `mem` service (slopkit/mem). Run by
+# writeShellApplication, so errexit, nounset and pipefail are on.
+#
+# KIT_MEMORY_BACKEND=layer (set at session create for a group in
+# KIT_MEMORY_LAYER_GROUPS): serve the group's kit-memory-flat-wiki repo,
+# cloned into $MEM_ROOT on first use, pushed with the role's GitLab token.
+# Otherwise serve `none`, so a built-in session clones nothing; that is also
+# what runs when rig warms the service at build time.
+listen=${MEM_LISTEN:-127.0.0.1:7341}
+
+if [ "${KIT_MEMORY_BACKEND:-}" != "layer" ]; then
+  exec mem mcp --system none --http "$listen" --harness flue
+fi
+
+# The runtime sets the CA bundle for git; a session without it still verifies.
+if [ -z "${GIT_SSL_CAINFO:-}" ] && [ -f /etc/ssl/certs/ca-bundle.crt ]; then
+  export GIT_SSL_CAINFO=/etc/ssl/certs/ca-bundle.crt
+fi
+export MEM_ROOT="${MEM_ROOT:-$HOME/.mem/flat-wiki}"
+export MEM_REMOTE="${MEM_REMOTE:-https://${GITLAB_HOST:-gitlab.techtailors.net}/${KIT_MEMORY_GROUP:-slopkit}/kit-memory-flat-wiki.git}"
+# mem hands the token to git through an env-only credential helper.
+export MEM_GIT_TOKEN="${MEM_GIT_TOKEN:-${GITLAB_TOKEN:-}}"
+# MEM_ROLE and the GIT_AUTHOR_*/GIT_COMMITTER_* identity come from the role.
+exec mem mcp --system flat-wiki --http "$listen" --harness flue

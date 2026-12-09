@@ -5,6 +5,9 @@
     push.url = "git+https://gitlab.techtailors.net/slopkit/push?ref=main";
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
     protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
+    # Pinned to a release tag in Ship (`refs/tags/mem-v…`).
+    mem.url = "git+file:///home/wito/Projects/mem?ref=refs/heads/wito/flat-wiki";
+    mem.inputs.nixpkgs.follows = "nixpkgs";
     nixpkgs.follows = "kit/nixpkgs";
   };
 
@@ -14,6 +17,7 @@
     , kit
     , nixpkgs
     , protector
+    , mem
     }:
     let
       inherit (nixpkgs) lib;
@@ -37,7 +41,7 @@
 
       agentOut = role: (import (./agents + "/agency-${role}/flake.nix")).outputs {
         self = ./agents + "/agency-${role}";
-        inherit nixpkgs kit protector;
+        inherit nixpkgs kit protector mem;
       };
 
       layerModules = {
@@ -54,6 +58,7 @@
         operator-kit = import ./layers/operator-kit/default.nix;
         devenv = import ./layers/devenv/default.nix;
         protector = import ./layers/protector/default.nix { inherit protector; };
+        memory-flat-wiki = import ./layers/memory-flat-wiki/default.nix { inherit mem; };
         writing = import ./layers/writing/default.nix;
         quickpage = import ./layers/quickpage/default.nix;
         review-writing = import ./layers/review-writing/default.nix;
@@ -447,6 +452,35 @@
               jq -e '.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/tester.ts")' \
                 "$tester/services.json" >/dev/null
               jq -e '.mode == "service"' "$developer/harness.json" >/dev/null
+              touch "$out"
+            '';
+          agency-memory-layer = pkgs.runCommand "check-agency-memory-layer"
+            {
+              inherit developer steward operator;
+              nativeBuildInputs = [ pkgs.jq ];
+            }
+            ''
+              set -euo pipefail
+              # Every Flue role runs the mem service next to Flue, and Flue's env
+              # points at it; the session's backend decides what it serves.
+              for role in "$developer" "$steward"; do
+                jq -e '.compose | index("memory-flat-wiki")' "$role/compose.json" >/dev/null
+                jq -e '.services.mem.command == ["mem-flat-wiki-service"]' "$role/services.json" >/dev/null
+                jq -e '.services.mem.ready.tcp == "127.0.0.1:7341"' "$role/services.json" >/dev/null
+                jq -e '.services.mem.env.MEM_LISTEN == "127.0.0.1:7341"' "$role/services.json" >/dev/null
+                jq -e '.services.flue.env.MEM_MCP_URL == "http://127.0.0.1:7341/mcp"' "$role/services.json" >/dev/null
+                jq -e '.services.flue.env.MEM_MCP_TOOLS == "read,write,search,list"' "$role/services.json" >/dev/null
+                test -x "$(jq -r .path "$role/runtime.json")/mem-flat-wiki-service"
+                test -x "$(jq -r .path "$role/runtime.json")/mem"
+              done
+              # The service commits as the role's bot and serves the role's scope.
+              jq -e '.services.mem.env.MEM_ROLE == "developer"' "$developer/services.json" >/dev/null
+              jq -e '.services.mem.env.GIT_AUTHOR_NAME == "bot-developer"' "$developer/services.json" >/dev/null
+              jq -e '.services.mem.env.GIT_COMMITTER_EMAIL == "bot-developer@slopkit.dev"' "$developer/services.json" >/dev/null
+              jq -e '.services.mem.env.MEM_ROLE == "steward"' "$steward/services.json" >/dev/null
+              # The operator runs OpenCode, which has no MCP wiring for it.
+              jq -e '.compose | index("memory-flat-wiki") | not' "$operator/compose.json" >/dev/null
+              jq -e '.services | has("mem") | not' "$operator/services.json" >/dev/null
               touch "$out"
             '';
           # One check for both npmDepsHash pins. `buildNpmPackage` fails when

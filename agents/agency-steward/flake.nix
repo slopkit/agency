@@ -4,11 +4,13 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
+    mem.url = "git+file:///home/wito/Projects/mem?ref=refs/heads/wito/flat-wiki";
+    mem.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { nixpkgs, kit, ... }:
+  outputs = { nixpkgs, kit, mem, ... }:
     import ../role-outputs.nix {
-      inherit nixpkgs kit;
+      inherit nixpkgs kit mem;
       role = "steward";
       description = "Agency steward: daily agent review, propose kit::spec improvements.";
       extraLayerModules = {
