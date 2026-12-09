@@ -67,9 +67,10 @@ open, never as a wider tolerance.
 ## Delivery shape
 
 - Size: tiny
-- Shape: single-task
+- Shape: single-task — this spec is retyped in place to the task that implements it, so there is no
+  spec merge and no split
 - Rationale: two counting reads and one guard's arithmetic, with the tests that prove the replay of
-  this night.
+  this night. One MR, one shippable change.
 
 ## User Stories
 
@@ -88,15 +89,21 @@ open, never as a wider tolerance.
   the one the count reads. `updated_after` stays where the question is genuinely about records that
   changed, which is not this one.
 - **Closures are event-keyed too, from the record.** The host exposes no close-date filter, so the
-  closed-state candidates are read as today and kept only when their close timestamp is inside the
-  window. A candidate page that fills up makes the count a lower bound, which is printed as a lower
-  bound and used as one: the strict direction is the one that keeps the tracker open.
+  `state=closed&updated_after=` candidates are read as the count already reads them and kept only
+  when their close timestamp is inside the window. A candidate page that fills up makes the count a
+  lower bound, which is printed as a lower bound and used as one: the strict direction is the one
+  that keeps the tracker open.
 - **The counts carry their names.** The tracker records `merged:<iid>@<merged_at>` and
   `closed:<iid>@<closed_at>` lines beside the two numbers, bounded to what the read returned, the way
   it already records the stalls it found. The digest text names them for the same reader.
 - **An impossible result is a failed read.** When `merged + closed` exceeds the previous scan, the
   two counts cannot both describe the same open list; the tracker stays open and says the arithmetic
-  contradicts the last scan. That replaces a negative floor, which no scan can fail.
+  contradicts the last scan. That replaces a negative floor, which no scan can fail. The merge and
+  close counts are project-wide while the recorded scan counts only approval-labelled open merge
+  requests, so a burst — six merges in a window whose last scan held two — exceeds it with nothing
+  wrong. The report cannot tell that from a broken read, so it keeps the issue open and repeats the
+  finding until a stall rewrites the marker: a night of attention in the wrong direction, never a
+  tracker closed on a read that may have missed merge requests.
 - **The trace says which reads produced the numbers.** The summary line keeps `merged-since=` and
   `closed-since=` and names the lower-bound case when it occurs, so tomorrow's reader sees the
   difference between "none merged" and "could not tell".
@@ -130,6 +137,11 @@ named with its merge time.
 - **The publish failure and the unnamed red `main`.** `!282` covers both.
 - **A per-merge latency or throughput metric.** The tracker answers "is anything stuck", and one
   honest count is enough for that.
+- **The merged-with-status listing's `updated_after` read.** It asks which merged merge requests
+  still carry a status label, and it changes no count, no floor and no close decision, so a
+  description edit on an old merged merge request can still re-surface one there. Switching that
+  read would move the set of merge requests the tracker reports, and this spec leaves that set
+  alone.
 
 ## Further Notes
 
