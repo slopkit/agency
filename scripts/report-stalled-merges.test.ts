@@ -130,6 +130,48 @@ function capture() {
   };
 }
 
+describe("report-stalled-merges — the instance it reads", () => {
+  // `main` talks to the pipeline's instance, not the runner's host: a job on a
+  // mirror with its own `CI_API_V4_URL` must read the project it runs in.
+  it("calls the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
+    const { log } = capture();
+    const stub = stubFetch({
+      merged: ESCAPED,
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    const code = await main({
+      args: ["--no-issue"],
+      env: {
+        ...ENV,
+        GITLAB_HOST: "session.example",
+        CI_API_V4_URL: "https://pipeline.example/api/v4",
+      },
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    const first = stub.urls[0].split(" ")[1];
+    expect(new URL(first).origin).toBe("https://pipeline.example");
+  });
+
+  it("reaches a foreign instance when the job sets only CI_API_V4_URL", async () => {
+    const { log } = capture();
+    const stub = stubFetch({
+      merged: ESCAPED,
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    const code = await main({
+      args: ["--no-issue"],
+      env: { ...ENV, CI_API_V4_URL: "https://child.example/api/v4/" },
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    const first = stub.urls[0].split(" ")[1];
+    expect(new URL(first).origin).toBe("https://child.example");
+  });
+});
+
 describe("report-stalled-merges — merged MRs that kept a status", () => {
   it("names the escaped records with their labels", async () => {
     const { log, text } = capture();
@@ -451,6 +493,10 @@ describe("report-stalled-merges — the counts are events, not records", () => {
     expect(text()).toContain(
       `merge-event read stopped at its ${EVENT_PAGE_BUDGET}-page budget`,
     );
+    // A thousand names would bury the trace; the count is printed beside them.
+    expect(text()).toContain("!1019");
+    expect(text()).not.toContain("!1020");
+    expect(text()).toContain("merge-event and 980 more not named");
     // A lower bound can only raise the floor and keep the tracker open.
     expect(text()).toContain("kept-open #6");
     expect(stub.issueWrites).toHaveLength(0);

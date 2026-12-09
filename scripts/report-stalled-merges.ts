@@ -62,6 +62,7 @@ import {
 } from "../src/integration/approved-merge-latency.ts";
 import {
   countedText,
+  namedEvents,
   recordedScan,
   syncStallIssue,
   type CountedEvent,
@@ -335,9 +336,11 @@ function reportCounted(
   kind: "merge" | "close",
   log: (...args: unknown[]) => void,
 ): void {
-  for (const event of count.events) {
+  const { named, hidden } = namedEvents(count);
+  for (const event of named) {
     log(`${kind}-event !${event.iid} ${event.at}`);
   }
+  if (hidden > 0) log(`${kind}-event and ${hidden} more not named`);
   if (count.bounded) {
     log(
       `${kind}-event read stopped at its ${EVENT_PAGE_BUDGET}-page budget; the count is a lower bound`,

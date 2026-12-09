@@ -7,6 +7,7 @@ import {
 import {
   countedMarker,
   type CountedEvents,
+  NAMED_COUNT_LIMIT,
   isMentionable,
   issueAlreadyRecords,
   lanesMarker,
@@ -476,6 +477,26 @@ describe("syncStallIssue", () => {
       "Merged inside the window: !265 at 2026-11-28T13:50:18.000Z, !268 at 2026-12-01T09:12:03.000Z.",
     );
     expect(body).toContain("Closed inside the window: !410 at 2026-12-08T09:00:00.000Z.");
+  });
+
+  it("names the first twenty and leaves the rest to the count", async () => {
+    // The number is printed beside the names, so a busy night does not need a
+    // hundred names to keep the tally checkable — or a marker tens of
+    // kilobytes long.
+    const { api, calls } = fakeApi();
+    await syncStallIssue(api, {
+      ...OPTS,
+      merged: merges(NAMED_COUNT_LIMIT + 5),
+    }, [stall(59)]);
+    const body = String(calls.created[0]?.description);
+    expect(body).toContain("!100 at 2026-11-28T13:50:18Z");
+    expect(body).toContain("!119 at 2026-11-28T13:50:18Z");
+    expect(body).not.toContain("!120");
+    expect(body).toContain(", and 5 more");
+    // The key keeps the total, so two nights whose tails differ still compare
+    // as different descriptions.
+    expect(body).toContain("merged:5-more");
+    expect(body).toContain("Since the last scan: 25 merged, 0 closed.");
   });
 
   it("prints a bounded count with a plus and says it is a lower bound", async () => {

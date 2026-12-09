@@ -256,6 +256,26 @@ export function lanesMarker(lanes: readonly UnstartedLane[]): string {
 }
 
 /**
+ * How many counted merge requests one line names before it says how many more.
+ *
+ * The number is printed beside the names, so the tally stays checkable without
+ * them — and a night that counted a thousand events would otherwise write a
+ * thousand trace lines and a marker tens of kilobytes long.
+ */
+export const NAMED_COUNT_LIMIT = 20;
+
+/** The events a line names, and how many it leaves to the count. */
+export function namedEvents(count: CountedEvents): {
+  named: readonly CountedEvent[];
+  hidden: number;
+} {
+  return {
+    named: count.events.slice(0, NAMED_COUNT_LIMIT),
+    hidden: Math.max(0, count.events.length - NAMED_COUNT_LIMIT),
+  };
+}
+
+/**
  * How a count prints: `4`, `4+` when its read stopped at the page budget, `?`
  * when it could not be read at all.
  *
@@ -277,9 +297,24 @@ export function countedText(count: CountedEvents): string {
  */
 function countedKey(merged: CountedEvents, closed: CountedEvents): string {
   return [
-    ...merged.events.map((e) => `merged:${e.iid}@${e.at}`),
-    ...closed.events.map((e) => `closed:${e.iid}@${e.at}`),
+    ...keyEntries("merged", merged),
+    ...keyEntries("closed", closed),
   ].join(" | ");
+}
+
+/**
+ * One count's entries, capped: the ones it names, then how many it did not.
+ *
+ * The total stays in the key as `<kind>:<n>-more`, so two nights whose first
+ * twenty events match and whose tails differ still compare as different.
+ */
+function keyEntries(
+  kind: "merged" | "closed",
+  count: CountedEvents,
+): string[] {
+  const { named, hidden } = namedEvents(count);
+  const entries = named.map((e) => `${kind}:${e.iid}@${e.at}`);
+  return hidden > 0 ? [...entries, `${kind}:${hidden}-more`] : entries;
 }
 
 /** The HTML marker a description carries for the two counts, terminator included. */
@@ -298,8 +333,9 @@ export function countedMarker(
  */
 function countedLine(label: string, count: CountedEvents): string | null {
   if (count.events.length === 0) return null;
-  const named = count.events.map((e) => `!${e.iid} at ${e.at}`).join(", ");
-  return `${label}: ${named}` +
+  const { named, hidden } = namedEvents(count);
+  const listed = named.map((e) => `!${e.iid} at ${e.at}`).join(", ");
+  return `${label}: ${listed}${hidden > 0 ? `, and ${hidden} more` : ""}` +
     (count.bounded ? " (a lower bound: the read stopped at its page budget)" : "") +
     ".";
 }
