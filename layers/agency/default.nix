@@ -21,7 +21,7 @@ let
     pname = "slopkit-agency";
     version = "0.1.0";
     src = agencySrc;
-    npmDepsHash = "sha256-OZ4l9XfgOvbswbIQoFw0igUmIgD9TqxaF7Do3br+PuE=";
+    npmDepsHash = "sha256-JFyBcC9CfdQRlAFfYvRwSq/LO4UoSQDfkyb+fU7XdMo=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
     npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
