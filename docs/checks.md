@@ -124,9 +124,9 @@ Both gaps were live. The client had drifted behind the first scan: ten methods b
 request, each with the auth header, the JSON body and the failure line, and none with a timeout. The
 relay was behind every scan: the pipeline trigger and the previous-note read, on the dispatch path,
 built their own headers and paths with no timeout, so a stalled GitLab could hang a wake. Every
-GitLab request the scan owns now comes from `http.ts`; four client call sites keep the raw `Response`
-— an award's `400` body, a count's `x-total`, a commit fallback's status, and the notes walk, which
-ends on a time boundary — so each keeps only the status handling it needs.
+GitLab request the scan owns now comes from `http.ts`; three client call sites keep the raw
+`Response` — an award's `400` body, a commit fallback's status, and the notes walk, which ends on a
+time boundary — so each keeps only the status handling it needs.
 `src/gitlab/client.test.ts` asks five of those methods for a signal, so the conversion is proven on
 the wire as well as by the scan.
 

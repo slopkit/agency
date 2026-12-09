@@ -21,6 +21,13 @@
  * finds nothing. A job that goes red every night is a job people mute; an issue
  * in the inbox is not.
  *
+ * The two numbers that decide whether a clean run may close that issue are
+ * events, not records: a merge counts when its merge time is inside the window,
+ * a closure when its close time is. Both reads keep the merge requests they
+ * counted, so the tally in the issue names the ones behind it — a record-edit
+ * count (`updated_at`) both lied about a quiet week and widened the tolerance
+ * that closes the tracker.
+ *
  * It never touches merge requests: no merge, no MR comment, no relabel. Its
  * writes are the issue it owns and, when the relay's URL and token are
  * configured, one request per waiting period to the relay's re-drive route. Both
@@ -54,8 +61,11 @@ import {
   WORK_LABELS,
 } from "../src/integration/approved-merge-latency.ts";
 import {
+  countedText,
   recordedScan,
   syncStallIssue,
+  type CountedEvent,
+  type CountedEvents,
   type StallIssueApi,
 } from "../src/integration/stall-issue.ts";
 import {
@@ -254,38 +264,121 @@ async function membersOrNone(
   }
 }
 
+/** How many pages one event walk may read before its count becomes a lower bound. */
+export const EVENT_PAGE_BUDGET = 10;
+
 /**
- * MRs merged since the last recorded scan, or 0 when that cannot be read.
+ * True when a record's time names an instant at or after the window's start.
+ *
+ * Parsed, never string-compared: the host answers `…18.878Z` while a marker may
+ * be `…08Z`, and `…08Z` sorts *after* `…08.246Z` lexicographically, so a string
+ * compare would drop a merge that happened exactly on the boundary.
+ */
+function insideWindow(time: string, boundary: number): boolean {
+  const ms = Date.parse(time);
+  return Number.isFinite(ms) && ms >= boundary;
+}
+
+/**
+ * The rows merged inside the window, with the merge time each was counted at.
+ *
+ * The listing asks for these with `merged_after`; the check here is what makes
+ * "at or after" a time comparison. Keeping the rows is the point: the count and
+ * the names a reader checks it against are one fact, so they come from one read.
+ */
+function mergesInWindow(
+  rows: readonly GitLabMr[],
+  at: string,
+): CountedEvent[] {
+  const boundary = Date.parse(at);
+  const events: CountedEvent[] = [];
+  for (const mr of rows) {
+    const mergedAt = mr.merged_at;
+    if (!mergedAt || !insideWindow(mergedAt, boundary)) continue;
+    events.push({ iid: mr.iid, at: mergedAt });
+  }
+  return events;
+}
+
+/**
+ * The closed candidates whose close time is inside the window.
+ *
+ * The host has no close-date filter, so these arrive as records that changed
+ * since the marker. A candidate with no `closed_at`, or one a host answers as
+ * merged, is dropped: the same merge must not be subtracted as a merge and
+ * again as a closure, and a description rewrite on an old closed record must
+ * not read as a fresh closure.
+ */
+function closuresInWindow(
+  rows: readonly GitLabMr[],
+  at: string,
+): CountedEvent[] {
+  const boundary = Date.parse(at);
+  const events: CountedEvent[] = [];
+  for (const mr of rows) {
+    if (mr.state === "merged") continue;
+    const closedAt = mr.closed_at;
+    if (!closedAt || !insideWindow(closedAt, boundary)) continue;
+    events.push({ iid: mr.iid, at: closedAt });
+  }
+  return events;
+}
+
+/**
+ * Name every counted merge request, with the time it was counted at.
+ *
+ * The number alone is what a person could not check; these lines are the list
+ * they check it against, beside the counts in the same trace.
+ */
+function reportCounted(
+  count: CountedEvents,
+  kind: "merge" | "close",
+  log: (...args: unknown[]) => void,
+): void {
+  for (const event of count.events) {
+    log(`${kind}-event !${event.iid} ${event.at}`);
+  }
+  if (count.bounded) {
+    log(
+      `${kind}-event read stopped at its ${EVENT_PAGE_BUDGET}-page budget; the count is a lower bound`,
+    );
+  }
+}
+
+/**
+ * The merges inside the window, named, and whether the read was complete.
  *
  * A shrink of the opened listing is only suspicious beyond what legitimate
- * merges explain. A failed read returns 0, which makes the guard stricter —
- * fewer drops allowed — and the safe direction is the one that keeps the
- * tracker open.
+ * merges explain. A failed read is empty, which subtracts nothing and so makes
+ * the guard stricter, and the safe direction is the one that keeps the tracker
+ * open.
  */
 async function mergedSinceRead(
   client: GitLabClient,
   at: string,
   log: (...args: unknown[]) => void,
-): Promise<number> {
+): Promise<CountedEvents> {
   try {
-    const count = await client.countMergeRequestsMergedSince(at);
-    if (count === undefined) {
-      log("merged-since unreadable (host sent no x-total): treating as 0");
-      return 0;
-    }
-    return count;
+    const window = await client.listMergeRequestsMergedSince({
+      since: at,
+      maxPages: EVENT_PAGE_BUDGET,
+    });
+    return {
+      events: mergesInWindow(window.items, at),
+      bounded: window.truncated,
+    };
   } catch (error) {
     const message = errorMessage(error);
-    log(`merged-since unreadable (${message.slice(0, 160)}): treating as 0`);
-    return 0;
+    log(`merged-since unreadable (${message.slice(0, 160)}): treating as none`);
+    return { events: [], bounded: false };
   }
 }
 
 /**
- * MRs closed since the last recorded scan, or 0 when that cannot be read.
+ * The closures inside the window, named, and whether the read was complete.
  *
  * Closures explain a shrinking opened listing just as merges do, and they are
- * the common case: a person clearing a backlog is not a failed read. Zero on
+ * the common case: a person clearing a backlog is not a failed read. Empty on
  * failure, for the same reason as merges — the tracker stays open on a number
  * it could not look at.
  */
@@ -293,18 +386,20 @@ async function closedSinceRead(
   client: GitLabClient,
   at: string,
   log: (...args: unknown[]) => void,
-): Promise<number> {
+): Promise<CountedEvents> {
   try {
-    const count = await client.countMergeRequestsClosedSince(at);
-    if (count === undefined) {
-      log("closed-since unreadable (host sent no x-total): treating as 0");
-      return 0;
-    }
-    return count;
+    const window = await client.listMergeRequestsClosedSince({
+      since: at,
+      maxPages: EVENT_PAGE_BUDGET,
+    });
+    return {
+      events: closuresInWindow(window.items, at),
+      bounded: window.truncated,
+    };
   } catch (error) {
     const message = errorMessage(error);
-    log(`closed-since unreadable (${message.slice(0, 160)}): treating as 0`);
-    return 0;
+    log(`closed-since unreadable (${message.slice(0, 160)}): treating as none`);
+    return { events: [], bounded: false };
   }
 }
 
@@ -409,16 +504,18 @@ export async function main({
     ...(fetchImpl ? { fetchFn: fetchImpl } : {}),
   });
 
-  // Read the tracker first: merged-since needs the timestamp of the last scan
-  // that wrote it, and the sink needs the same list it will compare against.
+  // Read the tracker first: the counts need the timestamp of the last scan that
+  // wrote it, and the sink needs the same list it will compare against.
   const openIssues = await client.listOpenIssuesByLabels([STALL_LABEL]);
   const lastScan = recordedScan(openIssues[0]?.description);
-  const mergedSince = lastScan
+  const merged = lastScan
     ? await mergedSinceRead(client, lastScan.at, log)
-    : 0;
-  const closedSince = lastScan
+    : { events: [], bounded: false };
+  const closed = lastScan
     ? await closedSinceRead(client, lastScan.at, log)
-    : 0;
+    : { events: [], bounded: false };
+  reportCounted(merged, "merge", log);
+  reportCounted(closed, "close", log);
   const mergedEscaped = lastScan
     ? await mergedWithStatus(client, lastScan.at, log)
     : [];
@@ -436,7 +533,7 @@ export async function main({
   const laneReport = unstartedLanes(lanes, now, laneMinAgeHours);
   log(
     `report-stalled-merges: read=${mrs.length} approved=${candidates.length} pages=${pages}` +
-      ` merged-since=${mergedSince} closed-since=${closedSince}` +
+      ` merged-since=${countedText(merged)} closed-since=${countedText(closed)}` +
       ` lanes=${lanes.length} lane-findings=${laneReport.findings.length}` +
       ` lane-unjudged=${laneReport.unjudged.length}`,
   );
@@ -548,8 +645,8 @@ export async function main({
     scanned: mrs.length,
     read: mrs.length,
     pages,
-    mergedSince,
-    closedSince,
+    merged,
+    closed,
     mergedWithStatus: mergedEscaped,
     lanes: laneReport.findings,
     laneUnjudged: laneReport.unjudged.length,
