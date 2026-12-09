@@ -29,13 +29,18 @@ describe("memoryHeaders", () => {
 describe("memoryFetch", () => {
   it("adds the headers to every request, keeps the caller's, and reads the turn per request", async () => {
     const seen: Headers[] = [];
-    const base = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-      seen.push(new Headers(init?.headers));
-      return new Response("{}");
-    });
+    const base = vi.fn(
+      async (_input: string | URL | Request, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers));
+        return new Response("{}");
+      },
+    );
     const fetchWith = memoryFetch(caller, base as unknown as typeof fetch);
     setMemoryTurn(1);
-    await fetchWith(layer.url, { method: "POST", headers: { accept: "application/json" } });
+    await fetchWith(layer.url, {
+      method: "POST",
+      headers: { accept: "application/json" },
+    });
     setMemoryTurn(2);
     await fetchWith(layer.url, { method: "POST" });
     expect(seen[0]?.get("accept")).toBe("application/json");
@@ -64,7 +69,10 @@ describe("fetchMemoryStartup", () => {
   it("returns the startup text, connecting through the header fetch", async () => {
     const c = client("You remember that:\n\n## Memory digest\n\nfacts\n");
     const seen: Headers[] = [];
-    const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const fetchImpl = (async (
+      _input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
       seen.push(new Headers(init?.headers));
       return new Response("{}");
     }) as typeof fetch;
@@ -102,5 +110,45 @@ describe("fetchMemoryStartup", () => {
     });
     expect(text).toBe("");
     expect(lines).toEqual(["memory: startup failed: no answer in 10 ms"]);
+  });
+
+  it("closes a client that connects after the timeout, and aborts the request", async () => {
+    const c = client("late");
+    let signal: AbortSignal | undefined;
+    let release: (c: MemoryClient) => void = () => {};
+    const text = await fetchMemoryStartup(layer, caller, {
+      connect: (_url, fetchWith) => {
+        const base = fetchWith as typeof fetch;
+        void base(layer.url, {}).catch(() => undefined);
+        return new Promise<MemoryClient>((resolve) => (release = resolve));
+      },
+      fetchImpl: (async (
+        _input: string | URL | Request,
+        init?: RequestInit,
+      ) => {
+        signal = init?.signal ?? undefined;
+        return new Response("{}");
+      }) as typeof fetch,
+      timeoutMs: 10,
+      log: () => {},
+    });
+    expect(text).toBe("");
+    expect(signal?.aborted).toBe(true);
+    release(c);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(c.closed).toBe(1);
+  });
+
+  it("gives up when the caller's signal aborts", async () => {
+    const lines: string[] = [];
+    const ctl = new AbortController();
+    const pending = fetchMemoryStartup(layer, caller, {
+      connect: () => new Promise<MemoryClient>(() => {}),
+      signal: ctl.signal,
+      log: (line) => lines.push(line),
+    });
+    ctl.abort();
+    expect(await pending).toBe("");
+    expect(lines).toHaveLength(1);
   });
 });

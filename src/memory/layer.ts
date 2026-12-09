@@ -13,7 +13,8 @@ export type MemoryCaller = { session: string; role: string };
 
 /**
  * The session round the next requests belong to (`x-mem-turn`). Module state
- * is enough: a Flue session service runs one agent instance per process.
+ * assumes one agent instance per process: agency runs one rig session (one
+ * Flue process) per project, MR and role, so no two callers share it.
  */
 let turn = 0;
 
@@ -90,31 +91,47 @@ export async function fetchMemoryStartup(
     connect?: ConnectMemory;
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
+    /** Abort with the run (`useAgentStart`'s `ctx.signal`). */
+    signal?: AbortSignal;
     log?: (line: string) => void;
   } = {},
 ): Promise<string> {
   const connect = opts.connect ?? connectMemory;
   const timeoutMs = opts.timeoutMs ?? 30_000;
-  const log = opts.log ?? ((line: string) => console.log(line));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`no answer in ${timeoutMs} ms`)),
-      timeoutMs,
-    );
+  const log = opts.log ?? ((line: string) => console.warn(line));
+  const base = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const stop = (reason: Error) => {
+    if (!controller.signal.aborted) controller.abort(reason);
+  };
+  const timer = setTimeout(
+    () => stop(new Error(`no answer in ${timeoutMs} ms`)),
+    timeoutMs,
+  );
+  const onAbort = () => stop(new Error("aborted"));
+  if (opts.signal?.aborted) onAbort();
+  else opts.signal?.addEventListener("abort", onAbort, { once: true });
+  const aborted = new Promise<never>((_, reject) => {
+    const fail = () =>
+      reject(new Error(errorMessage(controller.signal.reason)));
+    if (controller.signal.aborted) fail();
+    else controller.signal.addEventListener("abort", fail, { once: true });
   });
+  // The race may settle on `aborted` alone; keep the loser from going unhandled.
+  aborted.catch(() => undefined);
+  const withSignal: typeof fetch = (input, init) =>
+    base(input, { ...init, signal: controller.signal });
   let client: MemoryClient | null = null;
+  let connecting: Promise<MemoryClient> | undefined;
   try {
-    client = await Promise.race([
-      connect(layer.url, memoryFetch(caller, opts.fetchImpl)),
-      timeout,
-    ]);
+    connecting = connect(layer.url, memoryFetch(caller, withSignal));
+    client = await Promise.race([connecting, aborted]);
     const result = await Promise.race([
       client.getPrompt({ name: "startup" }),
-      timeout,
+      aborted,
     ]);
     return result.messages
-      .map((m) => (m.content.type === "text" ? m.content.text ?? "" : ""))
+      .map((m) => (m.content.type === "text" ? (m.content.text ?? "") : ""))
       .filter(Boolean)
       .join("\n\n")
       .trim();
@@ -123,6 +140,16 @@ export async function fetchMemoryStartup(
     return "";
   } finally {
     clearTimeout(timer);
-    if (client) await client.close().catch(() => undefined);
+    opts.signal?.removeEventListener("abort", onAbort);
+    if (client) {
+      await client.close().catch(() => undefined);
+    } else {
+      // connect() lost the race: close the client whenever it does arrive.
+      void connecting?.then(
+        (late) => late.close().catch(() => undefined),
+        () => undefined,
+      );
+    }
+    stop(new Error("done"));
   }
 }
