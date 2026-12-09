@@ -32,7 +32,12 @@ in
     MEM_MCP_TOOLS = "read,write,search,list";
   };
 
-  # The wiki remote. The agency layer allows it too; this layer stands alone.
+  # The wiki remote. This layer relies on the agency layer for `GITLAB_TOKEN`
+  # (the role's PAT, which `service.sh` hands to mem as `MEM_GIT_TOKEN`),
+  # `GITLAB_HOST` and `KIT_MEMORY_GROUP`; the agency layer allows the host too.
+  # The PAT is the credential the built-in memory tools already write
+  # kit-memory with, so this grants no new privilege. A project-scoped token
+  # for the wiki repo is a later rollout item.
   sandbox.network.allow = [
     { domain = "gitlab.techtailors.net"; }
   ];

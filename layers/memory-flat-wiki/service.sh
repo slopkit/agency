@@ -9,6 +9,8 @@
 listen=${MEM_LISTEN:-127.0.0.1:7341}
 
 if [ "${KIT_MEMORY_BACKEND:-}" != "layer" ]; then
+  # mem refuses `--system none` with a remote preset.
+  unset MEM_REMOTE MEM_BRANCH MEM_GIT_TOKEN
   exec mem mcp --system none --http "$listen" --harness flue
 fi
 

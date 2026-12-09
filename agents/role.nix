@@ -1,4 +1,5 @@
-# Shared Agency role agent module. Compose: unslop + agency (agency pulls flue+git) + memory-flat-wiki (the mem service).
+# Shared Agency role agent module. Compose: unslop + agency (agency pulls
+# flue+git) + memory-flat-wiki (the mem service).
 { role, description }:
 { layers, ... }:
 let

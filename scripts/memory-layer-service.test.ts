@@ -12,6 +12,10 @@ const SERVICE = "layers/memory-flat-wiki/service.sh";
  * pipefail) with a fake `mem` that prints its argv and the env it was given.
  */
 function runService(env: Record<string, string>) {
+  return runServiceRaw(env).stdout.trim().split("\n");
+}
+
+function runServiceRaw(env: Record<string, string>) {
   const bin = mkdtempSync(join(tmpdir(), "mem-layer-"));
   const fake = join(bin, "mem");
   writeFileSync(
@@ -36,7 +40,7 @@ function runService(env: Record<string, string>) {
   );
   expect(run.stderr).toBe("");
   expect(run.status).toBe(0);
-  return run.stdout.trim().split("\n");
+  return run;
 }
 
 describe("memory-flat-wiki service", () => {
@@ -73,5 +77,47 @@ describe("memory-flat-wiki service", () => {
       "MEM_REMOTE=https://gitlab.techtailors.net/slopkit/kit-memory-flat-wiki.git",
       "MEM_GIT_TOKEN=",
     ]);
+  });
+
+  it("drops a preset remote and token on the builtin backend", () => {
+    expect(
+      runService({
+        MEM_LISTEN: "127.0.0.1:41234",
+        MEM_REMOTE: "https://example.test/x.git",
+        MEM_BRANCH: "dev",
+        MEM_GIT_TOKEN: "preset-token",
+      }),
+    ).toEqual([
+      "argv: mcp --system none --http 127.0.0.1:41234 --harness flue",
+      "MEM_ROOT=",
+      "MEM_REMOTE=",
+      "MEM_GIT_TOKEN=",
+    ]);
+  });
+
+  it("keeps a preset remote and token over the GitLab-derived ones", () => {
+    expect(
+      runService({
+        KIT_MEMORY_BACKEND: "layer",
+        MEM_LISTEN: "127.0.0.1:41234",
+        GITLAB_HOST: "gitlab.example",
+        GITLAB_TOKEN: "role-pat",
+        MEM_REMOTE: "https://other.example/g/wiki.git",
+        MEM_GIT_TOKEN: "preset-token",
+      }),
+    ).toEqual([
+      "argv: mcp --system flat-wiki --http 127.0.0.1:41234 --harness flue",
+      "MEM_ROOT=/home/agent/.mem/flat-wiki",
+      "MEM_REMOTE=https://other.example/g/wiki.git",
+      "MEM_GIT_TOKEN=preset-token",
+    ]);
+  });
+
+  it("never puts the token in argv", () => {
+    const { stdout } = runServiceRaw({
+      KIT_MEMORY_BACKEND: "layer",
+      GITLAB_TOKEN: "role-pat",
+    });
+    expect(stdout.split("\n")[0]).not.toContain("role-pat");
   });
 });
