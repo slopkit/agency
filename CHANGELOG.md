@@ -229,10 +229,10 @@ All notable changes to this project are documented here. The format follows [Kee
   the guard's own tolerance, so the same inflation could close a tracker it
   should have held open. Merges now come from the host's merge-date filter and a
   closure counts only when its `closed_at` is inside the window, both compared as
-  instants; each counted merge request is named beside the number, a read that
-  failed prints `?` instead of a zero, and a window holding more events than the
-  last scan read keeps the tracker open naming the contradiction instead of
-  closing on it.
+  instants; the counted merge requests are named beside the number — the first
+  twenty, then how many more — a read that failed prints `?` instead of a zero,
+  and a window holding more events than the last scan read keeps the tracker open
+  naming the contradiction instead of closing on it.
 - A lane started from a checkout path that holds a space, `#` or `%` runs now
   instead of exiting 0 having done nothing: its entrypoint test compared an
   encoded URL with the path as typed and read false there.
