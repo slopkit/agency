@@ -2,6 +2,21 @@
   "nodes": {
     "crane": {
       "locked": {
+        "lastModified": 1796168165,
+        "narHash": "sha256-YWX0RjFUUEPLpV0YAtHc9YNWkcR8Y7RDJ97E5Dmo5gE=",
+        "owner": "ipetkov",
+        "repo": "crane",
+        "rev": "5b11710bb76ad7a97764dc630775a89d34d8c019",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ipetkov",
+        "repo": "crane",
+        "type": "github"
+      }
+    },
+    "crane_2": {
+      "locked": {
         "lastModified": 1790899423,
         "narHash": "sha256-THGtz65UGJU+sonZidRboyCMk+9DclpMF7pwL4uDV4M=",
         "owner": "ipetkov",
@@ -71,6 +86,28 @@
         "type": "github"
       }
     },
+    "mem": {
+      "inputs": {
+        "crane": "crane",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796830098,
+        "narHash": "sha256-O50F76WWez7aWwMoLWrTlo/VQtEeMhRhdl8LzX3HuiI=",
+        "ref": "refs/tags/mem-v0.3.0",
+        "rev": "9f9000d804fd200568b4e198d96eca98033f0af1",
+        "revCount": 33,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/mem"
+      },
+      "original": {
+        "ref": "refs/tags/mem-v0.3.0",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/mem"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1788039129,
@@ -137,7 +174,7 @@
     },
     "protector": {
       "inputs": {
-        "crane": "crane",
+        "crane": "crane_2",
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
@@ -178,6 +215,7 @@
     "root": {
       "inputs": {
         "kit": "kit",
+        "mem": "mem",
         "nixpkgs": [
           "kit",
           "nixpkgs"

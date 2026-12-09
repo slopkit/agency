@@ -3,8 +3,10 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { runProcess } from "../util/process.ts";
 import type { KitRole } from "../roles.ts";
+import { memoryBackendFromEnv } from "./backend.ts";
 import {
   ensureMemoryProject,
+  getMemoryProject,
   type MemoryGitlabConfig,
   type MemoryProject,
 } from "./gitlab-api.ts";
@@ -320,7 +322,19 @@ async function ensureMemoryRepoOnce(opts: {
   runGit?: RunGit;
 }): Promise<MemoryRepo> {
   const runGit = opts.runGit ?? defaultRunGit;
-  const project = await ensureMemoryProject(opts.cfg, opts.fetchFn);
+  // On the layer backend the wiki is seeded and given its union merge rule by
+  // slopkit/mem's migration; a project created here would have neither.
+  let project: MemoryProject | null;
+  if (memoryBackendFromEnv() === "layer") {
+    project = await getMemoryProject(opts.cfg, opts.fetchFn);
+    if (!project) {
+      throw new Error(
+        `${opts.cfg.projectPath} missing: run slopkit/mem scripts/migrate-kit-memory.sh`,
+      );
+    }
+  } else {
+    project = await ensureMemoryProject(opts.cfg, opts.fetchFn);
+  }
   const dir = opts.checkoutDir ?? memoryCheckoutDir(opts.projectRoot);
   const branch = project.defaultBranch || "main";
   const plainUrl = project.httpUrlToRepo;

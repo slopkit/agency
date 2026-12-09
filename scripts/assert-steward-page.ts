@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Fail the pipeline when today's steward page is not in kit-memory.
+ * Fail the pipeline when today's steward page is not in the group's memory wiki.
  *
  *   node --experimental-strip-types scripts/assert-steward-page.ts \
  *     [--date YYYY-MM-DD] [--wait-s 1800] [--attempt-s 15]
@@ -31,6 +31,11 @@
 import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { gitlabFetch } from "../src/gitlab/http.ts";
+import {
+  DEFAULT_MEMORY_GROUP,
+  memoryGroupFromEnv,
+  memoryProjectFromEnv,
+} from "../src/memory/backend.ts";
 import { utcDay } from "../src/util/day.ts";
 
 type FetchImpl = (
@@ -38,7 +43,19 @@ type FetchImpl = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-const MEMORY_PROJECT = "slopkit/kit-memory";
+const DEFAULT_MEMORY_PROJECT = "slopkit/kit-memory";
+
+/**
+ * The wiki the steward's sessions write today's page to: `kit-memory`, or
+ * `kit-memory-flat-wiki` once the group is on the memory layer. The job runs
+ * in a project's pipeline, which sees the group-level `KIT_MEMORY_LAYER_GROUPS`
+ * on `slopkit`, as the relay that creates the steward's session does.
+ */
+export function stewardMemoryProject(
+  env: Record<string, string | undefined>,
+): string {
+  return `${memoryGroupFromEnv(env) || DEFAULT_MEMORY_GROUP}/${memoryProjectFromEnv(env)}`;
+}
 const DEFAULT_WAIT_S = 1800;
 const DEFAULT_ATTEMPT_S = 15;
 
@@ -136,14 +153,15 @@ export function cannotReadLine(
   code: string,
   attempt: number,
   elapsedS: number,
+  project = DEFAULT_MEMORY_PROJECT,
 ): string {
   const head =
-    `ERROR: CANNOT READ ${path} (${MEMORY_PROJECT} answered ${code}) after ${attempt} attempt(s) (${elapsedS}s)`;
+    `ERROR: CANNOT READ ${path} (${project} answered ${code}) after ${attempt} attempt(s) (${elapsedS}s)`;
   if (code === "401" || code === "403") {
     // The `steward-page` job sets GITLAB_TOKEN from GITLAB_GROUP_ACCESS_TOKEN, so
     // "check the token" on its own names a variable the job never sets. Say
     // both, and say where the read has to be allowed.
-    return `${head} — check GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN (the steward-page job sets GITLAB_TOKEN from GITLAB_GROUP_ACCESS_TOKEN), its api scope, and the identity's membership of ${MEMORY_PROJECT}`;
+    return `${head} — check GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN (the steward-page job sets GITLAB_TOKEN from GITLAB_GROUP_ACCESS_TOKEN), its api scope, and the identity's membership of ${project}`;
   }
   return `${head} — a retry cannot change this answer`;
 }
@@ -157,9 +175,12 @@ export function pagePath(date: string): string {
  * reader; the request itself takes the path, so the shape owns the base, the
  * header and the timeout.
  */
-function pagePathOnApi(path: string): string {
+function pagePathOnApi(
+  path: string,
+  project = DEFAULT_MEMORY_PROJECT,
+): string {
   return `/projects/${
-    encodeURIComponent(MEMORY_PROJECT)
+    encodeURIComponent(project)
   }/repository/files/${path.replaceAll("/", "%2F")}/raw?ref=main`;
 }
 
@@ -168,8 +189,12 @@ function pagePathOnApi(path: string): string {
  * (already ending in `/api/v4`), so this file never appends that segment or
  * names a host of its own.
  */
-export function pageUrl(api: string, path: string): string {
-  return `${api}${pagePathOnApi(path)}`;
+export function pageUrl(
+  api: string,
+  path: string,
+  project = DEFAULT_MEMORY_PROJECT,
+): string {
+  return `${api}${pagePathOnApi(path, project)}`;
 }
 
 export async function run({
@@ -195,7 +220,8 @@ export async function run({
   // of the shape; the credential comes from the shared rule.
   const token = gitlabToken(env);
   const path = pagePath(options.date);
-  const apiPath = pagePathOnApi(path);
+  const project = stewardMemoryProject(env);
+  const apiPath = pagePathOnApi(path, project);
   // Attempts are `ceil(waitS / attemptS)`, and the wait after the last attempt
   // is skipped: sleeping past the budget cannot learn anything.
   const attempts = Math.max(1, Math.ceil(options.waitS / options.attemptS));
@@ -234,7 +260,7 @@ export async function run({
     }
     if (verdict === "cannot-read") {
       // One attempt, no sleep: the answer cannot change between attempts.
-      logError(cannotReadLine(path, code, attempt, elapsedS()));
+      logError(cannotReadLine(path, code, attempt, elapsedS(), project));
       return 1;
     }
     // No sleep after the last attempt: the budget is already spent.
@@ -242,7 +268,7 @@ export async function run({
   }
   if (verdict === "not-yet") {
     logError(
-      `ERROR: MISSING ${path} (${MEMORY_PROJECT} answered ${code}) after ${attempts} attempt(s) (${elapsedS()}s)`,
+      `ERROR: MISSING ${path} (${project} answered ${code}) after ${attempts} attempt(s) (${elapsedS()}s)`,
     );
   } else {
     logError(

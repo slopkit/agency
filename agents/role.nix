@@ -1,4 +1,5 @@
-# Shared Agency role agent module. Compose: unslop + agency (agency pulls flue+git).
+# Shared Agency role agent module. Compose: unslop + agency (agency pulls
+# flue+git) + memory-flat-wiki (the mem service).
 { role, description }:
 { layers, ... }:
 let
@@ -9,8 +10,17 @@ in
     name = "agency-${role}";
     inherit description;
     avatar = avatars.${role} or "";
-    compose = [ layers.unslop layers.agency ];
+    compose = [ layers.unslop layers.agency layers.memory-flat-wiki ];
     services.flue.env.FLUE_AGENT_MODULE =
       "/lib/node_modules/@slopkit/agency/src/agents/${role}.ts";
+    # The mem service serves this role's `roles/<role>/` scope and commits as
+    # the role's bot, for shared pages too.
+    services.mem.env = {
+      MEM_ROLE = role;
+      GIT_AUTHOR_NAME = "bot-${role}";
+      GIT_AUTHOR_EMAIL = "bot-${role}@slopkit.dev";
+      GIT_COMMITTER_NAME = "bot-${role}";
+      GIT_COMMITTER_EMAIL = "bot-${role}@slopkit.dev";
+    };
   };
 }

@@ -1,8 +1,10 @@
 "use agent";
+import { createHash } from "node:crypto";
 import {
   useAgentFinish,
   useAgentStart,
   useInitialData,
+  useMcpConnection,
   useModel,
   usePersistentState,
   useSandbox,
@@ -15,6 +17,19 @@ import { getProjectModel } from "../config/model.ts";
 import { errorMessage } from "../errors.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { projectKnowledgeBlock } from "../indexer/prompt.ts";
+import {
+  MEMORY_SERVER,
+  memoryLayerFromEnv,
+  memorySessionKey,
+  memoryToolName,
+  type MemoryBackend,
+} from "../memory/backend.ts";
+import {
+  fetchMemoryStartup,
+  memoryFetch,
+  setMemoryTurn,
+  type MemoryCaller,
+} from "../memory/layer.ts";
 import { peekMemoryDigest } from "../memory/peek.ts";
 import { recordRunTimeline, timelineEnv } from "../memory/run-timeline.ts";
 import {
@@ -75,9 +90,7 @@ export const stewardInitialDataSchema = v.object({
   mrTitle: v.optional(v.string()),
   mrUrl: v.optional(v.string()),
 });
-export type StewardInitialData = v.InferOutput<
-  typeof stewardInitialDataSchema
->;
+export type StewardInitialData = v.InferOutput<typeof stewardInitialDataSchema>;
 
 /**
  * The indexer's creation seed. It runs per project on a daily cron, and a
@@ -99,9 +112,7 @@ export const indexerInitialDataSchema = v.object({
   mrTitle: v.optional(v.string()),
   mrUrl: v.optional(v.string()),
 });
-export type IndexerInitialData = v.InferOutput<
-  typeof indexerInitialDataSchema
->;
+export type IndexerInitialData = v.InferOutput<typeof indexerInitialDataSchema>;
 
 export const guardianInitialDataSchema = v.object({
   projectId: v.string(),
@@ -139,9 +150,7 @@ export const janitorInitialDataSchema = v.object({
   mrTitle: v.optional(v.string()),
   mrUrl: v.optional(v.string()),
 });
-export type JanitorInitialData = v.InferOutput<
-  typeof janitorInitialDataSchema
->;
+export type JanitorInitialData = v.InferOutput<typeof janitorInitialDataSchema>;
 
 /**
  * The relay sends the generic `agent` mode for both label wakes and mentions,
@@ -183,6 +192,19 @@ const ANNOUNCE_RULE =
 const STEWARD_ANNOUNCE_RULE =
   "- Say what you are starting, once: when the wake names an MR you will act on — a mention on a merge request — reply there with one short `glab mr note` naming that work, before the read that takes minutes. When the wake asks nothing of this role, reply with nothing; a daily run names no MR, so it announces nothing. One per wake.";
 
+const MEMORY_RULE =
+  "- Group memory wiki: use `memory_read` / `memory_write` / `memory_search` / `memory_list` (shared vs your role scope). Timeline entries are written automatically after each run.";
+
+/**
+ * The digest without mem's `### Recent timeline` section (up to the next
+ * `##`/`###` heading or the end), which changes after every run.
+ */
+function withoutTimeline(text: string): string {
+  return text.replace(/^### Recent timeline\n[\s\S]*?(?=^#{2,3} |(?![\s\S]))/m, "");
+}
+
+const LAYER_MEMORY_RULE = `- Group memory wiki: your memory arrives as a message wrapped in a \`<memory>\` tag whose text starts \`You remember that:\`, and again in your instructions; the message is sent again whenever the indexes change (not the recent timeline, which the instructions keep current), and the newest \`<memory>\` message is current when the two differ. Use \`${memoryToolName("read")}\` / \`${memoryToolName("write")}\` / \`${memoryToolName("search")}\` / \`${memoryToolName("list")}\` to read, write, search and list the wiki (\`scope\`: \`shared\` or \`role\`; \`search\` also takes \`both\`). Where a skill or a note names \`memory_read\`, \`memory_write\`, \`memory_search\` or \`memory_list\`, call the \`${memoryToolName("")}\` tool of the same name. There is no \`memory_project_list\`: read \`shared/projects/index.md\`, the table it returned. Timeline entries are written automatically after each run.`;
+
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
 - Shell commands already run in the project checkout (\`CI_PROJECT_DIR\`); do not \`cd\` into it first.
@@ -201,26 +223,31 @@ ${ANNOUNCE_RULE}
 - Review/test rounds are capped at 10 since the last human answer or \`status::blocked\` (counted from MR label history). On budget exhaustion, call \`mr_ask_human\` with what keeps looping and stop; a human answer opens a fresh budget.
 - \`status::blocked\` is a person's stop, not yours: agents never set it, and only a human leaves it.
 - Session state (round count, notes) persists across CI invocations on the same MR via Flue \`usePersistentState\` — do not re-ask for facts already recorded.
-- Group memory wiki: use \`memory_read\` / \`memory_write\` / \`memory_search\` / \`memory_list\` (shared vs your role scope). Timeline entries are written automatically after each run.
+${MEMORY_RULE}
 `.trim();
 
 /**
- * Shared rules, swapping the glab-mutation ban for the steward carve-out and
- * the merge rule for the janitor's refactor lane.
+ * Shared rules, swapping the glab-mutation ban for the steward carve-out, the
+ * merge rule for the janitor's refactor lane, and the memory rule for the
+ * mem service's tools on the layer backend.
  */
-export function sharedInstructionsForRole(role?: KitRole): string {
+export function sharedInstructionsForRole(
+  role?: KitRole,
+  backend: MemoryBackend = "builtin",
+): string {
+  const shared =
+    backend === "layer"
+      ? SHARED_INSTRUCTIONS.replace(MEMORY_RULE, LAYER_MEMORY_RULE)
+      : SHARED_INSTRUCTIONS;
   if (role === "steward") {
-    return SHARED_INSTRUCTIONS
+    return shared
       .replace(GLAB_MUTATION_RULE, STEWARD_GLAB_RULE)
       .replace(ANNOUNCE_RULE, STEWARD_ANNOUNCE_RULE);
   }
   if (role === "janitor") {
-    return SHARED_INSTRUCTIONS.replace(
-      MERGE_GATE_RULE,
-      JANITOR_MERGE_RULE,
-    );
+    return shared.replace(MERGE_GATE_RULE, JANITOR_MERGE_RULE);
   }
-  return SHARED_INSTRUCTIONS;
+  return shared;
 }
 
 /**
@@ -243,7 +270,8 @@ export function resetWakeMarkers(): void {
 function oweFinishMarker(plan: WakeMarkerPlan): void {
   if (plan.skip) return;
   owedFinishMarkers.push(plan);
-  if (owedFinishMarkers.length > MAX_OWED_FINISH_MARKERS) owedFinishMarkers.shift();
+  if (owedFinishMarkers.length > MAX_OWED_FINISH_MARKERS)
+    owedFinishMarkers.shift();
 }
 
 /** Take the owed ✅s, leaving nothing for a second would-stop to re-cast. */
@@ -287,7 +315,7 @@ function initialString(
   fallback: string | undefined,
 ): string {
   const fromSeed = initial?.[key];
-  return typeof fromSeed === "string" && fromSeed ? fromSeed : fallback ?? "";
+  return typeof fromSeed === "string" && fromSeed ? fromSeed : (fallback ?? "");
 }
 
 /**
@@ -295,13 +323,18 @@ function initialString(
  * durable session state. Conversation identity comes from `flue run --id`
  * (stable per GitLab MR global id + role — history kept across CI runs).
  */
-export function mountAgentBase(role: KitRole, options?: {
-  model?: string;
-  /** Injection seam for the marker write (tests); defaults to `castWakeMarker`. */
-  castMarker?: (plan: WakeMarkerPlan) => Promise<WakeMarkerOutcome>;
-  /** Injection seam for the merged turn context (tests). */
-  readContext?: () => Record<string, unknown> | undefined;
-}) {
+export function mountAgentBase(
+  role: KitRole,
+  options?: {
+    model?: string;
+    /** Injection seam for the marker write (tests); defaults to `castWakeMarker`. */
+    castMarker?: (plan: WakeMarkerPlan) => Promise<WakeMarkerOutcome>;
+    /** Injection seam for the merged turn context (tests). */
+    readContext?: () => Record<string, unknown> | undefined;
+    /** Injection seam for the mem service's startup prompt (tests). */
+    fetchStartup?: typeof fetchMemoryStartup;
+  },
+) {
   useModel(getProjectModel({ agentModel: options?.model }));
   useSkill(unslop);
 
@@ -312,9 +345,10 @@ export function mountAgentBase(role: KitRole, options?: {
     "projectId",
     process.env.CI_PROJECT_ID,
   );
-  const mrIid = typeof initial?.mrIid === "number"
-    ? initial.mrIid
-    : Number(process.env.CI_MERGE_REQUEST_IID || "0");
+  const mrIid =
+    typeof initial?.mrIid === "number"
+      ? initial.mrIid
+      : Number(process.env.CI_MERGE_REQUEST_IID || "0");
   const commitSha = initialString(
     initial,
     "commitSha",
@@ -338,8 +372,10 @@ export function mountAgentBase(role: KitRole, options?: {
       // Prefer the child checkout when agency sources are copied elsewhere.
       cwd: projectRoot,
       env: {
-        GITLAB_TOKEN: process.env.GITLAB_TOKEN ||
-          process.env.GITLAB_GROUP_ACCESS_TOKEN || "",
+        GITLAB_TOKEN:
+          process.env.GITLAB_TOKEN ||
+          process.env.GITLAB_GROUP_ACCESS_TOKEN ||
+          "",
         CI_PROJECT_ID: projectId,
         CI_MERGE_REQUEST_IID: mrIid > 0 ? String(mrIid) : "",
         KIT_COMMIT_SHA: commitSha,
@@ -347,8 +383,8 @@ export function mountAgentBase(role: KitRole, options?: {
         CI_PROJECT_NAMESPACE: process.env.CI_PROJECT_NAMESPACE || "",
         KIT_MEMORY_GROUP: process.env.KIT_MEMORY_GROUP || "",
         FLUE_MODEL: process.env.FLUE_MODEL || "",
-        FLUE_DATABASE_URL: process.env.FLUE_DATABASE_URL ||
-          process.env.DATABASE_URL || "",
+        FLUE_DATABASE_URL:
+          process.env.FLUE_DATABASE_URL || process.env.DATABASE_URL || "",
         CI_PROJECT_DIR: projectRoot,
         // The runtime sets these to the base layer's CA bundle
         // (`/etc/ssl/certs/ca-bundle.crt`). The local sandbox allowlist drops
@@ -383,7 +419,43 @@ export function mountAgentBase(role: KitRole, options?: {
   const turnContext = (): Record<string, unknown> | undefined =>
     readContext() ?? initial;
 
-  useAgentStart(() => {
+  // The memory-flat-wiki layer's mem service, when this session was created on
+  // the layer backend (`KIT_MEMORY_BACKEND`). Its tools replace the built-in
+  // `memory_*` (`createToolsForRole`), and its `startup` prompt, fetched at
+  // every wake, replaces the built-in digest. `optional`: a mem service that
+  // does not answer costs this submission its memory tools, not the run.
+  const memoryLayer = memoryLayerFromEnv();
+  const memoryBackend: MemoryBackend = memoryLayer ? "layer" : "builtin";
+  const memoryCaller: MemoryCaller = {
+    session: memorySessionKey({ projectId, mrIid, role }),
+    role,
+  };
+  if (memoryLayer) {
+    useMcpConnection({
+      name: MEMORY_SERVER,
+      url: memoryLayer.url,
+      tools: memoryLayer.tools,
+      fetch: memoryFetch(memoryCaller),
+      // mem commits and pushes every call under its store lock; a push may
+      // retry three times with a 30 s git deadline each, so allow for that.
+      timeoutMs: 120_000,
+      optional: true,
+    });
+  }
+  // Hash of the last digest sent to the model in this session.
+  const [memoryDigestHash, setMemoryDigestHash] = usePersistentState(
+    "memoryDigestHash",
+    "",
+  );
+  // The digest text itself, for the renders after the message: turn two on,
+  // later wakes, and the prompt Flue re-renders after compaction.
+  const [memoryDigest, setMemoryDigest] = usePersistentState(
+    "memoryDigest",
+    "",
+  );
+  const fetchStartup = options?.fetchStartup ?? fetchMemoryStartup;
+
+  useAgentStart(async (ctx) => {
     setRound((previous) => previous + 1);
     setStartNotePosted(false);
     if (!bootstrapped) {
@@ -396,11 +468,49 @@ export function mountAgentBase(role: KitRole, options?: {
     // 👀 is cast without the run waiting on it: this seam is awaited before
     // the model's first turn, so a slow GitLab must not be in its path.
     const context = turnContext();
-    oweFinishMarker(wakeMarkerPlanFromTurn({ moment: "finish", role, context }));
+    oweFinishMarker(
+      wakeMarkerPlanFromTurn({ moment: "finish", role, context }),
+    );
     void castTurnMarker(
       wakeMarkerPlanFromTurn({ moment: "start", role, context }),
       castMarker,
     );
+    if (memoryLayer) {
+      // mem logs this wake's reads under the round it becomes.
+      setMemoryTurn(round + 1);
+      // Flue renders the instructions before this seam runs and a start hook
+      // does not re-render them for the first model call, so a changed digest
+      // is also sent as a message, which is in the conversation before turn
+      // one. The text is persisted too, and `agentInstructions` renders it from
+      // the next render on, so compaction cannot lose it. `ctx.append` moves
+      // Flue's `useDelivery()` cursor onto this signal (conversation-stream-store
+      // :1515-1521); no agency role reads `useDelivery()`. `memory` is a
+      // framework-reserved signal type (dispatch :18-28), hence `agency_memory`.
+      const text = await fetchStartup(memoryLayer, memoryCaller, {
+        signal: ctx.signal,
+        // The first wake clones the whole history, pulls and pushes first.
+        timeoutMs: 60_000,
+      });
+      if (text) {
+        // Agency appends the role timeline after every run, so the digest's
+        // timeline changes on almost every wake. Only the indexes decide
+        // whether the model is told again; the stored text is always the
+        // freshest, timeline included.
+        const hash = createHash("sha256")
+          .update(withoutTimeline(text))
+          .digest("hex");
+        if (hash !== memoryDigestHash) {
+          ctx.append({
+            kind: "signal",
+            type: "agency_memory",
+            tagName: "memory",
+            body: text,
+          });
+          setMemoryDigestHash(hash);
+        }
+        if (text !== memoryDigest) setMemoryDigest(text);
+      }
+    }
   });
 
   // The role timeline the session digest reads is written here, once per run
@@ -430,10 +540,13 @@ export function mountAgentBase(role: KitRole, options?: {
     notes,
     setNotes,
     role,
+    memoryBackend,
+    memoryDigest,
     // Rides the render, so two announce calls in one model response still
     // post one note; the persisted flag reaches the renders after this one.
     startNoteLatch: createStartNoteLatch(startNotePosted, () =>
-      setStartNotePosted(true)),
+      setStartNotePosted(true),
+    ),
   };
 }
 
@@ -441,7 +554,10 @@ export function mountAgentBase(role: KitRole, options?: {
  * Mount an MR role: base mounting plus the tools allowed by its ACL.
  * Behavior for existing MR roles is unchanged.
  */
-export function mountAgentRuntime(role: AgentRole, options?: { model?: string }) {
+export function mountAgentRuntime(
+  role: AgentRole,
+  options?: { model?: string },
+) {
   const base = mountAgentBase(role, options);
   const ctx = toolContextFromEnv(role, {
     projectId: base.projectId,
@@ -469,22 +585,32 @@ export function agentInstructions(
     role?: KitRole;
     /** The project this session works on, when it is known at mount time. */
     projectPath?: string;
+    /** The session's memory (`mountAgentBase`); builtin when absent. */
+    memoryBackend?: MemoryBackend;
+    /** The mem digest last sent to the model (layer only). */
+    memoryDigest?: string;
   },
 ): string {
   const sessionBlock = session
     ? `\n\n## Session (persisted)\n- Round: ${session.round}\n- Notes:\n${
-      session.notes.length
-        ? session.notes.map((n) => `  - ${n}`).join("\n")
-        : "  - (none yet)"
-    }`
+        session.notes.length
+          ? session.notes.map((n) => `  - ${n}`).join("\n")
+          : "  - (none yet)"
+      }`
     : "";
   const role = session?.role;
-  const digest = role ? peekMemoryDigest(role) : "";
+  const backend = session?.memoryBackend ?? "builtin";
+  const digest =
+    backend === "layer"
+      ? (session?.memoryDigest ?? "")
+      : role
+        ? peekMemoryDigest(role)
+        : "";
   const digestBlock = digest ? `\n\n${digest}` : "";
   const knowledgeBlock = projectKnowledgeBlock(
     session?.projectPath ?? "",
     role,
   );
   const knowledge = knowledgeBlock ? `\n\n${knowledgeBlock}` : "";
-  return `${roleBlurb}\n\n${sharedInstructionsForRole(role)}${knowledge}${sessionBlock}${digestBlock}`;
+  return `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend)}${knowledge}${sessionBlock}${digestBlock}`;
 }

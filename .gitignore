@@ -28,3 +28,7 @@ Thumbs.db
 
 # Local Flue SQLite (e.g. .slopkit/flue/run.db)
 .slopkit/flue/
+
+# nix build output
+result
+result-*

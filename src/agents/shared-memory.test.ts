@@ -1,0 +1,346 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_MEMORY_TOOLS, memoryToolName } from "../memory/backend.ts";
+import { memoryTurn, setMemoryTurn, type MemoryCaller } from "../memory/layer.ts";
+import { agentInstructions, mountAgentBase, resetWakeMarkers, sharedInstructionsForRole } from "./shared.ts";
+
+/** The Flue hooks, recorded; persistent state lives in a map across mounts. */
+const flue = vi.hoisted(() => ({
+  starts: [] as Array<(ctx: unknown) => unknown>,
+  mcp: [] as Array<Record<string, unknown>>,
+  state: new Map<string, unknown>(),
+}));
+
+vi.mock("@flue/runtime", () => ({
+  useAgentStart: (run: (ctx: unknown) => unknown) => {
+    flue.starts.push(run);
+  },
+  useAgentFinish: () => {},
+  useInitialData: () => ({ projectId: "12", mrIid: 7 }),
+  useMcpConnection: (definition: Record<string, unknown>) => {
+    flue.mcp.push(definition);
+  },
+  useModel: () => {},
+  useSandbox: () => {},
+  useSkill: () => {},
+  useTool: () => {},
+  usePersistentState: (key: string, initial: unknown) => {
+    const read = () => (flue.state.has(key) ? flue.state.get(key) : initial);
+    const set = (next: unknown) => {
+      flue.state.set(
+        key,
+        typeof next === "function" ? (next as (previous: unknown) => unknown)(read()) : next,
+      );
+    };
+    return [read(), set] as const;
+  },
+}));
+
+vi.mock("@flue/runtime/node", () => ({
+  local: (opts: unknown) => opts,
+}));
+
+vi.mock("../memory/run-timeline.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../memory/run-timeline.ts")>();
+  return { ...actual, recordRunTimeline: async () => true };
+});
+
+// The built-in digest reads the wiki over the GitLab API; a unit test must not.
+vi.mock("../memory/peek.ts", () => ({
+  peekMemoryDigest: () => "## Built-in digest",
+}));
+
+async function withEnv<T>(
+  vars: Record<string, string | undefined>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const saved = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(vars)) {
+    saved.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+const quiet = {
+  castMarker: async () => "cast" as const,
+  readContext: () => undefined,
+};
+
+const LAYER_ENV = {
+  KIT_MEMORY_BACKEND: "layer",
+  KIT_MEMORY_LAYER_GROUPS: undefined,
+  MEM_MCP_URL: "http://127.0.0.1:41234/mcp",
+  MEM_MCP_TOOLS: undefined,
+  RIG_SESSION_ID: "s-abc",
+};
+
+const DIGEST = "You remember that:\n\n## Memory digest\n\nport 7443";
+
+type Appended = { kind: string; type: string; body: string; tagName?: string };
+
+/**
+ * Flue's `RESERVED_SIGNAL_TYPES`, copied from
+ * node_modules/@flue/runtime/dist/dispatch-nU3cIlT-.mjs:18-28 (the package
+ * does not export it). `ctx.append` throws on these, so the test double does too.
+ */
+const RESERVED_SIGNAL_TYPES = new Set([
+  "resources",
+  "instructions",
+  "environment",
+  "stream_interrupted",
+  "stream_continued",
+  "submission_aborted",
+  "submission_interrupted",
+  "compaction",
+  "memory",
+]);
+
+/** The validation `assertAppendMessage` (same file, :69-84) applies. */
+function flueAppend(into: Appended[]) {
+  return (message: Appended) => {
+    if (message.kind !== "signal") throw new Error("[flue] append() only appends signals");
+    if (!message.type) throw new Error("[flue] append() signal type must not be empty");
+    if (RESERVED_SIGNAL_TYPES.has(message.type)) {
+      throw new Error(
+        `[flue] append() signal type "${message.type}" is framework-reserved vocabulary`,
+      );
+    }
+    if (message.tagName !== undefined && !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(message.tagName)) {
+      throw new Error("[flue] append() tagName invalid");
+    }
+    into.push(message);
+  };
+}
+
+/** One wake: mount (a render), then run the start seam with a recording ctx. */
+async function wake(
+  fetchStartup: (...args: never[]) => Promise<string>,
+  role: "developer" | "reviewer" = "developer",
+) {
+  const base = mountAgentBase(role, { ...quiet, fetchStartup: fetchStartup as never });
+  const appended: Appended[] = [];
+  const signal = new AbortController().signal;
+  await flue.starts.at(-1)?.({ append: flueAppend(appended), signal });
+  return { base, appended, signal };
+}
+
+beforeEach(() => {
+  flue.starts.length = 0;
+  flue.mcp.length = 0;
+  flue.state.clear();
+  setMemoryTurn(0);
+  resetWakeMarkers();
+});
+
+describe("memory on the layer backend", () => {
+  it("mounts the mem service with the caller's headers", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const seen: Headers[] = [];
+      const real = globalThis.fetch;
+      // `memoryFetch` binds the global fetch when the role mounts.
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers));
+        return new Response("ok");
+      }) as typeof fetch;
+      try {
+        mountAgentBase("developer", { ...quiet, fetchStartup: async () => "" });
+        expect(flue.mcp).toHaveLength(1);
+        expect(flue.mcp[0]).toMatchObject({
+          name: "memory",
+          url: "http://127.0.0.1:41234/mcp",
+          tools: DEFAULT_MEMORY_TOOLS,
+          optional: true,
+        });
+        setMemoryTurn(3);
+        const mounted = flue.mcp[0]?.fetch as typeof fetch;
+        await mounted("http://x/", {});
+      } finally {
+        globalThis.fetch = real;
+      }
+      expect(seen[0]?.get("x-mem-session")).toBe("s-abc");
+      expect(seen[0]?.get("x-mem-role")).toBe("developer");
+      expect(seen[0]?.get("x-mem-turn")).toBe("3");
+    });
+  });
+
+  it("does not fetch at module load or mount, only in the start hook", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const fetchStartup = vi.fn(async () => DIGEST);
+      mountAgentBase("developer", { ...quiet, fetchStartup });
+      expect(fetchStartup).not.toHaveBeenCalled();
+      await flue.starts[0]?.({ append: () => {}, signal: new AbortController().signal });
+      expect(fetchStartup).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("injects the digest on the first wake, with the caller, the signal and the round", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const seen: Array<{ caller: MemoryCaller; turn: number; signal?: AbortSignal }> = [];
+      const fetchStartup = async (
+        _layer: unknown,
+        caller: MemoryCaller,
+        opts?: { signal?: AbortSignal },
+      ) => {
+        seen.push({ caller, turn: memoryTurn(), signal: opts?.signal });
+        return DIGEST;
+      };
+      const { base, appended, signal } = await wake(fetchStartup);
+      expect(base.memoryBackend).toBe("layer");
+      expect(appended).toEqual([{ kind: "signal", type: "agency_memory", tagName: "memory", body: DIGEST }]);
+      expect(seen).toEqual([
+        { caller: { session: "s-abc", role: "developer" }, turn: 1, signal },
+      ]);
+    });
+  });
+
+  it("does not inject an unchanged digest again, and injects a changed one", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      expect((await wake(async () => DIGEST)).appended).toHaveLength(1);
+      expect((await wake(async () => DIGEST)).appended).toEqual([]);
+      const changed = `${DIGEST}\nnew fact`;
+      expect((await wake(async () => changed)).appended).toEqual([
+        { kind: "signal", type: "agency_memory", tagName: "memory", body: changed },
+      ]);
+      expect((await wake(async () => changed)).appended).toEqual([]);
+    });
+  });
+
+  it("persists a timeline-only change without appending it again", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const digest = (timeline: string) =>
+        `## Memory digest\n\n### Shared index\n\nshared facts\n\n### Recent timeline\n\n${timeline}`;
+      expect((await wake(async () => digest("- run 1"))).appended).toHaveLength(1);
+      const later = digest("- run 1\n- run 2");
+      expect((await wake(async () => later)).appended).toEqual([]);
+      expect(flue.state.get("memoryDigest")).toBe(later);
+    });
+  });
+
+  it("appends when the index part of the digest changes", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const digest = (shared: string, timeline: string) =>
+        `## Memory digest\n\n### Shared index\n\n${shared}\n\n### Recent timeline\n\n${timeline}`;
+      await wake(async () => digest("shared facts", "- run 1"));
+      const changed = digest("shared facts\nnew fact", "- run 1");
+      expect((await wake(async () => changed)).appended).toEqual([
+        { kind: "signal", type: "agency_memory", tagName: "memory", body: changed },
+      ]);
+      expect(flue.state.get("memoryDigest")).toBe(changed);
+    });
+  });
+
+  it("gives the first wake's fetch a minute", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const seen: Array<number | undefined> = [];
+      await wake(async (_l: unknown, _c: unknown, opts?: { timeoutMs?: number }) => {
+        seen.push(opts?.timeoutMs);
+        return "";
+      });
+      expect(seen).toEqual([60_000]);
+    });
+  });
+
+  it("injects nothing when the fetch fails, and keeps the last hash", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      await wake(async () => DIGEST);
+      // fetchMemoryStartup returns "" on failure; it never throws.
+      expect((await wake(async () => "")).appended).toEqual([]);
+      expect((await wake(async () => DIGEST)).appended).toEqual([]);
+    });
+  });
+
+  it("keys the read log on the MR role when rig names no session", async () => {
+    await withEnv({ ...LAYER_ENV, RIG_SESSION_ID: undefined }, async () => {
+      const callers: MemoryCaller[] = [];
+      await wake(async (_layer: unknown, caller: MemoryCaller) => {
+        callers.push(caller);
+        return "";
+      }, "reviewer");
+      expect(callers).toEqual([{ session: "agency-12-7-reviewer", role: "reviewer" }]);
+    });
+  });
+
+  it("renders the persisted digest in the instructions, not the built-in one", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const before = mountAgentBase("developer", { ...quiet, fetchStartup: async () => DIGEST });
+      expect(agentInstructions("blurb", before)).not.toContain("port 7443");
+      await wake(async () => DIGEST);
+      // The next render (turn 2, a later wake, after compaction) reads the state.
+      const next = mountAgentBase("developer", { ...quiet, fetchStartup: async () => DIGEST });
+      const text = agentInstructions("blurb", next);
+      expect(text).toContain(DIGEST);
+      expect(text).not.toContain("## Built-in digest");
+      expect(text).toContain("`<memory>`");
+      expect(text).toContain("`mcp__memory__read`");
+      expect(text).not.toContain("`memory_read` /");
+    });
+  });
+
+  it("keeps the last good digest when a later fetch fails", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      await wake(async () => DIGEST);
+      await wake(async () => "");
+      const next = mountAgentBase("developer", { ...quiet, fetchStartup: async () => "" });
+      expect(agentInstructions("blurb", next)).toContain(DIGEST);
+    });
+  });
+
+  it("rejects a reserved signal type like Flue does", () => {
+    const sink: Appended[] = [];
+    expect(() => flueAppend(sink)({ kind: "signal", type: "memory", body: "x" })).toThrow(
+      /framework-reserved/,
+    );
+  });
+});
+
+describe("memory on the builtin backend", () => {
+  for (const backend of [undefined, "builtin"]) {
+    it(`mounts nothing new and keeps the built-in digest and rules (${backend ?? "unset"})`, async () => {
+      await withEnv(
+        { ...LAYER_ENV, KIT_MEMORY_BACKEND: backend, KIT_MEMORY_LAYER_GROUPS: undefined },
+        async () => {
+          const fetchStartup = vi.fn(async () => "never");
+          const { base, appended } = await wake(fetchStartup);
+          expect(base.memoryBackend).toBe("builtin");
+          expect(flue.mcp).toEqual([]);
+          expect(appended).toEqual([]);
+          expect(fetchStartup).not.toHaveBeenCalled();
+          expect(flue.state.has("memoryDigestHash")).toBe(false);
+          expect(flue.state.has("memoryDigest")).toBe(false);
+          const text = agentInstructions("blurb", base);
+          expect(text).toContain("## Built-in digest");
+          expect(text).toContain("use `memory_read`");
+          expect(text).not.toContain("mcp__memory__");
+          expect(text).toBe(agentInstructions("blurb", { ...base, memoryBackend: undefined }));
+          expect(sharedInstructionsForRole("developer", "builtin")).toBe(
+            sharedInstructionsForRole("developer"),
+          );
+        },
+      );
+    });
+  }
+});
+
+describe("sharedInstructionsForRole on the layer", () => {
+  it("names every mem tool as Flue mounts it and maps the skills' names", () => {
+    const text = sharedInstructionsForRole("developer", "layer");
+    for (const tool of DEFAULT_MEMORY_TOOLS) {
+      expect(text).toContain(`\`${memoryToolName(tool)}\``);
+    }
+    expect(text).toContain("`memory_project_list`");
+    expect(text).toContain("`shared/projects/index.md`");
+  });
+
+  it("keeps the role carve-outs", () => {
+    expect(sharedInstructionsForRole("steward", "layer")).toContain("`glab mr note`");
+    expect(sharedInstructionsForRole("steward", "layer")).toContain("`mcp__memory__write`");
+  });
+});

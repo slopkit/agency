@@ -189,6 +189,7 @@ flake-checks:
         '.#checks.x86_64-linux.agency-steward-layers' \
         '.#checks.x86_64-linux.agency-operator-opencode' \
         '.#checks.x86_64-linux.agency-layer-npm' \
+        '.#checks.x86_64-linux.agency-memory-layer' \
         '.#checks.x86_64-linux.agency-devenv-layers'
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"

@@ -4,12 +4,14 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
+    mem.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=refs/tags/mem-v0.3.0";
+    mem.inputs.nixpkgs.follows = "nixpkgs";
     protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
   };
 
-  outputs = { nixpkgs, kit, protector, ... }:
+  outputs = { nixpkgs, kit, mem, protector, ... }:
     import ../role-outputs.nix {
-      inherit nixpkgs kit;
+      inherit nixpkgs kit mem;
       role = "guardian";
       description = "Agency guardian: daily protector-backlog review, spec + verified fix merge.";
       extraLayerModules = {

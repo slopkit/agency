@@ -1,5 +1,6 @@
 import type { AgentRole } from "../gitlab/labels.ts";
 import { isAgentRole, type KitRole } from "../roles.ts";
+import { memoryLayerFromEnv } from "../memory/backend.ts";
 import { createMemoryTools } from "../memory/tools.ts";
 import { isToolAllowed } from "./acl.ts";
 import { createAnnounceTool } from "./announce.ts";
@@ -31,6 +32,12 @@ export type ToolMountOptions = {
    * (the operator, the steward) has no start-note tool to call.
    */
   startNoteLatch?: StartNoteLatch;
+  /**
+   * The env the memory backend is read from (`memoryLayerFromEnv`); the
+   * process env by default. When the session mounts the memory-flat-wiki
+   * layer's mem service, its `mcp__memory__*` tools replace the built-in ones.
+   */
+  env?: NodeJS.ProcessEnv;
 };
 
 export function createToolsForRole(
@@ -90,7 +97,10 @@ export function createToolsForRole(
   if (isToolAllowed(role, "web.search")) {
     tools.push(createWebSearchTool(bound));
   }
-  if (isToolAllowed(role, "memory.read")) {
+  if (
+    isToolAllowed(role, "memory.read") &&
+    !memoryLayerFromEnv(options?.env ?? process.env)
+  ) {
     tools.push(...createMemoryTools(bound));
   }
 

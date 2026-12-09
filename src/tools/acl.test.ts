@@ -271,3 +271,29 @@ describe("mr.announce", () => {
     expect(unwired).not.toContain("mr_announce");
   });
 });
+
+describe("memory tools by backend", () => {
+  const toolNames = (tools: unknown[]) => tools.map((t) => (t as { name: string }).name);
+
+  it("mounts the built-in memory tools only when the mem service is not mounted", () => {
+    const builtin = createToolsForRole("developer", mockCtx(), {
+      env: {} as NodeJS.ProcessEnv,
+    });
+    expect(toolNames(builtin)).toContain("memory_read");
+    const layer = createToolsForRole("developer", mockCtx(), {
+      env: {
+        KIT_MEMORY_BACKEND: "layer",
+        MEM_MCP_URL: "http://127.0.0.1:7341/mcp",
+      } as NodeJS.ProcessEnv,
+    });
+    expect(toolNames(layer).filter((n) => n.startsWith("memory_"))).toEqual([]);
+    expect(toolNames(layer)).toContain("mr_comment");
+  });
+
+  it("keeps the built-in memory tools when the layer backend has no MEM_MCP_URL (the operator runs no mem service)", () => {
+    const tools = createToolsForRole("operator", mockCtx({ role: "operator" }), {
+      env: { KIT_MEMORY_BACKEND: "layer" } as NodeJS.ProcessEnv,
+    });
+    expect(toolNames(tools)).toContain("memory_read");
+  });
+});

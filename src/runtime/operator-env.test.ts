@@ -240,6 +240,18 @@ describe("operatorCreateEnv", () => {
       GITLAB_HOST: "gitlab.techtailors.net",
     });
   });
+
+  it("names the layer backend for a group on the flag, never as the only forward", () => {
+    expect(
+      operatorCreateEnv({
+        KIT_TOKEN_OPERATOR: "pat",
+        KIT_MEMORY_LAYER_GROUPS: "slopkit",
+      } as NodeJS.ProcessEnv),
+    ).toMatchObject({ GITLAB_TOKEN: "pat", KIT_MEMORY_BACKEND: "layer" });
+    expect(
+      operatorCreateEnv({ KIT_MEMORY_LAYER_GROUPS: "*" } as NodeJS.ProcessEnv),
+    ).toBeUndefined();
+  });
 });
 
 describe("operatorEnvAudit", () => {
