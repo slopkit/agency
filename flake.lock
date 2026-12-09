@@ -94,18 +94,18 @@
         ]
       },
       "locked": {
-        "lastModified": 1796825005,
-        "narHash": "sha256-4ucaR7oztr4AzrKJr2TGi9DRprwZw/70C9wCfm8AM38=",
-        "ref": "refs/heads/wito/flat-wiki",
-        "rev": "640ebea9dba8d461e60c51a6698ad2ea936e2e49",
-        "revCount": 49,
+        "lastModified": 1796830098,
+        "narHash": "sha256-O50F76WWez7aWwMoLWrTlo/VQtEeMhRhdl8LzX3HuiI=",
+        "ref": "refs/tags/mem-v0.3.0",
+        "rev": "9f9000d804fd200568b4e198d96eca98033f0af1",
+        "revCount": 33,
         "type": "git",
-        "url": "file:///home/wito/Projects/mem"
+        "url": "https://gitlab.techtailors.net/slopkit/mem"
       },
       "original": {
-        "ref": "refs/heads/wito/flat-wiki",
+        "ref": "refs/tags/mem-v0.3.0",
         "type": "git",
-        "url": "file:///home/wito/Projects/mem"
+        "url": "https://gitlab.techtailors.net/slopkit/mem"
       }
     },
     "nixpkgs": {

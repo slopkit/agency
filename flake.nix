@@ -5,8 +5,8 @@
     push.url = "git+https://gitlab.techtailors.net/slopkit/push?ref=main";
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
     protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
-    # Pinned to a release tag in Ship (`refs/tags/mem-v…`).
-    mem.url = "git+file:///home/wito/Projects/mem?ref=refs/heads/wito/flat-wiki";
+    # slopkit/mem release; bump with the tag.
+    mem.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=refs/tags/mem-v0.3.0";
     mem.inputs.nixpkgs.follows = "nixpkgs";
     nixpkgs.follows = "kit/nixpkgs";
   };
