@@ -79,6 +79,30 @@ describe("memory-flat-wiki service", () => {
     ]);
   });
 
+  it("honours KIT_MEMORY_PROJECT like memoryProjectFromEnv", () => {
+    expect(
+      runService({
+        KIT_MEMORY_BACKEND: "layer",
+        KIT_MEMORY_GROUP: "team",
+        KIT_MEMORY_PROJECT: "wiki",
+      })[2],
+    ).toBe("MEM_REMOTE=https://gitlab.techtailors.net/team/wiki.git");
+  });
+
+  it("resolves the group like memoryGroupFromEnv", () => {
+    const remote = (env: Record<string, string>) =>
+      runService({ KIT_MEMORY_BACKEND: "layer", ...env })[2];
+    expect(remote({ CI_PROJECT_NAMESPACE: "ns", CI_PROJECT_PATH: "p/x" })).toBe(
+      "MEM_REMOTE=https://gitlab.techtailors.net/ns/kit-memory-flat-wiki.git",
+    );
+    expect(remote({ CI_PROJECT_PATH: "a/b/proj" })).toBe(
+      "MEM_REMOTE=https://gitlab.techtailors.net/a/b/kit-memory-flat-wiki.git",
+    );
+    expect(remote({ KIT_MEMORY_GROUP: "g", CI_PROJECT_NAMESPACE: "ns" })).toBe(
+      "MEM_REMOTE=https://gitlab.techtailors.net/g/kit-memory-flat-wiki.git",
+    );
+  });
+
   it("drops a preset remote and token on the builtin backend", () => {
     expect(
       runService({

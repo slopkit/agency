@@ -19,7 +19,17 @@ if [ -z "${GIT_SSL_CAINFO:-}" ] && [ -f /etc/ssl/certs/ca-bundle.crt ]; then
   export GIT_SSL_CAINFO=/etc/ssl/certs/ca-bundle.crt
 fi
 export MEM_ROOT="${MEM_ROOT:-$HOME/.mem/flat-wiki}"
-export MEM_REMOTE="${MEM_REMOTE:-https://${GITLAB_HOST:-gitlab.techtailors.net}/${KIT_MEMORY_GROUP:-slopkit}/kit-memory-flat-wiki.git}"
+# The group and project resolve as memoryGroupFromEnv and memoryProjectFromEnv
+# do (src/memory/backend.ts): KIT_MEMORY_GROUP, CI_PROJECT_NAMESPACE, the
+# dirname of CI_PROJECT_PATH, then slopkit.
+group=${KIT_MEMORY_GROUP:-${CI_PROJECT_NAMESPACE:-}}
+if [ -z "$group" ]; then
+  path=${CI_PROJECT_PATH:-}
+  case "$path" in
+    ?*/*) group=${path%/*} ;;
+  esac
+fi
+export MEM_REMOTE="${MEM_REMOTE:-https://${GITLAB_HOST:-gitlab.techtailors.net}/${group:-slopkit}/${KIT_MEMORY_PROJECT:-kit-memory-flat-wiki}.git}"
 # mem hands the token to git through an env-only credential helper.
 export MEM_GIT_TOKEN="${MEM_GIT_TOKEN:-${GITLAB_TOKEN:-}}"
 # MEM_ROLE and the GIT_AUTHOR_*/GIT_COMMITTER_* identity come from the role.
