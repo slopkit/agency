@@ -84,7 +84,41 @@ const LAYER_ENV = {
 
 const DIGEST = "You remember that:\n\n## Memory digest\n\nport 7443";
 
-type Appended = { kind: string; type: string; body: string };
+type Appended = { kind: string; type: string; body: string; tagName?: string };
+
+/**
+ * Flue's `RESERVED_SIGNAL_TYPES`, copied from
+ * node_modules/@flue/runtime/dist/dispatch-nU3cIlT-.mjs:18-28 (the package
+ * does not export it). `ctx.append` throws on these, so the test double does too.
+ */
+const RESERVED_SIGNAL_TYPES = new Set([
+  "resources",
+  "instructions",
+  "environment",
+  "stream_interrupted",
+  "stream_continued",
+  "submission_aborted",
+  "submission_interrupted",
+  "compaction",
+  "memory",
+]);
+
+/** The validation `assertAppendMessage` (same file, :69-84) applies. */
+function flueAppend(into: Appended[]) {
+  return (message: Appended) => {
+    if (message.kind !== "signal") throw new Error("[flue] append() only appends signals");
+    if (!message.type) throw new Error("[flue] append() signal type must not be empty");
+    if (RESERVED_SIGNAL_TYPES.has(message.type)) {
+      throw new Error(
+        `[flue] append() signal type "${message.type}" is framework-reserved vocabulary`,
+      );
+    }
+    if (message.tagName !== undefined && !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(message.tagName)) {
+      throw new Error("[flue] append() tagName invalid");
+    }
+    into.push(message);
+  };
+}
 
 /** One wake: mount (a render), then run the start seam with a recording ctx. */
 async function wake(
@@ -94,7 +128,7 @@ async function wake(
   const base = mountAgentBase(role, { ...quiet, fetchStartup: fetchStartup as never });
   const appended: Appended[] = [];
   const signal = new AbortController().signal;
-  await flue.starts.at(-1)?.({ append: (m: Appended) => appended.push(m), signal });
+  await flue.starts.at(-1)?.({ append: flueAppend(appended), signal });
   return { base, appended, signal };
 }
 
@@ -160,7 +194,7 @@ describe("memory on the layer backend", () => {
       };
       const { base, appended, signal } = await wake(fetchStartup);
       expect(base.memoryBackend).toBe("layer");
-      expect(appended).toEqual([{ kind: "signal", type: "memory", body: DIGEST }]);
+      expect(appended).toEqual([{ kind: "signal", type: "agency_memory", tagName: "memory", body: DIGEST }]);
       expect(seen).toEqual([
         { caller: { session: "s-abc", role: "developer" }, turn: 1, signal },
       ]);
@@ -173,7 +207,7 @@ describe("memory on the layer backend", () => {
       expect((await wake(async () => DIGEST)).appended).toEqual([]);
       const changed = `${DIGEST}\nnew fact`;
       expect((await wake(async () => changed)).appended).toEqual([
-        { kind: "signal", type: "memory", body: changed },
+        { kind: "signal", type: "agency_memory", tagName: "memory", body: changed },
       ]);
       expect((await wake(async () => changed)).appended).toEqual([]);
     });
@@ -199,17 +233,36 @@ describe("memory on the layer backend", () => {
     });
   });
 
-  it("keeps the digest out of the instructions and names the mem tools", async () => {
+  it("renders the persisted digest in the instructions, not the built-in one", async () => {
     await withEnv(LAYER_ENV, async () => {
+      const before = mountAgentBase("developer", { ...quiet, fetchStartup: async () => DIGEST });
+      expect(agentInstructions("blurb", before)).not.toContain("port 7443");
       await wake(async () => DIGEST);
+      // The next render (turn 2, a later wake, after compaction) reads the state.
       const next = mountAgentBase("developer", { ...quiet, fetchStartup: async () => DIGEST });
       const text = agentInstructions("blurb", next);
-      expect(text).not.toContain("Memory digest");
+      expect(text).toContain(DIGEST);
       expect(text).not.toContain("## Built-in digest");
-      expect(text).toContain("`You remember that:`");
+      expect(text).toContain("`<memory>`");
       expect(text).toContain("`mcp__memory__read`");
       expect(text).not.toContain("`memory_read` /");
     });
+  });
+
+  it("keeps the last good digest when a later fetch fails", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      await wake(async () => DIGEST);
+      await wake(async () => "");
+      const next = mountAgentBase("developer", { ...quiet, fetchStartup: async () => "" });
+      expect(agentInstructions("blurb", next)).toContain(DIGEST);
+    });
+  });
+
+  it("rejects a reserved signal type like Flue does", () => {
+    const sink: Appended[] = [];
+    expect(() => flueAppend(sink)({ kind: "signal", type: "memory", body: "x" })).toThrow(
+      /framework-reserved/,
+    );
   });
 });
 
@@ -226,6 +279,7 @@ describe("memory on the builtin backend", () => {
           expect(appended).toEqual([]);
           expect(fetchStartup).not.toHaveBeenCalled();
           expect(flue.state.has("memoryDigestHash")).toBe(false);
+          expect(flue.state.has("memoryDigest")).toBe(false);
           const text = agentInstructions("blurb", base);
           expect(text).toContain("## Built-in digest");
           expect(text).toContain("use `memory_read`");

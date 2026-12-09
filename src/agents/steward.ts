@@ -52,6 +52,7 @@ export function Steward(options?: { model?: string }) {
     role: "steward",
     projectPath: base.projectPath,
     memoryBackend: base.memoryBackend,
+    memoryDigest: base.memoryDigest,
   });
 }
 Steward.initialData = stewardInitialDataSchema;

@@ -52,6 +52,7 @@ export function Indexer(options?: { model?: string }) {
     role: "indexer",
     projectPath: base.projectPath,
     memoryBackend: base.memoryBackend,
+    memoryDigest: base.memoryDigest,
   });
 }
 Indexer.initialData = indexerInitialDataSchema;

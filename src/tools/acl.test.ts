@@ -290,7 +290,7 @@ describe("memory tools by backend", () => {
     expect(toolNames(layer)).toContain("mr_comment");
   });
 
-  it("keeps the operator's adapters on the layer backend: it runs no mem service", () => {
+  it("keeps the built-in memory tools when the layer backend has no MEM_MCP_URL (the operator runs no mem service)", () => {
     const tools = createToolsForRole("operator", mockCtx({ role: "operator" }), {
       env: { KIT_MEMORY_BACKEND: "layer" } as NodeJS.ProcessEnv,
     });

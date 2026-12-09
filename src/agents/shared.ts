@@ -201,7 +201,7 @@ const STEWARD_ANNOUNCE_RULE =
 const MEMORY_RULE =
   "- Group memory wiki: use `memory_read` / `memory_write` / `memory_search` / `memory_list` (shared vs your role scope). Timeline entries are written automatically after each run.";
 
-const LAYER_MEMORY_RULE = `- Group memory wiki: your memory arrives as a message that starts \`You remember that:\`; it is sent again whenever it changes. Use \`${memoryToolName("read")}\` / \`${memoryToolName("write")}\` / \`${memoryToolName("search")}\` / \`${memoryToolName("list")}\` to read, write, search and list the wiki (\`scope\`: \`shared\` or \`role\`; \`search\` also takes \`both\`). Where a skill or a note names \`memory_read\`, \`memory_write\`, \`memory_search\` or \`memory_list\`, call the \`${memoryToolName("")}\` tool of the same name. There is no \`memory_project_list\`: read \`shared/projects/index.md\`, the table it returned. Timeline entries are written automatically after each run.`;
+const LAYER_MEMORY_RULE = `- Group memory wiki: your memory arrives as a message wrapped in a \`<memory>\` tag whose text starts \`You remember that:\`, and again in your instructions; the message is sent again whenever it changes. Use \`${memoryToolName("read")}\` / \`${memoryToolName("write")}\` / \`${memoryToolName("search")}\` / \`${memoryToolName("list")}\` to read, write, search and list the wiki (\`scope\`: \`shared\` or \`role\`; \`search\` also takes \`both\`). Where a skill or a note names \`memory_read\`, \`memory_write\`, \`memory_search\` or \`memory_list\`, call the \`${memoryToolName("")}\` tool of the same name. There is no \`memory_project_list\`: read \`shared/projects/index.md\`, the table it returned. Timeline entries are written automatically after each run.`;
 
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
@@ -426,12 +426,19 @@ export function mountAgentBase(role: KitRole, options?: {
       url: memoryLayer.url,
       tools: memoryLayer.tools,
       fetch: memoryFetch(memoryCaller),
+      timeoutMs: 10_000,
       optional: true,
     });
   }
   // Hash of the last digest sent to the model in this session.
   const [memoryDigestHash, setMemoryDigestHash] = usePersistentState(
     "memoryDigestHash",
+    "",
+  );
+  // The digest text itself, for the renders after the message: turn two on,
+  // later wakes, and the prompt Flue re-renders after compaction.
+  const [memoryDigest, setMemoryDigest] = usePersistentState(
+    "memoryDigest",
     "",
   );
   const fetchStartup = options?.fetchStartup ?? fetchMemoryStartup;
@@ -457,16 +464,26 @@ export function mountAgentBase(role: KitRole, options?: {
     if (memoryLayer) {
       // mem logs this wake's reads under the round it becomes.
       setMemoryTurn(round + 1);
-      // Flue renders the instructions before this seam runs, and a start hook
-      // does not re-render them for the first model call, so a digest kept in
-      // state would reach the model a turn late. It is sent as a message
-      // instead, and only when it changed since the last one.
+      // Flue renders the instructions before this seam runs and a start hook
+      // does not re-render them for the first model call, so a changed digest
+      // is also sent as a message, which is in the conversation before turn
+      // one. The text is persisted too, and `agentInstructions` renders it from
+      // the next render on, so compaction cannot lose it. `ctx.append` moves
+      // Flue's `useDelivery()` cursor onto this signal (conversation-stream-store
+      // :1515-1521); no agency role reads `useDelivery()`. `memory` is a
+      // framework-reserved signal type (dispatch :18-28), hence `agency_memory`.
       const text = await fetchStartup(memoryLayer, memoryCaller, {
         signal: ctx.signal,
       });
       const hash = text ? createHash("sha256").update(text).digest("hex") : "";
       if (text && hash !== memoryDigestHash) {
-        ctx.append({ kind: "signal", type: "memory", body: text });
+        ctx.append({
+          kind: "signal",
+          type: "agency_memory",
+          tagName: "memory",
+          body: text,
+        });
+        setMemoryDigest(text);
         setMemoryDigestHash(hash);
       }
     }
@@ -500,6 +517,7 @@ export function mountAgentBase(role: KitRole, options?: {
     setNotes,
     role,
     memoryBackend,
+    memoryDigest,
     // Rides the render, so two announce calls in one model response still
     // post one note; the persisted flag reaches the renders after this one.
     startNoteLatch: createStartNoteLatch(startNotePosted, () =>
@@ -541,6 +559,8 @@ export function agentInstructions(
     projectPath?: string;
     /** The session's memory (`mountAgentBase`); builtin when absent. */
     memoryBackend?: MemoryBackend;
+    /** The mem digest last sent to the model (layer only). */
+    memoryDigest?: string;
   },
 ): string {
   const sessionBlock = session
@@ -552,8 +572,11 @@ export function agentInstructions(
     : "";
   const role = session?.role;
   const backend = session?.memoryBackend ?? "builtin";
-  // On the layer the digest is a message (`mountAgentBase`), not instructions.
-  const digest = backend === "layer" || !role ? "" : peekMemoryDigest(role);
+  const digest = backend === "layer"
+    ? session?.memoryDigest ?? ""
+    : role
+    ? peekMemoryDigest(role)
+    : "";
   const digestBlock = digest ? `\n\n${digest}` : "";
   const knowledgeBlock = projectKnowledgeBlock(
     session?.projectPath ?? "",
