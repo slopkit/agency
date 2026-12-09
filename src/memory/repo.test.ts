@@ -31,6 +31,33 @@ describe("stubFilesForRole", () => {
 });
 
 describe("ensureMemoryRepo", () => {
+  it("never creates the wiki project on the layer backend", async () => {
+    const saved = process.env.KIT_MEMORY_BACKEND;
+    process.env.KIT_MEMORY_BACKEND = "layer";
+    try {
+      const methods: string[] = [];
+      const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+        methods.push(init?.method ?? "GET");
+        return new Response("{}", { status: 404 });
+      });
+      await expect(
+        ensureMemoryRepo({
+          cfg: { ...cfg, projectPath: "kit-memory-flat-wiki" },
+          role: "developer",
+          projectRoot: await mkdtemp(join(tmpdir(), "kit-mem-repo-")),
+          fetchFn: fetchFn as typeof fetch,
+          runGit: async () => ({ code: 0, stdout: "", stderr: "" }),
+        }),
+      ).rejects.toThrow(
+        "kit-memory-flat-wiki missing: run slopkit/mem scripts/migrate-kit-memory.sh",
+      );
+      expect(methods).not.toContain("POST");
+    } finally {
+      if (saved === undefined) delete process.env.KIT_MEMORY_BACKEND;
+      else process.env.KIT_MEMORY_BACKEND = saved;
+    }
+  });
+
   it("clones when checkout is missing", async () => {
     const calls: string[][] = [];
     const runGit: RunGit = async (args) => {
