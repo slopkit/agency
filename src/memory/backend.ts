@@ -7,7 +7,8 @@
  *   (`mcp__memory__*`), on `<group>/kit-memory-flat-wiki`.
  *
  * Decided once, where a session is created, from `KIT_MEMORY_LAYER_GROUPS`
- * (a comma list of groups, `*` for every group), and carried in the session's
+ * (a comma list of groups, `*` for every group; a group-level CI variable on
+ * `slopkit`, so enrolled projects' daily lanes and agency's deploy see it), and carried in the session's
  * create env as `KIT_MEMORY_BACKEND=layer`, so a running session never changes
  * memory.
  */

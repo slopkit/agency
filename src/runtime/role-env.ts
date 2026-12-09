@@ -18,7 +18,8 @@ import { quickpageCreateEnv } from "./quickpage-env.ts";
  *     sessions do not inherit the CI job env, so `memory_write` has no target
  *     without it.
  *   - `KIT_MEMORY_BACKEND` — `layer` when the group is in
- *     `KIT_MEMORY_LAYER_GROUPS` (`memoryBackendFromEnv`): the session mounts
+ *     `KIT_MEMORY_LAYER_GROUPS` (`memoryBackendFromEnv`; a group-level variable
+ *     on `slopkit`, which the daily lanes in enrolled projects see): the session mounts
  *     the `memory-flat-wiki` layer and writes `kit-memory-flat-wiki`. Absent
  *     otherwise, which is the built-in memory.
  *   - `GITLAB_HOST` — the agency-owned instance, so the session's resolvers do
@@ -60,8 +61,8 @@ export function roleCreateEnv(opts: {
   if (!token && opts.emptyAnswer === "omit-env") return undefined;
   const memoryGroup = memoryGroupFromEnv(env);
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
-  Object.assign(out, memoryBackendCreateEnv(env));
   if (Object.keys(out).length === 0) return undefined;
+  Object.assign(out, memoryBackendCreateEnv(env));
   out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
   Object.assign(out, quickpageCreateEnv(env));
   for (const [name, value] of Object.entries(opts.extra ?? {})) {

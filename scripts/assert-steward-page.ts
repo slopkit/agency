@@ -48,8 +48,8 @@ const DEFAULT_MEMORY_PROJECT = "slopkit/kit-memory";
 /**
  * The wiki the steward's sessions write today's page to: `kit-memory`, or
  * `kit-memory-flat-wiki` once the group is on the memory layer. The job runs
- * in agency's pipeline, which carries `KIT_MEMORY_LAYER_GROUPS`, as the relay
- * that creates the steward's session does.
+ * in a project's pipeline, which sees the group-level `KIT_MEMORY_LAYER_GROUPS`
+ * on `slopkit`, as the relay that creates the steward's session does.
  */
 export function stewardMemoryProject(
   env: Record<string, string | undefined>,

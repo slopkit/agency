@@ -221,4 +221,13 @@ describe("roleCreateEnv", () => {
       }),
     ).toBeUndefined();
   });
+
+  it("sends nothing for a lane with no token and no group even when the flag is set", () => {
+    expect(
+      roleCreateEnv({
+        env: env({ KIT_MEMORY_LAYER_GROUPS: "*" }),
+        emptyAnswer: "group-and-host",
+      }),
+    ).toBeUndefined();
+  });
 });
