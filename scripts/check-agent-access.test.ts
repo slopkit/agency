@@ -12,7 +12,14 @@ describe("diffAccess", () => {
     // direct kit-memory grant never landed (the reconciler 403'd).
     const rows = diffAccess(
       steward,
-      { group: 20, projects: { "slopkit/agency": 40, "slopkit/kit-memory": 30 } },
+      {
+        group: 20,
+        projects: {
+          "slopkit/agency": 40,
+          "slopkit/kit-memory": 30,
+          "slopkit/kit-memory-flat-wiki": 40,
+        },
+      },
       "bot-steward",
     );
     expect(rows).toEqual([
@@ -29,7 +36,14 @@ describe("diffAccess", () => {
     expect(
       diffAccess(
         steward,
-        { group: 20, projects: { "slopkit/agency": 40, "slopkit/kit-memory": 40 } },
+        {
+          group: 20,
+          projects: {
+            "slopkit/agency": 40,
+            "slopkit/kit-memory": 40,
+            "slopkit/kit-memory-flat-wiki": 40,
+          },
+        },
         "bot-steward",
       ),
     ).toEqual([]);
@@ -42,12 +56,8 @@ describe("diffAccess", () => {
       "bot-steward",
     );
     expect(rows).toEqual([
-      {
-        username: "bot-steward",
-        scope: "slopkit/kit-memory",
-        have: 0,
-        want: 40,
-      },
+      { username: "bot-steward", scope: "slopkit/kit-memory", have: 0, want: 40 },
+      { username: "bot-steward", scope: "slopkit/kit-memory-flat-wiki", have: 0, want: 40 },
     ]);
   });
 

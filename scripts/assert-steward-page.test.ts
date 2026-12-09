@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyAnswer, pagePath, pageUrl, run } from "./assert-steward-page.ts";
+import { classifyAnswer, pagePath, pageUrl, run, stewardMemoryProject } from "./assert-steward-page.ts";
 
 const NOW = new Date("2026-11-05T02:10:00Z");
 
@@ -264,5 +264,39 @@ describe("assert-steward-page", () => {
     expect(code).toBe(0);
     expect(calls[0]?.startsWith("https://child.example/api/v4/projects/"))
       .toBe(true);
+  });
+});
+
+describe("stewardMemoryProject", () => {
+  it("is the wiki the steward's sessions write to", () => {
+    expect(stewardMemoryProject({})).toBe("slopkit/kit-memory");
+    expect(stewardMemoryProject({ KIT_MEMORY_LAYER_GROUPS: "slopkit" })).toBe(
+      "slopkit/kit-memory-flat-wiki",
+    );
+    expect(
+      stewardMemoryProject({ CI_PROJECT_NAMESPACE: "team", KIT_MEMORY_LAYER_GROUPS: "team" }),
+    ).toBe("team/kit-memory-flat-wiki");
+  });
+
+  it("asks the flat-wiki project for the page on the layer", async () => {
+    const { fetchImpl, calls } = stubFetch([200]);
+    const out = capture();
+    const code = await run({
+      args: [],
+      env: {
+        GITLAB_TOKEN: "t",
+        CI_API_V4_URL: "https://pipeline.example/api/v4",
+        KIT_MEMORY_LAYER_GROUPS: "slopkit",
+      },
+      fetchImpl,
+      sleep: out.sleep,
+      log: out.log,
+      logError: out.logError,
+      now: out.now,
+    });
+    expect(code).toBe(0);
+    expect(calls[0]).toBe(
+      "https://pipeline.example/api/v4/projects/slopkit%2Fkit-memory-flat-wiki/repository/files/roles%2Fsteward%2Fdaily%2F2026-11-05.md/raw?ref=main",
+    );
   });
 });

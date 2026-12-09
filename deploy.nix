@@ -120,6 +120,15 @@
         gawkPush = variables.GAWK_PUSH_TOKEN or "";
       in
       if gawkPush == "" then { } else { GAWK_PUSH_TOKEN = gawkPush; }
+    ) // (
+      # Groups whose new sessions use the memory-flat-wiki layer
+      # (`memoryBackendFromEnv`): a comma list, `*` for every group. Unset, every
+      # session keeps agency's built-in memory. Left out when empty, because
+      # Push rejects an empty app.env value.
+      let
+        layerGroups = variables.KIT_MEMORY_LAYER_GROUPS or "";
+      in
+      if layerGroups == "" then { } else { KIT_MEMORY_LAYER_GROUPS = layerGroups; }
     );
 
     resources = {

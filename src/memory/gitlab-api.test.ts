@@ -32,6 +32,15 @@ describe("memoryConfigFromEnv", () => {
     expect(c?.token).toBe("p");
   });
 
+  it("targets the flat-wiki project on the layer backend", () => {
+    const c = memoryConfigFromEnv({
+      CI_PROJECT_NAMESPACE: "slopkit",
+      GITLAB_TOKEN: "t",
+      KIT_MEMORY_BACKEND: "layer",
+    });
+    expect(c?.projectPath).toBe("kit-memory-flat-wiki");
+  });
+
   it("derives nested groups from CI_PROJECT_PATH", () => {
     const c = memoryConfigFromEnv({
       GITLAB_TOKEN: "p",

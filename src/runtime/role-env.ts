@@ -1,4 +1,4 @@
-import { memoryGroupFromEnv } from "../memory/gitlab-api.ts";
+import { memoryBackendCreateEnv, memoryGroupFromEnv } from "../memory/backend.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
 
 /**
@@ -17,6 +17,10 @@ import { quickpageCreateEnv } from "./quickpage-env.ts";
  *     `CI_PROJECT_NAMESPACE`, then the dirname of `CI_PROJECT_PATH`). Rig
  *     sessions do not inherit the CI job env, so `memory_write` has no target
  *     without it.
+ *   - `KIT_MEMORY_BACKEND` — `layer` when the group is in
+ *     `KIT_MEMORY_LAYER_GROUPS` (`memoryBackendFromEnv`): the session mounts
+ *     the `memory-flat-wiki` layer and writes `kit-memory-flat-wiki`. Absent
+ *     otherwise, which is the built-in memory.
  *   - `GITLAB_HOST` — the agency-owned instance, so the session's resolvers do
  *     not fall back to a `CI_API_V4_URL` inherited from the runtime.
  *
@@ -56,6 +60,7 @@ export function roleCreateEnv(opts: {
   if (!token && opts.emptyAnswer === "omit-env") return undefined;
   const memoryGroup = memoryGroupFromEnv(env);
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
+  Object.assign(out, memoryBackendCreateEnv(env));
   if (Object.keys(out).length === 0) return undefined;
   out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
   Object.assign(out, quickpageCreateEnv(env));

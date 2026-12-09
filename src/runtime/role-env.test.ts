@@ -200,4 +200,25 @@ describe("roleCreateEnv", () => {
       ).toBeUndefined();
     });
   });
+
+  it("names the layer backend for a group on the flag, and nothing otherwise", () => {
+    const on = roleCreateEnv({
+      token: "pat",
+      env: env({ KIT_MEMORY_LAYER_GROUPS: "slopkit" }),
+      emptyAnswer: "omit-env",
+    });
+    expect(on).toMatchObject({ GITLAB_TOKEN: "pat", KIT_MEMORY_BACKEND: "layer" });
+    const off = roleCreateEnv({
+      token: "pat",
+      env: env({ KIT_MEMORY_GROUP: "team", KIT_MEMORY_LAYER_GROUPS: "slopkit" }),
+      emptyAnswer: "omit-env",
+    });
+    expect(off).not.toHaveProperty("KIT_MEMORY_BACKEND");
+    expect(
+      roleCreateEnv({
+        env: env({ KIT_MEMORY_LAYER_GROUPS: "*" }),
+        emptyAnswer: "omit-env",
+      }),
+    ).toBeUndefined();
+  });
 });

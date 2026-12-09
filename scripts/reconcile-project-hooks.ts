@@ -36,15 +36,15 @@ export type EnrollableProject = {
  * - archived projects are skipped: they have no pipelines to report.
  * - `test-*` throwaways live in `slopkit/dev-agency` and are excluded by path
  *   prefix, so the sweep never races the integration suite's cleanup.
- * - `kit-memory` is the group wiki store and has no agentic CI (no relay hook to
- *   refresh), so it is excluded by path too.
+ * - `kit-memory` and `kit-memory-flat-wiki` are the group wiki stores and have no
+ *   agentic CI (no relay hook to refresh), so they are excluded by path too.
  */
 export function selectEnrollableProjects(
   projects: EnrollableProject[],
   opts: { testNamespace?: string; excludePaths?: string[] } = {},
 ): EnrollableProject[] {
   const testNamespace = opts.testNamespace ?? "slopkit/dev-agency";
-  const excludePaths = opts.excludePaths ?? ["slopkit/kit-memory"];
+  const excludePaths = opts.excludePaths ?? ["slopkit/kit-memory", "slopkit/kit-memory-flat-wiki"];
   // Accept either the full path (`slopkit/dev-agency`) or the bare namespace
   // (`dev-agency`, as `session-opener.ts` resolves it) so the exclusion does not
   // silently miss when the caller passes the short form.

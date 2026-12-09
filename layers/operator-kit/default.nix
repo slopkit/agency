@@ -269,6 +269,7 @@ in
   files.".opencode/kit/gitlab/status-machine.ts".source = ../../src/gitlab/status-machine.ts;
   files.".opencode/kit/indexer/registry.ts".source = ../../src/indexer/registry.ts;
   files.".opencode/kit/indexer/slug.ts".source = ../../src/indexer/slug.ts;
+  files.".opencode/kit/memory/backend.ts".source = ../../src/memory/backend.ts;
   files.".opencode/kit/memory/core.ts".source = ../../src/memory/core.ts;
   files.".opencode/kit/memory/gitlab-api.ts".source = ../../src/memory/gitlab-api.ts;
   files.".opencode/kit/memory/paths.ts".source = ../../src/memory/paths.ts;
