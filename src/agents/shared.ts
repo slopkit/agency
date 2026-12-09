@@ -90,9 +90,7 @@ export const stewardInitialDataSchema = v.object({
   mrTitle: v.optional(v.string()),
   mrUrl: v.optional(v.string()),
 });
-export type StewardInitialData = v.InferOutput<
-  typeof stewardInitialDataSchema
->;
+export type StewardInitialData = v.InferOutput<typeof stewardInitialDataSchema>;
 
 /**
  * The indexer's creation seed. It runs per project on a daily cron, and a
@@ -114,9 +112,7 @@ export const indexerInitialDataSchema = v.object({
   mrTitle: v.optional(v.string()),
   mrUrl: v.optional(v.string()),
 });
-export type IndexerInitialData = v.InferOutput<
-  typeof indexerInitialDataSchema
->;
+export type IndexerInitialData = v.InferOutput<typeof indexerInitialDataSchema>;
 
 export const guardianInitialDataSchema = v.object({
   projectId: v.string(),
@@ -154,9 +150,7 @@ export const janitorInitialDataSchema = v.object({
   mrTitle: v.optional(v.string()),
   mrUrl: v.optional(v.string()),
 });
-export type JanitorInitialData = v.InferOutput<
-  typeof janitorInitialDataSchema
->;
+export type JanitorInitialData = v.InferOutput<typeof janitorInitialDataSchema>;
 
 /**
  * The relay sends the generic `agent` mode for both label wakes and mentions,
@@ -201,7 +195,7 @@ const STEWARD_ANNOUNCE_RULE =
 const MEMORY_RULE =
   "- Group memory wiki: use `memory_read` / `memory_write` / `memory_search` / `memory_list` (shared vs your role scope). Timeline entries are written automatically after each run.";
 
-const LAYER_MEMORY_RULE = `- Group memory wiki: your memory arrives as a message wrapped in a \`<memory>\` tag whose text starts \`You remember that:\`, and again in your instructions; the message is sent again whenever it changes. Use \`${memoryToolName("read")}\` / \`${memoryToolName("write")}\` / \`${memoryToolName("search")}\` / \`${memoryToolName("list")}\` to read, write, search and list the wiki (\`scope\`: \`shared\` or \`role\`; \`search\` also takes \`both\`). Where a skill or a note names \`memory_read\`, \`memory_write\`, \`memory_search\` or \`memory_list\`, call the \`${memoryToolName("")}\` tool of the same name. There is no \`memory_project_list\`: read \`shared/projects/index.md\`, the table it returned. Timeline entries are written automatically after each run.`;
+const LAYER_MEMORY_RULE = `- Group memory wiki: your memory arrives as a message wrapped in a \`<memory>\` tag whose text starts \`You remember that:\`, and again in your instructions; the message is sent again whenever it changes, and the newest \`<memory>\` message is current when the two differ. Use \`${memoryToolName("read")}\` / \`${memoryToolName("write")}\` / \`${memoryToolName("search")}\` / \`${memoryToolName("list")}\` to read, write, search and list the wiki (\`scope\`: \`shared\` or \`role\`; \`search\` also takes \`both\`). Where a skill or a note names \`memory_read\`, \`memory_write\`, \`memory_search\` or \`memory_list\`, call the \`${memoryToolName("")}\` tool of the same name. There is no \`memory_project_list\`: read \`shared/projects/index.md\`, the table it returned. Timeline entries are written automatically after each run.`;
 
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
@@ -233,9 +227,10 @@ export function sharedInstructionsForRole(
   role?: KitRole,
   backend: MemoryBackend = "builtin",
 ): string {
-  const shared = backend === "layer"
-    ? SHARED_INSTRUCTIONS.replace(MEMORY_RULE, LAYER_MEMORY_RULE)
-    : SHARED_INSTRUCTIONS;
+  const shared =
+    backend === "layer"
+      ? SHARED_INSTRUCTIONS.replace(MEMORY_RULE, LAYER_MEMORY_RULE)
+      : SHARED_INSTRUCTIONS;
   if (role === "steward") {
     return shared
       .replace(GLAB_MUTATION_RULE, STEWARD_GLAB_RULE)
@@ -267,7 +262,8 @@ export function resetWakeMarkers(): void {
 function oweFinishMarker(plan: WakeMarkerPlan): void {
   if (plan.skip) return;
   owedFinishMarkers.push(plan);
-  if (owedFinishMarkers.length > MAX_OWED_FINISH_MARKERS) owedFinishMarkers.shift();
+  if (owedFinishMarkers.length > MAX_OWED_FINISH_MARKERS)
+    owedFinishMarkers.shift();
 }
 
 /** Take the owed ✅s, leaving nothing for a second would-stop to re-cast. */
@@ -311,7 +307,7 @@ function initialString(
   fallback: string | undefined,
 ): string {
   const fromSeed = initial?.[key];
-  return typeof fromSeed === "string" && fromSeed ? fromSeed : fallback ?? "";
+  return typeof fromSeed === "string" && fromSeed ? fromSeed : (fallback ?? "");
 }
 
 /**
@@ -319,15 +315,18 @@ function initialString(
  * durable session state. Conversation identity comes from `flue run --id`
  * (stable per GitLab MR global id + role — history kept across CI runs).
  */
-export function mountAgentBase(role: KitRole, options?: {
-  model?: string;
-  /** Injection seam for the marker write (tests); defaults to `castWakeMarker`. */
-  castMarker?: (plan: WakeMarkerPlan) => Promise<WakeMarkerOutcome>;
-  /** Injection seam for the merged turn context (tests). */
-  readContext?: () => Record<string, unknown> | undefined;
-  /** Injection seam for the mem service's startup prompt (tests). */
-  fetchStartup?: typeof fetchMemoryStartup;
-}) {
+export function mountAgentBase(
+  role: KitRole,
+  options?: {
+    model?: string;
+    /** Injection seam for the marker write (tests); defaults to `castWakeMarker`. */
+    castMarker?: (plan: WakeMarkerPlan) => Promise<WakeMarkerOutcome>;
+    /** Injection seam for the merged turn context (tests). */
+    readContext?: () => Record<string, unknown> | undefined;
+    /** Injection seam for the mem service's startup prompt (tests). */
+    fetchStartup?: typeof fetchMemoryStartup;
+  },
+) {
   useModel(getProjectModel({ agentModel: options?.model }));
   useSkill(unslop);
 
@@ -338,9 +337,10 @@ export function mountAgentBase(role: KitRole, options?: {
     "projectId",
     process.env.CI_PROJECT_ID,
   );
-  const mrIid = typeof initial?.mrIid === "number"
-    ? initial.mrIid
-    : Number(process.env.CI_MERGE_REQUEST_IID || "0");
+  const mrIid =
+    typeof initial?.mrIid === "number"
+      ? initial.mrIid
+      : Number(process.env.CI_MERGE_REQUEST_IID || "0");
   const commitSha = initialString(
     initial,
     "commitSha",
@@ -364,8 +364,10 @@ export function mountAgentBase(role: KitRole, options?: {
       // Prefer the child checkout when agency sources are copied elsewhere.
       cwd: projectRoot,
       env: {
-        GITLAB_TOKEN: process.env.GITLAB_TOKEN ||
-          process.env.GITLAB_GROUP_ACCESS_TOKEN || "",
+        GITLAB_TOKEN:
+          process.env.GITLAB_TOKEN ||
+          process.env.GITLAB_GROUP_ACCESS_TOKEN ||
+          "",
         CI_PROJECT_ID: projectId,
         CI_MERGE_REQUEST_IID: mrIid > 0 ? String(mrIid) : "",
         KIT_COMMIT_SHA: commitSha,
@@ -373,8 +375,8 @@ export function mountAgentBase(role: KitRole, options?: {
         CI_PROJECT_NAMESPACE: process.env.CI_PROJECT_NAMESPACE || "",
         KIT_MEMORY_GROUP: process.env.KIT_MEMORY_GROUP || "",
         FLUE_MODEL: process.env.FLUE_MODEL || "",
-        FLUE_DATABASE_URL: process.env.FLUE_DATABASE_URL ||
-          process.env.DATABASE_URL || "",
+        FLUE_DATABASE_URL:
+          process.env.FLUE_DATABASE_URL || process.env.DATABASE_URL || "",
         CI_PROJECT_DIR: projectRoot,
         // The runtime sets these to the base layer's CA bundle
         // (`/etc/ssl/certs/ca-bundle.crt`). The local sandbox allowlist drops
@@ -426,7 +428,9 @@ export function mountAgentBase(role: KitRole, options?: {
       url: memoryLayer.url,
       tools: memoryLayer.tools,
       fetch: memoryFetch(memoryCaller),
-      timeoutMs: 10_000,
+      // mem commits and pushes every call under its store lock; a push may
+      // retry three times with a 30 s git deadline each, so allow for that.
+      timeoutMs: 120_000,
       optional: true,
     });
   }
@@ -456,7 +460,9 @@ export function mountAgentBase(role: KitRole, options?: {
     // 👀 is cast without the run waiting on it: this seam is awaited before
     // the model's first turn, so a slow GitLab must not be in its path.
     const context = turnContext();
-    oweFinishMarker(wakeMarkerPlanFromTurn({ moment: "finish", role, context }));
+    oweFinishMarker(
+      wakeMarkerPlanFromTurn({ moment: "finish", role, context }),
+    );
     void castTurnMarker(
       wakeMarkerPlanFromTurn({ moment: "start", role, context }),
       castMarker,
@@ -521,7 +527,8 @@ export function mountAgentBase(role: KitRole, options?: {
     // Rides the render, so two announce calls in one model response still
     // post one note; the persisted flag reaches the renders after this one.
     startNoteLatch: createStartNoteLatch(startNotePosted, () =>
-      setStartNotePosted(true)),
+      setStartNotePosted(true),
+    ),
   };
 }
 
@@ -529,7 +536,10 @@ export function mountAgentBase(role: KitRole, options?: {
  * Mount an MR role: base mounting plus the tools allowed by its ACL.
  * Behavior for existing MR roles is unchanged.
  */
-export function mountAgentRuntime(role: AgentRole, options?: { model?: string }) {
+export function mountAgentRuntime(
+  role: AgentRole,
+  options?: { model?: string },
+) {
   const base = mountAgentBase(role, options);
   const ctx = toolContextFromEnv(role, {
     projectId: base.projectId,
@@ -565,18 +575,19 @@ export function agentInstructions(
 ): string {
   const sessionBlock = session
     ? `\n\n## Session (persisted)\n- Round: ${session.round}\n- Notes:\n${
-      session.notes.length
-        ? session.notes.map((n) => `  - ${n}`).join("\n")
-        : "  - (none yet)"
-    }`
+        session.notes.length
+          ? session.notes.map((n) => `  - ${n}`).join("\n")
+          : "  - (none yet)"
+      }`
     : "";
   const role = session?.role;
   const backend = session?.memoryBackend ?? "builtin";
-  const digest = backend === "layer"
-    ? session?.memoryDigest ?? ""
-    : role
-    ? peekMemoryDigest(role)
-    : "";
+  const digest =
+    backend === "layer"
+      ? (session?.memoryDigest ?? "")
+      : role
+        ? peekMemoryDigest(role)
+        : "";
   const digestBlock = digest ? `\n\n${digest}` : "";
   const knowledgeBlock = projectKnowledgeBlock(
     session?.projectPath ?? "",
