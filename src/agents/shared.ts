@@ -1,8 +1,10 @@
 "use agent";
+import { createHash } from "node:crypto";
 import {
   useAgentFinish,
   useAgentStart,
   useInitialData,
+  useMcpConnection,
   useModel,
   usePersistentState,
   useSandbox,
@@ -15,6 +17,19 @@ import { getProjectModel } from "../config/model.ts";
 import { errorMessage } from "../errors.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { projectKnowledgeBlock } from "../indexer/prompt.ts";
+import {
+  MEMORY_SERVER,
+  memoryLayerFromEnv,
+  memorySessionKey,
+  memoryToolName,
+  type MemoryBackend,
+} from "../memory/backend.ts";
+import {
+  fetchMemoryStartup,
+  memoryFetch,
+  setMemoryTurn,
+  type MemoryCaller,
+} from "../memory/layer.ts";
 import { peekMemoryDigest } from "../memory/peek.ts";
 import { recordRunTimeline, timelineEnv } from "../memory/run-timeline.ts";
 import {
@@ -183,6 +198,11 @@ const ANNOUNCE_RULE =
 const STEWARD_ANNOUNCE_RULE =
   "- Say what you are starting, once: when the wake names an MR you will act on — a mention on a merge request — reply there with one short `glab mr note` naming that work, before the read that takes minutes. When the wake asks nothing of this role, reply with nothing; a daily run names no MR, so it announces nothing. One per wake.";
 
+const MEMORY_RULE =
+  "- Group memory wiki: use `memory_read` / `memory_write` / `memory_search` / `memory_list` (shared vs your role scope). Timeline entries are written automatically after each run.";
+
+const LAYER_MEMORY_RULE = `- Group memory wiki: your memory arrives as a message that starts \`You remember that:\`; it is sent again whenever it changes. Use \`${memoryToolName("read")}\` / \`${memoryToolName("write")}\` / \`${memoryToolName("search")}\` / \`${memoryToolName("list")}\` to read, write, search and list the wiki (\`scope\`: \`shared\` or \`role\`; \`search\` also takes \`both\`). Where a skill or a note names \`memory_read\`, \`memory_write\`, \`memory_search\` or \`memory_list\`, call the \`${memoryToolName("")}\` tool of the same name. There is no \`memory_project_list\`: read \`shared/projects/index.md\`, the table it returned. Timeline entries are written automatically after each run.`;
+
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
 - Shell commands already run in the project checkout (\`CI_PROJECT_DIR\`); do not \`cd\` into it first.
@@ -201,26 +221,30 @@ ${ANNOUNCE_RULE}
 - Review/test rounds are capped at 10 since the last human answer or \`status::blocked\` (counted from MR label history). On budget exhaustion, call \`mr_ask_human\` with what keeps looping and stop; a human answer opens a fresh budget.
 - \`status::blocked\` is a person's stop, not yours: agents never set it, and only a human leaves it.
 - Session state (round count, notes) persists across CI invocations on the same MR via Flue \`usePersistentState\` — do not re-ask for facts already recorded.
-- Group memory wiki: use \`memory_read\` / \`memory_write\` / \`memory_search\` / \`memory_list\` (shared vs your role scope). Timeline entries are written automatically after each run.
+${MEMORY_RULE}
 `.trim();
 
 /**
- * Shared rules, swapping the glab-mutation ban for the steward carve-out and
- * the merge rule for the janitor's refactor lane.
+ * Shared rules, swapping the glab-mutation ban for the steward carve-out, the
+ * merge rule for the janitor's refactor lane, and the memory rule for the
+ * mem service's tools on the layer backend.
  */
-export function sharedInstructionsForRole(role?: KitRole): string {
+export function sharedInstructionsForRole(
+  role?: KitRole,
+  backend: MemoryBackend = "builtin",
+): string {
+  const shared = backend === "layer"
+    ? SHARED_INSTRUCTIONS.replace(MEMORY_RULE, LAYER_MEMORY_RULE)
+    : SHARED_INSTRUCTIONS;
   if (role === "steward") {
-    return SHARED_INSTRUCTIONS
+    return shared
       .replace(GLAB_MUTATION_RULE, STEWARD_GLAB_RULE)
       .replace(ANNOUNCE_RULE, STEWARD_ANNOUNCE_RULE);
   }
   if (role === "janitor") {
-    return SHARED_INSTRUCTIONS.replace(
-      MERGE_GATE_RULE,
-      JANITOR_MERGE_RULE,
-    );
+    return shared.replace(MERGE_GATE_RULE, JANITOR_MERGE_RULE);
   }
-  return SHARED_INSTRUCTIONS;
+  return shared;
 }
 
 /**
@@ -301,6 +325,8 @@ export function mountAgentBase(role: KitRole, options?: {
   castMarker?: (plan: WakeMarkerPlan) => Promise<WakeMarkerOutcome>;
   /** Injection seam for the merged turn context (tests). */
   readContext?: () => Record<string, unknown> | undefined;
+  /** Injection seam for the mem service's startup prompt (tests). */
+  fetchStartup?: typeof fetchMemoryStartup;
 }) {
   useModel(getProjectModel({ agentModel: options?.model }));
   useSkill(unslop);
@@ -383,7 +409,34 @@ export function mountAgentBase(role: KitRole, options?: {
   const turnContext = (): Record<string, unknown> | undefined =>
     readContext() ?? initial;
 
-  useAgentStart(() => {
+  // The memory-flat-wiki layer's mem service, when this session was created on
+  // the layer backend (`KIT_MEMORY_BACKEND`). Its tools replace the built-in
+  // `memory_*` (`createToolsForRole`), and its `startup` prompt, fetched at
+  // every wake, replaces the built-in digest. `optional`: a mem service that
+  // does not answer costs this submission its memory tools, not the run.
+  const memoryLayer = memoryLayerFromEnv();
+  const memoryBackend: MemoryBackend = memoryLayer ? "layer" : "builtin";
+  const memoryCaller: MemoryCaller = {
+    session: memorySessionKey({ projectId, mrIid, role }),
+    role,
+  };
+  if (memoryLayer) {
+    useMcpConnection({
+      name: MEMORY_SERVER,
+      url: memoryLayer.url,
+      tools: memoryLayer.tools,
+      fetch: memoryFetch(memoryCaller),
+      optional: true,
+    });
+  }
+  // Hash of the last digest sent to the model in this session.
+  const [memoryDigestHash, setMemoryDigestHash] = usePersistentState(
+    "memoryDigestHash",
+    "",
+  );
+  const fetchStartup = options?.fetchStartup ?? fetchMemoryStartup;
+
+  useAgentStart(async (ctx) => {
     setRound((previous) => previous + 1);
     setStartNotePosted(false);
     if (!bootstrapped) {
@@ -401,6 +454,22 @@ export function mountAgentBase(role: KitRole, options?: {
       wakeMarkerPlanFromTurn({ moment: "start", role, context }),
       castMarker,
     );
+    if (memoryLayer) {
+      // mem logs this wake's reads under the round it becomes.
+      setMemoryTurn(round + 1);
+      // Flue renders the instructions before this seam runs, and a start hook
+      // does not re-render them for the first model call, so a digest kept in
+      // state would reach the model a turn late. It is sent as a message
+      // instead, and only when it changed since the last one.
+      const text = await fetchStartup(memoryLayer, memoryCaller, {
+        signal: ctx.signal,
+      });
+      const hash = text ? createHash("sha256").update(text).digest("hex") : "";
+      if (text && hash !== memoryDigestHash) {
+        ctx.append({ kind: "signal", type: "memory", body: text });
+        setMemoryDigestHash(hash);
+      }
+    }
   });
 
   // The role timeline the session digest reads is written here, once per run
@@ -430,6 +499,7 @@ export function mountAgentBase(role: KitRole, options?: {
     notes,
     setNotes,
     role,
+    memoryBackend,
     // Rides the render, so two announce calls in one model response still
     // post one note; the persisted flag reaches the renders after this one.
     startNoteLatch: createStartNoteLatch(startNotePosted, () =>
@@ -469,6 +539,8 @@ export function agentInstructions(
     role?: KitRole;
     /** The project this session works on, when it is known at mount time. */
     projectPath?: string;
+    /** The session's memory (`mountAgentBase`); builtin when absent. */
+    memoryBackend?: MemoryBackend;
   },
 ): string {
   const sessionBlock = session
@@ -479,12 +551,14 @@ export function agentInstructions(
     }`
     : "";
   const role = session?.role;
-  const digest = role ? peekMemoryDigest(role) : "";
+  const backend = session?.memoryBackend ?? "builtin";
+  // On the layer the digest is a message (`mountAgentBase`), not instructions.
+  const digest = backend === "layer" || !role ? "" : peekMemoryDigest(role);
   const digestBlock = digest ? `\n\n${digest}` : "";
   const knowledgeBlock = projectKnowledgeBlock(
     session?.projectPath ?? "",
     role,
   );
   const knowledge = knowledgeBlock ? `\n\n${knowledgeBlock}` : "";
-  return `${roleBlurb}\n\n${sharedInstructionsForRole(role)}${knowledge}${sessionBlock}${digestBlock}`;
+  return `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend)}${knowledge}${sessionBlock}${digestBlock}`;
 }

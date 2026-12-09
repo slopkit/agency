@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Group memory can come from the `memory-flat-wiki` layer: a `mem` session service next to Flue in every role (`mem mcp --system flat-wiki`, slopkit/mem) serves the group's `kit-memory-flat-wiki` repo, mounted as `mcp__memory__read|write|search|list`. Its digest is fetched at every wake and sent to the model as a message when it changed, because Flue does not re-render instructions after a start hook before the first model call. `KIT_MEMORY_LAYER_GROUPS` (a CI variable on `slopkit/agency`; comma list, `*` for all) picks the groups whose new sessions use it; unset, every session keeps the built-in memory.
 - The tester composes SlopKit Hunt. A project with a `hunt.toml` is verified
   with its Gherkin Scenarios against the preview, and an MR that changes the
   experience gets the Scenario it lacks: the tester writes it, reads the new

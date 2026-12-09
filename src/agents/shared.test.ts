@@ -35,6 +35,7 @@ vi.mock("@flue/runtime", () => ({
     flue.finishes.push(run);
   },
   useInitialData: () => flue.initial,
+  useMcpConnection: () => {},
   useModel: () => {},
   useSandbox: () => {},
   useSkill: () => {},
