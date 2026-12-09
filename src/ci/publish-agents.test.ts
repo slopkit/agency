@@ -310,6 +310,9 @@ describe("publish-agents CI jobs", () => {
  * `publish`'s layer lines — `rig: layer <name>: unchanged (<storePath>)` for a
  * layer the registry already holds, `… : evaluating` for one it writes again.
  * `LAYER_AGENT_BROWSER` / `LAYER_CHROMIUM` set the suffix of those lines.
+ * `AGENT_UNCHANGED_ON` names roles whose image the registry already holds: the
+ * CLI prints `rig: agent agency-<role>: unchanged (<storePath>)` and keeps the
+ * older card.
  *
  * A publish ref carrying `@` is refused the way the real CLI refuses it, so an
  * end-to-end run on a ref this CLI would not accept cannot be green here.
@@ -367,6 +370,9 @@ if [[ "$1" == "publish" ]]; then
       echo "rig: layer agency: unchanged (/nix/store/bbb-agency)" >&2
       ;;
   esac
+  if [[ " \${AGENT_UNCHANGED_ON:-} " == *" \${role} "* ]]; then
+    echo "rig: agent agency-\${role}: unchanged (/nix/store/eee-agency-\${role})" >&2
+  fi
 fi
 exit 0
 `;
@@ -661,6 +667,24 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(stdout).toContain("publish 1 layer(s) by name: chromium");
     expect(stdout).toContain("layers=1 failed_calls=0 attempted=2 skipped=0");
     expect(status).toBe(0);
+  });
+
+  it("accepts an older agent tag the CLI reported unchanged, and only that one", () => {
+    // What job 100816 looked like: every role's image was already published, so
+    // the CLI kept each `latest` card and the read-back called all eleven stale.
+    const { calls, status } = runPublishScript({
+      AGENT_UNCHANGED_ON: "developer tester",
+    });
+    const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
+    expect(readBack).toBeDefined();
+    expect(readBack).toContain("--unchanged developer --unchanged tester");
+    expect(readBack!.match(/--unchanged/g)).toHaveLength(2);
+    expect(status).toBe(0);
+    const written = runPublishScript();
+    const plain = written.calls.find((c) =>
+      c.includes("assert-publish-freshness.ts")
+    );
+    expect(plain).not.toContain("--unchanged");
   });
 
   it("asks the read-back for a fresh tag when the layer was written again", () => {

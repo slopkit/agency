@@ -318,10 +318,13 @@ shape_verdict() { # prints the refusal line and exits 3 when the run must stop
 echo "disk free before publish: $(free_space)"
 FAILED=()
 PUBLISHED=0
-# Layers this run found already published. The CLI read the remote card and
+# Targets this run found already published. The CLI read the remote card and
 # printed `unchanged (<storePath>)`, which is the proof the read-back needs: the
-# older tag is the same artifact, and the tag is deliberately not rewritten.
-UNCHANGED_LAYERS=()
+# older tag is the same artifact, and the tag is deliberately not rewritten. A
+# layer says `rig: layer <name>: unchanged`, an agent `rig: agent
+# agency-<role>: unchanged` — an agent whose image did not move keeps its older
+# `latest` card exactly as a layer does.
+UNCHANGED_TARGETS=()
 # What the run would have called if it ran to the end: both tags of every
 # target. An early stop reports the rest as skipped instead of leaving a reader
 # to subtract them.
@@ -344,8 +347,11 @@ for target in "${TARGETS[@]}"; do
       # layer publish is that layer.
       if [[ "$KIND" == "agent" ]]; then
         report_layer_reuse "$target" "$out"
+        if grep -q "^rig: agent agency-${target}: unchanged" "$out"; then
+          UNCHANGED_TARGETS+=("$target")
+        fi
       elif grep -q "^rig: layer ${target}: unchanged" "$out"; then
-        UNCHANGED_LAYERS+=("$target")
+        UNCHANGED_TARGETS+=("$target")
       fi
     else
       status=$?
@@ -387,14 +393,14 @@ else
     TARGET_ARGS+=(--role "$role")
   done
 fi
-# A layer the publish reported unchanged keeps its older tag on purpose, so the
+# A target the publish reported unchanged keeps its older tag on purpose, so the
 # read-back must not call that stale. Each name is passed once however many tags
 # the loop published for it.
 UNCHANGED_ARGS=()
-if [[ ${#UNCHANGED_LAYERS[@]} -gt 0 ]]; then
+if [[ ${#UNCHANGED_TARGETS[@]} -gt 0 ]]; then
   while IFS= read -r name; do
     UNCHANGED_ARGS+=(--unchanged "$name")
-  done < <(printf '%s\n' "${UNCHANGED_LAYERS[@]}" | sort -u)
+  done < <(printf '%s\n' "${UNCHANGED_TARGETS[@]}" | sort -u)
 fi
 # The commit tag is immutable: on a retry of the same commit the registry holds
 # the artifact the first attempt wrote, and its older timestamp is the same
