@@ -195,7 +195,15 @@ const STEWARD_ANNOUNCE_RULE =
 const MEMORY_RULE =
   "- Group memory wiki: use `memory_read` / `memory_write` / `memory_search` / `memory_list` (shared vs your role scope). Timeline entries are written automatically after each run.";
 
-const LAYER_MEMORY_RULE = `- Group memory wiki: your memory arrives as a message wrapped in a \`<memory>\` tag whose text starts \`You remember that:\`, and again in your instructions; the message is sent again whenever it changes, and the newest \`<memory>\` message is current when the two differ. Use \`${memoryToolName("read")}\` / \`${memoryToolName("write")}\` / \`${memoryToolName("search")}\` / \`${memoryToolName("list")}\` to read, write, search and list the wiki (\`scope\`: \`shared\` or \`role\`; \`search\` also takes \`both\`). Where a skill or a note names \`memory_read\`, \`memory_write\`, \`memory_search\` or \`memory_list\`, call the \`${memoryToolName("")}\` tool of the same name. There is no \`memory_project_list\`: read \`shared/projects/index.md\`, the table it returned. Timeline entries are written automatically after each run.`;
+/**
+ * The digest without mem's `### Recent timeline` section (up to the next
+ * `##`/`###` heading or the end), which changes after every run.
+ */
+function withoutTimeline(text: string): string {
+  return text.replace(/^### Recent timeline\n[\s\S]*?(?=^#{2,3} |(?![\s\S]))/m, "");
+}
+
+const LAYER_MEMORY_RULE = `- Group memory wiki: your memory arrives as a message wrapped in a \`<memory>\` tag whose text starts \`You remember that:\`, and again in your instructions; the message is sent again whenever the indexes change (not the recent timeline, which the instructions keep current), and the newest \`<memory>\` message is current when the two differ. Use \`${memoryToolName("read")}\` / \`${memoryToolName("write")}\` / \`${memoryToolName("search")}\` / \`${memoryToolName("list")}\` to read, write, search and list the wiki (\`scope\`: \`shared\` or \`role\`; \`search\` also takes \`both\`). Where a skill or a note names \`memory_read\`, \`memory_write\`, \`memory_search\` or \`memory_list\`, call the \`${memoryToolName("")}\` tool of the same name. There is no \`memory_project_list\`: read \`shared/projects/index.md\`, the table it returned. Timeline entries are written automatically after each run.`;
 
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
@@ -480,17 +488,27 @@ export function mountAgentBase(
       // framework-reserved signal type (dispatch :18-28), hence `agency_memory`.
       const text = await fetchStartup(memoryLayer, memoryCaller, {
         signal: ctx.signal,
+        // The first wake clones the whole history, pulls and pushes first.
+        timeoutMs: 60_000,
       });
-      const hash = text ? createHash("sha256").update(text).digest("hex") : "";
-      if (text && hash !== memoryDigestHash) {
-        ctx.append({
-          kind: "signal",
-          type: "agency_memory",
-          tagName: "memory",
-          body: text,
-        });
-        setMemoryDigest(text);
-        setMemoryDigestHash(hash);
+      if (text) {
+        // Agency appends the role timeline after every run, so the digest's
+        // timeline changes on almost every wake. Only the indexes decide
+        // whether the model is told again; the stored text is always the
+        // freshest, timeline included.
+        const hash = createHash("sha256")
+          .update(withoutTimeline(text))
+          .digest("hex");
+        if (hash !== memoryDigestHash) {
+          ctx.append({
+            kind: "signal",
+            type: "agency_memory",
+            tagName: "memory",
+            body: text,
+          });
+          setMemoryDigestHash(hash);
+        }
+        if (text !== memoryDigest) setMemoryDigest(text);
       }
     }
   });

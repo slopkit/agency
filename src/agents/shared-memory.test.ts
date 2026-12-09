@@ -213,6 +213,41 @@ describe("memory on the layer backend", () => {
     });
   });
 
+  it("persists a timeline-only change without appending it again", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const digest = (timeline: string) =>
+        `## Memory digest\n\n### Shared index\n\nshared facts\n\n### Recent timeline\n\n${timeline}`;
+      expect((await wake(async () => digest("- run 1"))).appended).toHaveLength(1);
+      const later = digest("- run 1\n- run 2");
+      expect((await wake(async () => later)).appended).toEqual([]);
+      expect(flue.state.get("memoryDigest")).toBe(later);
+    });
+  });
+
+  it("appends when the index part of the digest changes", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const digest = (shared: string, timeline: string) =>
+        `## Memory digest\n\n### Shared index\n\n${shared}\n\n### Recent timeline\n\n${timeline}`;
+      await wake(async () => digest("shared facts", "- run 1"));
+      const changed = digest("shared facts\nnew fact", "- run 1");
+      expect((await wake(async () => changed)).appended).toEqual([
+        { kind: "signal", type: "agency_memory", tagName: "memory", body: changed },
+      ]);
+      expect(flue.state.get("memoryDigest")).toBe(changed);
+    });
+  });
+
+  it("gives the first wake's fetch a minute", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const seen: Array<number | undefined> = [];
+      await wake(async (_l: unknown, _c: unknown, opts?: { timeoutMs?: number }) => {
+        seen.push(opts?.timeoutMs);
+        return "";
+      });
+      expect(seen).toEqual([60_000]);
+    });
+  });
+
   it("injects nothing when the fetch fails, and keeps the last hash", async () => {
     await withEnv(LAYER_ENV, async () => {
       await wake(async () => DIGEST);
