@@ -23,9 +23,9 @@ function head(status: number, lastModified?: string): Response {
 }
 
 describe("cardUrl", () => {
-  it("reads an agent card as name@tag and a layer card as name/tags/tag", () => {
+  it("reads an agent card and a layer card as name/tags/tag", () => {
     expect(imageUrl("repo.slopkit.dev", "developer", "1a2b3c4")).toBe(
-      "https://repo.slopkit.dev/agents/agency-developer@1a2b3c4",
+      "https://repo.slopkit.dev/agents/agency-developer/tags/1a2b3c4",
     );
     expect(layerImageUrl("repo.slopkit.dev", "chromium", "1a2b3c4")).toBe(
       "https://repo.slopkit.dev/layers/chromium/tags/1a2b3c4",
@@ -129,10 +129,10 @@ describe("checkPublishFreshness", () => {
     const fetchImpl = async (input: string | URL | Request) => {
       const url = String(input);
       fetched.push(url);
-      if (url.endsWith("agency-developer@latest")) {
+      if (url.endsWith("agency-developer/tags/latest")) {
         return head(200, "Sun, 08 Nov 2026 07:49:54 GMT");
       }
-      if (url.endsWith("agency-operator@latest")) {
+      if (url.endsWith("agency-operator/tags/latest")) {
         return head(404);
       }
       return head(200, "Wed, 11 Nov 2026 16:20:00 GMT");
@@ -149,15 +149,15 @@ describe("checkPublishFreshness", () => {
       },
       logError: (line) => errors.push(line),
     });
-    // The agent card address, spelled out: this registry answers `name@tag`
-    // for an agent and `name/tags/tag` for a layer. A publish ref uses `:` now,
-    // so a tidy-up that replaced the separator everywhere would make a tag this
-    // run just wrote read `absent`.
+    // The agent card address, spelled out: the CLI writes an agent's tag card
+    // at `name/tags/tag`, like a layer's. The legacy `name@tag` card still
+    // answers 200 with its 2026-11-29 timestamp, so reading it would call every
+    // tag this run just wrote `stale` (publish-agents job 100799).
     expect(fetched).toEqual([
-      "https://repo.slopkit.dev/agents/agency-developer@latest",
-      "https://repo.slopkit.dev/agents/agency-developer@1a2b3c4",
-      "https://repo.slopkit.dev/agents/agency-operator@latest",
-      "https://repo.slopkit.dev/agents/agency-operator@1a2b3c4",
+      "https://repo.slopkit.dev/agents/agency-developer/tags/latest",
+      "https://repo.slopkit.dev/agents/agency-developer/tags/1a2b3c4",
+      "https://repo.slopkit.dev/agents/agency-operator/tags/latest",
+      "https://repo.slopkit.dev/agents/agency-operator/tags/1a2b3c4",
     ]);
     expect(fetched).toEqual([
       imageUrl("repo.slopkit.dev", "developer", "latest"),
@@ -242,7 +242,7 @@ describe("checkPublishFreshness", () => {
   it("counts an already-published commit tag as satisfied", async () => {
     const errors: string[] = [];
     const fetchImpl = async (input: string | URL | Request) =>
-      String(input).endsWith("@1a2b3c4")
+      String(input).endsWith("/tags/1a2b3c4")
         ? head(200, "Sun, 08 Nov 2026 07:49:54 GMT")
         : head(200, "Wed, 11 Nov 2026 16:20:00 GMT");
     const out = await checkPublishFreshness({
@@ -274,7 +274,7 @@ describe("checkPublishFreshness", () => {
   it("keeps probing after a read throws, so one log names every bad tag", async () => {
     const errors: string[] = [];
     const fetchImpl = async (input: string | URL | Request) => {
-      if (String(input).endsWith("agency-reviewer@latest")) {
+      if (String(input).endsWith("agency-reviewer/tags/latest")) {
         throw new Error("fetch failed");
       }
       return head(200, "Wed, 11 Nov 2026 16:20:00 GMT");

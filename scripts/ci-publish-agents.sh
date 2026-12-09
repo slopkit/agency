@@ -19,8 +19,8 @@ KIT_FLAKE="${KIT_FLAKE:-git+https://gitlab.techtailors.net/slopkit/rig?ref=main}
 # emitted by `target_ref` below. The CLI reserved `@` for a runner on
 # 2026-11-29 (slopkit/rig docs/adr/2026-11-29-universal-address-oci-images-adr.md),
 # so a tag follows `:`; a ref with `@` is refused before the registry is read.
-# The freshness read-back asks for a tag *card*: an agent card is `name@tag`,
-# a layer card is `name/tags/tag` (`assert-publish-freshness.ts` owns both).
+# The freshness read-back asks for a tag *card*, `name/tags/tag` for an agent
+# and a layer alike (`assert-publish-freshness.ts` owns the address).
 # Do not delete characters everywhere: the publish ref and the card address are
 # different forms on purpose.
 REF_SHAPE="name:tag"

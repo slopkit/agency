@@ -107,11 +107,14 @@ export function workspaceRoles(dir = "agents"): string[] {
 /**
  * The registry's tag-card address, and the one place it is built.
  *
- * The registry keys the two kinds differently: an agent card is `name@tag`,
- * while a layer card is `name/tags/tag` (probed 2026-12-06; a layer `@tag`
- * answers 404 and an agent `/tags/tag` answers 404). Neither is a publish ref:
- * the publisher writes `name:tag` since the CLI reserved `@` for a runner, so
- * the write and read grammars live apart on purpose.
+ * Both kinds keep a tag card at `name/tags/tag`, which is where the CLI has
+ * written cards since slopkit/rig 0.5.1 (`cards under /tags/`). The 2026-12-06
+ * probe that found an agent's `/tags/tag` absent ran before any agent publish
+ * on that CLI had succeeded; the `name@tag` cards it did find are the 0.4.x
+ * writes, frozen at 2026-11-29, and reading them calls every fresh agent tag
+ * stale or absent. Neither is a publish ref: the publisher writes `name:tag`
+ * since the CLI reserved `@` for a runner, so the write and read grammars live
+ * apart on purpose.
  */
 export function cardUrl(
   host: string,
@@ -120,10 +123,7 @@ export function cardUrl(
   tag: string,
 ): string {
   const image = kind === "agents" ? `agency-${name}` : name;
-  const card = kind === "layers"
-    ? `${kind}/${image}/tags/${tag}`
-    : `${kind}/${image}@${tag}`;
-  return `https://${host}/${card}`;
+  return `https://${host}/${kind}/${image}/tags/${tag}`;
 }
 
 export function imageUrl(host: string, role: string, tag: string): string {
