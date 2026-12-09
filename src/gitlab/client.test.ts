@@ -649,15 +649,15 @@ describe("listMergeRequestsMergedSince", () => {
   });
 });
 
-describe("listMergeRequestsClosedSince", () => {
+describe("listClosedMergeRequestCandidates", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it("reads the closed candidates a host can offer, newest change first", async () => {
     const urls = stubPaged([[]]);
-    await createGitLabClient(CONFIG).listMergeRequestsClosedSince({
-      since: "2026-11-10T02:03:39Z",
+    await createGitLabClient(CONFIG).listClosedMergeRequestCandidates({
+      changedSince: "2026-11-10T02:03:39Z",
       maxPages: 5,
     });
     // No close-date filter exists on this endpoint, so these are candidates:
@@ -669,10 +669,11 @@ describe("listMergeRequestsClosedSince", () => {
 
   it("returns the rows with their labels defaulted", async () => {
     stubPaged([[{ iid: 410, state: "closed", closed_at: "2026-12-08T09:00:00Z" }]]);
-    const window = await createGitLabClient(CONFIG).listMergeRequestsClosedSince({
-      since: "2026-12-08T02:04:08Z",
-      maxPages: 5,
-    });
+    const window = await createGitLabClient(CONFIG)
+      .listClosedMergeRequestCandidates({
+        changedSince: "2026-12-08T02:04:08Z",
+        maxPages: 5,
+      });
     expect(window.items).toEqual([
       { iid: 410, state: "closed", closed_at: "2026-12-08T09:00:00Z", labels: [] },
     ]);

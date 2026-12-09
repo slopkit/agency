@@ -696,20 +696,22 @@ export class GitLabClient {
   }
 
   /**
-   * Closed merge requests whose records changed at or after `since`, bounded.
+   * Closed merge requests whose records changed at or after `changedSince`,
+   * bounded — candidates, not closures.
    *
-   * The host has no close-date filter, so this is a candidate set: the caller
-   * keeps the rows whose `closed_at` is inside its window, and the page budget
-   * (`maxPages`, required for the same reason as the merge read) is what makes
-   * a short answer a stated lower bound instead of an undercount.
+   * The host has no close-date filter, so this read cannot answer "closed since"
+   * and does not pretend to: the caller keeps the rows whose own `closed_at` is
+   * inside its window. The page budget (`maxPages`, required for the same reason
+   * as the merge read) is what makes a short answer a stated lower bound instead
+   * of an undercount.
    */
-  async listMergeRequestsClosedSince(opts: {
-    since: string;
+  async listClosedMergeRequestCandidates(opts: {
+    changedSince: string;
     maxPages: number;
   }): Promise<GitLabMrWindow> {
     return await this.mrWindow(
       `/merge_requests?state=closed` +
-        `&updated_after=${encodeURIComponent(opts.since)}` +
+        `&updated_after=${encodeURIComponent(opts.changedSince)}` +
         `&order_by=updated_at&sort=desc&per_page=100`,
       { maxPages: opts.maxPages, error: "list closed MRs" },
     );

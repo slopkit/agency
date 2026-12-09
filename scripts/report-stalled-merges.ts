@@ -349,9 +349,10 @@ function reportCounted(
  * The merges inside the window, named, and whether the read was complete.
  *
  * A shrink of the opened listing is only suspicious beyond what legitimate
- * merges explain. A failed read is empty, which subtracts nothing and so makes
- * the guard stricter, and the safe direction is the one that keeps the tracker
- * open.
+ * merges explain. A failed read is empty and marked unreadable: it subtracts
+ * nothing, which makes the guard stricter, and the summary prints `?` instead
+ * of the zero — the safe direction is the one that keeps the tracker open, and
+ * the honest direction is the one that says it could not look.
  */
 async function mergedSinceRead(
   client: GitLabClient,
@@ -366,11 +367,12 @@ async function mergedSinceRead(
     return {
       events: mergesInWindow(window.items, at),
       bounded: window.truncated,
+      unreadable: false,
     };
   } catch (error) {
     const message = errorMessage(error);
-    log(`merged-since unreadable (${message.slice(0, 160)}): treating as none`);
-    return { events: [], bounded: false };
+    log(`merged-since unreadable (${message.slice(0, 160)}): subtracting none`);
+    return { events: [], bounded: false, unreadable: true };
   }
 }
 
@@ -378,9 +380,9 @@ async function mergedSinceRead(
  * The closures inside the window, named, and whether the read was complete.
  *
  * Closures explain a shrinking opened listing just as merges do, and they are
- * the common case: a person clearing a backlog is not a failed read. Empty on
- * failure, for the same reason as merges — the tracker stays open on a number
- * it could not look at.
+ * the common case: a person clearing a backlog is not a failed read. Empty and
+ * unreadable on failure, for the same reason as merges — the tracker stays open
+ * on a number it could not look at, and the trace says which one.
  */
 async function closedSinceRead(
   client: GitLabClient,
@@ -388,18 +390,19 @@ async function closedSinceRead(
   log: (...args: unknown[]) => void,
 ): Promise<CountedEvents> {
   try {
-    const window = await client.listMergeRequestsClosedSince({
-      since: at,
+    const window = await client.listClosedMergeRequestCandidates({
+      changedSince: at,
       maxPages: EVENT_PAGE_BUDGET,
     });
     return {
       events: closuresInWindow(window.items, at),
       bounded: window.truncated,
+      unreadable: false,
     };
   } catch (error) {
     const message = errorMessage(error);
-    log(`closed-since unreadable (${message.slice(0, 160)}): treating as none`);
-    return { events: [], bounded: false };
+    log(`closed-since unreadable (${message.slice(0, 160)}): subtracting none`);
+    return { events: [], bounded: false, unreadable: true };
   }
 }
 
@@ -510,10 +513,10 @@ export async function main({
   const lastScan = recordedScan(openIssues[0]?.description);
   const merged = lastScan
     ? await mergedSinceRead(client, lastScan.at, log)
-    : { events: [], bounded: false };
+    : { events: [], bounded: false, unreadable: false };
   const closed = lastScan
     ? await closedSinceRead(client, lastScan.at, log)
-    : { events: [], bounded: false };
+    : { events: [], bounded: false, unreadable: false };
   reportCounted(merged, "merge", log);
   reportCounted(closed, "close", log);
   const mergedEscaped = lastScan

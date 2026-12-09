@@ -284,8 +284,10 @@ The counts are named, so a reader checks the tally from the issue: each counted 
 in the trace as `merge-event !265 <merged_at>` (and `close-event !410 <closed_at>`), in the
 description marker `<!-- counted:merged:265@2026-11-28T13:50:18Z -->`, and in a sentence beside the
 number — `Since the last scan: 1 merged, 0 closed.` then `Merged inside the window: !265 at ….`. All
-of it rides in `<!-- read:15 pages:1 merged:1 closed:0 -->` too. A count that cannot be read is
-treated as none, which subtracts nothing: the issue stays open on a number the job could not look at.
+of it rides in `<!-- read:15 pages:1 merged:1 closed:0 -->` too. A count that cannot be read
+subtracts nothing and prints `?` where the number would be — `merged-since=?` in the trace,
+`merged:?` in the description — because "could not tell" and "none merged" are different answers and
+only one of them is a quiet night.
 
 ### What counts as a stall
 

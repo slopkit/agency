@@ -53,11 +53,14 @@ export type CountedEvent = { iid: number; at: string };
  * check is what a description rewrite turned into a false story. `bounded` says
  * the walk stopped at its page budget, so the number is a lower bound — printed
  * with a `+` and subtracted as the number it is, which can only raise the floor
- * and keep the tracker open.
+ * and keep the tracker open. `unreadable` says the read failed: it subtracts
+ * nothing and prints `?`, because "could not tell" and "none merged" are the
+ * two answers a reader must be able to tell apart.
  */
 export type CountedEvents = {
   events: readonly CountedEvent[];
   bounded: boolean;
+  unreadable: boolean;
 };
 
 export type StallIssueOpts = {
@@ -253,12 +256,15 @@ export function lanesMarker(lanes: readonly UnstartedLane[]): string {
 }
 
 /**
- * How a count prints: `4`, or `4+` when its read stopped at the page budget.
+ * How a count prints: `4`, `4+` when its read stopped at the page budget, `?`
+ * when it could not be read at all.
  *
  * One spelling for the trace and the description, so a reader who sees a bound
- * in one place sees the same bound in the other.
+ * in one place sees the same bound in the other, and a failed read never prints
+ * the zero it subtracts — that zero would read as a quiet night.
  */
 export function countedText(count: CountedEvents): string {
+  if (count.unreadable) return "?";
   return `${count.events.length}${count.bounded ? "+" : ""}`;
 }
 

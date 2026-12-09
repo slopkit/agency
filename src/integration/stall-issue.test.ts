@@ -40,8 +40,8 @@ const OPTS = {
   // narrow read.
   read: 200,
   pages: 2,
-  merged: { events: [], bounded: false } as CountedEvents,
-  closed: { events: [], bounded: false } as CountedEvents,
+  merged: { events: [], bounded: false, unreadable: false } as CountedEvents,
+  closed: { events: [], bounded: false, unreadable: false } as CountedEvents,
   mergedWithStatus: [] as readonly number[],
   lanes: [] as UnstartedLane[],
   laneUnjudged: 0,
@@ -80,6 +80,7 @@ function bunch(base: number, n: number): CountedEvents {
       at: "2026-11-28T13:50:18Z",
     })),
     bounded: false,
+    unreadable: false,
   };
 }
 
@@ -457,8 +458,13 @@ describe("syncStallIssue", () => {
           { iid: 268, at: "2026-12-01T09:12:03.000Z" },
         ],
         bounded: false,
+        unreadable: false,
       },
-      closed: { events: [{ iid: 410, at: "2026-12-08T09:00:00.000Z" }], bounded: false },
+      closed: {
+        events: [{ iid: 410, at: "2026-12-08T09:00:00.000Z" }],
+        bounded: false,
+        unreadable: false,
+      },
     }, [stall(59)]);
     const body = String(calls.created[0]?.description);
     // A reader checks the tally from the issue: the marker is the record, the
@@ -476,12 +482,25 @@ describe("syncStallIssue", () => {
     const { api, calls } = fakeApi();
     await syncStallIssue(api, {
       ...OPTS,
-      merged: { events: merges(4).events, bounded: true },
+      merged: { events: merges(4).events, bounded: true, unreadable: false },
     }, [stall(59)]);
     const body = String(calls.created[0]?.description);
     expect(body).toContain("merged:4+ closed:0");
     expect(body).toContain("Since the last scan: 4+ merged, 0 closed.");
     expect(body).toContain("(a lower bound: the read stopped at its page budget)");
+  });
+
+  it("prints an unreadable count as a question, not as a quiet zero", async () => {
+    // The number still subtracts nothing, but the description must not claim a
+    // night nobody merged when the read never happened.
+    const { api, calls } = fakeApi();
+    await syncStallIssue(api, {
+      ...OPTS,
+      merged: { events: [], bounded: false, unreadable: true },
+    }, [stall(59)]);
+    const body = String(calls.created[0]?.description);
+    expect(body).toContain("merged:? closed:0");
+    expect(body).toContain("Since the last scan: ? merged, 0 closed.");
   });
 
   it("moves the description without a comment when only the counted merges changed", async () => {
@@ -492,7 +511,11 @@ describe("syncStallIssue", () => {
     ]);
     const result = await syncStallIssue(api, {
       ...OPTS,
-      merged: { events: [{ iid: 265, at: "2026-11-28T13:50:18.000Z" }], bounded: false },
+      merged: {
+        events: [{ iid: 265, at: "2026-11-28T13:50:18.000Z" }],
+        bounded: false,
+        unreadable: false,
+      },
     }, [stall(59)]);
     expect(result).toEqual({ action: "unchanged", issueIid: 42 });
     expect(calls.notes).toHaveLength(0);

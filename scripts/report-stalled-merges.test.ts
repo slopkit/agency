@@ -456,7 +456,7 @@ describe("report-stalled-merges — the counts are events, not records", () => {
     expect(stub.issueWrites).toHaveLength(0);
   });
 
-  it("treats an event read it could not make as none, and stays green", async () => {
+  it("subtracts nothing from a read it could not make, and says so", async () => {
     const { log, text } = capture();
     const stub = stubFetch({
       openIssues: [{ iid: 6, description: SCANNED_ONE }],
@@ -472,9 +472,11 @@ describe("report-stalled-merges — the counts are events, not records", () => {
     expect(code).toBe(0);
     expect(text()).toContain("merged-since unreadable");
     expect(text()).toContain("closed-since unreadable");
-    expect(text()).toContain("treating as none");
-    expect(text()).toContain("merged-since=0");
-    expect(text()).toContain("closed-since=0");
+    expect(text()).toContain("subtracting none");
+    // The summary says "could not tell", not "none merged": the zero this
+    // subtracts would otherwise read as a quiet night.
+    expect(text()).toContain("merged-since=?");
+    expect(text()).toContain("closed-since=?");
   });
 });
 
