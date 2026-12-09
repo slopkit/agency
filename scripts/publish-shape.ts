@@ -36,8 +36,8 @@ import { readFileSync } from "node:fs";
  * How a publish ref separates its name from its tag. The CLI reserved `@` for a
  * runner in 0.5.1 (rig ADR `2026-11-29-universal-address-oci-images-adr.md`).
  * The registry's tag *cards* are the read-back's address, never a publish
- * ref: an agent card answers `name@tag`, a layer card `name/tags/tag`
- * (`scripts/assert-publish-freshness.ts` owns both).
+ * ref: an agent card and a layer card both answer `name/tags/tag`
+ * (`scripts/assert-publish-freshness.ts` owns the address).
  */
 export const REF_SHAPE = "name:tag";
 
