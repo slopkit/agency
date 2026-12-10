@@ -1,4 +1,4 @@
-# Research — asserting a declared roster against the forge
+# Research: asserting a declared roster against the forge
 
 Findings behind `.slopkit/specs/steward-a-roster-nobody-asserts/SPEC.md`. Each claim is followed by
 the source that owns it, read on 2026-12-10.
@@ -6,14 +6,14 @@ the source that owns it, read on 2026-12-10.
 ## What the forge can answer
 
 **A username lookup is a conclusive existence test.** `GET /users?username=:username`, and "Username
-search is case-insensitive" — so `bot-indexer` and `Bot-Indexer` are one question, not two. The same
+search is case-insensitive", so `bot-indexer` and `Bot-Indexer` are one question, not two. The same
 page notes that the users list, unless `exclude_internal=true` is passed, "does not exclude bot users
 for projects", so a bot identity is returned by the same call rather than hidden from it.
 Source: <https://docs.gitlab.com/api/users/>
 
 **Membership must be read with inherited members included.** `GET /groups/:id/members/all` lists
 inherited membership as well as direct membership, and "only their membership with the highest
-`access_level` is returned" — one row per user, so a comparison against a declared level does not
+`access_level` is returned": one row per user, so a comparison against a declared level does not
 have to de-duplicate entries. Source: <https://docs.gitlab.com/api/group_members/>
 
 **A variable's presence is a separate read with a separate privilege.** `GET
