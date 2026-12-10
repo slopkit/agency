@@ -1,8 +1,8 @@
 ---
 title: A role declared in code and absent from the forge reads exactly like an idle one
 kind: spec
+mr_iid: 292
 ---
-
 # A role declared in code and absent from the forge reads exactly like an idle one
 
 Steward review, 2026-12-10 (pipeline `19983`, scheduled 02:03:15Z, sha `90ffe98d`). Tonight's
