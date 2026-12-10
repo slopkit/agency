@@ -12,8 +12,8 @@ and seven days of sessions for every role. Nothing here changes a merge request,
 
 ## Problem Statement
 
-The agency declares twelve agent identities in code — scaffolder, planner, developer, reviewer,
-tester, documenter, guardian, janitor, steward, indexer, operator, debugger — each with an avatar, a
+The agency declares twelve agent identities in code: scaffolder, planner, developer, reviewer,
+tester, documenter, guardian, janitor, steward, indexer, operator, debugger. Each has an avatar, a
 `KIT_TOKEN_<ROLE>` variable, an `agents/agency-<role>` flake, and a documented job. The forge holds
 eleven of them.
 
@@ -22,8 +22,8 @@ its avatar file present, it has an
 [agent flake](../../../agents/agency-indexer), and
 [docs/maintenance-checks.md](../../../docs/maintenance-checks.md) describes its daily lane, the
 `bot-indexer` user, and `KIT_TOKEN_INDEXER`. `GET /users?username=bot-indexer` returns `[]`, and the
-group's member list — eighteen entries, every other declared role present, including `bot-debugger`
-from the same array — has no entry for it. The role has never existed, so its lane has never run: no
+group's member list (eighteen entries, every other declared role present, including `bot-debugger`
+from the same array) has no entry for it. The role has never existed, so its lane has never run: no
 indexer session in the seven days the session ledger returns, no page in the knowledge base it exists
 to keep true, no `kit:indexer-review` row in this project or in `slopkit/rig`, `slopkit/ui` or
 `slopkit/cram`.
@@ -37,8 +37,8 @@ report-stalled-merges: read=2 approved=2 pages=2 merged-since=7 closed-since=0 l
 Every number counts something that exists: merge requests in review, lanes holding a role that should
 have acted. A role with no user produces no merge request, no lane, no session, and no page, so its
 absence is the one thing that cannot appear. The two jobs that would reveal it are both manual and
-both `allow_failure: true` — `kit:ensure-identities` (which mints) and `kit:check-agent-access`
-(which compares the access ladder) — and neither has a run anyone can point at. Reconstructing the
+both `allow_failure: true`. One mints (`kit:ensure-identities`), the other compares the access
+ladder (`kit:check-agent-access`). Neither has a run anyone can point at. Reconstructing the
 gap tonight took four API reads and a week of session history, and the answer is still "probably never
 minted" rather than a line in a report.
 
@@ -81,7 +81,7 @@ permission problem cannot masquerade as an unminted agent.
 - Membership is read from the inherited member list, which returns one entry per user at the highest
   level, and compared as the numeric level against the declared one.
 - A declared level *above* live is a failure; a live level *above* declared is printed as a note, not
-  a failure — the operator is a group Owner on purpose, and a check that reds on its own design
+  a failure. The operator is a group Owner on purpose, and a check that reds on its own design
   decision gets muted in a week.
 - Variable presence is best effort: an unreadable answer prints `unknown` and never fails the run,
   because the credential that reads members does not read group variables. No variable value is ever
