@@ -5,6 +5,9 @@ import {
   type RedriveAttempt,
 } from "./stall-redrive.ts";
 import {
+  countedMarker,
+  type CountedEvents,
+  NAMED_COUNT_LIMIT,
   isMentionable,
   issueAlreadyRecords,
   lanesMarker,
@@ -38,8 +41,8 @@ const OPTS = {
   // narrow read.
   read: 200,
   pages: 2,
-  mergedSince: 0,
-  closedSince: 0,
+  merged: { events: [], bounded: false, unreadable: false } as CountedEvents,
+  closed: { events: [], bounded: false, unreadable: false } as CountedEvents,
   mergedWithStatus: [] as readonly number[],
   lanes: [] as UnstartedLane[],
   laneUnjudged: 0,
@@ -64,17 +67,48 @@ function lane(iid: number, overrides: Partial<UnstartedLane> = {}): UnstartedLan
   };
 }
 
+/**
+ * A count of `n` merge requests, numbered from `base`, at one fixed time.
+ *
+ * The event time is fixed because the sink only formats it: what a count means
+ * is decided where the rows are read, and a fixture that moved the clock would
+ * be testing the formatter's arithmetic rather than the guard's.
+ */
+function bunch(base: number, n: number): CountedEvents {
+  return {
+    events: Array.from({ length: n }, (_, i) => ({
+      iid: base + i,
+      at: "2026-11-28T13:50:18Z",
+    })),
+    bounded: false,
+    unreadable: false,
+  };
+}
+
+/** `n` merge events, iids from 100. */
+function merges(n: number): CountedEvents {
+  return bunch(100, n);
+}
+
+/** `n` close events, iids from 200, so they never collide with a merge's. */
+function closes(n: number): CountedEvents {
+  return bunch(200, n);
+}
+
 /** A description that records exactly these stalls, merged records and lanes. */
 function described(
   stalled: StalledMerge[],
   mergedWithStatus: readonly number[] = [],
   lanes: UnstartedLane[] = [],
   attempts: RedriveAttempt[] = [],
+  merged: CountedEvents = merges(0),
+  closed: CountedEvents = closes(0),
 ): string {
   return `<!-- stalls:${stallDigest(stalled).key} -->\n` +
     `${lanesMarker(lanes)}\n` +
     `${attemptsMarker(attempts)}\n` +
-    `<!-- merged-with-status:${mergedWithStatus.join(",")} -->\nold body`;
+    `<!-- merged-with-status:${mergedWithStatus.join(",")} -->\n` +
+    `${countedMarker(merged, closed)}\nold body`;
 }
 
 /** In-memory stand-in, recording every call the sink makes. */
@@ -304,7 +338,7 @@ describe("syncStallIssue", () => {
     const { api } = fakeApi([{ iid: 42, description: recorded(17) }]);
     const result = await syncStallIssue(
       api,
-      { ...OPTS, scanned: 15, mergedSince: 2 },
+      { ...OPTS, scanned: 15, merged: merges(2) },
       [],
     );
     expect(result.action).toBe("closed");
@@ -314,7 +348,7 @@ describe("syncStallIssue", () => {
     const { api, calls } = fakeApi([{ iid: 42, description: recorded(16) }]);
     const result = await syncStallIssue(
       api,
-      { ...OPTS, scanned: 15, mergedSince: 0 },
+      { ...OPTS, scanned: 15, merged: merges(0) },
       [],
     );
     expect(result.action).toBe("kept-open");
@@ -322,19 +356,39 @@ describe("syncStallIssue", () => {
   });
 
   it("closes when closures explain the drop merges leave", async () => {
-    // The 2026-11-10 night: fifteen recorded, nine merged and twenty-three
-    // closed, nothing open. Merges alone leave a floor of six, which is why
+    // Fifteen recorded, nothing open, and fifteen events left the listing: nine
+    // merges and six closures. Merges alone leave a floor of six, which is why
     // the tracker stayed open for a backlog people had cleared.
     const { api, calls } = fakeApi([{ iid: 5, description: recorded(15) }]);
     const result = await syncStallIssue(
       api,
-      { ...OPTS, scanned: 0, mergedSince: 9, closedSince: 23 },
+      { ...OPTS, scanned: 0, merged: merges(9), closed: closes(6) },
       [],
     );
     expect(result.action).toBe("closed");
     const body = String(calls.updates[0]?.body.description);
-    expect(body).toContain("<!-- read:200 pages:2 merged:9 closed:23 -->");
-    expect(body).toContain("Since the last scan: 9 merged, 23 closed.");
+    expect(body).toContain("<!-- read:200 pages:2 merged:9 closed:6 -->");
+    expect(body).toContain("Since the last scan: 9 merged, 6 closed.");
+  });
+
+  it("keeps the issue open when more events happened than the last scan read", async () => {
+    // The 2026-12-08 night replayed the other way round: a recorded scan of one
+    // with two merges in the window. No project can merge two merge requests it
+    // only had one of, so at least one read is broken; earlier this ran the
+    // other way, because four description rewrites made the arithmetic negative
+    // and no scan can fail a negative floor.
+    const { api, calls } = fakeApi([{ iid: 6, description: recorded(1) }]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 0, merged: merges(2) },
+      [],
+    );
+    expect(result.action).toBe("kept-open");
+    expect(result.issueIid).toBe(6);
+    expect(result.reason).toContain("2 merged + 0 closed");
+    expect(result.reason).toContain("contradicts the last scan");
+    expect(calls.updates).toHaveLength(0);
+    expect(calls.notes).toHaveLength(0);
   });
 
   it("keeps the issue open when the two counts still do not explain the drop", async () => {
@@ -343,7 +397,7 @@ describe("syncStallIssue", () => {
     const { api, calls } = fakeApi([{ iid: 5, description: recorded(15) }]);
     const result = await syncStallIssue(
       api,
-      { ...OPTS, scanned: 0, mergedSince: 5, closedSince: 5 },
+      { ...OPTS, scanned: 0, merged: merges(5), closed: closes(5) },
       [],
     );
     expect(result.action).toBe("kept-open");
@@ -365,7 +419,7 @@ describe("syncStallIssue", () => {
     const { api } = fakeApi([{ iid: 5, description: legacy }]);
     const result = await syncStallIssue(
       api,
-      { ...OPTS, scanned: 0, mergedSince: 1, closedSince: 2 },
+      { ...OPTS, scanned: 0, merged: merges(1), closed: closes(2) },
       [],
     );
     expect(result.action).toBe("closed");
@@ -393,6 +447,102 @@ describe("syncStallIssue", () => {
     const { api, calls } = fakeApi([{ iid: 42, description: `<!-- stalls:${key} -->` }]);
     await syncStallIssue(api, OPTS, [stall(59, { ageHours: 721 })]);
     expect(calls.notes[0]?.body).not.toContain("@wsosnowski");
+  });
+
+  it("names the merge requests behind the counts, in the marker and the body", async () => {
+    const { api, calls } = fakeApi();
+    await syncStallIssue(api, {
+      ...OPTS,
+      merged: {
+        events: [
+          { iid: 265, at: "2026-11-28T13:50:18.000Z" },
+          { iid: 268, at: "2026-12-01T09:12:03.000Z" },
+        ],
+        bounded: false,
+        unreadable: false,
+      },
+      closed: {
+        events: [{ iid: 410, at: "2026-12-08T09:00:00.000Z" }],
+        bounded: false,
+        unreadable: false,
+      },
+    }, [stall(59)]);
+    const body = String(calls.created[0]?.description);
+    // A reader checks the tally from the issue: the marker is the record, the
+    // sentence is what they read.
+    expect(body).toContain(
+      "<!-- counted:merged:265@2026-11-28T13:50:18.000Z | merged:268@2026-12-01T09:12:03.000Z | closed:410@2026-12-08T09:00:00.000Z -->",
+    );
+    expect(body).toContain(
+      "Merged inside the window: !265 at 2026-11-28T13:50:18.000Z, !268 at 2026-12-01T09:12:03.000Z.",
+    );
+    expect(body).toContain("Closed inside the window: !410 at 2026-12-08T09:00:00.000Z.");
+  });
+
+  it("names the first twenty and leaves the rest to the count", async () => {
+    // The number is printed beside the names, so a busy night does not need a
+    // hundred names to keep the tally checkable — or a marker tens of
+    // kilobytes long.
+    const { api, calls } = fakeApi();
+    await syncStallIssue(api, {
+      ...OPTS,
+      merged: merges(NAMED_COUNT_LIMIT + 5),
+    }, [stall(59)]);
+    const body = String(calls.created[0]?.description);
+    expect(body).toContain("!100 at 2026-11-28T13:50:18Z");
+    expect(body).toContain("!119 at 2026-11-28T13:50:18Z");
+    expect(body).not.toContain("!120");
+    expect(body).toContain(", and 5 more");
+    // The key keeps the total, so two nights whose tails differ still compare
+    // as different descriptions.
+    expect(body).toContain("merged:5-more");
+    expect(body).toContain("Since the last scan: 25 merged, 0 closed.");
+  });
+
+  it("prints a bounded count with a plus and says it is a lower bound", async () => {
+    const { api, calls } = fakeApi();
+    await syncStallIssue(api, {
+      ...OPTS,
+      merged: { events: merges(4).events, bounded: true, unreadable: false },
+    }, [stall(59)]);
+    const body = String(calls.created[0]?.description);
+    expect(body).toContain("merged:4+ closed:0");
+    expect(body).toContain("Since the last scan: 4+ merged, 0 closed.");
+    expect(body).toContain("(a lower bound: the read stopped at its page budget)");
+  });
+
+  it("prints an unreadable count as a question, not as a quiet zero", async () => {
+    // The number still subtracts nothing, but the description must not claim a
+    // night nobody merged when the read never happened.
+    const { api, calls } = fakeApi();
+    await syncStallIssue(api, {
+      ...OPTS,
+      merged: { events: [], bounded: false, unreadable: true },
+    }, [stall(59)]);
+    const body = String(calls.created[0]?.description);
+    expect(body).toContain("merged:? closed:0");
+    expect(body).toContain("Since the last scan: ? merged, 0 closed.");
+  });
+
+  it("moves the description without a comment when only the counted merges changed", async () => {
+    // The names are hygiene like the merged-with-status list: the thread is news
+    // about findings, and a merge nobody was waiting on is not a finding.
+    const { api, calls } = fakeApi([
+      { iid: 42, description: described([stall(59)], [], [], [], merges(0)) },
+    ]);
+    const result = await syncStallIssue(api, {
+      ...OPTS,
+      merged: {
+        events: [{ iid: 265, at: "2026-11-28T13:50:18.000Z" }],
+        bounded: false,
+        unreadable: false,
+      },
+    }, [stall(59)]);
+    expect(result).toEqual({ action: "unchanged", issueIid: 42 });
+    expect(calls.notes).toHaveLength(0);
+    expect(String(calls.updates[0]?.body.description)).toContain(
+      "merged:265@2026-11-28T13:50:18.000Z",
+    );
   });
 });
 

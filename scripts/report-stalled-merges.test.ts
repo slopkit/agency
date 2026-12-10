@@ -3,7 +3,7 @@ import {
   attemptsMarker,
   type RedriveAttempt,
 } from "../src/integration/stall-redrive.ts";
-import { main } from "./report-stalled-merges.ts";
+import { EVENT_PAGE_BUDGET, main } from "./report-stalled-merges.ts";
 
 const PROJECT = "slopkit/agency";
 const ENV = { GITLAB_TOKEN: "t", GITLAB_PROJECT: PROJECT };
@@ -43,29 +43,59 @@ type Stub = {
   issueWrites: Array<{ method: string; path: string; body: unknown }>;
 };
 
+/**
+ * Rows for one event walk: one array per page.
+ *
+ * The shared walk ends on a short batch, so a fixture that wants a second page
+ * has to answer a full first one — `fullPage` fills the hundred rows the
+ * listing asks for, and the last page may stay short.
+ */
+type Pages = unknown[][] | "fail";
+
+function fullPage(row: (i: number) => unknown): unknown[] {
+  return Array.from({ length: 100 }, (_, i) => row(i));
+}
+
 function stubFetch(opts: {
   openIssues?: Array<{ iid: number; description: string | null }>;
-  merged?: unknown[] | "fail";
   /**
-   * `x-total` per state for the since-the-last-scan count reads. `merged`
-   * defaults to 2, the two records this fixture carries; omit a state to
-   * simulate a host that does not answer that read.
+   * The merged-with-status listing: merged MRs whose record changed since the
+   * marker and that still carry a status label.
    */
-  totals?: Record<string, string>;
+  merged?: unknown[] | "fail";
+  /** What the merge count reads (`state=merged&merged_after=`). */
+  mergeEvents?: Pages;
+  /** What the closure-candidate read returns (`state=closed&updated_after=`). */
+  closeCandidates?: Pages;
+  /** The approval-labelled listing this run calls its own scan. */
+  approved?: unknown[];
 }): Stub {
   const urls: string[] = [];
   const issueWrites: Stub["issueWrites"] = [];
-  const totals: Record<string, string> = { merged: "2", ...opts.totals };
+  const serve = (answer: Pages | undefined, url: string) => {
+    if (answer === "fail") return new Response("Forbidden", { status: 403 });
+    const pages = answer ?? [];
+    const index = Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? "1");
+    return json(
+      pages[index - 1] ?? [],
+      200,
+      index < pages.length ? { "x-next-page": String(index + 1) } : {},
+    );
+  };
   const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     urls.push(`${method} ${url}`);
-    // The count and the list read differ only by `per_page`, so the count is
-    // matched first — for every state the closure arithmetic asks about.
-    const counted = /[?&]state=(\w+)&updated_after=/.exec(url);
-    if (counted && url.includes("per_page=1&page=1")) {
-      const total = totals[counted[1] ?? ""];
-      return json([], 200, total === undefined ? {} : { "x-total": total });
+    // The issue listing also carries `labels=` and `state=opened`, so it is
+    // matched before any merge-request listing.
+    if (url.includes("/issues?")) return json(opts.openIssues ?? []);
+    // Both merge reads are `state=merged`: the merge-date filter is the count,
+    // the change filter is the merged-with-status list that rides beside it.
+    if (url.includes("state=merged&merged_after=")) {
+      return serve(opts.mergeEvents, url);
+    }
+    if (url.includes("state=closed&updated_after=")) {
+      return serve(opts.closeCandidates, url);
     }
     if (url.includes("/merge_requests?state=merged")) {
       if (opts.merged === "fail") {
@@ -73,8 +103,10 @@ function stubFetch(opts: {
       }
       return json(opts.merged ?? []);
     }
+    if (url.includes("labels=") && url.includes("state=opened")) {
+      return json(opts.approved ?? []);
+    }
     if (url.includes("/merge_requests?state=opened")) return json([]);
-    if (url.includes("/issues?")) return json(opts.openIssues ?? []);
     if (method === "GET") return json([]);
     issueWrites.push({
       method,
@@ -97,6 +129,48 @@ function capture() {
     text: () => lines.join("\n"),
   };
 }
+
+describe("report-stalled-merges — the instance it reads", () => {
+  // `main` talks to the pipeline's instance, not the runner's host: a job on a
+  // mirror with its own `CI_API_V4_URL` must read the project it runs in.
+  it("calls the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
+    const { log } = capture();
+    const stub = stubFetch({
+      merged: ESCAPED,
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    const code = await main({
+      args: ["--no-issue"],
+      env: {
+        ...ENV,
+        GITLAB_HOST: "session.example",
+        CI_API_V4_URL: "https://pipeline.example/api/v4",
+      },
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    const first = stub.urls[0].split(" ")[1];
+    expect(new URL(first).origin).toBe("https://pipeline.example");
+  });
+
+  it("reaches a foreign instance when the job sets only CI_API_V4_URL", async () => {
+    const { log } = capture();
+    const stub = stubFetch({
+      merged: ESCAPED,
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    const code = await main({
+      args: ["--no-issue"],
+      env: { ...ENV, CI_API_V4_URL: "https://child.example/api/v4/" },
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    const first = stub.urls[0].split(" ")[1];
+    expect(new URL(first).origin).toBe("https://child.example");
+  });
+});
 
 describe("report-stalled-merges — merged MRs that kept a status", () => {
   it("names the escaped records with their labels", async () => {
@@ -201,17 +275,37 @@ describe("report-stalled-merges — merged MRs that kept a status", () => {
   });
 });
 
-describe("report-stalled-merges — a backlog people closed", () => {
-  /** The tracker as issue #5 was left: a clean read of fifteen, nothing stalled. */
-  const CLEARED = `<!-- stalls: -->\n<!-- merged-with-status: -->\n` +
-    `<!-- scanned:15 at:2026-11-10T02:03:39Z -->\nold body`;
+describe("report-stalled-merges — the counts are events, not records", () => {
+  /**
+   * The tracker as the 2026-12-09 02:03 run found it: one approval-labelled MR
+   * read, and the marker of the run before.
+   */
+  const SCANNED_ONE = `<!-- stalls: -->\n<!-- merged-with-status: -->\n` +
+    `<!-- scanned:1 at:2026-12-08T02:04:08.246Z -->\nold body`;
 
-  it("closes the tracker when closures explain the drop merges leave", async () => {
+  /** The one open merge request this run reads, approved and mergeable. */
+  const APPROVED_ONE = [
+    {
+      iid: 272,
+      labels: ["kit::task", "status::deploy-approved"],
+      detailed_merge_status: "mergeable",
+    },
+  ];
+
+  it("counts no merge for records whose descriptions changed inside the window", async () => {
+    // Tonight, replayed: !265, !248, !245 and !168 merged in November and had
+    // their descriptions rewritten on 12-08, which is what the old
+    // `updated_after` count read as four merges.
     const { log, text } = capture();
     const stub = stubFetch({
-      openIssues: [{ iid: 5, description: CLEARED }],
-      // Fifteen recorded, nine merged and twenty-three closed since, none open.
-      totals: { all: "32", opened: "0", merged: "9", locked: "0" },
+      openIssues: [{ iid: 6, description: SCANNED_ONE }],
+      approved: APPROVED_ONE,
+      mergeEvents: [[
+        { iid: 265, state: "merged", merged_at: "2026-11-28T13:50:18Z" },
+        { iid: 248, state: "merged", merged_at: "2026-11-23T22:13:16Z" },
+        { iid: 245, state: "merged", merged_at: "2026-11-22T17:17:52Z" },
+        { iid: 168, state: "merged", merged_at: "2026-11-10T11:42:15Z" },
+      ]],
     });
     const code = await main({
       args: [],
@@ -220,18 +314,28 @@ describe("report-stalled-merges — a backlog people closed", () => {
       log,
     });
     expect(code).toBe(0);
-    expect(text()).toContain("issue: closed #5");
+    expect(text()).toContain("merged-since=0");
+    expect(text()).not.toContain("merge-event");
+    // The tracker no longer tells a story no merge supports, and a scan of one
+    // still covers the scan of one before it, so it closes.
+    expect(text()).toContain("issue: closed #6");
     const body = JSON.stringify(stub.issueWrites[0]?.body);
-    expect(body).toContain("merged:9 closed:23");
-    expect(body).toContain("Since the last scan: 9 merged, 23 closed.");
+    expect(body).toContain("merged:0 closed:0");
+    expect(body).toContain("Since the last scan: 0 merged, 0 closed.");
+    expect(body).not.toContain("merged:4");
+    // The four one-row reads and the state subtraction are gone, not unused.
+    expect(stub.urls.some((u) => u.includes("per_page=1&page=1"))).toBe(false);
+    expect(stub.urls.some((u) => u.includes("state=all"))).toBe(false);
+    expect(stub.urls.some((u) => u.includes("state=locked"))).toBe(false);
   });
 
-  it("keeps it open when merges alone cannot account for the drop", async () => {
-    // The 2026-11-11 run: read=0 against fifteen recorded and nine merged.
+  it("counts and names a merge that happened inside the window", async () => {
     const { log, text } = capture();
     const stub = stubFetch({
-      openIssues: [{ iid: 5, description: CLEARED }],
-      totals: { all: "9", opened: "0", merged: "9", locked: "0" },
+      openIssues: [{ iid: 6, description: SCANNED_ONE }],
+      mergeEvents: [[
+        { iid: 290, state: "merged", merged_at: "2026-12-09T01:12:44.311Z" },
+      ]],
     });
     const code = await main({
       args: [],
@@ -240,55 +344,78 @@ describe("report-stalled-merges — a backlog people closed", () => {
       log,
     });
     expect(code).toBe(0);
-    expect(text()).toContain("kept-open #5");
-    expect(text()).toContain("merged 9 - closed 0");
+    expect(text()).toContain("merged-since=1");
+    expect(text()).toContain("merge-event !290 2026-12-09T01:12:44.311Z");
+    // One merge against a scan of one closes nothing it cannot account for, and
+    // the description carries both the tally and the merge request behind it.
+    expect(text()).toContain("issue: closed #6");
+    const body = JSON.stringify(stub.issueWrites[0]?.body);
+    expect(body).toContain("merged:1 closed:0");
+    expect(body).toContain(
+      "<!-- counted:merged:290@2026-12-09T01:12:44.311Z -->",
+    );
+    expect(body).toContain(
+      "Merged inside the window: !290 at 2026-12-09T01:12:44.311Z.",
+    );
+  });
+
+  it("counts an event exactly at the marker and not one a millisecond before", async () => {
+    // GitLab answers `…08.246Z` while a marker may be `…08Z`, and `…08.246Z`
+    // sorts *before* `…08Z` as a string. A string compare would drop the merge
+    // that happened exactly on the boundary.
+    const { log, text } = capture();
+    const stub = stubFetch({
+      openIssues: [{ iid: 6, description: SCANNED_ONE }],
+      mergeEvents: [[
+        { iid: 300, state: "merged", merged_at: "2026-12-08T02:04:08.246Z" },
+        { iid: 301, state: "merged", merged_at: "2026-12-08T02:04:08.245Z" },
+      ]],
+    });
+    const code = await main({
+      args: [],
+      env: ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("merged-since=1");
+    expect(text()).toContain("merge-event !300 2026-12-08T02:04:08.246Z");
+    expect(text()).not.toContain("!301");
+  });
+
+  it("keeps the tracker open when the counts contradict the last scan", async () => {
+    // Two merges against a recorded scan of one: no project can do that, so at
+    // least one read is broken. The old arithmetic ran the other way — four
+    // ghosts made the floor negative, and no scan can fail a negative number.
+    const { log, text } = capture();
+    const stub = stubFetch({
+      openIssues: [{ iid: 6, description: SCANNED_ONE }],
+      mergeEvents: [[
+        { iid: 290, state: "merged", merged_at: "2026-12-09T01:12:44Z" },
+        { iid: 291, state: "merged", merged_at: "2026-12-09T01:20:00Z" },
+      ]],
+    });
+    const code = await main({
+      args: [],
+      env: ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    // A failed read is a finding, not a red job.
+    expect(code).toBe(0);
+    expect(text()).toContain("kept-open #6");
+    expect(text()).toContain("2 merged + 0 closed");
+    expect(text()).toContain("contradicts the last scan");
     expect(stub.issueWrites).toHaveLength(0);
   });
 
-  it("calls the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
-    const { log } = capture();
-    const stub = stubFetch({
-      merged: ESCAPED,
-      openIssues: [{ iid: 5, description: TRACKER }],
-    });
-    const code = await main({
-      args: ["--no-issue"],
-      env: {
-        ...ENV,
-        GITLAB_HOST: "session.example",
-        CI_API_V4_URL: "https://pipeline.example/api/v4",
-      },
-      fetchImpl: stub.fetchImpl,
-      log,
-    });
-    expect(code).toBe(0);
-    const first = stub.urls[0].split(" ")[1];
-    expect(new URL(first).origin).toBe("https://pipeline.example");
-  });
-
-  it("reaches a foreign instance when the job sets only CI_API_V4_URL", async () => {
-    const { log } = capture();
-    const stub = stubFetch({
-      merged: ESCAPED,
-      openIssues: [{ iid: 5, description: TRACKER }],
-    });
-    const code = await main({
-      args: ["--no-issue"],
-      env: { ...ENV, CI_API_V4_URL: "https://child.example/api/v4/" },
-      fetchImpl: stub.fetchImpl,
-      log,
-    });
-    expect(code).toBe(0);
-    const first = stub.urls[0].split(" ")[1];
-    expect(new URL(first).origin).toBe("https://child.example");
-  });
-
-  it("treats a closed count it could not read as zero", async () => {
+  it("counts a closure by its close time and names it", async () => {
     const { log, text } = capture();
     const stub = stubFetch({
-      openIssues: [{ iid: 5, description: CLEARED }],
-      // `all` unanswered: the arithmetic has no closure count to subtract.
-      totals: { merged: "9" },
+      openIssues: [{ iid: 6, description: SCANNED_ONE }],
+      closeCandidates: [[
+        { iid: 410, state: "closed", closed_at: "2026-12-09T09:00:00Z" },
+      ]],
     });
     const code = await main({
       args: [],
@@ -297,10 +424,105 @@ describe("report-stalled-merges — a backlog people closed", () => {
       log,
     });
     expect(code).toBe(0);
+    expect(text()).toContain("closed-since=1");
+    expect(text()).toContain("close-event !410 2026-12-09T09:00:00Z");
+    const body = JSON.stringify(stub.issueWrites[0]?.body);
+    expect(body).toContain("<!-- counted:closed:410@2026-12-09T09:00:00Z -->");
+    expect(body).toContain(
+      "Closed inside the window: !410 at 2026-12-09T09:00:00Z.",
+    );
+  });
+
+  it("counts no closure for an old record that changed, or a merge a host also closes", async () => {
+    const { log, text } = capture();
+    const stub = stubFetch({
+      openIssues: [{ iid: 6, description: SCANNED_ONE }],
+      closeCandidates: [[
+        // A closed record whose description changed inside the window: the old
+        // arithmetic counted this as a fresh closure.
+        { iid: 400, state: "closed", closed_at: "2026-11-20T10:00:00Z" },
+        // A host whose `closed` state also answers merges must not let one
+        // merge be subtracted twice.
+        {
+          iid: 401,
+          state: "merged",
+          closed_at: "2026-12-09T03:00:00Z",
+          merged_at: "2026-12-09T03:00:00Z",
+        },
+        // A closed record with no close time is not an event this run counts.
+        { iid: 402, state: "closed", closed_at: null },
+      ]],
+    });
+    const code = await main({
+      args: [],
+      env: ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("closed-since=0");
+    expect(text()).not.toContain("close-event");
+    expect(text()).not.toContain("!400");
+    expect(text()).not.toContain("!401");
+    expect(text()).not.toContain("!402");
+  });
+
+  it("calls a count read that stopped at its page budget a lower bound", async () => {
+    // The host has an eleventh page waiting when the walk's tenth ends: the
+    // bound stopped it with rows behind it, so the number is a floor, not a
+    // tally.
+    const { log, text } = capture();
+    const stub = stubFetch({
+      openIssues: [{ iid: 6, description: SCANNED_ONE }],
+      mergeEvents: Array.from({ length: EVENT_PAGE_BUDGET + 1 }, (_, page) =>
+        fullPage((i) => ({
+          iid: (page + 1) * 1000 + i,
+          state: "merged",
+          merged_at: "2026-12-09T01:00:00Z",
+        }))
+      ),
+    });
+    const code = await main({
+      args: [],
+      env: ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("merged-since=1000+");
+    expect(text()).toContain(
+      `merge-event read stopped at its ${EVENT_PAGE_BUDGET}-page budget`,
+    );
+    // A thousand names would bury the trace; the count is printed beside them.
+    expect(text()).toContain("!1019");
+    expect(text()).not.toContain("!1020");
+    expect(text()).toContain("merge-event and 980 more not named");
+    // A lower bound can only raise the floor and keep the tracker open.
+    expect(text()).toContain("kept-open #6");
+    expect(stub.issueWrites).toHaveLength(0);
+  });
+
+  it("subtracts nothing from a read it could not make, and says so", async () => {
+    const { log, text } = capture();
+    const stub = stubFetch({
+      openIssues: [{ iid: 6, description: SCANNED_ONE }],
+      mergeEvents: "fail",
+      closeCandidates: "fail",
+    });
+    const code = await main({
+      args: [],
+      env: ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("merged-since unreadable");
     expect(text()).toContain("closed-since unreadable");
-    expect(text()).toContain("treating as 0");
-    expect(text()).toContain("kept-open #5");
-    expect(stub.issueWrites).toHaveLength(0);
+    expect(text()).toContain("subtracting none");
+    // The summary says "could not tell", not "none merged": the zero this
+    // subtracts would otherwise read as a quiet night.
+    expect(text()).toContain("merged-since=?");
+    expect(text()).toContain("closed-since=?");
   });
 });
 
@@ -365,8 +587,6 @@ function laneFetch(opts: LaneStubOpts) {
       };
       return json(answer.body, answer.status);
     }
-    const counted = /[?&]state=(\w+)&updated_after=/.exec(url);
-    if (counted && url.includes("per_page=1&page=1")) return json([]);
     const events = /\/merge_requests\/(\d+)\/resource_label_events/.exec(url);
     if (events) {
       const answer = opts.events?.[Number(events[1])] ?? [];

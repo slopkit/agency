@@ -75,7 +75,9 @@ export type GitLabPagesOptions = GitLabCall & {
    * caller listing "every" something wants. A caller that reads one bounded
    * batch — a wake's four reads — passes `1`: the walk still appends the page
    * parameter and reads `x-per-page`, so a bound is the same walk stopped
-   * rather than a second implementation of it.
+   * rather than a second implementation of it. A walk the bound ended while
+   * rows still waited returns `truncated`, so a caller that counts rows can
+   * print a lower bound instead of a tally.
    */
   maxPages?: number;
   /** Error prefix, e.g. `list open MRs`. */
@@ -195,14 +197,17 @@ export async function gitlabRequest<T>(
  *
  * `allowStatus` ends the walk and returns what was read, for a listing whose
  * "no such path" is an ordinary empty answer (a tree read on a fresh branch).
- * `pages` counts the pages read, so a caller can say how much it looked at.
+ * `pages` counts the pages read, so a caller can say how much it looked at, and
+ * `truncated` says the bound — not the listing — ended the walk: a caller that
+ * counts rows decides from it whether its number is a tally or a lower bound.
  */
 export async function gitlabPages<T>(
   opts: GitLabPagesOptions,
-): Promise<{ items: T[]; pages: number }> {
+): Promise<{ items: T[]; pages: number; truncated: boolean }> {
   const items: T[] = [];
   let pages = 0;
   let page = 1;
+  let truncated = false;
   const pageParam = opts.pageParam ?? "page";
   const joiner = opts.path.includes("?") ? "&" : "?";
   for (;;) {
@@ -214,7 +219,9 @@ export async function gitlabPages<T>(
       timeoutMs: opts.timeoutMs,
       path: `${opts.path}${joiner}${pageParam}=${page}`,
     });
-    if (opts.allowStatus?.includes(res.status)) return { items, pages };
+    if (opts.allowStatus?.includes(res.status)) {
+      return { items, pages, truncated };
+    }
     if (!res.ok) {
       throw new GitLabRequestError(
         `${opts.error}: ${res.status} ${await res.text()}`.trim(),
@@ -235,17 +242,23 @@ export async function gitlabPages<T>(
     }
     const batch = body as T[];
     items.push(...batch);
-    // The bound is checked before the next page is built: a full page that
-    // announces a cursor still ends the walk here, so a caller that asked for
-    // one page made one request.
-    if (opts.maxPages != null && pages >= opts.maxPages) break;
     const servedPerPage = Number(res.headers.get("x-per-page"));
     const pageSize = Number.isInteger(servedPerPage) && servedPerPage > 0
       ? servedPerPage
       : opts.pageSize;
-    if (batch.length < pageSize) break;
     const next = res.headers.get("x-next-page");
-    if (!next) break;
+    // A page that filled and announced a cursor has rows behind it; anything
+    // else is the end of the listing. Computed before the bound so a bounded
+    // walk can tell "this is all there was" from "there was more".
+    const more = batch.length >= pageSize && Boolean(next);
+    // The bound is checked before the next page is built: a full page that
+    // announces a cursor still ends the walk here, so a caller that asked for
+    // one page made one request.
+    if (opts.maxPages != null && pages >= opts.maxPages) {
+      truncated = more;
+      break;
+    }
+    if (!more) break;
     const nextPage = Number(next);
     if (!Number.isInteger(nextPage) || nextPage < 1) {
       // The request was fine; its cursor was not. Nothing HTTP-shaped to
@@ -256,5 +269,5 @@ export async function gitlabPages<T>(
     }
     page = nextPage;
   }
-  return { items, pages };
+  return { items, pages, truncated };
 }

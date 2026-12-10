@@ -50,11 +50,34 @@ export type GitLabMr = {
   sha?: string;
   has_conflicts?: boolean;
   /**
+   * When this merge request merged, as the host recorded it; null until it
+   * merges. The nightly count reads this rather than `updated_at`, which moves
+   * for a description rewrite too.
+   */
+  merged_at?: string | null;
+  /** When this merge request closed without merging; null unless it did. */
+  closed_at?: string | null;
+  /**
    * GitLab 15.6+ merge status: `mergeable`, `conflict`, `checking`, `blocked`,
    * `pipeline`, `not_approved`, `draft`, `ci_must_pass`, … Absent on hosts old
    * enough to predate it, which the stalled-merge report reads as "unknown".
    */
   detailed_merge_status?: string | null;
+};
+
+/**
+ * One page-bounded walk of a project merge-request listing.
+ *
+ * `truncated` is the difference between a count and a lower bound: the walk
+ * ended at its page budget with rows still behind it, so a caller that counts
+ * `items` must say so and subtract no more than it read.
+ */
+export type GitLabMrWindow = {
+  items: GitLabMr[];
+  /** Pages the walk read. */
+  pages: number;
+  /** True when the page budget ended the walk before the listing did. */
+  truncated: boolean;
 };
 
 export type GitLabNote = {
@@ -210,12 +233,18 @@ export class GitLabClient {
    *
    * `allowStatus` ends the walk and returns what was read — for a listing whose
    * "no such path" is an ordinary empty answer (a tree read on a fresh branch).
-   * `pages` counts the pages read, so a caller can say how much it looked at.
+   * `pages` counts the pages read, so a caller can say how much it looked at,
+   * and `maxPages` bounds the walk — `truncated` then says the bound, not the
+   * listing, ended it.
    */
   private async pages<T>(
     suffix: string,
-    opts: { error: string; allowStatus?: readonly number[] },
-  ): Promise<{ items: T[]; pages: number }> {
+    opts: {
+      error: string;
+      allowStatus?: readonly number[];
+      maxPages?: number;
+    },
+  ): Promise<{ items: T[]; pages: number; truncated: boolean }> {
     return await gitlabPages<T>({
       ...this.call(),
       path: this.projectPath(suffix),
@@ -644,80 +673,72 @@ export class GitLabClient {
   }
 
   /**
-   * How many MRs of this project were merged since `since` (an ISO timestamp).
+   * Merge requests merged at or after `since`, newest merge first, bounded.
    *
-   * `per_page=1` because only `x-total` is wanted: the stalled-merge report
-   * needs a count to explain a smaller scan, not a listing. A host that omits
-   * the header gets `undefined` back rather than a guess.
+   * `merged_after` is the host's documented merge-date filter — "merged on or
+   * after the given date and time" — so the count and the names a reader checks
+   * it against come out of one listing. `order_by=merged_at&sort=desc` puts the
+   * newest merge first, where a bounded read still sees the events most likely
+   * to matter. `maxPages` is required rather than defaulted: a walk that
+   * silently stopped short is the failure this read exists to avoid, so a
+   * caller states its ceiling and reads `truncated`.
    */
-  async countMergeRequestsMergedSince(since: string): Promise<number | undefined> {
-    return await this.countMergeRequests("merged", since);
+  async listMergeRequestsMergedSince(opts: {
+    since: string;
+    maxPages: number;
+  }): Promise<GitLabMrWindow> {
+    return await this.mrWindow(
+      `/merge_requests?state=merged` +
+        `&merged_after=${encodeURIComponent(opts.since)}` +
+        `&order_by=merged_at&sort=desc&per_page=100`,
+      { maxPages: opts.maxPages, error: "list merged MRs" },
+    );
   }
 
   /**
-   * How many MRs of this project were closed, neither merged nor opened, since
-   * `since`.
+   * Closed merge requests whose records changed at or after `changedSince`,
+   * bounded — candidates, not closures.
    *
-   * Not `state=closed`: whether that state also counts merged MRs is a host's
-   * business, and subtracting it beside the merged count would then subtract
-   * the same merge twice — the unsafe direction, because it lets a failed read
-   * look like a cleared backlog. What is left after `all` minus `opened`,
-   * `merged`, and `locked` is closures by definition, whichever way a host
-   * reports `closed`. Four `x-total` reads, once a night.
-   *
-   * A negative result (a host whose `state=all` lags its narrower reads) is
-   * clamped to 0, which keeps the caller's guard strict.
+   * The host has no close-date filter, so this read cannot answer "closed since"
+   * and does not pretend to: the caller keeps the rows whose own `closed_at` is
+   * inside its window. The page budget (`maxPages`, required for the same reason
+   * as the merge read) is what makes a short answer a stated lower bound instead
+   * of an undercount.
    */
-  async countMergeRequestsClosedSince(since: string): Promise<number | undefined> {
-    const [all, opened, merged, locked] = await Promise.all([
-      this.countMergeRequests("all", since),
-      this.countMergeRequests("opened", since),
-      this.countMergeRequests("merged", since),
-      this.countMergeRequests("locked", since),
-    ]);
-    if (
-      all === undefined || opened === undefined || merged === undefined ||
-      locked === undefined
-    ) {
-      return undefined;
-    }
-    return Math.max(0, all - opened - merged - locked);
+  async listClosedMergeRequestCandidates(opts: {
+    changedSince: string;
+    maxPages: number;
+  }): Promise<GitLabMrWindow> {
+    return await this.mrWindow(
+      `/merge_requests?state=closed` +
+        `&updated_after=${encodeURIComponent(opts.changedSince)}` +
+        `&order_by=updated_at&sort=desc&per_page=100`,
+      { maxPages: opts.maxPages, error: "list closed MRs" },
+    );
   }
 
-  /** `x-total` for one state, or `undefined` when the host omits the header. */
-  private async countMergeRequests(
-    state: "opened" | "merged" | "locked" | "all",
-    since: string,
-  ): Promise<number | undefined> {
-    // The raw response: the answer is `x-total`, not a body this module parses.
-    const res = await gitlabFetch({
-      ...this.call(),
-      path: this.projectPath(
-        `/merge_requests?state=${state}&updated_after=${
-          encodeURIComponent(since)
-        }` + `&per_page=1&page=1`,
-      ),
-    });
-    if (!res.ok) {
-      throw new Error(
-        `count ${state} MRs: ${res.status} ${await res.text()}`,
-      );
-    }
-    const total = res.headers.get("x-total");
-    if (total === null) return undefined;
-    const n = Number(total);
-    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  /** One page-bounded walk of an MR listing, with labels defaulted. */
+  private async mrWindow(
+    query: string,
+    opts: { maxPages: number; error: string },
+  ): Promise<GitLabMrWindow> {
+    const walked = await this.pages<GitLabMr>(query, opts);
+    return {
+      items: walked.items.map((mr) => ({ ...mr, labels: mr.labels ?? [] })),
+      pages: walked.pages,
+      truncated: walked.truncated,
+    };
   }
 
   /**
    * Merged merge requests updated since `updatedAfter`, newest first, one page.
    *
    * One page on purpose: the caller asks "which merges finished since the last
-   * scan", which is a handful, and a ceiling it can see is better than a walk
-   * that quietly stops. Neither listing helper here answers it —
-   * `listMergeRequestsByLabels` pins `state=opened`, and
-   * `countMergeRequestsMergedSince` reads a count off `x-total`, not the
-   * records the caller must read labels from.
+   * scan and still carry a status", which is a handful, and a ceiling it can
+   * see is better than a walk that quietly stops. Neither event listing answers
+   * it — `listMergeRequestsMergedSince` filters on the merge date and
+   * `listMergeRequestsByLabels` pins `state=opened` — and this read is about
+   * records that changed, which is exactly what its `updated_after` says.
    */
   async listMergedMergeRequests(opts: {
     updatedAfter: string;

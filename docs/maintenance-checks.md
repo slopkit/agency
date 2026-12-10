@@ -265,16 +265,32 @@ since that scan, and MRs leave by closing as often as by merging. A person closi
 took a listing from fifteen to zero with nothing wrong at all; a guard that subtracted merges alone
 read the remainder as MRs nobody could account for and kept the issue open.
 
-Closures are counted for the project since the recorded scan as `x-total(all)` minus
-`x-total(opened)`, `x-total(merged)`, and `x-total(locked)`: four one-row reads, once a night.
-`state=closed` is deliberately not used: whether a host also counts merged MRs in that state is the
-host's business, and subtracting it beside the merged count would subtract a merge twice, in the
-direction that lets a failed read look like a cleared backlog. A negative result is clamped to zero.
+Both counts are events, keyed on when they happened rather than on when the record last changed.
+Merges come from `state=merged&merged_after=<at>` — the host's merge-date filter — and a row counts
+when its `merged_at` is at or after the marker, compared as a time. Closures have no date filter on
+this endpoint, so the candidates come from `state=closed&updated_after=<at>` and only rows whose
+`closed_at` is inside the window count; a row the host also calls merged is skipped, so one merge
+cannot be subtracted twice, and a closed record whose description changed inside the window counts
+for nothing. Both walks stop at a ten-page budget, and a count that stopped early prints a `+` and is
+used as the lower bound it is — subtracting less can only raise the floor and keep the tracker open.
 
-Both numbers appear in the trace (`merged-since=… closed-since=…`), in the description marker
-(`<!-- read:15 pages:1 merged:2 closed:23 -->`), and in one sentence of the description: `Since the
-last scan: 2 merged, 23 closed.` A count that cannot be read is treated as 0, which subtracts
-nothing: the issue stays open on a number the job could not look at, exactly as it does for merges.
+A window holding more merge and close events than the last scan's `scanned` count cannot describe one
+project, so it is a failed read: the tracker stays open and the trace says the arithmetic contradicts
+the last scan. That fires on a genuine burst too, because the counts are project-wide while the
+recorded scan counts only approval-labelled open merge requests — the cost is a tracker open a night
+too long, the direction that never closes one early.
+
+The counts are named, so a reader checks the tally from the issue: each counted merge request appears
+in the trace as `merge-event !265 <merged_at>` (and `close-event !410 <closed_at>`), in the
+description marker `<!-- counted:merged:265@2026-11-28T13:50:18Z -->`, and in a sentence beside the
+number — `Since the last scan: 1 merged, 0 closed.` then `Merged inside the window: !265 at ….`. All
+of it rides in `<!-- read:15 pages:1 merged:1 closed:0 -->` too. A count above twenty names its
+first twenty and says how many it left (`…, and 980 more`, `merged:980-more` in the marker): the
+number beside them keeps the tally checkable, and a busy night does not write a thousand trace lines
+or a marker tens of kilobytes long. A count that cannot be read
+subtracts nothing and prints `?` where the number would be — `merged-since=?` in the trace,
+`merged:?` in the description — because "could not tell" and "none merged" are different answers and
+only one of them is a quiet night.
 
 ### What counts as a stall
 

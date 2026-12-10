@@ -550,89 +550,134 @@ describe("listTree", () => {
   });
 });
 
-describe("countMergeRequestsMergedSince", () => {
+/**
+ * A host that answers one listing page per request.
+ *
+ * `x-next-page` is announced only while another page waits, which is the rule
+ * the shared walk reads: a fixture that always announced one would never end.
+ */
+function stubPaged(pages: unknown[][]): string[] {
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    urls.push(String(url));
+    const index = Number(/[?&]page=(\d+)/.exec(String(url))?.[1] ?? "1");
+    return Promise.resolve(
+      new Response(JSON.stringify(pages[index - 1] ?? []), {
+        status: 200,
+        ...(index < pages.length
+          ? { headers: { "x-next-page": String(index + 1) } }
+          : {}),
+      }),
+    );
+  });
+  return urls;
+}
+
+/** A row the event walks can count, with the time the count is keyed on. */
+function mergedRow(iid: number, mergedAt: string) {
+  return { iid, state: "merged", labels: [], merged_at: mergedAt };
+}
+
+describe("listMergeRequestsMergedSince", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("reads x-total for merged MRs updated since the timestamp", async () => {
-    const urls: string[] = [];
-    vi.stubGlobal("fetch", (url: string) => {
-      urls.push(String(url));
-      return Promise.resolve(
-        new Response("[]", { status: 200, headers: { "x-total": "3" } }),
-      );
+  it("asks the documented merge filter, newest merge first", async () => {
+    const urls = stubPaged([[]]);
+    await createGitLabClient(CONFIG).listMergeRequestsMergedSince({
+      since: "2026-12-08T02:04:08.246Z",
+      maxPages: 5,
     });
-    const count = await createGitLabClient(CONFIG)
-      .countMergeRequestsMergedSince("2026-10-29T02:03:39Z");
-    expect(count).toBe(3);
-    expect(urls[0]).toContain("state=merged");
-    expect(urls[0]).toContain("updated_after=2026-10-29T02%3A03%3A39Z");
-    expect(urls[0]).toContain("per_page=1");
+    // `merged_after` is the host's merge-date filter; `updated_after` answered
+    // description rewrites, which is the defect this read replaced.
+    expect(urls[0]).toContain("state=merged&merged_after=2026-12-08T02%3A04%3A08.246Z");
+    expect(urls[0]).toContain("order_by=merged_at&sort=desc");
+    expect(urls[0]).toContain("per_page=100");
+    expect(urls[0]).not.toContain("updated_after");
   });
 
-  it("returns undefined when the host sends no x-total", async () => {
-    vi.stubGlobal("fetch", () => Promise.resolve(new Response("[]", { status: 200 })));
-    expect(
-      await createGitLabClient(CONFIG).countMergeRequestsMergedSince("2026-10-29"),
-    ).toBeUndefined();
+  it("walks every page the listing has inside the bound", async () => {
+    stubPaged([
+      page([mergedRow(265, "2026-11-28T13:50:18Z")], (i) =>
+        mergedRow(300 + i, "2026-11-01T00:00:00Z")),
+      [mergedRow(268, "2026-12-01T09:12:03Z")],
+    ]);
+    const window = await createGitLabClient(CONFIG).listMergeRequestsMergedSince({
+      since: "2026-11-01T00:00:00Z",
+      maxPages: 5,
+    });
+    expect(window.pages).toBe(2);
+    expect(window.items).toHaveLength(101);
+    expect(window.truncated).toBe(false);
+  });
+
+  it("says a walk ended at its page budget with rows behind it", async () => {
+    // The count these reads feed decides whether a tracker may close, so a
+    // walk that stopped early has to say so rather than look complete.
+    stubPaged([
+      page([], (i) => mergedRow(400 + i, "2026-11-01T00:00:00Z")),
+      [mergedRow(268, "2026-12-01T09:12:03Z")],
+    ]);
+    const window = await createGitLabClient(CONFIG).listMergeRequestsMergedSince({
+      since: "2026-11-01T00:00:00Z",
+      maxPages: 1,
+    });
+    expect(window.items).toHaveLength(100);
+    expect(window.pages).toBe(1);
+    expect(window.truncated).toBe(true);
+  });
+
+  it("is not a bound when the listing ended at the budget on its own", async () => {
+    stubPaged([[mergedRow(265, "2026-11-28T13:50:18Z")]]);
+    const window = await createGitLabClient(CONFIG).listMergeRequestsMergedSince({
+      since: "2026-11-01T00:00:00Z",
+      maxPages: 1,
+    });
+    expect(window.truncated).toBe(false);
+  });
+
+  it("surfaces a failed read instead of an empty listing", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("Forbidden", { status: 403 })));
+    await expect(
+      createGitLabClient(CONFIG).listMergeRequestsMergedSince({
+        since: "2026-11-01",
+        maxPages: 5,
+      }),
+    ).rejects.toThrow(/list merged MRs: 403/);
   });
 });
 
-describe("countMergeRequestsClosedSince", () => {
+describe("listClosedMergeRequestCandidates", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  function stubTotals(totals: Record<string, string>) {
-    const urls: string[] = [];
-    vi.stubGlobal("fetch", (url: string) => {
-      urls.push(String(url));
-      const state = /[?&]state=(\w+)/.exec(String(url))?.[1] ?? "";
-      const total = totals[state];
-      return Promise.resolve(
-        new Response("[]", {
-          status: 200,
-          ...(total === undefined ? {} : { headers: { "x-total": total } }),
-        }),
-      );
+  it("reads the closed candidates a host can offer, newest change first", async () => {
+    const urls = stubPaged([[]]);
+    await createGitLabClient(CONFIG).listClosedMergeRequestCandidates({
+      changedSince: "2026-11-10T02:03:39Z",
+      maxPages: 5,
     });
-    return urls;
-  }
-
-  it("counts a closure once beside a merge", async () => {
-    // Eight MRs touched since the last scan: four still open, two merged, one
-    // locked, one closed. The closure is what is left, so the merge is not
-    // subtracted twice.
-    stubTotals({ all: "8", opened: "4", merged: "2", locked: "1" });
-    expect(
-      await createGitLabClient(CONFIG).countMergeRequestsClosedSince(
-        "2026-11-10T02:03:39Z",
-      ),
-    ).toBe(1);
+    // No close-date filter exists on this endpoint, so these are candidates:
+    // the caller keeps only the rows whose `closed_at` is inside its window.
+    expect(urls[0]).toContain("state=closed&updated_after=2026-11-10T02%3A03%3A39Z");
+    expect(urls[0]).toContain("order_by=updated_at&sort=desc");
+    expect(urls[0]).toContain("per_page=100");
   });
 
-  it("counts no closure when the read is explained by merges alone", async () => {
-    // A host that counted merged MRs as closed would answer 2 here; the
-    // `state=all` arithmetic cannot, which is why it does not ask `closed`.
-    stubTotals({ all: "6", opened: "4", merged: "2", locked: "0" });
-    expect(
-      await createGitLabClient(CONFIG).countMergeRequestsClosedSince("2026-11-10"),
-    ).toBe(0);
-  });
-
-  it("clamps a negative remainder to zero rather than closing a tracker", async () => {
-    stubTotals({ all: "2", opened: "4", merged: "2", locked: "0" });
-    expect(
-      await createGitLabClient(CONFIG).countMergeRequestsClosedSince("2026-11-10"),
-    ).toBe(0);
-  });
-
-  it("returns undefined when any of the reads sends no x-total", async () => {
-    stubTotals({ all: "7", opened: "4", merged: "2" });
-    expect(
-      await createGitLabClient(CONFIG).countMergeRequestsClosedSince("2026-11-10"),
-    ).toBeUndefined();
+  it("returns the rows with their labels defaulted", async () => {
+    stubPaged([[{ iid: 410, state: "closed", closed_at: "2026-12-08T09:00:00Z" }]]);
+    const window = await createGitLabClient(CONFIG)
+      .listClosedMergeRequestCandidates({
+        changedSince: "2026-12-08T02:04:08Z",
+        maxPages: 5,
+      });
+    expect(window.items).toEqual([
+      { iid: 410, state: "closed", closed_at: "2026-12-08T09:00:00Z", labels: [] },
+    ]);
+    expect(window.truncated).toBe(false);
   });
 });
 
@@ -895,13 +940,11 @@ describe("one request shape", () => {
   }
 
   it("gives every call the named timeout, including the ones that read a raw response", async () => {
-    // Five calls that used to build their own request: two need the raw
-    // response (an award's 400 body, a count's x-total) and three only a body.
+    // Five calls, three of which build their own request to read the raw
+    // response (an award's 400 body, a note page's cursor, a commit's merge
+    // requests) and two that only want a parsed body.
     const calls = recordingFetch(({ method, url }) => {
       if (url.includes("/award_emoji")) return new Response("{}", { status: 201 });
-      if (url.includes("per_page=1")) {
-        return new Response("[]", { status: 200, headers: { "x-total": "2" } });
-      }
       if (method === "POST") {
         return new Response(JSON.stringify({ iid: 4 }), { status: 201 });
       }
@@ -911,7 +954,7 @@ describe("one request shape", () => {
     await client.awardEmoji({ mrIid: 3, name: "eyes" });
     await client.createIssue({ title: "t", description: "d" });
     await client.listCommitsSince({ ref: "main", since: "2026-10-29" });
-    await client.countMergeRequestsMergedSince("2026-10-29");
+    await client.listMrNotesSince(3, "2026-10-29T00:00:00Z");
     await client.mergeRequestsForCommit("abc123");
 
     expect(calls.length).toBeGreaterThanOrEqual(5);

@@ -209,7 +209,7 @@ describe("gitlabPages", () => {
   it("ends on an empty batch", async () => {
     const { urls, fetchFn } = stubPages([{ rows: [] }]);
     const read = await gitlabPages({ ...base, path: "/rows", fetchFn });
-    expect(read).toEqual({ items: [], pages: 1 });
+    expect(read).toEqual({ items: [], pages: 1, truncated: false });
     expect(urls).toHaveLength(1);
   });
 
@@ -237,7 +237,7 @@ describe("gitlabPages", () => {
       new Response("not found", { status: 404 })) as unknown as typeof fetch;
     await expect(
       gitlabPages({ ...base, path: "/rows", fetchFn, allowStatus: [404] }),
-    ).resolves.toEqual({ items: [], pages: 0 });
+    ).resolves.toEqual({ items: [], pages: 0, truncated: false });
   });
 
   it("trusts the page size the host served over the one it asked for", async () => {
@@ -299,8 +299,31 @@ describe("gitlabPages", () => {
       maxPages: 1,
       fetchFn,
     });
-    expect(read).toEqual({ items: [{ id: 1 }, { id: 2 }], pages: 1 });
+    // The cursor on the page the bound cut says rows are still behind it, so a
+    // caller that counts these rows knows its number is a lower bound.
+    expect(read).toEqual({
+      items: [{ id: 1 }, { id: 2 }],
+      pages: 1,
+      truncated: true,
+    });
     expect(urls).toHaveLength(1);
+  });
+
+  it("is not truncated when the bound landed on the last page", async () => {
+    // The same walk, bounded, where the page it stopped on was short: there is
+    // nothing behind it, so the count is complete rather than a lower bound.
+    const { fetchFn } = stubPages([
+      { rows: [{ id: 1 }, { id: 2 }], next: "2" },
+      { rows: [{ id: 3 }] },
+    ]);
+    const read = await gitlabPages({
+      ...base,
+      path: "/rows?per_page=2",
+      maxPages: 2,
+      fetchFn,
+    });
+    expect(read.truncated).toBe(false);
+    expect(read.items).toHaveLength(3);
   });
 
   it("asks the page parameter the caller names", async () => {

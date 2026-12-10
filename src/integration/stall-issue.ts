@@ -42,6 +42,27 @@ export type StallIssueApi = {
   updateIssue(issueIid: number, body: Record<string, unknown>): Promise<unknown>;
 };
 
+/** One merge request counted by an event inside the window, with when it happened. */
+export type CountedEvent = { iid: number; at: string };
+
+/**
+ * What one nightly count was read from, and whether the read could be complete.
+ *
+ * `events` is both the number and the names a reader checks it against: the
+ * tracker used to print a number nobody could enumerate, and a count nobody can
+ * check is what a description rewrite turned into a false story. `bounded` says
+ * the walk stopped at its page budget, so the number is a lower bound — printed
+ * with a `+` and subtracted as the number it is, which can only raise the floor
+ * and keep the tracker open. `unreadable` says the read failed: it subtracts
+ * nothing and prints `?`, because "could not tell" and "none merged" are the
+ * two answers a reader must be able to tell apart.
+ */
+export type CountedEvents = {
+  events: readonly CountedEvent[];
+  bounded: boolean;
+  unreadable: boolean;
+};
+
 export type StallIssueOpts = {
   /** `group/project`, used in the title. */
   projectPath: string;
@@ -78,25 +99,27 @@ export type StallIssueOpts = {
   /** Pages the approved-label read walked. One page is a read that touched a ceiling. */
   pages: number;
   /**
-   * MRs merged in this project since the recorded scan's `at`.
+   * MRs merged inside the window, counted by merge time.
    *
    * The caller owns the clock read; this module stays I/O-free. A merge removes
    * an MR from an `opened` listing without anything being wrong, so this much
-   * shrink is explained and the rest is not.
+   * shrink is explained and the rest is not. Keyed on `merged_at`, not on the
+   * record's `updated_at`: a description rewrite moves `updated_at`, and
+   * counting that as a merge both lies in the description and widens this
+   * guard by exactly the window it must not widen.
    */
-  mergedSince: number;
+  merged: CountedEvents;
   /**
-   * MRs closed (neither opened nor merged) in this project since the recorded
-   * scan's `at`.
+   * MRs closed inside the window, counted by close time.
    *
-   * The sibling of `mergedSince`, and it exists because closures are the far
-   * more common way a backlog shrinks: a person closing twenty-three MRs took
-   * the opened listing from fifteen to zero with nothing wrong at all, and a
-   * guard that subtracts merges alone read that as six MRs nobody could
-   * account for. A count that could not be read stays 0, which subtracts
-   * nothing and keeps the guard strict.
+   * The sibling of `merged`, and it exists because closures are the far more
+   * common way a backlog shrinks: a person closing twenty-three MRs took the
+   * opened listing from fifteen to zero with nothing wrong at all, and a guard
+   * that subtracts merges alone read that as six MRs nobody could account for.
+   * A count that could not be read stays empty, which subtracts nothing and
+   * keeps the guard strict.
    */
-  closedSince: number;
+  closed: CountedEvents;
   /**
    * Work merge requests whose status role never ran this run.
    *
@@ -233,6 +256,91 @@ export function lanesMarker(lanes: readonly UnstartedLane[]): string {
 }
 
 /**
+ * How many counted merge requests one line names before it says how many more.
+ *
+ * The number is printed beside the names, so the tally stays checkable without
+ * them — and a night that counted a thousand events would otherwise write a
+ * thousand trace lines and a marker tens of kilobytes long.
+ */
+export const NAMED_COUNT_LIMIT = 20;
+
+/** The events a line names, and how many it leaves to the count. */
+export function namedEvents(count: CountedEvents): {
+  named: readonly CountedEvent[];
+  hidden: number;
+} {
+  return {
+    named: count.events.slice(0, NAMED_COUNT_LIMIT),
+    hidden: Math.max(0, count.events.length - NAMED_COUNT_LIMIT),
+  };
+}
+
+/**
+ * How a count prints: `4`, `4+` when its read stopped at the page budget, `?`
+ * when it could not be read at all.
+ *
+ * One spelling for the trace and the description, so a reader who sees a bound
+ * in one place sees the same bound in the other, and a failed read never prints
+ * the zero it subtracts — that zero would read as a quiet night.
+ */
+export function countedText(count: CountedEvents): string {
+  if (count.unreadable) return "?";
+  return `${count.events.length}${count.bounded ? "+" : ""}`;
+}
+
+/**
+ * The merge requests behind the two counts: one key, one marker.
+ *
+ * They are one fact — what left the open listing inside the window — so they
+ * get one marker, and a change in either rewrites the description without
+ * commenting on the thread, the way the merged-with-status list does.
+ */
+function countedKey(merged: CountedEvents, closed: CountedEvents): string {
+  return [
+    ...keyEntries("merged", merged),
+    ...keyEntries("closed", closed),
+  ].join(" | ");
+}
+
+/**
+ * One count's entries, capped: the ones it names, then how many it did not.
+ *
+ * The total stays in the key as `<kind>:<n>-more`, so two nights whose first
+ * twenty events match and whose tails differ still compare as different.
+ */
+function keyEntries(
+  kind: "merged" | "closed",
+  count: CountedEvents,
+): string[] {
+  const { named, hidden } = namedEvents(count);
+  const entries = named.map((e) => `${kind}:${e.iid}@${e.at}`);
+  return hidden > 0 ? [...entries, `${kind}:${hidden}-more`] : entries;
+}
+
+/** The HTML marker a description carries for the two counts, terminator included. */
+export function countedMarker(
+  merged: CountedEvents,
+  closed: CountedEvents,
+): string {
+  return `<!-- counted:${countedKey(merged, closed)} -->`;
+}
+
+/**
+ * One sentence naming the merge requests a count stands for, or nothing.
+ *
+ * The number alone is what a reader could not check; this is the list they
+ * check it against, inside the issue rather than behind an API call.
+ */
+function countedLine(label: string, count: CountedEvents): string | null {
+  if (count.events.length === 0) return null;
+  const { named, hidden } = namedEvents(count);
+  const listed = named.map((e) => `!${e.iid} at ${e.at}`).join(", ");
+  return `${label}: ${listed}${hidden > 0 ? `, and ${hidden} more` : ""}` +
+    (count.bounded ? " (a lower bound: the read stopped at its page budget)" : "") +
+    ".";
+}
+
+/**
  * True when the issue already describes exactly these stalls and, when asked,
  * exactly these merged records and this lane list.
  *
@@ -313,12 +421,15 @@ function bodyFor(
   const mergedLines = opts.mergedWithStatus.map((iid) => `- !${iid}`);
   const lanes = laneDigest(opts.lanes);
   const attempts = attemptLines(opts.attempts);
+  const mergeSentence = countedLine("Merged inside the window", opts.merged);
+  const closeSentence = countedLine("Closed inside the window", opts.closed);
   return [
     `<!-- stalls:${digest.key} -->`,
     lanesMarker(opts.lanes),
     attemptsMarker(opts.attempts),
     mergedWithStatusMarker(opts.mergedWithStatus),
-    `<!-- read:${opts.read} pages:${opts.pages} merged:${opts.mergedSince} closed:${opts.closedSince} -->`,
+    countedMarker(opts.merged, opts.closed),
+    `<!-- read:${opts.read} pages:${opts.pages} merged:${countedText(opts.merged)} closed:${countedText(opts.closed)} -->`,
     `<!-- scanned:${opts.scanned} at:${opts.now} -->`,
     `Merge requests on \`${opts.projectPath}\` that nobody is moving: approved with`,
     "no merge step, or sitting on a status whose role never ran.",
@@ -355,7 +466,9 @@ function bodyFor(
       ]
       : []),
     "",
-    `Since the last scan: ${opts.mergedSince} merged, ${opts.closedSince} closed.`,
+    `Since the last scan: ${countedText(opts.merged)} merged, ${countedText(opts.closed)} closed.`,
+    ...(mergeSentence ? [mergeSentence] : []),
+    ...(closeSentence ? [closeSentence] : []),
     "Read: approval label, `detailedMergeStatus`, conflicts, the latest pipeline,",
     "and every open work merge request's status label, label events and notes.",
     "This issue is maintained by the scheduled `stalled-merges` job: it gains a",
@@ -384,6 +497,9 @@ export type StallIssueResult = {
  *   why: a partial pass must not report itself as a clean night.
  * - nothing to report, issue open, this scan read less than the last one did →
  *   keep it open and say why, for the same reason.
+ * - nothing to report and the window holds more merge and close events than the
+ *   last scan read → keep it open and say the arithmetic contradicts it: those
+ *   numbers cannot describe one project, so at least one read is broken.
  * - nothing to report, no issue → do nothing.
  * - anything to report, no issue → create it and mention the members once.
  * - the issue describes the same thing → no comment. A nightly "still broken"
@@ -391,16 +507,17 @@ export type StallIssueResult = {
  *   changed.
  * - stalls or lanes changed → comment, and rewrite the description so the next
  *   run compares against the current state.
- * - only the merged-with-status list moved, or the description predates a
- *   marker → rewrite the description, comment nothing. Hygiene is not news for
- *   the thread, and neither is a marker this run just introduced.
+ * - only the merged-with-status list or the counted merge requests moved, or
+ *   the description predates a marker → rewrite the description, comment
+ *   nothing. Neither is news for the thread, and a marker this run just
+ *   introduced is not either.
  *
- * The merged-with-status list, the lane list and the re-drive ledger stay out of
- * `stallDigest`'s key on purpose: they are separate facts, and their markers are
- * compared separately so a change in one cannot be read as a change in the
- * other. The re-drive ledger moves every night by design (the night it records
- * is tonight), so comparing it in the description's own rewrite is what keeps it
- * out of the thread.
+ * The merged-with-status list, the counted events, the lane list and the
+ * re-drive ledger stay out of `stallDigest`'s key on purpose: they are separate
+ * facts, and their markers are compared separately so a change in one cannot be
+ * read as a change in the other. The re-drive ledger moves every night by design
+ * (the night it records is tonight), so comparing it in the description's own
+ * rewrite is what keeps it out of the thread.
  */
 export async function syncStallIssue(
   api: StallIssueApi,
@@ -440,7 +557,24 @@ export async function syncStallIssue(
     // count until stalls return. A drop is still caught — the number just
     // cannot recover on its own, and the cost of that is a tracker open too
     // long, never one closed too early.
-    const floor = last.scanned - opts.mergedSince - opts.closedSince;
+    const merged = opts.merged.events.length;
+    const closed = opts.closed.events.length;
+    // Before the floor, because the floor it would compute here is negative and
+    // no scan can fail a negative number: more merge and close events than the
+    // last scan had open merge requests at all is arithmetic one project cannot
+    // produce, so it is a failed read whatever the scan says. It fires on a
+    // genuine burst too — the counts are project-wide and the recorded scan
+    // counts only approval-labelled open merge requests — and the cost of that
+    // is a tracker open one night too long, which is the safe direction.
+    if (merged + closed > last.scanned) {
+      return {
+        action: "kept-open",
+        issueIid: existing.iid,
+        reason:
+          `kept open: ${merged} merged + ${closed} closed since the last scan exceed its ${last.scanned} scanned merge request(s); the arithmetic contradicts the last scan, so treat it as a failed read`,
+      };
+    }
+    const floor = last.scanned - merged - closed;
     if (opts.scanned >= floor) {
       // A merged MR that kept a status label must not pin a tracker open past
       // the stalls it was opened for: the close path reads the stalls alone.
@@ -460,7 +594,7 @@ export async function syncStallIssue(
       action: "kept-open",
       issueIid: existing.iid,
       reason:
-        `kept open: scanned=${opts.scanned} < last-good ${last.scanned} - merged ${opts.mergedSince} - closed ${opts.closedSince}; treat as read failure, not a fix`,
+        `kept open: scanned=${opts.scanned} < last-good ${last.scanned} - merged ${merged} - closed ${closed}; treat as read failure, not a fix`,
     };
   }
 
@@ -483,7 +617,8 @@ export async function syncStallIssue(
     stallsRecorded &&
     lanesRecorded &&
     description.includes(attemptsMarker(opts.attempts)) &&
-    description.includes(mergedWithStatusMarker(opts.mergedWithStatus))
+    description.includes(mergedWithStatusMarker(opts.mergedWithStatus)) &&
+    description.includes(countedMarker(opts.merged, opts.closed))
   ) {
     return { action: "unchanged", issueIid: existing.iid };
   }
