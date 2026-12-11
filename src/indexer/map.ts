@@ -277,25 +277,6 @@ export function renderModuleMap(
   return `${lines.join("\n").replace(/\n+$/, "")}\n`;
 }
 
-/** `_meta.md`: what produced this map, so a thin page is visible as one. */
-export function renderMeta(input: MapInput, modules: readonly MapModule[]): string {
-  const symbols = input.files.reduce((sum, file) => sum + file.symbols.length, 0);
-  return [
-    "# Map metadata",
-    "",
-    `- commit: \`${input.commit}\``,
-    `- generated: ${input.generated}`,
-    `- extractor: ${input.extractor}`,
-    `- server: ${input.server ?? "(none)"}`,
-    `- files: ${input.files.length}`,
-    `- symbols: ${symbols}`,
-    `- modules: ${modules.length}`,
-    "",
-    "Written by the map job. Do not edit: the next run replaces it.",
-    "",
-  ].join("\n");
-}
-
 /** The whole code-map directory. */
 export function buildMapPages(input: MapInput): MapOutput {
   const modules = selectModules(input.files, {

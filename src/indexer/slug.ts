@@ -57,11 +57,6 @@ export function projectMetaPath(projectPath: string): string {
   return `${projectRoot(projectPath)}/meta.md`;
 }
 
-/** A retired entry's one-line trail, naming the revision that held the old text. */
-export function projectHistoryPath(projectPath: string): string {
-  return `${projectRoot(projectPath)}/history.md`;
-}
-
 /** Human-owned notes beside a machine-owned page. The indexer never writes it. */
 export function projectNotesPath(projectPath: string): string {
   return `${projectRoot(projectPath)}/notes.md`;

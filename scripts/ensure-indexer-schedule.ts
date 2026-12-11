@@ -12,7 +12,6 @@ import { defineDailySchedule, scheduleDryRun } from "./pipeline-schedule.ts";
 
 const indexerSchedule = defineDailySchedule(indexerLane);
 
-export const indexerSchedulePayload = indexerSchedule.payload;
 
 if (import.meta.main) {
   indexerSchedule.ensure(scheduleDryRun()).catch((err) => {

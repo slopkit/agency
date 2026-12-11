@@ -75,19 +75,16 @@ export async function dispatchStewardDaily(opts: {
       pipelineId: opts.pipelineId,
       scheduledAt: opts.scheduledAt,
     }),
-    context: {
-      conversationId: stewardConversationId(opts.date),
-      projectId: opts.projectId,
-      projectPath: opts.projectPath,
-      role: "steward",
-      date: opts.date,
-      mode: "daily",
-    },
+    role: "steward",
+    mode: "daily",
+    conversationId: stewardConversationId(opts.date),
+    projectId: opts.projectId,
+    projectPath: opts.projectPath,
     repoUrl: opts.agencyRepoUrl,
     defaultBranch: opts.defaultBranch,
-    ...(opts.env ? { env: opts.env } : {}),
-    ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
-    ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
+    env: opts.env,
+    pipeline: opts.pipeline,
+    retrySleep: opts.retrySleep,
   });
 }
 
