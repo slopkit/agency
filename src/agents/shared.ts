@@ -453,8 +453,9 @@ export function mountAgentBase(
       url: memoryLayer.url,
       tools: memoryLayer.tools,
       fetch: memoryFetch(memoryCaller),
-      // mem commits and pushes every call under its store lock; a push may
-      // retry three times with a 30 s git deadline each, so allow for that.
+      // mem pulls before every call and commits and pushes after it, under
+      // its store lock; each git step has a 30 s deadline and a push may retry
+      // three times, so allow for that.
       timeoutMs: 120_000,
       optional: true,
     });

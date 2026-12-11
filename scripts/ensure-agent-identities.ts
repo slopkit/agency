@@ -55,8 +55,10 @@ const rotate = process.argv.includes("--rotate");
  * GitLab access level per role: group membership plus any direct project
  * memberships. Steward is a group Reporter (read-only everywhere) with direct
  * Maintainer on `slopkit/agency`, `slopkit/kit-memory` and
- * `slopkit/kit-memory-flat-wiki` and `slopkit/kit-memory-tiered` (it pushes its daily page there; on the memory
- * layer its `mem` service pushes as the steward). The operator is the opposite end: a group Owner, because it
+ * `slopkit/kit-memory-flat-wiki` (it pushes its daily page there; on the memory
+ * layer its `mem` service pushes as the steward), and on
+ * `slopkit/kit-memory-tiered` for parity with the other bots, though the
+ * steward itself stays on the flat wiki. The operator is the opposite end: a group Owner, because it
  * must edit protected branches and change group membership. That is wider than
  * the MR agents' project Maintainer and deliberately runs against the
  * direction of epic `relay-and-token-hardening`; the narrowing, if it ever
