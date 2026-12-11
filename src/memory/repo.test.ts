@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   commitAndPush,
   ensureMemoryRepo,
@@ -18,6 +18,30 @@ const cfg: MemoryGitlabConfig = {
   groupPath: "dev-agency",
   projectPath: "kit-memory",
 };
+
+// The pipeline runs with the deployment's memory variables (the `slopkit`
+// group sets KIT_MEMORY_LAYER_GROUPS), which would put these builtin-backend
+// tests on the layer. Each test starts without them and sets what it needs.
+const DEPLOYMENT_MEMORY_ENV = [
+  "KIT_MEMORY_BACKEND",
+  "KIT_MEMORY_LAYER_GROUPS",
+  "KIT_MEMORY_SYSTEM",
+  "KIT_MEMORY_TIERED_PROJECTS",
+] as const;
+const savedMemoryEnv = new Map<string, string | undefined>();
+beforeEach(() => {
+  for (const name of DEPLOYMENT_MEMORY_ENV) {
+    savedMemoryEnv.set(name, process.env[name]);
+    delete process.env[name];
+  }
+});
+afterEach(() => {
+  for (const [name, value] of savedMemoryEnv) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  savedMemoryEnv.clear();
+});
 
 describe("stubFilesForRole", () => {
   it("seeds shared index and role index/timeline", () => {
