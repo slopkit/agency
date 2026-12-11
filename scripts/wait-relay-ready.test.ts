@@ -632,6 +632,7 @@ describe("wait-relay-ready: the review deploy runs it", () => {
     // `script:` is replaced, not merged: a job that lost the reference would
     // either ship nothing or drift from the component on its next bump.
     expect(items).toEqual([
+      'export RELAY_PUBLIC_ORIGIN="https://$(bash scripts/relay-preview-name.sh).slopkit.dev"',
       "!reference [.push:deploy, script]",
       "bash scripts/wait-relay-ready.sh",
     ]);
@@ -654,7 +655,10 @@ describe("wait-relay-ready: the review deploy runs it", () => {
     // The gate asks the host the deploy gave the app, and the commit defaults
     // to CI_COMMIT_SHA — the variable deploy.nix stamps into the preview, so
     // equality is exact by construction rather than by another declaration.
-    expect(job).toContain('RELAY_PUBLIC_ORIGIN: "https://kit-relay-rev-');
+    // Push cuts a long app name to 63 characters, so the origin is computed
+    // from the same rule, and before the deploy reads it.
+    expect(job).toContain("scripts/relay-preview-name.sh");
+    expect(job).not.toMatch(/^\s+RELAY_PUBLIC_ORIGIN:/m);
     expect(job).not.toMatch(/RELAY_STRICT_SHA|RELAY_BASE|RELAY_EXPECT_SHA/);
   });
 
