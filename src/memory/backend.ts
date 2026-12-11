@@ -10,7 +10,8 @@
  * (a comma list of groups, `*` for every group; a group-level CI variable on
  * `slopkit`, so enrolled projects' daily lanes and agency's deploy see it), and carried in the session's
  * create env as `KIT_MEMORY_BACKEND=layer`, so a running session never changes
- * memory.
+ * memory. On the layer, the session's project picks the memory system
+ * (`MemorySystem`, below).
  */
 export type MemoryBackend = "builtin" | "layer";
 
@@ -53,11 +54,97 @@ export function memoryBackendFromEnv(
   return groupOnLayer(group, env.KIT_MEMORY_LAYER_GROUPS) ? "layer" : "builtin";
 }
 
-/** What a created session carries for its backend: the layer is named, builtin is the default. */
+/**
+ * Which memory system the layer's mem service runs: `flat-wiki` (the group
+ * wiki, `<group>/kit-memory-flat-wiki`) or `tiered` (mem's tiered notes,
+ * `<group>/kit-memory-tiered`). Only meaningful on the layer backend.
+ *
+ * Decided at session create, per project, from `KIT_MEMORY_TIERED_PROJECTS`
+ * (a comma list of `group/project` paths), and carried in the create env as
+ * `KIT_MEMORY_SYSTEM=tiered` next to `KIT_MEMORY_BACKEND=layer`. Absent is
+ * flat-wiki. The run timeline, the steward's page and agency's own wiki writes
+ * stay on the flat wiki either way (`memoryProjectFromEnv`).
+ *
+ * The list is read where the session is created: the relay (forwarded by
+ * `deploy.nix`) and each daily lane, from its project's CI variables. Removing
+ * a project from it changes only sessions created afterwards; a session
+ * created tiered stays tiered until it is wiped.
+ */
+export type MemorySystem = "flat-wiki" | "tiered";
+
+/**
+ * Roles that stay on the flat wiki on a tiered project, because their output
+ * is a flat-wiki page something else reads, or because they run no mem service:
+ *
+ * - `steward`: writes `roles/steward/daily/<date>.md`, which
+ *   `scripts/assert-steward-page.ts` polls for.
+ * - `indexer`: its output is `shared/projects/<slug>/` (index, history, the
+ *   row in `shared/projects/index.md`), next to the code map and `meta.md` the
+ *   `kit:indexer-map` job writes there (`src/cli/indexer-map.ts`), and every
+ *   role's brief points at that page (`src/indexer/prompt.ts`).
+ * - `operator`: OpenCode, no mem service (`flake.nix` check
+ *   `agency-memory-layer`); its `memory_*` adapters write the flat wiki.
+ */
+export const FLAT_WIKI_ROLES: ReadonlySet<string> = new Set([
+  "steward",
+  "indexer",
+  "operator",
+]);
+
+/** True when `projectPath` is in the comma list `projects` (exact `group/project`). */
+export function projectOnTiered(
+  projectPath: string | undefined,
+  projects: string | undefined,
+): boolean {
+  const path = (projectPath ?? "").trim();
+  if (!path) return false;
+  return (projects ?? "")
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .includes(path);
+}
+
+/**
+ * A session's memory system: its own `KIT_MEMORY_SYSTEM` when it carries a
+ * valid one, else `tiered` when the backend is the layer and `CI_PROJECT_PATH`
+ * is in `KIT_MEMORY_TIERED_PROJECTS`, else `flat-wiki`.
+ */
+export function memorySystemFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): MemorySystem {
+  const explicit = env.KIT_MEMORY_SYSTEM?.trim();
+  if (explicit === "flat-wiki" || explicit === "tiered") return explicit;
+  return memoryBackendFromEnv(env) === "layer" &&
+      projectOnTiered(env.CI_PROJECT_PATH, env.KIT_MEMORY_TIERED_PROJECTS)
+    ? "tiered"
+    : "flat-wiki";
+}
+
+/**
+ * What a created session carries for its memory: the layer is named, builtin
+ * is the default; `KIT_MEMORY_SYSTEM=tiered` rides with the layer when the
+ * session's project (`projectPath`, else the creator's `CI_PROJECT_PATH`, as a
+ * daily lane has) is listed and the role is not in `FLAT_WIKI_ROLES`. Only the
+ * project, the role and the list decide: a `KIT_MEMORY_SYSTEM` in the
+ * creator's own env is its own session's system, not the created one's.
+ */
 export function memoryBackendCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
+  opts: { projectPath?: string; role?: string } = {},
 ): Record<string, string> {
-  return memoryBackendFromEnv(env) === "layer" ? { KIT_MEMORY_BACKEND: "layer" } : {};
+  if (memoryBackendFromEnv(env) !== "layer") return {};
+  const out: Record<string, string> = { KIT_MEMORY_BACKEND: "layer" };
+  if (opts.role && FLAT_WIKI_ROLES.has(opts.role)) return out;
+  const projectPath = opts.projectPath?.trim() || env.CI_PROJECT_PATH;
+  const system = memorySystemFromEnv({
+    ...env,
+    KIT_MEMORY_SYSTEM: undefined,
+    KIT_MEMORY_BACKEND: "layer",
+    CI_PROJECT_PATH: projectPath,
+  });
+  if (system === "tiered") out.KIT_MEMORY_SYSTEM = "tiered";
+  return out;
 }
 
 /** The wiki project's path under the group: `KIT_MEMORY_PROJECT`, else the backend's. */
@@ -73,14 +160,28 @@ export function memoryProjectFromEnv(
 
 /** Flue's MCP server name for the mem service: its tools are `mcp__memory__*`. */
 export const MEMORY_SERVER = "memory";
+/** mem's flat-wiki tools. */
 export const DEFAULT_MEMORY_TOOLS = ["read", "write", "search", "list"];
+/** mem's tiered tools. */
+export const TIERED_MEMORY_TOOLS = [
+  "write",
+  "supersede",
+  "forget",
+  "recall",
+  "grep",
+  "history",
+];
 
-export type MemoryLayer = { url: string; tools: string[] };
+export type MemoryLayer = { url: string; tools: string[]; system: MemorySystem };
 
 /**
  * The mem service to mount, from the `memory-flat-wiki` layer's Flue env
- * (`MEM_MCP_URL`, `MEM_MCP_TOOLS`), or null when the session is on the
- * builtin backend or runs without the layer (the operator).
+ * (`MEM_MCP_URL`), or null when the session is on the builtin backend or runs
+ * without the layer (the operator). The tools are the system's: the service
+ * serves `tiered` only when the session was created with
+ * `KIT_MEMORY_SYSTEM=tiered` (`layers/memory-flat-wiki/service.sh`), so the
+ * session reads that value alone, never the project list, and the two cannot
+ * disagree.
  */
 export function memoryLayerFromEnv(
   env: NodeJS.ProcessEnv = process.env,
@@ -88,11 +189,10 @@ export function memoryLayerFromEnv(
   if (memoryBackendFromEnv(env) !== "layer") return null;
   const url = env.MEM_MCP_URL?.trim();
   if (!url) return null;
-  const tools = (env.MEM_MCP_TOOLS ?? "")
-    .split(",")
-    .map((t) => t.trim())
-    .filter(Boolean);
-  return { url, tools: tools.length ? tools : [...DEFAULT_MEMORY_TOOLS] };
+  const system: MemorySystem =
+    env.KIT_MEMORY_SYSTEM?.trim() === "tiered" ? "tiered" : "flat-wiki";
+  const tools = system === "tiered" ? TIERED_MEMORY_TOOLS : DEFAULT_MEMORY_TOOLS;
+  return { url, tools: [...tools], system };
 }
 
 /** The name Flue gives a mem tool (`mcp__<server>__<tool>`). */

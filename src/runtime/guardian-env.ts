@@ -13,6 +13,7 @@ export function guardianCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {
   return roleCreateEnv({
+    role: "guardian",
     token: env.KIT_TOKEN_GUARDIAN,
     env,
     emptyAnswer: "group-and-host",

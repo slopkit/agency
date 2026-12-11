@@ -107,7 +107,7 @@ export async function dispatchJanitorSweep(opts: {
     defaultBranch: opts.defaultBranch,
     projectId: opts.projectId,
     projectPath: opts.projectPath,
-    env: janitorCreateEnv(env),
+    env: janitorCreateEnv(env, { projectPath: opts.projectPath }),
     // The day-scoped session may already hold this morning's clone. A sweep
     // runs after a merge, so it must see the merged tree rather than survey
     // the commit the session started on.

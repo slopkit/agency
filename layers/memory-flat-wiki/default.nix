@@ -1,8 +1,11 @@
-# memory-flat-wiki: the group memory wiki as a session service next to Flue.
+# memory-flat-wiki: the group memory as a session service next to Flue.
 # `mem mcp --system flat-wiki` (slopkit/mem) serves read/write/search/list and
-# the startup digest over MCP; agency mounts it in `src/agents/shared.ts` when
-# the session's backend is `layer`. Factory form, like layers/protector: the
-# caller injects the slopkit/mem flake.
+# the startup digest over MCP; a session created with KIT_MEMORY_SYSTEM=tiered
+# gets `--system tiered` instead (write/supersede/forget/recall/grep/history).
+# Agency mounts it in `src/agents/shared.ts` when the session's backend is
+# `layer`, with the system's tool list (`memoryLayerFromEnv`), so Flue's env
+# names only the URL. Factory form, like layers/protector: the caller injects
+# the slopkit/mem flake.
 { mem }:
 { layers, pkgs, ... }:
 let
@@ -29,7 +32,6 @@ in
 
   services.flue.env = {
     MEM_MCP_URL = "http://127.0.0.1:7341/mcp";
-    MEM_MCP_TOOLS = "read,write,search,list";
   };
 
   # The wiki remote. This layer relies on the agency layer for `GITLAB_TOKEN`

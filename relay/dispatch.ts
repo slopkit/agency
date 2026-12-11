@@ -775,6 +775,8 @@ async function triggerWork(
   // `omit-env` is this path's empty answer — a role with no PAT gets no env at
   // all, not a group-only payload.
   const env = roleCreateEnv({
+    role: work.role,
+    ...(work.projectPath ? { projectPath: work.projectPath } : {}),
     token: relayRoleToken(work.role),
     emptyAnswer: "omit-env",
   });

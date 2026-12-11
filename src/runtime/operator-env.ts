@@ -17,7 +17,8 @@ import { quickpageCreateEnv } from "./quickpage-env.ts";
  *     without it.
  *   - `KIT_MEMORY_BACKEND` — `layer` for a group in `KIT_MEMORY_LAYER_GROUPS`.
  *     The operator runs no mem service; its built-in `memory_*` adapters then
- *     write `kit-memory-flat-wiki` (`memoryProjectFromEnv`).
+ *     write `kit-memory-flat-wiki` (`memoryProjectFromEnv`). Never
+ *     `KIT_MEMORY_SYSTEM=tiered`, whatever the project (`FLAT_WIKI_ROLES`).
  *   - `FLUE_DATABASE_URL` — the transcripts DSN, so transcripts work without a
  *     kubectl tunnel. It must not be declared in the operator-kit layer
  *     (`flake.nix` asserts the operator-kit secretspec has no
@@ -179,7 +180,8 @@ export function operatorCreateEnv(
   const substantive = Object.keys(out).filter((k) => k !== "KIT_SESSION_NAME");
   if (substantive.length === 0) return undefined;
   // After the "anything to forward" check: the backend alone makes no session.
-  Object.assign(out, memoryBackendCreateEnv(env));
+  // The operator is a flat-wiki role: it runs no mem service.
+  Object.assign(out, memoryBackendCreateEnv(env, { role: "operator" }));
   out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
   return out;
 }

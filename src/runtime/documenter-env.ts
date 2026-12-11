@@ -11,6 +11,7 @@ export function documenterCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {
   return roleCreateEnv({
+    role: "documenter",
     token: env.KIT_TOKEN_DOCUMENTER,
     env,
     emptyAnswer: "group-and-host",

@@ -6,7 +6,7 @@
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
     protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
     # slopkit/mem release; bump with the tag.
-    mem.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=refs/tags/mem-v0.3.0";
+    mem.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=refs/tags/mem-v0.4.1";
     mem.inputs.nixpkgs.follows = "nixpkgs";
     nixpkgs.follows = "kit/nixpkgs";
   };
@@ -469,7 +469,8 @@
                 jq -e '.services.mem.ready.tcp == "127.0.0.1:7341"' "$role/services.json" >/dev/null
                 jq -e '.services.mem.env.MEM_LISTEN == "127.0.0.1:7341"' "$role/services.json" >/dev/null
                 jq -e '.services.flue.env.MEM_MCP_URL == "http://127.0.0.1:7341/mcp"' "$role/services.json" >/dev/null
-                jq -e '.services.flue.env.MEM_MCP_TOOLS == "read,write,search,list"' "$role/services.json" >/dev/null
+                # The tool list follows the session's memory system (memoryLayerFromEnv).
+                jq -e '.services.flue.env | has("MEM_MCP_TOOLS") | not' "$role/services.json" >/dev/null
                 test -x "$(jq -r .path "$role/runtime.json")/mem-flat-wiki-service"
                 test -x "$(jq -r .path "$role/runtime.json")/mem"
               done

@@ -137,6 +137,48 @@ describe("memory-flat-wiki service", () => {
     ]);
   });
 
+  it("serves the group's tiered repo when the session was created tiered", () => {
+    expect(
+      runService({
+        KIT_MEMORY_BACKEND: "layer",
+        KIT_MEMORY_SYSTEM: "tiered",
+        MEM_LISTEN: "127.0.0.1:41234",
+        GITLAB_HOST: "gitlab.example",
+        KIT_MEMORY_GROUP: "team",
+        GITLAB_TOKEN: "role-pat",
+      }),
+    ).toEqual([
+      "argv: mcp --system tiered --http 127.0.0.1:41234 --harness flue",
+      "MEM_ROOT=/home/agent/.mem/tiered",
+      "MEM_REMOTE=https://gitlab.example/team/kit-memory-tiered.git",
+      "MEM_GIT_TOKEN=role-pat",
+    ]);
+  });
+
+  it("names the tiered repo by KIT_MEMORY_TIERED_PROJECT, never KIT_MEMORY_PROJECT", () => {
+    const tiered = { KIT_MEMORY_BACKEND: "layer", KIT_MEMORY_SYSTEM: "tiered" };
+    expect(runService({ ...tiered, KIT_MEMORY_PROJECT: "wiki" })[2]).toBe(
+      "MEM_REMOTE=https://gitlab.techtailors.net/slopkit/kit-memory-tiered.git",
+    );
+    expect(runService({ ...tiered, KIT_MEMORY_TIERED_PROJECT: "notes" })[2]).toBe(
+      "MEM_REMOTE=https://gitlab.techtailors.net/slopkit/notes.git",
+    );
+  });
+
+  it("serves the flat wiki for any other KIT_MEMORY_SYSTEM", () => {
+    for (const system of ["flat-wiki", "Tiered", ""]) {
+      expect(
+        runService({ KIT_MEMORY_BACKEND: "layer", KIT_MEMORY_SYSTEM: system })[0],
+      ).toBe("argv: mcp --system flat-wiki --http 127.0.0.1:7341 --harness flue");
+    }
+  });
+
+  it("serves no memory when tiered rides without the layer", () => {
+    expect(runService({ KIT_MEMORY_SYSTEM: "tiered" })[0]).toBe(
+      "argv: mcp --system none --http 127.0.0.1:7341 --harness flue",
+    );
+  });
+
   it("never puts the token in argv", () => {
     const { stdout } = runServiceRaw({
       KIT_MEMORY_BACKEND: "layer",

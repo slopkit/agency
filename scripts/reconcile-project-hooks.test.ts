@@ -20,6 +20,7 @@ describe("selectEnrollableProjects", () => {
       project(3, "slopkit/dev-agency/test-abc123"),
       project(4, "slopkit/kit-memory"),
       project(6, "slopkit/kit-memory-flat-wiki"),
+      project(7, "slopkit/kit-memory-tiered"),
       project(5, "slopkit/old", true),
     ]);
     expect(selected.map((p) => p.path_with_namespace)).toEqual([

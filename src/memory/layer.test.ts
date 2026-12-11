@@ -9,7 +9,11 @@ import {
 } from "./layer.ts";
 
 const caller = { session: "s-abc", role: "developer" };
-const layer = { url: "http://127.0.0.1:41234/mcp", tools: ["read"] };
+const layer = {
+  url: "http://127.0.0.1:41234/mcp",
+  tools: ["read"],
+  system: "flat-wiki" as const,
+};
 
 beforeEach(() => setMemoryTurn(0));
 

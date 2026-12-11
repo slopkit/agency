@@ -252,6 +252,17 @@ describe("operatorCreateEnv", () => {
       operatorCreateEnv({ KIT_MEMORY_LAYER_GROUPS: "*" } as NodeJS.ProcessEnv),
     ).toBeUndefined();
   });
+
+  it("never puts the operator on the tiered memory: it runs no mem service", () => {
+    expect(
+      operatorCreateEnv({
+        KIT_TOKEN_OPERATOR: "pat",
+        KIT_MEMORY_LAYER_GROUPS: "slopkit",
+        KIT_MEMORY_TIERED_PROJECTS: "slopkit/agency",
+        CI_PROJECT_PATH: "slopkit/agency",
+      } as NodeJS.ProcessEnv),
+    ).not.toHaveProperty("KIT_MEMORY_SYSTEM");
+  });
 });
 
 describe("operatorEnvAudit", () => {

@@ -13,6 +13,7 @@ export function indexerCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {
   return roleCreateEnv({
+    role: "indexer",
     token: env.KIT_TOKEN_INDEXER,
     env,
     emptyAnswer: "group-and-host",

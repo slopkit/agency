@@ -129,6 +129,14 @@
         layerGroups = variables.KIT_MEMORY_LAYER_GROUPS or "";
       in
       if layerGroups == "" then { } else { KIT_MEMORY_LAYER_GROUPS = layerGroups; }
+    ) // (
+      # Projects (`group/project`, comma list) whose new sessions on the layer
+      # run mem's tiered system (`memoryBackendCreateEnv`). Unset, every layer
+      # session stays on the flat wiki. Left out when empty, like the groups.
+      let
+        tieredProjects = variables.KIT_MEMORY_TIERED_PROJECTS or "";
+      in
+      if tieredProjects == "" then { } else { KIT_MEMORY_TIERED_PROJECTS = tieredProjects; }
     );
 
     resources = {

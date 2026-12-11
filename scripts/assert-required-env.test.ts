@@ -355,6 +355,8 @@ describe(".gitlab-ci.yml guards", () => {
       "GAWK_PUSH_TOKEN",
       // The memory backend flag; unset is a valid answer (built-in memory).
       "KIT_MEMORY_LAYER_GROUPS",
+      // The tiered memory project list; unset keeps every session on the flat wiki.
+      "KIT_MEMORY_TIERED_PROJECTS",
       // Exported by Push while it evaluates deploy.nix, not a CI secret: no
       // pipeline can prove it present, and deploy.nix falls back when it is
       // absent.

@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_MEMORY_TOOLS, memoryToolName } from "../memory/backend.ts";
+import {
+  DEFAULT_MEMORY_TOOLS,
+  memoryToolName,
+  TIERED_MEMORY_TOOLS,
+} from "../memory/backend.ts";
 import { memoryTurn, setMemoryTurn, type MemoryCaller } from "../memory/layer.ts";
 import { agentInstructions, mountAgentBase, resetWakeMarkers, sharedInstructionsForRole } from "./shared.ts";
 
@@ -76,6 +80,8 @@ const quiet = {
 
 const LAYER_ENV = {
   KIT_MEMORY_BACKEND: "layer",
+  KIT_MEMORY_SYSTEM: undefined,
+  KIT_MEMORY_TIERED_PROJECTS: undefined,
   KIT_MEMORY_LAYER_GROUPS: undefined,
   MEM_MCP_URL: "http://127.0.0.1:41234/mcp",
   MEM_MCP_TOOLS: undefined,
@@ -301,6 +307,50 @@ describe("memory on the layer backend", () => {
   });
 });
 
+describe("memory on the tiered system", () => {
+  const TIERED_ENV = { ...LAYER_ENV, KIT_MEMORY_SYSTEM: "tiered" };
+  const NOTES = "You remember that:\n\n- deploys go through Push";
+
+  it("mounts the tiered tools and renders the tiered rule", async () => {
+    await withEnv(TIERED_ENV, async () => {
+      const { base, appended } = await wake(async () => NOTES);
+      expect(flue.mcp[0]).toMatchObject({ name: "memory", tools: TIERED_MEMORY_TOOLS });
+      expect(base.memoryBackend).toBe("layer");
+      expect(base.memorySystem).toBe("tiered");
+      expect(appended).toEqual([
+        { kind: "signal", type: "agency_memory", tagName: "memory", body: NOTES },
+      ]);
+      const next = mountAgentBase("developer", { ...quiet, fetchStartup: async () => NOTES });
+      const text = agentInstructions("blurb", { ...next, projectPath: "slopkit/agency" });
+      expect(text).toContain(NOTES);
+      for (const tool of TIERED_MEMORY_TOOLS) {
+        expect(text).toContain(`\`${memoryToolName(tool)}\``);
+      }
+      expect(text).not.toContain("`mcp__memory__read`");
+      // The knowledge base is a flat-wiki page the tiered tools cannot read.
+      expect(text).not.toContain("## Project knowledge");
+    });
+  });
+
+  it("sends nothing while tier 0 is empty", async () => {
+    await withEnv(TIERED_ENV, async () => {
+      const { base, appended } = await wake(async () => "");
+      expect(appended).toEqual([]);
+      expect(agentInstructions("blurb", base)).not.toContain("You remember that:\n");
+    });
+  });
+
+  it("keeps the project knowledge block on the flat wiki", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const { base } = await wake(async () => "");
+      expect(base.memorySystem).toBe("flat-wiki");
+      expect(
+        agentInstructions("blurb", { ...base, projectPath: "slopkit/agency" }),
+      ).toContain("## Project knowledge");
+    });
+  });
+});
+
 describe("memory on the builtin backend", () => {
   for (const backend of [undefined, "builtin"]) {
     it(`mounts nothing new and keeps the built-in digest and rules (${backend ?? "unset"})`, async () => {
@@ -337,6 +387,32 @@ describe("sharedInstructionsForRole on the layer", () => {
     }
     expect(text).toContain("`memory_project_list`");
     expect(text).toContain("`shared/projects/index.md`");
+  });
+
+  it("maps the skills' names onto the tiered tools and says what a note is", () => {
+    const text = sharedInstructionsForRole("developer", "layer", "tiered");
+    for (const tool of TIERED_MEMORY_TOOLS) {
+      expect(text).toContain(`\`${memoryToolName(tool)}\``);
+    }
+    for (const old of ["memory_read", "memory_search", "memory_list", "memory_write"]) {
+      expect(text).toContain(`\`${old}\``);
+    }
+    expect(text).toContain("300 tokens");
+    expect(text).toContain("`[[id]]`");
+    expect(text).toContain("`hint`");
+    // mem's own guidance: find the note first and update it by id.
+    expect(text).toContain("Before you answer from memory or write");
+    expect(text).toContain("passing its `id` instead of writing a duplicate");
+    expect(text).toContain(`\`${memoryToolName("history")}\` (\`pattern\`)`);
+    expect(text).toContain("Timeline entries are written automatically");
+    expect(text).not.toContain("`mcp__memory__read`");
+    expect(sharedInstructionsForRole("developer", "layer")).toBe(
+      sharedInstructionsForRole("developer", "layer", "flat-wiki"),
+    );
+    // The system only matters on the layer.
+    expect(sharedInstructionsForRole("developer", "builtin", "tiered")).toBe(
+      sharedInstructionsForRole("developer"),
+    );
   });
 
   it("keeps the role carve-outs", () => {
