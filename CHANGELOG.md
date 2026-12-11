@@ -224,6 +224,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The relay dashboard's live refresh escapes every value it renders. The poller
+  built session and event rows by string concatenation into `innerHTML` and
+  escaped only the log lines, so a session name, role, event detail or action
+  that an outsider could influence (MR titles, branch names) reached the DOM as
+  markup. It now uses the same escape rules as the server-rendered page.
 - The nightly `stalled-merges` count counts merges and closures by when they
   happened, not by when a record was last touched. It asked for
   `state=merged&updated_after=<marker>` and read the row count as a merge count,
