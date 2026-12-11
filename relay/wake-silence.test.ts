@@ -38,6 +38,10 @@ function silenceOptions(
     sessionName: "agency-42-3-developer",
     readSession: async () => null,
     createReadyTimeoutMs: 90_000,
+    // A case that names no marker must still not reach GitLab: the real
+    // castWakeMarker awards over the network whenever a KIT_TOKEN_* is set, as
+    // it is in CI, and that round trip timed out a case under the 5s default.
+    castMarker: markerRecorder(),
     ...overrides,
   };
 }
