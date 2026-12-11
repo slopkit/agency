@@ -36,16 +36,15 @@ the run, so `memory_project_list` returns real pages and a cross-project role st
 scanning the wiki by hand. Every kept fact's `verify:` line is parsed and run by the
 indexer against the one closed catalog; a failing check comes back to the session,
 which retires or repairs the entry before the page commits. The brief, the skill, and
-the code describe the grammar once. If the owner would rather drop a guarantee than
-keep it, the module and its prose are deleted together, not left half-true.
+the code describe the grammar once. There is no half answer left: each guarantee is
+either kept in code or its prose is deleted with it.
 
 ## Delivery shape
 
 - Size: medium
 - Shape: epic+tasks
 - Rationale: two independent guarantees, each an end-to-end behaviour with its own
-  proof; either collapses to one task if the owner takes the deletion path (see Further
-  Notes).
+  proof; one task per guarantee.
 
 ## User Stories
 
@@ -63,12 +62,13 @@ keep it, the module and its prose are deleted together, not left half-true.
 
 ## Implementation Decisions
 
-Proposed here; the owner confirms or corrects in review (Further Notes).
+Settled in review on !283: the map job writes the registry row, and the indexer job
+runs the checks.
 
 - **The map job writes the registry row.** It already holds the project path, the
   commit, and the date, so no model step and no new tool is needed. The row's summary
-  may be one run behind the page it points at; the page header says the row is a
-  discovery aid and the page is the source.
+  may be one run behind the page it points at; the registry page header says the row is
+  a discovery aid and the page is the source.
 - **One writer for the table.** Only the map step writes it; the model never edits it,
   and the brief stops asking the session to. `memory_project_list` keeps reading the
   table rather than walking directories, because a slug cannot be reversed into a GitLab
@@ -76,6 +76,10 @@ Proposed here; the owner confirms or corrects in review (Further Notes).
 - **The indexer runs the checks it writes.** Before a run commits its pages, every
   `verify:` line is parsed by the one catalog and run by the one runner. A failing check
   refuses the commit and returns the line and its observed detail to the session.
+- **Enforcement arrives through a dry run.** The first step on a real project prints
+  each check's outcome without refusing the commit; once one project's pages pass, the
+  same step refuses a failing check. The dry run is part of the check task, not a
+  separate work item.
 - **A failed check is a retire signal, not a lost run.** The session retires the entry
   to `history.md` or repairs it and writes again; the job never silently drops a page
   the model cannot inspect.
@@ -120,28 +124,18 @@ catalog's table tests that already exist.
 
 ## Further Notes
 
-### The two decisions the owner must settle
+### The two decisions (settled)
 
-1. **Who writes the registry row?**
-   - *Recommended: the map job*, because it holds the project path and needs no model
-     cooperation. Cost: a summary one run stale.
-   - *Rejected: a memory tool the session calls.* It keeps the summary current but makes
-     the row depend on the model remembering one more call, which is the failure this
-     spec exists to remove.
-   - *Rejected: delete the writer and walk the directory in the reader.* Cheapest, but a
-     slug cannot be reversed into a GitLab path, so a cross-project role asking by path
-     loses the mapping, and the one-line summary disappears from discovery.
-
-2. **Who runs a page's check?**
-   - *Recommended: the indexer job*, because the brief already requires the check, the
-     catalog is built and tested, and a check printed but never run is worse than none.
-     Migrate through a dry run that prints outcomes, then enforce.
-   - *Rejected: delete the catalog and say the model runs its own command.* This retracts
-     the injection protection the module documents and leaves page text driving a
-     free-form shell, which is the unsafe version of the same behaviour.
-
-If the owner takes both deletion paths, the delivery shape becomes one task; retype this
-MR rather than splitting.
+1. **The map job writes the registry row.** Chosen over a memory tool the session calls
+   (which would make the row depend on the model remembering an extra call) and over
+   deleting the writer for a directory walk (a slug cannot be reversed into a GitLab
+   path, so a cross-project role asking by path would lose the mapping). A summary one
+   run stale is accepted because the page header says the row is a discovery aid.
+2. **The indexer job runs each `verify:` line** against the closed catalog, handing a
+   failing check back to the session to retire or repair the entry before the page
+   commits, with a dry run before enforcement. Chosen over deleting the catalog and
+   letting the model run its own command, which would retract the injection protection
+   and leave page text driving a free-form shell.
 
 ### Constraints
 
