@@ -400,6 +400,10 @@ describe("sharedInstructionsForRole on the layer", () => {
     expect(text).toContain("300 tokens");
     expect(text).toContain("`[[id]]`");
     expect(text).toContain("`hint`");
+    // mem's own guidance: find the note first and update it by id.
+    expect(text).toContain("Before you answer from memory or write");
+    expect(text).toContain("passing its `id` instead of writing a duplicate");
+    expect(text).toContain(`\`${memoryToolName("history")}\` (\`pattern\`)`);
     expect(text).toContain("Timeline entries are written automatically");
     expect(text).not.toContain("`mcp__memory__read`");
     expect(sharedInstructionsForRole("developer", "layer")).toBe(

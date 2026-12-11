@@ -104,6 +104,18 @@ describe("memoryBackendCreateEnv", () => {
     }
   });
 
+  it("ignores the creator's own KIT_MEMORY_SYSTEM: only the project, role and list decide", () => {
+    for (const system of ["tiered", "flat-wiki"]) {
+      const creator = env({ ...canary, KIT_MEMORY_SYSTEM: system });
+      expect(
+        memoryBackendCreateEnv(creator, { projectPath: "slopkit/other", role: "developer" }),
+      ).toEqual({ KIT_MEMORY_BACKEND: "layer" });
+      expect(
+        memoryBackendCreateEnv(creator, { projectPath: "slopkit/agency", role: "developer" }),
+      ).toEqual({ KIT_MEMORY_BACKEND: "layer", KIT_MEMORY_SYSTEM: "tiered" });
+    }
+  });
+
   it("never names the tiered system without the layer", () => {
     expect(
       memoryBackendCreateEnv(env({ KIT_MEMORY_TIERED_PROJECTS: "slopkit/agency" }), {

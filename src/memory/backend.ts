@@ -64,6 +64,11 @@ export function memoryBackendFromEnv(
  * `KIT_MEMORY_SYSTEM=tiered` next to `KIT_MEMORY_BACKEND=layer`. Absent is
  * flat-wiki. The run timeline, the steward's page and agency's own wiki writes
  * stay on the flat wiki either way (`memoryProjectFromEnv`).
+ *
+ * The list is read where the session is created: the relay (forwarded by
+ * `deploy.nix`) and each daily lane, from its project's CI variables. Removing
+ * a project from it changes only sessions created afterwards; a session
+ * created tiered stays tiered until it is wiped.
  */
 export type MemorySystem = "flat-wiki" | "tiered";
 
@@ -120,7 +125,9 @@ export function memorySystemFromEnv(
  * What a created session carries for its memory: the layer is named, builtin
  * is the default; `KIT_MEMORY_SYSTEM=tiered` rides with the layer when the
  * session's project (`projectPath`, else the creator's `CI_PROJECT_PATH`, as a
- * daily lane has) is listed and the role is not in `FLAT_WIKI_ROLES`.
+ * daily lane has) is listed and the role is not in `FLAT_WIKI_ROLES`. Only the
+ * project, the role and the list decide: a `KIT_MEMORY_SYSTEM` in the
+ * creator's own env is its own session's system, not the created one's.
  */
 export function memoryBackendCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
@@ -132,6 +139,7 @@ export function memoryBackendCreateEnv(
   const projectPath = opts.projectPath?.trim() || env.CI_PROJECT_PATH;
   const system = memorySystemFromEnv({
     ...env,
+    KIT_MEMORY_SYSTEM: undefined,
     KIT_MEMORY_BACKEND: "layer",
     CI_PROJECT_PATH: projectPath,
   });
