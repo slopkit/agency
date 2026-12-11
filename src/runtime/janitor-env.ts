@@ -10,8 +10,12 @@ import { roleCreateEnv } from "./role-env.ts";
  */
 export function janitorCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
+  /** The surveyed project, when `env` is not its pipeline's (the relay's sweep). */
+  opts: { projectPath?: string } = {},
 ): Record<string, string> | undefined {
   return roleCreateEnv({
+    role: "janitor",
+    ...(opts.projectPath ? { projectPath: opts.projectPath } : {}),
     token: env.KIT_TOKEN_JANITOR,
     env,
     emptyAnswer: "group-and-host",

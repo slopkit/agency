@@ -26,6 +26,23 @@ describe("janitorCreateEnv", () => {
     ).toBeUndefined();
   });
 
+  it("decides the memory system for the surveyed project the relay names", () => {
+    const relay = {
+      KIT_TOKEN_JANITOR: "pat",
+      KIT_MEMORY_LAYER_GROUPS: "slopkit",
+      KIT_MEMORY_TIERED_PROJECTS: "slopkit/agency",
+    } as NodeJS.ProcessEnv;
+    expect(janitorCreateEnv(relay, { projectPath: "slopkit/agency" })).toMatchObject({
+      KIT_MEMORY_BACKEND: "layer",
+      KIT_MEMORY_SYSTEM: "tiered",
+    });
+    expect(janitorCreateEnv(relay)).not.toHaveProperty("KIT_MEMORY_SYSTEM");
+    // A daily lane runs in the project's own pipeline.
+    expect(
+      janitorCreateEnv({ ...relay, CI_PROJECT_PATH: "slopkit/agency" }),
+    ).toMatchObject({ KIT_MEMORY_SYSTEM: "tiered" });
+  });
+
   it("returns undefined when nothing is available", () => {
     expect(janitorCreateEnv({} as NodeJS.ProcessEnv)).toBeUndefined();
   });

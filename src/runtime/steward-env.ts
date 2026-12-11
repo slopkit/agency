@@ -12,6 +12,7 @@ export function stewardCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {
   return roleCreateEnv({
+    role: "steward",
     token: env.KIT_TOKEN_STEWARD,
     env,
     emptyAnswer: "group-and-host",

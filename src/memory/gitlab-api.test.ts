@@ -19,6 +19,18 @@ describe("memoryProjectFullPath", () => {
 });
 
 describe("memoryConfigFromEnv", () => {
+  it("targets the flat wiki for a tiered session's run timeline", () => {
+    // appendRoleTimeline writes where memoryConfigFromEnv points.
+    const c = memoryConfigFromEnv({
+      GITLAB_TOKEN: "p",
+      CI_PROJECT_PATH: "slopkit/agency",
+      KIT_MEMORY_BACKEND: "layer",
+      KIT_MEMORY_SYSTEM: "tiered",
+      KIT_MEMORY_TIERED_PROJECTS: "slopkit/agency",
+    });
+    expect(c).toMatchObject({ groupPath: "slopkit", projectPath: "kit-memory-flat-wiki" });
+  });
+
   it("returns null without token", () => {
     expect(memoryConfigFromEnv({ CI_PROJECT_NAMESPACE: "dev-agency" })).toBeNull();
   });

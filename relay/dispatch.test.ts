@@ -418,6 +418,37 @@ describe("dispatchAgentWork", () => {
     );
   });
 
+  it("puts a listed webhook project's MR role on the tiered memory", async () => {
+    await withEnv(
+      {
+        KIT_TOKEN_DEVELOPER: "dev-pat",
+        KIT_MEMORY_GROUP: undefined,
+        CI_PROJECT_NAMESPACE: undefined,
+        CI_PROJECT_PATH: undefined,
+        KIT_MEMORY_LAYER_GROUPS: "slopkit",
+        KIT_MEMORY_TIERED_PROJECTS: "slopkit/agency",
+      },
+      async () => {
+        const mock = mockClient();
+        await dispatchAgentWork(
+          { ...work, projectPath: "slopkit/agency" },
+          { client: mock.client },
+        );
+        expect(mock.triggered[0]?.env).toMatchObject({
+          KIT_MEMORY_BACKEND: "layer",
+          KIT_MEMORY_SYSTEM: "tiered",
+        });
+        const other = mockClient();
+        await dispatchAgentWork(
+          { ...work, projectPath: "slopkit/child-app" },
+          { client: other.client },
+        );
+        expect(other.triggered[0]?.env).toMatchObject({ KIT_MEMORY_BACKEND: "layer" });
+        expect(other.triggered[0]?.env).not.toHaveProperty("KIT_MEMORY_SYSTEM");
+      },
+    );
+  });
+
   it("puts projectPath on the trigger payload for memory group", async () => {
     const mock = mockClient();
     await dispatchAgentWork(

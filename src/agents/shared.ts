@@ -23,6 +23,7 @@ import {
   memorySessionKey,
   memoryToolName,
   type MemoryBackend,
+  type MemorySystem,
 } from "../memory/backend.ts";
 import {
   fetchMemoryStartup,
@@ -205,6 +206,14 @@ function withoutTimeline(text: string): string {
 
 const LAYER_MEMORY_RULE = `- Group memory wiki: your memory arrives as a message wrapped in a \`<memory>\` tag whose text starts \`You remember that:\`, and again in your instructions; the message is sent again whenever the indexes change (not the recent timeline, which the instructions keep current), and the newest \`<memory>\` message is current when the two differ. Use \`${memoryToolName("read")}\` / \`${memoryToolName("write")}\` / \`${memoryToolName("search")}\` / \`${memoryToolName("list")}\` to read, write, search and list the wiki (\`scope\`: \`shared\` or \`role\`; \`search\` also takes \`both\`). Where a skill or a note names \`memory_read\`, \`memory_write\`, \`memory_search\` or \`memory_list\`, call the \`${memoryToolName("")}\` tool of the same name. There is no \`memory_project_list\`: read \`shared/projects/index.md\`, the table it returned. Timeline entries are written automatically after each run.`;
 
+const tiered = (tool: string) => `\`${memoryToolName(tool)}\``;
+/**
+ * The rule for mem's tiered system: notes instead of wiki pages. Its `startup`
+ * prompt is non-empty only while tier 0 holds notes, and it has no
+ * `### Recent timeline` section, so hashing the whole digest is right.
+ */
+const TIERED_MEMORY_RULE = `- Group memory: your memory arrives as a message wrapped in a \`<memory>\` tag whose text starts \`You remember that:\`, and again in your instructions, but only while you have notes you always remember; the newest \`<memory>\` message is current when the two differ. When you start a task, call ${tiered("recall")}. Before you answer from memory, ${tiered("grep")} for the note (\`pattern\`; it returns up to ten whole notes). Save with ${tiered("write")}: one fact or topic per note, at most 300 tokens, a one-line \`title\`, links to other notes as \`[[id]]\`, and \`hint\` \`low\` or \`high\` for how much it matters; omit \`id\` to create a note, pass it to change one. When a note is outdated, write its replacement first, then ${tiered("supersede")} (\`old\`, \`new\`); ${tiered("forget")} a note that was wrong; ${tiered("history")} finds outdated notes. Where a skill or a note names \`memory_read\` or \`memory_search\`, call ${tiered("grep")}; for \`memory_list\` call ${tiered("recall")}; for \`memory_write\` call ${tiered("write")}. There are no wiki paths here: where a skill names a page such as \`daily/<date>.md\`, write a note with that path in its title. Timeline entries are written automatically after each run.`;
+
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
 - Shell commands already run in the project checkout (\`CI_PROJECT_DIR\`); do not \`cd\` into it first.
@@ -229,15 +238,20 @@ ${MEMORY_RULE}
 /**
  * Shared rules, swapping the glab-mutation ban for the steward carve-out, the
  * merge rule for the janitor's refactor lane, and the memory rule for the
- * mem service's tools on the layer backend.
+ * mem service's tools on the layer backend (the flat wiki's or the tiered
+ * system's, by `system`).
  */
 export function sharedInstructionsForRole(
   role?: KitRole,
   backend: MemoryBackend = "builtin",
+  system: MemorySystem = "flat-wiki",
 ): string {
   const shared =
     backend === "layer"
-      ? SHARED_INSTRUCTIONS.replace(MEMORY_RULE, LAYER_MEMORY_RULE)
+      ? SHARED_INSTRUCTIONS.replace(
+        MEMORY_RULE,
+        system === "tiered" ? TIERED_MEMORY_RULE : LAYER_MEMORY_RULE,
+      )
       : SHARED_INSTRUCTIONS;
   if (role === "steward") {
     return shared
@@ -426,6 +440,9 @@ export function mountAgentBase(
   // does not answer costs this submission its memory tools, not the run.
   const memoryLayer = memoryLayerFromEnv();
   const memoryBackend: MemoryBackend = memoryLayer ? "layer" : "builtin";
+  // flat-wiki or tiered (`KIT_MEMORY_SYSTEM` at create); the timeline below
+  // writes the flat wiki either way.
+  const memorySystem: MemorySystem = memoryLayer?.system ?? "flat-wiki";
   const memoryCaller: MemoryCaller = {
     session: memorySessionKey({ projectId, mrIid, role }),
     role,
@@ -541,6 +558,7 @@ export function mountAgentBase(
     setNotes,
     role,
     memoryBackend,
+    memorySystem,
     memoryDigest,
     // Rides the render, so two announce calls in one model response still
     // post one note; the persisted flag reaches the renders after this one.
@@ -587,6 +605,8 @@ export function agentInstructions(
     projectPath?: string;
     /** The session's memory (`mountAgentBase`); builtin when absent. */
     memoryBackend?: MemoryBackend;
+    /** The layer's memory system (`mountAgentBase`); flat-wiki when absent. */
+    memorySystem?: MemorySystem;
     /** The mem digest last sent to the model (layer only). */
     memoryDigest?: string;
   },
@@ -606,11 +626,15 @@ export function agentInstructions(
       : role
         ? peekMemoryDigest(role)
         : "";
+  const system = backend === "layer"
+    ? (session?.memorySystem ?? "flat-wiki")
+    : "flat-wiki";
   const digestBlock = digest ? `\n\n${digest}` : "";
-  const knowledgeBlock = projectKnowledgeBlock(
-    session?.projectPath ?? "",
-    role,
-  );
+  // The project's knowledge base is a flat-wiki page, which a tiered session's
+  // tools cannot read, so the brief does not send it there.
+  const knowledgeBlock = system === "tiered"
+    ? ""
+    : projectKnowledgeBlock(session?.projectPath ?? "", role);
   const knowledge = knowledgeBlock ? `\n\n${knowledgeBlock}` : "";
-  return `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend)}${knowledge}${sessionBlock}${digestBlock}`;
+  return `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend, system)}${knowledge}${sessionBlock}${digestBlock}`;
 }

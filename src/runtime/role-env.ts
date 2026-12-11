@@ -22,6 +22,10 @@ import { quickpageCreateEnv } from "./quickpage-env.ts";
  *     on `slopkit`, which the daily lanes in enrolled projects see): the session mounts
  *     the `memory-flat-wiki` layer and writes `kit-memory-flat-wiki`. Absent
  *     otherwise, which is the built-in memory.
+ *   - `KIT_MEMORY_SYSTEM` — `tiered` with the layer when the session's project
+ *     (`projectPath`, else the creator's `CI_PROJECT_PATH`, which a daily lane
+ *     has) is in `KIT_MEMORY_TIERED_PROJECTS` and `role` is not one of the
+ *     flat-wiki roles (`memoryBackendCreateEnv`, `FLAT_WIKI_ROLES`).
  *   - `GITLAB_HOST` — the agency-owned instance, so the session's resolvers do
  *     not fall back to a `CI_API_V4_URL` inherited from the runtime.
  *
@@ -41,6 +45,13 @@ import { quickpageCreateEnv } from "./quickpage-env.ts";
  * default would let a new caller inherit the wrong answer silently.
  */
 export function roleCreateEnv(opts: {
+  /** The session's role; the flat-wiki roles never get the tiered system. */
+  role: string;
+  /**
+   * The session's `group/project`, when the creator's own `CI_PROJECT_PATH` is
+   * not it (the relay, which reads it off the webhook).
+   */
+  projectPath?: string;
   /** The role's own PAT, e.g. `env.KIT_TOKEN_JANITOR`. */
   token?: string;
   /** Role-specific names to forward verbatim, trimmed, when set. */
@@ -62,7 +73,13 @@ export function roleCreateEnv(opts: {
   const memoryGroup = memoryGroupFromEnv(env);
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
   if (Object.keys(out).length === 0) return undefined;
-  Object.assign(out, memoryBackendCreateEnv(env));
+  Object.assign(
+    out,
+    memoryBackendCreateEnv(env, {
+      role: opts.role,
+      ...(opts.projectPath ? { projectPath: opts.projectPath } : {}),
+    }),
+  );
   out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
   Object.assign(out, quickpageCreateEnv(env));
   for (const [name, value] of Object.entries(opts.extra ?? {})) {

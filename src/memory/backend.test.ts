@@ -7,7 +7,9 @@ import {
   memoryLayerFromEnv,
   memoryProjectFromEnv,
   memorySessionKey,
+  memorySystemFromEnv,
   memoryToolName,
+  projectOnTiered,
 } from "./backend.ts";
 
 const env = (values: Record<string, string | undefined>) =>
@@ -58,6 +60,101 @@ describe("memoryBackendCreateEnv", () => {
     });
     expect(memoryBackendCreateEnv(env({}))).toEqual({});
   });
+
+  const canary = {
+    KIT_MEMORY_LAYER_GROUPS: "slopkit",
+    KIT_MEMORY_TIERED_PROJECTS: "slopkit/agency",
+  };
+
+  it("adds the tiered system for a listed project and a non-exempt role", () => {
+    const tiered = { KIT_MEMORY_BACKEND: "layer", KIT_MEMORY_SYSTEM: "tiered" };
+    // The relay names the project off the webhook.
+    expect(
+      memoryBackendCreateEnv(env(canary), { projectPath: "slopkit/agency", role: "developer" }),
+    ).toEqual(tiered);
+    // A daily lane is in the project's own pipeline.
+    expect(
+      memoryBackendCreateEnv(env({ ...canary, CI_PROJECT_PATH: "slopkit/agency" }), {
+        role: "guardian",
+      }),
+    ).toEqual(tiered);
+    // The named project wins over the creator's own.
+    expect(
+      memoryBackendCreateEnv(env({ ...canary, CI_PROJECT_PATH: "slopkit/agency" }), {
+        projectPath: "slopkit/other",
+        role: "developer",
+      }),
+    ).toEqual({ KIT_MEMORY_BACKEND: "layer" });
+  });
+
+  it("keeps an unlisted project, and the steward, indexer and operator, on the flat wiki", () => {
+    expect(
+      memoryBackendCreateEnv(env(canary), { projectPath: "slopkit/other", role: "developer" }),
+    ).toEqual({ KIT_MEMORY_BACKEND: "layer" });
+    expect(memoryBackendCreateEnv(env(canary), { role: "developer" })).toEqual({
+      KIT_MEMORY_BACKEND: "layer",
+    });
+    for (const role of ["steward", "indexer", "operator"]) {
+      expect(
+        memoryBackendCreateEnv(env({ ...canary, KIT_MEMORY_SYSTEM: "tiered" }), {
+          projectPath: "slopkit/agency",
+          role,
+        }),
+      ).toEqual({ KIT_MEMORY_BACKEND: "layer" });
+    }
+  });
+
+  it("never names the tiered system without the layer", () => {
+    expect(
+      memoryBackendCreateEnv(env({ KIT_MEMORY_TIERED_PROJECTS: "slopkit/agency" }), {
+        projectPath: "slopkit/agency",
+        role: "developer",
+      }),
+    ).toEqual({});
+  });
+});
+
+describe("projectOnTiered", () => {
+  it("matches an exact listed path, trimmed", () => {
+    expect(projectOnTiered("slopkit/agency", "slopkit/agency")).toBe(true);
+    expect(projectOnTiered("slopkit/agency", " other/x , slopkit/agency ")).toBe(true);
+    expect(projectOnTiered("slopkit/agency", "slopkit")).toBe(false);
+    expect(projectOnTiered("slopkit/agency", "slopkit/agency-website")).toBe(false);
+    expect(projectOnTiered("slopkit/agency", "*")).toBe(false);
+    expect(projectOnTiered("", "slopkit/agency")).toBe(false);
+    expect(projectOnTiered(undefined, "slopkit/agency")).toBe(false);
+    expect(projectOnTiered("slopkit/agency", undefined)).toBe(false);
+  });
+});
+
+describe("memorySystemFromEnv", () => {
+  it("is flat-wiki unless the layer and the project list say tiered", () => {
+    expect(memorySystemFromEnv(env({}))).toBe("flat-wiki");
+    const listed = {
+      CI_PROJECT_PATH: "slopkit/agency",
+      KIT_MEMORY_TIERED_PROJECTS: "slopkit/agency",
+    };
+    expect(memorySystemFromEnv(env(listed))).toBe("flat-wiki");
+    expect(memorySystemFromEnv(env({ ...listed, KIT_MEMORY_BACKEND: "layer" }))).toBe("tiered");
+    expect(
+      memorySystemFromEnv(env({ ...listed, KIT_MEMORY_BACKEND: "layer", CI_PROJECT_PATH: "slopkit/x" })),
+    ).toBe("flat-wiki");
+  });
+
+  it("takes a valid KIT_MEMORY_SYSTEM over the list", () => {
+    expect(memorySystemFromEnv(env({ KIT_MEMORY_SYSTEM: "tiered" }))).toBe("tiered");
+    expect(
+      memorySystemFromEnv(
+        env({
+          KIT_MEMORY_SYSTEM: "flat-wiki",
+          KIT_MEMORY_BACKEND: "layer",
+          CI_PROJECT_PATH: "slopkit/agency",
+          KIT_MEMORY_TIERED_PROJECTS: "slopkit/agency",
+        }),
+      ),
+    ).toBe("flat-wiki");
+    expect(memorySystemFromEnv(env({ KIT_MEMORY_SYSTEM: "yes" }))).toBe("flat-wiki");
+  });
 });
 
 describe("memoryProjectFromEnv", () => {
@@ -67,6 +164,19 @@ describe("memoryProjectFromEnv", () => {
     expect(
       memoryProjectFromEnv(env({ KIT_MEMORY_BACKEND: "layer", KIT_MEMORY_PROJECT: "wiki" })),
     ).toBe("wiki");
+  });
+
+  it("stays the flat wiki on a tiered session", () => {
+    expect(
+      memoryProjectFromEnv(
+        env({
+          KIT_MEMORY_BACKEND: "layer",
+          KIT_MEMORY_SYSTEM: "tiered",
+          CI_PROJECT_PATH: "slopkit/agency",
+          KIT_MEMORY_TIERED_PROJECTS: "slopkit/agency",
+        }),
+      ),
+    ).toBe("kit-memory-flat-wiki");
   });
 });
 
@@ -78,12 +188,37 @@ describe("memoryLayerFromEnv", () => {
     expect(memoryLayerFromEnv(env({ ...service, KIT_MEMORY_BACKEND: "layer" }))).toEqual({
       url: "http://127.0.0.1:41234/mcp",
       tools: ["read", "write", "search", "list"],
+      system: "flat-wiki",
     });
+  });
+
+  it("takes the tools from the memory system, not MEM_MCP_TOOLS", () => {
+    const layer = {
+      MEM_MCP_URL: "http://127.0.0.1:41234/mcp",
+      KIT_MEMORY_BACKEND: "layer",
+      MEM_MCP_TOOLS: "read, search",
+    };
+    expect(memoryLayerFromEnv(env(layer))?.tools).toEqual(["read", "write", "search", "list"]);
+    expect(memoryLayerFromEnv(env({ ...layer, KIT_MEMORY_SYSTEM: "tiered" }))).toEqual({
+      url: "http://127.0.0.1:41234/mcp",
+      tools: ["write", "supersede", "forget", "recall", "grep", "history"],
+      system: "tiered",
+    });
+  });
+
+  it("reads the system the session was created with, as the service does", () => {
+    // The service serves tiered only for KIT_MEMORY_SYSTEM=tiered, so a list
+    // the session happens to see must not change the tools it mounts.
     expect(
       memoryLayerFromEnv(
-        env({ ...service, KIT_MEMORY_BACKEND: "layer", MEM_MCP_TOOLS: "read, search" }),
-      )?.tools,
-    ).toEqual(["read", "search"]);
+        env({
+          MEM_MCP_URL: "http://127.0.0.1:41234/mcp",
+          KIT_MEMORY_BACKEND: "layer",
+          CI_PROJECT_PATH: "slopkit/agency",
+          KIT_MEMORY_TIERED_PROJECTS: "slopkit/agency",
+        }),
+      )?.system,
+    ).toBe("flat-wiki");
   });
 });
 
