@@ -229,6 +229,7 @@ All notable changes to this project are documented here. The format follows [Kee
   escaped only the log lines, so a session name, role, event detail or action
   that an outsider could influence (MR titles, branch names) reached the DOM as
   markup. It now uses the same escape rules as the server-rendered page.
+- A merge request preview whose branch slug is longer than 49 characters no longer fails its deploy gate with "could not resolve host". Push cuts the app name `kit-relay-rev-<slug>` to 63 characters, but `RELAY_PUBLIC_ORIGIN` (the readiness gate and the sign-in redirect) and `stop_review` still used the untruncated name. The origin now comes from `scripts/relay-preview-name.sh`, which mirrors Push's rule and is exported in `deploy_review`'s script before the deploy runs. `stop_review` no longer sets `PUSH_APP_NAME`, so Push's stop script derives the truncated name from `deploy.nix` itself.
 - The nightly `stalled-merges` count counts merges and closures by when they
   happened, not by when a record was last touched. It asked for
   `state=merged&updated_after=<marker>` and read the row count as a merge count,

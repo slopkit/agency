@@ -487,6 +487,16 @@ deploy_review:
   # step has to come back by reference: a copy drifts on the next push bump, and
   # a job that lost the ship step would go green without deploying anything.
   script:
+    # Push names the app `kit-relay-rev-<branch-slug>` cut to 63 characters, so
+    # a long branch is deployed under a shorter host than its slug spells.
+    # Sign-in has to come back to that host, or the cookie lands on production
+    # and the preview stays signed out, and the gate below asks the same origin.
+    # Exported here, not set under `variables:`: deploy.nix reads it from the
+    # environment either way, and a group variable of the same name outranks a
+    # job variable but not an export. CI_COMMIT_SHA is the commit deploy.nix
+    # stamps into the preview (RELAY_GIT_COMMIT), so exact equality against it
+    # is exact by construction — no forge request, no token.
+    - export RELAY_PUBLIC_ORIGIN="https://$(bash scripts/relay-preview-name.sh).slopkit.dev"
     - !reference [.push:deploy, script]
     # A green deploy means the manifest was applied, not that anything serves.
     # This gate is what makes the review environment's "successful deployment"
@@ -496,12 +506,6 @@ deploy_review:
     # script, so every attempt re-applies the preview before asking again.
     - bash scripts/wait-relay-ready.sh
   variables:
-    # Push names the app `kit-relay-rev-<branch-slug>`; sign-in has to come back
-    # to that host, or the cookie lands on production and the preview stays
-    # signed out. The gate asks the same origin, and CI_COMMIT_SHA is the commit
-    # deploy.nix stamps into the preview (RELAY_GIT_COMMIT), so exact equality
-    # against it is exact by construction — no forge request, no token.
-    RELAY_PUBLIC_ORIGIN: "https://kit-relay-rev-${CI_COMMIT_REF_SLUG}.slopkit.dev"
     RELAY_PREVIEW: "1"
     # Three minutes of attempts (30 × 6s), each read bounded by that spacing, so
     # a preview that accepts the connection and never answers costs one cycle
@@ -537,14 +541,14 @@ stop_review:
   # is unreachable even by a person. It queues behind an in-flight review job,
   # which is the price of the action existing.
   resource_group: kit-relay-review
-  # Push's stop script takes PUSH_APP_NAME and PUSH_APP_TYPE from the deploy
-  # job's dotenv. When GitLab stops an environment on its own it invents a new
-  # pipeline for `on_stop`, where that artifact does not exist — the job then
-  # dies with "PUSH_APP_NAME is required" and reds whatever pipeline it landed
-  # in, long after the merge. The preview name is deterministic, so name it.
+  # Push's stop script names the preview itself when PUSH_APP_NAME is unset:
+  # it reads the app name from deploy.nix and applies the same 63-character
+  # cut its deploy does (slopkit/push `ci/stop-preview.sh`). Setting
+  # PUSH_APP_NAME here would bypass that, and an untruncated
+  # `kit-relay-rev-${CI_COMMIT_REF_SLUG}` named a namespace that never existed
+  # for any branch slug over 49 characters.
   variables:
     PUSH_PREVIEW: "1"
-    PUSH_APP_NAME: "kit-relay-rev-${CI_COMMIT_REF_SLUG}"
     PUSH_APP_TYPE: "dockerfile"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_GROUP_ACCESS_TOKEN
