@@ -328,6 +328,12 @@ export function renderRelayDashboard(view: DashboardView): string {
     <footer class="site-footer">kit-relay ${esc(view.commit || "dev")} · runtime ${esc(runtime)}</footer>
   </div>
   <script>
+    // Same rules as the server-side esc(): text and attribute context.
+    function esc(value) {
+      return String(value).replace(/[&<>"']/g, (c) => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+      ));
+    }
     async function refresh() {
       try {
         const res = await fetch("/api/state");
@@ -341,9 +347,9 @@ export function renderRelayDashboard(view: DashboardView): string {
           } else if (sess.tagName === "UL") {
             sess.innerHTML = data.sessions.map((s) => {
               const href = runtime + "/sessions/" + encodeURIComponent(s.name);
-              return '<li class="row"><a class="mono" href="' + href + '" target="_blank" rel="noopener">' +
-                s.name + '</a>' + (s.role ? ' <span class="chip">' + s.role + '</span>' : '') +
-                ' <span>' + s.lastAt + '</span></li>';
+              return '<li class="row"><a class="mono" href="' + esc(href) + '" target="_blank" rel="noopener">' +
+                esc(s.name) + '</a>' + (s.role ? ' <span class="chip">' + esc(s.role) + '</span>' : '') +
+                ' <span>' + esc(s.lastAt) + '</span></li>';
             }).join("");
           } else {
             location.reload();
@@ -359,18 +365,17 @@ export function renderRelayDashboard(view: DashboardView): string {
         const ev = document.getElementById("events");
         if (ev && data.events && ev.tagName === "UL") {
           ev.innerHTML = data.events.map((e) => {
-            return '<li class="row"><span class="mono">' + String(e.at).slice(11,19) +
-              '</span> <strong>' + (e.action || e.kind) + '</strong> ' +
-              (e.sessionName ? '<span class="mono">' + e.sessionName + '</span> ' : '') +
-              (e.detail ? '<span>' + e.detail + '</span>' : '') + '</li>';
+            return '<li class="row"><span class="mono">' + esc(String(e.at).slice(11,19)) +
+              '</span> <strong>' + esc(e.action || e.kind) + '</strong> ' +
+              (e.sessionName ? '<span class="mono">' + esc(e.sessionName) + '</span> ' : '') +
+              (e.detail ? '<span>' + esc(e.detail) + '</span>' : '') + '</li>';
           }).join("");
         }
         const logsEl = document.getElementById("logs");
         if (logsEl && data.logs && logsEl.tagName === "PRE") {
           logsEl.innerHTML = data.logs.map((l) => {
             const cls = l.level === "error" ? "log-err" : "";
-            const t = String(l.text).replace(/&/g,"&amp;").replace(/</g,"&lt;");
-            return '<span class="' + cls + '">' + t + "\\n</span>";
+            return '<span class="' + cls + '">' + esc(l.text) + "\\n</span>";
           }).join("");
           logsEl.scrollTop = logsEl.scrollHeight;
         }
@@ -475,7 +480,7 @@ export function renderRelayDashboard(view: DashboardView): string {
         if (op.result) {
           op.result.className = "ok-good";
           op.result.textContent = data.action + " " + data.name + " ";
-          if (data.sessionUrl) {
+          if (/^https?:\\/\\//i.test(String(data.sessionUrl || "").trim())) {
             const a = document.createElement("a");
             a.href = data.sessionUrl;
             a.textContent = "open session";
