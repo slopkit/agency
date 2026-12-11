@@ -20,6 +20,7 @@ describe("accessForRole", () => {
         "slopkit/agency": 40,
         "slopkit/kit-memory": 40,
         "slopkit/kit-memory-flat-wiki": 40,
+        "slopkit/kit-memory-tiered": 40,
       },
     });
   });

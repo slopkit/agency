@@ -18,6 +18,7 @@ describe("diffAccess", () => {
           "slopkit/agency": 40,
           "slopkit/kit-memory": 30,
           "slopkit/kit-memory-flat-wiki": 40,
+          "slopkit/kit-memory-tiered": 40,
         },
       },
       "bot-steward",
@@ -42,6 +43,7 @@ describe("diffAccess", () => {
             "slopkit/agency": 40,
             "slopkit/kit-memory": 40,
             "slopkit/kit-memory-flat-wiki": 40,
+            "slopkit/kit-memory-tiered": 40,
           },
         },
         "bot-steward",
@@ -58,6 +60,7 @@ describe("diffAccess", () => {
     expect(rows).toEqual([
       { username: "bot-steward", scope: "slopkit/kit-memory", have: 0, want: 40 },
       { username: "bot-steward", scope: "slopkit/kit-memory-flat-wiki", have: 0, want: 40 },
+      { username: "bot-steward", scope: "slopkit/kit-memory-tiered", have: 0, want: 40 },
     ]);
   });
 

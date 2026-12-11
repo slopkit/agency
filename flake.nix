@@ -6,7 +6,7 @@
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
     protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
     # slopkit/mem release; bump with the tag.
-    mem.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=refs/tags/mem-v0.3.0";
+    mem.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=refs/tags/mem-v0.4.1";
     mem.inputs.nixpkgs.follows = "nixpkgs";
     nixpkgs.follows = "kit/nixpkgs";
   };
