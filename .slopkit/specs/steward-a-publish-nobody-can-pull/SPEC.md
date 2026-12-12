@@ -23,8 +23,8 @@ steward   200 2026-12-05 09:08:18
 ```
 
 The five roles with no `latest` were developer, janitor, operator, planner and reviewer. A session for
-one of them has no image to pull, and nothing in the pipeline said so. The 04:59 publish rewrote all
-eleven.
+one of them has no image to pull, and nothing in the pipeline said so. The 04:59 publish on 12 December
+rewrote all eleven by 05:27.
 
 The reds this spec started from were the check reading the wrong card. Main fixed that on 6 and 9
 December (`514a07d`, `a417e1e`): every tag card lives at `<kind>/<name>/tags/<tag>`, the route `rig`
