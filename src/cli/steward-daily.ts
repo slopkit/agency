@@ -1,9 +1,34 @@
 #!/usr/bin/env node
+/**
+ * Dispatch the steward's daily session, then follow the run it dispatched.
+ *
+ * The receipt is a verdict about the turn starting, never about the work it
+ * produces (`daily-session.ts`), and for two nights that was all anyone had: a
+ * session answered, made zero tool calls, finished, and a page-watcher spent
+ * half an hour printing `404`s. So after a successful dispatch this job reads
+ * the day's page on the guard's own spacing, and while the page is missing it
+ * reads the session it dispatched and asks once whether that session is still
+ * working.
+ *
+ * One recovery, and it is a prompt: the same session, prompted in place, is the
+ * trade the relay's silent-wake detector already makes. A second session would
+ * be a second clone and two writers on one page; a resume is not needed for the
+ * failure this is built for, because a turn that ends leaves the session live
+ * and `idle`.
+ *
+ * The watch never decides the pipeline. It exits `0` with one closing line
+ * whatever it saw, and `steward-page` keeps its own red — the only job that sees
+ * the whole half hour. A dispatch that produced no session throws before the
+ * watch, so a refusal still fails with its own code and its own delay rather
+ * than sitting out a twelve-minute window first.
+ */
 import { RuntimeClient } from "@slopkit/runtime-client";
 import { stewardConversationId } from "../agent-ci/conversation-id.ts";
+import { errorMessage } from "../errors.ts";
 import {
   agencyStewardSessionName,
   agencyStewardSessionPrefix,
+  isWorkingStatus,
 } from "../runtime/session.ts";
 import { stewardCreateEnv } from "../runtime/steward-env.ts";
 import {
@@ -12,9 +37,17 @@ import {
   dispatchLine,
   reportDispatchError,
   type DailySessionClient,
+  type DailySessionRef,
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
 import { stewardDailyBriefing } from "../runtime/daily-briefings.ts";
+import {
+  pagePath,
+  PAGE_WORD,
+  stewardPageReader,
+  type PageWord,
+  type StewardPageRead,
+} from "../runtime/steward-page.ts";
 import { utcDay } from "../util/day.ts";
 
 const AGENT = "repo.slopkit.dev/agency-steward:latest";
@@ -88,12 +121,257 @@ export async function dispatchStewardDaily(opts: {
   });
 }
 
-async function main(): Promise<void> {
-  const date = utcDay();
-  const client = RuntimeClient.fromEnv(process.env);
-  const result = await dispatchStewardDaily({
-    client: client as unknown as StewardRuntimeClient,
+/** How long the watch follows the run it dispatched, in seconds. */
+export const WATCH_WINDOW_S = 720;
+/**
+ * The guard's own spacing, so the two jobs poll the page alike. Under the
+ * guard's fifteen seconds would put more reads in the same window than the
+ * paired job makes, without learning anything sooner.
+ */
+export const WATCH_POLL_S = 15;
+
+/** One page read for the day, as the job wires it. Never throws. */
+export type StewardPageReader = (date: string) => Promise<StewardPageRead>;
+
+/** What the watch saw when its window ended or its page arrived. */
+export type WatchOutcome = {
+  /** The class's log word: `present`, `missing`, `cannot-read`, `could-not-read`. */
+  page: PageWord;
+  /** The last status read from the session, or `absent`; omitted when no read happened. */
+  session?: string;
+  /** Prompts the runtime accepted. A refusal does not count. */
+  prompted: number;
+  /** Page reads the watch made. */
+  polls: number;
+};
+
+/**
+ * The recovery prompt: the day's page named by path, and the work that was
+ * left undone. A fixed sentence plus the date, so nothing the model wrote, the
+ * page said, or a comment carried can reach it.
+ */
+export function recoveryPrompt(date: string): string {
+  return `The daily steward review for ${date} stopped without writing ${pagePath(date)}. Write that page now and continue the review.`;
+}
+
+/** The one line the watch's window ends on. */
+export function watchLine(outcome: WatchOutcome): string {
+  const session = outcome.session === undefined ? "" : ` session=${outcome.session}`;
+  return `watch page=${outcome.page}${session} prompted=${outcome.prompted}`;
+}
+
+export type StewardWatchOptions = {
+  /** The day the dispatch targeted, taken once by the caller. */
+  date: string;
+  /** The dispatch's own client: `getByName` and `prompt` are all the watch uses. */
+  client: Pick<StewardRuntimeClient, "getByName" | "prompt">;
+  readPage: StewardPageReader;
+  /** Follows the run this long; the CLI's `--watch-s` overrides, the job passes nothing. */
+  windowS?: number;
+  /** Injected so the suite does not wait twelve minutes. */
+  sleep?: (ms: number) => Promise<void>;
+  log?: (...args: unknown[]) => void;
+};
+
+/**
+ * Follow the session the dispatch just started, for a bounded window.
+ *
+ * The page decides: `present` ends the watch, `cannot-read` ends it too (asking
+ * again cannot change a credential answer, and a page this job cannot see is no
+ * proof it is absent), and every other class polls again. Only a `not-yet` says
+ * the page is absent, and only then is the session read — a working session is
+ * waited on, anything else is prompted once. Reads never decide anything: a page
+ * read that throws is `could-not-read`, a session read that throws is "next
+ * poll", and neither prompts.
+ */
+export async function watchStewardRun(
+  opts: StewardWatchOptions,
+): Promise<WatchOutcome> {
+  const windowS = opts.windowS ?? WATCH_WINDOW_S;
+  const log = opts.log ?? console.log;
+  const sleep = opts.sleep ??
+    ((ms: number) =>
+      new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const polls = Math.max(1, Math.ceil(windowS / WATCH_POLL_S));
+  // The name the dispatch created or prompted, derived from the day it used.
+  const name = agencyStewardSessionName(opts.date);
+  const prompt = recoveryPrompt(opts.date);
+
+  let prompted = 0;
+  let promptTried = false;
+  let session: string | undefined;
+  let made = 0;
+  // Initialised for the compiler; the loop runs at least once.
+  let last: StewardPageRead = {
+    path: pagePath(opts.date),
+    code: "000",
+    verdict: "could-not-read",
+  };
+
+  const readSession = async (): Promise<void> => {
+    let found: DailySessionRef | null;
+    try {
+      found = await opts.client.getByName(name);
+    } catch (e) {
+      // Not a verdict: nothing is prompted, and the next poll reads again.
+      log(`watch session=unreadable error=${errorMessage(e)}`);
+      return;
+    }
+    if (!found) {
+      session = "absent";
+      log(`watch session=absent name=${name}`);
+      return;
+    }
+    session = found.status;
+    log(`watch session=${found.status} name=${name}`);
+    if (promptTried || isWorkingStatus(found.status)) return;
+    // Once, ever: a refusal is its own line and is not retried, because one
+    // prompt is the whole recovery policy.
+    promptTried = true;
+    try {
+      await opts.client.prompt(found, prompt);
+      prompted++;
+      log(`watch prompt=accepted session=${found.status} id=${found.id}`);
+    } catch (e) {
+      log(
+        `watch prompt=refused session=${found.status} id=${found.id} error=${
+          errorMessage(e)
+        }`,
+      );
+    }
+  };
+
+  for (let poll = 1; poll <= polls; poll++) {
+    made = poll;
+    try {
+      last = await opts.readPage(opts.date);
+    } catch (e) {
+      // The shared reader classifies a throw already; this keeps the watch
+      // honest against a reader that does not.
+      last = { path: pagePath(opts.date), code: errorMessage(e), verdict: "could-not-read" };
+    }
+    log(
+      `watch page attempt ${poll} ${last.code} ${PAGE_WORD[last.verdict]} ${last.path}`,
+    );
+    if (last.verdict === "present") break;
+    if (last.verdict === "cannot-read") break;
+    // `could-not-read` is retried and never read as an absent page: it never
+    // reads the session and never prompts.
+    if (last.verdict === "not-yet") await readSession();
+    // No sleep after the last poll: the window is already spent.
+    if (poll < polls) await sleep(WATCH_POLL_S * 1000);
+  }
+
+  const outcome: WatchOutcome = {
+    page: PAGE_WORD[last.verdict],
+    ...(session !== undefined ? { session } : {}),
+    prompted,
+    polls: made,
+  };
+  log(watchLine(outcome));
+  return outcome;
+}
+
+export type StewardDailyRunOptions = {
+  client: StewardRuntimeClient;
+  /** The page reader `main` wires, or a fake in the suite. */
+  readPage: StewardPageReader;
+  /**
+   * `YYYY-MM-DD` to dispatch for; defaults to today. Resolved once here so a run
+   * that crosses UTC midnight still watches the page it dispatched for.
+   */
+  date?: string;
+  agencyRepoUrl: string;
+  defaultBranch: string;
+  projectId: string;
+  projectPath: string;
+  env?: Record<string, string>;
+  pipelineId?: string;
+  scheduledAt?: string;
+  pipeline?: string;
+  retrySleep?: (ms: number) => Promise<void>;
+  /** Pinned so the suite can put the run either side of UTC midnight. */
+  now?: () => Date;
+  watchWindowS?: number;
+  sleep?: (ms: number) => Promise<void>;
+  log?: (...args: unknown[]) => void;
+};
+
+/**
+ * The job: dispatch, print the receipt, then watch. A dispatch that cannot
+ * confirm a session throws before the watch, so a refusal keeps its exit code
+ * and its delay.
+ */
+export async function runStewardDaily(
+  opts: StewardDailyRunOptions,
+): Promise<{ dispatch: DailySessionResult; watch: WatchOutcome }> {
+  const now = opts.now ?? (() => new Date());
+  const date = opts.date ?? utcDay(now());
+  const log = opts.log ?? console.log;
+  const dispatch = await dispatchStewardDaily({
+    client: opts.client,
     date,
+    agencyRepoUrl: opts.agencyRepoUrl,
+    defaultBranch: opts.defaultBranch,
+    projectId: opts.projectId,
+    projectPath: opts.projectPath,
+    ...(opts.env ? { env: opts.env } : {}),
+    ...(opts.pipelineId ? { pipelineId: opts.pipelineId } : {}),
+    ...(opts.scheduledAt ? { scheduledAt: opts.scheduledAt } : {}),
+    ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
+    ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
+  });
+  log(dispatchLine(dispatch));
+  const watch = await watchStewardRun({
+    date,
+    client: opts.client,
+    readPage: opts.readPage,
+    ...(opts.watchWindowS !== undefined ? { windowS: opts.watchWindowS } : {}),
+    ...(opts.sleep ? { sleep: opts.sleep } : {}),
+    log,
+  });
+  return { dispatch, watch };
+}
+
+export const USAGE = "usage: steward-daily.ts [--watch-s S]";
+
+/** `--watch-s` is the watch window; the job passes nothing, so the default is the policy. */
+export function parseArgs(
+  argv: string[],
+): { watchWindowS: number } | { error: string } {
+  let watchWindowS = WATCH_WINDOW_S;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const [flag, inline] = arg.includes("=")
+      ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]
+      : [arg, undefined];
+    const value = (): string | undefined => inline ?? argv[++i];
+    if (flag === "--watch-s") {
+      const raw = value();
+      const n = raw === undefined || raw === "" ? Number.NaN : Number(raw);
+      if (!Number.isFinite(n) || n <= 0) {
+        return { error: "--watch-s needs a positive number of seconds" };
+      }
+      watchWindowS = n;
+    } else {
+      return { error: `unknown argument: ${arg}` };
+    }
+  }
+  return { watchWindowS };
+}
+
+async function main(): Promise<void> {
+  const options = parseArgs(process.argv.slice(2));
+  if ("error" in options) {
+    console.error(`steward-daily: ${options.error}`);
+    console.error(USAGE);
+    process.exitCode = 1;
+    return;
+  }
+  const client = RuntimeClient.fromEnv(process.env);
+  await runStewardDaily({
+    client: client as unknown as StewardRuntimeClient,
+    readPage: stewardPageReader(process.env),
     agencyRepoUrl: process.env.KIT_AGENCY_REPO_URL ||
       "https://gitlab.techtailors.net/slopkit/agency.git",
     defaultBranch: process.env.CI_DEFAULT_BRANCH || "main",
@@ -106,8 +384,8 @@ async function main(): Promise<void> {
     ...(process.env.CI_PIPELINE_CREATED_AT
       ? { scheduledAt: process.env.CI_PIPELINE_CREATED_AT }
       : {}),
+    watchWindowS: options.watchWindowS,
   });
-  console.log(dispatchLine(result));
 }
 
 if (import.meta.main) {

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { classifyAnswer, pagePath, pageUrl, run, stewardMemoryProject } from "./assert-steward-page.ts";
+import { pagePath, stewardMemoryProject } from "../src/runtime/steward-page.ts";
+import { DEFAULT_WAIT_S, run } from "./assert-steward-page.ts";
+import { WATCH_WINDOW_S } from "../src/cli/steward-daily.ts";
+import { DISPATCH_BUDGET_MS } from "../src/runtime/dispatch-retry.ts";
 
 const NOW = new Date("2026-11-05T02:10:00Z");
 
@@ -59,27 +62,6 @@ function base(codes: (number | Error)[], args: string[] = [], skewMs = 0) {
       }),
   };
 }
-
-describe("classifyAnswer", () => {
-  it("gives every answer one of four classes, so nothing retries by default", () => {
-    expect(classifyAnswer({ status: 200 })).toBe("present");
-    expect(classifyAnswer({ status: 204 })).toBe("present");
-    expect(classifyAnswer({ status: 404 })).toBe("not-yet");
-    // A retry cannot change these: the request or the credential is wrong.
-    expect(classifyAnswer({ status: 400 })).toBe("cannot-read");
-    expect(classifyAnswer({ status: 401 })).toBe("cannot-read");
-    expect(classifyAnswer({ status: 403 })).toBe("cannot-read");
-    expect(classifyAnswer({ status: 422 })).toBe("cannot-read");
-    // These can change between attempts.
-    expect(classifyAnswer({ status: 408 })).toBe("could-not-read");
-    expect(classifyAnswer({ status: 429 })).toBe("could-not-read");
-    expect(classifyAnswer({ status: 500 })).toBe("could-not-read");
-    expect(classifyAnswer({ status: 503 })).toBe("could-not-read");
-    expect(classifyAnswer({ error: "ECONNRESET" })).toBe("could-not-read");
-    expect(classifyAnswer({ error: "The operation was aborted due to timeout" }))
-      .toBe("could-not-read");
-  });
-});
 
 describe("assert-steward-page", () => {
   it("exits 0 and prints one present line when the first attempt answers 200", async () => {
@@ -216,14 +198,6 @@ describe("assert-steward-page", () => {
     expect(await base([200], ["--attempt-s", "soon"]).run()).toBe(2);
   });
 
-  it("takes the API base the rule resolved, not a host", () => {
-    expect(
-      pageUrl("https://gitlab.example/api/v4", pagePath("2026-11-05")),
-    ).toBe(
-      "https://gitlab.example/api/v4/projects/slopkit%2Fkit-memory/repository/files/roles%2Fsteward%2Fdaily%2F2026-11-05.md/raw?ref=main",
-    );
-  });
-
   it("calls the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
     const { fetchImpl, calls } = stubFetch([200]);
     const out = capture();
@@ -265,6 +239,19 @@ describe("assert-steward-page", () => {
     expect(calls[0]?.startsWith("https://child.example/api/v4/projects/"))
       .toBe(true);
   });
+});
+
+it("keeps the watch window inside the guard's budget after one dispatch ladder", () => {
+  // A watch that outlived the guard would prompt a session after the red had
+  // already been printed. Asserted from the constants: waiting this out would
+  // take half an hour.
+  const numbers = {
+    watch: WATCH_WINDOW_S,
+    dispatchLadder: DISPATCH_BUDGET_MS.max / 1000,
+    guard: DEFAULT_WAIT_S,
+  };
+  expect(numbers).toEqual({ watch: 720, dispatchLadder: 400, guard: 1800 });
+  expect(numbers.watch + numbers.dispatchLadder).toBeLessThan(numbers.guard);
 });
 
 describe("stewardMemoryProject", () => {

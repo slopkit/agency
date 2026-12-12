@@ -43,6 +43,10 @@ describe("steward-review CI rules", () => {
     );
   });
 
+  it("passes no watch flag, so the entry's own default is the policy", () => {
+    expect(job).not.toContain("--watch-s");
+  });
+
   it("keeps no page guard in after_script, which cannot fail the job", () => {
     // The guard is a job of its own now; a copy here would be the check that
     // prints above "Job succeeded".
