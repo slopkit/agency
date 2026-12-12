@@ -63,6 +63,10 @@ variables:
   tags:
     - nix
     - k8s
+  # Agent lanes and enrolment change state outside the pipeline (sessions,
+  # webhooks, schedules); a project's `default: interruptible: true` must not
+  # let a newer pipeline cancel one halfway.
+  interruptible: false
   image:
     name: $[[ inputs.node_image ]]
     pull_policy: if-not-present

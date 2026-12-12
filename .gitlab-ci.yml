@@ -430,6 +430,12 @@ test-integration-main:
       --require "$GUARD_REQUIRED_REFS"
 
 deploy:
+  # Gitaly and the registry intermittently answer 503 during an outage; the
+  # deploy (kubectl apply) is idempotent, so retry a failed script too, not
+  # only the runner failures the Push component retries.
+  retry:
+    max: 2
+    when: [script_failure, runner_system_failure, scheduler_failure, api_failure]
   # `.push:deploy` has to be named here: a consumer job that sets `extends`
   # replaces the component's own `extends`, and `.deploy_guard` alone has no
   # script. `.deploy_guard` comes last so its before_script wins.
@@ -454,6 +460,12 @@ deploy:
     DEEPSEEK_API_KEY: $DEEPSEEK_API_KEY
 
 deploy_review:
+  # Gitaly and the registry intermittently answer 503 during an outage; the
+  # preview deploy is idempotent, so retry a failed script too, not
+  # only the runner failures the Push component retries.
+  retry:
+    max: 2
+    when: [script_failure, runner_system_failure, scheduler_failure, api_failure]
   # GitLab replaces `script:` rather than merging it, so the component's deploy
   # step has to come back by reference: a copy drifts on the next push bump, and
   # a job that lost the ship step would go green without deploying anything.
