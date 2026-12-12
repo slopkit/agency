@@ -51,22 +51,22 @@ difference finds it by accident.
 
 The nightly maintenance run asserts the roster it can see: for every role the code declares, one line
 on whether the user exists and whether its access ladder — the group level plus any declared direct
-project level — equals what the code asks for, printed with the other nightly reports, exiting
-non-zero and naming the role when one is declared and absent. A credential that cannot read a group
-variable is printed as unreadable, never as missing, so a permission problem cannot masquerade as an
-unminted agent.
+project level — equals what the code asks for, printed with the other nightly reports, and one issue
+that names the role when one is declared and absent. The job itself stays green. A credential that
+cannot read a group variable is printed as unreadable, never as missing, so a permission problem
+cannot masquerade as an unminted agent.
 
 ## Delivery shape
 
 - Size: small
 - Shape: single-task
-- Rationale: one read-only pass, one line per deviation, one job on a schedule that already exists;
-  it adds a report line and a test, not a surface.
+- Rationale: one read-only pass, one line per deviation, one ledger issue when something is wrong,
+  one job on a schedule that already exists; it adds a report line and a test, not a surface.
 
 ## User Stories
 
 1. As the person who adds a role to the code, I want the next nightly run to name it as unminted, so
-   the rollout is a red line someone acts on instead of a checklist someone remembers.
+   the rollout is a named finding someone acts on instead of a checklist someone remembers.
 2. As the steward, I want the roster line in the report I already read every night, so a role that
    never ran is a named fact rather than a reconstruction from members, sessions and stub jobs.
 3. As an operator, I want a credential that cannot read a variable reported as unreadable, so a
@@ -83,10 +83,14 @@ unminted agent.
 - Membership is read the way the existing access checker reads it: the inherited group member list
   gives one entry per user at the highest group level, and each declared direct project grant is one
   read. Both are compared as numeric levels against the declared ladder.
-- A gap (declared above live) fails the run. A surplus (live above declared) is printed as a note
-  only: the declared ladder is the minimum each role needs, and an extra grant is a human decision
-  the check reports rather than reverses. The manual access checker still fails on either direction;
-  this job is narrower on purpose.
+- A gap (declared above live) is a finding: it appears in the line and in the issue. A surplus (live
+  above declared) is printed as a note only: the declared ladder is the minimum each role needs, and
+  an extra grant is a human decision the check reports rather than reverses. The manual access
+  checker still fails on either direction; this job reports instead of failing.
+- The nightly job is green whatever the roster says. It exits non-zero only when the roster cannot be
+  read at all, which is a broken check rather than a finding. Findings go to one issue in the
+  project — opened on the first bad run, updated when the set changes, closed by the first clean run
+  — the ledger shape `stalled-merges` already uses.
 - Variable presence is best effort: an unreadable answer prints `unknown` and never fails the run,
   because the credential that reads members does not read group variables. No variable value is ever
   read into output, and nothing is minted, rotated or written.
@@ -98,9 +102,10 @@ unminted agent.
 
 Stub the HTTP seam the existing report scripts already use and drive the four answers the check must
 distinguish: a role present at its declared level, a role absent, a live level above a declared one,
-and a variable the credential cannot read. The test asserts the printed line and the exit status — a
-surplus is a note that leaves the run green, a gap and an absence exit non-zero — and asserts that no
-variable value appears in the output. One seam, the same one the other nightly reports test through.
+and a variable the credential cannot read. The test asserts the printed line and the issue body — a
+surplus is a note, an absence and a gap are findings — and that the run stays green for all four. It
+also asserts that the run exits non-zero when the roster itself cannot be read, and that no variable
+value appears in the output. One seam, the same one the other nightly reports test through.
 
 ## Out of Scope
 
@@ -124,9 +129,10 @@ variable value appears in the output. One seam, the same one the other nightly r
   adding a roster job. It would put its any-direction drift rule on the nightly run, where a live
   level above declared is a human grant rather than a failure; the roster line asks the narrower
   existence-and-gap question.
-- Considered and rejected: filing an issue and staying green, the `stalled-merges` style. A role
-  declared and absent is a one-time rollout gap a person closes, not a recurring finding to track;
-  the access checker already sets the red-on-drift precedent, and the line goes green once minted.
+- Decided with the owner (2026-12-12): findings file an issue and the nightly job stays green, the
+  `stalled-merges` style, rather than failing the run. A red nightly job that stays red until someone
+  mints an account is a job people mute; the issue is the durable record, and the job is the proof it
+  ran.
 - Observed tonight and not proposed as work: `!272` is 164 h at `status::deploy-approved` with a
   conflict and the re-drive has escalated it to a person (`attempted 2026-12-06`); `!288` sat 22 h at
   `status::approved` with the tester never dispatched, and the re-drive sent it tonight; `!280`
