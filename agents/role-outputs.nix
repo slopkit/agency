@@ -19,6 +19,7 @@ let
     git = kit.layers.git;
     unslop = kit.layers.unslop;
     agency = import ../layers/agency/default.nix;
+    slopkit-feedback = import ../layers/slopkit-feedback/default.nix;
   } // nixpkgs.lib.optionalAttrs (mem != null) {
     memory-flat-wiki = import ../layers/memory-flat-wiki/default.nix { inherit mem; };
   } // extraLayerModules;

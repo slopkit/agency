@@ -1,4 +1,5 @@
 import { memoryBackendCreateEnv, memoryGroupFromEnv } from "../memory/backend.ts";
+import { feedbackCreateEnv } from "./feedback-env.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
 
 /**
@@ -30,7 +31,9 @@ import { quickpageCreateEnv } from "./quickpage-env.ts";
  *     not fall back to a `CI_API_V4_URL` inherited from the runtime.
  *
  * Every session also gets the quickpage forwards (`quickpageCreateEnv`) when the
- * relay holds them, so any role can publish a page.
+ * relay holds them, so any role can publish a page, and the Mob key
+ * (`feedbackCreateEnv`) when its project (`projectPath`, else the creator's
+ * `CI_PROJECT_PATH`) opted in to SlopKit feedback.
  *
  * A role adds what only it needs through `extra` (the guardian and janitor add
  * the scheduled commit SHA that `mr_comment` falls back to; the steward adds the
@@ -82,6 +85,10 @@ export function roleCreateEnv(opts: {
   );
   out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
   Object.assign(out, quickpageCreateEnv(env));
+  Object.assign(
+    out,
+    feedbackCreateEnv(opts.projectPath ?? env.CI_PROJECT_PATH, env),
+  );
   for (const [name, value] of Object.entries(opts.extra ?? {})) {
     const trimmed = (value || "").trim();
     if (trimmed) out[name] = trimmed;
