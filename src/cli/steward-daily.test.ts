@@ -1,8 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { buildDailyPrompt, dispatchStewardDaily } from "./steward-daily.ts";
-import { dispatchLine, reportDispatchError } from "../runtime/daily-session.ts";
+import {
+  buildDailyPrompt,
+  dispatchStewardDaily,
+  parseArgs,
+  recoveryPrompt,
+  runStewardDaily,
+  USAGE,
+  WATCH_POLL_S,
+  WATCH_WINDOW_S,
+  watchStewardRun,
+} from "./steward-daily.ts";
+import {
+  dispatchExitCode,
+  dispatchLine,
+  reportDispatchError,
+} from "../runtime/daily-session.ts";
 import { stewardCreateEnv } from "../runtime/steward-env.ts";
 import { stewardDailyBriefing } from "../runtime/daily-briefings.ts";
+import { pagePath, stewardPageReader } from "../runtime/steward-page.ts";
 
 function fakeClient(existing: unknown, sessions: unknown[] = []) {
   const calls: string[] = [];
@@ -370,5 +385,436 @@ describe("stewardCreateEnv", () => {
       KIT_MEMORY_GROUP: "slopkit",
       GITLAB_HOST: "gitlab.techtailors.net",
     });
+  });
+});
+
+const DAY = "2026-11-28";
+
+/**
+ * The real page reader over a stub transport, so the classes the watch acts on
+ * come from the same code the guard's job runs.
+ */
+function pageReader(codes: (number | Error)[]) {
+  const calls: string[] = [];
+  let i = 0;
+  const fetchImpl = async (input: string | URL | Request) => {
+    calls.push(String(input));
+    const code = codes[Math.min(i++, codes.length - 1)];
+    if (code instanceof Error) throw code;
+    return new Response(code === 200 ? "page" : "", { status: code });
+  };
+  return {
+    calls,
+    readPage: stewardPageReader(
+      { GITLAB_HOST: "gitlab.example", GITLAB_TOKEN: "t" },
+      fetchImpl,
+    ),
+  };
+}
+
+/**
+ * One client for the whole job: the dispatch reads, creates and prompts, then
+ * the watch reads and prompts the same session.
+ */
+function dailyClient(opts: {
+  /** `getByName` answers in order, last repeating; `null` is no session. */
+  statuses: Array<string | null | Error>;
+  /** Per prompt call; an `Error` is thrown, an absent entry is accepted. */
+  promptResults?: unknown[];
+  createError?: Error;
+}) {
+  const calls: string[] = [];
+  const prompts: string[] = [];
+  let reads = 0;
+  let sent = 0;
+  const client = {
+    getByName: async (name: string) => {
+      calls.push(`getByName:${name}`);
+      const status = opts.statuses[Math.min(reads++, opts.statuses.length - 1)];
+      if (status instanceof Error) throw status;
+      if (status === null) return null;
+      return { id: "day", name, agent: "agent", status };
+    },
+    list: async () => {
+      calls.push("list");
+      return [];
+    },
+    create: async (input: { name?: string; agent: string }) => {
+      calls.push(`create:${input.name}`);
+      if (opts.createError) throw opts.createError;
+      return { id: "new", name: input.name, agent: input.agent, status: "running" };
+    },
+    prompt: async (session: { id: string }, prompt: string) => {
+      calls.push(`prompt:${session.id}`);
+      prompts.push(prompt);
+      const result = opts.promptResults?.[sent++];
+      if (result instanceof Error) throw result;
+      return { stopReason: "end_turn", text: "" };
+    },
+    delete: async (id: string) => {
+      calls.push(`delete:${id}`);
+    },
+  };
+  return { client, calls, prompts };
+}
+
+function harness() {
+  const lines: string[] = [];
+  const sleeps: number[] = [];
+  return {
+    lines,
+    sleeps,
+    log: (...a: unknown[]) => {
+      lines.push(a.join(" "));
+    },
+    sleep: async (ms: number) => {
+      sleeps.push(ms);
+    },
+  };
+}
+
+const runBase = {
+  agencyRepoUrl: "https://gitlab.techtailors.net/slopkit/agency.git",
+  defaultBranch: "main",
+  projectId: "42",
+  projectPath: "slopkit/agency",
+};
+
+describe("watchStewardRun", () => {
+  it("ends on a page that is already present, without reading the session", async () => {
+    const pages = pageReader([200]);
+    const d = dailyClient({ statuses: ["running"] });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out).toEqual({ page: "present", prompted: 0, polls: 1 });
+    expect(d.calls).toEqual([]);
+    expect(h.sleeps).toEqual([]);
+    expect(h.lines).toEqual([
+      `watch page attempt 1 200 present ${pagePath(DAY)}`,
+      "watch page=present prompted=0",
+    ]);
+  });
+
+  it("waits out a working session and names the status it last saw", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: ["running"] });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out).toEqual({
+      page: "missing",
+      session: "running",
+      prompted: 0,
+      polls: 48,
+    });
+    expect(d.prompts).toEqual([]);
+    expect(h.sleeps).toHaveLength(47);
+    expect(h.sleeps.every((ms) => ms === WATCH_POLL_S * 1000)).toBe(true);
+    expect(h.lines.at(-1)).toBe("watch page=missing session=running prompted=0");
+  });
+
+  it("reads a creating session as working, the relay's own rule", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: ["creating"] });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out).toMatchObject({ session: "creating", prompted: 0 });
+    expect(d.prompts).toEqual([]);
+  });
+
+  it("prompts an idle session once, names the page, and reads again after it", async () => {
+    const pages = pageReader([404, 404, 200]);
+    const d = dailyClient({ statuses: ["idle"] });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out).toEqual({
+      page: "present",
+      session: "idle",
+      prompted: 1,
+      polls: 3,
+    });
+    expect(d.prompts).toEqual([recoveryPrompt(DAY)]);
+    expect(d.prompts[0]).toContain("roles/steward/daily/2026-11-28.md");
+    expect(d.prompts[0]).toContain("continue the review");
+    // The page was read after the turn was asked to work on it.
+    expect(pages.calls).toHaveLength(3);
+    expect(h.lines.findIndex((l) => l.startsWith("watch prompt=accepted"))).toBeLessThan(
+      h.lines.indexOf(`watch page attempt 3 200 present ${pagePath(DAY)}`),
+    );
+  });
+
+  it("prompts once when a working session goes idle, not once per poll", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: ["running", "running", "idle"] });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.prompted).toBe(1);
+    expect(d.prompts).toHaveLength(1);
+    expect(out.polls).toBe(48);
+  });
+
+  it("prompts nothing on a session read that throws, and reads again next poll", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: [new Error("ECONNRESET"), "idle"] });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out).toMatchObject({ session: "idle", prompted: 1 });
+    expect(d.prompts).toHaveLength(1);
+    const unreadable = h.lines.indexOf("watch session=unreadable error=ECONNRESET");
+    expect(unreadable).toBeGreaterThanOrEqual(0);
+    expect(unreadable).toBeLessThan(
+      h.lines.findIndex((l) => l.startsWith("watch prompt=accepted")),
+    );
+  });
+
+  it("reads a throwing page read as could-not-read, never as a missing page", async () => {
+    const pages = pageReader([new Error("ECONNRESET")]);
+    const d = dailyClient({ statuses: ["idle"] });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out).toEqual({ page: "could-not-read", prompted: 0, polls: 48 });
+    expect(d.calls).toEqual([]);
+    expect(d.prompts).toEqual([]);
+    expect(h.lines[0]).toBe(
+      `watch page attempt 1 ECONNRESET could-not-read ${pagePath(DAY)}`,
+    );
+    expect(h.lines.at(-1)).toBe("watch page=could-not-read prompted=0");
+  });
+
+  it("ends on a 403 without prompting: a page it cannot see is no proof it is absent", async () => {
+    const pages = pageReader([403]);
+    const d = dailyClient({ statuses: ["idle"] });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out).toEqual({ page: "cannot-read", prompted: 0, polls: 1 });
+    expect(d.calls).toEqual([]);
+    expect(h.sleeps).toEqual([]);
+    expect(h.lines.at(-1)).toBe("watch page=cannot-read prompted=0");
+  });
+
+  it("reports an absent session and prompts nothing", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: [null] });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out).toEqual({
+      page: "missing",
+      session: "absent",
+      prompted: 0,
+      polls: 48,
+    });
+    expect(d.prompts).toEqual([]);
+    expect(h.lines[1]).toBe("watch session=absent name=agency-steward-2026-11-28");
+  });
+});
+
+describe("runStewardDaily", () => {
+  it("ends with one closing line and reports a page that arrives on its own", async () => {
+    const pages = pageReader([404, 200]);
+    const d = dailyClient({ statuses: [null, "running"] });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.dispatch.action).toBe("create");
+    expect(out.watch).toEqual({
+      page: "present",
+      session: "running",
+      prompted: 0,
+      polls: 2,
+    });
+    expect(h.lines.at(-1)).toBe("watch page=present session=running prompted=0");
+  });
+
+  it("does not count the dispatch's own prompt as the watch's", async () => {
+    // The dispatch found a live session and prompted it; the turn then works.
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: ["idle", "running"] });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.dispatch.action).toBe("prompt");
+    expect(out.watch.prompted).toBe(0);
+    expect(d.prompts).toHaveLength(1);
+  });
+
+  it("prompts when the session the dispatch prompted ends without the page", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: ["idle", "idle"] });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch).toMatchObject({ session: "idle", prompted: 1 });
+    expect(d.prompts).toHaveLength(2);
+  });
+
+  it("reports a refused prompt once, counts no prompt, and still ends normally", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({
+      statuses: ["idle", "failed"],
+      promptResults: [undefined, Object.assign(new Error("prompt failed: 400"), { status: 400 })],
+    });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch).toEqual({
+      page: "missing",
+      session: "failed",
+      prompted: 0,
+      polls: 48,
+    });
+    expect(h.lines.filter((l) => l.startsWith("watch prompt=refused"))).toHaveLength(1);
+    expect(d.calls.filter((c) => c.startsWith("create") || c.startsWith("delete")))
+      .toEqual([]);
+  });
+
+  it("writes no watch output for a dispatch that produced no session", async () => {
+    const pages = pageReader([200]);
+    const d = dailyClient({
+      statuses: [null],
+      createError: Object.assign(new Error("create failed: 401"), { status: 401 }),
+    });
+    const h = harness();
+    const error = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("create rejected");
+    // No receipt, no watch lines, no watch window: the refusal exits at once.
+    expect(h.lines).toEqual([]);
+    expect(pages.calls).toEqual([]);
+    expect(h.sleeps).toEqual([]);
+    // The refusal keeps the exit code it always had.
+    expect(dispatchExitCode(error)).toBe(1);
+  });
+
+  it("watches the day it dispatched across UTC midnight", async () => {
+    let clock = Date.parse("2026-11-30T23:59:50Z");
+    const pages = pageReader([404, 404, 200]);
+    const d = dailyClient({ statuses: [null, "running"] });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      client: d.client,
+      readPage: pages.readPage,
+      now: () => new Date(clock),
+      sleep: async (ms: number) => {
+        h.sleeps.push(ms);
+        clock += ms;
+      },
+      log: h.log,
+    });
+    expect(d.calls).toContain("create:agency-steward-2026-11-30");
+    expect(pages.calls.every((url) => url.includes("2026-11-30.md"))).toBe(true);
+    expect(out.watch.polls).toBe(3);
+    // The clock crossed midnight while the watch ran, and the watch kept its day.
+    expect(clock).toBeGreaterThan(Date.parse("2026-12-01T00:00:00Z"));
+  });
+});
+
+describe("parseArgs", () => {
+  it("defaults the window to the policy the job runs", () => {
+    expect(WATCH_WINDOW_S).toBe(720);
+    expect(WATCH_POLL_S).toBe(15);
+    expect(parseArgs([])).toEqual({ watchWindowS: WATCH_WINDOW_S });
+  });
+
+  it("takes --watch-s in seconds, inline or separate", () => {
+    expect(parseArgs(["--watch-s", "60"])).toEqual({ watchWindowS: 60 });
+    expect(parseArgs(["--watch-s=90"])).toEqual({ watchWindowS: 90 });
+  });
+
+  it("refuses a window that is not a positive number", () => {
+    for (const value of ["0", "-5", "soon", ""]) {
+      expect(parseArgs(["--watch-s", value])).toEqual({
+        error: "--watch-s needs a positive number of seconds",
+      });
+    }
+    expect(parseArgs(["--nope"])).toEqual({ error: "unknown argument: --nope" });
+  });
+
+  it("names the one flag the entry takes", () => {
+    expect(USAGE).toBe("usage: steward-daily.ts [--watch-s S]");
   });
 });

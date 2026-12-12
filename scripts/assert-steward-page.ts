@@ -12,8 +12,10 @@
  * page is a red pipeline with a name, not a warning above "Job succeeded".
  *
  * The page lands seconds-to-minutes after dispatch, so poll for up to
- * `--wait-s` and print one line per attempt. Each answer is classified once and
- * the class decides both whether to retry and what closes the run:
+ * `--wait-s` and print one line per attempt. Where the page is and what one
+ * read of it said live in `src/runtime/steward-page.ts`, shared with the
+ * dispatch job's watch; this file keeps the budget, the lines and the exit
+ * codes. The class decides both whether to retry and what closes the run:
  *
  * - present (`2xx`)
  * - not yet (`404`) — retried; an exhausted run keeps today's
@@ -28,36 +30,17 @@
  * misconfigured.
  */
 
-import { errorMessage } from "../src/errors.ts";
-import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
-import { gitlabFetch } from "../src/gitlab/http.ts";
 import {
-  DEFAULT_MEMORY_GROUP,
-  memoryGroupFromEnv,
-  memoryProjectFromEnv,
-} from "../src/memory/backend.ts";
+  pagePath,
+  stewardMemoryProject,
+  stewardPageReader,
+  type StewardPageRead,
+} from "../src/runtime/steward-page.ts";
 import { utcDay } from "../src/util/day.ts";
 
-type FetchImpl = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
-
-const DEFAULT_MEMORY_PROJECT = "slopkit/kit-memory";
-
-/**
- * The wiki the steward's sessions write today's page to: `kit-memory`, or
- * `kit-memory-flat-wiki` once the group is on the memory layer. The job runs
- * in a project's pipeline, which sees the group-level `KIT_MEMORY_LAYER_GROUPS`
- * on `slopkit`, as the relay that creates the steward's session does.
- */
-export function stewardMemoryProject(
-  env: Record<string, string | undefined>,
-): string {
-  return `${memoryGroupFromEnv(env) || DEFAULT_MEMORY_GROUP}/${memoryProjectFromEnv(env)}`;
-}
-const DEFAULT_WAIT_S = 1800;
-const DEFAULT_ATTEMPT_S = 15;
+/** The guard's own budget: half an hour of attempts, one every fifteen seconds. */
+export const DEFAULT_WAIT_S = 1800;
+export const DEFAULT_ATTEMPT_S = 15;
 
 export const USAGE =
   "usage: assert-steward-page.ts [--date YYYY-MM-DD] [--wait-s S] [--attempt-s S]";
@@ -71,7 +54,10 @@ export type Options = {
 export type RunOptions = {
   args: string[];
   env: Record<string, string | undefined>;
-  fetchImpl: FetchImpl;
+  fetchImpl: (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => Promise<Response>;
   sleep?: (ms: number) => Promise<void>;
   log?: (...args: unknown[]) => void;
   logError?: (...args: unknown[]) => void;
@@ -118,31 +104,6 @@ export function parseArgs(
   return { date, waitS, attemptS };
 }
 
-/** One answer: a status the server gave, or the error the read threw. */
-export type Answer = { status: number } | { error: string };
-
-/** What the loop may do with one answer. The loop asks this, not the status. */
-export type Verdict = "present" | "not-yet" | "cannot-read" | "could-not-read";
-
-/**
- * `4xx` answers a retry can still change: the server timed out waiting for the
- * request, or asked us to slow down. Both are the read not landing, not a
- * verdict about the page or the credential.
- */
-const TRANSIENT_4XX = new Set([408, 429]);
-
-export function classifyAnswer(answer: Answer): Verdict {
-  if ("error" in answer) return "could-not-read";
-  const { status } = answer;
-  if (status >= 200 && status < 300) return "present";
-  if (status === 404) return "not-yet";
-  if (TRANSIENT_4XX.has(status)) return "could-not-read";
-  if (status >= 400 && status < 500) return "cannot-read";
-  // 5xx, and any status outside the ranges above: the read did not land, and
-  // another attempt may change that.
-  return "could-not-read";
-}
-
 /**
  * The line that ends a cannot-read run. `401`/`403` is the failure a human most
  * needs named: a revoked token, a lost `api` scope, or a removed membership,
@@ -153,7 +114,7 @@ export function cannotReadLine(
   code: string,
   attempt: number,
   elapsedS: number,
-  project = DEFAULT_MEMORY_PROJECT,
+  project: string,
 ): string {
   const head =
     `ERROR: CANNOT READ ${path} (${project} answered ${code}) after ${attempt} attempt(s) (${elapsedS}s)`;
@@ -164,37 +125,6 @@ export function cannotReadLine(
     return `${head} — check GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN (the steward-page job sets GITLAB_TOKEN from GITLAB_GROUP_ACCESS_TOKEN), its api scope, and the identity's membership of ${project}`;
   }
   return `${head} — a retry cannot change this answer`;
-}
-
-export function pagePath(date: string): string {
-  return `roles/steward/daily/${date}.md`;
-}
-
-/**
- * The page's raw path under the API root. `pageUrl` keeps the whole URL for the
- * reader; the request itself takes the path, so the shape owns the base, the
- * header and the timeout.
- */
-function pagePathOnApi(
-  path: string,
-  project = DEFAULT_MEMORY_PROJECT,
-): string {
-  return `/projects/${
-    encodeURIComponent(project)
-  }/repository/files/${path.replaceAll("/", "%2F")}/raw?ref=main`;
-}
-
-/**
- * The page's raw URL. `api` is the base the shared endpoint rule resolved
- * (already ending in `/api/v4`), so this file never appends that segment or
- * names a host of its own.
- */
-export function pageUrl(
-  api: string,
-  path: string,
-  project = DEFAULT_MEMORY_PROJECT,
-): string {
-  return `${api}${pagePathOnApi(path, project)}`;
 }
 
 export async function run({
@@ -213,15 +143,9 @@ export async function run({
     logError(USAGE);
     return 2;
   }
-  // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
-  // `GITLAB_HOST`, which is only the fallback.
-  const api = gitlabApiUrl(env, "pipeline");
-  // The probe reads the status and cancels the body, so it takes the raw level
-  // of the shape; the credential comes from the shared rule.
-  const token = gitlabToken(env);
-  const path = pagePath(options.date);
+  const readPage = stewardPageReader(env, fetchImpl);
   const project = stewardMemoryProject(env);
-  const apiPath = pagePathOnApi(path, project);
+  const path = pagePath(options.date);
   // Attempts are `ceil(waitS / attemptS)`, and the wait after the last attempt
   // is skipped: sleeping past the budget cannot learn anything.
   const attempts = Math.max(1, Math.ceil(options.waitS / options.attemptS));
@@ -231,48 +155,31 @@ export async function run({
   // comparing minutes, not milliseconds.
   const elapsedS = () => Math.round((now().getTime() - started) / 1000);
 
-  let code = "000";
-  // Both are initialised for the compiler; the loop runs at least once.
-  let answer: Answer = { error: "no attempt" };
-  let verdict: Verdict = "could-not-read";
+  // Initialised for the compiler; the loop runs at least once.
+  let last: StewardPageRead = { path, code: "000", verdict: "could-not-read" };
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    try {
-      const res = await gitlabFetch({
-        apiUrl: api,
-        token,
-        path: apiPath,
-        fetchFn: fetchImpl,
-      });
-      code = String(res.status);
-      await res.body?.cancel();
-      answer = { status: res.status };
-    } catch (e) {
-      // A network error is not a 404: keep the reason visible in the last line.
-      code = errorMessage(e);
-      answer = { error: code };
-    }
+    last = await readPage(options.date);
     // The attempt line is printed before the class decides anything.
-    log(`attempt ${attempt} ${code} ${path}`);
-    verdict = classifyAnswer(answer);
-    if (verdict === "present") {
-      log(`steward page present: ${path} after ${attempt} attempt(s) (${elapsedS()}s)`);
+    log(`attempt ${attempt} ${last.code} ${last.path}`);
+    if (last.verdict === "present") {
+      log(`steward page present: ${last.path} after ${attempt} attempt(s) (${elapsedS()}s)`);
       return 0;
     }
-    if (verdict === "cannot-read") {
+    if (last.verdict === "cannot-read") {
       // One attempt, no sleep: the answer cannot change between attempts.
-      logError(cannotReadLine(path, code, attempt, elapsedS(), project));
+      logError(cannotReadLine(last.path, last.code, attempt, elapsedS(), project));
       return 1;
     }
     // No sleep after the last attempt: the budget is already spent.
     if (attempt < attempts) await sleep(options.attemptS * 1000);
   }
-  if (verdict === "not-yet") {
+  if (last.verdict === "not-yet") {
     logError(
-      `ERROR: MISSING ${path} (${project} answered ${code}) after ${attempts} attempt(s) (${elapsedS()}s)`,
+      `ERROR: MISSING ${last.path} (${project} answered ${last.code}) after ${attempts} attempt(s) (${elapsedS()}s)`,
     );
   } else {
     logError(
-      `ERROR: COULD NOT READ ${path} (${code}) after ${attempts} attempt(s) (${elapsedS()}s)`,
+      `ERROR: COULD NOT READ ${last.path} (${last.code}) after ${attempts} attempt(s) (${elapsedS()}s)`,
     );
   }
   return 1;

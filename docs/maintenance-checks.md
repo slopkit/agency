@@ -123,6 +123,12 @@ Budget the page guard against that: `steward-page` starts with the pipeline and 
 it around fourteen minutes in. On a retry night the page guard has less than its nominal half hour —
 if it reports a missing page, check `steward-review`'s attempt count before believing it.
 
+`steward-review` then follows the session it dispatched: after a confirmed handoff it reads the day's
+page every 15 s for 720 s, and while the page is missing it reads that session and prompts it once if
+it has stopped. So the dispatch job can last the handoff's ladder plus 720 s — 400 + 720 from the two
+constants, still inside the page guard's 1800 s — and the watch itself exits 0: the red stays with
+`steward-page`, which is the only job that sees the whole half hour.
+
 ## Stalled merges
 
 `stalled-merges` runs `node --experimental-strip-types scripts/report-stalled-merges.ts
