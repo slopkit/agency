@@ -5,6 +5,7 @@ kind: epic
 spec: indexer-guarantees-without-a-code-home
 source_mr_iid: 283
 split_from_mr_iid: 283
+mr_iid: 300
 ---
 # A registry row and a check line that the code keeps
 
