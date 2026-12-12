@@ -15,6 +15,7 @@ import {
   resolveJanitorMode,
   stewardInitialDataSchema,
   toolContextFromEnv,
+  useFeedbackSkill,
 } from "./shared.ts";
 
 /**
@@ -505,3 +506,19 @@ function markerId(plan: WakeMarkerPlan): string {
     ? `comment:${plan.target.noteId}`
     : "merge_request";
 }
+
+describe("slopkit feedback", () => {
+  const saved = process.env.MOB_API_KEY;
+  afterAll(() => {
+    if (saved === undefined) delete process.env.MOB_API_KEY;
+    else process.env.MOB_API_KEY = saved;
+  });
+
+  it("asks an opted-in session for feedback, and no other", () => {
+    delete process.env.MOB_API_KEY;
+    expect(agentInstructions("You are X.")).not.toContain("slopkit-feedback");
+    expect(useFeedbackSkill({})).toBe(false);
+    process.env.MOB_API_KEY = "mob";
+    expect(agentInstructions("You are X.")).toContain("`slopkit-feedback`");
+  });
+});

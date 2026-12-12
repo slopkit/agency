@@ -42,6 +42,11 @@ import {
   type WakeMarkerOutcome,
   type WakeMarkerPlan,
 } from "../relay/wake-markers.ts";
+import {
+  FEEDBACK_INSTRUCTION,
+  feedbackEnabled,
+} from "../runtime/feedback-env.ts";
+import { useLayerSkill } from "../skills/layer-skill.ts";
 import unslop from "../skills/unslop/SKILL.md";
 import { createToolsForRole } from "../tools/create-tools.ts";
 import { createStartNoteLatch } from "../tools/core/announce.ts";
@@ -588,7 +593,19 @@ export function mountAgentRuntime(
   })) {
     useTool(tool);
   }
+  useFeedbackSkill();
   return base;
+}
+
+/**
+ * Mounts `slopkit-feedback` (`layers/slopkit-feedback`) only when the session
+ * carries a Mob key, which the relay forwards only to projects that opted in
+ * (`feedbackCreateEnv`). Every other session never sees the skill.
+ */
+export function useFeedbackSkill(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!feedbackEnabled(env)) return false;
+  useLayerSkill("slopkit-feedback");
+  return true;
 }
 
 // The context builder lives in the Flue-free `src/tools/context.ts` so the
@@ -637,5 +654,6 @@ export function agentInstructions(
     ? ""
     : projectKnowledgeBlock(session?.projectPath ?? "", role);
   const knowledge = knowledgeBlock ? `\n\n${knowledgeBlock}` : "";
-  return `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend, system)}${knowledge}${sessionBlock}${digestBlock}`;
+  const feedback = feedbackEnabled() ? `\n\n${FEEDBACK_INSTRUCTION}` : "";
+  return `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend, system)}${feedback}${knowledge}${sessionBlock}${digestBlock}`;
 }

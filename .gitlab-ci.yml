@@ -44,6 +44,12 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "schedule"
 
 variables:
+  # SlopKit feedback is opt-in per project (`layers/slopkit-feedback`): only
+  # sessions of the projects listed here (`group/project`, comma list) get the
+  # Mob key and the `slopkit-feedback` skill. deploy.nix hands the list to the
+  # relay; the daily lanes in this pipeline read it directly. The key itself is
+  # the masked CI/CD variable MOB_API_KEY; without it nothing is posted.
+  KIT_FEEDBACK_PROJECTS: "slopkit/agency"
   # Extent of the deploy guard, used by both places it runs (kit:assert-secrets
   # and deploy's guard step). A role PAT joins the list when its consumer
   # lands; a name nothing reads would only red the nightly.

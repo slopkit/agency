@@ -61,6 +61,7 @@
         memory-flat-wiki = import ./layers/memory-flat-wiki/default.nix { inherit mem; };
         writing = import ./layers/writing/default.nix;
         quickpage = import ./layers/quickpage/default.nix;
+        slopkit-feedback = import ./layers/slopkit-feedback/default.nix;
         review-writing = import ./layers/review-writing/default.nix;
         operator-skills = import ./layers/operator-skills/default.nix;
       };

@@ -150,6 +150,27 @@ still loads and an agent that needs to publish reports the missing token. The sk
 git per command and never writes it to a file. The layer carries the same `skills.nix` pin as the
 other skill layers, so a test fails if the copies drift.
 
+### SlopKit feedback: the `slopkit-feedback` layer
+
+Agents use SlopKit's own tools all day, so they are told to say when one gets in the way. Every Flue
+role composes `layers/slopkit-feedback` through `agents/role.nix`. It declares the optional secret
+`MOB_API_KEY`, allows egress to `community.slopkit.dev` only, and carries the `slopkit-feedback` skill:
+search Mob first, vote or comment on an existing suggestion, and write at most one new suggestion per
+session through Mob's JSON API (`/api/v1`).
+
+Feedback is **opt-in per project**. `KIT_FEEDBACK_PROJECTS` (a comma list of `group/project`, `*` for
+all) names the projects that take part; it is set in this repository's `.gitlab-ci.yml`, so the relay
+deploy and the agency's own daily lanes both read it, and `slopkit/agency` is the first project on it.
+The relay forwards `MOB_API_KEY` on session create only to sessions of a listed project
+(`feedbackCreateEnv`, inside `roleCreateEnv`); a daily lane uses its own `CI_PROJECT_PATH`. Without the
+key a session mounts no skill and its instructions do not mention feedback, so a project that has not
+opted in never sees it. The operator, which spans projects, does not take part.
+
+`MOB_API_KEY` is a Mob API key, a JWT whose `scope` claim names what it may do. Make it on
+community.slopkit.dev/account/api-keys, signed in as the account the agents should post as, with
+`suggestion.read`, `suggestion.create`, `comment.create` and `vote.create`, and store it as a masked
+CI/CD variable on `slopkit/agency`. Revoking it there stops every session at once.
+
 ## The operator session
 
 The operator is not tied to one MR or one project. It is one long-lived conversation that works out

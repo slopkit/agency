@@ -121,6 +121,18 @@
       in
       if gawkPush == "" then { } else { GAWK_PUSH_TOKEN = gawkPush; }
     ) // (
+      # SlopKit feedback (`layers/slopkit-feedback`, `feedbackCreateEnv`): the
+      # projects that opted in (`group/project`, comma list, `*` for all) and
+      # the Mob API key their sessions post with. Each is left out when empty,
+      # because Push rejects an empty app.env value; without both no session
+      # gets the key and no role mounts the skill.
+      let
+        feedbackProjects = variables.KIT_FEEDBACK_PROJECTS or "";
+        mobKey = variables.MOB_API_KEY or "";
+      in
+      (if feedbackProjects == "" then { } else { KIT_FEEDBACK_PROJECTS = feedbackProjects; })
+      // (if mobKey == "" then { } else { MOB_API_KEY = mobKey; })
+    ) // (
       # Groups whose new sessions use the memory-flat-wiki layer
       # (`memoryBackendFromEnv`): a comma list, `*` for every group. Unset, every
       # session keeps agency's built-in memory. Left out when empty, because

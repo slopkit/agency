@@ -221,6 +221,48 @@ describe("roleCreateEnv", () => {
     });
   });
 
+  describe("slopkit feedback forwards", () => {
+    const opted = { KIT_FEEDBACK_PROJECTS: "slopkit/agency", MOB_API_KEY: "mob" };
+
+    it("forwards the Mob key to a session of an opted-in project", () => {
+      expect(
+        roleCreateEnv({
+          role: "developer",
+          projectPath: "slopkit/agency",
+          token: "pat",
+          env: env(opted),
+          emptyAnswer: "omit-env",
+        }),
+      ).toEqual({
+        GITLAB_TOKEN: "pat",
+        GITLAB_HOST: "gitlab.techtailors.net",
+        MOB_API_KEY: "mob",
+      });
+    });
+
+    it("reads a daily lane's project from CI_PROJECT_PATH", () => {
+      expect(
+        roleCreateEnv({
+          role: "steward",
+          token: "pat",
+          env: env({ ...opted, CI_PROJECT_PATH: "slopkit/agency" }),
+          emptyAnswer: "group-and-host",
+        })?.MOB_API_KEY,
+      ).toBe("mob");
+    });
+
+    it("forwards nothing to a project that did not opt in", () => {
+      const out = roleCreateEnv({
+        role: "developer",
+        projectPath: "slopkit/ui",
+        token: "pat",
+        env: env(opted),
+        emptyAnswer: "omit-env",
+      });
+      expect(out).not.toHaveProperty("MOB_API_KEY");
+    });
+  });
+
   it("names the layer backend for a group on the flag, and nothing otherwise", () => {
     const on = roleCreateEnv({
       role: "developer",
