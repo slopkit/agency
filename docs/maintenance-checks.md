@@ -25,6 +25,7 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `agency-devenv-layers` | the same gate: `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a dev-shell image with no `nix` engine, a missing package registry, or a role on the wrong side of the `devenv` layer |
 | `pipeline-scope` | every non-schedule `main` push | `.gitlab-ci.yml`, `stage: maintenance` | which half of the pipeline its rules skipped, and why |
 | `default-branch` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the default branch's head, its newest pipeline, and the last red on it |
+| `webhook-deliveries` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | relay webhook deliveries GitLab recorded as failed in the last 24 h, per project |
 
 ## The schedule gate
 
@@ -384,6 +385,33 @@ again.
 branch at all — no token, no project, a refused branch or pipeline read — because that is a broken
 check rather than a finding. It waits for nothing (`needs: []`), comments on nothing, wakes nobody,
 and writes nothing but its own trace line.
+
+## Webhook deliveries nobody saw fail
+
+GitLab does not retry a delivery the relay answered `4xx` or `5xx`, so each one is a lost label
+edge, merge cleanup or pipeline wake. On 2026-12-12 the relay had refused merge request events for
+at least two days with `400 body too large` (agency !245, !248, !265, !288, rig !102; rig !102
+merged and kept its `status::` label), and the relay log said only `handler error BodyTooLarge`.
+
+Two things now name a refusal:
+
+- **The relay**, at the moment it answers: one `relay: webhook refused status=… event=… project=…
+  mr=!… bytes=… reason=…` line and a `webhook_refused` event (red in the console's event list, and
+  durable with the rest of the events). A body refused before it is parsed has no project or merge
+  request, only GitLab's `X-Gitlab-Event` and the declared size.
+- **`webhook-deliveries`**, nightly: `scripts/report-webhook-deliveries.ts` reads GitLab's hook
+  history (`hooks/:id/events?status=client_failure|server_failure`) for every relay hook in the
+  group, so it also sees deliveries that never reached the relay (`internal error` when GitLab could
+  not connect, a `502` or `503` in front of it):
+
+```
+webhook-deliveries: slopkit/agency hook=47 refused=85 (400 x73, internal error x9, 503 x3) kinds=merge_request_hooks x80,pipeline_hooks x3,issue_hooks x1,note_hooks x1 newest=2026-12-12T08:57:39Z mr=!248,!265,!288,!245,!168,!300
+webhook-deliveries: projects=106 hooks=108 refused=138 in 9 project(s) since=2026-12-11T09:09:54Z unread=1
+```
+
+Like `default-branch`, the job is green whatever it finds and exits non-zero only when it cannot
+list the group. A hook whose history it could not read is named `unread`, never counted as clean.
+It reads six projects at a time; a hundred projects take a few minutes.
 
 ## What a `scope:` line means
 

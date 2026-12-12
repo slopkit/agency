@@ -67,6 +67,7 @@ describe("the schedule catalog covers the CI config", () => {
       "stalled-merges",
       "steward-page",
       "steward-review",
+      "webhook-deliveries",
     ]);
   });
 
@@ -128,6 +129,7 @@ describe("the schedule catalog covers the CI config", () => {
       "stalled-merges",
       "steward-page",
       "steward-review",
+      "webhook-deliveries",
     ]);
     const claimed = DAILY_LANES.flatMap((lane) => lane.jobs);
     for (const name of maintenance) {

@@ -453,6 +453,12 @@ must reach `/hooks/*` without Authelia. The console session is what keeps
 Request bodies over 64 KB are refused with `413` before they are buffered. The
 GitLab webhook (`/hooks/gitlab`) allows 4 MB: a merge request event repeats the
 description in `changes`, so a 20 KB description already makes a 70 KB event.
+Every webhook the relay answers with an error (bad token, too large, unparseable,
+no project, a handler failure) is logged as `relay: webhook refused …` and
+recorded as a `webhook_refused` event with the project, merge request, GitLab
+event kind and size it knew; GitLab does not retry those deliveries. The nightly
+`webhook-deliveries` job reports them from GitLab's side
+([maintenance checks](../docs/maintenance-checks.md)).
 
 **Specs.** `GET /api/specs?projectId=<id>` lists the project's spec runs;
 `&slug=<slug>` returns one with its epics and tasks. The tree comes from plan frontmatter on the

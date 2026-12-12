@@ -326,6 +326,26 @@ describe("gitlabPages", () => {
     expect(read.items).toHaveLength(3);
   });
 
+  it("stops after the page the caller's until accepts, keeping it", async () => {
+    const { urls, fetchFn } = stubPages([
+      { rows: [{ id: 1 }, { id: 2 }], next: "2" },
+      { rows: [{ id: 3 }, { id: 4 }], next: "3" },
+      { rows: [{ id: 5 }] },
+    ]);
+    const read = await gitlabPages<{ id: number }>({
+      ...base,
+      path: "/rows?per_page=2",
+      until: (batch) => batch.some((row) => (row as { id: number }).id >= 3),
+      fetchFn,
+    });
+    expect(read).toEqual({
+      items: [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }],
+      pages: 2,
+      truncated: false,
+    });
+    expect(urls).toHaveLength(2);
+  });
+
   it("asks the page parameter the caller names", async () => {
     const { urls, fetchFn } = stubPages([
       { rows: [{ id: 1 }, { id: 2 }], next: "2" },
