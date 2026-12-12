@@ -450,7 +450,9 @@ SSO stays off on the relay (`sso.enable = false` in `deploy.nix`), because GitLa
 must reach `/hooks/*` without Authelia. The console session is what keeps
 `/api/operator/*` to people who can sign in.
 
-Request bodies over 64 KB are refused with `413` before they are buffered.
+Request bodies over 64 KB are refused with `413` before they are buffered. The
+GitLab webhook (`/hooks/gitlab`) allows 4 MB: a merge request event repeats the
+description in `changes`, so a 20 KB description already makes a 70 KB event.
 
 **Specs.** `GET /api/specs?projectId=<id>` lists the project's spec runs;
 `&slug=<slug>` returns one with its epics and tasks. The tree comes from plan frontmatter on the

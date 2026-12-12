@@ -90,7 +90,7 @@ import {
   resolveClient,
 } from "./env-deps.ts";
 import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
-import { bodyOr413, readBody } from "./http-body.ts";
+import { bodyOr413, readBody, WEBHOOK_MAX_BODY_BYTES } from "./http-body.ts";
 import { serveRedriveRequest } from "./redrive.ts";
 import { renderRelayDashboard, renderStartResult } from "./web.ts";
 import {
@@ -920,7 +920,7 @@ export function createRelayHandler(
       return;
     }
     try {
-      const raw = await readBody(req);
+      const raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
       const event = JSON.parse(raw) as Record<string, unknown>;
       const kind = String(event.object_kind ?? "?");
       const gitlabUrl = gitlabBaseUrl(env);
