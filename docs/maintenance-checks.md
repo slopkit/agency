@@ -118,6 +118,13 @@ to reach a person on its first answer. A handoff that still cannot reach the run
 GitLab takes one or the other. Each retried attempt starts with the same read of the same session
 name, so it finds the earlier attempt's session rather than creating a second one.
 
+The template's Node bootstrap (`.kit_node`, for a runner with `nix` but no `node`) uses the same
+exit code. It builds `nixpkgs#nodejs_26` from the agency flake input; if that fails, it tries once
+more with an empty nix cache, because a broken `~/.cache/nix/gitv3` entry on a runner fails every
+fetch of that input there (2026-12-12: every lane on agentix ended as `node: command not found`).
+If both fail, the trace names the input and the job exits `75`, so the lanes retry it like a missed
+handoff.
+
 Budget the page guard against that: `steward-page` starts with the pipeline and waits 1800 s, and a
 `steward-review` that spends the whole budget on attempt 1 and gets a session on attempt 3 can start
 it around fourteen minutes in. On a retry night the page guard has less than its nominal half hour —
