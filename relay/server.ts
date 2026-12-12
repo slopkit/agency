@@ -91,6 +91,7 @@ import {
 } from "./env-deps.ts";
 import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
 import { bodyOr413, readBody, WEBHOOK_MAX_BODY_BYTES } from "./http-body.ts";
+import { recordWebhookRefusal, webhookTarget } from "./webhook-refusal.ts";
 import { serveRedriveRequest } from "./redrive.ts";
 import { renderRelayDashboard, renderStartResult } from "./web.ts";
 import {
@@ -912,16 +913,32 @@ export function createRelayHandler(
       res.writeHead(404).end("not found");
       return;
     }
+    const gitlabEvent = String(req.headers["x-gitlab-event"] ?? "");
+    const declaredBytes = Number(req.headers["content-length"] ?? "");
+    let bodyBytes: number | null = Number.isFinite(declaredBytes) && declaredBytes > 0
+      ? declaredBytes
+      : null;
+    let parsed: Record<string, unknown> | null = null;
+    const refuse = (status: number, reason: string) =>
+      recordWebhookRefusal({
+        status,
+        reason,
+        gitlabEvent,
+        bytes: bodyBytes,
+        ...webhookTarget(parsed),
+      });
     const refusal = webhookTokenRefusal(req, env);
     // Fail closed: no token configured means no anonymous webhook is accepted.
     if (refusal) {
-      console.error(`relay: reject webhook ${path} (${refusal})`);
+      refuse(401, refusal);
       res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
       return;
     }
     try {
       const raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
+      bodyBytes = Buffer.byteLength(raw);
       const event = JSON.parse(raw) as Record<string, unknown>;
+      parsed = event;
       const kind = String(event.object_kind ?? "?");
       const gitlabUrl = gitlabBaseUrl(env);
       const fromHook = projectFromWebhook(event);
@@ -930,7 +947,7 @@ export function createRelayHandler(
       const apiToken = gitlabToken(env);
 
       if (!projectId) {
-        console.error(`relay: project id missing object_kind=${kind}`);
+        refuse(500, `project id missing object_kind=${kind}`);
         res.writeHead(500).end("project id missing from webhook");
         return;
       }
@@ -1147,6 +1164,7 @@ export function createRelayHandler(
     } catch (error) {
       console.error("relay: handler error", error);
       if (!res.headersSent) {
+        refuse(400, errorMessage(error));
         res.writeHead(400).end(
           errorMessage(error),
         );

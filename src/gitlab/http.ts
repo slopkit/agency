@@ -80,6 +80,13 @@ export type GitLabPagesOptions = GitLabCall & {
    * print a lower bound instead of a tally.
    */
   maxPages?: number;
+  /**
+   * Stop after the page whose rows satisfy this, keeping that page. For a
+   * newest-first listing with no date filter (a hook's delivery history),
+   * `(rows) => oldest(rows) < since` reads only as far back as the caller
+   * cares. A walk it ended is not `truncated`: the caller asked for no more.
+   */
+  until?: (batch: readonly unknown[]) => boolean;
   /** Error prefix, e.g. `list open MRs`. */
   error: string;
 };
@@ -259,6 +266,7 @@ export async function gitlabPages<T>(
       break;
     }
     if (!more) break;
+    if (opts.until?.(batch)) break;
     const nextPage = Number(next);
     if (!Number.isInteger(nextPage) || nextPage < 1) {
       // The request was fine; its cursor was not. Nothing HTTP-shaped to

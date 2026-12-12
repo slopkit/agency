@@ -1,0 +1,334 @@
+#!/usr/bin/env node
+/**
+ * One line a night per project whose relay webhook GitLab could not deliver.
+ *
+ *   GITLAB_TOKEN=… node --experimental-strip-types \
+ *     scripts/report-webhook-deliveries.ts [--group slopkit] [--hours 24]
+ *
+ * GitLab does not retry a delivery the relay answered 4xx or 5xx, so each one
+ * is a lost label edge, merge cleanup or pipeline wake. On 2026-12-12 the relay
+ * had refused 48 merge request events in under four hours (`400 body too
+ * large`, agency !245 !248 !265 !288 and rig !102), going back at least two
+ * days; rig !102 merged and kept its `status::` label. The relay's log said
+ * `handler error BodyTooLarge` and nothing else, so nobody saw it until a person
+ * opened GitLab's hook history. That history is the record this reads: it also
+ * holds the deliveries that never reached the relay (a 502 or 524 in front of
+ * it), which the relay's own events cannot.
+ *
+ *   webhook-deliveries: slopkit/agency hook=47 refused=48 (400 x48) kinds=merge_request_hooks x48 newest=2026-12-12T07:18:02Z mr=!288,!245,!248,!265
+ *   webhook-deliveries: projects=104 hooks=98 refused=51 in 2 project(s) since=2026-12-11T02:00:00Z unread=0
+ *
+ * The job is green whatever the lines say, like `default-branch`: it exits
+ * non-zero only when it could not list the group's projects at all. A hook
+ * whose history could not be read is named `unread`, not counted as clean.
+ */
+import { errorMessage } from "../src/errors.ts";
+import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { gitlabPages } from "../src/gitlab/http.ts";
+
+type FetchImpl = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<Response>;
+
+type Api = { apiUrl: string; token: string; fetchFn: FetchImpl };
+
+/** The path every enrolled project's relay hook ends in. */
+export const RELAY_HOOK_PATH = "/hooks/gitlab";
+/** GitLab answers 400 for a larger `per_page` on hook events. */
+const EVENTS_PER_PAGE = 20;
+/** At most this many pages per hook and status: 500 deliveries a night. */
+const MAX_EVENT_PAGES = 25;
+
+type Project = { id: number; path_with_namespace: string };
+type Hook = { id: number; url: string };
+export type HookEvent = {
+  created_at: string;
+  trigger?: string;
+  response_status?: number | string;
+  request_data?: Record<string, unknown>;
+};
+
+export type HookSummary = {
+  project: string;
+  hookId: number;
+  refused: number;
+  statuses: Map<string, number>;
+  kinds: Map<string, number>;
+  newest: string;
+  mrs: number[];
+};
+
+function count(map: Map<string, number>, key: string): void {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+function histogram(map: Map<string, number>): string {
+  return [...map.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([key, n]) => `${key} x${n}`)
+    .join(", ");
+}
+
+function eventMr(data: Record<string, unknown> | undefined): number | null {
+  if (!data) return null;
+  const kind = String(data.object_kind ?? "");
+  const source = (kind === "merge_request"
+    ? data.object_attributes
+    : data.merge_request) as Record<string, unknown> | undefined;
+  const iid = Number(source?.iid);
+  return Number.isInteger(iid) && iid > 0 ? iid : null;
+}
+
+/** The failed deliveries of one hook, newer than `since`, as one summary. */
+export function summarizeHook(
+  project: string,
+  hookId: number,
+  events: HookEvent[],
+  since: Date,
+): HookSummary {
+  const summary: HookSummary = {
+    project,
+    hookId,
+    refused: 0,
+    statuses: new Map(),
+    kinds: new Map(),
+    newest: "",
+    mrs: [],
+  };
+  for (const event of events) {
+    if (Date.parse(event.created_at) < since.getTime()) continue;
+    summary.refused += 1;
+    count(summary.statuses, String(event.response_status ?? "?"));
+    count(summary.kinds, event.trigger ?? "?");
+    if (event.created_at > summary.newest) summary.newest = event.created_at;
+    const mr = eventMr(event.request_data);
+    if (mr && !summary.mrs.includes(mr) && summary.mrs.length < 8) {
+      summary.mrs.push(mr);
+    }
+  }
+  return summary;
+}
+
+export function renderHookLine(summary: HookSummary): string {
+  const kinds = histogram(summary.kinds).replaceAll(", ", ",");
+  return `webhook-deliveries: ${summary.project} hook=${summary.hookId}` +
+    ` refused=${summary.refused} (${histogram(summary.statuses)})` +
+    ` kinds=${kinds} newest=${summary.newest.replace(/\.\d+Z$/, "Z")}` +
+    (summary.mrs.length ? ` mr=${summary.mrs.map((m) => `!${m}`).join(",")}` : "");
+}
+
+type Read<T> = { ok: true; value: T } | { ok: false; message: string };
+
+async function read<T>(fn: () => Promise<T>): Promise<Read<T>> {
+  try {
+    return { ok: true, value: await fn() };
+  } catch (error) {
+    return { ok: false, message: errorMessage(error) };
+  }
+}
+
+function listProjects(api: Api, group: string): Promise<Read<Project[]>> {
+  return read(async () =>
+    (await gitlabPages<Project>({
+      ...api,
+      path: `/groups/${encodeURIComponent(group)}/projects` +
+        "?include_subgroups=true&archived=false&per_page=100",
+      pageSize: 100,
+      error: `list ${group} projects`,
+    })).items
+  );
+}
+
+function listHooks(api: Api, projectId: number): Promise<Read<Hook[]>> {
+  return read(async () =>
+    (await gitlabPages<Hook>({
+      ...api,
+      path: `/projects/${projectId}/hooks?per_page=100`,
+      pageSize: 100,
+      error: `list hooks of ${projectId}`,
+    })).items
+  );
+}
+
+/** Failed deliveries newest first, read until they are older than `since`. */
+function failedEvents(
+  api: Api,
+  projectId: number,
+  hookId: number,
+  since: Date,
+): Promise<Read<HookEvent[]>> {
+  const olderThanSince = (batch: readonly unknown[]) => {
+    const oldest = (batch.at(-1) as HookEvent | undefined)?.created_at;
+    return !oldest || Date.parse(oldest) < since.getTime();
+  };
+  return read(async () => {
+    const all: HookEvent[] = [];
+    for (const status of ["client_failure", "server_failure"]) {
+      const { items } = await gitlabPages<HookEvent>({
+        ...api,
+        path: `/projects/${projectId}/hooks/${hookId}/events` +
+          `?status=${status}&per_page=` + String(EVENTS_PER_PAGE),
+        pageSize: EVENTS_PER_PAGE,
+        maxPages: MAX_EVENT_PAGES,
+        until: olderThanSince,
+        error: `read ${status} deliveries of hook ${hookId}`,
+      });
+      all.push(...items);
+    }
+    return all;
+  });
+}
+
+/** How many projects are read at once. */
+const PROJECT_CONCURRENCY = 6;
+
+/** `fn` over `items`, at most `limit` at a time, results in input order. */
+export async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = Array.from({ length: items.length });
+  let next = 0;
+  const workers = Array.from(
+    { length: Math.min(limit, items.length) },
+    async () => {
+      while (next < items.length) {
+        const index = next++;
+        results[index] = await fn(items[index] as T);
+      }
+    },
+  );
+  await Promise.all(workers);
+  return results;
+}
+
+type ProjectResult = {
+  hooks: number;
+  refused: number;
+  unread: number;
+  lines: string[];
+};
+
+async function readProject(
+  api: Api,
+  project: Project,
+  since: Date,
+): Promise<ProjectResult> {
+  const result: ProjectResult = { hooks: 0, refused: 0, unread: 0, lines: [] };
+  const list = await listHooks(api, project.id);
+  if (!list.ok) {
+    result.unread += 1;
+    result.lines.push(
+      `webhook-deliveries: ${project.path_with_namespace} unread hooks: ${list.message}`,
+    );
+    return result;
+  }
+  for (const hook of list.value) {
+    if (!hook.url.split("?")[0]?.endsWith(RELAY_HOOK_PATH)) continue;
+    result.hooks += 1;
+    const events = await failedEvents(api, project.id, hook.id, since);
+    if (!events.ok) {
+      result.unread += 1;
+      result.lines.push(
+        `webhook-deliveries: ${project.path_with_namespace} hook=${hook.id} unread: ${events.message}`,
+      );
+      continue;
+    }
+    const summary = summarizeHook(
+      project.path_with_namespace,
+      hook.id,
+      events.value,
+      since,
+    );
+    if (!summary.refused) continue;
+    result.refused += summary.refused;
+    result.lines.push(renderHookLine(summary));
+  }
+  return result;
+}
+
+function flag(args: string[], name: string): string | undefined {
+  const prefix = `--${name}`;
+  const index = args.indexOf(prefix);
+  if (index >= 0) return args[index + 1];
+  return args.find((a) => a.startsWith(`${prefix}=`))?.slice(prefix.length + 1);
+}
+
+export async function main(opts: {
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  fetchImpl: FetchImpl;
+  now?: Date;
+  log?: (line: string) => void;
+  logError?: (line: string) => void;
+}): Promise<number> {
+  const log = opts.log ?? console.log;
+  const logError = opts.logError ?? console.error;
+  const token = gitlabToken(opts.env);
+  if (!token) {
+    logError("report-webhook-deliveries: GITLAB_TOKEN is required");
+    return 1;
+  }
+  const group = flag(opts.args, "group") ??
+    opts.env.CI_PROJECT_ROOT_NAMESPACE ?? "slopkit";
+  const hours = Number(flag(opts.args, "hours") ?? "24");
+  if (!Number.isFinite(hours) || hours <= 0) {
+    logError(`report-webhook-deliveries: --hours must be a positive number`);
+    return 1;
+  }
+  const now = opts.now ?? new Date();
+  const since = new Date(now.getTime() - hours * 3_600_000);
+  const api: Api = {
+    apiUrl: gitlabApiUrl(opts.env, "pipeline"),
+    token,
+    fetchFn: opts.fetchImpl,
+  };
+
+  const projects = await listProjects(api, group);
+  if (!projects.ok) {
+    logError(
+      `report-webhook-deliveries: could not list ${group}: ${projects.message}`,
+    );
+    return 1;
+  }
+
+  // Projects are read a few at a time: one at a time took over ten minutes
+  // for a hundred projects. Lines are printed in project order regardless.
+  const results = await mapLimit(
+    projects.value,
+    PROJECT_CONCURRENCY,
+    (project) => readProject(api, project, since),
+  );
+  let hooks = 0;
+  let refused = 0;
+  let unread = 0;
+  let failing = 0;
+  for (const result of results) {
+    hooks += result.hooks;
+    unread += result.unread;
+    refused += result.refused;
+    if (result.refused) failing += 1;
+    for (const line of result.lines) log(line);
+  }
+  log(
+    `webhook-deliveries: projects=${projects.value.length} hooks=${hooks}` +
+      ` refused=${refused} in ${failing} project(s)` +
+      ` since=${since.toISOString().replace(/\.\d+Z$/, "Z")} unread=${unread}`,
+  );
+  return 0;
+}
+
+if (import.meta.main) {
+  try {
+    process.exitCode = await main({
+      args: process.argv.slice(2),
+      env: process.env,
+      fetchImpl: fetch,
+    });
+  } catch (error) {
+    console.error(errorMessage(error));
+    process.exitCode = 1;
+  }
+}

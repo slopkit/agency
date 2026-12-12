@@ -2730,6 +2730,65 @@ describe("createRelayHandler — operator list and readiness routes", () => {
   });
 });
 
+describe("createRelayHandler — refused webhooks are named", () => {
+  const refusedEvents = () =>
+    getRelayObservability().events(50).filter((e) => e.kind === "webhook_refused");
+
+  it("records a too-large delivery with its event kind and size", async () => {
+    const handler = createRelayHandler({ KIT_WEBHOOK_TOKEN: "t" }, {});
+    const { req, res, done } = mockReqRes("{}", "POST", "/hooks/gitlab", {
+      "x-gitlab-token": "t",
+      "x-gitlab-event": "Merge Request Hook",
+      "content-length": String(5 * 1024 * 1024),
+    });
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(400);
+    expect(refusedEvents()).toEqual([
+      expect.objectContaining({
+        ok: false,
+        reason: "body too large",
+        detail: `400 body too large (Merge Request Hook, ${5 * 1024 * 1024} bytes)`,
+      }),
+    ]);
+  });
+
+  it("names the merge request of a parsed delivery it could not handle", async () => {
+    const handler = createRelayHandler({ KIT_WEBHOOK_TOKEN: "t" }, {});
+    const { req, res, done } = mockReqRes(
+      { object_kind: "merge_request", object_attributes: { iid: 7 } },
+      "POST",
+      "/hooks/gitlab",
+      { "x-gitlab-token": "t", "x-gitlab-event": "Merge Request Hook" },
+    );
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(500);
+    expect(refusedEvents()).toEqual([
+      expect.objectContaining({
+        mrIid: 7,
+        reason: "project id missing object_kind=merge_request",
+      }),
+    ]);
+  });
+
+  it("records a refused token without reading the body", async () => {
+    const handler = createRelayHandler({ KIT_WEBHOOK_TOKEN: "t" }, {});
+    const { req, res, done } = mockReqRes("{}", "POST", "/hooks/gitlab", {
+      "x-gitlab-token": "wrong",
+      "x-gitlab-event": "Note Hook",
+    });
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(401);
+    expect(refusedEvents()).toHaveLength(1);
+    expect(refusedEvents()[0]?.detail).toContain("401");
+  });
+});
+
 describe("createRelayHandler — body limits", () => {
   it("refuses an oversized body with 413 instead of buffering it", async () => {
     const res = await callPanel("POST", "/api/operator/start", {

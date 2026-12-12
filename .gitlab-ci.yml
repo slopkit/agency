@@ -676,6 +676,24 @@ default-branch:
       when: always
     - when: never
 
+# GitLab does not retry a webhook delivery the relay refused, so each one is a
+# lost wake. This names, per project, every refused relay delivery in the last
+# 24 h from GitLab's own hook history; see docs/maintenance-checks.md.
+webhook-deliveries:
+  extends: .test_node
+  stage: maintenance
+  needs: []
+  variables:
+    GITLAB_HOST: gitlab.techtailors.net
+  script:
+    # The group token reads every project's hooks; assigned here for the same
+    # reason as `default-branch`. The report only reads.
+    - GITLAB_TOKEN="$GITLAB_GROUP_ACCESS_TOKEN" node --experimental-strip-types scripts/report-webhook-deliveries.ts
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
+      when: always
+    - when: never
+
 # Named red job for a deploy ref that is not configured. It asserts the
 # refs `deploy` feeds into deploy.nix, on the same pipeline input the deploy
 # receives them on. It cannot gate `deploy` with `needs` (maintenance is the
