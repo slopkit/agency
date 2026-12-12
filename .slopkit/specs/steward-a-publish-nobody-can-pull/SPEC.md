@@ -1,176 +1,131 @@
 ---
-title: A publish nobody can pull, and a red nobody can name
+title: A fleet nobody checks, and a red nobody can name
 kind: spec
 mr_iid: 282
 ---
-# A publish nobody can pull, and a red nobody can name
+# A fleet nobody checks, and a red nobody can name
 
-Steward review, 2026-12-06 (pipeline `19645`, scheduled 02:03:12Z, sha `5d4eb1b9`), with the registry
-read again by the scaffolder the same morning. Every number, command and trace line quoted here is in
+Steward review, 2026-12-06 (pipeline `19645`, sha `5d4eb1b9`), re-read by the scaffolder on
+2026-12-12 after main fixed the card address. Every number, command and trace line quoted here is in
 [RESEARCH.md](RESEARCH.md).
 
 ## Problem Statement
 
-A publish leaves two records on `repo.slopkit.dev` for the same tag: the tag address in its own success
-line, and the pull card. They no longer agree, and no job reads both.
-
-Today `agents/agency-steward/tags/latest` answers 200 with `Last-Modified: Sat, 05 Dec 2026 09:08:18`,
-which matches the publish that wrote it. `agents/agency-steward@latest`, the address the card page prints
-for `rig pull`, answers 200 with `2026-11-29T21:18:10`. The layer publish from
-pipeline `19611` wrote `layers/chromium/tags/5d4eb1b9` at `20:27:26` on 5 December; `layers/chromium@5d4eb1b9`
-answers 404.
-
-The eleven `latest` records, read between 02:06Z and 02:27Z:
-
-| role | `/tags/latest` | card `@latest` |
-|---|---|---|
-| developer | **404** | 2026-11-29 21:06:32 |
-| documenter | 2026-12-05 08:50:27 | 2026-11-29 21:08:38 |
-| guardian | 2026-12-05 08:56:45 | 2026-11-29 21:09:36 |
-| indexer | 2026-12-05 08:58:50 | 2026-11-29 21:10:32 |
-| janitor | **404** | 2026-11-29 21:11:34 |
-| operator | **404** | 2026-11-29 21:13:54 |
-| planner | **404** | 2026-11-29 21:15:13 |
-| reviewer | **404** | 2026-11-29 21:16:17 |
-| scaffolder | 2026-12-05 09:07:05 | 2026-11-29 21:17:19 |
-| steward | 2026-12-05 09:08:18 | 2026-11-29 21:18:10 |
-| tester | 2026-12-05 09:09:47 | 2026-11-29 21:19:16 |
-
-Six tags moved on 5 December. Not one card did. Five tags have no record at all, and every card still
-names 29 November, so the pull address offers an image a week older than the last publish.
-
-The check that should have caught this reads only the card, and the publish reports only the tag, so
-neither side is ever contradicted. Job `98145` (2026-12-05 08:37Z) is the run that wrote the six tags:
-
-- The read-back called all eleven `latest` cards `stale` and all eleven commit tags `absent`, ending
-  `0/22 tag(s) satisfied`, `failed_calls=16`, `freshness=red`. Six of those `stale` cards belong to tags
-  the run had just written; five belong to tags whose publish call had failed, and the trace cannot tell
-  the two apart.
-- Sixteen publish calls failed upstream. The commit tag failed for every role with `layer 'base' source
-  directory is missing; cannot publish a flake archive`. The `latest` call failed for developer,
-  janitor, operator, planner and reviewer with `layer 'osmani-security' file
-  'references/security-checklist.md' source is missing`. Those are the five roles whose tag record is
-  now gone.
-
-The next evening's publish went no further. Job `98688` (`19611`, 2026-12-05 20:18Z) published
-`chromium:5d4eb1b9`: rig exited 0 with `failed_calls=0` and wrote the tag at `20:27:26.123Z`. The
-read-back at `20:27:28.189Z` answered `status=404 verdict=absent`, because it read the card, and
-`publish-agents` was skipped because the job it needs had failed. The tag is still there. The card is
-still absent.
-
-A verdict failure and a publish failure are different events, and the pipeline cannot tell them apart.
-
-The last line a human reads about that red cannot say what happened either. `default-branch` job
-`98904` printed:
+The record `rig` pulls can answer with an older state than the last green publish, and no job watches
+it. On 11 December job `101484` read every role's `latest` at 08:40 to 08:56 and ended `22/22 tag(s)
+satisfied`, `freshness=ok`. At 02:12 on 12 December the same eleven routes answered the state of 5
+December: five 404 and six at the timestamps of the 5 December writes.
 
 ```text
-last-red=19611 publish-chromium (no count: no error summary in the trace) 5h34m ago
+developer 404
+documenter 200 2026-12-05 08:50:27
+steward   200 2026-12-05 09:08:18
 ```
 
-The trace holds `ERROR: ABSENT chromium@5d4eb1b9 the registry has no such tag`. The reader's error
-pattern does not match a line that begins `ERROR:`, so it counted 1 such line and matched 0. This is
-the second night in a row the line says the numbers are missing while they are present (steward review
-2026-12-04, finding 2).
+The five roles with no `latest` were developer, janitor, operator, planner and reviewer. A session for
+one of them has no image to pull, and nothing in the pipeline said so. The 04:59 publish rewrote all
+eleven.
+
+The reds this spec started from were the check reading the wrong card. Main fixed that on 6 and 9
+December (`514a07d`, `a417e1e`): every tag card lives at `<kind>/<name>/tags/<tag>`, the route `rig`
+pulls, and the old `name@tag` cards are 0.4.x leftovers frozen at 29 November. That fix is not in
+question here.
+
+Three gaps survive it.
+
+- A publish reads only the targets it wrote. A chromium run reads its layer. Between a rollback and the
+  next role publish, no job looks at the fleet, and the path gates can keep that publish days away.
+- A missing `latest` is named when a role run reads it, never repaired, so the artifact returns only
+  when the next publish rewrites every tag.
+- The red line still cannot count its error. `default-branch` job `98904` printed
+  `last-red=19611 publish-chromium (no count: no error summary in the trace)` over a trace holding
+  `ERROR: ABSENT chromium@5d4eb1b9 the registry has no such tag`. The reader's pattern matches
+  `error TS…` and `…Error:`, not a bare `ERROR:` line, and main still carries that pattern. A failed
+  publish prints `ERROR: publish failed for <ref>`, so every publish failure reads the same way.
 
 ## Solution
 
-A publish ends by proving what the fleet can pull. Each tag is read at both addresses, the publish's
-and the fleet's, and a red line names which one did not move. Every publish prints the fleet's pull
-cards, and a card the run itself wrote gets one re-publish and one re-read. A red default branch quotes
-the error its trace carries.
+A publish ends by proving the fleet's inventory: every role's `latest` is read at the route `rig` pulls,
+a missing one is republished once and re-read, and the job reds only if it is still missing. The nightly
+default-branch line states the same inventory, so a rollback between publishes is visible the next
+morning. A red default branch counts and quotes the error its trace carries.
 
 ## Delivery shape
 
 - Size: medium
 - Shape: single-task
-- Rationale: one verdict over two existing records, one inventory read and one reader rule, each added
-  where the pipeline already looks. No schema, no new job, no new secret.
+- Rationale: one inventory read with two callers and one reader rule, each added where the pipeline
+  already looks. No new job, secret, or schema.
 
 ## User Stories
 
-1. As the steward reading a red default branch, I want each tag read at the address the publish reports
-   and the address the fleet pulls, so a publish whose card did not move is named as that, not as a
-   stale tag.
-2. As an operator, I want every publish to print the fleet's pull cards and to put back a card the run
-   itself wrote, so the age of the fleet's image is visible at the job that caused it.
+1. As an operator, I want every publish to read all eleven `latest` tags and repair a missing one, so a
+   fleet that lost an artifact gets it back at the job that can see the gap.
+2. As the steward reading the nightly line, I want the fleet's inventory on it, so a rollback between
+   publishes is visible the next morning instead of at the next push.
 3. As an agent woken on a red default branch, I want the line to quote the error its trace carries, so I
    know what to fix without opening the job.
 
 ## Implementation Decisions
 
-**The verdict is about the pair.** Each tag is read twice: the card (`<host>/agents/agency-<role>@<tag>`)
-and the tag record (`<host>/agents/agency-<role>/tags/<tag>`). `moved` still means the card names this
-run. A fresh tag record with an old or missing card is `card-behind`, because the publish worked and
-`rig pull` still hands out an older artifact. A stale card with no tag record is `tag-missing`, and the
-line says what the fleet still pulls. A card and a tag that are both older than the run are `stale`;
-neither present is `absent`; an unanswered read stays `unreadable`. The probe line prints both reads, so
-the trace shows the disagreement even when the run is green.
+**Presence, not freshness.** The inventory asks whether a role's `latest` resolves, never whether it
+moved. Freshness stays the read-back's job, with its existing `--skew-s`.
 
-**No settle window.** The evidence for one was a card read two seconds after a write of the other
-record, and six days later that card still names 29 November. A re-read inside a window would print the
-same verdict and cost the job minutes. The only re-read is the one after a repair. The existing
-`--skew-s` tolerance does not change: it compares the run's start with a record's timestamp.
+**One inventory read, two callers.** One module reads `<host>/agents/agency-<role>/tags/latest` for the
+eleven roles from the workspace and returns which are missing. It takes the registry read as an injected
+function, so it needs no registry in a test. The publish script calls it after its loop; the nightly
+report calls it and appends `fleet=11/11` or `fleet=MISSING:developer,janitor` to its one line. The read
+needs no credential, and the address comes from the builder the read-back already uses.
 
-**Every publish prints the fleet's cards.** After the loop the run reads `latest` for all eleven roles
-and prints one line: `latest 11/11` when every card names this run, or one line per role that does not
-(`CARD-BEHIND steward:latest card=2026-11-29 tag=2026-12-05`). A card or tag behind this run for a
-target the run published gets one re-publish of `latest` and one re-read; still behind is a red job
-naming the role and the side that is behind. A card another target owns is named and never republished
-from here: the chromium job runs first, the role publish is what owns a role card, and a failed
-chromium job skips that publish through the pipeline's `needs` edge.
+**One repair, at publish time.** A missing tag for a role gets one bounded publish of that role's
+`latest` and one re-read. Still missing is a red job naming the role. A role run repairs the roles it
+publishes; a chromium run repairs a missing role tag too, because it is the only writer that will see
+the fleet that day, and it publishes `latest` only. The repair is the bounded publish call the loop
+already makes, so a wedge names the role and the budget.
 
-**The catalog is shared state.** A publish rewrites it, so the chromium layer job reads the fleet
-inventory too, and the assertion is written once and used by both jobs.
+**The nightly only reports.** The report's contract is one line and no writes. A missing fleet tag
+appears in the line and does not change the job's exit status; the publish is what reds.
 
-**A verdict failure and a publish failure stay distinguishable.** The job's exit status keeps meaning
-"this run's tags are not what the fleet pulls". The inventory line means "this role's card is not what
-the fleet pulls". Neither may be the only signal.
+**The job's exit status means the fleet is provable.** A tag still missing after one repair ends the
+publish red.
 
-**The two addresses are one tag in two forms.** The publisher reports
-`<host>/agents/agency-<role>/tags/<tag>`; `rig pull` prints `<host>/agents/agency-<role>@<tag>`, which is
-what the check reads. Neither may be rewritten into the other to make a verdict agree.
-
-**The default-branch reader counts a bare `ERROR:` line.** The error pattern also matches `ERROR: …`,
-with the runner's closing `ERROR: Job failed` still excluded. The trace excerpt in
-[RESEARCH.md](RESEARCH.md) is the fixture shape.
+**The reader counts a bare `ERROR:` line.** The pattern also matches `ERROR: …`, with the runner's
+closing `ERROR: Job failed` still excluded. The trace excerpt in [RESEARCH.md](RESEARCH.md) is the
+fixture shape.
 
 ## Testing Decisions
 
-- Pair verdict: the freshness check already takes its fetch as an injected function, and the pair read is
-  two calls through it. One test drives each verdict with a fabricated pair: both fresh (`moved`), tag
-  fresh with an old card (`card-behind`), tag absent with an old card (`tag-missing`), both old
-  (`stale`), neither present (`absent`), one read unanswered (`unreadable`). It asserts the verdict and
-  the detail that names the side.
-- Inventory: one test over a fake registry read and a fake publish call, at the seam where the run
-  already asks one decision between publish calls. One role behind out of eleven must produce its named line, exactly one
-  re-publish, and one re-read; a card owned by another target must be named and not republished; still
-  behind after the repair must be the red.
+- Inventory: one test over a fake registry read and a fake publish call. Ten of eleven present must
+  print the one `MISSING` line, make exactly one publish call, and re-read; still missing must be the
+  red; all eleven present must print `fleet 11/11` and call no publish.
+- Nightly: the report's existing fetch seam plus a fake registry read; the rendered line carries the
+  inventory, and a missing role leaves the exit status at zero.
 - Reader: one test over a captured trace whose only failure is `ERROR: ABSENT …`, following the existing
   trace fixtures, plus the existing epilogue case to prove `ERROR: Job failed` is still excluded.
+- The address is already pinned by the read-back's own test (`<kind>/<name>/tags/<tag>`); the inventory
+  reuses that builder, so it needs no second address test.
 
 ## Out of Scope
 
-- Why the two records disagree. Whether the publish loses the card write, a reader serves a cached copy,
-  or the catalog is rebuilt from one of them: this spec names the split and refuses to call it a
-  finished publish. The write path belongs to `slopkit/rig`.
-- rig's archive errors. `layer 'base' source directory is missing` and `osmani-security … source is
-  missing` come from `rig publish` in `slopkit/rig`. This spec makes their result visible, not their
-  cause fixed.
+- Why the route can answer an older state than the last green publish. Whether a publish rewrites the
+  catalog from a stale view, a read is served an older copy, or a writer is replayed: this spec watches
+  and repairs the state, and the write path belongs to `slopkit/rig`.
+- The card address and the legacy `@` alias. Main fixed the address on 6 and 9 December; the alias and
+  the UI that still prints it belong to the registry.
+- rig's archive errors (`layer 'base' source directory is missing`, `osmani-security … source is
+  missing`), which failed sixteen calls on 5 December. Their result is what the repair covers.
 - Who is woken for a red default branch. That is `agency!236`, still open.
-- The image tag scheme (commit tags beside `latest`), the pull policy, and which record a session should
-  resolve. Changing any of them is a larger decision than the evidence here supports.
-- Widening the merge or pipeline gates. No label, status, or merge rule changes.
+- The image tag scheme and Rig's pull policy; any merge or pipeline gate.
 
 ## Further Notes
 
-Rejected: trusting the tag record alone. It would turn this run green while the pull address still names
-a week-old artifact, which is the failure this spec exists to catch.
+Rejected: a settle window. The 5 December read that looked like a two-second lag was the wrong address,
+and the 12 December rollback lasted at least eleven hours, so a 300s window would print the same
+verdict and cost the job minutes.
 
-Rejected: a settle window. The two-second card read was not a lag; the card never caught up, and the
-same card is still six days behind. Reading the same record again cannot fix a check that reads the
-wrong record.
+Rejected: letting the nightly job red on a missing tag. The report's value is that it is green whatever
+it says; a red nightly is a report nobody reads. The publish is the gate.
 
-The reason this is a spec and not a one-line patch: the two defects share one belief, that a single read
-of a single record is evidence of a finished effect. A verdict over two records and a trace reader that
-counts the line it was given are the same correction in two places, and shipping either alone leaves the
-other silent.
+The reason this is a spec and not a one-line patch: the inventory is a new read in the publish loop with
+a nightly caller, and the reader is a separate surface with its own fixture. A plan has to place both and
+prove each one.
