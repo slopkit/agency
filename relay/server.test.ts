@@ -2742,6 +2742,27 @@ describe("createRelayHandler — body limits", () => {
     });
     expect(res.created).toEqual([]);
   });
+
+  it("accepts a merge request event whose description repeats past 64 KB", async () => {
+    // GitLab sends the description in `object_attributes` and again in
+    // `changes`; agent-written descriptions of 20-25 KB made 65-78 KB events
+    // that the relay answered 400 and dropped.
+    const description = "d".repeat(40_000);
+    const { status, body } = await postHook({
+      object_kind: "merge_request",
+      project: { id: 42, path_with_namespace: "group/project" },
+      object_attributes: {
+        action: "update",
+        id: 2101,
+        iid: 21,
+        description,
+        labels: [{ title: "kit::task" }],
+      },
+      changes: { description: { previous: description, current: description } },
+    });
+    expect(status).toBeLessThan(400);
+    expect(body).not.toContain("too large");
+  });
 });
 
 describe("createRelayHandler — the human question label", () => {

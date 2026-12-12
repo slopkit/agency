@@ -11,11 +11,24 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 /** Largest request body the relay will buffer (a start prompt is 8k chars). */
 export const MAX_BODY_BYTES = 64 * 1024;
 
+/**
+ * Largest GitLab webhook body the relay will buffer.
+ *
+ * A merge request event carries the description in `object_attributes` and,
+ * when it changed, again in `changes`, so an agent-written description of
+ * 20-25 KB already makes a 65-78 KB event. Under the 64 KB cap those events
+ * were answered 400 and lost: label edges never dispatched, and a merge never
+ * stripped its `status::*` label. The webhook route checks its token before it
+ * reads a byte, so only GitLab reaches this limit.
+ */
+export const WEBHOOK_MAX_BODY_BYTES = 4 * 1024 * 1024;
+
 /** Distinguishes an oversized body from a dropped connection. */
 export class BodyTooLarge extends Error {}
 
 /**
- * Read a request body, refusing anything over `MAX_BODY_BYTES`.
+ * Read a request body, refusing anything over `limit` (`MAX_BODY_BYTES` unless
+ * the route says otherwise).
  *
  * The start route caps its `prompt` field after this, which is too late for the
  * memory the buffered body already used — so the cap belongs here, where the
@@ -23,10 +36,13 @@ export class BodyTooLarge extends Error {}
  * chunked body is counted as it arrives. Both reject, and the caller answers
  * 413 rather than buffering whatever a client sends.
  */
-export function readBody(req: IncomingMessage): Promise<string> {
+export function readBody(
+  req: IncomingMessage,
+  limit: number = MAX_BODY_BYTES,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers["content-length"] ?? "");
-    if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    if (Number.isFinite(declared) && declared > limit) {
       reject(new BodyTooLarge("body too large"));
       return;
     }
@@ -34,7 +50,7 @@ export function readBody(req: IncomingMessage): Promise<string> {
     let size = 0;
     req.on("data", (c: Buffer) => {
       size += c.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > limit) {
         reject(new BodyTooLarge("body too large"));
         return;
       }
