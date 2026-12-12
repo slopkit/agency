@@ -75,13 +75,10 @@ variables:
   RIG_CLI_URL: ${CI_API_V4_URL}/projects/slopkit%2Frig/packages/generic/rig/latest/rig-linux-x64
   RIG_IMAGE_HOST: repo.slopkit.dev
 
-.test_node:
-  tags:
-    - nix
-    - k8s
-  image:
-    name: node:26
-    pull_policy: if-not-present
+# Node 26 for the agentix shell executor, which has none on PATH. The build is
+# checked on its own line: `export PATH="$(nix build …)/bin"` succeeds even when
+# the build fails, and the job then dies later as `node: command not found`.
+.agentix_node:
   before_script:
     - |
       if ! command -v node >/dev/null 2>&1; then
@@ -90,8 +87,22 @@ variables:
           exit 1
         fi
         echo "Loading Node 26 from flake-locked nixpkgs (agentix shell executor)"
-        export PATH="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#nodejs_26)/bin:$PATH"
+        if ! agentix_node_out="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#nodejs_26)"; then
+          echo "ERROR: could not build nixpkgs#nodejs_26 from the checkout's flake lock (nix error above)"
+          exit 1
+        fi
+        export PATH="$agentix_node_out/bin:$PATH"
       fi
+
+.test_node:
+  tags:
+    - nix
+    - k8s
+  image:
+    name: node:26
+    pull_policy: if-not-present
+  before_script:
+    - !reference [.agentix_node, before_script]
     - node -v
     - npm -v
 
@@ -445,15 +456,7 @@ test-integration-main:
     # The agentix shell runner has no node on PATH, and the component's setup
     # does not add one: the guard died with 127 and the deploy never ran on the
     # last two main pipelines. Same flake-locked fallback as .test_node.
-    - |
-      if ! command -v node >/dev/null 2>&1; then
-        if ! command -v nix >/dev/null 2>&1; then
-          echo "ERROR: node not found and nix unavailable (shell executor needs one of them)"
-          exit 1
-        fi
-        echo "Loading Node 26 from flake-locked nixpkgs (agentix shell executor)"
-        export PATH="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#nodejs_26)/bin:$PATH"
-      fi
+    - !reference [.agentix_node, before_script]
     - node --experimental-strip-types scripts/assert-required-env.ts
       --require "$GUARD_REQUIRED_REFS"
 

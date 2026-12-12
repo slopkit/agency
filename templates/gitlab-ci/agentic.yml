@@ -73,7 +73,26 @@ variables:
           echo "ERROR: node not found and nix unavailable"
           exit 1
         fi
-        export PATH="$(nix build --no-link --print-out-paths --inputs-from "git+https://${CI_SERVER_HOST:-gitlab.techtailors.net}/${KIT_AGENCY_PROJECT:-slopkit/agency}?ref=${KIT_AGENCY_REF:-main}" nixpkgs#nodejs_26)/bin:$PATH"
+        # `export PATH="$(nix build …)/bin"` would hide a failed build: export
+        # succeeds, PATH gains a bare `/bin`, and the job dies later as
+        # `node: command not found` (127), which nothing retries. A broken
+        # entry under ~/.cache/nix/gitv3 fails every fetch of this input on
+        # that runner (2026-12-12: every lane on agentix), so the second try
+        # uses an empty cache. Exit 75 is the lanes' "try again" code.
+        kit_node_from="git+https://${CI_SERVER_HOST:-gitlab.techtailors.net}/${KIT_AGENCY_PROJECT:-slopkit/agency}?ref=${KIT_AGENCY_REF:-main}"
+        kit_node_build() { nix build --no-link --print-out-paths --inputs-from "$kit_node_from" nixpkgs#nodejs_26; }
+        if ! kit_node_out="$(kit_node_build)"; then
+          echo "WARNING: kit node bootstrap: nix build nixpkgs#nodejs_26 --inputs-from $kit_node_from failed; retrying with an empty nix cache"
+          kit_node_cache="$(mktemp -d)"
+          kit_node_status=0
+          kit_node_out="$(XDG_CACHE_HOME="$kit_node_cache" kit_node_build)" || kit_node_status=$?
+          rm -rf "$kit_node_cache"
+          if [ "$kit_node_status" -ne 0 ]; then
+            echo "ERROR: kit node bootstrap: could not build Node 26 from $kit_node_from, with the runner's nix cache or an empty one (nix error above); exit 75"
+            exit 75
+          fi
+        fi
+        export PATH="$kit_node_out/bin:$PATH"
       fi
     - node -v
     - |
