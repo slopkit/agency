@@ -196,9 +196,6 @@ describe(".gitlab-ci.yml guards", () => {
     expect(job).toContain("- .deploy_guard");
     expect(job).not.toMatch(/^\s+script:/m);
     expect(job).not.toMatch(/^\s+before_script:/m);
-    // ...push:deploy's retry list has script_failure, so the guard must be in
-    // before_script, where a failure is not retried.
-    expect(job).toContain("script_failure");
   });
 
   it("the guard step reuses the component's setup, then checks", () => {

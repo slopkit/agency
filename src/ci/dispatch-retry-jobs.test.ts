@@ -56,7 +56,7 @@ describe("kit:refresh-webhooks", () => {
     );
     expect(retry).toContain("max: 2");
     expect(retry).toContain("runner_system_failure");
-    expect(retry).toContain("stuck_or_timeout_failure");
+    expect(retry).toContain("scheduler_failure");
     expect(retry).not.toContain("exit_codes");
   });
 });

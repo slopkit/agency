@@ -444,7 +444,7 @@ kit:refresh-webhooks:
     max: 2
     when:
       - runner_system_failure
-      - stuck_or_timeout_failure
+      - scheduler_failure
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_WEBHOOK_REFRESH == "1"
       when: always
