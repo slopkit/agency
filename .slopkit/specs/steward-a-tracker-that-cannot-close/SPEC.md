@@ -1,3 +1,6 @@
+---
+mr_iid: 305
+---
 # A clean night after a burst cannot close the stall tracker
 
 Steward review, 2026-12-13 (pipeline `20395`, scheduled 02:03:21Z, sha `71a63433`). The night's
