@@ -81,6 +81,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | The test for "this module is the process entrypoint" | the runtime's `import.meta.main` | Review |
 | The UTC day a run belongs to | `src/util/day.ts` — `utcDay` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
+| The run a daily lane reads off its CI job | `src/runtime/daily-session.ts` — `ciRunFromEnv` | Review |
 | Create-time session env, relay trigger and daily lanes | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | The four MR prompt lines | `relay/prompts.ts` — `mrHeadLines` | Review |
 | A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
