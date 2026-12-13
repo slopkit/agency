@@ -55,12 +55,18 @@ exists to produce. It should be able to say so.
 
 ## Solution
 
-The tracker compares the **set** of approval-labelled merge requests it read, not a count of them
-against project-wide events. A recorded merge request may leave the set only when a merge or close
-event inside the window names it. A clean run then closes on the first night every recorded merge
-request is accounted for, even when a person cleared ten merge requests that were never approved.
-A read that loses a recorded merge request with no event to explain it still keeps the tracker
-open, and the reason names that merge request.
+The tracker compares the **set** of approval-labelled open merge requests it read, not a count of
+them against project-wide events. A recorded merge request leaves that set for exactly four
+reasons: it is in tonight's read, a merge event inside the window names it, a close event inside
+the window names it, or it is still open in tonight's open listing without an approval label — a
+reviewer moving it to `status::changes-requested` strips `status::deploy-approved`, and the MR is
+still the same work. Anything else is unexplained: the tracker stays open and names the iid.
+
+A clean run closes on the first night every recorded merge request is accounted for, even when a
+person cleared ten merge requests that were never approved. A description written before the set
+existed reconciles in that same night: its `scanned:` count is a count of the same population the
+set will record, so the drop it implies must be covered by that many distinct merge and close event
+names.
 
 The project-wide counts stay in the description and the trace as context. They stop deciding
 whether the tracker may close.
@@ -69,38 +75,50 @@ whether the tracker may close.
 
 - Size: medium
 - Shape: single-task — one tracker rule, its description marker, and the tests that replay tonight
-- Rationale: one close decision and the evidence it reads; no second surface and no migration.
+- Rationale: one close decision and the evidence it reads, two of them already read tonight; no
+  second surface and no migration.
 
 ## User Stories
 
 1. As the person watching the stall tracker, I want it to close on the first clean night after a
    backlog clears, so an open issue means something is stalled now.
-2. As the steward reading the trace, I want the reason each recorded merge request left the set
-   named — merged, closed, or still open — so I can check the close without re-running the API.
+2. As the steward reading the trace, I want each recorded merge request named with the exit it
+   took — merged, closed, still open unlabelled, or unexplained — so I can check the close without
+   re-running the API.
 3. As the person who relies on the guard, I want a read that lost a recorded merge request with no
    event to keep the tracker open, so a broken read cannot close it.
 
 ## Implementation Decisions
 
 - **The close rule is a set comparison.** The description records the iids of the approval-labelled
-  open merge requests the scan read. A clean run may close when every recorded iid is either in
-  tonight's set or named by a `merged:` or `closed:` event inside the window. It keeps the tracker
-  open, naming the iids, when one is in neither.
-- **The set marker is recorded beside the scan marker.** A description written before the set
-  existed keeps today's count rule for one run and writes the set; it never retro-closes on a
-  legacy marker alone.
+  open merge requests the scan read. A clean run may close when every recorded iid is in tonight's
+  set, named by a `merged:` or `closed:` event inside the window, or still open without an approval
+  label in tonight's open listing. It keeps the tracker open, naming the iids, when one is in none
+  of the four.
+- **A legacy description reconciles in one night.** `scanned:` counts the same population the set
+  will record, so a description without the set compares the drop it implies (`scanned` minus
+  tonight's read, never below zero) with the distinct event names inside the window: the drop must
+  be covered by that many names. It closes when they cover it, and writes the set either way.
+- **The marker advances on a clean night whose accounting is complete.** Even when the tracker stays
+  open — an unjudged lane, a legacy drop no event name covers — the run rewrites the description
+  with tonight's set and comments nothing. Otherwise a kept-open night keeps comparing against the
+  same population until a stall rewrites it, which is the trap this spec exists to close.
 - **The project-wide counts stop deciding the close.** The `merged + closed > last.scanned` early
   return goes. The counts remain in the description, the trace, and the "Since the last scan"
   sentence, because they are useful context and a reader can check them. They no longer gate the
   close, because a merge request outside the approval set was never in it.
-- **A failed read is still a failed read.** The current floor stays as a second guard for the
-  legacy case only; once the set marker exists it is the set, not the floor, that decides.
-- **The trace names the accounting.** A new line reports the recorded set, the accounted iids and
-  the unexplained iids, so the CI trace answers "why did it not close" without opening the issue.
+- **A failed read is still a failed read.** An `unreadable` merge or close read explains nothing and
+  subtracts nothing. Neither does a `bounded` one: a lower bound is not a name, so a recorded iid it
+  does not cover keeps the tracker open and leaves the marker where it was until a complete read
+  returns.
+- **The trace names the accounting.** A new line reports the recorded set, the accounted iids with
+  the exit each took, and the unexplained iids, so the CI trace answers "why did it not close"
+  without opening the issue.
 - **Where the change lands.** The rule lives in the tracker's issue writer
   ([`src/integration/stall-issue.ts`](../../../src/integration/stall-issue.ts)) and the scan passes
-  the approval-labelled set from the report that already reads it
-  ([`scripts/report-stalled-merges.ts`](../../../scripts/report-stalled-merges.ts)). The description
+  both sets from reads it already makes
+  ([`scripts/report-stalled-merges.ts`](../../../scripts/report-stalled-merges.ts)): the
+  approval-labelled read, and the open listing the lane question already walks. The description
   marker joins the ones already written there.
 - Nothing else about the report moves: the lane question, the re-drive, the issue title, the
   mention, and the set of merge requests examined are unchanged.
@@ -111,18 +129,25 @@ The report already has a unit seam where the GitLab API is stubbed for a whole r
 has its own fixture seam. The behaviour under test is a nightly close decision, so the tests belong
 in the tracker's seam, replaying real nights rather than asserting on a helper.
 
-- Tonight, replayed: a recorded set of `{272}`, a merge event naming `272`, and an empty tonight set
-  close the tracker; the description keeps `!272`'s merge time.
+- Tonight, replayed as a set: a recorded set of `{272}`, a merge event naming `272`, and an empty
+  tonight set close the tracker; the description keeps `!272`'s merge time.
+- Tonight, replayed as it actually happened: `scanned:1`, an empty tonight set, and merge events
+  naming `272`–`303` close the tracker in one night and write the set.
 - A failed read: a recorded set of `{272, 283}`, no events, and an empty tonight set keep it open,
   and the reason names both.
+- A label removed while the MR is still open: a recorded set of `{272}`, an empty tonight set, no
+  events, and `272` in the open listing without an approval label close the tracker.
+- A bounded or unreadable event read: a recorded set of `{272}`, an empty tonight set, and a bounded
+  merge read naming `272` keep it open — a lower bound is not a name.
+- A legacy count no event covers: `scanned:3`, an empty tonight set and one merge event keep it open,
+  and the reason names the uncovered drop.
 - A burst outside the set: a recorded set of `{272}`, a merge event naming `272`, and ten
   project-wide merges and closes close the tracker.
-- A legacy description: a `scanned:` marker with no set uses the count rule once and writes the
-  set, and does not close on the legacy marker alone.
+- A clean night kept open for an unjudged lane rewrites the description with tonight's set and
+  comments nothing.
 
 After deploy, the next 02:03 run is the live proof: issue `#6` closes with a reason naming `!272`
 merged, while `!304` and the four `status::ready` items stay open and unmentioned.
-
 ## Out of Scope
 
 - **Counting merges and closes from events.** `!288` shipped that; this spec reads its markers and
@@ -145,6 +170,12 @@ merged, while `!304` and the four `status::ready` items stay open and unmentione
 - Rejected: subtract only approval-labelled merges from the floor. The merge-request API has no
   "carried this label at merge time" filter, so it would need a label-event read per merged merge
   request; the set the run already reads is cheaper and exact.
+- The third exit costs no read: the report already walks the open listing for the lane question
+  and drops it. Asking the host whether a specific iid still carries an approval label would be one
+  request per recorded merge request, and tonight's five-item open set is already in hand.
+- Rejected: keep the legacy description on today's rule for a night and write the set later. The
+  night after deploy is a clean one, so `#6` would keep asserting a stall for a second night, and a
+  legacy marker only moves when a stall rewrites it — the bug this spec is fixing.
 - The prior decision is in `!288`: the guard was accepted as "a night of attention in the wrong
   direction". Tonight is that night, and the tracker cannot recover from it without a stall. This
   spec revises the decision with the observed cost, not with a theory.
