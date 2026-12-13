@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ciRunFromEnv,
   DISPATCH_TEMPFAIL_EXIT,
   DispatchUnconfirmedError,
   dispatchDailySession,
@@ -9,6 +10,7 @@ import {
   type DailySessionResult,
 } from "./daily-session.ts";
 import { DISPATCH_ATTEMPTS } from "./dispatch-retry.ts";
+import { utcDay } from "../util/day.ts";
 
 /**
  * The exit code is what a pipeline acts on, so it is asserted as a code and not
@@ -214,5 +216,45 @@ describe("reportDispatchError", () => {
     const config = new Error("KIT_TOKEN_JANITOR is not set");
     reportDispatchError(config, (line) => lines.push(line));
     expect(lines).toEqual(["steward-daily dispatch unconfirmed", config]);
+  });
+});
+
+describe("ciRunFromEnv", () => {
+  const job = {
+    CI_PROJECT_URL: "https://gitlab.example/slopkit/agency",
+    CI_PROJECT_ID: "42",
+    CI_PROJECT_PATH: "slopkit/agency",
+    CI_DEFAULT_BRANCH: "trunk",
+    CI_PIPELINE_ID: "9001",
+  };
+
+  it("reads the run off the job, with the project URL as the clone", () => {
+    const run = ciRunFromEnv(job);
+    expect(run).toEqual({
+      date: utcDay(),
+      projectId: "42",
+      projectPath: "slopkit/agency",
+      repoUrl: "https://gitlab.example/slopkit/agency.git",
+      defaultBranch: "trunk",
+      pipeline: "9001",
+    });
+  });
+
+  it("lets the lane's own repo variable win, and keeps no pipeline when the job has none", () => {
+    const run = ciRunFromEnv(
+      {
+        CI_PROJECT_URL: "https://gitlab.example/slopkit/agency",
+        CI_PROJECT_ID: "42",
+        CI_PROJECT_PATH: "slopkit/agency",
+      },
+      { repoUrl: "https://gitlab.example/slopkit/other.git" },
+    );
+    expect(run.repoUrl).toBe("https://gitlab.example/slopkit/other.git");
+    expect(run.defaultBranch).toBe("main");
+    expect(run.pipeline).toBeUndefined();
+  });
+
+  it("has no clone URL to offer when the job names no project URL", () => {
+    expect(ciRunFromEnv({}).repoUrl).toBe("");
   });
 });

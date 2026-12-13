@@ -30,6 +30,7 @@
  * dispatched, so the handoff is provably undone.
  */
 import { errorMessage } from "../errors.ts";
+import { utcDay } from "../util/day.ts";
 import {
   DISPATCH_ATTEMPTS,
   dispatchErrorStatus,
@@ -255,6 +256,44 @@ function sessionContext(
     date: opts.date,
     mode: opts.mode,
     ...opts.context,
+  };
+}
+
+/**
+ * The run a daily lane reads off the CI job that started it.
+ *
+ * Every lane reads the same things from its own job — the day, the project, the
+ * clone it works in, the branch, and the pipeline that dispatched it — and used
+ * to spell them out in its `main`. That made one new field (or one changed
+ * default for an absent variable) an edit in every lane, and let a lane pick its
+ * own answer to a question the others answered differently. Only the clone URL's
+ * override is per role (`KIT_GUARDIAN_REPO_URL`, `KIT_JANITOR_REPO_URL`, …), so
+ * it is the one thing the caller passes in; absent, it is the job's own project
+ * URL with `.git` appended, which is what GitLab clones.
+ *
+ * A lane whose clone is not the job's project — the steward works in the agency
+ * repository — keeps its own settings rather than borrowing the fallback here.
+ */
+export function ciRunFromEnv(
+  env: NodeJS.ProcessEnv,
+  opts: { repoUrl?: string | undefined } = {},
+): Pick<
+  DailySessionDispatch,
+  | "date"
+  | "projectId"
+  | "projectPath"
+  | "repoUrl"
+  | "defaultBranch"
+  | "pipeline"
+> {
+  const projectUrl = env.CI_PROJECT_URL || "";
+  return {
+    date: utcDay(),
+    projectId: env.CI_PROJECT_ID || "",
+    projectPath: env.CI_PROJECT_PATH || "",
+    repoUrl: opts.repoUrl || (projectUrl ? `${projectUrl}.git` : ""),
+    defaultBranch: env.CI_DEFAULT_BRANCH || "main",
+    ...(env.CI_PIPELINE_ID ? { pipeline: env.CI_PIPELINE_ID } : {}),
   };
 }
 

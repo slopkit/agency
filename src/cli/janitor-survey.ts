@@ -7,6 +7,7 @@ import {
 } from "../runtime/session.ts";
 import { janitorCreateEnv } from "../runtime/janitor-env.ts";
 import {
+  ciRunFromEnv,
   dispatchDailySession,
   dispatchExitCode,
   dispatchLine,
@@ -15,7 +16,6 @@ import {
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
 import { janitorSurveyBriefing } from "../runtime/daily-briefings.ts";
-import { utcDay } from "../util/day.ts";
 
 const AGENT = "repo.slopkit.dev/agency-janitor:latest";
 
@@ -109,22 +109,12 @@ export async function dispatchJanitorSurvey(opts: {
 
 async function main(): Promise<void> {
   assertJanitorConfigured();
-  const date = utcDay();
   const client = RuntimeClient.fromEnv(process.env);
-  const projectUrl = process.env.CI_PROJECT_URL || "";
   const result = await dispatchJanitorSurvey({
     client: client as unknown as JanitorRuntimeClient,
-    date,
-    repoUrl: process.env.KIT_JANITOR_REPO_URL ||
-      (projectUrl ? `${projectUrl}.git` : ""),
-    defaultBranch: process.env.CI_DEFAULT_BRANCH || "main",
-    projectId: process.env.CI_PROJECT_ID || "",
-    projectPath: process.env.CI_PROJECT_PATH || "",
+    ...ciRunFromEnv(process.env, { repoUrl: process.env.KIT_JANITOR_REPO_URL }),
     focus: process.env.KIT_JANITOR_FOCUS,
     env: janitorCreateEnv(process.env),
-    ...(process.env.CI_PIPELINE_ID
-      ? { pipeline: process.env.CI_PIPELINE_ID }
-      : {}),
   });
   console.log(dispatchLine(result));
 }
