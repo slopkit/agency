@@ -20,21 +20,6 @@ include:
       agency_ref: "main"
       agency_project: "slopkit/agency"
 
-# Mirrors the stage order in templates/gitlab-ci/agentic.yml. It stays only
-# because this file includes the template from `main`; delete it once the
-# template's list is on `main` and the pipeline proves the inheritance.
-stages:
-  - sync
-  - check
-  - test
-  - build
-  - package
-  - publish
-  - release
-  - deploy
-  - integration
-  - maintenance
-
 # MR pipelines for feature work; branch pipelines only on default (deploy) + schedules.
 # Avoids duplicate MR + branch pipelines on the same push.
 workflow:
@@ -42,6 +27,12 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "schedule"
+
+default:
+  interruptible: true
+  retry:
+    max: 2
+    when: [runner_system_failure, scheduler_failure]
 
 variables:
   # SlopKit feedback is opt-in per project (`layers/slopkit-feedback`): only
@@ -80,19 +71,8 @@ variables:
 # the build fails, and the job then dies later as `node: command not found`.
 .agentix_node:
   before_script:
-    - |
-      if ! command -v node >/dev/null 2>&1; then
-        if ! command -v nix >/dev/null 2>&1; then
-          echo "ERROR: node not found and nix unavailable (shell executor needs one of them)"
-          exit 1
-        fi
-        echo "Loading Node 26 from flake-locked nixpkgs (agentix shell executor)"
-        if ! agentix_node_out="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#nodejs_26)"; then
-          echo "ERROR: could not build nixpkgs#nodejs_26 from the checkout's flake lock (nix error above)"
-          exit 1
-        fi
-        export PATH="$agentix_node_out/bin:$PATH"
-      fi
+    - agentix_node_bin="$(bash scripts/ci-agentix-node.sh)"
+    - export PATH="${agentix_node_bin:+$agentix_node_bin:}$PATH"
 
 .test_node:
   tags:
@@ -254,6 +234,7 @@ flake-checks:
     - nix
     - k8s
   stage: publish
+  interruptible: false
   # Ten roles × two tags is twenty named publishes where the four-call version
   # published with one `--all` and one exception. The project default (1h) is
   # the budget the four-call version needed, so the loop gets its own. This is
@@ -299,6 +280,7 @@ publish-chromium:
     - nix
     - k8s
   stage: publish
+  interruptible: false
   # The same tag-writing lock as the role publisher: two of these at once is the
   # disk and catalog hazard the lock exists for.
   resource_group: kit-publish
@@ -363,19 +345,8 @@ kit-publish-dry-run:
     - npm ci
     - chmod +x scripts/install-latest-runtime-client.sh
     - scripts/install-latest-runtime-client.sh
-    - |
-      if [ -z "$GITLAB_GROUP_ACCESS_TOKEN" ]; then
-        echo "ERROR: GITLAB_GROUP_ACCESS_TOKEN not set"
-        exit 1
-      fi
-    - |
-      if [ -z "${KIT_WEBHOOK_URL:-}" ]; then
-        echo "ERROR: KIT_WEBHOOK_URL unset"
-        exit 1
-      fi
-      echo "KIT_WEBHOOK_URL=${KIT_WEBHOOK_URL}"
-      chmod +x scripts/wait-relay-ready.sh
-      scripts/wait-relay-ready.sh
+    - bash scripts/ci-assert-integration-env.sh
+    - bash scripts/wait-relay-ready.sh
     - node --experimental-strip-types tests/workflow.integration.ts
 
 # MR: against the review kit-relay (needs deploy_review). Independent of prod deploy.
@@ -435,8 +406,8 @@ test-integration-main:
       changes: *code_changes
 
 # Name must stay `deploy`: slopkit/push instantiates `wait` with needs: [deploy].
-# The deploy guard runs after the component's setup, in the one slot a failure
-# is not retried by script_failure. Composition is the whole difficulty:
+# The deploy guard runs after the component's setup. Composition is the whole
+# difficulty:
 #
 #   .push:ci-before  before_script: prefetches Push, exports PUSH_CLONE_DIR and
 #                    PUSH_FLAKE, sources gitlab-ci-before.sh (nix.conf,
@@ -447,9 +418,7 @@ test-integration-main:
 #
 # So this job takes the component's before_script by `!reference` — not a copy,
 # which would drift on the next push bump and silently drop its `export`s — and
-# puts the guard after it. A before_script failure is not retried by
-# script_failure, so a misconfigured guard (exit 2) fails once instead of
-# burning three attempts on the production ship.
+# puts the guard after it.
 .deploy_guard:
   before_script:
     - !reference [.push:ci-before, before_script]
@@ -461,6 +430,12 @@ test-integration-main:
       --require "$GUARD_REQUIRED_REFS"
 
 deploy:
+  # Gitaly and the registry intermittently answer 503 during an outage; the
+  # deploy (kubectl apply) is idempotent, so retry a failed script too, not
+  # only the runner failures the Push component retries.
+  retry:
+    max: 2
+    when: [script_failure, runner_system_failure, scheduler_failure, api_failure]
   # `.push:deploy` has to be named here: a consumer job that sets `extends`
   # replaces the component's own `extends`, and `.deploy_guard` alone has no
   # script. `.deploy_guard` comes last so its before_script wins.
@@ -483,15 +458,14 @@ deploy:
     RELAY_PUBLIC_ORIGIN: https://relay.slopkit.dev
     # Guarded: without the operator's model key a started session cannot run.
     DEEPSEEK_API_KEY: $DEEPSEEK_API_KEY
+
+deploy_review:
   # Gitaly and the registry intermittently answer 503 during an outage; the
-  # deploy (kubectl apply) is idempotent, so retry instead of failing main.
+  # preview deploy is idempotent, so retry a failed script too, not
+  # only the runner failures the Push component retries.
   retry:
     max: 2
-    when:
-      - script_failure
-      - runner_system_failure
-      - stuck_or_timeout_failure
-deploy_review:
+    when: [script_failure, runner_system_failure, scheduler_failure, api_failure]
   # GitLab replaces `script:` rather than merging it, so the component's deploy
   # step has to come back by reference: a copy drifts on the next push bump, and
   # a job that lost the ship step would go green without deploying anything.
@@ -518,22 +492,13 @@ deploy_review:
     RELAY_PREVIEW: "1"
     # Three minutes of attempts (30 × 6s), each read bounded by that spacing, so
     # a preview that accepts the connection and never answers costs one cycle
-    # instead of holding the job to its timeout. With the retries below a wedged
-    # preview costs about nine minutes and then stops.
+    # instead of holding the job to its timeout.
     RELAY_READY_ATTEMPTS: "30"
     RELAY_READY_SLEEP_S: "6"
   resource_group: kit-relay-review
   needs:
     - job: test-node
       optional: true
-  # Gitaly and the registry intermittently answer 503 during an outage; the
-  # preview deploy is idempotent, so retry instead of failing the MR pipeline.
-  retry:
-    max: 2
-    when:
-      - script_failure
-      - runner_system_failure
-      - stuck_or_timeout_failure
   # Docs-only MRs (docs/, .slopkit/, *.md) do not stand up a review env.
   #
   # Same switch as test-integration: a review relay deployed into an MR
@@ -557,7 +522,6 @@ stop_review:
   # `kit-relay-rev-${CI_COMMIT_REF_SLUG}` named a namespace that never existed
   # for any branch slug over 49 characters.
   variables:
-    PUSH_PREVIEW: "1"
     PUSH_APP_TYPE: "dockerfile"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_GROUP_ACCESS_TOKEN
@@ -570,6 +534,7 @@ stop_review:
 cleanup-projects:
   extends: .test_node
   stage: maintenance
+  interruptible: false
   tags:
     - nix
     - k8s
@@ -732,12 +697,6 @@ kit:assert-secrets:
   script:
     - node --experimental-strip-types scripts/assert-required-env.ts
       --require "$GUARD_REQUIRED_REFS"
-  # Reading CI variables is idempotent; a dropped runner is not a missing secret.
-  retry:
-    max: 2
-    when:
-      - runner_system_failure
-      - stuck_or_timeout_failure
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
@@ -749,6 +708,7 @@ kit:assert-secrets:
 steward-review:
   extends: .test_node
   stage: maintenance
+  interruptible: false
   # Start immediately on the schedule; do not wait for deploy/integration.
   needs: []
   tags:
@@ -821,6 +781,7 @@ steward-page:
 kit:ensure-identities:
   extends: .test_node
   stage: maintenance
+  interruptible: false
   # Nothing to wait for: it reads and writes GitLab, not this pipeline. Without
   # `needs: []` the manual job stays unplayable until every earlier stage —
   # including a 3h integration run — has finished.
