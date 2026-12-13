@@ -141,7 +141,7 @@ export function humanLabelChangeAfter(
     // `human::question` with its own bot token once a person replies, so the
     // actor here is `kit-relay` even though a human said yes. A bot
     // status/kit change still does not unlock.
-    if (isBotUser(event.user) && !event.label.startsWith("human::")) continue;
+    if (isBotUser(event.user) && !isHumanLabel(event.label)) continue;
     return event;
   }
   return null;
