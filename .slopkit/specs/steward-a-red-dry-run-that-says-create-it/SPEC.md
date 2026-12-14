@@ -128,7 +128,13 @@ and a person asked to unblock the merge is told what to do rather than asked to 
 - A build that reports a missing role while the role's directory is in the checkout does not print
   the tool's advice. It prints the directory, the attribute and the evaluator's words, and it is the
   line that ends the trace.
-- Nothing marks the dry run as allowed to fail. The merge gate keeps its meaning.
+- The re-evaluation is best effort. When it cannot run — no evaluator on the machine, or a workspace
+  that no longer reads — the trace keeps the build's own output unchanged and the run still ends
+  non-zero. A missing answer is never replaced by a guess.
+- A budget trip keeps its line. The classification only sees a build that ended on its own verdict,
+  so a wedged call is not reported as a missing role.
+- Nothing marks the dry run as allowed to fail. Whatever the classification returns, the exit status
+  is the build's own failure, and nothing here turns a red job green.
 - No retry is added here. The pipeline default already retries runner and scheduler failures, and a
   `script_failure` retry would repeat the same evaluation against the same runner state. A retry is
   worth having once the line can be trusted, and it belongs in the change that makes the line true,
@@ -141,17 +147,25 @@ and a person asked to unblock the merge is told what to do rather than asked to 
 - The behaviour is observed at one seam: a function that takes the build's exit status, its output,
   the role name and the role directories present in the workspace, and returns the lines to print
   plus the exit status. Nothing else in the script decides what a failure says.
-- Prior art to follow is the publish-shape check and the test beside it, plus the layout checks that
-  already pin this script's dry-run branch. Those stay true.
+- Prior art is the publish-shape check ([`scripts/publish-shape.ts`](../../../scripts/publish-shape.ts))
+  with the test beside it, plus the layout checks that already pin this script's dry-run branch
+  ([`src/ci/publish-agents.test.ts`](../../../src/ci/publish-agents.test.ts)). What those checks pin
+  as an intent stays true; an assertion that quotes the dry-run's wiring may follow the new wiring,
+  and the change says which one it touched.
 - The failing side is exercised with a recorded output holding the tool's missing-agent line while
   the workspace holds that role's directory. The other side is the same output with the directory
   absent, where the tool's own advice is the correct thing to print.
+- One end-to-end case runs the whole dry-run branch against a CLI stub that fails with that line and
+  reads the trace. The harness already fakes the CLI binary and `nix`, so the evaluator's answer is
+  available in-test and a wiring mistake is caught there rather than on a runner.
 
 ## Out of Scope
 
 - `slopkit/rig`'s message mapping. Every failed evaluation becoming "agent not found" is worth a
   report upstream; this spec stops our job from repeating it and does not wait for that fix.
 - Retrying a job, or clearing runner state, from an agent session.
+- Explaining why the runner's evaluation failed in December. This change makes the next failure
+  legible; it does not diagnose that one.
 - `publish-agents` on the default branch, which never takes the dry-run branch.
 - The four items already waiting on a person (`!282`, `!287`, `!292`, `!300`) and yesterday's tracker
   spec `!305`.
