@@ -13,6 +13,10 @@ body; the re-drive route was added this way after this spec was first written.
 The relay works. The problem is that each route's authority, each ack, and each failure mode is
 only legible by reading the whole function, and only testable through it.
 
+This refreshes the merged `relay-handler-seams` spec (!171), which was never planned or
+implemented. Every line reference below was re-read against today's tree, and the route that landed
+after it — the nightly re-drive — is now part of the problem instead of absent from it.
+
 ## What exists today
 
 - The routing body is the returned arrow (`relay/server.ts:745`–`:1174`). It handles:
@@ -45,6 +49,9 @@ only legible by reading the whole function, and only testable through it.
   module.
 - `handleAgentWebhook` (`relay/server.ts:1352`–`:1813`, 462 lines) is the body the webhook's last
   stage calls. It is dispatch logic, not routing, and this spec leaves it where it is.
+- The image's file list is already watched: `relay/dockerfile.test.ts` walks `server.ts`'s local
+  imports and fails when a module the server reaches is not copied. A new route module is caught by
+  `npm test`, not by the deploy.
 
 ## What goes wrong without this
 
@@ -150,8 +157,9 @@ changed.
   no-store` and `X-Content-Type-Options: nosniff`; the relay's inline JSON replies send neither.
   The shared helper must not quietly add them to a relay route.
 - **`relay/Dockerfile` copies relay modules by name** (`relay/Dockerfile:9`–`:16`). A new route
-  module that the image does not copy is a runtime "module not found" that only the deploy sees.
-  Every extraction adds its files to that list in the same MR.
+  module that the image does not copy is a runtime "module not found" that only the deploy sees, so
+  `relay/dockerfile.test.ts` walks the server's imports and fails on it. A new `relay/routes/`
+  directory is copied as a directory in the same MR, the way `relay/console` is.
 
 ## Non-goals
 
@@ -170,30 +178,33 @@ changed.
 ## Delivery shape
 
 - **Size: medium.** One subsystem — the relay's HTTP boundary — with no behaviour change.
-- **Shape: epic plus two tasks.** Each task extracts one boundary and ships with the existing tests
-  green; together they are the whole refactor.
+- **Shape: one epic, split into tasks when the epic merges.** The epic plan picks the final task
+  list; the natural seam is read routes versus webhook stages.
+- **Rationale:** the extraction is mechanical but ack ordering is behaviour, so the webhook wants
+  its own reviewer rather than sharing an MR with a 400-line move.
 
-| Task | Scope | Depends on |
-|---|---|---|
-| T1 route groups | Reply and ack helpers, health/events/redrive/operator groups, ordered router; those groups' tests move beside them | — |
-| T2 webhook stages | Webhook authentication and the six named stages, one ack home; the webhook tests move beside it | T1 |
+Indicative task seams, for the epic plan to confirm or reshape:
 
-The test moves ride with their extraction; a tests-only task would be padding. Splitting the
-webhook from the read routes keeps ack ordering under one reviewer's eye instead of sharing an MR
-with a 400-line move.
+| Seam | Scope |
+|---|---|
+| read routes | Reply and ack helpers; health/events/redrive/operator groups; the ordered router; those groups' tests move beside them |
+| webhook stages | Webhook authentication and the six named stages, one ack home; the webhook tests move beside it |
+
+The test moves ride with their extraction; a tests-only task would be padding.
 
 ## Acceptance criteria
 
 - The returned router is an ordered list of group handlers and contains no route logic.
-- `createRelayHandler` is the wiring block plus that list (about 200 lines; today 613).
+- `createRelayHandler` wires its deps and returns that list; the routing body no longer holds a
+  route branch. It shrinks to the wiring block (183 lines today) plus the list.
 - Health, events, redrive, operator, and webhook each live in a handler of their own with the
   `(req, res, url) => Promise<boolean>` shape; the webhook's stages are named functions called in
   order.
 - One ack helper; no direct `writeHead(204)` outside it.
 - Routed JSON replies go through one helper, shared with the console rather than copied, and each
   reply keeps the headers it sent before.
-- The relay image builds: every new module is in `relay/Dockerfile`'s copy list.
-- Every route's authority is stated in the file that serves it.
+- `relay/dockerfile.test.ts` passes: every module the server reaches is in the image.
+- Reading one route group tells you who may call it, when it answers, and what it does on failure.
 - `npm run check:types`, `npm run lint`, and `npm test` pass; `tests/workflow.integration.ts` passes
   on the default-branch pipeline.
 - No test assertion about a path, status, header, or body is weakened or deleted to make the move
