@@ -1,6 +1,7 @@
 ---
 title: A red dry run that tells you to create an agent that is there
 kind: spec
+mr_iid: 307
 ---
 # A red dry run that tells you to create an agent that is there
 
