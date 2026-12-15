@@ -49,9 +49,12 @@
       # the detector off rather than fabricating a note.
       # The host is not ours to spell out: Push exports PUSH_POSTGRES_HOST for
       # the instance it provisions, so no deploy.nix has to know this cluster's
-      # DNS. The fallback is the headless service, because it resolves to the
-      # pod's own address and survives a ClusterIP that DNATs nothing — which is
-      # what made sign-in time out with the pod-era service name.
+      # DNS. Push does not export it yet, so the fallback is what runs. It is the
+      # `postgresql` ClusterIP, the same host slopkit/rig's deploy.nix uses: the
+      # 2026-12-12 Postgres 18 migration moved that service's selector to the new
+      # pod, but left the old headless `postgresql-hl` with no endpoints, so a
+      # headless fallback went ENOTFOUND and the console sessions, event log,
+      # silent-wake detector and operator subscriptions all lost their store.
       FLUE_DATABASE_URL =
         let
           user = variables.FLUE_PG_USER or "";
@@ -60,7 +63,7 @@
           host =
             if (variables.PUSH_POSTGRES_HOST or "") != ""
             then variables.PUSH_POSTGRES_HOST
-            else "postgresql-hl.postgresql.svc.cluster.local";
+            else "postgresql.postgresql.svc.cluster.local";
         in
         if user == "" || password == "" || database == "" then ""
         else "postgres://${user}:${password}@${host}:5432/${database}?sslmode=disable";
