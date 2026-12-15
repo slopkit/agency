@@ -358,10 +358,6 @@ describe(".gitlab-ci.yml guards", () => {
       // turns feedback off.
       "KIT_FEEDBACK_PROJECTS",
       "MOB_API_KEY",
-      // Exported by Push while it evaluates deploy.nix, not a CI secret: no
-      // pipeline can prove it present, and deploy.nix falls back when it is
-      // absent.
-      "PUSH_POSTGRES_HOST",
     ];
     const coveredByAnyOf: readonly string[] = ANY_OF.flat();
     const unexpected = [...new Set(refs)].filter(

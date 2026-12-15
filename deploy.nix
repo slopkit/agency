@@ -47,23 +47,19 @@
       # itself — that is why sign-in failed with ECONNREFUSED. Same composition
       # as slopkit/rig's deploy.nix. Empty when the parts are unset, which turns
       # the detector off rather than fabricating a note.
-      # The host is not ours to spell out: Push exports PUSH_POSTGRES_HOST for
-      # the instance it provisions, so no deploy.nix has to know this cluster's
-      # DNS. Push does not export it yet, so the fallback is what runs. It is the
-      # `postgresql` ClusterIP, the same host slopkit/rig's deploy.nix uses: the
-      # 2026-12-12 Postgres 18 migration moved that service's selector to the new
-      # pod, but left the old headless `postgresql-hl` with no endpoints, so a
-      # headless fallback went ENOTFOUND and the console sessions, event log,
-      # silent-wake detector and operator subscriptions all lost their store.
+      # The host is the `postgresql` ClusterIP, as in slopkit/rig's deploy.nix.
+      # Not PUSH_POSTGRES_HOST: Push's ci/deploy.sh always exports it, defaulting
+      # to the headless `postgresql-hl`, and the 2026-12-12 Postgres 18 migration
+      # moved the ClusterIP's selector to the new pod but left `postgresql-hl`
+      # with no endpoints. Every read then went ENOTFOUND and the console
+      # sessions, event log, silent-wake detector and operator subscriptions lost
+      # their store. Go back to PUSH_POSTGRES_HOST once Push exports a live name.
       FLUE_DATABASE_URL =
         let
           user = variables.FLUE_PG_USER or "";
           password = variables.FLUE_PG_PASSWORD or "";
           database = variables.FLUE_PG_DATABASE or "";
-          host =
-            if (variables.PUSH_POSTGRES_HOST or "") != ""
-            then variables.PUSH_POSTGRES_HOST
-            else "postgresql.postgresql.svc.cluster.local";
+          host = "postgresql.postgresql.svc.cluster.local";
         in
         if user == "" || password == "" || database == "" then ""
         else "postgres://${user}:${password}@${host}:5432/${database}?sslmode=disable";
