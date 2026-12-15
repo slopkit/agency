@@ -16,7 +16,13 @@
  * the report names the stall in its ledger issue and writes nothing to the MR.
  */
 import { roleFromLabels } from "../agents/identities.ts";
-import { type AgentRole, HUMAN, STATUS } from "../gitlab/labels.ts";
+import {
+  type AgentRole,
+  HUMAN,
+  isKitLabel,
+  isStatusLabel,
+  STATUS,
+} from "../gitlab/labels.ts";
 import { isDispatchFailureNote } from "../relay/wake-delivery.ts";
 import { isAgentReportNote, type NoteLike } from "./workflow-wait.ts";
 
@@ -100,8 +106,8 @@ export function waitsOnAPerson(labels: readonly string[]): boolean {
  */
 export function isLaneCandidate(labels: readonly string[]): boolean {
   if (waitsOnAPerson(labels)) return false;
-  if (!labels.some((label) => label.startsWith("kit::"))) return false;
-  return labels.some((label) => label.startsWith("status::"));
+  if (!labels.some(isKitLabel)) return false;
+  return labels.some(isStatusLabel);
 }
 
 /** Times, not strings: a host may vary the sub-second precision. */
@@ -126,7 +132,7 @@ export function statusClock(
   let newest: LaneClock | null = null;
   for (const event of events) {
     if (event.action !== "add") continue;
-    if (!event.label.startsWith("status::")) continue;
+    if (!isStatusLabel(event.label)) continue;
     if (!labels.includes(event.label)) continue;
     const at = Date.parse(event.createdAt);
     if (!Number.isFinite(at)) continue;

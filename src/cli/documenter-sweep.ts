@@ -28,6 +28,7 @@ import {
   agencyDocumenterSweepSessionPrefix,
 } from "../runtime/session.ts";
 import {
+  ciRunFromEnv,
   dispatchDailySession,
   dispatchExitCode,
   dispatchLine,
@@ -35,7 +36,6 @@ import {
   type DailySessionClient,
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
-import { utcDay } from "../util/day.ts";
 
 const AGENT = "repo.slopkit.dev/agency-documenter:latest";
 
@@ -200,14 +200,18 @@ export async function dispatchDocumenterSweep(opts: {
 
 async function main(): Promise<void> {
   assertDocumenterConfigured();
-  const date = utcDay();
+  const run = ciRunFromEnv(process.env, {
+    repoUrl: process.env.KIT_DOCUMENTER_REPO_URL,
+  });
   const since = new Date(
     Date.now() - SWEEP_WINDOW_HOURS * 60 * 60 * 1000,
   );
-  const projectId = process.env.CI_PROJECT_ID || "";
-  const projectPath = process.env.CI_PROJECT_PATH || "";
   const { apiUrl, token } = gitlabEnvConfig();
-  const gitlab = createGitLabClient({ apiUrl, projectId, token });
+  const gitlab = createGitLabClient({
+    apiUrl,
+    projectId: run.projectId,
+    token,
+  });
   const mrs = await gitlab.listMergedMergeRequests({
     updatedAfter: since.toISOString(),
   });
@@ -218,7 +222,7 @@ async function main(): Promise<void> {
   });
   const commitGaps = await findUndocumentedCommits({
     commits: await gitlab.listCommitsSince({
-      ref: process.env.CI_DEFAULT_BRANCH || "main",
+      ref: run.defaultBranch,
       since: since.toISOString(),
     }).catch(() => []),
     mergeRequestsFor: (sha) => gitlab.mergeRequestsForCommit(sha),
@@ -239,20 +243,11 @@ async function main(): Promise<void> {
     }`,
   );
   const client = RuntimeClient.fromEnv(process.env);
-  const projectUrl = process.env.CI_PROJECT_URL || "";
   const result = await dispatchDocumenterSweep({
     client: client as unknown as SweepRuntimeClient,
-    date,
-    repoUrl: process.env.KIT_DOCUMENTER_REPO_URL ||
-      (projectUrl ? `${projectUrl}.git` : ""),
-    defaultBranch: process.env.CI_DEFAULT_BRANCH || "main",
-    projectId,
-    projectPath,
+    ...run,
     gaps,
     env: documenterCreateEnv(process.env),
-    ...(process.env.CI_PIPELINE_ID
-      ? { pipeline: process.env.CI_PIPELINE_ID }
-      : {}),
   });
   console.log(dispatchLine(result));
 }

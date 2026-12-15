@@ -13,7 +13,7 @@ import {
   waitsOnAPerson,
   type LaneLabelEvent,
 } from "../src/integration/unstarted-lanes.ts";
-import { parseMrStatus } from "../src/gitlab/labels.ts";
+import { isStatusLabel, parseMrStatus } from "../src/gitlab/labels.ts";
 import { gitlabToken } from "../src/gitlab/env.ts";
 import { redriveWakeMessage } from "../src/relay/redrive-message.ts";
 import type { AgentWork } from "../src/relay/types.ts";
@@ -232,7 +232,7 @@ export async function serveRedriveRequest(
   // class of wrong fact the wake exists to stop.
   const statusLabel = approvalLabel ??
     parseMrStatus(mr.labels) ??
-    mr.labels.find((label) => label.startsWith("status::")) ?? "status";
+    mr.labels.find(isStatusLabel) ?? "status";
   let clockAt: string | null = null;
   try {
     const events = await opts.readMrLabelEvents({

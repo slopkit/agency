@@ -7,6 +7,7 @@ import {
 } from "../runtime/session.ts";
 import { guardianCreateEnv } from "../runtime/guardian-env.ts";
 import {
+  ciRunFromEnv,
   dispatchDailySession,
   dispatchExitCode,
   dispatchLine,
@@ -15,7 +16,6 @@ import {
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
 import { guardianDailyBriefing } from "../runtime/daily-briefings.ts";
-import { utcDay } from "../util/day.ts";
 
 const AGENT = "repo.slopkit.dev/agency-guardian:latest";
 
@@ -68,21 +68,13 @@ export async function dispatchGuardianDaily(opts: {
 }
 
 async function main(): Promise<void> {
-  const date = utcDay();
   const client = RuntimeClient.fromEnv(process.env);
-  const projectUrl = process.env.CI_PROJECT_URL || "";
   const result = await dispatchGuardianDaily({
     client: client as unknown as GuardianRuntimeClient,
-    date,
-    repoUrl: process.env.KIT_GUARDIAN_REPO_URL ||
-      (projectUrl ? `${projectUrl}.git` : ""),
-    defaultBranch: process.env.CI_DEFAULT_BRANCH || "main",
-    projectId: process.env.CI_PROJECT_ID || "",
-    projectPath: process.env.CI_PROJECT_PATH || "",
+    ...ciRunFromEnv(process.env, {
+      repoUrl: process.env.KIT_GUARDIAN_REPO_URL,
+    }),
     env: guardianCreateEnv(process.env),
-    ...(process.env.CI_PIPELINE_ID
-      ? { pipeline: process.env.CI_PIPELINE_ID }
-      : {}),
   });
   console.log(dispatchLine(result));
 }
