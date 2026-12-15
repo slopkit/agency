@@ -76,7 +76,7 @@ when it kills a build, the budget names a wedge rather than the first build afte
 
 ## Delivery shape
 
-- Size: small
+- Size: tiny
 - Shape: single-task
 - Rationale: one job-level budget override and its assertion, using the override the script and
   the chromium publish job already have; no new module, no new secret.
