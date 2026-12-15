@@ -327,6 +327,10 @@ kit-publish-dry-run:
   # At job level, not on the rule: a retry of the job is still a dry run.
   variables:
     RIG_PUBLISH_DRY_RUN: "1"
+    # A cold 17-layer developer build exceeds the script's warm-store 600 s
+    # default; the job that runs on the runner owns the cold-store exception,
+    # as `publish-chromium` does for its closure.
+    KIT_PUBLISH_BUILD_BUDGET: "3600"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: *publish_paths

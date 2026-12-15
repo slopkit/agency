@@ -40,9 +40,10 @@ STARTED="${CI_PIPELINE_CREATED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 #
 # The warm path is 21 to 43 s. Ten times the worst of that is 430 s, so the two
 # build-shaped bounds sit an order of magnitude above it and well below the 2h
-# job timeout. The dry run builds one image and gets the shorter bound; a role
-# publish writes tags for the same 21 to 43 s normally, near ten minutes.
-# Overridable so a check can trip a bound in seconds.
+# job timeout. The dry run builds one image and gets the shorter bound; its
+# merge-request job (`kit-publish-dry-run`) overrides it to 3600 s for a cold
+# store. A role publish writes tags for the same 21 to 43 s normally, near ten
+# minutes. Overridable so a check can trip a bound in seconds.
 UPDATE_BUDGET="${KIT_PUBLISH_UPDATE_BUDGET:-600}"
 BUILD_BUDGET="${KIT_PUBLISH_BUILD_BUDGET:-600}"
 ROLE_BUDGET="${KIT_PUBLISH_ROLE_BUDGET:-900}"
