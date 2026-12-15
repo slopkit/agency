@@ -257,6 +257,30 @@ describe("publish-agents CI jobs", () => {
     expect(dryRun).toMatch(/variables:\n\s+RIG_PUBLISH_DRY_RUN: "1"/);
   });
 
+  it("gives the merge request dry run a build budget that covers a cold store", () => {
+    // A warm store builds the developer chain in under a minute; after a
+    // runner cache repair the same build runs cold and the 600 s default kills
+    // it. The dry-run job carries the cold-store exception, as chromium does.
+    const script = readFileSync("scripts/ci-publish-agents.sh", "utf8");
+    const scriptDefault = Number(
+      script.match(/BUILD_BUDGET="\$\{KIT_PUBLISH_BUILD_BUDGET:-(\d+)\}"/)?.[1] ??
+        "0",
+    );
+    const jobTimeoutHours = Number(base.match(/timeout: (\d+)h/)?.[1] ?? "0");
+    const budget = Number(
+      dryRun.match(/KIT_PUBLISH_BUILD_BUDGET: "(\d+)"/)?.[1] ?? "0",
+    );
+    expect(scriptDefault).toBeGreaterThan(0);
+    expect(budget).toBeGreaterThan(scriptDefault);
+    expect(budget).toBeLessThan(jobTimeoutHours * 60 * 60);
+    // In the same job-level block as the dry-run flag, so a retry keeps both.
+    expect(dryRun).toMatch(
+      /variables:\n\s+RIG_PUBLISH_DRY_RUN: "1"\n\s+KIT_PUBLISH_BUILD_BUDGET: "\d+"/,
+    );
+    // No outer timeout of its own: it inherits the base's two hours.
+    expect(dryRun).not.toContain("timeout:");
+  });
+
   it("publishes on the default branch, with no dry-run flag", () => {
     expect(publisher).toContain('if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH');
     expect(publisher).not.toContain("merge_request_event");
