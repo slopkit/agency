@@ -1,6 +1,7 @@
 ---
 title: Two mirror files for one merge request overwrite each other on every push
 kind: spec
+mr_iid: 312
 ---
 # Two mirror files for one merge request overwrite each other on every push
 
