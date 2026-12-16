@@ -11,6 +11,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { readBody } from "../http-body.ts";
 import {
   decrypt,
   encrypt,
@@ -763,43 +764,27 @@ async function apiComment(
 /**
  * Read and parse a JSON body, bounded.
  *
- * Event listeners rather than `for await`, to match how the rest of the relay
- * reads bodies (and the fake request the tests drive it with).
+ * The bytes are read by the relay's one body reader (`readBody`), so a route
+ * that streams a body cannot invent its own cap; a body past the comment cap
+ * or one that does not parse is `null`, and the caller answers 400.
  */
-function readJsonBody(
+async function readJsonBody(
   req: IncomingMessage,
 ): Promise<Record<string, unknown> | null> {
-  return new Promise((resolve) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let settled = false;
-    const finish = (value: Record<string, unknown> | null) => {
-      if (settled) return;
-      settled = true;
-      resolve(value);
-    };
-    req.on("data", (chunk: Buffer) => {
-      if (settled) return;
-      size += chunk.length;
-      // A comment is text; anything past the cap is not our traffic.
-      if (size > MAX_COMMENT_BYTES + 1024) {
-        finish(null);
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      try {
-        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        finish(parsed && typeof parsed === "object"
-          ? parsed as Record<string, unknown>
-          : null);
-      } catch {
-        finish(null);
-      }
-    });
-    req.on("error", () => finish(null));
-  });
+  let raw: string;
+  try {
+    raw = await readBody(req, MAX_COMMENT_BYTES + 1024);
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object"
+      ? parsed as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 async function apiProjects(

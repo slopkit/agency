@@ -105,8 +105,8 @@ import {
   createLiveDeps,
   createLiveSpecDeps,
   createLiveTaskDeps,
-  createTtlCache,
 } from "./console/live.ts";
+import { createTtlCache } from "./ttl-cache.ts";
 import { oauthConfigFromEnv } from "./console/oauth.ts";
 import { sessionStoreFromEnv } from "./console/store-from-env.ts";
 import {
