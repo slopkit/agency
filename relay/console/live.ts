@@ -105,33 +105,6 @@ export function createLiveDeps(options: LiveDepsOptions): CollectDeps {
   };
 }
 
-/** Small TTL cache keyed by session + project, dropped on logout. */
-export function createTtlCache<T>(ttlMs: number) {
-  const entries = new Map<string, { at: number; value: T }>();
-  return {
-    get(key: string, now = Date.now()): T | undefined {
-      const hit = entries.get(key);
-      if (!hit) return undefined;
-      if (now - hit.at > ttlMs) {
-        entries.delete(key);
-        return undefined;
-      }
-      return hit.value;
-    },
-    set(key: string, value: T, now = Date.now()): void {
-      entries.set(key, { at: now, value });
-    },
-    drop(prefix: string): void {
-      for (const key of entries.keys()) {
-        if (key.startsWith(prefix)) entries.delete(key);
-      }
-    },
-    clear(): void {
-      entries.clear();
-    },
-  };
-}
-
 /** Specs read from the default branch, plus every MR in any state. */
 export function createLiveSpecDeps(options: LiveDepsOptions): SpecDeps {
   const { clientFor } = liveGitLab(options);

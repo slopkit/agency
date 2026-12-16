@@ -13,6 +13,8 @@
  * memory. On the layer, the session's project picks the memory system
  * (`MemorySystem`, below).
  */
+import { commaListIncludes } from "../util/comma-list.ts";
+
 export type MemoryBackend = "builtin" | "layer";
 
 export const BUILTIN_MEMORY_PROJECT = "kit-memory";
@@ -33,11 +35,7 @@ export function memoryGroupFromEnv(
 
 /** True when `group` is in the comma list `groups`; `*` lists every group. */
 export function groupOnLayer(group: string, groups: string | undefined): boolean {
-  const listed = (groups ?? "")
-    .split(",")
-    .map((g) => g.trim())
-    .filter(Boolean);
-  return listed.includes("*") || listed.includes(group);
+  return commaListIncludes(groups, group, { wildcard: true });
 }
 
 /**
@@ -98,11 +96,7 @@ export function projectOnTiered(
 ): boolean {
   const path = (projectPath ?? "").trim();
   if (!path) return false;
-  return (projects ?? "")
-    .split(",")
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .includes(path);
+  return commaListIncludes(projects, path);
 }
 
 /**

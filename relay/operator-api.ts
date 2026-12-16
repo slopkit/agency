@@ -23,6 +23,7 @@ import {
   type RuntimeApi,
 } from "./dispatch.ts";
 import { getRelayObservability } from "./observability.ts";
+import { createTtlCache } from "./ttl-cache.ts";
 
 /** Guard for the free-text opening message; the API takes no larger body. */
 export const MAX_PROMPT_CHARS = 8000;
@@ -132,28 +133,6 @@ export function mapMrs(raw: unknown): OperatorMr[] {
     });
   }
   return out;
-}
-
-/** TTL cache keyed by string, for the two GitLab reads the 4s poll hits. */
-export function ttlCache<T>(
-  ttlMs: number,
-  now: () => number = Date.now,
-): { get: (key: string) => T | undefined; set: (key: string, value: T) => void } {
-  const rows = new Map<string, { at: number; value: T }>();
-  return {
-    get(key) {
-      const hit = rows.get(key);
-      if (!hit) return undefined;
-      if (now() - hit.at > ttlMs) {
-        rows.delete(key);
-        return undefined;
-      }
-      return hit.value;
-    },
-    set(key, value) {
-      rows.set(key, { at: now(), value });
-    },
-  };
 }
 
 export type OperatorApiDeps = {
@@ -338,8 +317,11 @@ export function createOperatorListRoutes(
     knownIds?: readonly string[],
   ) => Promise<OperatorApiResult>;
 } {
-  const projectCache = ttlCache<OperatorProject[]>(PROJECTS_TTL_MS, deps.now);
-  const mrCache = ttlCache<OperatorMr[]>(MRS_TTL_MS, deps.now);
+  const projectCache = createTtlCache<OperatorProject[]>(
+    PROJECTS_TTL_MS,
+    deps.now,
+  );
+  const mrCache = createTtlCache<OperatorMr[]>(MRS_TTL_MS, deps.now);
   const gitlab = () => deps.gitlab ?? gitlabReader(env);
 
   return {
