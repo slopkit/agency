@@ -91,44 +91,47 @@ so a tree starts with one owner.
 
 ## Implementation Decisions
 
-- **One owner per target.** The push sync groups collected mirror files by `mr_iid` / `gitlab_iid`
-  before writing. A target claimed by more than one file is skipped for that pass, and the result
-  records every claiming path (`duplicate !309: .slopkit/specs/.../SPEC.md,
-  .slopkit/plans/tasks/.../plan.md`). The push-sync summary line gains a `duplicate=` count. No rule
-  picks a winner by path or walk order.
-- **Only what the push changed.** Collection takes the changed paths of the push (the commit range
-  between the ref's previous and new SHA, not the push payload's `commits` array, which GitLab
-  truncates at 20 commits) and returns only mirror files inside them. A push that touches no mirror
-  file makes no merge request write.
+- **One owner per target.** The push sync groups mirror files by their target (`mr_iid` or
+  `gitlab_iid`) before writing. A target claimed by more than one file is skipped for that pass,
+  and the result records the target and every claiming path. Ownership is read from every mirror
+  file in the tree at the pushed ref, not only from the changed paths: editing one of two claiming
+  files must still write nothing until the conflict is resolved. No rule picks a winner by path or
+  walk order. The push-sync summary line gains a `duplicate=` count and the push-sync event carries
+  the same number.
+- **Only what the push changed.** A write is considered only for mirror files among the paths the
+  push changed, taken from the commit range between the ref's previous and new SHA — not the push
+  payload's `commits` array, which GitLab truncates at 20 commits. Reading that range needs a
+  compare read the relay does not make today. A push that touches no mirror file makes no merge
+  request write (and no mirror-tree walk). When the range cannot be resolved — a new branch with
+  no previous SHA, a deleted ref, or a failed comparison — the sync writes nothing and records
+  why, instead of falling back to projecting the whole tree.
 - **Never a merged or closed merge request.** The read before the write already fetches the merge
   request; it also checks its state and skips anything not open. Merged descriptions are history,
-  not a projection target.
-- **Retyping moves the link.** When a spec merge request is retyped to a task, the task plan owns
-  the `mr_iid` and the spec brief drops it (it keeps its slug and kind). The six existing briefs
-  listed above lose their `mr_iid` line in the same change; the task plans keep it. The backfill
-  that links existing plans refuses to add a second `mr_iid` for a target already owned elsewhere
-  in the tree.
-- **Exact paths and intended changes.**
-  - `src/sync/apply-push.ts`: group by target iid; add `duplicates: { iid: number; paths: string[] }[]`
-    to `ApplyPushResult`, skip the write when a target is duplicated, and add `closed` (or
-    `not-open`) to the result. Extend the `getMergeRequest` shape with `state?: string`.
-  - `src/sync/collect-remote.ts`: accept an optional changed-path set and filter the tree entries
-    to paths in it.
-  - `relay/env-deps.ts`: pass the changed paths from the push event/compare into `runPushSync`,
-    log `updated=… unchanged=… skipped=… duplicate=… closed=… failed=…` with the same numbers
-    recorded on the push-sync event.
-  - `.slopkit/specs/<the six>/SPEC.md`: remove the `mr_iid:` line from each; the matching task
-    plan keeps it.
-  - The planner brief for a retyped task: the plan owns the merge request link; do not add
-    `mr_iid` while another file in the tree already names that merge request.
+  not a projection target. Skipped targets are counted in the summary line (`closed=`) and the
+  push-sync event.
+- **Retyping moves the link.** When a spec merge request is retyped to a task, the spec brief drops
+  its `mr_iid` and the task plan carries it; the brief keeps its slug and kind. The planner
+  instruction for a retyped task says the plan owns the merge request link and must not name a
+  merge request another file in the tree already claims. The six existing pairs in the table lose
+  the `mr_iid` line from the spec brief in the same change; the task plans keep it. The one-time
+  backfill that links existing plans refuses to add a second claim to a target already owned
+  elsewhere in the tree.
+- **The summary names the new buckets.** The push-sync log line and event detail report
+  `updated=… unchanged=… skipped=… duplicate=… closed=… failed=…` so a quiet pass, a duplicated
+  target and a merged target are distinguishable without reading GitLab.
 
 ## Testing Decisions
 
 - The push-sync tests already drive the real apply function against a fake GitLab client; extend
   them there. Two files claiming one iid produce zero update calls and name both paths in the
-  result; a merged merge request with one file produces zero update calls; an open merge request
-  with one file still updates. Collection gets a changed-path filter case, and the run-push test
-  carries a push range that excludes an unchanged mirrored file.
+  result, including when only one of them is among the changed paths; a merged merge request with
+  one file produces zero update calls; an open merge request with one file still updates.
+- Collection gets a changed-path filter case, and the run-push test carries a push range that
+  excludes an unchanged mirrored file. The collection tests and the relay's webhook tests are the
+  existing seams for the ref filter and for carrying the previous SHA through the push handler;
+  follow the fake-client style they already use.
+- The link backfill guard gets a case where a target is already owned by another file: the plan is
+  reported, not linked.
 - Live proof on `slopkit/agency`: after the change lands and the six spec briefs are cleaned, a
   push that touches no mirror file leaves no new system notes on the six merge requests, and a push
   that edits one mirror file writes one merge request and none of the others. Today the same six
