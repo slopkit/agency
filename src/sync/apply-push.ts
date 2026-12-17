@@ -1,4 +1,5 @@
 import { errorMessage } from "../errors.ts";
+import { undraftTitle } from "../gitlab/client.ts";
 import {
   bodyWithoutOwnedBlocks,
   carryOwnedBlocks,
@@ -18,10 +19,17 @@ export type ApplyPushGitlab = {
    * Current state of the target. Optional: without it every file is written,
    * which is what the CLI smoke path does. With it, an unchanged file is
    * skipped — the difference between one `PUT` per plan per push and none.
+   *
+   * `draft` is the target's own draft flag; an absent value counts as not
+   * draft. A merge request write preserves it through the title prefix.
    */
   getMergeRequest?: (
     iid: number,
-  ) => Promise<{ description?: string | null; title?: string }>;
+  ) => Promise<{
+    description?: string | null;
+    title?: string;
+    draft?: boolean;
+  }>;
   getIssue?: (
     iid: number,
   ) => Promise<{ description?: string | null; title?: string }>;
@@ -48,6 +56,14 @@ export type ApplyPushResult = {
   failed: ApplyPushFailure[];
 };
 
+type RemoteMergeRequest = {
+  description?: string | null;
+  title?: string;
+  draft?: boolean;
+};
+
+type RemoteIssue = { description?: string | null; title?: string };
+
 function descriptionBody(item: SyncPushItem): Record<string, unknown> {
   const body: Record<string, unknown> = { description: item.body };
   if (typeof item.frontmatter.title === "string" && item.frontmatter.title) {
@@ -56,36 +72,8 @@ function descriptionBody(item: SyncPushItem): Record<string, unknown> {
   return body;
 }
 
-/**
- * The body to write, with the owned blocks the remote already carries.
- *
- * A mirror write replaces the whole description, and the description also holds
- * the planning block, the execution block and the relay's session index. Only a
- * read failure leaves nothing to carry, and that path already writes blind.
- */
-function mrDescriptionBody(
-  body: Record<string, unknown>,
-  current: { description?: string | null } | null,
-): Record<string, unknown> {
-  if (!current) return body;
-  return {
-    ...body,
-    description: carryOwnedBlocks(
-      typeof body.description === "string" ? body.description : "",
-      current.description,
-    ),
-  };
-}
-
-/**
- * Whether the remote already says what this file authored.
- *
- * `ignoreOwnedBlocks` is for merge requests, whose description carries blocks
- * the file never wrote: without it a relay-written session line makes every
- * plan push look like a change, and each rewrite would take the line with it.
- */
-function sameText(
-  current: { description?: string | null; title?: string },
+function descriptionMatches(
+  current: { description?: string | null },
   next: Record<string, unknown>,
   ignoreOwnedBlocks = false,
 ): boolean {
@@ -93,13 +81,64 @@ function sameText(
     const text = String(value ?? "");
     return ignoreOwnedBlocks ? bodyWithoutOwnedBlocks(text) : text;
   };
-  if (describe(current.description) !== describe(next.description)) {
-    return false;
-  }
+  return describe(current.description) === describe(next.description);
+}
+
+/**
+ * Whether an issue already says what this file authored.
+ *
+ * Issues have no draft state, so their titles compare exactly: a title such as
+ * `Draft: notes` is ordinary text.
+ */
+function sameIssueText(
+  current: RemoteIssue,
+  next: Record<string, unknown>,
+): boolean {
+  if (!descriptionMatches(current, next)) return false;
   if (typeof next.title === "string" && (current.title ?? "") !== next.title) {
     return false;
   }
   return true;
+}
+
+/**
+ * The body for a merge request write, or null when the remote already matches.
+ *
+ * Draft state lives in GitLab's title prefix, so a read whose title matches
+ * the authored title after stripping that prefix is a description-only change
+ * and sends no `title` at all — rewriting the title is what undrafts the merge
+ * request. A changed title carries the remote's draft state instead: `Draft:`
+ * when the remote is draft, the plain title when it is not, with any prefix
+ * the mirror itself carries stripped first so one is never doubled.
+ *
+ * A description replaces the whole remote body, so the owned blocks the file
+ * never wrote — planning, execution, session index — are carried through.
+ */
+function mergeRequestWrite(
+  current: RemoteMergeRequest,
+  next: Record<string, unknown>,
+): Record<string, unknown> | null {
+  const authoredTitle =
+    typeof next.title === "string" && next.title ? next.title : null;
+  const stripped = authoredTitle === null ? null : undraftTitle(authoredTitle);
+  const titlesMatch =
+    stripped === null || undraftTitle(current.title ?? "") === stripped;
+  if (titlesMatch && descriptionMatches(current, next, true)) return null;
+
+  const body: Record<string, unknown> = {
+    ...next,
+    description: carryOwnedBlocks(
+      typeof next.description === "string" ? next.description : "",
+      current.description,
+    ),
+  };
+  if (titlesMatch) {
+    delete body.title;
+  } else {
+    const title = stripped ?? "";
+    body.title = current.draft ? `Draft: ${title}` : title;
+  }
+  return body;
 }
 
 async function syncOne(
@@ -115,7 +154,7 @@ async function syncOne(
   if (typeof mrIid === "number" && mrIid > 0) {
     // A failed read must not swallow the write: we cannot prove the remote
     // matches, and the previous behaviour was to write unconditionally.
-    let current: { description?: string | null; title?: string } | null = null;
+    let current: RemoteMergeRequest | null = null;
     if (gitlab.getMergeRequest) {
       try {
         current = await gitlab.getMergeRequest(mrIid);
@@ -127,20 +166,25 @@ async function syncOne(
         );
       }
     }
-    if (current && sameText(current, payload, true)) {
-      result.unchanged.push(item.path);
-    } else {
-      await gitlab.updateMergeRequest(
-        mrIid,
-        mrDescriptionBody(payload, current),
-      );
+    if (!current) {
+      // No read means no draft state to preserve and no owned blocks to
+      // carry: the blind write goes out as it always has, title included.
+      await gitlab.updateMergeRequest(mrIid, payload);
       result.updated.push({ path: item.path, kind: "mr", iid: mrIid });
+    } else {
+      const body = mergeRequestWrite(current, payload);
+      if (!body) {
+        result.unchanged.push(item.path);
+      } else {
+        await gitlab.updateMergeRequest(mrIid, body);
+        result.updated.push({ path: item.path, kind: "mr", iid: mrIid });
+      }
     }
     touched = true;
   }
 
   if (typeof issueIid === "number" && issueIid > 0) {
-    let current: { description?: string | null; title?: string } | null = null;
+    let current: RemoteIssue | null = null;
     if (gitlab.getIssue) {
       try {
         current = await gitlab.getIssue(issueIid);
@@ -152,7 +196,7 @@ async function syncOne(
         );
       }
     }
-    if (current && sameText(current, payload)) {
+    if (current && sameIssueText(current, payload)) {
       result.unchanged.push(item.path);
     } else {
       await gitlab.updateIssue(issueIid, payload);

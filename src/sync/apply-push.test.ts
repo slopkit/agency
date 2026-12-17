@@ -163,9 +163,197 @@ describe("applyPushSync", () => {
         }),
       },
     );
-    // A failed read must not swallow the write: we cannot prove it is unchanged.
-    expect(updateMergeRequest).toHaveBeenCalledTimes(1);
+    // A failed read must not swallow the write: we cannot prove it is unchanged,
+    // and with no read there is no draft state to preserve.
+    expect(updateMergeRequest).toHaveBeenCalledWith(4, {
+      title: "Plan",
+      description: "body\n",
+    });
     expect(result.failed).toEqual([]);
+  });
+});
+
+describe("applyPushSync and a merge request's draft state", () => {
+  const item = (title: string, body = "body\n") => ({
+    path: ".slopkit/plans/tasks/t/plan.md",
+    frontmatter: { title, mr_iid: 4 },
+    body,
+  });
+
+  function gitlabWith(remote: {
+    title: string;
+    description?: string | null;
+    draft?: boolean;
+  }) {
+    const updateMergeRequest = vi.fn(
+      async (_iid: number, _body: Record<string, unknown>) => ({}),
+    );
+    const gitlab: ApplyPushGitlab = {
+      updateMergeRequest,
+      updateIssue: vi.fn(),
+      getMergeRequest: vi.fn(async () => remote),
+    };
+    return { gitlab, updateMergeRequest };
+  }
+
+  it("keeps a draft merge request draft when the authored title changes", async () => {
+    const { gitlab, updateMergeRequest } = gitlabWith({
+      title: "Draft: Old title",
+      description: "body\n",
+      draft: true,
+    });
+    const result = await applyPushSync([item("New title")], gitlab);
+    expect(updateMergeRequest).toHaveBeenCalledWith(4, {
+      title: "Draft: New title",
+      description: "body",
+    });
+    expect(result.updated).toEqual([
+      { path: ".slopkit/plans/tasks/t/plan.md", kind: "mr", iid: 4 },
+    ]);
+  });
+
+  it("does not double a draft prefix the authored title already carries", async () => {
+    const { gitlab, updateMergeRequest } = gitlabWith({
+      title: "Draft: Old title",
+      description: "body\n",
+      draft: true,
+    });
+    await applyPushSync([item("Draft: New title")], gitlab);
+    expect(updateMergeRequest).toHaveBeenCalledWith(4, {
+      title: "Draft: New title",
+      description: "body",
+    });
+  });
+
+  it("sends the plain title to a ready merge request when the authored title changes", async () => {
+    const { gitlab, updateMergeRequest } = gitlabWith({
+      title: "Old title",
+      description: "body\n",
+      draft: false,
+    });
+    await applyPushSync([item("New title")], gitlab);
+    expect(updateMergeRequest).toHaveBeenCalledWith(4, {
+      title: "New title",
+      description: "body",
+    });
+  });
+
+  it("strips a draft prefix from the authored title of a ready merge request", async () => {
+    const { gitlab, updateMergeRequest } = gitlabWith({
+      title: "Old title",
+      description: "body\n",
+      draft: false,
+    });
+    await applyPushSync([item("Draft: New title")], gitlab);
+    expect(updateMergeRequest).toHaveBeenCalledWith(4, {
+      title: "New title",
+      description: "body",
+    });
+  });
+
+  it.each([
+    ["Draft: ", "Draft: Plan"],
+    ["[Draft] ", "[Draft] Plan"],
+    ["(Draft) ", "(Draft) Plan"],
+    ["WIP: ", "WIP: Plan"],
+    ["draft:", "draft:Plan"],
+    ["[DRAFT]", "[DRAFT]Plan"],
+    ["(draft)  ", "(draft)  Plan"],
+    ["wip: ", "wip: Plan"],
+  ])("treats remote prefix %j as the authored title", async (_label, remote) => {
+    const { gitlab, updateMergeRequest } = gitlabWith({
+      title: remote,
+      description: "body\n",
+      draft: true,
+    });
+    const result = await applyPushSync([item("Plan")], gitlab);
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+    expect(result.unchanged).toEqual([".slopkit/plans/tasks/t/plan.md"]);
+  });
+
+  it("treats an absent draft value as not draft", async () => {
+    const { gitlab, updateMergeRequest } = gitlabWith({
+      title: "Old title",
+      description: "body\n",
+    });
+    await applyPushSync([item("New title")], gitlab);
+    expect(updateMergeRequest).toHaveBeenCalledWith(4, {
+      title: "New title",
+      description: "body",
+    });
+  });
+
+  it("omits the title on a description-only change to a draft merge request", async () => {
+    const { gitlab, updateMergeRequest } = gitlabWith({
+      title: "Draft: Plan",
+      description: "old body\n",
+      draft: true,
+    });
+    await applyPushSync([item("Plan", "new body\n")], gitlab);
+    const body = updateMergeRequest.mock.calls[0]?.[1] ?? {};
+    expect(body.description).toBe("new body");
+    expect(body).not.toHaveProperty("title");
+  });
+
+  it("omits the title on a description-only change to a ready merge request", async () => {
+    const { gitlab, updateMergeRequest } = gitlabWith({
+      title: "Plan",
+      description: "old body\n",
+      draft: false,
+    });
+    await applyPushSync([item("Plan", "new body\n")], gitlab);
+    const body = updateMergeRequest.mock.calls[0]?.[1] ?? {};
+    expect(body.description).toBe("new body");
+    expect(body).not.toHaveProperty("title");
+  });
+
+  it("compares and writes issue titles exactly, even with a draft prefix", async () => {
+    const updateIssue = vi.fn(async () => ({}));
+    const result = await applyPushSync(
+      [{
+        path: ".slopkit/plans/epics/E-001/EPIC.md",
+        frontmatter: { title: "Draft: notes", gitlab_iid: 9 },
+        body: "Epic body\n",
+      }],
+      {
+        updateMergeRequest: vi.fn(),
+        updateIssue,
+        getIssue: vi.fn(async () => ({
+          title: "notes",
+          description: "Epic body\n",
+        })),
+      },
+    );
+    expect(updateIssue).toHaveBeenCalledWith(9, {
+      title: "Draft: notes",
+      description: "Epic body\n",
+    });
+    expect(result.updated).toEqual([
+      { path: ".slopkit/plans/epics/E-001/EPIC.md", kind: "issue", iid: 9 },
+    ]);
+  });
+
+  it("leaves an issue unchanged when its exact title matches", async () => {
+    const updateIssue = vi.fn(async () => ({}));
+    const result = await applyPushSync(
+      [{
+        path: ".slopkit/plans/epics/E-001/EPIC.md",
+        frontmatter: { title: "Draft: notes", gitlab_iid: 9 },
+        body: "Epic body\n",
+      }],
+      {
+        updateMergeRequest: vi.fn(),
+        updateIssue,
+        getIssue: vi.fn(async () => ({
+          title: "Draft: notes",
+          description: "Epic body\n",
+        })),
+      },
+    );
+    expect(updateIssue).not.toHaveBeenCalled();
+    expect(result.unchanged).toEqual([
+      ".slopkit/plans/epics/E-001/EPIC.md",
+    ]);
   });
 });
 
