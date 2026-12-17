@@ -1,3 +1,4 @@
+import { DEFAULT_GITLAB_HOST } from "../gitlab/env.ts";
 import { memoryBackendCreateEnv } from "../memory/backend.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
 
@@ -182,6 +183,6 @@ export function operatorCreateEnv(
   // After the "anything to forward" check: the backend alone makes no session.
   // The operator is a flat-wiki role: it runs no mem service.
   Object.assign(out, memoryBackendCreateEnv(env, { role: "operator" }));
-  out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
+  out.GITLAB_HOST = (env.GITLAB_HOST || DEFAULT_GITLAB_HOST).trim();
   return out;
 }

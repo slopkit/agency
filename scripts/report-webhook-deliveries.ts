@@ -25,6 +25,7 @@
 import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { gitlabPages } from "../src/gitlab/http.ts";
+import { flagValue } from "../src/util/cli-args.ts";
 
 type FetchImpl = (
   input: string | URL | Request,
@@ -249,13 +250,6 @@ async function readProject(
   return result;
 }
 
-function flag(args: string[], name: string): string | undefined {
-  const prefix = `--${name}`;
-  const index = args.indexOf(prefix);
-  if (index >= 0) return args[index + 1];
-  return args.find((a) => a.startsWith(`${prefix}=`))?.slice(prefix.length + 1);
-}
-
 export async function main(opts: {
   args: string[];
   env: NodeJS.ProcessEnv;
@@ -271,9 +265,9 @@ export async function main(opts: {
     logError("report-webhook-deliveries: GITLAB_TOKEN is required");
     return 1;
   }
-  const group = flag(opts.args, "group") ??
+  const group = flagValue(opts.args, "group") ??
     opts.env.CI_PROJECT_ROOT_NAMESPACE ?? "slopkit";
-  const hours = Number(flag(opts.args, "hours") ?? "24");
+  const hours = Number(flagValue(opts.args, "hours") ?? "24");
   if (!Number.isFinite(hours) || hours <= 0) {
     logError(`report-webhook-deliveries: --hours must be a positive number`);
     return 1;

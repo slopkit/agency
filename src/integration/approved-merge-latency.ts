@@ -10,6 +10,7 @@
  */
 import { roleFromLabels } from "../agents/identities.ts";
 import { type AgentRole, KIT, STATUS } from "../gitlab/labels.ts";
+import { ageInHours } from "../util/day.ts";
 import { waitsOnAPerson } from "./unstarted-lanes.ts";
 
 export type ApprovedMr = {
@@ -198,15 +199,6 @@ function stalledReason(mr: ApprovedMr): StalledReason | null {
     detailedMergeStatus: mr.detailedMergeStatus,
     latestPipelineStatus: mr.latestPipelineStatus ?? null,
   });
-}
-
-function ageInHours(approvedAt: string | null, now: Date): number {
-  if (!approvedAt) return 0;
-  const at = Date.parse(approvedAt);
-  if (Number.isNaN(at)) return 0;
-  const hours = Math.floor((now.getTime() - at) / 3_600_000);
-  // A clock skew between GitLab and the runner must not print "-1h".
-  return hours > 0 ? hours : 0;
 }
 
 /**

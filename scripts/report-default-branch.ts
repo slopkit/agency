@@ -43,6 +43,7 @@
 import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { gitlabFetch } from "../src/gitlab/http.ts";
+import { flagValue } from "../src/util/cli-args.ts";
 
 type FetchImpl = (
   input: string | URL | Request,
@@ -460,8 +461,8 @@ export async function main({
   };
   const token = api.token;
   const branch = env.CI_DEFAULT_BRANCH?.trim() || "main";
-  const environment = flag(args, "environment") || env.KIT_DEPLOY_ENVIRONMENT ||
-    "production";
+  const environment = flagValue(args, "environment") ||
+    env.KIT_DEPLOY_ENVIRONMENT || "production";
 
   if (!token || !project) {
     logError(
@@ -526,14 +527,6 @@ export async function main({
       : null,
   }));
   return 0;
-}
-
-/** `--name value` or `--name=value` from an argument list. */
-function flag(args: string[], name: string): string | undefined {
-  const prefix = `--${name}`;
-  const index = args.indexOf(prefix);
-  if (index >= 0) return args[index + 1];
-  return args.find((a) => a.startsWith(`${prefix}=`))?.slice(prefix.length + 1);
 }
 
 if (import.meta.main) {

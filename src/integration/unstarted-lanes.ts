@@ -24,6 +24,7 @@ import {
   STATUS,
 } from "../gitlab/labels.ts";
 import { isDispatchFailureNote } from "../relay/wake-delivery.ts";
+import { ageInHours } from "../util/day.ts";
 import { isAgentReportNote, type NoteLike } from "./workflow-wait.ts";
 
 /** One `add` (or `remove`) from an MR's label history. */
@@ -188,14 +189,6 @@ export function roleDidWorkSince(
   );
 }
 
-function ageInHours(at: string, now: Date): number {
-  const time = Date.parse(at);
-  if (!Number.isFinite(time)) return 0;
-  const hours = Math.floor((now.getTime() - time) / 3_600_000);
-  // A clock skew between GitLab and the runner must not print "-1h".
-  return hours > 0 ? hours : 0;
-}
-
 /**
  * The work merge requests whose status role has not shown up, oldest first.
  *
@@ -206,7 +199,7 @@ function ageInHours(at: string, now: Date): number {
  * - that role wrote no report note since the status label's newest `add`, and
  *   the only notes that name it are not the relay's own failure sentence;
  * - the clock is at least `minAgeHours` old, in whole hours, using the same
- *   arithmetic as the approval question so the two horizons cannot disagree
+ *   `ageInHours` as the approval question so the two horizons cannot disagree
  *   about the boundary. The horizon is this question's own input: the job
  *   passes a day to the approval question and this one defaults to twelve.
  *

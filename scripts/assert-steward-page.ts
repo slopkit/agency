@@ -36,6 +36,7 @@ import {
   stewardPageReader,
   type StewardPageRead,
 } from "../src/runtime/steward-page.ts";
+import { cliFlags } from "../src/util/cli-args.ts";
 import { utcDay } from "../src/util/day.ts";
 
 /** The guard's own budget: half an hour of attempts, one every fifteen seconds. */
@@ -77,12 +78,7 @@ export function parseArgs(
   let date = utcDay(now);
   let waitS = DEFAULT_WAIT_S;
   let attemptS = DEFAULT_ATTEMPT_S;
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    const [flag, inline] = arg.includes("=")
-      ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]
-      : [arg, undefined];
-    const value = (): string | undefined => inline ?? argv[++i];
+  for (const { flag, arg, value } of cliFlags(argv)) {
     if (flag === "--date") {
       const v = value();
       if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) {
