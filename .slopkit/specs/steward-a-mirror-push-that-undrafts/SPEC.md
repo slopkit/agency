@@ -19,9 +19,9 @@ A mirror write carries the merge request's draft state unchanged. A draft merge 
 
 ## Delivery shape
 
-- Size: small
+- Size: tiny
 - Shape: single-task
-- Rationale: one preservation rule in the existing mirror write and its existing title comparison, with tests at the push-sync seam; no new module or relay route.
+- Rationale: one preservation rule in the existing mirror write and its existing title comparison, with tests at the push-sync seam; no new module or relay route, so the MR was retyped to a task rather than merged and split.
 
 ## User Stories
 
@@ -31,34 +31,36 @@ A mirror write carries the merge request's draft state unchanged. A draft merge 
 
 ## Implementation Decisions
 
-- **Draft state is preserved, not authored.** When the push sync writes a merge request that is currently draft, the title it sends keeps the merge request in draft state; when the merge request is not draft, the title it sends does not add a draft marker. The draft state comes from the target merge request's own `draft` value, not from the mirror frontmatter.
-- **Title comparison ignores the draft marker.** Change detection compares the authored title with the remote title after removing any GitLab draft prefix, so an already-synced draft merge request whose authored title is unchanged is not rewritten on every push.
-- **A description-only change leaves the title alone.** If the only difference is the description, the write does not touch the title field, so the draft marker is untouched even without a prefix rewrite.
-- **A changed authored title still syncs.** When the mirror's title changes, a draft merge request receives the new text with its draft state preserved, and a non-draft merge request receives the plain new text.
-- **The status transitions remain the sole owner of draft toggling.** `ensure_draft` and `undraft` on status edges keep their current behaviour; a spec that reaches `status::ready` keeps whatever draft treatment that edge defines.
+- **Draft state is preserved, not authored.** When the push sync writes a merge request that is currently draft, the title it sends keeps the merge request in draft state; when the merge request is not draft, the title it sends does not add a draft marker. The draft state comes from the target merge request's own `draft` value, not from the mirror frontmatter; an absent `draft` field counts as not draft.
+- **Title comparison ignores the draft marker.** Change detection compares the authored title with the remote title after removing GitLab's draft prefix, so an already-synced draft merge request whose authored title is unchanged is not rewritten on every push. GitLab documents `Draft:`, `[Draft]`, and `(Draft)` at the start of the title, plus the legacy `WIP:`; all four are case-insensitive.
+- **A description-only change leaves the title alone.** When the remote was read and the titles match, the update body carries no `title` field at all, so a description-only write leaves the draft marker untouched even without a prefix rewrite.
+- **A changed authored title still syncs.** When the mirror's title changes, a draft merge request receives `Draft: <new title>` (after stripping any leading prefix from the authored text, so a prefix is never doubled), and a non-draft merge request receives the plain new text.
+- **A failed read keeps the blind write.** With no remote read there is no draft value to preserve; the write goes out as it does today, title included. The existing missing-remote test stays as it is.
+- **The status transitions remain the sole owner of draft toggling.** `ensure_draft` and `undraft` on status edges keep their current behaviour apart from the widened prefix helper; a spec that reaches `status::ready` keeps whatever draft treatment that edge defines.
 
 ## Testing Decisions
 
-The existing push-sync tests drive the real apply function against a fake GitLab client, which is the seam for this rule. Extend them there:
+The existing push-sync tests drive the real apply function against a fake GitLab client, which is the seam for this rule. Extend them there, with the fake merge request carrying a `draft` boolean:
 
-- A draft merge request with one mirror file whose authored title differs from the remote title receives one update and remains draft (the title it is given stays draft, or an explicit draft field confirms it), with the description carried through.
-- A draft merge request whose authored title differs only by GitLab's draft prefix produces no update.
-- A non-draft merge request with the same authored title receives no draft marker.
-- A description-only change on a draft merge request sends no title change.
-- Keep the existing unchanged-merge-request and open-merge-request cases as they are, following the fake-client style already in that test suite.
+- A draft merge request whose authored title differs from the remote title receives one update whose title is `Draft: <authored title>`, with the description carried through.
+- A draft merge request whose authored title differs only by GitLab's draft prefix (`Draft:`, `[Draft]`, `(Draft)`, or `WIP:`) produces no update.
+- A non-draft merge request whose authored title changed receives the plain new title, with no draft prefix.
+- A description-only change sends no `title` field, on a draft merge request and on a non-draft one.
+- Keep the existing unchanged-merge-request, unreadable-merge-request, refused-write, and missing-remote cases working as they are, following the fake-client style already in that test suite.
 
 ## Out of Scope
 
 - The duplicate-owner, changed-path, and merged-or-closed-target rules from the open spec "Two mirror files for one merge request overwrite each other on every push" (`!312`); this spec only adds the draft-preservation rule to the write that spec still permits.
 - Owned description blocks, description carry-over, and the planning/execution marker blocks.
-- Status transitions, `ensure_draft` on draft-to-ready, and any label or merge-gate change.
+- Status transitions, `ensure_draft` on draft-to-ready, and label rules. The undraft path changes only in that the widened prefix helper also strips `[Draft]` and `(Draft)`.
 - Re-titling existing merged merge requests or cleaning up historical system notes.
 - Issue title handling; the observed defect is on merge requests.
 
 ## Further Notes
 
 - Dropping the title write from the push sync entirely was rejected: mirrors own the authored title, and a title that drifts from its mirror would then have no repair.
-- Sending an explicit `draft` boolean alongside the title was considered. The documented draft contract is the title prefix, and the repository already has a title-prefix helper for undrafting; keeping the prefix through the write works on every host version and makes the comparison rule explicit.
+- Sending an explicit `draft` boolean alongside the title was considered. The documented draft contract is the title prefix, and a title that carries the prefix works on every host version and makes the comparison rule explicit.
+- The existing `undraftTitle` helper strips only the `Draft:` and `WIP:` colon forms. Widen it to the four documented forms and use it for the comparison too. The only knock-on change is on the undraft path: a title a person marked `[Draft]` or `(Draft)` now gets the prefix stripped when a status or merge edge undrafts it, which is what GitLab requires anyway.
 
 ## Sources
 
