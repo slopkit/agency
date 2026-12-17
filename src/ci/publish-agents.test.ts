@@ -440,6 +440,10 @@ function runPublishScript(
         "scripts/publish-shape.ts",
         join(dir, "scripts/publish-shape.ts"),
       );
+      // The classifier reads its flags from the tree; the real Node needs that
+      // module beside it in the temp dir too.
+      mkdirSync(join(dir, "src", "util"), { recursive: true });
+      cpSync("src/util/cli-args.ts", join(dir, "src", "util", "cli-args.ts"));
     }
     // The publish loop's input, and this check's: the real tree.
     cpSync("agents", join(dir, "agents"), { recursive: true });

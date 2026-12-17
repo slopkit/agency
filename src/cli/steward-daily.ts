@@ -48,6 +48,7 @@ import {
   type PageWord,
   type StewardPageRead,
 } from "../runtime/steward-page.ts";
+import { cliFlags } from "../util/cli-args.ts";
 import { utcDay } from "../util/day.ts";
 
 const AGENT = "repo.slopkit.dev/agency-steward:latest";
@@ -340,12 +341,7 @@ export function parseArgs(
   argv: string[],
 ): { watchWindowS: number } | { error: string } {
   let watchWindowS = WATCH_WINDOW_S;
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    const [flag, inline] = arg.includes("=")
-      ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]
-      : [arg, undefined];
-    const value = (): string | undefined => inline ?? argv[++i];
+  for (const { flag, arg, value } of cliFlags(argv)) {
     if (flag === "--watch-s") {
       const raw = value();
       const n = raw === undefined || raw === "" ? Number.NaN : Number(raw);

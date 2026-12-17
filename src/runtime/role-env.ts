@@ -1,3 +1,4 @@
+import { DEFAULT_GITLAB_HOST } from "../gitlab/env.ts";
 import { memoryBackendCreateEnv, memoryGroupFromEnv } from "../memory/backend.ts";
 import { feedbackCreateEnv } from "./feedback-env.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
@@ -83,7 +84,7 @@ export function roleCreateEnv(opts: {
       ...(opts.projectPath ? { projectPath: opts.projectPath } : {}),
     }),
   );
-  out.GITLAB_HOST = (env.GITLAB_HOST || "gitlab.techtailors.net").trim();
+  out.GITLAB_HOST = (env.GITLAB_HOST || DEFAULT_GITLAB_HOST).trim();
   Object.assign(out, quickpageCreateEnv(env));
   Object.assign(
     out,

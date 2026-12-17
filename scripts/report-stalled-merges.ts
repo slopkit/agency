@@ -78,6 +78,7 @@ import {
   type LaneLabelEvent,
 } from "../src/integration/unstarted-lanes.ts";
 import { isStatusLabel } from "../src/gitlab/labels.ts";
+import { flagValue } from "../src/util/cli-args.ts";
 import { utcDay } from "../src/util/day.ts";
 import {
   nextAttempts,
@@ -99,16 +100,6 @@ export type RunOptions = {
   log?: (...args: unknown[]) => void;
   logError?: (...args: unknown[]) => void;
 };
-
-/** `--name value` or `--name=value` from an argument list. */
-function flag(args: string[], name: string): string | undefined {
-  const prefix = `--${name}`;
-  const index = args.indexOf(prefix);
-  if (index >= 0) return args[index + 1];
-  return args.find((a) => a.startsWith(`${prefix}=`))?.slice(
-    prefix.length + 1,
-  );
-}
 
 /** Latest `add` of the approval label, as the ISO string GitLab sent. */
 async function approvedAt(
@@ -473,16 +464,15 @@ export async function main({
   // `GITLAB_HOST`, which is only the fallback.
   const api = gitlabApiUrl(env, "pipeline");
   const token = gitlabToken(env);
-  const minAgeHours = Number(flag(args, "min-age-hours") ?? 24);
+  const minAgeHours = Number(flagValue(args, "min-age-hours") ?? 24);
   const laneMinAgeHours = Number(
-    flag(args, "lane-min-age-hours") ?? LANE_MIN_AGE_HOURS,
+    flagValue(args, "lane-min-age-hours") ?? LANE_MIN_AGE_HOURS,
   );
   const fileIssue = !args.includes("--no-issue");
   const mentionMembers = !args.includes("--no-mentions") &&
     env.GITLAB_MENTIONS !== "false";
-  const project = flag(args, "project") || env.GITLAB_PROJECT ||
-    env.CI_PROJECT_PATH ||
-    "";
+  const project = flagValue(args, "project") || env.GITLAB_PROJECT ||
+    env.CI_PROJECT_PATH || "";
 
   if (!token) {
     logError("ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set");

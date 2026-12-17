@@ -39,6 +39,7 @@
  * misconfigured.
  */
 import { errorMessage } from "../src/errors.ts";
+import { cliFlags } from "../src/util/cli-args.ts";
 import { readdirSync } from "node:fs";
 
 type FetchImpl = (
@@ -340,12 +341,7 @@ export function parseArgs(argv: string[]): Options | { error: string } {
   const roles: string[] = [];
   const layers: string[] = [];
   const unchanged: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    const [flag, inline] = arg.includes("=")
-      ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]
-      : [arg, undefined];
-    const value = (): string | undefined => inline ?? argv[++i];
+  for (const { flag, arg, value } of cliFlags(argv)) {
     if (flag === "--host") {
       const v = value();
       if (!v) return { error: "--host needs a registry host" };

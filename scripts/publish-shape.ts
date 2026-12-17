@@ -31,6 +31,7 @@
  * check were unavailable and attempts every target.
  */
 import { readFileSync } from "node:fs";
+import { cliFlags } from "../src/util/cli-args.ts";
 
 /**
  * How a publish ref separates its name from its tag. The CLI reserved `@` for a
@@ -212,12 +213,7 @@ export function run({
   let planned: number | null = null;
   let cliVersion = "unknown";
   const records: PublishCallRecord[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    const [flag, inline] = arg.includes("=")
-      ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]
-      : [arg, undefined];
-    const value = (): string | undefined => inline ?? args[++i];
+  for (const { flag, arg, value } of cliFlags(args)) {
     if (flag === "--planned") {
       const parsed = Number(value());
       if (!Number.isInteger(parsed) || parsed < 0) {

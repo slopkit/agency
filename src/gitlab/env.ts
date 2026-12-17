@@ -6,7 +6,14 @@
  * `CI_API_V4_URL`). Keep the rules here so a new instance or credential
  * variable is a one-file change.
  */
-const DEFAULT_API_URL = "https://gitlab.techtailors.net/api/v4";
+
+/**
+ * The instance a session works against when `GITLAB_HOST` is unset: the
+ * agency-owned GitLab. The endpoint default and the create-time env builders
+ * that must forward a host to a session read the same literal from here.
+ */
+export const DEFAULT_GITLAB_HOST = "gitlab.techtailors.net";
+const DEFAULT_API_URL = `https://${DEFAULT_GITLAB_HOST}/api/v4`;
 
 /**
  * Which instance wins when both endpoint variables are set.
