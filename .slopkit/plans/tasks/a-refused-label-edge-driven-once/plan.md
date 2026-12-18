@@ -5,6 +5,7 @@ kind: task
 spec: steward-a-refused-delivery-never-re-driven
 source_mr_iid: 316
 split_from_mr_iid: 316
+mr_iid: 323
 ---
 # A refused label edge is driven once the next night
 
