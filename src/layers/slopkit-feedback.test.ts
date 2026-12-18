@@ -58,6 +58,13 @@ describe("slopkit-feedback layer", () => {
     }
   });
 
+  it("asks for suggestions a reader outside GitLab can follow", () => {
+    const section = skill.slice(skill.indexOf("## What to write"));
+    expect(section).toContain("Mob is public");
+    expect(section).toMatch(/\*\*Leave out\*\* URLs/);
+    expect(section).not.toMatch(/MR, pipeline or job URL/);
+  });
+
   it("opts the agency itself in", () => {
     const ci = readFileSync(".gitlab-ci.yml", "utf8");
     const list = ci.match(/^ {2}KIT_FEEDBACK_PROJECTS: "([^"]*)"/m)?.[1] ?? "";
