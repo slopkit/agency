@@ -69,6 +69,8 @@ function stubFetch(opts: {
   closeCandidates?: Pages;
   /** The approval-labelled listing this run calls its own scan. */
   approved?: unknown[];
+  /** Tonight's plain open listing, with each merge request's labels. */
+  open?: unknown[] | "fail";
 }): Stub {
   const urls: string[] = [];
   const issueWrites: Stub["issueWrites"] = [];
@@ -106,7 +108,10 @@ function stubFetch(opts: {
     if (url.includes("labels=") && url.includes("state=opened")) {
       return json(opts.approved ?? []);
     }
-    if (url.includes("/merge_requests?state=opened")) return json([]);
+    if (url.includes("/merge_requests?state=opened")) {
+      if (opts.open === "fail") return new Response("Forbidden", { status: 403 });
+      return json(opts.open ?? []);
+    }
     if (method === "GET") return json([]);
     issueWrites.push({
       method,
@@ -383,16 +388,23 @@ describe("report-stalled-merges — the counts are events, not records", () => {
     expect(text()).not.toContain("!301");
   });
 
-  it("keeps the tracker open when the counts contradict the last scan", async () => {
-    // Two merges against a recorded scan of one: no project can do that, so at
-    // least one read is broken. The old arithmetic ran the other way — four
-    // ghosts made the floor negative, and no scan can fail a negative number.
+  /** A tracker whose description records the approval-labelled set it read. */
+  function SET_TRACKER(iids: readonly number[]): string {
+    return `<!-- stalls: -->\n<!-- lanes: -->\n<!-- attempts: -->\n` +
+      `<!-- merged-with-status: -->\n<!-- counted: -->\n` +
+      `<!-- scanned-set:${iids.join(",")} -->\n` +
+      `<!-- scanned:${iids.length} at:2026-12-12T02:03:52.361Z -->\nold body`;
+  }
+
+  it("keeps the tracker open and names an unexplained recorded iid in the trace", async () => {
+    // Recorded {272, 283}; tonight's read is empty and only 272 has a merge
+    // event. 283 is unaccounted for, so the tracker stays open and the trace
+    // names the exits and the unexplained iid without opening the issue.
     const { log, text } = capture();
     const stub = stubFetch({
-      openIssues: [{ iid: 6, description: SCANNED_ONE }],
+      openIssues: [{ iid: 6, description: SET_TRACKER([272, 283]) }],
       mergeEvents: [[
-        { iid: 290, state: "merged", merged_at: "2026-12-09T01:12:44Z" },
-        { iid: 291, state: "merged", merged_at: "2026-12-09T01:20:00Z" },
+        { iid: 272, state: "merged", merged_at: "2026-12-12T06:51:44Z" },
       ]],
     });
     const code = await main({
@@ -401,12 +413,98 @@ describe("report-stalled-merges — the counts are events, not records", () => {
       fetchImpl: stub.fetchImpl,
       log,
     });
-    // A failed read is a finding, not a red job.
     expect(code).toBe(0);
-    expect(text()).toContain("kept-open #6");
-    expect(text()).toContain("2 merged + 0 closed");
-    expect(text()).toContain("contradicts the last scan");
+    expect(text()).toContain("issue: kept-open #6");
+    expect(text()).toContain("!283");
+    expect(text()).toContain(
+      "close-accounting: recorded=272,283 exits=272:merged unexplained=283",
+    );
     expect(stub.issueWrites).toHaveLength(0);
+  });
+
+  it("records the approval-labelled read including a merge request with no work label", async () => {
+    // The set is the population `scanned` counts, before the work-label
+    // filter: an approval-labelled MR without a `kit::*` label is still in the
+    // record even though it can never be a stall candidate.
+    const { log, text } = capture();
+    const legacy = `<!-- stalls: -->\n<!-- lanes: -->\n<!-- attempts: -->\n` +
+      `<!-- merged-with-status: -->\n<!-- counted: -->\n` +
+      `<!-- scanned:0 at:2026-12-12T02:03:52.361Z -->\nold body`;
+    const stub = stubFetch({
+      openIssues: [{ iid: 6, description: legacy }],
+      approved: [{ iid: 272, labels: ["status::approved"] }],
+    });
+    const code = await main({
+      args: [],
+      env: ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("read=1 approved=0");
+    expect(text()).toContain("issue: closed #6");
+    expect(JSON.stringify(stub.issueWrites[0]?.body)).toContain(
+      "<!-- scanned-set:272 -->",
+    );
+    expect(stub.issueWrites[0]?.body).toMatchObject({ state_event: "close" });
+  });
+
+  it("fails the report without an issue write when the open listing cannot be read", async () => {
+    // The open listing is an input to the close decision now: a failed read
+    // must fail the run before anything is written, leaving the marker where
+    // it was.
+    const { log } = capture();
+    const stub = stubFetch({
+      openIssues: [{ iid: 6, description: SET_TRACKER([272]) }],
+      open: "fail",
+    });
+    await expect(
+      main({ args: [], env: ENV, fetchImpl: stub.fetchImpl, log }),
+    ).rejects.toThrow(/403/);
+    expect(stub.issueWrites).toHaveLength(0);
+  });
+
+  it("keeps the tracker open when a recorded iid is touched only by an unreadable merge read", async () => {
+    const { log, text } = capture();
+    const stub = stubFetch({
+      openIssues: [{ iid: 6, description: SET_TRACKER([272]) }],
+      mergeEvents: "fail",
+    });
+    const code = await main({
+      args: [],
+      env: ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain("merged-since=?");
+    expect(text()).toContain("issue: kept-open #6");
+    expect(text()).toContain("unexplained=272");
+    expect(stub.issueWrites).toHaveLength(0);
+  });
+
+  it("closes on an open merge request whose approval label was removed", async () => {
+    // 272 left the approval read because a reviewer stripped its approval
+    // label, but the open listing still holds the same work: that is the third
+    // exit, and it costs no extra read.
+    const { log, text } = capture();
+    const stub = stubFetch({
+      openIssues: [{ iid: 6, description: SET_TRACKER([272]) }],
+      open: [{ iid: 272, labels: ["status::changes-requested"] }],
+    });
+    const code = await main({
+      args: [],
+      env: ENV,
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(text()).toContain(
+      "close-accounting: recorded=272 exits=272:open-unlabelled unexplained=-",
+    );
+    expect(text()).toContain("issue: closed #6");
+    expect(stub.issueWrites).toHaveLength(1);
+    expect(stub.issueWrites[0]?.body).toMatchObject({ state_event: "close" });
   });
 
   it("counts a closure by its close time and names it", async () => {
@@ -518,7 +616,7 @@ describe("report-stalled-merges — the counts are events, not records", () => {
     expect(code).toBe(0);
     expect(text()).toContain("merged-since unreadable");
     expect(text()).toContain("closed-since unreadable");
-    expect(text()).toContain("subtracting none");
+    expect(text()).toContain("accounting for none");
     // The summary says "could not tell", not "none merged": the zero this
     // subtracts would otherwise read as a quiet night.
     expect(text()).toContain("merged-since=?");
@@ -766,7 +864,7 @@ describe("report-stalled-merges — the lane that never started", () => {
     expect(text()).toContain("lane-unjudged=1");
   });
 
-  it("keeps an open tracker open when a candidate could not be judged", async () => {
+  it("keeps an open tracker open when a candidate could not be judged, and writes the set", async () => {
     const { log, text } = capture();
     const stub = laneFetch({
       open: [{ iid: 229, labels: ["kit::refactor", "status::ready-for-review"] }],
@@ -777,7 +875,13 @@ describe("report-stalled-merges — the lane that never started", () => {
     expect(code).toBe(0);
     expect(text()).toContain("issue: kept-open #5");
     expect(text()).toContain("1 lane candidate(s) unjudged");
-    expect(stub.issueWrites).toHaveLength(0);
+    // The accounting completed, so the description advances with tonight's set
+    // and no comment: a partial pass is not news for the thread.
+    expect(stub.issueWrites).toHaveLength(1);
+    const update = stub.issueWrites[0];
+    expect(update?.method).toBe("PUT");
+    expect(update?.body).not.toHaveProperty("state_event");
+    expect(JSON.stringify(update?.body)).toContain("<!-- scanned-set: -->");
   });
 
   it("leaves a spec waiting on a person, a question and a blocked line alone", async () => {

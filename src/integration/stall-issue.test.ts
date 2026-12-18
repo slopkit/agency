@@ -5,6 +5,7 @@ import {
   type RedriveAttempt,
 } from "./stall-redrive.ts";
 import {
+  accountingLine,
   countedMarker,
   type CountedEvents,
   NAMED_COUNT_LIMIT,
@@ -12,6 +13,8 @@ import {
   issueAlreadyRecords,
   lanesMarker,
   recordedScan,
+  recordedScannedSet,
+  scannedSetMarker,
   syncStallIssue,
   stallDigest,
   type StallIssueApi,
@@ -41,6 +44,10 @@ const OPTS = {
   // narrow read.
   read: 200,
   pages: 2,
+  // The approval-labelled set the scan read, and tonight's open listing with
+  // each MR's labels: the inputs the close decision accounts for.
+  scannedSet: [] as readonly number[],
+  open: [] as readonly { iid: number; labels: readonly string[] }[],
   merged: { events: [], bounded: false, unreadable: false } as CountedEvents,
   closed: { events: [], bounded: false, unreadable: false } as CountedEvents,
   mergedWithStatus: [] as readonly number[],
@@ -103,12 +110,25 @@ function described(
   attempts: RedriveAttempt[] = [],
   merged: CountedEvents = merges(0),
   closed: CountedEvents = closes(0),
+  scannedSet: readonly number[] = [],
 ): string {
   return `<!-- stalls:${stallDigest(stalled).key} -->\n` +
     `${lanesMarker(lanes)}\n` +
     `${attemptsMarker(attempts)}\n` +
     `<!-- merged-with-status:${mergedWithStatus.join(",")} -->\n` +
-    `${countedMarker(merged, closed)}\nold body`;
+    `${countedMarker(merged, closed)}\n` +
+    `${scannedSetMarker(scannedSet)}\nold body`;
+}
+
+/** A description carrying a recorded approval-labelled set and its scan time. */
+function recordedSet(
+  iids: readonly number[],
+  scanned: number = iids.length,
+  at = "2026-12-12T02:03:52.361Z",
+): string {
+  return `<!-- stalls: -->\n<!-- lanes: -->\n<!-- attempts: -->\n` +
+    `<!-- merged-with-status: -->\n${scannedSetMarker(iids)}\n` +
+    `<!-- scanned:${scanned} at:${at} -->\nold body`;
 }
 
 /** In-memory stand-in, recording every call the sink makes. */
@@ -293,7 +313,7 @@ describe("syncStallIssue", () => {
   it("closes the issue when a clean scan covered the last recorded one", async () => {
     const { api, calls } = fakeApi([{ iid: 42, description: recorded(38) }]);
     const result = await syncStallIssue(api, OPTS, []);
-    expect(result).toEqual({ action: "closed", issueIid: 42 });
+    expect(result).toMatchObject({ action: "closed", issueIid: 42 });
     // The description moves with the close, so nothing it recorded is lost.
     expect(calls.updates[0]?.body.state_event).toBe("close");
     expect(calls.updates[0]?.body.description).toContain(
@@ -302,14 +322,25 @@ describe("syncStallIssue", () => {
     expect(calls.created).toHaveLength(0);
   });
 
-  it("closes nothing on the first clean run, however much it read", async () => {
+  it("closes nothing on the first clean run, however much it read, and writes the set", async () => {
     // A brand-new tracker records no scan, so no count can be "covered". The
     // body here says nothing stalled and the run read 100 MRs — still no close,
-    // because there is no earlier read to compare against.
+    // because there is no earlier read to compare against; the set it read is
+    // written so the next night has a record.
     const { api, calls } = fakeApi([{ iid: 42, description: null }]);
-    const result = await syncStallIssue(api, { ...OPTS, scanned: 100 }, []);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 100, scannedSet: [272, 283] },
+      [],
+    );
     expect(result.action).toBe("kept-open");
-    expect(calls.updates).toHaveLength(0);
+    expect(result.reason).toContain("no recorded scan");
+    expect(calls.notes).toHaveLength(0);
+    expect(calls.updates).toHaveLength(1);
+    const body = String(calls.updates[0]?.body.description);
+    expect(body).toContain("<!-- scanned-set:272,283 -->");
+    expect(body).toContain("<!-- scanned:100 at:");
+    expect(calls.updates[0]?.body).not.toHaveProperty("state_event");
   });
 
   it("keeps the issue open when the scan read less than the last one", async () => {
@@ -325,12 +356,20 @@ describe("syncStallIssue", () => {
     expect(calls.notes).toHaveLength(0);
   });
 
-  it("closes nothing on a first run, because there is no scan to compare", async () => {
+  it("closes nothing on a first run, writes the set and comments nothing", async () => {
     const { api, calls } = fakeApi([{ iid: 42, description: "no marker here" }]);
-    const result = await syncStallIssue(api, OPTS, []);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scannedSet: [272] },
+      [],
+    );
     expect(result.action).toBe("kept-open");
     expect(result.reason).toContain("no recorded scan");
-    expect(calls.updates).toHaveLength(0);
+    expect(calls.notes).toHaveLength(0);
+    expect(calls.updates).toHaveLength(1);
+    expect(String(calls.updates[0]?.body.description)).toContain(
+      "<!-- scanned-set:272 -->",
+    );
   });
 
   it("allows a drop the merges since the last scan explain", async () => {
@@ -371,29 +410,34 @@ describe("syncStallIssue", () => {
     expect(body).toContain("Since the last scan: 9 merged, 6 closed.");
   });
 
-  it("keeps the issue open when more events happened than the last scan read", async () => {
-    // The 2026-12-08 night replayed the other way round: a recorded scan of one
-    // with two merges in the window. No project can merge two merge requests it
-    // only had one of, so at least one read is broken; earlier this ran the
-    // other way, because four description rewrites made the arithmetic negative
-    // and no scan can fail a negative floor.
-    const { api, calls } = fakeApi([{ iid: 6, description: recorded(1) }]);
+  it("keeps the issue open when project-wide events outnumber the recorded set", async () => {
+    // The counts no longer decide the close: a burst outside the approval set
+    // is accounted for by the recorded set alone. One recorded iid named by one
+    // merge event closes even with ten unrelated merges and closes beside it.
+    const { api, calls } = fakeApi([
+      { iid: 6, description: recordedSet([272]) },
+    ]);
+    const unrelated = {
+      events: Array.from({ length: 10 }, (_, i) => ({
+        iid: 900 + i,
+        at: "2026-12-13T01:00:00Z",
+      })),
+      bounded: false,
+      unreadable: false,
+    };
     const result = await syncStallIssue(
       api,
-      { ...OPTS, scanned: 0, merged: merges(2) },
+      { ...OPTS, scanned: 1, scannedSet: [272], merged: unrelated, closed: unrelated },
       [],
     );
-    expect(result.action).toBe("kept-open");
-    expect(result.issueIid).toBe(6);
-    expect(result.reason).toContain("2 merged + 0 closed");
-    expect(result.reason).toContain("contradicts the last scan");
-    expect(calls.updates).toHaveLength(0);
-    expect(calls.notes).toHaveLength(0);
+    expect(result.action).toBe("closed");
+    expect(calls.updates[0]?.body.state_event).toBe("close");
+    expect(String(calls.updates[0]?.body.description)).toContain("merged:10 closed:10");
   });
 
   it("keeps the issue open when the two counts still do not explain the drop", async () => {
-    // Five merges and five closures leave a floor of five; a read of zero is
-    // still a read that could not look, and the reason names both counts.
+    // Five merges and five closures name ten distinct merge requests; the
+    // legacy drop of fifteen leaves five uncovered, and the reason names it.
     const { api, calls } = fakeApi([{ iid: 5, description: recorded(15) }]);
     const result = await syncStallIssue(
       api,
@@ -401,8 +445,8 @@ describe("syncStallIssue", () => {
       [],
     );
     expect(result.action).toBe("kept-open");
-    expect(result.reason).toContain("merged 5");
-    expect(result.reason).toContain("closed 5");
+    expect(result.reason).toContain("legacy drop of 15");
+    expect(result.reason).toContain("5 uncovered");
     expect(calls.updates).toHaveLength(0);
   });
 
@@ -542,6 +586,286 @@ describe("syncStallIssue", () => {
     expect(calls.notes).toHaveLength(0);
     expect(String(calls.updates[0]?.body.description)).toContain(
       "merged:265@2026-11-28T13:50:18.000Z",
+    );
+  });
+});
+
+describe("the close decision accounts for a recorded set", () => {
+  const MERGE_272: CountedEvents = {
+    events: [{ iid: 272, at: "2026-12-12T06:51:44Z" }],
+    bounded: false,
+    unreadable: false,
+  };
+
+  it("closes on a recorded set whose iid a merge event names, keeping its merge time", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 6, description: recordedSet([272]) },
+    ]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 0, scannedSet: [], merged: MERGE_272 },
+      [],
+    );
+    expect(result.action).toBe("closed");
+    expect(result.accounting).toEqual({
+      mode: "set",
+      recorded: [272],
+      legacyDrop: null,
+      accounted: [{ iid: 272, exit: "merged" }],
+      unexplained: [],
+      complete: true,
+    });
+    const body = String(calls.updates[0]?.body.description);
+    expect(calls.updates[0]?.body.state_event).toBe("close");
+    expect(body).toContain("<!-- counted:merged:272@2026-12-12T06:51:44Z -->");
+    expect(body).toContain(
+      "Merged inside the window: !272 at 2026-12-12T06:51:44Z.",
+    );
+    expect(body).toContain("<!-- scanned-set: -->");
+  });
+
+  it("reconciles tonight's legacy description in one night and writes the set", async () => {
+    // The 2026-12-12 night as it happened: scanned:1, an empty read, and the
+    // merge events that cleared the backlog naming 272 through 303.
+    const { api, calls } = fakeApi([
+      { iid: 6, description: recorded(1) },
+    ]);
+    const cleared: CountedEvents = {
+      events: Array.from({ length: 32 }, (_, i) => ({
+        iid: 272 + i,
+        at: "2026-12-12T06:51:44Z",
+      })),
+      bounded: false,
+      unreadable: false,
+    };
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 0, scannedSet: [], merged: cleared },
+      [],
+    );
+    expect(result.action).toBe("closed");
+    expect(result.accounting?.mode).toBe("legacy");
+    expect(result.accounting?.legacyDrop).toEqual({
+      from: 1,
+      to: 0,
+      needed: 1,
+      named: 32,
+      uncovered: 0,
+    });
+    expect(result.accounting?.accounted).toEqual([
+      { iid: 272, exit: "legacy-drop" },
+    ]);
+    const body = String(calls.updates[0]?.body.description);
+    expect(body).toContain("<!-- scanned-set: -->");
+    expect(body).toContain("<!-- scanned:0 at:");
+    expect(body).toContain("merged:32 closed:0");
+  });
+
+  it("keeps the tracker open and names every unexplained iid on a failed read", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 6, description: recordedSet([272, 283]) },
+    ]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 0, scannedSet: [] },
+      [],
+    );
+    expect(result.action).toBe("kept-open");
+    expect(result.reason).toContain("!272");
+    expect(result.reason).toContain("!283");
+    expect(result.accounting?.unexplained).toEqual([272, 283]);
+    // The marker stays where it was: the same record is judged next night.
+    expect(calls.updates).toHaveLength(0);
+    expect(calls.notes).toHaveLength(0);
+  });
+
+  it("closes when a recorded iid is still open without an approval label", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 6, description: recordedSet([272]) },
+    ]);
+    const result = await syncStallIssue(
+      api,
+      {
+        ...OPTS,
+        scanned: 0,
+        scannedSet: [],
+        open: [{ iid: 272, labels: ["status::changes-requested"] }],
+      },
+      [],
+    );
+    expect(result.action).toBe("closed");
+    expect(result.accounting?.accounted).toEqual([
+      { iid: 272, exit: "open-unlabelled" },
+    ]);
+    expect(calls.updates[0]?.body.state_event).toBe("close");
+  });
+
+  it("does not close when the open listing still carries the approval label", async () => {
+    // An approved MR that is open but missing from tonight's approval read is
+    // a broken read, not an exit: the listing shows the label it still has.
+    const { api, calls } = fakeApi([
+      { iid: 6, description: recordedSet([272]) },
+    ]);
+    const result = await syncStallIssue(
+      api,
+      {
+        ...OPTS,
+        scanned: 0,
+        scannedSet: [],
+        open: [{ iid: 272, labels: ["kit::task", "status::deploy-approved"] }],
+      },
+      [],
+    );
+    expect(result.action).toBe("kept-open");
+    expect(result.reason).toContain("!272");
+    expect(calls.updates).toHaveLength(0);
+  });
+
+  it("accounts for nothing from a bounded or unreadable event read, and keeps the marker", async () => {
+    const boundedMerge: CountedEvents = {
+      events: [{ iid: 272, at: "2026-12-12T06:51:44Z" }],
+      bounded: true,
+      unreadable: false,
+    };
+    const unreadableMerge: CountedEvents = {
+      events: [],
+      bounded: false,
+      unreadable: true,
+    };
+    for (const merged of [boundedMerge, unreadableMerge]) {
+      const { api, calls } = fakeApi([
+        { iid: 6, description: recordedSet([272]) },
+      ]);
+      const result = await syncStallIssue(
+        api,
+        { ...OPTS, scanned: 0, scannedSet: [], merged },
+        [],
+      );
+      expect(result.action).toBe("kept-open");
+      expect(result.reason).toContain("!272");
+      expect(result.accounting?.unexplained).toEqual([272]);
+      expect(calls.updates).toHaveLength(0);
+      expect(calls.notes).toHaveLength(0);
+    }
+  });
+
+  it("keeps the tracker open when a bounded read cannot cover a legacy drop", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 5, description: recorded(3) },
+    ]);
+    const result = await syncStallIssue(
+      api,
+      {
+        ...OPTS,
+        scanned: 0,
+        merged: {
+          events: [
+            { iid: 100, at: "2026-12-12T06:51:44Z" },
+            { iid: 101, at: "2026-12-12T06:51:44Z" },
+            { iid: 102, at: "2026-12-12T06:51:44Z" },
+          ],
+          bounded: true,
+          unreadable: false,
+        },
+      },
+      [],
+    );
+    expect(result.action).toBe("kept-open");
+    expect(result.reason).toContain("legacy drop of 3");
+    expect(result.reason).toContain("3 uncovered");
+    expect(calls.updates).toHaveLength(0);
+  });
+
+  it("keeps the tracker open when one event covers only part of a legacy drop", async () => {
+    const { api, calls } = fakeApi([
+      { iid: 5, description: recorded(3) },
+    ]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 0, merged: merges(1) },
+      [],
+    );
+    expect(result.action).toBe("kept-open");
+    expect(result.reason).toContain("legacy drop of 3");
+    expect(result.reason).toContain("2 uncovered");
+    expect(calls.updates).toHaveLength(0);
+  });
+
+  it("judges a description carrying both markers by the set marker", async () => {
+    const disagreeing =
+      `<!-- stalls: -->\n<!-- scanned-set:272 -->\n` +
+      `<!-- scanned:5 at:2026-12-12T02:03:52.361Z -->\nold body`;
+    const { api } = fakeApi([{ iid: 6, description: disagreeing }]);
+    // The `scanned:` count says five disappeared, but the set marker is the
+    // record: 272 is in tonight's read, so the tracker closes.
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 1, scannedSet: [272] },
+      [],
+    );
+    expect(result.action).toBe("closed");
+    expect(result.accounting?.recorded).toEqual([272]);
+  });
+
+  it("writes a set larger than the event-name limit intact and reads it back", async () => {
+    const big = Array.from({ length: NAMED_COUNT_LIMIT + 5 }, (_, i) => 500 + i);
+    const { api, calls } = fakeApi([
+      { iid: 6, description: recordedSet([]) },
+    ]);
+    await syncStallIssue(
+      api,
+      { ...OPTS, scanned: big.length, scannedSet: big },
+      [],
+    );
+    const body = String(calls.updates[0]?.body.description);
+    expect(body).toContain(scannedSetMarker(big));
+    expect(body.split("<!-- scanned-set:").length - 1).toBe(1);
+    expect(recordedScannedSet(body)).toEqual(big);
+    // The next clean night accounts for every recorded iid and closes.
+    const next = fakeApi([{ iid: 6, description: body }]);
+    const result = await syncStallIssue(
+      next.api,
+      { ...OPTS, scanned: big.length, scannedSet: big },
+      [],
+    );
+    expect(result.action).toBe("closed");
+    expect(result.accounting?.complete).toBe(true);
+  });
+
+  it("prints one accounting line naming the recorded set, exits and unexplained iids", async () => {
+    const { api } = fakeApi([{ iid: 6, description: recordedSet([272, 283, 290]) }]);
+    const result = await syncStallIssue(
+      api,
+      {
+        ...OPTS,
+        scanned: 0,
+        scannedSet: [],
+        merged: MERGE_272,
+        closed: {
+          events: [{ iid: 283, at: "2026-12-12T09:00:00Z" }],
+          bounded: false,
+          unreadable: false,
+        },
+        open: [{ iid: 290, labels: ["status::changes-requested"] }],
+      },
+      [],
+    );
+    const line = accountingLine(result.accounting!);
+    expect(line).toBe(
+      "close-accounting: recorded=272,283,290 exits=272:merged,283:closed,290:open-unlabelled unexplained=-",
+    );
+    expect(line.split("\n")).toHaveLength(1);
+  });
+
+  it("names the legacy drop in the accounting line", async () => {
+    const { api } = fakeApi([{ iid: 5, description: recorded(3) }]);
+    const result = await syncStallIssue(
+      api,
+      { ...OPTS, scanned: 0, merged: merges(1) },
+      [],
+    );
+    expect(accountingLine(result.accounting!)).toBe(
+      "close-accounting: recorded=legacy(3->0) exits=100:legacy-drop unexplained=- uncovered=2",
     );
   });
 });
@@ -764,18 +1088,51 @@ describe("the lane that never started", () => {
     expect(result.action).toBe("closed");
   });
 
-  it("does not close while a lane candidate is unjudged", async () => {
+  it("does not close while a lane candidate is unjudged, and still advances the set", async () => {
     // A read that could not judge one merge request must not report itself as a
-    // clean night. Silent: the CI trace carries the count.
-    const { api, calls } = fakeApi([{ iid: 42, description: recorded(38) }]);
-    const result = await syncStallIssue(api, { ...OPTS, laneUnjudged: 1 }, []);
+    // clean night. Silent: the CI trace carries the count. The accounting
+    // completed, so the description records tonight's set, attempts and merged
+    // list rather than freezing on the old record until a stall rewrites it.
+    const { api, calls } = fakeApi([
+      { iid: 42, description: recordedSet([272]) },
+    ]);
+    const merged: CountedEvents = {
+      events: [{ iid: 290, at: "2026-12-13T01:12:44.311Z" }],
+      bounded: false,
+      unreadable: false,
+    };
+    const result = await syncStallIssue(
+      api,
+      {
+        ...OPTS,
+        scanned: 1,
+        scannedSet: [272],
+        merged,
+        laneUnjudged: 1,
+        attempts: [{
+          iid: 244,
+          role: "developer",
+          statusLabel: "status::ready",
+          clockAt: "2026-11-21T02:13:32.000Z",
+          night: "2026-12-13",
+          outcome: "sent",
+        }],
+      },
+      [],
+    );
     expect(result).toEqual({
       action: "kept-open",
       issueIid: 42,
       reason: expect.stringContaining("1 lane candidate(s) unjudged"),
+      accounting: expect.objectContaining({ mode: "set", complete: true }),
     });
-    expect(calls.updates).toHaveLength(0);
     expect(calls.notes).toHaveLength(0);
+    expect(calls.updates).toHaveLength(1);
+    const body = String(calls.updates[0]?.body.description);
+    expect(calls.updates[0]?.body).not.toHaveProperty("state_event");
+    expect(body).toContain("<!-- scanned-set:272 -->");
+    expect(body).toContain("<!-- attempts:244,developer,status::ready,");
+    expect(body).toContain("merged:290@2026-12-13T01:12:44.311Z");
   });
 
   it("comments once when a lane joins the issue", async () => {
