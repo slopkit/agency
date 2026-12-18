@@ -4,6 +4,7 @@ status: "status::draft"
 kind: task
 source_mr_iid: 312
 split_from_mr_iid: 312
+mr_iid: 321
 ---
 **Outcome:** every push writes a merge request only when the push changed that merge request's single owning mirror file, never from a merged or closed merge request, and a target claimed by two files is reported instead of written; retyping a spec to a task moves the link so one owner per merge request holds from the next edit.
 
