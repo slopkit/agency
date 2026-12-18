@@ -15,6 +15,10 @@ SYSTEM="${RIG_SYSTEM:-x86_64-linux}"
 DRY="${RIG_PUBLISH_DRY_RUN:-}"
 KIT_FLAKE="${KIT_FLAKE:-git+https://gitlab.techtailors.net/slopkit/rig?ref=main}"
 
+# The merge-request dry run builds this one role. The catalog attribute is what
+# `rig` asks nix for; the failure helper names both when the build goes red.
+DRY_ROLE="agency-developer"
+
 # The separator every publish ref uses, printed in the trace's first line and
 # emitted by `target_ref` below. The CLI reserved `@` for a runner on
 # 2026-11-29 (slopkit/rig docs/adr/2026-11-29-universal-address-oci-images-adr.md),
@@ -200,12 +204,16 @@ echo "budgets: update=${UPDATE_BUDGET}s build=${BUILD_BUDGET}s role=${ROLE_BUDGE
 # budget and returns 124, which the caller reports as a budget rather than as a
 # plain `rig` failure. `out`, when non-empty, keeps a copy of the call's output
 # while still printing it: the layer-reuse lines live in `rig`'s stderr and only
-# a kept copy can be read back.
+# a kept copy can be read back. A path prefixed `silent:` keeps the copy without
+# echoing it, so a failing dry run can replace the tool's missing-agent advice
+# before any line of its build output reaches the trace.
 bounded() { # budget label out cmd...
   local budget="$1" label="$2" out="$3" status=0
   shift 3
   echo "rig call: ${label} budget=${budget}s grace=${KILL_GRACE}s"
-  if [[ -n "$out" ]]; then
+  if [[ "$out" == silent:* ]]; then
+    timeout --kill-after="$KILL_GRACE" "$budget" "$@" >"${out#silent:}" 2>&1 || status=$?
+  elif [[ -n "$out" ]]; then
     timeout --kill-after="$KILL_GRACE" "$budget" "$@" 2>&1 | tee "$out" || status=$?
   else
     timeout --kill-after="$KILL_GRACE" "$budget" "$@" || status=$?
@@ -234,11 +242,70 @@ echo "update workspace and agent flake inputs"
 bounded "$UPDATE_BUDGET" "workspace update (kit input)" "" \
   ./rig workspace update --input kit --ref "$KIT_FLAKE"
 
+# Node answers the dry run's failure decision and, in a publish, the shape
+# refusal and tag read-back. It comes from the flake-locked nixpkgs the
+# shell-executor jobs use, and it is never a gate on a run: when no Node can
+# be resolved the dry run keeps the build's own output and a publish attempts
+# every target and reports each failure as it always did. It is resolved
+# before the dry-run branch so the decision helper can be asked there; the
+# resolver is bounded so a cold store cannot sit ahead of the dry-run build.
+NODE=""
+if command -v nix >/dev/null 2>&1; then
+  node_store="$(timeout --kill-after="$KILL_GRACE" "$UPDATE_BUDGET" \
+    nix build --no-link --print-out-paths --inputs-from . nixpkgs#nodejs_26 2>/dev/null || true)"
+  if [[ -n "$node_store" && -x "$node_store/bin/node" ]]; then
+    NODE="$node_store/bin/node"
+  fi
+fi
+if [[ -z "$NODE" ]] && command -v node >/dev/null 2>&1; then
+  NODE="$(command -v node)"
+fi
+
+CALL_OUTPUT="$(mktemp -d)"
+trap 'rm -rf "$CALL_OUTPUT"' EXIT
+
+# What a red dry run says is one decision, asked of the helper beside the
+# publish shape check. The build's output never streams to the trace; the
+# helper returns every line to print, including the kept output unchanged when
+# nothing replaces it. A budget trip keeps its own line and is never asked.
+dry_run_verdict() { # status out; prints the trace and returns the build's status
+  local build_status="$1" out="$2"
+  if [[ $build_status -eq 0 ]]; then
+    cat "$out"
+    return 0
+  fi
+  if [[ $build_status -eq 124 || $build_status -eq 137 ]]; then
+    cat "$out"
+    return "$build_status"
+  fi
+  if [[ -n "$NODE" && -f scripts/publish-dry-run.ts ]]; then
+    local verdict_out="$CALL_OUTPUT/dry-run-verdict.txt"
+    local verdict_err="$CALL_OUTPUT/dry-run-verdict.err"
+    local helper_status=0
+    "$NODE" --experimental-strip-types scripts/publish-dry-run.ts \
+      --status "$build_status" --role "$DRY_ROLE" --output "$out" \
+      --agents-dir agents --eval-budget "$BUILD_BUDGET" --kill-grace "$KILL_GRACE" \
+      > "$verdict_out" 2> "$verdict_err" || helper_status=$?
+    if [[ $helper_status -eq "$build_status" && ! -s "$verdict_err" ]]; then
+      if [[ -s "$verdict_out" ]]; then
+        cat "$verdict_out"
+      fi
+      return "$build_status"
+    fi
+  fi
+  cat "$out"
+  return "$build_status"
+}
+
 if [[ -n "$DRY" ]]; then
-  echo "dry-run: build agency-developer against latest kit (no S3)"
-  bounded "$BUILD_BUDGET" "dry-run build agency-developer" "" \
-    ./rig agent build agency-developer --system "$SYSTEM" || exit $?
-  exit 0
+  echo "dry-run: role=${DRY_ROLE} attribute=.#rig.catalog.agents.\"${DRY_ROLE}\""
+  dry_status=0
+  dry_out="$CALL_OUTPUT/dry-run-build.log"
+  bounded "$BUILD_BUDGET" "dry-run build agency-developer" "silent:${dry_out}" \
+    ./rig agent build agency-developer --system "$SYSTEM" || dry_status=$?
+  verdict_status=0
+  dry_run_verdict "$dry_status" "$dry_out" || verdict_status=$?
+  exit "$verdict_status"
 fi
 
 umask 077
@@ -256,23 +323,6 @@ EOF
 set -a
 . ./.env
 set +a
-
-# Node answers two questions here: the shape refusal between calls and the tag
-# read-back at the end. It comes from the flake-locked nixpkgs the
-# shell-executor jobs use, and it is never a gate on publishing: when no Node can
-# be resolved the loop attempts every target and reports each failure exactly as
-# it always did, and the read-back says why it could not run. Resolved before the
-# loop because the refusal decision is asked from inside it.
-NODE=""
-if command -v nix >/dev/null 2>&1; then
-  if store_path="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#nodejs_26 2>/dev/null)" \
-    && [[ -x "$store_path/bin/node" ]]; then
-    NODE="$store_path/bin/node"
-  fi
-fi
-if [[ -z "$NODE" ]] && command -v node >/dev/null 2>&1; then
-  NODE="$(command -v node)"
-fi
 
 BROWSER_LAYERS=(agent-browser chromium)
 REUSED_LAYERS=0
@@ -311,8 +361,6 @@ free_space() {
 # The calls this run made, as `publish-shape.ts` reads them: the ref, its exit
 # status and the file holding its output. A success carries no file.
 RECORDS=()
-CALL_OUTPUT="$(mktemp -d)"
-trap 'rm -rf "$CALL_OUTPUT"' EXIT
 
 # Ask the one decision, over every call so far, whether the run stops here. A
 # refusal of the ref shape is a property of every ref this run would write, so

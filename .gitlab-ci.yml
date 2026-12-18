@@ -230,6 +230,9 @@ flake-checks:
   # The refusal decision the publisher asks between calls: a shape it stops on
   # is a change to the publish contract, so the dry run belongs on it.
   - scripts/publish-shape.ts
+  # The dry run's failure decision, which names the role directory, the
+  # catalog attribute and the evaluator's words on a red trace.
+  - scripts/publish-dry-run.ts
 
 .publish_agents:
   tags:
