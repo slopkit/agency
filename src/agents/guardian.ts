@@ -10,6 +10,7 @@ import {
 } from "@slopkit/agency/runtime";
 import { useLayerSkill } from "../skills/layer-skill.ts";
 import guardianSkill from "../skills/guardian/SKILL.md";
+import mrDescription from "../skills/mr-description/SKILL.md";
 
 /**
  * The standing instruction for a `kit::protector` MR wake.
@@ -31,6 +32,7 @@ export function Guardian(options?: { model?: string }) {
   useLayerSkill("protector");
   useLayerSkill("write-tech-spec");
   useLayerSkill("write-tech-pr-description");
+  useSkill(mrDescription);
   useLayerSkill("quickpage");
   const mode = input.mode === "daily" || base.mrIid <= 0 ? "daily" : "mr";
   const blurb = mode === "daily"
