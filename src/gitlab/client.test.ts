@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createGitLabClient, webhookBody } from "./client.ts";
+import { createGitLabClient, undraftTitle, webhookBody } from "./client.ts";
 import { readMrContext } from "./mr-context.ts";
 import { toLabelEvent } from "./mr-context-rows.ts";
 import { countReviewTestRounds } from "./mr-history.ts";
@@ -985,5 +985,28 @@ describe("one request shape", () => {
     await expect(
       createGitLabClient(CONFIG).ensureLabel("kit::task", "#428BCA"),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("undraftTitle", () => {
+  it.each([
+    ["Draft: Plan", "Plan"],
+    ["draft: Plan", "Plan"],
+    ["DRAFT:Plan", "Plan"],
+    ["WIP: Plan", "Plan"],
+    ["wip:Plan", "Plan"],
+    ["[Draft] Plan", "Plan"],
+    ["[DRAFT]Plan", "Plan"],
+    ["(Draft) Plan", "Plan"],
+    ["(draft)  Plan", "Plan"],
+    ["Draft:  Plan", "Plan"],
+  ])("strips %j to %j", (title, expected) => {
+    expect(undraftTitle(title)).toBe(expected);
+  });
+
+  it("leaves a title without a leading draft marker alone", () => {
+    expect(undraftTitle("Plan")).toBe("Plan");
+    expect(undraftTitle("Drafted plan")).toBe("Drafted plan");
+    expect(undraftTitle("Notes: Draft: Plan")).toBe("Notes: Draft: Plan");
   });
 });

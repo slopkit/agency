@@ -142,9 +142,15 @@ function awardTargetLabel(
     : `!${input.mrIid}`;
 }
 
-/** Strip GitLab Draft:/WIP: title prefix so undraft actually clears the flag. */
+/**
+ * Strip GitLab's draft title prefix so undraft actually clears the flag.
+ *
+ * GitLab documents `Draft:`, `[Draft]`, and `(Draft)` at the start of a title,
+ * plus the legacy `WIP:`; all four are case-insensitive. The push sync also
+ * uses this to compare titles and to keep a draft marker on a title it writes.
+ */
 export function undraftTitle(title: string): string {
-  return title.replace(/^(?:draft|wip):\s*/i, "");
+  return title.replace(/^(?:draft:|wip:|\[draft\]|\(draft\))\s*/i, "");
 }
 
 /**
