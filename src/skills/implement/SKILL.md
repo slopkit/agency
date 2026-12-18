@@ -31,7 +31,7 @@ the handoff, the changes-requested loop, and the merge step.
    data. Run typechecking regularly, single test files regularly, and the full
    test suite once at the end.
 6. Before handoff, write the execution block with `mr_update_description`
-   (`section: "execution"`): what was built, every deviation from the plan with
+   (`section: "execution"`, shape in `mr-description`): what was built, every deviation from the plan with
    its reason, and the proof you actually ran. Leave the planning block alone —
    it is the record of what was agreed, and a reader compares the two.
    `verification-before-completion` applies: no completion claim without fresh

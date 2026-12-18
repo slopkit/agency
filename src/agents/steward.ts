@@ -15,6 +15,7 @@ import { createStewardTools } from "@slopkit/agency/tools";
 import { useLayerSkill } from "../skills/layer-skill.ts";
 import { stewardDailyBriefing } from "../runtime/daily-briefings.ts";
 import stewardSkill from "../skills/steward/SKILL.md";
+import mrDescription from "../skills/mr-description/SKILL.md";
 
 /**
  * Mention mode has its own text and never composes the daily briefing: the
@@ -40,6 +41,7 @@ export function Steward(options?: { model?: string }) {
   useLayerSkill("research");
   useLayerSkill("write-tech-spec");
   useLayerSkill("write-tech-pr-description");
+  useSkill(mrDescription);
   useLayerSkill("quickpage");
   useSkill(stewardSkill);
   const ctx = toolContextFromEnv("steward", { projectId: base.projectId, mrIid: 0 });

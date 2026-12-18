@@ -10,6 +10,7 @@ import domainModeling from "../skills/domain-modeling/SKILL.md";
 import { useLayerSkill } from "../skills/layer-skill.ts";
 import planning from "../skills/planning/SKILL.md";
 import qualityBar from "../skills/quality-bar/SKILL.md";
+import mrDescription from "../skills/mr-description/SKILL.md";
 
 export function Planner(options?: { model?: string }) {
   const session = mountAgentRuntime("planner", options);
@@ -19,6 +20,7 @@ export function Planner(options?: { model?: string }) {
   useLayerSkill("write-tech-task-plan");
   useLayerSkill("write-tech-epic-plan");
   useLayerSkill("write-tech-pr-description");
+  useSkill(mrDescription);
   useLayerSkill("security-and-hardening");
   useLayerSkill("quickpage");
   return agentInstructions(

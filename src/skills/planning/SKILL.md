@@ -11,7 +11,9 @@ The contract for what a plan says lives in the layer skills:
 
 1. Read the plan file and the parent epic/spec context under `.slopkit/plans/`
    and `.slopkit/specs/`.
-2. Rewrite the plan to the contract for its kind. Prefer deepening the
+2. Rewrite the plan to the contract for its kind. In the plan's header, the
+   spec link is `.slopkit/specs/<slug>/SPEC.md` (with the item for a task),
+   and an epic plan also carries the spec's `**Delivery shape:**` line. Prefer deepening the
    **existing** plan; do not invent unrelated scope, sibling epics/tasks, or
    new MRs. Match depth to size: tiny work earns a short plan; medium and
    large work earns the full set of sections.
@@ -19,8 +21,9 @@ The contract for what a plan says lives in the layer skills:
    file only when a dependency, a risk, or a defect requires the reader to find
    it — and never prescribe the fix.
 4. Write the MR's planning block with `mr_update_description`
-   (`section: "plan"`): outcome, a direct link to the plan file on this
-   branch, problem, what changes, and acceptance criteria. The description is
+   (`section: "plan"`), in the shape `mr-description` gives: outcome, a
+   direct link to the plan file on this branch, problem, what changes, and
+   acceptance criteria. The description is
    rewritten for its reader; it is not a paste of the plan.
 5. Commit and push plan edits with `git_push_branch` (`commitMessage` +
    `paths` only; omit `branch`). Do not shell out to discover the branch.
