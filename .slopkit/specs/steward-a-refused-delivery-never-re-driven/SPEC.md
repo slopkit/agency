@@ -75,8 +75,10 @@ green and its existing counts stay unchanged.
 request update that changed a `kit::*` or `status::*` label. The event's label list after the
 change names the role through the same label rule the relay and the nightly stall report use. A
 label set that names no agent role (a spec at `status::ready`, for instance), or that carries
-`human::question` or `status::blocked`, is not a candidate. Every refusal is still counted and
-printed exactly as today; a candidate adds one outcome line beside the counts.
+`human::question` or `status::blocked`, is not a candidate. A candidate whose merge request notes
+cannot be read is not driven either: an unreadable report-note history cannot prove the role has
+not already answered, and the trace names the skip. Every refusal is still counted and printed
+exactly as today; a candidate adds one outcome line beside the counts.
 
 **A re-drive, not a resend.** GitLab's resend endpoint replays the logged request body, with its
 old labels. The relay's ordinary delivery path resolves the role from that snapshot and its trigger
@@ -125,7 +127,7 @@ payloads that carry a label change:
 - with no relay URL or token the existing lines still print and the report says it cannot act.
 
 The relay re-drive route's own tests already cover its current-state, person and live-session
-guards; no new relay route or route test is introduced. The existing `summarizeHook` and output
+guards; no new relay route or route test is introduced. The existing hook-summary and output
 tests stay as they are, so tonight's counting line remains byte-for-byte unchanged.
 
 ## Out of Scope
