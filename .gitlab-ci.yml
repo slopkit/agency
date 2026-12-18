@@ -225,6 +225,8 @@ flake-checks:
   - flake.lock
   - scripts/ci-publish-agents.sh
   - scripts/assert-publish-freshness.ts
+  # The fleet inventory both the publisher's repair and the read-back share.
+  - scripts/fleet-inventory.ts
   # The refusal decision the publisher asks between calls: a shape it stops on
   # is a change to the publish contract, so the dry run belongs on it.
   - scripts/publish-shape.ts
@@ -309,6 +311,7 @@ publish-chromium:
         - .gitlab-ci.yml
         - scripts/ci-publish-agents.sh
         - scripts/assert-publish-freshness.ts
+        - scripts/fleet-inventory.ts
         - scripts/publish-shape.ts
 
 # Merge request: build one image, publish no tag, read nothing back. A plan-only

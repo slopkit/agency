@@ -38,6 +38,11 @@ type Stub = {
   fetchImpl: typeof fetch;
   urls: string[];
   writes: string[];
+  requests: Array<{
+    url: string;
+    method: string;
+    headers: Record<string, string>;
+  }>;
 };
 
 type StubOptions = {
@@ -49,16 +54,30 @@ type StubOptions = {
   trace?: string;
   traceUnreadable?: "expired" | "oversized" | "partial";
   deployments?: unknown[];
+  /**
+   * Registry `latest` answers by role. A number is that HTTP status; `"throw"`
+   * makes the read throw; an absent role answers 200.
+   */
+  registry?: Record<string, number | "throw">;
 };
 
 /** The four reads the report makes, answered from one options object. */
 function stubFetch(options: StubOptions = {}): Stub {
   const urls: string[] = [];
   const writes: string[] = [];
+  const requests: Stub["requests"] = [];
   const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
+    const headers = (init?.headers ?? {}) as Record<string, string>;
     urls.push(url);
+    requests.push({ url, method, headers });
+    if (url.includes("/agents/") && url.endsWith("/tags/latest")) {
+      const role = /\/agency-([a-z-]+)\/tags\/latest$/.exec(url)?.[1] ?? "";
+      const answer = options.registry?.[role] ?? 200;
+      if (answer === "throw") throw new Error("registry unreachable");
+      return new Response(null, { status: answer });
+    }
     if (method !== "GET") {
       writes.push(`${method} ${url}`);
       return json({}, 201);
@@ -102,7 +121,7 @@ function stubFetch(options: StubOptions = {}): Stub {
     }
     return json([]);
   };
-  return { fetchImpl: fetchImpl as typeof fetch, urls, writes };
+  return { fetchImpl: fetchImpl as typeof fetch, urls, writes, requests };
 }
 
 function capture() {
@@ -146,6 +165,7 @@ async function run(options: StubOptions = {}, now = new Date("2026-11-13T02:03:0
   const code = await main({
     env: ENV,
     fetchImpl: stub.fetchImpl,
+    registryFetchImpl: stub.fetchImpl,
     now,
     log,
     logError,
@@ -164,7 +184,7 @@ describe("report-default-branch — the head and the last red", () => {
     expect(code).toBe(0);
     expect(printed).toEqual([
       "default-branch: sha=fcb952f4 head=17412 success" +
-      " | last-red=17411 test-node (9 x TS2451) 4h40m ago",
+      " | last-red=17411 test-node (9 x TS2451) 4h40m ago | fleet=11/11",
     ]);
     expect(whole).not.toContain("ERROR");
     // Reads only: a report that writes can wake an agent or move a label.
@@ -181,7 +201,7 @@ describe("report-default-branch — the head and the last red", () => {
     // 17440 is the maintenance run itself; 17437 was the push on that sha.
     expect(printed).toEqual([
       "default-branch: sha=fcb952f4 head=17412 success" +
-      " | last-red=17411 test-node (9 x TS2451) 4h40m ago",
+      " | last-red=17411 test-node (9 x TS2451) 4h40m ago | fleet=11/11",
     ]);
     // Both reads are narrowed at the server too, so the page is not a coin flip
     // between a push and whatever the cron ran last.
@@ -197,7 +217,7 @@ describe("report-default-branch — the head and the last red", () => {
     });
     expect(code).toBe(0);
     expect(printed).toEqual([
-      "default-branch: sha=fcb952f4 head=none | last-red=none",
+      "default-branch: sha=fcb952f4 head=none | last-red=none | fleet=11/11",
     ]);
   });
 
@@ -208,15 +228,15 @@ describe("report-default-branch — the head and the last red", () => {
       jobs: TEST_NODE_FAILED,
     });
     expect(code).toBe(0);
-    expect(printed[0].endsWith("last-red=17411 test-node (9 x TS2451) age unknown"))
-      .toBe(true);
+    expect(printed[0]).toContain("last-red=17411 test-node (9 x TS2451) age unknown");
+    expect(printed[0].endsWith("| fleet=11/11")).toBe(true);
   });
 
   it("says none when the branch has no red and no pipeline", async () => {
     const { code, printed } = await run({ headPipelines: [], failedPipelines: [] });
     expect(code).toBe(0);
     expect(printed).toEqual([
-      "default-branch: sha=fcb952f4 head=none | last-red=none",
+      "default-branch: sha=fcb952f4 head=none | last-red=none | fleet=11/11",
     ]);
   });
 
@@ -278,7 +298,7 @@ describe("report-default-branch — a red that is not a break", () => {
     expect(code).toBe(0);
     expect(printed).toEqual([
       "default-branch: sha=fcb952f4 head=17376 success" +
-      " | last-red=17375 deploy (superseded, production=262627dd) 6h24m ago",
+      " | last-red=17375 deploy (superseded, production=262627dd) 6h24m ago | fleet=11/11",
     ]);
     // No trace read: the job never started, so its log holds nothing to count.
     expect(stub.urls.filter((url) => url.includes("/trace"))).toEqual([]);
@@ -307,7 +327,7 @@ describe("report-default-branch — a count it cannot pay for", () => {
     expect(code).toBe(0);
     expect(printed).toEqual([
       "default-branch: sha=fcb952f4 head=17412 success" +
-      " | last-red=17411 test-node (no count: trace 404) 4h40m ago",
+      " | last-red=17411 test-node (no count: trace 404) 4h40m ago | fleet=11/11",
     ]);
   });
 
@@ -446,6 +466,23 @@ describe("countErrors", () => {
     expect(countErrors(trace)).toEqual({ errors: 1 });
   });
 
+  it("counts a bare ERROR: line from a publish trace, not the runner's closer", () => {
+    // The shape of job 98688's trace: one publish helper error and GitLab's
+    // closing line. The closer is not a second error.
+    const trace = [
+      "2026-12-06T05:12:44.000000Z 01O ERROR: ABSENT chromium@5d4eb1b9 the registry has no such tag",
+      "2026-12-06T05:12:45.000000Z 01O ERROR: Job failed: exit status 1",
+    ].join("\n");
+    expect(countErrors(trace)).toEqual({ errors: 1 });
+  });
+
+  it("still reports no count for an epilogue-only trace", () => {
+    const trace = [
+      "2026-12-06T05:12:45.000000Z 01O ERROR: Job failed: exit status 1",
+    ].join("\n");
+    expect(countErrors(trace)).toBeNull();
+  });
+
   it("returns null rather than a number it made up", () => {
     expect(countErrors("Found 0 warnings and 0 errors.")).toBeNull();
     expect(countErrors("all good\n")).toBeNull();
@@ -473,8 +510,11 @@ describe("renderLine", () => {
         sha: HEAD_SHA,
         head: { pipeline: 17412, status: "success", sha: HEAD_SHA },
         lastRed: null,
+        fleet: "fleet=11/11",
       }),
-    ).toBe("default-branch: sha=fcb952f4 head=17412 success | last-red=none");
+    ).toBe(
+      "default-branch: sha=fcb952f4 head=17412 success | last-red=none | fleet=11/11",
+    );
   });
 
   it("says the age is unknown when there is none", () => {
@@ -483,8 +523,11 @@ describe("renderLine", () => {
         sha: HEAD_SHA,
         head: null,
         lastRed: { pipeline: 9, job: "deploy", superseded: {} },
+        fleet: "fleet=MISSING:developer",
       }),
-    ).toBe("default-branch: sha=fcb952f4 head=none | last-red=9 deploy (superseded) age unknown");
+    ).toBe(
+      "default-branch: sha=fcb952f4 head=none | last-red=9 deploy (superseded) age unknown | fleet=MISSING:developer",
+    );
   });
 
   it("singularises one error", () => {
@@ -493,24 +536,108 @@ describe("renderLine", () => {
         sha: HEAD_SHA,
         head: null,
         lastRed: { pipeline: 9, job: "test-node", age: "1m", count: { errors: 1 } },
+        fleet: "fleet=UNREADABLE:reviewer",
       }),
-    ).toBe("default-branch: sha=fcb952f4 head=none | last-red=9 test-node (1 error) 1m ago");
+    ).toBe(
+      "default-branch: sha=fcb952f4 head=none | last-red=9 test-node (1 error) 1m ago | fleet=UNREADABLE:reviewer",
+    );
+  });
+});
+
+describe("report-default-branch — the fleet inventory", () => {
+  it("appends fleet=11/11 when every role's latest answers 2xx", async () => {
+    const { code, printed, stub } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [],
+    });
+    expect(code).toBe(0);
+    expect(printed).toEqual([
+      "default-branch: sha=fcb952f4 head=17412 success" +
+      " | last-red=none | fleet=11/11",
+    ]);
+    expect(stub.writes).toEqual([]);
+    const registryRequests = stub.requests.filter((r) =>
+      r.url.endsWith("/tags/latest")
+    );
+    expect(registryRequests).toHaveLength(11);
+    for (const request of registryRequests) {
+      expect(request.method).toBe("HEAD");
+      expect(request.headers["PRIVATE-TOKEN"]).toBeUndefined();
+    }
+  });
+
+  it("names missing roles sorted and stays green", async () => {
+    const { code, printed, stub } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [],
+      registry: { developer: 404, janitor: 404 },
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("| fleet=MISSING:developer,janitor");
+    expect(printed[0]).not.toContain("fleet=11/11");
+    expect(stub.writes).toEqual([]);
+  });
+
+  it("uses a spelling that is not 11/11 for an unreadable role and stays green", async () => {
+    const { code, printed, stub } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [],
+      registry: { reviewer: 503, tester: "throw" },
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("| fleet=UNREADABLE:reviewer,tester");
+    expect(printed[0]).not.toContain("fleet=11/11");
+    expect(stub.writes).toEqual([]);
+  });
+
+  it("spells missing and unreadable roles together without claiming completeness", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [],
+      registry: { developer: 404, reviewer: 503 },
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain(
+      "| fleet=MISSING:developer;UNREADABLE:reviewer",
+    );
+    expect(printed[0]).not.toContain("fleet=11/11");
+  });
+
+  it("reads the publish host from RIG_IMAGE_HOST", async () => {
+    const stub = stubFetch({ headPipelines: HEAD, failedPipelines: [] });
+    const code = await main({
+      env: { ...ENV, RIG_IMAGE_HOST: "registry.example" },
+      fetchImpl: stub.fetchImpl,
+      registryFetchImpl: stub.fetchImpl,
+      now: new Date("2026-11-13T02:03:00Z"),
+      log: () => {},
+      logError: () => {},
+    });
+    expect(code).toBe(0);
+    const registryUrls = stub.urls.filter((url) => url.endsWith("/tags/latest"));
+    expect(registryUrls).toHaveLength(11);
+    for (const url of registryUrls) {
+      expect(url.startsWith("https://registry.example/agents/agency-")).toBe(true);
+    }
   });
 });
 
 describe("the credential the report carries", () => {
   it("resolves it per run through the shared rule, so two runs can differ", async () => {
-    const seen: string[] = [];
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
     const stub = stubFetch({ headPipelines: HEAD });
     const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
-      const headers = (init?.headers ?? {}) as Record<string, string>;
-      seen.push(headers["PRIVATE-TOKEN"] ?? "");
+      seen.push({
+        url: String(input),
+        headers: (init?.headers ?? {}) as Record<string, string>,
+      });
       return await stub.fetchImpl(input, init);
     }) as typeof fetch;
     const runWith = (token: Record<string, string>) =>
       main({
         env: { GITLAB_PROJECT_ID: "102", CI_DEFAULT_BRANCH: "main", ...token },
         fetchImpl,
+        registryFetchImpl: fetchImpl,
         now: new Date("2026-11-13T02:03:00Z"),
         log: () => {},
         logError: () => {},
@@ -520,9 +647,11 @@ describe("the credential the report carries", () => {
     await runWith({ GITLAB_TOKEN: "first-token" });
     await runWith({ GITLAB_GROUP_ACCESS_TOKEN: "second-token" });
 
-    // Three reads per run (branch, pipelines, reds), each carrying the
+    const gitlab = seen.filter((r) => !r.url.endsWith("/tags/latest"));
+    const registry = seen.filter((r) => r.url.endsWith("/tags/latest"));
+    // Three GitLab reads per run (branch, pipelines, reds), each carrying the
     // credential its own run resolved.
-    expect(seen).toEqual([
+    expect(gitlab.map((r) => r.headers["PRIVATE-TOKEN"])).toEqual([
       "first-token",
       "first-token",
       "first-token",
@@ -530,5 +659,12 @@ describe("the credential the report carries", () => {
       "second-token",
       "second-token",
     ]);
+    // Eleven registry probes per run, carrying no GitLab credential of any kind.
+    expect(registry).toHaveLength(22);
+    for (const request of registry) {
+      expect(request.headers["PRIVATE-TOKEN"]).toBeUndefined();
+      expect(request.headers["JOB-TOKEN"]).toBeUndefined();
+      expect(request.headers["Authorization"]).toBeUndefined();
+    }
   });
 });
