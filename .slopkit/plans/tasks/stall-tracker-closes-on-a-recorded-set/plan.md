@@ -5,6 +5,7 @@ kind: task
 spec: steward-a-tracker-that-cannot-close
 source_mr_iid: 305
 split_from_mr_iid: 305
+mr_iid: 318
 ---
 # The stall tracker closes on a recorded set of merge requests
 
