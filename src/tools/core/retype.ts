@@ -65,6 +65,8 @@ function specSlug(relPath: string): string | null {
  * A downgraded spec brief must stop claiming the merge request before the
  * planner writes the task plan that owns it. Move `mr_iid` off every brief
  * that still claims this MR, and onto an existing task plan for the same slug.
+ * When no task plan exists yet, only the brief link is dropped; the planner
+ * instruction writes `mr_iid` onto the task plan it creates.
  */
 async function planLinkMoves(
   root: string,
