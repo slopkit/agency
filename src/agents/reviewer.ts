@@ -11,6 +11,7 @@ import { useLayerSkill } from "../skills/layer-skill.ts";
 import qualityBar from "../skills/quality-bar/SKILL.md";
 import reviewing from "../skills/reviewing/SKILL.md";
 import reviewDocumentation from "../skills/review-documentation/SKILL.md";
+import mrDescription from "../skills/mr-description/SKILL.md";
 
 export function Reviewer(options?: { model?: string }) {
   const session = mountAgentRuntime("reviewer", options);
@@ -18,6 +19,7 @@ export function Reviewer(options?: { model?: string }) {
   useSkill(codeReview);
   useSkill(qualityBar);
   useSkill(reviewDocumentation);
+  useSkill(mrDescription);
   useLayerSkill("security-and-hardening");
   useLayerSkill("impeccable");
   useLayerSkill("write-tech-pr-comment");

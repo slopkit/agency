@@ -234,6 +234,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A role's first memory call no longer fails for good when GitLab is slow. mem 0.4.2 sends
+  the token on the first git request instead of after a 401, clones without a separate
+  `ls-remote`, waits 60 s per git step instead of 30 s, and names the cause of a failed
+  memory call. A tester session on slopkit/agency lost every recall to
+  `cannot clone …: git fetch timed out after 30s`.
 - A red default branch whose trace holds only bare `ERROR:` lines reports their
   count instead of `no count: no error summary in the trace`. The runner's
   closing `ERROR: Job failed` stays excluded, and a non-zero oxlint summary is

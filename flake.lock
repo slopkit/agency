@@ -94,16 +94,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796974655,
-        "narHash": "sha256-Hg4hf/fB3RQ0h7yeWIr78YhHd98phYqG4GMn3fZGmAo=",
-        "ref": "refs/tags/mem-v0.4.1",
-        "rev": "11154f185912929ca701627e3c9a7ce8e7ccf4a7",
-        "revCount": 41,
+        "lastModified": 1797579701,
+        "narHash": "sha256-l8F0LOr2FGj2DkpOZHyDZqW6JRyJ5hPVmKEIZFzmQLM=",
+        "ref": "refs/tags/mem-v0.4.2",
+        "rev": "cb2c16536694475e699890ce96c6248bb560e01e",
+        "revCount": 51,
         "type": "git",
         "url": "https://gitlab.techtailors.net/slopkit/mem"
       },
       "original": {
-        "ref": "refs/tags/mem-v0.4.1",
+        "ref": "refs/tags/mem-v0.4.2",
         "type": "git",
         "url": "https://gitlab.techtailors.net/slopkit/mem"
       }

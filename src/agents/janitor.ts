@@ -17,6 +17,7 @@ import refactoring from "../skills/refactoring/SKILL.md";
 import tdd from "../skills/tdd/SKILL.md";
 import verification from "../skills/verification-before-completion/SKILL.md";
 import { useLayerSkill } from "../skills/layer-skill.ts";
+import mrDescription from "../skills/mr-description/SKILL.md";
 
 function mentionBlurb(input: JanitorInitialData): string {
   const mr = input.mrIid ? `MR !${input.mrIid}` : "this MR";
@@ -55,6 +56,7 @@ export function Janitor(options?: { model?: string }) {
   useSkill(diagnosingBugs);
   useLayerSkill("write-tech-spec");
   useLayerSkill("write-tech-pr-description");
+  useSkill(mrDescription);
   useLayerSkill("write-tech-pr-comment");
   useLayerSkill("write-tech-commit-message");
   useLayerSkill("security-and-hardening");
