@@ -240,7 +240,8 @@ labelled `kit::stalled-merges`, maintained by the runs that follow:
 | no issue | a stall or a lane | issue created, project members mentioned once |
 | issue open | the same findings | no comment |
 | issue open | a finding changed | one comment, description rewritten |
-| issue open | nothing to report, both reads complete | issue closed |
+| issue open | nothing to report, both reads complete, every recorded merge request accounted for | issue closed |
+| issue open | nothing to report, a recorded merge request unaccounted for | kept open, named, no comment |
 | issue open | a lane candidate could not be judged | kept open, no comment |
 
 The job exits non-zero only when the report itself could not run — a missing token, a missing project,
@@ -260,11 +261,12 @@ the issue open or comments on its own. Without a recorded scan there is no "sinc
 the pass does not run at all. A refused read logs `merged-with-status unreadable` and counts as
 none — the job stays green, like the rest of the report.
 
-**Known limit — the window only moves with a stall run.** The timestamp comes from a description the
-report rewrites, and it stops rewriting once the tracker has closed. In a project that stays quiet
-the marker stops advancing, so an MR that merges and keeps a status after that window is not named
-until the next time stalls rewrite the description. The record is still wrong in GitLab; this job is
-the alarm, not a backstop, and it reads forward from the last scan it actually wrote.
+**Known limit — the window only moves when the description is rewritten.** The timestamp comes from
+a description the report rewrites on a finding, on a clean night that advances its record, and when
+it closes; a closed tracker stops rewriting it. In a project that stays quiet the marker stops
+advancing, so an MR that merges and keeps a status after that window is not named until the next
+rewrite. The record is still wrong in GitLab; this job is the alarm, not a backstop, and it reads
+forward from the last scan it actually wrote.
 
 The mention goes out once, at creation, and only to people who can act on it: group and project
 access-token bots, `bot-*` agent identities, and `kit-relay` are filtered out. Agent issues are
@@ -273,26 +275,40 @@ only.
 
 ### A cleared backlog closes the tracker
 
-A run that finds nothing closes the issue, but only when it read at least as much as the run before
-it did. The floor is the last recorded `scanned` count minus the MRs that left the open listing
-since that scan, and MRs leave by closing as often as by merging. A person closing twenty-three MRs
-took a listing from fifteen to zero with nothing wrong at all; a guard that subtracted merges alone
-read the remainder as MRs nobody could account for and kept the issue open.
+A run that finds nothing closes the issue only when it can account for every merge request the last
+clean scan recorded. The record is the approval-labelled open merge requests that scan read, kept in
+its own description marker beside `scanned:`; `scanned:` stays as context and never overrides it.
+Each recorded merge request is accounted for by one of four exits: it is in tonight's
+approval-labelled read; a merge event inside the window names it; a close event inside the window
+names it; or it is still open in tonight's open listing without an approval label. Anything else is
+unexplained, and the reason names every unexplained merge request. A burst of project-wide merges
+and closes outside the recorded set no longer keeps the tracker open, and neither does a merge
+request relabelled while it stayed open.
+
+A description written before that record existed reconciles in one night: the drop its `scanned:`
+count implies is covered when that many distinct merge and close event names sit inside the window.
+A partial cover keeps the issue open and names the uncovered drop.
+
+Only a complete event read accounts for anything. A merge or close walk that stopped at its ten-page
+budget is a lower bound, and an unreadable one names nothing; neither exit can cover a recorded
+merge request or a legacy drop. On a night whose accounting is complete the description moves to
+tonight's record even when the issue stays open (for an unjudged lane, or a first clean night with
+no record yet), without a comment. A night with an unexplained merge request leaves the record where
+it was, so the same record is judged again. A first clean night with no scan recorded at all closes
+nothing and writes tonight's record.
+
+The trace carries one `close-accounting:` line per clean-night decision naming the recorded set, each
+accounted merge request with its exit, and the unexplained ones; no issue lookup is needed to answer
+why a night stayed open.
 
 Both counts are events, keyed on when they happened rather than on when the record last changed.
 Merges come from `state=merged&merged_after=<at>` — the host's merge-date filter — and a row counts
 when its `merged_at` is at or after the marker, compared as a time. Closures have no date filter on
 this endpoint, so the candidates come from `state=closed&updated_after=<at>` and only rows whose
 `closed_at` is inside the window count; a row the host also calls merged is skipped, so one merge
-cannot be subtracted twice, and a closed record whose description changed inside the window counts
-for nothing. Both walks stop at a ten-page budget, and a count that stopped early prints a `+` and is
-used as the lower bound it is — subtracting less can only raise the floor and keep the tracker open.
-
-A window holding more merge and close events than the last scan's `scanned` count cannot describe one
-project, so it is a failed read: the tracker stays open and the trace says the arithmetic contradicts
-the last scan. That fires on a genuine burst too, because the counts are project-wide while the
-recorded scan counts only approval-labelled open merge requests — the cost is a tracker open a night
-too long, the direction that never closes one early.
+cannot be counted twice, and a closed record whose description changed inside the window counts for
+nothing. Both walks stop at a ten-page budget, and a count that stopped early prints a `+` and is
+used as the lower bound it is.
 
 The counts are named, so a reader checks the tally from the issue: each counted merge request appears
 in the trace as `merge-event !265 <merged_at>` (and `close-event !410 <closed_at>`), in the
@@ -301,10 +317,9 @@ number — `Since the last scan: 1 merged, 0 closed.` then `Merged inside the wi
 of it rides in `<!-- read:15 pages:1 merged:1 closed:0 -->` too. A count above twenty names its
 first twenty and says how many it left (`…, and 980 more`, `merged:980-more` in the marker): the
 number beside them keeps the tally checkable, and a busy night does not write a thousand trace lines
-or a marker tens of kilobytes long. A count that cannot be read
-subtracts nothing and prints `?` where the number would be — `merged-since=?` in the trace,
-`merged:?` in the description — because "could not tell" and "none merged" are different answers and
-only one of them is a quiet night.
+or a marker tens of kilobytes long. A count that cannot be read accounts for nothing and prints `?`
+where the number would be — `merged-since=?` in the trace, `merged:?` in the description — because
+"could not tell" and "none merged" are different answers and only one of them is a quiet night.
 
 ### What counts as a stall
 

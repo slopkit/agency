@@ -173,9 +173,7 @@ All notable changes to this project are documented here. The format follows [Kee
   changes the plan and that the plan cannot settle, and a question is not a step
   of the handoff.
 - The daily `stalled-merges` tracker counts closed merge requests beside merged
-  ones, so a backlog that people cleared closes the issue that tracked it
-  instead of holding it open as a suspected failed read. The description states
-  both numbers.
+  ones and states both numbers in the description.
 - Agents merge their own work. `mr_merge` needs `status::deploy-approved`, a
   green pipeline (or none), and no conflicts, with no human approval in the
   gate. Each role merges only its own lane: documenter `kit::docs`, guardian its
@@ -226,6 +224,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The nightly `stalled-merges` tracker closes on the first clean night after a
+  backlog clears, even when the merges and closes that cleared it were outside
+  the approval-labelled set. It compared approval-labelled scan counts with
+  project-wide merge and close counts, so a quiet night could stay open forever
+  naming a merge request that had already merged. The description now records
+  the approval-labelled open merge requests the scan read, and a clean night
+  closes only when every recorded merge request is in tonight's read, named by a
+  merge or close event inside the window, or still open without an approval
+  label; otherwise the issue stays open and names the unaccounted ones. A legacy
+  `scanned:` description reconciles in one night against distinct event names,
+  and a bounded or unreadable event read accounts for nothing.
 - A mirror push leaves a merge request's draft state as it found it. Writing a
   mirror file over a draft merge request stripped GitLab's draft prefix and
   marked it ready while its status label still said `draft`; a push keeps the

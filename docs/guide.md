@@ -114,8 +114,9 @@ The daily `stalled-merges` job asks two questions and files their answers in one
 which open work merge requests sit on a status label whose role never ran (`!229` was ready for
 review for 18 h while every attempt to wake the developer answered 503). The second names the merge
 request, its status label, the role that owes the move and how many hours it has owed it. It also
-names merged MRs that kept a `status::*` label in the same issue and trace, and it counts closed MRs
-beside merged ones so a backlog that people cleared closes the tracker instead of holding it open.
+names merged MRs that kept a `status::*` label in the same issue and trace, and it closes the tracker
+once every merge request its last clean scan recorded is accounted for by tonight's read, a merge, a
+close, or a label removed while still open.
 A finding from either question gets one re-drive wake per waiting period through the relay's
 token-gated `POST /api/redrive`; the second night on the same status clock names the merge request
 for a person instead, and the issue's ledger records what each attempt did. See
