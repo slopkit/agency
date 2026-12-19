@@ -36,6 +36,9 @@ import type { CollectResult } from "./collect.ts";
 import type { CollectSpecsOptions } from "./specs.ts";
 import type { SpecRun } from "./tree.ts";
 import type { TaskView } from "./task.ts";
+import type { ChangeDiff } from "../../src/forge/types.ts";
+import { isTaskAction, type TaskAction } from "./actions.ts";
+import type { TaskActionResult } from "./live.ts";
 
 export type ConsoleDeps = {
   env: NodeJS.ProcessEnv;
@@ -58,6 +61,23 @@ export type ConsoleDeps = {
     token: string;
     body: string;
   }): Promise<{ id: number }>;
+  /**
+   * A status action, a merge or a stop on one task, as the signed-in person
+   * (`relay/console/actions.ts`). Absent: the routes answer 501.
+   */
+  actOnTask?(options: {
+    projectId: number;
+    iid: number;
+    token: string;
+    action: TaskAction;
+    note?: string;
+  }): Promise<TaskActionResult>;
+  /** One task's file diffs. Absent: the route answers 501. */
+  taskDiff?(options: {
+    projectId: number;
+    iid: number;
+    token: string;
+  }): Promise<ChangeDiff[]>;
   /** Renders `/debug`. Injected so tests do not need the relay modules. */
   debugPage(): string | Promise<string>;
   /**
@@ -140,6 +160,14 @@ export function createConsoleHandler(deps: ConsoleDeps) {
     }
     if (path === "/api/task/comment" && req.method === "POST") {
       await withSession(ctx, (session) => apiComment(ctx, session));
+      return true;
+    }
+    if (path === "/api/task/action" && req.method === "POST") {
+      await withSession(ctx, (session) => apiTaskAction(ctx, session));
+      return true;
+    }
+    if (path === "/api/task/diff" && req.method === "GET") {
+      await withSession(ctx, (session) => apiTaskDiff(ctx, session));
       return true;
     }
     if (path === "/api/specs" && req.method === "GET") {
@@ -758,6 +786,77 @@ async function apiComment(
   } catch (error) {
     console.error(`relay: console comment failed: ${String(error)}`);
     sendJson(ctx.res, 502, { error: "gitlab write failed" });
+  }
+}
+
+async function apiTaskAction(
+  ctx: ConsoleContext,
+  session: ConsoleSession,
+): Promise<void> {
+  if (!ctx.deps.actOnTask) {
+    sendJson(ctx.res, 501, { error: "task actions are not available here" });
+    return;
+  }
+  const body = await readJsonBody(ctx.req);
+  if (!body) {
+    sendJson(ctx.res, 400, { error: "expected a JSON body" });
+    return;
+  }
+  const projectId = Number(body.projectId);
+  const iid = Number(body.iid);
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    sendJson(ctx.res, 400, { error: "projectId is required" });
+    return;
+  }
+  if (!Number.isInteger(iid) || iid <= 0) {
+    sendJson(ctx.res, 400, { error: "iid is required" });
+    return;
+  }
+  if (!isTaskAction(body.action)) {
+    sendJson(ctx.res, 400, { error: "unknown action" });
+    return;
+  }
+  const note = typeof body.note === "string" ? body.note.trim() : "";
+  if (Buffer.byteLength(note, "utf8") > MAX_COMMENT_BYTES) {
+    sendJson(ctx.res, 413, { error: "note is too long" });
+    return;
+  }
+  try {
+    const result = await ctx.deps.actOnTask({
+      projectId,
+      iid,
+      token: session.accessToken,
+      action: body.action,
+      ...(note ? { note } : {}),
+    });
+    if (result.ok) sendJson(ctx.res, 200, { message: result.message });
+    else sendJson(ctx.res, result.status, { error: result.error });
+  } catch (error) {
+    console.error(`relay: console action ${body.action} failed: ${String(error)}`);
+    sendJson(ctx.res, 502, { error: "the forge refused the change" });
+  }
+}
+
+async function apiTaskDiff(
+  ctx: ConsoleContext,
+  session: ConsoleSession,
+): Promise<void> {
+  if (!ctx.deps.taskDiff) {
+    sendJson(ctx.res, 501, { error: "diffs are not available here" });
+    return;
+  }
+  const projectId = Number(ctx.url.searchParams.get("projectId"));
+  const iid = Number(ctx.url.searchParams.get("iid"));
+  if (!Number.isInteger(projectId) || projectId <= 0 || !Number.isInteger(iid) || iid <= 0) {
+    sendJson(ctx.res, 400, { error: "projectId and iid are required" });
+    return;
+  }
+  try {
+    const files = await ctx.deps.taskDiff({ projectId, iid, token: session.accessToken });
+    sendJson(ctx.res, 200, { files });
+  } catch (error) {
+    console.error(`relay: console diff failed: ${String(error)}`);
+    sendJson(ctx.res, 502, { error: "gitlab read failed" });
   }
 }
 

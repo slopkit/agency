@@ -72,6 +72,16 @@ export type ChangeNote = {
   author?: ForgeActor;
 };
 
+/** One file's diff in a change, unified format. */
+export type ChangeDiff = {
+  oldPath: string;
+  newPath: string;
+  diff: string;
+  newFile: boolean;
+  deletedFile: boolean;
+  renamedFile: boolean;
+};
+
 /** Fields a change update may set; absent fields are left alone. */
 export type ChangePatch = {
   title?: string;
@@ -158,8 +168,19 @@ export interface Forge {
   }): Promise<"created" | "updated">;
   /** Open changes carrying any of `labels`, each once. */
   listOpenChangesByLabels(labels: readonly string[]): Promise<Change[]>;
-  /** Merge at `sha` when given; answers the change as the host left it. */
-  mergeChange(number: number, opts?: { sha?: string }): Promise<Change>;
+  /**
+   * Merge at `sha` when given; answers the change as the host left it. With
+   * `whenChecksPass` the host merges once its required checks pass
+   * (GitLab's merge-when-pipeline-succeeds, GitHub's auto-merge).
+   */
+  mergeChange(
+    number: number,
+    opts?: { sha?: string; whenChecksPass?: boolean },
+  ): Promise<Change>;
+  /** The change's file diffs. */
+  listChangeDiffs(number: number): Promise<ChangeDiff[]>;
+  /** Whether the token may write to the repository (push, merge, label). */
+  canWrite(): Promise<boolean>;
   /** The change's newest CI runs, newest first. */
   listCiRuns(number: number): Promise<CiRun[]>;
   readChangeContext(

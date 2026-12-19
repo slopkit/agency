@@ -920,6 +920,49 @@ export class GitLabClient {
     }>("GET", "", { error: "get project" }) ?? { id: Number(this.config.projectId) };
   }
 
+  /** An MR's file diffs, every page. */
+  async listMrDiffs(mrIid: number): Promise<Array<{
+    old_path: string;
+    new_path: string;
+    diff: string;
+    new_file?: boolean;
+    deleted_file?: boolean;
+    renamed_file?: boolean;
+  }>> {
+    const out: Array<{
+      old_path: string;
+      new_path: string;
+      diff: string;
+      new_file?: boolean;
+      deleted_file?: boolean;
+      renamed_file?: boolean;
+    }> = [];
+    for (let page = 1; page <= 30; page += 1) {
+      const rows = await this.request<typeof out>(
+        "GET",
+        `/merge_requests/${mrIid}/diffs?per_page=100&page=${page}`,
+        { error: `list diffs !${mrIid}` },
+      ) ?? [];
+      out.push(...rows);
+      if (rows.length < 100) break;
+    }
+    return out;
+  }
+
+  /** The token's access level on this project (0 when it has none). */
+  async accessLevel(): Promise<number> {
+    const project = await this.request<{
+      permissions?: {
+        project_access?: { access_level?: number } | null;
+        group_access?: { access_level?: number } | null;
+      };
+    }>("GET", "", { error: "get project permissions" });
+    return Math.max(
+      project?.permissions?.project_access?.access_level ?? 0,
+      project?.permissions?.group_access?.access_level ?? 0,
+    );
+  }
+
   /** Find an MR whose merge commit (or squash) matches this SHA. */
   async findMergedMrByCommit(sha: string): Promise<GitLabMr | null> {
     const mrs = await this.request<GitLabMr[]>(
@@ -1005,7 +1048,7 @@ export class GitLabClient {
 
   async mergeMergeRequest(
     mrIid: number,
-    opts?: { sha?: string },
+    opts?: { sha?: string; whenPipelineSucceeds?: boolean },
   ): Promise<GitLabMr> {
     return await this.request<GitLabMr>(
       "PUT",
@@ -1014,6 +1057,11 @@ export class GitLabClient {
         body: {
           should_remove_source_branch: false,
           ...(opts?.sha ? { sha: opts.sha } : {}),
+          // `auto_merge` is the GitLab 17 name; older instances read the
+          // first and ignore the second.
+          ...(opts?.whenPipelineSucceeds
+            ? { merge_when_pipeline_succeeds: true, auto_merge: true }
+            : {}),
         },
         error: `merge !${mrIid}`,
       },
