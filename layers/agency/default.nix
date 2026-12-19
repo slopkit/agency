@@ -19,9 +19,9 @@ let
   # supplied by the flue layer and are intentionally omitted here.
   agencyNpm = pkgs.buildNpmPackage {
     pname = "slopkit-agency";
-    version = "0.1.0";
+    version = "0.2.0";
     src = agencySrc;
-    npmDepsHash = "sha256-JFyBcC9CfdQRlAFfYvRwSq/LO4UoSQDfkyb+fU7XdMo=";
+    npmDepsHash = "sha256-3PwhxngHSwhdG6ta1cv1t5r0uiviNchl02fBCXC7Ct4=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
     npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
