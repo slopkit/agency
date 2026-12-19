@@ -100,4 +100,9 @@ export type Tenant = {
   runtimes: RuntimeRegistration[];
   /** The runtime a project gets when its config names none. */
   defaultRuntime?: string;
+  /**
+   * The hosted relay's mark for a tenant whose GitHub App installation is
+   * suspended: its deliveries wake nothing until it is unsuspended.
+   */
+  suspended?: boolean;
 };
