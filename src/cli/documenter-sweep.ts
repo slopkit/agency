@@ -199,15 +199,16 @@ export async function dispatchDocumenterSweep(opts: {
   });
 }
 
-async function main(): Promise<void> {
-  assertDocumenterConfigured();
-  const run = ciRunFromEnv(process.env, {
-    repoUrl: process.env.KIT_DOCUMENTER_REPO_URL,
+/** One project's documentation sweep; see `runGuardianDaily` for the env. */
+export async function runDocumenterSweep(env: NodeJS.ProcessEnv): Promise<string> {
+  assertDocumenterConfigured(env);
+  const run = ciRunFromEnv(env, {
+    repoUrl: env.KIT_DOCUMENTER_REPO_URL,
   });
   const since = new Date(
     Date.now() - SWEEP_WINDOW_HOURS * 60 * 60 * 1000,
   );
-  const { apiUrl, token } = gitlabEnvConfig();
+  const { apiUrl, token } = gitlabEnvConfig(env);
   const forge = gitLabForge(createGitLabClient({
     apiUrl,
     projectId: run.projectId,
@@ -240,10 +241,7 @@ async function main(): Promise<void> {
   });
   const gaps = [...mrGaps, ...commitGaps];
   if (gaps.length === 0) {
-    console.log(
-      `documenter-sweep: nothing missing since ${since.toISOString()}`,
-    );
-    return;
+    return `documenter-sweep: nothing missing since ${since.toISOString()}`;
   }
   console.log(
     `documenter-sweep: ${gaps.length} change(s) without documentation: ${
@@ -252,14 +250,18 @@ async function main(): Promise<void> {
       ).join(",")
     }`,
   );
-  const client = RuntimeClient.fromEnv(process.env);
+  const client = RuntimeClient.fromEnv(env);
   const result = await dispatchDocumenterSweep({
     client: client as unknown as SweepRuntimeClient,
     ...run,
     gaps,
-    env: documenterCreateEnv(process.env),
+    env: documenterCreateEnv(env),
   });
-  console.log(dispatchLine(result));
+  return dispatchLine(result);
+}
+
+async function main(): Promise<void> {
+  console.log(await runDocumenterSweep(process.env));
 }
 
 if (import.meta.main) {

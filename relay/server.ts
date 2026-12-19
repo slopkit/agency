@@ -1,6 +1,7 @@
 import { errorMessage } from "../src/errors.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import { Pool } from "pg";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
 import {
   createOperatorIdentity,
@@ -28,6 +29,8 @@ import {
 } from "../src/tenants/identities.ts";
 import type { ForgeConnection } from "../src/tenants/types.ts";
 import { connectionEnv } from "../src/tenants/connection-env.ts";
+import { createDailyRunClaims } from "../src/scheduler/claims.ts";
+import { createRelayScheduler } from "../src/scheduler/scheduler.ts";
 import {
   tenantRegistryFromEnv,
   type TenantRegistry,
@@ -1928,10 +1931,32 @@ export function createRelayRouter(
   };
 }
 
+/**
+ * The daily roles' scheduler (`src/scheduler/`), when the relay has a
+ * database to claim runs in. Stored connections are scheduled from the first
+ * tick; the relay's own tenant only with `KIT_RELAY_SCHEDULER=on`.
+ */
+function startRelayScheduler(env: NodeJS.ProcessEnv): void {
+  const dsn = (env.FLUE_DATABASE_URL || env.DATABASE_URL || "").trim();
+  if (!dsn) {
+    console.log("relay: scheduler off (no database)");
+    return;
+  }
+  createRelayScheduler({
+    env,
+    registry: tenantRegistryFromEnv(env),
+    secrets: secretStoreFromEnv(env),
+    claims: createDailyRunClaims(
+      new Pool({ connectionString: dsn, max: 1, connectionTimeoutMillis: 5_000 }),
+    ),
+  }).start();
+}
+
 if (import.meta.main) {
   installRelayConsoleTee();
   const port = Number(process.env.PORT || 8787);
   const handler = createRelayRouter();
+  startRelayScheduler(process.env);
   createServer((req, res) => {
     handler(req, res).catch((error) => {
       console.error("relay handler failed", error);

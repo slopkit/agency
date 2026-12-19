@@ -598,6 +598,31 @@ credential lives:
   connection's identity to a project and send one event (or run
   `ensure-webhook`) to enrol it.
 
+### Daily roles
+
+The relay runs the daily roles itself (`src/scheduler/`): every five minutes it
+lists each GitLab connection's enrolled projects (member, not archived,
+`.slopkit/config.ts` or `.mjs` on the default branch) and starts each job whose
+slot has passed today, UTC:
+
+| Job | Default slot | Runs |
+|---|---|---|
+| `indexer` | 05:00 | the indexer's daily session (not the map step, which needs a checkout) |
+| `guardian` | 06:00 | `runGuardianDaily` |
+| `janitor` | 07:00 | `runJanitorSurvey` |
+| `documenter-sweep` | 08:00 | `runDocumenterSweep` |
+
+A connection moves a job with `"schedule": { "guardian": "09:30" }` or turns it
+off with `false`. Each run is claimed in `agency_daily_run` (one row per
+connection, project, job and UTC day), so several relay pods start it once; the
+row keeps the outcome. A relay down at a slot runs the job when it comes back,
+the same day. The scheduler needs the database; without `FLUE_DATABASE_URL` it
+is off.
+
+The `default` tenant keeps its GitLab pipeline schedules
+(`kit:ensure-*-schedule`) until `KIT_RELAY_SCHEDULER=on` is set on the relay;
+set it and delete those schedules together, or every role runs twice that day.
+
 Not yet: a project choosing a runtime other than its tenant's default
 (`runtime` in `.slopkit/config.ts` is read by the config loader, not by the
 relay), and the silent-wake detector on a tenant runtime, whose streams this

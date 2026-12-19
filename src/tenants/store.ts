@@ -89,6 +89,10 @@ export function connectionProblem(connection: ForgeConnection): string | null {
       return `${where}: expected a secret reference (env://NAME or bao://path#field), not a value`;
     }
   }
+  for (const [job, slot] of Object.entries(connection.schedule ?? {})) {
+    if (!["indexer", "guardian", "janitor", "documenter-sweep"].includes(job)) return `unknown scheduled job ${JSON.stringify(job)}`;
+    if (slot !== false && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(slot))) return `schedule.${job} must be "HH:MM" (UTC) or false`;
+  }
   if (connection.machinePattern) {
     try {
       new RegExp(connection.machinePattern, "i");
@@ -129,6 +133,7 @@ type Identities = {
   machinePattern?: string;
   webhookSecretRef?: string;
   memoryNamespace?: string;
+  schedule?: ForgeConnection["schedule"];
 };
 
 type ConnectionRow = {
@@ -165,6 +170,7 @@ function identitiesOf(connection: ForgeConnection): Identities {
   if (connection.machinePattern) out.machinePattern = connection.machinePattern;
   if (connection.webhookSecretRef) out.webhookSecretRef = connection.webhookSecretRef;
   if (connection.memoryNamespace) out.memoryNamespace = connection.memoryNamespace;
+  if (connection.schedule) out.schedule = connection.schedule;
   return out;
 }
 

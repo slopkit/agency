@@ -66,6 +66,12 @@ export type ForgeConnection = {
    * or a GitHub organisation (`agency-memory` in it).
    */
   memoryNamespace?: string;
+  /**
+   * When the relay runs each daily role for this connection's projects, as
+   * `HH:MM` UTC, or `false` for never. Absent jobs keep their default slot
+   * (`DEFAULT_SLOTS` in `src/scheduler/jobs.ts`).
+   */
+  schedule?: Partial<Record<"indexer" | "guardian" | "janitor" | "documenter-sweep", string | false>>;
 };
 
 /** A Rig runtime a tenant registered; projects pick one by `name`. */
