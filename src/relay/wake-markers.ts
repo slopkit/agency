@@ -18,6 +18,7 @@ import { errorMessage } from "../errors.ts";
 import {
   createGitLabClient,
 } from "../gitlab/client.ts";
+import { forgeFromEnv, forgeKindFromEnv } from "../forge/from-env.ts";
 import { gitLabForge } from "../forge/gitlab.ts";
 import type { Forge } from "../forge/types.ts";
 import { gitlabApiUrl } from "../gitlab/env.ts";
@@ -338,12 +339,16 @@ export async function castWakeMarker(
   const noteId = target.kind === "comment" ? target.noteId : undefined;
   const timeoutMs = opts.timeoutMs ?? WAKE_MARKER_TIMEOUT_MS;
   const identity = markerUsername(plan.role).toLowerCase();
-  const client: WakeMarkerClient = opts.client ?? gitLabForge(
-    createGitLabClient({
-      apiUrl: plan.apiUrl,
-      projectId: plan.projectId,
-      token: plan.token,
-    }),
+  const client: WakeMarkerClient = opts.client ?? (
+    forgeKindFromEnv() === "github"
+      ? forgeFromEnv(plan.projectId, { ...process.env, GITHUB_TOKEN: plan.token })
+      : gitLabForge(
+        createGitLabClient({
+          apiUrl: plan.apiUrl,
+          projectId: plan.projectId,
+          token: plan.token,
+        }),
+      )
   );
 
   try {

@@ -85,6 +85,17 @@ export function roleCreateEnv(opts: {
     }),
   );
   out.GITLAB_HOST = (env.GITLAB_HOST || DEFAULT_GITLAB_HOST).trim();
+  if (env.KIT_FORGE?.trim().toLowerCase() === "github") {
+    // The tools act on GitHub. Rig still reads its clone credential from
+    // GITLAB_TOKEN and sends it as Basic auth to GITLAB_HOST, so both name
+    // the GitHub host and token as well.
+    out.KIT_FORGE = "github";
+    out.GITLAB_HOST = new URL(env.KIT_FORGE_WEB_URL?.trim() || "https://github.com").host;
+    if (token) out.GITHUB_TOKEN = token;
+    const repo = opts.projectPath || env.GITHUB_REPOSITORY?.trim();
+    if (repo) out.GITHUB_REPOSITORY = repo;
+    if (env.GITHUB_API_URL?.trim()) out.GITHUB_API_URL = env.GITHUB_API_URL.trim();
+  }
   if (env.KIT_IDENTITY_MODE?.trim()) {
     out.KIT_IDENTITY_MODE = env.KIT_IDENTITY_MODE.trim();
   }

@@ -1,6 +1,7 @@
 import { errorMessage } from "../src/errors.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import { Readable } from "node:stream";
 import { Pool } from "pg";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
 import {
@@ -19,14 +20,18 @@ import {
   type TriggerVars,
 } from "../src/relay/gitlab-payload.ts";
 import type { ForgeEvent } from "../src/forge/events.ts";
+import { forgeKindFromEnv } from "../src/forge/from-env.ts";
+import { gitHubEvent, verifyGitHubSignature } from "../src/forge/github-events.ts";
 import { gitLabEvent } from "../src/forge/gitlab-events.ts";
 import { envForgeConnection } from "../src/tenants/env-tenant.ts";
 import {
   isMachineActor,
   noteRoleOf,
   roleOfAccount,
+  serviceIdentity,
   summonedRoles,
 } from "../src/tenants/identities.ts";
+import { tokenProvider, type TokenProvider } from "../src/tenants/tokens.ts";
 import type { ForgeConnection } from "../src/tenants/types.ts";
 import { connectionEnv } from "../src/tenants/connection-env.ts";
 import { createDailyRunClaims } from "../src/scheduler/claims.ts";
@@ -448,6 +453,25 @@ export async function fetchPreviousNoteAuthor(
 }
 
 /**
+ * `fetchPreviousNoteAuthor` through the forge port, for forges other than
+ * GitLab: the newest person-written note before the current one.
+ */
+export function forgePreviousNote(env: NodeJS.ProcessEnv): FetchPreviousNoteAuthorFn {
+  return async (opts) => {
+    if (!opts.token) return null;
+    const notes = await forgeForProject(opts.projectId, opts.token, env)
+      .listChangeNotes(opts.mrIid);
+    for (const note of [...notes].reverse()) {
+      if (opts.currentNoteId != null && note.id === opts.currentNoteId) continue;
+      if (note.system) continue;
+      const author = note.author?.username;
+      if (author) return { author, ...(note.body ? { body: note.body } : {}) };
+    }
+    return null;
+  };
+}
+
+/**
  * Why a request's `x-gitlab-token` is refused, or `null` when it matches.
  *
  * Three routes are gated by the webhook token: the `/api/events` read, the
@@ -591,14 +615,33 @@ function wipeWork(
   };
 }
 
+/**
+ * A stored connection's handler reads and writes through its own env (its
+ * forge, its host), not the process env the default readers fall back to.
+ */
+function withConnectionReaders(deps: RelayDeps, env: NodeJS.ProcessEnv): RelayDeps {
+  return {
+    readMr: (opts) => defaultReadMr({ ...opts, env }),
+    readProjectPath: (opts) => defaultReadProjectPath({ ...opts, env }),
+    writeMrLabels: (opts) => defaultWriteMrLabels({ ...opts, env }),
+    readMrLabelEvents: (opts) => defaultReadMrLabelEvents({ ...opts, env }),
+    readMrPipelines: (opts) => defaultReadMrPipelines({ ...opts, env }),
+    readOpenJanitorMrs: (opts) => defaultReadOpenJanitorMrs({ ...opts, env }),
+    ...deps,
+  };
+}
+
 export function createRelayHandler(
   env: NodeJS.ProcessEnv = process.env,
-  deps: RelayDeps = {},
+  given: RelayDeps = {},
 ) {
+  const deps = given.connection ? withConnectionReaders(given, env) : given;
   const connection = deps.connection ?? envForgeConnection(env);
   const markColdStart = deps.markColdStartHint ?? defaultMarkColdStartHint;
   const fetchPrevNote = deps.fetchPreviousNoteAuthor ??
-    fetchPreviousNoteAuthor;
+    (forgeKindFromEnv(env) === "github"
+      ? forgePreviousNote(env)
+      : fetchPreviousNoteAuthor);
   // One resolver per handler, so its `/user` read is cached for the process
   // like the other singletons here rather than per webhook.
   const isOperatorActor = deps.isOperatorActor ??
@@ -948,11 +991,14 @@ export function createRelayHandler(
       return;
     }
 
-    if (req.method !== "POST" || path !== "/hooks/gitlab") {
+    const onGitHub = forgeKindFromEnv(env) === "github";
+    if (req.method !== "POST" || path !== (onGitHub ? "/hooks/github" : "/hooks/gitlab")) {
       res.writeHead(404).end("not found");
       return;
     }
-    const gitlabEvent = String(req.headers["x-gitlab-event"] ?? "");
+    const gitlabEvent = String(
+      req.headers[onGitHub ? "x-github-event" : "x-gitlab-event"] ?? "",
+    );
     const declaredBytes = Number(req.headers["content-length"] ?? "");
     let bodyBytes: number | null = Number.isFinite(declaredBytes) && declaredBytes > 0
       ? declaredBytes
@@ -966,7 +1012,8 @@ export function createRelayHandler(
         bytes: bodyBytes,
         ...webhookTarget(parsed),
       });
-    const refusal = webhookTokenRefusal(req, env);
+    // GitHub signs the body, so its check waits for the body below.
+    const refusal = onGitHub ? null : webhookTokenRefusal(req, env);
     // Fail closed: no token configured means no anonymous webhook is accepted.
     if (refusal) {
       refuse(401, refusal);
@@ -976,11 +1023,22 @@ export function createRelayHandler(
     try {
       const raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
       bodyBytes = Buffer.byteLength(raw);
+      if (onGitHub) {
+        const secret = (env.KIT_WEBHOOK_TOKEN || "").trim();
+        const signature = String(req.headers["x-hub-signature-256"] ?? "");
+        if (!verifyGitHubSignature(secret, raw, signature)) {
+          refuse(401, secret ? "bad or missing x-hub-signature-256" : "KIT_WEBHOOK_TOKEN unset");
+          res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
+          return;
+        }
+      }
       const payload = JSON.parse(raw) as Record<string, unknown>;
       parsed = payload;
-      const event = gitLabEvent(payload);
+      const event = onGitHub ? gitHubEvent(gitlabEvent, payload) : gitLabEvent(payload);
       const kind = event.hostKind;
-      const gitlabUrl = gitlabBaseUrl(env);
+      const gitlabUrl = onGitHub
+        ? (env.KIT_FORGE_WEB_URL || "https://github.com").replace(/\/+$/, "")
+        : gitlabBaseUrl(env);
       const fromHook = event.repo;
       const projectId = fromHook?.id || env.GITLAB_PROJECT_ID || "";
       // A payload with a project block defaults its branch to main; only one
@@ -1001,7 +1059,11 @@ export function createRelayHandler(
       // call (~0.5-1s) that used to run before every ack and every dispatch;
       // it now runs in the background, at most once per project and URL per
       // `WEBHOOK_ENSURE_TTL_MS`, and a failure clears the slot for a retry.
-      ensureWebhookOnce({ projectId, hookUrl: webhookHookUrl(env, req.headers) });
+      // A GitHub App delivers through the App's own webhook; a repository
+      // hook as well would deliver every event twice.
+      if (!(onGitHub && serviceIdentity(connection)?.appId)) {
+        ensureWebhookOnce({ projectId, hookUrl: webhookHookUrl(env, req.headers) });
+      }
 
       if (event.kind === "push") {
         const pushSha = event.sha;
@@ -1248,7 +1310,7 @@ function missingRuntime(): AgentHandleResult {
  * Dispatching here as well would prompt the same session twice.
  */
 async function dispatchHumanOpenedMr(
-  ctx: { apiToken: string; dispatchDeps: DispatchDeps | null },
+  ctx: { apiToken: string; dispatchDeps: DispatchDeps | null; env?: NodeJS.ProcessEnv },
   args: {
     projectId: string;
     mrIid: number;
@@ -1271,7 +1333,7 @@ async function dispatchHumanOpenedMr(
   if (!status) {
     if (!ctx.apiToken) return null;
     const next = [...args.labels, STATUS.draft];
-    await forgeForProject(args.projectId, ctx.apiToken).updateChange(
+    await forgeForProject(args.projectId, ctx.apiToken, ctx.env).updateChange(
       args.mrIid,
       { labels: next },
     );
@@ -1872,6 +1934,11 @@ type RelayHandler = ReturnType<typeof createRelayHandler>;
  * connection's. Every other route, `/hooks/gitlab` included, is the env
  * tenant's handler, exactly as before.
  *
+ * `/hooks/github/<connection>` is the same for a GitHub connection, with one
+ * handler per repository: a GitHub App's tokens are minted per repository, so
+ * the router reads the delivery's repository first. It checks the signature
+ * before it mints anything, and hands the body on unchanged.
+ *
  * A connection's handler does not read Rig transcripts: the relay's database
  * holds the streams of its own runtime only, so the silent-wake detector
  * would see every tenant wake as silent.
@@ -1885,6 +1952,8 @@ export function createRelayRouter(
     /** Builds a connection's handler; tests inject a recorder. */
     handlerFor?: (env: NodeJS.ProcessEnv, deps: RelayDeps) => RelayHandler;
     now?: () => number;
+    /** Token providers per connection; tests inject fakes. */
+    tokensFor?: (connection: ForgeConnection) => TokenProvider;
   } = {},
 ): RelayHandler {
   const main = createRelayHandler(env, deps);
@@ -1893,18 +1962,42 @@ export function createRelayRouter(
   const build = opts.handlerFor ?? createRelayHandler;
   const now = opts.now ?? Date.now;
   const handlers = new Map<string, { at: number; handler: Promise<RelayHandler> }>();
+  // One provider per connection, so a GitHub App's minted tokens are reused
+  // across the handlers of its repositories.
+  const providers = new Map<string, TokenProvider>();
+  const tokensFor = (connection: ForgeConnection): TokenProvider => {
+    if (opts.tokensFor) return opts.tokensFor(connection);
+    const key = JSON.stringify(connection);
+    let provider = providers.get(key);
+    if (!provider) {
+      provider = tokenProvider(connection, secrets);
+      providers.set(key, provider);
+    }
+    return provider;
+  };
 
-  const handlerFor = (id: string): Promise<RelayHandler | null> => {
-    const cached = handlers.get(id);
+  const storedConnection = async (
+    forge: "gitlab" | "github",
+    id: string,
+  ): Promise<ForgeConnection | null> => {
+    const connection = await registry.connection(id);
+    if (!connection || connection.forge !== forge) return null;
+    // The default connection is served at `/hooks/gitlab` by the main
+    // handler, with the process env; it has no second address.
+    if (connection.id === (await registry.connection())?.id) return null;
+    return connection;
+  };
+
+  const handlerFor = (
+    connection: ForgeConnection,
+    repo?: string,
+  ): Promise<RelayHandler> => {
+    const key = repo ? `${connection.id}\n${repo}` : connection.id;
+    const cached = handlers.get(key);
     if (cached && now() - cached.at < CONNECTION_HANDLER_TTL_MS) {
       return cached.handler;
     }
     const pending = (async () => {
-      const connection = await registry.connection(id);
-      if (!connection || connection.forge !== "gitlab") return null;
-      // The default connection is served at `/hooks/gitlab` by the main
-      // handler, with the process env; it has no second address.
-      if (connection.id === (await registry.connection())?.id) return null;
       const tenant = await registry.tenantOf(connection);
       const runtime = tenant
         ? await registry.runtime(tenant.id).catch(() => null)
@@ -1914,6 +2007,8 @@ export function createRelayRouter(
         connection,
         runtime,
         secrets,
+        tokens: tokensFor(connection),
+        ...(repo ? { repo } : {}),
       });
       return build(connectionHandlerEnv, {
         connection,
@@ -1921,27 +2016,96 @@ export function createRelayRouter(
         issuePipelines: false,
       });
     })();
-    handlers.set(id, { at: now(), handler: pending as Promise<RelayHandler> });
-    pending.then(
-      (handler) => {
-        if (!handler) handlers.delete(id);
-      },
-      () => handlers.delete(id),
-    );
+    handlers.set(key, { at: now(), handler: pending });
+    pending.catch(() => handlers.delete(key));
     return pending;
+  };
+
+  const unavailable = (res: ServerResponse, id: string, error: unknown) => {
+    console.error(`relay: connection ${id} unavailable: ${errorMessage(error)}`);
+    res.writeHead(503, { "Content-Type": "text/plain" }).end("connection unavailable");
+  };
+
+  const serveGitHub = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    id: string,
+    search: string,
+  ) => {
+    let connection: ForgeConnection | null;
+    try {
+      connection = await storedConnection("github", id);
+    } catch (error) {
+      unavailable(res, id, error);
+      return;
+    }
+    if (!connection || req.method !== "POST") {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
+    } catch (error) {
+      res.writeHead(413).end(errorMessage(error));
+      return;
+    }
+    let secret: string | null;
+    try {
+      secret = await tokensFor(connection).webhookSecret();
+    } catch (error) {
+      unavailable(res, id, error);
+      return;
+    }
+    if (
+      !verifyGitHubSignature(
+        secret ?? "",
+        raw,
+        String(req.headers["x-hub-signature-256"] ?? ""),
+      )
+    ) {
+      res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
+      return;
+    }
+    let repo: string | undefined;
+    try {
+      const payload = JSON.parse(raw) as { repository?: { full_name?: unknown } };
+      const name = payload.repository?.full_name;
+      repo = typeof name === "string" && /^[^/\s]+\/[^/\s]+$/.test(name)
+        ? name
+        : undefined;
+    } catch {
+      res.writeHead(400).end("body is not JSON");
+      return;
+    }
+    if (!repo) {
+      // Installation and App events name no repository; nothing to wake.
+      res.writeHead(204).end();
+      return;
+    }
+    let handler: RelayHandler;
+    try {
+      handler = await handlerFor(connection, repo);
+    } catch (error) {
+      unavailable(res, id, error);
+      return;
+    }
+    return handler(replayedRequest(req, raw, `/hooks/github${search}`), res);
   };
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
-    const match = /^\/hooks\/gitlab\/([a-z0-9][a-z0-9-]{0,62})\/?$/.exec(url.pathname);
+    const match = /^\/hooks\/(gitlab|github)\/([a-z0-9][a-z0-9-]{0,62})\/?$/.exec(url.pathname);
     if (!match) return main(req, res);
-    const id = match[1] as string;
+    const forge = match[1] as "gitlab" | "github";
+    const id = match[2] as string;
+    if (forge === "github") return serveGitHub(req, res, id, url.search);
     let handler: RelayHandler | null;
     try {
-      handler = await handlerFor(id);
+      const connection = await storedConnection("gitlab", id);
+      handler = connection ? await handlerFor(connection) : null;
     } catch (error) {
-      console.error(`relay: connection ${id} unavailable: ${errorMessage(error)}`);
-      res.writeHead(503, { "Content-Type": "text/plain" }).end("connection unavailable");
+      unavailable(res, id, error);
       return;
     }
     if (!handler) {
@@ -1951,6 +2115,24 @@ export function createRelayRouter(
     req.url = `/hooks/gitlab${url.search}`;
     return handler(req, res);
   };
+}
+
+/**
+ * A request whose body was already read, readable again: the same method and
+ * headers, `url`, and `raw` as its body.
+ */
+function replayedRequest(
+  req: IncomingMessage,
+  raw: string,
+  url: string,
+): IncomingMessage {
+  const body = Readable.from([Buffer.from(raw)]) as Readable & Partial<IncomingMessage>;
+  return Object.assign(body, {
+    method: req.method,
+    headers: req.headers,
+    url,
+    socket: req.socket,
+  }) as unknown as IncomingMessage;
 }
 
 /**

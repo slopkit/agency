@@ -24,6 +24,20 @@ export function forgeTokenFromEnv(env: NodeJS.ProcessEnv = process.env): string 
 }
 
 /**
+ * The `owner/repo` a GitHub call names. Agency keys a repository by its
+ * numeric id, as it keys a GitLab project, because session names carry it;
+ * a numeric id resolves to the env's `GITHUB_REPOSITORY`, which the relay
+ * sets per repository and a session gets at creation.
+ */
+export function gitHubRepoOf(
+  projectId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const id = projectId.trim();
+  return !id || /^\d+$/.test(id) ? env.GITHUB_REPOSITORY?.trim() || "" : id;
+}
+
+/**
  * The forge for `projectId` (a GitLab project id or path, a GitHub
  * `owner/repo`); the environment's own repository when it is empty.
  */
@@ -32,7 +46,7 @@ export function forgeFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): Forge {
   if (forgeKindFromEnv(env) === "github") {
-    const repo = projectId || env.GITHUB_REPOSITORY?.trim() || "";
+    const repo = gitHubRepoOf(projectId, env);
     if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) {
       throw new Error(`KIT_FORGE=github needs a repository as owner/repo, got ${JSON.stringify(repo)}`);
     }

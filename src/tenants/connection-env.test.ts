@@ -91,8 +91,40 @@ describe("connectionEnv", () => {
     expect(env.GITLAB_TOKEN).toBe("svc");
   });
 
-  it("refuses a GitHub connection until its adapter exists", async () => {
-    await expect(connectionEnv({ base, connection: { ...perRole, forge: "github" }, runtime: null, secrets }))
-      .rejects.toThrow(/no relay handler yet/);
+  it("names GitHub, its URLs and the repo's tokens on a GitHub connection", async () => {
+    const asked: Array<string | undefined> = [];
+    const env = await connectionEnv({
+      base,
+      connection: {
+        ...perRole,
+        forge: "github",
+        apiUrl: "https://api.github.com/",
+        webUrl: "https://github.com",
+      },
+      runtime: null,
+      secrets,
+      repo: "acme/app",
+      tokens: {
+        connection: perRole,
+        forRole: (role, repo) => {
+          asked.push(repo);
+          return Promise.resolve(`${role}@${repo}`);
+        },
+        service: (repo) => Promise.resolve(`svc@${repo}`),
+        webhookSecret: () => Promise.resolve("hook"),
+      },
+    });
+    expect(env).toMatchObject({
+      KIT_FORGE: "github",
+      GITHUB_API_URL: "https://api.github.com",
+      KIT_FORGE_WEB_URL: "https://github.com",
+      GITLAB_TOKEN: "svc@acme/app",
+      KIT_TOKEN_REVIEWER: "reviewer@acme/app",
+      KIT_WEBHOOK_TOKEN: "hook",
+    });
+    expect(asked).toEqual(["acme/app"]);
+    expect(env.GITLAB_HOST).toBeUndefined();
+    expect(env.GITLAB_GROUP_ACCESS_TOKEN).toBeUndefined();
+    expect(env.KIT_MEMORY_GROUP).toBeUndefined();
   });
 });

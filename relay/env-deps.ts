@@ -25,7 +25,10 @@ import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { gatherPreflight } from "../src/agent-ci/wake-context.ts";
 import { errorMessage } from "../src/errors.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
+import { forgeKindFromEnv, gitHubRepoOf } from "../src/forge/from-env.ts";
+import { gitHubForge } from "../src/forge/github.ts";
 import { gitLabForge } from "../src/forge/gitlab.ts";
+import { GITHUB_API_URL } from "../src/github/http.ts";
 import type { Forge } from "../src/forge/types.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import type { IdentityRole } from "../src/agents/identities.ts";
@@ -314,14 +317,22 @@ export function ciCapKey(projectId: string, mrIid: number): string {
 }
 
 /**
- * The forge of one repository, as `token`. GitLab is the only adapter; the
- * host comes from the environment (`GITLAB_HOST`, `CI_API_V4_URL`).
+ * The forge of one repository, as `token`. `KIT_FORGE=github` in the env makes
+ * it GitHub (`projectId` is the repository id or `owner/repo`, see
+ * `gitHubRepoOf`, and `GITHUB_API_URL` the API); otherwise GitLab, its host from `GITLAB_HOST` or `CI_API_V4_URL`.
  */
 export function forgeForProject(
   projectId: string,
   token: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Forge {
+  if (forgeKindFromEnv(env) === "github") {
+    return gitHubForge({
+      apiUrl: env.GITHUB_API_URL?.trim() || GITHUB_API_URL,
+      repo: gitHubRepoOf(projectId, env),
+      token,
+    });
+  }
   return gitLabForge(createGitLabClient({
     apiUrl: gitlabApiUrl(env),
     projectId,
@@ -333,6 +344,8 @@ export async function defaultReadMr(opts: {
   projectId: string;
   mrIid: number;
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<{
   id: number;
   labels: string[];
@@ -349,7 +362,7 @@ export async function defaultReadMr(opts: {
   hasConflicts?: boolean;
   detailedMergeStatus?: string | null;
 } | null> {
-  const mr = await forgeForProject(opts.projectId, opts.token)
+  const mr = await forgeForProject(opts.projectId, opts.token, opts.env)
     .getChange(opts.mrIid);
   return {
     id: mr.id,
@@ -365,16 +378,20 @@ export async function defaultReadMr(opts: {
 export async function defaultReadProjectPath(opts: {
   projectId: string;
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<string | null> {
-  return await forgeForProject(opts.projectId, opts.token).getRepoPath();
+  return await forgeForProject(opts.projectId, opts.token, opts.env).getRepoPath();
 }
 
 export async function defaultReadMrLabelEvents(opts: {
   projectId: string;
   mrIid: number;
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<LaneLabelEvent[]> {
-  return await forgeForProject(opts.projectId, opts.token)
+  return await forgeForProject(opts.projectId, opts.token, opts.env)
     .listLabelEvents(opts.mrIid);
 }
 
@@ -383,8 +400,10 @@ export async function defaultWriteMrLabels(opts: {
   mrIid: number;
   labels: string[];
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<void> {
-  await forgeForProject(opts.projectId, opts.token).updateChange(
+  await forgeForProject(opts.projectId, opts.token, opts.env).updateChange(
     opts.mrIid,
     { labels: opts.labels },
   );
@@ -444,16 +463,20 @@ export async function defaultReadMrPipelines(opts: {
   projectId: string;
   mrIid: number;
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<Array<{ status: string }>> {
-  return await forgeForProject(opts.projectId, opts.token)
+  return await forgeForProject(opts.projectId, opts.token, opts.env)
     .listCiRuns(opts.mrIid);
 }
 
 export async function defaultReadOpenJanitorMrs(opts: {
   projectId: string;
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<JanitorLaneMr[]> {
-  const changes = await forgeForProject(opts.projectId, opts.token)
+  const changes = await forgeForProject(opts.projectId, opts.token, opts.env)
     .listOpenChangesByLabels([KIT.refactor, KIT.spec]);
   return changes.map((c) => ({
     iid: c.number,
