@@ -217,3 +217,47 @@ export function secretStoreFromEnv(
     },
   };
 }
+
+/**
+ * Settings the relay reads as plain values once at start, but that a deploy
+ * may give as a `bao://` reference instead: the console's OAuth client and the
+ * hosted App's id and slug. Kept apart from every other name so a value that
+ * happens to look like a reference is never fetched.
+ */
+export const RESOLVED_AT_START = [
+  "KIT_CONSOLE_OAUTH_CLIENT_ID",
+  "KIT_CONSOLE_OAUTH_CLIENT_SECRET",
+  "KIT_CONSOLE_SECRET",
+  "KIT_GITHUB_APP_ID",
+  "KIT_GITHUB_APP_SLUG",
+] as const;
+
+/**
+ * Replace each named variable that holds a `bao://` reference with the value
+ * it names, in place. Throws, naming the variable, when a reference cannot be
+ * read or names nothing: a relay that starts with a reference where its
+ * client secret belongs fails every sign-in instead.
+ */
+export async function resolveEnvRefs(
+  env: NodeJS.ProcessEnv,
+  secrets: SecretStore,
+  names: readonly string[] = RESOLVED_AT_START,
+): Promise<string[]> {
+  const resolved: string[] = [];
+  for (const name of names) {
+    const raw = (env[name] ?? "").trim();
+    if (!raw.startsWith("bao://")) continue;
+    let value: string | null;
+    try {
+      value = await secrets.get(raw);
+    } catch (error) {
+      throw new Error(
+        `${name}: cannot read ${raw}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (!value) throw new Error(`${name}: ${raw} is empty or missing`);
+    env[name] = value;
+    resolved.push(name);
+  }
+  return resolved;
+}

@@ -89,6 +89,15 @@ describe("operatorCreateEnv", () => {
       GITLAB_HOST: "gitlab.techtailors.net",
     });
   });
+
+  it("never forwards the relay's database on a hosted relay", () => {
+    expect(
+      operatorCreateEnv({
+        KIT_HOSTED: "1",
+        FLUE_DATABASE_URL: "postgres://kit@db/flue",
+      } as NodeJS.ProcessEnv),
+    ).toBeUndefined();
+  });
   it("forwards the session name when the entry point supplies it", () => {
     expect(
       operatorCreateEnv(

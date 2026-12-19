@@ -8,18 +8,33 @@
  *   node --experimental-strip-types scripts/tenants.ts rm-tenant <id>
  *   node --experimental-strip-types scripts/tenants.ts rm-connection <id>
  *   node --experimental-strip-types scripts/tenants.ts rm-runtime <tenant> <name>
+ *   node --experimental-strip-types scripts/tenants.ts invite <github-login>
+ *   node --experimental-strip-types scripts/tenants.ts uninvite <github-login>
+ *   node --experimental-strip-types scripts/tenants.ts waitlist
  *
  * Reads `FLUE_DATABASE_URL` (or `DATABASE_URL`), the relay's database. A
  * connection file is a `ForgeConnection` (`src/tenants/types.ts`); every
  * credential in it is a reference (`env://NAME`, `bao://path#field`), and the
  * store refuses a value. `list` prints references, never secrets.
+ *
+ * `invite`, `uninvite` and `waitlist` are the hosted relay's allow-list
+ * (`src/tenants/hosted.ts`). Inviting an account that already installed the
+ * App, so is on the waitlist, makes its tenant at once; that needs the App's
+ * settings the relay has (`KIT_GITHUB_APP_ID`, `KIT_GITHUB_APP_SLUG`,
+ * `KIT_GITHUB_APP_KEY_REF`, `KIT_GITHUB_APP_WEBHOOK_SECRET_REF`; the id and
+ * slug may be `bao://` references, read with `BAO_ADDR` and `BAO_TOKEN`).
+ * Without them the invite is kept and the relay admits the account on its
+ * next delivery. `uninvite` stops future admissions; it leaves an existing
+ * tenant alone (`rm-tenant` removes it).
  */
 import { readFile } from "node:fs/promises";
 import { Pool } from "pg";
-import { createTenantStore } from "../src/tenants/store.ts";
+import { admitAccount, hostedAppFromEnv } from "../src/tenants/hosted.ts";
+import { resolveEnvRefs, secretStoreFromEnv } from "../src/tenants/secrets.ts";
+import { createTenantStore, loginKey } from "../src/tenants/store.ts";
 import type { ForgeConnection } from "../src/tenants/types.ts";
 
-const USAGE = `usage: tenants.ts <list | put-tenant | put-connection | put-runtime | rm-tenant | rm-connection | rm-runtime> …`;
+const USAGE = `usage: tenants.ts <list | put-tenant | put-connection | put-runtime | rm-tenant | rm-connection | rm-runtime | invite | uninvite | waitlist> …`;
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
@@ -75,6 +90,33 @@ async function main(argv: string[]): Promise<number> {
       case "rm-runtime":
         need(2);
         return report(await store.removeRuntime(args[0] as string, args[1] as string));
+      case "invite": {
+        need(1);
+        const login = loginKey(args[0] as string);
+        await store.invite(login);
+        const waiting = (await store.waitlist()).find((entry) => entry.login === login);
+        if (!waiting) {
+          console.log(`invited ${login}; its tenant is made when it installs the App`);
+          return 0;
+        }
+        const env = { ...process.env };
+        await resolveEnvRefs(env, secretStoreFromEnv(env), ["KIT_GITHUB_APP_ID", "KIT_GITHUB_APP_SLUG"]);
+        const app = hostedAppFromEnv(env);
+        if ("missing" in app) {
+          console.error(
+            `invited ${login}, which already installed the App; set ${app.missing.join(", ")} to make its tenant now, or the relay makes it on the account's next delivery`,
+          );
+          return 1;
+        }
+        console.log(`invited ${login}; tenant ${await admitAccount(store, app, login)} made from the waitlist`);
+        return 0;
+      }
+      case "uninvite":
+        need(1);
+        return report(await store.uninvite(args[0] as string));
+      case "waitlist":
+        console.log(JSON.stringify(await store.waitlist(), null, 2));
+        return 0;
       default:
         console.error(USAGE);
         return 2;

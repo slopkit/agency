@@ -472,8 +472,10 @@ UI still asks for the runtime token there. Nothing is pasted into `/debug`.
 
 ## Deploy
 
-One Push app (`deploy.nix`): **`kit-relay`**. Used for prod and MR review apps.
-Agents run on the Rig runtime, not in this namespace.
+Two Push apps from the same image. **`kit-relay`** (`deploy.nix`) is SlopKit's
+own relay, used for prod and MR review apps. **`kit-relay-cloud`**
+(`deploy-cloud.nix`) is the hosted relay; see [Hosted mode](#hosted-mode).
+Agents run on the Rig runtime, not in these namespaces.
 
 ```bash
 kubectl logs -n kit-relay -l app=relay --tail=100
@@ -671,6 +673,78 @@ Not yet: a project choosing a runtime other than its tenant's default
 (`runtime` in `.slopkit/config.ts` is read by the config loader, not by the
 relay), and the silent-wake detector on a tenant runtime, whose streams this
 relay cannot read.
+
+## Hosted mode
+
+`KIT_HOSTED=1` makes a relay the hosted one. SlopKit runs it at
+`relay.cloud.slopkit.dev` (`deploy-cloud.nix`), invite only. Self-hosting
+stays the default; this is the other option.
+
+- **No env tenant.** The registry serves stored tenants only.
+  `POST /hooks/gitlab` and `POST /hooks/github` answer 404, and so do the
+  routes that read or act across every tenant: `/debug`, `/api/state`,
+  `/api/events`, the re-drive route and `/api/operator/*`. `/health` and the
+  console stay; the console acts with the signed-in person's own token.
+- **One App, one URL.** The public GitHub App delivers everything to
+  `POST /hooks/github/app`. The relay checks `X-Hub-Signature-256` against the
+  secret `KIT_GITHUB_APP_WEBHOOK_SECRET_REF` names before it reads anything.
+- **Installations.** An `installation` or `installation_repositories` event is
+  about the account in `installation.account.login`. Its tenant id is
+  `gh-<login>`, lowercased; a login that does not fit a tenant id is ignored.
+  - On the allow-list: `created`, `unsuspend`, `new_permissions_accepted` and
+    every `installation_repositories` event put tenant `gh-<login>` with one
+    GitHub connection of the same id. Its identity is the App, in mode
+    `single`: `<slug>[bot]`, key `KIT_GITHUB_APP_KEY_REF`, `appId`
+    `KIT_GITHUB_APP_ID`. An existing tenant keeps its name and runtimes.
+    `suspend` marks the tenant, and its deliveries then wake nothing.
+  - Not on the list: the installation is recorded on the waitlist (login,
+    installation id, time) and nothing else happens.
+  - `deleted` removes the tenant (and its connection and runtimes) and the
+    waitlist row.
+- **Every other delivery** goes to the tenant of the account that sent it, to
+  the same per-repository handler `/hooks/github/<connection id>` builds.
+  Only installation events name the account, so the relay reads the
+  repository's owner (or the organization) instead; an App receives
+  deliveries only for repositories of accounts that installed it. A delivery
+  for an account with no tenant, or a suspended one, gets 202 and wakes
+  nothing.
+- **Runtimes.** A tenant has no Rig runtime until one is registered with
+  `put-runtime`; until then its wakes start nothing. Sessions on a hosted
+  relay never receive the relay's database DSN (`relayDsnForSession`).
+
+The allow-list is managed with `scripts/tenants.ts`:
+
+```bash
+export FLUE_DATABASE_URL=postgres://…   # the hosted relay's database
+node --experimental-strip-types scripts/tenants.ts invite Acme-Corp
+node --experimental-strip-types scripts/tenants.ts waitlist
+node --experimental-strip-types scripts/tenants.ts uninvite acme-corp
+```
+
+Inviting an account already on the waitlist makes its tenant at once. That
+needs the App settings below in the script's env (`BAO_ADDR` and `BAO_TOKEN`
+when they are references); without them the invite is kept and the relay makes
+the tenant on the account's next delivery. `uninvite` stops future
+admissions and leaves an existing tenant alone; `rm-tenant gh-<login>`
+removes it.
+
+| Variable | Purpose |
+|----------|---------|
+| `KIT_HOSTED` | `1` turns hosted mode on |
+| `KIT_GITHUB_APP_ID` | The App's numeric id; may be a `bao://` reference |
+| `KIT_GITHUB_APP_SLUG` | The App's slug, so its comments are read as its own (`<slug>[bot]`); may be a reference |
+| `KIT_GITHUB_APP_KEY_REF` | Reference to the App's private key |
+| `KIT_GITHUB_APP_WEBHOOK_SECRET_REF` | Reference to the App's webhook secret |
+| `KIT_CONSOLE_OAUTH_CLIENT_ID` / `_SECRET` | The App's OAuth client, for console sign-in with `KIT_CONSOLE_FORGE=github`; may be references |
+
+Settings that may be references (`KIT_GITHUB_APP_ID`, `KIT_GITHUB_APP_SLUG`,
+`KIT_CONSOLE_OAUTH_CLIENT_ID`, `KIT_CONSOLE_OAUTH_CLIENT_SECRET`,
+`KIT_CONSOLE_SECRET`) are read once when the relay starts, on any relay; a
+reference that cannot be read stops it there. `deploy-cloud.nix` names every
+App setting under `bao://platform/github-app` and reads it as OpenBao role
+`kit-relay-cloud`. Its database is its own (Push `postgres.enable`, the
+`DATABASE_URL` in the pod). The CI jobs `deploy-cloud` and `wait-cloud` are
+manual on the default branch.
 
 ## Local run
 

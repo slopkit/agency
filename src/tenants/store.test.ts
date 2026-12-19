@@ -115,4 +115,58 @@ describe("createTenantStore", () => {
       runtimes: [{ name: "gpu", url: "https://rig.acme.test", tokenRef: "bao://t#rig" }],
     });
   });
+
+  it("reads the suspension mark", async () => {
+    const { db } = fakeDb({
+      "from agency_tenant": [{ id: "gh-acme", name: "Acme", default_runtime: null, suspended_at: new Date() }],
+    });
+    const [tenant] = await createTenantStore(db).list();
+    expect(tenant?.suspended).toBe(true);
+  });
+});
+
+describe("hosted invites and waitlist", () => {
+  it("keys invites by the lowercased login", async () => {
+    const { db, calls } = fakeDb({ "from agency_hosted_invite": [{ login: "acme-corp" }] });
+    const store = createTenantStore(db);
+    await store.invite(" Acme-Corp ");
+    expect(calls.find((c) => c.sql.includes("insert into agency_hosted_invite"))?.params).toEqual(["acme-corp"]);
+    expect(await store.invited("ACME-CORP")).toBe(true);
+    expect(calls.at(-1)?.params).toEqual(["acme-corp"]);
+  });
+
+  it("refuses a login that cannot become a tenant id, before the database", async () => {
+    const { db, calls } = fakeDb();
+    const store = createTenantStore(db);
+    await expect(store.invite("acme corp")).rejects.toThrow(/GitHub login/);
+    await expect(store.invite("x".repeat(61))).rejects.toThrow(/GitHub login/);
+    await expect(store.putWaitlist({ login: "-acme", installationId: 1 })).rejects.toThrow(/GitHub login/);
+    await expect(store.putWaitlist({ login: "acme", installationId: 0 })).rejects.toThrow(/installation id/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("upserts a waitlist row and lists it oldest first", async () => {
+    const { db, calls } = fakeDb({
+      "from agency_hosted_waitlist": [
+        { login: "acme-corp", installation_id: "61834020", created_at: new Date("2026-12-19T10:02:11Z") },
+      ],
+    });
+    const store = createTenantStore(db);
+    await store.putWaitlist({ login: "Acme-Corp", installationId: 61834020 });
+    const insert = calls.find((c) => c.sql.includes("insert into agency_hosted_waitlist"));
+    expect(insert?.params).toEqual(["acme-corp", 61834020]);
+    expect(insert?.sql).toMatch(/on conflict \(login\) do update/);
+    expect(await store.waitlist()).toEqual([
+      { login: "acme-corp", installationId: 61834020, createdAt: "2026-12-19T10:02:11.000Z" },
+    ]);
+  });
+
+  it("creates the hosted tables with the others", async () => {
+    const { db, calls } = fakeDb();
+    await createTenantStore(db).waitlist();
+    const create = calls[0]?.sql ?? "";
+    expect(create).toMatch(/create table if not exists agency_hosted_invite/);
+    expect(create).toMatch(/create table if not exists agency_hosted_waitlist/);
+    expect(create).toMatch(/add column if not exists suspended_at/);
+  });
 });

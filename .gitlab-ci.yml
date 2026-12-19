@@ -479,6 +479,45 @@ deploy:
     # Guarded: without the operator's model key a started session cannot run.
     DEEPSEEK_API_KEY: $DEEPSEEK_API_KEY
 
+# The hosted relay, relay.cloud.slopkit.dev (deploy-cloud.nix): the same image
+# in hosted mode, as its own Push app. Its own job names, because the
+# component's fixed `deploy`/`wait` would merge a second include into the
+# first; these extend the hidden templates instead and keep their script,
+# setup and tags. Manual until the GitHub App and the DNS record exist. The
+# manifest reads no CI secret (every App setting is a bao:// reference), so
+# there is no guard step.
+deploy-cloud:
+  extends: .push:deploy
+  resource_group: kit-relay-cloud
+  variables:
+    DEPLOY_NIX: deploy-cloud.nix
+  environment:
+    name: cloud
+    url: https://relay.cloud.slopkit.dev
+  needs:
+    - job: test-node
+      optional: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+
+wait-cloud:
+  extends: .push:wait
+  resource_group: kit-relay-cloud
+  variables:
+    DEPLOY_NIX: deploy-cloud.nix
+  needs:
+    - job: deploy-cloud
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+
 deploy_review:
   # Gitaly and the registry intermittently answer 503 during an outage; the
   # preview deploy is idempotent, so retry a failed script too, not

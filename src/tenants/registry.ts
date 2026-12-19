@@ -1,6 +1,8 @@
 /**
  * The tenants a relay serves: the ones in its database, plus the env tenant
- * (`./env-tenant.ts`) unless the database defines one with the same id.
+ * (`./env-tenant.ts`) unless the database defines one with the same id. A
+ * hosted relay (`KIT_HOSTED=1`, `./hosted.ts`) has no env tenant: it serves
+ * stored tenants only.
  *
  * A self-hosted relay with no rows keeps working on its variables alone; a
  * hosted relay, or a self-hoster who onboards a second forge, adds rows with
@@ -9,6 +11,7 @@
  */
 import { Pool } from "pg";
 import { ENV_TENANT_ID, envTenant } from "./env-tenant.ts";
+import { isHosted } from "./hosted.ts";
 import { createTenantStore, type TenantStore } from "./store.ts";
 import type { ForgeConnection, RuntimeRegistration, Tenant } from "./types.ts";
 
@@ -23,6 +26,8 @@ export type TenantRegistry = {
    * when none fits, so a typo in `.slopkit/config.ts` reads as one.
    */
   runtime(tenantId: string, name?: string): Promise<RuntimeRegistration>;
+  /** Drop the cached read, after a write the next call must see. */
+  invalidate(): void;
 };
 
 export function createTenantRegistry(opts: {
@@ -35,10 +40,12 @@ export function createTenantRegistry(opts: {
   const store = opts.store ?? null;
   const cacheMs = opts.cacheMs ?? 30_000;
   const now = opts.now ?? Date.now;
+  const hosted = isHosted(env);
   let cached: { at: number; tenants: Promise<Tenant[]> } | null = null;
 
   const load = async (): Promise<Tenant[]> => {
     const stored = store ? await store.list() : [];
+    if (hosted) return stored;
     if (stored.some((tenant) => tenant.id === ENV_TENANT_ID)) return stored;
     return [envTenant(env), ...stored];
   };
@@ -57,6 +64,10 @@ export function createTenantRegistry(opts: {
 
   return {
     tenants,
+
+    invalidate() {
+      cached = null;
+    },
 
     async connection(id) {
       const all = await tenants();
@@ -100,12 +111,19 @@ export function createTenantRegistry(opts: {
  */
 export function tenantRegistryFromEnv(
   env: NodeJS.ProcessEnv = process.env,
+  store: TenantStore | null = tenantStoreFromEnv(env),
 ): TenantRegistry {
+  return createTenantRegistry({ env, store });
+}
+
+/** The relay's tenant store, or null without a database. */
+export function tenantStoreFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): TenantStore | null {
   const dsn = (env.FLUE_DATABASE_URL || env.DATABASE_URL || "").trim();
-  const store = dsn
+  return dsn
     ? createTenantStore(
       new Pool({ connectionString: dsn, max: 1, connectionTimeoutMillis: 5_000 }),
     )
     : null;
-  return createTenantRegistry({ env, store });
 }

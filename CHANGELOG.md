@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Hosted mode (`KIT_HOSTED=1`), step 6 of the multi-forge spec: a relay with no env tenant that serves one public GitHub App for every tenant, invite only. See the relay README, *Hosted mode*.
+  - `POST /hooks/github/app` checks the App's signature (`KIT_GITHUB_APP_WEBHOOK_SECRET_REF`). An installation by an invited account makes tenant `gh-<login>` with the App as its one identity; any other installation goes on the waitlist. Uninstalling removes the tenant, and suspending it stops its wakes.
+  - Every other App delivery goes to the tenant of the account that sent it. An account with no tenant gets 202 and wakes nothing.
+  - `/hooks/gitlab`, `/hooks/github`, `/debug`, `/api/state`, `/api/events`, the re-drive route and `/api/operator/*` answer 404 on a hosted relay, because they read or act across every tenant.
+  - `scripts/tenants.ts` gains `invite`, `uninvite` and `waitlist`. Inviting an account on the waitlist makes its tenant at once.
+- `deploy-cloud.nix`: the hosted relay as the Push app `kit-relay-cloud` at `relay.cloud.slopkit.dev`, with its own database and every App setting as a `bao://platform/github-app` reference. The `deploy-cloud` and `wait-cloud` jobs are manual on the default branch until the App and its DNS record exist.
+- `KIT_CONSOLE_OAUTH_CLIENT_ID`, `KIT_CONSOLE_OAUTH_CLIENT_SECRET`, `KIT_CONSOLE_SECRET`, `KIT_GITHUB_APP_ID` and `KIT_GITHUB_APP_SLUG` may be `bao://` references; the relay reads them when it starts.
+
+### Security
+
+- A hosted relay never forwards its database DSN to the operator or indexer session it creates, because those sessions run on runtimes the tenants control.
+
 ### Changed
 
 - The relay deployed at relay.slopkit.dev reads `bao://` references from agentix's OpenBao (`BAO_ADDR`, Kubernetes auth as role `kit-relay`), so a stored connection can keep its credentials there instead of in env. That role may only read `secret/data/tenant/*`.

@@ -33,6 +33,9 @@ const KEEP = [
   "RELAY_GIT_COMMIT",
   "RELAY_PUBLIC_ORIGIN",
   "RELAY_ALLOWED_ORIGINS",
+  // A hosted relay's handlers must know it, so they never hand the relay's
+  // own database to a tenant's session (`relayDsnForSession`).
+  "KIT_HOSTED",
   // Where the agents' own code is cloned from: the same for every tenant.
   "KIT_AGENCY_REPO_URL",
   "KIT_OPERATOR_REPO_URL",
