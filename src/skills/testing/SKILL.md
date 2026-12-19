@@ -12,42 +12,62 @@ description: Verify work against plans after preview deploy or when preview envs
    console, network). Drive the browser with **agent-browser** (already on this
    agent). Do not install Chrome DevTools MCP, do not attach to a daily Chrome
    profile, and stay inside `AGENT_BROWSER_ALLOWED_DOMAINS`.
-4. **Hunt scenarios.** When the project has a Hunt suite (a `hunt.toml`), use
-   the `hunt` skill for the behaviour check. Read the suite's README and
-   `hunt.toml` for how it reaches an environment, and point that variable at
-   the preview.
+4. **Hunt scenarios.** Every SlopKit project has a Hunt suite: find its
+   `hunt.toml` with `git ls-files '*hunt.toml'` (it may sit in a subdirectory
+   such as `e2e/`), work in that directory, and use the `hunt` skill. Hunt is
+   the behaviour check, not an extra: skip it only when the MR changes nothing
+   a person or a client of the product can observe (and say so in your note).
 
+   - **Reach the preview.** Read the suite's README (or the doc `hunt.toml`
+     points at) and the comments in `hunt.toml` for the variables that name
+     the environment and its credentials, and point them at the preview. When
+     nothing says otherwise, Steps read the base URL from `HUNT_BASE_URL`. A
+     credential the doc says to fetch (for example a job artifact with `glab
+     job artifact refs/merge-requests/<iid>/head <job>`) is yours to fetch;
+     never print it in a note.
+   - **Get the Step SDK.** When the suite has a `package.json`, run `npm ci`
+     there. When that fails or there is none, link the copy the `hunt` layer
+     ships: `mkdir -p node_modules/@slopkit && ln -s "$HUNT_SDK"
+     node_modules/@slopkit/hunt`. Never commit `node_modules/` or `.hunt/`.
    - Run the existing Scenarios against the preview before judging the change.
      A failure the MR caused is a `changes-requested` finding with the failing
-     Scenario, Step, and error.
+     Scenario, Step, and error. A suite that cannot reach the preview (a
+     missing credential, an agent or fixture the preview lacks) is a finding
+     too: name what is missing in your note; do not report the check as passed.
+   - **Write Scenarios on your own initiative.** You own the suite. Whenever the
+     MR adds or changes behaviour a person or client experiences — UI, a server
+     or API response, a CLI's output — add or update the Scenario that proves
+     it, whether or not the plan asks for one. When the suite is empty, write its
+     first Scenario for the behaviour you verified. Reuse the project's Steps
+     (`hunt steps`) and write one parameterized Step only when nothing fits.
+     Keep the product's own words; never put selectors, URLs, or SQL in a Step
+     name.
    - **Explore before writing.** Run `hunt explore` with the Steps you intend
-     to use; `?` means the Step does not exist yet. Do not write a Scenario you
-     have not seen pass.
-   - When the MR adds or changes user-visible behaviour — UI, a server or API
-     response, or any other change a person experiences — add or update the
-     Scenario that proves it. Reuse the project's Steps (`hunt steps`) and
-     write one parameterized Step only when nothing fits. Keep the product's
-     own words; never put selectors, URLs, or SQL in a Step name.
+     to use; `?` means the Step does not exist yet. Do not commit a Scenario you
+     have not seen pass, unless the product is wrong (below).
    - Run `hunt run` once to write a new Snapshot, read the screenshot and the
      `git diff` of `__snapshots__/*.snap`, then run `hunt run --ci`. Never edit
      a `.snap` file by hand and never update a Snapshot you have not read.
-   - A new Scenario belongs in the MR. Commit the Feature, Step definitions,
-     `hunt.toml` changes, and the `.snap` files with `git_push_branch` (paths
-     relative to the repository root; omit `branch` for this MR). If the
-     product is wrong, keep the Scenario and set `changes-requested` so the
-     developer fixes the product; the Scenario is the proof it passes after.
+   - **Commit before you set a status.** A new Scenario belongs in the MR: push
+     the Feature, Step definitions, `hunt.toml` changes, and the `.snap` files
+     with `git_push_branch` (paths relative to the repository root, so
+     `e2e/features/…` for a suite in `e2e/`; omit `branch` for this MR), and
+     check its answer says `pushed`. If the product is wrong, keep the Scenario
+     and set `changes-requested` so the developer fixes the product; the
+     Scenario is the proof it passes after.
 5. **Publish scenario screenshots.** For any change that affects the
    experience — a UI, a server-rendered result, or a flow a reviewer should see
    — publish the run's Scenario screenshots as an MR comment. `hunt run` writes
-   them under `.hunt/runs/<run>/<scenario>/screens/` and records them in
-   `.hunt/runs/<run>/screens.json`. Read that file and pass the screens worth
-   reviewing to `mr_comment`:
+   them under `.hunt/runs/<run>/<scenario>/screens/` next to `hunt.toml` and
+   records them in `.hunt/runs/<run>/screens.json`. Read that file and pass the
+   screens worth reviewing to `mr_comment`, with paths relative to the
+   repository root (or absolute):
 
    ```json
    {
      "body": "Preview: <url> — verified with `hunt run`.",
      "images": [
-       { "path": ".hunt/runs/<run>/pricing/screens/pricing.png",
+       { "path": "e2e/.hunt/runs/<run>/pricing/screens/pricing.png",
          "caption": "Trial expiry · Pricing · trial expired" }
      ]
    }
