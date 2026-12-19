@@ -7,15 +7,13 @@ import {
 import { duplicateClaims, targetKey } from "./ownership.ts";
 import type { SyncPushItem } from "./push.ts";
 
-export type ApplyPushGitlab = {
-  updateMergeRequest: (
-    iid: number,
-    body: Record<string, unknown>,
-  ) => Promise<unknown>;
-  updateIssue: (
-    iid: number,
-    body: Record<string, unknown>,
-  ) => Promise<unknown>;
+/** What a mirror file writes to its target: never anything else. */
+export type MirrorText = { title?: string; description?: string };
+
+/** The forge calls the push sync makes; a `Forge` is one. */
+export type ApplyPushForge = {
+  updateChange: (number: number, patch: MirrorText) => Promise<unknown>;
+  updateIssue: (number: number, patch: MirrorText) => Promise<unknown>;
   /**
    * Current state of the target. The push sync never writes blind: a target
    * that is merged or closed is skipped, and a read that fails or is missing
@@ -24,8 +22,8 @@ export type ApplyPushGitlab = {
    * `draft` is the target's own draft flag; an absent value counts as not
    * draft. A merge request write preserves it through the title prefix.
    */
-  getMergeRequest?: (
-    iid: number,
+  getChange?: (
+    number: number,
   ) => Promise<{
     description?: string | null;
     title?: string;
@@ -81,8 +79,8 @@ type RemoteMergeRequest = {
 
 type RemoteIssue = { description?: string | null; title?: string };
 
-function descriptionBody(item: SyncPushItem): Record<string, unknown> {
-  const body: Record<string, unknown> = { description: item.body };
+function descriptionBody(item: SyncPushItem): MirrorText {
+  const body: MirrorText = { description: item.body };
   if (typeof item.frontmatter.title === "string" && item.frontmatter.title) {
     body.title = item.frontmatter.title;
   }
@@ -91,7 +89,7 @@ function descriptionBody(item: SyncPushItem): Record<string, unknown> {
 
 function descriptionMatches(
   current: { description?: string | null },
-  next: Record<string, unknown>,
+  next: MirrorText,
   ignoreOwnedBlocks = false,
 ): boolean {
   const describe = (value: unknown) => {
@@ -109,7 +107,7 @@ function descriptionMatches(
  */
 function sameIssueText(
   current: RemoteIssue,
-  next: Record<string, unknown>,
+  next: MirrorText,
 ): boolean {
   if (!descriptionMatches(current, next)) return false;
   if (typeof next.title === "string" && (current.title ?? "") !== next.title) {
@@ -133,8 +131,8 @@ function sameIssueText(
  */
 function mergeRequestWrite(
   current: RemoteMergeRequest,
-  next: Record<string, unknown>,
-): Record<string, unknown> | null {
+  next: MirrorText,
+): MirrorText | null {
   const authoredTitle =
     typeof next.title === "string" && next.title ? next.title : null;
   const stripped = authoredTitle === null ? null : undraftTitle(authoredTitle);
@@ -142,7 +140,7 @@ function mergeRequestWrite(
     stripped === null || undraftTitle(current.title ?? "") === stripped;
   if (titlesMatch && descriptionMatches(current, next, true)) return null;
 
-  const body: Record<string, unknown> = {
+  const body: MirrorText = {
     ...next,
     description: carryOwnedBlocks(
       typeof next.description === "string" ? next.description : "",
@@ -161,13 +159,13 @@ function mergeRequestWrite(
 async function syncMergeRequest(
   item: SyncPushItem,
   mrIid: number,
-  payload: Record<string, unknown>,
-  gitlab: ApplyPushGitlab,
+  payload: MirrorText,
+  forge: ApplyPushForge,
   result: ApplyPushResult,
   duplicateKeys: ReadonlySet<string>,
 ): Promise<void> {
   if (duplicateKeys.has(targetKey({ kind: "mr", iid: mrIid }))) return;
-  if (!gitlab.getMergeRequest) {
+  if (!forge.getChange) {
     result.failed.push({
       path: item.path,
       message: "merge request state could not be read (no reader)",
@@ -177,7 +175,7 @@ async function syncMergeRequest(
 
   let current: RemoteMergeRequest;
   try {
-    current = await gitlab.getMergeRequest(mrIid);
+    current = await forge.getChange(mrIid);
   } catch (error) {
     result.failed.push({ path: item.path, message: errorMessage(error) });
     return;
@@ -189,7 +187,7 @@ async function syncMergeRequest(
     });
     return;
   }
-  if (current.state !== "opened") {
+  if (current.state !== "open") {
     result.closed.push({ path: item.path, kind: "mr", iid: mrIid });
     return;
   }
@@ -199,23 +197,23 @@ async function syncMergeRequest(
     result.unchanged.push(item.path);
     return;
   }
-  await gitlab.updateMergeRequest(mrIid, body);
+  await forge.updateChange(mrIid, body);
   result.updated.push({ path: item.path, kind: "mr", iid: mrIid });
 }
 
 async function syncIssue(
   item: SyncPushItem,
   issueIid: number,
-  payload: Record<string, unknown>,
-  gitlab: ApplyPushGitlab,
+  payload: MirrorText,
+  forge: ApplyPushForge,
   result: ApplyPushResult,
   duplicateKeys: ReadonlySet<string>,
 ): Promise<void> {
   if (duplicateKeys.has(targetKey({ kind: "issue", iid: issueIid }))) return;
   let current: RemoteIssue | null = null;
-  if (gitlab.getIssue) {
+  if (forge.getIssue) {
     try {
-      current = await gitlab.getIssue(issueIid);
+      current = await forge.getIssue(issueIid);
     } catch (error) {
       console.warn(
         `push sync: could not read issue #${issueIid} for ${item.path}: ${
@@ -228,13 +226,13 @@ async function syncIssue(
     result.unchanged.push(item.path);
     return;
   }
-  await gitlab.updateIssue(issueIid, payload);
+  await forge.updateIssue(issueIid, payload);
   result.updated.push({ path: item.path, kind: "issue", iid: issueIid });
 }
 
 async function syncOne(
   item: SyncPushItem,
-  gitlab: ApplyPushGitlab,
+  forge: ApplyPushForge,
   result: ApplyPushResult,
   duplicateKeys: ReadonlySet<string>,
 ): Promise<void> {
@@ -250,10 +248,10 @@ async function syncOne(
     (typeof issueIid === "number" && issueIid > 0);
 
   if (typeof mrIid === "number" && mrIid > 0) {
-    await syncMergeRequest(item, mrIid, payload, gitlab, result, duplicateKeys);
+    await syncMergeRequest(item, mrIid, payload, forge, result, duplicateKeys);
   }
   if (typeof issueIid === "number" && issueIid > 0) {
-    await syncIssue(item, issueIid, payload, gitlab, result, duplicateKeys);
+    await syncIssue(item, issueIid, payload, forge, result, duplicateKeys);
   }
 
   if (!hasTarget) result.skipped.push(item.path);
@@ -271,7 +269,7 @@ async function syncOne(
  */
 export async function applyPushSync(
   items: SyncPushItem[],
-  gitlab: ApplyPushGitlab,
+  forge: ApplyPushForge,
 ): Promise<ApplyPushResult> {
   const duplicates = duplicateClaims(items);
   const duplicateKeys = new Set(
@@ -291,7 +289,7 @@ export async function applyPushSync(
   };
   for (const item of items) {
     try {
-      await syncOne(item, gitlab, result, duplicateKeys);
+      await syncOne(item, forge, result, duplicateKeys);
     } catch (error) {
       result.failed.push({
         path: item.path,

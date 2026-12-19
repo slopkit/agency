@@ -6,7 +6,18 @@
  * project. It grows one consumer at a time: a method lands here when a module
  * moves onto the port, so nothing here is speculative.
  */
+import type { MrContext, MrContextPatience } from "../gitlab/mr-context.ts";
 import type { LabelEvent } from "../gitlab/mr-history.ts";
+
+/**
+ * What a wake reads about a change: label events with their actors, a title
+ * and description snapshot, the newest notes and commits. Already projected
+ * out of the host's shapes, in `../gitlab/mr-context-rows.ts`.
+ */
+export type ChangeContext = MrContext;
+
+/** How hard a context read retries; absent means one attempt. */
+export type ReadPatience = MrContextPatience;
 
 export type ForgeKind = "gitlab" | "github";
 
@@ -78,6 +89,9 @@ export type CiRun = {
   url?: string;
 };
 
+/** A change, or one note on it. `name` is the host's emoji name. */
+export type ReactionTarget = { change: number; noteId?: number };
+
 export type FileAction = {
   action: "create" | "update" | "delete";
   filePath: string;
@@ -112,14 +126,46 @@ export interface Forge {
   mergeChange(number: number, opts?: { sha?: string }): Promise<Change>;
   /** The change's newest CI runs, newest first. */
   listCiRuns(number: number): Promise<CiRun[]>;
+  readChangeContext(
+    number: number,
+    opts?: { patience?: ReadPatience },
+  ): Promise<ChangeContext>;
   /** Label adds and removals on a change, oldest first. */
   listLabelEvents(number: number): Promise<LabelEvent[]>;
 
   addChangeNote(number: number, body: string): Promise<{ id: number }>;
+  /** Emoji reactions on a change, or on one of its notes. */
+  listReactions(
+    target: ReactionTarget,
+  ): Promise<Array<{ name: string; user?: ForgeActor }>>;
+  /** React once; a reaction this identity already gave is `duplicate`. */
+  addReaction(
+    target: ReactionTarget & { name: string },
+  ): Promise<{ duplicate: boolean }>;
   addCommitComment(sha: string, body: string): Promise<{ id?: number }>;
   /** Upload a local file; `markdown` is ready to paste into a note. */
   uploadFile(path: string): Promise<{ markdown: string }>;
 
+  /** Update an issue's title or description; absent fields are left alone. */
+  updateIssue(
+    number: number,
+    patch: { title?: string; description?: string },
+  ): Promise<void>;
+
+  /** Every entry under `path` at `ref`, recursively; empty when it is absent. */
+  listTree(
+    path: string,
+    ref: string,
+  ): Promise<Array<{ path: string; type: string; name?: string }>>;
+  /**
+   * Paths changed between two commits. `truncated` says the host capped or
+   * timed out the comparison, so the list may be incomplete.
+   */
+  compareCommits(from: string, to: string): Promise<{
+    paths: string[];
+    truncated: boolean;
+    truncationReason?: string;
+  }>;
   /** A file's text at `ref`, or null when it does not exist there. */
   getFile(path: string, ref: string): Promise<string | null>;
   /** Create `branch` from `ref`; an existing branch is not an error. */

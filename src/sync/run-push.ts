@@ -1,7 +1,7 @@
 import { errorMessage } from "../errors.ts";
 import {
   applyPushSync,
-  type ApplyPushGitlab,
+  type ApplyPushForge,
   type ApplyPushResult,
 } from "./apply-push.ts";
 import {
@@ -28,8 +28,8 @@ export type PushComparison = {
   truncationReason?: string;
 };
 
-export type RunPushGitlab = CollectRemoteRepo & ApplyPushGitlab & {
-  compareChanges: (from: string, to: string) => Promise<PushComparison>;
+export type RunPushForge = CollectRemoteRepo & ApplyPushForge & {
+  compareCommits: (from: string, to: string) => Promise<PushComparison>;
 };
 
 export type RunPushSyncOptions = {
@@ -90,7 +90,7 @@ async function collectWithRetry(
  */
 export async function runPushSync(
   sha: string | null,
-  gitlab: RunPushGitlab,
+  forge: RunPushForge,
   opts: RunPushSyncOptions = {},
 ): Promise<ApplyPushResult> {
   const nextSha = (sha ?? "").trim();
@@ -100,7 +100,7 @@ export async function runPushSync(
 
   let comparison: PushComparison;
   try {
-    comparison = await gitlab.compareChanges(previousSha, nextSha);
+    comparison = await forge.compareCommits(previousSha, nextSha);
   } catch (error) {
     return unresolvedResult(`comparison failed: ${errorMessage(error)}`);
   }
@@ -117,6 +117,6 @@ export async function runPushSync(
   const changedMirrorPaths = comparison.paths.filter(isMirrorPath);
   if (changedMirrorPaths.length === 0) return emptyResult();
 
-  const { items } = await collectWithRetry(gitlab, nextSha, changedMirrorPaths);
-  return applyPushSync(items, gitlab);
+  const { items } = await collectWithRetry(forge, nextSha, changedMirrorPaths);
+  return applyPushSync(items, forge);
 }

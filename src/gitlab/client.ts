@@ -8,7 +8,12 @@ import {
   type GitLabCall,
 } from "./http.ts";
 import type { LabelEvent } from "./mr-history.ts";
-import { readMrLabelEvents } from "./mr-context.ts";
+import {
+  readMrContext,
+  readMrLabelEvents,
+  type MrContext,
+  type MrContextPatience,
+} from "./mr-context.ts";
 import { toLabelEvent } from "./mr-context-rows.ts";
 
 /**
@@ -281,6 +286,25 @@ export class GitLabClient {
       mrIid,
     });
     return rows.map(toLabelEvent);
+  }
+
+  /**
+   * One merge request's wake context (label events, snapshot, notes,
+   * commits), read with `patience` when given, else once.
+   */
+  readMrContext(
+    mrIid: number,
+    patience?: MrContextPatience,
+  ): Promise<MrContext> {
+    return readMrContext({
+      apiUrl: this.config.apiUrl,
+      token: this.config.token,
+      ...(this.config.authScheme ? { authScheme: this.config.authScheme } : {}),
+      projectId: this.config.projectId,
+      mrIid,
+      fetchFn: this.fetchFn,
+      ...(patience ? { patience } : {}),
+    });
   }
 
   async getMergeRequest(mrIid: number): Promise<GitLabMr> {

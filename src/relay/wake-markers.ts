@@ -17,8 +17,9 @@ import { identityForRole } from "../agents/identities.ts";
 import { errorMessage } from "../errors.ts";
 import {
   createGitLabClient,
-  type GitLabAward,
 } from "../gitlab/client.ts";
+import { gitLabForge } from "../forge/gitlab.ts";
+import type { Forge } from "../forge/types.ts";
 import { gitlabApiUrl } from "../gitlab/env.ts";
 import { TIMED_OUT, raceTimeout } from "../util/timeout.ts";
 import type { AgentWork } from "./types.ts";
@@ -235,15 +236,8 @@ export function failureMarkerPlan(input: {
   });
 }
 
-/** The two award calls the caster needs; the real client satisfies it. */
-export type WakeMarkerClient = {
-  listAwardEmoji: (
-    input: { mrIid: number; noteId?: number },
-  ) => Promise<GitLabAward[]>;
-  awardEmoji: (
-    input: { mrIid: number; name: string; noteId?: number },
-  ) => Promise<{ duplicate: boolean }>;
-};
+/** The two reaction calls the caster needs; a `Forge` is one. */
+export type WakeMarkerClient = Pick<Forge, "listReactions" | "addReaction">;
 
 export type WakeMarkerOutcome =
   | "cast"
@@ -337,16 +331,18 @@ export async function castWakeMarker(
   const noteId = target.kind === "comment" ? target.noteId : undefined;
   const timeoutMs = opts.timeoutMs ?? WAKE_MARKER_TIMEOUT_MS;
   const identity = markerUsername(plan.role).toLowerCase();
-  const client: WakeMarkerClient = opts.client ?? createGitLabClient({
-    apiUrl: plan.apiUrl,
-    projectId: plan.projectId,
-    token: plan.token,
-  });
+  const client: WakeMarkerClient = opts.client ?? gitLabForge(
+    createGitLabClient({
+      apiUrl: plan.apiUrl,
+      projectId: plan.projectId,
+      token: plan.token,
+    }),
+  );
 
   try {
     const outcome = await raceTimeout(async () => {
-      const awards = await client.listAwardEmoji({
-        mrIid: plan.mrIid,
+      const awards = await client.listReactions({
+        change: plan.mrIid,
         ...(noteId != null ? { noteId } : {}),
       });
       // Only this role's own awards answer this role's wake. An award whose
@@ -362,8 +358,8 @@ export async function castWakeMarker(
       if (plan.moment === "start" && has(WAKE_MARKERS.finish)) {
         return { outcome: "already-present" as const, reason: "finished" };
       }
-      const written = await client.awardEmoji({
-        mrIid: plan.mrIid,
+      const written = await client.addReaction({
+        change: plan.mrIid,
         name,
         ...(noteId != null ? { noteId } : {}),
       });
