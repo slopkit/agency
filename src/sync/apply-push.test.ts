@@ -23,11 +23,19 @@ describe("applyPushSync", () => {
           body: "skip me\n",
         },
       ],
-      { updateMergeRequest, updateIssue },
+      {
+        updateMergeRequest,
+        updateIssue,
+        getMergeRequest: vi.fn(async () => ({
+          title: "Old",
+          description: "old\n",
+          state: "opened",
+        })),
+      },
     );
     expect(updateMergeRequest).toHaveBeenCalledWith(1, {
       title: "Demo Spec",
-      description: "Spec body\n",
+      description: "Spec body",
     });
     expect(updateIssue).toHaveBeenCalledWith(9, {
       title: "Epic",
@@ -40,6 +48,8 @@ describe("applyPushSync", () => {
       ],
       skipped: [".slopkit/plans/orphan.md"],
       unchanged: [],
+      duplicates: [],
+      closed: [],
       failed: [],
     });
   });
@@ -49,6 +59,7 @@ describe("applyPushSync", () => {
     const getMergeRequest = vi.fn(async () => ({
       title: "Plan",
       description: "Plan body\n",
+      state: "opened",
     }));
     const result = await applyPushSync(
       [{
@@ -65,7 +76,7 @@ describe("applyPushSync", () => {
   });
 
   it("writes once when the remote body differs, then leaves it alone", async () => {
-    const remote = { title: "Plan", description: "old body\n" };
+    const remote = { title: "Plan", description: "old body\n", state: "opened" };
     const updateMergeRequest = vi.fn(async (
       _iid: number,
       body: Record<string, unknown>,
@@ -92,7 +103,7 @@ describe("applyPushSync", () => {
     expect(updateMergeRequest).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps going when one file's MR cannot be read", async () => {
+  it("does not write blind when one file's MR cannot be read", async () => {
     const updateMergeRequest = vi.fn(async () => ({}));
     const result = await applyPushSync(
       [
@@ -112,16 +123,21 @@ describe("applyPushSync", () => {
         updateIssue: vi.fn(),
         getMergeRequest: vi.fn(async (iid: number) => {
           if (iid === 1) throw new Error("401 Unauthorized");
-          return { title: "Fine", description: "old\n" };
+          return { title: "Fine", description: "old\n", state: "opened" };
         }),
       },
     );
-    expect(result.failed).toEqual([]);
-    // The unreadable one is written anyway; the other is updated because the
-    // text differs. Neither aborts the batch.
-    expect(updateMergeRequest).toHaveBeenCalledWith(1, expect.anything());
+    // The unreadable target is reported instead of written blind; the other
+    // still updates and neither aborts the batch.
+    expect(updateMergeRequest).not.toHaveBeenCalledWith(1, expect.anything());
     expect(updateMergeRequest).toHaveBeenCalledWith(2, expect.anything());
-    expect(result.updated.map((u) => u.iid)).toEqual([1, 2]);
+    expect(result.updated.map((u) => u.iid)).toEqual([2]);
+    expect(result.failed).toEqual([
+      {
+        path: ".slopkit/plans/tasks/broken/plan.md",
+        message: "401 Unauthorized",
+      },
+    ]);
   });
 
   it("records a write GitLab refused instead of throwing", async () => {
@@ -136,6 +152,11 @@ describe("applyPushSync", () => {
           throw new Error("update MR: 403 Forbidden");
         }),
         updateIssue: vi.fn(),
+        getMergeRequest: vi.fn(async () => ({
+          title: "Old",
+          description: "old\n",
+          state: "opened",
+        })),
       },
     );
     expect(result.updated).toEqual([]);
@@ -147,7 +168,7 @@ describe("applyPushSync", () => {
     ]);
   });
 
-  it("treats a missing remote as a write, not a skip", async () => {
+  it("reports an unreadable remote instead of writing it blind", async () => {
     const updateMergeRequest = vi.fn(async () => ({}));
     const result = await applyPushSync(
       [{
@@ -163,13 +184,12 @@ describe("applyPushSync", () => {
         }),
       },
     );
-    // A failed read must not swallow the write: we cannot prove it is unchanged,
-    // and with no read there is no draft state to preserve.
-    expect(updateMergeRequest).toHaveBeenCalledWith(4, {
-      title: "Plan",
-      description: "body\n",
-    });
-    expect(result.failed).toEqual([]);
+    // With the state unknown a write could touch a merged merge request; the
+    // target is failed so the next push retries it.
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+    expect(result.failed).toEqual([
+      { path: ".slopkit/plans/tasks/t/plan.md", message: "404" },
+    ]);
   });
 });
 
@@ -191,7 +211,7 @@ describe("applyPushSync and a merge request's draft state", () => {
     const gitlab: ApplyPushGitlab = {
       updateMergeRequest,
       updateIssue: vi.fn(),
-      getMergeRequest: vi.fn(async () => remote),
+      getMergeRequest: vi.fn(async () => ({ state: "opened", ...remote })),
     };
     return { gitlab, updateMergeRequest };
   }
@@ -417,6 +437,7 @@ describe("applyPushSync and the blocks a file never wrote", () => {
       getMergeRequest: vi.fn(async () => ({
         title: "Plan",
         description: `New body.\n\n${SESSIONS}`,
+        state: "opened",
       })),
     });
     expect(updateMergeRequest).not.toHaveBeenCalled();
@@ -434,6 +455,7 @@ describe("applyPushSync and the blocks a file never wrote", () => {
       getMergeRequest: vi.fn(async () => ({
         title: "Plan",
         description: `Old body.\n\n${SESSIONS}`,
+        state: "opened",
       })),
     });
     const written = String(
@@ -464,6 +486,7 @@ describe("applyPushSync and the blocks a file never wrote", () => {
       getMergeRequest: vi.fn(async () => ({
         title: "Plan",
         description: remote,
+        state: "opened",
       })),
     });
     expect(result.updated).toHaveLength(1);
@@ -473,5 +496,197 @@ describe("applyPushSync and the blocks a file never wrote", () => {
     expect(written).toContain(PLAN_BLOCK);
     expect(written).toContain(EXECUTION_BLOCK);
     expect(written).toContain(SESSIONS);
+  });
+});
+
+describe("applyPushSync ownership, state and changed paths", () => {
+  const SPEC = ".slopkit/specs/demo/SPEC.md";
+  const PLAN = ".slopkit/plans/tasks/demo/plan.md";
+
+  it("skips a target claimed by two files and names every claiming path", async () => {
+    const updateMergeRequest = vi.fn(async () => ({}));
+    const getMergeRequest = vi.fn(async () => ({
+      title: "Old",
+      description: "old",
+      state: "opened",
+    }));
+    const result = await applyPushSync(
+      [
+        {
+          path: SPEC,
+          frontmatter: { title: "Spec", mr_iid: 4 },
+          body: "spec body\n",
+          changed: true,
+        },
+        {
+          path: PLAN,
+          frontmatter: { title: "Plan", mr_iid: 4 },
+          body: "plan body\n",
+          changed: false,
+        },
+      ],
+      { updateMergeRequest, updateIssue: vi.fn(), getMergeRequest },
+    );
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+    expect(getMergeRequest).not.toHaveBeenCalled();
+    expect(result.duplicates).toEqual([
+      { kind: "mr", iid: 4, paths: [PLAN, SPEC] },
+    ]);
+    expect(result.updated).toEqual([]);
+    expect(result.skipped).toEqual([]);
+  });
+
+  it("still updates an open merge request with one owning changed file", async () => {
+    const updateMergeRequest = vi.fn(async () => ({}));
+    const result = await applyPushSync(
+      [{
+        path: PLAN,
+        frontmatter: { title: "Plan", mr_iid: 4 },
+        body: "new body\n",
+        changed: true,
+      }],
+      {
+        updateMergeRequest,
+        updateIssue: vi.fn(),
+        getMergeRequest: vi.fn(async () => ({
+          title: "Plan",
+          description: "old body\n",
+          state: "opened",
+        })),
+      },
+    );
+    expect(updateMergeRequest).toHaveBeenCalledOnce();
+    expect(result.updated).toEqual([{ path: PLAN, kind: "mr", iid: 4 }]);
+  });
+
+  it.each(["merged", "closed"])(
+    "never updates a %s merge request and counts it closed",
+    async (state) => {
+      const updateMergeRequest = vi.fn(async () => ({}));
+      const result = await applyPushSync(
+        [{
+          path: PLAN,
+          frontmatter: { title: "Plan", mr_iid: 4 },
+          body: "new body\n",
+          changed: true,
+        }],
+        {
+          updateMergeRequest,
+          updateIssue: vi.fn(),
+          getMergeRequest: vi.fn(async () => ({
+            title: "Plan",
+            description: "old body\n",
+            state,
+          })),
+        },
+      );
+      expect(updateMergeRequest).not.toHaveBeenCalled();
+      expect(result.closed).toEqual([{ path: PLAN, kind: "mr", iid: 4 }]);
+      expect(result.updated).toEqual([]);
+      expect(result.failed).toEqual([]);
+    },
+  );
+
+  it("does not write when the state read returns no state", async () => {
+    const updateMergeRequest = vi.fn(async () => ({}));
+    const result = await applyPushSync(
+      [{
+        path: PLAN,
+        frontmatter: { title: "Plan", mr_iid: 4 },
+        body: "new body\n",
+        changed: true,
+      }],
+      {
+        updateMergeRequest,
+        updateIssue: vi.fn(),
+        getMergeRequest: vi.fn(async () => ({
+          title: "Plan",
+          description: "old body\n",
+        })),
+      },
+    );
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+    expect(result.failed).toEqual([{
+      path: PLAN,
+      message: "merge request state could not be read",
+    }]);
+  });
+
+  it("reports a merge request whose state reader is absent as failed", async () => {
+    const updateMergeRequest = vi.fn(async () => ({}));
+    const result = await applyPushSync(
+      [{
+        path: PLAN,
+        frontmatter: { title: "Plan", mr_iid: 4 },
+        body: "new body\n",
+        changed: true,
+      }],
+      { updateMergeRequest, updateIssue: vi.fn() },
+    );
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+    expect(result.failed).toEqual([{
+      path: PLAN,
+      message: "merge request state could not be read (no reader)",
+    }]);
+  });
+
+  it("does not write or report a file the push did not change", async () => {
+    const updateMergeRequest = vi.fn(async () => ({}));
+    const result = await applyPushSync(
+      [{
+        path: PLAN,
+        frontmatter: { title: "Plan", mr_iid: 4 },
+        body: "new body\n",
+        changed: false,
+      }],
+      {
+        updateMergeRequest,
+        updateIssue: vi.fn(),
+        getMergeRequest: vi.fn(async () => ({
+          title: "Plan",
+          description: "old body\n",
+          state: "opened",
+        })),
+      },
+    );
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      updated: [],
+      skipped: [],
+      unchanged: [],
+      duplicates: [],
+      closed: [],
+      failed: [],
+    });
+  });
+
+  it("applies the duplicate rule to issue targets too", async () => {
+    const updateIssue = vi.fn(async () => ({}));
+    const result = await applyPushSync(
+      [
+        {
+          path: ".slopkit/plans/epics/E-001/EPIC.md",
+          frontmatter: { title: "Epic", gitlab_iid: 9 },
+          body: "one\n",
+          changed: true,
+        },
+        {
+          path: ".slopkit/plans/epics/E-001/PLAN.md",
+          frontmatter: { title: "Epic", gitlab_iid: 9 },
+          body: "two\n",
+          changed: false,
+        },
+      ],
+      { updateMergeRequest: vi.fn(), updateIssue },
+    );
+    expect(updateIssue).not.toHaveBeenCalled();
+    expect(result.duplicates).toEqual([{
+      kind: "issue",
+      iid: 9,
+      paths: [
+        ".slopkit/plans/epics/E-001/EPIC.md",
+        ".slopkit/plans/epics/E-001/PLAN.md",
+      ],
+    }]);
   });
 });

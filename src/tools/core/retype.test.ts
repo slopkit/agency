@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ToolStep } from "@flue/runtime";
 import { KIT, STATUS } from "../../gitlab/labels.ts";
 import type { ToolContext } from "../types.ts";
@@ -18,6 +21,11 @@ function ctx(
   const updateMergeRequest = vi.fn(
     async (_iid: number, _body: Record<string, unknown>) => ({}),
   );
+  const commitFiles = vi.fn(async (_input: {
+    branch: string;
+    commitMessage: string;
+    actions: Array<{ action: string; filePath: string; content: string }>;
+  }) => undefined);
   const gitlab = {
     getMergeRequest: vi.fn(async () => ({
       id: 1,
@@ -25,14 +33,16 @@ function ctx(
       state: "opened",
       title,
       labels,
-      source_branch: "spec/x",
+      source_branch: "spec/demo",
       target_branch: "main",
       has_conflicts: false,
     })),
     updateMergeRequest,
+    commitFiles,
   };
   return {
     updateMergeRequest,
+    commitFiles,
     context: {
       role,
       projectId: "1",
@@ -90,5 +100,71 @@ describe("retypeMr", () => {
     const result = await retypeMr(context, { kind: "task" }, stepStub);
     expect(result.retyped).toBe(false);
     expect(updateMergeRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe("retypeMr moves the merge request link off the spec brief", () => {
+  let dir: string;
+
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+    delete process.env.CI_PROJECT_DIR;
+  });
+
+  it("drops mr_iid from the brief and puts it on an existing task plan", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-retype-"));
+    process.env.CI_PROJECT_DIR = dir;
+    const specRel = ".slopkit/specs/demo/SPEC.md";
+    const planRel = ".slopkit/plans/tasks/demo/plan.md";
+    await mkdir(join(dir, ".slopkit/specs/demo"), { recursive: true });
+    await mkdir(join(dir, ".slopkit/plans/tasks/demo"), { recursive: true });
+    await writeFile(
+      join(dir, specRel),
+      "---\nmr_iid: 3\n---\n# Demo\n",
+      "utf8",
+    );
+    await writeFile(
+      join(dir, planRel),
+      "---\ntitle: Demo\nkind: task\n---\nBody.\n",
+      "utf8",
+    );
+    const { context, commitFiles } = ctx([KIT.spec, STATUS.draft]);
+    const result = await retypeMr(context, { kind: "task" }, stepStub);
+    expect(result.retyped).toBe(true);
+    expect(commitFiles).toHaveBeenCalledOnce();
+    const commit = commitFiles.mock.calls[0]![0];
+    expect(commit.branch).toBe("spec/demo");
+    expect(commit.commitMessage).toContain("!3");
+    const actions = new Map(
+      commit.actions.map((action) => [action.filePath, action.content]),
+    );
+    expect(actions.get(specRel)).toBe("# Demo\n");
+    expect(actions.get(planRel)).toContain("mr_iid: 3");
+
+    const specLocal = await readFile(join(dir, specRel), "utf8");
+    const planLocal = await readFile(join(dir, planRel), "utf8");
+    expect(specLocal).not.toContain("mr_iid");
+    expect(planLocal).toContain("mr_iid: 3");
+  });
+
+  it("still drops the brief link when no task plan exists yet", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-retype-brief-"));
+    process.env.CI_PROJECT_DIR = dir;
+    const specRel = ".slopkit/specs/demo/SPEC.md";
+    await mkdir(join(dir, ".slopkit/specs/demo"), { recursive: true });
+    await writeFile(
+      join(dir, specRel),
+      "---\ntitle: Demo\nkind: spec\nmr_iid: 3\n---\n# Demo\n",
+      "utf8",
+    );
+    const { context, commitFiles } = ctx([KIT.spec, STATUS.draft]);
+    await retypeMr(context, { kind: "task" }, stepStub);
+    expect(commitFiles).toHaveBeenCalledOnce();
+    const commit = commitFiles.mock.calls[0]![0];
+    expect(commit.actions).toEqual([{
+      action: "update",
+      filePath: specRel,
+      content: "---\ntitle: Demo\nkind: spec\n---\n# Demo\n",
+    }]);
   });
 });

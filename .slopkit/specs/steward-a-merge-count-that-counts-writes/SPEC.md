@@ -1,6 +1,3 @@
----
-mr_iid: 288
----
 # A merge count that counts description writes
 
 Steward review, 2026-12-09 (pipeline `19931`, scheduled 02:03, sha `c67133ef`). The night's jobs were

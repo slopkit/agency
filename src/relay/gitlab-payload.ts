@@ -33,6 +33,23 @@ export function pushCheckoutSha(event: unknown): string | null {
   return sha;
 }
 
+/**
+ * The ref's previous SHA on a branch push, or null when there is none (a new
+ * branch sends all zeros) or the event is not a branch push. Push sync uses it
+ * with the checkout SHA to resolve the changed paths; a push with no previous
+ * SHA writes nothing rather than projecting the whole tree.
+ */
+export function pushPreviousSha(event: unknown): string | null {
+  if (!event || typeof event !== "object") return null;
+  const body = event as Record<string, unknown>;
+  if (body.object_kind !== "push") return null;
+  const ref = String(body.ref ?? "");
+  if (!ref.startsWith("refs/heads/")) return null;
+  const sha = String(body.before ?? "").trim();
+  if (!sha || sha === DELETED_SHA) return null;
+  return sha;
+}
+
 export function labelTitles(labels: unknown): string[] {
   if (!Array.isArray(labels)) return [];
   return labels

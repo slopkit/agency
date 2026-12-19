@@ -4,6 +4,7 @@ import {
   bodyWithoutOwnedBlocks,
   carryOwnedBlocks,
 } from "../tools/core/description.ts";
+import { duplicateClaims, targetKey } from "./ownership.ts";
 import type { SyncPushItem } from "./push.ts";
 
 export type ApplyPushGitlab = {
@@ -16,9 +17,9 @@ export type ApplyPushGitlab = {
     body: Record<string, unknown>,
   ) => Promise<unknown>;
   /**
-   * Current state of the target. Optional: without it every file is written,
-   * which is what the CLI smoke path does. With it, an unchanged file is
-   * skipped — the difference between one `PUT` per plan per push and none.
+   * Current state of the target. The push sync never writes blind: a target
+   * that is merged or closed is skipped, and a read that fails or is missing
+   * is counted as failed instead of guessing its state.
    *
    * `draft` is the target's own draft flag; an absent value counts as not
    * draft. A merge request write preserves it through the title prefix.
@@ -29,6 +30,7 @@ export type ApplyPushGitlab = {
     description?: string | null;
     title?: string;
     draft?: boolean;
+    state?: string;
   }>;
   getIssue?: (
     iid: number,
@@ -41,6 +43,13 @@ export type ApplyPushUpdate = {
   iid: number;
 };
 
+export type ApplyPushDuplicate = {
+  kind: "mr" | "issue";
+  iid: number;
+  /** Every mirror file in the pushed tree claiming this target. */
+  paths: string[];
+};
+
 export type ApplyPushFailure = { path: string; message: string };
 
 export type ApplyPushResult = {
@@ -49,17 +58,25 @@ export type ApplyPushResult = {
   skipped: string[];
   /** Files whose remote text already matched, so nothing was written. */
   unchanged: string[];
+  /** Targets claimed by two or more mirror files in the tree. */
+  duplicates: ApplyPushDuplicate[];
+  /** Merge requests whose state is not open, so they were never written. */
+  closed: ApplyPushUpdate[];
   /**
-   * Files GitLab refused. One unreadable MR must not stop the other thirty-five
-   * from syncing, so a failure is recorded and the loop continues.
+   * Files GitLab refused or could not be read. One unreadable MR must not stop
+   * the other thirty-five from syncing, so a failure is recorded and the loop
+   * continues.
    */
   failed: ApplyPushFailure[];
+  /** Why the changed-path range resolved to nothing, when it could not be read. */
+  unresolvedRange?: string;
 };
 
 type RemoteMergeRequest = {
   description?: string | null;
   title?: string;
   draft?: boolean;
+  state?: string;
 };
 
 type RemoteIssue = { description?: string | null; title?: string };
@@ -141,95 +158,140 @@ function mergeRequestWrite(
   return body;
 }
 
+async function syncMergeRequest(
+  item: SyncPushItem,
+  mrIid: number,
+  payload: Record<string, unknown>,
+  gitlab: ApplyPushGitlab,
+  result: ApplyPushResult,
+  duplicateKeys: ReadonlySet<string>,
+): Promise<void> {
+  if (duplicateKeys.has(targetKey({ kind: "mr", iid: mrIid }))) return;
+  if (!gitlab.getMergeRequest) {
+    result.failed.push({
+      path: item.path,
+      message: "merge request state could not be read (no reader)",
+    });
+    return;
+  }
+
+  let current: RemoteMergeRequest;
+  try {
+    current = await gitlab.getMergeRequest(mrIid);
+  } catch (error) {
+    result.failed.push({ path: item.path, message: errorMessage(error) });
+    return;
+  }
+  if (typeof current.state !== "string" || !current.state) {
+    result.failed.push({
+      path: item.path,
+      message: "merge request state could not be read",
+    });
+    return;
+  }
+  if (current.state !== "opened") {
+    result.closed.push({ path: item.path, kind: "mr", iid: mrIid });
+    return;
+  }
+
+  const body = mergeRequestWrite(current, payload);
+  if (!body) {
+    result.unchanged.push(item.path);
+    return;
+  }
+  await gitlab.updateMergeRequest(mrIid, body);
+  result.updated.push({ path: item.path, kind: "mr", iid: mrIid });
+}
+
+async function syncIssue(
+  item: SyncPushItem,
+  issueIid: number,
+  payload: Record<string, unknown>,
+  gitlab: ApplyPushGitlab,
+  result: ApplyPushResult,
+  duplicateKeys: ReadonlySet<string>,
+): Promise<void> {
+  if (duplicateKeys.has(targetKey({ kind: "issue", iid: issueIid }))) return;
+  let current: RemoteIssue | null = null;
+  if (gitlab.getIssue) {
+    try {
+      current = await gitlab.getIssue(issueIid);
+    } catch (error) {
+      console.warn(
+        `push sync: could not read issue #${issueIid} for ${item.path}: ${
+          errorMessage(error)
+        }`,
+      );
+    }
+  }
+  if (current && sameIssueText(current, payload)) {
+    result.unchanged.push(item.path);
+    return;
+  }
+  await gitlab.updateIssue(issueIid, payload);
+  result.updated.push({ path: item.path, kind: "issue", iid: issueIid });
+}
+
 async function syncOne(
   item: SyncPushItem,
   gitlab: ApplyPushGitlab,
   result: ApplyPushResult,
+  duplicateKeys: ReadonlySet<string>,
 ): Promise<void> {
+  // An item the push did not change stays in ownership grouping, but nothing
+  // about it is written or reported.
+  if (item.changed === false) return;
+
   const mrIid = item.frontmatter.mr_iid;
   const issueIid = item.frontmatter.gitlab_iid;
   const payload = descriptionBody(item);
-  let touched = false;
+  const hasTarget =
+    (typeof mrIid === "number" && mrIid > 0) ||
+    (typeof issueIid === "number" && issueIid > 0);
 
   if (typeof mrIid === "number" && mrIid > 0) {
-    // A failed read must not swallow the write: we cannot prove the remote
-    // matches, and the previous behaviour was to write unconditionally.
-    let current: RemoteMergeRequest | null = null;
-    if (gitlab.getMergeRequest) {
-      try {
-        current = await gitlab.getMergeRequest(mrIid);
-      } catch (error) {
-        console.warn(
-          `push sync: could not read MR !${mrIid} for ${item.path}: ${
-            errorMessage(error)
-          }`,
-        );
-      }
-    }
-    if (!current) {
-      // No read means no draft state to preserve and no owned blocks to
-      // carry: the blind write goes out as it always has, title included.
-      await gitlab.updateMergeRequest(mrIid, payload);
-      result.updated.push({ path: item.path, kind: "mr", iid: mrIid });
-    } else {
-      const body = mergeRequestWrite(current, payload);
-      if (!body) {
-        result.unchanged.push(item.path);
-      } else {
-        await gitlab.updateMergeRequest(mrIid, body);
-        result.updated.push({ path: item.path, kind: "mr", iid: mrIid });
-      }
-    }
-    touched = true;
+    await syncMergeRequest(item, mrIid, payload, gitlab, result, duplicateKeys);
   }
-
   if (typeof issueIid === "number" && issueIid > 0) {
-    let current: RemoteIssue | null = null;
-    if (gitlab.getIssue) {
-      try {
-        current = await gitlab.getIssue(issueIid);
-      } catch (error) {
-        console.warn(
-          `push sync: could not read issue #${issueIid} for ${item.path}: ${
-            errorMessage(error)
-          }`,
-        );
-      }
-    }
-    if (current && sameIssueText(current, payload)) {
-      result.unchanged.push(item.path);
-    } else {
-      await gitlab.updateIssue(issueIid, payload);
-      result.updated.push({ path: item.path, kind: "issue", iid: issueIid });
-    }
-    touched = true;
+    await syncIssue(item, issueIid, payload, gitlab, result, duplicateKeys);
   }
 
-  if (!touched) result.skipped.push(item.path);
+  if (!hasTarget) result.skipped.push(item.path);
 }
 
 /**
  * Upsert existing GitLab issues/MRs from collected .slopkit markdown.
  * Does not create new issues or MRs.
  *
- * Writing `mr_iid` into a plan makes that file eligible here for the first
- * time, so every plan MR would otherwise take a description rewrite on every
- * push — 35 of them, for no change, and each one lands in the MR's audit trail.
- * Reading the remote first turns that into one GET and no write.
+ * Ownership is read from the whole pushed tree before any write: a target
+ * claimed by two mirror files is reported and never written, even when this
+ * push changed only one of them. Only items marked `changed` (or carrying no
+ * changed flag at all) are considered for writes, and a merge request is only
+ * written when its read says it is still open.
  */
 export async function applyPushSync(
   items: SyncPushItem[],
   gitlab: ApplyPushGitlab,
 ): Promise<ApplyPushResult> {
+  const duplicates = duplicateClaims(items);
+  const duplicateKeys = new Set(
+    duplicates.map((claim) => targetKey(claim.target)),
+  );
   const result: ApplyPushResult = {
     updated: [],
     skipped: [],
     unchanged: [],
+    duplicates: duplicates.map((claim) => ({
+      kind: claim.target.kind,
+      iid: claim.target.iid,
+      paths: claim.paths,
+    })),
+    closed: [],
     failed: [],
   };
   for (const item of items) {
     try {
-      await syncOne(item, gitlab, result);
+      await syncOne(item, gitlab, result, duplicateKeys);
     } catch (error) {
       result.failed.push({
         path: item.path,

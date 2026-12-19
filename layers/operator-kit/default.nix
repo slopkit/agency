@@ -288,6 +288,7 @@ in
   files.".opencode/kit/tools/core/acl.ts".source = ../../src/tools/core/acl.ts;
   files.".opencode/kit/tools/core/description.ts".source = ../../src/tools/core/description.ts;
   files.".opencode/kit/tools/core/gitlab-actions.ts".source = ../../src/tools/core/gitlab-actions.ts;
+  files.".opencode/kit/tools/core/project-root.ts".source = ../../src/tools/core/project-root.ts;
   files.".opencode/kit/tools/core/session-transcripts.ts".source = ../../src/tools/core/session-transcripts.ts;
   files.".opencode/kit/tools/core/transcript-window.ts".source = ../../src/tools/core/transcript-window.ts;
   files.".opencode/kit/tools/core/session-stop.ts".source = ../../src/tools/core/session-stop.ts;

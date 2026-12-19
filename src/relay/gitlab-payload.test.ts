@@ -4,6 +4,7 @@ import {
   mapWebhookToTriggerVars,
   projectFromWebhook,
   pushCheckoutSha,
+  pushPreviousSha,
 } from "./gitlab-payload.ts";
 
 describe("mapWebhookToTriggerVars", () => {
@@ -164,5 +165,37 @@ describe("pushCheckoutSha", () => {
       checkout_sha: null,
     })).toBeNull();
     expect(pushCheckoutSha({ object_kind: "note" })).toBeNull();
+  });
+});
+
+describe("pushPreviousSha", () => {
+  it("reads the previous SHA from a branch push", () => {
+    expect(pushPreviousSha({
+      object_kind: "push",
+      ref: "refs/heads/main",
+      before: "0123456789abcdef",
+      after: "fedcba9876543210",
+    })).toBe("0123456789abcdef");
+  });
+
+  it("returns null for a new branch, deleted ref, tag, and non-push", () => {
+    expect(pushPreviousSha({
+      object_kind: "push",
+      ref: "refs/heads/new",
+      before: "0000000000000000000000000000000000000000",
+      after: "fedcba9876543210",
+    })).toBeNull();
+    expect(pushPreviousSha({
+      object_kind: "push",
+      ref: "refs/heads/gone",
+      before: "",
+      after: "0000000000000000000000000000000000000000",
+    })).toBeNull();
+    expect(pushPreviousSha({
+      object_kind: "push",
+      ref: "refs/tags/v1",
+      before: "0123456789abcdef",
+    })).toBeNull();
+    expect(pushPreviousSha({ object_kind: "note" })).toBeNull();
   });
 });

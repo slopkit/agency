@@ -24,6 +24,7 @@ import {
   mapWebhookToTriggerVars,
   projectFromWebhook,
   pushCheckoutSha,
+  pushPreviousSha,
   type TriggerVars,
 } from "../src/relay/gitlab-payload.ts";
 import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
@@ -151,6 +152,7 @@ export type RelayDeps = {
   syncPushFromRef?: (opts: {
     projectId: string;
     sha: string;
+    previousSha: string | null;
     recordEvent?: RelayObservability["recordEvent"];
   }) => Promise<void>;
   /** The durable event log; `null` runs the relay on its in-memory ring. */
@@ -981,6 +983,7 @@ export function createRelayHandler(
           await syncPushFromRef({
             projectId,
             sha: pushSha,
+            previousSha: pushPreviousSha(event),
             recordEvent: (event) => getRelayObservability().recordEvent(event),
           });
         } catch (error) {

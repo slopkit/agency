@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import {
+  GitLabRequestError,
   gitlabFetch,
   gitlabPages,
   gitlabRequest,
@@ -16,6 +17,9 @@ import { toLabelEvent } from "./mr-context-rows.ts";
  * this is the fallback rather than a second copy to keep in step.
  */
 const DEFAULT_PAGE_SIZE = 100;
+
+/** The diff list length at which a compare response may have been capped. */
+const COMPARE_DIFF_CAP = 1000;
 
 export type GitLabClientConfig = {
   apiUrl: string;
@@ -286,6 +290,62 @@ export class GitLabClient {
       { error: `get MR !${mrIid}` },
     );
     return { ...mr!, labels: mr!.labels ?? [] };
+  }
+
+  /**
+   * Paths changed between two commits, from GitLab's compare read.
+   *
+   * Push sync cannot use the webhook's `commits` list: GitLab truncates it at
+   * 20 commits, and a mirror file changed earlier in a large push would look
+   * untouched. The compare read can itself hit a timeout or cap its diff list,
+   * so a result that reports either is marked truncated and the caller writes
+   * nothing rather than projecting from an incomplete path list.
+   */
+  async compareChanges(from: string, to: string): Promise<{
+    paths: string[];
+    truncated: boolean;
+    truncationReason?: string;
+  }> {
+    const label = `compare ${from.slice(0, 8)}..${to.slice(0, 8)}`;
+    const data = await this.request<{
+      diffs?: Array<{ old_path?: string; new_path?: string }>;
+      compare_timeout?: boolean;
+      overflow?: boolean;
+      truncated?: boolean;
+      has_more?: boolean;
+    }>(
+      "GET",
+      `/repository/compare?from=${encodeURIComponent(from)}&to=${
+        encodeURIComponent(to)
+      }`,
+      { error: label },
+    );
+    if (!data || !Array.isArray(data.diffs)) {
+      throw new GitLabRequestError(`${label}: response has no diffs`, 0);
+    }
+    const reasons: string[] = [];
+    if (data.compare_timeout === true) reasons.push("compare_timeout");
+    if (data.overflow === true) reasons.push("overflow");
+    if (data.truncated === true) reasons.push("truncated");
+    if (data.has_more === true) reasons.push("has_more");
+    // GitLab caps a compare diff list; a response that filled the cap may omit
+    // changed files, so treat it as truncated rather than complete.
+    if (data.diffs.length >= COMPARE_DIFF_CAP) reasons.push("file_limit");
+    const paths = new Set<string>();
+    for (const diff of data.diffs) {
+      if (typeof diff.old_path === "string" && diff.old_path) {
+        paths.add(diff.old_path);
+      }
+      if (typeof diff.new_path === "string" && diff.new_path) {
+        paths.add(diff.new_path);
+      }
+    }
+    const truncated = reasons.length > 0;
+    return {
+      paths: [...paths],
+      truncated,
+      ...(truncated ? { truncationReason: reasons.join(",") } : {}),
+    };
   }
 
   async updateMergeRequest(
