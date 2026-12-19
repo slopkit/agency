@@ -8,6 +8,7 @@
 import { pkcePair, randomState } from "./crypto.ts";
 import { gitlabApiUrlForBase } from "../../src/gitlab/env.ts";
 import { gitlabFetch } from "../../src/gitlab/http.ts";
+import { GitHubRequestError, githubFetch, type GitHubResponse } from "../../src/github/http.ts";
 
 export type OAuthConfig = {
   /** Which forge signs people in; GitLab when absent. */
@@ -226,20 +227,17 @@ export async function fetchCurrentUser(
   fetchImpl: typeof fetch = fetch,
 ): Promise<GitLabUser> {
   if (config.forge === "github") {
-    const res = await fetchImpl(`${config.apiUrl ?? "https://api.github.com"}/user`, {
-      headers: {
-        accept: "application/vnd.github+json",
-        authorization: `Bearer ${accessToken}`,
-        "user-agent": "slopkit-agency",
-      },
-    });
-    if (!res.ok) {
-      throw new GitLabOAuthError(`github user lookup failed: ${res.status}`, {
-        status: res.status,
+    let res: GitHubResponse<{ id?: number; login?: string; name?: string | null }>;
+    try {
+      res = await githubFetch({ apiUrl: config.apiUrl, token: accessToken, fetchFn: fetchImpl }, { path: "/user" });
+    } catch (err) {
+      if (!(err instanceof GitHubRequestError)) throw err;
+      throw new GitLabOAuthError(`github user lookup failed: ${err.status}`, {
+        status: err.status,
       });
     }
-    const body = await res.json() as { id?: number; login?: string; name?: string | null };
-    if (typeof body.id !== "number" || !body.login) {
+    const body = res.data;
+    if (typeof body?.id !== "number" || !body.login) {
       throw new GitLabOAuthError("github user lookup returned an unexpected body", {
         status: res.status,
       });
