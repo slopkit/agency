@@ -114,7 +114,7 @@ export async function retypeMr(
   assertAllowed(ctx, "mr.retype");
   const mrIid = ctx.mrIid;
   if (!mrIid) throw new Error("No merge request iid in context");
-  const mr = await ctx.gitlab.getMergeRequest(mrIid);
+  const mr = await ctx.forge.getChange(mrIid);
   const status = parseMrStatus(mr.labels);
   if (!status) {
     throw new Error("MR has no recognizable status::* label");
@@ -153,10 +153,10 @@ export async function retypeMr(
     // Labels first, then draft/title: the combined PUT leaves `Draft:` titles
     // in place. The second write carries no kit/status delta, so it cannot
     // trigger a second dispatch.
-    await ctx.gitlab.updateMergeRequest(mrIid, {
-      labels: nextLabels.join(","),
+    await ctx.forge.updateChange(mrIid, {
+      labels: nextLabels,
     });
-    await ctx.gitlab.updateMergeRequest(mrIid, {
+    await ctx.forge.updateChange(mrIid, {
       draft: true,
       title: `Draft: ${title}`,
       ...(data.description !== undefined
@@ -164,8 +164,8 @@ export async function retypeMr(
         : {}),
     });
     if (linkMoves.length > 0) {
-      await ctx.gitlab.commitFiles({
-        branch: mr.source_branch,
+      await ctx.forge.commitFiles({
+        branch: mr.sourceBranch,
         commitMessage: `plan: move ${
           link.slugs.join(", ")
         } link to !${mrIid}`,

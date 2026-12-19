@@ -84,7 +84,7 @@ async function screenshotSection(
 ): Promise<string> {
   const rendered: string[] = [];
   for (const image of images) {
-    const uploaded = await ctx.gitlab.uploadFile(image.path);
+    const uploaded = await ctx.forge.uploadFile(image.path);
     const caption = image.caption?.trim();
     rendered.push(
       caption ? `**${caption}**\n\n${uploaded.markdown}` : uploaded.markdown,
@@ -106,7 +106,7 @@ export async function comment(
       const body = images.length > 0
         ? `${args.body.trim()}\n\n${await screenshotSection(ctx, images)}`
         : args.body;
-      return ctx.gitlab.createMrNote(mrIid, attachSessionFooter(body, ctx));
+      return ctx.forge.addChangeNote(mrIid, attachSessionFooter(body, ctx));
     });
     return { posted: true, noteId: note.id, mrIid, commitSha: "" };
   }
@@ -116,7 +116,7 @@ export async function comment(
   const commitSha = ctx.commitSha;
   if (commitSha) {
     const note = await step.do("comment", () =>
-      ctx.gitlab.createCommitComment(
+      ctx.forge.addCommitComment(
         commitSha,
         attachSessionFooter(args.body, ctx),
       ),
@@ -202,7 +202,7 @@ export async function splitToPlans(
     }> = [];
     for (const rel of written) {
       const content = await readFile(join(root, rel), "utf8");
-      const existing = await ctx.gitlab.getFile(rel, defaultBranch);
+      const existing = await ctx.forge.getFile(rel, defaultBranch);
       actions.push({
         action: (existing ? "update" : "create") as "create" | "update",
         filePath: rel,
@@ -211,7 +211,7 @@ export async function splitToPlans(
     }
     const mode = process.env.KIT_AGENT_MODE || "split";
     await step.do("commit", async () => {
-      await ctx.gitlab.commitFiles({
+      await ctx.forge.commitFiles({
         branch: defaultBranch,
         commitMessage: mode === "epic-split"
           ? `kit: split tasks from epic` +
@@ -355,7 +355,12 @@ async function assertJanitorLaneFree(
     : null;
   if (!lane) return;
   const label = lane === "refactor" ? KIT.refactor : KIT.spec;
-  const { mrs } = await ctx.gitlab.listMergeRequestsByLabels([label]);
+  const mrs = (await ctx.forge.listOpenChangesByLabels([label])).map((c) => ({
+    iid: c.number,
+    labels: c.labels,
+    ...(c.author ? { author: c.author } : {}),
+    source_branch: c.sourceBranch,
+  }));
   const holder = openJanitorLaneMr(lane, mrs);
   if (!holder) return;
   throw new Error(
@@ -380,7 +385,7 @@ export async function openDraft(
   await assertJanitorLaneFree(ctx, data.kind);
 
   await step.do("create-branch", async () => {
-    await ctx.gitlab.createBranch(branch, defaultBranch);
+    await ctx.forge.createBranch(branch, defaultBranch);
     // Flue durable steps reject undefined; return a recorded value.
     return null;
   });
@@ -396,7 +401,7 @@ export async function openDraft(
     } catch {
       throw new Error(`file not found: ${filePath}`);
     }
-    const existing = await ctx.gitlab.getFile(filePath, branch);
+    const existing = await ctx.forge.getFile(filePath, branch);
     actions.push({
       action: existing ? "update" : "create",
       filePath,
@@ -404,7 +409,7 @@ export async function openDraft(
     });
   }
   await step.do("commit", async () => {
-    await ctx.gitlab.commitFiles({
+    await ctx.forge.commitFiles({
       branch,
       commitMessage: rules.commitMessage(data.slug),
       actions,
@@ -415,7 +420,7 @@ export async function openDraft(
 
   const labels = rules.labels(data, ctx.role);
   const mr = await step.do("open-mr", async () => {
-    const created = await ctx.gitlab.createMergeRequest({
+    const created = await ctx.forge.createChange({
       sourceBranch: branch,
       targetBranch: defaultBranch,
       title: data.title,
@@ -427,7 +432,7 @@ export async function openDraft(
       draft: rules.draft,
     });
     // Record only the small identity, not the whole MR payload.
-    return { iid: created.iid, web_url: created.web_url };
+    return { iid: created.number, web_url: created.url };
   });
 
   // Record the MR on the plan file itself.
@@ -450,7 +455,7 @@ export async function openDraft(
         { ...existing.frontmatter, mr_iid: mr.iid },
         existing.body,
       );
-      await ctx.gitlab.commitFiles({
+      await ctx.forge.commitFiles({
         branch,
         commitMessage: `plan: link ${data.slug} to !${mr.iid}`,
         actions: [{ action: "update", filePath: planPath, content: next }],
@@ -513,7 +518,7 @@ export async function pushBranch(
       const abs = join(root, rel);
       await access(abs, constants.R_OK);
       const content = await readFile(abs, "utf8");
-      const existing = await ctx.gitlab.getFile(rel, branch);
+      const existing = await ctx.forge.getFile(rel, branch);
       // Skip unchanged files — GitLab will happily create an empty commit
       // for an update with identical content.
       if (existing === content) continue;
@@ -526,7 +531,7 @@ export async function pushBranch(
     // A removal needs no local file: it names what must be gone from the
     // branch. Skipping an absent path keeps a retried push idempotent.
     for (const rel of removals) {
-      const existing = await ctx.gitlab.getFile(rel, branch);
+      const existing = await ctx.forge.getFile(rel, branch);
       if (existing === null) continue;
       actions.push({ action: "delete", filePath: rel });
     }
@@ -541,7 +546,7 @@ export async function pushBranch(
         removed: [],
       };
     }
-    await ctx.gitlab.commitFiles({
+    await ctx.forge.commitFiles({
       branch,
       commitMessage: data.commitMessage,
       actions,
@@ -595,8 +600,8 @@ export async function askHuman(
   }
   const mrIid = data.mrIid ?? ctx.mrIid;
   if (!mrIid) throw new Error("No merge request iid in context");
-  const mr = await ctx.gitlab.getMergeRequest(mrIid);
-  if (mr.state !== "opened") {
+  const mr = await ctx.forge.getChange(mrIid);
+  if (mr.state !== "open") {
     throw new Error(
       `cannot ask a human on a ${mr.state} merge request (question is live-work)`,
     );
@@ -604,11 +609,11 @@ export async function askHuman(
   const labelAdded = !mr.labels.includes(HUMAN.question);
   const note = await step.do("ask", async () => {
     if (labelAdded) {
-      await ctx.gitlab.updateMergeRequest(mrIid, {
-        labels: [...mr.labels, HUMAN.question].join(","),
+      await ctx.forge.updateChange(mrIid, {
+        labels: [...mr.labels, HUMAN.question],
       });
     }
-    const created = await ctx.gitlab.createMrNote(
+    const created = await ctx.forge.addChangeNote(
       mrIid,
       attachSessionFooter(
         `**SlopKit ${ctx.role} asks a human:**\n\n${question}`,
@@ -655,10 +660,10 @@ async function clearMergedMrLabels(
 ): Promise<void> {
   const clear = await clearLiveWorkLabelsAfterMerge(
     {
-      read: async () => (await ctx.gitlab.getMergeRequest(mrIid)).labels,
+      read: async () => (await ctx.forge.getChange(mrIid)).labels,
       write: async (labels) => {
-        await ctx.gitlab.updateMergeRequest(mrIid, {
-          labels: labels.join(","),
+        await ctx.forge.updateChange(mrIid, {
+          labels,
         });
       },
     },
@@ -689,7 +694,7 @@ export async function merge(
   assertAllowed(ctx, "mr.merge");
   const mrIid = data.mrIid ?? ctx.mrIid;
   if (!mrIid) throw new Error("No merge request iid in context");
-  const mr = await ctx.gitlab.getMergeRequest(mrIid);
+  const mr = await ctx.forge.getChange(mrIid);
   if (mr.state === "merged") {
     return { merged: true, reason: "already_merged" };
   }
@@ -768,7 +773,7 @@ export async function merge(
   // means the tree that was built is the tree that lands, and "nothing ran" is
   // not a failure.
   if (!specMerge) {
-    const pipelines = await ctx.gitlab.listMergeRequestPipelines(mrIid);
+    const pipelines = await ctx.forge.listCiRuns(mrIid);
     const latest = pipelines.find((pipeline) =>
       pipeline.status !== "skipped" && pipeline.status !== "manual"
     );
@@ -777,20 +782,20 @@ export async function merge(
         merged: false,
         reason: "pipeline_not_green",
         pipelineStatus: latest.status,
-        webUrl: latest.web_url ?? "",
+        webUrl: latest.url ?? "",
       };
     }
   }
-  if (mr.has_conflicts) {
+  if (mr.hasConflicts) {
     return {
       merged: false,
       reason: "conflicts",
-      targetBranch: mr.target_branch,
+      targetBranch: mr.targetBranch,
     };
   }
   if (mr.draft) {
     await step.do("undraft", () =>
-      ctx.gitlab.updateMergeRequest(mrIid, {
+      ctx.forge.updateChange(mrIid, {
         draft: false,
         title: undraftTitle(mr.title),
       }),
@@ -798,10 +803,10 @@ export async function merge(
   }
   try {
     const merged = await step.do("merge", async () => {
-      const result = await ctx.gitlab.mergeMergeRequest(mrIid, {
-        sha: mr.sha,
+      const result = await ctx.forge.mergeChange(mrIid, {
+        sha: mr.headSha,
       });
-      return { state: result.state, web_url: result.web_url };
+      return { state: result.state, web_url: result.url };
     });
     if (merged.state === "merged") {
       await clearMergedMrLabels(ctx, mrIid, labels);
@@ -813,7 +818,7 @@ export async function merge(
       return {
         merged: false,
         reason: "conflicts",
-        targetBranch: mr.target_branch,
+        targetBranch: mr.targetBranch,
       };
     }
     throw error;
@@ -822,15 +827,15 @@ export async function merge(
 
 /** Prefer explicit arg → CI MR source branch env → MR API → commit ref. */
 export async function resolvePushBranch(
-  ctx: Pick<ToolContext, "mrIid" | "gitlab">,
+  ctx: Pick<ToolContext, "mrIid" | "forge">,
   explicit?: string,
 ): Promise<string> {
   if (explicit?.trim()) return explicit.trim();
   const fromCi = (process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME || "").trim();
   if (fromCi && fromCi !== "HEAD") return fromCi;
   if (ctx.mrIid) {
-    const mr = await ctx.gitlab.getMergeRequest(ctx.mrIid);
-    if (mr.source_branch) return mr.source_branch;
+    const mr = await ctx.forge.getChange(ctx.mrIid);
+    if (mr.sourceBranch) return mr.sourceBranch;
   }
   const ref = (process.env.CI_COMMIT_REF_NAME || "").trim();
   if (ref && ref !== "HEAD") return ref;

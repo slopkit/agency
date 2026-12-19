@@ -8,13 +8,15 @@ import { createMemoryTools } from "./tools.ts";
 import { memoryWriteTool, resetMemoryRepoCache } from "./core.ts";
 import { memoryWrite } from "./store.ts";
 import type { MemoryRepo } from "./repo.ts";
+import type { GitLabClient } from "../gitlab/client.ts";
+import { gitLabForge } from "../forge/gitlab.ts";
 
 function mockCtx(overrides: Partial<ToolContext> = {}): ToolContext {
   return {
     role: "developer",
     projectId: "1",
     mrIid: 42,
-    gitlab: {} as ToolContext["gitlab"],
+    forge: gitLabForge({} as GitLabClient),
     getCurrentLabels: () => Promise.resolve([STATUS.inProgress]),
     getLabelEvents: () => Promise.resolve([]),
     applyStatusChange: vi.fn(() => Promise.resolve()),

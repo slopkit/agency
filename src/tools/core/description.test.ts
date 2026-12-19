@@ -9,6 +9,8 @@ import {
   replaceBlock,
   updateDescription,
 } from "./description.ts";
+import type { GitLabClient } from "../../gitlab/client.ts";
+import { GitLabForge, gitLabForge } from "../../forge/gitlab.ts";
 
 const stepStub: ToolStep = {
   async do(_name, fn) {
@@ -73,7 +75,7 @@ function ctx(
       role,
       projectId: "1",
       mrIid: opts.sessionMrIid ?? 3,
-      gitlab: gitlab as unknown as ToolContext["gitlab"],
+      forge: gitLabForge(gitlab as unknown as GitLabClient),
       getCurrentLabels: async () => labels,
       getLabelEvents: async () => [],
       applyStatusChange: async () => undefined,
@@ -581,7 +583,7 @@ describe("updateDescription named MR", () => {
       stepStub,
     );
     expect(out.updated).toBe(true);
-    expect(context.gitlab.getMergeRequest).toHaveBeenCalledWith(180);
+    expect((context.forge as GitLabForge).client.getMergeRequest).toHaveBeenCalledWith(180);
     expect(updateMergeRequest.mock.calls[0]?.[0]).toBe(180);
     expect(written(updateMergeRequest)).toContain("<!-- kit:plan -->");
   });

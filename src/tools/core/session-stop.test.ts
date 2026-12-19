@@ -8,6 +8,8 @@ import { agencySessionName } from "../../runtime/session.ts";
 import type { SessionControlClient } from "../../runtime/session-control.ts";
 import { ToolNotAllowedError, type ToolContext } from "../types.ts";
 import { sessionStop } from "./session-stop.ts";
+import type { GitLabClient } from "../../gitlab/client.ts";
+import { gitLabForge } from "../../forge/gitlab.ts";
 
 type Session = { id: string; name?: string; status: string };
 
@@ -29,7 +31,7 @@ function ctx(role: ToolContext["role"] = "operator"): ToolContext {
     role,
     projectId: "406",
     mrIid: 12,
-    gitlab: {} as ToolContext["gitlab"],
+    forge: gitLabForge({} as GitLabClient),
     getCurrentLabels: () => Promise.resolve([]),
     getLabelEvents: () => Promise.resolve([]),
     applyStatusChange: vi.fn(() => Promise.resolve()),

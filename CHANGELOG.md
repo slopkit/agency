@@ -150,6 +150,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Agent tools reach the code host through a forge port (`src/forge/`) instead of `GitLabClient` directly: `ToolContext.forge` replaces `ToolContext.gitlab`, and `GitLabForge` is its only adapter, making the same GitLab requests as before. First step of the multi-forge spec (`docs/superpowers/specs/2026-12-19-multi-forge-github-design.md`). The operator kit mirrors `forge/gitlab.ts` and `forge/types.ts`.
+
 - Every agent identity is now a `bot-<role>` user with a `bot-<role>@slopkit.dev`
   address, in place of `kit-<role>` and the forge's `users.noreply.<host>` email.
   Mentions follow (`@bot-developer`), and the next `kit:ensure-agent-identities`

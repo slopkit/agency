@@ -10,13 +10,15 @@ import { sideEffectsFor } from "../../gitlab/status-machine.ts";
 import { setStatus, setStatusAny } from "./set-status.ts";
 import { noStep } from "../step.ts";
 import type { ToolContext } from "../types.ts";
+import type { GitLabClient } from "../../gitlab/client.ts";
+import { gitLabForge } from "../../forge/gitlab.ts";
 
 function mockCtx(overrides: Partial<ToolContext> = {}): ToolContext {
   return {
     role: "operator",
     projectId: "1",
     mrIid: 42,
-    gitlab: {} as ToolContext["gitlab"],
+    forge: gitLabForge({} as GitLabClient),
     getCurrentLabels: () => Promise.resolve([STATUS.draft]),
     getLabelEvents: () => Promise.resolve([]),
     applyStatusChange: vi.fn(() => Promise.resolve()),

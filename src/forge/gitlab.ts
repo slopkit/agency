@@ -1,0 +1,118 @@
+/**
+ * The GitLab adapter of the forge port, over `GitLabClient`.
+ *
+ * It only translates: every call is one client call with the same request as
+ * before, so moving a module onto the port changes no request GitLab sees.
+ */
+import type { GitLabClient, GitLabMr } from "../gitlab/client.ts";
+import type { Change, ChangePatch, ChangeState, Forge } from "./types.ts";
+
+const STATES: Record<string, ChangeState> = {
+  opened: "open",
+  closed: "closed",
+  merged: "merged",
+  locked: "locked",
+};
+
+/** GitLab's merge request as a forge change. */
+export function changeFromGitLab(mr: GitLabMr): Change {
+  return {
+    number: mr.iid,
+    id: mr.id,
+    title: mr.title,
+    description: mr.description ?? null,
+    state: STATES[mr.state] ?? "closed",
+    ...(mr.author ? { author: mr.author } : {}),
+    labels: mr.labels ?? [],
+    draft: mr.draft === true,
+    url: mr.web_url,
+    sourceBranch: mr.source_branch,
+    targetBranch: mr.target_branch,
+    ...(mr.sha !== undefined ? { headSha: mr.sha } : {}),
+    ...(mr.has_conflicts !== undefined ? { hasConflicts: mr.has_conflicts } : {}),
+  };
+}
+
+/** A change patch as GitLab's MR update body: labels are one comma list. */
+export function gitLabUpdateBody(patch: ChangePatch): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (patch.title !== undefined) body.title = patch.title;
+  if (patch.description !== undefined) body.description = patch.description;
+  if (patch.labels !== undefined) body.labels = patch.labels.join(",");
+  if (patch.draft !== undefined) body.draft = patch.draft;
+  return body;
+}
+
+export class GitLabForge implements Forge {
+  readonly kind = "gitlab" as const;
+
+  readonly client: GitLabClient;
+
+  constructor(client: GitLabClient) {
+    this.client = client;
+  }
+
+  async getChange(number: number): Promise<Change> {
+    return changeFromGitLab(await this.client.getMergeRequest(number));
+  }
+
+  async updateChange(number: number, patch: ChangePatch): Promise<void> {
+    await this.client.updateMergeRequest(number, gitLabUpdateBody(patch));
+  }
+
+  async createChange(
+    input: Parameters<Forge["createChange"]>[0],
+  ): Promise<Change> {
+    return changeFromGitLab(await this.client.createMergeRequest(input));
+  }
+
+  async listOpenChangesByLabels(labels: readonly string[]): Promise<Change[]> {
+    const { mrs } = await this.client.listMergeRequestsByLabels(labels);
+    return mrs.map(changeFromGitLab);
+  }
+
+  async mergeChange(number: number, opts?: { sha?: string }): Promise<Change> {
+    return changeFromGitLab(await this.client.mergeMergeRequest(number, opts));
+  }
+
+  async listCiRuns(number: number) {
+    const pipelines = await this.client.listMergeRequestPipelines(number);
+    return pipelines.map((p) => ({
+      id: p.id,
+      status: p.status,
+      ...(p.web_url !== undefined ? { url: p.web_url } : {}),
+    }));
+  }
+
+  listLabelEvents(number: number) {
+    return this.client.fetchMrLabelEvents(number);
+  }
+
+  addChangeNote(number: number, body: string) {
+    return this.client.createMrNote(number, body);
+  }
+
+  addCommitComment(sha: string, body: string) {
+    return this.client.createCommitComment(sha, body);
+  }
+
+  uploadFile(path: string) {
+    return this.client.uploadFile(path);
+  }
+
+  getFile(path: string, ref: string) {
+    return this.client.getFile(path, ref);
+  }
+
+  createBranch(branch: string, ref: string) {
+    return this.client.createBranch(branch, ref);
+  }
+
+  commitFiles(input: Parameters<Forge["commitFiles"]>[0]) {
+    return this.client.commitFiles(input);
+  }
+}
+
+export function gitLabForge(client: GitLabClient): GitLabForge {
+  return new GitLabForge(client);
+}
