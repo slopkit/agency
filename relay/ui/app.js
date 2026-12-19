@@ -89,6 +89,18 @@ function ref(number) {
   return `${words().ref}${number}`;
 }
 
+/** A label as the forge shows it: GitHub stores `kit::task` as `kit:task`. */
+function labelText(label) {
+  return state.forge === "github" ? label.replace("::", ":") : label;
+}
+
+function labelRow(labels) {
+  if (!labels || labels.length === 0) return "";
+  return `<p class="meta labels">${labels
+    .map((label) => `<span class="chip mono">${esc(labelText(label))}</span>`)
+    .join("")}</p>`;
+}
+
 async function pull(url) {
   const res = await fetch(url, {
     headers: { accept: "application/json" },
@@ -597,6 +609,7 @@ function renderTask() {
       ${task.draft ? '<span class="chip chip--plan"><span class="dot"></span>Draft</span>' : ""}
       ${questionChip}
     </div>
+    ${labelRow(task.labels)}
     ${taskActions(task)}
 
     ${
