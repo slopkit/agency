@@ -38,6 +38,7 @@ export function changeFromGitLab(mr: GitLabMr): Change {
     targetBranch: mr.target_branch,
     ...(mr.sha !== undefined ? { headSha: mr.sha } : {}),
     ...(mr.has_conflicts !== undefined ? { hasConflicts: mr.has_conflicts } : {}),
+    ...(mr.merged_at !== undefined ? { mergedAt: mr.merged_at } : {}),
     ...(mr.detailed_merge_status !== undefined
       ? { mergeStatus: mr.detailed_merge_status }
       : {}),
@@ -113,6 +114,32 @@ export class GitLabForge implements Forge {
     input: Parameters<Forge["createChange"]>[0],
   ): Promise<Change> {
     return changeFromGitLab(await this.client.createMergeRequest(input));
+  }
+
+  async listMergedChangesSince(since: string): Promise<Change[]> {
+    return (await this.client.listMergedMergeRequests({ updatedAfter: since }))
+      .map(changeFromGitLab);
+  }
+
+  async listChangesBySourceBranch(branch: string): Promise<Change[]> {
+    return (await this.client.listMergeRequestsBySourceBranch(branch))
+      .map(changeFromGitLab);
+  }
+
+  async listChangesForCommit(sha: string): Promise<Change[]> {
+    return (await this.client.mergeRequestsForCommit(sha)).map(changeFromGitLab);
+  }
+
+  async listCommitsSince(opts: { ref: string; since: string }) {
+    return (await this.client.listCommitsSince(opts)).map((c) => ({
+      sha: c.id,
+      title: c.title,
+      parentShas: c.parent_ids ?? [],
+    }));
+  }
+
+  upsertLabel(label: { name: string; color: string; description: string }) {
+    return this.client.upsertLabel(label);
   }
 
   async listOpenChangesByLabels(labels: readonly string[]): Promise<Change[]> {

@@ -27,6 +27,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { createGitLabClient } from "../src/gitlab/client.ts";
+import { gitLabForge } from "../src/forge/gitlab.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import {
   matchPlan,
@@ -101,12 +102,12 @@ export async function main(options: LinkPlanMainOptions = {}): Promise<number> {
     logError("link-plan-mrs: no GITLAB_TOKEN in the environment");
     return 2;
   }
-  const gitlab = createGitLabClient({
+  const forge = gitLabForge(createGitLabClient({
     apiUrl: gitlabApiUrl(env),
     projectId,
     token,
     ...(options.fetchImpl ? { fetchFn: options.fetchImpl } : {}),
-  });
+  }));
 
   const root = options.root ?? env.CI_PROJECT_DIR ?? process.cwd();
   const { items: collected } = await collectPushItems(root);
@@ -137,11 +138,11 @@ export async function main(options: LinkPlanMainOptions = {}): Promise<number> {
     let lookupError: string | null = null;
     for (const branch of candidates) {
       try {
-        const mrs = await gitlab.listMergeRequestsBySourceBranch(branch);
-        found.push(...mrs.map((mr) => ({
-          iid: mr.iid,
+        const changes = await forge.listChangesBySourceBranch(branch);
+        found.push(...changes.map((mr) => ({
+          iid: mr.number,
           title: mr.title,
-          source_branch: mr.source_branch,
+          source_branch: mr.sourceBranch,
           state: mr.state,
         })));
       } catch (error) {

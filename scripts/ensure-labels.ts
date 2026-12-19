@@ -12,7 +12,8 @@
  * pipeline mode, where `CI_API_V4_URL` outranks `GITLAB_HOST`.
  */
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
-import { gitlabFetch } from "../src/gitlab/http.ts";
+import { createGitLabClient } from "../src/gitlab/client.ts";
+import { gitLabForge } from "../src/forge/gitlab.ts";
 import { LABEL_CATALOG, type LabelDefinition } from "../src/gitlab/labels.ts";
 
 type FetchImpl = (
@@ -46,48 +47,19 @@ export async function upsertLabel(
   } = {},
 ): Promise<void> {
   const env = opts.env ?? process.env;
-  const fetchImpl = opts.fetchImpl ?? fetch;
   const isDryRun = opts.dryRun ?? dryRun;
-  const api = gitlabApiUrl(env, "pipeline");
-  const token = gitlabToken(env);
-  const project = env.CI_PROJECT_ID || "";
-  const path = `/projects/${encodeURIComponent(project)}/labels`;
   if (isDryRun) {
     console.log(`would upsert ${label.name} ${label.color}`);
     return;
   }
-  const res = await gitlabFetch({
-    apiUrl: api,
-    token,
-    path,
-    method: "POST",
-    body: labelPayload(label),
-    fetchFn: fetchImpl,
-  });
-  if (res.status === 201) {
-    console.log(`created ${label.name} ${label.color}`);
-    return;
-  }
-  const text = await res.text();
-  const exists = res.status === 409 ||
-    /already been taken/i.test(text);
-  if (!exists) {
-    throw new Error(`create label ${label.name}: ${res.status} ${text}`);
-  }
-  const put = await gitlabFetch({
-    apiUrl: api,
-    token,
-    path: `${path}/${encodeURIComponent(label.name)}`,
-    method: "PUT",
-    body: labelPayload(label),
-    fetchFn: fetchImpl,
-  });
-  if (!put.ok) {
-    throw new Error(
-      `update label ${label.name}: ${put.status} ${await put.text()}`,
-    );
-  }
-  console.log(`updated ${label.name} ${label.color}`);
+  const forge = gitLabForge(createGitLabClient({
+    apiUrl: gitlabApiUrl(env, "pipeline"),
+    projectId: env.CI_PROJECT_ID || "",
+    token: gitlabToken(env),
+    ...(opts.fetchImpl ? { fetchFn: opts.fetchImpl as typeof fetch } : {}),
+  }));
+  const action = await forge.upsertLabel(labelPayload(label));
+  console.log(`${action} ${label.name} ${label.color}`);
 }
 
 async function main(env: NodeJS.ProcessEnv = process.env) {
