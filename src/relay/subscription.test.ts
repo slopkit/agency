@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { gitLabEvent } from "../forge/gitlab-events.ts";
 import {
   buildSubscriptionPrompt,
   matchingSubscriptions,
@@ -8,13 +9,13 @@ import type { Subscription } from "../subscriptions/types.ts";
 
 describe("subscriptionFacts", () => {
   it("returns null for kinds a subscription cannot match", () => {
-    expect(subscriptionFacts({ object_kind: "push" }, "42")).toBeNull();
-    expect(subscriptionFacts({ object_kind: "note" }, "42")).toBeNull();
-    expect(subscriptionFacts({}, "42")).toBeNull();
+    expect(subscriptionFacts(gitLabEvent({ object_kind: "push" }), "42")).toBeNull();
+    expect(subscriptionFacts(gitLabEvent({ object_kind: "note" }), "42")).toBeNull();
+    expect(subscriptionFacts(gitLabEvent({}), "42")).toBeNull();
   });
 
   it("reads a pipeline's id, status, url, and ref", () => {
-    const facts = subscriptionFacts({
+    const facts = subscriptionFacts(gitLabEvent({
       object_kind: "pipeline",
       ref: "main",
       object_attributes: {
@@ -23,7 +24,7 @@ describe("subscriptionFacts", () => {
         status: "failed",
         url: "https://gitlab.example/g/p/pipelines/1234",
       },
-    }, "42");
+    }), "42");
     expect(facts?.object).toBe("pipeline #1234");
     expect(facts?.status).toBe("failed");
     expect(facts?.url).toBe("https://gitlab.example/g/p/pipelines/1234");
@@ -36,19 +37,19 @@ describe("subscriptionFacts", () => {
   });
 
   it("falls back to the pipeline id when pipeline_id is absent", () => {
-    const facts = subscriptionFacts({
+    const facts = subscriptionFacts(gitLabEvent({
       object_kind: "pipeline",
       object_attributes: { id: 99, status: "success" },
-    }, "42");
+    }), "42");
     expect(facts?.object).toBe("pipeline #99");
   });
 
   it("takes an MR's url from the top-level object and ref from target_branch", () => {
-    const facts = subscriptionFacts({
+    const facts = subscriptionFacts(gitLabEvent({
       object_kind: "merge_request",
       object_attributes: { action: "update", iid: 12, target_branch: "main" },
       merge_request: { web_url: "https://gitlab.example/g/p/-/merge_requests/12" },
-    }, "42");
+    }), "42");
     expect(facts?.object).toBe("MR !12");
     expect(facts?.status).toBe("update");
     expect(facts?.url).toBe("https://gitlab.example/g/p/-/merge_requests/12");
@@ -57,28 +58,28 @@ describe("subscriptionFacts", () => {
   });
 
   it("carries the actor from the top-level user", () => {
-    const facts = subscriptionFacts({
+    const facts = subscriptionFacts(gitLabEvent({
       object_kind: "pipeline",
       user: { username: "alice" },
       object_attributes: { id: 1, status: "failed" },
-    }, "42");
+    }), "42");
     expect(facts?.actor).toBe("alice");
   });
 
   it("falls back to the MR author when the payload has no top-level user", () => {
-    const facts = subscriptionFacts({
+    const facts = subscriptionFacts(gitLabEvent({
       object_kind: "merge_request",
       object_attributes: { action: "merge", iid: 3 },
       merge_request: { author: { username: "bot-developer" } },
-    }, "42");
+    }), "42");
     expect(facts?.actor).toBe("bot-developer");
   });
 
   it("prints (unknown) for a missing url, never drops the line", () => {
-    const facts = subscriptionFacts({
+    const facts = subscriptionFacts(gitLabEvent({
       object_kind: "pipeline",
       object_attributes: { id: 7 },
-    }, "42");
+    }), "42");
     expect(facts?.url).toBe("(unknown)");
     expect(facts?.status).toBe("(unknown)");
   });

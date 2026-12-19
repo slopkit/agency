@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { gitLabEvent } from "../forge/gitlab-events.ts";
 import {
   hasKitOrStatusLabelChange,
   mapWebhookToTriggerVars,
@@ -10,10 +11,10 @@ import {
 
 describe("mapWebhookToTriggerVars", () => {
   it("maps issue open for sync pipeline", () => {
-    const vars = mapWebhookToTriggerVars({
+    const vars = mapWebhookToTriggerVars(gitLabEvent({
       object_kind: "issue",
       object_attributes: { action: "open", iid: 9 },
-    });
+    }));
     expect(vars).toEqual({
       KIT_EVENT: "issue",
       KIT_ACTION: "open",
@@ -28,11 +29,11 @@ describe("mapWebhookToTriggerVars", () => {
     // maintenance schedule started the same work.
     for (const username of ["group_365_bot_9f2c", "project_42_bot", "group_1_bot_"]) {
       expect(
-        mapWebhookToTriggerVars({
+        mapWebhookToTriggerVars(gitLabEvent({
           object_kind: "issue",
           user: { username },
           object_attributes: { action: "update", iid: 5 },
-        }),
+        })),
       ).toBeNull();
     }
   });
@@ -43,48 +44,48 @@ describe("mapWebhookToTriggerVars", () => {
     // mirroring, and a human whose name merely contains "bot" too.
     for (const username of ["wsosnowski", "bot-guardian", "bot-janitor", "robotnic"]) {
       expect(
-        mapWebhookToTriggerVars({
+        mapWebhookToTriggerVars(gitLabEvent({
           object_kind: "issue",
           user: { username },
           object_attributes: { action: "update", iid: 5 },
-        }),
+        })),
       ).toMatchObject({ KIT_EVENT: "issue", KIT_IID: "5" });
     }
   });
 
   it("maps issue notes for sync; ignores MR notes (dispatch path)", () => {
     expect(
-      mapWebhookToTriggerVars({
+      mapWebhookToTriggerVars(gitLabEvent({
         object_kind: "note",
         user: { username: "alice" },
         object_attributes: { id: 1, note: "sync me" },
         issue: { iid: 2 },
-      }),
+      })),
     ).toMatchObject({ KIT_EVENT: "note", KIT_IID: "2" });
 
     expect(
-      mapWebhookToTriggerVars({
+      mapWebhookToTriggerVars(gitLabEvent({
         object_kind: "note",
         user: { username: "alice" },
         object_attributes: { id: 1, note: "please deepen auth" },
         merge_request: { iid: 3, id: 99 },
-      }),
+      })),
     ).toBeNull();
   });
 
   it("ignores bot notes", () => {
     expect(
-      mapWebhookToTriggerVars({
+      mapWebhookToTriggerVars(gitLabEvent({
         object_kind: "note",
         user: { username: "group_158_bot_abc" },
         object_attributes: { id: 1, note: "agent reply" },
         issue: { iid: 3 },
-      }),
+      })),
     ).toBeNull();
   });
 
   it("ignores unknown events", () => {
-    expect(mapWebhookToTriggerVars({ object_kind: "pipeline" })).toBeNull();
+    expect(mapWebhookToTriggerVars(gitLabEvent({ object_kind: "pipeline" }))).toBeNull();
   });
 });
 
