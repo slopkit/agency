@@ -23,6 +23,7 @@ import {
   beginAuthorization,
   exchangeCode,
   fetchCurrentUser,
+  forgeName,
   GitLabOAuthError,
   refreshAccessToken,
 } from "./oauth.ts";
@@ -347,7 +348,7 @@ async function callback(ctx: ConsoleContext): Promise<void> {
     );
   } catch (error) {
     console.error(`relay: console token exchange failed: ${String(error)}`);
-    return fail(ctx, describeOAuthError(error));
+    return fail(ctx, describeOAuthError(error, forgeName(deps.oauth)));
   }
 
   let user: GitLabUser;
@@ -361,7 +362,7 @@ async function callback(ctx: ConsoleContext): Promise<void> {
     console.error(`relay: console user lookup failed: ${String(error)}`);
     return fail(
       ctx,
-      "GitLab accepted the sign-in but would not return your profile. " +
+      `${forgeName(deps.oauth)} accepted the sign-in but would not return your profile. ` +
         "The relay log has the status; try again.",
     );
   }
@@ -382,7 +383,7 @@ async function callback(ctx: ConsoleContext): Promise<void> {
     console.error(`relay: console session store failed: ${String(error)}`);
     return fail(
       ctx,
-      "You signed in to GitLab, but the relay could not save the session. " +
+      `You signed in to ${forgeName(deps.oauth)}, but the relay could not save the session. ` +
         "The relay log has the detail; an operator has to fix the console " +
         "database before sign-in works.",
       { status: 500, title: "Could not keep you signed in" },
@@ -407,23 +408,26 @@ async function callback(ctx: ConsoleContext): Promise<void> {
  * the common one: the code was already spent (a reload of this URL replays it),
  * so the fix is to start again rather than retry the same link.
  */
-function describeOAuthError(error: unknown): string {
+function describeOAuthError(error: unknown, forge = "GitLab"): string {
   if (!(error instanceof GitLabOAuthError)) {
-    return "GitLab could not be reached for the token exchange. " +
+    return `${forge} could not be reached for the token exchange. ` +
       "The relay log has the detail; try again.";
   }
   switch (error.code) {
+    // GitHub says `bad_verification_code` for a spent or expired code.
     case "invalid_grant":
+    case "bad_verification_code":
       return "The sign-in code expired or was already used. " +
         "Start the sign-in again from the console.";
     case "invalid_client":
-      return "GitLab rejected the relay's OAuth client. " +
+    case "incorrect_client_credentials":
+      return `${forge} rejected the relay's OAuth client. ` +
         "An operator has to check the console client id and secret.";
     default: {
       const reason = error.code || (error.status ? `HTTP ${error.status}` : "");
       return reason
-        ? `GitLab refused the sign-in (${reason}). The relay log has the detail.`
-        : "GitLab refused the sign-in. The relay log has the detail.";
+        ? `${forge} refused the sign-in (${reason}). The relay log has the detail.`
+        : `${forge} refused the sign-in. The relay log has the detail.`;
     }
   }
 }
@@ -525,13 +529,15 @@ function originAllowed(ctx: ConsoleContext): boolean {
 
 async function apiSession(ctx: ConsoleContext): Promise<void> {
   const session = await resolveSession(ctx.req, ctx.deps);
+  const forge = ctx.deps.oauth?.forge ?? "gitlab";
   if (!session) {
-    sendJson(ctx.res, 401, { error: "sign in required" });
+    sendJson(ctx.res, 401, { error: "sign in required", forge });
     return;
   }
   sendJson(ctx.res, 200, {
     user: { id: session.userId, username: session.username },
     runtimeUrl: ctx.deps.runtimeUrl,
+    forge,
   });
 }
 
@@ -547,7 +553,7 @@ async function apiInbox(
     sendJson(ctx.res, 200, result);
   } catch (error) {
     console.error(`relay: console inbox failed: ${String(error)}`);
-    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+    sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
 
@@ -624,7 +630,7 @@ async function apiSpecs(
     sendJson(ctx.res, 200, { projectId, specs: summarise(runs) });
   } catch (error) {
     console.error(`relay: console specs failed: ${String(error)}`);
-    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+    sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
 
@@ -669,7 +675,7 @@ async function listSpecsForProjects(
     sendJson(ctx.res, 200, { projectIds, specs });
   } catch (error) {
     console.error(`relay: console specs list failed: ${String(error)}`);
-    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+    sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
 
@@ -713,7 +719,7 @@ async function autoSpecs(
     });
   } catch (error) {
     console.error(`relay: console specs probe failed: ${String(error)}`);
-    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+    sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
 
@@ -743,7 +749,7 @@ async function apiTask(
     sendJson(ctx.res, 200, { task });
   } catch (error) {
     console.error(`relay: console task failed: ${String(error)}`);
-    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+    sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
 
@@ -856,7 +862,7 @@ async function apiTaskDiff(
     sendJson(ctx.res, 200, { files });
   } catch (error) {
     console.error(`relay: console diff failed: ${String(error)}`);
-    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+    sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
 
@@ -897,7 +903,7 @@ async function apiProjects(
     });
     sendJson(ctx.res, 200, { projects: result.projects });
   } catch {
-    sendJson(ctx.res, 502, { error: "gitlab read failed" });
+    sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
 

@@ -74,12 +74,29 @@ function esc(value) {
     .replaceAll('"', "&quot;");
 }
 
+/** The signed-in forge's words: GitLab's `!12` MR, GitHub's `#12` PR. */
+const FORGE_WORDS = {
+  gitlab: { name: "GitLab", ref: "!", change: "MR" },
+  github: { name: "GitHub", ref: "#", change: "PR" },
+};
+
+function words() {
+  return FORGE_WORDS[state.forge] || FORGE_WORDS.gitlab;
+}
+
+/** A change reference as people write it on this forge (`!12`, `#12`). */
+function ref(number) {
+  return `${words().ref}${number}`;
+}
+
 async function pull(url) {
   const res = await fetch(url, {
     headers: { accept: "application/json" },
     credentials: "same-origin",
   });
   if (res.status === 401) {
+    const body = await res.json().catch(() => ({}));
+    if (body.forge) state.forge = body.forge;
     const error = new Error("unauthorized");
     error.status = 401;
     throw error;
@@ -251,13 +268,13 @@ function taskRow(task, index, projectId) {
     );
   const sub = [
     chip,
-    task.mrIid ? `<span class="mono">!${esc(task.mrIid)}</span>` : "",
+    task.mrIid ? `<span class="mono">${esc(ref(task.mrIid))}</span>` : "",
     task.session
       ? `<span class="agent">${
         task.session.status === "running" ? '<span class="pulse"></span>' : ""
       }${esc(task.session.role)} · ${esc(task.session.status)}</span>`
       : "",
-    !task.mrIid ? '<span class="dim">no MR recorded</span>' : "",
+    !task.mrIid ? `<span class="dim">no ${words().change} recorded</span>` : "",
   ].filter(Boolean).join("");
   const href = projectId && task.mrIid
     ? `#/task/${esc(projectId)}/${esc(task.mrIid)}`
@@ -285,7 +302,7 @@ function epicGroup(epic, index, projectId) {
       <span class="caret">${icon("chevron")}</span>
       <span class="epic-title">
         <b>${esc(epic.title)}</b>
-        <span><span class="mono">${esc(epic.slug)}</span>${epic.mrIid ? ` · <span class="mono">!${esc(epic.mrIid)}</span>` : ""} · ${epic.merged} of ${epic.total} merged</span>
+        <span><span class="mono">${esc(epic.slug)}</span>${epic.mrIid ? ` · <span class="mono">${esc(ref(epic.mrIid))}</span>` : ""} · ${epic.merged} of ${epic.total} merged</span>
       </span>
       <span class="epic-tail">${statusChipFrom(epic.statusText === "not linked" ? "" : epic.statusText, epic.tone)}</span>
     </button>
@@ -311,9 +328,9 @@ function renderLogin() {
     <div class="login-card">
       <p class="eyebrow">${icon("bolt")} SlopKit · relay</p>
       <h1>What the agents are doing, and what needs you.</h1>
-      <p>Sign in with GitLab. You see exactly the projects your account can see, and your
+      <p>Sign in with ${words().name}. You see exactly the projects your account can see, and your
       comments post as you.</p>
-      <a class="btn btn--primary" href="/auth/login">Sign in with GitLab</a>
+      <a class="btn btn--primary" href="/auth/login">Sign in with ${words().name}</a>
       <p class="login-note">The relay's webhooks and health endpoint are unaffected.</p>
     </div>
   </div>`;
@@ -337,7 +354,7 @@ function card(item) {
     <div class="card-body">
       <div class="card-kicker">
         <span>${esc(item.projectPath)}</span><span class="dim">·</span>
-        <span>!${esc(item.iid)}</span><span class="dim">·</span>
+        <span>${esc(ref(item.iid))}</span><span class="dim">·</span>
         <span>${esc(item.kind)}</span>
       </div>
       <span class="card-title">${esc(item.title)}</span>
@@ -384,7 +401,7 @@ function aside() {
       ${
     sessions.length
       ? sessions.map((i) =>
-        `<div class="aside-row"><span class="pulse"></span><span class="grow">!${esc(i.iid)} · ${esc(i.session.role)}</span><span class="mono">${esc(i.projectPath.split("/").pop())}</span></div>`
+        `<div class="aside-row"><span class="pulse"></span><span class="grow">${esc(ref(i.iid))} · ${esc(i.session.role)}</span><span class="mono">${esc(i.projectPath.split("/").pop())}</span></div>`
       ).join("")
       : `<div class="aside-row"><span class="grow dim">No agent is running.</span></div>`
   }
@@ -407,7 +424,7 @@ function aside() {
 
 function renderSpecs() {
   if (!state.projects.length) {
-    return `<div class="empty"><b>No projects.</b>Your GitLab account cannot see an enrolled project.</div>`;
+    return `<div class="empty"><b>No projects.</b>Your ${words().name} account cannot see an enrolled project.</div>`;
   }
   if (!state.specs.length) {
     if (state.loading) {
@@ -417,7 +434,7 @@ function renderSpecs() {
       ? `the ${state.probed} busiest projects`
       : esc(scopeLabel());
     return `<div class="empty"><b>No specs in ${looked}.</b>
-      A spec appears here once its <span class="mono">kit::spec</span> MR is merged. Pick a
+      A spec appears here once its <span class="mono">kit::spec</span> ${words().change} is merged. Pick a
       group or project in the rail to narrow it.</div>`;
   }
   return `<div class="section-head" style="margin-top:0">
@@ -460,7 +477,7 @@ function renderSpec() {
     <div class="meta">
       ${
     spec.url
-      ? `<span>Spec MR <a href="${esc(spec.url)}" target="_blank" rel="noopener" class="mono">!${esc(spec.sourceMrIid)}</a></span><span class="dim">·</span>`
+      ? `<span>Spec ${words().change} <a href="${esc(spec.url)}" target="_blank" rel="noopener" class="mono">${esc(ref(spec.sourceMrIid))}</a></span><span class="dim">·</span>`
       : ""
   }
       <span>${spec.epics.length} epics · ${spec.counts.total} tasks</span>
@@ -563,7 +580,7 @@ function renderTask() {
     : "";
   return `<p class="eyebrow">
       <span class="chip chip--kind">${esc(task.kind === "other" ? "mr" : task.kind)}</span>
-      <span class="mono">!${esc(task.iid)}</span>
+      <span class="mono">${esc(ref(task.iid))}</span>
       <span class="dim">·</span>
       <span class="mono">${esc(task.branch)}</span>
     </p>
@@ -584,7 +601,7 @@ function renderTask() {
 
     ${
     budget && task.state !== "merged"
-      ? `<div class="banner" style="border-color:rgba(255,122,112,.35);background:var(--blocked-wash)">${icon("alert")}<span>The round budget is spent. An agent needs a human decision — reply on this MR to continue.</span></div>`
+      ? `<div class="banner" style="border-color:rgba(255,122,112,.35);background:var(--blocked-wash)">${icon("alert")}<span>The round budget is spent. An agent needs a human decision — reply on this ${words().change} to continue.</span></div>`
       : ""
   }
 
@@ -592,7 +609,7 @@ function renderTask() {
       <h2>Conversation</h2>
       <span class="mono dim">${task.counts.notes} notes · ${task.counts.system} activity</span>
       <a class="btn btn--quiet btn--sm" href="${esc(task.url)}" target="_blank" rel="noopener"
-        style="margin-left:auto">Open in GitLab ↗</a>
+        style="margin-left:auto">Open in ${words().name} ↗</a>
     </div>
     <div class="thread">${
     task.conversation.length
@@ -601,8 +618,8 @@ function renderTask() {
   }</div>
 
     <form class="composer" data-task-reply data-project="${esc(task.projectId)}" data-iid="${esc(task.iid)}">
-      <label class="sr-only" for="reply">Reply on !${esc(task.iid)}</label>
-      <textarea id="reply" name="body" placeholder="Reply on !${esc(task.iid)} — @bot-developer wakes the developer."></textarea>
+      <label class="sr-only" for="reply">Reply on ${esc(ref(task.iid))}</label>
+      <textarea id="reply" name="body" placeholder="Reply on ${esc(ref(task.iid))} — @bot-developer wakes the developer."></textarea>
       <div class="composer-bar">
         <span class="hint">Markdown · posts as you</span>
         <span class="btns">
@@ -682,7 +699,7 @@ function renderApp() {
       : state.view.name === "specs"
       ? "Specs"
       : state.view.name === "task"
-      ? `!${state.view.iid}`
+      ? ref(state.view.iid)
       : esc(state.view.slug || "Spec")
   }</span></div>
         <div class="topbar-actions">
@@ -763,6 +780,7 @@ async function load() {
   try {
     const session = await pull("/api/session");
     state.user = session.user;
+    if (session.forge) state.forge = session.forge;
     state.view = parseRoute();
 
     // The rail and the inbox badge are part of every view, so the inbox is

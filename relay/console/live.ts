@@ -22,7 +22,9 @@ import {
   sessionControlClientFromEnv,
   type SessionControlClient,
 } from "../../src/runtime/session-control.ts";
-import type { ChangeDiff } from "../../src/forge/types.ts";
+import type { ChangeDiff, Forge } from "../../src/forge/types.ts";
+import { gitHubForge } from "../../src/forge/github.ts";
+import { GITHUB_API_URL, githubPages } from "../../src/github/http.ts";
 import { planStatusAction, type TaskAction } from "./actions.ts";
 
 export type LiveDepsOptions = {
@@ -32,17 +34,29 @@ export type LiveDepsOptions = {
 };
 
 /**
- * A GitLab client acting as the signed-in person: a person's OAuth token is a
+ * The forge acting as the signed-in person: a person's OAuth token is a
  * bearer, not a PAT, so every console read is scoped to what that person can
- * see.
+ * see. `KIT_CONSOLE_FORGE=github` makes it GitHub, where a project id is the
+ * repository's numeric id.
  */
 function liveGitLab(options: LiveDepsOptions) {
   const fetchFn = options.fetchFn ?? fetch;
+  if ((options.env.KIT_CONSOLE_FORGE || "").trim().toLowerCase() === "github") {
+    const apiUrl = (options.env.GITHUB_API_URL || GITHUB_API_URL).trim().replace(/\/$/, "");
+    return {
+      kind: "github" as const,
+      apiUrl,
+      fetchFn,
+      forgeFor: (token: string, projectId: number): Forge =>
+        gitHubForge({ apiUrl, repo: String(projectId), token, fetchFn }),
+    };
+  }
   const apiUrl = gitlabApiUrl(options.env);
   return {
+    kind: "gitlab" as const,
     apiUrl,
     fetchFn,
-    forgeFor: (token: string, projectId: number) =>
+    forgeFor: (token: string, projectId: number): Forge =>
       gitLabForge(createGitLabClient({
         apiUrl,
         projectId: String(projectId),
@@ -51,6 +65,19 @@ function liveGitLab(options: LiveDepsOptions) {
         fetchFn,
       })),
   };
+}
+
+/** The repositories the signed-in person can read on GitHub, newest push first. */
+async function gitHubProjects(
+  apiUrl: string,
+  token: string,
+  fetchFn: typeof fetch,
+): Promise<ProjectRef[]> {
+  const repos = await githubPages<{ id: number; full_name: string; name: string }>(
+    { apiUrl, token, fetchFn },
+    "/user/repos?sort=pushed",
+  );
+  return repos.map((r) => ({ id: r.id, path: r.full_name, name: r.name }));
 }
 
 /**
@@ -76,11 +103,12 @@ function liveRuntime(
 }
 
 export function createLiveDeps(options: LiveDepsOptions): CollectDeps {
-  const { apiUrl, fetchFn, forgeFor } = liveGitLab(options);
+  const { kind, apiUrl, fetchFn, forgeFor } = liveGitLab(options);
   const runtime = liveRuntime(options);
 
   return {
     async projects(token) {
+      if (kind === "github") return await gitHubProjects(apiUrl, token, fetchFn);
       const res = await gitlabFetch({
         apiUrl,
         token,

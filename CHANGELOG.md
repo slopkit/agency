@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The console signs people in with GitHub (`KIT_CONSOLE_FORGE=github`, a GitHub App's client id and secret in `KIT_CONSOLE_OAUTH_CLIENT_ID` and `KIT_CONSOLE_OAUTH_CLIENT_SECRET`), the start of step 5 of the multi-forge spec.
+  - It reads the person's repositories (`/user/repos`), and their pull requests, conversations, actions and diffs through the forge port, with the person's own token.
+  - The screens use the forge's words: `#12` and PR on GitHub, `!12` and MR on GitLab. `/api/session` names the forge.
+  - `GitHubForge` takes a repository's numeric id as well as `owner/repo`.
 - A GitHub adapter of the forge port (`src/forge/github.ts`, `GitHubForge`), the start of step 4 of the multi-forge spec. It covers the whole `Forge` interface over GitHub's REST API, with GraphQL for drafts and auto-merge (`mergeChange(…, { whenChecksPass })` enables auto-merge at the head it read, with a merge commit). Agency's words carry over unchanged:
   - Scoped labels are written with one colon (`status:draft`) and read back with two (`status::draft`). A label write replaces the whole list, which keeps each scope exclusive.
   - Reaction names map to GitHub's eight reactions. A finished wake shows 🚀 and a failed one 😕.
