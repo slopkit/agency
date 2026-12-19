@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
-    mem.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=refs/tags/mem-v0.4.2";
+    mem.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=refs/tags/mem-v0.5.0";
     mem.inputs.nixpkgs.follows = "nixpkgs";
   };
 
