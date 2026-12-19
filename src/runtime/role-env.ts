@@ -85,6 +85,9 @@ export function roleCreateEnv(opts: {
     }),
   );
   out.GITLAB_HOST = (env.GITLAB_HOST || DEFAULT_GITLAB_HOST).trim();
+  if (env.KIT_IDENTITY_MODE?.trim()) {
+    out.KIT_IDENTITY_MODE = env.KIT_IDENTITY_MODE.trim();
+  }
   Object.assign(out, quickpageCreateEnv(env));
   Object.assign(
     out,

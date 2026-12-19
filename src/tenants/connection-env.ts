@@ -71,6 +71,7 @@ export async function connectionEnv(opts: {
   };
 
   set("GITLAB_HOST", new URL(connection.webUrl).host);
+  set("KIT_IDENTITY_MODE", connection.identityMode);
   const tokens = tokenProvider(connection, secrets);
   const service = await tokens.service();
   set("GITLAB_TOKEN", service);

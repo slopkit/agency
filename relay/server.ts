@@ -1,6 +1,7 @@
 import { errorMessage } from "../src/errors.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import { Pool } from "pg";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
 import {
   createOperatorIdentity,
@@ -22,11 +23,14 @@ import { gitLabEvent } from "../src/forge/gitlab-events.ts";
 import { envForgeConnection } from "../src/tenants/env-tenant.ts";
 import {
   isMachineActor,
+  noteRoleOf,
   roleOfAccount,
   summonedRoles,
 } from "../src/tenants/identities.ts";
 import type { ForgeConnection } from "../src/tenants/types.ts";
 import { connectionEnv } from "../src/tenants/connection-env.ts";
+import { createDailyRunClaims } from "../src/scheduler/claims.ts";
+import { createRelayScheduler } from "../src/scheduler/scheduler.ts";
 import {
   tenantRegistryFromEnv,
   type TenantRegistry,
@@ -122,13 +126,20 @@ import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
 /** Shape the dashboard needs from the project list. */
 type DashboardProjects = Array<{ id: string; path: string; name: string }>;
 
+/**
+ * The previous non-system note: its author, and its body when the reader has
+ * it, so a role marker can say which role wrote it. A bare string is an author
+ * alone.
+ */
+export type PreviousNote = { author: string; body?: string };
+
 export type FetchPreviousNoteAuthorFn = (opts: {
   gitlabUrl: string;
   projectId: string;
   token: string;
   mrIid: number;
   currentNoteId?: number;
-}) => Promise<string | null>;
+}) => Promise<string | PreviousNote | null>;
 
 export type MarkColdStartHintFn = (
   projectId: string,
@@ -136,6 +147,13 @@ export type MarkColdStartHintFn = (
 ) => void | Promise<void>;
 
 export type RelayDeps = {
+  /**
+   * Start a project pipeline for issue events (the `kit:sync-webhook` job).
+   * On by default for the relay's own tenant, whose projects include
+   * `agentic.yml`; a stored connection's handler turns it off, because its
+   * projects do not, and a pipeline there would run their own CI instead.
+   */
+  issuePipelines?: boolean;
   /**
    * The forge connection webhooks arrive on: whose accounts are ours, and how
    * a note summons a role. Defaults to the env tenant's GitLab connection.
@@ -397,7 +415,7 @@ export async function fetchPreviousNoteAuthor(
     mrIid: number;
     currentNoteId?: number;
   },
-): Promise<string | null> {
+): Promise<PreviousNote | null> {
   if (!opts.token) return null;
   const res = await gitlabFetch({
     apiUrl: gitlabApiUrlForBase(opts.gitlabUrl),
@@ -415,13 +433,16 @@ export async function fetchPreviousNoteAuthor(
   const notes = await res.json() as Array<{
     id?: number;
     system?: boolean;
+    body?: string;
     author?: { username?: string };
   }>;
   for (const note of notes) {
     if (opts.currentNoteId != null && note.id === opts.currentNoteId) continue;
     if (note.system === true) continue;
     const username = note.author?.username;
-    if (username) return username;
+    if (username) {
+      return { author: username, ...(note.body ? { body: note.body } : {}) };
+    }
   }
   return null;
 }
@@ -731,7 +752,8 @@ export function createRelayHandler(
   const buildDispatchDeps = (client: RuntimeApi): DispatchDeps => ({
     client,
     env,
-    preflight: deps.preflight ?? ((work) => defaultPreflight(work, env)),
+    preflight: deps.preflight ??
+      ((work) => defaultPreflight(work, env, connection)),
     resolveClone: deps.resolveClone ??
       ((work) => resolveCloneFromEnv(work, env)),
     consumeColdStart: deps.consumeColdStart,
@@ -1101,7 +1123,16 @@ export function createRelayHandler(
       }
 
       // --- Issue sync: still create a project pipeline ---
-      const syncVars = mapWebhookToTriggerVars(event);
+      const syncVars = deps.issuePipelines === false
+        ? null
+        : mapWebhookToTriggerVars(event);
+      if (deps.issuePipelines === false && event.kind === "issue") {
+        console.log(
+          `relay: issue event project=${projectId} (no sync pipeline on this connection)`,
+        );
+        res.writeHead(204).end();
+        return;
+      }
       if (syncVars) {
         console.log(
           `relay: create sync pipeline project=${projectId} event=${syncVars.KIT_EVENT} action=${syncVars.KIT_ACTION || ""}`,
@@ -1474,16 +1505,21 @@ async function handleAgentWebhook(
     }
     const currentNoteId = event.note.id;
     let previousNoteAuthor: string | null = null;
+    let previousNoteBody: string | undefined;
     // An operator request dispatches the roles it names and nothing else, so
     // the previous author is not read for it (it would add a role).
     if (!operator && ctx.apiToken) {
-      previousNoteAuthor = await ctx.fetchPrevNote({
+      const previous = await ctx.fetchPrevNote({
         gitlabUrl: ctx.gitlabUrl,
         projectId: ctx.projectId,
         token: ctx.apiToken,
         mrIid,
         currentNoteId,
       });
+      previousNoteAuthor = typeof previous === "string"
+        ? previous
+        : previous?.author ?? null;
+      previousNoteBody = typeof previous === "string" ? undefined : previous?.body;
     }
     const roles = operator
       ? resolveDispatchRoles({ labels, mentions, mentionsOnly: true }).filter(
@@ -1492,7 +1528,10 @@ async function handleAgentWebhook(
       : resolveDispatchRoles({
         labels,
         mentions,
-        previousRole: roleOfAccount(ctx.connection, previousNoteAuthor),
+        previousRole: noteRoleOf(ctx.connection, {
+          author: previousNoteAuthor,
+          body: previousNoteBody ?? null,
+        }),
         ignoreStateRole: mr.state === "merged" || mr.state === "closed",
       });
     console.log(
@@ -1874,7 +1913,11 @@ export function createRelayRouter(
         runtime,
         secrets,
       });
-      return build(connectionHandlerEnv, { connection, transcripts: null });
+      return build(connectionHandlerEnv, {
+        connection,
+        transcripts: null,
+        issuePipelines: false,
+      });
     })();
     handlers.set(id, { at: now(), handler: pending as Promise<RelayHandler> });
     pending.then(
@@ -1908,10 +1951,32 @@ export function createRelayRouter(
   };
 }
 
+/**
+ * The daily roles' scheduler (`src/scheduler/`), when the relay has a
+ * database to claim runs in. Stored connections are scheduled from the first
+ * tick; the relay's own tenant only with `KIT_RELAY_SCHEDULER=on`.
+ */
+function startRelayScheduler(env: NodeJS.ProcessEnv): void {
+  const dsn = (env.FLUE_DATABASE_URL || env.DATABASE_URL || "").trim();
+  if (!dsn) {
+    console.log("relay: scheduler off (no database)");
+    return;
+  }
+  createRelayScheduler({
+    env,
+    registry: tenantRegistryFromEnv(env),
+    secrets: secretStoreFromEnv(env),
+    claims: createDailyRunClaims(
+      new Pool({ connectionString: dsn, max: 1, connectionTimeoutMillis: 5_000 }),
+    ),
+  }).start();
+}
+
 if (import.meta.main) {
   installRelayConsoleTee();
   const port = Number(process.env.PORT || 8787);
   const handler = createRelayRouter();
+  startRelayScheduler(process.env);
   createServer((req, res) => {
     handler(req, res).catch((error) => {
       console.error("relay handler failed", error);

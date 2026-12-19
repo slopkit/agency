@@ -86,6 +86,7 @@ describe("createRelayRouter", () => {
     expect(seen).toEqual(["/hooks/gitlab?x=1", "/hooks/gitlab"]);
     expect(built[0]?.deps.connection?.id).toBe("acme-gl");
     expect(built[0]?.deps.transcripts).toBeNull();
+    expect(built[0]?.deps.issuePipelines).toBe(false);
     expect(built[0]?.env).toMatchObject({
       GITLAB_HOST: "gitlab.acme.test",
       KIT_WEBHOOK_TOKEN: "value-of-bao://acme#hook",

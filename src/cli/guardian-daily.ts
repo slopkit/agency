@@ -67,16 +67,23 @@ export async function dispatchGuardianDaily(opts: {
   });
 }
 
-async function main(): Promise<void> {
-  const client = RuntimeClient.fromEnv(process.env);
+/**
+ * One project's daily guardian run, from an env that names the project the
+ * way a CI job does (`CI_PROJECT_*`). The pipeline passes its own env; the
+ * relay scheduler passes a connection's env with the project filled in.
+ */
+export async function runGuardianDaily(env: NodeJS.ProcessEnv): Promise<string> {
+  const client = RuntimeClient.fromEnv(env);
   const result = await dispatchGuardianDaily({
     client: client as unknown as GuardianRuntimeClient,
-    ...ciRunFromEnv(process.env, {
-      repoUrl: process.env.KIT_GUARDIAN_REPO_URL,
-    }),
-    env: guardianCreateEnv(process.env),
+    ...ciRunFromEnv(env, { repoUrl: env.KIT_GUARDIAN_REPO_URL }),
+    env: guardianCreateEnv(env),
   });
-  console.log(dispatchLine(result));
+  return dispatchLine(result);
+}
+
+async function main(): Promise<void> {
+  console.log(await runGuardianDaily(process.env));
 }
 
 if (import.meta.main) {

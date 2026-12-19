@@ -30,6 +30,9 @@ import type { Forge } from "../src/forge/types.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import type { IdentityRole } from "../src/agents/identities.ts";
 import { envTokenProvider } from "../src/tenants/env-tenant.ts";
+import { preflightIdentities } from "../src/tenants/identities.ts";
+import { withRoleMarker } from "../src/forge/note-role.ts";
+import type { ForgeConnection } from "../src/tenants/types.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
 import { KIT } from "../src/gitlab/labels.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
@@ -297,7 +300,7 @@ export async function defaultPostRelayNote(
     return;
   }
   await forgeForProject(opts.projectId, token, env)
-    .addChangeNote(opts.mrIid, opts.body);
+    .addChangeNote(opts.mrIid, withRoleMarker(opts.body, role));
 }
 
 /**
@@ -463,6 +466,7 @@ export async function defaultReadOpenJanitorMrs(opts: {
 export async function defaultPreflight(
   work: AgentWork,
   env: NodeJS.ProcessEnv,
+  connection?: ForgeConnection,
 ): Promise<PreflightDecision> {
   const token = gitlabToken(env);
   if (!token || !work.projectId || !work.mrIid) {
@@ -476,5 +480,6 @@ export async function defaultPreflight(
     ...(work.requestedByOperator ? { requestedByOperator: true } : {}),
     ...(work.pipelineResult ? { pipelineResult: true } : {}),
     ...(work.redrive ? { redrive: work.redrive } : {}),
+    ...(connection ? { identities: preflightIdentities(connection) } : {}),
   });
 }

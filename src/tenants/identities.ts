@@ -7,6 +7,8 @@
  * users on GitLab.
  */
 import type { IdentityRole } from "../agents/identities.ts";
+import type { PreflightIdentities } from "../agent-ci/preflight.ts";
+import { markedRole } from "../forge/note-role.ts";
 import { isKitRole, type KitRole } from "../roles.ts";
 import type { ForgeConnection, ForgeIdentity } from "./types.ts";
 
@@ -80,6 +82,33 @@ export function roleOfAccount(
 ): KitRole | null {
   const role = ownAccount(connection, username ?? undefined)?.role;
   return role && isKitRole(role) ? role : null;
+}
+
+/**
+ * The role a note was written as: its role marker when one of our accounts
+ * wrote it, else the role its author's account acts for. A marker on a
+ * person's note is ignored.
+ */
+export function noteRoleOf(
+  connection: ForgeConnection,
+  note: { author?: string | null; body?: string | null },
+): KitRole | null {
+  const account = ownAccount(connection, note.author ?? undefined);
+  if (!account) return null;
+  const marked = markedRole(note.body);
+  if (marked && isKitRole(marked)) return marked;
+  return account.role && isKitRole(account.role) ? account.role : null;
+}
+
+/** Preflight's identity answers for one connection. */
+export function preflightIdentities(
+  connection: ForgeConnection,
+): PreflightIdentities {
+  return {
+    isMachine: (user) => isMachineActor(connection, user),
+    accountRole: (username) => roleOfAccount(connection, username),
+    noteRole: (note) => noteRoleOf(connection, note),
+  };
 }
 
 /**

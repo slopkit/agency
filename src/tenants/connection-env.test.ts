@@ -60,6 +60,7 @@ describe("connectionEnv", () => {
       PATH: "/bin",
       FLUE_DATABASE_URL: "postgres://relay",
       GITLAB_HOST: "gitlab.acme.test",
+      KIT_IDENTITY_MODE: "per-role",
       GITLAB_TOKEN: "svc",
       GITLAB_GROUP_ACCESS_TOKEN: "svc",
       KIT_TOKEN_REVIEWER: "rev",
