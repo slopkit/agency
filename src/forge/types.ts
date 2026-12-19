@@ -41,6 +41,12 @@ export type Change = {
   /** The head commit. */
   headSha?: string;
   hasConflicts?: boolean;
+  /**
+   * The host's own word for what would stop a merge now (GitLab's
+   * `detailed_merge_status`: `mergeable`, `conflict`, `ci_must_pass`, …);
+   * null when the host does not say.
+   */
+  mergeStatus?: string | null;
 };
 
 /** Fields a change update may set; absent fields are left alone. */
@@ -88,6 +94,14 @@ export type CommitInput = {
 
 export interface Forge {
   readonly kind: ForgeKind;
+
+  /** The repository's path on its host (`group/project`, `owner/repo`). */
+  getRepoPath(): Promise<string | null>;
+  /** Point a webhook of this repository at `url`, creating or updating it. */
+  ensureWebhook(input: {
+    url: string;
+    secret?: string;
+  }): Promise<{ id: number; action: "created" | "updated" }>;
 
   getChange(number: number): Promise<Change>;
   updateChange(number: number, patch: ChangePatch): Promise<void>;

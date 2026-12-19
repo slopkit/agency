@@ -7,7 +7,7 @@
  * — is read here, never through `relay/server.ts`. Not every export is a
  * `RelayDeps` field: `MISSING_RUNTIME` is the error for a runtime the
  * environment cannot address, `ciCapNotified` is process-lifetime state, and
- * `ciCapKey`, `gitlabForProject`, `resolveClient` and `makeTrigger` are helpers
+ * `ciCapKey`, `forgeForProject`, `resolveClient` and `makeTrigger` are helpers
  * (the last two also serve the handler, which is why they live beside the
  * defaults that call them). They live in this module rather than in
  * `relay/server.ts` so that the HTTP boundary answers routing questions and
@@ -25,6 +25,8 @@ import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { gatherPreflightFromGitLab } from "../src/agent-ci/wake-context.ts";
 import { errorMessage } from "../src/errors.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
+import { gitLabForge } from "../src/forge/gitlab.ts";
+import type { Forge } from "../src/forge/types.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
 import { KIT } from "../src/gitlab/labels.ts";
@@ -116,15 +118,11 @@ export async function defaultEnsureWebhook(
 ): Promise<void> {
   const token = gitlabToken(env);
   if (!token || !opts.hookUrl) return;
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
-  const result = await gitlab.ensureProjectWebhook({
-    url: opts.hookUrl,
-    token: env.KIT_WEBHOOK_TOKEN || undefined,
-  });
+  const result = await forgeForProject(opts.projectId, token, env)
+    .ensureWebhook({
+      url: opts.hookUrl,
+      ...(env.KIT_WEBHOOK_TOKEN ? { secret: env.KIT_WEBHOOK_TOKEN } : {}),
+    });
   console.log(
     `relay: ensure-webhook ${result.action} id=${result.id} ` +
       `project=${opts.projectId} url=${opts.hookUrl}`,
@@ -307,12 +305,8 @@ export async function defaultPostRelayNote(
     );
     return;
   }
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
-  await gitlab.createMrNote(opts.mrIid, opts.body);
+  await forgeForProject(opts.projectId, token, env)
+    .addChangeNote(opts.mrIid, opts.body);
 }
 
 /**
@@ -325,12 +319,20 @@ export function ciCapKey(projectId: string, mrIid: number): string {
   return `${projectId}:${mrIid}`;
 }
 
-export function gitlabForProject(projectId: string, token: string) {
-  return createGitLabClient({
-    apiUrl: gitlabApiUrl(),
+/**
+ * The forge of one repository, as `token`. GitLab is the only adapter; the
+ * host comes from the environment (`GITLAB_HOST`, `CI_API_V4_URL`).
+ */
+export function forgeForProject(
+  projectId: string,
+  token: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Forge {
+  return gitLabForge(createGitLabClient({
+    apiUrl: gitlabApiUrl(env),
     projectId,
     token,
-  });
+  }));
 }
 
 export async function defaultReadMr(opts: {
@@ -353,16 +355,16 @@ export async function defaultReadMr(opts: {
   hasConflicts?: boolean;
   detailedMergeStatus?: string | null;
 } | null> {
-  const mr = await gitlabForProject(opts.projectId, opts.token)
-    .getMergeRequest(opts.mrIid);
+  const mr = await forgeForProject(opts.projectId, opts.token)
+    .getChange(opts.mrIid);
   return {
     id: mr.id,
     labels: mr.labels,
     state: mr.state,
-    hasConflicts: mr.has_conflicts === true,
-    detailedMergeStatus: mr.detailed_merge_status ?? null,
+    hasConflicts: mr.hasConflicts === true,
+    detailedMergeStatus: mr.mergeStatus ?? null,
     ...(mr.title ? { title: mr.title } : {}),
-    ...(mr.web_url ? { webUrl: mr.web_url } : {}),
+    ...(mr.url ? { webUrl: mr.url } : {}),
   };
 }
 
@@ -370,9 +372,7 @@ export async function defaultReadProjectPath(opts: {
   projectId: string;
   token: string;
 }): Promise<string | null> {
-  const project = await gitlabForProject(opts.projectId, opts.token)
-    .getProject();
-  return project.path_with_namespace ?? null;
+  return await forgeForProject(opts.projectId, opts.token).getRepoPath();
 }
 
 export async function defaultReadMrLabelEvents(opts: {
@@ -380,8 +380,8 @@ export async function defaultReadMrLabelEvents(opts: {
   mrIid: number;
   token: string;
 }): Promise<LaneLabelEvent[]> {
-  return await gitlabForProject(opts.projectId, opts.token)
-    .fetchMrLabelEvents(opts.mrIid);
+  return await forgeForProject(opts.projectId, opts.token)
+    .listLabelEvents(opts.mrIid);
 }
 
 export async function defaultWriteMrLabels(opts: {
@@ -390,9 +390,9 @@ export async function defaultWriteMrLabels(opts: {
   labels: string[];
   token: string;
 }): Promise<void> {
-  await gitlabForProject(opts.projectId, opts.token).updateMergeRequest(
+  await forgeForProject(opts.projectId, opts.token).updateChange(
     opts.mrIid,
-    { labels: opts.labels.join(",") },
+    { labels: opts.labels },
   );
 }
 
@@ -423,17 +423,9 @@ export async function defaultRecordSession(
     return;
   }
   const runtimeUrl = (env.RIG_RUNTIME_URL || "").trim();
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
   try {
     const result = await recordSessionOnMr({
-      gitlab: {
-        getMergeRequest: (iid) => gitlab.getMergeRequest(iid),
-        updateMergeRequest: (iid, body) => gitlab.updateMergeRequest(iid, body),
-      },
+      forge: forgeForProject(opts.projectId, token, env),
       mrIid: opts.mrIid,
       entry: {
         role: opts.role,
@@ -459,17 +451,22 @@ export async function defaultReadMrPipelines(opts: {
   mrIid: number;
   token: string;
 }): Promise<Array<{ status: string }>> {
-  return await gitlabForProject(opts.projectId, opts.token)
-    .listMergeRequestPipelines(opts.mrIid);
+  return await forgeForProject(opts.projectId, opts.token)
+    .listCiRuns(opts.mrIid);
 }
 
 export async function defaultReadOpenJanitorMrs(opts: {
   projectId: string;
   token: string;
 }): Promise<JanitorLaneMr[]> {
-  const { mrs } = await gitlabForProject(opts.projectId, opts.token)
-    .listMergeRequestsByLabels([KIT.refactor, KIT.spec]);
-  return mrs;
+  const changes = await forgeForProject(opts.projectId, opts.token)
+    .listOpenChangesByLabels([KIT.refactor, KIT.spec]);
+  return changes.map((c) => ({
+    iid: c.number,
+    labels: c.labels,
+    ...(c.author ? { author: c.author } : {}),
+    source_branch: c.sourceBranch,
+  }));
 }
 
 export async function defaultPreflight(

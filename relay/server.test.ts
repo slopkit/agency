@@ -2950,7 +2950,7 @@ describe("createRelayHandler — the human question label", () => {
     const deps = {
       readMr: async () => ({
         id: 2003,
-        state: "opened",
+        state: "open",
         labels: ["kit::task", "status::ready", "human::question"],
       }),
       writeMrLabels: async (opts: { labels: string[] }) => {
@@ -3167,7 +3167,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
         // the assertion discriminate.
         readMr: async () => ({
           id: 3001,
-          state: "opened",
+          state: "open",
           labels: ["kit::task", "status::ready", "human::question"],
         }),
         writeMrLabels: async (opts: { labels: string[] }) => {
@@ -3442,7 +3442,7 @@ describe("createRelayHandler — pipeline wakes", () => {
     pipelines: Array<{ status: string }>,
   ): RelayDeps {
     return {
-      readMr: async () => ({ id: 7712, labels, state: "opened" }),
+      readMr: async () => ({ id: 7712, labels, state: "open" }),
       readMrPipelines: async () => pipelines,
     };
   }
@@ -3950,7 +3950,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
         (async () => ({
           id: 9,
           labels: opts.labels ?? ["kit::task", "status::ready"],
-          state: opts.state ?? "opened",
+          state: opts.state ?? "open",
           title: "A stall the nightly names",
           webUrl: "https://gitlab.example/g/p/-/merge_requests/244",
         })),
@@ -4157,7 +4157,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved"],
-        state: "opened",
+        state: "open",
         title: "A docs merge nobody ran",
         hasConflicts: false,
         detailedMergeStatus: "conflict",
@@ -4188,7 +4188,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved"],
-        state: "opened",
+        state: "open",
         hasConflicts: false,
         detailedMergeStatus: "checking",
       }),
@@ -4216,7 +4216,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved"],
-        state: "opened",
+        state: "open",
         hasConflicts: false,
         detailedMergeStatus: "mergeable",
       }),
@@ -4239,7 +4239,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved"],
-        state: "opened",
+        state: "open",
         hasConflicts: false,
         detailedMergeStatus: "conflict",
       }),
@@ -4263,7 +4263,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved"],
-        state: "opened",
+        state: "open",
         hasConflicts: false,
         detailedMergeStatus: "some_future_status_xyz",
       }),
@@ -4286,7 +4286,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved", "status::ready"],
-        state: "opened",
+        state: "open",
         hasConflicts: false,
         detailedMergeStatus: "conflict",
       }),
