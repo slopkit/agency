@@ -30,6 +30,9 @@ export function changeFromGitLab(mr: GitLabMr): Change {
     targetBranch: mr.target_branch,
     ...(mr.sha !== undefined ? { headSha: mr.sha } : {}),
     ...(mr.has_conflicts !== undefined ? { hasConflicts: mr.has_conflicts } : {}),
+    ...(mr.detailed_merge_status !== undefined
+      ? { mergeStatus: mr.detailed_merge_status }
+      : {}),
   };
 }
 
@@ -50,6 +53,17 @@ export class GitLabForge implements Forge {
 
   constructor(client: GitLabClient) {
     this.client = client;
+  }
+
+  async getRepoPath(): Promise<string | null> {
+    return (await this.client.getProject()).path_with_namespace ?? null;
+  }
+
+  ensureWebhook(input: { url: string; secret?: string }) {
+    return this.client.ensureProjectWebhook({
+      url: input.url,
+      ...(input.secret !== undefined ? { token: input.secret } : {}),
+    });
   }
 
   async getChange(number: number): Promise<Change> {

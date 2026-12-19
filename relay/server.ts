@@ -88,7 +88,7 @@ import {
   defaultRecordSession,
   defaultSyncPushFromRef,
   defaultWriteMrLabels,
-  gitlabForProject,
+  forgeForProject,
   resolveClient,
 } from "./env-deps.ts";
 import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
@@ -1224,9 +1224,9 @@ async function dispatchHumanOpenedMr(
   if (!status) {
     if (!ctx.apiToken) return null;
     const next = [...args.labels, STATUS.draft];
-    await gitlabForProject(args.projectId, ctx.apiToken).updateMergeRequest(
+    await forgeForProject(args.projectId, ctx.apiToken).updateChange(
       args.mrIid,
-      { labels: next.join(",") },
+      { labels: next },
     );
     console.log(
       `relay: mr open by ${args.actor ?? "?"} added ${STATUS.draft} ` +
