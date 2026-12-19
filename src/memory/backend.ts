@@ -163,6 +163,8 @@ export const TIERED_MEMORY_TOOLS = [
   "forget",
   "recall",
   "grep",
+  "log",
+  "timeline",
   "history",
 ];
 

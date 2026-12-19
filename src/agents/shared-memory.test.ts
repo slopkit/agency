@@ -332,6 +332,16 @@ describe("memory on the tiered system", () => {
     });
   });
 
+  it("does not send the memory again when only the recent work changed", async () => {
+    await withEnv(TIERED_ENV, async () => {
+      const digest = (work: string) => `${NOTES}\n\nRecent work (oldest first):\n${work}`;
+      expect((await wake(async () => digest("- 2026-12-19 10:00 janitor: one\n"))).appended).toHaveLength(1);
+      const later = digest("- 2026-12-19 10:00 janitor: one\n- 2026-12-19 11:00 janitor: two\n");
+      expect((await wake(async () => later)).appended).toEqual([]);
+      expect(flue.state.get("memoryDigest")).toBe(later);
+    });
+  });
+
   it("sends nothing while tier 0 is empty", async () => {
     await withEnv(TIERED_ENV, async () => {
       const { base, appended } = await wake(async () => "");
@@ -404,7 +414,11 @@ describe("sharedInstructionsForRole on the layer", () => {
     expect(text).toContain("Before you answer from memory or write");
     expect(text).toContain("passing its `id` instead of writing a duplicate");
     expect(text).toContain(`\`${memoryToolName("history")}\` (\`pattern\`)`);
-    expect(text).toContain("Timeline entries are written automatically");
+    // Progress goes to the timeline, and a skill's daily page with it.
+    expect(text).toContain(`\`${memoryToolName("log")}\` (\`entry\`)`);
+    expect(text).toContain("never in a note");
+    expect(text).toContain(`\`daily/<date>.md\`, call \`${memoryToolName("log")}\``);
+    expect(text).not.toContain("Timeline entries are written automatically");
     expect(text).not.toContain("`mcp__memory__read`");
     expect(sharedInstructionsForRole("developer", "layer")).toBe(
       sharedInstructionsForRole("developer", "layer", "flat-wiki"),

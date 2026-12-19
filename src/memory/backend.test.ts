@@ -213,7 +213,7 @@ describe("memoryLayerFromEnv", () => {
     expect(memoryLayerFromEnv(env(layer))?.tools).toEqual(["read", "write", "search", "list"]);
     expect(memoryLayerFromEnv(env({ ...layer, KIT_MEMORY_SYSTEM: "tiered" }))).toEqual({
       url: "http://127.0.0.1:41234/mcp",
-      tools: ["write", "supersede", "forget", "recall", "grep", "history"],
+      tools: ["write", "supersede", "forget", "recall", "grep", "log", "timeline", "history"],
       system: "tiered",
     });
   });
