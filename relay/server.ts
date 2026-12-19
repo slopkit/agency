@@ -17,17 +17,12 @@ import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { stateWakeMessage } from "../src/relay/docs-step-message.ts";
 import {
-  hasKitOrStatusLabelChange,
-  labelDelta,
-  labelTitles,
-  labelsFrom,
   mapWebhookToTriggerVars,
-  projectFromWebhook,
-  pushCheckoutSha,
-  pushDeletedBranch,
-  pushPreviousSha,
+  touchesKitOrStatus,
   type TriggerVars,
 } from "../src/relay/gitlab-payload.ts";
+import type { ForgeEvent } from "../src/forge/events.ts";
+import { gitLabEvent } from "../src/forge/gitlab-events.ts";
 import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
 import { REDRIVE_PATH } from "../src/integration/stall-redrive.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
@@ -52,8 +47,6 @@ import {
   ciWakeMessage,
   decidePipelineWake,
   leadingFailures,
-  pipelineMrIid,
-  pipelineStatus,
 } from "../src/relay/pipeline-wake.ts";
 import {
   dispatchAgentWork,
@@ -940,13 +933,18 @@ export function createRelayHandler(
     try {
       const raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
       bodyBytes = Buffer.byteLength(raw);
-      const event = JSON.parse(raw) as Record<string, unknown>;
-      parsed = event;
-      const kind = String(event.object_kind ?? "?");
+      const payload = JSON.parse(raw) as Record<string, unknown>;
+      parsed = payload;
+      const event = gitLabEvent(payload);
+      const kind = event.hostKind;
       const gitlabUrl = gitlabBaseUrl(env);
-      const fromHook = projectFromWebhook(event);
+      const fromHook = event.repo;
       const projectId = fromHook?.id || env.GITLAB_PROJECT_ID || "";
-      const ref = fromHook?.defaultBranch || env.KIT_TRIGGER_REF || "main";
+      // A payload with a project block defaults its branch to main; only one
+      // with none falls back to the configured trigger ref.
+      const ref = fromHook
+        ? fromHook.defaultBranch || "main"
+        : env.KIT_TRIGGER_REF || "main";
       const apiToken = gitlabToken(env);
 
       if (!projectId) {
@@ -962,13 +960,11 @@ export function createRelayHandler(
       // `WEBHOOK_ENSURE_TTL_MS`, and a failure clears the slot for a retry.
       ensureWebhookOnce({ projectId, hookUrl: webhookHookUrl(env, req.headers) });
 
-      const pushSha = pushCheckoutSha(event);
-      if (kind === "push") {
-        if (!pushSha && !pushDeletedBranch(event)) {
+      if (event.kind === "push") {
+        const pushSha = event.sha;
+        if (!pushSha && !event.deleted) {
           console.log(
-            `relay: ignore push project=${projectId} ref=${
-              String(event.ref ?? "")
-            }`,
+            `relay: ignore push project=${projectId} ref=${event.ref}`,
           );
           res.writeHead(204).end();
           return;
@@ -984,7 +980,7 @@ export function createRelayHandler(
           await syncPushFromRef({
             projectId,
             sha: pushSha,
-            previousSha: pushPreviousSha(event),
+            previousSha: event.previousSha,
             recordEvent: (event) => getRelayObservability().recordEvent(event),
           });
         } catch (error) {
@@ -994,10 +990,8 @@ export function createRelayHandler(
           );
           return;
         }
-        const defaultBranch = fromHook?.defaultBranch ||
-          env.KIT_TRIGGER_REF ||
-          "main";
-        const pushedBranch = String(event.ref ?? "").replace(
+        const defaultBranch = ref;
+        const pushedBranch = event.ref.replace(
           /^refs\/heads\//,
           "",
         );
@@ -1051,7 +1045,7 @@ export function createRelayHandler(
               );
             } else {
               const prompt = buildSubscriptionPrompt({
-                projectPath: fromHook?.pathWithNamespace,
+                projectPath: fromHook?.path,
                 projectId,
                 object: facts.object,
                 status: facts.status,
@@ -1132,7 +1126,7 @@ export function createRelayHandler(
       try {
         const handled = await handleAgentWebhook(event, {
           projectId,
-          projectPath: fromHook?.pathWithNamespace,
+          projectPath: fromHook?.path,
           gitlabUrl,
           apiToken,
           dispatchDeps,
@@ -1356,7 +1350,7 @@ async function clearQuestionOnReply(
 }
 
 async function handleAgentWebhook(
-  event: Record<string, unknown>,
+  event: ForgeEvent,
   ctx: {
     projectId: string;
     projectPath?: string;
@@ -1380,7 +1374,6 @@ async function handleAgentWebhook(
     subscriptionLine?: string;
   },
 ): Promise<AgentHandleResult> {
-  const kind = event.object_kind;
   const run = (work: AgentWork) => {
     if (!ctx.dispatchDeps) return Promise.reject(new Error(MISSING_RUNTIME));
     // Enrich, do not re-dispatch: a subscribed MR that has an agent-facing
@@ -1403,19 +1396,13 @@ async function handleAgentWebhook(
     );
   };
 
-  if (kind === "note") {
-    const user = event.user as
-      | { id?: number | string; username?: string }
-      | undefined;
-    const attrs = event.object_attributes as Record<string, unknown> | undefined;
-    const mr = event.merge_request as Record<string, unknown> | undefined;
-    if (!attrs || !mr) return null;
-    if (attrs.system === true) return null;
+  if (event.kind === "note") {
+    const user = event.actor;
+    const mr = event.change;
+    if (!mr) return null;
+    if (event.note.system) return null;
 
-    const noteBody = String(attrs.note ?? attrs.description ?? "").slice(
-      0,
-      4000,
-    );
+    const noteBody = event.note.body.slice(0, 4000);
     // Parsed once: the bot-drop guard and the operator note's role list are the
     // same answer to "which roles does this note name".
     const mentions = parseAgentMentions(noteBody);
@@ -1447,15 +1434,15 @@ async function handleAgentWebhook(
     if (operatorRequest) {
       console.log(
         `relay: note actor verdict project=${ctx.projectId} ` +
-          `mr=!${Number(mr.iid)} user=${user?.username ?? "?"} ` +
+          `mr=!${mr.number} user=${user?.username ?? "?"} ` +
           `operator=${operator}`,
       );
     }
     if (botActor && !operator) return null;
 
-    const mrIid = Number(mr.iid);
-    const mrId = Number(mr.id ?? 0);
-    const labels = labelsFrom(mr);
+    const mrIid = mr.number;
+    const mrId = mr.id;
+    const labels = mr.labels;
     // A human replying is the answer to an agent's question. Clear the marker
     // before dispatch so the reply that unblocks the agent also unblocks the
     // merge it was refusing; a failed write leaves the note wake intact. An
@@ -1464,9 +1451,7 @@ async function handleAgentWebhook(
     if (!operator && ctx.apiToken && labels.includes(HUMAN.question)) {
       await clearQuestionOnReply(ctx, mrIid);
     }
-    const currentNoteId = typeof attrs.id === "number"
-      ? attrs.id
-      : Number(attrs.id) || undefined;
+    const currentNoteId = event.note.id;
     let previousNoteAuthor: string | null = null;
     // An operator request dispatches the roles it names and nothing else, so
     // the previous author is not read for it (it would add a role).
@@ -1487,8 +1472,7 @@ async function handleAgentWebhook(
         labels,
         noteBody,
         previousNoteAuthor,
-        ignoreStateRole: String(mr.state ?? "") === "merged" ||
-          String(mr.state ?? "") === "closed",
+        ignoreStateRole: mr.state === "merged" || mr.state === "closed",
       });
     console.log(
       `relay: note project=${ctx.projectId} mr=!${mrIid} ` +
@@ -1502,10 +1486,8 @@ async function handleAgentWebhook(
       );
       return { dispatched: 0 };
     }
-    const mrTitle = String(
-      mr.title ?? attrs.title ?? "",
-    ).trim() || undefined;
-    const mrUrl = String(mr.web_url ?? mr.url ?? "").trim() || undefined;
+    const mrTitle = mr.title.trim() || undefined;
+    const mrUrl = mr.url;
     const author = user?.username || undefined;
     let n = 0;
     for (const role of roles) {
@@ -1529,9 +1511,9 @@ async function handleAgentWebhook(
     return { dispatched: n };
   }
 
-  if (kind === "pipeline") {
-    const mrIid = pipelineMrIid(event);
-    const status = pipelineStatus(event);
+  if (event.kind === "ci") {
+    const mrIid = event.changeNumber;
+    const status = event.status;
     if (!mrIid || !status) return null;
     if (!ctx.apiToken) return null;
     if (!ctx.dispatchDeps) return missingRuntime();
@@ -1579,14 +1561,11 @@ async function handleAgentWebhook(
     return { dispatched: 1 };
   }
 
-  if (kind === "merge_request") {
-    const attrs = event.object_attributes as Record<string, unknown> | undefined;
-    if (!attrs) return null;
-    const action = String(attrs.action ?? "");
-    const mrIid = Number(attrs.iid);
-    const mrId = Number(attrs.id ?? 0);
-    const attrLabels = labelsFrom(attrs);
-    const labels = attrLabels.length > 0 ? attrLabels : labelTitles(event.labels);
+  if (event.kind === "change") {
+    const { action, change } = event;
+    const mrIid = change.number;
+    const mrId = change.id;
+    const labels = change.labels;
 
     console.log(
       `relay: mr project=${ctx.projectId} mr=!${mrIid} action=${action} ` +
@@ -1624,21 +1603,18 @@ async function handleAgentWebhook(
       // ever consults `hasKitOrStatusLabelChange`, this becomes a loop.
       if (ctx.apiToken) {
         // A close is not a merge, so it keeps its status label.
-        const terminalMerge = attrs.state === "merged" ||
-          attrs.merged_at != null;
+        const terminalMerge = change.state === "merged" ||
+          change.mergedAt != null;
         if (terminalMerge) {
           await clearMergedMrLabels(ctx, mrIid);
         }
       }
       if (!ctx.dispatchDeps) return missingRuntime();
       let n = 0;
-      const title = String(attrs.title ?? "");
-      const defaultBranch = String(
-        (event.project as { default_branch?: string } | undefined)
-          ?.default_branch ||
-          process.env.KIT_TRIGGER_REF ||
-          "main",
-      );
+      const title = change.title;
+      const defaultBranch = event.repo?.defaultBranch ||
+        process.env.KIT_TRIGGER_REF ||
+        "main";
       if (labels.includes(KIT.spec)) {
         console.log(
           `relay: mr merge → scaffolder split project=${ctx.projectId} mr=!${mrIid}`,
@@ -1724,7 +1700,7 @@ async function handleAgentWebhook(
       // follows and the lane role would never wake. Dispatch those.
       // The guardian is `bot-guardian`, so kit::protector self-advance flows
       // through this same path — no separate branch.
-      const actor = (event.user as { username?: string } | undefined)?.username;
+      const actor = event.actor?.username;
       if (!isAgentUsername(actor)) {
         return await dispatchHumanOpenedMr(ctx, {
           projectId: ctx.projectId,
@@ -1763,18 +1739,18 @@ async function handleAgentWebhook(
     }
 
     if (action === "update") {
-      const delta = labelDelta(event);
-      const mrState = String(attrs.state ?? "");
+      const delta = event.labelDelta;
+      const mrState = change.state;
       const answered = delta.removed.includes(HUMAN.question) &&
         mrState !== "merged" && mrState !== "closed";
-      const actor = (event.user as { username?: string } | undefined)?.username;
+      const actor = event.actor?.username;
       // The relay clears `human::question` itself when a person replies, so the
       // label-update event it causes must not wake the role a second time: the
       // note path already dispatched it. A person removing the label by hand is
       // a wake of its own — that is how "go ahead" is said without a note.
       const selfCleared = answered && isMachineUsername(actor);
       if (
-        !hasKitOrStatusLabelChange(event) && (!answered || selfCleared)
+        !touchesKitOrStatus(delta) && (!answered || selfCleared)
       ) {
         console.log(
           `relay: mr update ignored (no kit/status/human question change) ` +

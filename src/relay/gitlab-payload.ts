@@ -14,6 +14,7 @@ import {
   isMachineUsername,
 } from "../agents/identities.ts";
 import { isKitLabel, isStatusLabel } from "../gitlab/labels.ts";
+import type { ForgeEvent } from "../forge/events.ts";
 
 /** Pipeline trigger variables for the issue-sync job (`kit:sync-webhook`). */
 export type TriggerVars = Record<string, string>;
@@ -87,8 +88,14 @@ export function labelDelta(event: unknown): { added: string[]; removed: string[]
 
 /** True when kit:: or status:: labels were added/removed (not next:: alone). */
 export function hasKitOrStatusLabelChange(event: unknown): boolean {
-  const { added, removed } = labelDelta(event);
-  return [...added, ...removed].some((l) =>
+  return touchesKitOrStatus(labelDelta(event));
+}
+
+/** Whether a label delta adds or removes a `kit::` or `status::` label. */
+export function touchesKitOrStatus(
+  delta: { added: readonly string[]; removed: readonly string[] },
+): boolean {
+  return [...delta.added, ...delta.removed].some((l) =>
     isKitLabel(l) || isStatusLabel(l)
   );
 }
@@ -102,54 +109,41 @@ export function labelsFrom(source: unknown): string[] {
  * Map a GitLab webhook payload to pipeline trigger variables for **issue sync**
  * only (`kit:sync-webhook`). Agent MR events enqueue jobs instead.
  */
-export function mapWebhookToTriggerVars(event: unknown): TriggerVars | null {
-  if (!event || typeof event !== "object") return null;
-  const body = event as Record<string, unknown>;
-  const objectKind = body.object_kind;
-  const user = body.user as { username?: string } | undefined;
+export function mapWebhookToTriggerVars(event: ForgeEvent): TriggerVars | null {
+  const username = event.actor?.username;
 
-  if (objectKind === "issue") {
-    const attrs = body.object_attributes as Record<string, unknown> | undefined;
-    if (!attrs) return null;
+  if (event.kind === "issue") {
     // A pipeline per issue write is not free: the stall report's own nightly
     // bookkeeping lands here and starts the full `main` pipeline seconds after
     // the maintenance schedule starts the same work. Access-token actors are
     // the only ones dropped — humans and `bot-*` roles keep syncing.
-    if (isAccessTokenUsername(user?.username)) return null;
+    if (isAccessTokenUsername(username)) return null;
     return {
       KIT_EVENT: "issue",
-      KIT_ACTION: String(attrs.action ?? ""),
-      KIT_IID: String(attrs.iid ?? ""),
-      KIT_MESSAGE: `Sync issue #${String(attrs.iid)} (${String(attrs.action)})`,
+      KIT_ACTION: event.action,
+      KIT_IID: String(event.number),
+      KIT_MESSAGE: `Sync issue #${event.number} (${event.action})`,
     };
   }
 
-  if (objectKind === "note") {
-    if (isMachineUsername(user?.username)) return null;
-    const attrs = body.object_attributes as Record<string, unknown> | undefined;
-    const issue = body.issue as Record<string, unknown> | undefined;
-    if (!attrs) return null;
-    if (attrs.system === true) return null;
+  if (event.kind === "note") {
+    if (isMachineUsername(username)) return null;
+    if (event.note.system) return null;
     // MR notes enqueue agent jobs; only issue notes still trigger sync.
-    if (body.merge_request) return null;
-    if (!issue) return null;
-    const noteBody = String(attrs.note ?? attrs.description ?? "").slice(
-      0,
-      4000,
-    );
+    if (event.change) return null;
+    if (event.issueNumber === undefined) return null;
     return {
       KIT_EVENT: "note",
       KIT_ACTION: "note",
-      KIT_IID: String(issue.iid ?? ""),
-      KIT_NOTE_BODY: noteBody,
-      KIT_MESSAGE: `Issue note on #${String(issue.iid)}`,
+      KIT_IID: String(event.issueNumber),
+      KIT_NOTE_BODY: event.note.body.slice(0, 4000),
+      KIT_MESSAGE: `Issue note on #${event.issueNumber}`,
     };
   }
 
   return null;
 }
 
-/** The project a webhook event belongs to, or null when it names none. */
 export function projectFromWebhook(event: unknown): {
   id: string;
   defaultBranch: string;
