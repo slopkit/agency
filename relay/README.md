@@ -565,10 +565,17 @@ the MR exists (commit message `plan: link <slug> to !<iid>`). That line is the o
 plan → MR edge: `kit::spec` / `kit::epic` / `kit::task` labels carry the kind and no field carries
 the parent, so a plan file without its own iid cannot be joined to its MR.
 
-`mr_iid` also makes the file eligible for the push webhook's description sync
-(`applyPushSync`), which is otherwise dormant. That sync reads the remote description first and
-skips the PUT when it already matches the plan body, so a no-op push does not rewrite 35+ MR
-descriptions.
+`mr_iid` also makes the file a mirror that the push webhook projects onto its merge request. One
+mirror file owns one merge request: the push sync reads ownership across the pushed tree before
+writing, so a target claimed by two files is reported with both paths and never written, even when
+the push changed only one of them. A push writes only the mirror files among its changed paths,
+taken from GitLab's compare read between the previous and new SHA rather than the webhook's
+truncated commit list. It never writes a merged or closed merge request, and a state read that
+fails is counted as failed rather than written blind. A push that touches no mirror file walks none
+of the mirror tree; a range that cannot be resolved (no previous SHA, deleted ref, failed, empty or
+truncated comparison) writes nothing and names the reason in the relay's push-sync log line and
+event. Retyping a spec to a task moves the link from the brief to the task plan, so the tree keeps
+one owner.
 
 Backfill for plans that predate the write-back:
 
@@ -578,10 +585,12 @@ node --experimental-strip-types scripts/link-plan-mrs.ts --apply    # write
 ```
 
 It matches branch first and title second, never guesses: a branch with two MRs is `ambiguous` and
-gets nothing. It writes only the one line it adds, without a YAML round trip, so the diff is the
-backfill and nothing else. The last line counts everything (`linked=N branch_only=N unchanged=N
-unmatched=N ambiguous=N failed=N`) and the script exits 1 when a plan is unmatched, ambiguous, or a
-lookup failed, so a CI run cannot look green with orphans in it.
+gets nothing. A plan whose matched merge request is already claimed by another mirror file is
+`owned` and is not linked. It writes only the one line it adds, without a YAML round trip, so the
+diff is the backfill and nothing else. The last line counts everything (`linked=N branch_only=N
+unchanged=N unmatched=N ambiguous=N owned=N failed=N`) and the script exits 1 when a plan is
+unmatched, ambiguous, already owned, or a lookup failed, so a CI run cannot look green with orphans
+in it.
 
 Two details matter if you write a script of your own against this code:
 
@@ -605,7 +614,8 @@ relay’s `KIT_WEBHOOK_TOKEN` (or the group `GITLAB_WEBHOOK_TOKEN`); `ensure-web
 refuses to register a hook without it.
 `ensure-webhook` (CLI at setup, or first inbound webhook) registers Push / Issue / MR / Comment /
 Pipeline hooks.
-A branch push walks `.slopkit/specs` and `.slopkit/plans` at that SHA and updates existing issues/MRs.
+A branch push projects only the mirror files among its changed paths at that SHA and updates their
+existing issues and open merge requests, with the same one-owner rule as above.
 
 Pipeline events only reach a project’s hook once `kit:ensure-webhook` has re-run there after this
 change; the registration is a PUT, so re-running updates the existing hook instead of duplicating
