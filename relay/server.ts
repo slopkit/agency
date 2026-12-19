@@ -148,6 +148,13 @@ export type MarkColdStartHintFn = (
 
 export type RelayDeps = {
   /**
+   * Start a project pipeline for issue events (the `kit:sync-webhook` job).
+   * On by default for the relay's own tenant, whose projects include
+   * `agentic.yml`; a stored connection's handler turns it off, because its
+   * projects do not, and a pipeline there would run their own CI instead.
+   */
+  issuePipelines?: boolean;
+  /**
    * The forge connection webhooks arrive on: whose accounts are ours, and how
    * a note summons a role. Defaults to the env tenant's GitLab connection.
    */
@@ -1116,7 +1123,16 @@ export function createRelayHandler(
       }
 
       // --- Issue sync: still create a project pipeline ---
-      const syncVars = mapWebhookToTriggerVars(event);
+      const syncVars = deps.issuePipelines === false
+        ? null
+        : mapWebhookToTriggerVars(event);
+      if (deps.issuePipelines === false && event.kind === "issue") {
+        console.log(
+          `relay: issue event project=${projectId} (no sync pipeline on this connection)`,
+        );
+        res.writeHead(204).end();
+        return;
+      }
       if (syncVars) {
         console.log(
           `relay: create sync pipeline project=${projectId} event=${syncVars.KIT_EVENT} action=${syncVars.KIT_ACTION || ""}`,
@@ -1897,7 +1913,11 @@ export function createRelayRouter(
         runtime,
         secrets,
       });
-      return build(connectionHandlerEnv, { connection, transcripts: null });
+      return build(connectionHandlerEnv, {
+        connection,
+        transcripts: null,
+        issuePipelines: false,
+      });
     })();
     handlers.set(id, { at: now(), handler: pending as Promise<RelayHandler> });
     pending.then(

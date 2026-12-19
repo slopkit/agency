@@ -1914,6 +1914,23 @@ describe("createRelayHandler — Rig dispatch", () => {
     );
   });
 
+  it("a connection without issue pipelines acks an issue event and starts nothing", async () => {
+    const createProjectPipeline = vi.fn(async () =>
+      new Response('{"id":1}', { status: 201 })
+    );
+    const { status, created } = await postHook(
+      {
+        object_kind: "issue",
+        project,
+        object_attributes: { action: "open", iid: 9 },
+      },
+      { createProjectPipeline, issuePipelines: false },
+    );
+    expect(status).toBe(204);
+    expect(createProjectPipeline).not.toHaveBeenCalled();
+    expect(created).toEqual([]);
+  });
+
   it("an issue written by an access-token bot starts no pipeline", async () => {
     // The pair that matters: the write happens, the pipeline does not.
     const createProjectPipeline = vi.fn(async () =>
