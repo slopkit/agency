@@ -1,7 +1,7 @@
 # memory-flat-wiki: the group memory as a session service next to Flue.
 # `mem mcp --system flat-wiki` (slopkit/mem) serves read/write/search/list and
 # the startup digest over MCP; a session created with KIT_MEMORY_SYSTEM=tiered
-# gets `--system tiered` instead (write/supersede/forget/recall/grep/history).
+# gets `--system tiered` instead (write/supersede/forget/recall/grep/log/timeline/history).
 # Agency mounts it in `src/agents/shared.ts` when the session's backend is
 # `layer`, with the system's tool list (`memoryLayerFromEnv`), so Flue's env
 # names only the URL. Factory form, like layers/protector: the caller injects

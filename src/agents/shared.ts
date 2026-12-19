@@ -202,22 +202,27 @@ const MEMORY_RULE =
   "- Group memory wiki: use `memory_read` / `memory_write` / `memory_search` / `memory_list` (shared vs your role scope). Timeline entries are written automatically after each run.";
 
 /**
- * The digest without mem's `### Recent timeline` section (up to the next
- * `##`/`###` heading or the end), which changes after every run.
+ * The digest without its timeline, which changes after every run: the flat
+ * wiki's `### Recent timeline` section (up to the next `##`/`###` heading or
+ * the end), and tiered's `Recent work (oldest first):` block, which mem puts
+ * last.
  */
-function withoutTimeline(text: string): string {
-  return text.replace(/^### Recent timeline\n[\s\S]*?(?=^#{2,3} |(?![\s\S]))/m, "");
+export function withoutTimeline(text: string): string {
+  return text
+    .replace(/^### Recent timeline\n[\s\S]*?(?=^#{2,3} |(?![\s\S]))/m, "")
+    .replace(/^Recent work \(oldest first\):\n[\s\S]*$/m, "");
 }
 
 const LAYER_MEMORY_RULE = `- Group memory wiki: your memory arrives as a message wrapped in a \`<memory>\` tag whose text starts \`You remember that:\`, and again in your instructions; the message is sent again whenever the indexes change (not the recent timeline, which the instructions keep current), and the newest \`<memory>\` message is current when the two differ. Use \`${memoryToolName("read")}\` / \`${memoryToolName("write")}\` / \`${memoryToolName("search")}\` / \`${memoryToolName("list")}\` to read, write, search and list the wiki (\`scope\`: \`shared\` or \`role\`; \`search\` also takes \`both\`). Where a skill or a note names \`memory_read\`, \`memory_write\`, \`memory_search\` or \`memory_list\`, call the \`${memoryToolName("")}\` tool of the same name. There is no \`memory_project_list\`: read \`shared/projects/index.md\`, the table it returned. Timeline entries are written automatically after each run.`;
 
 const tiered = (tool: string) => `\`${memoryToolName(tool)}\``;
 /**
- * The rule for mem's tiered system: notes instead of wiki pages. Its `startup`
- * prompt is non-empty only while tier 0 holds notes, and it has no
- * `### Recent timeline` section, so hashing the whole digest is right.
+ * The rule for mem's tiered system: notes for durable facts, a timeline for
+ * finished work, instead of wiki pages. Its `startup` prompt holds tier 0's
+ * notes and then the newest timeline entries (`Recent work`), which
+ * `withoutTimeline` leaves out of the digest hash.
  */
-const TIERED_MEMORY_RULE = `- Group memory: your memory arrives as a message wrapped in a \`<memory>\` tag whose text starts \`You remember that:\`, and again in your instructions, but only while you have notes you always remember; the newest \`<memory>\` message is current when the two differ. When you start a task, call ${tiered("recall")}. Before you answer from memory or write, ${tiered("grep")} for the note (\`pattern\`; it returns up to ten whole notes). Save with ${tiered("write")}: one fact or topic per note, at most 300 tokens, a one-line \`title\`, links to other notes as \`[[id]]\`, and \`hint\` \`low\` or \`high\` for how much it matters. When a note already covers it, update that note by passing its \`id\` instead of writing a duplicate; omit \`id\` only for a new note. When a note is outdated, write its replacement first, then ${tiered("supersede")} (\`old\`, \`new\`); ${tiered("forget")} a note that was wrong; ${tiered("history")} (\`pattern\`) finds outdated notes. Where a skill or a note names \`memory_read\` or \`memory_search\`, call ${tiered("grep")}; for \`memory_list\` call ${tiered("recall")}; for \`memory_write\` call ${tiered("write")}. There are no wiki paths here: where a skill names a page such as \`daily/<date>.md\`, write a note with that path in its title. Timeline entries are written automatically after each run.`;
+const TIERED_MEMORY_RULE = `- Group memory: your memory arrives as a message wrapped in a \`<memory>\` tag whose text starts \`You remember that:\` (notes you always remember) or \`Recent work\` (the newest timeline entries), and again in your instructions; the newest \`<memory>\` message is current when the two differ. When you start a task, call ${tiered("recall")}. Before you answer from memory or write, ${tiered("grep")} for the note (\`pattern\`; it returns up to ten whole notes). Save with ${tiered("write")}: one fact or topic per note, at most 300 tokens, a one-line \`title\`, links to other notes as \`[[id]]\`, and \`hint\` \`low\` or \`high\` for how much it matters. When a note already covers it, update that note by passing its \`id\` instead of writing a duplicate; omit \`id\` only for a new note. When a note is outdated, write its replacement first, then ${tiered("supersede")} (\`old\`, \`new\`); ${tiered("forget")} a note that was wrong; ${tiered("history")} (\`pattern\`) finds outdated notes. Notes hold durable facts, not progress: when you finish a piece of work, call ${tiered("log")} (\`entry\`) with one or two sentences of what you did, with links (merge request, pipeline) and the \`[[id]]\`s of notes it touched; a merge request's status, what a run did and a daily summary go there, never in a note. ${tiered("timeline")} (\`pattern\` optional) prints past entries. Where a skill or a note names \`memory_read\` or \`memory_search\`, call ${tiered("grep")}; for \`memory_list\` call ${tiered("recall")}; for \`memory_write\` call ${tiered("write")}. There are no wiki paths here: where a skill names a daily page such as \`daily/<date>.md\`, call ${tiered("log")} with what that page would say; for any other page, write a note with that path in its title. Agency also records each run on its own; your \`log\` entry says what the run achieved.`;
 
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
