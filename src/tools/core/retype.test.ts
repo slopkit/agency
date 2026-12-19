@@ -6,6 +6,8 @@ import type { ToolStep } from "@flue/runtime";
 import { KIT, STATUS } from "../../gitlab/labels.ts";
 import type { ToolContext } from "../types.ts";
 import { retypeMr } from "./retype.ts";
+import type { GitLabClient } from "../../gitlab/client.ts";
+import { gitLabForge } from "../../forge/gitlab.ts";
 
 const stepStub: ToolStep = {
   async do(_name, fn) {
@@ -47,7 +49,7 @@ function ctx(
       role,
       projectId: "1",
       mrIid: 3,
-      gitlab: gitlab as unknown as ToolContext["gitlab"],
+      forge: gitLabForge(gitlab as unknown as GitLabClient),
       getCurrentLabels: async () => labels,
       getLabelEvents: async () => [],
       applyStatusChange: async () => undefined,

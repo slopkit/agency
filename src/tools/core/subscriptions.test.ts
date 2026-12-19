@@ -9,12 +9,14 @@ import {
 } from "./subscriptions.ts";
 import type { SubscriptionStore, StoreResult } from "../../subscriptions/store.ts";
 import type { Subscription } from "../../subscriptions/types.ts";
+import type { GitLabClient } from "../../gitlab/client.ts";
+import { gitLabForge } from "../../forge/gitlab.ts";
 
 const ctx: ToolContext = {
   role: "operator",
   projectId: "",
   mrIid: 0,
-  gitlab: {} as ToolContext["gitlab"],
+  forge: gitLabForge({} as GitLabClient),
   getCurrentLabels: () => Promise.resolve([]),
   getLabelEvents: () => Promise.resolve([]),
   applyStatusChange: () => Promise.resolve(),

@@ -6,6 +6,8 @@ import { createSetStatusTool, setStatusToolDescription } from "./set-status.ts";
 import { createToolsForRole } from "./create-tools.ts";
 import { createStartNoteLatch } from "./core/announce.ts";
 import { InvalidTransitionError, type ToolContext } from "./types.ts";
+import type { GitLabClient } from "../gitlab/client.ts";
+import { gitLabForge } from "../forge/gitlab.ts";
 
 const stepStub: ToolStep = {
   async do(_name, fn) {
@@ -18,7 +20,7 @@ function mockCtx(overrides: Partial<ToolContext> = {}): ToolContext {
     role: "developer",
     projectId: "1",
     mrIid: 42,
-    gitlab: {} as ToolContext["gitlab"],
+    forge: gitLabForge({} as GitLabClient),
     getCurrentLabels: () => Promise.resolve([STATUS.inProgress]),
     getLabelEvents: () => Promise.resolve([]),
     applyStatusChange: vi.fn(() => Promise.resolve()),

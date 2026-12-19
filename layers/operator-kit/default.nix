@@ -256,6 +256,8 @@ in
   files.".opencode/kit/agent-ci/conversation-id.ts".source = ../../src/agent-ci/conversation-id.ts;
   files.".opencode/kit/agents/identities.ts".source = ../../src/agents/identities.ts;
   files.".opencode/kit/errors.ts".source = ../../src/errors.ts;
+  files.".opencode/kit/forge/gitlab.ts".source = ../../src/forge/gitlab.ts;
+  files.".opencode/kit/forge/types.ts".source = ../../src/forge/types.ts;
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
   files.".opencode/kit/gitlab/env.ts".source = ../../src/gitlab/env.ts;
   files.".opencode/kit/gitlab/http.ts".source = ../../src/gitlab/http.ts;

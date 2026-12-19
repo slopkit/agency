@@ -14,6 +14,8 @@ import {
 } from "./gitlab-actions.ts";
 import { resolvePushBranch } from "./core/gitlab-actions.ts";
 import type { ToolContext } from "./types.ts";
+import type { GitLabClient } from "../gitlab/client.ts";
+import { gitLabForge } from "../forge/gitlab.ts";
 
 function mockGitlab() {
   return {
@@ -41,7 +43,7 @@ function mockGitlab() {
     })),
     getMergeRequest: vi.fn(),
     listMergeRequestsByLabels: vi.fn(async () => ({ mrs: [], pages: 0 })),
-  } as unknown as ToolContext["gitlab"];
+  } as unknown as GitLabClient;
 }
 
 function makeCtx(
@@ -51,7 +53,7 @@ function makeCtx(
     role: "scaffolder",
     projectId: "1",
     mrIid: 3,
-    gitlab: mockGitlab(),
+    forge: gitLabForge(mockGitlab()),
     getCurrentLabels: async () => [STATUS.draft],
     getLabelEvents: async () => [],
     applyStatusChange: async () => undefined,
@@ -75,7 +77,7 @@ const runOpts = {
 describe("mr_comment", () => {
   it("posts via GitLab API", async () => {
     const gitlab = mockGitlab();
-    const tool = createCommentTool(makeCtx({ role: "planner", gitlab }));
+    const tool = createCommentTool(makeCtx({ role: "planner", forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: { body: "hello human" },
       ...runOpts,
@@ -95,7 +97,7 @@ describe("mr_comment", () => {
       role: "documenter",
       mrIid: 0,
       commitSha: "deadbeef0123456789abcd",
-      gitlab,
+      forge: gitLabForge(gitlab),
     }));
     const result = await tool.run({
       data: { body: "internal change without impact on external API." },
@@ -111,7 +113,7 @@ describe("mr_comment", () => {
 
   it("uploads screenshots and appends them without moving the footer", async () => {
     const gitlab = mockGitlab();
-    const tool = createCommentTool(makeCtx({ role: "tester", gitlab }));
+    const tool = createCommentTool(makeCtx({ role: "tester", forge: gitLabForge(gitlab) }));
     await tool.run({
       data: {
         body: "Preview verified.",
@@ -145,7 +147,7 @@ describe("mr_comment", () => {
       role: "tester",
       mrIid: 0,
       commitSha: "deadbeef0123456789abcd",
-      gitlab,
+      forge: gitLabForge(gitlab),
     }));
     await expect(tool.run({
       data: {
@@ -172,7 +174,7 @@ describe("spec_split_to_plans", () => {
     process.env.CI_PROJECT_DIR = dir;
     process.env.KIT_AGENT_MODE = "split";
     const gitlab = mockGitlab();
-    const tool = createSplitToPlansTool(makeCtx({ gitlab }));
+    const tool = createSplitToPlansTool(makeCtx({ forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: {
         items: [{
@@ -205,7 +207,7 @@ describe("spec_split_to_plans", () => {
     process.env.CI_PROJECT_DIR = dir;
     process.env.KIT_AGENT_MODE = "epic-split";
     const gitlab = mockGitlab();
-    const tool = createSplitToPlansTool(makeCtx({ gitlab, mrIid: 9 }));
+    const tool = createSplitToPlansTool(makeCtx({ forge: gitLabForge(gitlab), mrIid: 9 }));
     const result = await tool.run({
       data: {
         items: [{
@@ -239,7 +241,7 @@ describe("resolvePushBranch", () => {
   it("uses CI MR source branch before calling the API", async () => {
     process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "kit/spec-demo";
     const gitlab = mockGitlab();
-    const branch = await resolvePushBranch({ mrIid: 3, gitlab });
+    const branch = await resolvePushBranch({ mrIid: 3, forge: gitLabForge(gitlab) });
     expect(branch).toBe("kit/spec-demo");
     expect(gitlab.getMergeRequest).not.toHaveBeenCalled();
   });
@@ -257,7 +259,7 @@ describe("resolvePushBranch", () => {
       source_branch: "plan/from-api",
       target_branch: "main",
     });
-    const branch = await resolvePushBranch({ mrIid: 3, gitlab });
+    const branch = await resolvePushBranch({ mrIid: 3, forge: gitLabForge(gitlab) });
     expect(branch).toBe("plan/from-api");
   });
 });
@@ -278,7 +280,7 @@ describe("git_push_branch", () => {
     await mkdir(join(dir, ".slopkit"), { recursive: true });
     await writeFile(join(dir, ".slopkit/note.md"), "hi\n", "utf8");
     const gitlab = mockGitlab();
-    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const tool = createPushBranchTool(makeCtx({ forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: {
         commitMessage: "docs: note",
@@ -301,7 +303,7 @@ describe("git_push_branch", () => {
     await writeFile(join(dir, "hello.txt"), "hello", "utf8");
     const gitlab = mockGitlab();
     gitlab.getFile = vi.fn(async () => "hello");
-    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const tool = createPushBranchTool(makeCtx({ forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: {
         commitMessage: "feat: add hello.txt with contents hello",
@@ -324,7 +326,7 @@ describe("git_push_branch", () => {
     gitlab.getFile = vi.fn(async (path: string) =>
       path === "demo-project/hello.txt" ? "hello\n" : null
     );
-    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const tool = createPushBranchTool(makeCtx({ forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: {
         commitMessage: "Remove stray nested workdir artifact",
@@ -355,7 +357,7 @@ describe("git_push_branch", () => {
     gitlab.getFile = vi.fn(async (path: string) =>
       path === "demo-project/hello.txt" ? "hello\n" : null
     );
-    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const tool = createPushBranchTool(makeCtx({ forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: {
         commitMessage: "hello.txt at the root, stray copy gone",
@@ -384,7 +386,7 @@ describe("git_push_branch", () => {
     process.env.CI_PROJECT_DIR = dir;
     process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/hello-txt";
     const gitlab = mockGitlab();
-    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const tool = createPushBranchTool(makeCtx({ forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: {
         commitMessage: "Remove stray nested workdir artifact",
@@ -403,7 +405,7 @@ describe("git_push_branch", () => {
     process.env.CI_PROJECT_DIR = dir;
     process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/hello-txt";
     const gitlab = mockGitlab();
-    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const tool = createPushBranchTool(makeCtx({ forge: gitLabForge(gitlab) }));
     await expect(tool.run({
       data: {
         commitMessage: "escape",
@@ -422,7 +424,7 @@ describe("git_push_branch", () => {
     const { writeFile } = await import("node:fs/promises");
     await writeFile(join(dir, "hello.txt"), "hello\n", "utf8");
     const gitlab = mockGitlab();
-    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const tool = createPushBranchTool(makeCtx({ forge: gitLabForge(gitlab) }));
     await expect(tool.run({
       data: {
         commitMessage: "both",
@@ -453,7 +455,7 @@ describe("git_push_branch project root", () => {
     process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/hello-txt";
     process.chdir(dir);
     const gitlab = mockGitlab();
-    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const tool = createPushBranchTool(makeCtx({ forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: {
         commitMessage: "hello.txt at the root",
@@ -485,7 +487,7 @@ describe("git_push_branch project root", () => {
     process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME = "plan/hello-txt";
     process.chdir(join(clone, "src"));
     const gitlab = mockGitlab();
-    const tool = createPushBranchTool(makeCtx({ gitlab }));
+    const tool = createPushBranchTool(makeCtx({ forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: { commitMessage: "hello.txt", paths: ["hello.txt"] },
       ...runOpts,
@@ -540,7 +542,7 @@ function mergeGitlab(overrides: Record<string, unknown> = {}) {
       draft: false,
     })),
     ...overrides,
-  } as unknown as ToolContext["gitlab"];
+  } as unknown as GitLabClient;
 }
 
 describe("mr_ask_human", () => {
@@ -565,8 +567,8 @@ describe("mr_ask_human", () => {
       })),
       updateMergeRequest,
       createMrNote,
-    } as unknown as ToolContext["gitlab"];
-    return { context: makeCtx({ role, gitlab }), updateMergeRequest, createMrNote };
+    } as unknown as GitLabClient;
+    return { context: makeCtx({ role, forge: gitLabForge(gitlab) }), updateMergeRequest, createMrNote };
   }
 
   it("applies human::question and posts the question as a note", async () => {
@@ -609,8 +611,8 @@ describe("mr_ask_human", () => {
         state: "merged",
         labels: [KIT.task],
       })),
-    } as unknown as ToolContext["gitlab"];
-    const tool = createAskHumanTool(makeCtx({ gitlab }));
+    } as unknown as GitLabClient;
+    const tool = createAskHumanTool(makeCtx({ forge: gitLabForge(gitlab) }));
     await expect(
       tool.run({ data: { question: "Can we ship?" }, ...runOpts }),
     ).rejects.toThrow(/cannot ask a human on a merged/);
@@ -630,7 +632,7 @@ describe("mr_merge", () => {
     const gitlab = mergeGitlab();
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -648,7 +650,7 @@ describe("mr_merge", () => {
     });
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -664,7 +666,7 @@ describe("mr_merge", () => {
     const gitlab = mergeGitlab();
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [
         STATUS.deployApproved,
         HUMAN.question,
@@ -683,7 +685,7 @@ describe("mr_merge", () => {
     const gitlab = mergeGitlab();
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [STATUS.readyForReview],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -706,7 +708,7 @@ describe("mr_merge", () => {
     });
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -728,7 +730,7 @@ describe("mr_merge", () => {
     });
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -746,7 +748,7 @@ describe("mr_merge", () => {
     });
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -764,7 +766,7 @@ describe("mr_merge", () => {
     });
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -783,7 +785,7 @@ describe("mr_merge", () => {
     });
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -799,7 +801,7 @@ describe("mr_merge", () => {
     });
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -824,7 +826,7 @@ describe("mr_merge", () => {
     });
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -862,7 +864,7 @@ describe("mr_merge", () => {
       .mockResolvedValueOnce({ iid: 3, state: "merged", labels: rereadLabels });
     return makeCtx({
       role,
-      gitlab: mergeGitlab({ getMergeRequest, ...overrides }),
+      forge: gitLabForge(mergeGitlab({ getMergeRequest, ...overrides })),
       getCurrentLabels: async () => gateLabels,
     });
   }
@@ -1025,7 +1027,7 @@ describe("mr_merge", () => {
     });
     const tool = createMergeTool(makeCtx({
       role: "developer",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [STATUS.deployApproved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -1051,7 +1053,7 @@ describe("mr_merge", () => {
     });
     const tool = createMergeTool(makeCtx({
       role: "documenter",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [KIT.docs, STATUS.approved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -1065,7 +1067,7 @@ describe("mr_merge", () => {
     const gitlab = mergeGitlab();
     const tool = createMergeTool(makeCtx({
       role: "documenter",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [KIT.docs, KIT.preview, STATUS.approved],
     }));
     const result = await tool.run({ data: {}, ...runOpts }) as {
@@ -1080,7 +1082,7 @@ describe("mr_merge", () => {
     const gitlab = mergeGitlab();
     const tool = createMergeTool(makeCtx({
       role: "documenter",
-      gitlab,
+      forge: gitLabForge(gitlab),
       getCurrentLabels: async () => [
         KIT.docs,
         KIT.preview,
@@ -1100,7 +1102,7 @@ describe("mr_merge", () => {
         title: "Spec: demo", target_branch: "main", sha: "abc", has_conflicts: false,
       })),
     });
-    const tool = createMergeTool(makeCtx({ role: "guardian", gitlab, mrIid: 0 }));
+    const tool = createMergeTool(makeCtx({ role: "guardian", forge: gitLabForge(gitlab), mrIid: 0 }));
     const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
       output: MergeOut;
     };
@@ -1116,7 +1118,7 @@ describe("mr_merge", () => {
         target_branch: "main", sha: "abc", has_conflicts: false,
       })),
     });
-    const tool = createMergeTool(makeCtx({ role: "guardian", gitlab, mrIid: 0 }));
+    const tool = createMergeTool(makeCtx({ role: "guardian", forge: gitLabForge(gitlab), mrIid: 0 }));
     const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
       output: MergeOut;
     };
@@ -1135,7 +1137,7 @@ describe("mr_merge", () => {
         { id: 9, status: "failed", web_url: "https://example/p/9" },
       ]),
     });
-    const tool = createMergeTool(makeCtx({ role: "guardian", gitlab, mrIid: 0 }));
+    const tool = createMergeTool(makeCtx({ role: "guardian", forge: gitLabForge(gitlab), mrIid: 0 }));
     const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
       output: MergeOut;
     };
@@ -1151,7 +1153,7 @@ describe("mr_merge", () => {
         title: "Spec: demo", target_branch: "main", sha: "abc", has_conflicts: true,
       })),
     });
-    const tool = createMergeTool(makeCtx({ role: "guardian", gitlab, mrIid: 0 }));
+    const tool = createMergeTool(makeCtx({ role: "guardian", forge: gitLabForge(gitlab), mrIid: 0 }));
     const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
       output: MergeOut;
     };
@@ -1173,7 +1175,7 @@ describe("mr_merge", () => {
         has_conflicts: false,
       })),
     });
-    const tool = createMergeTool(makeCtx({ role: "janitor", gitlab, mrIid: 0 }));
+    const tool = createMergeTool(makeCtx({ role: "janitor", forge: gitLabForge(gitlab), mrIid: 0 }));
     const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
       output: MergeOut;
     };
@@ -1194,7 +1196,7 @@ describe("mr_merge", () => {
         has_conflicts: false,
       })),
     });
-    const tool = createMergeTool(makeCtx({ role: "developer", gitlab, mrIid: 0 }));
+    const tool = createMergeTool(makeCtx({ role: "developer", forge: gitLabForge(gitlab), mrIid: 0 }));
     const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
       output: MergeOut;
     };
@@ -1216,7 +1218,7 @@ describe("mr_merge", () => {
         has_conflicts: false,
       })),
     });
-    const tool = createMergeTool(makeCtx({ role: "janitor", gitlab, mrIid: 0 }));
+    const tool = createMergeTool(makeCtx({ role: "janitor", forge: gitLabForge(gitlab), mrIid: 0 }));
     const result = await tool.run({ data: { mrIid: 7 }, ...runOpts }) as {
       output: MergeOut;
     };
@@ -1241,7 +1243,7 @@ describe("mr_open_draft docs", () => {
     const { writeFile } = await import("node:fs/promises");
     await writeFile(join(dir, "README.md"), "# Demo\n", "utf8");
     const gitlab = mockGitlab();
-    const tool = createOpenDraftTool(makeCtx({ role: "documenter", gitlab }));
+    const tool = createOpenDraftTool(makeCtx({ role: "documenter", forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: {
         kind: "docs",
@@ -1274,7 +1276,7 @@ describe("mr_open_draft docs", () => {
     const { writeFile } = await import("node:fs/promises");
     await writeFile(join(dir, "README.md"), "# Demo\n", "utf8");
     const gitlab = mockGitlab();
-    const tool = createOpenDraftTool(makeCtx({ role: "documenter", gitlab }));
+    const tool = createOpenDraftTool(makeCtx({ role: "documenter", forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: {
         kind: "docs",
@@ -1309,7 +1311,7 @@ describe("mr_open_draft refactor", () => {
     await mkdir(join(dir, "src"), { recursive: true });
     await writeFile(join(dir, "src/a.ts"), "export const a = 1;\n", "utf8");
     const gitlab = mockGitlab();
-    const tool = createOpenDraftTool(makeCtx({ role: "janitor", gitlab }));
+    const tool = createOpenDraftTool(makeCtx({ role: "janitor", forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: {
         kind: "refactor",
@@ -1361,7 +1363,7 @@ describe("mr_open_draft refactor", () => {
       mrs: [{ iid: 12, labels: [KIT.refactor] }],
       pages: 1,
     } as never);
-    const tool = createOpenDraftTool(makeCtx({ role: "janitor", gitlab }));
+    const tool = createOpenDraftTool(makeCtx({ role: "janitor", forge: gitLabForge(gitlab) }));
     await expect(tool.run({
       data: {
         kind: "refactor",
@@ -1409,7 +1411,7 @@ describe("mr_open_draft janitor plan lane", () => {
       }],
       pages: 1,
     } as never);
-    const tool = createOpenDraftTool(makeCtx({ role: "janitor", gitlab }));
+    const tool = createOpenDraftTool(makeCtx({ role: "janitor", forge: gitLabForge(gitlab) }));
     await expect(tool.run({
       data: {
         kind: "spec",
@@ -1444,7 +1446,7 @@ describe("mr_open_draft janitor plan lane", () => {
       }],
       pages: 1,
     } as never);
-    const tool = createOpenDraftTool(makeCtx({ role: "janitor", gitlab }));
+    const tool = createOpenDraftTool(makeCtx({ role: "janitor", forge: gitLabForge(gitlab) }));
     const result = await tool.run({
       data: {
         kind: "spec",
@@ -1480,7 +1482,7 @@ describe("mr_open_draft links the plan to its MR", () => {
       "utf8",
     );
     const gitlab = mockGitlab();
-    const tool = createOpenDraftTool(makeCtx({ gitlab }));
+    const tool = createOpenDraftTool(makeCtx({ forge: gitLabForge(gitlab) }));
     await tool.run({
       data: { kind: "task", slug: "demo", title: "Task: demo", planPath: rel },
       ...runOpts,
@@ -1515,7 +1517,7 @@ describe("mr_open_draft links the plan to its MR", () => {
       "utf8",
     );
     const gitlab = mockGitlab();
-    const tool = createOpenDraftTool(makeCtx({ gitlab }));
+    const tool = createOpenDraftTool(makeCtx({ forge: gitLabForge(gitlab) }));
     await tool.run({
       data: { kind: "task", slug: "same", title: "Task: same", planPath: rel },
       ...runOpts,
@@ -1530,7 +1532,7 @@ describe("mr_open_draft links the plan to its MR", () => {
     const { writeFile } = await import("node:fs/promises");
     await writeFile(join(dir, "README.md"), "# Demo\n", "utf8");
     const gitlab = mockGitlab();
-    const tool = createOpenDraftTool(makeCtx({ role: "documenter", gitlab }));
+    const tool = createOpenDraftTool(makeCtx({ role: "documenter", forge: gitLabForge(gitlab) }));
     await tool.run({
       data: { kind: "docs", slug: "d", title: "docs", paths: ["README.md"] },
       ...runOpts,
@@ -1557,7 +1559,7 @@ describe("mr_open_draft spec", () => {
     await writeFile(join(dir, rel), "# Demo\n", "utf8");
     const gitlab = mockGitlab();
     const tool = createOpenDraftTool(
-      makeCtx({ role: "steward", mrIid: 0, gitlab }),
+      makeCtx({ role: "steward", mrIid: 0, forge: gitLabForge(gitlab) }),
     );
     const result = await tool.run({
       data: {
@@ -1594,7 +1596,7 @@ describe("mr_open_draft spec", () => {
     await writeFile(join(dir, rel), "# Demo\n", "utf8");
     const gitlab = mockGitlab();
     const tool = createOpenDraftTool(
-      makeCtx({ role: "guardian", mrIid: 0, gitlab }),
+      makeCtx({ role: "guardian", mrIid: 0, forge: gitLabForge(gitlab) }),
     );
     const result = await tool.run({
       data: {
@@ -1620,7 +1622,7 @@ describe("mr_open_draft spec", () => {
     await writeFile(join(dir, rel), "# Demo\n", "utf8");
     const gitlab = mockGitlab();
     const tool = createOpenDraftTool(
-      makeCtx({ role: "guardian", mrIid: 0, gitlab }),
+      makeCtx({ role: "guardian", mrIid: 0, forge: gitLabForge(gitlab) }),
     );
     await tool.run({
       data: {
