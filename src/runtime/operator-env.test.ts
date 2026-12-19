@@ -7,6 +7,19 @@ import {
 } from "./operator-env.ts";
 
 describe("operatorCreateEnv", () => {
+  it("forwards no PAT when RIG_TOKEN_OPERATOR's bag holds it", () => {
+    const out = operatorCreateEnv({
+      KIT_TOKEN_OPERATOR: "pat",
+      RIG_TOKEN_OPERATOR: "jwt",
+    } as NodeJS.ProcessEnv);
+    expect(out).toMatchObject({ GITLAB_HOST: "gitlab.techtailors.net" });
+    expect(out).not.toHaveProperty("GITLAB_TOKEN");
+    expect(
+      operatorEnvAudit({ RIG_TOKEN_OPERATOR: "jwt" } as NodeJS.ProcessEnv)
+        .find((row) => row.name === "GITLAB_TOKEN")?.present,
+    ).toBe(true);
+  });
+
   it("maps the operator PAT", () => {
     expect(
       operatorCreateEnv({ KIT_TOKEN_OPERATOR: "pat" } as NodeJS.ProcessEnv),

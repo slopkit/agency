@@ -166,6 +166,33 @@
         askToken = variables.MEM_ASK_TOKEN or "";
       in
       if askToken == "" then { } else { MEM_ASK_TOKEN = askToken; }
+    ) // (
+      # Rig child tokens, one per role (`src/runtime/rig-tokens.ts`), minted
+      # under Agency's root token by `scripts/rig-child-tokens.ts` with the
+      # role's PAT in the bag. A role whose token is set creates, reads and
+      # prompts its sessions with it and sends no PAT; a role without one keeps
+      # RIG_RUNTIME_TOKEN and the PAT in `env`. Not guarded: absence is the
+      # rollback. Each is left out when empty, because Push rejects an empty
+      # app.env value.
+      # Spelled out, not built from a list: Push supplies only the variables
+      # this file names literally.
+      let
+        tokens = {
+          RIG_TOKEN_SCAFFOLDER = variables.RIG_TOKEN_SCAFFOLDER or "";
+          RIG_TOKEN_PLANNER = variables.RIG_TOKEN_PLANNER or "";
+          RIG_TOKEN_DEVELOPER = variables.RIG_TOKEN_DEVELOPER or "";
+          RIG_TOKEN_REVIEWER = variables.RIG_TOKEN_REVIEWER or "";
+          RIG_TOKEN_TESTER = variables.RIG_TOKEN_TESTER or "";
+          RIG_TOKEN_DOCUMENTER = variables.RIG_TOKEN_DOCUMENTER or "";
+          RIG_TOKEN_GUARDIAN = variables.RIG_TOKEN_GUARDIAN or "";
+          RIG_TOKEN_JANITOR = variables.RIG_TOKEN_JANITOR or "";
+          RIG_TOKEN_STEWARD = variables.RIG_TOKEN_STEWARD or "";
+          RIG_TOKEN_OPERATOR = variables.RIG_TOKEN_OPERATOR or "";
+          RIG_TOKEN_INDEXER = variables.RIG_TOKEN_INDEXER or "";
+        };
+      in
+      builtins.removeAttrs tokens
+        (builtins.filter (name: tokens.${name} == "") (builtins.attrNames tokens))
     );
 
     resources = {

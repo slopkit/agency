@@ -494,6 +494,7 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 | `RELAY_PUBLIC_ORIGIN` | Console origin: OAuth redirect base and the CSRF `Origin` check. Set per deploy job: `https://relay.slopkit.dev` in production, the review host in `deploy_review` |
 | `FLUE_DATABASE_URL` | Postgres for the console session table and the silent-wake stream check. The relay's copy is **composed in `deploy.nix`** from `FLUE_PG_USER` / `FLUE_PG_PASSWORD` / `FLUE_PG_DATABASE` at `postgresql.postgresql.svc.cluster.local:5432`: the group `FLUE_DATABASE_URL` stays on `127.0.0.1` for discworld's `kubectl-postgres-tunnel`, and inside a pod that address is the pod itself (sign-in then dies with `ECONNREFUSED`). Same composition as `slopkit/rig`'s `deploy.nix` |
 | `KIT_TOKEN_STEWARD` (and the other roles) | Forwarded as that session's `GITLAB_TOKEN` at dispatch |
+| `RIG_TOKEN_<ROLE>` | Optional. That role's Rig child token, whose secret bag holds its PAT. With it the relay creates, reads, resumes and prompts the role's sessions as the child (a trigger carries it as `Authorization: Bearer`) and forwards no `GITLAB_TOKEN`; list and delete stay on `RIG_RUNTIME_TOKEN`. Not guarded: unset keeps the role on `RIG_RUNTIME_TOKEN`. See [docs/rig-child-tokens.md](../docs/rig-child-tokens.md) |
 | `DEEPSEEK_API_KEY` | **Required.** The operator's model key; a started session cannot run without it. Guarded by `kit:assert-secrets` |
 | `BRAVE_API_KEY` | `web_search` for the operator session. Not guarded: missing only disables search |
 | `GAWK_PUSH_TOKEN` | quickpage push token, forwarded to every session (operator and role) as `GAWK_PUSH_TOKEN` so the `quickpage` skill can publish. Not guarded and not in the readiness list: missing only stops page publishing. `QUICKPAGE_URL` is forwarded too when set |
@@ -511,7 +512,7 @@ this GitLab instance without relying on the shared Rig runtime env.
 
 | Variable | Value | When sent |
 |----------|-------|-----------|
-| `GITLAB_TOKEN` | `KIT_TOKEN_<ROLE>` from the relay env | When that role's PAT is set; otherwise the relay sends no env at all. |
+| `GITLAB_TOKEN` | `KIT_TOKEN_<ROLE>` from the relay env | When that role's PAT is set and the role has no `RIG_TOKEN_<ROLE>` (then the PAT comes from the child token's bag). A role with neither gets no env at all. |
 | `GITLAB_HOST` | `GITLAB_HOST` from the relay env, default `gitlab.techtailors.net` | Always. |
 | `GAWK_PUSH_TOKEN` | `GAWK_PUSH_TOKEN` from the relay env | When set. Optional: without it the `quickpage` skill reports the missing token. `QUICKPAGE_URL` rides along when set. |
 | `KIT_MEMORY_GROUP` | `KIT_MEMORY_GROUP`, else `CI_PROJECT_NAMESPACE` | When the relay can resolve it. `memory_*` tools target this group's `kit-memory` wiki. |

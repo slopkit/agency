@@ -229,10 +229,10 @@ which returns `undefined` when it would be empty so callers can omit `env`:
 
 | Input | Becomes | Why |
 |---|---|---|
-| `KIT_TOKEN_OPERATOR` | `GITLAB_TOKEN` | The operator PAT. Without it every GitLab tool fails with "No GitLab token". |
+| `KIT_TOKEN_OPERATOR` | `GITLAB_TOKEN` | The operator PAT. Without it every GitLab tool fails with "No GitLab token". Not forwarded when `RIG_TOKEN_OPERATOR` is set: the session then gets it from that child token's bag ([rig-child-tokens.md](rig-child-tokens.md)). |
 | `KIT_MEMORY_GROUP` (or `CI_PROJECT_NAMESPACE`) | `KIT_MEMORY_GROUP` | The kit-memory wiki target. Rig sessions do not inherit the CI job env, so `memory_*` has no target without it. |
 | `FLUE_DATABASE_URL` | `FLUE_DATABASE_URL` | The transcripts DSN, so transcripts do not need a kubectl tunnel. It travels only in this create payload. The operator composes no flue layer, and the operator-kit secretspec must not declare it. |
-| `RIG_RUNTIME_URL` + `RIG_RUNTIME_TOKEN` | `RIG_RUNTIME_URL` + `RIG_RUNTIME_TOKEN` | The Rig supervisor URL and bearer token, forwarded as a pair so `session_stop` can reach the runtime. `RuntimeClient.fromEnv` throws unless both are set, so the helper forwards one only when the other is present and non-blank. |
+| `RIG_RUNTIME_URL` + `RIG_RUNTIME_TOKEN` | `RIG_RUNTIME_URL` + `RIG_RUNTIME_TOKEN` | The Rig supervisor URL and bearer token, forwarded as a pair so `session_stop` can reach the runtime. `RuntimeClient.fromEnv` throws unless both are set, so the helper forwards one only when the other is present and non-blank. This stays the administrative token with child tokens: stopping another role's session is a delete no child token may make. |
 | `KIT_SESSION_NAME` (from the caller's `ownerSession`) | `KIT_SESSION_NAME` | This session's own name, so `session_stop` and the subscription tools can refuse a call that names themselves. Both entry points supply it (`agencyOperatorSessionName`). It does not count toward "there is something to forward": a create carrying only this returns `undefined` like an empty one. |
 | `DEEPSEEK_API_KEY` | `DEEPSEEK_API_KEY` | The model key. Rig sessions do not inherit the runtime's env, so the first model call fails without it. |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | same names | Ride along when the human configured another provider. |
