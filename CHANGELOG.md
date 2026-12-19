@@ -226,6 +226,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A webhook delivery the relay refused no longer leaves a label edge lost outside the
+  maintenance project. The nightly `webhook-deliveries` report now drives a refused
+  merge-request `kit::*` or `status::*` label update once through the relay's guarded
+  re-drive route, newest first and at most three a night. It leaves the maintenance
+  project to `stalled-merges`, and skips a person-held or roleless label set, a role
+  that already reported, and a merge request whose notes it cannot read. Each
+  candidate prints a `webhook-redrive:` line beside the unchanged counts and summary.
 - A mirror push leaves a merge request's draft state as it found it. Writing a
   mirror file over a draft merge request stripped GitLab's draft prefix and
   marked it ready while its status label still said `draft`; a push keeps the
