@@ -4,6 +4,7 @@ import {
   hostedAppFromEnv,
   hostedTenantId,
   isHosted,
+  relayDsnForSession,
   type HostedApp,
 } from "./hosted.ts";
 import type { TenantStore } from "./store.ts";
@@ -36,6 +37,11 @@ describe("hosted settings", () => {
       KIT_GITHUB_APP_KEY_REF: app.keyRef,
       KIT_GITHUB_APP_WEBHOOK_SECRET_REF: app.webhookSecretRef,
     })).toEqual(app);
+  });
+
+  it("keeps the relay's database from a hosted relay's sessions", () => {
+    expect(relayDsnForSession({}, "postgres://x")).toBe("postgres://x");
+    expect(relayDsnForSession({ KIT_HOSTED: "1" }, "postgres://x")).toBeUndefined();
   });
 
   it("lowercases the login into the tenant id and refuses one that does not fit", () => {

@@ -1,5 +1,6 @@
 import { DEFAULT_GITLAB_HOST } from "../gitlab/env.ts";
 import { memoryBackendCreateEnv } from "../memory/backend.ts";
+import { relayDsnForSession } from "../tenants/hosted.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
 
 /**
@@ -145,7 +146,7 @@ export function operatorCreateEnv(
   if (roleToken) out.GITLAB_TOKEN = roleToken;
   const memoryGroup = memoryGroupOf(env);
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
-  const dsn = nonEmpty(env.FLUE_DATABASE_URL);
+  const dsn = relayDsnForSession(env, nonEmpty(env.FLUE_DATABASE_URL));
   if (dsn) out.FLUE_DATABASE_URL = dsn;
   // Both or neither: `RuntimeClient.fromEnv` throws unless both are set, so
   // forwarding one alone would create a session whose `session_stop` still

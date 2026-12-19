@@ -101,3 +101,14 @@ export async function admitAccount(
   return connection.tenantId;
 }
 
+/**
+ * The relay's database DSN as a session may receive it: never on a hosted
+ * relay. Its database holds every tenant's rows, and the sessions run on
+ * runtimes the tenants control.
+ */
+export function relayDsnForSession(
+  env: NodeJS.ProcessEnv,
+  dsn: string | undefined,
+): string | undefined {
+  return isHosted(env) ? undefined : dsn;
+}

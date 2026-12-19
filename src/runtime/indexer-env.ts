@@ -1,3 +1,4 @@
+import { relayDsnForSession } from "../tenants/hosted.ts";
 import { roleCreateEnv } from "./role-env.ts";
 
 /**
@@ -19,7 +20,7 @@ export function indexerCreateEnv(
     emptyAnswer: "group-and-host",
     extra: {
       KIT_COMMIT_SHA: env.KIT_COMMIT_SHA || env.CI_COMMIT_SHA,
-      FLUE_DATABASE_URL: env.FLUE_DATABASE_URL || env.DATABASE_URL,
+      FLUE_DATABASE_URL: relayDsnForSession(env, env.FLUE_DATABASE_URL || env.DATABASE_URL),
     },
   });
 }
