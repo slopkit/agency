@@ -17,6 +17,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A red `kit-publish-dry-run` no longer tells readers to create an agent
+  directory that is there. `rig` maps every failed evaluation of the role's
+  catalog attribute to its missing-agent advice, so five pipelines red on 13
+  December pointed at a directory every checkout had. The dry run now prints
+  the role directory and catalog attribute it built, and when the advice
+  appears beside an existing directory it prints the evaluator's own error
+  instead. An absent directory, a budget trip, or an evaluator that cannot
+  answer keeps the build's output unchanged, and the run still exits with the
+  build's own status.
 - A role session's memory digest is frozen in its instructions once it is first posted. A digest whose indexes change later reaches the model only as an appended `<memory>` message. Re-rendering the new digest into the instructions used to make DeepSeek read the whole conversation again uncached. That happened every time any role wrote a note on the tiered system, and every time the checkout changed on the built-in one. The instructions also no longer carry the session round, which changed at every wake.
 - The tester is no longer woken by the `status::testing` it sets as its own turn starts. That label used to queue a second prompt into the session that was already testing. A person who sets `status::testing` still wakes the tester.
 - Role sessions compact their conversation before it reaches 300,000 tokens. `deepseek-v4-flash` took its 1,000,000-token window from rig's model table, so Flue almost never compacted, and since every tool call resends the whole conversation, sessions grew to 150,000–385,000 tokens per call: about 2,700 calls used 354M tokens in five hours. The agency layer now sets `contextWindow = 300000` on the model.
