@@ -36,6 +36,7 @@ import type {
   ChangeNote,
   ChangePatch,
   CiRun,
+  CommitCheck,
   CommitInput,
   Forge,
   ForgeActor,
@@ -482,6 +483,20 @@ export class GitHubForge implements Forge {
     opts?: { sha?: string; whenChecksPass?: boolean },
   ): Promise<Change> {
     if (opts?.whenChecksPass) {
+      // GitHub refuses auto-merge on a pull request that can merge now, so
+      // merge first; a refusal (405 blocked, 422 checks pending) enables it.
+      try {
+        await this.send("PUT", `/pulls/${number}/merge`, {
+          merge_method: "merge",
+          ...(opts.sha ? { sha: opts.sha } : {}),
+        });
+        return await this.getChange(number);
+      } catch (error) {
+        if (
+          !(error instanceof GitHubRequestError) ||
+          (error.status !== 405 && error.status !== 422)
+        ) throw error;
+      }
       const pr = await this.getPull(number);
       if (!pr.node_id) throw new Error(`pull request #${number} has no node id`);
       await githubGraphql(
@@ -638,6 +653,15 @@ export class GitHubForge implements Forge {
       { body },
     );
     return res.id !== undefined ? { id: res.id } : {};
+  }
+
+  async setCommitCheck(check: CommitCheck): Promise<void> {
+    await this.send("POST", `/statuses/${check.sha}`, {
+      state: check.state,
+      context: check.name,
+      ...(check.description ? { description: check.description.slice(0, 140) } : {}),
+      ...(check.url ? { target_url: check.url } : {}),
+    });
   }
 
   /**

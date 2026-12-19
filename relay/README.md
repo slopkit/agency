@@ -635,8 +635,11 @@ then builds one handler per repository.
   Rig reads its clone credential from those names. An installation token lasts
   an hour, so a session that runs longer loses forge access until its next
   wake.
-- **Not yet on GitHub:** memory, the daily roles, the console, and `agency/*`
-  checks.
+- **Checks and merging.** The reviewer's and tester's verdicts are the
+  commit statuses `agency/review` and `agency/test`; add them to the
+  repository's required checks. `pr_merge` merges at once when the rules
+  allow it, and otherwise turns on auto-merge.
+- **Not yet on GitHub:** memory, the daily roles and the console.
 
 ### Daily roles
 

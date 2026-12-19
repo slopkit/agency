@@ -1,4 +1,6 @@
 "use agent";
+import { forgeKindFromEnv } from "../forge/from-env.ts";
+import { forgeText } from "../forge/vocabulary.ts";
 import { createHash } from "node:crypto";
 import {
   useAgentFinish,
@@ -660,5 +662,8 @@ export function agentInstructions(
     : projectKnowledgeBlock(session?.projectPath ?? "", role);
   const knowledge = knowledgeBlock ? `\n\n${knowledgeBlock}` : "";
   const feedback = feedbackEnabled() ? `\n\n${FEEDBACK_INSTRUCTION}` : "";
-  return `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend, system)}${feedback}${knowledge}${sessionBlock}${digestBlock}`;
+  return forgeText(
+    `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend, system)}${feedback}${knowledge}${sessionBlock}${digestBlock}`,
+    forgeKindFromEnv(),
+  );
 }

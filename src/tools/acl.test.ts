@@ -1,3 +1,4 @@
+import { gitHubForge } from "../forge/github.ts";
 import type { ToolStep } from "@flue/runtime";
 import { describe, expect, it, vi } from "vitest";
 import { STATUS } from "../gitlab/labels.ts";
@@ -240,6 +241,20 @@ describe("createSetStatusTool", () => {
     expect(names).toContain("mr_merge");
     expect(names).toContain("mr_set_status");
     expect(names).not.toContain("spec_split_to_plans");
+  });
+
+  it("names the change tools pr_* on GitHub, in GitHub's words", () => {
+    const tools = createToolsForRole("documenter", {
+      ...mockCtx({ role: "documenter" }),
+      forge: gitHubForge({ repo: "acme/app", token: "t" }),
+    }) as unknown as Array<{ name: string; description: string }>;
+    const names = tools.map((t) => t.name);
+    expect(names).toContain("pr_comment");
+    expect(names).toContain("pr_merge");
+    expect(names).toContain("git_push_branch");
+    expect(names.some((n) => n.startsWith("mr_"))).toBe(false);
+    const comment = tools.find((t) => t.name === "pr_comment");
+    expect(comment?.description).not.toMatch(/\bMR\b|merge request/);
   });
 
   it("createToolsForRole(developer) has no separate undraft tool", () => {

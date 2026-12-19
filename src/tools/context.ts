@@ -9,6 +9,8 @@
  */
 import { undraftTitle } from "../gitlab/client.ts";
 import { forgeFromEnv, forgeTokenFromEnv } from "../forge/from-env.ts";
+import { verdictCheck } from "../forge/verdict-checks.ts";
+import { errorMessage } from "../errors.ts";
 import { KIT, isStatusLabel } from "../gitlab/labels.ts";
 import type { KitRole } from "../roles.ts";
 import { attachSessionFooter } from "./core/gitlab-actions.ts";
@@ -72,6 +74,14 @@ export function toolContextFromEnv(
       }
       // Combined labels+draft PUT left GitLab `Draft:` titles in place.
       await forge.updateChange(mrIid, { labels: next });
+      const check = verdictCheck(role, from, to);
+      if (check && mr.headSha) {
+        // A check the forge refuses must not undo or fail the status change.
+        await forge.setCommitCheck({ ...check, sha: mr.headSha, url: mr.url })
+          .catch((error: unknown) =>
+            console.error(`[setStatus] ${check.name} not published: ${errorMessage(error)}`)
+          );
+      }
       if (
         sideEffects.includes("ensure_draft") ||
         sideEffects.includes("undraft")

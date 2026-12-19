@@ -13,6 +13,7 @@ import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { gitlabEnvConfig } from "../src/gitlab/env.ts";
 import { cloneDepthForRole, resolveJobClone } from "../src/relay/clone.ts";
 import { forgeFromEnv, forgeKindFromEnv, gitHubRepoOf } from "../src/forge/from-env.ts";
+import { forgeText } from "../src/forge/vocabulary.ts";
 import { utcDay } from "../src/util/day.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
@@ -1015,6 +1016,8 @@ async function dispatchWork(
       prompt,
     ].join("\n");
   }
+  // The wake text is written in GitLab's words; a GitHub session reads its own.
+  prompt = forgeText(prompt, forgeKindFromEnv(deps.env ?? process.env));
 
   // Stamped once per wake, before the dispatch attempt: it seeds the silence
   // window *and* the failure-note key, so the throw path and the detector agree

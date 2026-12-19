@@ -109,6 +109,8 @@ in
     pkgs.diffutils
     pkgs.ripgrep
     pkgs.glab
+    # GitHub sessions (`KIT_FORGE=github`): `gh` reads `GITHUB_TOKEN`.
+    pkgs.gh
   ];
 
   # `layers/opencode` generates `opencode.json` from the composed models, so the
@@ -262,6 +264,7 @@ in
   files.".opencode/kit/forge/from-env.ts".source = ../../src/forge/from-env.ts;
   files.".opencode/kit/forge/github.ts".source = ../../src/forge/github.ts;
   files.".opencode/kit/forge/github-labels.ts".source = ../../src/forge/github-labels.ts;
+  files.".opencode/kit/forge/verdict-checks.ts".source = ../../src/forge/verdict-checks.ts;
   files.".opencode/kit/github/http.ts".source = ../../src/github/http.ts;
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
   files.".opencode/kit/gitlab/env.ts".source = ../../src/gitlab/env.ts;

@@ -240,13 +240,18 @@ describe("GitHubForge", () => {
     expect(body.variables).toEqual({ id: "PR_7" });
   });
 
-  it("enables auto-merge at the head it read", async () => {
+  it("enables auto-merge at the head it read when the merge is blocked", async () => {
     const { forge: f, calls } = forge({
+      "PUT /repos/acme/app/pulls/7/merge": () => ({
+        status: 405,
+        body: { message: "Required status check is expected" },
+      }),
       "GET /repos/acme/app/pulls/7": PR,
       "POST /graphql": { data: { enablePullRequestAutoMerge: {} } },
     });
     await f.mergeChange(7, { whenChecksPass: true, sha: "abc123" });
-    const body = calls[1]?.body as { query: string; variables: unknown };
+    expect(calls[0]?.method).toBe("PUT");
+    const body = calls[2]?.body as { query: string; variables: unknown };
     expect(body.query).toContain("enablePullRequestAutoMerge");
     expect(body.variables).toEqual({ id: "PR_7", oid: "abc123" });
   });
@@ -387,5 +392,24 @@ describe("GitHubForge", () => {
     expect(ctx.commits).toEqual([
       { shortId: "abcdef12", title: "first", authoredDate: "d1", authorName: "A" },
     ]);
+  });
+
+  it("publishes a verdict as a commit status", async () => {
+    const { forge: f, calls } = forge({
+      "POST /repos/acme/app/statuses/abc123": () => ({ status: 201, body: {} }),
+    });
+    await f.setCommitCheck({
+      sha: "abc123",
+      name: "agency/review",
+      state: "failure",
+      description: "The reviewer requested changes",
+      url: "https://github.com/acme/app/pull/7",
+    });
+    expect(calls[0]?.body).toEqual({
+      state: "failure",
+      context: "agency/review",
+      description: "The reviewer requested changes",
+      target_url: "https://github.com/acme/app/pull/7",
+    });
   });
 });

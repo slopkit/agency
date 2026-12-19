@@ -23,6 +23,8 @@ import {
 } from "./transcript-window.ts";
 import { createWebSearchTool } from "./web-search.ts";
 import type { ToolContext } from "./types.ts";
+import type { ForgeKind } from "../forge/types.ts";
+import { forgeText, forgeToolName } from "../forge/vocabulary.ts";
 
 /** State a role's mount supplies that the tool context cannot. */
 export type ToolMountOptions = {
@@ -104,7 +106,25 @@ export function createToolsForRole(
     tools.push(...createMemoryTools(bound));
   }
 
-  return tools;
+  return onForge(tools, ctx.forge.kind);
+}
+
+/**
+ * The tools as a session on `kind` names them: on GitHub `mr_comment` is
+ * `pr_comment`, and descriptions say pull request.
+ */
+function onForge<T extends { name: string; description: string }>(
+  tools: T[],
+  kind: ForgeKind,
+): T[] {
+  if (kind === "gitlab") return tools;
+  return tools.map((tool) =>
+    Object.freeze({
+      ...tool,
+      name: forgeToolName(tool.name, kind),
+      description: forgeText(tool.description, kind),
+    }) as T
+  );
 }
 
 export function createStewardTools(ctx: ToolContext & { role: "steward" }) {

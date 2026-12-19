@@ -11,6 +11,7 @@ import type {
   ChangeNote,
   ChangePatch,
   ChangeState,
+  CommitCheck,
   Forge,
   ReadPatience,
   ReactionTarget,
@@ -212,6 +213,15 @@ export class GitLabForge implements Forge {
 
   addCommitComment(sha: string, body: string) {
     return this.client.createCommitComment(sha, body);
+  }
+
+  setCommitCheck(check: CommitCheck): Promise<void> {
+    return this.client.setCommitStatus(check.sha, {
+      state: check.state === "failure" ? "failed" : check.state,
+      name: check.name,
+      ...(check.description ? { description: check.description } : {}),
+      ...(check.url ? { targetUrl: check.url } : {}),
+    });
   }
 
   uploadFile(path: string) {
