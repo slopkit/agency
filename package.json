@@ -1,6 +1,13 @@
 {
   "name": "@slopkit/agency",
   "version": "0.1.0",
+  "description": "A team of coding agents that plan, write, review, test and document changes on GitLab and GitHub.",
+  "license": "EUPL-1.2",
+  "homepage": "https://agency.slopkit.dev/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/slopkit/agency.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=26"
@@ -65,6 +72,7 @@
     "./tools/core/transcript-window.ts": "./src/tools/core/transcript-window.ts"
   },
   "scripts": {
+    "build:npm": "node scripts/build-npm.ts",
     "test": "vitest run",
     "check:types": "oxlint --type-aware --type-check",
     "lint": "oxlint --type-aware",
