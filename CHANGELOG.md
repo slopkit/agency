@@ -32,6 +32,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The tester uploads each Hunt run to the hosted service when the suite's `hunt.toml` has `[server]` (SlopKit's point at `https://hunt-server.slopkit.dev`, with `HUNT_TOKEN` from the rig runtime), and puts the Run Overview image and the run's link at the top of its screenshot comment. A failed upload is reported, not a finding.
 - Rig child tokens with secret bags, one per role (`RIG_TOKEN_<ROLE>`). A role with one creates, reads, resumes and prompts its sessions with it, and its PAT comes from the token's bag on the runtime instead of the create `env` or the trigger's `x-kit-session-env` header. See [docs/rig-child-tokens.md](docs/rig-child-tokens.md).
   - The relay routes each runtime call to its role's token (`resolveClient`), and an MR role's trigger carries the child as `Authorization: Bearer` (needs the rig release with slopkit/rig!152).
   - The daily lanes (steward, guardian, janitor, indexer, documenter sweep) and `operator:start` use the same per-role client (`roleRuntimeClient`).
