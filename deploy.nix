@@ -35,6 +35,14 @@
         in
         if relay != "" then relay else group;
       RIG_RUNTIME_URL = "https://rig-runtime.slopkit.dev";
+      # Tenant secrets (`bao://tenant/...` references) live in agentix's
+      # OpenBao (nix-configs kubenix/services/openbao.nix). The relay logs in
+      # with its service account (`default` in `kit-relay`) as role
+      # `kit-relay`, which may read `secret/data/tenant/*` and nothing else.
+      # Nothing is read until a stored connection names a `bao://` reference,
+      # so review apps, whose namespace the role does not bind, start as before.
+      BAO_ADDR = "http://openbao.openbao.svc:8200";
+      BAO_K8S_ROLE = "kit-relay";
       RIG_RUNTIME_TOKEN = variables.RIG_RUNTIME_TOKEN;
       # Inbound webhook auth. Must match the token registered on every project
       # hook (ensure-webhook / defaultEnsureWebhook). The relay fails closed
