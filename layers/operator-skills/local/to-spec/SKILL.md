@@ -29,7 +29,19 @@ answer, in `mr_comment`.
    ready.
 
 4. Write `SPEC.md` to the `write-tech-spec` contract and publish it at
-   `.slopkit/specs/<slug>/SPEC.md` on the `kit::spec` MR.
+   `.slopkit/specs/<slug>/SPEC.md` on the `kit::spec` MR. After `## Solution`,
+   add the size from step 2 as a `## Delivery shape` section:
+
+   ```markdown
+   ## Delivery shape
+
+   - Size: tiny | medium | large
+   - Shape: single-task | epic+tasks | milestones
+   - Rationale: one sentence
+   ```
+
+   The human can correct it before the work starts; everything after the spec
+   merge follows it. The planning block goes through `mr-description`.
 
 5. Keep `status::draft` until the human is satisfied, then `mr_set_status` →
    `status::ready`. On an existing spec MR, refining `SPEC.md` is allowed
