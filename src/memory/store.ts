@@ -4,7 +4,7 @@ import { runProcess } from "../util/process.ts";
 import type { KitRole } from "../roles.ts";
 import {
   type MemoryScope,
-  type MemorySearchScope,
+  type MemoryGrepScope,
   resolveMemoryPath,
   scopeRoot,
 } from "./paths.ts";
@@ -109,13 +109,13 @@ function isRgMissing(err: unknown): boolean {
 }
 
 /** Slow fallback when ripgrep is not on PATH (common on bare shell runners). */
-export async function memorySearchFallback(
+export async function memoryGrepFallback(
   repo: MemoryRepo,
   dirs: string[],
-  query: string,
+  pattern: string,
 ): Promise<Array<{ path: string; line: number; text: string }>> {
   const hits: Array<{ path: string; line: number; text: string }> = [];
-  const needle = query.toLowerCase();
+  const needle = pattern.toLowerCase();
   for (const dirRel of dirs) {
     const absRoot = join(repo.dir, dirRel);
     const files = await listMarkdown(absRoot, repo.dir, undefined);
@@ -136,12 +136,12 @@ export async function memorySearchFallback(
   return hits;
 }
 
-export async function memorySearch(
+export async function memoryGrep(
   repo: MemoryRepo,
   opts: {
-    scope: MemorySearchScope;
+    scope: MemoryGrepScope;
     role: KitRole;
-    query: string;
+    pattern: string;
     runRg?: RunRg;
   },
 ): Promise<Array<{ path: string; line: number; text: string }>> {
@@ -156,12 +156,12 @@ export async function memorySearch(
   let raw: string;
   try {
     raw = await runRg(
-      ["-n", "--glob", "*.md", "--", opts.query, ...dirs],
+      ["-n", "--glob", "*.md", "--", opts.pattern, ...dirs],
       repo.dir,
     );
   } catch (err) {
     if (isRgMissing(err)) {
-      return memorySearchFallback(repo, dirs, opts.query);
+      return memoryGrepFallback(repo, dirs, opts.pattern);
     }
     throw err;
   }

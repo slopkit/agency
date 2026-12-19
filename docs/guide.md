@@ -319,7 +319,7 @@ operator-requested wake is distinguishable from a person's comment after the fac
 
 Every `agency-<role>` image composes the agency layer, which ships the text tools the agent
 scripts and docs call: `sed`, `awk`, `diff`, `rg` and `glab`, on top of what the flue and git
-layers provide. `scripts/wait-ci.sh` needs `glab`, and `memory_search` takes its `rg` path instead
+layers provide. `scripts/wait-ci.sh` needs `glab`, and `memory_grep` takes its `rg` path instead
 of the grep fallback. The `agency-session-tools` flake check asserts all five resolve in the
 `developer` and `steward` roots, and `flake-checks` runs it on MRs that touch `layers/`, `agents/`
 or the flake. Dropping one fails CI, not a live session.

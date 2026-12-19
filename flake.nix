@@ -5,9 +5,6 @@
     push.url = "git+https://gitlab.techtailors.net/slopkit/push?ref=main";
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
     protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
-    # slopkit/mem release; bump with the tag.
-    mem.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=refs/tags/mem-v0.5.0";
-    mem.inputs.nixpkgs.follows = "nixpkgs";
     nixpkgs.follows = "kit/nixpkgs";
   };
 
@@ -17,7 +14,6 @@
     , kit
     , nixpkgs
     , protector
-    , mem
     }:
     let
       inherit (nixpkgs) lib;
@@ -41,7 +37,7 @@
 
       agentOut = role: (import (./agents + "/agency-${role}/flake.nix")).outputs {
         self = ./agents + "/agency-${role}";
-        inherit nixpkgs kit protector mem;
+        inherit nixpkgs kit protector;
       };
 
       layerModules = {
@@ -58,7 +54,8 @@
         operator-kit = import ./layers/operator-kit/default.nix;
         devenv = import ./layers/devenv/default.nix;
         protector = import ./layers/protector/default.nix { inherit protector; };
-        memory-flat-wiki = import ./layers/memory-flat-wiki/default.nix { inherit mem; };
+        # The mem service and `ask`; rig pins mem.
+        memory = kit.layers.memory;
         writing = import ./layers/writing/default.nix;
         quickpage = import ./layers/quickpage/default.nix;
         slopkit-feedback = import ./layers/slopkit-feedback/default.nix;
@@ -462,17 +459,21 @@
             }
             ''
               set -euo pipefail
-              # Every Flue role runs the mem service next to Flue, and Flue's env
-              # points at it; the session's backend decides what it serves.
+              # Every Flue role runs rig's memory layer next to Flue — the mem
+              # service and `ask` — and Flue's env points at both; the session's
+              # backend decides what they serve.
               for role in "$developer" "$steward"; do
-                jq -e '.compose | index("memory-flat-wiki")' "$role/compose.json" >/dev/null
-                jq -e '.services.mem.command == ["mem-flat-wiki-service"]' "$role/services.json" >/dev/null
+                jq -e '.compose | index("memory")' "$role/compose.json" >/dev/null
+                jq -e '.services.mem.command == ["mem-service"]' "$role/services.json" >/dev/null
                 jq -e '.services.mem.ready.tcp == "127.0.0.1:7341"' "$role/services.json" >/dev/null
                 jq -e '.services.mem.env.MEM_LISTEN == "127.0.0.1:7341"' "$role/services.json" >/dev/null
                 jq -e '.services.flue.env.MEM_MCP_URL == "http://127.0.0.1:7341/mcp"' "$role/services.json" >/dev/null
+                jq -e '.services["mem-ask"].command == ["mem-ask-service"]' "$role/services.json" >/dev/null
+                jq -e '.services.flue.env.MEM_ASK_MCP_URL == "http://127.0.0.1:7343/mcp"' "$role/services.json" >/dev/null
                 # The tool list follows the session's memory system (memoryLayerFromEnv).
                 jq -e '.services.flue.env | has("MEM_MCP_TOOLS") | not' "$role/services.json" >/dev/null
-                test -x "$(jq -r .path "$role/runtime.json")/mem-flat-wiki-service"
+                test -x "$(jq -r .path "$role/runtime.json")/mem-service"
+                test -x "$(jq -r .path "$role/runtime.json")/mem-ask-service"
                 test -x "$(jq -r .path "$role/runtime.json")/mem"
               done
               # The service commits as the role's bot and serves the role's scope.
@@ -480,8 +481,10 @@
               jq -e '.services.mem.env.GIT_AUTHOR_NAME == "bot-developer"' "$developer/services.json" >/dev/null
               jq -e '.services.mem.env.GIT_COMMITTER_EMAIL == "bot-developer@slopkit.dev"' "$developer/services.json" >/dev/null
               jq -e '.services.mem.env.MEM_ROLE == "steward"' "$steward/services.json" >/dev/null
+              # `ask` names the asker to the memory-ask session.
+              jq -e '.services["mem-ask"].env.MEM_ROLE == "developer"' "$developer/services.json" >/dev/null
               # The operator runs OpenCode, which has no MCP wiring for it.
-              jq -e '.compose | index("memory-flat-wiki") | not' "$operator/compose.json" >/dev/null
+              jq -e '.compose | index("memory") | not' "$operator/compose.json" >/dev/null
               jq -e '.services | has("mem") | not' "$operator/services.json" >/dev/null
               touch "$out"
             '';
@@ -621,7 +624,7 @@
                 git-push-branch spec-split-to-plans session-transcripts \
                 session-transcript-window session-transcript-output \
                 session-stop session-subscribe session-unsubscribe \
-                web-search memory-read memory-write memory-search memory-list \
+                web-search memory-read memory-write memory-grep memory-list \
                 memory-projects; do
                 assert "operator OpenCode tool '$adapter' is materialized" \
                   test -f "$operator/.opencode/tools/$adapter.ts"
@@ -678,7 +681,7 @@
               touch "$out"
             '';
           # The tools an agent shell is told to use must resolve in every role
-          # root: `scripts/wait-ci.sh` (glab/bash/grep), `memory_search` (rg),
+          # root: `scripts/wait-ci.sh` (glab/bash/grep), `memory_grep` (rg),
           # and the usual text tools. Losing one should fail here, not a live
           # session that then burns turns rediscovering the gap. Check both a
           # plain MR role and the steward, which composes `layers.gitlab`.
