@@ -19,6 +19,7 @@
 import { RuntimeClient } from "@slopkit/runtime-client";
 import { documenterSweepConversationId } from "../agent-ci/conversation-id.ts";
 import { createGitLabClient } from "../gitlab/client.ts";
+import { gitLabForge } from "../forge/gitlab.ts";
 import { gitlabEnvConfig } from "../gitlab/env.ts";
 import { KIT, STATUS } from "../gitlab/labels.ts";
 import type { LabelEvent } from "../gitlab/mr-history.ts";
@@ -207,25 +208,34 @@ async function main(): Promise<void> {
     Date.now() - SWEEP_WINDOW_HOURS * 60 * 60 * 1000,
   );
   const { apiUrl, token } = gitlabEnvConfig();
-  const gitlab = createGitLabClient({
+  const forge = gitLabForge(createGitLabClient({
     apiUrl,
     projectId: run.projectId,
     token,
-  });
-  const mrs = await gitlab.listMergedMergeRequests({
-    updatedAfter: since.toISOString(),
-  });
+  }));
+  const merged = await forge.listMergedChangesSince(since.toISOString());
   const mrGaps = await findUndocumentedMerges({
-    mrs,
-    labelEvents: (mrIid) => gitlab.fetchMrLabelEvents(mrIid),
+    mrs: merged.map((c) => ({
+      iid: c.number,
+      title: c.title,
+      merged_at: c.mergedAt ?? null,
+      labels: c.labels,
+      web_url: c.url,
+    })),
+    labelEvents: (mrIid) => forge.listLabelEvents(mrIid),
     since,
   });
+  const commits = await forge.listCommitsSince({
+    ref: run.defaultBranch,
+    since: since.toISOString(),
+  }).catch(() => []);
   const commitGaps = await findUndocumentedCommits({
-    commits: await gitlab.listCommitsSince({
-      ref: run.defaultBranch,
-      since: since.toISOString(),
-    }).catch(() => []),
-    mergeRequestsFor: (sha) => gitlab.mergeRequestsForCommit(sha),
+    commits: commits.map((c) => ({
+      id: c.sha,
+      title: c.title,
+      parent_ids: c.parentShas,
+    })),
+    mergeRequestsFor: (sha) => forge.listChangesForCommit(sha),
     since,
   });
   const gaps = [...mrGaps, ...commitGaps];

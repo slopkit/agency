@@ -1020,6 +1020,44 @@ export class GitLabClient {
     ) as GitLabMr;
   }
 
+  /**
+   * Create a project label, or update it when the name is taken.
+   *
+   * GitLab answers a taken name with 409 or a 400 that says "already been
+   * taken"; that is the update path, every other failure throws.
+   */
+  async upsertLabel(label: {
+    name: string;
+    color: string;
+    description: string;
+  }): Promise<"created" | "updated"> {
+    const path = this.projectPath("/labels");
+    const body = {
+      name: label.name,
+      color: label.color,
+      description: label.description,
+    };
+    const res = await gitlabFetch({ ...this.call(), path, method: "POST", body });
+    if (res.status === 201) return "created";
+    const text = await res.text();
+    const exists = res.status === 409 || /already been taken/i.test(text);
+    if (!exists) {
+      throw new Error(`create label ${label.name}: ${res.status} ${text}`);
+    }
+    const put = await gitlabFetch({
+      ...this.call(),
+      path: `${path}/${encodeURIComponent(label.name)}`,
+      method: "PUT",
+      body,
+    });
+    if (!put.ok) {
+      throw new Error(
+        `update label ${label.name}: ${put.status} ${await put.text()}`,
+      );
+    }
+    return "updated";
+  }
+
   async listProjectHooks(): Promise<Array<{ id: number; url: string }>> {
     return await this.request<Array<{ id: number; url: string }>>(
       "GET",

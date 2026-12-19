@@ -52,6 +52,8 @@ export type Change = {
   /** The head commit. */
   headSha?: string;
   hasConflicts?: boolean;
+  /** When it merged; null or absent until it does. */
+  mergedAt?: string | null;
   /**
    * The host's own word for what would stop a merge now (GitLab's
    * `detailed_merge_status`: `mergeable`, `conflict`, `ci_must_pass`, …);
@@ -138,6 +140,22 @@ export interface Forge {
   listChanges(): Promise<Change[]>;
   /** Every comment on a change, oldest first. */
   listChangeNotes(number: number): Promise<ChangeNote[]>;
+  /** Changes merged after `since` (one page, newest first). */
+  listMergedChangesSince(since: string): Promise<Change[]>;
+  /** Changes in any state whose source branch is exactly `branch`. */
+  listChangesBySourceBranch(branch: string): Promise<Change[]>;
+  /** The changes a commit belongs to, in any state. */
+  listChangesForCommit(sha: string): Promise<Change[]>;
+  /** Commits on `ref` since `since`, newest first. */
+  listCommitsSince(opts: { ref: string; since: string }): Promise<
+    Array<{ sha: string; title: string; parentShas: string[] }>
+  >;
+  /** Create a repository label, or update it when it exists. */
+  upsertLabel(label: {
+    name: string;
+    color: string;
+    description: string;
+  }): Promise<"created" | "updated">;
   /** Open changes carrying any of `labels`, each once. */
   listOpenChangesByLabels(labels: readonly string[]): Promise<Change[]>;
   /** Merge at `sha` when given; answers the change as the host left it. */
