@@ -2,15 +2,11 @@ import { errorMessage } from "../src/errors.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
-import { parseAgentMentions } from "../src/dispatch/mentions.ts";
-import { roleFromAgentUsername } from "../src/dispatch/previous-agent.ts";
 import {
   createOperatorIdentity,
   type OperatorActor,
 } from "../src/relay/operator-identity.ts";
 import {
-  isAgentUsername,
-  isMachineUsername,
   roleFromLabels,
 } from "../src/agents/identities.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
@@ -23,6 +19,13 @@ import {
 } from "../src/relay/gitlab-payload.ts";
 import type { ForgeEvent } from "../src/forge/events.ts";
 import { gitLabEvent } from "../src/forge/gitlab-events.ts";
+import { envForgeConnection } from "../src/tenants/env-tenant.ts";
+import {
+  isMachineActor,
+  roleOfAccount,
+  summonedRoles,
+} from "../src/tenants/identities.ts";
+import type { ForgeConnection } from "../src/tenants/types.ts";
 import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
 import { REDRIVE_PATH } from "../src/integration/stall-redrive.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
@@ -127,6 +130,11 @@ export type MarkColdStartHintFn = (
 ) => void | Promise<void>;
 
 export type RelayDeps = {
+  /**
+   * The forge connection webhooks arrive on: whose accounts are ours, and how
+   * a note summons a role. Defaults to the env tenant's GitLab connection.
+   */
+  connection?: ForgeConnection;
   client?: RuntimeApi;
   preflight?: DispatchDeps["preflight"];
   resolveClone?: DispatchDeps["resolveClone"];
@@ -559,6 +567,7 @@ export function createRelayHandler(
   env: NodeJS.ProcessEnv = process.env,
   deps: RelayDeps = {},
 ) {
+  const connection = deps.connection ?? envForgeConnection(env);
   const markColdStart = deps.markColdStartHint ?? defaultMarkColdStartHint;
   const fetchPrevNote = deps.fetchPreviousNoteAuthor ??
     fetchPreviousNoteAuthor;
@@ -1024,7 +1033,7 @@ export function createRelayHandler(
           // Not redundant with the note path: a pipeline the operator pushed
           // re-delivers with the operator as actor; prompting would loop it on
           // its own work.
-          if (isMachineUsername(facts.actor)) {
+          if (isMachineActor(connection, { username: facts.actor })) {
             console.log(
               `relay: subscription ignored (bot actor ${facts.actor}) project=${projectId}`,
             );
@@ -1125,6 +1134,7 @@ export function createRelayHandler(
       if (!res.headersSent) res.writeHead(204).end();
       try {
         const handled = await handleAgentWebhook(event, {
+          connection,
           projectId,
           projectPath: fromHook?.path,
           gitlabUrl,
@@ -1352,6 +1362,7 @@ async function clearQuestionOnReply(
 async function handleAgentWebhook(
   event: ForgeEvent,
   ctx: {
+    connection: ForgeConnection;
     projectId: string;
     projectPath?: string;
     gitlabUrl: string;
@@ -1405,7 +1416,7 @@ async function handleAgentWebhook(
     const noteBody = event.note.body.slice(0, 4000);
     // Parsed once: the bot-drop guard and the operator note's role list are the
     // same answer to "which roles does this note name".
-    const mentions = parseAgentMentions(noteBody);
+    const mentions = summonedRoles(ctx.connection, noteBody);
 
     // The bot drop stays the default: a machine write never asks for an agent
     // run. One exception — the operator naming a role in a comment is how a
@@ -1419,7 +1430,7 @@ async function handleAgentWebhook(
     // A bot note that *does* name a role is a possible operator request, so it
     // reaches the runtime check first — on a relay with no Rig that costs one
     // logged error instead of one `/user` read, which is the cheaper failure.
-    const botActor = isMachineUsername(user?.username);
+    const botActor = isMachineActor(ctx.connection, user);
     const operatorRequest = botActor &&
       mentions.some((role) => role !== "operator");
     if (botActor && !operatorRequest) return null;
@@ -1470,8 +1481,8 @@ async function handleAgentWebhook(
       )
       : resolveDispatchRoles({
         labels,
-        noteBody,
-        previousNoteAuthor,
+        mentions,
+        previousRole: roleOfAccount(ctx.connection, previousNoteAuthor),
         ignoreStateRole: mr.state === "merged" || mr.state === "closed",
       });
     console.log(
@@ -1701,7 +1712,9 @@ async function handleAgentWebhook(
       // The guardian is `bot-guardian`, so kit::protector self-advance flows
       // through this same path — no separate branch.
       const actor = event.actor?.username;
-      if (!isAgentUsername(actor)) {
+      // The role the opener acts for, if it is one of ours.
+      const actingRole = roleOfAccount(ctx.connection, actor);
+      if (!actingRole) {
         return await dispatchHumanOpenedMr(ctx, {
           projectId: ctx.projectId,
           mrIid,
@@ -1714,7 +1727,6 @@ async function handleAgentWebhook(
       if (!ctx.dispatchDeps) return missingRuntime();
       // The opener already acted; without this a scaffolder-opened draft spec
       // would dispatch the scaffolder onto its own new MR.
-      const actingRole = roleFromAgentUsername(actor);
       const roles = resolveDispatchRoles({ labels })
         .filter((role) => role !== actingRole);
       console.log(
@@ -1748,7 +1760,8 @@ async function handleAgentWebhook(
       // label-update event it causes must not wake the role a second time: the
       // note path already dispatched it. A person removing the label by hand is
       // a wake of its own — that is how "go ahead" is said without a note.
-      const selfCleared = answered && isMachineUsername(actor);
+      const selfCleared = answered &&
+        isMachineActor(ctx.connection, { username: actor });
       if (
         !touchesKitOrStatus(delta) && (!answered || selfCleared)
       ) {

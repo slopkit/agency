@@ -73,6 +73,15 @@ export function ownAccount(
   return null;
 }
 
+/** The dispatchable role an account acts for, or null. */
+export function roleOfAccount(
+  connection: ForgeConnection,
+  username: string | undefined | null,
+): KitRole | null {
+  const role = ownAccount(connection, username ?? undefined)?.role;
+  return role && isKitRole(role) ? role : null;
+}
+
 /**
  * Whether an author is a machine rather than a person: one of our accounts,
  * or an account the forge itself flags as a bot.

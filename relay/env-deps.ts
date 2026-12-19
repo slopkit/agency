@@ -28,6 +28,8 @@ import { createGitLabClient } from "../src/gitlab/client.ts";
 import { gitLabForge } from "../src/forge/gitlab.ts";
 import type { Forge } from "../src/forge/types.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import type { IdentityRole } from "../src/agents/identities.ts";
+import { envTokenProvider } from "../src/tenants/env-tenant.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
 import { KIT } from "../src/gitlab/labels.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
@@ -283,9 +285,11 @@ export async function defaultPostRelayNote(
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
   const role = (opts.role || "documenter").trim();
-  const roleToken = (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
-  const token = roleToken ||
-    (env.KIT_TOKEN_DOCUMENTER || gitlabToken(env)).trim();
+  const tokens = envTokenProvider(env);
+  const read = (name: string) =>
+    tokens.forRole(name as IdentityRole).catch(() => null);
+  const token = (await read(role)) || (await read("documenter")) ||
+    gitlabToken(env).trim();
   if (!token) {
     console.error(
       `relay: ${role} failure note skipped project=${opts.projectId} mr=!${opts.mrIid} (no token)`,

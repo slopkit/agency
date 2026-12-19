@@ -480,7 +480,7 @@ export async function notifyDispatchFailure(
       role: work.role,
       message: dispatchFailureNote(
         work.role,
-        redactToken(detail, relayRoleToken(work.role)),
+        redactToken(detail, await relayRoleToken(work.role)),
       ),
     });
   } catch (error) {
@@ -501,7 +501,7 @@ export async function notifyDispatchFailure(
 async function castFailureMarker(report: WakeFailureReport): Promise<void> {
   const cast = report.castMarker ??
     ((plan: WakeMarkerPlan) => castWakeMarker(plan, { log: relayLog }));
-  const plan = failureMarkerPlan({ work: report.work });
+  const plan = await failureMarkerPlan({ work: report.work });
   try {
     await cast(plan);
   } catch (error) {

@@ -9,6 +9,8 @@
  */
 import { AGENT_IDENTITIES, type IdentityRole } from "../agents/identities.ts";
 import { gitlabApiUrl, gitlabBaseUrl } from "../gitlab/env.ts";
+import { secretStoreFromEnv } from "./secrets.ts";
+import { tokenProvider, type TokenProvider } from "./tokens.ts";
 import type { ForgeConnection, ForgeIdentity, Tenant } from "./types.ts";
 
 export const ENV_TENANT_ID = "default";
@@ -62,4 +64,11 @@ export function envTenant(env: NodeJS.ProcessEnv = process.env): Tenant {
       : [],
     ...(runtimeUrl ? { defaultRuntime: "default" } : {}),
   };
+}
+
+/** The env connection's tokens, read through the env (and OpenBao) store. */
+export function envTokenProvider(
+  env: NodeJS.ProcessEnv = process.env,
+): TokenProvider {
+  return tokenProvider(envForgeConnection(env), secretStoreFromEnv(env));
 }

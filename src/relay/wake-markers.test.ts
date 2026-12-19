@@ -235,8 +235,8 @@ describe("wakeMarkerPlanFromTurn", () => {
 });
 
 describe("failureMarkerPlan", () => {
-  it("marks the comment a failed wake came from", () => {
-    const resolved = failureMarkerPlan({
+  it("marks the comment a failed wake came from", async () => {
+    const resolved = await failureMarkerPlan({
       work: { ...work, noteId: 9001 },
       env: { KIT_TOKEN_DEVELOPER: "glpat-dev" } as NodeJS.ProcessEnv,
     });
@@ -245,21 +245,21 @@ describe("failureMarkerPlan", () => {
     expect(resolved.token).toBe("glpat-dev");
   });
 
-  it("marks the MR for a wake with no comment", () => {
-    const resolved = failureMarkerPlan({
+  it("marks the MR for a wake with no comment", async () => {
+    const resolved = await failureMarkerPlan({
       work,
       env: { KIT_TOKEN_DEVELOPER: "glpat-dev" } as NodeJS.ProcessEnv,
     });
     expect(resolved.target).toEqual({ kind: "merge_request" });
   });
 
-  it("uses the role's own PAT and not the failure note's fallbacks", () => {
+  it("uses the role's own PAT and not the failure note's fallbacks", async () => {
     const env = {
       KIT_TOKEN_DOCUMENTER: "glpat-doc",
       GITLAB_TOKEN: "glpat-bot",
     } as NodeJS.ProcessEnv;
-    expect(relayRoleToken("developer", env)).toBe("");
-    expect(failureMarkerPlan({ work, env }).skip).toBe("no-role-token");
+    expect(await relayRoleToken("developer", env)).toBe("");
+    expect((await failureMarkerPlan({ work, env })).skip).toBe("no-role-token");
   });
 });
 

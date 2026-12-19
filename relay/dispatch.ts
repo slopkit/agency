@@ -777,7 +777,7 @@ async function triggerWork(
   const env = roleCreateEnv({
     role: work.role,
     ...(work.projectPath ? { projectPath: work.projectPath } : {}),
-    token: relayRoleToken(work.role),
+    token: await relayRoleToken(work.role),
     emptyAnswer: "omit-env",
   });
   const input: TriggerInput = {
