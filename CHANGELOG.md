@@ -226,6 +226,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A role's first memory call no longer fails for good when GitLab is slow. mem 0.4.2 sends
+  the token on the first git request instead of after a 401, clones without a separate
+  `ls-remote`, waits 60 s per git step instead of 30 s, and names the cause of a failed
+  memory call. A tester session on slopkit/agency lost every recall to
+  `cannot clone …: git fetch timed out after 30s`.
+- A mirror push leaves a merge request's draft state as it found it. Writing a
+  mirror file over a draft merge request stripped GitLab's draft prefix and
+  marked it ready while its status label still said `draft`; a push keeps the
+  merge request draft, and only a status transition changes that.
 - A push no longer rewrites merge requests it did not change. The push sync
   walked every mirror file at the pushed SHA on every branch push, so two mirror
   files claiming one merge request (a retyped or split spec brief and its task
@@ -236,10 +245,6 @@ All notable changes to this project are documented here. The format follows [Kee
   writing it. Retyping a spec to a task moves the merge request link from the
   brief to the plan, and the plan-link backfill refuses a second claim on a merge
   request another file already owns.
-- A mirror push leaves a merge request's draft state as it found it. Writing a
-  mirror file over a draft merge request stripped GitLab's draft prefix and
-  marked it ready while its status label still said `draft`; a push keeps the
-  merge request draft, and only a status transition changes that.
 - The relay dashboard's live refresh escapes every value it renders. The poller
   built session and event rows by string concatenation into `innerHTML` and
   escaped only the log lines, so a session name, role, event detail or action
