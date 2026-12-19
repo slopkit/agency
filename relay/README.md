@@ -541,6 +541,68 @@ Because the resolver prefers it over `CI_PROJECT_NAMESPACE`, a session with no
 explicit value reads and writes the `slopkit` group's wiki even when the
 project sits in another group.
 
+## Tenants and connections
+
+The variables above make the relay's own tenant, `default`, with one GitLab
+connection: `bot-<role>` users with `KIT_TOKEN_<ROLE>`, the group token for
+shared work, `KIT_WEBHOOK_TOKEN` on its hooks and the runtime in
+`RIG_RUNTIME_URL` (`envTenant` in `src/tenants/env-tenant.ts`). Its hooks
+arrive at `POST /hooks/gitlab`, as before.
+
+More GitLab connections, on other instances or for other teams, live in the
+relay's database and are managed with `scripts/tenants.ts`:
+
+```bash
+export FLUE_DATABASE_URL=postgres://…   # the relay's database
+node --experimental-strip-types scripts/tenants.ts put-tenant acme "Acme" default
+node --experimental-strip-types scripts/tenants.ts put-runtime acme default \
+  https://rig.acme.example bao://tenant/acme/rig#token
+node --experimental-strip-types scripts/tenants.ts put-connection acme-gitlab.json
+node --experimental-strip-types scripts/tenants.ts list
+```
+
+A connection file names its forge, URLs, identity mode and where each
+credential lives:
+
+```json
+{
+  "id": "acme-gl",
+  "tenantId": "acme",
+  "forge": "gitlab",
+  "apiUrl": "https://gitlab.acme.example/api/v4",
+  "webUrl": "https://gitlab.acme.example",
+  "identityMode": "single",
+  "shared": { "username": "group_12_bot_agency", "tokenRef": "bao://tenant/acme/gitlab#token" },
+  "webhookSecretRef": "bao://tenant/acme/gitlab#webhook",
+  "memoryNamespace": "acme"
+}
+```
+
+- **Identity modes.** `single` acts for every role as one access token;
+  `per-role` and `machine-users` give each role its own account under `roles`
+  (`{ "reviewer": { "username": …, "tokenRef": … } }`). A role with no account
+  in those modes cannot act on that connection. `service` is the token for
+  work that belongs to no role; it defaults to `shared`.
+- **Summoning.** `@<identity> <role>` and `/agency <role>` work in every mode;
+  `@<role-account>` works where roles have accounts.
+- **Credentials are references.** `env://NAME` reads the relay's env;
+  `bao://<path>#<field>` reads OpenBao or Vault KV v2, configured with
+  `BAO_ADDR` (or `VAULT_ADDR`), `BAO_KV_MOUNT` (default `secret`), and either
+  `BAO_TOKEN` or Kubernetes auth (`BAO_K8S_ROLE`, `BAO_K8S_MOUNT`). The store
+  refuses a pasted value, and `list` prints references only.
+- **Hooks.** A stored connection's hooks arrive at
+  `POST /hooks/gitlab/<connection id>`. The relay builds that connection's
+  handler from its own credentials and its tenant's default runtime; nothing
+  of the `default` tenant's env (tokens, model keys, memory group) is in it.
+  The handler creates and repairs project hooks with that URL, so add the
+  connection's identity to a project and send one event (or run
+  `ensure-webhook`) to enrol it.
+
+Not yet: a project choosing a runtime other than its tenant's default
+(`runtime` in `.slopkit/config.ts` is read by the config loader, not by the
+relay), and the silent-wake detector on a tenant runtime, whose streams this
+relay cannot read.
+
 ## Local run
 
 ```bash

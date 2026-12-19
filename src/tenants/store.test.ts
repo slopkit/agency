@@ -87,9 +87,9 @@ describe("createTenantStore", () => {
       "from agency_forge_connection": [{
         id: "acme-gl", tenant_id: "acme", forge: "gitlab",
         api_url: "https://gitlab.acme.test/api/v4", web_url: "https://gitlab.acme.test",
-        identity_mode: "single", identities: JSON.stringify({ shared: connection.shared }),
+        identity_mode: "single", settings: JSON.stringify({ shared: connection.shared }),
       }],
-      "from agency_rig_runtime": [{ tenant_id: "acme", name: "gpu", url: "https://rig.acme.test", token_ref: "bao://t#rig" }],
+      "from agency_rig_runtime": [{ tenant_id: "acme", name: "gpu", url: "https://rig.acme.test", token_ref: "bao://t#rig", trigger_token_ref: null }],
     });
     const [tenant] = await createTenantStore(db).list();
     expect(tenant).toEqual({

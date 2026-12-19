@@ -218,16 +218,18 @@ type HookResult = {
   order: string[];
 };
 
+const HOOK_ENV: NodeJS.ProcessEnv = {
+  GITLAB_TOKEN: "test-token",
+  GITLAB_HOST: "gitlab.example",
+  RIG_RUNTIME_URL: "https://rig.example",
+  RIG_RUNTIME_TOKEN: "rig-token",
+  KIT_WEBHOOK_TOKEN: "test-token",
+};
+
 async function postHook(
   event: unknown,
   deps: RelayDeps = {},
-  env: NodeJS.ProcessEnv = {
-    GITLAB_TOKEN: "test-token",
-    GITLAB_HOST: "gitlab.example",
-    RIG_RUNTIME_URL: "https://rig.example",
-    RIG_RUNTIME_TOKEN: "rig-token",
-    KIT_WEBHOOK_TOKEN: "test-token",
-  },
+  env: NodeJS.ProcessEnv = HOOK_ENV,
   existing: RuntimeSession[] = [],
 ): Promise<HookResult> {
   const token = env.KIT_WEBHOOK_TOKEN ?? "test-token";
@@ -604,7 +606,7 @@ describe("createRelayHandler — Rig dispatch", () => {
           web_url: "https://gitlab.example/g/p/-/merge_requests/3",
           labels: [{ title: "kit::spec" }],
         },
-      });
+      }, {}, { ...HOOK_ENV, KIT_STEWARD_DATE: "2026-10-03" });
       expect(status).toBe(204);
       expect(created).toHaveLength(1);
       expect(created[0]?.name).toBe("agency-steward-2026-10-03");
@@ -670,6 +672,7 @@ describe("createRelayHandler — Rig dispatch", () => {
               ? await resolveClone()
               : { cloneUrl: "https://gitlab.example/g/p.git", branch: "main" },
         },
+        { ...HOOK_ENV, KIT_TOKEN_OPERATOR: "operator-pat" },
       );
       expect(status).toBe(204);
       expect(created).toHaveLength(1);

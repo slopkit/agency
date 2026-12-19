@@ -26,6 +26,12 @@ import {
   summonedRoles,
 } from "../src/tenants/identities.ts";
 import type { ForgeConnection } from "../src/tenants/types.ts";
+import { connectionEnv } from "../src/tenants/connection-env.ts";
+import {
+  tenantRegistryFromEnv,
+  type TenantRegistry,
+} from "../src/tenants/registry.ts";
+import { secretStoreFromEnv, type SecretStore } from "../src/tenants/secrets.ts";
 import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
 import { REDRIVE_PATH } from "../src/integration/stall-redrive.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
@@ -174,7 +180,8 @@ export type RelayDeps = {
   }) => Promise<void>;
   notifyFailure?: DispatchDeps["notifyFailure"];
   /** Durable stream read for the silent-wake detector (SPEC Item 1, option a). */
-  transcripts?: TranscriptReader;
+  /** `null` turns the silent-wake detector off (a runtime whose streams this relay cannot read). */
+  transcripts?: TranscriptReader | null;
   /** Silence window override for the detector (tests). */
   silentWakeWindowMs?: number;
   /** Sleep override for the detector's poll loop (tests). */
@@ -718,9 +725,12 @@ export function createRelayHandler(
       defaultPostRelayNote(opts, env));
   // Built once per handler: the reader holds a Postgres pool, and a per-request
   // build would leak one per wake.
-  const transcripts = deps.transcripts ?? transcriptReaderFromEnv(env);
+  const transcripts = deps.transcripts === null
+    ? undefined
+    : deps.transcripts ?? transcriptReaderFromEnv(env);
   const buildDispatchDeps = (client: RuntimeApi): DispatchDeps => ({
     client,
+    env,
     preflight: deps.preflight ?? ((work) => defaultPreflight(work, env)),
     resolveClone: deps.resolveClone ??
       ((work) => resolveCloneFromEnv(work, env)),
@@ -1807,10 +1817,101 @@ async function handleAgentWebhook(
   return null;
 }
 
+/** How long a connection's handler, and the secrets in its env, are reused. */
+const CONNECTION_HANDLER_TTL_MS = 5 * 60 * 1000;
+
+type RelayHandler = ReturnType<typeof createRelayHandler>;
+
+/**
+ * The relay with its stored connections.
+ *
+ * `/hooks/gitlab/<connection>` goes to a handler built for that connection:
+ * its env comes from `connectionEnv` (its host, its tokens from the secret
+ * store, its tenant's default runtime), and its webhook token is the
+ * connection's. Every other route, `/hooks/gitlab` included, is the env
+ * tenant's handler, exactly as before.
+ *
+ * A connection's handler does not read Rig transcripts: the relay's database
+ * holds the streams of its own runtime only, so the silent-wake detector
+ * would see every tenant wake as silent.
+ */
+export function createRelayRouter(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: RelayDeps = {},
+  opts: {
+    registry?: TenantRegistry;
+    secrets?: SecretStore;
+    /** Builds a connection's handler; tests inject a recorder. */
+    handlerFor?: (env: NodeJS.ProcessEnv, deps: RelayDeps) => RelayHandler;
+    now?: () => number;
+  } = {},
+): RelayHandler {
+  const main = createRelayHandler(env, deps);
+  const registry = opts.registry ?? tenantRegistryFromEnv(env);
+  const secrets = opts.secrets ?? secretStoreFromEnv(env);
+  const build = opts.handlerFor ?? createRelayHandler;
+  const now = opts.now ?? Date.now;
+  const handlers = new Map<string, { at: number; handler: Promise<RelayHandler> }>();
+
+  const handlerFor = (id: string): Promise<RelayHandler | null> => {
+    const cached = handlers.get(id);
+    if (cached && now() - cached.at < CONNECTION_HANDLER_TTL_MS) {
+      return cached.handler;
+    }
+    const pending = (async () => {
+      const connection = await registry.connection(id);
+      if (!connection || connection.forge !== "gitlab") return null;
+      // The default connection is served at `/hooks/gitlab` by the main
+      // handler, with the process env; it has no second address.
+      if (connection.id === (await registry.connection())?.id) return null;
+      const tenant = await registry.tenantOf(connection);
+      const runtime = tenant
+        ? await registry.runtime(tenant.id).catch(() => null)
+        : null;
+      const connectionHandlerEnv = await connectionEnv({
+        base: env,
+        connection,
+        runtime,
+        secrets,
+      });
+      return build(connectionHandlerEnv, { connection, transcripts: null });
+    })();
+    handlers.set(id, { at: now(), handler: pending as Promise<RelayHandler> });
+    pending.then(
+      (handler) => {
+        if (!handler) handlers.delete(id);
+      },
+      () => handlers.delete(id),
+    );
+    return pending;
+  };
+
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url || "/", "http://relay.local");
+    const match = /^\/hooks\/gitlab\/([a-z0-9][a-z0-9-]{0,62})\/?$/.exec(url.pathname);
+    if (!match) return main(req, res);
+    const id = match[1] as string;
+    let handler: RelayHandler | null;
+    try {
+      handler = await handlerFor(id);
+    } catch (error) {
+      console.error(`relay: connection ${id} unavailable: ${errorMessage(error)}`);
+      res.writeHead(503, { "Content-Type": "text/plain" }).end("connection unavailable");
+      return;
+    }
+    if (!handler) {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    req.url = `/hooks/gitlab${url.search}`;
+    return handler(req, res);
+  };
+}
+
 if (import.meta.main) {
   installRelayConsoleTee();
   const port = Number(process.env.PORT || 8787);
-  const handler = createRelayHandler();
+  const handler = createRelayRouter();
   createServer((req, res) => {
     handler(req, res).catch((error) => {
       console.error("relay handler failed", error);

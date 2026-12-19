@@ -72,6 +72,8 @@ export type WakeFailureReport = {
   }) => Promise<void>;
   /** Default: the relay's own ❌ caster. Tests inject a recorder. */
   castMarker?: (plan: WakeMarkerPlan) => Promise<WakeMarkerOutcome>;
+  /** The dispatching handler's env, for the role token; process env when absent. */
+  env?: NodeJS.ProcessEnv;
 };
 
 /** What one wake's watch reads: the report's inputs plus how to watch. */
@@ -480,7 +482,7 @@ export async function notifyDispatchFailure(
       role: work.role,
       message: dispatchFailureNote(
         work.role,
-        redactToken(detail, await relayRoleToken(work.role)),
+        redactToken(detail, await relayRoleToken(work.role, report.env)),
       ),
     });
   } catch (error) {
@@ -501,7 +503,10 @@ export async function notifyDispatchFailure(
 async function castFailureMarker(report: WakeFailureReport): Promise<void> {
   const cast = report.castMarker ??
     ((plan: WakeMarkerPlan) => castWakeMarker(plan, { log: relayLog }));
-  const plan = await failureMarkerPlan({ work: report.work });
+  const plan = await failureMarkerPlan({
+    work: report.work,
+    ...(report.env ? { env: report.env } : {}),
+  });
   try {
     await cast(plan);
   } catch (error) {

@@ -38,13 +38,14 @@ create table if not exists agency_forge_connection (
   api_url text not null,
   web_url text not null,
   identity_mode text not null,
-  identities jsonb not null default '{}'::jsonb
+  settings jsonb not null default '{}'::jsonb
 );
 create table if not exists agency_rig_runtime (
   tenant_id text not null references agency_tenant (id) on delete cascade,
   name text not null,
   url text not null,
   token_ref text not null,
+  trigger_token_ref text,
   primary key (tenant_id, name)
 )`;
 
@@ -108,14 +109,18 @@ export function runtimeProblem(tenantId: string, runtime: RuntimeRegistration): 
   } catch {
     return "runtime url is not a URL";
   }
-  try {
-    parseSecretRef(runtime.tokenRef);
-  } catch {
-    return "tokenRef: expected a secret reference (env://NAME or bao://path#field), not a value";
+  for (const [where, ref] of [["tokenRef", runtime.tokenRef], ["triggerTokenRef", runtime.triggerTokenRef]] as const) {
+    if (ref === undefined) continue;
+    try {
+      parseSecretRef(ref);
+    } catch {
+      return `${where}: expected a secret reference (env://NAME or bao://path#field), not a value`;
+    }
   }
   return null;
 }
 
+/** Everything about a connection beyond its columns, kept as JSON. */
 type Identities = {
   shared?: ForgeIdentity;
   roles?: Partial<Record<IdentityRole, ForgeIdentity>>;
@@ -123,6 +128,7 @@ type Identities = {
   machineUsernames?: string[];
   machinePattern?: string;
   webhookSecretRef?: string;
+  memoryNamespace?: string;
 };
 
 type ConnectionRow = {
@@ -132,13 +138,13 @@ type ConnectionRow = {
   api_url: string;
   web_url: string;
   identity_mode: string;
-  identities: Identities | string | null;
+  settings: Identities | string | null;
 };
 
 function connectionFromRow(row: ConnectionRow): ForgeConnection {
-  const identities: Identities = typeof row.identities === "string"
-    ? JSON.parse(row.identities) as Identities
-    : row.identities ?? {};
+  const identities: Identities = typeof row.settings === "string"
+    ? JSON.parse(row.settings) as Identities
+    : row.settings ?? {};
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -158,6 +164,7 @@ function identitiesOf(connection: ForgeConnection): Identities {
   if (connection.machineUsernames) out.machineUsernames = connection.machineUsernames;
   if (connection.machinePattern) out.machinePattern = connection.machinePattern;
   if (connection.webhookSecretRef) out.webhookSecretRef = connection.webhookSecretRef;
+  if (connection.memoryNamespace) out.memoryNamespace = connection.memoryNamespace;
   return out;
 }
 
@@ -193,11 +200,18 @@ export function createTenantStore(db: Queryable): TenantStore {
           "select id, name, default_runtime from agency_tenant order by id",
         ),
         db.query<ConnectionRow>(
-          `select id, tenant_id, forge, api_url, web_url, identity_mode, identities
+          `select id, tenant_id, forge, api_url, web_url, identity_mode, settings
              from agency_forge_connection order by id`,
         ),
-        db.query<{ tenant_id: string; name: string; url: string; token_ref: string }>(
-          "select tenant_id, name, url, token_ref from agency_rig_runtime order by tenant_id, name",
+        db.query<{
+          tenant_id: string;
+          name: string;
+          url: string;
+          token_ref: string;
+          trigger_token_ref: string | null;
+        }>(
+          `select tenant_id, name, url, token_ref, trigger_token_ref
+             from agency_rig_runtime order by tenant_id, name`,
         ),
       ]);
       return tenants.rows.map((row) => ({
@@ -208,7 +222,12 @@ export function createTenantStore(db: Queryable): TenantStore {
           .map(connectionFromRow),
         runtimes: runtimes.rows
           .filter((r) => r.tenant_id === row.id)
-          .map((r) => ({ name: r.name, url: r.url, tokenRef: r.token_ref })),
+          .map((r) => ({
+            name: r.name,
+            url: r.url,
+            tokenRef: r.token_ref,
+            ...(r.trigger_token_ref ? { triggerTokenRef: r.trigger_token_ref } : {}),
+          })),
         ...(row.default_runtime ? { defaultRuntime: row.default_runtime } : {}),
       }));
     },
@@ -229,12 +248,12 @@ export function createTenantStore(db: Queryable): TenantStore {
       await ensure();
       await db.query(
         `insert into agency_forge_connection
-           (id, tenant_id, forge, api_url, web_url, identity_mode, identities)
+           (id, tenant_id, forge, api_url, web_url, identity_mode, settings)
          values ($1, $2, $3, $4, $5, $6, $7::jsonb)
          on conflict (id) do update set tenant_id = excluded.tenant_id,
            forge = excluded.forge, api_url = excluded.api_url,
            web_url = excluded.web_url, identity_mode = excluded.identity_mode,
-           identities = excluded.identities`,
+           settings = excluded.settings`,
         [
           connection.id,
           connection.tenantId,
@@ -251,11 +270,18 @@ export function createTenantStore(db: Queryable): TenantStore {
       fail(runtimeProblem(tenantId, runtime));
       await ensure();
       await db.query(
-        `insert into agency_rig_runtime (tenant_id, name, url, token_ref)
-         values ($1, $2, $3, $4)
+        `insert into agency_rig_runtime (tenant_id, name, url, token_ref, trigger_token_ref)
+         values ($1, $2, $3, $4, $5)
          on conflict (tenant_id, name) do update set url = excluded.url,
-           token_ref = excluded.token_ref`,
-        [tenantId, runtime.name, runtime.url.replace(/\/+$/, ""), runtime.tokenRef],
+           token_ref = excluded.token_ref,
+           trigger_token_ref = excluded.trigger_token_ref`,
+        [
+          tenantId,
+          runtime.name,
+          runtime.url.replace(/\/+$/, ""),
+          runtime.tokenRef,
+          runtime.triggerTokenRef ?? null,
+        ],
       );
     },
 

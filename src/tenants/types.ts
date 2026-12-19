@@ -61,13 +61,24 @@ export type ForgeConnection = {
   machinePattern?: string;
   /** Secret reference for the webhook token or HMAC secret. */
   webhookSecretRef?: string;
+  /**
+   * Where the tenant's memory repo lives: a GitLab group (`kit-memory` in it)
+   * or a GitHub organisation (`agency-memory` in it).
+   */
+  memoryNamespace?: string;
 };
 
 /** A Rig runtime a tenant registered; projects pick one by `name`. */
 export type RuntimeRegistration = {
   name: string;
   url: string;
+  /** The runtime API token. */
   tokenRef: string;
+  /**
+   * The token the runtime's agent webhooks accept (`x-gitlab-token` on
+   * `/v1/agents/<agent>/webhooks/…`), when the runtime checks one.
+   */
+  triggerTokenRef?: string;
 };
 
 export type Tenant = {
