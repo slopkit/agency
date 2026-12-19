@@ -7,6 +7,14 @@
 # Acceptor: deploy.nix (kit-relay). Agents run on Rig (`rig-runtime.slopkit.dev`).
 
 include:
+  # Run the Protector build `.protector/stack.nix` pins: bump its protector
+  # `rev` and `version` here together, to a short SHA published under
+  # `packages/generic/protector`.
+  - component: $CI_SERVER_FQDN/slopkit/protector/check@main
+    inputs:
+      stage: check
+      gate: ci
+      version: "540841b1"
   - component: $CI_SERVER_FQDN/slopkit/push/deploy@main
     inputs:
       deploy_nix: deploy.nix
@@ -860,3 +868,9 @@ kit:indexer-eval:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual
   allow_failure: true
+
+# Run Protector's check on the Nix runner, as slopkit/cram does: the Execution
+# Shell is substituted from cache.slopkit.dev, which other runners cannot use.
+protector:check:
+  tags:
+    - nix
