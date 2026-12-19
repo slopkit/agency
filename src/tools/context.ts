@@ -7,9 +7,8 @@
  * exists to avoid. `shared.ts` re-exports this, so the Flue importers and
  * tests are unchanged.
  */
-import { createGitLabClient, undraftTitle } from "../gitlab/client.ts";
-import { gitlabEnvConfig } from "../gitlab/env.ts";
-import { gitLabForge } from "../forge/gitlab.ts";
+import { undraftTitle } from "../gitlab/client.ts";
+import { forgeFromEnv, forgeTokenFromEnv } from "../forge/from-env.ts";
 import { KIT, isStatusLabel } from "../gitlab/labels.ts";
 import type { KitRole } from "../roles.ts";
 import { attachSessionFooter } from "./core/gitlab-actions.ts";
@@ -19,12 +18,13 @@ export function toolContextFromEnv(
   role: KitRole,
   opts?: { projectId?: string; mrIid?: number; commitSha?: string },
 ): ToolContext {
-  const { apiUrl, token } = gitlabEnvConfig();
-  const projectId = opts?.projectId || process.env.CI_PROJECT_ID || "";
+  const projectId = opts?.projectId || process.env.CI_PROJECT_ID ||
+    process.env.GITHUB_REPOSITORY || "";
   const mrIid = opts?.mrIid && opts.mrIid > 0
     ? opts.mrIid
     : Number(process.env.CI_MERGE_REQUEST_IID || "0");
-  const forge = gitLabForge(createGitLabClient({ apiUrl, projectId, token }));
+  const token = forgeTokenFromEnv();
+  const forge = forgeFromEnv(projectId);
 
   const identityMode = process.env.KIT_IDENTITY_MODE?.trim();
   return {
