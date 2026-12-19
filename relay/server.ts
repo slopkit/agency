@@ -22,6 +22,7 @@ import { gitLabEvent } from "../src/forge/gitlab-events.ts";
 import { envForgeConnection } from "../src/tenants/env-tenant.ts";
 import {
   isMachineActor,
+  noteRoleOf,
   roleOfAccount,
   summonedRoles,
 } from "../src/tenants/identities.ts";
@@ -122,13 +123,20 @@ import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
 /** Shape the dashboard needs from the project list. */
 type DashboardProjects = Array<{ id: string; path: string; name: string }>;
 
+/**
+ * The previous non-system note: its author, and its body when the reader has
+ * it, so a role marker can say which role wrote it. A bare string is an author
+ * alone.
+ */
+export type PreviousNote = { author: string; body?: string };
+
 export type FetchPreviousNoteAuthorFn = (opts: {
   gitlabUrl: string;
   projectId: string;
   token: string;
   mrIid: number;
   currentNoteId?: number;
-}) => Promise<string | null>;
+}) => Promise<string | PreviousNote | null>;
 
 export type MarkColdStartHintFn = (
   projectId: string,
@@ -397,7 +405,7 @@ export async function fetchPreviousNoteAuthor(
     mrIid: number;
     currentNoteId?: number;
   },
-): Promise<string | null> {
+): Promise<PreviousNote | null> {
   if (!opts.token) return null;
   const res = await gitlabFetch({
     apiUrl: gitlabApiUrlForBase(opts.gitlabUrl),
@@ -415,13 +423,16 @@ export async function fetchPreviousNoteAuthor(
   const notes = await res.json() as Array<{
     id?: number;
     system?: boolean;
+    body?: string;
     author?: { username?: string };
   }>;
   for (const note of notes) {
     if (opts.currentNoteId != null && note.id === opts.currentNoteId) continue;
     if (note.system === true) continue;
     const username = note.author?.username;
-    if (username) return username;
+    if (username) {
+      return { author: username, ...(note.body ? { body: note.body } : {}) };
+    }
   }
   return null;
 }
@@ -731,7 +742,8 @@ export function createRelayHandler(
   const buildDispatchDeps = (client: RuntimeApi): DispatchDeps => ({
     client,
     env,
-    preflight: deps.preflight ?? ((work) => defaultPreflight(work, env)),
+    preflight: deps.preflight ??
+      ((work) => defaultPreflight(work, env, connection)),
     resolveClone: deps.resolveClone ??
       ((work) => resolveCloneFromEnv(work, env)),
     consumeColdStart: deps.consumeColdStart,
@@ -1474,16 +1486,21 @@ async function handleAgentWebhook(
     }
     const currentNoteId = event.note.id;
     let previousNoteAuthor: string | null = null;
+    let previousNoteBody: string | undefined;
     // An operator request dispatches the roles it names and nothing else, so
     // the previous author is not read for it (it would add a role).
     if (!operator && ctx.apiToken) {
-      previousNoteAuthor = await ctx.fetchPrevNote({
+      const previous = await ctx.fetchPrevNote({
         gitlabUrl: ctx.gitlabUrl,
         projectId: ctx.projectId,
         token: ctx.apiToken,
         mrIid,
         currentNoteId,
       });
+      previousNoteAuthor = typeof previous === "string"
+        ? previous
+        : previous?.author ?? null;
+      previousNoteBody = typeof previous === "string" ? undefined : previous?.body;
     }
     const roles = operator
       ? resolveDispatchRoles({ labels, mentions, mentionsOnly: true }).filter(
@@ -1492,7 +1509,10 @@ async function handleAgentWebhook(
       : resolveDispatchRoles({
         labels,
         mentions,
-        previousRole: roleOfAccount(ctx.connection, previousNoteAuthor),
+        previousRole: noteRoleOf(ctx.connection, {
+          author: previousNoteAuthor,
+          body: previousNoteBody ?? null,
+        }),
         ignoreStateRole: mr.state === "merged" || mr.state === "closed",
       });
     console.log(

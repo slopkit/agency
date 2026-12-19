@@ -258,6 +258,7 @@ in
   files.".opencode/kit/errors.ts".source = ../../src/errors.ts;
   files.".opencode/kit/forge/gitlab.ts".source = ../../src/forge/gitlab.ts;
   files.".opencode/kit/forge/types.ts".source = ../../src/forge/types.ts;
+  files.".opencode/kit/forge/note-role.ts".source = ../../src/forge/note-role.ts;
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
   files.".opencode/kit/gitlab/env.ts".source = ../../src/gitlab/env.ts;
   files.".opencode/kit/gitlab/http.ts".source = ../../src/gitlab/http.ts;

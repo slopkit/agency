@@ -26,10 +26,15 @@ export function toolContextFromEnv(
     : Number(process.env.CI_MERGE_REQUEST_IID || "0");
   const forge = gitLabForge(createGitLabClient({ apiUrl, projectId, token }));
 
+  const identityMode = process.env.KIT_IDENTITY_MODE?.trim();
   return {
     role,
     projectId,
     mrIid,
+    ...(identityMode === "single" || identityMode === "per-role" ||
+        identityMode === "machine-users"
+      ? { identityMode }
+      : {}),
     ...(opts?.commitSha || process.env.KIT_COMMIT_SHA
       ? { commitSha: opts?.commitSha || process.env.KIT_COMMIT_SHA }
       : {}),
@@ -83,7 +88,12 @@ export function toolContextFromEnv(
           mrIid,
           attachSessionFooter(
             `**SlopKit Reviewer:** changes requested (\`${from}\` → \`${to}\`).`,
-            { role, projectId, mrIid },
+            {
+              role,
+              projectId,
+              mrIid,
+              ...(identityMode === "single" ? { identityMode } : {}),
+            },
           ),
         );
       }

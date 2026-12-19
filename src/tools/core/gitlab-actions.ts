@@ -8,6 +8,7 @@
  * Durability is injected: `step` is Flue's replay runner in the Flue path and
  * `noStep` in the OpenCode path. Keep the `step` parameter last.
  */
+import { withRoleMarker } from "../../forge/note-role.ts";
 import { errorMessage } from "../../errors.ts";
 import { constants } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -48,19 +49,30 @@ function repoPath(value: string): string {
 }
 
 
+/**
+ * An agent note as posted: the session link, the hidden role marker that
+ * says which role wrote it, and, when every role posts as one account
+ * (`single` mode), the role named in a visible header. Idempotent.
+ */
 export function attachSessionFooter(
   body: string,
-  ctx: Pick<ToolContext, "role" | "projectId" | "mrIid">,
+  ctx: Pick<ToolContext, "role" | "projectId" | "mrIid" | "identityMode">,
 ): string {
-  if (!ctx.projectId) return body;
-  return withSessionFooter(
-    body,
-    agencySessionUrl({
-      projectId: ctx.projectId,
-      mrIid: ctx.mrIid,
-      role: ctx.role,
-    }),
-  );
+  const header = `**${ctx.role}** ·`;
+  const headed = ctx.identityMode === "single" && !body.startsWith(header)
+    ? `${header} ${body}`
+    : body;
+  const footed = ctx.projectId
+    ? withSessionFooter(
+      headed,
+      agencySessionUrl({
+        projectId: ctx.projectId,
+        mrIid: ctx.mrIid,
+        role: ctx.role,
+      }),
+    )
+    : headed;
+  return withRoleMarker(footed, ctx.role);
 }
 
 export type CommentOutput = {

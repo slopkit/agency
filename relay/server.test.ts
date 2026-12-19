@@ -3857,7 +3857,7 @@ describe("GitLab request headers", () => {
       Accept: "application/json",
       "PRIVATE-TOKEN": "relay-pat",
     });
-    expect(result).toBe("bot-janitor");
+    expect(result).toEqual({ author: "bot-janitor" });
   });
 
   it("gives both relay reads the shared request budget", async () => {

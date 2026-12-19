@@ -35,6 +35,11 @@ export type ToolContext = {
   /** A wake with no MR: `mr_comment` posts a commit comment on this SHA. */
   commitSha?: string;
   forge: Forge;
+  /**
+   * `single` when every role posts as one account: notes then name their role
+   * in a visible header. Absent means each role has its own account.
+   */
+  identityMode?: "single" | "per-role" | "machine-users";
   getCurrentLabels: () => Promise<string[]>;
   getLabelEvents: () => Promise<LabelEvent[]>;
   /** Applied after validation; tests can spy on this. */

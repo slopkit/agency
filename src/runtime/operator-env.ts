@@ -184,5 +184,8 @@ export function operatorCreateEnv(
   // The operator is a flat-wiki role: it runs no mem service.
   Object.assign(out, memoryBackendCreateEnv(env, { role: "operator" }));
   out.GITLAB_HOST = (env.GITLAB_HOST || DEFAULT_GITLAB_HOST).trim();
+  if (env.KIT_IDENTITY_MODE?.trim()) {
+    out.KIT_IDENTITY_MODE = env.KIT_IDENTITY_MODE.trim();
+  }
   return out;
 }
