@@ -187,6 +187,13 @@ export function agencyLeaf(role: string): string {
 
 export type DispatchDeps = {
   client: RuntimeApi;
+  /**
+   * The handler's environment: role tokens, create-time forwards, the memory
+   * group. A connection's handler passes its own, so nothing in the dispatch
+   * falls back to the process env and another tenant's credentials. Absent
+   * means `process.env`.
+   */
+  env?: NodeJS.ProcessEnv;
   preflight?: (work: AgentWork) => Promise<PreflightDecision>;
   resolveClone?: (work: AgentWork) => Promise<{ cloneUrl: string; branch: string }>;
   consumeColdStart?: (projectId: string, mrIid: number) => boolean;
@@ -264,6 +271,7 @@ function wakeFailure(
     work,
     notifyFailure: deps.notifyFailure,
     castMarker: deps.castMarker,
+    ...(deps.env ? { env: deps.env } : {}),
   };
 }
 
@@ -382,8 +390,9 @@ async function createStewardSession(
   lifecycle: SessionLifecycleDeps,
   name: string,
 ): Promise<RuntimeSession> {
-  const day = agencyStewardSessionDay({ env: process.env });
-  const steward = stewardCreateSettings(work, process.env);
+  const env = deps.env ?? process.env;
+  const day = agencyStewardSessionDay({ env });
+  const steward = stewardCreateSettings(work, env);
   const host = deps.imageHost ?? "repo.slopkit.dev";
   const agent = agencyImageRef(work.role, host);
   relayLog(
@@ -403,7 +412,7 @@ async function createStewardSession(
     date: day.date,
     ...mentionContext(work),
   };
-  const createEnv = stewardCreateEnv(process.env);
+  const createEnv = stewardCreateEnv(env);
   return await createOrJoinSession(
     work,
     name,
@@ -448,7 +457,9 @@ async function createOperatorSession(
     role: "operator",
     ...mentionContext(work),
   };
-  const createEnv = operatorCreateEnv(process.env, { ownerSession: name });
+  const createEnv = operatorCreateEnv(deps.env ?? process.env, {
+    ownerSession: name,
+  });
   return await createOrJoinSession(
     work,
     name,
@@ -503,7 +514,7 @@ async function createIndexerSession(
     date: today,
     ...mentionContext(work),
   };
-  const createEnv = indexerCreateEnv(process.env);
+  const createEnv = indexerCreateEnv(deps.env ?? process.env);
   return await createOrJoinSession(
     work,
     name,
@@ -777,8 +788,9 @@ async function triggerWork(
   const env = roleCreateEnv({
     role: work.role,
     ...(work.projectPath ? { projectPath: work.projectPath } : {}),
-    token: relayRoleToken(work.role),
+    token: await relayRoleToken(work.role, deps.env),
     emptyAnswer: "omit-env",
+    ...(deps.env ? { env: deps.env } : {}),
   });
   const input: TriggerInput = {
     agent: agencyLeaf(work.role),

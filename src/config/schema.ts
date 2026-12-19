@@ -38,6 +38,17 @@ export const slopkitConfigFileSchema = v.object({
   previewEnvironments: v.optional(v.boolean()),
   sync: v.optional(syncSchema),
   agentDevenv: v.optional(agentDevenvSchema),
+  /**
+   * The Rig runtime the project's sessions run on, by the name its tenant
+   * registered it under. A URL is not accepted: runtimes and their
+   * credentials belong to the tenant, not the repository.
+   */
+  runtime: v.optional(
+    v.pipe(
+      v.string(),
+      v.regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "runtime is a registered name, e.g. \"default\""),
+    ),
+  ),
 });
 
 export type SlopkitConfigFile = v.InferOutput<typeof slopkitConfigFileSchema>;
@@ -59,4 +70,6 @@ export type SlopkitConfig = {
   previewEnvironments: boolean;
   sync: { onPush: boolean; onWebhook: boolean };
   agentDevenv: AgentDevenvConfig;
+  /** The tenant runtime's name; absent means the tenant's default. */
+  runtime?: string;
 };
