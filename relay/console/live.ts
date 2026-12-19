@@ -13,7 +13,17 @@ import type { SpecDeps, SpecPlanFile } from "./specs.ts";
 import { buildTask, type TaskView } from "./task.ts";
 import type { TreeMr } from "./tree.ts";
 import { parseMrStatus } from "../../src/gitlab/labels.ts";
-import { parseAgencySessionName, agencySessionPrefix } from "../../src/runtime/session.ts";
+import {
+  agencySessionPrefix,
+  isLiveStatus,
+  parseAgencySessionName,
+} from "../../src/runtime/session.ts";
+import {
+  sessionControlClientFromEnv,
+  type SessionControlClient,
+} from "../../src/runtime/session-control.ts";
+import type { ChangeDiff } from "../../src/forge/types.ts";
+import { planStatusAction, type TaskAction } from "./actions.ts";
 
 export type LiveDepsOptions = {
   env: NodeJS.ProcessEnv;
@@ -141,6 +151,10 @@ export function createLiveSpecDeps(options: LiveDepsOptions): SpecDeps {
   };
 }
 
+export type TaskActionResult =
+  | { ok: true; message: string }
+  | { ok: false; status: number; error: string };
+
 export type TaskDeps = {
   task(options: {
     projectId: number;
@@ -154,11 +168,29 @@ export type TaskDeps = {
     token: string;
     body: string;
   }): Promise<{ id: number }>;
+  /** A status action, a merge or a stop, as the signed-in person. */
+  act(options: {
+    projectId: number;
+    iid: number;
+    token: string;
+    action: TaskAction;
+    note?: string;
+  }): Promise<TaskActionResult>;
+  diff(options: {
+    projectId: number;
+    iid: number;
+    token: string;
+  }): Promise<ChangeDiff[]>;
 };
 
 /** One MR with its conversation, for the task screen. */
-export function createLiveTaskDeps(options: LiveDepsOptions): TaskDeps {
+export function createLiveTaskDeps(
+  options: LiveDepsOptions & { control?: SessionControlClient | null },
+): TaskDeps {
   const { forgeFor } = liveGitLab(options);
+  const control = options.control !== undefined
+    ? options.control
+    : sessionControlClientFromEnv(options.env);
 
   return {
     async task({ projectId, iid, token, sessions }) {
@@ -200,6 +232,62 @@ export function createLiveTaskDeps(options: LiveDepsOptions): TaskDeps {
 
     async comment({ projectId, iid, token, body }) {
       return await forgeFor(token, projectId).addChangeNote(iid, body);
+    },
+
+    async act({ projectId, iid, token, action, note }) {
+      const forge = forgeFor(token, projectId);
+      // The forge decides what a token may write; this check only keeps a
+      // reader from reaching the relay's own runtime credential through stop.
+      if (!(await forge.canWrite())) {
+        return { ok: false, status: 403, error: "you need write access to this project" };
+      }
+      const change = await forge.getChange(iid);
+      if (change.state !== "open") {
+        return { ok: false, status: 409, error: `the change is ${change.state}` };
+      }
+      if (action === "merge") {
+        const after = await forge.mergeChange(iid, {
+          ...(change.headSha ? { sha: change.headSha } : {}),
+          whenChecksPass: true,
+        });
+        return {
+          ok: true,
+          message: after.state === "merged"
+            ? "merged"
+            : "set to merge when the pipeline succeeds",
+        };
+      }
+      if (action === "stop") {
+        if (!control) {
+          return { ok: false, status: 503, error: "the relay has no runtime to stop sessions on" };
+        }
+        const prefix = agencySessionPrefix(String(projectId), iid);
+        const live = (await control.list()).filter((s) =>
+          s.name?.startsWith(prefix) && isLiveStatus(String(s.status))
+        );
+        for (const session of live) await control.delete(session.id);
+        return {
+          ok: true,
+          message: live.length
+            ? `stopped ${live.map((s) => s.name).join(", ")}`
+            : "no running session",
+        };
+      }
+      const plan = planStatusAction(action, change.labels);
+      if (!plan.ok) return { ok: false, status: 409, error: plan.error };
+      const text = note?.trim();
+      if (action === "request-changes") {
+        if (!text) {
+          return { ok: false, status: 400, error: "say what to change" };
+        }
+        await forge.addChangeNote(iid, text);
+      }
+      await forge.updateChange(iid, { labels: plan.labels });
+      return { ok: true, message: `${plan.from} → ${plan.to}` };
+    },
+
+    async diff({ projectId, iid, token }) {
+      return await forgeFor(token, projectId).listChangeDiffs(iid);
     },
   };
 }

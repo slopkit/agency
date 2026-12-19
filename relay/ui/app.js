@@ -31,6 +31,12 @@ const state = {
   view: { name: "inbox" },
   /** @type {any} */
   task: null,
+  /** The open task's diff: `files` once loaded, `null` while it loads. */
+  /** @type {{ key: string, files: any[] | null, error?: string } | null} */
+  diff: null,
+  /** The last task action's answer, shown under the buttons. */
+  /** @type {string | null} */
+  notice: null,
   loading: true,
   /** @type {string | null} */
   error: null,
@@ -494,6 +500,51 @@ function noteEntry(entry) {
   </div>`;
 }
 
+const ACTION_LABELS = {
+  "approve-design": "Approve design",
+  "request-changes": "Request changes",
+  unblock: "Unblock",
+  merge: "Merge when green",
+  stop: "Stop session",
+};
+
+function taskActions(task) {
+  const ids = `data-project="${esc(task.projectId)}" data-iid="${esc(task.iid)}"`;
+  const buttons = (task.actions || []).map((action) =>
+    `<button class="btn btn--sm${action === "merge" ? " btn--primary" : ""}" type="button"
+      data-task-action="${esc(action)}" ${ids}>${esc(ACTION_LABELS[action] || action)}</button>`
+  ).join("");
+  const open = state.diff && state.diff.key === `${task.projectId}!${task.iid}`;
+  return `<div class="task-actions">${buttons}
+      <button class="btn btn--quiet btn--sm" type="button" data-task-diff ${ids}
+        aria-expanded="${open ? "true" : "false"}">${open ? "Hide diff" : "Diff"}</button>
+      ${state.notice ? `<span class="hint">${esc(state.notice)}</span>` : ""}
+    </div>${open ? renderDiff(state.diff) : ""}`;
+}
+
+function renderDiff(diff) {
+  if (diff.error) return `<div class="banner">${esc(diff.error)}</div>`;
+  if (!diff.files) return `<div class="skeleton"></div>`;
+  if (!diff.files.length) return `<div class="empty">No changes.</div>`;
+  return `<div class="diff">${diff.files.map((file) => {
+    const name = file.renamedFile
+      ? `${file.oldPath} → ${file.newPath}`
+      : file.newPath;
+    const tag = file.newFile ? "new" : file.deletedFile ? "deleted" : "";
+    const lines = String(file.diff || "").split("\n").map((line) => {
+      const kind = line.startsWith("@@") ? "hunk"
+        : line.startsWith("+") ? "add"
+        : line.startsWith("-") ? "del"
+        : "ctx";
+      return `<span class="diff-${kind}">${esc(line)}</span>`;
+    }).join("\n");
+    return `<details class="diff-file" open>
+      <summary><span class="mono">${esc(name)}</span>${tag ? ` <span class="chip">${tag}</span>` : ""}</summary>
+      <pre class="diff-body">${lines}</pre>
+    </details>`;
+  }).join("")}</div>`;
+}
+
 function renderTask() {
   const task = state.task;
   if (!task) {
@@ -529,6 +580,7 @@ function renderTask() {
       ${task.draft ? '<span class="chip chip--plan"><span class="dot"></span>Draft</span>' : ""}
       ${questionChip}
     </div>
+    ${taskActions(task)}
 
     ${
     budget && task.state !== "merged"
@@ -842,7 +894,84 @@ async function sendReply(form) {
   }
 }
 
+async function runTaskAction(button) {
+  const action = button.getAttribute("data-task-action");
+  const projectId = Number(button.getAttribute("data-project"));
+  const iid = Number(button.getAttribute("data-iid"));
+  let note = "";
+  if (action === "request-changes") {
+    const textarea = root.querySelector("#reply");
+    note = (textarea?.value || "").trim();
+    if (!note) {
+      state.notice = "Write what to change in the reply box first.";
+      render();
+      textarea?.focus();
+      return;
+    }
+  }
+  if (action === "merge" && !confirm(`Merge !${iid} once its pipeline passes?`)) return;
+  if (action === "stop" && !confirm(`Stop the running session on !${iid}?`)) return;
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/task/action", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", origin: location.origin },
+      body: JSON.stringify({ projectId, iid, action, ...(note ? { note } : {}) }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `failed: ${res.status}`);
+    state.notice = body.message || "Done.";
+    if (action === "request-changes") {
+      const textarea = root.querySelector("#reply");
+      if (textarea) textarea.value = "";
+    }
+    await load();
+  } catch (error) {
+    state.notice = `${ACTION_LABELS[action] || action}: ${String(error.message || error)}`;
+    render();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function toggleDiff(button) {
+  const projectId = Number(button.getAttribute("data-project"));
+  const iid = Number(button.getAttribute("data-iid"));
+  const key = `${projectId}!${iid}`;
+  if (state.diff && state.diff.key === key) {
+    state.diff = null;
+    render();
+    return;
+  }
+  state.diff = { key, files: null };
+  render();
+  try {
+    const res = await fetch(`/api/task/diff?projectId=${projectId}&iid=${iid}`, {
+      credentials: "same-origin",
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `failed: ${res.status}`);
+    if (state.diff?.key === key) state.diff = { key, files: body.files || [] };
+  } catch (error) {
+    if (state.diff?.key === key) {
+      state.diff = { key, files: [], error: `Could not load the diff: ${String(error.message || error)}` };
+    }
+  }
+  render();
+}
+
 root.addEventListener("click", (event) => {
+  const actionButton = event.target.closest("[data-task-action]");
+  if (actionButton) {
+    void runTaskAction(actionButton);
+    return;
+  }
+  const diffButton = event.target.closest("[data-task-diff]");
+  if (diffButton) {
+    void toggleDiff(diffButton);
+    return;
+  }
   const toggle = event.target.closest("[data-toggle-group]");
   if (toggle) {
     const group = toggle.getAttribute("data-toggle-group");
@@ -906,6 +1035,8 @@ window.addEventListener("hashchange", () => {
   state.view = parseRoute();
   state.spec = null;
   state.error = null;
+  state.notice = null;
+  state.diff = null;
   render();
   void load();
 });

@@ -923,3 +923,24 @@ h1.title {
   .composer { position: fixed; left: 12px; right: 12px; bottom: calc(58px + env(safe-area-inset-bottom, 0px)); z-index: 30; margin: 0; }
   .page--composer { padding-bottom: 200px; }
 }
+
+/* ── task actions and diff ───────────────────────────────────────────── */
+.task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+.diff { display: grid; gap: 8px; margin: 8px 0 16px; }
+.diff-file { border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: 8px; overflow: hidden; }
+.diff-file > summary { cursor: pointer; padding: 6px 10px; display: flex; gap: 8px; align-items: center; }
+.diff-body {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font: 12px/1.5 var(--mono, ui-monospace, monospace);
+}
+.diff-add { color: #7ee2a8; }
+.diff-del { color: #ff7a70; }
+.diff-hunk { color: #8fa8ff; }
