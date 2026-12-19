@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-19
+
+### Fixed
+
+- `mcp__memory-ask__ask` answers. Every call had failed with `ACP request cancelled`, because rig's memory layer started the memory-ask session in a directory the sandbox cannot create. The role agents now build on rig 0.5.22, whose memory layer starts it in the agent home. It also replaces a session that fails in place of letting it block the rest of the hour, and pins mem 0.6.0.
+- The tester builds on Hunt 0.2.0, and agent-browser ships a fontconfig, from the same rig update.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
@@ -444,5 +451,6 @@ All notable changes to this project are documented here. The format follows [Kee
   and operator create steps, so the fallback built a steward session under the
   indexer's conversation name.
 
-[Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/compare/v0.2.0...main
+[Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/compare/v0.2.1...main
+[0.2.1]: https://gitlab.techtailors.net/slopkit/agency/-/compare/v0.2.0...v0.2.1
 [0.2.0]: https://gitlab.techtailors.net/slopkit/agency/-/commits/v0.2.0

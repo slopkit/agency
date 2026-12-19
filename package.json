@@ -1,6 +1,6 @@
 {
   "name": "@slopkit/agency",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A team of coding agents that plan, write, review, test and document changes on GitLab and GitHub.",
   "license": "EUPL-1.2",
   "homepage": "https://agency.slopkit.dev/",
