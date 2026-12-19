@@ -5,7 +5,14 @@
  * before, so moving a module onto the port changes no request GitLab sees.
  */
 import type { GitLabClient, GitLabMr } from "../gitlab/client.ts";
-import type { Change, ChangePatch, ChangeState, Forge } from "./types.ts";
+import type {
+  Change,
+  ChangePatch,
+  ChangeState,
+  Forge,
+  ReadPatience,
+  ReactionTarget,
+} from "./types.ts";
 
 const STATES: Record<string, ChangeState> = {
   opened: "open",
@@ -98,6 +105,10 @@ export class GitLabForge implements Forge {
     }));
   }
 
+  readChangeContext(number: number, opts?: { patience?: ReadPatience }) {
+    return this.client.readMrContext(number, opts?.patience);
+  }
+
   listLabelEvents(number: number) {
     return this.client.fetchMrLabelEvents(number);
   }
@@ -106,12 +117,42 @@ export class GitLabForge implements Forge {
     return this.client.createMrNote(number, body);
   }
 
+  listReactions(target: ReactionTarget) {
+    return this.client.listAwardEmoji({
+      mrIid: target.change,
+      ...(target.noteId != null ? { noteId: target.noteId } : {}),
+    });
+  }
+
+  addReaction(target: ReactionTarget & { name: string }) {
+    return this.client.awardEmoji({
+      mrIid: target.change,
+      name: target.name,
+      ...(target.noteId != null ? { noteId: target.noteId } : {}),
+    });
+  }
+
   addCommitComment(sha: string, body: string) {
     return this.client.createCommitComment(sha, body);
   }
 
   uploadFile(path: string) {
     return this.client.uploadFile(path);
+  }
+
+  async updateIssue(
+    number: number,
+    patch: { title?: string; description?: string },
+  ): Promise<void> {
+    await this.client.updateIssue(number, gitLabUpdateBody(patch));
+  }
+
+  listTree(path: string, ref: string) {
+    return this.client.listTree(path, ref);
+  }
+
+  compareCommits(from: string, to: string) {
+    return this.client.compareChanges(from, to);
   }
 
   getFile(path: string, ref: string) {

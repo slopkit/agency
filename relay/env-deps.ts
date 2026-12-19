@@ -22,7 +22,7 @@
  */
 import { RuntimeClient, type CreateSessionInput } from "@slopkit/runtime-client";
 import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
-import { gatherPreflightFromGitLab } from "../src/agent-ci/wake-context.ts";
+import { gatherPreflight } from "../src/agent-ci/wake-context.ts";
 import { errorMessage } from "../src/errors.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
 import { gitLabForge } from "../src/forge/gitlab.ts";
@@ -226,26 +226,13 @@ export async function defaultSyncPushFromRef(
     );
     return;
   }
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
   const result = await runPushSync(
     opts.sha,
-    {
-      // Explicit bindings: spreading the client would drop its prototype methods.
-      listTree: (path, ref) => gitlab.listTree(path, ref),
-      getFile: (filePath, ref) => gitlab.getFile(filePath, ref),
-      updateMergeRequest: (iid, body) => gitlab.updateMergeRequest(iid, body),
-      updateIssue: (iid, body) => gitlab.updateIssue(iid, body),
-      // Read before write: with `mr_iid` now on every plan, an unguarded push
-      // rewrites every plan MR's description, including the ones nobody touched.
-      // The read also carries the target's state so closed/merged targets stay
-      // history rather than being projected onto again.
-      getMergeRequest: (iid) => gitlab.getMergeRequest(iid),
-      compareChanges: (from, to) => gitlab.compareChanges(from, to),
-    },
+    // Read before write: with `mr_iid` on every plan, an unguarded push would
+    // rewrite every plan MR's description, including the ones nobody touched.
+    // The read also carries the target's state so closed/merged targets stay
+    // history rather than being projected onto again.
+    forgeForProject(opts.projectId, token, env),
     { previousSha: opts.previousSha ?? null },
   );
   const summary = pushSyncSummary(result);
@@ -477,13 +464,9 @@ export async function defaultPreflight(
   if (!token || !work.projectId || !work.mrIid) {
     return { skip: false, message: work.message, priorSuccessAt: null };
   }
-  return gatherPreflightFromGitLab({
-    env: {
-      apiUrl: gitlabApiUrl(env),
-      token,
-      projectId: work.projectId,
-      mrIid: work.mrIid,
-    },
+  return gatherPreflight({
+    forge: forgeForProject(work.projectId, token, env),
+    mrIid: work.mrIid,
     role: work.role,
     baseMessage: work.message,
     ...(work.requestedByOperator ? { requestedByOperator: true } : {}),

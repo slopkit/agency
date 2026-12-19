@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { runPushSync, type PushComparison } from "./run-push.ts";
 
 class FakeGitlab {
-  async compareChanges(from: string, to: string) {
+  async compareCommits(from: string, to: string) {
     expect(from).toBe("cafe0000");
     expect(to).toBe("deadbeef");
     return { paths: [".slopkit/specs/demo/SPEC.md"], truncated: false };
@@ -21,11 +21,11 @@ class FakeGitlab {
     return "---\ntitle: Demo\nmr_iid: 3\n---\n\nHello\n";
   }
 
-  async getMergeRequest() {
-    return { title: "Old", description: "old\n", state: "opened" };
+  async getChange() {
+    return { title: "Old", description: "old\n", state: "open" };
   }
 
-  updateMergeRequest = vi.fn(async () => ({}));
+  updateChange = vi.fn(async () => ({}));
   updateIssue = vi.fn(async () => ({}));
 }
 
@@ -35,7 +35,7 @@ describe("runPushSync", () => {
     const result = await runPushSync("deadbeef", gitlab, {
       previousSha: "cafe0000",
     });
-    expect(gitlab.updateMergeRequest).toHaveBeenCalledWith(3, {
+    expect(gitlab.updateChange).toHaveBeenCalledWith(3, {
       title: "Demo",
       description: "\nHello",
     });
@@ -45,14 +45,14 @@ describe("runPushSync", () => {
   });
 
   it("writes only the changed mirror file from the push range", async () => {
-    const updateMergeRequest = vi.fn(async () => ({}));
-    const getMergeRequest = vi.fn(async (iid: number) => ({
+    const updateChange = vi.fn(async () => ({}));
+    const getChange = vi.fn(async (iid: number) => ({
       title: `MR ${iid}`,
       description: "old\n",
-      state: "opened",
+      state: "open",
     }));
     const gitlab = {
-      async compareChanges() {
+      async compareCommits() {
         return { paths: [".slopkit/plans/tasks/demo/plan.md"], truncated: false };
       },
       async listTree(path: string) {
@@ -66,17 +66,17 @@ describe("runPushSync", () => {
           ? "---\ntitle: Spec\nmr_iid: 2\n---\n\nspec\n"
           : "---\ntitle: Plan\nmr_iid: 3\n---\n\nplan\n";
       },
-      getMergeRequest,
-      updateMergeRequest,
+      getChange,
+      updateChange,
       updateIssue: vi.fn(async () => ({})),
     };
     const result = await runPushSync("deadbeef", gitlab, {
       previousSha: "cafe0000",
     });
-    expect(getMergeRequest).toHaveBeenCalledTimes(1);
-    expect(getMergeRequest).toHaveBeenCalledWith(3);
-    expect(updateMergeRequest).toHaveBeenCalledTimes(1);
-    expect(updateMergeRequest).toHaveBeenCalledWith(3, expect.anything());
+    expect(getChange).toHaveBeenCalledTimes(1);
+    expect(getChange).toHaveBeenCalledWith(3);
+    expect(updateChange).toHaveBeenCalledTimes(1);
+    expect(updateChange).toHaveBeenCalledWith(3, expect.anything());
     expect(result.updated).toEqual([
       { path: ".slopkit/plans/tasks/demo/plan.md", kind: "mr", iid: 3 },
     ]);
@@ -85,18 +85,18 @@ describe("runPushSync", () => {
   it("makes no tree walk and no write when the range changes no mirror file", async () => {
     const listTree = vi.fn(async () => []);
     const getFile = vi.fn(async () => null);
-    const updateMergeRequest = vi.fn(async () => ({}));
+    const updateChange = vi.fn(async () => ({}));
     const result = await runPushSync("deadbeef", {
-      compareChanges: async () => ({ paths: ["README.md"], truncated: false }),
+      compareCommits: async () => ({ paths: ["README.md"], truncated: false }),
       listTree,
       getFile,
-      getMergeRequest: vi.fn(),
-      updateMergeRequest,
+      getChange: vi.fn(),
+      updateChange,
       updateIssue: vi.fn(),
     }, { previousSha: "cafe0000" });
     expect(listTree).not.toHaveBeenCalled();
     expect(getFile).not.toHaveBeenCalled();
-    expect(updateMergeRequest).not.toHaveBeenCalled();
+    expect(updateChange).not.toHaveBeenCalled();
     expect(result).toEqual({
       updated: [],
       skipped: [],
@@ -121,51 +121,51 @@ describe("runPushSync", () => {
     ],
   ])("writes nothing on %s", async (_label, comparison, reason) => {
     const listTree = vi.fn(async () => []);
-    const updateMergeRequest = vi.fn(async () => ({}));
-    const compareChanges = vi.fn(async () =>
+    const updateChange = vi.fn(async () => ({}));
+    const compareCommits = vi.fn(async () =>
       comparison ?? { paths: [], truncated: false }
     );
     const result = await runPushSync("deadbeef", {
-      compareChanges,
+      compareCommits,
       listTree,
       getFile: vi.fn(async () => null),
-      getMergeRequest: vi.fn(),
-      updateMergeRequest,
+      getChange: vi.fn(),
+      updateChange,
       updateIssue: vi.fn(),
     }, comparison === undefined ? {} : { previousSha: "cafe0000" });
     if (comparison === undefined) {
-      expect(compareChanges).not.toHaveBeenCalled();
+      expect(compareCommits).not.toHaveBeenCalled();
     }
     expect(listTree).not.toHaveBeenCalled();
-    expect(updateMergeRequest).not.toHaveBeenCalled();
+    expect(updateChange).not.toHaveBeenCalled();
     expect(result.unresolvedRange).toMatch(reason);
     expect(result.updated).toEqual([]);
   });
 
   it("records a branch deletion as an unresolved range", async () => {
-    const compareChanges = vi.fn(async () => ({ paths: [], truncated: false }));
+    const compareCommits = vi.fn(async () => ({ paths: [], truncated: false }));
     const result = await runPushSync(null, {
-      compareChanges,
+      compareCommits,
       listTree: vi.fn(async () => []),
       getFile: vi.fn(async () => null),
-      getMergeRequest: vi.fn(),
-      updateMergeRequest: vi.fn(),
+      getChange: vi.fn(),
+      updateChange: vi.fn(),
       updateIssue: vi.fn(),
     }, { previousSha: "cafe0000" });
-    expect(compareChanges).not.toHaveBeenCalled();
+    expect(compareCommits).not.toHaveBeenCalled();
     expect(result.unresolvedRange).toMatch(/deleted ref/);
   });
 
   it("writes nothing and records why a comparison failed", async () => {
     const listTree = vi.fn(async () => []);
     const result = await runPushSync("deadbeef", {
-      compareChanges: async () => {
+      compareCommits: async () => {
         throw new Error("compare 401 Unauthorized");
       },
       listTree,
       getFile: vi.fn(async () => null),
-      getMergeRequest: vi.fn(),
-      updateMergeRequest: vi.fn(),
+      getChange: vi.fn(),
+      updateChange: vi.fn(),
       updateIssue: vi.fn(),
     }, { previousSha: "cafe0000" });
     expect(listTree).not.toHaveBeenCalled();
@@ -177,7 +177,7 @@ describe("runPushSync retry", () => {
   it("retries a flaky read instead of failing the push", async () => {
     let specCalls = 0;
     const gitlab = {
-      async compareChanges() {
+      async compareCommits() {
         return { paths: [".slopkit/specs/demo/SPEC.md"], truncated: false };
       },
       async listTree(path: string) {
@@ -195,10 +195,10 @@ describe("runPushSync retry", () => {
       async getFile() {
         return "---\ntitle: Demo\nmr_iid: 3\n---\n\nHello\n";
       },
-      async getMergeRequest() {
-        return { title: "Old", description: "old\n", state: "opened" };
+      async getChange() {
+        return { title: "Old", description: "old\n", state: "open" };
       },
-      async updateMergeRequest() {
+      async updateChange() {
         return {};
       },
       async updateIssue() {
@@ -214,7 +214,7 @@ describe("runPushSync retry", () => {
 
   it("gives up after three attempts and surfaces the GitLab error", async () => {
     const gitlab = {
-      async compareChanges() {
+      async compareCommits() {
         return { paths: [".slopkit/specs/demo/SPEC.md"], truncated: false };
       },
       async listTree() {
@@ -223,10 +223,10 @@ describe("runPushSync retry", () => {
       async getFile() {
         return null;
       },
-      async getMergeRequest() {
-        return { title: "Old", description: "old\n", state: "opened" };
+      async getChange() {
+        return { title: "Old", description: "old\n", state: "open" };
       },
-      async updateMergeRequest() {
+      async updateChange() {
         return {};
       },
       async updateIssue() {
