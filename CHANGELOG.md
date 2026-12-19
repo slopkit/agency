@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `npm run build:npm` builds the npm tarball of `@slopkit/agency` in `dist/npm` (`scripts/build-npm.ts`). Each module gets a `.js` file next to its `.ts` source, and the exports point at both. Node refuses to strip types under `node_modules`, so an installed package needs the JavaScript.
+- The manual `npm-publish` job on main publishes that tarball to npmjs.org with the protected `NPM_TOKEN` variable (`scripts/ci-publish-npm.sh`). It skips a version npmjs.org already has. This is part of step 6 of the multi-forge spec.
+- `package.json` names the license (EUPL-1.2), the homepage and the GitHub repository.
 - The console signs people in with GitHub (`KIT_CONSOLE_FORGE=github`, a GitHub App's client id and secret in `KIT_CONSOLE_OAUTH_CLIENT_ID` and `KIT_CONSOLE_OAUTH_CLIENT_SECRET`), the start of step 5 of the multi-forge spec.
   - It reads the person's repositories (`/user/repos`), and their pull requests, conversations, actions and diffs through the forge port, with the person's own token.
   - The screens use the forge's words: `#12` and PR on GitHub, `!12` and MR on GitLab. `/api/session` names the forge.
