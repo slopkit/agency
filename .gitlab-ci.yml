@@ -666,6 +666,31 @@ webhook-deliveries:
       when: always
     - when: never
 
+# Nightly identity roster: every role the identity catalog declares must exist on
+# the forge and sit at the access ladder `accessForRole` asks for. One trace line
+# per role; findings (absent, or below declared level) go to one ledger issue
+# labelled `kit::identity-roster`, opened on the first bad run and closed by the
+# first clean one. The job stays green for findings and exits non-zero only when
+# the roster cannot be read. `needs: []` because it reads GitLab, not this
+# pipeline, and the maintenance gate because a per-project cron would report the
+# wrong project.
+identity-roster:
+  extends: .test_node
+  stage: maintenance
+  needs: []
+  variables:
+    GITLAB_HOST: gitlab.techtailors.net
+    KIT_IDENTITIES_GROUP: slopkit
+  script:
+    # Assigned in `script:`, not `variables:`: a group `GITLAB_TOKEN` (the
+    # non-admin bot) outranks a job's `variables:` block. The report only reads
+    # and maintains its own ledger issue.
+    - GITLAB_TOKEN="$GITLAB_GROUP_ACCESS_TOKEN" node --experimental-strip-types scripts/report-identity-roster.ts
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
+      when: always
+    - when: never
+
 # Named red job for a deploy ref that is not configured. It asserts the
 # refs `deploy` feeds into deploy.nix, on the same pipeline input the deploy
 # receives them on. It cannot gate `deploy` with `needs` (maintenance is the
