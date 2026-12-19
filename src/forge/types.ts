@@ -60,6 +60,16 @@ export type Change = {
   mergeStatus?: string | null;
 };
 
+/** One comment on a change. */
+export type ChangeNote = {
+  id: number;
+  body: string;
+  /** The host's own activity notes (label changes, approvals, pushes). */
+  system: boolean;
+  createdAt: string;
+  author?: ForgeActor;
+};
+
 /** Fields a change update may set; absent fields are left alone. */
 export type ChangePatch = {
   title?: string;
@@ -111,6 +121,8 @@ export interface Forge {
 
   /** The repository's path on its host (`group/project`, `owner/repo`). */
   getRepoPath(): Promise<string | null>;
+  /** The repository's default branch, or null when the host does not say. */
+  getDefaultBranch(): Promise<string | null>;
   /** Point a webhook of this repository at `url`, creating or updating it. */
   ensureWebhook(input: {
     url: string;
@@ -120,6 +132,12 @@ export interface Forge {
   getChange(number: number): Promise<Change>;
   updateChange(number: number, patch: ChangePatch): Promise<void>;
   createChange(input: NewChange): Promise<Change>;
+  /** Every open change. */
+  listOpenChanges(): Promise<Change[]>;
+  /** Every change in any state. */
+  listChanges(): Promise<Change[]>;
+  /** Every comment on a change, oldest first. */
+  listChangeNotes(number: number): Promise<ChangeNote[]>;
   /** Open changes carrying any of `labels`, each once. */
   listOpenChangesByLabels(labels: readonly string[]): Promise<Change[]>;
   /** Merge at `sha` when given; answers the change as the host left it. */

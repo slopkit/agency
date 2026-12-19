@@ -4,9 +4,10 @@
  * It only translates: every call is one client call with the same request as
  * before, so moving a module onto the port changes no request GitLab sees.
  */
-import type { GitLabClient, GitLabMr } from "../gitlab/client.ts";
+import type { GitLabClient, GitLabMr, GitLabNote } from "../gitlab/client.ts";
 import type {
   Change,
+  ChangeNote,
   ChangePatch,
   ChangeState,
   Forge,
@@ -43,6 +44,17 @@ export function changeFromGitLab(mr: GitLabMr): Change {
   };
 }
 
+/** A GitLab note as a forge change note. */
+export function noteFromGitLab(note: GitLabNote): ChangeNote {
+  return {
+    id: note.id,
+    body: note.body,
+    system: note.system === true,
+    createdAt: note.created_at,
+    ...(note.author ? { author: note.author } : {}),
+  };
+}
+
 /** A change patch as GitLab's MR update body: labels are one comma list. */
 export function gitLabUpdateBody(patch: ChangePatch): Record<string, unknown> {
   const body: Record<string, unknown> = {};
@@ -64,6 +76,22 @@ export class GitLabForge implements Forge {
 
   async getRepoPath(): Promise<string | null> {
     return (await this.client.getProject()).path_with_namespace ?? null;
+  }
+
+  async getDefaultBranch(): Promise<string | null> {
+    return (await this.client.getProject()).default_branch ?? null;
+  }
+
+  async listOpenChanges(): Promise<Change[]> {
+    return (await this.client.listOpenMergeRequests()).map(changeFromGitLab);
+  }
+
+  async listChanges(): Promise<Change[]> {
+    return (await this.client.listAllMergeRequests()).map(changeFromGitLab);
+  }
+
+  async listChangeNotes(number: number): Promise<ChangeNote[]> {
+    return (await this.client.listMrNotes(number)).map(noteFromGitLab);
   }
 
   ensureWebhook(input: { url: string; secret?: string }) {

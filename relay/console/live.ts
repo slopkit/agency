@@ -3,6 +3,7 @@
  * the signed-in user's token.
  */
 import { createGitLabClient } from "../../src/gitlab/client.ts";
+import { gitLabForge } from "../../src/forge/gitlab.ts";
 import { gitlabApiUrl } from "../../src/gitlab/env.ts";
 import { gitlabFetch } from "../../src/gitlab/http.ts";
 import { RuntimeClient } from "@slopkit/runtime-client";
@@ -31,14 +32,14 @@ function liveGitLab(options: LiveDepsOptions) {
   return {
     apiUrl,
     fetchFn,
-    clientFor: (token: string, projectId: number) =>
-      createGitLabClient({
+    forgeFor: (token: string, projectId: number) =>
+      gitLabForge(createGitLabClient({
         apiUrl,
         projectId: String(projectId),
         token,
         authScheme: "bearer",
         fetchFn,
-      }),
+      })),
   };
 }
 
@@ -65,7 +66,7 @@ function liveRuntime(
 }
 
 export function createLiveDeps(options: LiveDepsOptions): CollectDeps {
-  const { apiUrl, fetchFn, clientFor } = liveGitLab(options);
+  const { apiUrl, fetchFn, forgeFor } = liveGitLab(options);
   const runtime = liveRuntime(options);
 
   return {
@@ -94,11 +95,11 @@ export function createLiveDeps(options: LiveDepsOptions): CollectDeps {
     },
 
     async mrs(projectId, token) {
-      return await clientFor(token, projectId).listOpenMergeRequests();
+      return await forgeFor(token, projectId).listOpenChanges();
     },
 
     async labelEvents(projectId, mrIid, token) {
-      return await clientFor(token, projectId).fetchMrLabelEvents(mrIid);
+      return await forgeFor(token, projectId).listLabelEvents(mrIid);
     },
 
     sessions: () => runtime.list(),
@@ -107,18 +108,17 @@ export function createLiveDeps(options: LiveDepsOptions): CollectDeps {
 
 /** Specs read from the default branch, plus every MR in any state. */
 export function createLiveSpecDeps(options: LiveDepsOptions): SpecDeps {
-  const { clientFor } = liveGitLab(options);
+  const { forgeFor } = liveGitLab(options);
   const runtime = liveRuntime(options);
 
   return {
     async plans(projectId, token): Promise<SpecPlanFile[]> {
-      const client = clientFor(token, projectId);
-      const project = await client.getProject();
-      const ref = project.default_branch || "main";
+      const forge = forgeFor(token, projectId);
+      const ref = (await forge.getDefaultBranch()) || "main";
       const { items } = await collectPushItemsFromRepo({
         ref,
-        listTree: (path, at) => client.listTree(path, at),
-        getFile: (filePath, at) => client.getFile(filePath, at),
+        listTree: (path, at) => forge.listTree(path, at),
+        getFile: (filePath, at) => forge.getFile(filePath, at),
       });
       return items.map((item) => ({
         path: item.path,
@@ -127,13 +127,13 @@ export function createLiveSpecDeps(options: LiveDepsOptions): SpecDeps {
     },
 
     async mrs(projectId, token): Promise<TreeMr[]> {
-      const list = await clientFor(token, projectId).listAllMergeRequests();
+      const list = await forgeFor(token, projectId).listChanges();
       return list.map((mr) => ({
-        iid: mr.iid,
+        iid: mr.number,
         title: mr.title,
         state: mr.state,
-        status: parseMrStatus(mr.labels || []) ?? "",
-        webUrl: mr.web_url,
+        status: parseMrStatus(mr.labels) ?? "",
+        webUrl: mr.url,
       }));
     },
 
@@ -158,15 +158,15 @@ export type TaskDeps = {
 
 /** One MR with its conversation, for the task screen. */
 export function createLiveTaskDeps(options: LiveDepsOptions): TaskDeps {
-  const { clientFor } = liveGitLab(options);
+  const { forgeFor } = liveGitLab(options);
 
   return {
     async task({ projectId, iid, token, sessions }) {
-      const client = clientFor(token, projectId);
+      const forge = forgeFor(token, projectId);
       const [mr, notes, labelEvents] = await Promise.all([
-        client.getMergeRequest(iid),
-        client.listMrNotes(iid),
-        client.fetchMrLabelEvents(iid).catch(() => []),
+        forge.getChange(iid),
+        forge.listChangeNotes(iid),
+        forge.listLabelEvents(iid).catch(() => []),
       ]);
       const session = sessions.find((candidate) =>
         candidate.name?.startsWith(
@@ -176,15 +176,15 @@ export function createLiveTaskDeps(options: LiveDepsOptions): TaskDeps {
       return buildTask({
         projectId,
         mr: {
-          iid: mr.iid,
+          iid: mr.number,
           title: mr.title,
           state: mr.state,
-          status: parseMrStatus(mr.labels || []) ?? "",
-          webUrl: mr.web_url,
-          sourceBranch: mr.source_branch,
-          targetBranch: mr.target_branch,
-          draft: Boolean(mr.draft),
-          labels: mr.labels || [],
+          status: parseMrStatus(mr.labels) ?? "",
+          webUrl: mr.url,
+          sourceBranch: mr.sourceBranch,
+          targetBranch: mr.targetBranch,
+          draft: mr.draft,
+          labels: mr.labels,
         },
         notes,
         labelEvents,
@@ -199,7 +199,7 @@ export function createLiveTaskDeps(options: LiveDepsOptions): TaskDeps {
     },
 
     async comment({ projectId, iid, token, body }) {
-      return await clientFor(token, projectId).createMrNote(iid, body);
+      return await forgeFor(token, projectId).addChangeNote(iid, body);
     },
   };
 }

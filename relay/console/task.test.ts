@@ -6,21 +6,23 @@ import {
   roleFromUsername,
 } from "./task.ts";
 import type { GitLabNote } from "../../src/gitlab/client.ts";
+import { noteFromGitLab } from "../../src/forge/gitlab.ts";
+import type { ChangeNote } from "../../src/forge/types.ts";
 import { HUMAN, STATUS } from "../../src/gitlab/labels.ts";
 import {
   MAX_REVIEW_TEST_ROUNDS,
   type LabelEvent,
 } from "../../src/gitlab/mr-history.ts";
 
-function note(partial: Partial<GitLabNote> = {}): GitLabNote {
-  return {
+function note(partial: Partial<GitLabNote> = {}): ChangeNote {
+  return noteFromGitLab({
     id: 1,
     body: "hello",
     system: false,
     created_at: "2026-10-30T10:00:00Z",
     author: { username: "wsosnowski", name: "Witold" },
     ...partial,
-  };
+  });
 }
 
 describe("roleFromUsername", () => {
