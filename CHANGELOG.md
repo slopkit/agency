@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 ### Added
 
 - `npm run build:npm` builds the npm tarball of `@slopkit/agency` in `dist/npm` (`scripts/build-npm.ts`). Each module gets a `.js` file next to its `.ts` source, and the exports point at both. Node refuses to strip types under `node_modules`, so an installed package needs the JavaScript.
@@ -440,4 +442,5 @@ All notable changes to this project are documented here. The format follows [Kee
   and operator create steps, so the fallback built a steward session under the
   indexer's conversation name.
 
-[Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/commits/main
+[Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/compare/v0.2.0...main
+[0.2.0]: https://gitlab.techtailors.net/slopkit/agency/-/commits/v0.2.0

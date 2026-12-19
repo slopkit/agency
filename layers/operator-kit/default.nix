@@ -17,7 +17,7 @@ let
   # runtime deps. The tool sources come from the `files` entries at the bottom.
   agencyTools = pkgs.buildNpmPackage {
     pname = "slopkit-agency-operator-tools";
-    version = "0.1.0";
+    version = "0.2.0";
     src = lib.fileset.toSource {
       root = ../..;
       fileset = lib.fileset.unions [
@@ -26,7 +26,7 @@ let
         ../../.npmrc
       ];
     };
-    npmDepsHash = "sha256-JFyBcC9CfdQRlAFfYvRwSq/LO4UoSQDfkyb+fU7XdMo=";
+    npmDepsHash = "sha256-3PwhxngHSwhdG6ta1cv1t5r0uiviNchl02fBCXC7Ct4=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
     npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
