@@ -5,6 +5,7 @@ kind: task
 spec: guardian-gitlab-ci-shell-and-dead-lambdas
 source_mr_iid: 336
 split_from_mr_iid: 336
+mr_iid: 338
 ---
 ---
 title: GitLab CI shell findings and dead Nix lambdas leave the expect list
