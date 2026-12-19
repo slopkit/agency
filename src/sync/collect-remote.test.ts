@@ -35,3 +35,53 @@ describe("collectPushItemsFromRepo", () => {
     ]);
   });
 });
+
+describe("collectPushItemsFromRepo with a changed-path filter", () => {
+  function repo(onTree: (path: string) => void) {
+    return {
+      async listTree(path: string) {
+        onTree(path);
+        if (path === ".slopkit/specs") {
+          return [{ path: ".slopkit/specs/demo/SPEC.md", type: "blob" }];
+        }
+        if (path === ".slopkit/plans") {
+          return [{ path: ".slopkit/plans/tasks/demo/plan.md", type: "blob" }];
+        }
+        return [];
+      },
+      async getFile(filePath: string) {
+        return filePath.includes("SPEC")
+          ? "---\ntitle: Demo\nmr_iid: 4\n---\n\nHello spec\n"
+          : "---\ntitle: Task\nmr_iid: 4\n---\n\nHello plan\n";
+      },
+    };
+  }
+
+  it("marks only paths in the changed list while still reading ownership", async () => {
+    const trees: string[] = [];
+    const result = await collectPushItemsFromRepo({
+      ref: "abc123",
+      changedPaths: [".slopkit/specs/demo/SPEC.md", "README.md"],
+      ...repo((path) => trees.push(path)),
+    });
+    expect(trees).toEqual([".slopkit/specs", ".slopkit/plans"]);
+    expect(result.items.map((item) => ({
+      path: item.path,
+      changed: item.changed,
+    }))).toEqual([
+      { path: ".slopkit/specs/demo/SPEC.md", changed: true },
+      { path: ".slopkit/plans/tasks/demo/plan.md", changed: false },
+    ]);
+  });
+
+  it("does not walk the mirror tree when no changed path is a mirror file", async () => {
+    const trees: string[] = [];
+    const result = await collectPushItemsFromRepo({
+      ref: "abc123",
+      changedPaths: ["README.md", "src/app.ts"],
+      ...repo((path) => trees.push(path)),
+    });
+    expect(trees).toEqual([]);
+    expect(result.items).toEqual([]);
+  });
+});

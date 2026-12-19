@@ -1329,19 +1329,34 @@ describe("createRelayHandler — Rig dispatch", () => {
   });
 
   it("ignores MR open", async () => {
-    const { created, getByName, listCalls } = await postHook({
-      object_kind: "merge_request",
-      project,
-      object_attributes: {
-        action: "open",
-        id: 2006,
-        iid: 13,
-        labels: [{ title: "kit::spec" }],
-      },
+    // A human open with a kit:: kind and no status:: label only gets the draft
+    // label written; it dispatches nothing. Stub that one GitLab write so the
+    // case never reaches the network.
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", (input: string | URL | Request) => {
+      calls.push(String(input));
+      return Promise.resolve(
+        new Response(JSON.stringify({ iid: 13 }), { status: 200 }),
+      );
     });
-    expect(created).toEqual([]);
-    expect(getByName).toEqual([]);
-    expect(listCalls).toBe(0);
+    try {
+      const { created, getByName, listCalls } = await postHook({
+        object_kind: "merge_request",
+        project,
+        object_attributes: {
+          action: "open",
+          id: 2006,
+          iid: 13,
+          labels: [{ title: "kit::spec" }],
+        },
+      });
+      expect(created).toEqual([]);
+      expect(getByName).toEqual([]);
+      expect(listCalls).toBe(0);
+      expect(calls.some((url) => url.endsWith("/merge_requests/13"))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("does not dispatch when the scaffolder opens its own draft spec MR", async () => {
@@ -1618,10 +1633,33 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(syncPushFromRef).toHaveBeenCalledWith({
       projectId: "42",
       sha: "deadbeef0123456789",
+      previousSha: null,
       recordEvent: expect.any(Function),
     });
     expect(createProjectPipeline).not.toHaveBeenCalled();
     expect(created).toEqual([]);
+  });
+
+  it("hands the push event's previous SHA to the sync", async () => {
+    const syncPushFromRef = vi.fn(async () => undefined);
+    const { status } = await postHook(
+      {
+        object_kind: "push",
+        ref: "refs/heads/feat/demo",
+        before: "0123456789abcdef0123456789abcdef01234567",
+        checkout_sha: "deadbeef0123456789",
+        after: "deadbeef0123456789",
+        project,
+      },
+      { syncPushFromRef },
+    );
+    expect(status).toBe(204);
+    expect(syncPushFromRef).toHaveBeenCalledWith({
+      projectId: "42",
+      sha: "deadbeef0123456789",
+      previousSha: "0123456789abcdef0123456789abcdef01234567",
+      recordEvent: expect.any(Function),
+    });
   });
 
   it("gates /api/events on the webhook token and returns the ring shape", async () => {
@@ -1791,7 +1829,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(getRelayObservability().persisted).toBe(other);
   });
 
-  it("ignores tag and deleted-branch pushes", async () => {
+  it("ignores tag pushes", async () => {
     const syncPushFromRef = vi.fn(async () => undefined);
     const tag = await postHook(
       {
@@ -1802,19 +1840,30 @@ describe("createRelayHandler — Rig dispatch", () => {
       },
       { syncPushFromRef },
     );
+    expect(tag.status).toBe(204);
+    expect(syncPushFromRef).not.toHaveBeenCalled();
+  });
+
+  it("hands a deleted-branch push to the sync as an unresolved range", async () => {
+    const syncPushFromRef = vi.fn(async () => undefined);
     const deleted = await postHook(
       {
         object_kind: "push",
         ref: "refs/heads/gone",
+        before: "0123456789abcdef0123456789abcdef01234567",
         after: "0000000000000000000000000000000000000000",
         checkout_sha: null,
         project,
       },
       { syncPushFromRef },
     );
-    expect(tag.status).toBe(204);
     expect(deleted.status).toBe(204);
-    expect(syncPushFromRef).not.toHaveBeenCalled();
+    expect(syncPushFromRef).toHaveBeenCalledWith({
+      projectId: "42",
+      sha: null,
+      previousSha: "0123456789abcdef0123456789abcdef01234567",
+      recordEvent: expect.any(Function),
+    });
   });
 
   it("acks a push before the sync and only logs a failed sync", async () => {

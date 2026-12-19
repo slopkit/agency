@@ -35,7 +35,8 @@ export const PUSH_BRANCH_DESCRIPTION =
 export const RETYPE_DESCRIPTION =
   "Change this MR between `kit::spec` and `kit::task` in place, keeping its branch and history. " +
   "Downgrade (scaffolder): a spec that turned out trivial becomes the task that implements it — no " +
-  "spec merge, no split, no second MR; status stays draft so the planner plans. " +
+  "spec merge, no split, no second MR; status stays draft so the planner plans. Moving the link removes " +
+  "`mr_iid` from the spec brief and keeps it on the task plan, which owns it from then on. " +
   "Escalate (planner/developer): a task that turned out bigger than its description goes back to the " +
   "scaffolder to size and split. Retyping always puts the MR back in draft.";
 

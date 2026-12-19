@@ -189,10 +189,22 @@ export async function defaultPromptOperator(
   return true;
 }
 
+function pushSyncSummary(result: Awaited<ReturnType<typeof runPushSync>>): string {
+  const summary = `updated=${result.updated.length} unchanged=${
+    result.unchanged.length
+  } skipped=${result.skipped.length} duplicate=${
+    result.duplicates.length
+  } closed=${result.closed.length} failed=${result.failed.length}`;
+  return result.unresolvedRange
+    ? `${summary} range=${result.unresolvedRange}`
+    : summary;
+}
+
 export async function defaultSyncPushFromRef(
   opts: {
     projectId: string;
-    sha: string;
+    sha: string | null;
+    previousSha?: string | null;
     recordEvent?: RelayObservability["recordEvent"];
   },
   env: NodeJS.ProcessEnv,
@@ -221,30 +233,44 @@ export async function defaultSyncPushFromRef(
     projectId: opts.projectId,
     token,
   });
-  const result = await runPushSync(opts.sha, {
-    // Explicit bindings: spreading the client would drop its prototype methods.
-    listTree: (path, ref) => gitlab.listTree(path, ref),
-    getFile: (filePath, ref) => gitlab.getFile(filePath, ref),
-    updateMergeRequest: (iid, body) => gitlab.updateMergeRequest(iid, body),
-    updateIssue: (iid, body) => gitlab.updateIssue(iid, body),
-    // Read before write: with `mr_iid` now on every plan, an unguarded push
-    // rewrites every plan MR's description, including the ones nobody touched.
-    getMergeRequest: (iid) => gitlab.getMergeRequest(iid),
-  });
-  console.log(
-    `relay: push sync project=${opts.projectId} sha=${opts.sha.slice(0, 8)} ` +
-      `updated=${result.updated.length} unchanged=${result.unchanged.length} ` +
-      `skipped=${result.skipped.length} failed=${result.failed.length}`,
+  const result = await runPushSync(
+    opts.sha,
+    {
+      // Explicit bindings: spreading the client would drop its prototype methods.
+      listTree: (path, ref) => gitlab.listTree(path, ref),
+      getFile: (filePath, ref) => gitlab.getFile(filePath, ref),
+      updateMergeRequest: (iid, body) => gitlab.updateMergeRequest(iid, body),
+      updateIssue: (iid, body) => gitlab.updateIssue(iid, body),
+      // Read before write: with `mr_iid` now on every plan, an unguarded push
+      // rewrites every plan MR's description, including the ones nobody touched.
+      // The read also carries the target's state so closed/merged targets stay
+      // history rather than being projected onto again.
+      getMergeRequest: (iid) => gitlab.getMergeRequest(iid),
+      compareChanges: (from, to) => gitlab.compareChanges(from, to),
+    },
+    { previousSha: opts.previousSha ?? null },
   );
+  const summary = pushSyncSummary(result);
+  const shortSha = opts.sha?.slice(0, 8) || "deleted";
+  console.log(
+    `relay: push sync project=${opts.projectId} sha=${shortSha} ${summary}`,
+  );
+  const ok = result.failed.length === 0 &&
+    !result.unresolvedRange?.startsWith("comparison failed");
   recordEvent({
     kind: "push-sync",
     projectId: opts.projectId,
     action: "sync",
-    ok: result.failed.length === 0,
-    detail: `updated=${result.updated.length} unchanged=${
-      result.unchanged.length
-    } skipped=${result.skipped.length} failed=${result.failed.length}`,
+    ok,
+    detail: summary,
   });
+  for (const duplicate of result.duplicates) {
+    console.warn(
+      `relay: push sync duplicate ${duplicate.kind} ${duplicate.iid} paths=${
+        duplicate.paths.join(",")
+      }`,
+    );
+  }
   for (const failure of result.failed.slice(0, 5)) {
     recordEvent({
       kind: "push-sync",

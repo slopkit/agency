@@ -242,6 +242,16 @@ All notable changes to this project are documented here. The format follows [Kee
   mirror file over a draft merge request stripped GitLab's draft prefix and
   marked it ready while its status label still said `draft`; a push keeps the
   merge request draft, and only a status transition changes that.
+- A push no longer rewrites merge requests it did not change. The push sync
+  walked every mirror file at the pushed SHA on every branch push, so two mirror
+  files claiming one merge request (a retyped or split spec brief and its task
+  plan) overwrote each other on every pass, and an unrelated branch push reset
+  merged merge requests to that branch's old copy. A push now writes only the
+  merge requests whose owning mirror file it changed, never a merged or closed
+  one, and reports a merge request claimed by two mirror files instead of
+  writing it. Retyping a spec to a task moves the merge request link from the
+  brief to the plan, and the plan-link backfill refuses a second claim on a merge
+  request another file already owns.
 - The relay dashboard's live refresh escapes every value it renders. The poller
   built session and event rows by string concatenation into `innerHTML` and
   escaped only the log lines, so a session name, role, event detail or action

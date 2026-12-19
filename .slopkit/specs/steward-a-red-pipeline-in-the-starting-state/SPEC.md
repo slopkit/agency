@@ -1,6 +1,3 @@
----
-mr_iid: 245
----
 # A red pipeline on a work merge request wakes the role that owns green
 
 Steward review, 2026-11-22 (pipeline `18282`, scheduled 02:03 UTC). Evidence for the seven days to
