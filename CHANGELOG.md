@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Rig child tokens with secret bags, one per role (`RIG_TOKEN_<ROLE>`). A role with one creates, reads, resumes and prompts its sessions with it, and its PAT comes from the token's bag on the runtime instead of the create `env` or the trigger's `x-kit-session-env` header. See [docs/rig-child-tokens.md](docs/rig-child-tokens.md).
+  - The relay routes each runtime call to its role's token (`resolveClient`), and an MR role's trigger carries the child as `Authorization: Bearer` (needs the rig release with slopkit/rig!152).
+  - The daily lanes (steward, guardian, janitor, indexer, documenter sweep) and `operator:start` use the same per-role client (`roleRuntimeClient`).
+  - A prompt goes over the runtime's `/v1/acp` WebSocket, because the HTTP prompt routes are administrative. A session made before its role had a child token is still read, resumed and prompted with `RIG_RUNTIME_TOKEN`.
+  - Listing and deleting sessions, the dashboard and the operator's `session_stop` stay on `RIG_RUNTIME_TOKEN`: no child token may delete.
+  - A role without `RIG_TOKEN_<ROLE>` is unchanged, so the variables roll out one role at a time and removing one is the rollback. `deploy.nix` forwards each one that is set.
+  - `npm run rig:tokens -- root | mint | sync | status` (`scripts/rig-child-tokens.ts`) mints Agency's root and the children and writes or rotates the PATs in their bags. The operator runs it against the runtime; nothing in CI calls it.
 - `npm run build:npm` builds the npm tarball of `@slopkit/agency` in `dist/npm` (`scripts/build-npm.ts`). Each module gets a `.js` file next to its `.ts` source, and the exports point at both. Node refuses to strip types under `node_modules`, so an installed package needs the JavaScript.
 - The manual `npm-publish` job on main publishes that tarball to npmjs.org with the protected `NPM_TOKEN` variable (`scripts/ci-publish-npm.sh`). It skips a version npmjs.org already has. This is part of step 6 of the multi-forge spec.
 - `package.json` names the license (EUPL-1.2), the homepage and the GitHub repository.
