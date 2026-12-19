@@ -6,7 +6,7 @@
  * "changed the description") are the agency state machine talking, so they are
  * rendered as quiet system lines rather than as somebody's question.
  */
-import type { GitLabNote } from "../../src/gitlab/client.ts";
+import type { ChangeNote } from "../../src/forge/types.ts";
 import type { LabelEvent } from "../../src/gitlab/mr-history.ts";
 import { countReviewTestRounds, MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
 import { kindOf, statusLabel, statusTone, type ConsoleSessionRef } from "./inbox.ts";
@@ -60,7 +60,7 @@ export function isAgentUsername(username: string): boolean {
   return /^bot-[a-z]+$/.test(String(username || ""));
 }
 
-export function conversationFrom(notes: GitLabNote[]): ConversationEntry[] {
+export function conversationFrom(notes: ChangeNote[]): ConversationEntry[] {
   return notes.map((note) => {
     const username = note.author?.username ?? "";
     return {
@@ -70,7 +70,7 @@ export function conversationFrom(notes: GitLabNote[]): ConversationEntry[] {
       username,
       role: roleFromUsername(username),
       body: note.body || "",
-      at: note.created_at,
+      at: note.createdAt,
       agent: isAgentUsername(username),
     } satisfies ConversationEntry;
   });
@@ -84,7 +84,7 @@ export function buildTask(input: {
     draft: boolean;
     labels?: string[];
   };
-  notes: GitLabNote[];
+  notes: ChangeNote[];
   labelEvents: LabelEvent[];
   session: ConsoleSessionRef | null;
 }): TaskView {
