@@ -1,6 +1,7 @@
 ---
 title: GitLab CI shell findings and dead Nix lambdas leave the expect list
 kind: spec
+mr_iid: 336
 ---
 # GitLab CI shell findings and dead Nix lambdas leave the expect list
 
