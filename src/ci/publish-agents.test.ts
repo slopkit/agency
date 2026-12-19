@@ -13,7 +13,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+
+// Each test blocks its worker in spawnSync; yield between tests so Vitest can
+// service its task-update RPC (60 s timeout) on a long, loaded CI run.
+afterEach(async () => {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+});
 
 /** Every `agents/agency-<role>` directory: the publish loop's own input. */
 const ROLE_DIRS = readdirSync("agents", { withFileTypes: true })
@@ -539,7 +545,12 @@ process.exitCode = await run({ args, readRegistry });
         `echo "node $*" >> "$CALL_LOG"
 case "$*" in
   *publish-shape.ts*) exec "$REAL_NODE" "$@" ;;
-  *fleet-inventory.ts*) exec "$REAL_NODE" --experimental-strip-types "$FAKE_FLEET_DRIVER" "$@" ;;
+  *fleet-inventory.ts*)
+    if [[ -n "\${FLEET_REAL:-}\${FLEET_MISSING:-}\${FLEET_UNREADABLE:-}\${FLEET_STILL_MISSING:-}" ]]; then
+      exec "$REAL_NODE" --experimental-strip-types "$FAKE_FLEET_DRIVER" "$@"
+    fi
+    echo "fleet-inventory fleet=11/11 missing= unreadable="
+    ;;
 esac
 exit 0`,
       );
@@ -744,8 +755,16 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(stdout).toContain(
       `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 attempted=${
         ROLE_DIRS.length * 2
-      } skipped=0 layers_reused=16 layers_not_reused=0 freshness=ok`,
+      } skipped=0 layers_reused=16 layers_not_reused=0 freshness=ok fleet=11/11`,
     );
+    // The fleet inventory ran once against the publish host, and an all-present
+    // fleet made no extra publish call.
+    const inventory = calls.filter((c) =>
+      c.startsWith("node ") && c.includes("fleet-inventory.ts")
+    );
+    expect(inventory).toHaveLength(1);
+    expect(inventory[0]).toContain("--host repo.test");
+    expect(calls.some((c) => c.includes("fleet repair"))).toBe(false);
   });
 
   it("opens the trace with the CLI version and the ref shape it will write", () => {
@@ -756,9 +775,15 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
       "publish-agents ref=main sha=1a2b3c4 mode=publish started=2026-11-11T16:00:00Z cli=0.5.1 refs=name:tag",
     );
     // Both other modes carry it too: a dry run and a layer run.
-    const dry = runPublishScript({ RIG_PUBLISH_DRY_RUN: "1" });
+    const dry = runPublishScript({
+      RIG_PUBLISH_DRY_RUN: "1",
+      FLEET_MISSING: "developer",
+    });
     expect(dry.stdout.split("\n")[0]).toContain("mode=dry-run");
     expect(dry.stdout.split("\n")[0]).toContain("cli=0.5.1 refs=name:tag");
+    // A dry run reads no fleet and claims no token.
+    expect(dry.calls.some((c) => c.includes("fleet-inventory.ts"))).toBe(false);
+    expect(dry.stdout).not.toContain("fleet=");
     const layer = runPublishScript({}, ["--layer", "chromium"]);
     expect(layer.stdout.split("\n")[0]).toContain(
       "mode=publish started=2026-11-11T16:00:00Z cli=0.5.1 refs=name:tag",
@@ -943,6 +968,7 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     const started = Date.now();
     const { calls, stdout, status } = runPublishScript({
       REFUSE_ON: "agency-developer:latest",
+      FLEET_MISSING: "developer",
     });
     const elapsed = Date.now() - started;
     expect(
@@ -966,7 +992,11 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(stdout).toContain(
       `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 attempted=1 skipped=21`,
     );
-    expect(stdout).toContain("freshness=skipped");
+    expect(stdout).toContain("freshness=skipped fleet=skipped");
+    // A refused shape reads no inventory and makes no repair, even when a role
+    // would otherwise have been reported missing.
+    expect(calls.some((c) => c.includes("fleet-inventory.ts"))).toBe(false);
+    expect(stdout).not.toContain("fleet=11/11");
     expect(status).toBe(1);
     expect(elapsed).toBeLessThan(20_000);
   });
@@ -1041,19 +1071,6 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
     calls.filter((call) =>
       call.startsWith("node ") && call.includes("fleet-inventory.ts")
     );
-
-  it("proves all eleven roles present and makes no repair publish", () => {
-    const { calls, stdout, status } = runPublishScript();
-    expect(status).toBe(0);
-    expect(stdout).toContain("freshness=ok fleet=11/11");
-    expect(
-      calls.filter((c) => c.startsWith("publish ")),
-    ).toHaveLength(ROLE_DIRS.length * 2);
-    const inventory = inventoryCalls(calls);
-    expect(inventory).toHaveLength(1);
-    expect(inventory[0]).toContain("--host repo.test");
-    expect(calls.some((c) => c.includes("fleet repair"))).toBe(false);
-  });
 
   it("repairs one missing role's latest once and ends green after the re-read", () => {
     const { calls, stdout, stderr, status } = runPublishScript({
@@ -1164,31 +1181,6 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
     expect(inventoryCalls(calls)).toHaveLength(2);
     expect(stdout).toContain("failed_calls=1");
     expect(stdout).toContain("fleet=11/11");
-  });
-
-  it("skips the inventory and repair when the run stopped on ref shape", () => {
-    const { calls, stdout, status } = runPublishScript({
-      REFUSE_ON: "agency-developer:latest",
-      FLEET_MISSING: "developer",
-    });
-    expect(status).toBe(1);
-    expect(inventoryCalls(calls)).toHaveLength(0);
-    expect(calls.filter((c) => c.startsWith("publish "))).toEqual([
-      latestRef("developer"),
-    ]);
-    expect(stdout).toContain("freshness=skipped fleet=skipped");
-    expect(stdout).not.toContain("fleet=11/11");
-  });
-
-  it("reads no inventory and publishes no repair on a dry run", () => {
-    const { calls, stdout, status } = runPublishScript({
-      RIG_PUBLISH_DRY_RUN: "1",
-      FLEET_MISSING: "developer",
-    });
-    expect(status).toBe(0);
-    expect(inventoryCalls(calls)).toHaveLength(0);
-    expect(calls.some((c) => c.startsWith("publish "))).toBe(false);
-    expect(stdout).not.toContain("fleet=");
   });
 
   it("ends red and never claims 11/11 when Node cannot be found", () => {
