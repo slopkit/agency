@@ -275,6 +275,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `mr_comment` `images` resolves a relative path against the repository root, as `git_push_branch` does. It read the path against the session's working directory, which sits above the clone, so a Hunt screenshot such as `e2e/.hunt/runs/…/home.png` failed to upload.
+- The tester ran Hunt only when a `hunt.toml` sat at the repository root, which no project had, so it never wrote a Scenario or posted a screenshot. It now finds the suite anywhere (`git ls-files '*hunt.toml'`), links the `hunt` layer's `$HUNT_SDK` when `npm ci` cannot install `@slopkit/hunt`, reaches the preview the way the suite's README says, writes Scenarios on its own initiative (the first one in an empty suite too), and pushes them before it sets a status. A suite that cannot reach the preview is a finding, not a pass.
 - A role's first memory call no longer fails for good when GitLab is slow. mem 0.4.2 sends
   the token on the first git request instead of after a 401, clones without a separate
   `ls-remote`, waits 60 s per git step instead of 30 s, and names the cause of a failed

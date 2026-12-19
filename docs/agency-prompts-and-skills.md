@@ -219,9 +219,11 @@ Verifies behaviour and sends the deploy signal.
   `agent-browser` CLI and chromium, `hunt`, plus `devenv`.
 - **Prompt emphasis:** verify every acceptance criterion on the preview; say
   which criterion could not be exercised; drive a real browser for UI work.
-  When the project has a Hunt suite, run it against the preview, add a Scenario
-  for the user-visible behaviour the MR changes, and commit the Feature, Steps,
-  and read Snapshots to the MR branch. For an experience change, publish the
+  Every project has a Hunt suite (its `hunt.toml` may be in a subdirectory):
+  run it against the preview as the suite's README says, add on its own
+  initiative the Scenario for each experience change (the first one when the
+  suite is empty), and push the Feature, Steps, and read Snapshots to the MR
+  branch before setting a status. For an experience change, publish the
   run's Scenario screenshots in an MR comment so a person can review the result.
   The tester is the human in the UI loop — no human is available in this
   automated flow — so the design decision is the tester's. Run
