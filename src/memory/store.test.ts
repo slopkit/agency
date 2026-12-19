@@ -6,7 +6,7 @@ import type { MemoryScope } from "./paths.ts";
 import {
   memoryList,
   memoryRead,
-  memorySearch,
+  memoryGrep,
   memoryWrite,
 } from "./store.ts";
 
@@ -63,10 +63,10 @@ describe("memory store", () => {
 
   it("reads every scope-both search hit with a scope that can reach it", async () => {
     const repo = await fixture();
-    const hits = await memorySearch(repo, {
+    const hits = await memoryGrep(repo, {
       scope: "both",
       role: "developer",
-      query: "shared",
+      pattern: "shared",
       runRg: async () =>
         "shared/index.md:1:# shared\nroles/developer/notes.md:1:alpha beta",
     });
@@ -201,10 +201,10 @@ describe("memory store", () => {
 
   it("searches via rg adapter", async () => {
     const repo = await fixture();
-    const hits = await memorySearch(repo, {
+    const hits = await memoryGrep(repo, {
       scope: "both",
       role: "developer",
-      query: "alpha",
+      pattern: "alpha",
       runRg: async () => "roles/developer/notes.md:1:alpha beta",
     });
     expect(hits[0]).toEqual({
@@ -216,10 +216,10 @@ describe("memory store", () => {
 
   it("falls back to scanning markdown when rg is missing", async () => {
     const repo = await fixture();
-    const hits = await memorySearch(repo, {
+    const hits = await memoryGrep(repo, {
       scope: "both",
       role: "developer",
-      query: "alpha",
+      pattern: "alpha",
       runRg: async () => {
         throw Object.assign(new Error("spawn rg ENOENT"), { code: "ENOENT" });
       },

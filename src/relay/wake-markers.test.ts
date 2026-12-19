@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { GitLabAward } from "../gitlab/client.ts";
+type GitLabAward = { name: string; user?: { username?: string } };
 import type { AgentWork } from "./types.ts";
 import {
   castWakeMarker,
@@ -30,26 +30,26 @@ const work: AgentWork = {
 };
 
 type Calls = {
-  list: Array<{ mrIid: number; noteId?: number }>;
-  write: Array<{ mrIid: number; name: string; noteId?: number }>;
+  list: Array<{ change: number; noteId?: number }>;
+  write: Array<{ change: number; name: string; noteId?: number }>;
 };
 
 /** A fake GitLab that answers the way the real one does for the read+write pair. */
 function fakeGitlab(opts: {
-  awards?: (call: { mrIid: number; noteId?: number }) => GitLabAward[];
+  awards?: (call: { change: number; noteId?: number }) => GitLabAward[];
   write?: (
-    call: { mrIid: number; name: string; noteId?: number },
+    call: { change: number; name: string; noteId?: number },
   ) => Promise<{ duplicate: boolean }>;
 } = {}): { client: WakeMarkerClient; calls: Calls } {
   const calls: Calls = { list: [], write: [] };
   return {
     calls,
     client: {
-      listAwardEmoji: (call) => {
+      listReactions: (call) => {
         calls.list.push(call);
         return Promise.resolve(opts.awards?.(call) ?? []);
       },
-      awardEmoji: (call) => {
+      addReaction: (call) => {
         calls.write.push(call);
         return opts.write?.(call) ?? Promise.resolve({ duplicate: false });
       },
@@ -235,8 +235,8 @@ describe("wakeMarkerPlanFromTurn", () => {
 });
 
 describe("failureMarkerPlan", () => {
-  it("marks the comment a failed wake came from", () => {
-    const resolved = failureMarkerPlan({
+  it("marks the comment a failed wake came from", async () => {
+    const resolved = await failureMarkerPlan({
       work: { ...work, noteId: 9001 },
       env: { KIT_TOKEN_DEVELOPER: "glpat-dev" } as NodeJS.ProcessEnv,
     });
@@ -245,21 +245,21 @@ describe("failureMarkerPlan", () => {
     expect(resolved.token).toBe("glpat-dev");
   });
 
-  it("marks the MR for a wake with no comment", () => {
-    const resolved = failureMarkerPlan({
+  it("marks the MR for a wake with no comment", async () => {
+    const resolved = await failureMarkerPlan({
       work,
       env: { KIT_TOKEN_DEVELOPER: "glpat-dev" } as NodeJS.ProcessEnv,
     });
     expect(resolved.target).toEqual({ kind: "merge_request" });
   });
 
-  it("uses the role's own PAT and not the failure note's fallbacks", () => {
+  it("uses the role's own PAT and not the failure note's fallbacks", async () => {
     const env = {
       KIT_TOKEN_DOCUMENTER: "glpat-doc",
       GITLAB_TOKEN: "glpat-bot",
     } as NodeJS.ProcessEnv;
-    expect(relayRoleToken("developer", env)).toBe("");
-    expect(failureMarkerPlan({ work, env }).skip).toBe("no-role-token");
+    expect(await relayRoleToken("developer", env)).toBe("");
+    expect((await failureMarkerPlan({ work, env })).skip).toBe("no-role-token");
   });
 });
 
@@ -276,9 +276,9 @@ describe("castWakeMarker", () => {
       log: log.log,
     });
     expect(outcome).toBe("cast");
-    expect(gitlab.calls.list).toEqual([{ mrIid: 3, noteId: 9001 }]);
+    expect(gitlab.calls.list).toEqual([{ change: 3, noteId: 9001 }]);
     expect(gitlab.calls.write).toEqual([
-      { mrIid: 3, name: WAKE_MARKERS.start, noteId: 9001 },
+      { change: 3, name: WAKE_MARKERS.start, noteId: 9001 },
     ]);
     expect(log.lines).toEqual([
       "wake-marker role=developer target=comment:9001 marker=eyes outcome=cast",
@@ -293,8 +293,8 @@ describe("castWakeMarker", () => {
       { client: gitlab.client, log: log.log },
     );
     expect(outcome).toBe("cast");
-    expect(gitlab.calls.list).toEqual([{ mrIid: 3 }]);
-    expect(gitlab.calls.write).toEqual([{ mrIid: 3, name: WAKE_MARKERS.failed }]);
+    expect(gitlab.calls.list).toEqual([{ change: 3 }]);
+    expect(gitlab.calls.write).toEqual([{ change: 3, name: WAKE_MARKERS.failed }]);
     expect(log.lines[0]).toContain("target=merge_request");
   });
 
@@ -368,8 +368,8 @@ describe("castWakeMarker", () => {
     const clientAs = (role: string): WakeMarkerClient => {
       const username = markerUsername(role);
       return {
-        listAwardEmoji: async () => [...awards],
-        awardEmoji: async ({ name }) => {
+        listReactions: async () => [...awards],
+        addReaction: async ({ name }) => {
           if (awards.some((award) =>
             award.name === name && award.user?.username === username
           )) {
@@ -426,8 +426,8 @@ describe("castWakeMarker", () => {
 
   it("honours the bound instead of waiting on a slow GitLab", async () => {
     const gitlab: WakeMarkerClient = {
-      listAwardEmoji: () => new Promise(() => {}),
-      awardEmoji: async () => ({ duplicate: false }),
+      listReactions: () => new Promise(() => {}),
+      addReaction: async () => ({ duplicate: false }),
     };
     const log = recorder();
     const started = Date.now();

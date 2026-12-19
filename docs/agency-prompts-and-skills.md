@@ -126,7 +126,7 @@ intent:
 **Persistence**
 
 - Session state (round, notes) survives CI invocations on the same MR.
-- Group memory wiki via `memory_read` / `memory_write` / `memory_search` /
+- Group memory wiki via `memory_read` / `memory_write` / `memory_grep` /
   `memory_list`; a run timeline entry is written automatically after each run.
 
 ## 3. Roles

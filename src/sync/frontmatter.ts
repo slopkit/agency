@@ -78,6 +78,42 @@ export function addFrontmatterKey(
   return lines.join("\n");
 }
 
+/**
+ * Remove one key from a document's frontmatter without reformatting the rest.
+ *
+ * A block left with no keys is dropped with its delimiters so a spec brief
+ * whose only key was its merge request link returns to plain markdown.
+ */
+export function removeFrontmatterKey(md: string, key: string): string {
+  const { frontmatter } = parseFrontmatter(md);
+  if ((frontmatter as Record<string, unknown>)[key] === undefined) return md;
+  if (!FRONTMATTER_RE.test(md)) return md;
+  const lines = md.split("\n");
+  const end = lines.findIndex(
+    (candidate, index) => index > 0 && candidate.replace(/\r$/, "") === "---",
+  );
+  if (end === -1) return md;
+  const keyLine = lines.findIndex((line, index) => {
+    if (index === 0 || index > end) return false;
+    const trimmed = line.replace(/\r$/, "");
+    const idx = trimmed.indexOf(":");
+    return idx !== -1 && trimmed.slice(0, idx).trim() === key;
+  });
+  if (keyLine === -1) return md;
+  lines.splice(keyLine, 1);
+  const nextEnd = lines.findIndex(
+    (candidate, index) => index > 0 && candidate.replace(/\r$/, "") === "---",
+  );
+  const remaining = lines.slice(1, nextEnd).some((line) =>
+    line.replace(/\r$/, "").trim() !== ""
+  );
+  if (!remaining && nextEnd !== -1) {
+    lines.splice(0, nextEnd + 1);
+    if (lines[0] === "" || lines[0] === "\r") lines.shift();
+  }
+  return lines.join("\n");
+}
+
 export function serializeFrontmatter(fm: KitFrontmatter, body: string): string {
   const lines = ["---"];
   for (const [key, value] of Object.entries(fm)) {

@@ -13,18 +13,21 @@
  * cannot match is reported, never guessed. The last line is a count summary so
  * a CI run proves what it did:
  *
- *   linked=29 branch_only=3 unchanged=35 unmatched=3 ambiguous=0 failed=0
+ *   linked=29 branch_only=3 unchanged=35 unmatched=3 ambiguous=0 owned=0 failed=0
  *
  * A plan whose branch lookup fails (GitLab answered 500) is reported as
- * `failed` and the rest still run.
+ * `failed` and the rest still run. A match whose target merge request is
+ * already claimed by another mirror file in the tree is reported as `owned`
+ * and not linked: one merge request has one owning mirror file.
  *
  * Exit codes: 0 when every plan is linked or already linked, 1 when some plan
- * could not be matched or its lookup failed, 2 when the command line is wrong or
- * GitLab is unreachable.
+ * could not be matched, its target was already owned, or its lookup failed, 2
+ * when the command line is wrong or GitLab is unreachable.
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { createGitLabClient } from "../src/gitlab/client.ts";
+import { gitLabForge } from "../src/forge/gitlab.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import {
   matchPlan,
@@ -33,13 +36,17 @@ import {
   type PlanKind,
 } from "../src/sync/link-plan.ts";
 import { addFrontmatterKey } from "../src/sync/frontmatter.ts";
+import { otherClaimants } from "../src/sync/ownership.ts";
 import { collectPushItems } from "../src/sync/push.ts";
 
 type Options = { apply: boolean; projectId: string };
 
-function parseArgs(argv: string[]): Options | { error: string } {
+function parseArgs(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): Options | { error: string } {
   let apply = false;
-  let projectId = (process.env.CI_PROJECT_ID || "").trim();
+  let projectId = (env.CI_PROJECT_ID || "").trim();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--apply") apply = true;
@@ -70,26 +77,39 @@ function planIdentity(path: string): { kind: PlanKind; slug: string } | null {
   return null;
 }
 
-async function main(): Promise<number> {
-  const parsed = parseArgs(process.argv.slice(2));
+export type LinkPlanMainOptions = {
+  argv?: string[];
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+  root?: string;
+  log?: (...args: unknown[]) => void;
+  logError?: (...args: unknown[]) => void;
+};
+
+export async function main(options: LinkPlanMainOptions = {}): Promise<number> {
+  const env = options.env ?? process.env;
+  const log = options.log ?? console.log;
+  const logError = options.logError ?? console.error;
+  const parsed = parseArgs(options.argv ?? process.argv.slice(2), env);
   if ("error" in parsed) {
-    console.error(`link-plan-mrs: ${parsed.error}`);
+    logError(`link-plan-mrs: ${parsed.error}`);
     return 2;
   }
   const { apply, projectId } = parsed;
 
-  const token = gitlabToken(process.env);
+  const token = gitlabToken(env);
   if (!token) {
-    console.error("link-plan-mrs: no GITLAB_TOKEN in the environment");
+    logError("link-plan-mrs: no GITLAB_TOKEN in the environment");
     return 2;
   }
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(process.env),
+  const forge = gitLabForge(createGitLabClient({
+    apiUrl: gitlabApiUrl(env),
     projectId,
     token,
-  });
+    ...(options.fetchImpl ? { fetchFn: options.fetchImpl } : {}),
+  }));
 
-  const root = process.env.CI_PROJECT_DIR || process.cwd();
+  const root = options.root ?? env.CI_PROJECT_DIR ?? process.cwd();
   const { items: collected } = await collectPushItems(root);
   const items = collected.map((item) => ({
     ...item,
@@ -101,6 +121,7 @@ async function main(): Promise<number> {
   let unchanged = 0;
   const unmatched: string[] = [];
   const ambiguous: string[] = [];
+  const owned: string[] = [];
   const failed: string[] = [];
 
   for (const item of items) {
@@ -117,11 +138,11 @@ async function main(): Promise<number> {
     let lookupError: string | null = null;
     for (const branch of candidates) {
       try {
-        const mrs = await gitlab.listMergeRequestsBySourceBranch(branch);
-        found.push(...mrs.map((mr) => ({
-          iid: mr.iid,
+        const changes = await forge.listChangesBySourceBranch(branch);
+        found.push(...changes.map((mr) => ({
+          iid: mr.number,
           title: mr.title,
-          source_branch: mr.source_branch,
+          source_branch: mr.sourceBranch,
           state: mr.state,
         })));
       } catch (error) {
@@ -133,7 +154,7 @@ async function main(): Promise<number> {
     }
     if (lookupError) {
       failed.push(`${item.path}  (${lookupError})`);
-      console.log(`failed     ${item.path}  (${lookupError})`);
+      log(`failed     ${item.path}  (${lookupError})`);
       continue;
     }
 
@@ -151,20 +172,38 @@ async function main(): Promise<number> {
 
     if (match.kind === "unmatched") {
       unmatched.push(item.path);
-      console.log(`unmatched  ${item.path}  (${match.branches.join(", ")})`);
+      log(`unmatched  ${item.path}  (${match.branches.join(", ")})`);
       continue;
     }
     if (match.kind === "ambiguous") {
       ambiguous.push(item.path);
-      console.log(
+      log(
         `ambiguous  ${item.path}  (${match.iids.map((i) => `!${i}`).join(", ")})`,
       );
       continue;
     }
 
+    const owners = otherClaimants(
+      items,
+      { kind: "mr", iid: match.mrIid },
+      item.path,
+    );
+    if (owners.length > 0) {
+      owned.push(item.path);
+      log(
+        `owned      ${item.path} → !${match.mrIid} (already claimed by ${
+          owners.join(", ")
+        })`,
+      );
+      continue;
+    }
+
+    // Record the claim as it is decided, in dry run too, so a later plan
+    // matching the same target sees this one as its owner.
+    item.frontmatter.mr_iid = match.mrIid;
     linked++;
     if (!match.confirmedByTitle) branchOnly++;
-    console.log(
+    log(
       `${match.confirmedByTitle ? "linked    " : "branch-only"} ${item.path} → !${match.mrIid}` +
         ` (${match.branch})`,
     );
@@ -183,13 +222,15 @@ async function main(): Promise<number> {
     );
   }
 
-  console.log(
+  log(
     `\nlinked=${linked} branch_only=${branchOnly} unchanged=${unchanged} ` +
       `unmatched=${unmatched.length} ambiguous=${ambiguous.length}` +
-      ` failed=${failed.length}` +
+      ` owned=${owned.length} failed=${failed.length}` +
       (apply ? "" : " (dry run: pass --apply to write)"),
   );
-  return unmatched.length + ambiguous.length + failed.length === 0 ? 0 : 1;
+  const unresolved = unmatched.length + ambiguous.length + owned.length +
+    failed.length;
+  return unresolved === 0 ? 0 : 1;
 }
 
 if (import.meta.main) {

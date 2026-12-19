@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GitLabMr } from "../../src/gitlab/client.ts";
+import { changeFromGitLab } from "../../src/forge/gitlab.ts";
 import { HUMAN, KIT, STATUS } from "../../src/gitlab/labels.ts";
 import { toConsoleMr, type ProjectRef } from "./collect.ts";
 
@@ -26,7 +27,7 @@ function gitlabMr(labels: string[]): GitLabMr {
 describe("toConsoleMr", () => {
   it("carries an open human::question into the inbox row", () => {
     const row = toConsoleMr(
-      gitlabMr([KIT.task, STATUS.readyForReview, HUMAN.question]),
+      changeFromGitLab(gitlabMr([KIT.task, STATUS.readyForReview, HUMAN.question])),
       project,
       null,
       2,
@@ -38,7 +39,7 @@ describe("toConsoleMr", () => {
 
   it("leaves question false when no question label is present", () => {
     const row = toConsoleMr(
-      gitlabMr([KIT.task, STATUS.readyForReview]),
+      changeFromGitLab(gitlabMr([KIT.task, STATUS.readyForReview])),
       project,
       null,
       null,

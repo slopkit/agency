@@ -3,25 +3,25 @@ import {
   recordSessionOnMr,
   renderSessionLine,
   sessionPageUrl,
-  type SessionIndexGitlab,
+  type SessionIndexForge,
 } from "./session-index.ts";
 
 const RUNTIME = "https://rig.slopkit.dev";
 
 function fakeGitlab(description = "") {
   const state = { description };
-  const updateMergeRequest = vi.fn(async (
+  const updateChange = vi.fn(async (
     _iid: number,
     body: Record<string, unknown>,
   ) => {
     state.description = String(body.description ?? "");
     return {};
   });
-  const gitlab: SessionIndexGitlab = {
-    getMergeRequest: vi.fn(async () => ({ description: state.description })),
-    updateMergeRequest,
+  const forge: SessionIndexForge = {
+    getChange: vi.fn(async () => ({ description: state.description })),
+    updateChange,
   };
-  return { gitlab, state, updateMergeRequest };
+  return { forge, state, updateChange };
 }
 
 describe("sessionPageUrl", () => {
@@ -70,9 +70,9 @@ describe("renderSessionLine", () => {
 
 describe("recordSessionOnMr", () => {
   it("appends the block when the description has none", async () => {
-    const { gitlab, state } = fakeGitlab("Human note.\n");
+    const { forge, state } = fakeGitlab("Human note.\n");
     const result = await recordSessionOnMr({
-      gitlab,
+      forge,
       mrIid: 203,
       entry: {
         role: "developer",
@@ -87,44 +87,44 @@ describe("recordSessionOnMr", () => {
   });
 
   it("writes once and leaves a repeat dispatch unchanged", async () => {
-    const { gitlab, updateMergeRequest } = fakeGitlab();
+    const { forge, updateChange } = fakeGitlab();
     const entry = {
       role: "developer",
       sessionName: "agency-102-203-developer",
       runtimeUrl: RUNTIME,
     };
-    await recordSessionOnMr({ gitlab, mrIid: 203, entry });
-    await recordSessionOnMr({ gitlab, mrIid: 203, entry });
-    expect(updateMergeRequest).toHaveBeenCalledTimes(1);
+    await recordSessionOnMr({ forge, mrIid: 203, entry });
+    await recordSessionOnMr({ forge, mrIid: 203, entry });
+    expect(updateChange).toHaveBeenCalledTimes(1);
   });
 
   it("throws so the caller can log a failed read", async () => {
-    const gitlab: SessionIndexGitlab = {
-      getMergeRequest: vi.fn(async () => {
+    const forge: SessionIndexForge = {
+      getChange: vi.fn(async () => {
         throw new Error("get MR !203: 401 Unauthorized");
       }),
-      updateMergeRequest: vi.fn(async () => ({})),
+      updateChange: vi.fn(async () => ({})),
     };
     await expect(
       recordSessionOnMr({
-        gitlab,
+        forge,
         mrIid: 203,
         entry: { role: "developer", sessionName: "agency-102-203-developer" },
       }),
     ).rejects.toThrow(/401 Unauthorized/);
-    expect(gitlab.updateMergeRequest).not.toHaveBeenCalled();
+    expect(forge.updateChange).not.toHaveBeenCalled();
   });
 
   it("throws when the write is refused", async () => {
-    const gitlab: SessionIndexGitlab = {
-      getMergeRequest: vi.fn(async () => ({ description: "" })),
-      updateMergeRequest: vi.fn(async () => {
+    const forge: SessionIndexForge = {
+      getChange: vi.fn(async () => ({ description: "" })),
+      updateChange: vi.fn(async () => {
         throw new Error("update MR !203: 403 Forbidden");
       }),
     };
     await expect(
       recordSessionOnMr({
-        gitlab,
+        forge,
         mrIid: 203,
         entry: { role: "developer", sessionName: "agency-102-203-developer" },
       }),
@@ -132,13 +132,13 @@ describe("recordSessionOnMr", () => {
   });
 
   it("gives up after its bound instead of holding the wake", async () => {
-    const gitlab: SessionIndexGitlab = {
-      getMergeRequest: () => new Promise(() => {}),
-      updateMergeRequest: vi.fn(async () => ({})),
+    const forge: SessionIndexForge = {
+      getChange: () => new Promise(() => {}),
+      updateChange: vi.fn(async () => ({})),
     };
     await expect(
       recordSessionOnMr({
-        gitlab,
+        forge,
         mrIid: 203,
         entry: { role: "developer", sessionName: "agency-102-203-developer" },
         timeoutMs: 20,

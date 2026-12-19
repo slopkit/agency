@@ -199,8 +199,9 @@ describe("memoryLayerFromEnv", () => {
     expect(memoryLayerFromEnv(env({ KIT_MEMORY_BACKEND: "layer" }))).toBeNull();
     expect(memoryLayerFromEnv(env({ ...service, KIT_MEMORY_BACKEND: "layer" }))).toEqual({
       url: "http://127.0.0.1:41234/mcp",
-      tools: ["read", "write", "search", "list"],
+      tools: ["read", "write", "grep", "list"],
       system: "flat-wiki",
+      askUrl: null,
     });
   });
 
@@ -208,14 +209,25 @@ describe("memoryLayerFromEnv", () => {
     const layer = {
       MEM_MCP_URL: "http://127.0.0.1:41234/mcp",
       KIT_MEMORY_BACKEND: "layer",
-      MEM_MCP_TOOLS: "read, search",
+      MEM_MCP_TOOLS: "read, grep",
     };
-    expect(memoryLayerFromEnv(env(layer))?.tools).toEqual(["read", "write", "search", "list"]);
+    expect(memoryLayerFromEnv(env(layer))?.tools).toEqual(["read", "write", "grep", "list"]);
     expect(memoryLayerFromEnv(env({ ...layer, KIT_MEMORY_SYSTEM: "tiered" }))).toEqual({
       url: "http://127.0.0.1:41234/mcp",
-      tools: ["write", "supersede", "forget", "recall", "grep", "history"],
+      tools: ["write", "supersede", "forget", "recall", "grep", "log", "timeline", "history"],
       system: "tiered",
+      askUrl: null,
     });
+  });
+
+  it("mounts ask only with its service and a token", () => {
+    const layer = { MEM_MCP_URL: "http://127.0.0.1:41234/mcp", KIT_MEMORY_BACKEND: "layer" };
+    const ask = { MEM_ASK_MCP_URL: "http://127.0.0.1:7343/mcp" };
+    expect(memoryLayerFromEnv(env({ ...layer, ...ask }))?.askUrl).toBeNull();
+    expect(memoryLayerFromEnv(env({ ...layer, MEM_ASK_TOKEN: "t" }))?.askUrl).toBeNull();
+    expect(memoryLayerFromEnv(env({ ...layer, ...ask, MEM_ASK_TOKEN: "t" }))?.askUrl).toBe(
+      "http://127.0.0.1:7343/mcp",
+    );
   });
 
   it("reads the system the session was created with, as the service does", () => {

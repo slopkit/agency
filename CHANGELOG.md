@@ -4,7 +4,50 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 ### Added
+
+- `npm run build:npm` builds the npm tarball of `@slopkit/agency` in `dist/npm` (`scripts/build-npm.ts`). Each module gets a `.js` file next to its `.ts` source, and the exports point at both. Node refuses to strip types under `node_modules`, so an installed package needs the JavaScript.
+- The manual `npm-publish` job on main publishes that tarball to npmjs.org with the protected `NPM_TOKEN` variable (`scripts/ci-publish-npm.sh`). It skips a version npmjs.org already has. This is part of step 6 of the multi-forge spec.
+- `package.json` names the license (EUPL-1.2), the homepage and the GitHub repository.
+- The console signs people in with GitHub (`KIT_CONSOLE_FORGE=github`, a GitHub App's client id and secret in `KIT_CONSOLE_OAUTH_CLIENT_ID` and `KIT_CONSOLE_OAUTH_CLIENT_SECRET`), the start of step 5 of the multi-forge spec.
+  - It reads the person's repositories (`/user/repos`), and their pull requests, conversations, actions and diffs through the forge port, with the person's own token.
+  - The screens use the forge's words: `#12` and PR on GitHub, `!12` and MR on GitLab. `/api/session` names the forge.
+  - `GitHubForge` takes a repository's numeric id as well as `owner/repo`.
+  - The task screen shows the change's labels (all but the status), in the forge's spelling.
+- A GitHub adapter of the forge port (`src/forge/github.ts`, `GitHubForge`), the start of step 4 of the multi-forge spec. It covers the whole `Forge` interface over GitHub's REST API, with GraphQL for drafts and auto-merge (`mergeChange(…, { whenChecksPass })` enables auto-merge at the head it read, with a merge commit). Agency's words carry over unchanged:
+  - Scoped labels are written with one colon (`status:draft`) and read back with two (`status::draft`). A label write replaces the whole list, which keeps each scope exclusive.
+  - Reaction names map to GitHub's eight reactions. A finished wake shows 🚀 and a failed one 😕.
+  - Workflow runs read in pipeline words (`success`, `failed`, `running`, …), one combined run per head commit.
+  - `uploadFile` commits the file to an `agency-uploads` branch and links it, because GitHub has no attachment API.
+- `gitHubEvent` turns a delivery (the `X-GitHub-Event` header plus its body) into a forge event. `verifyGitHubSignature` checks `X-Hub-Signature-256`.
+- GitHub App identities. A `ForgeIdentity` with an `appId` stores the App's private key, and the token provider mints installation tokens for the repository asked about. It caches each token until five minutes before it expires (`src/github/app-auth.ts`; `forRole(role, repo)`).
+- Tools act on GitHub when the session has `KIT_FORGE=github`, `GITHUB_REPOSITORY` and `GITHUB_TOKEN` (`forgeFromEnv`).
+- The relay serves GitHub connections at `POST /hooks/github/<connection id>`. It checks `X-Hub-Signature-256` first, then builds one handler per repository, so an App's installation tokens are minted for that repository.
+- A repository is keyed by its numeric id, as a GitLab project is, so session names keep their shape. The forge path comes from `GITHUB_REPOSITORY`.
+- Sessions get `KIT_FORGE=github`, `GITHUB_REPOSITORY` and `GITHUB_TOKEN`. The same token is also set as `GITLAB_TOKEN` with `GITLAB_HOST` set to the GitHub host, which is where Rig reads its clone credential.
+- A stored connection's handler now reads changes through its own env, not the process env: its host on GitLab, its forge on GitHub.
+- Wake markers act on GitHub when the session has `KIT_FORGE=github`.
+- App connections get no repository hook, because the App's webhook already delivers; machine-user connections get one, as on GitLab.
+- See the relay README, *GitHub connections*.
+- GitHub sessions speak GitHub's words:
+  - The change tools are `pr_*` (`pr_comment`, `pr_merge`, …), and their descriptions, the instructions and the wake prompts say pull request, PR and `#12` (`src/forge/vocabulary.ts`).
+  - Label names keep agency's form, and `mr_iid` in plans stays as it is.
+- Reviewer and Tester verdicts are published as commit statuses, on both forges, so a repo can require them before a merge:
+  - `agency/review` is pending at `ready-for-review`, then success or failure on the reviewer's verdict.
+  - `agency/test` is pending while testing, then success or failure on the tester's verdict.
+  - The forge port gains `setCommitCheck`. A refused check never fails the status change.
+- On GitHub, `mr_merge` (`pr_merge`) merges now when the repository allows it, and otherwise enables auto-merge (`reason: auto_merge_enabled`), so the repo's rules decide.
+- `gh` is in the agency and operator layers, next to `glab`.
+- Console write actions on the task screen, each as the signed-in person: approve the design (`draft` → `ready`), request changes (the reply box's text as a note, then `ready-for-review` → `changes-requested`), unblock (`blocked` → `draft`), merge when the pipeline succeeds, and stop the task's running sessions (needs write access, checked with the person's token, because the stop uses the relay's runtime credential). The screen offers only the actions that fit the task's state, and a Diff button shows the change's files. `POST /api/task/action`, `GET /api/task/diff`. The forge gains `listChangeDiffs`, `canWrite` and `mergeChange(…, { whenChecksPass })`. The conversation reads a note's role from its role marker when a machine account wrote it.
+- The relay schedules the daily roles (`src/scheduler/`): indexer 05:00, guardian 06:00, janitor 07:00 and documentation sweep 08:00 UTC by default, for every enrolled project of every stored GitLab connection (a member project with `.slopkit/config.ts` or `.mjs` on its default branch). A connection can move or switch off a job (`schedule`). Runs are claimed once per connection, project, job and day in `agency_daily_run`, so several pods start one. The relay's own tenant keeps its pipeline schedules until `KIT_RELAY_SCHEDULER=on`. The daily CLIs export their runs as functions over an env (`runGuardianDaily`, `runJanitorSurvey`, `runIndexerDaily`, `runDocumenterSweep`).
+- The relay serves stored GitLab connections at `POST /hooks/gitlab/<connection id>` (`createRelayRouter`). Each connection's handler runs with an env built from that connection (`connectionEnv`): its host, its role and service tokens from the secret store, its webhook secret, its tenant's default runtime, its memory namespace, and none of the relay's own tenant's tokens or keys. The dispatch path reads the handler's env (`DispatchDeps.env`) instead of `process.env`. A stored runtime may name the token its agent webhooks accept (`triggerTokenRef`). See the relay README, *Tenants and connections*.
+- Tenants live in the relay's database (`agency_tenant`, `agency_forge_connection`, `agency_rig_runtime`, created on first use). The store checks every credential is a reference and refuses a pasted token. `createTenantRegistry` serves the stored tenants plus the env tenant, unless a stored tenant takes its `default` id; it picks a project's runtime by name, else the tenant default, else its only runtime, and names the registered runtimes when none fits. `scripts/tenants.ts` lists and edits tenants, connections and runtimes. `.slopkit/config.ts` takes `runtime: "<name>"` (a registered name; a URL is refused).
+- Tenants and forge connections (`src/tenants/`), the start of step 2 of the multi-forge spec. A connection names its forge, API and web URLs, identity mode (`single`, `per-role`, `machine-users`) and the secret references its identities use. `SecretStore` resolves `env://NAME` and `bao://<path>#<field>` (OpenBao or Vault KV v2, with a static token or Kubernetes auth; values are cached in memory for 60 s and never written down); `secretStoreFromEnv` reads `BAO_ADDR`/`VAULT_ADDR` and friends. `ownAccount`/`isMachineActor` answer bot detection from the configured accounts, and `summonedRoles` reads `@<identity> <role>`, `/agency <role>` and `@<role-account>`. `envTenant` spells today's variables (`KIT_TOKEN_<ROLE>`, `GITLAB_GROUP_ACCESS_TOKEN`, `KIT_WEBHOOK_TOKEN`, `RIG_RUNTIME_URL`) as one tenant, so the relay can move onto tenants without new configuration. Nothing calls these yet.
+- Layer memory sessions can call `mcp__memory-ask__ask` (`question`): rig's `memory` layer runs a `mem-ask` service that loads the group's whole shared memory (`mem dump`) into a shared session of rig's tool-less `memory-ask` agent and forwards the question to it. Every session asking the same store shares that session, which is replaced with a fresh dump every hour. The relay forwards the `MEM_ASK_TOKEN` CI/CD variable (a rig token limited to creating and prompting `memory-ask` sessions, with the model key in its bag) and its runtime URL to layer sessions; without the token, `ask` is not mounted.
+
+- Tiered memory sessions get mem's timeline: `mcp__memory__log` (one or two sentences when a piece of work is done) and `mcp__memory__timeline` (past entries). The tiered rule now keeps progress (a merge request's status, what a run did, a daily summary) out of notes, and a skill's `daily/<date>.md` page becomes a `log` entry instead of a note titled with that path. A change to the startup text's `Recent work` block alone no longer re-sends the memory message. `mem` is pinned to `mem-v0.5.0` (root flake, role flakes, `memory-flat-wiki` layer), which also makes tier 0 take only notes the evaluator confirmed.
 
 - `layers/slopkit-feedback`: agents tell SlopKit what got in their way, on Mob (community.slopkit.dev). Every Flue role composes it, but it is opt-in per project: only sessions of projects in `KIT_FEEDBACK_PROJECTS` get `MOB_API_KEY`, the `slopkit-feedback` skill and a line in their instructions asking for feedback. `slopkit/agency` opts in. The key is a Mob API key stored as the `MOB_API_KEY` CI/CD variable.
 
@@ -148,6 +191,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- A stored connection's issue events start no project pipeline (`RelayDeps.issuePipelines: false`): its projects do not include `agentic.yml`, so the `kit:sync-webhook` pipeline would run their own CI instead. Push sync already runs in the relay. The relay's own tenant keeps the pipeline.
+- Agent notes record which role wrote them: every note an agent or the relay posts carries a hidden `<!-- agency:role=<role> -->` marker, and in `single` identity mode a visible `**<role>** ·` header (`KIT_IDENTITY_MODE`, forwarded to sessions). Preflight's skip rule, its human-note and human-label tests and its peer-handoff test, and the relay's previous-agent routing read roles through the connection (`preflightIdentities`, `noteRoleOf`), trusting a marker only on a note one of the connection's accounts wrote. So these keep working when every role posts as one account. Wake reactions stay display only. `fetchPreviousNoteAuthor` returns `{ author, body }`.
+- The relay reads identities from its forge connection (`RelayDeps.connection`, by default the env tenant's GitLab connection). Which roles a note summons (`summonedRoles`), whether an author is a machine (`isMachineActor`), which role opened an MR or wrote the previous note (`roleOfAccount`) all come from the connection's configured accounts. A `bot-*` name the connection does not list is now a person, not an agent. Role tokens come from the connection's token provider (`relayRoleToken` and `failureMarkerPlan` are now async), so a role token can live in OpenBao (`bao://…`) instead of `KIT_TOKEN_<ROLE>`. `resolveDispatchRoles` takes `previousRole`.
+- The memory layer's search tool is now `grep` (`mcp__memory__grep`, argument `pattern`), and the built-in `memory_search` is `memory_grep`, so the name says what it does: a text match over the pages, not a semantic search.
+- The `memory-flat-wiki` layer moved to slopkit/rig as `layers/memory` (`kit.layers.memory`), and the role flakes no longer take a `mem` input: rig pins mem.
+
+- Agent tools reach the code host through a forge port (`src/forge/`) instead of `GitLabClient` directly: `ToolContext.forge` replaces `ToolContext.gitlab`, and `GitLabForge` is its only adapter, making the same GitLab requests as before. First step of the multi-forge spec (`docs/superpowers/specs/2026-12-19-multi-forge-github-design.md`). The operator kit mirrors `forge/gitlab.ts` and `forge/types.ts`. The relay's outbound GitLab calls (MR reads and label writes, notes, the session index, CI runs, the janitor lane read, the project path, the webhook ensure) go through it too, via `forgeForProject`; `readMr` now answers the forge's change state (`open`, not GitLab's `opened`). Push sync (`runPushSync`, `applyPushSync`: `ApplyPushForge`/`RunPushForge` replace the `*Gitlab` dep types, and their writes take `{ title, description }` only), the wake preflight (`gatherPreflight` with a forge replaces `gatherPreflightFromGitLab`; same reads, same patience) and the wake markers (`listReactions`/`addReaction`) go through it as well. So do the console's reads and its comment: the inbox, spec tree and task screens read changes (`listOpenChanges`, `listChanges`, `getChange`), notes (`listChangeNotes`), label events and the default branch through the forge, and their views report the forge state (`open`) where they said `opened`. The project list the console shows is still GitLab's own `/projects` read. The repo-scoped CLIs follow: `ensure-webhook`, `ensure-labels` (`upsertLabel`), `documenter-sweep` (merged changes, commits, changes for a commit) and `link-plan-mrs` (changes by source branch). Group and admin scripts (identities, members, cleanup, group hook reconcile, pipeline schedules, the reports) stay GitLab-specific. Inbound webhooks become forge events (`src/forge/events.ts`: `push`, `change`, `note`, `ci`, `issue`, `other`) once, at the relay's route, through `gitLabEvent` (`src/forge/gitlab-events.ts`); `handleAgentWebhook`, `subscriptionFacts` and `mapWebhookToTriggerVars` take a `ForgeEvent` instead of the raw GitLab payload, with the same fallbacks and the same decisions.
+
 - Every agent identity is now a `bot-<role>` user with a `bot-<role>@slopkit.dev`
   address, in place of `kit-<role>` and the forge's `users.noreply.<host>` email.
   Mentions follow (`@bot-developer`), and the next `kit:ensure-agent-identities`
@@ -235,10 +286,32 @@ All notable changes to this project are documented here. The format follows [Kee
   label; otherwise the issue stays open and names the unaccounted ones. A legacy
   `scanned:` description reconciles in one night against distinct event names,
   and a bounded or unreadable event read accounts for nothing.
+- A role's first memory call no longer fails for good when GitLab is slow. mem 0.4.2 sends
+  the token on the first git request instead of after a 401, clones without a separate
+  `ls-remote`, waits 60 s per git step instead of 30 s, and names the cause of a failed
+  memory call. A tester session on slopkit/agency lost every recall to
+  `cannot clone …: git fetch timed out after 30s`.
+- A webhook delivery the relay refused no longer leaves a label edge lost outside the
+  maintenance project. The nightly `webhook-deliveries` report now drives a refused
+  merge-request `kit::*` or `status::*` label update once through the relay's guarded
+  re-drive route, newest first and at most three a night. It leaves the maintenance
+  project to `stalled-merges`, and skips a person-held or roleless label set, a role
+  that already reported, and a merge request whose notes it cannot read. Each
+  candidate prints a `webhook-redrive:` line beside the unchanged counts and summary.
 - A mirror push leaves a merge request's draft state as it found it. Writing a
   mirror file over a draft merge request stripped GitLab's draft prefix and
   marked it ready while its status label still said `draft`; a push keeps the
   merge request draft, and only a status transition changes that.
+- A push no longer rewrites merge requests it did not change. The push sync
+  walked every mirror file at the pushed SHA on every branch push, so two mirror
+  files claiming one merge request (a retyped or split spec brief and its task
+  plan) overwrote each other on every pass, and an unrelated branch push reset
+  merged merge requests to that branch's old copy. A push now writes only the
+  merge requests whose owning mirror file it changed, never a merged or closed
+  one, and reports a merge request claimed by two mirror files instead of
+  writing it. Retyping a spec to a task moves the merge request link from the
+  brief to the plan, and the plan-link backfill refuses a second claim on a merge
+  request another file already owns.
 - The relay dashboard's live refresh escapes every value it renders. The poller
   built session and event rows by string concatenation into `innerHTML` and
   escaped only the log lines, so a session name, role, event detail or action
@@ -378,4 +451,5 @@ All notable changes to this project are documented here. The format follows [Kee
   and operator create steps, so the fallback built a steward session under the
   indexer's conversation name.
 
-[Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/commits/main
+[Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/compare/v0.2.0...main
+[0.2.0]: https://gitlab.techtailors.net/slopkit/agency/-/commits/v0.2.0

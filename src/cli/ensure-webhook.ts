@@ -11,6 +11,7 @@
  *     hook that does not carry it.
  */
 import { createGitLabClient } from "../gitlab/client.ts";
+import { gitLabForge } from "../forge/gitlab.ts";
 import { gitlabEnvConfig } from "../gitlab/env.ts";
 
 /** Shared webhook secret. `KIT_WEBHOOK_TOKEN` wins; child projects inherit
@@ -51,11 +52,8 @@ async function main() {
     process.exit(1);
   }
 
-  const gitlab = createGitLabClient({ apiUrl, projectId, token });
-  const result = await gitlab.ensureProjectWebhook({
-    url,
-    token: webhookToken,
-  });
+  const forge = gitLabForge(createGitLabClient({ apiUrl, projectId, token }));
+  const result = await forge.ensureWebhook({ url, secret: webhookToken });
   console.log(`ensure-webhook: ${result.action} id=${result.id} url=${url}`);
 }
 

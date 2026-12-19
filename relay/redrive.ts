@@ -175,7 +175,7 @@ export async function serveRedriveRequest(
   }
   // The job's read is minutes old by the time this arrives, so every guard is
   // re-checked against the state the wake would actually start from.
-  if (mr.state !== "opened") {
+  if (mr.state !== "open") {
     refuse(409, `merge request is ${mr.state}`);
     return;
   }

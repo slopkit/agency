@@ -52,6 +52,22 @@ describe("loadSlopkitConfig", () => {
     expect(cfg.previewEnvironments).toBe(true);
   });
 
+  it("reads a runtime by name and refuses a URL", async () => {
+    const root = await mkdtemp(join(tmpdir(), "slopkit-"));
+    await mkdir(join(root, ".slopkit"), { recursive: true });
+    const file = join(root, ".slopkit", "config.mjs");
+    await writeFile(file, 'export default { model: "m", runtime: "gpu" };\n', "utf8");
+    expect((await loadSlopkitConfig(root, {})).runtime).toBe("gpu");
+    const other = await mkdtemp(join(tmpdir(), "slopkit-"));
+    await mkdir(join(other, ".slopkit"), { recursive: true });
+    await writeFile(
+      join(other, ".slopkit", "config.mjs"),
+      'export default { model: "m", runtime: "https://rig.example" };\n',
+      "utf8",
+    );
+    await expect(loadSlopkitConfig(other, {})).rejects.toThrow(/registered name/);
+  });
+
   it("loads agentDevenv includeProject and per-role overrides", async () => {
     const root = await mkdtemp(join(tmpdir(), "slopkit-"));
     await mkdir(join(root, ".slopkit"), { recursive: true });

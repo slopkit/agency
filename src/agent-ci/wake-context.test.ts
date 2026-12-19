@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { gatherPreflightFromGitLab, WAKE_PATIENCE } from "./wake-context.ts";
+import { createGitLabClient } from "../gitlab/client.ts";
+import { gitLabForge } from "../forge/gitlab.ts";
+import { gatherPreflight, WAKE_PATIENCE } from "./wake-context.ts";
 
 const ENV = {
   apiUrl: "https://gitlab.example/api/v4",
@@ -7,6 +9,16 @@ const ENV = {
   projectId: "42",
   mrIid: 3,
 };
+
+/** The production path: the GitLab adapter over a client whose fetch is stubbed. */
+function forgeOf(fetchFn: typeof fetch) {
+  return gitLabForge(createGitLabClient({
+    apiUrl: ENV.apiUrl,
+    token: ENV.token,
+    projectId: ENV.projectId,
+    fetchFn,
+  }));
+}
 
 type Call = { url: string; headers: Record<string, string> };
 
@@ -57,7 +69,7 @@ function stub(answers: {
   return { fetchFn, calls };
 }
 
-describe("gatherPreflightFromGitLab", () => {
+describe("gatherPreflight", () => {
   it("reads one MR context in four bounded requests, then decides", async () => {
     const { fetchFn, calls } = stub({
       labelEvents: [
@@ -101,11 +113,11 @@ describe("gatherPreflightFromGitLab", () => {
       },
     });
 
-    const decision = await gatherPreflightFromGitLab({
-      env: ENV,
+    const decision = await gatherPreflight({
+      forge: forgeOf(fetchFn),
+      mrIid: ENV.mrIid,
       role: "developer",
       baseMessage: "Implement the plan.",
-      fetchFn,
     });
 
     expect(calls).toHaveLength(4);
@@ -158,23 +170,23 @@ describe("gatherPreflightFromGitLab", () => {
       },
     });
 
-    const plain = await gatherPreflightFromGitLab({
-      env: ENV,
+    const plain = await gatherPreflight({
+      forge: forgeOf(fetchFn),
+      mrIid: ENV.mrIid,
       role: "developer",
       baseMessage: "nightly",
-      fetchFn,
     });
     expect(plain.skip).toBe(true);
 
-    const decision = await gatherPreflightFromGitLab({
-      env: ENV,
+    const decision = await gatherPreflight({
+      forge: forgeOf(fetchFn),
+      mrIid: ENV.mrIid,
       role: "developer",
       baseMessage: "nightly",
       redrive: {
         statusLabel: "status::ready",
         clockAt: "2026-11-21T02:13:32.000Z",
       },
-      fetchFn,
     });
     expect(decision.skip).toBe(false);
     if (!decision.skip) {

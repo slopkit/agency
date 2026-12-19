@@ -128,6 +128,54 @@ describe("GitLabClient fetch injection", () => {
   });
 });
 
+describe("compareChanges", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reads both sides of every diff path", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      urls.push(String(url));
+      return Promise.resolve(new Response(JSON.stringify({
+        diffs: [
+          { old_path: "a.md", new_path: "a.md" },
+          { old_path: "old.md", new_path: "new.md", renamed_file: true },
+        ],
+      }), { status: 200 }));
+    });
+    const result = await createGitLabClient(CONFIG).compareChanges("aaa", "bbb");
+    expect(urls[0]).toContain("/repository/compare?from=aaa&to=bbb");
+    expect(result).toEqual({
+      paths: ["a.md", "old.md", "new.md"],
+      truncated: false,
+    });
+  });
+
+  it("reports a timed-out or capped comparison as truncated", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response(JSON.stringify({
+        compare_timeout: true,
+        diffs: [{ old_path: ".slopkit/specs/demo/SPEC.md", new_path: ".slopkit/specs/demo/SPEC.md" }],
+      }), { status: 200 })));
+    await expect(
+      createGitLabClient(CONFIG).compareChanges("aaa", "bbb"),
+    ).resolves.toEqual({
+      paths: [".slopkit/specs/demo/SPEC.md"],
+      truncated: true,
+      truncationReason: "compare_timeout",
+    });
+  });
+
+  it("surfaces a failed compare read", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("Forbidden", { status: 403 })));
+    await expect(
+      createGitLabClient(CONFIG).compareChanges("aaa", "bbb"),
+    ).rejects.toThrow(/compare aaa\.\.bbb: 403/);
+  });
+});
+
 describe("uploadFile", () => {
   it("posts the file as multipart and returns GitLab's markdown", async () => {
     const dir = await mkdtemp(join(tmpdir(), "gitlab-upload-"));

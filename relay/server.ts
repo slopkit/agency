@@ -1,31 +1,46 @@
 import { errorMessage } from "../src/errors.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import { Readable } from "node:stream";
+import { Pool } from "pg";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
-import { parseAgentMentions } from "../src/dispatch/mentions.ts";
-import { roleFromAgentUsername } from "../src/dispatch/previous-agent.ts";
 import {
   createOperatorIdentity,
   type OperatorActor,
 } from "../src/relay/operator-identity.ts";
 import {
-  isAgentUsername,
-  isMachineUsername,
   roleFromLabels,
 } from "../src/agents/identities.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { stateWakeMessage } from "../src/relay/docs-step-message.ts";
 import {
-  hasKitOrStatusLabelChange,
-  labelDelta,
-  labelTitles,
-  labelsFrom,
   mapWebhookToTriggerVars,
-  projectFromWebhook,
-  pushCheckoutSha,
+  touchesKitOrStatus,
   type TriggerVars,
 } from "../src/relay/gitlab-payload.ts";
+import type { ForgeEvent } from "../src/forge/events.ts";
+import { forgeKindFromEnv } from "../src/forge/from-env.ts";
+import { gitHubEvent, verifyGitHubSignature } from "../src/forge/github-events.ts";
+import { gitLabEvent } from "../src/forge/gitlab-events.ts";
+import { envForgeConnection } from "../src/tenants/env-tenant.ts";
+import {
+  isMachineActor,
+  noteRoleOf,
+  roleOfAccount,
+  serviceIdentity,
+  summonedRoles,
+} from "../src/tenants/identities.ts";
+import { tokenProvider, type TokenProvider } from "../src/tenants/tokens.ts";
+import type { ForgeConnection } from "../src/tenants/types.ts";
+import { connectionEnv } from "../src/tenants/connection-env.ts";
+import { createDailyRunClaims } from "../src/scheduler/claims.ts";
+import { createRelayScheduler } from "../src/scheduler/scheduler.ts";
+import {
+  tenantRegistryFromEnv,
+  type TenantRegistry,
+} from "../src/tenants/registry.ts";
+import { secretStoreFromEnv, type SecretStore } from "../src/tenants/secrets.ts";
 import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
 import { REDRIVE_PATH } from "../src/integration/stall-redrive.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
@@ -50,8 +65,6 @@ import {
   ciWakeMessage,
   decidePipelineWake,
   leadingFailures,
-  pipelineMrIid,
-  pipelineStatus,
 } from "../src/relay/pipeline-wake.ts";
 import {
   dispatchAgentWork,
@@ -86,7 +99,7 @@ import {
   defaultRecordSession,
   defaultSyncPushFromRef,
   defaultWriteMrLabels,
-  gitlabForProject,
+  forgeForProject,
   resolveClient,
 } from "./env-deps.ts";
 import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
@@ -118,13 +131,20 @@ import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
 /** Shape the dashboard needs from the project list. */
 type DashboardProjects = Array<{ id: string; path: string; name: string }>;
 
+/**
+ * The previous non-system note: its author, and its body when the reader has
+ * it, so a role marker can say which role wrote it. A bare string is an author
+ * alone.
+ */
+export type PreviousNote = { author: string; body?: string };
+
 export type FetchPreviousNoteAuthorFn = (opts: {
   gitlabUrl: string;
   projectId: string;
   token: string;
   mrIid: number;
   currentNoteId?: number;
-}) => Promise<string | null>;
+}) => Promise<string | PreviousNote | null>;
 
 export type MarkColdStartHintFn = (
   projectId: string,
@@ -132,6 +152,18 @@ export type MarkColdStartHintFn = (
 ) => void | Promise<void>;
 
 export type RelayDeps = {
+  /**
+   * Start a project pipeline for issue events (the `kit:sync-webhook` job).
+   * On by default for the relay's own tenant, whose projects include
+   * `agentic.yml`; a stored connection's handler turns it off, because its
+   * projects do not, and a pipeline there would run their own CI instead.
+   */
+  issuePipelines?: boolean;
+  /**
+   * The forge connection webhooks arrive on: whose accounts are ours, and how
+   * a note summons a role. Defaults to the env tenant's GitLab connection.
+   */
+  connection?: ForgeConnection;
   client?: RuntimeApi;
   preflight?: DispatchDeps["preflight"];
   resolveClone?: DispatchDeps["resolveClone"];
@@ -150,7 +182,8 @@ export type RelayDeps = {
   }) => Promise<void>;
   syncPushFromRef?: (opts: {
     projectId: string;
-    sha: string;
+    sha: string | null;
+    previousSha: string | null;
     recordEvent?: RelayObservability["recordEvent"];
   }) => Promise<void>;
   /** The durable event log; `null` runs the relay on its in-memory ring. */
@@ -170,7 +203,8 @@ export type RelayDeps = {
   }) => Promise<void>;
   notifyFailure?: DispatchDeps["notifyFailure"];
   /** Durable stream read for the silent-wake detector (SPEC Item 1, option a). */
-  transcripts?: TranscriptReader;
+  /** `null` turns the silent-wake detector off (a runtime whose streams this relay cannot read). */
+  transcripts?: TranscriptReader | null;
   /** Silence window override for the detector (tests). */
   silentWakeWindowMs?: number;
   /** Sleep override for the detector's poll loop (tests). */
@@ -386,7 +420,7 @@ export async function fetchPreviousNoteAuthor(
     mrIid: number;
     currentNoteId?: number;
   },
-): Promise<string | null> {
+): Promise<PreviousNote | null> {
   if (!opts.token) return null;
   const res = await gitlabFetch({
     apiUrl: gitlabApiUrlForBase(opts.gitlabUrl),
@@ -404,15 +438,37 @@ export async function fetchPreviousNoteAuthor(
   const notes = await res.json() as Array<{
     id?: number;
     system?: boolean;
+    body?: string;
     author?: { username?: string };
   }>;
   for (const note of notes) {
     if (opts.currentNoteId != null && note.id === opts.currentNoteId) continue;
     if (note.system === true) continue;
     const username = note.author?.username;
-    if (username) return username;
+    if (username) {
+      return { author: username, ...(note.body ? { body: note.body } : {}) };
+    }
   }
   return null;
+}
+
+/**
+ * `fetchPreviousNoteAuthor` through the forge port, for forges other than
+ * GitLab: the newest person-written note before the current one.
+ */
+export function forgePreviousNote(env: NodeJS.ProcessEnv): FetchPreviousNoteAuthorFn {
+  return async (opts) => {
+    if (!opts.token) return null;
+    const notes = await forgeForProject(opts.projectId, opts.token, env)
+      .listChangeNotes(opts.mrIid);
+    for (const note of [...notes].reverse()) {
+      if (opts.currentNoteId != null && note.id === opts.currentNoteId) continue;
+      if (note.system) continue;
+      const author = note.author?.username;
+      if (author) return { author, ...(note.body ? { body: note.body } : {}) };
+    }
+    return null;
+  };
 }
 
 /**
@@ -559,13 +615,33 @@ function wipeWork(
   };
 }
 
+/**
+ * A stored connection's handler reads and writes through its own env (its
+ * forge, its host), not the process env the default readers fall back to.
+ */
+function withConnectionReaders(deps: RelayDeps, env: NodeJS.ProcessEnv): RelayDeps {
+  return {
+    readMr: (opts) => defaultReadMr({ ...opts, env }),
+    readProjectPath: (opts) => defaultReadProjectPath({ ...opts, env }),
+    writeMrLabels: (opts) => defaultWriteMrLabels({ ...opts, env }),
+    readMrLabelEvents: (opts) => defaultReadMrLabelEvents({ ...opts, env }),
+    readMrPipelines: (opts) => defaultReadMrPipelines({ ...opts, env }),
+    readOpenJanitorMrs: (opts) => defaultReadOpenJanitorMrs({ ...opts, env }),
+    ...deps,
+  };
+}
+
 export function createRelayHandler(
   env: NodeJS.ProcessEnv = process.env,
-  deps: RelayDeps = {},
+  given: RelayDeps = {},
 ) {
+  const deps = given.connection ? withConnectionReaders(given, env) : given;
+  const connection = deps.connection ?? envForgeConnection(env);
   const markColdStart = deps.markColdStartHint ?? defaultMarkColdStartHint;
   const fetchPrevNote = deps.fetchPreviousNoteAuthor ??
-    fetchPreviousNoteAuthor;
+    (forgeKindFromEnv(env) === "github"
+      ? forgePreviousNote(env)
+      : fetchPreviousNoteAuthor);
   // One resolver per handler, so its `/user` read is cached for the process
   // like the other singletons here rather than per webhook.
   const isOperatorActor = deps.isOperatorActor ??
@@ -688,6 +764,8 @@ export function createRelayHandler(
     },
     postComment: async ({ projectId, iid, token, body }) =>
       await consoleTaskDeps.comment({ projectId, iid, token, body }),
+    actOnTask: (options) => consoleTaskDeps.act(options),
+    taskDiff: (options) => consoleTaskDeps.diff(options),
     collectSpecs: async ({ projectId, token, sessionId, slug }) => {
       const key = `${sessionId}:${projectId}:${slug ?? "*"}`;
       const cached = specCache.get(key);
@@ -713,10 +791,14 @@ export function createRelayHandler(
       defaultPostRelayNote(opts, env));
   // Built once per handler: the reader holds a Postgres pool, and a per-request
   // build would leak one per wake.
-  const transcripts = deps.transcripts ?? transcriptReaderFromEnv(env);
+  const transcripts = deps.transcripts === null
+    ? undefined
+    : deps.transcripts ?? transcriptReaderFromEnv(env);
   const buildDispatchDeps = (client: RuntimeApi): DispatchDeps => ({
     client,
-    preflight: deps.preflight ?? ((work) => defaultPreflight(work, env)),
+    env,
+    preflight: deps.preflight ??
+      ((work) => defaultPreflight(work, env, connection)),
     resolveClone: deps.resolveClone ??
       ((work) => resolveCloneFromEnv(work, env)),
     consumeColdStart: deps.consumeColdStart,
@@ -909,11 +991,14 @@ export function createRelayHandler(
       return;
     }
 
-    if (req.method !== "POST" || path !== "/hooks/gitlab") {
+    const onGitHub = forgeKindFromEnv(env) === "github";
+    if (req.method !== "POST" || path !== (onGitHub ? "/hooks/github" : "/hooks/gitlab")) {
       res.writeHead(404).end("not found");
       return;
     }
-    const gitlabEvent = String(req.headers["x-gitlab-event"] ?? "");
+    const gitlabEvent = String(
+      req.headers[onGitHub ? "x-github-event" : "x-gitlab-event"] ?? "",
+    );
     const declaredBytes = Number(req.headers["content-length"] ?? "");
     let bodyBytes: number | null = Number.isFinite(declaredBytes) && declaredBytes > 0
       ? declaredBytes
@@ -927,7 +1012,8 @@ export function createRelayHandler(
         bytes: bodyBytes,
         ...webhookTarget(parsed),
       });
-    const refusal = webhookTokenRefusal(req, env);
+    // GitHub signs the body, so its check waits for the body below.
+    const refusal = onGitHub ? null : webhookTokenRefusal(req, env);
     // Fail closed: no token configured means no anonymous webhook is accepted.
     if (refusal) {
       refuse(401, refusal);
@@ -937,13 +1023,29 @@ export function createRelayHandler(
     try {
       const raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
       bodyBytes = Buffer.byteLength(raw);
-      const event = JSON.parse(raw) as Record<string, unknown>;
-      parsed = event;
-      const kind = String(event.object_kind ?? "?");
-      const gitlabUrl = gitlabBaseUrl(env);
-      const fromHook = projectFromWebhook(event);
+      if (onGitHub) {
+        const secret = (env.KIT_WEBHOOK_TOKEN || "").trim();
+        const signature = String(req.headers["x-hub-signature-256"] ?? "");
+        if (!verifyGitHubSignature(secret, raw, signature)) {
+          refuse(401, secret ? "bad or missing x-hub-signature-256" : "KIT_WEBHOOK_TOKEN unset");
+          res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
+          return;
+        }
+      }
+      const payload = JSON.parse(raw) as Record<string, unknown>;
+      parsed = payload;
+      const event = onGitHub ? gitHubEvent(gitlabEvent, payload) : gitLabEvent(payload);
+      const kind = event.hostKind;
+      const gitlabUrl = onGitHub
+        ? (env.KIT_FORGE_WEB_URL || "https://github.com").replace(/\/+$/, "")
+        : gitlabBaseUrl(env);
+      const fromHook = event.repo;
       const projectId = fromHook?.id || env.GITLAB_PROJECT_ID || "";
-      const ref = fromHook?.defaultBranch || env.KIT_TRIGGER_REF || "main";
+      // A payload with a project block defaults its branch to main; only one
+      // with none falls back to the configured trigger ref.
+      const ref = fromHook
+        ? fromHook.defaultBranch || "main"
+        : env.KIT_TRIGGER_REF || "main";
       const apiToken = gitlabToken(env);
 
       if (!projectId) {
@@ -957,15 +1059,17 @@ export function createRelayHandler(
       // call (~0.5-1s) that used to run before every ack and every dispatch;
       // it now runs in the background, at most once per project and URL per
       // `WEBHOOK_ENSURE_TTL_MS`, and a failure clears the slot for a retry.
-      ensureWebhookOnce({ projectId, hookUrl: webhookHookUrl(env, req.headers) });
+      // A GitHub App delivers through the App's own webhook; a repository
+      // hook as well would deliver every event twice.
+      if (!(onGitHub && serviceIdentity(connection)?.appId)) {
+        ensureWebhookOnce({ projectId, hookUrl: webhookHookUrl(env, req.headers) });
+      }
 
-      const pushSha = pushCheckoutSha(event);
-      if (kind === "push") {
-        if (!pushSha) {
+      if (event.kind === "push") {
+        const pushSha = event.sha;
+        if (!pushSha && !event.deleted) {
           console.log(
-            `relay: ignore push project=${projectId} ref=${
-              String(event.ref ?? "")
-            }`,
+            `relay: ignore push project=${projectId} ref=${event.ref}`,
           );
           res.writeHead(204).end();
           return;
@@ -981,6 +1085,7 @@ export function createRelayHandler(
           await syncPushFromRef({
             projectId,
             sha: pushSha,
+            previousSha: event.previousSha,
             recordEvent: (event) => getRelayObservability().recordEvent(event),
           });
         } catch (error) {
@@ -990,10 +1095,8 @@ export function createRelayHandler(
           );
           return;
         }
-        const defaultBranch = fromHook?.defaultBranch ||
-          env.KIT_TRIGGER_REF ||
-          "main";
-        const pushedBranch = String(event.ref ?? "").replace(
+        const defaultBranch = ref;
+        const pushedBranch = event.ref.replace(
           /^refs\/heads\//,
           "",
         );
@@ -1003,7 +1106,9 @@ export function createRelayHandler(
         // evidence in front of a reviewer.
         if (pushedBranch === defaultBranch) {
           console.log(
-            `relay: push to ${defaultBranch} project=${projectId} sha=${pushSha.slice(0, 8)} (no dispatch)`,
+            `relay: push to ${defaultBranch} project=${projectId} sha=${
+              pushSha?.slice(0, 8) ?? "deleted"
+            } (no dispatch)`,
           );
         }
         return;
@@ -1024,7 +1129,7 @@ export function createRelayHandler(
           // Not redundant with the note path: a pipeline the operator pushed
           // re-delivers with the operator as actor; prompting would loop it on
           // its own work.
-          if (isMachineUsername(facts.actor)) {
+          if (isMachineActor(connection, { username: facts.actor })) {
             console.log(
               `relay: subscription ignored (bot actor ${facts.actor}) project=${projectId}`,
             );
@@ -1045,7 +1150,7 @@ export function createRelayHandler(
               );
             } else {
               const prompt = buildSubscriptionPrompt({
-                projectPath: fromHook?.pathWithNamespace,
+                projectPath: fromHook?.path,
                 projectId,
                 object: facts.object,
                 status: facts.status,
@@ -1082,7 +1187,16 @@ export function createRelayHandler(
       }
 
       // --- Issue sync: still create a project pipeline ---
-      const syncVars = mapWebhookToTriggerVars(event);
+      const syncVars = deps.issuePipelines === false
+        ? null
+        : mapWebhookToTriggerVars(event);
+      if (deps.issuePipelines === false && event.kind === "issue") {
+        console.log(
+          `relay: issue event project=${projectId} (no sync pipeline on this connection)`,
+        );
+        res.writeHead(204).end();
+        return;
+      }
       if (syncVars) {
         console.log(
           `relay: create sync pipeline project=${projectId} event=${syncVars.KIT_EVENT} action=${syncVars.KIT_ACTION || ""}`,
@@ -1125,8 +1239,9 @@ export function createRelayHandler(
       if (!res.headersSent) res.writeHead(204).end();
       try {
         const handled = await handleAgentWebhook(event, {
+          connection,
           projectId,
-          projectPath: fromHook?.pathWithNamespace,
+          projectPath: fromHook?.path,
           gitlabUrl,
           apiToken,
           dispatchDeps,
@@ -1195,7 +1310,7 @@ function missingRuntime(): AgentHandleResult {
  * Dispatching here as well would prompt the same session twice.
  */
 async function dispatchHumanOpenedMr(
-  ctx: { apiToken: string; dispatchDeps: DispatchDeps | null },
+  ctx: { apiToken: string; dispatchDeps: DispatchDeps | null; env?: NodeJS.ProcessEnv },
   args: {
     projectId: string;
     mrIid: number;
@@ -1218,9 +1333,9 @@ async function dispatchHumanOpenedMr(
   if (!status) {
     if (!ctx.apiToken) return null;
     const next = [...args.labels, STATUS.draft];
-    await gitlabForProject(args.projectId, ctx.apiToken).updateMergeRequest(
+    await forgeForProject(args.projectId, ctx.apiToken, ctx.env).updateChange(
       args.mrIid,
-      { labels: next.join(",") },
+      { labels: next },
     );
     console.log(
       `relay: mr open by ${args.actor ?? "?"} added ${STATUS.draft} ` +
@@ -1350,8 +1465,9 @@ async function clearQuestionOnReply(
 }
 
 async function handleAgentWebhook(
-  event: Record<string, unknown>,
+  event: ForgeEvent,
   ctx: {
+    connection: ForgeConnection;
     projectId: string;
     projectPath?: string;
     gitlabUrl: string;
@@ -1374,7 +1490,6 @@ async function handleAgentWebhook(
     subscriptionLine?: string;
   },
 ): Promise<AgentHandleResult> {
-  const kind = event.object_kind;
   const run = (work: AgentWork) => {
     if (!ctx.dispatchDeps) return Promise.reject(new Error(MISSING_RUNTIME));
     // Enrich, do not re-dispatch: a subscribed MR that has an agent-facing
@@ -1397,22 +1512,16 @@ async function handleAgentWebhook(
     );
   };
 
-  if (kind === "note") {
-    const user = event.user as
-      | { id?: number | string; username?: string }
-      | undefined;
-    const attrs = event.object_attributes as Record<string, unknown> | undefined;
-    const mr = event.merge_request as Record<string, unknown> | undefined;
-    if (!attrs || !mr) return null;
-    if (attrs.system === true) return null;
+  if (event.kind === "note") {
+    const user = event.actor;
+    const mr = event.change;
+    if (!mr) return null;
+    if (event.note.system) return null;
 
-    const noteBody = String(attrs.note ?? attrs.description ?? "").slice(
-      0,
-      4000,
-    );
+    const noteBody = event.note.body.slice(0, 4000);
     // Parsed once: the bot-drop guard and the operator note's role list are the
     // same answer to "which roles does this note name".
-    const mentions = parseAgentMentions(noteBody);
+    const mentions = summonedRoles(ctx.connection, noteBody);
 
     // The bot drop stays the default: a machine write never asks for an agent
     // run. One exception — the operator naming a role in a comment is how a
@@ -1426,7 +1535,7 @@ async function handleAgentWebhook(
     // A bot note that *does* name a role is a possible operator request, so it
     // reaches the runtime check first — on a relay with no Rig that costs one
     // logged error instead of one `/user` read, which is the cheaper failure.
-    const botActor = isMachineUsername(user?.username);
+    const botActor = isMachineActor(ctx.connection, user);
     const operatorRequest = botActor &&
       mentions.some((role) => role !== "operator");
     if (botActor && !operatorRequest) return null;
@@ -1441,15 +1550,15 @@ async function handleAgentWebhook(
     if (operatorRequest) {
       console.log(
         `relay: note actor verdict project=${ctx.projectId} ` +
-          `mr=!${Number(mr.iid)} user=${user?.username ?? "?"} ` +
+          `mr=!${mr.number} user=${user?.username ?? "?"} ` +
           `operator=${operator}`,
       );
     }
     if (botActor && !operator) return null;
 
-    const mrIid = Number(mr.iid);
-    const mrId = Number(mr.id ?? 0);
-    const labels = labelsFrom(mr);
+    const mrIid = mr.number;
+    const mrId = mr.id;
+    const labels = mr.labels;
     // A human replying is the answer to an agent's question. Clear the marker
     // before dispatch so the reply that unblocks the agent also unblocks the
     // merge it was refusing; a failed write leaves the note wake intact. An
@@ -1458,20 +1567,23 @@ async function handleAgentWebhook(
     if (!operator && ctx.apiToken && labels.includes(HUMAN.question)) {
       await clearQuestionOnReply(ctx, mrIid);
     }
-    const currentNoteId = typeof attrs.id === "number"
-      ? attrs.id
-      : Number(attrs.id) || undefined;
+    const currentNoteId = event.note.id;
     let previousNoteAuthor: string | null = null;
+    let previousNoteBody: string | undefined;
     // An operator request dispatches the roles it names and nothing else, so
     // the previous author is not read for it (it would add a role).
     if (!operator && ctx.apiToken) {
-      previousNoteAuthor = await ctx.fetchPrevNote({
+      const previous = await ctx.fetchPrevNote({
         gitlabUrl: ctx.gitlabUrl,
         projectId: ctx.projectId,
         token: ctx.apiToken,
         mrIid,
         currentNoteId,
       });
+      previousNoteAuthor = typeof previous === "string"
+        ? previous
+        : previous?.author ?? null;
+      previousNoteBody = typeof previous === "string" ? undefined : previous?.body;
     }
     const roles = operator
       ? resolveDispatchRoles({ labels, mentions, mentionsOnly: true }).filter(
@@ -1479,10 +1591,12 @@ async function handleAgentWebhook(
       )
       : resolveDispatchRoles({
         labels,
-        noteBody,
-        previousNoteAuthor,
-        ignoreStateRole: String(mr.state ?? "") === "merged" ||
-          String(mr.state ?? "") === "closed",
+        mentions,
+        previousRole: noteRoleOf(ctx.connection, {
+          author: previousNoteAuthor,
+          body: previousNoteBody ?? null,
+        }),
+        ignoreStateRole: mr.state === "merged" || mr.state === "closed",
       });
     console.log(
       `relay: note project=${ctx.projectId} mr=!${mrIid} ` +
@@ -1496,10 +1610,8 @@ async function handleAgentWebhook(
       );
       return { dispatched: 0 };
     }
-    const mrTitle = String(
-      mr.title ?? attrs.title ?? "",
-    ).trim() || undefined;
-    const mrUrl = String(mr.web_url ?? mr.url ?? "").trim() || undefined;
+    const mrTitle = mr.title.trim() || undefined;
+    const mrUrl = mr.url;
     const author = user?.username || undefined;
     let n = 0;
     for (const role of roles) {
@@ -1523,9 +1635,9 @@ async function handleAgentWebhook(
     return { dispatched: n };
   }
 
-  if (kind === "pipeline") {
-    const mrIid = pipelineMrIid(event);
-    const status = pipelineStatus(event);
+  if (event.kind === "ci") {
+    const mrIid = event.changeNumber;
+    const status = event.status;
     if (!mrIid || !status) return null;
     if (!ctx.apiToken) return null;
     if (!ctx.dispatchDeps) return missingRuntime();
@@ -1573,14 +1685,11 @@ async function handleAgentWebhook(
     return { dispatched: 1 };
   }
 
-  if (kind === "merge_request") {
-    const attrs = event.object_attributes as Record<string, unknown> | undefined;
-    if (!attrs) return null;
-    const action = String(attrs.action ?? "");
-    const mrIid = Number(attrs.iid);
-    const mrId = Number(attrs.id ?? 0);
-    const attrLabels = labelsFrom(attrs);
-    const labels = attrLabels.length > 0 ? attrLabels : labelTitles(event.labels);
+  if (event.kind === "change") {
+    const { action, change } = event;
+    const mrIid = change.number;
+    const mrId = change.id;
+    const labels = change.labels;
 
     console.log(
       `relay: mr project=${ctx.projectId} mr=!${mrIid} action=${action} ` +
@@ -1618,21 +1727,18 @@ async function handleAgentWebhook(
       // ever consults `hasKitOrStatusLabelChange`, this becomes a loop.
       if (ctx.apiToken) {
         // A close is not a merge, so it keeps its status label.
-        const terminalMerge = attrs.state === "merged" ||
-          attrs.merged_at != null;
+        const terminalMerge = change.state === "merged" ||
+          change.mergedAt != null;
         if (terminalMerge) {
           await clearMergedMrLabels(ctx, mrIid);
         }
       }
       if (!ctx.dispatchDeps) return missingRuntime();
       let n = 0;
-      const title = String(attrs.title ?? "");
-      const defaultBranch = String(
-        (event.project as { default_branch?: string } | undefined)
-          ?.default_branch ||
-          process.env.KIT_TRIGGER_REF ||
-          "main",
-      );
+      const title = change.title;
+      const defaultBranch = event.repo?.defaultBranch ||
+        process.env.KIT_TRIGGER_REF ||
+        "main";
       if (labels.includes(KIT.spec)) {
         console.log(
           `relay: mr merge → scaffolder split project=${ctx.projectId} mr=!${mrIid}`,
@@ -1718,8 +1824,10 @@ async function handleAgentWebhook(
       // follows and the lane role would never wake. Dispatch those.
       // The guardian is `bot-guardian`, so kit::protector self-advance flows
       // through this same path — no separate branch.
-      const actor = (event.user as { username?: string } | undefined)?.username;
-      if (!isAgentUsername(actor)) {
+      const actor = event.actor?.username;
+      // The role the opener acts for, if it is one of ours.
+      const actingRole = roleOfAccount(ctx.connection, actor);
+      if (!actingRole) {
         return await dispatchHumanOpenedMr(ctx, {
           projectId: ctx.projectId,
           mrIid,
@@ -1732,7 +1840,6 @@ async function handleAgentWebhook(
       if (!ctx.dispatchDeps) return missingRuntime();
       // The opener already acted; without this a scaffolder-opened draft spec
       // would dispatch the scaffolder onto its own new MR.
-      const actingRole = roleFromAgentUsername(actor);
       const roles = resolveDispatchRoles({ labels })
         .filter((role) => role !== actingRole);
       console.log(
@@ -1757,18 +1864,19 @@ async function handleAgentWebhook(
     }
 
     if (action === "update") {
-      const delta = labelDelta(event);
-      const mrState = String(attrs.state ?? "");
+      const delta = event.labelDelta;
+      const mrState = change.state;
       const answered = delta.removed.includes(HUMAN.question) &&
         mrState !== "merged" && mrState !== "closed";
-      const actor = (event.user as { username?: string } | undefined)?.username;
+      const actor = event.actor?.username;
       // The relay clears `human::question` itself when a person replies, so the
       // label-update event it causes must not wake the role a second time: the
       // note path already dispatched it. A person removing the label by hand is
       // a wake of its own — that is how "go ahead" is said without a note.
-      const selfCleared = answered && isMachineUsername(actor);
+      const selfCleared = answered &&
+        isMachineActor(ctx.connection, { username: actor });
       if (
-        !hasKitOrStatusLabelChange(event) && (!answered || selfCleared)
+        !touchesKitOrStatus(delta) && (!answered || selfCleared)
       ) {
         console.log(
           `relay: mr update ignored (no kit/status/human question change) ` +
@@ -1812,10 +1920,247 @@ async function handleAgentWebhook(
   return null;
 }
 
+/** How long a connection's handler, and the secrets in its env, are reused. */
+const CONNECTION_HANDLER_TTL_MS = 5 * 60 * 1000;
+
+type RelayHandler = ReturnType<typeof createRelayHandler>;
+
+/**
+ * The relay with its stored connections.
+ *
+ * `/hooks/gitlab/<connection>` goes to a handler built for that connection:
+ * its env comes from `connectionEnv` (its host, its tokens from the secret
+ * store, its tenant's default runtime), and its webhook token is the
+ * connection's. Every other route, `/hooks/gitlab` included, is the env
+ * tenant's handler, exactly as before.
+ *
+ * `/hooks/github/<connection>` is the same for a GitHub connection, with one
+ * handler per repository: a GitHub App's tokens are minted per repository, so
+ * the router reads the delivery's repository first. It checks the signature
+ * before it mints anything, and hands the body on unchanged.
+ *
+ * A connection's handler does not read Rig transcripts: the relay's database
+ * holds the streams of its own runtime only, so the silent-wake detector
+ * would see every tenant wake as silent.
+ */
+export function createRelayRouter(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: RelayDeps = {},
+  opts: {
+    registry?: TenantRegistry;
+    secrets?: SecretStore;
+    /** Builds a connection's handler; tests inject a recorder. */
+    handlerFor?: (env: NodeJS.ProcessEnv, deps: RelayDeps) => RelayHandler;
+    now?: () => number;
+    /** Token providers per connection; tests inject fakes. */
+    tokensFor?: (connection: ForgeConnection) => TokenProvider;
+  } = {},
+): RelayHandler {
+  const main = createRelayHandler(env, deps);
+  const registry = opts.registry ?? tenantRegistryFromEnv(env);
+  const secrets = opts.secrets ?? secretStoreFromEnv(env);
+  const build = opts.handlerFor ?? createRelayHandler;
+  const now = opts.now ?? Date.now;
+  const handlers = new Map<string, { at: number; handler: Promise<RelayHandler> }>();
+  // One provider per connection, so a GitHub App's minted tokens are reused
+  // across the handlers of its repositories.
+  const providers = new Map<string, TokenProvider>();
+  const tokensFor = (connection: ForgeConnection): TokenProvider => {
+    if (opts.tokensFor) return opts.tokensFor(connection);
+    const key = JSON.stringify(connection);
+    let provider = providers.get(key);
+    if (!provider) {
+      provider = tokenProvider(connection, secrets);
+      providers.set(key, provider);
+    }
+    return provider;
+  };
+
+  const storedConnection = async (
+    forge: "gitlab" | "github",
+    id: string,
+  ): Promise<ForgeConnection | null> => {
+    const connection = await registry.connection(id);
+    if (!connection || connection.forge !== forge) return null;
+    // The default connection is served at `/hooks/gitlab` by the main
+    // handler, with the process env; it has no second address.
+    if (connection.id === (await registry.connection())?.id) return null;
+    return connection;
+  };
+
+  const handlerFor = (
+    connection: ForgeConnection,
+    repo?: string,
+  ): Promise<RelayHandler> => {
+    const key = repo ? `${connection.id}\n${repo}` : connection.id;
+    const cached = handlers.get(key);
+    if (cached && now() - cached.at < CONNECTION_HANDLER_TTL_MS) {
+      return cached.handler;
+    }
+    const pending = (async () => {
+      const tenant = await registry.tenantOf(connection);
+      const runtime = tenant
+        ? await registry.runtime(tenant.id).catch(() => null)
+        : null;
+      const connectionHandlerEnv = await connectionEnv({
+        base: env,
+        connection,
+        runtime,
+        secrets,
+        tokens: tokensFor(connection),
+        ...(repo ? { repo } : {}),
+      });
+      return build(connectionHandlerEnv, {
+        connection,
+        transcripts: null,
+        issuePipelines: false,
+      });
+    })();
+    handlers.set(key, { at: now(), handler: pending });
+    pending.catch(() => handlers.delete(key));
+    return pending;
+  };
+
+  const unavailable = (res: ServerResponse, id: string, error: unknown) => {
+    console.error(`relay: connection ${id} unavailable: ${errorMessage(error)}`);
+    res.writeHead(503, { "Content-Type": "text/plain" }).end("connection unavailable");
+  };
+
+  const serveGitHub = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    id: string,
+    search: string,
+  ) => {
+    let connection: ForgeConnection | null;
+    try {
+      connection = await storedConnection("github", id);
+    } catch (error) {
+      unavailable(res, id, error);
+      return;
+    }
+    if (!connection || req.method !== "POST") {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
+    } catch (error) {
+      res.writeHead(413).end(errorMessage(error));
+      return;
+    }
+    let secret: string | null;
+    try {
+      secret = await tokensFor(connection).webhookSecret();
+    } catch (error) {
+      unavailable(res, id, error);
+      return;
+    }
+    if (
+      !verifyGitHubSignature(
+        secret ?? "",
+        raw,
+        String(req.headers["x-hub-signature-256"] ?? ""),
+      )
+    ) {
+      res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
+      return;
+    }
+    let repo: string | undefined;
+    try {
+      const payload = JSON.parse(raw) as { repository?: { full_name?: unknown } };
+      const name = payload.repository?.full_name;
+      repo = typeof name === "string" && /^[^/\s]+\/[^/\s]+$/.test(name)
+        ? name
+        : undefined;
+    } catch {
+      res.writeHead(400).end("body is not JSON");
+      return;
+    }
+    if (!repo) {
+      // Installation and App events name no repository; nothing to wake.
+      res.writeHead(204).end();
+      return;
+    }
+    let handler: RelayHandler;
+    try {
+      handler = await handlerFor(connection, repo);
+    } catch (error) {
+      unavailable(res, id, error);
+      return;
+    }
+    return handler(replayedRequest(req, raw, `/hooks/github${search}`), res);
+  };
+
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url || "/", "http://relay.local");
+    const match = /^\/hooks\/(gitlab|github)\/([a-z0-9][a-z0-9-]{0,62})\/?$/.exec(url.pathname);
+    if (!match) return main(req, res);
+    const forge = match[1] as "gitlab" | "github";
+    const id = match[2] as string;
+    if (forge === "github") return serveGitHub(req, res, id, url.search);
+    let handler: RelayHandler | null;
+    try {
+      const connection = await storedConnection("gitlab", id);
+      handler = connection ? await handlerFor(connection) : null;
+    } catch (error) {
+      unavailable(res, id, error);
+      return;
+    }
+    if (!handler) {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    req.url = `/hooks/gitlab${url.search}`;
+    return handler(req, res);
+  };
+}
+
+/**
+ * A request whose body was already read, readable again: the same method and
+ * headers, `url`, and `raw` as its body.
+ */
+function replayedRequest(
+  req: IncomingMessage,
+  raw: string,
+  url: string,
+): IncomingMessage {
+  const body = Readable.from([Buffer.from(raw)]) as Readable & Partial<IncomingMessage>;
+  return Object.assign(body, {
+    method: req.method,
+    headers: req.headers,
+    url,
+    socket: req.socket,
+  }) as unknown as IncomingMessage;
+}
+
+/**
+ * The daily roles' scheduler (`src/scheduler/`), when the relay has a
+ * database to claim runs in. Stored connections are scheduled from the first
+ * tick; the relay's own tenant only with `KIT_RELAY_SCHEDULER=on`.
+ */
+function startRelayScheduler(env: NodeJS.ProcessEnv): void {
+  const dsn = (env.FLUE_DATABASE_URL || env.DATABASE_URL || "").trim();
+  if (!dsn) {
+    console.log("relay: scheduler off (no database)");
+    return;
+  }
+  createRelayScheduler({
+    env,
+    registry: tenantRegistryFromEnv(env),
+    secrets: secretStoreFromEnv(env),
+    claims: createDailyRunClaims(
+      new Pool({ connectionString: dsn, max: 1, connectionTimeoutMillis: 5_000 }),
+    ),
+  }).start();
+}
+
 if (import.meta.main) {
   installRelayConsoleTee();
   const port = Number(process.env.PORT || 8787);
-  const handler = createRelayHandler();
+  const handler = createRelayRouter();
+  startRelayScheduler(process.env);
   createServer((req, res) => {
     handler(req, res).catch((error) => {
       console.error("relay handler failed", error);

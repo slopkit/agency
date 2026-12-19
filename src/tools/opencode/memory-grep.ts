@@ -1,16 +1,16 @@
 import { tool } from "@opencode-ai/plugin";
-import { memorySearchTool } from "@slopkit/agency/memory/core.ts";
+import { memoryGrepTool } from "@slopkit/agency/memory/core.ts";
 import { jsonResult, operatorContext } from "@slopkit/agency/tools/opencode/shared.ts";
-import { MEMORY_SEARCH_DESCRIPTION } from "@slopkit/agency/tools/metadata.ts";
+import { MEMORY_GREP_DESCRIPTION } from "@slopkit/agency/tools/metadata.ts";
 
 export default tool({
-  description: MEMORY_SEARCH_DESCRIPTION,
+  description: MEMORY_GREP_DESCRIPTION,
   args: {
     scope: tool.schema.enum(["shared", "role", "both"]),
-    query: tool.schema.string(),
+    pattern: tool.schema.string(),
   },
   async execute(args) {
-    const out = await memorySearchTool(operatorContext(), args);
+    const out = await memoryGrepTool(operatorContext(), args);
     return jsonResult(out);
   },
 });

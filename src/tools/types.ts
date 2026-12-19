@@ -1,5 +1,5 @@
 import type { AgentRole, MrStatus } from "../gitlab/labels.ts";
-import type { GitLabClient } from "../gitlab/client.ts";
+import type { Forge } from "../forge/types.ts";
 import type { LabelEvent } from "../gitlab/mr-history.ts";
 import { MAX_REVIEW_TEST_ROUNDS } from "../gitlab/mr-history.ts";
 import type { KitRole } from "../roles.ts";
@@ -24,7 +24,7 @@ export type ToolName =
   | "web.search"
   | "memory.read"
   | "memory.write"
-  | "memory.search"
+  | "memory.grep"
   | "memory.list"
   | "memory.projects";
 
@@ -34,7 +34,12 @@ export type ToolContext = {
   mrIid: number;
   /** A wake with no MR: `mr_comment` posts a commit comment on this SHA. */
   commitSha?: string;
-  gitlab: GitLabClient;
+  forge: Forge;
+  /**
+   * `single` when every role posts as one account: notes then name their role
+   * in a visible header. Absent means each role has its own account.
+   */
+  identityMode?: "single" | "per-role" | "machine-users";
   getCurrentLabels: () => Promise<string[]>;
   getLabelEvents: () => Promise<LabelEvent[]>;
   /** Applied after validation; tests can spy on this. */

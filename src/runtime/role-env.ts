@@ -1,6 +1,7 @@
 import { DEFAULT_GITLAB_HOST } from "../gitlab/env.ts";
 import { memoryBackendCreateEnv, memoryGroupFromEnv } from "../memory/backend.ts";
 import { feedbackCreateEnv } from "./feedback-env.ts";
+import { memoryAskCreateEnv } from "./memory-ask-env.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
 
 /**
@@ -22,8 +23,10 @@ import { quickpageCreateEnv } from "./quickpage-env.ts";
  *   - `KIT_MEMORY_BACKEND` — `layer` when the group is in
  *     `KIT_MEMORY_LAYER_GROUPS` (`memoryBackendFromEnv`; a group-level variable
  *     on `slopkit`, which the daily lanes in enrolled projects see): the session mounts
- *     the `memory-flat-wiki` layer and writes `kit-memory-flat-wiki`. Absent
- *     otherwise, which is the built-in memory.
+ *     rig's `memory` layer and writes `kit-memory-flat-wiki`. Absent
+ *     otherwise, which is the built-in memory. With it, the `ask` forwards
+ *     (`memoryAskCreateEnv`: `MEM_ASK_TOKEN`, `MEM_ASK_RUNTIME_URL`) when the
+ *     relay holds a token.
  *   - `KIT_MEMORY_SYSTEM` — `tiered` with the layer when the session's project
  *     (`projectPath`, else the creator's `CI_PROJECT_PATH`, which a daily lane
  *     has) is in `KIT_MEMORY_TIERED_PROJECTS` and `role` is not one of the
@@ -77,14 +80,26 @@ export function roleCreateEnv(opts: {
   const memoryGroup = memoryGroupFromEnv(env);
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
   if (Object.keys(out).length === 0) return undefined;
-  Object.assign(
-    out,
-    memoryBackendCreateEnv(env, {
-      role: opts.role,
-      ...(opts.projectPath ? { projectPath: opts.projectPath } : {}),
-    }),
-  );
+  const memoryEnv = memoryBackendCreateEnv(env, {
+    role: opts.role,
+    ...(opts.projectPath ? { projectPath: opts.projectPath } : {}),
+  });
+  Object.assign(out, memoryEnv, memoryAskCreateEnv(memoryEnv, env));
   out.GITLAB_HOST = (env.GITLAB_HOST || DEFAULT_GITLAB_HOST).trim();
+  if (env.KIT_FORGE?.trim().toLowerCase() === "github") {
+    // The tools act on GitHub. Rig still reads its clone credential from
+    // GITLAB_TOKEN and sends it as Basic auth to GITLAB_HOST, so both name
+    // the GitHub host and token as well.
+    out.KIT_FORGE = "github";
+    out.GITLAB_HOST = new URL(env.KIT_FORGE_WEB_URL?.trim() || "https://github.com").host;
+    if (token) out.GITHUB_TOKEN = token;
+    const repo = opts.projectPath || env.GITHUB_REPOSITORY?.trim();
+    if (repo) out.GITHUB_REPOSITORY = repo;
+    if (env.GITHUB_API_URL?.trim()) out.GITHUB_API_URL = env.GITHUB_API_URL.trim();
+  }
+  if (env.KIT_IDENTITY_MODE?.trim()) {
+    out.KIT_IDENTITY_MODE = env.KIT_IDENTITY_MODE.trim();
+  }
   Object.assign(out, quickpageCreateEnv(env));
   Object.assign(
     out,

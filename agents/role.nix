@@ -1,5 +1,5 @@
 # Shared Agency role agent module. Compose: unslop + agency (agency pulls
-# flue+git) + memory-flat-wiki (the mem service) + slopkit-feedback (Mob,
+# flue+git) + memory (rig's: the mem service and `ask`) + slopkit-feedback (Mob,
 # active only for projects in KIT_FEEDBACK_PROJECTS: the relay forwards the
 # key to those alone).
 { role, description }:
@@ -15,7 +15,7 @@ in
     compose = [
       layers.unslop
       layers.agency
-      layers.memory-flat-wiki
+      layers.memory
       layers.slopkit-feedback
     ];
     services.flue.env.FLUE_AGENT_MODULE =
@@ -29,5 +29,7 @@ in
       GIT_COMMITTER_NAME = "bot-${role}";
       GIT_COMMITTER_EMAIL = "bot-${role}@slopkit.dev";
     };
+    # `ask` names the asking role to the shared memory-ask session.
+    services.mem-ask.env.MEM_ROLE = role;
   };
 }

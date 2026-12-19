@@ -5,7 +5,7 @@ description: Review implementation MRs at ready-for-review. Use to request chang
 
 # Reviewing
 
-1. Diff the MR against the task/epic/spec plans in `.slopkit/`. Also check the description against `write-tech-pr-description`: the planning block still matches the plan, the acceptance criteria name behaviour rather than checks, and the proof names evidence that exists. A description that fails that contract is an optional comment for now — it does not by itself justify `changes-requested`.
+1. Diff the MR against the task/epic/spec plans in `.slopkit/`. Also check the description against `mr-description` and `write-tech-pr-description`: the planning block still matches the plan, the acceptance criteria name behaviour rather than checks, and the proof names evidence that exists. A description that fails that contract is an optional comment for now — it does not by itself justify `changes-requested`.
 2. Run `code-review` (Standards + Spec) in this session. `quality-bar` is the
    shared Standards bar: hold the diff to a demanding senior engineer who could
    approve it without a comment. For a UI diff, also apply `impeccable` —

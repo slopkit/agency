@@ -5,6 +5,7 @@ import {
   type CandidateMr,
   type PlanFile,
 } from "./link-plan.ts";
+import { otherClaimants } from "./ownership.ts";
 
 function plan(overrides: Partial<PlanFile> = {}): PlanFile {
   return {
@@ -135,5 +136,43 @@ describe("matchPlan", () => {
     expect(
       matchPlan(plan(), [mr({ source_branch: "task/demo" })]),
     ).toMatchObject({ kind: "linked", mrIid: 12 });
+  });
+});
+
+describe("cross-file ownership before the backfill links a plan", () => {
+  it("reports a target already claimed by another mirror file", () => {
+    const items = [
+      {
+        path: ".slopkit/specs/demo/SPEC.md",
+        frontmatter: { title: "Demo", mr_iid: 12 },
+      },
+      {
+        path: ".slopkit/plans/tasks/demo/plan.md",
+        frontmatter: { title: "Demo" },
+      },
+    ];
+    expect(
+      otherClaimants(
+        items,
+        { kind: "mr", iid: 12 },
+        ".slopkit/plans/tasks/demo/plan.md",
+      ),
+    ).toEqual([".slopkit/specs/demo/SPEC.md"]);
+  });
+
+  it("reports no owner when the target appears once", () => {
+    const items = [
+      {
+        path: ".slopkit/plans/tasks/demo/plan.md",
+        frontmatter: { title: "Demo" },
+      },
+    ];
+    expect(
+      otherClaimants(
+        items,
+        { kind: "mr", iid: 12 },
+        ".slopkit/plans/tasks/demo/plan.md",
+      ),
+    ).toEqual([]);
   });
 });

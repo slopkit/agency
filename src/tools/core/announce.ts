@@ -76,7 +76,7 @@ export async function announce(
   // start notes on the retry.
   latch.claim();
   const note = await step.do("announce", () =>
-    ctx.gitlab.createMrNote(
+    ctx.forge.addChangeNote(
       mrIid,
       attachSessionFooter(startNoteBody(text), ctx),
     )

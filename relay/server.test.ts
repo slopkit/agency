@@ -218,16 +218,18 @@ type HookResult = {
   order: string[];
 };
 
+const HOOK_ENV: NodeJS.ProcessEnv = {
+  GITLAB_TOKEN: "test-token",
+  GITLAB_HOST: "gitlab.example",
+  RIG_RUNTIME_URL: "https://rig.example",
+  RIG_RUNTIME_TOKEN: "rig-token",
+  KIT_WEBHOOK_TOKEN: "test-token",
+};
+
 async function postHook(
   event: unknown,
   deps: RelayDeps = {},
-  env: NodeJS.ProcessEnv = {
-    GITLAB_TOKEN: "test-token",
-    GITLAB_HOST: "gitlab.example",
-    RIG_RUNTIME_URL: "https://rig.example",
-    RIG_RUNTIME_TOKEN: "rig-token",
-    KIT_WEBHOOK_TOKEN: "test-token",
-  },
+  env: NodeJS.ProcessEnv = HOOK_ENV,
   existing: RuntimeSession[] = [],
 ): Promise<HookResult> {
   const token = env.KIT_WEBHOOK_TOKEN ?? "test-token";
@@ -604,7 +606,7 @@ describe("createRelayHandler — Rig dispatch", () => {
           web_url: "https://gitlab.example/g/p/-/merge_requests/3",
           labels: [{ title: "kit::spec" }],
         },
-      });
+      }, {}, { ...HOOK_ENV, KIT_STEWARD_DATE: "2026-10-03" });
       expect(status).toBe(204);
       expect(created).toHaveLength(1);
       expect(created[0]?.name).toBe("agency-steward-2026-10-03");
@@ -670,6 +672,7 @@ describe("createRelayHandler — Rig dispatch", () => {
               ? await resolveClone()
               : { cloneUrl: "https://gitlab.example/g/p.git", branch: "main" },
         },
+        { ...HOOK_ENV, KIT_TOKEN_OPERATOR: "operator-pat" },
       );
       expect(status).toBe(204);
       expect(created).toHaveLength(1);
@@ -1329,19 +1332,34 @@ describe("createRelayHandler — Rig dispatch", () => {
   });
 
   it("ignores MR open", async () => {
-    const { created, getByName, listCalls } = await postHook({
-      object_kind: "merge_request",
-      project,
-      object_attributes: {
-        action: "open",
-        id: 2006,
-        iid: 13,
-        labels: [{ title: "kit::spec" }],
-      },
+    // A human open with a kit:: kind and no status:: label only gets the draft
+    // label written; it dispatches nothing. Stub that one GitLab write so the
+    // case never reaches the network.
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", (input: string | URL | Request) => {
+      calls.push(String(input));
+      return Promise.resolve(
+        new Response(JSON.stringify({ iid: 13 }), { status: 200 }),
+      );
     });
-    expect(created).toEqual([]);
-    expect(getByName).toEqual([]);
-    expect(listCalls).toBe(0);
+    try {
+      const { created, getByName, listCalls } = await postHook({
+        object_kind: "merge_request",
+        project,
+        object_attributes: {
+          action: "open",
+          id: 2006,
+          iid: 13,
+          labels: [{ title: "kit::spec" }],
+        },
+      });
+      expect(created).toEqual([]);
+      expect(getByName).toEqual([]);
+      expect(listCalls).toBe(0);
+      expect(calls.some((url) => url.endsWith("/merge_requests/13"))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("does not dispatch when the scaffolder opens its own draft spec MR", async () => {
@@ -1618,10 +1636,33 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(syncPushFromRef).toHaveBeenCalledWith({
       projectId: "42",
       sha: "deadbeef0123456789",
+      previousSha: null,
       recordEvent: expect.any(Function),
     });
     expect(createProjectPipeline).not.toHaveBeenCalled();
     expect(created).toEqual([]);
+  });
+
+  it("hands the push event's previous SHA to the sync", async () => {
+    const syncPushFromRef = vi.fn(async () => undefined);
+    const { status } = await postHook(
+      {
+        object_kind: "push",
+        ref: "refs/heads/feat/demo",
+        before: "0123456789abcdef0123456789abcdef01234567",
+        checkout_sha: "deadbeef0123456789",
+        after: "deadbeef0123456789",
+        project,
+      },
+      { syncPushFromRef },
+    );
+    expect(status).toBe(204);
+    expect(syncPushFromRef).toHaveBeenCalledWith({
+      projectId: "42",
+      sha: "deadbeef0123456789",
+      previousSha: "0123456789abcdef0123456789abcdef01234567",
+      recordEvent: expect.any(Function),
+    });
   });
 
   it("gates /api/events on the webhook token and returns the ring shape", async () => {
@@ -1791,7 +1832,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(getRelayObservability().persisted).toBe(other);
   });
 
-  it("ignores tag and deleted-branch pushes", async () => {
+  it("ignores tag pushes", async () => {
     const syncPushFromRef = vi.fn(async () => undefined);
     const tag = await postHook(
       {
@@ -1802,19 +1843,30 @@ describe("createRelayHandler — Rig dispatch", () => {
       },
       { syncPushFromRef },
     );
+    expect(tag.status).toBe(204);
+    expect(syncPushFromRef).not.toHaveBeenCalled();
+  });
+
+  it("hands a deleted-branch push to the sync as an unresolved range", async () => {
+    const syncPushFromRef = vi.fn(async () => undefined);
     const deleted = await postHook(
       {
         object_kind: "push",
         ref: "refs/heads/gone",
+        before: "0123456789abcdef0123456789abcdef01234567",
         after: "0000000000000000000000000000000000000000",
         checkout_sha: null,
         project,
       },
       { syncPushFromRef },
     );
-    expect(tag.status).toBe(204);
     expect(deleted.status).toBe(204);
-    expect(syncPushFromRef).not.toHaveBeenCalled();
+    expect(syncPushFromRef).toHaveBeenCalledWith({
+      projectId: "42",
+      sha: null,
+      previousSha: "0123456789abcdef0123456789abcdef01234567",
+      recordEvent: expect.any(Function),
+    });
   });
 
   it("acks a push before the sync and only logs a failed sync", async () => {
@@ -1860,6 +1912,23 @@ describe("createRelayHandler — Rig dispatch", () => {
         variables: expect.objectContaining({ KIT_EVENT: "issue" }),
       }),
     );
+  });
+
+  it("a connection without issue pipelines acks an issue event and starts nothing", async () => {
+    const createProjectPipeline = vi.fn(async () =>
+      new Response('{"id":1}', { status: 201 })
+    );
+    const { status, created } = await postHook(
+      {
+        object_kind: "issue",
+        project,
+        object_attributes: { action: "open", iid: 9 },
+      },
+      { createProjectPipeline, issuePipelines: false },
+    );
+    expect(status).toBe(204);
+    expect(createProjectPipeline).not.toHaveBeenCalled();
+    expect(created).toEqual([]);
   });
 
   it("an issue written by an access-token bot starts no pipeline", async () => {
@@ -2901,7 +2970,7 @@ describe("createRelayHandler — the human question label", () => {
     const deps = {
       readMr: async () => ({
         id: 2003,
-        state: "opened",
+        state: "open",
         labels: ["kit::task", "status::ready", "human::question"],
       }),
       writeMrLabels: async (opts: { labels: string[] }) => {
@@ -3118,7 +3187,7 @@ describe("createRelayHandler — an operator mention dispatches the role it name
         // the assertion discriminate.
         readMr: async () => ({
           id: 3001,
-          state: "opened",
+          state: "open",
           labels: ["kit::task", "status::ready", "human::question"],
         }),
         writeMrLabels: async (opts: { labels: string[] }) => {
@@ -3393,7 +3462,7 @@ describe("createRelayHandler — pipeline wakes", () => {
     pipelines: Array<{ status: string }>,
   ): RelayDeps {
     return {
-      readMr: async () => ({ id: 7712, labels, state: "opened" }),
+      readMr: async () => ({ id: 7712, labels, state: "open" }),
       readMrPipelines: async () => pipelines,
     };
   }
@@ -3805,7 +3874,7 @@ describe("GitLab request headers", () => {
       Accept: "application/json",
       "PRIVATE-TOKEN": "relay-pat",
     });
-    expect(result).toBe("bot-janitor");
+    expect(result).toEqual({ author: "bot-janitor" });
   });
 
   it("gives both relay reads the shared request budget", async () => {
@@ -3901,7 +3970,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
         (async () => ({
           id: 9,
           labels: opts.labels ?? ["kit::task", "status::ready"],
-          state: opts.state ?? "opened",
+          state: opts.state ?? "open",
           title: "A stall the nightly names",
           webUrl: "https://gitlab.example/g/p/-/merge_requests/244",
         })),
@@ -4108,7 +4177,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved"],
-        state: "opened",
+        state: "open",
         title: "A docs merge nobody ran",
         hasConflicts: false,
         detailedMergeStatus: "conflict",
@@ -4139,7 +4208,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved"],
-        state: "opened",
+        state: "open",
         hasConflicts: false,
         detailedMergeStatus: "checking",
       }),
@@ -4167,7 +4236,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved"],
-        state: "opened",
+        state: "open",
         hasConflicts: false,
         detailedMergeStatus: "mergeable",
       }),
@@ -4190,7 +4259,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved"],
-        state: "opened",
+        state: "open",
         hasConflicts: false,
         detailedMergeStatus: "conflict",
       }),
@@ -4214,7 +4283,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved"],
-        state: "opened",
+        state: "open",
         hasConflicts: false,
         detailedMergeStatus: "some_future_status_xyz",
       }),
@@ -4237,7 +4306,7 @@ describe("POST /api/redrive — the nightly re-drive", () => {
       readMr: async () => ({
         id: 9,
         labels: ["kit::docs", "status::approved", "status::ready"],
-        state: "opened",
+        state: "open",
         hasConflicts: false,
         detailedMergeStatus: "conflict",
       }),
@@ -4346,5 +4415,103 @@ describe("POST /api/redrive — the nightly re-drive", () => {
     expect(result.status).toBe(200);
     expect(JSON.parse(result.body).outcome).toBe("sent");
     expect(mock.triggered).toHaveLength(1);
+  });
+});
+
+describe("createRelayHandler — a GitHub connection", () => {
+  const ghEnv: NodeJS.ProcessEnv = {
+    KIT_FORGE: "github",
+    GITHUB_API_URL: "https://api.github.com",
+    KIT_FORGE_WEB_URL: "https://github.com",
+    GITHUB_REPOSITORY: "acme/app",
+    GITLAB_TOKEN: "svc-token",
+    KIT_TOKEN_DEVELOPER: "dev-token",
+    KIT_IDENTITY_MODE: "machine-users",
+    KIT_WEBHOOK_TOKEN: "gh-secret",
+    RIG_RUNTIME_URL: "https://rig.example",
+    RIG_RUNTIME_TOKEN: "rig-token",
+  };
+  const connection = {
+    id: "acme-gh",
+    tenantId: "acme",
+    forge: "github" as const,
+    apiUrl: "https://api.github.com",
+    webUrl: "https://github.com",
+    identityMode: "machine-users" as const,
+    roles: { developer: { username: "acme-developer", tokenRef: "env://KIT_TOKEN_DEVELOPER" } },
+  };
+  const comment = {
+    action: "created",
+    comment: { id: 11, body: "@acme-developer please fix the test" },
+    issue: {
+      number: 7,
+      id: 700,
+      title: "Add thing",
+      state: "open",
+      labels: [{ name: "kit:task" }, { name: "status:ready" }],
+      pull_request: { url: "x" },
+    },
+    repository: {
+      id: 55,
+      full_name: "acme/app",
+      default_branch: "main",
+      owner: { login: "acme" },
+    },
+    sender: { id: 3, login: "alice" },
+  };
+
+  async function postGitHub(body: unknown, signatureSecret = "gh-secret") {
+    const raw = JSON.stringify(body);
+    const { createHmac } = await import("node:crypto");
+    const signature = "sha256=" +
+      createHmac("sha256", signatureSecret).update(raw).digest("hex");
+    const mock = mockRuntimeClient();
+    const handler = createRelayHandler(ghEnv, {
+      connection,
+      client: mock.client,
+      preflight: async (work) => ({ skip: false, message: work.message, priorSuccessAt: null }),
+      resolveClone: async () => ({ cloneUrl: "https://github.com/acme/app.git", branch: "feature" }),
+      fetchPreviousNoteAuthor: async () => null,
+      recordSession: async () => {},
+      ensureWebhook: async () => {},
+      issuePipelines: false,
+    });
+    const { req, res, done } = mockReqRes(raw, "POST", "/hooks/github", {
+      "x-github-event": "issue_comment",
+      "x-hub-signature-256": signature,
+    });
+    const pending = handler(req, res);
+    const result = await done;
+    await pending;
+    return { ...result, ...mock };
+  }
+
+  it("wakes the summoned role with a GitHub session env", async () => {
+    const { status, triggered } = await postGitHub(comment);
+    expect(status).toBe(204);
+    expect(triggered.map((t) => t.sessionName)).toEqual(["agency-55-7-developer"]);
+    expect(triggered[0]?.env).toMatchObject({
+      KIT_FORGE: "github",
+      GITHUB_TOKEN: "dev-token",
+      GITLAB_TOKEN: "dev-token",
+      GITLAB_HOST: "github.com",
+      GITHUB_REPOSITORY: "acme/app",
+      GITHUB_API_URL: "https://api.github.com",
+    });
+  });
+
+  it("refuses a delivery whose signature does not match", async () => {
+    const { status, triggered } = await postGitHub(comment, "wrong");
+    expect(status).toBe(401);
+    expect(triggered).toHaveLength(0);
+  });
+
+  it("serves GitHub deliveries at /hooks/github only", async () => {
+    const handler = createRelayHandler(ghEnv, { connection });
+    const { req, res, done } = mockReqRes({}, "POST", "/hooks/gitlab", {
+      "x-gitlab-token": "gh-secret",
+    });
+    await handler(req, res);
+    expect((await done).status).toBe(404);
   });
 });

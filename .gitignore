@@ -32,3 +32,9 @@ Thumbs.db
 # nix build output
 result
 result-*
+
+# Protector: generated, never committed. Committed: .protector/stack.nix,
+# flake.nix, flake.lock, expect.nix, proofs/, metrics/.
+/.protector/build
+/.protector/cache
+/.protector/reports

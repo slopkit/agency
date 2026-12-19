@@ -48,13 +48,12 @@ export function renderSessionLine(entry: SessionIndexEntry): string {
   return url ? `- ${head} · [open session](${url})` : `- ${head}`;
 }
 
-export type SessionIndexGitlab = {
-  getMergeRequest: (
-    iid: number,
-  ) => Promise<{ description?: string | null }>;
-  updateMergeRequest: (
-    iid: number,
-    body: Record<string, unknown>,
+/** The two forge calls the index needs; a `Forge` is one. */
+export type SessionIndexForge = {
+  getChange: (number: number) => Promise<{ description?: string | null }>;
+  updateChange: (
+    number: number,
+    patch: { description: string },
   ) => Promise<unknown>;
 };
 
@@ -68,18 +67,18 @@ export type SessionIndexResult = { changed: boolean };
  * bound covers the read and the write together, so one wake has one budget.
  */
 export async function recordSessionOnMr(opts: {
-  gitlab: SessionIndexGitlab;
+  forge: SessionIndexForge;
   mrIid: number;
   entry: SessionIndexEntry;
   timeoutMs?: number;
 }): Promise<SessionIndexResult> {
-  const { gitlab, mrIid, entry } = opts;
+  const { forge, mrIid, entry } = opts;
   const task = async (): Promise<SessionIndexResult> => {
-    const mr = await gitlab.getMergeRequest(mrIid);
+    const mr = await forge.getChange(mrIid);
     const current = mr.description ?? "";
     const next = mergeSessionLine(current, renderSessionLine(entry));
     if (next === current) return { changed: false };
-    await gitlab.updateMergeRequest(mrIid, { description: next });
+    await forge.updateChange(mrIid, { description: next });
     return { changed: true };
   };
   const ms = opts.timeoutMs ?? SESSION_INDEX_TIMEOUT_MS;

@@ -541,6 +541,136 @@ Because the resolver prefers it over `CI_PROJECT_NAMESPACE`, a session with no
 explicit value reads and writes the `slopkit` group's wiki even when the
 project sits in another group.
 
+## Tenants and connections
+
+The variables above make the relay's own tenant, `default`, with one GitLab
+connection: `bot-<role>` users with `KIT_TOKEN_<ROLE>`, the group token for
+shared work, `KIT_WEBHOOK_TOKEN` on its hooks and the runtime in
+`RIG_RUNTIME_URL` (`envTenant` in `src/tenants/env-tenant.ts`). Its hooks
+arrive at `POST /hooks/gitlab`, as before.
+
+More GitLab connections, on other instances or for other teams, live in the
+relay's database and are managed with `scripts/tenants.ts`:
+
+```bash
+export FLUE_DATABASE_URL=postgres://…   # the relay's database
+node --experimental-strip-types scripts/tenants.ts put-tenant acme "Acme" default
+node --experimental-strip-types scripts/tenants.ts put-runtime acme default \
+  https://rig.acme.example bao://tenant/acme/rig#token
+node --experimental-strip-types scripts/tenants.ts put-connection acme-gitlab.json
+node --experimental-strip-types scripts/tenants.ts list
+```
+
+A connection file names its forge, URLs, identity mode and where each
+credential lives:
+
+```json
+{
+  "id": "acme-gl",
+  "tenantId": "acme",
+  "forge": "gitlab",
+  "apiUrl": "https://gitlab.acme.example/api/v4",
+  "webUrl": "https://gitlab.acme.example",
+  "identityMode": "single",
+  "shared": { "username": "group_12_bot_agency", "tokenRef": "bao://tenant/acme/gitlab#token" },
+  "webhookSecretRef": "bao://tenant/acme/gitlab#webhook",
+  "memoryNamespace": "acme"
+}
+```
+
+- **Identity modes.** `single` acts for every role as one access token;
+  `per-role` and `machine-users` give each role its own account under `roles`
+  (`{ "reviewer": { "username": …, "tokenRef": … } }`). A role with no account
+  in those modes cannot act on that connection. `service` is the token for
+  work that belongs to no role; it defaults to `shared`.
+- **Summoning.** `@<identity> <role>` and `/agency <role>` work in every mode;
+  `@<role-account>` works where roles have accounts.
+- **Credentials are references.** `env://NAME` reads the relay's env;
+  `bao://<path>#<field>` reads OpenBao or Vault KV v2, configured with
+  `BAO_ADDR` (or `VAULT_ADDR`), `BAO_KV_MOUNT` (default `secret`), and either
+  `BAO_TOKEN` or Kubernetes auth (`BAO_K8S_ROLE`, `BAO_K8S_MOUNT`). The store
+  refuses a pasted value, and `list` prints references only.
+- **Hooks.** A stored connection's hooks arrive at
+  `POST /hooks/gitlab/<connection id>`. The relay builds that connection's
+  handler from its own credentials and its tenant's default runtime; nothing
+  of the `default` tenant's env (tokens, model keys, memory group) is in it.
+  The handler creates and repairs project hooks with that URL, so add the
+  connection's identity to a project and send one event (or run
+  `ensure-webhook`) to enrol it.
+
+### GitHub connections
+
+A GitHub connection (`"forge": "github"`, `apiUrl` `https://api.github.com`,
+`webUrl` `https://github.com`, or a GitHub Enterprise host's) receives its
+deliveries at `POST /hooks/github/<connection id>`. The relay checks
+`X-Hub-Signature-256` against `webhookSecretRef` before it reads anything else,
+then builds one handler per repository.
+
+```json
+{
+  "id": "acme-gh",
+  "tenantId": "acme",
+  "forge": "github",
+  "apiUrl": "https://api.github.com",
+  "webUrl": "https://github.com",
+  "identityMode": "single",
+  "shared": { "username": "acme-agency[bot]", "appId": "123456", "tokenRef": "bao://tenant/acme/github#private_key" },
+  "webhookSecretRef": "bao://tenant/acme/github#webhook"
+}
+```
+
+- **Apps.** An identity with an `appId` is a GitHub App, and its `tokenRef`
+  names the App's private key. The relay mints an installation token for each
+  repository it serves, and mints a new one before the old one expires. Point
+  the App's webhook at the connection's URL. The relay adds no repository hooks
+  for an App, so no event arrives twice.
+- **Machine users.** In the `machine-users` mode each role's `tokenRef` is
+  that account's PAT. The relay adds a repository hook for these, as on GitLab.
+- **Words.** Labels keep agency's scoped names: `status::ready` is stored on
+  GitHub as `status:ready`. Reactions are display only. Workflow runs count as
+  the pipeline.
+- **Sessions.** A session on GitHub gets `KIT_FORGE=github`,
+  `GITHUB_REPOSITORY` and its role's token as `GITHUB_TOKEN`. It gets the same
+  token as `GITLAB_TOKEN`, with `GITLAB_HOST` set to the GitHub host, because
+  Rig reads its clone credential from those names. An installation token lasts
+  an hour, so a session that runs longer loses forge access until its next
+  wake.
+- **Checks and merging.** The reviewer's and tester's verdicts are the
+  commit statuses `agency/review` and `agency/test`; add them to the
+  repository's required checks. `pr_merge` merges at once when the rules
+  allow it, and otherwise turns on auto-merge.
+- **Not yet on GitHub:** memory, the daily roles and the console.
+
+### Daily roles
+
+The relay runs the daily roles itself (`src/scheduler/`): every five minutes it
+lists each GitLab connection's enrolled projects (member, not archived,
+`.slopkit/config.ts` or `.mjs` on the default branch) and starts each job whose
+slot has passed today, UTC:
+
+| Job | Default slot | Runs |
+|---|---|---|
+| `indexer` | 05:00 | the indexer's daily session (not the map step, which needs a checkout) |
+| `guardian` | 06:00 | `runGuardianDaily` |
+| `janitor` | 07:00 | `runJanitorSurvey` |
+| `documenter-sweep` | 08:00 | `runDocumenterSweep` |
+
+A connection moves a job with `"schedule": { "guardian": "09:30" }` or turns it
+off with `false`. Each run is claimed in `agency_daily_run` (one row per
+connection, project, job and UTC day), so several relay pods start it once; the
+row keeps the outcome. A relay down at a slot runs the job when it comes back,
+the same day. The scheduler needs the database; without `FLUE_DATABASE_URL` it
+is off.
+
+The `default` tenant keeps its GitLab pipeline schedules
+(`kit:ensure-*-schedule`) until `KIT_RELAY_SCHEDULER=on` is set on the relay;
+set it and delete those schedules together, or every role runs twice that day.
+
+Not yet: a project choosing a runtime other than its tenant's default
+(`runtime` in `.slopkit/config.ts` is read by the config loader, not by the
+relay), and the silent-wake detector on a tenant runtime, whose streams this
+relay cannot read.
+
 ## Local run
 
 ```bash
@@ -565,10 +695,17 @@ the MR exists (commit message `plan: link <slug> to !<iid>`). That line is the o
 plan → MR edge: `kit::spec` / `kit::epic` / `kit::task` labels carry the kind and no field carries
 the parent, so a plan file without its own iid cannot be joined to its MR.
 
-`mr_iid` also makes the file eligible for the push webhook's description sync
-(`applyPushSync`), which is otherwise dormant. That sync reads the remote description first and
-skips the PUT when it already matches the plan body, so a no-op push does not rewrite 35+ MR
-descriptions.
+`mr_iid` also makes the file a mirror that the push webhook projects onto its merge request. One
+mirror file owns one merge request: the push sync reads ownership across the pushed tree before
+writing, so a target claimed by two files is reported with both paths and never written, even when
+the push changed only one of them. A push writes only the mirror files among its changed paths,
+taken from GitLab's compare read between the previous and new SHA rather than the webhook's
+truncated commit list. It never writes a merged or closed merge request, and a state read that
+fails is counted as failed rather than written blind. A push that touches no mirror file walks none
+of the mirror tree; a range that cannot be resolved (no previous SHA, deleted ref, failed, empty or
+truncated comparison) writes nothing and names the reason in the relay's push-sync log line and
+event. Retyping a spec to a task moves the link from the brief to the task plan, so the tree keeps
+one owner.
 
 Backfill for plans that predate the write-back:
 
@@ -578,10 +715,12 @@ node --experimental-strip-types scripts/link-plan-mrs.ts --apply    # write
 ```
 
 It matches branch first and title second, never guesses: a branch with two MRs is `ambiguous` and
-gets nothing. It writes only the one line it adds, without a YAML round trip, so the diff is the
-backfill and nothing else. The last line counts everything (`linked=N branch_only=N unchanged=N
-unmatched=N ambiguous=N failed=N`) and the script exits 1 when a plan is unmatched, ambiguous, or a
-lookup failed, so a CI run cannot look green with orphans in it.
+gets nothing. A plan whose matched merge request is already claimed by another mirror file is
+`owned` and is not linked. It writes only the one line it adds, without a YAML round trip, so the
+diff is the backfill and nothing else. The last line counts everything (`linked=N branch_only=N
+unchanged=N unmatched=N ambiguous=N owned=N failed=N`) and the script exits 1 when a plan is
+unmatched, ambiguous, already owned, or a lookup failed, so a CI run cannot look green with orphans
+in it.
 
 Two details matter if you write a script of your own against this code:
 
@@ -605,7 +744,8 @@ relay’s `KIT_WEBHOOK_TOKEN` (or the group `GITLAB_WEBHOOK_TOKEN`); `ensure-web
 refuses to register a hook without it.
 `ensure-webhook` (CLI at setup, or first inbound webhook) registers Push / Issue / MR / Comment /
 Pipeline hooks.
-A branch push walks `.slopkit/specs` and `.slopkit/plans` at that SHA and updates existing issues/MRs.
+A branch push projects only the mirror files among its changed paths at that SHA and updates their
+existing issues and open merge requests, with the same one-owner rule as above.
 
 Pipeline events only reach a project’s hook once `kit:ensure-webhook` has re-run there after this
 change; the registration is a PUT, so re-running updates the existing hook instead of duplicating

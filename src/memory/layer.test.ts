@@ -13,6 +13,7 @@ const layer = {
   url: "http://127.0.0.1:41234/mcp",
   tools: ["read"],
   system: "flat-wiki" as const,
+  askUrl: null,
 };
 
 beforeEach(() => setMemoryTurn(0));

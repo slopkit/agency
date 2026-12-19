@@ -98,6 +98,7 @@ export function greenOwner(labels: string[]): PipelineWakeRole | null {
 export type PipelineDecisionInput = {
   pipelineStatus: string;
   labels: string[];
+  /** The forge's change state (`open`, `closed`, `merged`, `locked`). */
   mrState: string;
   /** Leading failed pipelines for this MR, newest first. */
   consecutiveFailures: number;
@@ -128,7 +129,7 @@ export function mergeOwner(
 export function decidePipelineWake(
   input: PipelineDecisionInput,
 ): PipelineWakeDecision {
-  if (input.mrState !== "opened") {
+  if (input.mrState !== "open") {
     return { wake: false, reason: `mr_${input.mrState || "unknown"}` };
   }
   const status = parseMrStatus(input.labels);

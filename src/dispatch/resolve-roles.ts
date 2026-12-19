@@ -15,6 +15,11 @@ export type ResolveDispatchRolesOpts = {
    */
   mentions?: KitRole[];
   previousNoteAuthor?: string | null;
+  /**
+   * The role the previous note's author acts for, already resolved against
+   * the forge connection. Wins over `previousNoteAuthor`.
+   */
+  previousRole?: KitRole | null;
   /** Merged/closed MRs: mentions + previous kit author only. */
   ignoreStateRole?: boolean;
   /**
@@ -53,7 +58,9 @@ export function resolveDispatchRoles(
     push(role);
   }
 
-  if (
+  if (!opts.mentionsOnly && opts.previousRole !== undefined) {
+    push(opts.previousRole);
+  } else if (
     !opts.mentionsOnly && opts.previousNoteAuthor != null &&
     opts.previousNoteAuthor !== ""
   ) {

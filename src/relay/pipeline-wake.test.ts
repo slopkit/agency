@@ -58,7 +58,7 @@ describe("leadingFailures", () => {
 describe("decidePipelineWake", () => {
   const base = {
     labels: [KIT.task, STATUS.deployApproved],
-    mrState: "opened",
+    mrState: "open",
     consecutiveFailures: 0,
     capAlreadyNotified: false,
   };

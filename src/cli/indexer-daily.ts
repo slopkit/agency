@@ -94,18 +94,21 @@ export async function dispatchIndexerDaily(opts: {
   });
 }
 
-async function main(): Promise<void> {
-  assertIndexerConfigured();
-  const client = RuntimeClient.fromEnv(process.env);
+/** One project's indexer session; see `runGuardianDaily` for the env. */
+export async function runIndexerDaily(env: NodeJS.ProcessEnv): Promise<string> {
+  assertIndexerConfigured(env);
+  const client = RuntimeClient.fromEnv(env);
   const result = await dispatchIndexerDaily({
     client: client as unknown as IndexerRuntimeClient,
-    ...ciRunFromEnv(process.env, { repoUrl: process.env.KIT_INDEXER_REPO_URL }),
-    ...(process.env.KIT_INDEXER_MAP_LINE
-      ? { mapLine: process.env.KIT_INDEXER_MAP_LINE }
-      : {}),
-    env: indexerCreateEnv(process.env),
+    ...ciRunFromEnv(env, { repoUrl: env.KIT_INDEXER_REPO_URL }),
+    ...(env.KIT_INDEXER_MAP_LINE ? { mapLine: env.KIT_INDEXER_MAP_LINE } : {}),
+    env: indexerCreateEnv(env),
   });
-  console.log(dispatchLine(result));
+  return dispatchLine(result);
+}
+
+async function main(): Promise<void> {
+  console.log(await runIndexerDaily(process.env));
 }
 
 if (import.meta.main) {

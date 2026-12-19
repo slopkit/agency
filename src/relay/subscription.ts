@@ -8,6 +8,7 @@
  */
 import type { Subscription, SubscriptionEvent } from "../subscriptions/types.ts";
 import { matchSubscription } from "../subscriptions/match.ts";
+import type { ForgeEvent } from "../forge/events.ts";
 
 /** Facts the prompt block prints, already pulled off the webhook payload. */
 export type SubscriptionEventFacts = {
@@ -22,35 +23,20 @@ export type SubscriptionEventFacts = {
   actor?: string;
 };
 
-function recordOf(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object"
-    ? value as Record<string, unknown>
-    : undefined;
-}
-
 /**
- * Read a webhook payload into the subscription event + prompt facts, or null
+ * Read a forge event into the subscription event + prompt facts, or null
  * when the kind is not one a subscription can match (push/note/issue/…).
  */
 export function subscriptionFacts(
-  event: Record<string, unknown>,
+  event: ForgeEvent,
   projectId: string,
 ): SubscriptionEventFacts | null {
-  const kind = String(event.object_kind ?? "");
-  if (kind !== "pipeline" && kind !== "merge_request") return null;
-  const attrs = recordOf(event.object_attributes);
-  if (!attrs) return null;
-  // MR payloads do not always carry a top-level `user`; fall back to the MR's
-  // own author so the subscription's bot guard still has an actor to check.
-  const actor = recordOf(event.user)?.username ??
-    recordOf(recordOf(event.merge_request)?.author)?.username;
-  const actorName = typeof actor === "string" && actor ? actor : undefined;
-
-  if (kind === "pipeline") {
-    const pipelineId = Number(attrs.pipeline_id ?? attrs.id ?? 0);
-    const ref = String(event.ref ?? attrs.ref ?? "").trim();
-    const url = String(attrs.url ?? "").trim();
-    const status = String(attrs.status ?? "").trim();
+  if (event.kind === "ci") {
+    // Payloads do not always carry a top-level actor; fall back to the
+    // change's own author so the subscription's bot guard still has one.
+    const actor = event.actor?.username ?? event.changeAuthor?.username;
+    const ref = event.ref;
+    const status = event.status.trim();
     const subscriptionEvent: SubscriptionEvent = {
       object_kind: "pipeline",
       projectId,
@@ -58,23 +44,19 @@ export function subscriptionFacts(
     };
     return {
       subscriptionEvent,
-      object: `pipeline #${pipelineId}`,
+      object: `pipeline #${event.runId}`,
       status: status || "(unknown)",
-      url: url || "(unknown)",
+      url: event.url || "(unknown)",
       ...(ref ? { ref } : {}),
-      ...(actorName ? { actor: actorName } : {}),
+      ...(actor ? { actor } : {}),
     };
   }
-
-  const mrIid = Number(attrs.iid ?? 0);
-  const action = String(attrs.action ?? "").trim();
-  const mr = recordOf(event.merge_request);
-  // The URL lives on the top-level `merge_request` object; `target_branch` on
-  // the attributes, exactly as the agent MR branch reads them.
-  const url = String(
-    attrs.url ?? mr?.web_url ?? mr?.url ?? attrs.web_url ?? "",
-  ).trim();
-  const ref = String(attrs.target_branch ?? "").trim();
+  if (event.kind !== "change") return null;
+  const { change } = event;
+  const actor = event.actor?.username ?? change.author?.username;
+  const mrIid = change.number;
+  const action = event.action.trim();
+  const ref = change.targetBranch ?? "";
   const subscriptionEvent: SubscriptionEvent = {
     object_kind: "merge_request",
     projectId,
@@ -84,9 +66,9 @@ export function subscriptionFacts(
     subscriptionEvent,
     object: `MR !${mrIid}`,
     status: action || "(unknown)",
-    url: url || "(unknown)",
+    url: change.url || "(unknown)",
     ...(ref ? { ref } : {}),
-    ...(actorName ? { actor: actorName } : {}),
+    ...(actor ? { actor } : {}),
   };
 }
 

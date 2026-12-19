@@ -358,6 +358,8 @@ describe(".gitlab-ci.yml guards", () => {
       // turns feedback off.
       "KIT_FEEDBACK_PROJECTS",
       "MOB_API_KEY",
+      // The memory-ask token; unset only leaves `ask` unmounted.
+      "MEM_ASK_TOKEN",
     ];
     const coveredByAnyOf: readonly string[] = ANY_OF.flat();
     const unexpected = [...new Set(refs)].filter(

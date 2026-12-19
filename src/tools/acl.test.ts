@@ -1,3 +1,4 @@
+import { gitHubForge } from "../forge/github.ts";
 import type { ToolStep } from "@flue/runtime";
 import { describe, expect, it, vi } from "vitest";
 import { STATUS } from "../gitlab/labels.ts";
@@ -6,6 +7,8 @@ import { createSetStatusTool, setStatusToolDescription } from "./set-status.ts";
 import { createToolsForRole } from "./create-tools.ts";
 import { createStartNoteLatch } from "./core/announce.ts";
 import { InvalidTransitionError, type ToolContext } from "./types.ts";
+import type { GitLabClient } from "../gitlab/client.ts";
+import { gitLabForge } from "../forge/gitlab.ts";
 
 const stepStub: ToolStep = {
   async do(_name, fn) {
@@ -18,7 +21,7 @@ function mockCtx(overrides: Partial<ToolContext> = {}): ToolContext {
     role: "developer",
     projectId: "1",
     mrIid: 42,
-    gitlab: {} as ToolContext["gitlab"],
+    forge: gitLabForge({} as GitLabClient),
     getCurrentLabels: () => Promise.resolve([STATUS.inProgress]),
     getLabelEvents: () => Promise.resolve([]),
     applyStatusChange: vi.fn(() => Promise.resolve()),
@@ -76,7 +79,7 @@ describe("ACL", () => {
     ) {
       expect(isToolAllowed(role, "memory.read")).toBe(true);
       expect(isToolAllowed(role, "memory.write")).toBe(true);
-      expect(isToolAllowed(role, "memory.search")).toBe(true);
+      expect(isToolAllowed(role, "memory.grep")).toBe(true);
       expect(isToolAllowed(role, "memory.list")).toBe(true);
     }
   });
@@ -160,7 +163,7 @@ describe("operator acl", () => {
       "web.search",
       "memory.read",
       "memory.write",
-      "memory.search",
+      "memory.grep",
       "memory.list",
       "memory.projects",
     ]));
@@ -238,6 +241,20 @@ describe("createSetStatusTool", () => {
     expect(names).toContain("mr_merge");
     expect(names).toContain("mr_set_status");
     expect(names).not.toContain("spec_split_to_plans");
+  });
+
+  it("names the change tools pr_* on GitHub, in GitHub's words", () => {
+    const tools = createToolsForRole("documenter", {
+      ...mockCtx({ role: "documenter" }),
+      forge: gitHubForge({ repo: "acme/app", token: "t" }),
+    }) as unknown as Array<{ name: string; description: string }>;
+    const names = tools.map((t) => t.name);
+    expect(names).toContain("pr_comment");
+    expect(names).toContain("pr_merge");
+    expect(names).toContain("git_push_branch");
+    expect(names.some((n) => n.startsWith("mr_"))).toBe(false);
+    const comment = tools.find((t) => t.name === "pr_comment");
+    expect(comment?.description).not.toMatch(/\bMR\b|merge request/);
   });
 
   it("createToolsForRole(developer) has no separate undraft tool", () => {

@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+import {
+  baoConfigFromEnv,
+  baoSecretStore,
+  envSecretStore,
+  parseSecretRef,
+  secretStoreFromEnv,
+} from "./secrets.ts";
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+describe("parseSecretRef", () => {
+  it("reads env and bao references", () => {
+    expect(parseSecretRef("env://KIT_TOKEN_REVIEWER"))
+      .toEqual({ scheme: "env", name: "KIT_TOKEN_REVIEWER" });
+    expect(parseSecretRef("bao://tenant/acme/gitlab#token"))
+      .toEqual({ scheme: "bao", path: "tenant/acme/gitlab", field: "token" });
+    expect(parseSecretRef("bao://tenant/acme/model"))
+      .toEqual({ scheme: "bao", path: "tenant/acme/model", field: "value" });
+  });
+
+  it("refuses anything else, a raw secret included", () => {
+    for (const ref of ["glpat-abc", "env://", "env://1BAD", "bao://", "bao://a/../b", "file:///etc/x"]) {
+      expect(() => parseSecretRef(ref)).toThrow(/not a secret reference/);
+    }
+  });
+});
+
+describe("envSecretStore", () => {
+  it("reads and trims a variable; empty reads as null", async () => {
+    const store = envSecretStore({ A: " x ", B: "  " });
+    expect(await store.get("env://A")).toBe("x");
+    expect(await store.get("env://B")).toBeNull();
+    expect(await store.get("env://MISSING")).toBeNull();
+    await expect(store.get("bao://a#b")).rejects.toThrow(/cannot read bao/);
+  });
+});
+
+describe("baoSecretStore", () => {
+  it("reads a KV v2 field with a static token", async () => {
+    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+    const store = baoSecretStore(
+      { address: "https://bao.test/", token: "root", namespace: "ns" },
+      {
+        fetch: (async (url: string, init: RequestInit) => {
+          calls.push({ url, headers: init.headers as Record<string, string> });
+          return json(200, { data: { data: { token: "glpat-1", other: 3 } } });
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(await store.get("bao://tenant/acme/gitlab bot#token")).toBe("glpat-1");
+    expect(await store.get("bao://tenant/acme/gitlab bot#other")).toBeNull();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("https://bao.test/v1/secret/data/tenant/acme/gitlab%20bot");
+    expect(calls[0]?.headers).toMatchObject({ "x-vault-token": "root", "x-vault-namespace": "ns" });
+  });
+
+  it("logs in with Kubernetes auth, caches, and re-reads after the cache window", async () => {
+    let clock = 0;
+    const urls: string[] = [];
+    const store = baoSecretStore(
+      { address: "https://bao.test", kubernetesRole: "relay", mount: "kv", cacheMs: 1000 },
+      {
+        now: () => clock,
+        readJwt: async (path) => `jwt-from:${path}`,
+        fetch: (async (url: string, init: RequestInit) => {
+          urls.push(url);
+          if (url.endsWith("/v1/auth/kubernetes/login")) {
+            expect(JSON.parse(String(init.body))).toEqual({
+              role: "relay",
+              jwt: "jwt-from:/var/run/secrets/kubernetes.io/serviceaccount/token",
+            });
+            return json(200, { auth: { client_token: "s.1", lease_duration: 3600 } });
+          }
+          expect((init.headers as Record<string, string>)["x-vault-token"]).toBe("s.1");
+          return json(200, { data: { data: { value: "v" } } });
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(await store.get("bao://a")).toBe("v");
+    expect(await store.get("bao://a")).toBe("v");
+    clock = 1500;
+    expect(await store.get("bao://a")).toBe("v");
+    expect(urls).toEqual([
+      "https://bao.test/v1/auth/kubernetes/login",
+      "https://bao.test/v1/kv/data/a",
+      "https://bao.test/v1/kv/data/a",
+    ]);
+  });
+
+  it("logs in again once on 403, and reads a missing secret as null", async () => {
+    let logins = 0;
+    let reads = 0;
+    const store = baoSecretStore(
+      { address: "https://bao.test", kubernetesRole: "relay" },
+      {
+        readJwt: async () => "jwt",
+        fetch: (async (url: string) => {
+          if (url.includes("/auth/")) {
+            logins += 1;
+            return json(200, { auth: { client_token: `s.${logins}`, lease_duration: 3600 } });
+          }
+          reads += 1;
+          if (url.endsWith("/gone")) return json(404, {});
+          return reads === 1 ? json(403, {}) : json(200, { data: { data: { value: "ok" } } });
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(await store.get("bao://x")).toBe("ok");
+    expect(logins).toBe(2);
+    expect(await store.get("bao://gone")).toBeNull();
+  });
+
+  it("fails without any way to authenticate", async () => {
+    const store = baoSecretStore({ address: "https://bao.test" }, {
+      fetch: (async () => json(200, {})) as unknown as typeof fetch,
+    });
+    await expect(store.get("bao://a")).rejects.toThrow(/token or a Kubernetes auth role/);
+  });
+});
+
+describe("secretStoreFromEnv", () => {
+  it("serves env references without OpenBao, and refuses bao ones", async () => {
+    const store = secretStoreFromEnv({ T: "t" });
+    expect(await store.get("env://T")).toBe("t");
+    await expect(store.get("bao://a")).rejects.toThrow(/BAO_ADDR is not set/);
+  });
+
+  it("reads the OpenBao settings, Vault names included", () => {
+    expect(baoConfigFromEnv({})).toBeNull();
+    expect(baoConfigFromEnv({
+      VAULT_ADDR: "https://v", BAO_KV_MOUNT: "kv", VAULT_K8S_ROLE: "relay",
+    })).toEqual({ address: "https://v", mount: "kv", kubernetesRole: "relay" });
+  });
+});
