@@ -145,6 +145,7 @@ All notable changes to this project are documented here. The format follows [Kee
   `--lane-min-age-hours`; a merge request whose label history or notes could not
   be read is counted `lane-unjudged` and keeps the tracker open instead of
   closing it on an answer nobody got.
+
 - Every publish proves the fleet after its loop. A role whose `latest` does not
   resolve gets one bounded publish of its agent `latest` and one re-read; a role
   the registry could not answer for gets no repair, and any role still missing
@@ -239,10 +240,6 @@ All notable changes to this project are documented here. The format follows [Kee
   `ls-remote`, waits 60 s per git step instead of 30 s, and names the cause of a failed
   memory call. A tester session on slopkit/agency lost every recall to
   `cannot clone …: git fetch timed out after 30s`.
-- A red default branch whose trace holds only bare `ERROR:` lines reports their
-  count instead of `no count: no error summary in the trace`. The runner's
-  closing `ERROR: Job failed` stays excluded, and a non-zero oxlint summary is
-  still the count that wins.
 - A mirror push leaves a merge request's draft state as it found it. Writing a
   mirror file over a draft merge request stripped GitLab's draft prefix and
   marked it ready while its status label still said `draft`; a push keeps the
@@ -385,5 +382,10 @@ All notable changes to this project are documented here. The format follows [Kee
   recreated as an indexer session. The create recovery knew only the steward
   and operator create steps, so the fallback built a steward session under the
   indexer's conversation name.
+
+- A red default branch whose trace holds only bare `ERROR:` lines reports their
+  count instead of `no count: no error summary in the trace`. The runner's
+  closing `ERROR: Job failed` stays excluded, and a non-zero oxlint summary is
+  still the count that wins.
 
 [Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/commits/main
