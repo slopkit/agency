@@ -21,10 +21,31 @@
  * The job is green whatever the lines say, like `default-branch`: it exits
  * non-zero only when it could not list the group's projects at all. A hook
  * whose history could not be read is named `unread`, not counted as clean.
+ *
+ * A refused merge-request update that changed a `kit::*` or `status::*` label
+ * is also driven once through the relay's existing `/api/redrive` route, at
+ * most three a night, newest first — except in the maintenance project itself,
+ * whose `stalled-merges` job already owns its own work merge requests. Each
+ * candidate gets one `webhook-redrive:` outcome line beside the counts; the
+ * counting lines, the summary and the exit code stay as they were.
  */
 import { errorMessage } from "../src/errors.ts";
+import { GitLabClient, type GitLabNote } from "../src/gitlab/client.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { gitlabPages } from "../src/gitlab/http.ts";
+import {
+  redriveEndpoint,
+  requestRedrive,
+} from "../src/integration/stall-redrive.ts";
+import { roleDidWorkSince } from "../src/integration/unstarted-lanes.ts";
+import {
+  foldOutcomeReason,
+  type PlannedRefusedEntry,
+  planRefusedRedrives,
+  refusedEntry,
+  refusedLinePrefix,
+  type RefusedEntry,
+} from "../src/integration/webhook-redrive.ts";
 import { flagValue } from "../src/util/cli-args.ts";
 
 type FetchImpl = (
@@ -44,6 +65,7 @@ const MAX_EVENT_PAGES = 25;
 type Project = { id: number; path_with_namespace: string };
 type Hook = { id: number; url: string };
 export type HookEvent = {
+  id?: number;
   created_at: string;
   trigger?: string;
   response_status?: number | string;
@@ -210,6 +232,7 @@ type ProjectResult = {
   refused: number;
   unread: number;
   lines: string[];
+  entries: RefusedEntry[];
 };
 
 async function readProject(
@@ -217,7 +240,13 @@ async function readProject(
   project: Project,
   since: Date,
 ): Promise<ProjectResult> {
-  const result: ProjectResult = { hooks: 0, refused: 0, unread: 0, lines: [] };
+  const result: ProjectResult = {
+    hooks: 0,
+    refused: 0,
+    unread: 0,
+    lines: [],
+    entries: [],
+  };
   const list = await listHooks(api, project.id);
   if (!list.ok) {
     result.unread += 1;
@@ -246,8 +275,140 @@ async function readProject(
     if (!summary.refused) continue;
     result.refused += summary.refused;
     result.lines.push(renderHookLine(summary));
+    for (const event of events.value) {
+      if (Date.parse(event.created_at) < since.getTime()) continue;
+      const entry = refusedEntry({
+        projectId: String(project.id),
+        project: project.path_with_namespace,
+        hookId: hook.id,
+        event,
+      });
+      if (entry) result.entries.push(entry);
+    }
   }
   return result;
+}
+
+/** A skipped or deferred entry's trace line. */
+function plannedLine(entry: PlannedRefusedEntry): string {
+  const outcome = entry.disposition === "deferred" ? "deferred" : "skipped";
+  return `${refusedLinePrefix(entry)} ${outcome}: ${entry.reason ?? ""}`;
+}
+
+type RedriveContext = {
+  api: Api;
+  env: NodeJS.ProcessEnv;
+  fetchImpl: FetchImpl;
+  log: (line: string) => void;
+};
+
+/**
+ * Drive tonight's refused label edges, at most three, through the relay's
+ * re-drive route. Everything that refuses a drive — a person's label, no named
+ * role, the maintenance project, an unreadable note read or the relay itself —
+ * is a named trace line, never a failed job.
+ */
+async function redriveRefused(
+  ctx: RedriveContext,
+  projects: readonly Project[],
+  entries: readonly RefusedEntry[],
+): Promise<void> {
+  if (entries.length === 0) return;
+  const { api, env, log } = ctx;
+  const rawMaintenanceId = (env.CI_PROJECT_ID || "").trim();
+  const maintenanceId = /^\d+$/.test(rawMaintenanceId)
+    ? rawMaintenanceId
+    : null;
+  const maintenanceListed = maintenanceId !== null &&
+    projects.some((project) => String(project.id) === maintenanceId);
+  const plan = planRefusedRedrives({
+    entries,
+    // An unidentifiable maintenance project excludes nothing: the caller below
+    // drives nothing and says it cannot tell which project is its own.
+    maintenanceProjectId: maintenanceListed ? maintenanceId : null,
+  });
+  const endpoint = redriveEndpoint(env.KIT_WEBHOOK_URL);
+  const relayToken = (env.KIT_WEBHOOK_TOKEN || "").trim();
+  const cannotAct = endpoint === null
+    ? "relay URL unset or carries no hook path (KIT_WEBHOOK_URL)"
+    : !relayToken
+    ? "KIT_WEBHOOK_TOKEN unset"
+    : maintenanceId === null
+    ? "CI_PROJECT_ID unset or not the numeric project id"
+    : "";
+  const cannotTell = maintenanceId !== null && !maintenanceListed;
+
+  if (plan.drives.length === 0) {
+    // Only named skips: a quiet night, or one whose refusals name no role.
+    for (const entry of plan.entries) log(plannedLine(entry));
+    return;
+  }
+  if (cannotTell) {
+    for (const entry of plan.entries) {
+      if (entry.disposition === "skip") log(plannedLine(entry));
+    }
+    log(
+      `webhook-redrive: cannot tell which project is its own` +
+        ` (CI_PROJECT_ID ${maintenanceId} not in group listing)`,
+    );
+    return;
+  }
+  if (cannotAct !== "") {
+    for (const entry of plan.entries) {
+      if (entry.disposition === "skip") log(plannedLine(entry));
+    }
+    log(`webhook-redrive: cannot act (${cannotAct})`);
+    return;
+  }
+  if (endpoint === null) return;
+  const clients = new Map<string, GitLabClient>();
+  for (const entry of plan.entries) {
+    if (entry.disposition !== "drive") {
+      log(plannedLine(entry));
+      continue;
+    }
+    const role = entry.role;
+    if (role === null) continue;
+    let client = clients.get(entry.projectId);
+    if (!client) {
+      client = new GitLabClient({
+        apiUrl: api.apiUrl,
+        projectId: entry.projectId,
+        token: api.token,
+        fetchFn: api.fetchFn,
+      });
+      clients.set(entry.projectId, client);
+    }
+    let notes: GitLabNote[];
+    try {
+      notes = await client.listMrNotesSince(entry.mrIid, entry.eventAt);
+    } catch (error) {
+      log(
+        `${refusedLinePrefix(entry)} skipped: notes unreadable` +
+          ` (${foldOutcomeReason(errorMessage(error), relayToken)})`,
+      );
+      continue;
+    }
+    if (roleDidWorkSince(notes, role, entry.eventAt)) {
+      log(`${refusedLinePrefix(entry)} skipped: role already reported`);
+      continue;
+    }
+    const answer = await requestRedrive({
+      endpoint,
+      token: relayToken,
+      projectId: entry.projectId,
+      key: { iid: entry.mrIid, role },
+      ...(ctx.fetchImpl ? { fetchImpl: ctx.fetchImpl } : {}),
+    });
+    if (answer.outcome === "sent") {
+      log(`${refusedLinePrefix(entry)} sent`);
+    } else {
+      log(
+        `${refusedLinePrefix(entry)} ${answer.outcome}:` +
+          ` ${foldOutcomeReason(answer.reason, relayToken)}`,
+      );
+    }
+  }
 }
 
 export async function main(opts: {
@@ -306,6 +467,16 @@ export async function main(opts: {
     if (result.refused) failing += 1;
     for (const line of result.lines) log(line);
   }
+  await redriveRefused(
+    {
+      api,
+      env: opts.env,
+      fetchImpl: opts.fetchImpl,
+      log,
+    },
+    projects.value,
+    results.flatMap((result) => result.entries),
+  );
   log(
     `webhook-deliveries: projects=${projects.value.length} hooks=${hooks}` +
       ` refused=${refused} in ${failing} project(s)` +

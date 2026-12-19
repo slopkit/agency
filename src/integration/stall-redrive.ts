@@ -471,7 +471,7 @@ export async function requestRedrive(input: {
   endpoint: string;
   token: string;
   projectId: string;
-  key: RedriveKey;
+  key: Pick<RedriveKey, "iid" | "role">;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }): Promise<RedriveAnswer> {
