@@ -24,7 +24,7 @@ export type ToolName =
   | "web.search"
   | "memory.read"
   | "memory.write"
-  | "memory.search"
+  | "memory.grep"
   | "memory.list"
   | "memory.projects";
 

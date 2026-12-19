@@ -99,7 +99,7 @@ in
   };
 
   # `scripts/wait-ci.sh` needs `glab` and `grep`; `sed`/`awk`/`diff` are table
-  # stakes for a shell an agent is told to work in, and `rg` backs memory_search.
+  # stakes for a shell an agent is told to work in, and `rg` backs memory_grep.
   # `glab` stays here rather than via `layers.gitlab` so only the operator and the
   # steward compose that layer. OpenCode itself comes from the `opencode` layer.
   packages = [
@@ -225,9 +225,9 @@ in
       description = "Create or update a page in the group memory wiki.";
       source = rewriteTool ../../src/tools/opencode/memory-write.ts;
     };
-    "memory-search" = {
+    "memory-grep" = {
       description = "Search the group memory wiki.";
-      source = rewriteTool ../../src/tools/opencode/memory-search.ts;
+      source = rewriteTool ../../src/tools/opencode/memory-grep.ts;
     };
     "memory-list" = {
       description = "List pages under a memory wiki scope.";

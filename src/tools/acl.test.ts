@@ -79,7 +79,7 @@ describe("ACL", () => {
     ) {
       expect(isToolAllowed(role, "memory.read")).toBe(true);
       expect(isToolAllowed(role, "memory.write")).toBe(true);
-      expect(isToolAllowed(role, "memory.search")).toBe(true);
+      expect(isToolAllowed(role, "memory.grep")).toBe(true);
       expect(isToolAllowed(role, "memory.list")).toBe(true);
     }
   });
@@ -163,7 +163,7 @@ describe("operator acl", () => {
       "web.search",
       "memory.read",
       "memory.write",
-      "memory.search",
+      "memory.grep",
       "memory.list",
       "memory.projects",
     ]));

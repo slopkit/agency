@@ -36,7 +36,7 @@ export type ToolMountOptions = {
   startNoteLatch?: StartNoteLatch;
   /**
    * The env the memory backend is read from (`memoryLayerFromEnv`); the
-   * process env by default. When the session mounts the memory-flat-wiki
+   * process env by default. When the session mounts rig's memory
    * layer's mem service, its `mcp__memory__*` tools replace the built-in ones.
    */
   env?: NodeJS.ProcessEnv;

@@ -399,12 +399,25 @@ describe("sharedInstructionsForRole on the layer", () => {
     expect(text).toContain("`shared/projects/index.md`");
   });
 
+  it("adds the ask rule only when the layer mounts ask", () => {
+    const plain = sharedInstructionsForRole("developer", "layer");
+    expect(plain).not.toContain("mcp__memory-ask__ask");
+    for (const system of ["flat-wiki", "tiered"] as const) {
+      const text = sharedInstructionsForRole("developer", "layer", system, true);
+      expect(text).toContain("`mcp__memory-ask__ask`");
+      expect(text).toContain("does not see your role's own pages");
+    }
+    expect(sharedInstructionsForRole("developer", "builtin", "flat-wiki", true)).not.toContain(
+      "mcp__memory-ask__ask",
+    );
+  });
+
   it("maps the skills' names onto the tiered tools and says what a note is", () => {
     const text = sharedInstructionsForRole("developer", "layer", "tiered");
     for (const tool of TIERED_MEMORY_TOOLS) {
       expect(text).toContain(`\`${memoryToolName(tool)}\``);
     }
-    for (const old of ["memory_read", "memory_search", "memory_list", "memory_write"]) {
+    for (const old of ["memory_read", "memory_grep", "memory_list", "memory_write"]) {
       expect(text).toContain(`\`${old}\``);
     }
     expect(text).toContain("300 tokens");

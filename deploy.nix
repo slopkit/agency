@@ -132,7 +132,7 @@
       (if feedbackProjects == "" then { } else { KIT_FEEDBACK_PROJECTS = feedbackProjects; })
       // (if mobKey == "" then { } else { MOB_API_KEY = mobKey; })
     ) // (
-      # Groups whose new sessions use the memory-flat-wiki layer
+      # Groups whose new sessions use rig's memory layer
       # (`memoryBackendFromEnv`): a comma list, `*` for every group. Unset, every
       # session keeps agency's built-in memory. Left out when empty, because
       # Push rejects an empty app.env value.
@@ -148,6 +148,16 @@
         tieredProjects = variables.KIT_MEMORY_TIERED_PROJECTS or "";
       in
       if tieredProjects == "" then { } else { KIT_MEMORY_TIERED_PROJECTS = tieredProjects; }
+    ) // (
+      # The rig token the memory layer's `ask` creates and prompts the shared
+      # memory-ask session with (`memoryAskCreateEnv`), minted with
+      # `rig token mint --label memory-ask --scope session:create --scope acp
+      # --agent memory-ask` and the model key put in its bag. Unset, `ask`
+      # answers that it is not configured. Left out when empty, like the groups.
+      let
+        askToken = variables.MEM_ASK_TOKEN or "";
+      in
+      if askToken == "" then { } else { MEM_ASK_TOKEN = askToken; }
     );
 
     resources = {

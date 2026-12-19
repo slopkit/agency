@@ -8,7 +8,6 @@
     { policy = "deadnix/unused-lambda-pattern"; subject = "layers/devenv/default.nix"; digest = "0227cd6c2dbce5da253f285a244b26a3ca0b695c44a58bac7e6f66109f9146e5"; }
     { policy = "deadnix/unused-lambda-pattern"; subject = "layers/devenv/flake.nix"; digest = "e0c4c701b6cfb6d337c1b9d286cb20d63b03a63684ddc96b3e694c7ec8dc7a9e"; }
     { policy = "deadnix/unused-lambda-pattern"; subject = "layers/fetched-skills/flake.nix"; digest = "f9b70fba10a4030ae8f440c1caec6b5109df05093d7a151fd9082857b108a791"; }
-    { policy = "deadnix/unused-lambda-pattern"; subject = "layers/memory-flat-wiki/flake.nix"; digest = "48cc427f102fca79b4539a4b2e4ae4c1a1a0492c84a185dc5953dd1f2fd17253"; }
     { policy = "deadnix/unused-lambda-pattern"; subject = "layers/operator-kit/flake.nix"; digest = "8821111c4ccd0dcb489ae165ede17cfd9478f9af52563cd5fe318496e4890725"; }
     { policy = "deadnix/unused-lambda-pattern"; subject = "layers/operator-skills/flake.nix"; digest = "afcc6dc1de8cfc1c38df5bb68dc07893d954e2253373e021234d627b28545dd0"; }
     { policy = "deadnix/unused-lambda-pattern"; subject = "layers/persona-documenter/flake.nix"; digest = "dd3dd9a778106b7224f5843d0d2710a83b9c55c140b5026dc8d245b1894cc8dd"; }
@@ -47,7 +46,6 @@
     { policy = "nixfmt/nixfmt"; subject = "layers/brave-search/default.nix"; digest = "f8f1d247527561c0c053ad28b11edc57c293c303a128c7aede29b7c4713e9a29"; }
     { policy = "nixfmt/nixfmt"; subject = "layers/devenv/default.nix"; digest = "d6392327d74484d7fee0f882470d13bbf73be2e13be545b34394a75ca9d91392"; }
     { policy = "nixfmt/nixfmt"; subject = "layers/fetched-skills/default.nix"; digest = "7670228afd341ec10bcd5ade36faf9a561be00585c896cab24dbfe1cbeb9b79e"; }
-    { policy = "nixfmt/nixfmt"; subject = "layers/memory-flat-wiki/default.nix"; digest = "576150b376723570e7ad3a6142f070d175e33cdece9c306abe266a99ed495638"; }
     { policy = "nixfmt/nixfmt"; subject = "layers/operator-kit/default.nix"; digest = "1f86a71f58047215b5eb79dd43e1bb8628dbe94e7b0188eb89916099a677e802"; }
     { policy = "nixfmt/nixfmt"; subject = "layers/operator-skills/default.nix"; digest = "1680cbf8b08f891a7488aea737d5b7557f1b18a4cc9a5c2a108905b3b481736e"; }
     { policy = "nixfmt/nixfmt"; subject = "layers/protector/default.nix"; digest = "b84ed2da56ff613ef0a37467e5086eb2089890cf1b84099a97b1d3751c1e0087"; }
