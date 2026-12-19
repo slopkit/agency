@@ -145,6 +145,14 @@ All notable changes to this project are documented here. The format follows [Kee
   `--lane-min-age-hours`; a merge request whose label history or notes could not
   be read is counted `lane-unjudged` and keeps the tracker open instead of
   closing it on an answer nobody got.
+- Every publish proves the fleet after its loop. A role whose `latest` does not
+  resolve gets one bounded publish of its agent `latest` and one re-read; a role
+  the registry could not answer for gets no repair, and any role still missing
+  or unreadable ends the run red naming it. The publish summary carries
+  `fleet=11/11` or `fleet=MISSING:<roles>` / `fleet=UNREADABLE:<roles>`, and the
+  nightly `default-branch` line carries the same token and stays green whatever
+  it says. The read checks presence only, sends no credential, and never reports
+  a complete fleet it did not prove.
 
 ### Changed
 
@@ -226,6 +234,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A red default branch whose trace holds only bare `ERROR:` lines reports their
+  count instead of `no count: no error summary in the trace`. The runner's
+  closing `ERROR: Job failed` stays excluded, and a non-zero oxlint summary is
+  still the count that wins.
 - A mirror push leaves a merge request's draft state as it found it. Writing a
   mirror file over a draft merge request stripped GitLab's draft prefix and
   marked it ready while its status label still said `draft`; a push keeps the
