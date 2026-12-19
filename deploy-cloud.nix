@@ -51,7 +51,8 @@
 
       # Full SHA so a wait can tell this revision from an old Ready pod.
       RELAY_GIT_COMMIT = variables.CI_COMMIT_SHA;
-    } // (
+    }
+    // (
       # `KIT_CONSOLE_SECRET` encrypts the GitHub tokens the console stores.
       # Without it the console refuses sign-in and the webhooks still work.
       # Left out when unset, because Push rejects an empty app.env value.
