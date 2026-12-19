@@ -6,6 +6,30 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- A GitHub adapter of the forge port (`src/forge/github.ts`, `GitHubForge`), the start of step 4 of the multi-forge spec. It covers the whole `Forge` interface over GitHub's REST API, with GraphQL for drafts and auto-merge (`mergeChange(…, { whenChecksPass })` enables auto-merge at the head it read, with a merge commit). Agency's words carry over unchanged:
+  - Scoped labels are written with one colon (`status:draft`) and read back with two (`status::draft`). A label write replaces the whole list, which keeps each scope exclusive.
+  - Reaction names map to GitHub's eight reactions. A finished wake shows 🚀 and a failed one 😕.
+  - Workflow runs read in pipeline words (`success`, `failed`, `running`, …), one combined run per head commit.
+  - `uploadFile` commits the file to an `agency-uploads` branch and links it, because GitHub has no attachment API.
+- `gitHubEvent` turns a delivery (the `X-GitHub-Event` header plus its body) into a forge event. `verifyGitHubSignature` checks `X-Hub-Signature-256`.
+- GitHub App identities. A `ForgeIdentity` with an `appId` stores the App's private key, and the token provider mints installation tokens for the repository asked about. It caches each token until five minutes before it expires (`src/github/app-auth.ts`; `forRole(role, repo)`).
+- Tools act on GitHub when the session has `KIT_FORGE=github`, `GITHUB_REPOSITORY` and `GITHUB_TOKEN` (`forgeFromEnv`).
+- The relay serves GitHub connections at `POST /hooks/github/<connection id>`. It checks `X-Hub-Signature-256` first, then builds one handler per repository, so an App's installation tokens are minted for that repository.
+- A repository is keyed by its numeric id, as a GitLab project is, so session names keep their shape. The forge path comes from `GITHUB_REPOSITORY`.
+- Sessions get `KIT_FORGE=github`, `GITHUB_REPOSITORY` and `GITHUB_TOKEN`. The same token is also set as `GITLAB_TOKEN` with `GITLAB_HOST` set to the GitHub host, which is where Rig reads its clone credential.
+- A stored connection's handler now reads changes through its own env, not the process env: its host on GitLab, its forge on GitHub.
+- Wake markers act on GitHub when the session has `KIT_FORGE=github`.
+- App connections get no repository hook, because the App's webhook already delivers; machine-user connections get one, as on GitLab.
+- See the relay README, *GitHub connections*.
+- GitHub sessions speak GitHub's words:
+  - The change tools are `pr_*` (`pr_comment`, `pr_merge`, …), and their descriptions, the instructions and the wake prompts say pull request, PR and `#12` (`src/forge/vocabulary.ts`).
+  - Label names keep agency's form, and `mr_iid` in plans stays as it is.
+- Reviewer and Tester verdicts are published as commit statuses, on both forges, so a repo can require them before a merge:
+  - `agency/review` is pending at `ready-for-review`, then success or failure on the reviewer's verdict.
+  - `agency/test` is pending while testing, then success or failure on the tester's verdict.
+  - The forge port gains `setCommitCheck`. A refused check never fails the status change.
+- On GitHub, `mr_merge` (`pr_merge`) merges now when the repository allows it, and otherwise enables auto-merge (`reason: auto_merge_enabled`), so the repo's rules decide.
+- `gh` is in the agency and operator layers, next to `glab`.
 - Console write actions on the task screen, each as the signed-in person: approve the design (`draft` → `ready`), request changes (the reply box's text as a note, then `ready-for-review` → `changes-requested`), unblock (`blocked` → `draft`), merge when the pipeline succeeds, and stop the task's running sessions (needs write access, checked with the person's token, because the stop uses the relay's runtime credential). The screen offers only the actions that fit the task's state, and a Diff button shows the change's files. `POST /api/task/action`, `GET /api/task/diff`. The forge gains `listChangeDiffs`, `canWrite` and `mergeChange(…, { whenChecksPass })`. The conversation reads a note's role from its role marker when a machine account wrote it.
 - The relay schedules the daily roles (`src/scheduler/`): indexer 05:00, guardian 06:00, janitor 07:00 and documentation sweep 08:00 UTC by default, for every enrolled project of every stored GitLab connection (a member project with `.slopkit/config.ts` or `.mjs` on its default branch). A connection can move or switch off a job (`schedule`). Runs are claimed once per connection, project, job and day in `agency_daily_run`, so several pods start one. The relay's own tenant keeps its pipeline schedules until `KIT_RELAY_SCHEDULER=on`. The daily CLIs export their runs as functions over an env (`runGuardianDaily`, `runJanitorSurvey`, `runIndexerDaily`, `runDocumenterSweep`).
 - The relay serves stored GitLab connections at `POST /hooks/gitlab/<connection id>` (`createRelayRouter`). Each connection's handler runs with an env built from that connection (`connectionEnv`): its host, its role and service tokens from the secret store, its webhook secret, its tenant's default runtime, its memory namespace, and none of the relay's own tenant's tokens or keys. The dispatch path reads the handler's env (`DispatchDeps.env`) instead of `process.env`. A stored runtime may name the token its agent webhooks accept (`triggerTokenRef`). See the relay README, *Tenants and connections*.

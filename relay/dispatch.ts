@@ -12,6 +12,8 @@ import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { gitlabEnvConfig } from "../src/gitlab/env.ts";
 import { cloneDepthForRole, resolveJobClone } from "../src/relay/clone.ts";
+import { forgeFromEnv, forgeKindFromEnv, gitHubRepoOf } from "../src/forge/from-env.ts";
+import { forgeText } from "../src/forge/vocabulary.ts";
 import { utcDay } from "../src/util/day.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
@@ -1014,6 +1016,8 @@ async function dispatchWork(
       prompt,
     ].join("\n");
   }
+  // The wake text is written in GitLab's words; a GitHub session reads its own.
+  prompt = forgeText(prompt, forgeKindFromEnv(deps.env ?? process.env));
 
   // Stamped once per wake, before the dispatch attempt: it seeds the silence
   // window *and* the failure-note key, so the throw path and the detector agree
@@ -1109,6 +1113,9 @@ export async function resolveCloneFromEnv(
   }
   const branch =
     work.mode === "split" || work.mode === "epic-split" ? "target" : "source";
+  if (forgeKindFromEnv(env) === "github") {
+    return await resolveGitHubClone(work, env, token, branch);
+  }
   return resolveJobClone({
     projectId: work.projectId,
     mrIid: work.mrIid,
@@ -1117,4 +1124,30 @@ export async function resolveCloneFromEnv(
     branch,
     ...(work.defaultBranch ? { defaultBranch: work.defaultBranch } : {}),
   });
+}
+
+/**
+ * The GitHub clone: `<web>/<owner>/<repo>.git` and the pull request's branch.
+ * Rig sends the session's token as Basic auth to `GITLAB_HOST`, which a
+ * GitHub session sets to the GitHub host, so the URL carries no credential.
+ */
+async function resolveGitHubClone(
+  work: AgentWork,
+  env: NodeJS.ProcessEnv,
+  token: string,
+  branch: "source" | "target",
+): Promise<{ cloneUrl: string; branch: string }> {
+  const forge = forgeFromEnv(work.projectId, { ...env, GITHUB_TOKEN: token });
+  const web = (env.KIT_FORGE_WEB_URL || "https://github.com").replace(/\/+$/, "");
+  const cloneUrl = `${web}/${gitHubRepoOf(work.projectId, env)}.git`;
+  if (work.mrIid <= 0) {
+    const name = work.defaultBranch || await forge.getDefaultBranch() || "";
+    if (!name) throw new Error("resolveGitHubClone: no default branch");
+    return { cloneUrl, branch: name };
+  }
+  const change = await forge.getChange(work.mrIid);
+  return {
+    cloneUrl,
+    branch: branch === "target" ? change.targetBranch : change.sourceBranch,
+  };
 }

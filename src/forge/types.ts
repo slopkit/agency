@@ -128,6 +128,15 @@ export type CommitInput = {
   authorEmail?: string;
 };
 
+/** A verdict check on a commit: `agency/review`, `agency/test`. */
+export type CommitCheck = {
+  sha: string;
+  name: string;
+  state: "pending" | "success" | "failure";
+  description?: string;
+  url?: string;
+};
+
 export interface Forge {
   readonly kind: ForgeKind;
 
@@ -200,6 +209,12 @@ export interface Forge {
     target: ReactionTarget & { name: string },
   ): Promise<{ duplicate: boolean }>;
   addCommitComment(sha: string, body: string): Promise<{ id?: number }>;
+  /**
+   * Publish a verdict on a commit as a commit status (GitLab, and GitHub,
+   * where a ruleset can require it like a check), replacing that name's
+   * earlier state.
+   */
+  setCommitCheck(check: CommitCheck): Promise<void>;
   /** Upload a local file; `markdown` is ready to paste into a note. */
   uploadFile(path: string): Promise<{ markdown: string }>;
 

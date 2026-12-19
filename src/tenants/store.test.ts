@@ -37,6 +37,17 @@ describe("connectionProblem", () => {
     })).toMatch(/shared: expected a secret reference/);
   });
 
+  it("takes a GitHub App id only on GitHub, and only a number", () => {
+    const app = { username: "agency[bot]", tokenRef: "env://KEY", appId: "42" };
+    expect(connectionProblem({ ...connection, shared: app })).toMatch(/not GitHub/);
+    expect(connectionProblem({ ...connection, forge: "github", shared: app })).toBeNull();
+    expect(connectionProblem({
+      ...connection,
+      forge: "github",
+      shared: { ...app, appId: "agency" },
+    })).toMatch(/numeric id/);
+  });
+
   it("refuses bad ids, plain http, missing identities and unknown roles", () => {
     expect(connectionProblem({ ...connection, id: "Acme GL" })).toMatch(/connection id/);
     expect(connectionProblem({ ...connection, apiUrl: "http://gitlab.acme.test" })).toMatch(/https/);

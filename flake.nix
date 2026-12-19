@@ -689,7 +689,7 @@
             ''
               set -euo pipefail
               for root in "$developerRoot" "$stewardRoot"; do
-                for tool in sed awk diff rg glab; do
+                for tool in sed awk diff rg glab gh; do
                   if [ ! -x "$root/bin/$tool" ]; then
                     echo "missing '$tool' in $root/bin" >&2
                     exit 1

@@ -25,8 +25,14 @@ export type IdentityMode = "single" | "per-role" | "machine-users";
 export type ForgeIdentity = {
   /** The forge username, e.g. `bot-reviewer` or `agency[bot]`. */
   username: string;
-  /** A secret reference, e.g. `env://KIT_TOKEN_REVIEWER`. */
+  /**
+   * A secret reference, e.g. `env://KIT_TOKEN_REVIEWER`. With `appId` it
+   * names the GitHub App's private key, and tokens are installation tokens
+   * minted from it.
+   */
   tokenRef: string;
+  /** The GitHub App this identity is (`single` and `per-role` on GitHub). */
+  appId?: string;
 };
 
 export type ForgeConnection = {
@@ -46,7 +52,7 @@ export type ForgeConnection = {
    * The identity for work that belongs to no role (label bookkeeping, the
    * memory repo): the group token on SlopKit's GitLab. Falls back to `shared`.
    */
-  service?: { username?: string; tokenRef: string };
+  service?: { username?: string; tokenRef: string; appId?: string };
   /**
    * Usernames that are ours but act for no role, so a note they write is
    * never read as a person's request (the relay's own account). Matched

@@ -598,6 +598,49 @@ credential lives:
   connection's identity to a project and send one event (or run
   `ensure-webhook`) to enrol it.
 
+### GitHub connections
+
+A GitHub connection (`"forge": "github"`, `apiUrl` `https://api.github.com`,
+`webUrl` `https://github.com`, or a GitHub Enterprise host's) receives its
+deliveries at `POST /hooks/github/<connection id>`. The relay checks
+`X-Hub-Signature-256` against `webhookSecretRef` before it reads anything else,
+then builds one handler per repository.
+
+```json
+{
+  "id": "acme-gh",
+  "tenantId": "acme",
+  "forge": "github",
+  "apiUrl": "https://api.github.com",
+  "webUrl": "https://github.com",
+  "identityMode": "single",
+  "shared": { "username": "acme-agency[bot]", "appId": "123456", "tokenRef": "bao://tenant/acme/github#private_key" },
+  "webhookSecretRef": "bao://tenant/acme/github#webhook"
+}
+```
+
+- **Apps.** An identity with an `appId` is a GitHub App, and its `tokenRef`
+  names the App's private key. The relay mints an installation token for each
+  repository it serves, and mints a new one before the old one expires. Point
+  the App's webhook at the connection's URL. The relay adds no repository hooks
+  for an App, so no event arrives twice.
+- **Machine users.** In the `machine-users` mode each role's `tokenRef` is
+  that account's PAT. The relay adds a repository hook for these, as on GitLab.
+- **Words.** Labels keep agency's scoped names: `status::ready` is stored on
+  GitHub as `status:ready`. Reactions are display only. Workflow runs count as
+  the pipeline.
+- **Sessions.** A session on GitHub gets `KIT_FORGE=github`,
+  `GITHUB_REPOSITORY` and its role's token as `GITHUB_TOKEN`. It gets the same
+  token as `GITLAB_TOKEN`, with `GITLAB_HOST` set to the GitHub host, because
+  Rig reads its clone credential from those names. An installation token lasts
+  an hour, so a session that runs longer loses forge access until its next
+  wake.
+- **Checks and merging.** The reviewer's and tester's verdicts are the
+  commit statuses `agency/review` and `agency/test`; add them to the
+  repository's required checks. `pr_merge` merges at once when the rules
+  allow it, and otherwise turns on auto-merge.
+- **Not yet on GitHub:** memory, the daily roles and the console.
+
 ### Daily roles
 
 The relay runs the daily roles itself (`src/scheduler/`): every five minutes it

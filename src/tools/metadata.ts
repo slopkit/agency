@@ -55,6 +55,7 @@ export const MERGE_DESCRIPTION =
   "If the pipeline failed, fix CI, push, and call again. " +
   "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
   "A successful merge clears every `status::*` label and an open `human::question`, and keeps the rest; do not set a status afterwards. " +
+  "On GitHub, `reason: auto_merge_enabled` means the repository's rules (required checks or reviews) hold the merge and GitHub merges it once they pass; your part is done. " +
   "Do not use raw glab.";
 
 export const WEB_SEARCH_DESCRIPTION =

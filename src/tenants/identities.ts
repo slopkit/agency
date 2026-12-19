@@ -24,7 +24,7 @@ export function identityFor(
 /** The credential for work that belongs to no role. */
 export function serviceIdentity(
   connection: ForgeConnection,
-): { username?: string; tokenRef: string } | undefined {
+): { username?: string; tokenRef: string; appId?: string } | undefined {
   return connection.service ?? connection.shared;
 }
 

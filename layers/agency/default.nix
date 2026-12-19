@@ -111,6 +111,8 @@ in
     pkgs.diffutils
     pkgs.ripgrep
     pkgs.glab
+    # GitHub sessions (`KIT_FORGE=github`): `gh` reads `GITHUB_TOKEN`.
+    pkgs.gh
   ];
 
   # Agency owns its webhook ingress, not the generic `gitlab` provider. The

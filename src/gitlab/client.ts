@@ -393,6 +393,26 @@ export class GitLabClient {
     ) as { id?: number; note?: string };
   }
 
+  /** Set a commit status (`pending`, `running`, `success`, `failed`, `canceled`). */
+  async setCommitStatus(
+    sha: string,
+    status: { state: string; name: string; description?: string; targetUrl?: string },
+  ): Promise<void> {
+    await this.request(
+      "POST",
+      `/statuses/${encodeURIComponent(sha)}`,
+      {
+        body: {
+          state: status.state,
+          name: status.name,
+          ...(status.description ? { description: status.description.slice(0, 255) } : {}),
+          ...(status.targetUrl ? { target_url: status.targetUrl } : {}),
+        },
+        error: `set status ${status.name} on ${sha.slice(0, 12)}`,
+      },
+    );
+  }
+
   /** Every note on an MR, oldest first, all pages. */
   async listMrNotes(mrIid: number): Promise<GitLabNote[]> {
     const { items } = await this.pages<GitLabNote>(

@@ -815,13 +815,22 @@ export async function merge(
   }
   try {
     const merged = await step.do("merge", async () => {
+      // On GitHub the repository's rules decide: the merge happens now or
+      // auto-merge waits for its required checks and reviews.
       const result = await ctx.forge.mergeChange(mrIid, {
-        sha: mr.headSha,
+        ...(mr.headSha ? { sha: mr.headSha } : {}),
+        ...(ctx.forge.kind === "github" ? { whenChecksPass: true } : {}),
       });
       return { state: result.state, web_url: result.url };
     });
     if (merged.state === "merged") {
       await clearMergedMrLabels(ctx, mrIid, labels);
+    } else if (ctx.forge.kind === "github" && merged.state === "open") {
+      return {
+        merged: false,
+        reason: "auto_merge_enabled",
+        webUrl: merged.web_url,
+      };
     }
     return { merged: merged.state === "merged", webUrl: merged.web_url };
   } catch (error) {

@@ -89,6 +89,13 @@ export function connectionProblem(connection: ForgeConnection): string | null {
       return `${where}: expected a secret reference (env://NAME or bao://path#field), not a value`;
     }
   }
+  const apps = [
+    connection.shared?.appId,
+    connection.service?.appId,
+    ...Object.values(connection.roles ?? {}).map((identity) => identity?.appId),
+  ].filter((id) => id !== undefined);
+  if (apps.length > 0 && connection.forge !== "github") return "appId is for GitHub Apps; this connection is not GitHub";
+  if (apps.some((id) => !/^\d+$/.test(id))) return "appId must be the GitHub App's numeric id";
   for (const [job, slot] of Object.entries(connection.schedule ?? {})) {
     if (!["indexer", "guardian", "janitor", "documenter-sweep"].includes(job)) return `unknown scheduled job ${JSON.stringify(job)}`;
     if (slot !== false && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(slot))) return `schedule.${job} must be "HH:MM" (UTC) or false`;
@@ -128,7 +135,7 @@ export function runtimeProblem(tenantId: string, runtime: RuntimeRegistration): 
 type Identities = {
   shared?: ForgeIdentity;
   roles?: Partial<Record<IdentityRole, ForgeIdentity>>;
-  service?: { username?: string; tokenRef: string };
+  service?: { username?: string; tokenRef: string; appId?: string };
   machineUsernames?: string[];
   machinePattern?: string;
   webhookSecretRef?: string;
