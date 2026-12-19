@@ -16,7 +16,7 @@
  * Env: GITLAB_TOKEN (or KIT_TOKEN_DOCUMENTER), CI_PROJECT_ID, CI_PROJECT_PATH,
  * CI_PROJECT_URL, CI_DEFAULT_BRANCH, GITLAB_HOST.
  */
-import { RuntimeClient } from "@slopkit/runtime-client";
+import { roleRuntimeClient } from "../runtime/role-runtime.ts";
 import { documenterSweepConversationId } from "../agent-ci/conversation-id.ts";
 import { createGitLabClient } from "../gitlab/client.ts";
 import { gitLabForge } from "../forge/gitlab.ts";
@@ -250,7 +250,7 @@ export async function runDocumenterSweep(env: NodeJS.ProcessEnv): Promise<string
       ).join(",")
     }`,
   );
-  const client = RuntimeClient.fromEnv(env);
+  const client = roleRuntimeClient("documenter", env);
   const result = await dispatchDocumenterSweep({
     client: client as unknown as SweepRuntimeClient,
     ...run,
