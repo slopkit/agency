@@ -203,7 +203,7 @@ function pushSyncSummary(result: Awaited<ReturnType<typeof runPushSync>>): strin
 export async function defaultSyncPushFromRef(
   opts: {
     projectId: string;
-    sha: string;
+    sha: string | null;
     previousSha?: string | null;
     recordEvent?: RelayObservability["recordEvent"];
   },
@@ -251,16 +251,17 @@ export async function defaultSyncPushFromRef(
     { previousSha: opts.previousSha ?? null },
   );
   const summary = pushSyncSummary(result);
+  const shortSha = opts.sha?.slice(0, 8) || "deleted";
   console.log(
-    `relay: push sync project=${opts.projectId} sha=${
-      opts.sha.slice(0, 8)
-    } ${summary}`,
+    `relay: push sync project=${opts.projectId} sha=${shortSha} ${summary}`,
   );
+  const ok = result.failed.length === 0 &&
+    !result.unresolvedRange?.startsWith("comparison failed");
   recordEvent({
     kind: "push-sync",
     projectId: opts.projectId,
     action: "sync",
-    ok: result.failed.length === 0,
+    ok,
     detail: summary,
   });
   for (const duplicate of result.duplicates) {

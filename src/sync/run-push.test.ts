@@ -142,6 +142,20 @@ describe("runPushSync", () => {
     expect(result.updated).toEqual([]);
   });
 
+  it("records a branch deletion as an unresolved range", async () => {
+    const compareChanges = vi.fn(async () => ({ paths: [], truncated: false }));
+    const result = await runPushSync(null, {
+      compareChanges,
+      listTree: vi.fn(async () => []),
+      getFile: vi.fn(async () => null),
+      getMergeRequest: vi.fn(),
+      updateMergeRequest: vi.fn(),
+      updateIssue: vi.fn(),
+    }, { previousSha: "cafe0000" });
+    expect(compareChanges).not.toHaveBeenCalled();
+    expect(result.unresolvedRange).toMatch(/deleted ref/);
+  });
+
   it("writes nothing and records why a comparison failed", async () => {
     const listTree = vi.fn(async () => []);
     const result = await runPushSync("deadbeef", {

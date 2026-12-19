@@ -89,16 +89,18 @@ async function collectWithRetry(
  * without walking the mirror tree at all.
  */
 export async function runPushSync(
-  sha: string,
+  sha: string | null,
   gitlab: RunPushGitlab,
   opts: RunPushSyncOptions = {},
 ): Promise<ApplyPushResult> {
+  const nextSha = (sha ?? "").trim();
+  if (!nextSha) return unresolvedResult("deleted ref");
   const previousSha = (opts.previousSha ?? "").trim();
   if (!previousSha) return unresolvedResult("no previous SHA");
 
   let comparison: PushComparison;
   try {
-    comparison = await gitlab.compareChanges(previousSha, sha);
+    comparison = await gitlab.compareChanges(previousSha, nextSha);
   } catch (error) {
     return unresolvedResult(`comparison failed: ${errorMessage(error)}`);
   }
@@ -115,6 +117,6 @@ export async function runPushSync(
   const changedMirrorPaths = comparison.paths.filter(isMirrorPath);
   if (changedMirrorPaths.length === 0) return emptyResult();
 
-  const { items } = await collectWithRetry(gitlab, sha, changedMirrorPaths);
+  const { items } = await collectWithRetry(gitlab, nextSha, changedMirrorPaths);
   return applyPushSync(items, gitlab);
 }

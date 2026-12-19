@@ -24,6 +24,7 @@ import {
   mapWebhookToTriggerVars,
   projectFromWebhook,
   pushCheckoutSha,
+  pushDeletedBranch,
   pushPreviousSha,
   type TriggerVars,
 } from "../src/relay/gitlab-payload.ts";
@@ -151,7 +152,7 @@ export type RelayDeps = {
   }) => Promise<void>;
   syncPushFromRef?: (opts: {
     projectId: string;
-    sha: string;
+    sha: string | null;
     previousSha: string | null;
     recordEvent?: RelayObservability["recordEvent"];
   }) => Promise<void>;
@@ -963,7 +964,7 @@ export function createRelayHandler(
 
       const pushSha = pushCheckoutSha(event);
       if (kind === "push") {
-        if (!pushSha) {
+        if (!pushSha && !pushDeletedBranch(event)) {
           console.log(
             `relay: ignore push project=${projectId} ref=${
               String(event.ref ?? "")
@@ -1006,7 +1007,9 @@ export function createRelayHandler(
         // evidence in front of a reviewer.
         if (pushedBranch === defaultBranch) {
           console.log(
-            `relay: push to ${defaultBranch} project=${projectId} sha=${pushSha.slice(0, 8)} (no dispatch)`,
+            `relay: push to ${defaultBranch} project=${projectId} sha=${
+              pushSha?.slice(0, 8) ?? "deleted"
+            } (no dispatch)`,
           );
         }
         return;

@@ -197,6 +197,9 @@ export async function main(options: LinkPlanMainOptions = {}): Promise<number> {
       continue;
     }
 
+    // Record the claim as it is decided, in dry run too, so a later plan
+    // matching the same target sees this one as its owner.
+    item.frontmatter.mr_iid = match.mrIid;
     linked++;
     if (!match.confirmedByTitle) branchOnly++;
     log(

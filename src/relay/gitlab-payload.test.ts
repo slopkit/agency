@@ -4,6 +4,7 @@ import {
   mapWebhookToTriggerVars,
   projectFromWebhook,
   pushCheckoutSha,
+  pushDeletedBranch,
   pushPreviousSha,
 } from "./gitlab-payload.ts";
 
@@ -197,5 +198,27 @@ describe("pushPreviousSha", () => {
       before: "0123456789abcdef",
     })).toBeNull();
     expect(pushPreviousSha({ object_kind: "note" })).toBeNull();
+  });
+});
+
+describe("pushDeletedBranch", () => {
+  it("recognizes a branch deletion and ignores tags and live pushes", () => {
+    expect(pushDeletedBranch({
+      object_kind: "push",
+      ref: "refs/heads/gone",
+      after: "0000000000000000000000000000000000000000",
+      checkout_sha: null,
+    })).toBe(true);
+    expect(pushDeletedBranch({
+      object_kind: "push",
+      ref: "refs/heads/main",
+      after: "deadbeef",
+    })).toBe(false);
+    expect(pushDeletedBranch({
+      object_kind: "push",
+      ref: "refs/tags/v1",
+      after: "0000000000000000000000000000000000000000",
+    })).toBe(false);
+    expect(pushDeletedBranch({ object_kind: "note" })).toBe(false);
   });
 });

@@ -1829,7 +1829,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(getRelayObservability().persisted).toBe(other);
   });
 
-  it("ignores tag and deleted-branch pushes", async () => {
+  it("ignores tag pushes", async () => {
     const syncPushFromRef = vi.fn(async () => undefined);
     const tag = await postHook(
       {
@@ -1840,19 +1840,30 @@ describe("createRelayHandler — Rig dispatch", () => {
       },
       { syncPushFromRef },
     );
+    expect(tag.status).toBe(204);
+    expect(syncPushFromRef).not.toHaveBeenCalled();
+  });
+
+  it("hands a deleted-branch push to the sync as an unresolved range", async () => {
+    const syncPushFromRef = vi.fn(async () => undefined);
     const deleted = await postHook(
       {
         object_kind: "push",
         ref: "refs/heads/gone",
+        before: "0123456789abcdef0123456789abcdef01234567",
         after: "0000000000000000000000000000000000000000",
         checkout_sha: null,
         project,
       },
       { syncPushFromRef },
     );
-    expect(tag.status).toBe(204);
     expect(deleted.status).toBe(204);
-    expect(syncPushFromRef).not.toHaveBeenCalled();
+    expect(syncPushFromRef).toHaveBeenCalledWith({
+      projectId: "42",
+      sha: null,
+      previousSha: "0123456789abcdef0123456789abcdef01234567",
+      recordEvent: expect.any(Function),
+    });
   });
 
   it("acks a push before the sync and only logs a failed sync", async () => {

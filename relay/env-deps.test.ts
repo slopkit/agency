@@ -216,4 +216,67 @@ describe("defaultSyncPushFromRef", () => {
     expect(logs.some((line) => line.includes(detail))).toBe(true);
     expect(events.some((event) => event.detail === detail)).toBe(true);
   });
+
+  it("reports a deleted branch as an unresolved range without fetching", async () => {
+    const events: RelayEvent[] = [];
+    const logs: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    });
+    vi.stubGlobal("fetch", () => {
+      throw new Error("should not fetch for a deleted branch");
+    });
+
+    await defaultSyncPushFromRef(
+      {
+        projectId: "102",
+        sha: null,
+        previousSha: "def456",
+        recordEvent: (event) => {
+          const recorded = recordEvent(event);
+          events.push(recorded);
+          return recorded;
+        },
+      },
+      { GITLAB_TOKEN: "token", GITLAB_HOST: "gitlab.example" },
+    );
+
+    const detail =
+      "updated=0 unchanged=0 skipped=0 duplicate=0 closed=0 failed=0 range=deleted ref";
+    expect(logs.some((line) => line.includes(detail))).toBe(true);
+    expect(events.some((event) => event.detail === detail)).toBe(true);
+    expect(events.find((event) => event.detail === detail)?.ok).toBe(true);
+  });
+
+  it("marks a failed comparison event not ok", async () => {
+    const events: RelayEvent[] = [];
+    const logs: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    });
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("Forbidden", { status: 403 })));
+
+    await defaultSyncPushFromRef(
+      {
+        projectId: "102",
+        sha: "abc123",
+        previousSha: "def456",
+        recordEvent: (event) => {
+          const recorded = recordEvent(event);
+          events.push(recorded);
+          return recorded;
+        },
+      },
+      { GITLAB_TOKEN: "token", GITLAB_HOST: "gitlab.example" },
+    );
+
+    const summary = events.find((event) =>
+      event.detail?.startsWith("updated=0 unchanged=0 skipped=0 duplicate=0 closed=0 failed=0 range=comparison failed:")
+    );
+    expect(summary).toBeDefined();
+    expect(summary?.ok).toBe(false);
+    expect(logs.some((line) => line.includes("range=comparison failed:")))
+      .toBe(true);
+  });
 });

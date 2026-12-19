@@ -78,7 +78,6 @@ export function addFrontmatterKey(
   return lines.join("\n");
 }
 
-
 /**
  * Remove one key from a document's frontmatter without reformatting the rest.
  *

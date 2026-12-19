@@ -50,6 +50,16 @@ export function pushPreviousSha(event: unknown): string | null {
   return sha;
 }
 
+/** Whether a push event reports a branch deletion (all-zero `after`). */
+export function pushDeletedBranch(event: unknown): boolean {
+  if (!event || typeof event !== "object") return false;
+  const body = event as Record<string, unknown>;
+  if (body.object_kind !== "push") return false;
+  const ref = String(body.ref ?? "");
+  if (!ref.startsWith("refs/heads/")) return false;
+  return String(body.after ?? "").trim() === DELETED_SHA;
+}
+
 export function labelTitles(labels: unknown): string[] {
   if (!Array.isArray(labels)) return [];
   return labels

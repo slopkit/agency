@@ -85,4 +85,60 @@ describe("link-plan-mrs backfill ownership guard", () => {
     expect(await readFile(join(dir, otherPlan), "utf8")).toContain("mr_iid: 13");
     expect(await readFile(join(dir, ownedSpec), "utf8")).toContain("mr_iid: 12");
   });
+
+  it("records each link so a second plan matching the same MR is reported owned", async () => {
+    dir = await mkdtemp(join(tmpdir(), "link-plan-two-"));
+    await mkdir(join(dir, ".slopkit/specs/demo"), { recursive: true });
+    await mkdir(join(dir, ".slopkit/plans/tasks/demo"), { recursive: true });
+    const specPath = ".slopkit/specs/demo/SPEC.md";
+    const planPath = ".slopkit/plans/tasks/demo/plan.md";
+    await writeFile(
+      join(dir, specPath),
+      "---\ntitle: Demo\n---\n# Demo\n",
+      "utf8",
+    );
+    await writeFile(
+      join(dir, planPath),
+      "---\ntitle: Demo\nkind: task\n---\nPlan.\n",
+      "utf8",
+    );
+    const fetchImpl = async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("source_branch=plan%2Fdemo")) {
+        return json([{
+          iid: 12,
+          title: "Demo",
+          source_branch: "plan/demo",
+          state: "opened",
+        }]);
+      }
+      return json([]);
+    };
+    const lines: string[] = [];
+    const log = (...args: unknown[]) => lines.push(args.join(" "));
+    const code = await main({
+      argv: ["--apply"],
+      env: {
+        CI_PROJECT_ID: "102",
+        GITLAB_TOKEN: "token",
+        GITLAB_HOST: "gitlab.example",
+      },
+      root: dir,
+      fetchImpl,
+      log,
+      logError: log,
+    });
+    expect(code).toBe(1);
+    expect(lines.at(-1)).toContain("linked=1");
+    expect(lines.at(-1)).toContain("owned=1");
+    expect(lines.some((line) =>
+      line.startsWith("owned") && line.includes(planPath)
+    )).toBe(true);
+    const contents = await Promise.all([
+      readFile(join(dir, specPath), "utf8"),
+      readFile(join(dir, planPath), "utf8"),
+    ]);
+    expect(contents.filter((content) => content.includes("mr_iid: 12")))
+      .toHaveLength(1);
+  });
 });
