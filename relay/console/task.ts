@@ -54,6 +54,8 @@ export type TaskView = {
   counts: { notes: number; system: number; agents: number };
   /** What the person may do from this screen (`actions.ts`). */
   actions: TaskAction[];
+  /** Every label but the status, which `statusText` already shows. */
+  labels: string[];
 };
 
 /** `bot-developer` → `developer`; a human username stays "". */
@@ -121,6 +123,7 @@ export function buildTask(input: {
     question,
     session: input.session,
     conversation,
+    labels: labels.filter((label) => !label.startsWith("status::")),
     actions: availableActions({
       labels,
       state: mr.state,

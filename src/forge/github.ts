@@ -229,7 +229,7 @@ function enc(path: string): string {
 }
 
 export type GitHubForgeConfig = GitHubCall & {
-  /** `owner/repo`. */
+  /** `owner/repo`, or the repository's numeric id. */
   repo: string;
   /** Branch that `uploadFile` commits attachments to. */
   uploadBranch?: string;
@@ -239,7 +239,10 @@ export class GitHubForge implements Forge {
   readonly kind = "github" as const;
 
   readonly call: GitHubCall;
+  /** `owner/repo`, or the repository's numeric id. */
   readonly repo: string;
+  /** `/repos/owner/repo`, or `/repositories/<id>`, which GitHub serves alike. */
+  private readonly prefix: string;
   private readonly uploadBranch: string;
   private repoInfo: Promise<{
     full_name: string;
@@ -251,23 +254,24 @@ export class GitHubForge implements Forge {
     const { repo, uploadBranch, ...call } = config;
     this.call = call;
     this.repo = repo;
+    this.prefix = /^\d+$/.test(repo) ? `/repositories/${repo}` : `/repos/${repo}`;
     this.uploadBranch = uploadBranch ?? "agency-uploads";
   }
 
   private get<T>(path: string): Promise<T> {
-    return githubRequest<T>(this.call, { path: `/repos/${this.repo}${path}` });
+    return githubRequest<T>(this.call, { path: `${this.prefix}${path}` });
   }
 
   private send<T>(method: string, path: string, body?: unknown): Promise<T> {
     return githubRequest<T>(this.call, {
       method,
-      path: `/repos/${this.repo}${path}`,
+      path: `${this.prefix}${path}`,
       ...(body !== undefined ? { body } : {}),
     });
   }
 
   private pages<T>(path: string, pick?: (page: unknown) => T[]): Promise<T[]> {
-    return githubPages<T>(this.call, `/repos/${this.repo}${path}`, pick);
+    return githubPages<T>(this.call, `${this.prefix}${path}`, pick);
   }
 
   private info() {
@@ -280,6 +284,13 @@ export class GitHubForge implements Forge {
       this.repoInfo = null;
     });
     return this.repoInfo;
+  }
+
+  /** `owner/repo`, read from GitHub when the forge was built from an id. */
+  private async fullName(): Promise<string> {
+    return this.repo.includes("/")
+      ? this.repo
+      : (await this.getRepoPath()) ?? this.repo;
   }
 
   async getRepoPath(): Promise<string | null> {
@@ -409,7 +420,7 @@ export class GitHubForge implements Forge {
   }
 
   async listChangesBySourceBranch(branch: string): Promise<Change[]> {
-    const owner = this.repo.split("/")[0] ?? "";
+    const owner = (await this.fullName()).split("/")[0] ?? "";
     const head = encodeURIComponent(`${owner}:${branch}`);
     return (await this.pages<GitHubPull>(`/pulls?state=all&head=${head}`))
       .filter((pr) => pr.head.ref === branch)
@@ -639,7 +650,7 @@ export class GitHubForge implements Forge {
     const content = REACTIONS[target.name] ?? target.name;
     const res = await githubFetch(this.call, {
       method: "POST",
-      path: `/repos/${this.repo}${this.reactionsPath(target)}`,
+      path: `${this.prefix}${this.reactionsPath(target)}`,
       body: { content },
     });
     // 200 answers a reaction this identity had already given; 201 a new one.
@@ -680,7 +691,7 @@ export class GitHubForge implements Forge {
       content: bytes.toString("base64"),
       branch,
     });
-    const url = `https://github.com/${this.repo}/blob/${branch}/${enc(target)}?raw=true`;
+    const url = `https://github.com/${await this.fullName()}/blob/${branch}/${enc(target)}?raw=true`;
     const image = /\.(png|jpe?g|gif|webp|svg)$/i.test(name);
     return { markdown: `${image ? "!" : ""}[${name}](${url})` };
   }
@@ -759,7 +770,7 @@ export class GitHubForge implements Forge {
   async getFile(path: string, ref: string): Promise<string | null> {
     try {
       return await githubRequest<string>(this.call, {
-        path: `/repos/${this.repo}/contents/${enc(path)}?ref=${encodeURIComponent(ref)}`,
+        path: `${this.prefix}/contents/${enc(path)}?ref=${encodeURIComponent(ref)}`,
         accept: "application/vnd.github.raw",
       });
     } catch (error) {
