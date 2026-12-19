@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import { connectionProblem, createTenantStore, runtimeProblem, type Queryable } from "./store.ts";
+import type { ForgeConnection } from "./types.ts";
+
+const connection: ForgeConnection = {
+  id: "acme-gl",
+  tenantId: "acme",
+  forge: "gitlab",
+  apiUrl: "https://gitlab.acme.test/api/v4/",
+  webUrl: "https://gitlab.acme.test",
+  identityMode: "single",
+  shared: { username: "project_9_bot_x", tokenRef: "bao://tenant/acme/gitlab#token" },
+  webhookSecretRef: "bao://tenant/acme/gitlab#webhook",
+};
+
+function fakeDb(results: Record<string, unknown[]> = {}) {
+  const calls: Array<{ sql: string; params?: unknown[] }> = [];
+  const db: Queryable = {
+    query: <R,>(sql: string, params?: unknown[]) => {
+      calls.push({ sql, params });
+      const key = Object.keys(results).find((k) => sql.includes(k));
+      return Promise.resolve({ rows: (key ? results[key] : []) as R[] });
+    },
+  };
+  return { db, calls };
+}
+
+describe("connectionProblem", () => {
+  it("accepts a well-formed connection", () => {
+    expect(connectionProblem(connection)).toBeNull();
+  });
+
+  it("refuses a raw token where a reference belongs", () => {
+    expect(connectionProblem({
+      ...connection,
+      shared: { username: "x", tokenRef: "glpat-abcdef" },
+    })).toMatch(/shared: expected a secret reference/);
+  });
+
+  it("refuses bad ids, plain http, missing identities and unknown roles", () => {
+    expect(connectionProblem({ ...connection, id: "Acme GL" })).toMatch(/connection id/);
+    expect(connectionProblem({ ...connection, apiUrl: "http://gitlab.acme.test" })).toMatch(/https/);
+    expect(connectionProblem({ ...connection, shared: undefined })).toMatch(/shared identity/);
+    expect(connectionProblem({ ...connection, identityMode: "per-role", roles: {} })).toMatch(/at least one role/);
+    expect(connectionProblem({
+      ...connection,
+      identityMode: "per-role",
+      roles: { boss: { username: "b", tokenRef: "env://B" } } as ForgeConnection["roles"],
+    })).toMatch(/unknown role/);
+    expect(connectionProblem({ ...connection, machinePattern: "(" })).toMatch(/regular expression/);
+  });
+
+  it("checks runtimes the same way", () => {
+    expect(runtimeProblem("acme", { name: "gpu", url: "https://rig.acme.test", tokenRef: "bao://t#rig" })).toBeNull();
+    expect(runtimeProblem("acme", { name: "gpu", url: "https://rig.acme.test", tokenRef: "secret" })).toMatch(/tokenRef/);
+    expect(runtimeProblem("acme", { name: "GPU", url: "https://rig.acme.test", tokenRef: "env://T" })).toMatch(/runtime name/);
+  });
+});
+
+describe("createTenantStore", () => {
+  it("creates the tables once and writes identities as JSON", async () => {
+    const { db, calls } = fakeDb();
+    const store = createTenantStore(db);
+    await store.putTenant({ id: "acme", name: "Acme" });
+    await store.putConnection(connection);
+    expect(calls.filter((c) => c.sql.includes("create table"))).toHaveLength(1);
+    const insert = calls.find((c) => c.sql.includes("insert into agency_forge_connection"));
+    expect(insert?.params?.slice(0, 6)).toEqual([
+      "acme-gl", "acme", "gitlab", "https://gitlab.acme.test/api/v4", "https://gitlab.acme.test", "single",
+    ]);
+    expect(JSON.parse(String(insert?.params?.[6]))).toEqual({
+      shared: connection.shared,
+      webhookSecretRef: connection.webhookSecretRef,
+    });
+  });
+
+  it("refuses an invalid connection before touching the database", async () => {
+    const { db, calls } = fakeDb();
+    await expect(createTenantStore(db).putConnection({ ...connection, webhookSecretRef: "hunter2" }))
+      .rejects.toThrow(/webhookSecretRef/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("assembles tenants from the three tables", async () => {
+    const { db } = fakeDb({
+      "from agency_tenant": [{ id: "acme", name: "Acme", default_runtime: "gpu" }],
+      "from agency_forge_connection": [{
+        id: "acme-gl", tenant_id: "acme", forge: "gitlab",
+        api_url: "https://gitlab.acme.test/api/v4", web_url: "https://gitlab.acme.test",
+        identity_mode: "single", identities: JSON.stringify({ shared: connection.shared }),
+      }],
+      "from agency_rig_runtime": [{ tenant_id: "acme", name: "gpu", url: "https://rig.acme.test", token_ref: "bao://t#rig" }],
+    });
+    const [tenant] = await createTenantStore(db).list();
+    expect(tenant).toEqual({
+      id: "acme",
+      name: "Acme",
+      defaultRuntime: "gpu",
+      connections: [{
+        id: "acme-gl", tenantId: "acme", forge: "gitlab",
+        apiUrl: "https://gitlab.acme.test/api/v4", webUrl: "https://gitlab.acme.test",
+        identityMode: "single", shared: connection.shared,
+      }],
+      runtimes: [{ name: "gpu", url: "https://rig.acme.test", tokenRef: "bao://t#rig" }],
+    });
+  });
+});
