@@ -75,9 +75,13 @@ description: Verify work against plans after preview deploy or when preview envs
 
    Use the Scenario, Screen, and Screen State in the caption. Do not attach
    every screen of a large suite: attach the screens the MR changed or the ones
-   that prove the acceptance criteria. If the project configures Hunt's hosted
-   server, `hunt upload` also gives a Run Overview link; the attached
-   screenshots are what a person reads, so the review does not depend on it.
+   that prove the acceptance criteria. When `hunt.toml` has `[server]`
+   (SlopKit's suites point at `https://hunt-server.slopkit.dev`, and the
+   runtime gives you its token as `HUNT_TOKEN`), run `hunt upload` after the
+   run and put the Run Overview image and the run's link it prints at the top
+   of that comment's body, so a person can open the run and the Experience Map.
+   An upload that fails is not a finding against the MR: say so in the comment
+   and keep the attached screenshots, which are what a person reads.
 6. **UI design gate.** You are the human in the UI loop — no human is available
    in this automated flow — so the design decision is yours. When the work has a
    UI or preview URL, run `impeccable critique` (and `audit`) against the
