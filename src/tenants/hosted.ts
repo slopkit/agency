@@ -9,7 +9,8 @@
  * registered their wakes start nothing.
  */
 import { loginKey, type TenantStore } from "./store.ts";
-import type { ForgeConnection } from "./types.ts";
+import { parseSecretRef } from "./secrets.ts";
+import type { ForgeConnection, RuntimeRegistration, Tenant } from "./types.ts";
 
 /** Whether this relay is the hosted one. */
 export function isHosted(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -82,6 +83,110 @@ export function hostedConnection(login: string, app: HostedApp): ForgeConnection
   };
 }
 
+/** A Rig runtime SlopKit offers; only an admin attaches one to a tenant. */
+export type HostedRuntime = {
+  name: string;
+  label: string;
+  url: string;
+  tokenRef: string;
+  triggerTokenRef?: string;
+};
+
+export const SLOPKIT_PREFIX = "slopkit-";
+export const OWN_RUNTIME = "own";
+const RUNTIME_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
+
+/** `KIT_HOSTED_RUNTIMES`, a JSON list; throws naming the variable on anything malformed. */
+export function hostedRuntimesFromEnv(env: NodeJS.ProcessEnv = process.env): HostedRuntime[] {
+  const raw = (env.KIT_HOSTED_RUNTIMES ?? "").trim();
+  if (!raw) return [];
+  const bad = (why: string): never => {
+    throw new Error(`KIT_HOSTED_RUNTIMES: ${why}`);
+  };
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    return bad("not JSON");
+  }
+  if (!Array.isArray(list)) return bad("expected a JSON array");
+  return (list as unknown[]).map((item, i) => {
+    const e = (item ?? {}) as Partial<HostedRuntime>;
+    if (typeof e.name !== "string" || !RUNTIME_NAME.test(e.name)) {
+      return bad(`entry ${i}: name must be lowercase letters, digits and dashes`);
+    }
+    let url: URL;
+    try {
+      url = new URL(String(e.url));
+    } catch {
+      return bad(`entry ${i}: url is not a URL`);
+    }
+    if (url.protocol !== "https:") return bad(`entry ${i}: url must be https`);
+    for (const key of ["tokenRef", "triggerTokenRef"] as const) {
+      if (e[key] === undefined && key === "triggerTokenRef") continue;
+      try {
+        parseSecretRef(String(e[key]));
+      } catch {
+        return bad(`entry ${i}: ${key} must be a secret reference`);
+      }
+    }
+    return {
+      name: e.name,
+      label: typeof e.label === "string" && e.label.trim() ? e.label.trim() : e.name,
+      url: url.toString().replace(/\/+$/, ""),
+      tokenRef: e.tokenRef as string,
+      ...(e.triggerTokenRef ? { triggerTokenRef: e.triggerTokenRef } : {}),
+    };
+  });
+}
+
+/** `KIT_HOSTED_ADMINS`: GitHub logins, comma separated, lowercased. */
+export function hostedAdmins(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  return new Set(
+    (env.KIT_HOSTED_ADMINS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
+  );
+}
+
+export function slopkitRegistration(entry: HostedRuntime): RuntimeRegistration {
+  return {
+    name: `${SLOPKIT_PREFIX}${entry.name}`,
+    url: entry.url,
+    tokenRef: entry.tokenRef,
+    ...(entry.triggerTokenRef ? { triggerTokenRef: entry.triggerTokenRef } : {}),
+  };
+}
+
+/** Where an owner's runtime token lives in OpenBao. */
+export function ownRuntimeRef(tenantId: string): string {
+  return `bao://tenant/${tenantId}/runtime/${OWN_RUNTIME}#token`;
+}
+
+/** Make `runtime` the tenant's only runtime and its default; null removes all. */
+export async function setTenantRuntime(
+  store: TenantStore,
+  tenantId: string,
+  runtime: RuntimeRegistration | null,
+): Promise<void> {
+  const tenant = (await store.list()).find((t) => t.id === tenantId);
+  if (!tenant) throw new Error(`no tenant ${tenantId}`);
+  if (runtime) await store.putRuntime(tenantId, runtime);
+  for (const old of tenant.runtimes) {
+    if (old.name !== runtime?.name) await store.removeRuntime(tenantId, old.name);
+  }
+  await store.putTenant({ id: tenantId, name: tenant.name, defaultRuntime: runtime?.name ?? null });
+}
+
+/** What runs a tenant's agents, as the console shows it. */
+export function runtimeKind(tenant: Tenant): { kind: "slopkit" | "own" | "none"; name?: string; host?: string } {
+  const current = tenant.runtimes.find((r) => r.name === tenant.defaultRuntime) ?? tenant.runtimes[0];
+  if (!current) return { kind: "none" };
+  const host = new URL(current.url).host;
+  if (current.name.startsWith(SLOPKIT_PREFIX)) {
+    return { kind: "slopkit", name: current.name.slice(SLOPKIT_PREFIX.length), host };
+  }
+  return { kind: "own", name: current.name, host };
+}
+
 /**
  * Make (or refresh) an invited account's tenant and drop it from the
  * waitlist. An existing tenant keeps its name, runtimes and default runtime,
@@ -91,12 +196,14 @@ export async function admitAccount(
   store: TenantStore,
   app: HostedApp,
   login: string,
+  runtime?: RuntimeRegistration | null,
 ): Promise<string> {
   const connection = hostedConnection(login, app);
   const exists = (await store.list()).some((tenant) => tenant.id === connection.tenantId);
   if (!exists) await store.putTenant({ id: connection.tenantId, name: login.trim() });
   await store.putConnection(connection);
   if (exists) await store.setSuspended(connection.tenantId, false);
+  if (runtime) await setTenantRuntime(store, connection.tenantId, runtime);
   await store.removeWaitlist(login);
   return connection.tenantId;
 }

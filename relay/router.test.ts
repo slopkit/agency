@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { createTenantRegistry } from "../src/tenants/registry.ts";
 import type { SecretStore } from "../src/tenants/secrets.ts";
+import { createMemoryTenantStore } from "../src/tenants/memory-store.ts";
 import type { TenantStore } from "../src/tenants/store.ts";
 import type { Tenant } from "../src/tenants/types.ts";
 import { createRelayRouter, type RelayDeps } from "./server.ts";
@@ -291,6 +292,33 @@ describe("createRelayRouter, hosted", () => {
       headers: { "x-github-event": event, "x-hub-signature-256": signature },
     }) as unknown as IncomingMessage;
   }
+
+  it("attaches the runtime an invite carries", async () => {
+    const shared = {
+      name: "shared", label: "SlopKit shared", url: "https://rig-runtime.slopkit.dev",
+      tokenRef: "bao://platform/runtime/shared#token",
+    };
+    const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
+    const store = createMemoryTenantStore();
+    await store.invite("acme-corp", "slopkit-shared");
+    const router = createRelayRouter(env, {}, {
+      registry: createTenantRegistry({ env, store }),
+      store,
+      secrets: appSecrets,
+      tokensFor: (connection) => ({
+        connection,
+        forRole: () => Promise.resolve("ghs_installation"),
+        service: () => Promise.resolve("ghs_installation"),
+        webhookSecret: () => appSecrets.get(connection.webhookSecretRef ?? ""),
+      }),
+      handlerFor: () => (_req: IncomingMessage, res: ServerResponse) => {
+        res.writeHead(204).end();
+        return Promise.resolve();
+      },
+    });
+    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toBe(204);
+    expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
+  });
 
   it("makes tenant gh-<login> when an invited account installs the App", async () => {
     const { router, tenants, waitlist } = hostedSetup(["acme-corp"]);

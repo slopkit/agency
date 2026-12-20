@@ -49,8 +49,11 @@ import {
 import {
   admitAccount,
   hostedAppFromEnv,
+  hostedRuntimesFromEnv,
   hostedTenantId,
   isHosted,
+  slopkitRegistration,
+  SLOPKIT_PREFIX,
   type HostedApp,
 } from "../src/tenants/hosted.ts";
 import type { TenantStore } from "../src/tenants/store.ts";
@@ -2181,7 +2184,11 @@ export function createRelayRouter(
     if (event === "installation" && action === "suspend") {
       await store.setSuspended(tenantId, true);
     } else {
-      await admitAccount(store, app, login);
+      const choice = await store.inviteRuntime(login);
+      const offered = hostedRuntimesFromEnv(env);
+      const entry = choice ? offered.find((r) => `${SLOPKIT_PREFIX}${r.name}` === choice) : undefined;
+      if (choice && !entry) console.log(`relay: hosted ${login} invite names runtime ${choice}, which is not offered; admitted without one`);
+      await admitAccount(store, app, login, entry ? slopkitRegistration(entry) : null);
     }
     registry.invalidate();
     console.log(`relay: hosted ${login} ${event}.${action} -> tenant ${tenantId}`);
