@@ -194,6 +194,19 @@ describe("createRelayRouter", () => {
   });
 });
 
+describe("createRelayRouter, not hosted", () => {
+  it("leaves /api/hosted/* to the main handler", async () => {
+    const router = createRelayRouter({ RELAY_GIT_COMMIT: "abc" }, {}, {
+      registry: createTenantRegistry({ env: {}, store: { list: () => Promise.resolve([]) } as unknown as TenantStore }),
+      secrets: { get: () => Promise.resolve(null) },
+    });
+    const req = Object.assign(Readable.from([]), {
+      method: "GET", url: "/api/hosted/me", headers: {},
+    }) as unknown as IncomingMessage;
+    expect(await send(router, req)).not.toBe(401);
+  });
+});
+
 describe("createRelayRouter, hosted", () => {
   const fixture = (name: string) =>
     JSON.parse(readFileSync(new URL(`./fixtures/github-app/${name}.json`, import.meta.url), "utf8")) as Record<string, unknown>;
@@ -254,7 +267,7 @@ describe("createRelayRouter, hosted", () => {
     return { store, tenants, waitlist };
   }
 
-  function hostedSetup(invites: string[] = []) {
+  function hostedSetup(invites: string[] = [], extra: { consoleSession?: () => Promise<null> } = {}) {
     const mem = memoryStore(invites);
     const built: Array<{ env: NodeJS.ProcessEnv; deps: RelayDeps }> = [];
     const seen: string[] = [];
@@ -262,6 +275,7 @@ describe("createRelayRouter, hosted", () => {
       registry: createTenantRegistry({ env: hostedEnv, store: mem.store }),
       store: mem.store,
       secrets: appSecrets,
+      ...extra,
       // The App's private key would mint installation tokens over HTTP.
       tokensFor: (connection) => ({
         connection,
@@ -292,6 +306,14 @@ describe("createRelayRouter, hosted", () => {
       headers: { "x-github-event": event, "x-hub-signature-256": signature },
     }) as unknown as IncomingMessage;
   }
+
+  it("serves the account routes, answering 401 without a session", async () => {
+    const { router } = hostedSetup([], { consoleSession: async () => null });
+    const req = Object.assign(Readable.from([]), {
+      method: "GET", url: "/api/hosted/me", headers: {},
+    }) as unknown as IncomingMessage;
+    expect(await send(router, req)).toBe(401);
+  });
 
   it("attaches the runtime an invite carries", async () => {
     const shared = {

@@ -138,6 +138,8 @@ import {
 import { createTtlCache } from "./ttl-cache.ts";
 import { oauthConfigFromEnv } from "./console/oauth.ts";
 import { sessionStoreFromEnv } from "./console/store-from-env.ts";
+import { createHostedAdmin } from "./console/hosted-admin.ts";
+import type { ConsoleSession } from "./console/sessions.ts";
 import {
   createOperatorListRoutes,
   handleOperatorStart,
@@ -1978,6 +1980,8 @@ export function createRelayRouter(
     tokensFor?: (connection: ForgeConnection) => TokenProvider;
     /** The tenant store a hosted relay writes installations to. */
     store?: TenantStore | null;
+    /** The console session, for the hosted account routes; tests inject one. */
+    consoleSession?: (req: IncomingMessage) => Promise<ConsoleSession | null>;
   } = {},
 ): RelayHandler {
   const main = createRelayHandler(env, deps);
@@ -1989,6 +1993,31 @@ export function createRelayRouter(
     : tenantStoreFromEnv(env);
   const registry = opts.registry ?? tenantRegistryFromEnv(env, store);
   const secrets = opts.secrets ?? secretStoreFromEnv(env);
+  const hostedOrigin = (env.RELAY_PUBLIC_ORIGIN || "").trim();
+  // Built once, and only where the account routes are served.
+  const hostedSessions = hosted && store && !opts.consoleSession
+    ? sessionStoreFromEnv(env)
+    : null;
+  const hostedSession = (req: IncomingMessage): Promise<ConsoleSession | null> =>
+    hostedSessions
+      ? resolveSession(req, {
+        env,
+        store: hostedSessions,
+        oauth: oauthConfigFromEnv(env),
+        publicOrigin: hostedOrigin,
+      } as ConsoleDeps)
+      : Promise.resolve(null);
+  const hostedAdmin = hosted && store
+    ? createHostedAdmin({
+      env,
+      store,
+      secrets,
+      session: opts.consoleSession ?? hostedSession,
+      invalidate: () => registry.invalidate(),
+      publicOrigin: hostedOrigin,
+      allowedOrigins: (env.RELAY_ALLOWED_ORIGINS || "").trim(),
+    })
+    : null;
   const build = opts.handlerFor ?? createRelayHandler;
   const now = opts.now ?? Date.now;
   const handlers = new Map<string, { at: number; handler: Promise<RelayHandler> }>();
@@ -2292,6 +2321,9 @@ export function createRelayRouter(
       if (hostedClosed(url.pathname)) {
         res.writeHead(404).end("not found");
         return;
+      }
+      if (hostedAdmin && url.pathname.startsWith("/api/hosted/")) {
+        if (await hostedAdmin(req, res, url)) return;
       }
     }
 
