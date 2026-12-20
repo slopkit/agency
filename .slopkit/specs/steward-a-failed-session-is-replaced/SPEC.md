@@ -87,9 +87,11 @@ No prompt is sent to a session the runtime reports as failed; the runtime's answ
 session cannot be prompted is the reason the action changes.
 
 **One of each recovery at most.** The watch may prompt once and replace once in a run; neither is
-retried after a refusal or an unconfirmed answer. A replacement that starts and then fails again
-does not start a third session. The recovery is bounded by the watch window that already exists,
-so the guard's thirty minutes still outlive it.
+retried after a refusal or an unconfirmed answer. The two are independent: an idle session that is
+prompted and then read as `failed` still gets its one replacement, and a refused prompt does not
+spend it. A replacement that starts and then fails again does not start a third session. The
+recovery is bounded by the watch window that already exists, so the guard's thirty minutes still
+outlive it.
 
 **Never delete a live session.** Replacement deletes only the same-day session the read reported
 `failed`, through the same non-live replacement the shared daily dispatch already performs. A
@@ -109,16 +111,20 @@ the create inputs it used minutes earlier.
 ## Testing Decisions
 
 The existing steward daily suite is the seam: a fake runtime client and a fake page reader through
-the dispatch entry point, observing printed lines, page reads and the session calls in order. Its
-current case that expects a prompt against a `failed` session is the behaviour being replaced, so
-update it and add the adjacent cases:
+the dispatch entry point, observing printed lines, page reads and the session calls in order. The
+watch as written prompts any non-working status, so no case today prompts a first-read `failed`
+session; the cases that change are the absent-session watch case and the refused-prompt case
+whose second read is `failed` (both assert no create or delete). Update those and add:
 
 - a session that reads `failed` while the page is missing produces one delete of that session and
   one create under the same name and prompt, and the watch reports one replacement and no prompt;
 - a session whose first read is working, then fails without the page, is replaced once; a failed
   replacement create or a read that stays failed produces no second create or delete;
 - an idle session still gets one prompt and no delete or create, and a running session gets
-  neither, keeping the 11-28 tests unchanged.
+  neither, keeping the 11-28 idle and waiting cases unchanged; a refused prompt whose later read
+  is `failed` still gets its one replacement;
+- a session read as absent through the run entry point after an accepted create is replaced once;
+  a watch called with no create inputs still reports absent and acts nothing.
 
 The shared daily dispatch tests already cover replacement of a non-live same-day session; no new
 runtime seam or fake is introduced. The page guard's tests stay unchanged.
