@@ -149,4 +149,12 @@ describe("admitAccount with a runtime", () => {
     await admitAccount(store, app, "acme");
     expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
   });
+
+  it("does not put an existing tenant back on the invite's runtime", async () => {
+    const store = createMemoryTenantStore();
+    await admitAccount(store, app, "acme", slopkitRegistration(shared));
+    await setTenantRuntime(store, "gh-acme", { name: "own", url: "https://rig.acme.test", tokenRef: ownRuntimeRef("gh-acme") });
+    await admitAccount(store, app, "acme", slopkitRegistration(shared));
+    expect((await store.list())[0]?.defaultRuntime).toBe("own");
+  });
 });

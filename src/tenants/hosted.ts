@@ -190,7 +190,8 @@ export function runtimeKind(tenant: Tenant): { kind: "slopkit" | "own" | "none";
 /**
  * Make (or refresh) an invited account's tenant and drop it from the
  * waitlist. An existing tenant keeps its name, runtimes and default runtime,
- * and loses a suspension mark.
+ * and loses a suspension mark. `runtime` is attached only when this call
+ * creates the tenant, so a later event never undoes the owner's own choice.
  */
 export async function admitAccount(
   store: TenantStore,
@@ -203,7 +204,7 @@ export async function admitAccount(
   if (!exists) await store.putTenant({ id: connection.tenantId, name: login.trim() });
   await store.putConnection(connection);
   if (exists) await store.setSuspended(connection.tenantId, false);
-  if (runtime) await setTenantRuntime(store, connection.tenantId, runtime);
+  if (runtime && !exists) await setTenantRuntime(store, connection.tenantId, runtime);
   await store.removeWaitlist(login);
   return connection.tenantId;
 }

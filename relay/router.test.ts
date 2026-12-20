@@ -320,6 +320,33 @@ describe("createRelayRouter, hosted", () => {
     expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
   });
 
+  it("admits without a runtime the invite names but the relay does not offer", async () => {
+    const shared = {
+      name: "shared", label: "SlopKit shared", url: "https://rig-runtime.slopkit.dev",
+      tokenRef: "bao://platform/runtime/shared#token",
+    };
+    const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
+    const store = createMemoryTenantStore();
+    await store.invite("acme-corp", "slopkit-gone");
+    const router = createRelayRouter(env, {}, {
+      registry: createTenantRegistry({ env, store }),
+      store,
+      secrets: appSecrets,
+      tokensFor: (connection) => ({
+        connection,
+        forRole: () => Promise.resolve("ghs_installation"),
+        service: () => Promise.resolve("ghs_installation"),
+        webhookSecret: () => appSecrets.get(connection.webhookSecretRef ?? ""),
+      }),
+      handlerFor: () => (_req: IncomingMessage, res: ServerResponse) => {
+        res.writeHead(204).end();
+        return Promise.resolve();
+      },
+    });
+    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toBe(204);
+    expect((await store.list())[0]?.defaultRuntime).toBeUndefined();
+  });
+
   it("makes tenant gh-<login> when an invited account installs the App", async () => {
     const { router, tenants, waitlist } = hostedSetup(["acme-corp"]);
     expect(await send(router, appDelivery("installation", fixture("installation-created")))).toBe(204);
