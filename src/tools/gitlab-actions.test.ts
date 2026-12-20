@@ -91,6 +91,38 @@ describe("mr_comment", () => {
     expect(result.output.noteId).toBe(99);
   });
 
+  it("links the MR and the note it posted", async () => {
+    const gitlab = mockGitlab();
+    (gitlab as unknown as { getProject: () => Promise<unknown> }).getProject = vi.fn(
+      async () => ({ id: 1, web_url: "https://gitlab.example/g/p/" }),
+    );
+    const tool = createCommentTool(makeCtx({ role: "planner", forge: gitLabForge(gitlab) }));
+    const result = await tool.run({
+      data: { body: "hello human" },
+      ...runOpts,
+    }) as { output: { webUrl?: string; noteUrl?: string } };
+    expect(result.output.webUrl).toBe("https://gitlab.example/g/p/-/merge_requests/3");
+    expect(result.output.noteUrl).toBe(
+      "https://gitlab.example/g/p/-/merge_requests/3#note_99",
+    );
+  });
+
+  it("still posts when the project's page cannot be read", async () => {
+    const gitlab = mockGitlab();
+    (gitlab as unknown as { getProject: () => Promise<unknown> }).getProject = vi.fn(
+      async () => {
+        throw new Error("403");
+      },
+    );
+    const tool = createCommentTool(makeCtx({ role: "planner", forge: gitLabForge(gitlab) }));
+    const result = await tool.run({
+      data: { body: "hello human" },
+      ...runOpts,
+    }) as { output: { posted: boolean; noteUrl?: string } };
+    expect(result.output.posted).toBe(true);
+    expect(result.output.noteUrl).toBeUndefined();
+  });
+
   it("posts a commit comment when there is no MR", async () => {
     const gitlab = mockGitlab();
     const tool = createCommentTool(makeCtx({

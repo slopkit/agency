@@ -932,11 +932,13 @@ export class GitLabClient {
     id: number;
     path_with_namespace?: string;
     default_branch?: string;
+    web_url?: string;
   }> {
     return await this.request<{
       id: number;
       path_with_namespace?: string;
       default_branch?: string;
+      web_url?: string;
     }>("GET", "", { error: "get project" }) ?? { id: Number(this.config.projectId) };
   }
 

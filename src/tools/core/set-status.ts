@@ -24,6 +24,7 @@ import {
 } from "../../gitlab/mr-history.ts";
 import type { StepRunner } from "../step.ts";
 import { assertAllowed } from "./acl.ts";
+import { linksOf } from "./links.ts";
 import {
   BudgetExceededError,
   InvalidTransitionError,
@@ -36,7 +37,14 @@ export type SetStatusOutput = {
   from: MrStatus;
   to: MrStatus;
   sideEffects: string[];
+  /** The merge request's page. */
+  webUrl?: string;
 };
+
+async function withMrUrl(ctx: ToolContext, out: SetStatusOutput): Promise<SetStatusOutput> {
+  const links = ctx.mrIid > 0 ? await linksOf(ctx) : null;
+  return links ? { ...out, webUrl: links.change(ctx.mrIid) } : out;
+}
 
 function describeTransitions(role: AgentRole): string {
   const lines = transitionsForRole(role).map((t) => {
@@ -126,7 +134,7 @@ export async function setStatus(
     // Flue durable steps reject undefined; return a recorded value.
     return null;
   });
-  return { from, to, sideEffects };
+  return await withMrUrl(ctx, { from, to, sideEffects });
 }
 
 /**
@@ -153,5 +161,5 @@ export async function setStatusAny(
     // Flue durable steps reject undefined; return a recorded value.
     return null;
   });
-  return { from, to, sideEffects };
+  return await withMrUrl(ctx, { from, to, sideEffects });
 }
