@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- CI jobs no longer carry the `k8s` tag, so either Nix runner can take them, agentix or discworld. That includes the jobs in `templates/gitlab-ci/agentic.yml`. The tag had pinned them to the agentix runner alone, so they queued there while discworld sat idle. None of them talk to the cluster. Push's `deploy` keeps `[nix, k8s]`.
 - The relay deployed at relay.slopkit.dev reads `bao://` references from agentix's OpenBao (`BAO_ADDR`, Kubernetes auth as role `kit-relay`), so a stored connection can keep its credentials there instead of in env. That role may only read `secret/data/tenant/*`.
 
 ## [0.2.1] - 2026-12-19
