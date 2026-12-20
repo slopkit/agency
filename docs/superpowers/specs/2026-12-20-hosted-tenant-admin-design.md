@@ -25,15 +25,19 @@ admin put it there.
 ## Roles
 
 - **Admin:** a GitHub login listed in `KIT_HOSTED_ADMINS` (comma-separated,
-  case-insensitive), set in `deploy-cloud.nix`. Admins use `/admin` and may
-  act on any tenant.
+  case-insensitive), set in `deploy-cloud.nix`. Admins use the console view
+  `#/admin` and may act on any tenant.
 - **Owner of `gh-<login>`:** for a user account, that user. For an
   organization, its owners: the relay asks GitHub with the signed-in person's
   own token (`GET /user/memberships/orgs/<org>`, `state: active`,
-  `role: admin`). Members who are not owners are refused. The answer is not
+  `role: admin`). The GitHub App needs the Organization permission
+  "Members: read" for that call to work with user tokens. Members who are not owners are refused. The answer is not
   cached across requests.
 - Everyone signs in through the existing console session. Every write is a
-  POST behind the console's existing same-origin checks.
+  POST behind the console's existing same-origin checks. The routes are
+  `/api/hosted/*`: `GET me`; `POST onboarding`, `runtime`, `runtime/remove`;
+  `GET admin`; `POST admin/approve`, `admin/invite`, `admin/uninvite`,
+  `admin/runtime`, `admin/remove`.
 
 ## Runtimes
 
@@ -45,8 +49,9 @@ Two kinds of runtime registration:
   agentix. The first entry is `rig-runtime.slopkit.dev`.
 - **Own runtime:** a URL and token the owner supplies.
 
-A tenant has at most one runtime at a time: the registration named `slopkit`
-or `own`, which is also its default runtime. A tenant record keeps which
+A tenant has at most one runtime at a time: the registration named
+`slopkit-<entry name>` for a SlopKit runtime or `own`, which is also its
+default runtime. A tenant record keeps which
 SlopKit runtime it uses by copying that entry's url and references; the token
 itself is never shown to the tenant.
 
@@ -63,7 +68,7 @@ itself is never shown to the tenant.
   owner's settings show a SlopKit runtime read-only, as "Set by SlopKit".
 - An admin's "Add account" (invite before install) carries a runtime choice.
   It counts as the admin's approval; the runtime is attached when the install
-  event makes the tenant.
+  event makes the tenant, and only then. An existing tenant keeps its runtime.
 
 ### Own runtime checks
 
@@ -86,7 +91,7 @@ stored the same way; approval attaches it.
 
 The relay checks the resolved addresses when it saves the runtime, not on each
 wake. A runtime whose DNS later moves onto a blocked network is not caught;
-`/admin` shows every tenant's runtime host so an admin can see it.
+`#/admin` shows every tenant's runtime host so an admin can see it.
 
 ## Console
 
@@ -102,7 +107,7 @@ choice until approval.
 For each tenant the person owns: the current runtime (name, host, SlopKit or
 own); a form to set or replace their own runtime; a button to remove it.
 
-### `/admin` (admins)
+### `#/admin` (admins)
 
 - **Waitlist:** login, installation id, installed at, the requested runtime.
   Approve takes a runtime (SlopKit entry, the requested own runtime, or none);
@@ -133,12 +138,13 @@ own); a form to set or replace their own runtime; a button to remove it.
 - `src/tenants/secrets.ts`: `put(ref, value)` on the OpenBao store, used only
   for own runtime tokens.
 - `src/tenants/store.ts`: the new columns and their getters and setters.
-- `relay/console/admin.ts` (new): who-may-do-what, and the JSON routes
-  `/api/admin/*`, `/api/tenant/*` and `/api/onboarding`. `app.ts` only routes
+- `relay/console/hosted-admin.ts` (new): who-may-do-what, and the JSON routes
+  `/api/hosted/*`. `app.ts` only routes
   to it, and only when hosted.
-- Console front end: the pending page, Settings and Admin views in the
+- Console front end: the views `#/pending`, `#/settings` and `#/admin` in the
   existing app.
-- `scripts/tenants.ts invite <login> [--runtime <name>]`.
+- `scripts/tenants.ts invite <login> [--runtime slopkit-<name>]`; an id that
+  `KIT_HOSTED_RUNTIMES` does not offer exits 2.
 - `deploy-cloud.nix`: `KIT_HOSTED_ADMINS`, `KIT_HOSTED_RUNTIMES`,
   `KIT_HOSTED_BLOCKED_NETS`.
 - nix-configs `kubenix/services/openbao.nix`: role `kit-relay-cloud` gets
