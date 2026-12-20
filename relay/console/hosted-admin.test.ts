@@ -16,12 +16,16 @@ const env = {
   KIT_GITHUB_APP_SLUG: "slopkit",
   KIT_GITHUB_APP_KEY_REF: "bao://platform/github-app#private_key",
   KIT_GITHUB_APP_WEBHOOK_SECRET_REF: "bao://platform/github-app#webhook_secret",
+  KIT_CONSOLE_FORGE: "github",
+  KIT_CONSOLE_OAUTH_CLIENT_ID: "Iv1.test",
+  KIT_CONSOLE_OAUTH_CLIENT_SECRET: "test-client-secret",
+  RELAY_PUBLIC_ORIGIN: ORIGIN,
 };
 
 const servers: Array<{ close(): void }> = [];
 afterEach(() => servers.splice(0).forEach((s) => s.close()));
 
-async function setup(opts: { user?: string | null; orgAdmin?: boolean; envOverride?: NodeJS.ProcessEnv } = {}) {
+async function setup(opts: { user?: string | null; orgAdmin?: boolean; envOverride?: NodeJS.ProcessEnv; fetchFn?: typeof fetch } = {}) {
   const store = createMemoryTenantStore();
   const written = new Map<string, string>();
   const secrets: SecretStore = {
@@ -41,7 +45,7 @@ async function setup(opts: { user?: string | null; orgAdmin?: boolean; envOverri
     session,
     invalidate: () => {},
     publicOrigin: ORIGIN,
-    fetchFn: github,
+    fetchFn: opts.fetchFn ?? github,
     checkDeps: { lookup: async () => ["203.0.113.9"], fetch: (async () => new Response("[]", { status: 200 })) as typeof fetch },
   });
   const server = createServer((req, res) => {
@@ -68,6 +72,15 @@ describe("hosted admin routes", () => {
   it("are 404 on a relay that is not hosted", async () => {
     const { call } = await setup({ envOverride: { KIT_HOSTED: "" } });
     expect((await call("/api/hosted/me")).status).toBe(599);
+  });
+
+  it("are 404 unless the console signs in with GitHub", async () => {
+    for (const override of [{ KIT_CONSOLE_FORGE: "" }, { KIT_CONSOLE_FORGE: "gitlab" }, { KIT_CONSOLE_OAUTH_CLIENT_SECRET: "" }]) {
+      const { call } = await setup({ envOverride: override });
+      const r = await call("/api/hosted/me");
+      expect(r.status).toBe(404);
+      expect((await call("/api/hosted/admin/invite", { login: "acme" })).status).toBe(404);
+    }
   });
 
   it("need a session", async () => {
@@ -157,6 +170,42 @@ describe("hosted admin routes", () => {
     await store.putWaitlist({ login: "bob", installationId: 9 });
     const me = await call("/api/hosted/me");
     expect(me.body).toMatchObject({ admin: false, accounts: [{ login: "bob", state: "pending" }], offered: [{ name: "shared", label: "Shared" }] });
+  });
+
+  it("ask GitHub once per /me for the orgs a user owns, whatever the number of accounts", async () => {
+    const calls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      calls.push(url);
+      return new Response(JSON.stringify([{ state: "active", role: "admin", organization: { login: "Acme" } }]), { status: 200 });
+    }) as typeof fetch;
+    const { store, call } = await setup({ user: "bob", fetchFn });
+    for (const login of ["acme", "other", "third"]) await store.putTenant({ id: `gh-${login}`, name: login });
+    await store.putTenant({ id: "gh-bob", name: "bob" });
+    await store.putWaitlist({ login: "fourth", installationId: 4 });
+    const me = await call("/api/hosted/me");
+    expect(me.status).toBe(200);
+    expect(((me.body?.accounts ?? []) as Array<{ login: string }>).map((a) => a.login).sort()).toEqual(["acme", "bob"]);
+    expect(calls).toEqual(["https://api.github.com/user/memberships/orgs?state=active&per_page=100"]);
+  });
+
+  it("let an admin's /me skip GitHub", async () => {
+    const calls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      calls.push(url);
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+    const { store, call } = await setup({ fetchFn });
+    await store.putTenant({ id: "gh-acme", name: "acme" });
+    expect((await call("/api/hosted/me")).body).toMatchObject({ admin: true, accounts: [{ login: "acme" }] });
+    expect(calls).toEqual([]);
+  });
+
+  it("answer 503 when GitHub rate-limits the ownership check", async () => {
+    const fetchFn = (async () => new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0" } })) as typeof fetch;
+    const { store, call } = await setup({ user: "bob", fetchFn });
+    await store.putTenant({ id: "gh-acme", name: "acme" });
+    expect((await call("/api/hosted/runtime/remove", { login: "acme" })).status).toBe(503);
+    expect((await call("/api/hosted/me")).status).toBe(503);
   });
 
   it("answer an oversized body with 413", async () => {

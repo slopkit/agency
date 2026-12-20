@@ -221,6 +221,13 @@ describe("createRelayRouter, hosted", () => {
     KIT_GITHUB_APP_KEY_REF: "bao://platform/github-app#private_key",
     KIT_GITHUB_APP_WEBHOOK_SECRET_REF: "bao://platform/github-app#webhook_secret",
   };
+  /** The console signs in with GitHub; the account routes need it. */
+  const githubConsoleEnv = {
+    ...hostedEnv,
+    KIT_CONSOLE_FORGE: "github",
+    KIT_CONSOLE_OAUTH_CLIENT_ID: "Iv1.test",
+    KIT_CONSOLE_OAUTH_CLIENT_SECRET: "test-client-secret",
+  };
   const appSecrets: SecretStore = {
     get: (ref) => Promise.resolve(
       ref === hostedEnv.KIT_GITHUB_APP_WEBHOOK_SECRET_REF ? appSecret : `value-of-${ref}`,
@@ -267,12 +274,16 @@ describe("createRelayRouter, hosted", () => {
     return { store, tenants, waitlist };
   }
 
-  function hostedSetup(invites: string[] = [], extra: { consoleSession?: () => Promise<null> } = {}) {
+  function hostedSetup(
+    invites: string[] = [],
+    extra: { consoleSession?: () => Promise<null> } = {},
+    env: NodeJS.ProcessEnv = hostedEnv,
+  ) {
     const mem = memoryStore(invites);
     const built: Array<{ env: NodeJS.ProcessEnv; deps: RelayDeps }> = [];
     const seen: string[] = [];
-    const router = createRelayRouter(hostedEnv, {}, {
-      registry: createTenantRegistry({ env: hostedEnv, store: mem.store }),
+    const router = createRelayRouter(env, {}, {
+      registry: createTenantRegistry({ env, store: mem.store }),
       store: mem.store,
       secrets: appSecrets,
       ...extra,
@@ -308,11 +319,19 @@ describe("createRelayRouter, hosted", () => {
   }
 
   it("serves the account routes, answering 401 without a session", async () => {
-    const { router } = hostedSetup([], { consoleSession: async () => null });
+    const { router } = hostedSetup([], { consoleSession: async () => null }, githubConsoleEnv);
     const req = Object.assign(Readable.from([]), {
       method: "GET", url: "/api/hosted/me", headers: {},
     }) as unknown as IncomingMessage;
     expect(await send(router, req)).toBe(401);
+  });
+
+  it("answers the account routes 404 unless the console signs in with GitHub", async () => {
+    const { router } = hostedSetup([], { consoleSession: async () => null });
+    const req = Object.assign(Readable.from([]), {
+      method: "GET", url: "/api/hosted/me", headers: {},
+    }) as unknown as IncomingMessage;
+    expect(await send(router, req)).toBe(404);
   });
 
   it("attaches the runtime an invite carries", async () => {

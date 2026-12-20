@@ -5,11 +5,13 @@
  * ever puts a tenant on a SlopKit runtime.
  *
  * Returns false for paths it does not own, and for every path when the relay
- * is not hosted.
+ * is not hosted. Every route answers 404 unless the console signs in with
+ * GitHub (`KIT_CONSOLE_FORGE=github`).
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { BodyTooLarge, readBody } from "../http-body.ts";
 import { requestOrigin } from "./app.ts";
+import { oauthConfigFromEnv } from "./oauth.ts";
 import type { ConsoleSession } from "./sessions.ts";
 import {
   OWN_RUNTIME, SLOPKIT_PREFIX, admitAccount, hostedAdmins, hostedAppFromEnv, hostedRuntimesFromEnv,
@@ -17,7 +19,7 @@ import {
   type HostedRuntime,
 } from "../../src/tenants/hosted.ts";
 import { checkOwnRuntime, blockedNetsFromEnv, type RuntimeCheckDeps } from "../../src/tenants/runtime-check.ts";
-import { ownsAccount } from "../../src/tenants/ownership.ts";
+import { ownedOrgs, ownsAccount } from "../../src/tenants/ownership.ts";
 import { loginKey, type TenantStore } from "../../src/tenants/store.ts";
 import type { SecretStore } from "../../src/tenants/secrets.ts";
 import type { RuntimeRegistration } from "../../src/tenants/types.ts";
@@ -116,9 +118,14 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
   const routes: Record<string, (req: IncomingMessage, s: ConsoleSession) => Promise<unknown>> = {
     "GET /api/hosted/me": async (_req, s) => {
       const [tenants, waitlist] = await Promise.all([store.list(), store.waitlist()]);
+      // One GitHub listing per request, not one call per account.
+      const admin = isAdmin(s);
+      const orgs = admin ? new Set<string>() : await ownedOrgs({ token: s.accessToken, apiUrl }, deps.fetchFn);
+      const username = s.username.toLowerCase();
+      const mine = (login: string) => admin || login.toLowerCase() === username || orgs.has(login.toLowerCase());
       const accounts = [];
       for (const w of waitlist) {
-        if (await owns(s, w.login)) {
+        if (mine(w.login)) {
           accounts.push({ login: w.login, tenantId: hostedTenantId(w.login), state: "pending", request: {
             ...(w.requestedRuntime ? { runtime: w.requestedRuntime } : {}),
             ...(w.requestedRuntimeUrl ? { url: w.requestedRuntimeUrl } : {}),
@@ -128,13 +135,13 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       for (const t of tenants) {
         if (!t.id.startsWith("gh-")) continue;
         const login = t.id.slice(3);
-        if (await owns(s, login)) {
+        if (mine(login)) {
           accounts.push({ login, tenantId: t.id, state: "approved", runtime: runtimeKind(t), ...(t.suspended ? { suspended: true } : {}) });
         }
       }
       const pending = accounts.some((a) => a.state === "pending");
       return {
-        admin: isAdmin(s),
+        admin,
         accounts,
         ...(pending ? { offered: offered().map(({ name, label }) => ({ name, label })) } : {}),
       };
@@ -254,6 +261,12 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
     if (!isHosted(env)) return false;
     const route = routes[`${(req.method || "GET").toUpperCase()} ${url.pathname.replace(/\/+$/, "")}`];
     if (!route) return false;
+    // Accounts are GitHub logins: ownership is asked of GitHub with the
+    // signed-in person's token, so any other sign-in has no routes here.
+    if (oauthConfigFromEnv(env)?.forge !== "github") {
+      send(res, 404, { error: "not found" });
+      return true;
+    }
     const session = await deps.session(req);
     if (!session) {
       send(res, 401, { error: "sign in required" });
