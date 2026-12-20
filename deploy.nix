@@ -69,8 +69,10 @@
           database = variables.FLUE_PG_DATABASE or "";
           host = "postgresql.postgresql.svc.cluster.local";
         in
-        if user == "" || password == "" || database == "" then ""
-        else "postgres://${user}:${password}@${host}:5432/${database}?sslmode=disable";
+        if user == "" || password == "" || database == "" then
+          ""
+        else
+          "postgres://${user}:${password}@${host}:5432/${database}?sslmode=disable";
       # Per-role PATs. The relay forwards the matching one as the session's
       # `GITLAB_TOKEN` (steward on create via stewardCreateEnv, every other role
       # in the trigger request's session env). They live here, not on the Rig
@@ -113,12 +115,14 @@
       BRAVE_API_KEY = variables.BRAVE_API_KEY or "";
       # Full SHA so integration can wait for this revision (not an old Ready pod).
       RELAY_GIT_COMMIT = variables.CI_COMMIT_SHA;
-    } // (
+    }
+    // (
       let
         janitor = variables.KIT_TOKEN_JANITOR or "";
       in
       if janitor == "" then { } else { KIT_TOKEN_JANITOR = janitor; }
-    ) // (
+    )
+    // (
       # The quickpage push token, forwarded to every session on create
       # (`quickpageCreateEnv`). Left out when the variable is unset, because
       # Push rejects an empty app.env value; without it a session starts and
@@ -127,7 +131,8 @@
         gawkPush = variables.GAWK_PUSH_TOKEN or "";
       in
       if gawkPush == "" then { } else { GAWK_PUSH_TOKEN = gawkPush; }
-    ) // (
+    )
+    // (
       # SlopKit feedback (`layers/slopkit-feedback`, `feedbackCreateEnv`): the
       # projects that opted in (`group/project`, comma list, `*` for all) and
       # the Mob API key their sessions post with. Each is left out when empty,
@@ -139,7 +144,8 @@
       in
       (if feedbackProjects == "" then { } else { KIT_FEEDBACK_PROJECTS = feedbackProjects; })
       // (if mobKey == "" then { } else { MOB_API_KEY = mobKey; })
-    ) // (
+    )
+    // (
       # Groups whose new sessions use rig's memory layer
       # (`memoryBackendFromEnv`): a comma list, `*` for every group. Unset, every
       # session keeps agency's built-in memory. Left out when empty, because
@@ -148,7 +154,8 @@
         layerGroups = variables.KIT_MEMORY_LAYER_GROUPS or "";
       in
       if layerGroups == "" then { } else { KIT_MEMORY_LAYER_GROUPS = layerGroups; }
-    ) // (
+    )
+    // (
       # Projects (`group/project`, comma list) whose new sessions on the layer
       # run mem's tiered system (`memoryBackendCreateEnv`). Unset, every layer
       # session stays on the flat wiki. Left out when empty, like the groups.
@@ -156,7 +163,8 @@
         tieredProjects = variables.KIT_MEMORY_TIERED_PROJECTS or "";
       in
       if tieredProjects == "" then { } else { KIT_MEMORY_TIERED_PROJECTS = tieredProjects; }
-    ) // (
+    )
+    // (
       # The rig token the memory layer's `ask` creates and prompts the shared
       # memory-ask session with (`memoryAskCreateEnv`), minted with
       # `rig token mint --label memory-ask --scope session:create --scope acp
@@ -166,7 +174,8 @@
         askToken = variables.MEM_ASK_TOKEN or "";
       in
       if askToken == "" then { } else { MEM_ASK_TOKEN = askToken; }
-    ) // (
+    )
+    // (
       # Rig child tokens, one per role (`src/runtime/rig-tokens.ts`), minted
       # under Agency's root token by `scripts/rig-child-tokens.ts` with the
       # role's PAT in the bag. A role whose token is set creates, reads and
@@ -191,8 +200,9 @@
           RIG_TOKEN_INDEXER = variables.RIG_TOKEN_INDEXER or "";
         };
       in
-      builtins.removeAttrs tokens
-        (builtins.filter (name: tokens.${name} == "") (builtins.attrNames tokens))
+      builtins.removeAttrs tokens (
+        builtins.filter (name: tokens.${name} == "") (builtins.attrNames tokens)
+      )
     );
 
     resources = {
