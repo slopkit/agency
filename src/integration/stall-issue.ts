@@ -634,7 +634,7 @@ export function accountingLine(accounting: CloseAccounting): string {
 }
 
 /**
- * Why a complete accounting's record cannot justify a close.
+ * Why the accounting could not justify a close.
  *
  * Names every unexplained iid in set mode, and the uncovered drop in legacy
  * mode, so a reader of the trace or the reason never has to open the issue to
