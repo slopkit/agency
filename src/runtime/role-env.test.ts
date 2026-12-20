@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { documenterCreateEnv } from "./documenter-env.ts";
 import { guardianCreateEnv } from "./guardian-env.ts";
 import { indexerCreateEnv } from "./indexer-env.ts";
-import { roleCreateEnv } from "./role-env.ts";
+import { assertRoleToken, roleCreateEnv, roleToken } from "./role-env.ts";
 import { stewardCreateEnv } from "./steward-env.ts";
 
 const env = (values: Record<string, string | undefined>) =>
@@ -374,5 +374,19 @@ describe("roleCreateEnv", () => {
         emptyAnswer: "group-and-host",
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("roleToken", () => {
+  it("reads KIT_TOKEN_<ROLE> trimmed, empty when unset", () => {
+    expect(roleToken(env({ KIT_TOKEN_JANITOR: " pat " }), "janitor")).toBe("pat");
+    expect(roleToken(env({}), "janitor")).toBe("");
+  });
+
+  it("assertRoleToken names the missing variable and the bootstrap job", () => {
+    expect(() => assertRoleToken("janitor", env({}))).toThrow(
+      "KIT_TOKEN_JANITOR is not set; run kit:ensure-identities on the default branch first",
+    );
+    expect(() => assertRoleToken("janitor", env({ KIT_TOKEN_JANITOR: "pat" }))).not.toThrow();
   });
 });

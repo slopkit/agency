@@ -23,20 +23,33 @@ export function flueConversationId(opts: {
   return base;
 }
 
+function assertDate(caller: string, date: string): void {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error(`${caller}: date must be YYYY-MM-DD (got ${date})`);
+  }
+}
+
+/** A daily cron thread id for one role, scoped by project when it has one. */
+function cronConversationId(
+  caller: string,
+  role: string,
+  date: string,
+  projectId?: string,
+): string {
+  assertDate(caller, date);
+  return projectId === undefined
+    ? `kit-cron-${role}-${date}`
+    : `kit-cron-${role}-${projectId}-${date}`;
+}
+
 /** Daily steward cron thread, scoped by calendar date. */
 export function stewardConversationId(date: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw new Error(`stewardConversationId: date must be YYYY-MM-DD (got ${date})`);
-  }
-  return `kit-cron-steward-${date}`;
+  return cronConversationId("stewardConversationId", "steward", date);
 }
 
 /** Daily guardian cron thread, scoped by project and calendar date. */
 export function guardianConversationId(projectId: string, date: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw new Error(`guardianConversationId: date must be YYYY-MM-DD (got ${date})`);
-  }
-  return `kit-cron-guardian-${projectId}-${date}`;
+  return cronConversationId("guardianConversationId", "guardian", date, projectId);
 }
 
 /** Daily documentation sweep thread, scoped by project and calendar date. */
@@ -44,28 +57,22 @@ export function documenterSweepConversationId(
   projectId: string,
   date: string,
 ): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw new Error(
-      `documenterSweepConversationId: date must be YYYY-MM-DD (got ${date})`,
-    );
-  }
-  return `kit-cron-documenter-${projectId}-${date}`;
+  return cronConversationId(
+    "documenterSweepConversationId",
+    "documenter",
+    date,
+    projectId,
+  );
 }
 
 /** Daily janitor survey thread, scoped by project and calendar date. */
 export function janitorConversationId(projectId: string, date: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw new Error(`janitorConversationId: date must be YYYY-MM-DD (got ${date})`);
-  }
-  return `kit-cron-janitor-${projectId}-${date}`;
+  return cronConversationId("janitorConversationId", "janitor", date, projectId);
 }
 
 /** Daily indexer cron thread, scoped by project and calendar date. */
 export function indexerConversationId(projectId: string, date: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw new Error(`indexerConversationId: date must be YYYY-MM-DD (got ${date})`);
-  }
-  return `kit-cron-indexer-${projectId}-${date}`;
+  return cronConversationId("indexerConversationId", "indexer", date, projectId);
 }
 
 /**

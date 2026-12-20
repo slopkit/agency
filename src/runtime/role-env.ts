@@ -119,3 +119,26 @@ export function roleCreateEnv(opts: {
   }
   return out;
 }
+
+/** The role's own PAT from `KIT_TOKEN_<ROLE>`, trimmed, or "". */
+export function roleToken(env: NodeJS.ProcessEnv, role: string): string {
+  return (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
+}
+
+/**
+ * Require a daily lane's own PAT before it starts work that cannot finish.
+ *
+ * `kit:ensure-identities` mints `KIT_TOKEN_<ROLE>` on the default branch; a
+ * missing one is a named configuration error, not a session that quietly acts
+ * as the bot.
+ */
+export function assertRoleToken(
+  role: string,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  if (!roleToken(env, role)) {
+    throw new Error(
+      `KIT_TOKEN_${role.toUpperCase()} is not set; run kit:ensure-identities on the default branch first`,
+    );
+  }
+}
