@@ -20,10 +20,22 @@ export type RuntimeCheckDeps = {
 const ALWAYS_BLOCKED = [
   "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
   "172.16.0.0/12", "192.168.0.0/16", "::/128", "::1/128", "fc00::/7", "fe80::/10",
+  "::/96", "64:ff9b::/96", "2002::/16", "224.0.0.0/4", "ff00::/8",
+  "255.255.255.255/32", "192.0.0.0/24", "198.18.0.0/15",
 ];
 
+/** CIDRs from `KIT_HOSTED_BLOCKED_NETS`; a bare address is a single host. */
 export function blockedNetsFromEnv(env: NodeJS.ProcessEnv = process.env): string[] {
-  return (env.KIT_HOSTED_BLOCKED_NETS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const entries = (env.KIT_HOSTED_BLOCKED_NETS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return entries.map((entry) => {
+    const [net = "", bits, ...rest] = entry.split("/");
+    const family = isIP(net);
+    const max = family === 6 ? 128 : 32;
+    const valid = family !== 0 && rest.length === 0 &&
+      (bits === undefined || (/^\d+$/.test(bits) && Number(bits) <= max));
+    if (!valid) throw new Error(`KIT_HOSTED_BLOCKED_NETS: ${entry} is not an address or CIDR`);
+    return `${net}/${bits ?? max}`;
+  });
 }
 
 function blockList(extra: string[]): BlockList {
@@ -64,8 +76,9 @@ export async function checkOwnRuntime(
   }
   if (url.protocol !== "https:") return no("the runtime URL must be https");
   if (!input.token.trim()) return no("the runtime token is empty");
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (policy.offered.some((r) => new URL(r.url).hostname.toLowerCase() === host)) {
+  const bare = (h: string) => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  const host = bare(url.hostname);
+  if (policy.offered.some((r) => bare(new URL(r.url).hostname) === host)) {
     return no("that host is a SlopKit runtime; ask SlopKit to attach it");
   }
   const addresses = isIP(host) ? [host] : await (deps.lookup ?? defaultLookup)(host);

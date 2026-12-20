@@ -188,6 +188,13 @@ describe("baoSecretStore.put", () => {
     expect(JSON.parse(String(post.init?.body))).toEqual({ data: { token: "new" } });
   });
 
+  it("refuses a blank value", async () => {
+    const fetchFn = (async () => { throw new Error("no call expected"); }) as typeof fetch;
+    const store = baoSecretStore({ address: "http://bao:8200", token: "t" }, { fetch: fetchFn });
+    await expect(store.put!("bao://a/b#token", "  "))
+      .rejects.toThrow("refusing to write an empty value to bao://a/b#token");
+  });
+
   it("refuses env:// through secretStoreFromEnv", async () => {
     const store = secretStoreFromEnv({ BAO_ADDR: "http://bao:8200", BAO_TOKEN: "t" });
     await expect(store.put!("env://X", "v")).rejects.toThrow(/only bao:\/\//);

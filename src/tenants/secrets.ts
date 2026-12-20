@@ -20,7 +20,11 @@ import { readFile } from "node:fs/promises";
 export interface SecretStore {
   /** The value a reference names, or null when it is unset or empty. */
   get(ref: string): Promise<string | null>;
-  /** Write a value; only stores that can write have it (OpenBao). */
+  /**
+   * Write a value; only stores that can write have it (OpenBao). It replaces
+   * the whole secret at that path: a KV v2 write makes a new version holding
+   * only this field.
+   */
   put?(ref: string, value: string): Promise<void>;
 }
 
@@ -189,6 +193,9 @@ export function baoSecretStore(
       const parsed = parseSecretRef(ref);
       if (parsed.scheme !== "bao") {
         throw new Error(`OpenBao secret store cannot write ${parsed.scheme}://`);
+      }
+      if (!value.trim()) {
+        throw new Error(`refusing to write an empty value to ${ref}`);
       }
       const res = await send(dataUrl(parsed.path), {
         method: "POST",
