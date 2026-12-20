@@ -2196,6 +2196,8 @@ export function createRelayRouter(
     if (event === "installation" && action === "deleted") {
       const removed = await store.removeTenant(tenantId);
       await store.removeWaitlist(login);
+      // A reinstall is admitted again, but never back onto a SlopKit runtime.
+      if (await store.invited(login)) await store.invite(login, null);
       registry.invalidate();
       console.log(`relay: hosted ${login} uninstalled${removed ? `, tenant ${tenantId} removed` : ""}`);
       res.writeHead(204).end();
@@ -2218,6 +2220,8 @@ export function createRelayRouter(
       const entry = choice ? offered.find((r) => `${SLOPKIT_PREFIX}${r.name}` === choice) : undefined;
       if (choice && !entry) console.log(`relay: hosted ${login} invite names runtime ${choice}, which is not offered; admitted without one`);
       await admitAccount(store, app, login, entry ? slopkitRegistration(entry) : null);
+      // An invite's runtime is used once, by the admission that creates the tenant.
+      if (choice) await store.invite(login, null);
     }
     registry.invalidate();
     console.log(`relay: hosted ${login} ${event}.${action} -> tenant ${tenantId}`);

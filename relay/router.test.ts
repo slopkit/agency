@@ -342,6 +342,57 @@ describe("createRelayRouter, hosted", () => {
     expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
   });
 
+  it("uses an invite's runtime once: a reinstall after uninstall comes back without it", async () => {
+    const shared = {
+      name: "shared", label: "SlopKit shared", url: "https://rig-runtime.slopkit.dev",
+      tokenRef: "bao://platform/runtime/shared#token",
+    };
+    const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
+    const store = createMemoryTenantStore();
+    await store.invite("acme-corp", "slopkit-shared");
+    const router = createRelayRouter(env, {}, {
+      registry: createTenantRegistry({ env, store }),
+      store,
+      secrets: appSecrets,
+      tokensFor: (connection) => ({
+        connection,
+        forRole: () => Promise.resolve("ghs_installation"),
+        service: () => Promise.resolve("ghs_installation"),
+        webhookSecret: () => appSecrets.get(connection.webhookSecretRef ?? ""),
+      }),
+      handlerFor: () => (_req: IncomingMessage, res: ServerResponse) => {
+        res.writeHead(204).end();
+        return Promise.resolve();
+      },
+    });
+    const created = fixture("installation-created");
+    expect(await send(router, appDelivery("installation", created))).toBe(204);
+    expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
+    expect(await store.inviteRuntime("acme-corp")).toBeNull();
+    expect(await send(router, appDelivery("installation", { ...created, action: "deleted" }))).toBe(204);
+    expect(await store.invited("acme-corp")).toBe(true);
+    expect(await send(router, appDelivery("installation", created))).toBe(204);
+    const tenant = (await store.list())[0];
+    expect(tenant?.id).toBe("gh-acme-corp");
+    expect(tenant?.defaultRuntime).toBeUndefined();
+    expect(tenant?.runtimes).toEqual([]);
+  });
+
+  it("clears an invite's runtime on uninstall even when it was never used", async () => {
+    const env = { ...hostedEnv };
+    const store = createMemoryTenantStore();
+    await store.invite("acme-corp", "slopkit-shared");
+    const router = createRelayRouter(env, {}, {
+      registry: createTenantRegistry({ env, store }),
+      store,
+      secrets: appSecrets,
+    });
+    const created = fixture("installation-created");
+    expect(await send(router, appDelivery("installation", { ...created, action: "deleted" }))).toBe(204);
+    expect(await store.invited("acme-corp")).toBe(true);
+    expect(await store.inviteRuntime("acme-corp")).toBeNull();
+  });
+
   it("admits without a runtime the invite names but the relay does not offer", async () => {
     const shared = {
       name: "shared", label: "SlopKit shared", url: "https://rig-runtime.slopkit.dev",

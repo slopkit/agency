@@ -114,7 +114,7 @@ async function main(argv: string[]): Promise<number> {
           console.error(`tenants: runtime ${runtime} is not in KIT_HOSTED_RUNTIMES (offered: ${names})`);
           return 2;
         }
-        await store.invite(login, runtime ?? null);
+        await store.invite(login, runtime);
         const waiting = (await store.waitlist()).find((entry) => entry.login === login);
         if (!waiting) {
           console.log(`invited ${login}; its tenant is made when it installs the App`);
@@ -129,7 +129,10 @@ async function main(argv: string[]): Promise<number> {
           );
           return 1;
         }
-        console.log(`invited ${login}; tenant ${await admitAccount(store, app, login, entry ? slopkitRegistration(entry) : null)} made from the waitlist`);
+        const tenantId = await admitAccount(store, app, login, entry ? slopkitRegistration(entry) : null);
+        // The invite's runtime is used once, by this admission.
+        await store.invite(login, null);
+        console.log(`invited ${login}; tenant ${tenantId} made from the waitlist`);
         return 0;
       }
       case "uninvite":

@@ -192,4 +192,36 @@ describe("hosted admin routes", () => {
     expect(bob?.defaultRuntime).toBe("own");
     expect(bob?.runtimes[0]?.url).toBe("https://rig.bob.test");
   });
+
+  it("clear a stale invite runtime when approving, so it never comes back", async () => {
+    const { store, call } = await setup();
+    await store.invite("bob", "slopkit-shared");
+    await store.putWaitlist({ login: "bob", installationId: 9 });
+    expect((await call("/api/hosted/admin/approve", { login: "bob" })).status).toBe(200);
+    expect(await store.invited("bob")).toBe(true);
+    expect(await store.inviteRuntime("bob")).toBeNull();
+    expect((await store.list()).find((t) => t.id === "gh-bob")?.defaultRuntime).toBeUndefined();
+  });
+
+  it("send an invite of a waitlisted login to Approve with 409", async () => {
+    const { store, call } = await setup();
+    await store.putWaitlist({ login: "bob", installationId: 9 });
+    const r = await call("/api/hosted/admin/invite", { login: "Bob", runtime: "slopkit-shared" });
+    expect(r.status).toBe(409);
+    expect(r.body).toEqual({ error: "already waiting; use Approve" });
+    expect(await store.invited("bob")).toBe(false);
+  });
+
+  it("refuse the owner of one account writing another account's runtime", async () => {
+    const { store, call } = await setup({ user: "alice" });
+    await store.putTenant({ id: "gh-alice", name: "alice" });
+    await store.putTenant({ id: "gh-bob", name: "bob" });
+    const set = await call("/api/hosted/runtime", { login: "bob", url: "https://rig.bob.test", token: "t" });
+    expect(set.status).toBe(403);
+    expect(set.body).toEqual({ error: "not allowed" });
+    const remove = await call("/api/hosted/runtime/remove", { login: "bob" });
+    expect(remove.status).toBe(403);
+    expect(remove.body).toEqual({ error: "not allowed" });
+    expect((await call("/api/hosted/runtime/remove", { login: "alice" })).status).toBe(200);
+  });
 });

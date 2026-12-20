@@ -130,7 +130,7 @@ describe("hosted invites and waitlist", () => {
     const { db, calls } = fakeDb({ "from agency_hosted_invite": [{ login: "acme-corp" }] });
     const store = createTenantStore(db);
     await store.invite(" Acme-Corp ");
-    expect(calls.find((c) => c.sql.includes("insert into agency_hosted_invite"))?.params).toEqual(["acme-corp", null]);
+    expect(calls.find((c) => c.sql.includes("insert into agency_hosted_invite"))?.params).toEqual(["acme-corp", null, true]);
     expect(await store.invited("ACME-CORP")).toBe(true);
     expect(calls.at(-1)?.params).toEqual(["acme-corp"]);
   });
@@ -178,9 +178,17 @@ describe("hosted invites and waitlist requests", () => {
     await store.invite("Acme", "slopkit-shared");
     await store.invite("acme");
     const writes = calls.filter((c) => c.sql.includes("insert into agency_hosted_invite"));
-    expect(writes[0]?.params).toEqual(["acme", "slopkit-shared"]);
-    expect(writes[1]?.params).toEqual(["acme", null]);
-    expect(writes[1]?.sql).toMatch(/coalesce\(excluded\.runtime, agency_hosted_invite\.runtime\)/);
+    expect(writes[0]?.params).toEqual(["acme", "slopkit-shared", false]);
+    expect(writes[1]?.params).toEqual(["acme", null, true]);
+    expect(writes[1]?.sql).toMatch(/case when \$3::boolean then agency_hosted_invite\.runtime else excluded\.runtime end/);
+  });
+
+  it("clears an invite's runtime on an explicit null", async () => {
+    const { db, calls } = fakeDb();
+    const store = createTenantStore(db);
+    await store.invite("acme", null);
+    const write = calls.find((c) => c.sql.includes("insert into agency_hosted_invite"));
+    expect(write?.params).toEqual(["acme", null, false]);
   });
 
   it("lists invites with their runtime", async () => {

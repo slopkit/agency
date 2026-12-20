@@ -70,7 +70,7 @@ export function createMemoryTenantStore(): TenantStore & { tenants: Map<string, 
     invite: run((login, runtime) => {
       const key = loginKey(login);
       const old = invites.get(key);
-      const kept = runtime ?? old?.runtime;
+      const kept = runtime === undefined ? old?.runtime : runtime;
       invites.set(key, { login: key, ...(kept ? { runtime: kept } : {}), createdAt: old?.createdAt ?? now() });
     }),
     uninvite: run((login) => invites.delete(lower(login))),

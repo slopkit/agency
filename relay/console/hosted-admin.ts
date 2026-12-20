@@ -208,7 +208,8 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       } else if (body.runtime) {
         runtime = slopkitByName(body.runtime);
       }
-      await store.invite(login);
+      // Approval decides the runtime; a stale invite runtime must not outlive it.
+      await store.invite(login, null);
       const existed = await tenantFor(login);
       const tenantId = await admitAccount(store, app, login, runtime);
       // admitAccount attaches a runtime only to a tenant it creates.
@@ -221,6 +222,7 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       const body = await json(req);
       const login = loginOf(body);
       const runtime = body.runtime ? slopkitByName(body.runtime).name : null;
+      if ((await store.waitlist()).some((w) => w.login === login)) throw new Refused(409, "already waiting; use Approve");
       await store.invite(login, runtime);
       return { ok: true };
     },

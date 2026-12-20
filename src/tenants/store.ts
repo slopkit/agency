@@ -222,7 +222,10 @@ export type TenantStore = {
   removeRuntime(tenantId: string, name: string): Promise<boolean>;
   /** Mark a tenant suspended (its App installation is), or clear the mark. */
   setSuspended(id: string, suspended: boolean): Promise<boolean>;
-  /** Hosted relay: put a GitHub login on the allow-list. */
+  /**
+   * Hosted relay: put a GitHub login on the allow-list. `runtime` undefined
+   * keeps the stored invite runtime, null clears it, a string sets it.
+   */
   invite(login: string, runtime?: string | null): Promise<void>;
   invites(): Promise<InviteEntry[]>;
   /** The runtime an admin chose with the invite, or null. */
@@ -387,8 +390,8 @@ export function createTenantStore(db: Queryable): TenantStore {
       await db.query(
         `insert into agency_hosted_invite (login, runtime) values ($1, $2)
          on conflict (login) do update
-           set runtime = coalesce(excluded.runtime, agency_hosted_invite.runtime)`,
-        [key, runtime ?? null],
+           set runtime = case when $3::boolean then agency_hosted_invite.runtime else excluded.runtime end`,
+        [key, runtime ?? null, runtime === undefined],
       );
     },
 
