@@ -760,8 +760,7 @@ kit:assert-secrets:
     RELAY_PUBLIC_ORIGIN: $RELAY_PUBLIC_ORIGIN
     DEEPSEEK_API_KEY: $DEEPSEEK_API_KEY
   script:
-    - node --experimental-strip-types scripts/assert-required-env.ts
-      --require "$GUARD_REQUIRED_REFS"
+    - node --experimental-strip-types scripts/assert-required-env.ts --require "$GUARD_REQUIRED_REFS"
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
