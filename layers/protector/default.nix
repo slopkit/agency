@@ -1,7 +1,7 @@
 # Protector: ships the `protector` binary and its usage skill.
 # Factory form — the caller injects the slopkit/protector flake.
 { protector }:
-{ lib, layers, pkgs, ... }:
+{ pkgs, ... }:
 {
   description = "Protector CLI binary + usage skill for the guardian agent.";
   skills = [

@@ -4,7 +4,7 @@
   # Pinned to a release tag in Ship (`refs/tags/mem-v…`).
   inputs.mem.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=refs/tags/mem-v0.5.0";
 
-  outputs = { self, mem, ... }: {
+  outputs = { mem, ... }: {
     layer = import ./default.nix { inherit mem; };
   };
 }

@@ -1,6 +1,6 @@
 {
   description = "rig layer: persona-documenter — Barbara plus pinned write-tech skills";
-  outputs = { self, ... }: {
+  outputs = { ... }: {
     layer = import ./default.nix;
   };
 }

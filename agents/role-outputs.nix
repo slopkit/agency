@@ -2,13 +2,13 @@
 # Callers keep `inputs` in their own flake.nix so Nix can parse them statically.
 # Role flakes pass extra layers via extraLayerModules (attrset of modules).
 { role
-, description
 , nixpkgs
 , kit
   # The slopkit/mem flake. Every role built from `role.nix` passes it; the
   # operator, which does not, gets no memory-flat-wiki layer.
 , mem ? null
 , extraLayerModules ? { }
+, ...
 }:
 let
   systems = [ "x86_64-linux" "aarch64-linux" ];

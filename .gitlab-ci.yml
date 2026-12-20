@@ -180,14 +180,7 @@ flake-checks:
   # 18184 both died that way).
   timeout: 2h
   script:
-    - |
-      nix build --no-link --print-out-paths --inputs-from . \
-        '.#checks.x86_64-linux.agency-session-tools' \
-        '.#checks.x86_64-linux.agency-steward-layers' \
-        '.#checks.x86_64-linux.agency-operator-opencode' \
-        '.#checks.x86_64-linux.agency-layer-npm' \
-        '.#checks.x86_64-linux.agency-memory-layer' \
-        '.#checks.x86_64-linux.agency-devenv-layers'
+    - nix build --no-link --print-out-paths --inputs-from . '.#checks.x86_64-linux.agency-session-tools' '.#checks.x86_64-linux.agency-steward-layers' '.#checks.x86_64-linux.agency-operator-opencode' '.#checks.x86_64-linux.agency-layer-npm' '.#checks.x86_64-linux.agency-memory-layer' '.#checks.x86_64-linux.agency-devenv-layers'
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: &flake_check_paths
@@ -483,7 +476,8 @@ deploy_review:
     # job variable but not an export. CI_COMMIT_SHA is the commit deploy.nix
     # stamps into the preview (RELAY_GIT_COMMIT), so exact equality against it
     # is exact by construction — no forge request, no token.
-    - export RELAY_PUBLIC_ORIGIN="https://$(bash scripts/relay-preview-name.sh).slopkit.dev"
+    - relay_origin=$(bash scripts/relay-preview-name.sh)
+    - export RELAY_PUBLIC_ORIGIN="https://${relay_origin}.slopkit.dev"
     - !reference [.push:deploy, script]
     # A green deploy means the manifest was applied, not that anything serves.
     # This gate is what makes the review environment's "successful deployment"
@@ -799,11 +793,7 @@ kit:ensure-identities:
     KIT_IDENTITIES_GROUP: slopkit
   script:
     - npm ci
-    - |
-      if [ -z "${KIT_ADMIN_TOKEN}" ]; then
-        echo "KIT_ADMIN_TOKEN is empty: set the group variable on slopkit to an instance-admin PAT with api scope" >&2
-        exit 1
-      fi
+    - 'if [ -z "${KIT_ADMIN_TOKEN}" ]; then echo "KIT_ADMIN_TOKEN is empty: set the group variable on slopkit to an instance-admin PAT with api scope" >&2; exit 1; fi'
     - node --experimental-strip-types scripts/ensure-agent-identities.ts
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"

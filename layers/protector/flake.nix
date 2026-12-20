@@ -3,7 +3,7 @@
 
   inputs.protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
 
-  outputs = { self, protector, ... }: {
+  outputs = { protector, ... }: {
     layer = import ./default.nix { inherit protector; };
   };
 }

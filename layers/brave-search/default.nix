@@ -1,5 +1,5 @@
 # Brave Search: web_search secret, egress, and skill.
-{ lib, layers, pkgs, ... }:
+{ ... }:
 {
   description = "Brave Search API: BRAVE_API_KEY secret, egress allow, and search skill.";
 
