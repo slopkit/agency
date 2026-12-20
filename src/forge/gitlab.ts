@@ -6,10 +6,12 @@
  */
 import type { GitLabClient, GitLabMr, GitLabNote } from "../gitlab/client.ts";
 import type {
+  ChangeDiff,
   Change,
   ChangeNote,
   ChangePatch,
   ChangeState,
+  CommitCheck,
   Forge,
   ReadPatience,
   ReactionTarget,
@@ -147,8 +149,30 @@ export class GitLabForge implements Forge {
     return mrs.map(changeFromGitLab);
   }
 
-  async mergeChange(number: number, opts?: { sha?: string }): Promise<Change> {
-    return changeFromGitLab(await this.client.mergeMergeRequest(number, opts));
+  async mergeChange(
+    number: number,
+    opts?: { sha?: string; whenChecksPass?: boolean },
+  ): Promise<Change> {
+    return changeFromGitLab(await this.client.mergeMergeRequest(number, {
+      ...(opts?.sha ? { sha: opts.sha } : {}),
+      ...(opts?.whenChecksPass ? { whenPipelineSucceeds: true } : {}),
+    }));
+  }
+
+  async listChangeDiffs(number: number): Promise<ChangeDiff[]> {
+    return (await this.client.listMrDiffs(number)).map((d) => ({
+      oldPath: d.old_path,
+      newPath: d.new_path,
+      diff: d.diff,
+      newFile: d.new_file === true,
+      deletedFile: d.deleted_file === true,
+      renamedFile: d.renamed_file === true,
+    }));
+  }
+
+  /** Developer (30) or above may push and merge. */
+  async canWrite(): Promise<boolean> {
+    return (await this.client.accessLevel()) >= 30;
   }
 
   async listCiRuns(number: number) {
@@ -189,6 +213,15 @@ export class GitLabForge implements Forge {
 
   addCommitComment(sha: string, body: string) {
     return this.client.createCommitComment(sha, body);
+  }
+
+  setCommitCheck(check: CommitCheck): Promise<void> {
+    return this.client.setCommitStatus(check.sha, {
+      state: check.state === "failure" ? "failed" : check.state,
+      name: check.name,
+      ...(check.description ? { description: check.description } : {}),
+      ...(check.url ? { targetUrl: check.url } : {}),
+    });
   }
 
   uploadFile(path: string) {

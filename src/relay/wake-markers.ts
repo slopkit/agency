@@ -13,14 +13,16 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { identityForRole } from "../agents/identities.ts";
+import { identityForRole, type IdentityRole } from "../agents/identities.ts";
 import { errorMessage } from "../errors.ts";
 import {
   createGitLabClient,
 } from "../gitlab/client.ts";
+import { forgeFromEnv, forgeKindFromEnv } from "../forge/from-env.ts";
 import { gitLabForge } from "../forge/gitlab.ts";
 import type { Forge } from "../forge/types.ts";
 import { gitlabApiUrl } from "../gitlab/env.ts";
+import { envTokenProvider } from "../tenants/env-tenant.ts";
 import { TIMED_OUT, raceTimeout } from "../util/timeout.ts";
 import type { AgentWork } from "./types.ts";
 import { WAKE_EXPECTS_REPLY_KEY, wakeExpectsReply } from "./wake-delivery.ts";
@@ -202,12 +204,18 @@ export function wakeMarkerPlanFromTurn(input: {
   });
 }
 
-/** The relay's own role PAT, and never the fallbacks its failure note may use. */
-export function relayRoleToken(
+/**
+ * The relay's own token for a role, read through the connection's identity,
+ * and never the fallbacks its failure note may use. "" when the role has none.
+ */
+export async function relayRoleToken(
   role: string,
   env: NodeJS.ProcessEnv = process.env,
-): string {
-  return (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
+): Promise<string> {
+  const token = await envTokenProvider(env)
+    .forRole(role as IdentityRole)
+    .catch(() => null);
+  return token ?? "";
 }
 
 /**
@@ -218,10 +226,10 @@ export function relayRoleToken(
  * refused. The silent-wake and still-working paths are reached after delivery
  * and must not cast.
  */
-export function failureMarkerPlan(input: {
+export async function failureMarkerPlan(input: {
   work: AgentWork;
   env?: NodeJS.ProcessEnv;
-}): WakeMarkerPlan {
+}): Promise<WakeMarkerPlan> {
   const env = input.env ?? process.env;
   const work = input.work;
   return resolveWakeMarkerPlan({
@@ -231,7 +239,7 @@ export function failureMarkerPlan(input: {
     projectId: work.projectId,
     mrIid: work.mrIid,
     noteId: work.noteId ?? null,
-    token: relayRoleToken(work.role, env),
+    token: await relayRoleToken(work.role, env),
     apiUrl: gitlabApiUrl(env),
   });
 }
@@ -331,12 +339,16 @@ export async function castWakeMarker(
   const noteId = target.kind === "comment" ? target.noteId : undefined;
   const timeoutMs = opts.timeoutMs ?? WAKE_MARKER_TIMEOUT_MS;
   const identity = markerUsername(plan.role).toLowerCase();
-  const client: WakeMarkerClient = opts.client ?? gitLabForge(
-    createGitLabClient({
-      apiUrl: plan.apiUrl,
-      projectId: plan.projectId,
-      token: plan.token,
-    }),
+  const client: WakeMarkerClient = opts.client ?? (
+    forgeKindFromEnv() === "github"
+      ? forgeFromEnv(plan.projectId, { ...process.env, GITHUB_TOKEN: plan.token })
+      : gitLabForge(
+        createGitLabClient({
+          apiUrl: plan.apiUrl,
+          projectId: plan.projectId,
+          token: plan.token,
+        }),
+      )
   );
 
   try {

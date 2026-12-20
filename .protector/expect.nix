@@ -24,7 +24,6 @@
     { policy = "nixfmt/nixfmt"; subject = "layers/brave-search/default.nix"; digest = "f8f1d247527561c0c053ad28b11edc57c293c303a128c7aede29b7c4713e9a29"; }
     { policy = "nixfmt/nixfmt"; subject = "layers/devenv/default.nix"; digest = "d6392327d74484d7fee0f882470d13bbf73be2e13be545b34394a75ca9d91392"; }
     { policy = "nixfmt/nixfmt"; subject = "layers/fetched-skills/default.nix"; digest = "7670228afd341ec10bcd5ade36faf9a561be00585c896cab24dbfe1cbeb9b79e"; }
-    { policy = "nixfmt/nixfmt"; subject = "layers/memory-flat-wiki/default.nix"; digest = "576150b376723570e7ad3a6142f070d175e33cdece9c306abe266a99ed495638"; }
     { policy = "nixfmt/nixfmt"; subject = "layers/operator-kit/default.nix"; digest = "1f86a71f58047215b5eb79dd43e1bb8628dbe94e7b0188eb89916099a677e802"; }
     { policy = "nixfmt/nixfmt"; subject = "layers/operator-skills/default.nix"; digest = "1680cbf8b08f891a7488aea737d5b7557f1b18a4cc9a5c2a108905b3b481736e"; }
     { policy = "nixfmt/nixfmt"; subject = "layers/protector/default.nix"; digest = "b84ed2da56ff613ef0a37467e5086eb2089890cf1b84099a97b1d3751c1e0087"; }

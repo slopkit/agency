@@ -1,16 +1,22 @@
 /**
- * GitLab OAuth (authorization code + PKCE) for the relay console.
+ * Forge OAuth (authorization code + PKCE) for the relay console: GitLab's,
+ * or a GitHub App's user sign-in with `KIT_CONSOLE_FORGE=github`.
  *
- * The console acts as the signed-in human: every GitLab read and write uses
- * their token, so visibility and permissions come from GitLab itself.
+ * The console acts as the signed-in human: every forge read and write uses
+ * their token, so visibility and permissions come from the forge itself.
  */
 import { pkcePair, randomState } from "./crypto.ts";
 import { gitlabApiUrlForBase } from "../../src/gitlab/env.ts";
 import { gitlabFetch } from "../../src/gitlab/http.ts";
+import { GitHubRequestError, githubFetch, type GitHubResponse } from "../../src/github/http.ts";
 
 export type OAuthConfig = {
-  /** e.g. https://gitlab.techtailors.net */
+  /** Which forge signs people in; GitLab when absent. */
+  forge?: "gitlab" | "github";
+  /** e.g. https://gitlab.techtailors.net, https://github.com */
   baseUrl: string;
+  /** GitHub's REST base (`https://api.github.com`); GitLab derives its own. */
+  apiUrl?: string;
   clientId: string;
   clientSecret: string;
   /**
@@ -28,9 +34,28 @@ export function redirectUriFor(origin: string): string {
 
 export const OAUTH_SCOPES = ["api", "read_user"] as const;
 
+/** The forge's name, for what the console tells a person. */
+export function forgeName(config: OAuthConfig | null | undefined): string {
+  return config?.forge === "github" ? "GitHub" : "GitLab";
+}
+
 export function oauthConfigFromEnv(
   env: NodeJS.ProcessEnv,
 ): OAuthConfig | null {
+  if ((env.KIT_CONSOLE_FORGE || "").trim().toLowerCase() === "github") {
+    const clientId = (env.KIT_CONSOLE_OAUTH_CLIENT_ID || "").trim();
+    const clientSecret = (env.KIT_CONSOLE_OAUTH_CLIENT_SECRET || "").trim();
+    const origin = (env.RELAY_PUBLIC_ORIGIN || "").trim().replace(/\/$/, "");
+    if (!clientId || !clientSecret || !origin) return null;
+    return {
+      forge: "github",
+      baseUrl: (env.KIT_FORGE_WEB_URL || "https://github.com").trim().replace(/\/$/, ""),
+      apiUrl: (env.GITHUB_API_URL || "https://api.github.com").trim().replace(/\/$/, ""),
+      clientId,
+      clientSecret,
+      origin,
+    };
+  }
   const baseUrl = (env.GITLAB_HOST || env.GITLAB_URL || "").trim().replace(
     /\/$/,
     "",
@@ -63,11 +88,15 @@ export function beginAuthorization(
 ): { url: string; challenge: OAuthChallenge } {
   const { verifier, challenge } = pkcePair();
   const state = randomState();
-  const url = new URL(`${config.baseUrl}/oauth/authorize`);
+  const github = config.forge === "github";
+  const url = new URL(
+    `${config.baseUrl}${github ? "/login/oauth/authorize" : "/oauth/authorize"}`,
+  );
   url.searchParams.set("client_id", config.clientId);
   url.searchParams.set("redirect_uri", redirectUriFor(origin));
   url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", OAUTH_SCOPES.join(" "));
+  // A GitHub App's user token carries the App's permissions, not scopes.
+  if (!github) url.searchParams.set("scope", OAUTH_SCOPES.join(" "));
   url.searchParams.set("state", state);
   url.searchParams.set("code_challenge", challenge);
   url.searchParams.set("code_challenge_method", "S256");
@@ -109,9 +138,16 @@ export class GitLabOAuthError extends Error {
   }
 }
 
+/**
+ * How long a GitHub token without `expires_in` is kept: an OAuth App's
+ * tokens do not expire, and there is no refresh token to renew them with.
+ */
+const NON_EXPIRING_TTL_SECONDS = 30 * 24 * 3600;
+
 function tokensFromResponse(
   body: TokenResponse,
   status: number,
+  forge: OAuthConfig["forge"] = "gitlab",
 ): GitLabTokens {
   if (!body.access_token) {
     throw new GitLabOAuthError(
@@ -121,7 +157,9 @@ function tokensFromResponse(
       { code: body.error, status },
     );
   }
-  const ttlSeconds = Number(body.expires_in ?? 7200);
+  const ttlSeconds = Number(
+    body.expires_in ?? (forge === "github" ? NON_EXPIRING_TTL_SECONDS : 7200),
+  );
   return {
     accessToken: body.access_token,
     refreshToken: body.refresh_token,
@@ -135,13 +173,21 @@ async function postToken(
   form: Record<string, string>,
   fetchImpl: typeof fetch,
 ): Promise<GitLabTokens> {
-  const res = await fetchImpl(`${config.baseUrl}/oauth/token`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(form).toString(),
-  });
+  const github = config.forge === "github";
+  const res = await fetchImpl(
+    `${config.baseUrl}${github ? "/login/oauth/access_token" : "/oauth/token"}`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        // GitHub answers form-encoded unless asked for JSON.
+        accept: "application/json",
+      },
+      body: new URLSearchParams(form).toString(),
+    },
+  );
   const body = await res.json() as TokenResponse;
-  return tokensFromResponse(body, res.status);
+  return tokensFromResponse(body, res.status, config.forge);
 }
 
 export function exchangeCode(
@@ -180,6 +226,24 @@ export async function fetchCurrentUser(
   accessToken: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<GitLabUser> {
+  if (config.forge === "github") {
+    let res: GitHubResponse<{ id?: number; login?: string; name?: string | null }>;
+    try {
+      res = await githubFetch({ apiUrl: config.apiUrl, token: accessToken, fetchFn: fetchImpl }, { path: "/user" });
+    } catch (err) {
+      if (!(err instanceof GitHubRequestError)) throw err;
+      throw new GitLabOAuthError(`github user lookup failed: ${err.status}`, {
+        status: err.status,
+      });
+    }
+    const body = res.data;
+    if (typeof body?.id !== "number" || !body.login) {
+      throw new GitLabOAuthError("github user lookup returned an unexpected body", {
+        status: res.status,
+      });
+    }
+    return { id: body.id, username: body.login, name: body.name || body.login };
+  }
   const res = await gitlabFetch({
     apiUrl: gitlabApiUrlForBase(config.baseUrl),
     token: accessToken,

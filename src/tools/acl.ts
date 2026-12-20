@@ -4,7 +4,7 @@ import type { ToolName } from "./types.ts";
 const MEMORY_TOOLS = [
   "memory.read",
   "memory.write",
-  "memory.search",
+  "memory.grep",
   "memory.list",
   "memory.projects",
 ] as const satisfies readonly ToolName[];

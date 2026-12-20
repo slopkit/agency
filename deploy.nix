@@ -35,6 +35,14 @@
         in
         if relay != "" then relay else group;
       RIG_RUNTIME_URL = "https://rig-runtime.slopkit.dev";
+      # Tenant secrets (`bao://tenant/...` references) live in agentix's
+      # OpenBao (nix-configs kubenix/services/openbao.nix). The relay logs in
+      # with its service account (`default` in `kit-relay`) as role
+      # `kit-relay`, which may read `secret/data/tenant/*` and nothing else.
+      # Nothing is read until a stored connection names a `bao://` reference,
+      # so review apps, whose namespace the role does not bind, start as before.
+      BAO_ADDR = "http://openbao.openbao.svc:8200";
+      BAO_K8S_ROLE = "kit-relay";
       RIG_RUNTIME_TOKEN = variables.RIG_RUNTIME_TOKEN;
       # Inbound webhook auth. Must match the token registered on every project
       # hook (ensure-webhook / defaultEnsureWebhook). The relay fails closed
@@ -132,7 +140,7 @@
       (if feedbackProjects == "" then { } else { KIT_FEEDBACK_PROJECTS = feedbackProjects; })
       // (if mobKey == "" then { } else { MOB_API_KEY = mobKey; })
     ) // (
-      # Groups whose new sessions use the memory-flat-wiki layer
+      # Groups whose new sessions use rig's memory layer
       # (`memoryBackendFromEnv`): a comma list, `*` for every group. Unset, every
       # session keeps agency's built-in memory. Left out when empty, because
       # Push rejects an empty app.env value.
@@ -148,6 +156,43 @@
         tieredProjects = variables.KIT_MEMORY_TIERED_PROJECTS or "";
       in
       if tieredProjects == "" then { } else { KIT_MEMORY_TIERED_PROJECTS = tieredProjects; }
+    ) // (
+      # The rig token the memory layer's `ask` creates and prompts the shared
+      # memory-ask session with (`memoryAskCreateEnv`), minted with
+      # `rig token mint --label memory-ask --scope session:create --scope acp
+      # --agent memory-ask` and the model key put in its bag. Unset, `ask`
+      # answers that it is not configured. Left out when empty, like the groups.
+      let
+        askToken = variables.MEM_ASK_TOKEN or "";
+      in
+      if askToken == "" then { } else { MEM_ASK_TOKEN = askToken; }
+    ) // (
+      # Rig child tokens, one per role (`src/runtime/rig-tokens.ts`), minted
+      # under Agency's root token by `scripts/rig-child-tokens.ts` with the
+      # role's PAT in the bag. A role whose token is set creates, reads and
+      # prompts its sessions with it and sends no PAT; a role without one keeps
+      # RIG_RUNTIME_TOKEN and the PAT in `env`. Not guarded: absence is the
+      # rollback. Each is left out when empty, because Push rejects an empty
+      # app.env value.
+      # Spelled out, not built from a list: Push supplies only the variables
+      # this file names literally.
+      let
+        tokens = {
+          RIG_TOKEN_SCAFFOLDER = variables.RIG_TOKEN_SCAFFOLDER or "";
+          RIG_TOKEN_PLANNER = variables.RIG_TOKEN_PLANNER or "";
+          RIG_TOKEN_DEVELOPER = variables.RIG_TOKEN_DEVELOPER or "";
+          RIG_TOKEN_REVIEWER = variables.RIG_TOKEN_REVIEWER or "";
+          RIG_TOKEN_TESTER = variables.RIG_TOKEN_TESTER or "";
+          RIG_TOKEN_DOCUMENTER = variables.RIG_TOKEN_DOCUMENTER or "";
+          RIG_TOKEN_GUARDIAN = variables.RIG_TOKEN_GUARDIAN or "";
+          RIG_TOKEN_JANITOR = variables.RIG_TOKEN_JANITOR or "";
+          RIG_TOKEN_STEWARD = variables.RIG_TOKEN_STEWARD or "";
+          RIG_TOKEN_OPERATOR = variables.RIG_TOKEN_OPERATOR or "";
+          RIG_TOKEN_INDEXER = variables.RIG_TOKEN_INDEXER or "";
+        };
+      in
+      builtins.removeAttrs tokens
+        (builtins.filter (name: tokens.${name} == "") (builtins.attrNames tokens))
     );
 
     resources = {

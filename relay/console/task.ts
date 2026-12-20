@@ -6,6 +6,10 @@
  * "changed the description") are the agency state machine talking, so they are
  * rendered as quiet system lines rather than as somebody's question.
  */
+import { isMachineUsername } from "../../src/agents/identities.ts";
+import { markedRole } from "../../src/forge/note-role.ts";
+import { isLiveStatus } from "../../src/runtime/session.ts";
+import { availableActions, type TaskAction } from "./actions.ts";
 import type { ChangeNote } from "../../src/forge/types.ts";
 import type { LabelEvent } from "../../src/gitlab/mr-history.ts";
 import { countReviewTestRounds, MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
@@ -48,6 +52,10 @@ export type TaskView = {
   session: ConsoleSessionRef | null;
   conversation: ConversationEntry[];
   counts: { notes: number; system: number; agents: number };
+  /** What the person may do from this screen (`actions.ts`). */
+  actions: TaskAction[];
+  /** Every label but the status, which `statusText` already shows. */
+  labels: string[];
 };
 
 /** `bot-developer` → `developer`; a human username stays "". */
@@ -63,15 +71,18 @@ export function isAgentUsername(username: string): boolean {
 export function conversationFrom(notes: ChangeNote[]): ConversationEntry[] {
   return notes.map((note) => {
     const username = note.author?.username ?? "";
+    // One account may speak for every role; its notes name the role in a
+    // marker. A person's marker is ignored, like everywhere else.
+    const marked = isMachineUsername(username) ? markedRole(note.body) : null;
     return {
       id: note.id,
       kind: note.system ? "system" : "note",
       author: note.author?.name || username || "GitLab",
       username,
-      role: roleFromUsername(username),
+      role: roleFromUsername(username) || marked || "",
       body: note.body || "",
       at: note.createdAt,
-      agent: isAgentUsername(username),
+      agent: isAgentUsername(username) || marked !== null,
     } satisfies ConversationEntry;
   });
 }
@@ -112,6 +123,12 @@ export function buildTask(input: {
     question,
     session: input.session,
     conversation,
+    labels: labels.filter((label) => !label.startsWith("status::")),
+    actions: availableActions({
+      labels,
+      state: mr.state,
+      hasSession: !!input.session && isLiveStatus(input.session.status),
+    }),
     counts: {
       notes: conversation.filter((entry) => entry.kind === "note").length,
       system: conversation.filter((entry) => entry.kind === "system").length,

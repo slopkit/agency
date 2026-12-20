@@ -12,6 +12,7 @@ import type { Forge } from "../forge/types.ts";
 import {
   decidePreflight,
   type PreflightDecision,
+  type PreflightIdentities,
   type RedrivePreflight,
 } from "./preflight.ts";
 
@@ -49,6 +50,8 @@ export async function gatherPreflight(args: {
   pipelineResult?: boolean;
   /** The nightly re-drive asked for this run; see `PreflightInput`. */
   redrive?: RedrivePreflight;
+  /** Whose notes and labels are whose; SlopKit's rules when absent. */
+  identities?: PreflightIdentities;
 }): Promise<PreflightDecision> {
   const context = await args.forge.readChangeContext(args.mrIid, {
     patience: WAKE_PATIENCE,
@@ -63,5 +66,6 @@ export async function gatherPreflight(args: {
     requestedByOperator: args.requestedByOperator,
     pipelineResult: args.pipelineResult,
     ...(args.redrive ? { redrive: args.redrive } : {}),
+    ...(args.identities ? { identities: args.identities } : {}),
   });
 }

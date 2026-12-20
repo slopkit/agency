@@ -13,6 +13,38 @@ import type {
   MrSnapshot,
 } from "../gitlab/mr-context-rows.ts";
 import { isStartNote } from "../gitlab/start-note.ts";
+import { markedRole } from "../forge/note-role.ts";
+
+/**
+ * Who is a machine and which role an account or a note speaks for.
+ *
+ * The default is SlopKit's own GitLab: `bot-<role>` users and the machine-name
+ * rule. A relay serving another connection passes that connection's answers
+ * (`preflightIdentities` in `src/tenants/identities.ts`), where one account
+ * may act for every role and the note's role marker says which.
+ */
+export type PreflightIdentities = {
+  isMachine(user?: { username?: string; bot?: boolean } | null): boolean;
+  /** The role an account acts for, or null for a person or a shared account. */
+  accountRole(username?: string | null): string | null;
+  /** The role a note was written as, or null when no role wrote it. */
+  noteRole(note: { author?: string | null; body?: string | null }): string | null;
+};
+
+export const DEFAULT_PREFLIGHT_IDENTITIES: PreflightIdentities = {
+  isMachine: (user) => isBotUser(user),
+  accountRole: (username) => {
+    const match = /^bot-([a-z0-9-]+)$/i.exec(username ?? "");
+    return match ? (match[1] as string).toLowerCase() : null;
+  },
+  noteRole(note) {
+    const byAuthor = DEFAULT_PREFLIGHT_IDENTITIES.accountRole(note.author);
+    if (byAuthor) return byAuthor;
+    return isBotUser({ username: note.author ?? undefined })
+      ? markedRole(note.body)
+      : null;
+  },
+};
 
 /**
  * Preflight for agent runs — skip re-entry loops and build MR context
@@ -55,6 +87,8 @@ export type PreflightInput = {
    * here, with the MR snapshot, notes and commits.
    */
   pipelineResult?: boolean;
+  /** Who is a machine and which role wrote what; SlopKit's rules by default. */
+  identities?: PreflightIdentities;
   /**
    * The nightly re-drive asked for this run, for this waiting period.
    *
@@ -116,13 +150,13 @@ export function isAgentRelevantLabel(label: string): boolean {
 export function lastSuccessfulAgentNote(
   notes: MrNote[],
   role: string,
+  identities: PreflightIdentities = DEFAULT_PREFLIGHT_IDENTITIES,
 ): MrNote | null {
-  const author = agentRoleUsername(role).toLowerCase();
   const hits = notes.filter((n) =>
     !n.system &&
     (n.body || "").trim() &&
     !isStartNote(n.body) &&
-    (n.author || "").toLowerCase() === author &&
+    identities.noteRole(n) === role &&
     n.createdAt
   );
   return byCreatedAt(hits, "newest")[0] ?? null;
@@ -131,6 +165,7 @@ export function lastSuccessfulAgentNote(
 export function humanLabelChangeAfter(
   events: LabelEventWithUser[],
   afterIso: string,
+  identities: PreflightIdentities = DEFAULT_PREFLIGHT_IDENTITIES,
 ): LabelEventWithUser | null {
   const sorted = byCreatedAt(events, "oldest");
   for (const event of sorted) {
@@ -141,7 +176,7 @@ export function humanLabelChangeAfter(
     // `human::question` with its own bot token once a person replies, so the
     // actor here is `kit-relay` even though a human said yes. A bot
     // status/kit change still does not unlock.
-    if (isBotUser(event.user) && !isHumanLabel(event.label)) continue;
+    if (identities.isMachine(event.user) && !isHumanLabel(event.label)) continue;
     return event;
   }
   return null;
@@ -151,12 +186,13 @@ export function humanLabelChangeAfter(
 export function humanNoteAfter(
   notes: MrNote[],
   afterIso: string,
+  identities: PreflightIdentities = DEFAULT_PREFLIGHT_IDENTITIES,
 ): MrNote | null {
   const sorted = byCreatedAt(notes, "oldest");
   for (const note of sorted) {
     if (note.system) continue;
     if (note.createdAt <= afterIso) continue;
-    if (isBotUser({ username: note.author })) continue;
+    if (identities.isMachine({ username: note.author })) continue;
     if (!(note.body || "").trim()) continue;
     return note;
   }
@@ -191,6 +227,7 @@ export function peerStatusHandoffAfter(
   afterIso: string,
   role: string,
   currentLabels: string[],
+  identities: PreflightIdentities = DEFAULT_PREFLIGHT_IDENTITIES,
 ): LabelEventWithUser | null {
   if (roleFromLabels(currentLabels) !== role) return null;
   const currentStatus = parseMrStatus(currentLabels);
@@ -198,33 +235,34 @@ export function peerStatusHandoffAfter(
   if (!currentStatus || !previousStatus || currentStatus === previousStatus) {
     return null;
   }
-  const self = agentRoleUsername(role).toLowerCase();
   const sorted = byCreatedAt(events, "oldest");
   for (const event of sorted) {
     if (event.createdAt <= afterIso) continue;
     if (event.action !== "add") continue;
     if (event.label !== currentStatus) continue;
-    const who = (event.user?.username || "").toLowerCase();
-    if (who === self) continue;
+    if (identities.accountRole(event.user?.username) === role) continue;
     return event;
   }
   return null;
 }
 
 export function decidePreflight(input: PreflightInput): PreflightDecision {
-  const prior = lastSuccessfulAgentNote(input.notes, input.role);
+  const identities = input.identities ?? DEFAULT_PREFLIGHT_IDENTITIES;
+  const prior = lastSuccessfulAgentNote(input.notes, input.role, identities);
 
   if (prior?.createdAt) {
     const humanLabel = humanLabelChangeAfter(
       input.labelEvents,
       prior.createdAt,
+      identities,
     );
-    const humanNote = humanNoteAfter(input.notes, prior.createdAt);
+    const humanNote = humanNoteAfter(input.notes, prior.createdAt, identities);
     const handoff = peerStatusHandoffAfter(
       input.labelEvents,
       prior.createdAt,
       input.role,
       input.mr.labels,
+      identities,
     );
     if (
       !humanLabel && !humanNote && !handoff && !input.requestedByOperator &&

@@ -2,9 +2,10 @@
  * Session-control client factory — the Flue-free bridge between the operator's
  * `session_stop` tool and the Rig supervisor.
  *
- * `RuntimeClient.fromEnv` is the only construction path in the repo
- * (`relay/server.ts`, `src/cli/operator-start.ts`, `src/cli/guardian-daily.ts`,
- * `src/cli/steward-daily.ts`). This module exposes a narrow slice of it so the
+ * The relay and the daily lanes build their clients per role
+ * (`role-runtime.ts`); `session_stop` deletes another role's session, which no
+ * Rig child token may do, so it keeps the administrative
+ * `RuntimeClient.fromEnv`. This module exposes a narrow slice of it so the
  * tool body never imports the concrete client (or the relay) — the operator
  * composes no Flue layer and its import graph must stay clean.
  *

@@ -218,16 +218,18 @@ type HookResult = {
   order: string[];
 };
 
+const HOOK_ENV: NodeJS.ProcessEnv = {
+  GITLAB_TOKEN: "test-token",
+  GITLAB_HOST: "gitlab.example",
+  RIG_RUNTIME_URL: "https://rig.example",
+  RIG_RUNTIME_TOKEN: "rig-token",
+  KIT_WEBHOOK_TOKEN: "test-token",
+};
+
 async function postHook(
   event: unknown,
   deps: RelayDeps = {},
-  env: NodeJS.ProcessEnv = {
-    GITLAB_TOKEN: "test-token",
-    GITLAB_HOST: "gitlab.example",
-    RIG_RUNTIME_URL: "https://rig.example",
-    RIG_RUNTIME_TOKEN: "rig-token",
-    KIT_WEBHOOK_TOKEN: "test-token",
-  },
+  env: NodeJS.ProcessEnv = HOOK_ENV,
   existing: RuntimeSession[] = [],
 ): Promise<HookResult> {
   const token = env.KIT_WEBHOOK_TOKEN ?? "test-token";
@@ -604,7 +606,7 @@ describe("createRelayHandler — Rig dispatch", () => {
           web_url: "https://gitlab.example/g/p/-/merge_requests/3",
           labels: [{ title: "kit::spec" }],
         },
-      });
+      }, {}, { ...HOOK_ENV, KIT_STEWARD_DATE: "2026-10-03" });
       expect(status).toBe(204);
       expect(created).toHaveLength(1);
       expect(created[0]?.name).toBe("agency-steward-2026-10-03");
@@ -670,6 +672,7 @@ describe("createRelayHandler — Rig dispatch", () => {
               ? await resolveClone()
               : { cloneUrl: "https://gitlab.example/g/p.git", branch: "main" },
         },
+        { ...HOOK_ENV, KIT_TOKEN_OPERATOR: "operator-pat" },
       );
       expect(status).toBe(204);
       expect(created).toHaveLength(1);
@@ -1909,6 +1912,23 @@ describe("createRelayHandler — Rig dispatch", () => {
         variables: expect.objectContaining({ KIT_EVENT: "issue" }),
       }),
     );
+  });
+
+  it("a connection without issue pipelines acks an issue event and starts nothing", async () => {
+    const createProjectPipeline = vi.fn(async () =>
+      new Response('{"id":1}', { status: 201 })
+    );
+    const { status, created } = await postHook(
+      {
+        object_kind: "issue",
+        project,
+        object_attributes: { action: "open", iid: 9 },
+      },
+      { createProjectPipeline, issuePipelines: false },
+    );
+    expect(status).toBe(204);
+    expect(createProjectPipeline).not.toHaveBeenCalled();
+    expect(created).toEqual([]);
   });
 
   it("an issue written by an access-token bot starts no pipeline", async () => {
@@ -3854,7 +3874,7 @@ describe("GitLab request headers", () => {
       Accept: "application/json",
       "PRIVATE-TOKEN": "relay-pat",
     });
-    expect(result).toBe("bot-janitor");
+    expect(result).toEqual({ author: "bot-janitor" });
   });
 
   it("gives both relay reads the shared request budget", async () => {
@@ -4395,5 +4415,103 @@ describe("POST /api/redrive — the nightly re-drive", () => {
     expect(result.status).toBe(200);
     expect(JSON.parse(result.body).outcome).toBe("sent");
     expect(mock.triggered).toHaveLength(1);
+  });
+});
+
+describe("createRelayHandler — a GitHub connection", () => {
+  const ghEnv: NodeJS.ProcessEnv = {
+    KIT_FORGE: "github",
+    GITHUB_API_URL: "https://api.github.com",
+    KIT_FORGE_WEB_URL: "https://github.com",
+    GITHUB_REPOSITORY: "acme/app",
+    GITLAB_TOKEN: "svc-token",
+    KIT_TOKEN_DEVELOPER: "dev-token",
+    KIT_IDENTITY_MODE: "machine-users",
+    KIT_WEBHOOK_TOKEN: "gh-secret",
+    RIG_RUNTIME_URL: "https://rig.example",
+    RIG_RUNTIME_TOKEN: "rig-token",
+  };
+  const connection = {
+    id: "acme-gh",
+    tenantId: "acme",
+    forge: "github" as const,
+    apiUrl: "https://api.github.com",
+    webUrl: "https://github.com",
+    identityMode: "machine-users" as const,
+    roles: { developer: { username: "acme-developer", tokenRef: "env://KIT_TOKEN_DEVELOPER" } },
+  };
+  const comment = {
+    action: "created",
+    comment: { id: 11, body: "@acme-developer please fix the test" },
+    issue: {
+      number: 7,
+      id: 700,
+      title: "Add thing",
+      state: "open",
+      labels: [{ name: "kit:task" }, { name: "status:ready" }],
+      pull_request: { url: "x" },
+    },
+    repository: {
+      id: 55,
+      full_name: "acme/app",
+      default_branch: "main",
+      owner: { login: "acme" },
+    },
+    sender: { id: 3, login: "alice" },
+  };
+
+  async function postGitHub(body: unknown, signatureSecret = "gh-secret") {
+    const raw = JSON.stringify(body);
+    const { createHmac } = await import("node:crypto");
+    const signature = "sha256=" +
+      createHmac("sha256", signatureSecret).update(raw).digest("hex");
+    const mock = mockRuntimeClient();
+    const handler = createRelayHandler(ghEnv, {
+      connection,
+      client: mock.client,
+      preflight: async (work) => ({ skip: false, message: work.message, priorSuccessAt: null }),
+      resolveClone: async () => ({ cloneUrl: "https://github.com/acme/app.git", branch: "feature" }),
+      fetchPreviousNoteAuthor: async () => null,
+      recordSession: async () => {},
+      ensureWebhook: async () => {},
+      issuePipelines: false,
+    });
+    const { req, res, done } = mockReqRes(raw, "POST", "/hooks/github", {
+      "x-github-event": "issue_comment",
+      "x-hub-signature-256": signature,
+    });
+    const pending = handler(req, res);
+    const result = await done;
+    await pending;
+    return { ...result, ...mock };
+  }
+
+  it("wakes the summoned role with a GitHub session env", async () => {
+    const { status, triggered } = await postGitHub(comment);
+    expect(status).toBe(204);
+    expect(triggered.map((t) => t.sessionName)).toEqual(["agency-55-7-developer"]);
+    expect(triggered[0]?.env).toMatchObject({
+      KIT_FORGE: "github",
+      GITHUB_TOKEN: "dev-token",
+      GITLAB_TOKEN: "dev-token",
+      GITLAB_HOST: "github.com",
+      GITHUB_REPOSITORY: "acme/app",
+      GITHUB_API_URL: "https://api.github.com",
+    });
+  });
+
+  it("refuses a delivery whose signature does not match", async () => {
+    const { status, triggered } = await postGitHub(comment, "wrong");
+    expect(status).toBe(401);
+    expect(triggered).toHaveLength(0);
+  });
+
+  it("serves GitHub deliveries at /hooks/github only", async () => {
+    const handler = createRelayHandler(ghEnv, { connection });
+    const { req, res, done } = mockReqRes({}, "POST", "/hooks/gitlab", {
+      "x-gitlab-token": "gh-secret",
+    });
+    await handler(req, res);
+    expect((await done).status).toBe(404);
   });
 });

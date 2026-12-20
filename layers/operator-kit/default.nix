@@ -17,7 +17,7 @@ let
   # runtime deps. The tool sources come from the `files` entries at the bottom.
   agencyTools = pkgs.buildNpmPackage {
     pname = "slopkit-agency-operator-tools";
-    version = "0.1.0";
+    version = "0.2.1";
     src = lib.fileset.toSource {
       root = ../..;
       fileset = lib.fileset.unions [
@@ -26,7 +26,7 @@ let
         ../../.npmrc
       ];
     };
-    npmDepsHash = "sha256-JFyBcC9CfdQRlAFfYvRwSq/LO4UoSQDfkyb+fU7XdMo=";
+    npmDepsHash = "sha256-3mhWs/QNRhDfOWI07eb3gLaII3+W4sR2+MI3cZZukiw=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
     npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
@@ -99,7 +99,7 @@ in
   };
 
   # `scripts/wait-ci.sh` needs `glab` and `grep`; `sed`/`awk`/`diff` are table
-  # stakes for a shell an agent is told to work in, and `rg` backs memory_search.
+  # stakes for a shell an agent is told to work in, and `rg` backs memory_grep.
   # `glab` stays here rather than via `layers.gitlab` so only the operator and the
   # steward compose that layer. OpenCode itself comes from the `opencode` layer.
   packages = [
@@ -109,6 +109,8 @@ in
     pkgs.diffutils
     pkgs.ripgrep
     pkgs.glab
+    # GitHub sessions (`KIT_FORGE=github`): `gh` reads `GITHUB_TOKEN`.
+    pkgs.gh
   ];
 
   # `layers/opencode` generates `opencode.json` from the composed models, so the
@@ -223,9 +225,9 @@ in
       description = "Create or update a page in the group memory wiki.";
       source = rewriteTool ../../src/tools/opencode/memory-write.ts;
     };
-    "memory-search" = {
+    "memory-grep" = {
       description = "Search the group memory wiki.";
-      source = rewriteTool ../../src/tools/opencode/memory-search.ts;
+      source = rewriteTool ../../src/tools/opencode/memory-grep.ts;
     };
     "memory-list" = {
       description = "List pages under a memory wiki scope.";
@@ -258,6 +260,12 @@ in
   files.".opencode/kit/errors.ts".source = ../../src/errors.ts;
   files.".opencode/kit/forge/gitlab.ts".source = ../../src/forge/gitlab.ts;
   files.".opencode/kit/forge/types.ts".source = ../../src/forge/types.ts;
+  files.".opencode/kit/forge/note-role.ts".source = ../../src/forge/note-role.ts;
+  files.".opencode/kit/forge/from-env.ts".source = ../../src/forge/from-env.ts;
+  files.".opencode/kit/forge/github.ts".source = ../../src/forge/github.ts;
+  files.".opencode/kit/forge/github-labels.ts".source = ../../src/forge/github-labels.ts;
+  files.".opencode/kit/forge/verdict-checks.ts".source = ../../src/forge/verdict-checks.ts;
+  files.".opencode/kit/github/http.ts".source = ../../src/github/http.ts;
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
   files.".opencode/kit/gitlab/env.ts".source = ../../src/gitlab/env.ts;
   files.".opencode/kit/gitlab/http.ts".source = ../../src/gitlab/http.ts;

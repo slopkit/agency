@@ -9,6 +9,44 @@ const env = (values: Record<string, string | undefined>) =>
   values as NodeJS.ProcessEnv;
 
 describe("roleCreateEnv", () => {
+  it("forwards no PAT for a role whose child token's bag holds it", () => {
+    const out = roleCreateEnv({
+      role: "developer",
+      token: "pat",
+      env: env({ RIG_TOKEN_DEVELOPER: "jwt", KIT_MEMORY_GROUP: "g" }),
+      emptyAnswer: "omit-env",
+    });
+    expect(out).toMatchObject({ KIT_MEMORY_GROUP: "g", GITLAB_HOST: "gitlab.techtailors.net" });
+    expect(out).not.toHaveProperty("GITLAB_TOKEN");
+    expect(
+      roleCreateEnv({
+        role: "developer",
+        token: "pat",
+        env: env({ RIG_TOKEN_DEVELOPER: "jwt", KIT_FORGE: "github", GITHUB_REPOSITORY: "a/b" }),
+        emptyAnswer: "omit-env",
+      }),
+    ).not.toHaveProperty("GITHUB_TOKEN");
+  });
+
+  it("builds the env for a bagged role with no PAT of its own here", () => {
+    // `omit-env` means "no credential, no session env"; the bag is the credential.
+    expect(
+      roleCreateEnv({
+        role: "reviewer",
+        env: env({ RIG_TOKEN_REVIEWER: "jwt" }),
+        emptyAnswer: "omit-env",
+      }),
+    ).toEqual({ GITLAB_HOST: "gitlab.techtailors.net" });
+    // Another role's child token changes nothing for this one.
+    expect(
+      roleCreateEnv({
+        role: "planner",
+        env: env({ RIG_TOKEN_REVIEWER: "jwt" }),
+        emptyAnswer: "omit-env",
+      }),
+    ).toBeUndefined();
+  });
+
   it("maps the role token and defaults the host", () => {
     expect(
       roleCreateEnv({

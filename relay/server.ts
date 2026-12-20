@@ -1,16 +1,14 @@
 import { errorMessage } from "../src/errors.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import { Readable } from "node:stream";
+import { Pool } from "pg";
 import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
-import { parseAgentMentions } from "../src/dispatch/mentions.ts";
-import { roleFromAgentUsername } from "../src/dispatch/previous-agent.ts";
 import {
   createOperatorIdentity,
   type OperatorActor,
 } from "../src/relay/operator-identity.ts";
 import {
-  isAgentUsername,
-  isMachineUsername,
   roleFromLabels,
 } from "../src/agents/identities.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
@@ -22,7 +20,40 @@ import {
   type TriggerVars,
 } from "../src/relay/gitlab-payload.ts";
 import type { ForgeEvent } from "../src/forge/events.ts";
+import { forgeKindFromEnv } from "../src/forge/from-env.ts";
+import { gitHubEvent, verifyGitHubSignature } from "../src/forge/github-events.ts";
 import { gitLabEvent } from "../src/forge/gitlab-events.ts";
+import { envForgeConnection } from "../src/tenants/env-tenant.ts";
+import {
+  isMachineActor,
+  noteRoleOf,
+  roleOfAccount,
+  serviceIdentity,
+  summonedRoles,
+} from "../src/tenants/identities.ts";
+import { tokenProvider, type TokenProvider } from "../src/tenants/tokens.ts";
+import type { ForgeConnection } from "../src/tenants/types.ts";
+import { connectionEnv } from "../src/tenants/connection-env.ts";
+import { createDailyRunClaims } from "../src/scheduler/claims.ts";
+import { createRelayScheduler } from "../src/scheduler/scheduler.ts";
+import {
+  tenantRegistryFromEnv,
+  tenantStoreFromEnv,
+  type TenantRegistry,
+} from "../src/tenants/registry.ts";
+import {
+  resolveEnvRefs,
+  secretStoreFromEnv,
+  type SecretStore,
+} from "../src/tenants/secrets.ts";
+import {
+  admitAccount,
+  hostedAppFromEnv,
+  hostedTenantId,
+  isHosted,
+  type HostedApp,
+} from "../src/tenants/hosted.ts";
+import type { TenantStore } from "../src/tenants/store.ts";
 import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
 import { REDRIVE_PATH } from "../src/integration/stall-redrive.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
@@ -113,13 +144,20 @@ import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
 /** Shape the dashboard needs from the project list. */
 type DashboardProjects = Array<{ id: string; path: string; name: string }>;
 
+/**
+ * The previous non-system note: its author, and its body when the reader has
+ * it, so a role marker can say which role wrote it. A bare string is an author
+ * alone.
+ */
+export type PreviousNote = { author: string; body?: string };
+
 export type FetchPreviousNoteAuthorFn = (opts: {
   gitlabUrl: string;
   projectId: string;
   token: string;
   mrIid: number;
   currentNoteId?: number;
-}) => Promise<string | null>;
+}) => Promise<string | PreviousNote | null>;
 
 export type MarkColdStartHintFn = (
   projectId: string,
@@ -127,6 +165,18 @@ export type MarkColdStartHintFn = (
 ) => void | Promise<void>;
 
 export type RelayDeps = {
+  /**
+   * Start a project pipeline for issue events (the `kit:sync-webhook` job).
+   * On by default for the relay's own tenant, whose projects include
+   * `agentic.yml`; a stored connection's handler turns it off, because its
+   * projects do not, and a pipeline there would run their own CI instead.
+   */
+  issuePipelines?: boolean;
+  /**
+   * The forge connection webhooks arrive on: whose accounts are ours, and how
+   * a note summons a role. Defaults to the env tenant's GitLab connection.
+   */
+  connection?: ForgeConnection;
   client?: RuntimeApi;
   preflight?: DispatchDeps["preflight"];
   resolveClone?: DispatchDeps["resolveClone"];
@@ -166,7 +216,8 @@ export type RelayDeps = {
   }) => Promise<void>;
   notifyFailure?: DispatchDeps["notifyFailure"];
   /** Durable stream read for the silent-wake detector (SPEC Item 1, option a). */
-  transcripts?: TranscriptReader;
+  /** `null` turns the silent-wake detector off (a runtime whose streams this relay cannot read). */
+  transcripts?: TranscriptReader | null;
   /** Silence window override for the detector (tests). */
   silentWakeWindowMs?: number;
   /** Sleep override for the detector's poll loop (tests). */
@@ -382,7 +433,7 @@ export async function fetchPreviousNoteAuthor(
     mrIid: number;
     currentNoteId?: number;
   },
-): Promise<string | null> {
+): Promise<PreviousNote | null> {
   if (!opts.token) return null;
   const res = await gitlabFetch({
     apiUrl: gitlabApiUrlForBase(opts.gitlabUrl),
@@ -400,15 +451,37 @@ export async function fetchPreviousNoteAuthor(
   const notes = await res.json() as Array<{
     id?: number;
     system?: boolean;
+    body?: string;
     author?: { username?: string };
   }>;
   for (const note of notes) {
     if (opts.currentNoteId != null && note.id === opts.currentNoteId) continue;
     if (note.system === true) continue;
     const username = note.author?.username;
-    if (username) return username;
+    if (username) {
+      return { author: username, ...(note.body ? { body: note.body } : {}) };
+    }
   }
   return null;
+}
+
+/**
+ * `fetchPreviousNoteAuthor` through the forge port, for forges other than
+ * GitLab: the newest person-written note before the current one.
+ */
+export function forgePreviousNote(env: NodeJS.ProcessEnv): FetchPreviousNoteAuthorFn {
+  return async (opts) => {
+    if (!opts.token) return null;
+    const notes = await forgeForProject(opts.projectId, opts.token, env)
+      .listChangeNotes(opts.mrIid);
+    for (const note of [...notes].reverse()) {
+      if (opts.currentNoteId != null && note.id === opts.currentNoteId) continue;
+      if (note.system) continue;
+      const author = note.author?.username;
+      if (author) return { author, ...(note.body ? { body: note.body } : {}) };
+    }
+    return null;
+  };
 }
 
 /**
@@ -555,13 +628,33 @@ function wipeWork(
   };
 }
 
+/**
+ * A stored connection's handler reads and writes through its own env (its
+ * forge, its host), not the process env the default readers fall back to.
+ */
+function withConnectionReaders(deps: RelayDeps, env: NodeJS.ProcessEnv): RelayDeps {
+  return {
+    readMr: (opts) => defaultReadMr({ ...opts, env }),
+    readProjectPath: (opts) => defaultReadProjectPath({ ...opts, env }),
+    writeMrLabels: (opts) => defaultWriteMrLabels({ ...opts, env }),
+    readMrLabelEvents: (opts) => defaultReadMrLabelEvents({ ...opts, env }),
+    readMrPipelines: (opts) => defaultReadMrPipelines({ ...opts, env }),
+    readOpenJanitorMrs: (opts) => defaultReadOpenJanitorMrs({ ...opts, env }),
+    ...deps,
+  };
+}
+
 export function createRelayHandler(
   env: NodeJS.ProcessEnv = process.env,
-  deps: RelayDeps = {},
+  given: RelayDeps = {},
 ) {
+  const deps = given.connection ? withConnectionReaders(given, env) : given;
+  const connection = deps.connection ?? envForgeConnection(env);
   const markColdStart = deps.markColdStartHint ?? defaultMarkColdStartHint;
   const fetchPrevNote = deps.fetchPreviousNoteAuthor ??
-    fetchPreviousNoteAuthor;
+    (forgeKindFromEnv(env) === "github"
+      ? forgePreviousNote(env)
+      : fetchPreviousNoteAuthor);
   // One resolver per handler, so its `/user` read is cached for the process
   // like the other singletons here rather than per webhook.
   const isOperatorActor = deps.isOperatorActor ??
@@ -684,6 +777,8 @@ export function createRelayHandler(
     },
     postComment: async ({ projectId, iid, token, body }) =>
       await consoleTaskDeps.comment({ projectId, iid, token, body }),
+    actOnTask: (options) => consoleTaskDeps.act(options),
+    taskDiff: (options) => consoleTaskDeps.diff(options),
     collectSpecs: async ({ projectId, token, sessionId, slug }) => {
       const key = `${sessionId}:${projectId}:${slug ?? "*"}`;
       const cached = specCache.get(key);
@@ -709,10 +804,14 @@ export function createRelayHandler(
       defaultPostRelayNote(opts, env));
   // Built once per handler: the reader holds a Postgres pool, and a per-request
   // build would leak one per wake.
-  const transcripts = deps.transcripts ?? transcriptReaderFromEnv(env);
+  const transcripts = deps.transcripts === null
+    ? undefined
+    : deps.transcripts ?? transcriptReaderFromEnv(env);
   const buildDispatchDeps = (client: RuntimeApi): DispatchDeps => ({
     client,
-    preflight: deps.preflight ?? ((work) => defaultPreflight(work, env)),
+    env,
+    preflight: deps.preflight ??
+      ((work) => defaultPreflight(work, env, connection)),
     resolveClone: deps.resolveClone ??
       ((work) => resolveCloneFromEnv(work, env)),
     consumeColdStart: deps.consumeColdStart,
@@ -905,11 +1004,14 @@ export function createRelayHandler(
       return;
     }
 
-    if (req.method !== "POST" || path !== "/hooks/gitlab") {
+    const onGitHub = forgeKindFromEnv(env) === "github";
+    if (req.method !== "POST" || path !== (onGitHub ? "/hooks/github" : "/hooks/gitlab")) {
       res.writeHead(404).end("not found");
       return;
     }
-    const gitlabEvent = String(req.headers["x-gitlab-event"] ?? "");
+    const gitlabEvent = String(
+      req.headers[onGitHub ? "x-github-event" : "x-gitlab-event"] ?? "",
+    );
     const declaredBytes = Number(req.headers["content-length"] ?? "");
     let bodyBytes: number | null = Number.isFinite(declaredBytes) && declaredBytes > 0
       ? declaredBytes
@@ -923,7 +1025,8 @@ export function createRelayHandler(
         bytes: bodyBytes,
         ...webhookTarget(parsed),
       });
-    const refusal = webhookTokenRefusal(req, env);
+    // GitHub signs the body, so its check waits for the body below.
+    const refusal = onGitHub ? null : webhookTokenRefusal(req, env);
     // Fail closed: no token configured means no anonymous webhook is accepted.
     if (refusal) {
       refuse(401, refusal);
@@ -933,11 +1036,22 @@ export function createRelayHandler(
     try {
       const raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
       bodyBytes = Buffer.byteLength(raw);
+      if (onGitHub) {
+        const secret = (env.KIT_WEBHOOK_TOKEN || "").trim();
+        const signature = String(req.headers["x-hub-signature-256"] ?? "");
+        if (!verifyGitHubSignature(secret, raw, signature)) {
+          refuse(401, secret ? "bad or missing x-hub-signature-256" : "KIT_WEBHOOK_TOKEN unset");
+          res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
+          return;
+        }
+      }
       const payload = JSON.parse(raw) as Record<string, unknown>;
       parsed = payload;
-      const event = gitLabEvent(payload);
+      const event = onGitHub ? gitHubEvent(gitlabEvent, payload) : gitLabEvent(payload);
       const kind = event.hostKind;
-      const gitlabUrl = gitlabBaseUrl(env);
+      const gitlabUrl = onGitHub
+        ? (env.KIT_FORGE_WEB_URL || "https://github.com").replace(/\/+$/, "")
+        : gitlabBaseUrl(env);
       const fromHook = event.repo;
       const projectId = fromHook?.id || env.GITLAB_PROJECT_ID || "";
       // A payload with a project block defaults its branch to main; only one
@@ -958,7 +1072,11 @@ export function createRelayHandler(
       // call (~0.5-1s) that used to run before every ack and every dispatch;
       // it now runs in the background, at most once per project and URL per
       // `WEBHOOK_ENSURE_TTL_MS`, and a failure clears the slot for a retry.
-      ensureWebhookOnce({ projectId, hookUrl: webhookHookUrl(env, req.headers) });
+      // A GitHub App delivers through the App's own webhook; a repository
+      // hook as well would deliver every event twice.
+      if (!(onGitHub && serviceIdentity(connection)?.appId)) {
+        ensureWebhookOnce({ projectId, hookUrl: webhookHookUrl(env, req.headers) });
+      }
 
       if (event.kind === "push") {
         const pushSha = event.sha;
@@ -1024,7 +1142,7 @@ export function createRelayHandler(
           // Not redundant with the note path: a pipeline the operator pushed
           // re-delivers with the operator as actor; prompting would loop it on
           // its own work.
-          if (isMachineUsername(facts.actor)) {
+          if (isMachineActor(connection, { username: facts.actor })) {
             console.log(
               `relay: subscription ignored (bot actor ${facts.actor}) project=${projectId}`,
             );
@@ -1082,7 +1200,16 @@ export function createRelayHandler(
       }
 
       // --- Issue sync: still create a project pipeline ---
-      const syncVars = mapWebhookToTriggerVars(event);
+      const syncVars = deps.issuePipelines === false
+        ? null
+        : mapWebhookToTriggerVars(event);
+      if (deps.issuePipelines === false && event.kind === "issue") {
+        console.log(
+          `relay: issue event project=${projectId} (no sync pipeline on this connection)`,
+        );
+        res.writeHead(204).end();
+        return;
+      }
       if (syncVars) {
         console.log(
           `relay: create sync pipeline project=${projectId} event=${syncVars.KIT_EVENT} action=${syncVars.KIT_ACTION || ""}`,
@@ -1125,6 +1252,7 @@ export function createRelayHandler(
       if (!res.headersSent) res.writeHead(204).end();
       try {
         const handled = await handleAgentWebhook(event, {
+          connection,
           projectId,
           projectPath: fromHook?.path,
           gitlabUrl,
@@ -1195,7 +1323,7 @@ function missingRuntime(): AgentHandleResult {
  * Dispatching here as well would prompt the same session twice.
  */
 async function dispatchHumanOpenedMr(
-  ctx: { apiToken: string; dispatchDeps: DispatchDeps | null },
+  ctx: { apiToken: string; dispatchDeps: DispatchDeps | null; env?: NodeJS.ProcessEnv },
   args: {
     projectId: string;
     mrIid: number;
@@ -1218,7 +1346,7 @@ async function dispatchHumanOpenedMr(
   if (!status) {
     if (!ctx.apiToken) return null;
     const next = [...args.labels, STATUS.draft];
-    await forgeForProject(args.projectId, ctx.apiToken).updateChange(
+    await forgeForProject(args.projectId, ctx.apiToken, ctx.env).updateChange(
       args.mrIid,
       { labels: next },
     );
@@ -1352,6 +1480,7 @@ async function clearQuestionOnReply(
 async function handleAgentWebhook(
   event: ForgeEvent,
   ctx: {
+    connection: ForgeConnection;
     projectId: string;
     projectPath?: string;
     gitlabUrl: string;
@@ -1405,7 +1534,7 @@ async function handleAgentWebhook(
     const noteBody = event.note.body.slice(0, 4000);
     // Parsed once: the bot-drop guard and the operator note's role list are the
     // same answer to "which roles does this note name".
-    const mentions = parseAgentMentions(noteBody);
+    const mentions = summonedRoles(ctx.connection, noteBody);
 
     // The bot drop stays the default: a machine write never asks for an agent
     // run. One exception — the operator naming a role in a comment is how a
@@ -1419,7 +1548,7 @@ async function handleAgentWebhook(
     // A bot note that *does* name a role is a possible operator request, so it
     // reaches the runtime check first — on a relay with no Rig that costs one
     // logged error instead of one `/user` read, which is the cheaper failure.
-    const botActor = isMachineUsername(user?.username);
+    const botActor = isMachineActor(ctx.connection, user);
     const operatorRequest = botActor &&
       mentions.some((role) => role !== "operator");
     if (botActor && !operatorRequest) return null;
@@ -1453,16 +1582,21 @@ async function handleAgentWebhook(
     }
     const currentNoteId = event.note.id;
     let previousNoteAuthor: string | null = null;
+    let previousNoteBody: string | undefined;
     // An operator request dispatches the roles it names and nothing else, so
     // the previous author is not read for it (it would add a role).
     if (!operator && ctx.apiToken) {
-      previousNoteAuthor = await ctx.fetchPrevNote({
+      const previous = await ctx.fetchPrevNote({
         gitlabUrl: ctx.gitlabUrl,
         projectId: ctx.projectId,
         token: ctx.apiToken,
         mrIid,
         currentNoteId,
       });
+      previousNoteAuthor = typeof previous === "string"
+        ? previous
+        : previous?.author ?? null;
+      previousNoteBody = typeof previous === "string" ? undefined : previous?.body;
     }
     const roles = operator
       ? resolveDispatchRoles({ labels, mentions, mentionsOnly: true }).filter(
@@ -1470,8 +1604,11 @@ async function handleAgentWebhook(
       )
       : resolveDispatchRoles({
         labels,
-        noteBody,
-        previousNoteAuthor,
+        mentions,
+        previousRole: noteRoleOf(ctx.connection, {
+          author: previousNoteAuthor,
+          body: previousNoteBody ?? null,
+        }),
         ignoreStateRole: mr.state === "merged" || mr.state === "closed",
       });
     console.log(
@@ -1701,7 +1838,9 @@ async function handleAgentWebhook(
       // The guardian is `bot-guardian`, so kit::protector self-advance flows
       // through this same path — no separate branch.
       const actor = event.actor?.username;
-      if (!isAgentUsername(actor)) {
+      // The role the opener acts for, if it is one of ours.
+      const actingRole = roleOfAccount(ctx.connection, actor);
+      if (!actingRole) {
         return await dispatchHumanOpenedMr(ctx, {
           projectId: ctx.projectId,
           mrIid,
@@ -1714,7 +1853,6 @@ async function handleAgentWebhook(
       if (!ctx.dispatchDeps) return missingRuntime();
       // The opener already acted; without this a scaffolder-opened draft spec
       // would dispatch the scaffolder onto its own new MR.
-      const actingRole = roleFromAgentUsername(actor);
       const roles = resolveDispatchRoles({ labels })
         .filter((role) => role !== actingRole);
       console.log(
@@ -1748,7 +1886,8 @@ async function handleAgentWebhook(
       // label-update event it causes must not wake the role a second time: the
       // note path already dispatched it. A person removing the label by hand is
       // a wake of its own — that is how "go ahead" is said without a note.
-      const selfCleared = answered && isMachineUsername(actor);
+      const selfCleared = answered &&
+        isMachineActor(ctx.connection, { username: actor });
       if (
         !touchesKitOrStatus(delta) && (!answered || selfCleared)
       ) {
@@ -1794,10 +1933,461 @@ async function handleAgentWebhook(
   return null;
 }
 
+/** How long a connection's handler, and the secrets in its env, are reused. */
+const CONNECTION_HANDLER_TTL_MS = 5 * 60 * 1000;
+
+type RelayHandler = ReturnType<typeof createRelayHandler>;
+
+/**
+ * The relay with its stored connections.
+ *
+ * `/hooks/gitlab/<connection>` goes to a handler built for that connection:
+ * its env comes from `connectionEnv` (its host, its tokens from the secret
+ * store, its tenant's default runtime), and its webhook token is the
+ * connection's. Every other route, `/hooks/gitlab` included, is the env
+ * tenant's handler, exactly as before.
+ *
+ * `/hooks/github/<connection>` is the same for a GitHub connection, with one
+ * handler per repository: a GitHub App's tokens are minted per repository, so
+ * the router reads the delivery's repository first. It checks the signature
+ * before it mints anything, and hands the body on unchanged.
+ *
+ * A connection's handler does not read Rig transcripts: the relay's database
+ * holds the streams of its own runtime only, so the silent-wake detector
+ * would see every tenant wake as silent.
+ *
+ * A hosted relay (`KIT_HOSTED=1`, `src/tenants/hosted.ts`) has no env tenant:
+ * `/hooks/gitlab`, `/hooks/github` and the routes that show every tenant's
+ * events answer 404. Its one GitHub App delivers to `/hooks/github/app`;
+ * installation events keep the tenants and the waitlist, and every other
+ * delivery goes to the handler of the tenant whose account sent it.
+ */
+export function createRelayRouter(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: RelayDeps = {},
+  opts: {
+    registry?: TenantRegistry;
+    secrets?: SecretStore;
+    /** Builds a connection's handler; tests inject a recorder. */
+    handlerFor?: (env: NodeJS.ProcessEnv, deps: RelayDeps) => RelayHandler;
+    now?: () => number;
+    /** Token providers per connection; tests inject fakes. */
+    tokensFor?: (connection: ForgeConnection) => TokenProvider;
+    /** The tenant store a hosted relay writes installations to. */
+    store?: TenantStore | null;
+  } = {},
+): RelayHandler {
+  const main = createRelayHandler(env, deps);
+  const hosted = isHosted(env);
+  const store = opts.store !== undefined
+    ? opts.store
+    : opts.registry
+    ? null
+    : tenantStoreFromEnv(env);
+  const registry = opts.registry ?? tenantRegistryFromEnv(env, store);
+  const secrets = opts.secrets ?? secretStoreFromEnv(env);
+  const build = opts.handlerFor ?? createRelayHandler;
+  const now = opts.now ?? Date.now;
+  const handlers = new Map<string, { at: number; handler: Promise<RelayHandler> }>();
+  // One provider per connection, so a GitHub App's minted tokens are reused
+  // across the handlers of its repositories.
+  const providers = new Map<string, TokenProvider>();
+  const tokensFor = (connection: ForgeConnection): TokenProvider => {
+    if (opts.tokensFor) return opts.tokensFor(connection);
+    const key = JSON.stringify(connection);
+    let provider = providers.get(key);
+    if (!provider) {
+      provider = tokenProvider(connection, secrets);
+      providers.set(key, provider);
+    }
+    return provider;
+  };
+
+  const storedConnection = async (
+    forge: "gitlab" | "github",
+    id: string,
+  ): Promise<ForgeConnection | null> => {
+    const connection = await registry.connection(id);
+    if (!connection || connection.forge !== forge) return null;
+    // The default connection is served at `/hooks/gitlab` by the main
+    // handler, with the process env; it has no second address.
+    if (connection.id === (await registry.connection())?.id) return null;
+    return connection;
+  };
+
+  const handlerFor = (
+    connection: ForgeConnection,
+    repo?: string,
+  ): Promise<RelayHandler> => {
+    const key = repo ? `${connection.id}\n${repo}` : connection.id;
+    const cached = handlers.get(key);
+    if (cached && now() - cached.at < CONNECTION_HANDLER_TTL_MS) {
+      return cached.handler;
+    }
+    const pending = (async () => {
+      const tenant = await registry.tenantOf(connection);
+      const runtime = tenant
+        ? await registry.runtime(tenant.id).catch(() => null)
+        : null;
+      const connectionHandlerEnv = await connectionEnv({
+        base: env,
+        connection,
+        runtime,
+        secrets,
+        tokens: tokensFor(connection),
+        ...(repo ? { repo } : {}),
+      });
+      return build(connectionHandlerEnv, {
+        connection,
+        transcripts: null,
+        issuePipelines: false,
+      });
+    })();
+    handlers.set(key, { at: now(), handler: pending });
+    pending.catch(() => handlers.delete(key));
+    return pending;
+  };
+
+  const unavailable = (res: ServerResponse, id: string, error: unknown) => {
+    console.error(`relay: connection ${id} unavailable: ${errorMessage(error)}`);
+    res.writeHead(503, { "Content-Type": "text/plain" }).end("connection unavailable");
+  };
+
+  const serveGitHub = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    id: string,
+    search: string,
+  ) => {
+    let connection: ForgeConnection | null;
+    try {
+      connection = await storedConnection("github", id);
+    } catch (error) {
+      unavailable(res, id, error);
+      return;
+    }
+    if (!connection || req.method !== "POST") {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
+    } catch (error) {
+      res.writeHead(413).end(errorMessage(error));
+      return;
+    }
+    let secret: string | null;
+    try {
+      secret = await tokensFor(connection).webhookSecret();
+    } catch (error) {
+      unavailable(res, id, error);
+      return;
+    }
+    if (
+      !verifyGitHubSignature(
+        secret ?? "",
+        raw,
+        String(req.headers["x-hub-signature-256"] ?? ""),
+      )
+    ) {
+      res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
+      return;
+    }
+    let payload: GitHubDelivery;
+    try {
+      payload = JSON.parse(raw) as GitHubDelivery;
+    } catch {
+      res.writeHead(400).end("body is not JSON");
+      return;
+    }
+    return deliver(req, res, connection, payload, raw, search);
+  };
+
+  /** A verified GitHub delivery, to its repository's handler. */
+  const deliver = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    connection: ForgeConnection,
+    payload: GitHubDelivery,
+    raw: string,
+    search: string,
+  ) => {
+    const name = payload.repository?.full_name;
+    const repo = typeof name === "string" && /^[^/\s]+\/[^/\s]+$/.test(name)
+      ? name
+      : undefined;
+    if (!repo) {
+      // Installation and App events name no repository; nothing to wake.
+      res.writeHead(204).end();
+      return;
+    }
+    let handler: RelayHandler;
+    try {
+      handler = await handlerFor(connection, repo);
+    } catch (error) {
+      unavailable(res, connection.id, error);
+      return;
+    }
+    return handler(replayedRequest(req, raw, `/hooks/github${search}`), res);
+  };
+
+  const accepted = (res: ServerResponse, why: string) => {
+    res.writeHead(202, { "Content-Type": "text/plain" }).end(why);
+  };
+
+  /**
+   * An installation event: keep the account's tenant when it is invited, or
+   * its waitlist row when it is not.
+   */
+  const serveInstallation = async (
+    res: ServerResponse,
+    store: TenantStore,
+    app: HostedApp,
+    event: string,
+    payload: GitHubDelivery,
+  ) => {
+    const login = payload.installation?.account?.login;
+    if (typeof login !== "string" || !login) {
+      res.writeHead(400).end("installation names no account");
+      return;
+    }
+    let tenantId: string;
+    try {
+      tenantId = hostedTenantId(login);
+    } catch {
+      console.log(`relay: hosted installation by ${JSON.stringify(login)} ignored (login fits no tenant id)`);
+      accepted(res, "account cannot be a tenant");
+      return;
+    }
+    const action = String(payload.action ?? "");
+    if (event === "installation" && action === "deleted") {
+      const removed = await store.removeTenant(tenantId);
+      await store.removeWaitlist(login);
+      registry.invalidate();
+      console.log(`relay: hosted ${login} uninstalled${removed ? `, tenant ${tenantId} removed` : ""}`);
+      res.writeHead(204).end();
+      return;
+    }
+    if (!(await store.invited(login))) {
+      const installationId = Number(payload.installation?.id);
+      if (Number.isSafeInteger(installationId) && installationId > 0) {
+        await store.putWaitlist({ login, installationId });
+      }
+      console.log(`relay: hosted ${login} is not invited; waitlisted`);
+      accepted(res, "waitlisted");
+      return;
+    }
+    if (event === "installation" && action === "suspend") {
+      await store.setSuspended(tenantId, true);
+    } else {
+      await admitAccount(store, app, login);
+    }
+    registry.invalidate();
+    console.log(`relay: hosted ${login} ${event}.${action} -> tenant ${tenantId}`);
+    res.writeHead(204).end();
+  };
+
+  /** `POST /hooks/github/app`: every delivery of the hosted App. */
+  const serveApp = async (req: IncomingMessage, res: ServerResponse, search: string) => {
+    if (req.method !== "POST") {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    const app = hostedAppFromEnv(env);
+    if ("missing" in app) {
+      unavailable(res, "app", new Error(`hosted App not configured: ${app.missing.join(", ")} unset`));
+      return;
+    }
+    if (!store) {
+      unavailable(res, "app", new Error("hosted relay has no database"));
+      return;
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
+    } catch (error) {
+      res.writeHead(413).end(errorMessage(error));
+      return;
+    }
+    let secret: string | null;
+    try {
+      secret = await secrets.get(app.webhookSecretRef);
+    } catch (error) {
+      unavailable(res, "app", error);
+      return;
+    }
+    if (
+      !secret ||
+      !verifyGitHubSignature(secret, raw, String(req.headers["x-hub-signature-256"] ?? ""))
+    ) {
+      res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
+      return;
+    }
+    let payload: GitHubDelivery;
+    try {
+      payload = JSON.parse(raw) as GitHubDelivery;
+    } catch {
+      res.writeHead(400).end("body is not JSON");
+      return;
+    }
+    const event = String(req.headers["x-github-event"] ?? "");
+    try {
+      if (event === "installation" || event === "installation_repositories") {
+        return await serveInstallation(res, store, app, event, payload);
+      }
+      // Only installation events carry the account; any other delivery names
+      // the repository (or organization) it is about, which belongs to the
+      // account that installed the App.
+      const login = payload.installation?.account?.login ??
+        payload.repository?.owner?.login ?? payload.organization?.login;
+      if (typeof login !== "string" || !login) {
+        res.writeHead(204).end();
+        return;
+      }
+      let tenantId: string;
+      try {
+        tenantId = hostedTenantId(login);
+      } catch {
+        accepted(res, "no tenant");
+        return;
+      }
+      let tenant = (await registry.tenants()).find((t) => t.id === tenantId);
+      if (!tenant && (await store.invited(login))) {
+        // Invited after it installed, and the invite could not admit it then.
+        await admitAccount(store, app, login);
+        registry.invalidate();
+        tenant = (await registry.tenants()).find((t) => t.id === tenantId);
+      }
+      if (!tenant) {
+        accepted(res, "no tenant");
+        return;
+      }
+      if (tenant.suspended) {
+        accepted(res, "tenant suspended");
+        return;
+      }
+      const connection = tenant.connections.find((c) => c.forge === "github");
+      if (!connection) {
+        accepted(res, "tenant has no GitHub connection");
+        return;
+      }
+      return await deliver(req, res, connection, payload, raw, search);
+    } catch (error) {
+      unavailable(res, "app", error);
+    }
+  };
+
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url || "/", "http://relay.local");
+    if (hosted) {
+      if (url.pathname === "/hooks/github/app") return serveApp(req, res, url.search);
+      if (hostedClosed(url.pathname)) {
+        res.writeHead(404).end("not found");
+        return;
+      }
+    }
+
+    const match = /^\/hooks\/(gitlab|github)\/([a-z0-9][a-z0-9-]{0,62})\/?$/.exec(url.pathname);
+    if (!match) return main(req, res);
+    const forge = match[1] as "gitlab" | "github";
+    const id = match[2] as string;
+    if (forge === "github") return serveGitHub(req, res, id, url.search);
+    let handler: RelayHandler | null;
+    try {
+      const connection = await storedConnection("gitlab", id);
+      handler = connection ? await handlerFor(connection) : null;
+    } catch (error) {
+      unavailable(res, id, error);
+      return;
+    }
+    if (!handler) {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    req.url = `/hooks/gitlab${url.search}`;
+    return handler(req, res);
+  };
+}
+
+/** The parts of a GitHub delivery the router reads. */
+type GitHubDelivery = {
+  action?: unknown;
+  installation?: { id?: unknown; account?: { login?: unknown } };
+  repository?: { full_name?: unknown; owner?: { login?: unknown } };
+  organization?: { login?: unknown };
+};
+
+/**
+ * Routes a hosted relay does not serve: the env tenant's hooks (it has none),
+ * and the dashboard, event log, re-drive and operator routes, which read or
+ * act across every tenant. The console's own pages stay: they act with the
+ * signed-in person's forge token.
+ */
+function hostedClosed(path: string): boolean {
+  const clean = path.replace(/\/+$/, "") || "/";
+  return clean === "/hooks/gitlab" || clean === "/hooks/github" ||
+    clean === "/debug" || clean === "/api/state" || clean === "/api/events" ||
+    clean === REDRIVE_PATH || clean.startsWith("/api/operator");
+}
+
+/**
+ * A request whose body was already read, readable again: the same method and
+ * headers, `url`, and `raw` as its body.
+ */
+function replayedRequest(
+  req: IncomingMessage,
+  raw: string,
+  url: string,
+): IncomingMessage {
+  const body = Readable.from([Buffer.from(raw)]) as Readable & Partial<IncomingMessage>;
+  return Object.assign(body, {
+    method: req.method,
+    headers: req.headers,
+    url,
+    socket: req.socket,
+  }) as unknown as IncomingMessage;
+}
+
+/**
+ * The daily roles' scheduler (`src/scheduler/`), when the relay has a
+ * database to claim runs in. Stored connections are scheduled from the first
+ * tick; the relay's own tenant only with `KIT_RELAY_SCHEDULER=on`.
+ */
+function startRelayScheduler(env: NodeJS.ProcessEnv): void {
+  const dsn = (env.FLUE_DATABASE_URL || env.DATABASE_URL || "").trim();
+  if (!dsn) {
+    console.log("relay: scheduler off (no database)");
+    return;
+  }
+  createRelayScheduler({
+    env,
+    registry: tenantRegistryFromEnv(env),
+    secrets: secretStoreFromEnv(env),
+    claims: createDailyRunClaims(
+      new Pool({ connectionString: dsn, max: 1, connectionTimeoutMillis: 5_000 }),
+    ),
+  }).start();
+}
+
 if (import.meta.main) {
   installRelayConsoleTee();
   const port = Number(process.env.PORT || 8787);
-  const handler = createRelayHandler();
+  // Settings a deploy may hand over as `bao://` references (the console's
+  // OAuth client, the hosted App's id and slug) become values before anything
+  // reads them. A reference that cannot be read stops the relay here.
+  const resolved = await resolveEnvRefs(process.env, secretStoreFromEnv(process.env));
+  if (resolved.length) console.log(`relay: read ${resolved.join(", ")} from OpenBao`);
+  if (isHosted(process.env)) {
+    const app = hostedAppFromEnv(process.env);
+    console.log(
+      "missing" in app
+        ? `relay: hosted mode, App not configured (${app.missing.join(", ")} unset)`
+        : `relay: hosted mode, App ${app.appId} (${app.slug}) at /hooks/github/app`,
+    );
+  }
+  const handler = createRelayRouter();
+  startRelayScheduler(process.env);
   createServer((req, res) => {
     handler(req, res).catch((error) => {
       console.error("relay handler failed", error);

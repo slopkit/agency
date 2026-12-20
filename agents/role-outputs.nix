@@ -4,9 +4,6 @@
 { role
 , nixpkgs
 , kit
-  # The slopkit/mem flake. Every role built from `role.nix` passes it; the
-  # operator, which does not, gets no memory-flat-wiki layer.
-, mem ? null
 , extraLayerModules ? { }
 , ...
 }:
@@ -20,8 +17,8 @@ let
     unslop = kit.layers.unslop;
     agency = import ../layers/agency/default.nix;
     slopkit-feedback = import ../layers/slopkit-feedback/default.nix;
-  } // nixpkgs.lib.optionalAttrs (mem != null) {
-    memory-flat-wiki = import ../layers/memory-flat-wiki/default.nix { inherit mem; };
+    # Rig's memory layer: the mem service and `ask`. It pins slopkit/mem.
+    memory = kit.layers.memory;
   } // extraLayerModules;
   agentModule = import ./agency-${role}/default.nix;
   materialize = { pkgs }:

@@ -19,9 +19,9 @@ let
   # supplied by the flue layer and are intentionally omitted here.
   agencyNpm = pkgs.buildNpmPackage {
     pname = "slopkit-agency";
-    version = "0.1.0";
+    version = "0.2.1";
     src = agencySrc;
-    npmDepsHash = "sha256-JFyBcC9CfdQRlAFfYvRwSq/LO4UoSQDfkyb+fU7XdMo=";
+    npmDepsHash = "sha256-3mhWs/QNRhDfOWI07eb3gLaII3+W4sR2+MI3cZZukiw=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
     npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
@@ -99,7 +99,7 @@ in
   };
 
   # Tools the shipped agent docs and scripts call: `scripts/wait-ci.sh` needs
-  # `glab` and `grep`, `memory_search` takes its `rg` path, and `sed`/`awk`/
+  # `glab` and `grep`, `memory_grep` takes its `rg` path, and `sed`/`awk`/
   # `diff` are table stakes for a shell an agent is told to work in. Keep
   # `glab` here (not via `layers.gitlab`) so only the steward composes that
   # layer; see the flake `agency-session-tools` check for the pinned list.
@@ -111,6 +111,8 @@ in
     pkgs.diffutils
     pkgs.ripgrep
     pkgs.glab
+    # GitHub sessions (`KIT_FORGE=github`): `gh` reads `GITHUB_TOKEN`.
+    pkgs.gh
   ];
 
   # Agency owns its webhook ingress, not the generic `gitlab` provider. The

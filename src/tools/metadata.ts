@@ -55,6 +55,7 @@ export const MERGE_DESCRIPTION =
   "If the pipeline failed, fix CI, push, and call again. " +
   "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
   "A successful merge clears every `status::*` label and an open `human::question`, and keeps the rest; do not set a status afterwards. " +
+  "On GitHub, `reason: auto_merge_enabled` means the repository's rules (required checks or reviews) hold the merge and GitHub merges it once they pass; your part is done. " +
   "Do not use raw glab.";
 
 export const WEB_SEARCH_DESCRIPTION =
@@ -67,8 +68,8 @@ export const MEMORY_READ_DESCRIPTION =
   "Read one markdown page from the group memory wiki (shared/ or this role's notes).";
 export const MEMORY_WRITE_DESCRIPTION =
   "Create or update a markdown page in the group memory wiki and push it.";
-export const MEMORY_SEARCH_DESCRIPTION =
-  "Search markdown pages in the group memory wiki (shared, role, or both). Uses ripgrep when available.";
+export const MEMORY_GREP_DESCRIPTION =
+  "Grep markdown pages in the group memory wiki (shared, role, or both) for a regular expression. Prints each matching line with its path and line number. Uses ripgrep when available.";
 export const MEMORY_LIST_DESCRIPTION =
   "List markdown pages under a memory wiki scope.";
 
@@ -90,7 +91,7 @@ export const OPEN_DRAFT_KINDS = [
   "refactor",
 ] as const;
 export const MEMORY_READ_SCOPES = ["shared", "role"] as const;
-export const MEMORY_SEARCH_SCOPES = ["shared", "role", "both"] as const;
+export const MEMORY_GREP_SCOPES = ["shared", "role", "both"] as const;
 
 export const PLAN_PATH_ARG_DESCRIPTION = "Repo-relative plan file to commit.";
 export const PATHS_ARG_DESCRIPTION =

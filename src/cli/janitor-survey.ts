@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { RuntimeClient } from "@slopkit/runtime-client";
+import { roleRuntimeClient } from "../runtime/role-runtime.ts";
 import { janitorConversationId } from "../agent-ci/conversation-id.ts";
 import {
   agencyJanitorSessionName,
@@ -107,16 +107,21 @@ export async function dispatchJanitorSurvey(opts: {
   });
 }
 
-async function main(): Promise<void> {
-  assertJanitorConfigured();
-  const client = RuntimeClient.fromEnv(process.env);
+/** One project's janitor survey; see `runGuardianDaily` for the env. */
+export async function runJanitorSurvey(env: NodeJS.ProcessEnv): Promise<string> {
+  assertJanitorConfigured(env);
+  const client = roleRuntimeClient("janitor", env);
   const result = await dispatchJanitorSurvey({
     client: client as unknown as JanitorRuntimeClient,
-    ...ciRunFromEnv(process.env, { repoUrl: process.env.KIT_JANITOR_REPO_URL }),
-    focus: process.env.KIT_JANITOR_FOCUS,
-    env: janitorCreateEnv(process.env),
+    ...ciRunFromEnv(env, { repoUrl: env.KIT_JANITOR_REPO_URL }),
+    focus: env.KIT_JANITOR_FOCUS,
+    env: janitorCreateEnv(env),
   });
-  console.log(dispatchLine(result));
+  return dispatchLine(result);
+}
+
+async function main(): Promise<void> {
+  console.log(await runJanitorSurvey(process.env));
 }
 
 if (import.meta.main) {

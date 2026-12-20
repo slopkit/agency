@@ -103,6 +103,17 @@ describe("buildTask", () => {
     expect(view.kind).toBe("other");
   });
 
+  it("lists every label but the status", () => {
+    const view = buildTask({
+      projectId: 8,
+      mr: { ...mr, labels: ["kit::task", STATUS.readyForReview, HUMAN.question] },
+      notes: [],
+      labelEvents: [],
+      session: null,
+    });
+    expect(view.labels).toEqual(["kit::task", HUMAN.question]);
+  });
+
   it("flags the MR when an agent is waiting on a human", () => {
     const open = buildTask({
       projectId: 8,

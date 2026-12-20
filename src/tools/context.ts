@@ -7,9 +7,10 @@
  * exists to avoid. `shared.ts` re-exports this, so the Flue importers and
  * tests are unchanged.
  */
-import { createGitLabClient, undraftTitle } from "../gitlab/client.ts";
-import { gitlabEnvConfig } from "../gitlab/env.ts";
-import { gitLabForge } from "../forge/gitlab.ts";
+import { undraftTitle } from "../gitlab/client.ts";
+import { forgeFromEnv, forgeTokenFromEnv } from "../forge/from-env.ts";
+import { verdictCheck } from "../forge/verdict-checks.ts";
+import { errorMessage } from "../errors.ts";
 import { KIT, isStatusLabel } from "../gitlab/labels.ts";
 import type { KitRole } from "../roles.ts";
 import { attachSessionFooter } from "./core/gitlab-actions.ts";
@@ -19,17 +20,23 @@ export function toolContextFromEnv(
   role: KitRole,
   opts?: { projectId?: string; mrIid?: number; commitSha?: string },
 ): ToolContext {
-  const { apiUrl, token } = gitlabEnvConfig();
-  const projectId = opts?.projectId || process.env.CI_PROJECT_ID || "";
+  const projectId = opts?.projectId || process.env.CI_PROJECT_ID ||
+    process.env.GITHUB_REPOSITORY || "";
   const mrIid = opts?.mrIid && opts.mrIid > 0
     ? opts.mrIid
     : Number(process.env.CI_MERGE_REQUEST_IID || "0");
-  const forge = gitLabForge(createGitLabClient({ apiUrl, projectId, token }));
+  const token = forgeTokenFromEnv();
+  const forge = forgeFromEnv(projectId);
 
+  const identityMode = process.env.KIT_IDENTITY_MODE?.trim();
   return {
     role,
     projectId,
     mrIid,
+    ...(identityMode === "single" || identityMode === "per-role" ||
+        identityMode === "machine-users"
+      ? { identityMode }
+      : {}),
     ...(opts?.commitSha || process.env.KIT_COMMIT_SHA
       ? { commitSha: opts?.commitSha || process.env.KIT_COMMIT_SHA }
       : {}),
@@ -67,6 +74,14 @@ export function toolContextFromEnv(
       }
       // Combined labels+draft PUT left GitLab `Draft:` titles in place.
       await forge.updateChange(mrIid, { labels: next });
+      const check = verdictCheck(role, from, to);
+      if (check && mr.headSha) {
+        // A check the forge refuses must not undo or fail the status change.
+        await forge.setCommitCheck({ ...check, sha: mr.headSha, url: mr.url })
+          .catch((error: unknown) =>
+            console.error(`[setStatus] ${check.name} not published: ${errorMessage(error)}`)
+          );
+      }
       if (
         sideEffects.includes("ensure_draft") ||
         sideEffects.includes("undraft")
@@ -83,7 +98,12 @@ export function toolContextFromEnv(
           mrIid,
           attachSessionFooter(
             `**SlopKit Reviewer:** changes requested (\`${from}\` → \`${to}\`).`,
-            { role, projectId, mrIid },
+            {
+              role,
+              projectId,
+              mrIid,
+              ...(identityMode === "single" ? { identityMode } : {}),
+            },
           ),
         );
       }

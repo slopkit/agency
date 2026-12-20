@@ -8,6 +8,7 @@
  * Durability is injected: `step` is Flue's replay runner in the Flue path and
  * `noStep` in the OpenCode path. Keep the `step` parameter last.
  */
+import { withRoleMarker } from "../../forge/note-role.ts";
 import { errorMessage } from "../../errors.ts";
 import { constants } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -48,19 +49,30 @@ function repoPath(value: string): string {
 }
 
 
+/**
+ * An agent note as posted: the session link, the hidden role marker that
+ * says which role wrote it, and, when every role posts as one account
+ * (`single` mode), the role named in a visible header. Idempotent.
+ */
 export function attachSessionFooter(
   body: string,
-  ctx: Pick<ToolContext, "role" | "projectId" | "mrIid">,
+  ctx: Pick<ToolContext, "role" | "projectId" | "mrIid" | "identityMode">,
 ): string {
-  if (!ctx.projectId) return body;
-  return withSessionFooter(
-    body,
-    agencySessionUrl({
-      projectId: ctx.projectId,
-      mrIid: ctx.mrIid,
-      role: ctx.role,
-    }),
-  );
+  const header = `**${ctx.role}** ·`;
+  const headed = ctx.identityMode === "single" && !body.startsWith(header)
+    ? `${header} ${body}`
+    : body;
+  const footed = ctx.projectId
+    ? withSessionFooter(
+      headed,
+      agencySessionUrl({
+        projectId: ctx.projectId,
+        mrIid: ctx.mrIid,
+        role: ctx.role,
+      }),
+    )
+    : headed;
+  return withRoleMarker(footed, ctx.role);
 }
 
 export type CommentOutput = {
@@ -83,8 +95,12 @@ async function screenshotSection(
   images: readonly CommentImage[],
 ): Promise<string> {
   const rendered: string[] = [];
+  // A relative path is relative to the repository, as `git_push_branch` paths
+  // are: the session starts above the clone, so the process cwd is not it.
+  const root = projectRoot();
   for (const image of images) {
-    const uploaded = await ctx.forge.uploadFile(image.path);
+    const path = isAbsolute(image.path) ? image.path : join(root, image.path);
+    const uploaded = await ctx.forge.uploadFile(path);
     const caption = image.caption?.trim();
     rendered.push(
       caption ? `**${caption}**\n\n${uploaded.markdown}` : uploaded.markdown,
@@ -803,13 +819,22 @@ export async function merge(
   }
   try {
     const merged = await step.do("merge", async () => {
+      // On GitHub the repository's rules decide: the merge happens now or
+      // auto-merge waits for its required checks and reviews.
       const result = await ctx.forge.mergeChange(mrIid, {
-        sha: mr.headSha,
+        ...(mr.headSha ? { sha: mr.headSha } : {}),
+        ...(ctx.forge.kind === "github" ? { whenChecksPass: true } : {}),
       });
       return { state: result.state, web_url: result.url };
     });
     if (merged.state === "merged") {
       await clearMergedMrLabels(ctx, mrIid, labels);
+    } else if (ctx.forge.kind === "github" && merged.state === "open") {
+      return {
+        merged: false,
+        reason: "auto_merge_enabled",
+        webUrl: merged.web_url,
+      };
     }
     return { merged: merged.state === "merged", webUrl: merged.web_url };
   } catch (error) {

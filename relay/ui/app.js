@@ -31,6 +31,12 @@ const state = {
   view: { name: "inbox" },
   /** @type {any} */
   task: null,
+  /** The open task's diff: `files` once loaded, `null` while it loads. */
+  /** @type {{ key: string, files: any[] | null, error?: string } | null} */
+  diff: null,
+  /** The last task action's answer, shown under the buttons. */
+  /** @type {string | null} */
+  notice: null,
   loading: true,
   /** @type {string | null} */
   error: null,
@@ -68,12 +74,41 @@ function esc(value) {
     .replaceAll('"', "&quot;");
 }
 
+/** The signed-in forge's words: GitLab's `!12` MR, GitHub's `#12` PR. */
+const FORGE_WORDS = {
+  gitlab: { name: "GitLab", ref: "!", change: "MR" },
+  github: { name: "GitHub", ref: "#", change: "PR" },
+};
+
+function words() {
+  return FORGE_WORDS[state.forge] || FORGE_WORDS.gitlab;
+}
+
+/** A change reference as people write it on this forge (`!12`, `#12`). */
+function ref(number) {
+  return `${words().ref}${number}`;
+}
+
+/** A label as the forge shows it: GitHub stores `kit::task` as `kit:task`. */
+function labelText(label) {
+  return state.forge === "github" ? label.replace("::", ":") : label;
+}
+
+function labelRow(labels) {
+  if (!labels || labels.length === 0) return "";
+  return `<p class="meta labels">${labels
+    .map((label) => `<span class="chip mono">${esc(labelText(label))}</span>`)
+    .join("")}</p>`;
+}
+
 async function pull(url) {
   const res = await fetch(url, {
     headers: { accept: "application/json" },
     credentials: "same-origin",
   });
   if (res.status === 401) {
+    const body = await res.json().catch(() => ({}));
+    if (body.forge) state.forge = body.forge;
     const error = new Error("unauthorized");
     error.status = 401;
     throw error;
@@ -245,13 +280,13 @@ function taskRow(task, index, projectId) {
     );
   const sub = [
     chip,
-    task.mrIid ? `<span class="mono">!${esc(task.mrIid)}</span>` : "",
+    task.mrIid ? `<span class="mono">${esc(ref(task.mrIid))}</span>` : "",
     task.session
       ? `<span class="agent">${
         task.session.status === "running" ? '<span class="pulse"></span>' : ""
       }${esc(task.session.role)} · ${esc(task.session.status)}</span>`
       : "",
-    !task.mrIid ? '<span class="dim">no MR recorded</span>' : "",
+    !task.mrIid ? `<span class="dim">no ${words().change} recorded</span>` : "",
   ].filter(Boolean).join("");
   const href = projectId && task.mrIid
     ? `#/task/${esc(projectId)}/${esc(task.mrIid)}`
@@ -279,7 +314,7 @@ function epicGroup(epic, index, projectId) {
       <span class="caret">${icon("chevron")}</span>
       <span class="epic-title">
         <b>${esc(epic.title)}</b>
-        <span><span class="mono">${esc(epic.slug)}</span>${epic.mrIid ? ` · <span class="mono">!${esc(epic.mrIid)}</span>` : ""} · ${epic.merged} of ${epic.total} merged</span>
+        <span><span class="mono">${esc(epic.slug)}</span>${epic.mrIid ? ` · <span class="mono">${esc(ref(epic.mrIid))}</span>` : ""} · ${epic.merged} of ${epic.total} merged</span>
       </span>
       <span class="epic-tail">${statusChipFrom(epic.statusText === "not linked" ? "" : epic.statusText, epic.tone)}</span>
     </button>
@@ -305,9 +340,9 @@ function renderLogin() {
     <div class="login-card">
       <p class="eyebrow">${icon("bolt")} SlopKit · relay</p>
       <h1>What the agents are doing, and what needs you.</h1>
-      <p>Sign in with GitLab. You see exactly the projects your account can see, and your
+      <p>Sign in with ${words().name}. You see exactly the projects your account can see, and your
       comments post as you.</p>
-      <a class="btn btn--primary" href="/auth/login">Sign in with GitLab</a>
+      <a class="btn btn--primary" href="/auth/login">Sign in with ${words().name}</a>
       <p class="login-note">The relay's webhooks and health endpoint are unaffected.</p>
     </div>
   </div>`;
@@ -331,7 +366,7 @@ function card(item) {
     <div class="card-body">
       <div class="card-kicker">
         <span>${esc(item.projectPath)}</span><span class="dim">·</span>
-        <span>!${esc(item.iid)}</span><span class="dim">·</span>
+        <span>${esc(ref(item.iid))}</span><span class="dim">·</span>
         <span>${esc(item.kind)}</span>
       </div>
       <span class="card-title">${esc(item.title)}</span>
@@ -378,7 +413,7 @@ function aside() {
       ${
     sessions.length
       ? sessions.map((i) =>
-        `<div class="aside-row"><span class="pulse"></span><span class="grow">!${esc(i.iid)} · ${esc(i.session.role)}</span><span class="mono">${esc(i.projectPath.split("/").pop())}</span></div>`
+        `<div class="aside-row"><span class="pulse"></span><span class="grow">${esc(ref(i.iid))} · ${esc(i.session.role)}</span><span class="mono">${esc(i.projectPath.split("/").pop())}</span></div>`
       ).join("")
       : `<div class="aside-row"><span class="grow dim">No agent is running.</span></div>`
   }
@@ -401,7 +436,7 @@ function aside() {
 
 function renderSpecs() {
   if (!state.projects.length) {
-    return `<div class="empty"><b>No projects.</b>Your GitLab account cannot see an enrolled project.</div>`;
+    return `<div class="empty"><b>No projects.</b>Your ${words().name} account cannot see an enrolled project.</div>`;
   }
   if (!state.specs.length) {
     if (state.loading) {
@@ -411,7 +446,7 @@ function renderSpecs() {
       ? `the ${state.probed} busiest projects`
       : esc(scopeLabel());
     return `<div class="empty"><b>No specs in ${looked}.</b>
-      A spec appears here once its <span class="mono">kit::spec</span> MR is merged. Pick a
+      A spec appears here once its <span class="mono">kit::spec</span> ${words().change} is merged. Pick a
       group or project in the rail to narrow it.</div>`;
   }
   return `<div class="section-head" style="margin-top:0">
@@ -454,7 +489,7 @@ function renderSpec() {
     <div class="meta">
       ${
     spec.url
-      ? `<span>Spec MR <a href="${esc(spec.url)}" target="_blank" rel="noopener" class="mono">!${esc(spec.sourceMrIid)}</a></span><span class="dim">·</span>`
+      ? `<span>Spec ${words().change} <a href="${esc(spec.url)}" target="_blank" rel="noopener" class="mono">${esc(ref(spec.sourceMrIid))}</a></span><span class="dim">·</span>`
       : ""
   }
       <span>${spec.epics.length} epics · ${spec.counts.total} tasks</span>
@@ -494,6 +529,51 @@ function noteEntry(entry) {
   </div>`;
 }
 
+const ACTION_LABELS = {
+  "approve-design": "Approve design",
+  "request-changes": "Request changes",
+  unblock: "Unblock",
+  merge: "Merge when green",
+  stop: "Stop session",
+};
+
+function taskActions(task) {
+  const ids = `data-project="${esc(task.projectId)}" data-iid="${esc(task.iid)}"`;
+  const buttons = (task.actions || []).map((action) =>
+    `<button class="btn btn--sm${action === "merge" ? " btn--primary" : ""}" type="button"
+      data-task-action="${esc(action)}" ${ids}>${esc(ACTION_LABELS[action] || action)}</button>`
+  ).join("");
+  const open = state.diff && state.diff.key === `${task.projectId}!${task.iid}`;
+  return `<div class="task-actions">${buttons}
+      <button class="btn btn--quiet btn--sm" type="button" data-task-diff ${ids}
+        aria-expanded="${open ? "true" : "false"}">${open ? "Hide diff" : "Diff"}</button>
+      ${state.notice ? `<span class="hint">${esc(state.notice)}</span>` : ""}
+    </div>${open ? renderDiff(state.diff) : ""}`;
+}
+
+function renderDiff(diff) {
+  if (diff.error) return `<div class="banner">${esc(diff.error)}</div>`;
+  if (!diff.files) return `<div class="skeleton"></div>`;
+  if (!diff.files.length) return `<div class="empty">No changes.</div>`;
+  return `<div class="diff">${diff.files.map((file) => {
+    const name = file.renamedFile
+      ? `${file.oldPath} → ${file.newPath}`
+      : file.newPath;
+    const tag = file.newFile ? "new" : file.deletedFile ? "deleted" : "";
+    const lines = String(file.diff || "").split("\n").map((line) => {
+      const kind = line.startsWith("@@") ? "hunk"
+        : line.startsWith("+") ? "add"
+        : line.startsWith("-") ? "del"
+        : "ctx";
+      return `<span class="diff-${kind}">${esc(line)}</span>`;
+    }).join("\n");
+    return `<details class="diff-file" open>
+      <summary><span class="mono">${esc(name)}</span>${tag ? ` <span class="chip">${tag}</span>` : ""}</summary>
+      <pre class="diff-body">${lines}</pre>
+    </details>`;
+  }).join("")}</div>`;
+}
+
 function renderTask() {
   const task = state.task;
   if (!task) {
@@ -512,7 +592,7 @@ function renderTask() {
     : "";
   return `<p class="eyebrow">
       <span class="chip chip--kind">${esc(task.kind === "other" ? "mr" : task.kind)}</span>
-      <span class="mono">!${esc(task.iid)}</span>
+      <span class="mono">${esc(ref(task.iid))}</span>
       <span class="dim">·</span>
       <span class="mono">${esc(task.branch)}</span>
     </p>
@@ -529,10 +609,12 @@ function renderTask() {
       ${task.draft ? '<span class="chip chip--plan"><span class="dot"></span>Draft</span>' : ""}
       ${questionChip}
     </div>
+    ${labelRow(task.labels)}
+    ${taskActions(task)}
 
     ${
     budget && task.state !== "merged"
-      ? `<div class="banner" style="border-color:rgba(255,122,112,.35);background:var(--blocked-wash)">${icon("alert")}<span>The round budget is spent. An agent needs a human decision — reply on this MR to continue.</span></div>`
+      ? `<div class="banner" style="border-color:rgba(255,122,112,.35);background:var(--blocked-wash)">${icon("alert")}<span>The round budget is spent. An agent needs a human decision — reply on this ${words().change} to continue.</span></div>`
       : ""
   }
 
@@ -540,7 +622,7 @@ function renderTask() {
       <h2>Conversation</h2>
       <span class="mono dim">${task.counts.notes} notes · ${task.counts.system} activity</span>
       <a class="btn btn--quiet btn--sm" href="${esc(task.url)}" target="_blank" rel="noopener"
-        style="margin-left:auto">Open in GitLab ↗</a>
+        style="margin-left:auto">Open in ${words().name} ↗</a>
     </div>
     <div class="thread">${
     task.conversation.length
@@ -549,8 +631,8 @@ function renderTask() {
   }</div>
 
     <form class="composer" data-task-reply data-project="${esc(task.projectId)}" data-iid="${esc(task.iid)}">
-      <label class="sr-only" for="reply">Reply on !${esc(task.iid)}</label>
-      <textarea id="reply" name="body" placeholder="Reply on !${esc(task.iid)} — @bot-developer wakes the developer."></textarea>
+      <label class="sr-only" for="reply">Reply on ${esc(ref(task.iid))}</label>
+      <textarea id="reply" name="body" placeholder="Reply on ${esc(ref(task.iid))} — @bot-developer wakes the developer."></textarea>
       <div class="composer-bar">
         <span class="hint">Markdown · posts as you</span>
         <span class="btns">
@@ -630,7 +712,7 @@ function renderApp() {
       : state.view.name === "specs"
       ? "Specs"
       : state.view.name === "task"
-      ? `!${state.view.iid}`
+      ? ref(state.view.iid)
       : esc(state.view.slug || "Spec")
   }</span></div>
         <div class="topbar-actions">
@@ -711,6 +793,7 @@ async function load() {
   try {
     const session = await pull("/api/session");
     state.user = session.user;
+    if (session.forge) state.forge = session.forge;
     state.view = parseRoute();
 
     // The rail and the inbox badge are part of every view, so the inbox is
@@ -842,7 +925,84 @@ async function sendReply(form) {
   }
 }
 
+async function runTaskAction(button) {
+  const action = button.getAttribute("data-task-action");
+  const projectId = Number(button.getAttribute("data-project"));
+  const iid = Number(button.getAttribute("data-iid"));
+  let note = "";
+  if (action === "request-changes") {
+    const textarea = root.querySelector("#reply");
+    note = (textarea?.value || "").trim();
+    if (!note) {
+      state.notice = "Write what to change in the reply box first.";
+      render();
+      textarea?.focus();
+      return;
+    }
+  }
+  if (action === "merge" && !confirm(`Merge !${iid} once its pipeline passes?`)) return;
+  if (action === "stop" && !confirm(`Stop the running session on !${iid}?`)) return;
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/task/action", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", origin: location.origin },
+      body: JSON.stringify({ projectId, iid, action, ...(note ? { note } : {}) }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `failed: ${res.status}`);
+    state.notice = body.message || "Done.";
+    if (action === "request-changes") {
+      const textarea = root.querySelector("#reply");
+      if (textarea) textarea.value = "";
+    }
+    await load();
+  } catch (error) {
+    state.notice = `${ACTION_LABELS[action] || action}: ${String(error.message || error)}`;
+    render();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function toggleDiff(button) {
+  const projectId = Number(button.getAttribute("data-project"));
+  const iid = Number(button.getAttribute("data-iid"));
+  const key = `${projectId}!${iid}`;
+  if (state.diff && state.diff.key === key) {
+    state.diff = null;
+    render();
+    return;
+  }
+  state.diff = { key, files: null };
+  render();
+  try {
+    const res = await fetch(`/api/task/diff?projectId=${projectId}&iid=${iid}`, {
+      credentials: "same-origin",
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `failed: ${res.status}`);
+    if (state.diff?.key === key) state.diff = { key, files: body.files || [] };
+  } catch (error) {
+    if (state.diff?.key === key) {
+      state.diff = { key, files: [], error: `Could not load the diff: ${String(error.message || error)}` };
+    }
+  }
+  render();
+}
+
 root.addEventListener("click", (event) => {
+  const actionButton = event.target.closest("[data-task-action]");
+  if (actionButton) {
+    void runTaskAction(actionButton);
+    return;
+  }
+  const diffButton = event.target.closest("[data-task-diff]");
+  if (diffButton) {
+    void toggleDiff(diffButton);
+    return;
+  }
   const toggle = event.target.closest("[data-toggle-group]");
   if (toggle) {
     const group = toggle.getAttribute("data-toggle-group");
@@ -906,6 +1066,8 @@ window.addEventListener("hashchange", () => {
   state.view = parseRoute();
   state.spec = null;
   state.error = null;
+  state.notice = null;
+  state.diff = null;
   render();
   void load();
 });

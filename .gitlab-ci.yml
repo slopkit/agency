@@ -7,6 +7,14 @@
 # Acceptor: deploy.nix (kit-relay). Agents run on Rig (`rig-runtime.slopkit.dev`).
 
 include:
+  # Run the Protector build `.protector/stack.nix` pins: bump its protector
+  # `rev` and `version` here together, to a short SHA published under
+  # `packages/generic/protector`.
+  - component: $CI_SERVER_FQDN/slopkit/protector/check@main
+    inputs:
+      stage: check
+      gate: ci
+      version: "540841b1"
   - component: $CI_SERVER_FQDN/slopkit/push/deploy@main
     inputs:
       deploy_nix: deploy.nix
@@ -258,6 +266,22 @@ publish-agents:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       changes: *publish_paths
 
+# Publish @slopkit/agency to npmjs.org, so self-hosters and projects outside
+# gitlab.techtailors.net can install it. Manual on purpose: releasing is a
+# person's decision. Bump the version in package.json, merge, then start this
+# job on that main pipeline. It skips a version npmjs.org already has.
+# NPM_TOKEN is protected, so the job exists only on main.
+npm-publish:
+  extends: .test_node
+  stage: deploy
+  interruptible: false
+  script:
+    - bash scripts/ci-publish-npm.sh
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+      allow_failure: true
+
 # Default branch: publish the chromium layer alone, before every role. Stock
 # nixpkgs chromium is a ~213 MB NAR and a ~1.8 GB closure. `flake.nix` computes
 # this layer's root — and `agent-browser`'s, which composes it — from the local
@@ -455,6 +479,45 @@ deploy:
     RELAY_PUBLIC_ORIGIN: https://relay.slopkit.dev
     # Guarded: without the operator's model key a started session cannot run.
     DEEPSEEK_API_KEY: $DEEPSEEK_API_KEY
+
+# The hosted relay, relay.cloud.slopkit.dev (deploy-cloud.nix): the same image
+# in hosted mode, as its own Push app. Its own job names, because the
+# component's fixed `deploy`/`wait` would merge a second include into the
+# first; these extend the hidden templates instead and keep their script,
+# setup and tags. Manual until the GitHub App and the DNS record exist. The
+# manifest reads no CI secret (every App setting is a bao:// reference), so
+# there is no guard step.
+deploy-cloud:
+  extends: .push:deploy
+  resource_group: kit-relay-cloud
+  variables:
+    DEPLOY_NIX: deploy-cloud.nix
+  environment:
+    name: cloud
+    url: https://relay.cloud.slopkit.dev
+  needs:
+    - job: test-node
+      optional: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+
+wait-cloud:
+  extends: .push:wait
+  resource_group: kit-relay-cloud
+  variables:
+    DEPLOY_NIX: deploy-cloud.nix
+  needs:
+    - job: deploy-cloud
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
 
 deploy_review:
   # Gitaly and the registry intermittently answer 503 during an outage; the
@@ -834,3 +897,9 @@ kit:indexer-eval:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual
   allow_failure: true
+
+# Run Protector's check on the Nix runner, as slopkit/cram does: the Execution
+# Shell is substituted from cache.slopkit.dev, which other runners cannot use.
+protector:check:
+  tags:
+    - nix

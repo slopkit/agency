@@ -37,10 +37,23 @@ $ npm test
 $ npm run check:types
 ```
 
+## Release to npm
+
+`@slopkit/agency` is published to npmjs.org. To release:
+
+1. Bump `version` in `package.json` and add the version's section to `CHANGELOG.md`.
+2. Merge to main.
+3. Start the manual `npm-publish` job on that main pipeline.
+
+The job runs `scripts/ci-publish-npm.sh`. It builds the tarball with `npm run build:npm` into `dist/npm`. Each module ships as JavaScript, with its TypeScript source next to it for the types. The job skips a version that npmjs.org already has. It needs the protected `NPM_TOKEN` variable, which holds an npm token with write access to `@slopkit`.
+
+Plain Node can import the library entry points (`/tools`, `/gitlab`, `/memory`, `/config`, `/db` and the rest). The agent modules (`/agents/*`, `/runtime`) import their skills as Markdown, so only Flue's bundler can load them.
+
 ## Documentation
 
 - [docs/guide.md](docs/guide.md): agent roles and statuses, the operator session, session control, dispatch, role images and the repository layout.
 - [relay/README.md](relay/README.md): the acceptor's routes, auth, secrets and wake markers.
+- [docs/rig-child-tokens.md](docs/rig-child-tokens.md): per-role Rig tokens whose secret bags hold the PATs, and how to roll them out.
 - [docs/checks.md](docs/checks.md): what each check covers.
 - [AGENTS.md](AGENTS.md): the rules the agents follow.
 
