@@ -6,7 +6,7 @@
  * every screen is a render function over data the relay already computed.
  */
 
-import { renderAdmin, renderPending, renderSettings } from "./hosted-views.js";
+import { hostedRequest, pausesTimedRefresh, renderAdmin, renderPending, renderSettings } from "./hosted-views.js";
 
 const state = {
   /** @type {{ id: number, username: string } | null} */
@@ -1047,35 +1047,16 @@ async function hostedPost(path, body) {
 }
 
 async function hostedAction(action, login, data) {
-  const runtime = data.get("runtime") || null;
-  switch (action) {
-    case "request-slopkit":
-      return hostedPost("/api/hosted/onboarding", { login, runtime: { kind: "slopkit", name: data.get("name") } });
-    case "request-own":
-      return hostedPost("/api/hosted/onboarding", { login, runtime: { kind: "own", url: data.get("url"), token: data.get("token") } });
-    case "set-own":
-      return hostedPost("/api/hosted/runtime", { login, url: data.get("url"), token: data.get("token") });
-    case "remove-runtime":
-      return hostedPost("/api/hosted/runtime/remove", { login });
-    case "approve":
-      return hostedPost("/api/hosted/admin/approve", { login, runtime });
-    case "invite":
-      return hostedPost("/api/hosted/admin/invite", { login: data.get("login"), runtime });
-    case "uninvite":
-      return hostedPost("/api/hosted/admin/uninvite", { login });
-    case "set-slopkit":
-      return hostedPost("/api/hosted/admin/runtime", { login, runtime });
-    case "remove-tenant":
-      if (!confirm(`Remove tenant gh-${login} and its runtime?`)) return null;
-      return hostedPost("/api/hosted/admin/remove", { login });
-  }
-  return null;
+  const request = hostedRequest(action, login, data);
+  if (!request) return null;
+  if (action === "remove-tenant" && !confirm(`Remove tenant gh-${login} and its runtime?`)) return null;
+  return hostedPost(request.path, request.body);
 }
 
 async function runHosted(action, login, data) {
   try {
-    await hostedAction(action, login, data);
-    state.notice = "Saved.";
+    const out = await hostedAction(action, login, data);
+    state.notice = out === null ? "Nothing changed." : "Saved.";
   } catch (error) {
     state.notice = String(error.message || error);
   }
@@ -1180,6 +1161,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 setInterval(() => {
+  if (pausesTimedRefresh(state.view.name, document.activeElement)) return;
   if (document.visibilityState === "visible" && state.user) void refresh();
 }, 30_000);
 

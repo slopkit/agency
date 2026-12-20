@@ -41,8 +41,10 @@ export function renderSettings(me) {
     </section>`).join("") || "<p>No approved accounts.</p>";
 }
 
-const runtimeSelect = (offered, selected, withOwn) => `
+// `keep` leaves a tenant's own runtime alone: the form then sends nothing.
+const runtimeSelect = (offered, selected, withOwn, withKeep = false) => `
   <select name="runtime">
+    ${withKeep ? `<option value="keep"${selected === "keep" ? " selected" : ""}>Keep their own runtime</option>` : ""}
     <option value="">No runtime</option>
     ${withOwn ? `<option value="own"${selected === "own" ? " selected" : ""}>Their own runtime</option>` : ""}
     ${offered.map((o) => `<option value="${esc(o.id)}"${o.id === selected ? " selected" : ""}>${esc(o.label)} (${esc(o.host)})</option>`).join("")}
@@ -76,9 +78,51 @@ export function renderAdmin(a) {
         <form class="hosted-form row" data-action="set-slopkit" data-login="${esc(t.login)}">
           <span class="mono">${esc(t.id)}</span>
           <span>${t.runtime.kind === "none" ? "no runtime" : `${esc(t.runtime.kind)}: ${esc(t.runtime.host)}`}${t.suspended ? " (suspended)" : ""}</span>
-          ${runtimeSelect(offered, t.runtime.kind === "slopkit" ? `slopkit-${t.runtime.name}` : "", false)}
+          ${t.runtime.kind === "own"
+            ? runtimeSelect(offered, "keep", false, true)
+            : runtimeSelect(offered, t.runtime.kind === "slopkit" ? `slopkit-${t.runtime.name}` : "", false)}
           <button type="submit">Set runtime</button>
           <button type="button" class="hosted-btn" data-action="remove-tenant" data-login="${esc(t.login)}">Remove</button>
         </form>`).join("") || "<p>No tenants.</p>"}
     </section>`;
+}
+
+/**
+ * The request a hosted form or button sends, or null when it sends nothing
+ * (an admin's "Keep their own runtime").
+ */
+export function hostedRequest(action, login, data) {
+  const runtime = data.get("runtime") || null;
+  switch (action) {
+    case "request-slopkit":
+      return { path: "/api/hosted/onboarding", body: { login, runtime: { kind: "slopkit", name: data.get("name") } } };
+    case "request-own":
+      return { path: "/api/hosted/onboarding", body: { login, runtime: { kind: "own", url: data.get("url"), token: data.get("token") } } };
+    case "set-own":
+      return { path: "/api/hosted/runtime", body: { login, url: data.get("url"), token: data.get("token") } };
+    case "remove-runtime":
+      return { path: "/api/hosted/runtime/remove", body: { login } };
+    case "approve":
+      return { path: "/api/hosted/admin/approve", body: { login, runtime } };
+    case "invite":
+      return { path: "/api/hosted/admin/invite", body: { login: data.get("login"), runtime } };
+    case "uninvite":
+      return { path: "/api/hosted/admin/uninvite", body: { login } };
+    case "set-slopkit":
+      if (runtime === "keep") return null;
+      return { path: "/api/hosted/admin/runtime", body: { login, runtime } };
+    case "remove-tenant":
+      return { path: "/api/hosted/admin/remove", body: { login } };
+  }
+  return null;
+}
+
+const HOSTED_VIEWS = new Set(["pending", "settings", "admin"]);
+
+/**
+ * Whether the console's timed refresh must wait: it re-renders the page and
+ * would wipe a half-filled hosted form.
+ */
+export function pausesTimedRefresh(viewName, activeElement) {
+  return HOSTED_VIEWS.has(viewName) || !!activeElement?.closest?.(".hosted-form");
 }

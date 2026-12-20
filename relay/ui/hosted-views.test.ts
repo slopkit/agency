@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module
-import { renderAdmin, renderPending, renderSettings } from "./hosted-views.js";
+import { hostedRequest, pausesTimedRefresh, renderAdmin, renderPending, renderSettings } from "./hosted-views.js";
 
 describe("hosted views", () => {
   it("pending: offers SlopKit runtimes and an own runtime form", () => {
@@ -29,5 +29,41 @@ describe("hosted views", () => {
   it("escapes logins", () => {
     const html = renderAdmin({ waitlist: [{ login: "<x>", installationId: 1, createdAt: "" }], invites: [], tenants: [], offered: [] });
     expect(html).not.toContain("<x>");
+  });
+
+  it("admin: a tenant on its own runtime starts on Keep, and Keep sends nothing", () => {
+    const html = renderAdmin({
+      waitlist: [], invites: [],
+      tenants: [{ id: "gh-acme", login: "acme", runtime: { kind: "own", name: "own", host: "rig.acme.test" } }],
+      offered: [{ id: "slopkit-shared", label: "SlopKit shared", host: "rig-runtime.slopkit.dev" }],
+    });
+    expect(html).toMatch(/<option value="keep" selected>Keep their own runtime<\/option>/);
+    const form = new FormData();
+    form.set("runtime", "keep");
+    expect(hostedRequest("set-slopkit", "acme", form)).toBeNull();
+    form.set("runtime", "");
+    expect(hostedRequest("set-slopkit", "acme", form)).toEqual({ path: "/api/hosted/admin/runtime", body: { login: "acme", runtime: null } });
+    form.set("runtime", "slopkit-shared");
+    expect(hostedRequest("set-slopkit", "acme", form)).toEqual({ path: "/api/hosted/admin/runtime", body: { login: "acme", runtime: "slopkit-shared" } });
+  });
+
+  it("admin: a tenant without an own runtime has no Keep option", () => {
+    const html = renderAdmin({
+      waitlist: [], invites: [],
+      tenants: [{ id: "gh-acme", login: "acme", runtime: { kind: "slopkit", name: "shared", host: "rig-runtime.slopkit.dev" } }],
+      offered: [{ id: "slopkit-shared", label: "SlopKit shared", host: "rig-runtime.slopkit.dev" }],
+    });
+    expect(html).not.toContain('value="keep"');
+    expect(html).toMatch(/<option value="slopkit-shared" selected>/);
+  });
+
+  it("pauses the timed refresh on the hosted views, where forms are filled in", () => {
+    expect(pausesTimedRefresh("pending")).toBe(true);
+    expect(pausesTimedRefresh("settings")).toBe(true);
+    expect(pausesTimedRefresh("admin")).toBe(true);
+    expect(pausesTimedRefresh("inbox")).toBe(false);
+    expect(pausesTimedRefresh("inbox", { closest: (sel: string) => (sel === ".hosted-form" ? {} : null) })).toBe(true);
+    expect(pausesTimedRefresh("inbox", { closest: () => null })).toBe(false);
+    expect(pausesTimedRefresh("inbox", null)).toBe(false);
   });
 });
