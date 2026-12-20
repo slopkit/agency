@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The operator has the same memory as the Flue roles. It composes rig's `memory-services` (the mem service and `ask`) with no Flue, and on the layer backend its `memory-read`, `memory-write`, `memory-grep` and `memory-list` tools call its mem service, which commits as `bot-operator`. Off the layer they keep the built-in path. The new `memory-ask` tool forwards a question to the shared memory-ask session, as `mcp__memory-ask__ask` does for the Flue roles, and the operator's create env carries `MEM_ASK_TOKEN` and `MEM_ASK_RUNTIME_URL` on the layer backend. Needs a rig with the `memory-services` layer.
 - Hosted mode (`KIT_HOSTED=1`), step 6 of the multi-forge spec: a relay with no env tenant that serves one public GitHub App for every tenant, invite only. See the relay README, *Hosted mode*.
   - `POST /hooks/github/app` checks the App's signature (`KIT_GITHUB_APP_WEBHOOK_SECRET_REF`). An installation by an invited account makes tenant `gh-<login>` with the App as its one identity; any other installation goes on the waitlist. Uninstalling removes the tenant, and suspending it stops its wakes.
   - Every other App delivery goes to the tenant of the account that sent it. An account with no tenant gets 202 and wakes nothing.

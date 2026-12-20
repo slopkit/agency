@@ -71,8 +71,10 @@
         operator-kit = import ./layers/operator-kit/default.nix;
         devenv = import ./layers/devenv/default.nix;
         protector = import ./layers/protector/default.nix { inherit protector; };
-        # The mem service and `ask`; rig pins mem.
+        # The mem service and `ask` wired into Flue (`memory`), and the bare
+        # services the operator composes (`memory-services`); rig pins mem.
         memory = kit.layers.memory;
+        memory-services = kit.layers.memory-services;
         writing = import ./layers/writing/default.nix;
         quickpage = import ./layers/quickpage/default.nix;
         slopkit-feedback = import ./layers/slopkit-feedback/default.nix;
@@ -545,9 +547,23 @@
                 jq -e '.services.mem.env.MEM_ROLE == "steward"' "$steward/services.json" >/dev/null
                 # `ask` names the asker to the memory-ask session.
                 jq -e '.services["mem-ask"].env.MEM_ROLE == "developer"' "$developer/services.json" >/dev/null
-                # The operator runs OpenCode, which has no MCP wiring for it.
+                jq -e '.services.mem.env.MEM_HARNESS == "flue"' "$developer/services.json" >/dev/null
+                # The operator runs OpenCode and no Flue: it composes the same
+                # services without the Flue wiring, and its `memory-*` tools
+                # call them at the URLs on OpenCode's env.
                 jq -e '.compose | index("memory") | not' "$operator/compose.json" >/dev/null
-                jq -e '.services | has("mem") | not' "$operator/services.json" >/dev/null
+                jq -e '.compose | index("memory-services")' "$operator/compose.json" >/dev/null
+                jq -e '.services | has("flue") | not' "$operator/services.json" >/dev/null
+                jq -e '.services.mem.command == ["mem-service"]' "$operator/services.json" >/dev/null
+                jq -e '.services["mem-ask"].command == ["mem-ask-service"]' "$operator/services.json" >/dev/null
+                jq -e '.services.mem.env.MEM_ROLE == "operator"' "$operator/services.json" >/dev/null
+                jq -e '.services.mem.env.MEM_HARNESS == "opencode"' "$operator/services.json" >/dev/null
+                jq -e '.services.mem.env.GIT_AUTHOR_NAME == "bot-operator"' "$operator/services.json" >/dev/null
+                jq -e '.services["mem-ask"].env.MEM_ROLE == "operator"' "$operator/services.json" >/dev/null
+                jq -e '.services.opencode.env.MEM_MCP_URL == "http://127.0.0.1:7341/mcp"' "$operator/services.json" >/dev/null
+                jq -e '.services.opencode.env.MEM_ASK_MCP_URL == "http://127.0.0.1:7343/mcp"' "$operator/services.json" >/dev/null
+                test -x "$(jq -r .path "$operator/runtime.json")/mem-service"
+                test -x "$(jq -r .path "$operator/runtime.json")/mem-ask-service"
                 touch "$out"
               '';
           # One check for both npmDepsHash pins. `buildNpmPackage` fails when
@@ -689,15 +705,15 @@
                   session-transcript-window session-transcript-output \
                   session-stop session-subscribe session-unsubscribe \
                   web-search memory-read memory-write memory-grep memory-list \
-                  memory-projects; do
+                  memory-ask memory-projects; do
                   assert "operator OpenCode tool '$adapter' is materialized" \
                     test -f "$operator/.opencode/tools/$adapter.ts"
                 done
-                # Exactly the twenty declared adapters; the layer installs only
+                # Exactly the twenty-one declared adapters; the layer installs only
                 # declared tools, so a stray file would mean a tool OpenCode is
                 # not told about (the shared helper lives in the mirrored kit).
                 assert "operator has no unlisted OpenCode tool" \
-                  test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 20
+                  test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 21
                 # The layer installs the mirrored tool core beside the adapters as
                 # `files`, so their `../kit/...` resolves. A missing member is the
                 # "empty surface again" failure this task exists to close, so check
@@ -713,7 +729,7 @@
                   tools/step.ts tools/context.ts tools/opencode/shared.ts \
                   tools/metadata.ts errors.ts util/process.ts \
                   gitlab/labels.ts gitlab/client.ts gitlab/env.ts gitlab/http.ts \
-                  memory/core.ts; do
+                  memory/core.ts memory/mcp-call.ts memory/operator-layer.ts; do
                   assert "operator kit has $kitfile" \
                     test -f "$operator/.opencode/kit/$kitfile"
                 done

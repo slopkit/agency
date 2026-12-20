@@ -249,6 +249,10 @@ in
       description = "List pages under a memory wiki scope.";
       source = rewriteTool ../../src/tools/opencode/memory-list.ts;
     };
+    "memory-ask" = {
+      description = "Ask the shared memory a question; a separate agent that has read it answers.";
+      source = rewriteTool ../../src/tools/opencode/memory-ask.ts;
+    };
     "memory-projects" = {
       description = "List the project knowledge bases in the memory wiki.";
       source = rewriteTool ../../src/tools/opencode/memory-projects.ts;
@@ -298,6 +302,8 @@ in
   files.".opencode/kit/memory/backend.ts".source = ../../src/memory/backend.ts;
   files.".opencode/kit/memory/core.ts".source = ../../src/memory/core.ts;
   files.".opencode/kit/memory/gitlab-api.ts".source = ../../src/memory/gitlab-api.ts;
+  files.".opencode/kit/memory/mcp-call.ts".source = ../../src/memory/mcp-call.ts;
+  files.".opencode/kit/memory/operator-layer.ts".source = ../../src/memory/operator-layer.ts;
   files.".opencode/kit/memory/paths.ts".source = ../../src/memory/paths.ts;
   files.".opencode/kit/memory/repo.ts".source = ../../src/memory/repo.ts;
   files.".opencode/kit/memory/store.ts".source = ../../src/memory/store.ts;
