@@ -60,6 +60,7 @@
     "./gitlab/labels.ts": "./src/gitlab/labels.ts",
     "./gitlab/client.ts": "./src/gitlab/client.ts",
     "./memory/core.ts": "./src/memory/core.ts",
+    "./memory/operator-layer.ts": "./src/memory/operator-layer.ts",
     "./roles.ts": "./src/roles.ts",
     "./relay/turn-lane.ts": "./src/relay/turn-lane.ts",
     "./relay/wake-delivery.ts": "./src/relay/wake-delivery.ts",

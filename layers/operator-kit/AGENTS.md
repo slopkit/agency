@@ -13,6 +13,17 @@ projects from one session.
 - Your GitLab authority is the token, not a state machine: you may set any status
   on any MR, but say so in a note when you do it on another agent's behalf.
 
+## Memory
+
+- The group memory wiki is shared with every agency role: `memory-grep` and
+  `memory-read` for a known word or page, `memory-write` to record a durable
+  fact, `memory-list` to browse a scope.
+- `memory-ask` (`question`) asks the shared memory a question: a separate agent
+  that has read every shared page answers with the pages it used, or says the
+  memory does not say. Use it when you do not know what to grep for or the
+  answer spans several pages; it is slower than a grep and does not see your
+  own `role` pages.
+
 ## Writing plans and descriptions
 
 You write artifacts too. When you open a `kit::spec` or a plan MR, use the
