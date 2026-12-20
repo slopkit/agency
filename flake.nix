@@ -52,6 +52,7 @@
           agent-browser
           gitlab
           opencode
+          openrouter
           hunt
           ;
         node = import ./agents/agency-tester/hunt-node.nix {
