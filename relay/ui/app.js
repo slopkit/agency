@@ -6,6 +6,8 @@
  * every screen is a render function over data the relay already computed.
  */
 
+import { hostedRequest, pausesTimedRefresh, renderAdmin, renderPending, renderSettings } from "./hosted-views.js";
+
 const state = {
   /** @type {{ id: number, username: string } | null} */
   user: null,
@@ -27,7 +29,12 @@ const state = {
   probed: undefined,
   /** @type {any} */
   spec: null,
-  /** @type {{ name: "inbox" | "specs" | "spec" | "task", projectId?: number, slug?: string, iid?: number }} */
+  /** The signed-in person's hosted accounts; null on a relay that is not hosted. */
+  /** @type {any} */
+  hosted: null,
+  /** @type {any} */
+  hostedAdmin: null,
+  /** @type {{ name: "inbox" | "specs" | "spec" | "task" | "admin" | "settings" | "pending", projectId?: number, slug?: string, iid?: number }} */
   view: { name: "inbox" },
   /** @type {any} */
   task: null,
@@ -58,6 +65,9 @@ function parseRoute() {
     return { name: "spec", projectId: Number(parts[1]), slug: parts[2] };
   }
   if (parts[0] === "specs") return { name: "specs" };
+  if (parts[0] === "admin") return { name: "admin" };
+  if (parts[0] === "settings") return { name: "settings" };
+  if (parts[0] === "pending") return { name: "pending" };
   return { name: "inbox" };
 }
 
@@ -686,9 +696,11 @@ function renderApp() {
     <nav class="rail" aria-label="Main">
       <div class="rail-brand"><b>SlopKit</b><span>relay</span></div>
       <a class="rail-item" href="#/inbox" ${state.view.name === "inbox" ? 'aria-current="page"' : ""}>${icon("inbox")} Inbox <span class="count chip chip--attention mono">${needs}</span></a>
-      <a class="rail-item" href="#/specs" ${state.view.name !== "inbox" ? 'aria-current="page"' : ""}>${icon("specs")} Specs</a>
+      <a class="rail-item" href="#/specs" ${state.view.name === "specs" || state.view.name === "spec" ? 'aria-current="page"' : ""}>${icon("specs")} Specs</a>
       <span class="rail-item" aria-disabled="true">${icon("activity")} Activity <span class="soon">next</span></span>
       <span class="rail-item" aria-disabled="true">${icon("sessions")} Sessions <span class="soon">next</span></span>
+      ${state.hosted ? `<a class="rail-item" href="#/settings" ${state.view.name === "settings" ? 'aria-current="page"' : ""}>${icon("sessions")} Settings</a>` : ""}
+      ${state.hosted?.admin ? `<a class="rail-item" href="#/admin" ${state.view.name === "admin" ? 'aria-current="page"' : ""}>${icon("activity")} Admin</a>` : ""}
       <div class="rail-label">Projects</div>
       <div class="rail-projects">
         <button class="proj" type="button" data-scope="all" aria-pressed="${
@@ -713,6 +725,12 @@ function renderApp() {
       ? "Specs"
       : state.view.name === "task"
       ? ref(state.view.iid)
+      : state.view.name === "admin"
+      ? "Admin"
+      : state.view.name === "settings"
+      ? "Settings"
+      : state.view.name === "pending"
+      ? "Waiting for approval"
       : esc(state.view.slug || "Spec")
   }</span></div>
         <div class="topbar-actions">
@@ -733,6 +751,12 @@ function renderApp() {
       ? renderSpecs()
       : state.view.name === "task"
       ? renderTask()
+      : state.view.name === "pending"
+      ? hostedPage(renderPending(state.hosted || {}))
+      : state.view.name === "settings"
+      ? hostedPage(renderSettings(state.hosted || {}))
+      : state.view.name === "admin"
+      ? hostedPage(renderAdmin(state.hostedAdmin || {}))
       : renderSpec()
   }
       </main>
@@ -740,11 +764,15 @@ function renderApp() {
 
     <nav class="tabbar" aria-label="Main">
       <a href="#/inbox" ${state.view.name === "inbox" ? 'aria-current="page"' : ""}>${icon("inbox")}<span>Inbox ${needs}</span></a>
-      <a href="#/specs" ${state.view.name !== "inbox" ? 'aria-current="page"' : ""}>${icon("specs")}<span>Specs</span></a>
+      <a href="#/specs" ${state.view.name === "specs" || state.view.name === "spec" ? 'aria-current="page"' : ""}>${icon("specs")}<span>Specs</span></a>
       <span>${icon("activity")}<span>Activity</span></span>
       <span>${icon("sessions")}<span>Sessions</span></span>
     </nav>
   </div>`;
+}
+
+function hostedPage(html) {
+  return `${state.notice ? `<div class="banner">${esc(state.notice)}</div>` : ""}${html}`;
 }
 
 function inboxView(needs, flight) {
@@ -795,6 +823,20 @@ async function load() {
     state.user = session.user;
     if (session.forge) state.forge = session.forge;
     state.view = parseRoute();
+
+    // Not served on a relay that is not hosted: then nothing new shows.
+    state.hosted = await pull("/api/hosted/me").catch(() => null);
+    if (
+      state.hosted && state.hosted.accounts.some((a) => a.state === "pending") &&
+      !state.hosted.accounts.some((a) => a.state === "approved") &&
+      !state.hosted.admin && state.view.name === "inbox"
+    ) {
+      location.hash = "#/pending";
+      state.view = { name: "pending" };
+    }
+    if (state.view.name === "admin") {
+      state.hostedAdmin = await pull("/api/hosted/admin");
+    }
 
     // The rail and the inbox badge are part of every view, so the inbox is
     // always read; the spec payload is the only view-specific request.
@@ -992,7 +1034,49 @@ async function toggleDiff(button) {
   render();
 }
 
+async function hostedPost(path, body) {
+  const res = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error || `failed: ${res.status}`);
+  return out;
+}
+
+async function hostedAction(action, login, data) {
+  const request = hostedRequest(action, login, data);
+  if (!request) return null;
+  if (action === "remove-tenant" && !confirm(`Remove tenant gh-${login} and its runtime?`)) return null;
+  return hostedPost(request.path, request.body);
+}
+
+async function runHosted(action, login, data) {
+  try {
+    const out = await hostedAction(action, login, data);
+    state.notice = out === null ? "Nothing changed." : "Saved.";
+  } catch (error) {
+    state.notice = String(error.message || error);
+  }
+  await load();
+}
+
+root.addEventListener("submit", (event) => {
+  const form = event.target.closest?.(".hosted-form");
+  if (!form) return;
+  event.preventDefault();
+  void runHosted(form.dataset.action, form.dataset.login, new FormData(form));
+});
+
 root.addEventListener("click", (event) => {
+  const hostedButton = event.target.closest(".hosted-btn");
+  if (hostedButton) {
+    event.preventDefault();
+    void runHosted(hostedButton.dataset.action, hostedButton.dataset.login, new FormData());
+    return;
+  }
   const actionButton = event.target.closest("[data-task-action]");
   if (actionButton) {
     void runTaskAction(actionButton);
@@ -1077,6 +1161,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 setInterval(() => {
+  if (pausesTimedRefresh(state.view.name, document.activeElement)) return;
   if (document.visibilityState === "visible" && state.user) void refresh();
 }, 30_000);
 

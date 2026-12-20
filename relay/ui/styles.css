@@ -944,3 +944,37 @@ h1.title {
 .diff-add { color: #7ee2a8; }
 .diff-del { color: #ff7a70; }
 .diff-hunk { color: #8fa8ff; }
+
+/* ── hosted account views ──────────────────────────────────────────────── */
+.panel {
+  margin: 0 0 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.panel h2 { margin: 0 0 10px; font-size: var(--fs-sm); font-weight: 600; }
+.hosted-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0; }
+.hosted-form label { display: flex; flex-direction: column; gap: 4px; color: var(--text-3); font-size: var(--fs-xs); }
+.hosted-form input, .hosted-form select {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+.hosted-form button, .hosted-btn {
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.hosted-form button:hover, .hosted-btn:hover { background: var(--surface-3); }
+.panel .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
