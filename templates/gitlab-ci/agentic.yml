@@ -62,7 +62,6 @@ variables:
 .kit_node:
   tags:
     - nix
-    - k8s
   # Agent lanes and enrolment change state outside the pipeline (sessions,
   # webhooks, schedules); a project's `default: interruptible: true` must not
   # let a newer pipeline cancel one halfway.
@@ -227,16 +226,13 @@ kit:ensure-labels:
       when: manual
   allow_failure: true
 
-# Daily guardian review: dispatch the agency-guardian Rig session. Runs on the
-# agentix runner (`nix` + `k8s`) so it is not blocked when discworld is offline,
-# and is gated by the KIT_RUN_GUARDIAN variable that `ensure-guardian-schedule`
+# Daily guardian review: dispatch the agency-guardian Rig session. Gated by the KIT_RUN_GUARDIAN variable that `ensure-guardian-schedule`
 # sets on the per-project cron (so other schedules do not trigger it).
 kit:guardian-review:
   extends: .kit_node
   stage: maintenance
   tags:
     - nix
-    - k8s
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/guardian-daily.ts"
   # A handoff that could not reach the runtime exits 75 (`EX_TEMPFAIL`); a
@@ -264,14 +260,12 @@ kit:ensure-guardian-schedule:
       when: manual
   allow_failure: true
 
-# Daily janitor review: the quality pass. Runs on the agentix runner and is
-# gated by KIT_RUN_JANITOR, which `ensure-janitor-schedule` sets on the cron.
+# Daily janitor review: the quality pass. Gated by KIT_RUN_JANITOR, which `ensure-janitor-schedule` sets on the cron.
 kit:janitor-review:
   extends: .kit_node
   stage: maintenance
   tags:
     - nix
-    - k8s
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/janitor-survey.ts"
   # Same retry as the guardian: 75 means the runtime was not there, which is the
@@ -296,7 +290,6 @@ kit:janitor-survey:
   stage: sync
   tags:
     - nix
-    - k8s
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/janitor-survey.ts"
   rules:
@@ -324,7 +317,6 @@ kit:documenter-sweep:
   stage: maintenance
   tags:
     - nix
-    - k8s
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/documenter-sweep.ts"
   retry:
@@ -343,7 +335,6 @@ kit:documenter-sweep-now:
   stage: sync
   tags:
     - nix
-    - k8s
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/documenter-sweep.ts"
   rules:
@@ -374,7 +365,6 @@ kit:indexer-review:
   stage: maintenance
   tags:
     - nix
-    - k8s
   script:
     - export GITLAB_TOKEN="$KIT_TOKEN_INDEXER"
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/indexer-map.ts"
@@ -396,7 +386,6 @@ kit:indexer-map:
   stage: sync
   tags:
     - nix
-    - k8s
   script:
     - export GITLAB_TOKEN="$KIT_TOKEN_INDEXER"
     - KIT_INDEXER_FORCE=1 node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/indexer-map.ts"
@@ -411,7 +400,6 @@ kit:indexer-survey:
   stage: sync
   tags:
     - nix
-    - k8s
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/indexer-daily.ts"
   rules:
@@ -438,7 +426,6 @@ kit:refresh-webhooks:
   stage: maintenance
   tags:
     - nix
-    - k8s
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/reconcile-project-hooks.ts"
   # Upserting a hook is idempotent; a dropped runner or a hung clone is not

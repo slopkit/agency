@@ -35,9 +35,10 @@ describe("janitor-survey CI rules", () => {
     expect(manual).not.toContain("when: always");
   });
 
-  it("runs on the always-on agentix runner and calls the dispatcher", () => {
+  it("runs on any Nix runner and calls the dispatcher", () => {
     for (const job of [daily, manual]) {
-      expect(job).toContain("k8s");
+      expect(job).toContain("- nix");
+      expect(job).not.toContain("k8s");
       expect(job).toContain(
         'node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/janitor-survey.ts"',
       );
