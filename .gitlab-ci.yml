@@ -447,8 +447,7 @@ test-integration-main:
     # does not add one: the guard died with 127 and the deploy never ran on the
     # last two main pipelines. Same flake-locked fallback as .test_node.
     - !reference [.agentix_node, before_script]
-    - node --experimental-strip-types scripts/assert-required-env.ts
-      --require "$GUARD_REQUIRED_REFS"
+    - node --experimental-strip-types scripts/assert-required-env.ts --require "$GUARD_REQUIRED_REFS"
 
 deploy:
   # Gitaly and the registry intermittently answer 503 during an outage; the
@@ -822,8 +821,7 @@ steward-page:
     GITLAB_HOST: gitlab.techtailors.net
   # No `npm ci`: the guard imports nothing but node built-ins.
   script:
-    - node --experimental-strip-types scripts/assert-steward-page.ts
-      --date "$(date -u +%F)" --wait-s 1800
+    - node --experimental-strip-types scripts/assert-steward-page.ts --date "$(date -u +%F)" --wait-s 1800
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always
