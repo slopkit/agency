@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { RuntimeClient } from "@slopkit/runtime-client";
+import { roleRuntimeClient } from "../runtime/role-runtime.ts";
 import { janitorConversationId } from "../agent-ci/conversation-id.ts";
 import {
   agencyJanitorSessionName,
   agencyJanitorSessionPrefix,
 } from "../runtime/session.ts";
 import { janitorCreateEnv } from "../runtime/janitor-env.ts";
+import { assertRoleToken } from "../runtime/role-env.ts";
 import {
   ciRunFromEnv,
   dispatchDailySession,
@@ -50,11 +51,7 @@ export function buildSurveyPrompt(
 export function assertJanitorConfigured(
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  if (!(env.KIT_TOKEN_JANITOR || "").trim()) {
-    throw new Error(
-      "KIT_TOKEN_JANITOR is not set; run kit:ensure-identities on the default branch first",
-    );
-  }
+  assertRoleToken("janitor", env);
 }
 
 export async function dispatchJanitorSurvey(opts: {
@@ -110,7 +107,7 @@ export async function dispatchJanitorSurvey(opts: {
 /** One project's janitor survey; see `runGuardianDaily` for the env. */
 export async function runJanitorSurvey(env: NodeJS.ProcessEnv): Promise<string> {
   assertJanitorConfigured(env);
-  const client = RuntimeClient.fromEnv(env);
+  const client = roleRuntimeClient("janitor", env);
   const result = await dispatchJanitorSurvey({
     client: client as unknown as JanitorRuntimeClient,
     ...ciRunFromEnv(env, { repoUrl: env.KIT_JANITOR_REPO_URL }),

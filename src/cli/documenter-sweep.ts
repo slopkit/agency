@@ -16,7 +16,7 @@
  * Env: GITLAB_TOKEN (or KIT_TOKEN_DOCUMENTER), CI_PROJECT_ID, CI_PROJECT_PATH,
  * CI_PROJECT_URL, CI_DEFAULT_BRANCH, GITLAB_HOST.
  */
-import { RuntimeClient } from "@slopkit/runtime-client";
+import { roleRuntimeClient } from "../runtime/role-runtime.ts";
 import { documenterSweepConversationId } from "../agent-ci/conversation-id.ts";
 import { createGitLabClient } from "../gitlab/client.ts";
 import { gitLabForge } from "../forge/gitlab.ts";
@@ -28,6 +28,7 @@ import {
   agencyDocumenterSweepSessionName,
   agencyDocumenterSweepSessionPrefix,
 } from "../runtime/session.ts";
+import { assertRoleToken } from "../runtime/role-env.ts";
 import {
   ciRunFromEnv,
   dispatchDailySession,
@@ -159,11 +160,7 @@ export function buildSweepPrompt(
 export function assertDocumenterConfigured(
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  if (!(env.KIT_TOKEN_DOCUMENTER || "").trim()) {
-    throw new Error(
-      "KIT_TOKEN_DOCUMENTER is not set; run kit:ensure-identities on the default branch first",
-    );
-  }
+  assertRoleToken("documenter", env);
 }
 
 export async function dispatchDocumenterSweep(opts: {
@@ -250,7 +247,7 @@ export async function runDocumenterSweep(env: NodeJS.ProcessEnv): Promise<string
       ).join(",")
     }`,
   );
-  const client = RuntimeClient.fromEnv(env);
+  const client = roleRuntimeClient("documenter", env);
   const result = await dispatchDocumenterSweep({
     client: client as unknown as SweepRuntimeClient,
     ...run,

@@ -95,8 +95,12 @@ async function screenshotSection(
   images: readonly CommentImage[],
 ): Promise<string> {
   const rendered: string[] = [];
+  // A relative path is relative to the repository, as `git_push_branch` paths
+  // are: the session starts above the clone, so the process cwd is not it.
+  const root = projectRoot();
   for (const image of images) {
-    const uploaded = await ctx.forge.uploadFile(image.path);
+    const path = isAbsolute(image.path) ? image.path : join(root, image.path);
+    const uploaded = await ctx.forge.uploadFile(path);
     const caption = image.caption?.trim();
     rendered.push(
       caption ? `**${caption}**\n\n${uploaded.markdown}` : uploaded.markdown,

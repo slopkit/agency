@@ -7,6 +7,14 @@
 # Acceptor: deploy.nix (kit-relay). Agents run on Rig (`rig-runtime.slopkit.dev`).
 
 include:
+  # Run the Protector build `.protector/stack.nix` pins: bump its protector
+  # `rev` and `version` here together, to a short SHA published under
+  # `packages/generic/protector`.
+  - component: $CI_SERVER_FQDN/slopkit/protector/check@main
+    inputs:
+      stage: check
+      gate: ci
+      version: "540841b1"
   - component: $CI_SERVER_FQDN/slopkit/push/deploy@main
     inputs:
       deploy_nix: deploy.nix
@@ -180,14 +188,7 @@ flake-checks:
   # 18184 both died that way).
   timeout: 2h
   script:
-    - |
-      nix build --no-link --print-out-paths --inputs-from . \
-        '.#checks.x86_64-linux.agency-session-tools' \
-        '.#checks.x86_64-linux.agency-steward-layers' \
-        '.#checks.x86_64-linux.agency-operator-opencode' \
-        '.#checks.x86_64-linux.agency-layer-npm' \
-        '.#checks.x86_64-linux.agency-memory-layer' \
-        '.#checks.x86_64-linux.agency-devenv-layers'
+    - nix build --no-link --print-out-paths --inputs-from . '.#checks.x86_64-linux.agency-session-tools' '.#checks.x86_64-linux.agency-steward-layers' '.#checks.x86_64-linux.agency-operator-opencode' '.#checks.x86_64-linux.agency-layer-npm' '.#checks.x86_64-linux.agency-memory-layer' '.#checks.x86_64-linux.agency-devenv-layers'
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: &flake_check_paths
@@ -446,8 +447,7 @@ test-integration-main:
     # does not add one: the guard died with 127 and the deploy never ran on the
     # last two main pipelines. Same flake-locked fallback as .test_node.
     - !reference [.agentix_node, before_script]
-    - node --experimental-strip-types scripts/assert-required-env.ts
-      --require "$GUARD_REQUIRED_REFS"
+    - node --experimental-strip-types scripts/assert-required-env.ts --require "$GUARD_REQUIRED_REFS"
 
 deploy:
   # Gitaly and the registry intermittently answer 503 during an outage; the
@@ -479,6 +479,45 @@ deploy:
     # Guarded: without the operator's model key a started session cannot run.
     DEEPSEEK_API_KEY: $DEEPSEEK_API_KEY
 
+# The hosted relay, relay.cloud.slopkit.dev (deploy-cloud.nix): the same image
+# in hosted mode, as its own Push app. Its own job names, because the
+# component's fixed `deploy`/`wait` would merge a second include into the
+# first; these extend the hidden templates instead and keep their script,
+# setup and tags. Manual until the GitHub App and the DNS record exist. The
+# manifest reads no CI secret (every App setting is a bao:// reference), so
+# there is no guard step.
+deploy-cloud:
+  extends: .push:deploy
+  resource_group: kit-relay-cloud
+  variables:
+    DEPLOY_NIX: deploy-cloud.nix
+  environment:
+    name: cloud
+    url: https://relay.cloud.slopkit.dev
+  needs:
+    - job: test-node
+      optional: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+
+wait-cloud:
+  extends: .push:wait
+  resource_group: kit-relay-cloud
+  variables:
+    DEPLOY_NIX: deploy-cloud.nix
+  needs:
+    - job: deploy-cloud
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+
 deploy_review:
   # Gitaly and the registry intermittently answer 503 during an outage; the
   # preview deploy is idempotent, so retry a failed script too, not
@@ -499,7 +538,8 @@ deploy_review:
     # job variable but not an export. CI_COMMIT_SHA is the commit deploy.nix
     # stamps into the preview (RELAY_GIT_COMMIT), so exact equality against it
     # is exact by construction — no forge request, no token.
-    - export RELAY_PUBLIC_ORIGIN="https://$(bash scripts/relay-preview-name.sh).slopkit.dev"
+    - relay_origin=$(bash scripts/relay-preview-name.sh)
+    - export RELAY_PUBLIC_ORIGIN="https://${relay_origin}.slopkit.dev"
     - !reference [.push:deploy, script]
     # A green deploy means the manifest was applied, not that anything serves.
     # This gate is what makes the review environment's "successful deployment"
@@ -719,8 +759,7 @@ kit:assert-secrets:
     RELAY_PUBLIC_ORIGIN: $RELAY_PUBLIC_ORIGIN
     DEEPSEEK_API_KEY: $DEEPSEEK_API_KEY
   script:
-    - node --experimental-strip-types scripts/assert-required-env.ts
-      --require "$GUARD_REQUIRED_REFS"
+    - node --experimental-strip-types scripts/assert-required-env.ts --require "$GUARD_REQUIRED_REFS"
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
@@ -782,8 +821,7 @@ steward-page:
     GITLAB_HOST: gitlab.techtailors.net
   # No `npm ci`: the guard imports nothing but node built-ins.
   script:
-    - node --experimental-strip-types scripts/assert-steward-page.ts
-      --date "$(date -u +%F)" --wait-s 1800
+    - node --experimental-strip-types scripts/assert-steward-page.ts --date "$(date -u +%F)" --wait-s 1800
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always
@@ -815,11 +853,7 @@ kit:ensure-identities:
     KIT_IDENTITIES_GROUP: slopkit
   script:
     - npm ci
-    - |
-      if [ -z "${KIT_ADMIN_TOKEN}" ]; then
-        echo "KIT_ADMIN_TOKEN is empty: set the group variable on slopkit to an instance-admin PAT with api scope" >&2
-        exit 1
-      fi
+    - 'if [ -z "${KIT_ADMIN_TOKEN}" ]; then echo "KIT_ADMIN_TOKEN is empty: set the group variable on slopkit to an instance-admin PAT with api scope" >&2; exit 1; fi'
     - node --experimental-strip-types scripts/ensure-agent-identities.ts
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
@@ -860,3 +894,9 @@ kit:indexer-eval:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual
   allow_failure: true
+
+# Run Protector's check on the Nix runner, as slopkit/cram does: the Execution
+# Shell is substituted from cache.slopkit.dev, which other runners cannot use.
+protector:check:
+  tags:
+    - nix

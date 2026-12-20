@@ -1,6 +1,6 @@
 {
   description = "rig layers: pinned GitHub skills for Agency roles";
-  outputs = { self, ... }: {
+  outputs = { ... }: {
     layers = import ./default.nix;
   };
 }

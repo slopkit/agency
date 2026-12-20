@@ -4,10 +4,42 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Hosted mode (`KIT_HOSTED=1`), step 6 of the multi-forge spec: a relay with no env tenant that serves one public GitHub App for every tenant, invite only. See the relay README, *Hosted mode*.
+  - `POST /hooks/github/app` checks the App's signature (`KIT_GITHUB_APP_WEBHOOK_SECRET_REF`). An installation by an invited account makes tenant `gh-<login>` with the App as its one identity; any other installation goes on the waitlist. Uninstalling removes the tenant, and suspending it stops its wakes.
+  - Every other App delivery goes to the tenant of the account that sent it. An account with no tenant gets 202 and wakes nothing.
+  - `/hooks/gitlab`, `/hooks/github`, `/debug`, `/api/state`, `/api/events`, the re-drive route and `/api/operator/*` answer 404 on a hosted relay, because they read or act across every tenant.
+  - `scripts/tenants.ts` gains `invite`, `uninvite` and `waitlist`. Inviting an account on the waitlist makes its tenant at once.
+- `deploy-cloud.nix`: the hosted relay as the Push app `kit-relay-cloud` at `relay.cloud.slopkit.dev`, with its own database and every App setting as a `bao://platform/github-app` reference. The `deploy-cloud` and `wait-cloud` jobs are manual on the default branch until the App and its DNS record exist.
+- `KIT_CONSOLE_OAUTH_CLIENT_ID`, `KIT_CONSOLE_OAUTH_CLIENT_SECRET`, `KIT_CONSOLE_SECRET`, `KIT_GITHUB_APP_ID` and `KIT_GITHUB_APP_SLUG` may be `bao://` references; the relay reads them when it starts.
+
+### Security
+
+- A hosted relay never forwards its database DSN to the operator or indexer session it creates, because those sessions run on runtimes the tenants control.
+
+### Changed
+
+- The relay deployed at relay.slopkit.dev reads `bao://` references from agentix's OpenBao (`BAO_ADDR`, Kubernetes auth as role `kit-relay`), so a stored connection can keep its credentials there instead of in env. That role may only read `secret/data/tenant/*`.
+
+## [0.2.1] - 2026-12-19
+
+### Fixed
+
+- `mcp__memory-ask__ask` answers. Every call had failed with `ACP request cancelled`, because rig's memory layer started the memory-ask session in a directory the sandbox cannot create. The role agents now build on rig 0.5.22, whose memory layer starts it in the agent home. It also replaces a session that fails in place of letting it block the rest of the hour, and pins mem 0.6.0.
+- The tester builds on Hunt 0.2.0, and agent-browser ships a fontconfig, from the same rig update.
 ## [0.2.0] - 2026-12-19
 
 ### Added
 
+- The tester uploads each Hunt run to the hosted service when the suite's `hunt.toml` has `[server]` (SlopKit's point at `https://hunt-server.slopkit.dev`, with `HUNT_TOKEN` from the rig runtime), and puts the Run Overview image and the run's link at the top of its screenshot comment. A failed upload is reported, not a finding.
+- Rig child tokens with secret bags, one per role (`RIG_TOKEN_<ROLE>`). A role with one creates, reads, resumes and prompts its sessions with it, and its PAT comes from the token's bag on the runtime instead of the create `env` or the trigger's `x-kit-session-env` header. See [docs/rig-child-tokens.md](docs/rig-child-tokens.md).
+  - The relay routes each runtime call to its role's token (`resolveClient`), and an MR role's trigger carries the child as `Authorization: Bearer` (needs the rig release with slopkit/rig!152).
+  - The daily lanes (steward, guardian, janitor, indexer, documenter sweep) and `operator:start` use the same per-role client (`roleRuntimeClient`).
+  - A prompt goes over the runtime's `/v1/acp` WebSocket, because the HTTP prompt routes are administrative. A session made before its role had a child token is still read, resumed and prompted with `RIG_RUNTIME_TOKEN`.
+  - Listing and deleting sessions, the dashboard and the operator's `session_stop` stay on `RIG_RUNTIME_TOKEN`: no child token may delete.
+  - A role without `RIG_TOKEN_<ROLE>` is unchanged, so the variables roll out one role at a time and removing one is the rollback. `deploy.nix` forwards each one that is set.
+  - `npm run rig:tokens -- root | mint | sync | status` (`scripts/rig-child-tokens.ts`) mints Agency's root and the children and writes or rotates the PATs in their bags. The operator runs it against the runtime; nothing in CI calls it.
 - `npm run build:npm` builds the npm tarball of `@slopkit/agency` in `dist/npm` (`scripts/build-npm.ts`). Each module gets a `.js` file next to its `.ts` source, and the exports point at both. Node refuses to strip types under `node_modules`, so an installed package needs the JavaScript.
 - The manual `npm-publish` job on main publishes that tarball to npmjs.org with the protected `NPM_TOKEN` variable (`scripts/ci-publish-npm.sh`). It skips a version npmjs.org already has. This is part of step 6 of the multi-forge spec.
 - `package.json` names the license (EUPL-1.2), the homepage and the GitHub repository.
@@ -286,6 +318,8 @@ All notable changes to this project are documented here. The format follows [Kee
   label; otherwise the issue stays open and names the unaccounted ones. A legacy
   `scanned:` description reconciles in one night against distinct event names,
   and a bounded or unreadable event read accounts for nothing.
+- `mr_comment` `images` resolves a relative path against the repository root, as `git_push_branch` does. It read the path against the session's working directory, which sits above the clone, so a Hunt screenshot such as `e2e/.hunt/runs/…/home.png` failed to upload.
+- The tester ran Hunt only when a `hunt.toml` sat at the repository root, which no project had, so it never wrote a Scenario or posted a screenshot. It now finds the suite anywhere (`git ls-files '*hunt.toml'`), links the `hunt` layer's `$HUNT_SDK` when `npm ci` cannot install `@slopkit/hunt`, reaches the preview the way the suite's README says, writes Scenarios on its own initiative (the first one in an empty suite too), and pushes them before it sets a status. A suite that cannot reach the preview is a finding, not a pass.
 - A role's first memory call no longer fails for good when GitLab is slow. mem 0.4.2 sends
   the token on the first git request instead of after a 401, clones without a separate
   `ls-remote`, waits 60 s per git step instead of 30 s, and names the cause of a failed
@@ -451,5 +485,6 @@ All notable changes to this project are documented here. The format follows [Kee
   and operator create steps, so the fallback built a steward session under the
   indexer's conversation name.
 
-[Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/compare/v0.2.0...main
+[Unreleased]: https://gitlab.techtailors.net/slopkit/agency/-/compare/v0.2.1...main
+[0.2.1]: https://gitlab.techtailors.net/slopkit/agency/-/compare/v0.2.0...v0.2.1
 [0.2.0]: https://gitlab.techtailors.net/slopkit/agency/-/commits/v0.2.0

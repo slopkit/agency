@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { RuntimeClient } from "@slopkit/runtime-client";
+import { roleRuntimeClient } from "../runtime/role-runtime.ts";
 import { guardianConversationId } from "../agent-ci/conversation-id.ts";
 import {
   agencyGuardianSessionName,
@@ -73,7 +73,7 @@ export async function dispatchGuardianDaily(opts: {
  * relay scheduler passes a connection's env with the project filled in.
  */
 export async function runGuardianDaily(env: NodeJS.ProcessEnv): Promise<string> {
-  const client = RuntimeClient.fromEnv(env);
+  const client = roleRuntimeClient("guardian", env);
   const result = await dispatchGuardianDaily({
     client: client as unknown as GuardianRuntimeClient,
     ...ciRunFromEnv(env, { repoUrl: env.KIT_GUARDIAN_REPO_URL }),

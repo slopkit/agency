@@ -53,6 +53,7 @@ Plain Node can import the library entry points (`/tools`, `/gitlab`, `/memory`, 
 
 - [docs/guide.md](docs/guide.md): agent roles and statuses, the operator session, session control, dispatch, role images and the repository layout.
 - [relay/README.md](relay/README.md): the acceptor's routes, auth, secrets and wake markers.
+- [docs/rig-child-tokens.md](docs/rig-child-tokens.md): per-role Rig tokens whose secret bags hold the PATs, and how to roll them out.
 - [docs/checks.md](docs/checks.md): what each check covers.
 - [AGENTS.md](AGENTS.md): the rules the agents follow.
 

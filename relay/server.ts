@@ -38,9 +38,22 @@ import { createDailyRunClaims } from "../src/scheduler/claims.ts";
 import { createRelayScheduler } from "../src/scheduler/scheduler.ts";
 import {
   tenantRegistryFromEnv,
+  tenantStoreFromEnv,
   type TenantRegistry,
 } from "../src/tenants/registry.ts";
-import { secretStoreFromEnv, type SecretStore } from "../src/tenants/secrets.ts";
+import {
+  resolveEnvRefs,
+  secretStoreFromEnv,
+  type SecretStore,
+} from "../src/tenants/secrets.ts";
+import {
+  admitAccount,
+  hostedAppFromEnv,
+  hostedTenantId,
+  isHosted,
+  type HostedApp,
+} from "../src/tenants/hosted.ts";
+import type { TenantStore } from "../src/tenants/store.ts";
 import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
 import { REDRIVE_PATH } from "../src/integration/stall-redrive.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
@@ -1942,6 +1955,12 @@ type RelayHandler = ReturnType<typeof createRelayHandler>;
  * A connection's handler does not read Rig transcripts: the relay's database
  * holds the streams of its own runtime only, so the silent-wake detector
  * would see every tenant wake as silent.
+ *
+ * A hosted relay (`KIT_HOSTED=1`, `src/tenants/hosted.ts`) has no env tenant:
+ * `/hooks/gitlab`, `/hooks/github` and the routes that show every tenant's
+ * events answer 404. Its one GitHub App delivers to `/hooks/github/app`;
+ * installation events keep the tenants and the waitlist, and every other
+ * delivery goes to the handler of the tenant whose account sent it.
  */
 export function createRelayRouter(
   env: NodeJS.ProcessEnv = process.env,
@@ -1954,10 +1973,18 @@ export function createRelayRouter(
     now?: () => number;
     /** Token providers per connection; tests inject fakes. */
     tokensFor?: (connection: ForgeConnection) => TokenProvider;
+    /** The tenant store a hosted relay writes installations to. */
+    store?: TenantStore | null;
   } = {},
 ): RelayHandler {
   const main = createRelayHandler(env, deps);
-  const registry = opts.registry ?? tenantRegistryFromEnv(env);
+  const hosted = isHosted(env);
+  const store = opts.store !== undefined
+    ? opts.store
+    : opts.registry
+    ? null
+    : tenantStoreFromEnv(env);
+  const registry = opts.registry ?? tenantRegistryFromEnv(env, store);
   const secrets = opts.secrets ?? secretStoreFromEnv(env);
   const build = opts.handlerFor ?? createRelayHandler;
   const now = opts.now ?? Date.now;
@@ -2067,17 +2094,29 @@ export function createRelayRouter(
       res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
       return;
     }
-    let repo: string | undefined;
+    let payload: GitHubDelivery;
     try {
-      const payload = JSON.parse(raw) as { repository?: { full_name?: unknown } };
-      const name = payload.repository?.full_name;
-      repo = typeof name === "string" && /^[^/\s]+\/[^/\s]+$/.test(name)
-        ? name
-        : undefined;
+      payload = JSON.parse(raw) as GitHubDelivery;
     } catch {
       res.writeHead(400).end("body is not JSON");
       return;
     }
+    return deliver(req, res, connection, payload, raw, search);
+  };
+
+  /** A verified GitHub delivery, to its repository's handler. */
+  const deliver = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    connection: ForgeConnection,
+    payload: GitHubDelivery,
+    raw: string,
+    search: string,
+  ) => {
+    const name = payload.repository?.full_name;
+    const repo = typeof name === "string" && /^[^/\s]+\/[^/\s]+$/.test(name)
+      ? name
+      : undefined;
     if (!repo) {
       // Installation and App events name no repository; nothing to wake.
       res.writeHead(204).end();
@@ -2087,14 +2126,168 @@ export function createRelayRouter(
     try {
       handler = await handlerFor(connection, repo);
     } catch (error) {
-      unavailable(res, id, error);
+      unavailable(res, connection.id, error);
       return;
     }
     return handler(replayedRequest(req, raw, `/hooks/github${search}`), res);
   };
 
+  const accepted = (res: ServerResponse, why: string) => {
+    res.writeHead(202, { "Content-Type": "text/plain" }).end(why);
+  };
+
+  /**
+   * An installation event: keep the account's tenant when it is invited, or
+   * its waitlist row when it is not.
+   */
+  const serveInstallation = async (
+    res: ServerResponse,
+    store: TenantStore,
+    app: HostedApp,
+    event: string,
+    payload: GitHubDelivery,
+  ) => {
+    const login = payload.installation?.account?.login;
+    if (typeof login !== "string" || !login) {
+      res.writeHead(400).end("installation names no account");
+      return;
+    }
+    let tenantId: string;
+    try {
+      tenantId = hostedTenantId(login);
+    } catch {
+      console.log(`relay: hosted installation by ${JSON.stringify(login)} ignored (login fits no tenant id)`);
+      accepted(res, "account cannot be a tenant");
+      return;
+    }
+    const action = String(payload.action ?? "");
+    if (event === "installation" && action === "deleted") {
+      const removed = await store.removeTenant(tenantId);
+      await store.removeWaitlist(login);
+      registry.invalidate();
+      console.log(`relay: hosted ${login} uninstalled${removed ? `, tenant ${tenantId} removed` : ""}`);
+      res.writeHead(204).end();
+      return;
+    }
+    if (!(await store.invited(login))) {
+      const installationId = Number(payload.installation?.id);
+      if (Number.isSafeInteger(installationId) && installationId > 0) {
+        await store.putWaitlist({ login, installationId });
+      }
+      console.log(`relay: hosted ${login} is not invited; waitlisted`);
+      accepted(res, "waitlisted");
+      return;
+    }
+    if (event === "installation" && action === "suspend") {
+      await store.setSuspended(tenantId, true);
+    } else {
+      await admitAccount(store, app, login);
+    }
+    registry.invalidate();
+    console.log(`relay: hosted ${login} ${event}.${action} -> tenant ${tenantId}`);
+    res.writeHead(204).end();
+  };
+
+  /** `POST /hooks/github/app`: every delivery of the hosted App. */
+  const serveApp = async (req: IncomingMessage, res: ServerResponse, search: string) => {
+    if (req.method !== "POST") {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    const app = hostedAppFromEnv(env);
+    if ("missing" in app) {
+      unavailable(res, "app", new Error(`hosted App not configured: ${app.missing.join(", ")} unset`));
+      return;
+    }
+    if (!store) {
+      unavailable(res, "app", new Error("hosted relay has no database"));
+      return;
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
+    } catch (error) {
+      res.writeHead(413).end(errorMessage(error));
+      return;
+    }
+    let secret: string | null;
+    try {
+      secret = await secrets.get(app.webhookSecretRef);
+    } catch (error) {
+      unavailable(res, "app", error);
+      return;
+    }
+    if (
+      !secret ||
+      !verifyGitHubSignature(secret, raw, String(req.headers["x-hub-signature-256"] ?? ""))
+    ) {
+      res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
+      return;
+    }
+    let payload: GitHubDelivery;
+    try {
+      payload = JSON.parse(raw) as GitHubDelivery;
+    } catch {
+      res.writeHead(400).end("body is not JSON");
+      return;
+    }
+    const event = String(req.headers["x-github-event"] ?? "");
+    try {
+      if (event === "installation" || event === "installation_repositories") {
+        return await serveInstallation(res, store, app, event, payload);
+      }
+      // Only installation events carry the account; any other delivery names
+      // the repository (or organization) it is about, which belongs to the
+      // account that installed the App.
+      const login = payload.installation?.account?.login ??
+        payload.repository?.owner?.login ?? payload.organization?.login;
+      if (typeof login !== "string" || !login) {
+        res.writeHead(204).end();
+        return;
+      }
+      let tenantId: string;
+      try {
+        tenantId = hostedTenantId(login);
+      } catch {
+        accepted(res, "no tenant");
+        return;
+      }
+      let tenant = (await registry.tenants()).find((t) => t.id === tenantId);
+      if (!tenant && (await store.invited(login))) {
+        // Invited after it installed, and the invite could not admit it then.
+        await admitAccount(store, app, login);
+        registry.invalidate();
+        tenant = (await registry.tenants()).find((t) => t.id === tenantId);
+      }
+      if (!tenant) {
+        accepted(res, "no tenant");
+        return;
+      }
+      if (tenant.suspended) {
+        accepted(res, "tenant suspended");
+        return;
+      }
+      const connection = tenant.connections.find((c) => c.forge === "github");
+      if (!connection) {
+        accepted(res, "tenant has no GitHub connection");
+        return;
+      }
+      return await deliver(req, res, connection, payload, raw, search);
+    } catch (error) {
+      unavailable(res, "app", error);
+    }
+  };
+
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
+    if (hosted) {
+      if (url.pathname === "/hooks/github/app") return serveApp(req, res, url.search);
+      if (hostedClosed(url.pathname)) {
+        res.writeHead(404).end("not found");
+        return;
+      }
+    }
+
     const match = /^\/hooks\/(gitlab|github)\/([a-z0-9][a-z0-9-]{0,62})\/?$/.exec(url.pathname);
     if (!match) return main(req, res);
     const forge = match[1] as "gitlab" | "github";
@@ -2115,6 +2308,27 @@ export function createRelayRouter(
     req.url = `/hooks/gitlab${url.search}`;
     return handler(req, res);
   };
+}
+
+/** The parts of a GitHub delivery the router reads. */
+type GitHubDelivery = {
+  action?: unknown;
+  installation?: { id?: unknown; account?: { login?: unknown } };
+  repository?: { full_name?: unknown; owner?: { login?: unknown } };
+  organization?: { login?: unknown };
+};
+
+/**
+ * Routes a hosted relay does not serve: the env tenant's hooks (it has none),
+ * and the dashboard, event log, re-drive and operator routes, which read or
+ * act across every tenant. The console's own pages stay: they act with the
+ * signed-in person's forge token.
+ */
+function hostedClosed(path: string): boolean {
+  const clean = path.replace(/\/+$/, "") || "/";
+  return clean === "/hooks/gitlab" || clean === "/hooks/github" ||
+    clean === "/debug" || clean === "/api/state" || clean === "/api/events" ||
+    clean === REDRIVE_PATH || clean.startsWith("/api/operator");
 }
 
 /**
@@ -2159,6 +2373,19 @@ function startRelayScheduler(env: NodeJS.ProcessEnv): void {
 if (import.meta.main) {
   installRelayConsoleTee();
   const port = Number(process.env.PORT || 8787);
+  // Settings a deploy may hand over as `bao://` references (the console's
+  // OAuth client, the hosted App's id and slug) become values before anything
+  // reads them. A reference that cannot be read stops the relay here.
+  const resolved = await resolveEnvRefs(process.env, secretStoreFromEnv(process.env));
+  if (resolved.length) console.log(`relay: read ${resolved.join(", ")} from OpenBao`);
+  if (isHosted(process.env)) {
+    const app = hostedAppFromEnv(process.env);
+    console.log(
+      "missing" in app
+        ? `relay: hosted mode, App not configured (${app.missing.join(", ")} unset)`
+        : `relay: hosted mode, App ${app.appId} (${app.slug}) at /hooks/github/app`,
+    );
+  }
   const handler = createRelayRouter();
   startRelayScheduler(process.env);
   createServer((req, res) => {

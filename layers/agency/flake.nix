@@ -1,6 +1,6 @@
 {
   description = "rig layer: agency — secrets, network, and @slopkit/agency";
-  outputs = { self, ... }: {
+  outputs = { ... }: {
     layer = import ./default.nix;
   };
 }

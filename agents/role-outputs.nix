@@ -1,14 +1,18 @@
 # Shared outputs for an Agency role flake.
 # Callers keep `inputs` in their own flake.nix so Nix can parse them statically.
 # Role flakes pass extra layers via extraLayerModules (attrset of modules).
-{ role
-, description
-, nixpkgs
-, kit
-, extraLayerModules ? { }
+{
+  role,
+  nixpkgs,
+  kit,
+  extraLayerModules ? { },
+  ...
 }:
 let
-  systems = [ "x86_64-linux" "aarch64-linux" ];
+  systems = [
+    "x86_64-linux"
+    "aarch64-linux"
+  ];
   forAllSystems = nixpkgs.lib.genAttrs systems;
   layerModules = {
     base = kit.layers.base;
@@ -19,14 +23,17 @@ let
     slopkit-feedback = import ../layers/slopkit-feedback/default.nix;
     # Rig's memory layer: the mem service and `ask`. It pins slopkit/mem.
     memory = kit.layers.memory;
-  } // extraLayerModules;
+  }
+  // extraLayerModules;
   agentModule = import ./agency-${role}/default.nix;
-  materialize = { pkgs }:
+  materialize =
+    { pkgs }:
     kit.lib.materializeAgent {
       inherit pkgs layerModules;
       inherit agentModule;
     };
-  sessionRoot = { pkgs }:
+  sessionRoot =
+    { pkgs }:
     (kit.lib.forPkgs pkgs).sessionRootAgent {
       inherit layerModules agentModule;
     };
@@ -34,9 +41,12 @@ in
 {
   agent = agentModule;
 
-  packages = forAllSystems (system:
-    let pkgs = nixpkgs.legacyPackages.${system};
-    in {
+  packages = forAllSystems (
+    system:
+    let
+      pkgs = nixpkgs.legacyPackages.${system};
+    in
+    {
       default = materialize { inherit pkgs; };
       root = sessionRoot { inherit pkgs; };
     }

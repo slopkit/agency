@@ -78,4 +78,22 @@ describe("createTenantRegistry", () => {
     await registry.tenants();
     expect(s.reads).toBe(2);
   });
+
+  it("serves stored tenants only on a hosted relay", async () => {
+    const registry = createTenantRegistry({
+      env: { KIT_HOSTED: "1", RIG_RUNTIME_URL: "https://rig.test" },
+      store: store([acme]),
+    });
+    expect((await registry.tenants()).map((t) => t.id)).toEqual(["acme"]);
+    expect(await registry.connection()).toBeNull();
+  });
+
+  it("reads again after invalidate", async () => {
+    const s = store([acme]);
+    const registry = createTenantRegistry({ env: {}, store: s });
+    await registry.tenants();
+    registry.invalidate();
+    await registry.tenants();
+    expect(s.reads).toBe(2);
+  });
 });

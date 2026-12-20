@@ -125,15 +125,13 @@ describe("mr_comment", () => {
       ...runOpts,
     });
     expect(gitlab.uploadFile).toHaveBeenCalledWith(
-      ".hunt/runs/ab12/pricing/screens/pricing.png",
+      expect.stringMatching(/\/\.hunt\/runs\/ab12\/pricing\/screens\/pricing\.png$/),
     );
     const posted = vi.mocked(gitlab.createMrNote).mock.calls[0]?.[1] ?? "";
     expect(posted.startsWith("Preview verified.")).toBe(true);
     expect(posted).toContain("### Screenshots");
     expect(posted).toContain("**Trial expiry · Pricing · trial expired**");
-    expect(posted).toContain(
-      "![.hunt/runs/ab12/pricing/screens/pricing.png]",
-    );
+    expect(posted).toMatch(/!\[[^\]]*\/\.hunt\/runs\/ab12\/pricing\/screens\/pricing\.png\]/);
     // The session footer stays last: a screenshot section is part of the
     // comment body, not something appended after the sessions index.
     expect(posted.indexOf("### Screenshots")).toBeLessThan(
@@ -475,6 +473,30 @@ describe("git_push_branch project root", () => {
         }],
       }),
     );
+  });
+
+  it("reads mr_comment screenshots from the clone, not the session workdir", async () => {
+    const { mkdir } = await import("node:fs/promises");
+    dir = await mkdtemp(join(tmpdir(), "kit-root-img-"));
+    const clone = join(dir, "demo-project");
+    await mkdir(join(clone, ".git"), { recursive: true });
+    process.chdir(dir);
+    const gitlab = mockGitlab();
+    const tool = createCommentTool(makeCtx({ role: "tester", forge: gitLabForge(gitlab) }));
+    await tool.run({
+      data: {
+        body: "Preview verified.",
+        images: [{ path: "e2e/.hunt/runs/r1/smoke/screens/home.png" }, { path: "/tmp/abs.png" }],
+      },
+      ...runOpts,
+    });
+    // A Hunt suite in a subdirectory writes its screens there; the agent names
+    // them relative to the repository, and the session starts above it.
+    expect(gitlab.uploadFile).toHaveBeenNthCalledWith(
+      1,
+      join(clone, "e2e/.hunt/runs/r1/smoke/screens/home.png"),
+    );
+    expect(gitlab.uploadFile).toHaveBeenNthCalledWith(2, "/tmp/abs.png");
   });
 
   it("resolves the enclosing clone from a subdirectory", async () => {

@@ -9,7 +9,7 @@
 # The pin is a local copy (`./skills.nix`), not a shared sibling import: rig
 # publishes the layer as a self-contained flake archive, so every import must
 # stay inside this directory.
-{ layers, pkgs, ... }:
+{ pkgs, ... }:
 let
   skills = import ./skills.nix { inherit pkgs; };
 in

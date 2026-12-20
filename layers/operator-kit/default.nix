@@ -9,7 +9,12 @@
 # There is no way to compose a layer for its packages while dropping its services:
 # `mergeService` overrides fields, and a null-command service throws. So the
 # operator gets its own layer. Do not edit `layers/agency`; the eight MR roles keep Flue.
-{ lib, layers, pkgs, ... }:
+{
+  lib,
+  layers,
+  pkgs,
+  ...
+}:
 let
   # The Flue-free runtime dependencies the shared tool bodies import. Same npm
   # derivation as `layers/agency`, but it composes no `flue`: `--omit=dev
@@ -17,7 +22,7 @@ let
   # runtime deps. The tool sources come from the `files` entries at the bottom.
   agencyTools = pkgs.buildNpmPackage {
     pname = "slopkit-agency-operator-tools";
-    version = "0.2.0";
+    version = "0.2.1";
     src = lib.fileset.toSource {
       root = ../..;
       fileset = lib.fileset.unions [
@@ -26,10 +31,13 @@ let
         ../../.npmrc
       ];
     };
-    npmDepsHash = "sha256-3PwhxngHSwhdG6ta1cv1t5r0uiviNchl02fBCXC7Ct4=";
+    npmDepsHash = "sha256-3mhWs/QNRhDfOWI07eb3gLaII3+W4sR2+MI3cZZukiw=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
-    npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
+    npmInstallFlags = [
+      "--omit=dev"
+      "--omit=peer"
+    ];
     installPhase = ''
       runHook preInstall
       mkdir -p $out/lib/node_modules
@@ -48,12 +56,11 @@ let
   #
   # `builtins.toFile` returns a store *path*, which is what
   # `tools.<name>.source` is typed as; a derivation here fails evaluation.
-  rewriteTool = src:
-    builtins.toFile "bot-operator-tool-${baseNameOf src}"
-      (builtins.replaceStrings
-        [ "\"@slopkit/agency/" ]
-        [ "\"../kit/" ]
-        (builtins.readFile src));
+  rewriteTool =
+    src:
+    builtins.toFile "bot-operator-tool-${baseNameOf src}" (
+      builtins.replaceStrings [ "\"@slopkit/agency/" ] [ "\"../kit/" ] (builtins.readFile src)
+    );
 
 in
 {
@@ -123,9 +130,15 @@ in
       baseURL = "https://api.deepseek.com/v1";
       apiKeyEnv = "DEEPSEEK_API_KEY";
       models = {
-        deepseek-v4-flash = { name = "DeepSeek V4 Flash"; };
-        deepseek-chat = { name = "DeepSeek Chat"; };
-        deepseek-reasoner = { name = "DeepSeek Reasoner"; };
+        deepseek-v4-flash = {
+          name = "DeepSeek V4 Flash";
+        };
+        deepseek-chat = {
+          name = "DeepSeek Chat";
+        };
+        deepseek-reasoner = {
+          name = "DeepSeek Reasoner";
+        };
       };
     };
   };
@@ -139,7 +152,10 @@ in
       { domain = "api.openai.com"; }
       { domain = "api.anthropic.com"; }
     ];
-    fs.writeAllow = [ "/workspace" "/home/agent" ];
+    fs.writeAllow = [
+      "/workspace"
+      "/home/agent"
+    ];
   };
 
   files."AGENTS.md" = {
@@ -299,8 +315,10 @@ in
   files.".opencode/kit/tools/core/description.ts".source = ../../src/tools/core/description.ts;
   files.".opencode/kit/tools/core/gitlab-actions.ts".source = ../../src/tools/core/gitlab-actions.ts;
   files.".opencode/kit/tools/core/project-root.ts".source = ../../src/tools/core/project-root.ts;
-  files.".opencode/kit/tools/core/session-transcripts.ts".source = ../../src/tools/core/session-transcripts.ts;
-  files.".opencode/kit/tools/core/transcript-window.ts".source = ../../src/tools/core/transcript-window.ts;
+  files.".opencode/kit/tools/core/session-transcripts.ts".source =
+    ../../src/tools/core/session-transcripts.ts;
+  files.".opencode/kit/tools/core/transcript-window.ts".source =
+    ../../src/tools/core/transcript-window.ts;
   files.".opencode/kit/tools/core/session-stop.ts".source = ../../src/tools/core/session-stop.ts;
   files.".opencode/kit/tools/core/set-status.ts".source = ../../src/tools/core/set-status.ts;
   files.".opencode/kit/tools/core/subscriptions.ts".source = ../../src/tools/core/subscriptions.ts;

@@ -75,6 +75,7 @@ import {
 } from "../src/integration/stall-issue.ts";
 import {
   isLaneCandidate,
+  newestAddOf,
   reportUnstartedLanes,
   statusClock,
   unstartedLanes,
@@ -114,10 +115,7 @@ async function approvedAt(
 ): Promise<string | null> {
   try {
     const events = await client.fetchMrLabelEvents(mr.iid);
-    const adds = events
-      .filter((e) => e.action === "add" && e.label === statusLabel)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    return adds.at(-1)?.createdAt ?? null;
+    return newestAddOf(events, statusLabel);
   } catch (error) {
     const message = errorMessage(error);
     log(`!${mr.iid}: label events unreadable (${message.slice(0, 160)})`);
@@ -282,46 +280,29 @@ function insideWindow(time: string, boundary: number): boolean {
 }
 
 /**
- * The rows merged inside the window, with the merge time each was counted at.
+ * The rows whose picked time is inside the window, with that time each was
+ * counted at.
  *
- * The listing asks for these with `merged_after`; the check here is what makes
- * "at or after" a time comparison. Keeping the rows is the point: the count and
- * the names a reader checks it against are one fact, so they come from one read.
+ * Keeping the rows is the point: the count and the names a reader checks it
+ * against are one fact, so they come from one read. The merge listing asks for
+ * these with `merged_after`; the check here is what makes "at or after" a time
+ * comparison. The host has no close-date filter, so closures arrive as records
+ * that changed since the marker, and the picker drops one a host answers as
+ * merged (the same merge must not be accounted for as a merge and again as a
+ * closure) and one with no `closed_at` (a description rewrite on an old closed
+ * record must not read as a fresh closure).
  */
-function mergesInWindow(
+function eventsInWindow(
   rows: readonly GitLabMr[],
   at: string,
+  pick: (mr: GitLabMr) => string | null,
 ): CountedEvent[] {
   const boundary = Date.parse(at);
   const events: CountedEvent[] = [];
   for (const mr of rows) {
-    const mergedAt = mr.merged_at;
-    if (!mergedAt || !insideWindow(mergedAt, boundary)) continue;
-    events.push({ iid: mr.iid, at: mergedAt });
-  }
-  return events;
-}
-
-/**
- * The closed candidates whose close time is inside the window.
- *
- * The host has no close-date filter, so these arrive as records that changed
- * since the marker. A candidate with no `closed_at`, or one a host answers as
- * merged, is dropped: the same merge must not be accounted for as a merge and
- * again as a closure, and a description rewrite on an old closed record must
- * not read as a fresh closure.
- */
-function closuresInWindow(
-  rows: readonly GitLabMr[],
-  at: string,
-): CountedEvent[] {
-  const boundary = Date.parse(at);
-  const events: CountedEvent[] = [];
-  for (const mr of rows) {
-    if (mr.state === "merged") continue;
-    const closedAt = mr.closed_at;
-    if (!closedAt || !insideWindow(closedAt, boundary)) continue;
-    events.push({ iid: mr.iid, at: closedAt });
+    const time = pick(mr);
+    if (!time || !insideWindow(time, boundary)) continue;
+    events.push({ iid: mr.iid, at: time });
   }
   return events;
 }
@@ -350,63 +331,35 @@ function reportCounted(
 }
 
 /**
- * The merges inside the window, named, and whether the read was complete.
+ * One counted event read: the rows inside the window, named, and whether the
+ * read was complete.
  *
- * A recorded merge request is accounted for by a merge that names it, and only
- * a complete read names events. A failed read is empty and marked unreadable:
- * it accounts for nothing, which keeps the tracker open, and the summary prints
- * `?` instead of the zero — the safe direction is the one that keeps the
- * tracker open, and the honest direction is the one that says it could not
- * look.
+ * A recorded merge request is accounted for by a merge or close event that
+ * names it, and only a complete read names events. A failed read is empty and
+ * marked unreadable: it accounts for nothing, which keeps the tracker open,
+ * and the summary prints `?` instead of the zero — the safe direction is the
+ * one that keeps the tracker open, and the honest direction is the one that
+ * says it could not look.
  */
-async function mergedSinceRead(
-  client: GitLabClient,
-  at: string,
-  log: (...args: unknown[]) => void,
-): Promise<CountedEvents> {
+async function countedSinceRead(opts: {
+  label: "merged-since" | "closed-since";
+  read: () => Promise<{ items: readonly GitLabMr[]; truncated: boolean }>;
+  pick: (mr: GitLabMr) => string | null;
+  at: string;
+  log: (...args: unknown[]) => void;
+}): Promise<CountedEvents> {
   try {
-    const window = await client.listMergeRequestsMergedSince({
-      since: at,
-      maxPages: EVENT_PAGE_BUDGET,
-    });
+    const window = await opts.read();
     return {
-      events: mergesInWindow(window.items, at),
+      events: eventsInWindow(window.items, opts.at, opts.pick),
       bounded: window.truncated,
       unreadable: false,
     };
   } catch (error) {
     const message = errorMessage(error);
-    log(`merged-since unreadable (${message.slice(0, 160)}): accounting for none`);
-    return { events: [], bounded: false, unreadable: true };
-  }
-}
-
-/**
- * The closures inside the window, named, and whether the read was complete.
- *
- * Closures clear a backlog out of the approval set just as merges do, and they
- * are the common case: a person clearing a backlog is not a failed read. Empty
- * and unreadable on failure, for the same reason as merges — the tracker stays
- * open on a record it could not look at, and the trace says which one.
- */
-async function closedSinceRead(
-  client: GitLabClient,
-  at: string,
-  log: (...args: unknown[]) => void,
-): Promise<CountedEvents> {
-  try {
-    const window = await client.listClosedMergeRequestCandidates({
-      changedSince: at,
-      maxPages: EVENT_PAGE_BUDGET,
-    });
-    return {
-      events: closuresInWindow(window.items, at),
-      bounded: window.truncated,
-      unreadable: false,
-    };
-  } catch (error) {
-    const message = errorMessage(error);
-    log(`closed-since unreadable (${message.slice(0, 160)}): accounting for none`);
+    opts.log(
+      `${opts.label} unreadable (${message.slice(0, 160)}): accounting for none`,
+    );
     return { events: [], bounded: false, unreadable: true };
   }
 }
@@ -516,10 +469,30 @@ export async function main({
   const openIssues = await client.listOpenIssuesByLabels([STALL_LABEL]);
   const lastScan = recordedScan(openIssues[0]?.description);
   const merged = lastScan
-    ? await mergedSinceRead(client, lastScan.at, log)
+    ? await countedSinceRead({
+      label: "merged-since",
+      read: () =>
+        client.listMergeRequestsMergedSince({
+          since: lastScan.at,
+          maxPages: EVENT_PAGE_BUDGET,
+        }),
+      pick: (mr) => mr.merged_at ?? null,
+      at: lastScan.at,
+      log,
+    })
     : { events: [], bounded: false, unreadable: false };
   const closed = lastScan
-    ? await closedSinceRead(client, lastScan.at, log)
+    ? await countedSinceRead({
+      label: "closed-since",
+      read: () =>
+        client.listClosedMergeRequestCandidates({
+          changedSince: lastScan.at,
+          maxPages: EVENT_PAGE_BUDGET,
+        }),
+      pick: (mr) => (mr.state === "merged" ? null : (mr.closed_at ?? null)),
+      at: lastScan.at,
+      log,
+    })
     : { events: [], bounded: false, unreadable: false };
   reportCounted(merged, "merge", log);
   reportCounted(closed, "close", log);

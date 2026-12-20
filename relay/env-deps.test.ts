@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultSyncPushFromRef } from "./env-deps.ts";
+import { defaultSyncPushFromRef, makeTrigger, resolveClient } from "./env-deps.ts";
 import type { RelayEvent } from "./observability.ts";
 
 const PLAN = [
@@ -278,5 +278,78 @@ describe("defaultSyncPushFromRef", () => {
     expect(summary?.ok).toBe(false);
     expect(logs.some((line) => line.includes("range=comparison failed:")))
       .toBe(true);
+  });
+});
+
+describe("Rig child tokens on the relay's runtime calls", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function recordFetch() {
+    const calls: Array<{ method: string; path: string; auth: string | null; headers: Headers }> = [];
+    vi.stubGlobal("fetch", (input: string | URL, init: RequestInit = {}) => {
+      const url = new URL(String(input));
+      const headers = new Headers(init.headers);
+      const method = (init.method ?? "GET").toUpperCase();
+      calls.push({ method, path: url.pathname, auth: headers.get("authorization"), headers });
+      if (method === "POST" && url.pathname === "/v1/sessions") {
+        const body = JSON.parse(String(init.body)) as { name: string; agent: string };
+        return Promise.resolve(json({ id: "s1", ...body, status: "creating" }));
+      }
+      if (url.pathname.startsWith("/v1/sessions/by-name/")) {
+        return Promise.resolve(new Response("{}", { status: 404 }));
+      }
+      if (method === "DELETE") return Promise.resolve(new Response(null, { status: 204 }));
+      return Promise.resolve(json({ ok: true, session: "agency-1-2-developer" }));
+    });
+    return calls;
+  }
+
+  it("sends the role's child token on a trigger, and only the webhook secret without one", async () => {
+    const calls = recordFetch();
+    const env = {
+      RIG_RUNTIME_URL: "https://rig.example",
+      KIT_WEBHOOK_TOKEN: "hook",
+      RIG_TOKEN_DEVELOPER: "jwt-dev",
+    } as NodeJS.ProcessEnv;
+    const trigger = makeTrigger(env);
+    await trigger({ agent: "agency-developer", sessionName: "agency-1-2-developer", payload: {} });
+    await trigger({ agent: "agency-reviewer", sessionName: "agency-1-2-reviewer", payload: {} });
+    expect(calls.map((c) => [c.auth, c.headers.get("x-gitlab-token")])).toEqual([
+      ["Bearer jwt-dev", "hook"],
+      [null, "hook"],
+    ]);
+  });
+
+  it("routes each call to its role's token, and deletes as the administrator", async () => {
+    const calls = recordFetch();
+    const client = resolveClient({
+      RIG_RUNTIME_URL: "https://rig.example",
+      RIG_RUNTIME_TOKEN: "admin",
+      RIG_TOKEN_STEWARD: "jwt-steward",
+    } as NodeJS.ProcessEnv, {})!;
+    const created = await client.create({
+      name: "agency-steward-2026-12-19",
+      agent: "repo.slopkit.dev/agency-steward:latest",
+    });
+    await client.getByName("agency-1-2-developer");
+    await client.delete(created.id);
+    expect(calls.map((c) => `${c.method} ${c.path} ${c.auth}`)).toEqual([
+      "POST /v1/sessions Bearer jwt-steward",
+      "GET /v1/sessions/by-name/agency-1-2-developer Bearer admin",
+      "DELETE /v1/sessions/s1 Bearer admin",
+    ]);
+  });
+
+  it("has no client without the administrative token or any child token", () => {
+    expect(resolveClient({ RIG_RUNTIME_URL: "https://rig.example" } as NodeJS.ProcessEnv, {}))
+      .toBeNull();
+    expect(
+      resolveClient({
+        RIG_RUNTIME_URL: "https://rig.example",
+        RIG_TOKEN_STEWARD: "jwt",
+      } as NodeJS.ProcessEnv, {}),
+    ).not.toBeNull();
   });
 });

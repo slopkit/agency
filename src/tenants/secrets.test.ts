@@ -4,6 +4,7 @@ import {
   baoSecretStore,
   envSecretStore,
   parseSecretRef,
+  resolveEnvRefs,
   secretStoreFromEnv,
 } from "./secrets.ts";
 
@@ -136,5 +137,32 @@ describe("secretStoreFromEnv", () => {
     expect(baoConfigFromEnv({
       VAULT_ADDR: "https://v", BAO_KV_MOUNT: "kv", VAULT_K8S_ROLE: "relay",
     })).toEqual({ address: "https://v", mount: "kv", kubernetesRole: "relay" });
+  });
+});
+
+describe("resolveEnvRefs", () => {
+  const store = { get: (ref: string) => Promise.resolve(ref.endsWith("#missing") ? null : `v:${ref}`) };
+
+  it("replaces bao references among the named variables and leaves the rest", async () => {
+    const env: NodeJS.ProcessEnv = {
+      KIT_CONSOLE_OAUTH_CLIENT_ID: "Iv1.plain",
+      KIT_CONSOLE_OAUTH_CLIENT_SECRET: "bao://platform/github-app#client_secret",
+      KIT_GITHUB_APP_ID: "bao://platform/github-app#app_id",
+      OTHER: "bao://x#y",
+    };
+    expect(await resolveEnvRefs(env, store)).toEqual(["KIT_CONSOLE_OAUTH_CLIENT_SECRET", "KIT_GITHUB_APP_ID"]);
+    expect(env).toEqual({
+      KIT_CONSOLE_OAUTH_CLIENT_ID: "Iv1.plain",
+      KIT_CONSOLE_OAUTH_CLIENT_SECRET: "v:bao://platform/github-app#client_secret",
+      KIT_GITHUB_APP_ID: "v:bao://platform/github-app#app_id",
+      OTHER: "bao://x#y",
+    });
+  });
+
+  it("names the variable whose reference is empty or unreadable", async () => {
+    await expect(resolveEnvRefs({ KIT_GITHUB_APP_SLUG: "bao://p#missing" }, store))
+      .rejects.toThrow(/KIT_GITHUB_APP_SLUG: bao:\/\/p#missing is empty/);
+    await expect(resolveEnvRefs({ KIT_CONSOLE_SECRET: "bao://p#x" }, { get: () => Promise.reject(new Error("down")) }))
+      .rejects.toThrow(/KIT_CONSOLE_SECRET: cannot read bao:\/\/p#x: down/);
   });
 });

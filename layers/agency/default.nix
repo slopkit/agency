@@ -1,6 +1,11 @@
 # Agency layer — secrets, network, DeepSeek default, and @slopkit/agency.
 # Lives in the Agency repo (not slopkit-rig). Role flakes import this module.
-{ lib, layers, pkgs, ... }:
+{
+  lib,
+  layers,
+  pkgs,
+  ...
+}:
 let
   # Only files that installPhase / npm install read. A whole-repo cleanSource
   # made kit-layer-agency-root change on CI, docs, and relay commits.
@@ -19,12 +24,15 @@ let
   # supplied by the flue layer and are intentionally omitted here.
   agencyNpm = pkgs.buildNpmPackage {
     pname = "slopkit-agency";
-    version = "0.2.0";
+    version = "0.2.1";
     src = agencySrc;
-    npmDepsHash = "sha256-3PwhxngHSwhdG6ta1cv1t5r0uiviNchl02fBCXC7Ct4=";
+    npmDepsHash = "sha256-3mhWs/QNRhDfOWI07eb3gLaII3+W4sR2+MI3cZZukiw=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
-    npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
+    npmInstallFlags = [
+      "--omit=dev"
+      "--omit=peer"
+    ];
     installPhase = ''
       runHook preInstall
       mkdir -p $out/lib/node_modules/@slopkit/agency $out/bin
@@ -36,7 +44,10 @@ let
 in
 {
   description = "Agency toolkit: GitLab host/token, Flue DB, model keys, @slopkit/agency. No MCP.";
-  compose = [ layers.flue layers.git ];
+  compose = [
+    layers.flue
+    layers.git
+  ];
 
   # Flue 2.x resolveAgentModule / db only accept filesystem paths. Role agents
   # overlay FLUE_AGENT_MODULE onto this service.
@@ -126,7 +137,7 @@ in
       header = "x-gitlab-token";
       hmac = null;
     };
-    routes = [{ path = "webhooks/gitlab-agency/:trigger"; }];
+    routes = [ { path = "webhooks/gitlab-agency/:trigger"; } ];
     kinds = {
       work = {
         match.headers."x-gitlab-event" = "work";
@@ -150,9 +161,15 @@ in
       baseURL = "https://api.deepseek.com/v1";
       apiKeyEnv = "DEEPSEEK_API_KEY";
       models = {
-        deepseek-v4-flash = { name = "DeepSeek V4 Flash"; };
-        deepseek-chat = { name = "DeepSeek Chat"; };
-        deepseek-reasoner = { name = "DeepSeek Reasoner"; };
+        deepseek-v4-flash = {
+          name = "DeepSeek V4 Flash";
+        };
+        deepseek-chat = {
+          name = "DeepSeek Chat";
+        };
+        deepseek-reasoner = {
+          name = "DeepSeek Reasoner";
+        };
       };
     };
   };
@@ -166,7 +183,10 @@ in
       { domain = "api.openai.com"; }
       { domain = "api.anthropic.com"; }
     ];
-    fs.writeAllow = [ "/workspace" "/home/agent" ];
+    fs.writeAllow = [
+      "/workspace"
+      "/home/agent"
+    ];
   };
 
   files."AGENTS.md" = {

@@ -1,5 +1,6 @@
 /**
- * Tenants, forge connections and Rig runtimes in the relay's Postgres.
+ * Tenants, forge connections and Rig runtimes in the relay's Postgres, and
+ * the hosted relay's invite list and waitlist.
  *
  * Rows hold references to secrets, never secrets: every `tokenRef` and
  * `webhookSecretRef` is checked with `parseSecretRef` before it is written, so
@@ -47,6 +48,16 @@ create table if not exists agency_rig_runtime (
   token_ref text not null,
   trigger_token_ref text,
   primary key (tenant_id, name)
+);
+alter table agency_tenant add column if not exists suspended_at timestamptz;
+create table if not exists agency_hosted_invite (
+  login text primary key,
+  created_at timestamptz not null default now()
+);
+create table if not exists agency_hosted_waitlist (
+  login text primary key,
+  installation_id bigint not null,
+  created_at timestamptz not null default now()
 )`;
 
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -181,6 +192,15 @@ function identitiesOf(connection: ForgeConnection): Identities {
   return out;
 }
 
+/** An account that installed the hosted App without an invite. */
+export type WaitlistEntry = {
+  /** The GitHub login, lowercased. */
+  login: string;
+  installationId: number;
+  /** When it first installed the App, ISO 8601. */
+  createdAt: string;
+};
+
 export type TenantStore = {
   /** Every tenant with its connections and runtimes. */
   list(): Promise<Tenant[]>;
@@ -190,6 +210,17 @@ export type TenantStore = {
   removeTenant(id: string): Promise<boolean>;
   removeConnection(id: string): Promise<boolean>;
   removeRuntime(tenantId: string, name: string): Promise<boolean>;
+  /** Mark a tenant suspended (its App installation is), or clear the mark. */
+  setSuspended(id: string, suspended: boolean): Promise<boolean>;
+  /** Hosted relay: put a GitHub login on the allow-list. */
+  invite(login: string): Promise<void>;
+  uninvite(login: string): Promise<boolean>;
+  invited(login: string): Promise<boolean>;
+  /** Hosted relay: record an installation by an account that is not invited. */
+  putWaitlist(entry: { login: string; installationId: number }): Promise<void>;
+  removeWaitlist(login: string): Promise<boolean>;
+  /** The waitlist, oldest first. */
+  waitlist(): Promise<WaitlistEntry[]>;
 };
 
 export function createTenantStore(db: Queryable): TenantStore {
@@ -209,8 +240,13 @@ export function createTenantStore(db: Queryable): TenantStore {
     async list() {
       await ensure();
       const [tenants, connections, runtimes] = await Promise.all([
-        db.query<{ id: string; name: string; default_runtime: string | null }>(
-          "select id, name, default_runtime from agency_tenant order by id",
+        db.query<{
+          id: string;
+          name: string;
+          default_runtime: string | null;
+          suspended_at?: unknown;
+        }>(
+          "select id, name, default_runtime, suspended_at from agency_tenant order by id",
         ),
         db.query<ConnectionRow>(
           `select id, tenant_id, forge, api_url, web_url, identity_mode, settings
@@ -242,6 +278,7 @@ export function createTenantStore(db: Queryable): TenantStore {
             ...(r.trigger_token_ref ? { triggerTokenRef: r.trigger_token_ref } : {}),
           })),
         ...(row.default_runtime ? { defaultRuntime: row.default_runtime } : {}),
+        ...(row.suspended_at ? { suspended: true } : {}),
       }));
     },
 
@@ -318,5 +355,97 @@ export function createTenantStore(db: Queryable): TenantStore {
       );
       return rows.length > 0;
     },
+
+    async setSuspended(id, suspended) {
+      await ensure();
+      const { rows } = await db.query(
+        `update agency_tenant set suspended_at = case when $2 then coalesce(suspended_at, now()) end
+          where id = $1 returning id`,
+        [id, suspended],
+      );
+      return rows.length > 0;
+    },
+
+    async invite(login) {
+      const key = loginKey(login);
+      await ensure();
+      await db.query(
+        "insert into agency_hosted_invite (login) values ($1) on conflict (login) do nothing",
+        [key],
+      );
+    },
+
+    async uninvite(login) {
+      await ensure();
+      const { rows } = await db.query(
+        "delete from agency_hosted_invite where login = $1 returning login",
+        [login.trim().toLowerCase()],
+      );
+      return rows.length > 0;
+    },
+
+    async invited(login) {
+      await ensure();
+      const { rows } = await db.query(
+        "select login from agency_hosted_invite where login = $1",
+        [login.trim().toLowerCase()],
+      );
+      return rows.length > 0;
+    },
+
+    async putWaitlist(entry) {
+      const key = loginKey(entry.login);
+      fail(Number.isSafeInteger(entry.installationId) && entry.installationId > 0
+        ? null
+        : `installation id ${JSON.stringify(entry.installationId)} is not a positive integer`);
+      await ensure();
+      await db.query(
+        `insert into agency_hosted_waitlist (login, installation_id) values ($1, $2)
+         on conflict (login) do update set installation_id = excluded.installation_id`,
+        [key, entry.installationId],
+      );
+    },
+
+    async removeWaitlist(login) {
+      await ensure();
+      const { rows } = await db.query(
+        "delete from agency_hosted_waitlist where login = $1 returning login",
+        [login.trim().toLowerCase()],
+      );
+      return rows.length > 0;
+    },
+
+    async waitlist() {
+      await ensure();
+      const { rows } = await db.query<{
+        login: string;
+        installation_id: string | number;
+        created_at: Date | string;
+      }>(
+        "select login, installation_id, created_at from agency_hosted_waitlist order by created_at, login",
+      );
+      return rows.map((row) => ({
+        login: row.login,
+        installationId: Number(row.installation_id),
+        createdAt: row.created_at instanceof Date
+          ? row.created_at.toISOString()
+          : String(row.created_at),
+      }));
+    },
   };
 }
+
+/**
+ * A GitHub login as the hosted relay keys it: lowercased, and short enough
+ * that `gh-<login>` is a valid tenant id. Throws on anything else.
+ */
+export function loginKey(login: string): string {
+  const key = login.trim().toLowerCase();
+  if (!HOSTED_LOGIN.test(key)) {
+    throw new Error(`${JSON.stringify(login)} is not a GitHub login that fits a tenant id`);
+  }
+  return key;
+}
+
+/** `gh-` plus the login must still match `ID`. */
+const HOSTED_LOGIN = /^[a-z0-9][a-z0-9-]{0,59}$/;

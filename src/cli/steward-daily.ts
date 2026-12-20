@@ -22,7 +22,7 @@
  * watch, so a refusal still fails with its own code and its own delay rather
  * than sitting out a twelve-minute window first.
  */
-import { RuntimeClient } from "@slopkit/runtime-client";
+import { roleRuntimeClient } from "../runtime/role-runtime.ts";
 import { stewardConversationId } from "../agent-ci/conversation-id.ts";
 import { errorMessage } from "../errors.ts";
 import {
@@ -364,7 +364,7 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  const client = RuntimeClient.fromEnv(process.env);
+  const client = roleRuntimeClient("steward", process.env);
   await runStewardDaily({
     client: client as unknown as StewardRuntimeClient,
     readPage: stewardPageReader(process.env),

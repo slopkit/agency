@@ -3,6 +3,7 @@ import { memoryBackendCreateEnv, memoryGroupFromEnv } from "../memory/backend.ts
 import { feedbackCreateEnv } from "./feedback-env.ts";
 import { memoryAskCreateEnv } from "./memory-ask-env.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
+import { roleRigToken } from "./rig-tokens.ts";
 
 /**
  * The create-time env a created session forwards.
@@ -45,6 +46,11 @@ import { quickpageCreateEnv } from "./quickpage-env.ts";
  * the three above deliberately gets what it asked for. A session with nothing to
  * forward never gets the extras either.
  *
+ * A role with a Rig child token (`RIG_TOKEN_<ROLE>`, `rig-tokens.ts`) gets its
+ * PAT from that token's secret bag, so `GITLAB_TOKEN` (and `GITHUB_TOKEN`) is
+ * never forwarded for it, and the role counts as credentialed for
+ * `emptyAnswer` whether or not `token` is set here.
+ *
  * `emptyAnswer` is required because the two callers answer "no PAT" differently
  * and the difference is invisible at the call site: the relay's trigger path
  * sends no env at all for a role whose PAT is unset, even when the memory group
@@ -74,12 +80,14 @@ export function roleCreateEnv(opts: {
 }): Record<string, string> | undefined {
   const env = opts.env ?? process.env;
   const out: Record<string, string> = {};
-  const token = (opts.token || "").trim();
+  // The bag supplies the PAT: forward none, but build the rest of the env.
+  const bagged = !!roleRigToken(opts.role, env);
+  const token = bagged ? "" : (opts.token || "").trim();
   if (token) out.GITLAB_TOKEN = token;
-  if (!token && opts.emptyAnswer === "omit-env") return undefined;
+  if (!token && !bagged && opts.emptyAnswer === "omit-env") return undefined;
   const memoryGroup = memoryGroupFromEnv(env);
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
-  if (Object.keys(out).length === 0) return undefined;
+  if (Object.keys(out).length === 0 && !bagged) return undefined;
   const memoryEnv = memoryBackendCreateEnv(env, {
     role: opts.role,
     ...(opts.projectPath ? { projectPath: opts.projectPath } : {}),
@@ -110,4 +118,27 @@ export function roleCreateEnv(opts: {
     if (trimmed) out[name] = trimmed;
   }
   return out;
+}
+
+/** The role's own PAT from `KIT_TOKEN_<ROLE>`, trimmed, or "". */
+export function roleToken(env: NodeJS.ProcessEnv, role: string): string {
+  return (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
+}
+
+/**
+ * Require a daily lane's own PAT before it starts work that cannot finish.
+ *
+ * `kit:ensure-identities` mints `KIT_TOKEN_<ROLE>` on the default branch; a
+ * missing one is a named configuration error, not a session that quietly acts
+ * as the bot.
+ */
+export function assertRoleToken(
+  role: string,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  if (!roleToken(env, role)) {
+    throw new Error(
+      `KIT_TOKEN_${role.toUpperCase()} is not set; run kit:ensure-identities on the default branch first`,
+    );
+  }
 }

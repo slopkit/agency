@@ -632,7 +632,8 @@ describe("wait-relay-ready: the review deploy runs it", () => {
     // `script:` is replaced, not merged: a job that lost the reference would
     // either ship nothing or drift from the component on its next bump.
     expect(items).toEqual([
-      'export RELAY_PUBLIC_ORIGIN="https://$(bash scripts/relay-preview-name.sh).slopkit.dev"',
+      "relay_origin=$(bash scripts/relay-preview-name.sh)",
+      'export RELAY_PUBLIC_ORIGIN="https://${relay_origin}.slopkit.dev"',
       "!reference [.push:deploy, script]",
       "bash scripts/wait-relay-ready.sh",
     ]);

@@ -2,13 +2,51 @@ import { describe, expect, it } from "vitest";
 import { documenterCreateEnv } from "./documenter-env.ts";
 import { guardianCreateEnv } from "./guardian-env.ts";
 import { indexerCreateEnv } from "./indexer-env.ts";
-import { roleCreateEnv } from "./role-env.ts";
+import { assertRoleToken, roleCreateEnv, roleToken } from "./role-env.ts";
 import { stewardCreateEnv } from "./steward-env.ts";
 
 const env = (values: Record<string, string | undefined>) =>
   values as NodeJS.ProcessEnv;
 
 describe("roleCreateEnv", () => {
+  it("forwards no PAT for a role whose child token's bag holds it", () => {
+    const out = roleCreateEnv({
+      role: "developer",
+      token: "pat",
+      env: env({ RIG_TOKEN_DEVELOPER: "jwt", KIT_MEMORY_GROUP: "g" }),
+      emptyAnswer: "omit-env",
+    });
+    expect(out).toMatchObject({ KIT_MEMORY_GROUP: "g", GITLAB_HOST: "gitlab.techtailors.net" });
+    expect(out).not.toHaveProperty("GITLAB_TOKEN");
+    expect(
+      roleCreateEnv({
+        role: "developer",
+        token: "pat",
+        env: env({ RIG_TOKEN_DEVELOPER: "jwt", KIT_FORGE: "github", GITHUB_REPOSITORY: "a/b" }),
+        emptyAnswer: "omit-env",
+      }),
+    ).not.toHaveProperty("GITHUB_TOKEN");
+  });
+
+  it("builds the env for a bagged role with no PAT of its own here", () => {
+    // `omit-env` means "no credential, no session env"; the bag is the credential.
+    expect(
+      roleCreateEnv({
+        role: "reviewer",
+        env: env({ RIG_TOKEN_REVIEWER: "jwt" }),
+        emptyAnswer: "omit-env",
+      }),
+    ).toEqual({ GITLAB_HOST: "gitlab.techtailors.net" });
+    // Another role's child token changes nothing for this one.
+    expect(
+      roleCreateEnv({
+        role: "planner",
+        env: env({ RIG_TOKEN_REVIEWER: "jwt" }),
+        emptyAnswer: "omit-env",
+      }),
+    ).toBeUndefined();
+  });
+
   it("maps the role token and defaults the host", () => {
     expect(
       roleCreateEnv({
@@ -336,5 +374,19 @@ describe("roleCreateEnv", () => {
         emptyAnswer: "group-and-host",
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("roleToken", () => {
+  it("reads KIT_TOKEN_<ROLE> trimmed, empty when unset", () => {
+    expect(roleToken(env({ KIT_TOKEN_JANITOR: " pat " }), "janitor")).toBe("pat");
+    expect(roleToken(env({}), "janitor")).toBe("");
+  });
+
+  it("assertRoleToken names the missing variable and the bootstrap job", () => {
+    expect(() => assertRoleToken("janitor", env({}))).toThrow(
+      "KIT_TOKEN_JANITOR is not set; run kit:ensure-identities on the default branch first",
+    );
+    expect(() => assertRoleToken("janitor", env({ KIT_TOKEN_JANITOR: "pat" }))).not.toThrow();
   });
 });

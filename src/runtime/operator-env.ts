@@ -1,6 +1,8 @@
 import { DEFAULT_GITLAB_HOST } from "../gitlab/env.ts";
 import { memoryBackendCreateEnv } from "../memory/backend.ts";
+import { relayDsnForSession } from "../tenants/hosted.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
+import { roleRigToken } from "./rig-tokens.ts";
 
 /**
  * Create-time env for an operator conversation session.
@@ -11,7 +13,9 @@ import { quickpageCreateEnv } from "./quickpage-env.ts";
  * env (which maps `KIT_TOKEN_<ROLE>` only when the var is present there, which
  * it is not for the operator):
  *   - `KIT_TOKEN_OPERATOR` → `GITLAB_TOKEN` — the operator PAT. Without it
- *     every tool that needs GitLab fails with "No GitLab token".
+ *     every tool that needs GitLab fails with "No GitLab token". Not forwarded
+ *     when `RIG_TOKEN_OPERATOR` is set: the session then gets it from that
+ *     child token's secret bag (`rig-tokens.ts`).
  *   - `KIT_MEMORY_GROUP` — the owning group of the kit-memory wiki, derived from
  *     `KIT_MEMORY_GROUP` or the CI job's `CI_PROJECT_NAMESPACE`. Rig sessions do
  *     not inherit the CI job env, so `memory_*` tools have no wiki target
@@ -33,8 +37,10 @@ import { quickpageCreateEnv } from "./quickpage-env.ts";
  *     through that factory. Forwarding the token gives the operator session the
  *     supervisor's full authority (list/create/prompt/delete any session),
  *     which is the surface stop needs and is intended per the SPEC ("authority
- *     is the token, not a state-machine edge"). A scoped token would be tighter;
- *     out of scope here.
+ *     is the token, not a state-machine edge"). It stays the administrative
+ *     token after the move to Rig child tokens: a child token reaches only the
+ *     sessions it created and cannot `DELETE`, and stopping another role's
+ *     stuck session is exactly what this tool is for.
  *   - `DEEPSEEK_API_KEY` — the model key. Rig sessions do not inherit the
  *     runtime's env, so without it the operator's first model call fails.
  *     `BRAVE_API_KEY` is the same for `web_search`, and `ANTHROPIC_API_KEY` /
@@ -93,7 +99,10 @@ export function operatorEnvAudit(
   // Both or neither: half a pair leaves the client unbuildable, so it is absent.
   const pair = !!nonEmpty(env.RIG_RUNTIME_URL) && !!nonEmpty(env.RIG_RUNTIME_TOKEN);
   return [
-    { name: "GITLAB_TOKEN", present: !!nonEmpty(env.KIT_TOKEN_OPERATOR) },
+    {
+      name: "GITLAB_TOKEN",
+      present: !!nonEmpty(env.KIT_TOKEN_OPERATOR) || !!roleRigToken("operator", env),
+    },
     { name: "KIT_MEMORY_GROUP", present: !!memoryGroupOf(env) },
     { name: "FLUE_DATABASE_URL", present: !!nonEmpty(env.FLUE_DATABASE_URL) },
     { name: "RIG_RUNTIME_URL+RIG_RUNTIME_TOKEN", present: pair },
@@ -141,11 +150,13 @@ export function operatorCreateEnv(
   const out: Record<string, string> = {};
   // Each forward below is one input to one output, through the same predicate
   // `operatorEnvAudit` reports on.
+  // With a child token the PAT is in its bag, not in this payload.
+  const bagged = !!roleRigToken("operator", env);
   const roleToken = nonEmpty(env.KIT_TOKEN_OPERATOR);
-  if (roleToken) out.GITLAB_TOKEN = roleToken;
+  if (roleToken && !bagged) out.GITLAB_TOKEN = roleToken;
   const memoryGroup = memoryGroupOf(env);
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
-  const dsn = nonEmpty(env.FLUE_DATABASE_URL);
+  const dsn = relayDsnForSession(env, nonEmpty(env.FLUE_DATABASE_URL));
   if (dsn) out.FLUE_DATABASE_URL = dsn;
   // Both or neither: `RuntimeClient.fromEnv` throws unless both are set, so
   // forwarding one alone would create a session whose `session_stop` still
@@ -179,7 +190,7 @@ export function operatorCreateEnv(
   // The session name alone is not enough to be useful, so it does not count
   // toward "there is something to forward".
   const substantive = Object.keys(out).filter((k) => k !== "KIT_SESSION_NAME");
-  if (substantive.length === 0) return undefined;
+  if (substantive.length === 0 && !bagged) return undefined;
   // After the "anything to forward" check: the backend alone makes no session.
   // The operator is a flat-wiki role: it runs no mem service.
   Object.assign(out, memoryBackendCreateEnv(env, { role: "operator" }));
