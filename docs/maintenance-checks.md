@@ -16,6 +16,7 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left, and work MRs whose status role never ran |
 | `cleanup-projects` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | leftover `dev-agency/test-*` projects |
 | `steward-review` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the steward's own review of this repo |
+| `identity-roster` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | declared roles the forge does not have, or holds below their declared access level |
 | `indexer-review` | daily indexer schedule | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's knowledge base: the code map, then the session that mines and retires entries |
 | `indexer-map` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | a forced rebuild of the code map, without a session |
 | `indexer-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand knowledge pass without a map rebuild; optional, so it never blocks the pipeline |
@@ -25,8 +26,7 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `agency-devenv-layers` | the same gate: `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a dev-shell image with no `nix` engine, a missing package registry, or a role on the wrong side of the `devenv` layer |
 | `pipeline-scope` | every non-schedule `main` push | `.gitlab-ci.yml`, `stage: maintenance` | which half of the pipeline its rules skipped, and why |
 | `default-branch` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the default branch's head, its newest pipeline, and the last red on it |
-| `webhook-deliveries` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | relay webhook deliveries GitLab recorded as failed in the last 24 h, per project |
-| `identity-roster` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | declared roles the forge does not have, or holds below their declared access level |
+| `webhook-deliveries` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | relay webhook deliveries GitLab recorded as failed in the last 24 h, per project, and one re-drive of each refused label edge |
 
 ## The schedule gate
 
@@ -411,6 +411,18 @@ Two things now name a refusal:
 webhook-deliveries: slopkit/agency hook=47 refused=85 (400 x73, internal error x9, 503 x3) kinds=merge_request_hooks x80,pipeline_hooks x3,issue_hooks x1,note_hooks x1 newest=2026-12-12T08:57:39Z mr=!248,!265,!288,!245,!168,!300
 webhook-deliveries: projects=106 hooks=108 refused=138 in 9 project(s) since=2026-12-11T09:09:54Z unread=1
 ```
+
+A refused merge-request update that changed a `kit::*` or `status::*` label is also driven once.
+The report sends it through the relay's guarded `POST /api/redrive` route, newest event first and
+at most three a night, so the lost edge gets the wake the relay never delivered. The maintenance
+project's work merge requests stay with `stalled-merges`; a label set that names no role or waits
+on a person, a role that already posted a note after the event, and merge-request notes it cannot
+read are skipped and named, and candidates past the cap print as deferred. Each decision is one
+`webhook-redrive:` line naming the project, merge request, role, event and outcome, placed after
+the per-project counts and before the summary. With no relay URL, webhook token or maintenance
+project id the report still counts and says it cannot act; if it cannot find the maintenance
+project in the listing it says it cannot tell which project is its own and drives nothing. A night
+with no refused label edge prints none of these lines.
 
 Like `default-branch`, the job is green whatever it finds and exits non-zero only when it cannot
 list the group. A hook whose history it could not read is named `unread`, never counted as clean.
