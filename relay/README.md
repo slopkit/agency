@@ -750,16 +750,22 @@ manual on the default branch.
 
 Admins and account owners manage tenants from the console instead of
 `scripts/tenants.ts`. Every route below is under `/api/hosted/` and answers
-404 unless `KIT_HOSTED=1`. Signed out is 401, not allowed is 403, and a write
+404 unless `KIT_HOSTED=1` and the console signs in with GitHub
+(`KIT_CONSOLE_FORGE=github`). Signed out is 401, not allowed is 403, and a write
 from another origin is 403 `bad origin`.
 
 - **Admin:** a GitHub login in `KIT_HOSTED_ADMINS` (comma-separated, any
   case). Admins use the console view `#/admin` and may act on any tenant.
 - **Owner of `gh-<login>`:** for a user account, that user. For an
   organization, its owners. The relay asks GitHub with the signed-in person's
-  own token (`GET /user/memberships/orgs/<org>`) on each request. The GitHub
-  App needs the Organization permission "Members: read", or that call fails
-  for user tokens and no organization has an owner.
+  own token on each request: `GET /user/memberships/orgs/<org>` for a write,
+  and one paginated `GET /user/memberships/orgs?state=active` for
+  `GET /api/hosted/me`. The GitHub App needs the Organization permission
+  "Members: read", or that call fails for user tokens and no organization has
+  an owner. Adding the permission to an existing App makes each organization
+  that installed it accept the new permission; until it does, that
+  organization has no owners (GitHub answers the membership call with 403). A
+  GitHub rate limit is a 503, not a 403.
 - **Runtime registrations.** A tenant has at most one runtime, and it is the
   tenant's default. A SlopKit runtime (an entry of `KIT_HOSTED_RUNTIMES`) is
   registered as `slopkit-<name>`. The owner's own runtime is registered as
@@ -774,13 +780,17 @@ from another origin is 403 `bad origin`.
 
 An owner may move from a SlopKit runtime to their own, never back. An invite
 made ahead of install may carry a SlopKit runtime. It is attached only when
-admission creates the tenant; an existing tenant keeps its runtime.
+admission creates the tenant, and used once: admission, approval and an
+uninstall clear it, so a reinstall comes back without a runtime. An existing
+tenant keeps its runtime. Inviting from the console a login that is already
+on the waitlist is a 409 that points to Approve.
 
 An own runtime is checked when it is saved, not on each wake. It must
 
 - use `https`;
-- not be on a SlopKit host (the host of any `KIT_HOSTED_RUNTIMES` entry; a
-  trailing dot is ignored);
+- not be on a SlopKit domain: the host of any `KIT_HOSTED_RUNTIMES` entry,
+  its registrable domain (its last two labels, e.g. `slopkit.dev`) or any
+  host under it (a trailing dot is ignored);
 - resolve to no address in `KIT_HOSTED_BLOCKED_NETS` or in the ranges that
   are always blocked (private, loopback, link-local, unique-local, CGNAT,
   unspecified, IPv4-mapped IPv6);
@@ -815,8 +825,10 @@ The console shows `#/pending` to an owner whose account is waiting,
 | `KIT_HOSTED_BLOCKED_NETS` | Comma-separated CIDRs an own runtime may not resolve into; a bare IP is `/32` or `/128`. A malformed entry is an error. `deploy-cloud.nix` sets agentix's public address |
 
 From a checkout, `scripts/tenants.ts invite <login> --runtime slopkit-<name>`
-does the same as the console's invite. It exits 2 for a runtime that
-`KIT_HOSTED_RUNTIMES` does not offer.
+invites a login like the console's invite, with one difference: for a login
+already on the waitlist it admits the account at once (the console sends you
+to Approve instead). It exits 2 for a runtime that `KIT_HOSTED_RUNTIMES` does
+not offer.
 
 ## Local run
 

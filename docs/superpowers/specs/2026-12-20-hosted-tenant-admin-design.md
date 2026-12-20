@@ -31,8 +31,16 @@ admin put it there.
   organization, its owners: the relay asks GitHub with the signed-in person's
   own token (`GET /user/memberships/orgs/<org>`, `state: active`,
   `role: admin`). The GitHub App needs the Organization permission
-  "Members: read" for that call to work with user tokens. Members who are not owners are refused. The answer is not
+  "Members: read" for that call to work with user tokens. Adding it to an
+  existing App makes each organization accept the new permission; until it
+  does, that organization has no owners (the membership call answers 403).
+  Members who are not owners are refused. A GitHub rate limit (429, or 403
+  with `x-ratelimit-remaining: 0` or `retry-after`) is a 503. `GET me` lists
+  the person's admin memberships once per request
+  (`GET /user/memberships/orgs?state=active`, paginated). The answer is not
   cached across requests.
+- The `/api/hosted/*` routes answer 404 unless the console signs in with
+  GitHub (`KIT_CONSOLE_FORGE=github`).
 - Everyone signs in through the existing console session. Every write is a
   POST behind the console's existing same-origin checks. The routes are
   `/api/hosted/*`: `GET me`; `POST onboarding`, `runtime`, `runtime/remove`;
@@ -69,13 +77,18 @@ itself is never shown to the tenant.
 - An admin's "Add account" (invite before install) carries a runtime choice.
   It counts as the admin's approval; the runtime is attached when the install
   event makes the tenant, and only then. An existing tenant keeps its runtime.
+  The invite's runtime is used once: admission, approval and an uninstall
+  clear it, so a reinstall is admitted without a runtime. Inviting a login
+  that is already on the waitlist answers 409 `already waiting; use Approve`.
 
 ### Own runtime checks
 
 Before saving, the relay refuses an own runtime whose URL
 
 - is not `https`;
-- has a host equal to the host of any `KIT_HOSTED_RUNTIMES` entry;
+- has a host equal to the host of any `KIT_HOSTED_RUNTIMES` entry, or equal
+  to or under that host's registrable domain (its last two labels, e.g.
+  `slopkit.dev`);
 - resolves to any address in `KIT_HOSTED_BLOCKED_NETS` (CIDRs; the deploy sets
   agentix's public address `51.255.95.233/32`) or in a private, loopback,
   link-local or unique-local range, which are always blocked.

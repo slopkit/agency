@@ -13,7 +13,7 @@ All notable changes to this project are documented here. The format follows [Kee
   - `scripts/tenants.ts` gains `invite`, `uninvite` and `waitlist`. Inviting an account on the waitlist makes its tenant at once.
 - `deploy-cloud.nix`: the hosted relay as the Push app `kit-relay-cloud` at `relay.cloud.slopkit.dev`, with its own database and every App setting as a `bao://platform/github-app` reference. The `deploy-cloud` and `wait-cloud` jobs are manual on the default branch until the App and its DNS record exist.
 - Hosted relay: admins approve and pre-invite accounts and attach SlopKit runtimes from the console; owners set their own runtime. See the relay README, *Accounts and runtimes*.
-  - Routes `/api/hosted/*` and the console views `#/pending`, `#/settings` and `#/admin`. An own runtime must be `https`, must not sit on a SlopKit host or a blocked network, and must answer `GET /v1/sessions`; its token goes to OpenBao, never the database.
+  - Routes `/api/hosted/*` (served only when the console signs in with GitHub) and the console views `#/pending`, `#/settings` and `#/admin`. An own runtime must be `https`, must not sit on a SlopKit runtime's domain or a blocked network, and must answer `GET /v1/sessions`; its token goes to OpenBao, never the database.
   - New settings `KIT_HOSTED_ADMINS`, `KIT_HOSTED_RUNTIMES` and `KIT_HOSTED_BLOCKED_NETS`, set in `deploy-cloud.nix`.
   - `scripts/tenants.ts invite <login> --runtime slopkit-<name>` attaches a SlopKit runtime when the invite makes the tenant.
   - The GitHub App needs the Organization permission "Members: read", so the relay can ask whether a person owns an organization.

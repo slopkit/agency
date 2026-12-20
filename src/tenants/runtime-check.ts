@@ -1,6 +1,6 @@
 /**
  * Checks an owner's own Rig runtime before the hosted relay saves it: https,
- * not a SlopKit runtime's host, no address on a blocked network, and the
+ * not on a SlopKit runtime's domain (its host's last two labels), no address on a blocked network, and the
  * runtime accepts the token. The address check keeps tenants from pointing the
  * relay at agentix or at anything internal.
  *
@@ -78,7 +78,14 @@ export async function checkOwnRuntime(
   if (!input.token.trim()) return no("the runtime token is empty");
   const bare = (h: string) => h.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   const host = bare(url.hostname);
-  if (policy.offered.some((r) => bare(new URL(r.url).hostname) === host)) {
+  // A SlopKit runtime's registrable domain (its last two labels, e.g.
+  // slopkit.dev) is SlopKit's: no own runtime may sit on it or under it.
+  const slopkitDomain = (h: string) => isIP(h) ? h : h.split(".").slice(-2).join(".");
+  const onSlopKit = (offeredHost: string) => {
+    const domain = slopkitDomain(offeredHost);
+    return host === offeredHost || host === domain || (!isIP(domain) && host.endsWith(`.${domain}`));
+  };
+  if (policy.offered.some((r) => onSlopKit(bare(new URL(r.url).hostname)))) {
     return no("that host is a SlopKit runtime; ask SlopKit to attach it");
   }
   const addresses = isIP(host) ? [host] : await (deps.lookup ?? defaultLookup)(host);

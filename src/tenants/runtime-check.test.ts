@@ -54,6 +54,18 @@ describe("checkOwnRuntime", () => {
       .toEqual({ ok: false, problem: "the runtime token is empty" });
   });
 
+  it("refuses any host on a SlopKit runtime's domain", async () => {
+    for (const url of ["https://relay.slopkit.dev", "https://other.slopkit.dev", "https://slopkit.dev", "https://a.b.SLOPKIT.dev."]) {
+      const r = await checkOwnRuntime({ url, token: "t" }, policy, deps(["203.0.113.9"]));
+      expect(r).toEqual({ ok: false, problem: "that host is a SlopKit runtime; ask SlopKit to attach it" });
+    }
+  });
+
+  it("accepts a host that only ends like a SlopKit domain", async () => {
+    expect(await checkOwnRuntime({ url: "https://notslopkit.dev", token: "t" }, policy, deps(["203.0.113.9"])))
+      .toEqual({ ok: true, url: "https://notslopkit.dev" });
+  });
+
   it("refuses a SlopKit host written with a trailing dot", async () => {
     const r = await checkOwnRuntime({ url: "https://rig-runtime.slopkit.dev./", token: "t" }, policy, deps(["203.0.113.9"]));
     expect(r).toEqual({ ok: false, problem: "that host is a SlopKit runtime; ask SlopKit to attach it" });
