@@ -51,4 +51,13 @@ describe("flagValue", () => {
     expect(flagValue(["--hours", "24"], "group")).toBeUndefined();
     expect(flagValue(["--group"], "group")).toBeUndefined();
   });
+
+  it("prefers the space spelling when both appear", () => {
+    expect(flagValue(["--group=slopkit", "--group", "other"], "group")).toBe(
+      "other",
+    );
+    expect(flagValue(["--group", "other", "--group=slopkit"], "group")).toBe(
+      "other",
+    );
+  });
 });

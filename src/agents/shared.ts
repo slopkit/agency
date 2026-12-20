@@ -84,7 +84,8 @@ export type KitAgentInitialData = v.InferOutput<
   typeof kitAgentInitialDataSchema
 >;
 
-export const stewardInitialDataSchema = v.object({
+/** Fields a daily-or-mention conversation seed (steward, indexer) carries. */
+const conversationInitialDataFields = {
   projectId: v.string(),
   projectPath: v.optional(v.string()),
   role: v.string(),
@@ -99,38 +100,38 @@ export const stewardInitialDataSchema = v.object({
   noteBody: v.optional(v.string()),
   mrTitle: v.optional(v.string()),
   mrUrl: v.optional(v.string()),
-});
+};
+
+export const stewardInitialDataSchema = v.object(conversationInitialDataFields);
 export type StewardInitialData = v.InferOutput<typeof stewardInitialDataSchema>;
 
 /**
  * The indexer's creation seed. It runs per project on a daily cron, and a
  * mention points it at one MR whose page it should correct.
  */
-export const indexerInitialDataSchema = v.object({
-  projectId: v.string(),
-  projectPath: v.optional(v.string()),
-  role: v.string(),
-  date: v.string(),
-  mode: v.picklist(["daily", "mention"]),
-  mentionProjectId: v.optional(v.string()),
-  mentionProjectPath: v.optional(v.string()),
-  mrIid: v.optional(v.number()),
-  mrId: v.optional(v.number()),
-  noteId: v.optional(v.number()),
-  author: v.optional(v.string()),
-  noteBody: v.optional(v.string()),
-  mrTitle: v.optional(v.string()),
-  mrUrl: v.optional(v.string()),
-});
+export const indexerInitialDataSchema = v.object(conversationInitialDataFields);
 export type IndexerInitialData = v.InferOutput<typeof indexerInitialDataSchema>;
 
-export const guardianInitialDataSchema = v.object({
+/** Fields every MR-wake seed carries, before the role's own mode and notes. */
+const mrWakeInitialDataFields = {
   projectId: v.string(),
   projectPath: v.optional(v.string()),
   role: v.string(),
   mrIid: v.optional(v.number()),
   commitSha: v.optional(v.string()),
   date: v.optional(v.string()),
+};
+
+/** The mention facts a relay trigger attaches: note, author, and MR title and URL. */
+const mentionInitialDataFields = {
+  noteBody: v.optional(v.string()),
+  author: v.optional(v.string()),
+  mrTitle: v.optional(v.string()),
+  mrUrl: v.optional(v.string()),
+};
+
+export const guardianInitialDataSchema = v.object({
+  ...mrWakeInitialDataFields,
   // `agent` is the relay's generic MR-wake mode (a label transition, a red
   // pipeline). It is not a different kind of work — the wake message says
   // which — but parsing it keeps `mrIid` and the rest of the seed.
@@ -146,19 +147,11 @@ export type GuardianInitialData = v.InferOutput<
  * the relay queued against an MR.
  */
 export const janitorInitialDataSchema = v.object({
-  projectId: v.string(),
-  projectPath: v.optional(v.string()),
-  role: v.string(),
-  mrIid: v.optional(v.number()),
-  commitSha: v.optional(v.string()),
-  date: v.optional(v.string()),
+  ...mrWakeInitialDataFields,
   mode: v.optional(v.picklist(["survey", "mention", "mr", "agent"])),
   /** Optional path or area a manual run was pointed at. */
   focus: v.optional(v.string()),
-  noteBody: v.optional(v.string()),
-  author: v.optional(v.string()),
-  mrTitle: v.optional(v.string()),
-  mrUrl: v.optional(v.string()),
+  ...mentionInitialDataFields,
 });
 export type JanitorInitialData = v.InferOutput<typeof janitorInitialDataSchema>;
 
