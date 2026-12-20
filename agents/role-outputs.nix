@@ -2,10 +2,10 @@
 # Callers keep `inputs` in their own flake.nix so Nix can parse them statically.
 # Role flakes pass extra layers via extraLayerModules (attrset of modules).
 { role
-, description
 , nixpkgs
 , kit
 , extraLayerModules ? { }
+, ...
 }:
 let
   systems = [ "x86_64-linux" "aarch64-linux" ];

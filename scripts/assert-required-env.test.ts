@@ -208,7 +208,7 @@ describe(".gitlab-ci.yml guards", () => {
     // The guard is the last entry, so the setup has already run.
     const entries = guard.split("\n").filter((l) => /^\s+- /.test(l));
     expect(entries.at(-1)?.trim()).toBe(
-      "- node --experimental-strip-types scripts/assert-required-env.ts",
+      '- node --experimental-strip-types scripts/assert-required-env.ts --require "$GUARD_REQUIRED_REFS"',
     );
   });
 

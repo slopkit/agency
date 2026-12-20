@@ -11,7 +11,7 @@
 # found nothing — and the tester sessions hit it too. Shipping nix in the layer
 # makes `devenv shell` work whatever the host resolves, and when the runtime
 # does inject its own it is the same store, so the two agree.
-{ lib, layers, pkgs, ... }:
+{ pkgs, ... }:
 {
   description = "devenv CLI, Nix engine, package registries, and substituter config for project dev environments.";
 
