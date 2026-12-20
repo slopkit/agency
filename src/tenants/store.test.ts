@@ -130,7 +130,7 @@ describe("hosted invites and waitlist", () => {
     const { db, calls } = fakeDb({ "from agency_hosted_invite": [{ login: "acme-corp" }] });
     const store = createTenantStore(db);
     await store.invite(" Acme-Corp ");
-    expect(calls.find((c) => c.sql.includes("insert into agency_hosted_invite"))?.params).toEqual(["acme-corp"]);
+    expect(calls.find((c) => c.sql.includes("insert into agency_hosted_invite"))?.params).toEqual(["acme-corp", null]);
     expect(await store.invited("ACME-CORP")).toBe(true);
     expect(calls.at(-1)?.params).toEqual(["acme-corp"]);
   });
@@ -168,5 +168,54 @@ describe("hosted invites and waitlist", () => {
     expect(create).toMatch(/create table if not exists agency_hosted_invite/);
     expect(create).toMatch(/create table if not exists agency_hosted_waitlist/);
     expect(create).toMatch(/add column if not exists suspended_at/);
+  });
+});
+
+describe("hosted invites and waitlist requests", () => {
+  it("stores an invite's runtime and keeps it on a plain re-invite", async () => {
+    const { db, calls } = fakeDb();
+    const store = createTenantStore(db);
+    await store.invite("Acme", "slopkit-shared");
+    await store.invite("acme");
+    const writes = calls.filter((c) => c.sql.includes("insert into agency_hosted_invite"));
+    expect(writes[0]?.params).toEqual(["acme", "slopkit-shared"]);
+    expect(writes[1]?.params).toEqual(["acme", null]);
+    expect(writes[1]?.sql).toMatch(/coalesce\(excluded\.runtime, agency_hosted_invite\.runtime\)/);
+  });
+
+  it("lists invites with their runtime", async () => {
+    const { db } = fakeDb({
+      "from agency_hosted_invite order by": [
+        { login: "acme", runtime: "slopkit-shared", created_at: new Date("2026-12-20T00:00:00Z") },
+        { login: "bob", runtime: null, created_at: "2026-12-20T01:00:00Z" },
+      ],
+    });
+    expect(await createTenantStore(db).invites()).toEqual([
+      { login: "acme", runtime: "slopkit-shared", createdAt: "2026-12-20T00:00:00.000Z" },
+      { login: "bob", createdAt: "2026-12-20T01:00:00Z" },
+    ]);
+  });
+
+  it("records and clears a waitlist request", async () => {
+    const { db, calls } = fakeDb({ "update agency_hosted_waitlist": [{ login: "acme" }] });
+    const store = createTenantStore(db);
+    expect(await store.setWaitlistRequest("acme", { runtime: "own", url: "https://rig.acme.test" })).toBe(true);
+    await store.setWaitlistRequest("acme", null);
+    const updates = calls.filter((c) => c.sql.includes("update agency_hosted_waitlist"));
+    expect(updates[0]?.params).toEqual(["acme", "own", "https://rig.acme.test"]);
+    expect(updates[1]?.params).toEqual(["acme", null, null]);
+  });
+
+  it("reads requested runtimes back from the waitlist", async () => {
+    const { db } = fakeDb({
+      "from agency_hosted_waitlist order by": [{
+        login: "acme", installation_id: "7", created_at: "2026-12-20T00:00:00Z",
+        requested_runtime: "own", requested_runtime_url: "https://rig.acme.test",
+      }],
+    });
+    expect(await createTenantStore(db).waitlist()).toEqual([{
+      login: "acme", installationId: 7, createdAt: "2026-12-20T00:00:00Z",
+      requestedRuntime: "own", requestedRuntimeUrl: "https://rig.acme.test",
+    }]);
   });
 });

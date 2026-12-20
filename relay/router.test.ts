@@ -241,6 +241,9 @@ describe("createRelayRouter, hosted", () => {
       invite: (login) => Promise.resolve(void invited.add(login.toLowerCase())),
       uninvite: (login) => Promise.resolve(invited.delete(login.toLowerCase())),
       invited: (login) => Promise.resolve(invited.has(login.toLowerCase())),
+      invites: () => Promise.resolve([...invited].map((login) => ({ login, createdAt: "2026-12-19T00:00:00.000Z" }))),
+      inviteRuntime: () => Promise.resolve(null),
+      setWaitlistRequest: () => Promise.resolve(false),
       putWaitlist: (e) => Promise.resolve(void waitlist.set(e.login.toLowerCase(), e.installationId)),
       removeWaitlist: (login) => Promise.resolve(waitlist.delete(login.toLowerCase())),
       waitlist: () => Promise.resolve([...waitlist].map(([login, installationId]) => ({
