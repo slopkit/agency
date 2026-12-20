@@ -18,6 +18,7 @@ import {
 import { stewardCreateEnv } from "../runtime/steward-env.ts";
 import { stewardDailyBriefing } from "../runtime/daily-briefings.ts";
 import { pagePath, stewardPageReader } from "../runtime/steward-page.ts";
+import { stewardConversationId } from "../agent-ci/conversation-id.ts";
 
 function fakeClient(existing: unknown, sessions: unknown[] = []) {
   const calls: string[] = [];
@@ -421,28 +422,45 @@ function dailyClient(opts: {
   statuses: Array<string | null | Error>;
   /** Per prompt call; an `Error` is thrown, an absent entry is accepted. */
   promptResults?: unknown[];
-  createError?: Error;
+  /** Per create call; an `Error` is thrown, an absent entry succeeds. */
+  createErrors?: Array<Error | undefined>;
+  /** Per delete call; an `Error` is thrown, an absent entry succeeds. */
+  deleteErrors?: Array<Error | undefined>;
 }) {
   const calls: string[] = [];
   const prompts: string[] = [];
+  const inputs: Array<Record<string, unknown>> = [];
+  const readIds: string[] = [];
   let reads = 0;
   let sent = 0;
+  let creates = 0;
+  let deletes = 0;
+  // The fake keys sessions by name: create hands out a fresh id and later
+  // reads see that replacement, not the failed session it replaced.
+  let currentId: string | null = null;
   const client = {
     getByName: async (name: string) => {
       calls.push(`getByName:${name}`);
       const status = opts.statuses[Math.min(reads++, opts.statuses.length - 1)];
       if (status instanceof Error) throw status;
       if (status === null) return null;
-      return { id: "day", name, agent: "agent", status };
+      const id = currentId ?? "day";
+      readIds.push(id);
+      return { id, name, agent: "agent", status };
     },
     list: async () => {
       calls.push("list");
       return [];
     },
-    create: async (input: { name?: string; agent: string }) => {
+    create: async (input: Record<string, unknown> & { name?: string; agent: string }) => {
       calls.push(`create:${input.name}`);
-      if (opts.createError) throw opts.createError;
-      return { id: "new", name: input.name, agent: input.agent, status: "running" };
+      inputs.push(input);
+      const error = opts.createErrors?.[creates];
+      creates++;
+      if (error) throw error;
+      const id = `new-${creates}`;
+      currentId = id;
+      return { id, name: input.name, agent: input.agent, status: "running" };
     },
     prompt: async (session: { id: string }, prompt: string) => {
       calls.push(`prompt:${session.id}`);
@@ -453,9 +471,13 @@ function dailyClient(opts: {
     },
     delete: async (id: string) => {
       calls.push(`delete:${id}`);
+      const error = opts.deleteErrors?.[deletes];
+      deletes++;
+      if (error) throw error;
+      if (id === currentId) currentId = null;
     },
   };
-  return { client, calls, prompts };
+  return { client, calls, prompts, inputs, readIds };
 }
 
 function harness() {
@@ -492,12 +514,12 @@ describe("watchStewardRun", () => {
       log: h.log,
       sleep: h.sleep,
     });
-    expect(out).toEqual({ page: "present", prompted: 0, polls: 1 });
+    expect(out).toEqual({ page: "present", prompted: 0, replaced: 0, polls: 1 });
     expect(d.calls).toEqual([]);
     expect(h.sleeps).toEqual([]);
     expect(h.lines).toEqual([
       `watch page attempt 1 200 present ${pagePath(DAY)}`,
-      "watch page=present prompted=0",
+      "watch page=present prompted=0 replaced=0",
     ]);
   });
 
@@ -516,12 +538,13 @@ describe("watchStewardRun", () => {
       page: "missing",
       session: "running",
       prompted: 0,
+      replaced: 0,
       polls: 48,
     });
     expect(d.prompts).toEqual([]);
     expect(h.sleeps).toHaveLength(47);
     expect(h.sleeps.every((ms) => ms === WATCH_POLL_S * 1000)).toBe(true);
-    expect(h.lines.at(-1)).toBe("watch page=missing session=running prompted=0");
+    expect(h.lines.at(-1)).toBe("watch page=missing session=running prompted=0 replaced=0");
   });
 
   it("reads a creating session as working, the relay's own rule", async () => {
@@ -535,8 +558,10 @@ describe("watchStewardRun", () => {
       log: h.log,
       sleep: h.sleep,
     });
-    expect(out).toMatchObject({ session: "creating", prompted: 0 });
+    expect(out).toMatchObject({ session: "creating", prompted: 0, replaced: 0 });
     expect(d.prompts).toEqual([]);
+    expect(d.calls.filter((c) => c.startsWith("delete") || c.startsWith("create")))
+      .toEqual([]);
   });
 
   it("prompts an idle session once, names the page, and reads again after it", async () => {
@@ -554,8 +579,11 @@ describe("watchStewardRun", () => {
       page: "present",
       session: "idle",
       prompted: 1,
+      replaced: 0,
       polls: 3,
     });
+    expect(d.calls.filter((c) => c.startsWith("delete") || c.startsWith("create")))
+      .toEqual([]);
     expect(d.prompts).toEqual([recoveryPrompt(DAY)]);
     expect(d.prompts[0]).toContain("roles/steward/daily/2026-11-28.md");
     expect(d.prompts[0]).toContain("continue the review");
@@ -593,7 +621,7 @@ describe("watchStewardRun", () => {
       log: h.log,
       sleep: h.sleep,
     });
-    expect(out).toMatchObject({ session: "idle", prompted: 1 });
+    expect(out).toMatchObject({ session: "idle", prompted: 1, replaced: 0 });
     expect(d.prompts).toHaveLength(1);
     const unreadable = h.lines.indexOf("watch session=unreadable error=ECONNRESET");
     expect(unreadable).toBeGreaterThanOrEqual(0);
@@ -613,13 +641,13 @@ describe("watchStewardRun", () => {
       log: h.log,
       sleep: h.sleep,
     });
-    expect(out).toEqual({ page: "could-not-read", prompted: 0, polls: 48 });
+    expect(out).toEqual({ page: "could-not-read", prompted: 0, replaced: 0, polls: 48 });
     expect(d.calls).toEqual([]);
     expect(d.prompts).toEqual([]);
     expect(h.lines[0]).toBe(
       `watch page attempt 1 ECONNRESET could-not-read ${pagePath(DAY)}`,
     );
-    expect(h.lines.at(-1)).toBe("watch page=could-not-read prompted=0");
+    expect(h.lines.at(-1)).toBe("watch page=could-not-read prompted=0 replaced=0");
   });
 
   it("ends on a 403 without prompting: a page it cannot see is no proof it is absent", async () => {
@@ -633,10 +661,10 @@ describe("watchStewardRun", () => {
       log: h.log,
       sleep: h.sleep,
     });
-    expect(out).toEqual({ page: "cannot-read", prompted: 0, polls: 1 });
+    expect(out).toEqual({ page: "cannot-read", prompted: 0, replaced: 0, polls: 1 });
     expect(d.calls).toEqual([]);
     expect(h.sleeps).toEqual([]);
-    expect(h.lines.at(-1)).toBe("watch page=cannot-read prompted=0");
+    expect(h.lines.at(-1)).toBe("watch page=cannot-read prompted=0 replaced=0");
   });
 
   it("reports an absent session and prompts nothing", async () => {
@@ -654,10 +682,52 @@ describe("watchStewardRun", () => {
       page: "missing",
       session: "absent",
       prompted: 0,
+      replaced: 0,
       polls: 48,
     });
     expect(d.prompts).toEqual([]);
     expect(h.lines[1]).toBe("watch session=absent name=agency-steward-2026-11-28");
+    expect(d.calls.every((c) => c.startsWith("getByName:"))).toBe(true);
+  });
+
+  it("reports a failed session and acts nothing without create inputs", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: ["failed"] });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out).toEqual({
+      page: "missing",
+      session: "failed",
+      prompted: 0,
+      replaced: 0,
+      polls: 48,
+    });
+    expect(d.prompts).toEqual([]);
+    expect(d.calls.every((c) => c.startsWith("getByName:"))).toBe(true);
+    expect(h.lines.some((l) => l.startsWith("watch replace="))).toBe(false);
+  });
+
+  it("prompts a stopped session once and never deletes or creates", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: ["stopped"] });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out).toMatchObject({ session: "stopped", prompted: 1, replaced: 0 });
+    expect(d.prompts).toHaveLength(1);
+    expect(d.calls.filter((c) => c.startsWith("delete") || c.startsWith("create")))
+      .toEqual([]);
   });
 });
 
@@ -679,9 +749,10 @@ describe("runStewardDaily", () => {
       page: "present",
       session: "running",
       prompted: 0,
+      replaced: 0,
       polls: 2,
     });
-    expect(h.lines.at(-1)).toBe("watch page=present session=running prompted=0");
+    expect(h.lines.at(-1)).toBe("watch page=present session=running prompted=0 replaced=0");
   });
 
   it("does not count the dispatch's own prompt as the watch's", async () => {
@@ -714,14 +785,14 @@ describe("runStewardDaily", () => {
       log: h.log,
       sleep: h.sleep,
     });
-    expect(out.watch).toMatchObject({ session: "idle", prompted: 1 });
+    expect(out.watch).toMatchObject({ session: "idle", prompted: 1, replaced: 0 });
     expect(d.prompts).toHaveLength(2);
   });
 
-  it("reports a refused prompt once, counts no prompt, and still ends normally", async () => {
+  it("replaces a failed session after a refused prompt, counts no prompt", async () => {
     const pages = pageReader([404]);
     const d = dailyClient({
-      statuses: ["idle", "failed"],
+      statuses: ["idle", "idle", "failed"],
       promptResults: [undefined, Object.assign(new Error("prompt failed: 400"), { status: 400 })],
     });
     const h = harness();
@@ -737,18 +808,21 @@ describe("runStewardDaily", () => {
       page: "missing",
       session: "failed",
       prompted: 0,
+      replaced: 1,
       polls: 48,
     });
     expect(h.lines.filter((l) => l.startsWith("watch prompt=refused"))).toHaveLength(1);
-    expect(d.calls.filter((c) => c.startsWith("create") || c.startsWith("delete")))
-      .toEqual([]);
+    expect(d.calls.filter((c) => c === "delete:day")).toEqual(["delete:day"]);
+    expect(d.calls.filter((c) => c.startsWith("create"))).toEqual([
+      `create:agency-steward-${DAY}`,
+    ]);
   });
 
   it("writes no watch output for a dispatch that produced no session", async () => {
     const pages = pageReader([200]);
     const d = dailyClient({
       statuses: [null],
-      createError: Object.assign(new Error("create failed: 401"), { status: 401 }),
+      createErrors: [Object.assign(new Error("create failed: 401"), { status: 401 })],
     });
     const h = harness();
     const error = await runStewardDaily({
@@ -790,6 +864,294 @@ describe("runStewardDaily", () => {
     expect(out.watch.polls).toBe(3);
     // The clock crossed midnight while the watch ran, and the watch kept its day.
     expect(clock).toBeGreaterThan(Date.parse("2026-12-01T00:00:00Z"));
+  });
+
+  it("deletes and replaces a failed session once without prompting", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: [null, "failed"] });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch).toEqual({
+      page: "missing",
+      session: "failed",
+      prompted: 0,
+      replaced: 1,
+      polls: 48,
+    });
+    expect(d.prompts).toEqual([]);
+    // The watch replaced the session the dispatch created; the later polls
+    // read the new one and start no third session.
+    expect(d.calls.filter((c) => c === "delete:new-1")).toEqual(["delete:new-1"]);
+    expect(d.calls.filter((c) => c.startsWith("delete"))).toHaveLength(1);
+    expect(d.calls.filter((c) => c.startsWith("create"))).toEqual([
+      `create:agency-steward-${DAY}`,
+      `create:agency-steward-${DAY}`,
+    ]);
+    expect(d.readIds.at(-1)).toBe("new-2");
+    expect(h.lines).toContain("watch replace=accepted id=new-2");
+    expect(h.lines.at(-1)).toBe(
+      "watch page=missing session=failed prompted=0 replaced=1",
+    );
+  });
+
+  it("replaces a working session that later fails once", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: [null, "running", "failed"] });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch).toMatchObject({
+      session: "failed",
+      prompted: 0,
+      replaced: 1,
+    });
+    expect(d.calls.filter((c) => c.startsWith("delete"))).toEqual(["delete:new-1"]);
+    expect(d.calls.filter((c) => c.startsWith("create"))).toHaveLength(2);
+    expect(d.prompts).toEqual([]);
+  });
+
+  it("replaces an absent session with create inputs once and deletes nothing", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: [null, null] });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch).toEqual({
+      page: "missing",
+      session: "absent",
+      prompted: 0,
+      replaced: 1,
+      polls: 48,
+    });
+    expect(d.calls.filter((c) => c.startsWith("delete"))).toEqual([]);
+    expect(d.calls.filter((c) => c.startsWith("create"))).toEqual([
+      `create:agency-steward-${DAY}`,
+      `create:agency-steward-${DAY}`,
+    ]);
+    expect(d.inputs[1]).toEqual(d.inputs[0]);
+    expect(h.lines).toContain("watch replace=accepted id=new-2");
+  });
+
+  it("starts no second replacement when the fresh session stays failed", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: [null, "failed"] });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch.replaced).toBe(1);
+    expect(d.calls.filter((c) => c.startsWith("delete"))).toHaveLength(1);
+    expect(d.calls.filter((c) => c.startsWith("create"))).toHaveLength(2);
+    expect(d.readIds.at(-1)).toBe("new-2");
+  });
+
+  it("names a refused replacement and starts no second one", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({
+      statuses: [null, "failed"],
+      createErrors: [undefined, Object.assign(new Error("create failed: 401"), { status: 401 })],
+    });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch).toEqual({
+      page: "missing",
+      session: "failed",
+      prompted: 0,
+      replaced: 0,
+      polls: 48,
+    });
+    expect(d.calls.filter((c) => c.startsWith("delete"))).toHaveLength(1);
+    expect(d.calls.filter((c) => c.startsWith("create"))).toHaveLength(2);
+    expect(h.lines.filter((l) => l === "watch replace=refused")).toHaveLength(1);
+    expect(h.lines.at(-1)).toBe(
+      "watch page=missing session=failed prompted=0 replaced=0",
+    );
+  });
+
+  it("names an unconfirmed replacement create", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({
+      statuses: [null, "failed", null],
+      createErrors: [undefined, new TypeError("fetch failed")],
+    });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch).toMatchObject({ replaced: 0, prompted: 0 });
+    expect(d.calls.filter((c) => c.startsWith("delete"))).toHaveLength(1);
+    expect(d.calls.filter((c) => c.startsWith("create"))).toHaveLength(2);
+    expect(h.lines.filter((l) => l === "watch replace=unconfirmed")).toHaveLength(1);
+  });
+
+  it("stops before create when the delete is refused", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({
+      statuses: [null, "failed"],
+      deleteErrors: [Object.assign(new Error("delete failed: 401"), { status: 401 })],
+    });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch).toMatchObject({ session: "failed", replaced: 0, prompted: 0 });
+    expect(d.calls.filter((c) => c.startsWith("delete"))).toEqual(["delete:new-1"]);
+    // Only the dispatch's create ran; the replacement stopped at the delete.
+    expect(d.calls.filter((c) => c.startsWith("create"))).toHaveLength(1);
+    expect(h.lines.filter((l) => l === "watch replace=refused")).toHaveLength(1);
+  });
+
+  it("stops before create when the delete is unconfirmed", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({
+      statuses: [null, "failed"],
+      deleteErrors: [new TypeError("fetch failed")],
+    });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch).toMatchObject({ session: "failed", replaced: 0, prompted: 0 });
+    expect(d.calls.filter((c) => c.startsWith("delete"))).toEqual(["delete:new-1"]);
+    expect(d.calls.filter((c) => c.startsWith("create"))).toHaveLength(1);
+    expect(h.lines.filter((l) => l === "watch replace=unconfirmed")).toHaveLength(1);
+  });
+
+  it("sends no prompt when the re-read after a failed session is live", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: [null, "failed", "running"] });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch).toMatchObject({
+      session: "running",
+      prompted: 0,
+      replaced: 1,
+    });
+    expect(d.prompts).toEqual([]);
+    expect(d.readIds.at(-1)).toBe("new-2");
+    expect(h.lines.some((l) => l.startsWith("watch prompt="))).toBe(false);
+  });
+
+  it("sends the replacement the first dispatch's inputs and logs no secret", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({ statuses: [null, "failed"] });
+    const h = harness();
+    const env = { GITLAB_TOKEN: "secret-pat", BRAVE_API_KEY: "brave-x" };
+    await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      env,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(d.inputs).toHaveLength(2);
+    expect(d.inputs[1]).toEqual(d.inputs[0]);
+    expect(d.inputs[0]).toMatchObject({
+      name: `agency-steward-${DAY}`,
+      agent: "repo.slopkit.dev/agency-steward:latest",
+      env,
+      work: {
+        prompt: buildDailyPrompt(DAY),
+        context: {
+          conversationId: stewardConversationId(DAY),
+          projectId: "42",
+          projectPath: "slopkit/agency",
+          role: "steward",
+          date: DAY,
+          mode: "daily",
+        },
+      },
+      workdir: {
+        kind: "clone",
+        url: runBase.agencyRepoUrl,
+        ref: "main",
+      },
+    });
+    expect(
+      h.lines.some((l) => l.includes("secret-pat") || l.includes("brave-x")),
+    ).toBe(false);
+    expect(h.lines).toContain("watch replace=accepted id=new-2");
+  });
+
+  it("retries the replacement with the caller's retry sleep", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({
+      statuses: [null, "failed"],
+      deleteErrors: [
+        Object.assign(new Error("DELETE session failed: 522"), { status: 522 }),
+      ],
+    });
+    const h = harness();
+    const retrySleeps: number[] = [];
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      retrySleep: async (ms) => {
+        retrySleeps.push(ms);
+      },
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch.replaced).toBe(1);
+    expect(d.calls.filter((c) => c === "delete:new-1")).toHaveLength(2);
+    expect(retrySleeps).toHaveLength(1);
   });
 });
 
