@@ -20,6 +20,8 @@ import { readFile } from "node:fs/promises";
 export interface SecretStore {
   /** The value a reference names, or null when it is unset or empty. */
   get(ref: string): Promise<string | null>;
+  /** Write a value; only stores that can write have it (OpenBao). */
+  put?(ref: string, value: string): Promise<void>;
 }
 
 export type SecretRef =
@@ -136,17 +138,32 @@ export function baoSecretStore(
     return token;
   }
 
-  async function read(path: string): Promise<Record<string, unknown> | null> {
-    const cached = values.get(path);
-    if (cached && now() - cached.at < cacheMs) return cached.data;
-    const url = `${address}/v1/${mount}/data/` +
-      path.split("/").map(encodeURIComponent).join("/");
-    let res = await doFetch(url, { headers: headers(await clientToken()) });
+  const dataUrl = (path: string) =>
+    `${address}/v1/${mount}/data/` +
+    path.split("/").map(encodeURIComponent).join("/");
+
+  async function send(url: string, init: RequestInit = {}): Promise<Response> {
+    const go = async () =>
+      doFetch(url, {
+        ...init,
+        headers: {
+          ...headers(await clientToken()),
+          ...(init.headers as Record<string, string> | undefined),
+        },
+      });
+    let res = await go();
     if (res.status === 403 && !config.token && login) {
       // A revoked or expired login: log in once more before giving up.
       login = null;
-      res = await doFetch(url, { headers: headers(await clientToken()) });
+      res = await go();
     }
+    return res;
+  }
+
+  async function read(path: string): Promise<Record<string, unknown> | null> {
+    const cached = values.get(path);
+    if (cached && now() - cached.at < cacheMs) return cached.data;
+    const res = await send(dataUrl(path));
     if (res.status === 404) {
       values.delete(path);
       return null;
@@ -167,6 +184,19 @@ export function baoSecretStore(
       const data = await read(parsed.path);
       const value = data?.[parsed.field];
       return typeof value === "string" && value.trim() ? value.trim() : null;
+    },
+    async put(ref, value) {
+      const parsed = parseSecretRef(ref);
+      if (parsed.scheme !== "bao") {
+        throw new Error(`OpenBao secret store cannot write ${parsed.scheme}://`);
+      }
+      const res = await send(dataUrl(parsed.path), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ data: { [parsed.field]: value } }),
+      });
+      if (!res.ok) throw new Error(`OpenBao write ${parsed.path}: HTTP ${res.status}`);
+      values.delete(parsed.path);
     },
   };
 }
@@ -214,6 +244,14 @@ export function secretStoreFromEnv(
         throw new Error(`${ref} needs OpenBao, but BAO_ADDR is not set`);
       }
       return bao.get(ref);
+    },
+    async put(ref, value) {
+      const parsed = parseSecretRef(ref);
+      if (parsed.scheme !== "bao") {
+        throw new Error(`${ref}: only bao:// references can be written`);
+      }
+      if (!bao?.put) throw new Error(`${ref} needs OpenBao, but BAO_ADDR is not set`);
+      await bao.put(ref, value);
     },
   };
 }

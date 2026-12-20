@@ -166,3 +166,30 @@ describe("resolveEnvRefs", () => {
       .rejects.toThrow(/KIT_CONSOLE_SECRET: cannot read bao:\/\/p#x: down/);
   });
 });
+
+describe("baoSecretStore.put", () => {
+  it("writes one field and drops the cached read", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    let stored = "old";
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      if (init?.method === "POST") {
+        stored = (JSON.parse(String(init.body)) as { data: { token: string } }).data.token;
+        return new Response("{}", { status: 200 });
+      }
+      return new Response(JSON.stringify({ data: { data: { token: stored } } }), { status: 200 });
+    }) as typeof fetch;
+    const store = baoSecretStore({ address: "http://bao:8200", token: "t" }, { fetch: fetchFn });
+    expect(await store.get("bao://tenant/gh-acme/runtime/own#token")).toBe("old");
+    await store.put!("bao://tenant/gh-acme/runtime/own#token", "new");
+    expect(await store.get("bao://tenant/gh-acme/runtime/own#token")).toBe("new");
+    const post = calls.find((c) => c.init?.method === "POST")!;
+    expect(post.url).toBe("http://bao:8200/v1/secret/data/tenant/gh-acme/runtime/own");
+    expect(JSON.parse(String(post.init?.body))).toEqual({ data: { token: "new" } });
+  });
+
+  it("refuses env:// through secretStoreFromEnv", async () => {
+    const store = secretStoreFromEnv({ BAO_ADDR: "http://bao:8200", BAO_TOKEN: "t" });
+    await expect(store.put!("env://X", "v")).rejects.toThrow(/only bao:\/\//);
+  });
+});
