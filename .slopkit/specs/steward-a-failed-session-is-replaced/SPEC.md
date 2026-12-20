@@ -1,6 +1,7 @@
 ---
 title: A failed daily session is replaced, not prompted
 kind: spec
+mr_iid: 357
 ---
 # A failed daily session is replaced, not prompted
 
