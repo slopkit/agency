@@ -6,6 +6,7 @@ import {
   agencyJanitorSessionPrefix,
 } from "../runtime/session.ts";
 import { janitorCreateEnv } from "../runtime/janitor-env.ts";
+import { assertRoleToken } from "../runtime/role-env.ts";
 import {
   ciRunFromEnv,
   dispatchDailySession,
@@ -50,11 +51,7 @@ export function buildSurveyPrompt(
 export function assertJanitorConfigured(
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  if (!(env.KIT_TOKEN_JANITOR || "").trim()) {
-    throw new Error(
-      "KIT_TOKEN_JANITOR is not set; run kit:ensure-identities on the default branch first",
-    );
-  }
+  assertRoleToken("janitor", env);
 }
 
 export async function dispatchJanitorSurvey(opts: {

@@ -14,6 +14,7 @@ import {
   agencyIndexerSessionPrefix,
 } from "../runtime/session.ts";
 import { indexerCreateEnv } from "../runtime/indexer-env.ts";
+import { assertRoleToken } from "../runtime/role-env.ts";
 import {
   ciRunFromEnv,
   dispatchDailySession,
@@ -50,11 +51,7 @@ export function buildIndexerPrompt(
 export function assertIndexerConfigured(
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  if (!(env.KIT_TOKEN_INDEXER || "").trim()) {
-    throw new Error(
-      "KIT_TOKEN_INDEXER is not set; run kit:ensure-identities on the default branch first",
-    );
-  }
+  assertRoleToken("indexer", env);
 }
 
 export async function dispatchIndexerDaily(opts: {

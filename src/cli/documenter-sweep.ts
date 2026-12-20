@@ -28,6 +28,7 @@ import {
   agencyDocumenterSweepSessionName,
   agencyDocumenterSweepSessionPrefix,
 } from "../runtime/session.ts";
+import { assertRoleToken } from "../runtime/role-env.ts";
 import {
   ciRunFromEnv,
   dispatchDailySession,
@@ -159,11 +160,7 @@ export function buildSweepPrompt(
 export function assertDocumenterConfigured(
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  if (!(env.KIT_TOKEN_DOCUMENTER || "").trim()) {
-    throw new Error(
-      "KIT_TOKEN_DOCUMENTER is not set; run kit:ensure-identities on the default branch first",
-    );
-  }
+  assertRoleToken("documenter", env);
 }
 
 export async function dispatchDocumenterSweep(opts: {
