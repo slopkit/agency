@@ -26,12 +26,15 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `pipeline-scope` | every non-schedule `main` push | `.gitlab-ci.yml`, `stage: maintenance` | which half of the pipeline its rules skipped, and why |
 | `default-branch` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the default branch's head, its newest pipeline, and the last red on it |
 | `webhook-deliveries` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | relay webhook deliveries GitLab recorded as failed in the last 24 h, per project |
+| `identity-roster` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | declared roles the forge does not have, or holds below their declared access level |
 
 ## The schedule gate
 
-All three scheduled jobs run only when `$CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"`.
-`stalled-merges` and `steward-review` carry `needs: []`, so a job that reads GitLab does not queue
-behind deploy or the live integration run; `cleanup-projects` still waits for the earlier stages.
+Every job on this project's maintenance schedule runs only when
+`$CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"`.
+`stalled-merges`, `steward-review`, `default-branch`, `webhook-deliveries` and `identity-roster`
+carry `needs: []`, so a job that reads GitLab does not queue behind deploy or the live integration
+run; `cleanup-projects` still waits for the earlier stages.
 
 The `KIT_RUN_MAINTENANCE` half is not bookkeeping. Every enrolled project has its own guardian,
 janitor, and indexer crons; without the gate, a project's scheduled pipeline would run this report
@@ -412,6 +415,26 @@ webhook-deliveries: projects=106 hooks=108 refused=138 in 9 project(s) since=202
 Like `default-branch`, the job is green whatever it finds and exits non-zero only when it cannot
 list the group. A hook whose history it could not read is named `unread`, never counted as clean.
 It reads six projects at a time; a hundred projects take a few minutes.
+
+## The identity roster
+
+`identity-roster` runs `scripts/report-identity-roster.ts` on the maintenance schedule, as the group
+token, and asserts every role the identity catalog declares against the forge. One trace line per
+declared role:
+
+```
+roster bot-steward: user=present group=20/20 projects=slopkit/agency:40/40 token=present
+roster bot-indexer: user=absent group=0/40 token=present findings=user=absent
+roster bot-operator: user=present group=50/50 token=missing notes=group:50>50
+```
+
+A declared role the forge does not hold, or holds below its declared group or direct project level,
+is a finding. A level above declared and the token variable's presence are notes on the line; the
+variable read reports presence only and no value reaches the trace. Findings go to one ledger issue
+labelled `kit::identity-roster`, opened on the first bad night, commented on and rewritten when the
+finding set changes, and closed by the first clean night; a clean night opens nothing. Like
+`default-branch`, the job is green whatever it finds and exits non-zero only when the roster cannot
+be read, and then it touches no issue.
 
 ## What a `scope:` line means
 
