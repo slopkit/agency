@@ -14,7 +14,7 @@ import { ensureMemoryRepo, type MemoryRepo } from "./repo.ts";
 import {
   memoryList,
   memoryRead,
-  memorySearch,
+  memoryGrep,
   memoryWrite,
 } from "./store.ts";
 
@@ -53,8 +53,12 @@ export type MemoryWriteOutput = {
   sha?: string;
   attempts: number;
   error: string;
+  /** The file at the commit that wrote it. */
+  fileUrl?: string;
+  /** The commit that wrote it. */
+  commitUrl?: string;
 };
-export type MemorySearchOutput = {
+export type MemoryGrepOutput = {
   hits: Array<{ path: string; line: number; text: string }>;
   error: string;
 };
@@ -103,12 +107,19 @@ export async function memoryWriteTool(
         content: data.content,
       }),
     );
+    const web = repo.project.webUrl?.replace(/\/+$/, "");
     return {
       path: out.path,
       committed: out.committed,
       ...(out.sha !== undefined ? { sha: out.sha } : {}),
       attempts: out.attempts,
       error: "",
+      ...(web && out.sha
+        ? {
+          fileUrl: `${web}/-/blob/${out.sha}/${out.path}`,
+          commitUrl: `${web}/-/commit/${out.sha}`,
+        }
+        : {}),
     };
   } catch (err) {
     return {
@@ -120,18 +131,18 @@ export async function memoryWriteTool(
   }
 }
 
-export async function memorySearchTool(
+export async function memoryGrepTool(
   ctx: ToolContext,
-  data: { scope: "shared" | "role" | "both"; query: string },
-): Promise<MemorySearchOutput> {
-  assertAllowed(ctx, "memory.search");
+  data: { scope: "shared" | "role" | "both"; pattern: string },
+): Promise<MemoryGrepOutput> {
+  assertAllowed(ctx, "memory.grep");
   const repo = await repoFor(ctx);
   if ("error" in repo) return { error: repo.error, hits: [] };
   try {
-    const hits = await memorySearch(repo, {
+    const hits = await memoryGrep(repo, {
       scope: data.scope,
       role: ctx.role,
-      query: data.query,
+      pattern: data.pattern,
     });
     return { hits, error: "" };
   } catch (err) {

@@ -14,6 +14,8 @@ export type MemoryProject = {
   pathWithNamespace: string;
   httpUrlToRepo: string;
   defaultBranch: string;
+  /** The project's page, for links to a written file or its commit. */
+  webUrl?: string;
 };
 
 type ProjectJson = {
@@ -21,6 +23,7 @@ type ProjectJson = {
   path_with_namespace: string;
   http_url_to_repo: string;
   default_branch?: string;
+  web_url?: string;
 };
 
 export function memoryProjectFullPath(
@@ -52,6 +55,7 @@ function mapProject(data: ProjectJson): MemoryProject {
     pathWithNamespace: data.path_with_namespace,
     httpUrlToRepo: data.http_url_to_repo,
     defaultBranch: data.default_branch || "main",
+    ...(data.web_url ? { webUrl: data.web_url } : {}),
   };
 }
 

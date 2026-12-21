@@ -8,7 +8,7 @@ import {
   memoryListTool,
   memoryProjectListTool,
   memoryReadTool,
-  memorySearchTool,
+  memoryGrepTool,
   memoryWriteTool,
 } from "./core.ts";
 import type { ToolContext } from "../tools/types.ts";
@@ -17,8 +17,8 @@ import {
   MEMORY_PROJECTS_DESCRIPTION,
   MEMORY_READ_DESCRIPTION,
   MEMORY_READ_SCOPES,
-  MEMORY_SEARCH_DESCRIPTION,
-  MEMORY_SEARCH_SCOPES,
+  MEMORY_GREP_DESCRIPTION,
+  MEMORY_GREP_SCOPES,
   MEMORY_WRITE_DESCRIPTION,
 } from "../tools/metadata.ts";
 
@@ -60,18 +60,18 @@ export function createMemoryTools(ctx: ToolContext) {
     },
   });
 
-  const search = defineTool({
-    name: "memory_search",
-    description: MEMORY_SEARCH_DESCRIPTION,
+  const grep = defineTool({
+    name: "memory_grep",
+    description: MEMORY_GREP_DESCRIPTION,
     input: v.object({
-      scope: v.picklist(MEMORY_SEARCH_SCOPES),
-      query: v.string(),
+      scope: v.picklist(MEMORY_GREP_SCOPES),
+      pattern: v.string(),
     }),
     async run({ data }) {
       return {
-        output: await memorySearchTool(ctx, {
+        output: await memoryGrepTool(ctx, {
           scope: data.scope,
-          query: data.query,
+          pattern: data.pattern,
         }),
       };
     },
@@ -110,5 +110,5 @@ export function createMemoryTools(ctx: ToolContext) {
     },
   });
 
-  return [read, write, search, list, projects];
+  return [read, write, grep, list, projects];
 }

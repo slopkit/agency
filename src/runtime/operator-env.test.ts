@@ -7,6 +7,19 @@ import {
 } from "./operator-env.ts";
 
 describe("operatorCreateEnv", () => {
+  it("forwards no PAT when RIG_TOKEN_OPERATOR's bag holds it", () => {
+    const out = operatorCreateEnv({
+      KIT_TOKEN_OPERATOR: "pat",
+      RIG_TOKEN_OPERATOR: "jwt",
+    } as NodeJS.ProcessEnv);
+    expect(out).toMatchObject({ GITLAB_HOST: "gitlab.techtailors.net" });
+    expect(out).not.toHaveProperty("GITLAB_TOKEN");
+    expect(
+      operatorEnvAudit({ RIG_TOKEN_OPERATOR: "jwt" } as NodeJS.ProcessEnv)
+        .find((row) => row.name === "GITLAB_TOKEN")?.present,
+    ).toBe(true);
+  });
+
   it("maps the operator PAT", () => {
     expect(
       operatorCreateEnv({ KIT_TOKEN_OPERATOR: "pat" } as NodeJS.ProcessEnv),
@@ -75,6 +88,15 @@ describe("operatorCreateEnv", () => {
       FLUE_DATABASE_URL: "postgres://kit@db/flue",
       GITLAB_HOST: "gitlab.techtailors.net",
     });
+  });
+
+  it("never forwards the relay's database on a hosted relay", () => {
+    expect(
+      operatorCreateEnv({
+        KIT_HOSTED: "1",
+        FLUE_DATABASE_URL: "postgres://kit@db/flue",
+      } as NodeJS.ProcessEnv),
+    ).toBeUndefined();
   });
   it("forwards the session name when the entry point supplies it", () => {
     expect(
@@ -253,7 +275,27 @@ describe("operatorCreateEnv", () => {
     ).toBeUndefined();
   });
 
-  it("never puts the operator on the tiered memory: it runs no mem service", () => {
+  it("forwards the ask token and runtime on the layer backend only", () => {
+    const layered = operatorCreateEnv({
+      KIT_TOKEN_OPERATOR: "pat",
+      KIT_MEMORY_LAYER_GROUPS: "slopkit",
+      MEM_ASK_TOKEN: "ask-jwt",
+      RIG_RUNTIME_URL: "https://rig.example",
+    } as NodeJS.ProcessEnv);
+    expect(layered).toMatchObject({
+      KIT_MEMORY_BACKEND: "layer",
+      MEM_ASK_TOKEN: "ask-jwt",
+      MEM_ASK_RUNTIME_URL: "https://rig.example",
+    });
+    const builtin = operatorCreateEnv({
+      KIT_TOKEN_OPERATOR: "pat",
+      MEM_ASK_TOKEN: "ask-jwt",
+      RIG_RUNTIME_URL: "https://rig.example",
+    } as NodeJS.ProcessEnv);
+    expect(builtin).not.toHaveProperty("MEM_ASK_TOKEN");
+  });
+
+  it("never puts the operator on the tiered memory: it serves the flat wiki", () => {
     expect(
       operatorCreateEnv({
         KIT_TOKEN_OPERATOR: "pat",

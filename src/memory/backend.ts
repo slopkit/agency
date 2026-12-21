@@ -3,8 +3,9 @@
  *
  * - `builtin`: agency's own `memory_*` tools and start-of-run digest, over the
  *   GitLab API, on `<group>/kit-memory`.
- * - `layer`: the `memory-flat-wiki` rig layer's `mem` service, mounted over MCP
- *   (`mcp__memory__*`), on `<group>/kit-memory-flat-wiki`.
+ * - `layer`: rig's `memory` layer's `mem` service, mounted over MCP
+ *   (`mcp__memory__*`), on `<group>/kit-memory-flat-wiki`, and its `mem-ask`
+ *   service (`mcp__memory-ask__ask`) when the session holds an ask token.
  *
  * Decided once, where a session is created, from `KIT_MEMORY_LAYER_GROUPS`
  * (a comma list of groups, `*` for every group; a group-level CI variable on
@@ -80,8 +81,9 @@ export type MemorySystem = "flat-wiki" | "tiered";
  *   row in `shared/projects/index.md`), next to the code map and `meta.md` the
  *   `kit:indexer-map` job writes there (`src/cli/indexer-map.ts`), and every
  *   role's brief points at that page (`src/indexer/prompt.ts`).
- * - `operator`: OpenCode, no mem service (`flake.nix` check
- *   `agency-memory-layer`); its `memory_*` adapters write the flat wiki.
+ * - `operator`: OpenCode; its `memory-*` adapters call its mem service (rig
+ *   `memory-services`, `flake.nix` check `agency-memory-layer`), which serves
+ *   the flat wiki.
  */
 export const FLAT_WIKI_ROLES: ReadonlySet<string> = new Set([
   "steward",
@@ -155,7 +157,7 @@ export function memoryProjectFromEnv(
 /** Flue's MCP server name for the mem service: its tools are `mcp__memory__*`. */
 export const MEMORY_SERVER = "memory";
 /** mem's flat-wiki tools. */
-export const DEFAULT_MEMORY_TOOLS = ["read", "write", "search", "list"];
+export const DEFAULT_MEMORY_TOOLS = ["read", "write", "grep", "list"];
 /** mem's tiered tools. */
 export const TIERED_MEMORY_TOOLS = [
   "write",
@@ -163,17 +165,34 @@ export const TIERED_MEMORY_TOOLS = [
   "forget",
   "recall",
   "grep",
+  "log",
+  "timeline",
   "history",
 ];
 
-export type MemoryLayer = { url: string; tools: string[]; system: MemorySystem };
+/**
+ * Flue's MCP server name for the memory layer's `ask` service (rig
+ * `layers/memory-services/ask.mjs`): its one tool is `mcp__memory-ask__ask`, answered
+ * by a shared memory-ask session that has read the whole shared memory.
+ */
+export const MEMORY_ASK_SERVER = "memory-ask";
+export const MEMORY_ASK_TOOLS = ["ask"];
+
+export type MemoryLayer = {
+  url: string;
+  tools: string[];
+  system: MemorySystem;
+  /** The `ask` service (`MEM_ASK_MCP_URL`), or null when the layer has none or the session no `MEM_ASK_TOKEN`. */
+  askUrl: string | null;
+};
 
 /**
- * The mem service to mount, from the `memory-flat-wiki` layer's Flue env
- * (`MEM_MCP_URL`), or null when the session is on the builtin backend or runs
- * without the layer (the operator). The tools are the system's: the service
- * serves `tiered` only when the session was created with
- * `KIT_MEMORY_SYSTEM=tiered` (`layers/memory-flat-wiki/service.sh`), so the
+ * The mem service to mount, from rig's `memory` layer's Flue env, or the
+ * operator's OpenCode env (`MEM_MCP_URL`, and `MEM_ASK_MCP_URL` for `ask`),
+ * or null when the session is on the builtin backend or runs without the
+ * services. The
+ * tools are the system's: the service serves `tiered` only when the session
+ * was created with `KIT_MEMORY_SYSTEM=tiered` (rig `layers/memory-services/mem-env.sh`), so the
  * session reads that value alone, never the project list, and the two cannot
  * disagree.
  */
@@ -186,7 +205,10 @@ export function memoryLayerFromEnv(
   const system: MemorySystem =
     env.KIT_MEMORY_SYSTEM?.trim() === "tiered" ? "tiered" : "flat-wiki";
   const tools = system === "tiered" ? TIERED_MEMORY_TOOLS : DEFAULT_MEMORY_TOOLS;
-  return { url, tools: [...tools], system };
+  // Without the token `ask` can only answer that it is not configured, so a
+  // session without one does not mount it.
+  const askUrl = (env.MEM_ASK_TOKEN?.trim() && env.MEM_ASK_MCP_URL?.trim()) || null;
+  return { url, tools: [...tools], system, askUrl };
 }
 
 /** The name Flue gives a mem tool (`mcp__<server>__<tool>`). */

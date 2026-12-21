@@ -72,7 +72,7 @@ describe("resolveMemoryPath", () => {
   });
 
   it("reads a shared path under either scope", () => {
-    // A `scope: "both"` memory_search returns shared/... and roles/<role>/...
+    // A `scope: "both"` memory_grep returns shared/... and roles/<role>/...
     // hits together, and memory_read takes one scope. Shared is readable from
     // both scopes, so a carried `shared/` root wins over the requested one.
     for (const scope of ["role", "shared"] as const) {
@@ -114,7 +114,7 @@ describe("resolveMemoryPath", () => {
       ).toThrow(/escape/i);
     }
     // Under `shared` even the caller's own role directory is unreachable:
-    // memory_list / memory_search never emit a roles/ path for that scope.
+    // memory_list / memory_grep never emit a roles/ path for that scope.
     expect(() =>
       resolveMemoryPath({
         scope: "shared",

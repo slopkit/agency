@@ -1,7 +1,7 @@
 import { ALL_KIT_ROLES, type KitRole } from "../roles.ts";
 
 export type MemoryScope = "shared" | "role";
-export type MemorySearchScope = MemoryScope | "both";
+export type MemoryGrepScope = MemoryScope | "both";
 
 export function scopeRoot(scope: MemoryScope, role: KitRole): string {
   return scope === "shared" ? "shared" : `roles/${role}`;
@@ -10,9 +10,9 @@ export function scopeRoot(scope: MemoryScope, role: KitRole): string {
 /**
  * Every repo-rooted prefix a memory path can legitimately carry.
  *
- * `memory_list` and `memory_search` both walk from the repo root and emit
+ * `memory_list` and `memory_grep` both walk from the repo root and emit
  * `relative(repo.dir, abs)`, so their paths always start with one of these.
- * `memory_search` with `scope: "both"` mixes `shared/...` and `roles/<role>/...`
+ * `memory_grep` with `scope: "both"` mixes `shared/...` and `roles/<role>/...`
  * hits in one result, and `memory_read` takes a single scope — so a carried
  * root has to be recognised rather than re-prefixed.
  */
@@ -44,7 +44,7 @@ export function resolveMemoryPath(opts: {
   let rel = raw.replace(/\\/g, "/").replace(/^\/+/, "");
   // A path that carries a root the caller may reach is already repo-rooted:
   // honor the root it names instead of re-prefixing the requested scope. This
-  // is what lets `memory_read` take every path `memory_list` / `memory_search`
+  // is what lets `memory_read` take every path `memory_list` / `memory_grep`
   // return — read-after-list no longer double-roots to
   // roles/<role>/roles/<role>/..., and a `scope: "both"` search's `shared/...`
   // hit still opens the shared file under `scope: "role"`.

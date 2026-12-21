@@ -1,13 +1,19 @@
 import { readFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import {
+  GitLabRequestError,
   gitlabFetch,
   gitlabPages,
   gitlabRequest,
   type GitLabCall,
 } from "./http.ts";
 import type { LabelEvent } from "./mr-history.ts";
-import { readMrLabelEvents } from "./mr-context.ts";
+import {
+  readMrContext,
+  readMrLabelEvents,
+  type MrContext,
+  type MrContextPatience,
+} from "./mr-context.ts";
 import { toLabelEvent } from "./mr-context-rows.ts";
 
 /**
@@ -16,6 +22,9 @@ import { toLabelEvent } from "./mr-context-rows.ts";
  * this is the fallback rather than a second copy to keep in step.
  */
 const DEFAULT_PAGE_SIZE = 100;
+
+/** The diff list length at which a compare response may have been capped. */
+const COMPARE_DIFF_CAP = 1000;
 
 export type GitLabClientConfig = {
   apiUrl: string;
@@ -279,6 +288,25 @@ export class GitLabClient {
     return rows.map(toLabelEvent);
   }
 
+  /**
+   * One merge request's wake context (label events, snapshot, notes,
+   * commits), read with `patience` when given, else once.
+   */
+  readMrContext(
+    mrIid: number,
+    patience?: MrContextPatience,
+  ): Promise<MrContext> {
+    return readMrContext({
+      apiUrl: this.config.apiUrl,
+      token: this.config.token,
+      ...(this.config.authScheme ? { authScheme: this.config.authScheme } : {}),
+      projectId: this.config.projectId,
+      mrIid,
+      fetchFn: this.fetchFn,
+      ...(patience ? { patience } : {}),
+    });
+  }
+
   async getMergeRequest(mrIid: number): Promise<GitLabMr> {
     const mr = await this.request<GitLabMr & { labels?: string[] }>(
       "GET",
@@ -286,6 +314,62 @@ export class GitLabClient {
       { error: `get MR !${mrIid}` },
     );
     return { ...mr!, labels: mr!.labels ?? [] };
+  }
+
+  /**
+   * Paths changed between two commits, from GitLab's compare read.
+   *
+   * Push sync cannot use the webhook's `commits` list: GitLab truncates it at
+   * 20 commits, and a mirror file changed earlier in a large push would look
+   * untouched. The compare read can itself hit a timeout or cap its diff list,
+   * so a result that reports either is marked truncated and the caller writes
+   * nothing rather than projecting from an incomplete path list.
+   */
+  async compareChanges(from: string, to: string): Promise<{
+    paths: string[];
+    truncated: boolean;
+    truncationReason?: string;
+  }> {
+    const label = `compare ${from.slice(0, 8)}..${to.slice(0, 8)}`;
+    const data = await this.request<{
+      diffs?: Array<{ old_path?: string; new_path?: string }>;
+      compare_timeout?: boolean;
+      overflow?: boolean;
+      truncated?: boolean;
+      has_more?: boolean;
+    }>(
+      "GET",
+      `/repository/compare?from=${encodeURIComponent(from)}&to=${
+        encodeURIComponent(to)
+      }`,
+      { error: label },
+    );
+    if (!data || !Array.isArray(data.diffs)) {
+      throw new GitLabRequestError(`${label}: response has no diffs`, 0);
+    }
+    const reasons: string[] = [];
+    if (data.compare_timeout === true) reasons.push("compare_timeout");
+    if (data.overflow === true) reasons.push("overflow");
+    if (data.truncated === true) reasons.push("truncated");
+    if (data.has_more === true) reasons.push("has_more");
+    // GitLab caps a compare diff list; a response that filled the cap may omit
+    // changed files, so treat it as truncated rather than complete.
+    if (data.diffs.length >= COMPARE_DIFF_CAP) reasons.push("file_limit");
+    const paths = new Set<string>();
+    for (const diff of data.diffs) {
+      if (typeof diff.old_path === "string" && diff.old_path) {
+        paths.add(diff.old_path);
+      }
+      if (typeof diff.new_path === "string" && diff.new_path) {
+        paths.add(diff.new_path);
+      }
+    }
+    const truncated = reasons.length > 0;
+    return {
+      paths: [...paths],
+      truncated,
+      ...(truncated ? { truncationReason: reasons.join(",") } : {}),
+    };
   }
 
   async updateMergeRequest(
@@ -307,6 +391,26 @@ export class GitLabClient {
       `/repository/commits/${encodeURIComponent(sha)}/comments`,
       { body: { note: body }, error: `create comment on ${sha.slice(0, 12)}` },
     ) as { id?: number; note?: string };
+  }
+
+  /** Set a commit status (`pending`, `running`, `success`, `failed`, `canceled`). */
+  async setCommitStatus(
+    sha: string,
+    status: { state: string; name: string; description?: string; targetUrl?: string },
+  ): Promise<void> {
+    await this.request(
+      "POST",
+      `/statuses/${encodeURIComponent(sha)}`,
+      {
+        body: {
+          state: status.state,
+          name: status.name,
+          ...(status.description ? { description: status.description.slice(0, 255) } : {}),
+          ...(status.targetUrl ? { target_url: status.targetUrl } : {}),
+        },
+        error: `set status ${status.name} on ${sha.slice(0, 12)}`,
+      },
+    );
   }
 
   /** Every note on an MR, oldest first, all pages. */
@@ -828,12 +932,57 @@ export class GitLabClient {
     id: number;
     path_with_namespace?: string;
     default_branch?: string;
+    web_url?: string;
   }> {
     return await this.request<{
       id: number;
       path_with_namespace?: string;
       default_branch?: string;
+      web_url?: string;
     }>("GET", "", { error: "get project" }) ?? { id: Number(this.config.projectId) };
+  }
+
+  /** An MR's file diffs, every page. */
+  async listMrDiffs(mrIid: number): Promise<Array<{
+    old_path: string;
+    new_path: string;
+    diff: string;
+    new_file?: boolean;
+    deleted_file?: boolean;
+    renamed_file?: boolean;
+  }>> {
+    const out: Array<{
+      old_path: string;
+      new_path: string;
+      diff: string;
+      new_file?: boolean;
+      deleted_file?: boolean;
+      renamed_file?: boolean;
+    }> = [];
+    for (let page = 1; page <= 30; page += 1) {
+      const rows = await this.request<typeof out>(
+        "GET",
+        `/merge_requests/${mrIid}/diffs?per_page=100&page=${page}`,
+        { error: `list diffs !${mrIid}` },
+      ) ?? [];
+      out.push(...rows);
+      if (rows.length < 100) break;
+    }
+    return out;
+  }
+
+  /** The token's access level on this project (0 when it has none). */
+  async accessLevel(): Promise<number> {
+    const project = await this.request<{
+      permissions?: {
+        project_access?: { access_level?: number } | null;
+        group_access?: { access_level?: number } | null;
+      };
+    }>("GET", "", { error: "get project permissions" });
+    return Math.max(
+      project?.permissions?.project_access?.access_level ?? 0,
+      project?.permissions?.group_access?.access_level ?? 0,
+    );
   }
 
   /** Find an MR whose merge commit (or squash) matches this SHA. */
@@ -921,7 +1070,7 @@ export class GitLabClient {
 
   async mergeMergeRequest(
     mrIid: number,
-    opts?: { sha?: string },
+    opts?: { sha?: string; whenPipelineSucceeds?: boolean },
   ): Promise<GitLabMr> {
     return await this.request<GitLabMr>(
       "PUT",
@@ -930,10 +1079,53 @@ export class GitLabClient {
         body: {
           should_remove_source_branch: false,
           ...(opts?.sha ? { sha: opts.sha } : {}),
+          // `auto_merge` is the GitLab 17 name; older instances read the
+          // first and ignore the second.
+          ...(opts?.whenPipelineSucceeds
+            ? { merge_when_pipeline_succeeds: true, auto_merge: true }
+            : {}),
         },
         error: `merge !${mrIid}`,
       },
     ) as GitLabMr;
+  }
+
+  /**
+   * Create a project label, or update it when the name is taken.
+   *
+   * GitLab answers a taken name with 409 or a 400 that says "already been
+   * taken"; that is the update path, every other failure throws.
+   */
+  async upsertLabel(label: {
+    name: string;
+    color: string;
+    description: string;
+  }): Promise<"created" | "updated"> {
+    const path = this.projectPath("/labels");
+    const body = {
+      name: label.name,
+      color: label.color,
+      description: label.description,
+    };
+    const res = await gitlabFetch({ ...this.call(), path, method: "POST", body });
+    if (res.status === 201) return "created";
+    const text = await res.text();
+    const exists = res.status === 409 || /already been taken/i.test(text);
+    if (!exists) {
+      throw new Error(`create label ${label.name}: ${res.status} ${text}`);
+    }
+    const put = await gitlabFetch({
+      ...this.call(),
+      path: `${path}/${encodeURIComponent(label.name)}`,
+      method: "PUT",
+      body,
+    });
+    if (!put.ok) {
+      throw new Error(
+        `update label ${label.name}: ${put.status} ${await put.text()}`,
+      );
+    }
+    return "updated";
   }
 
   async listProjectHooks(): Promise<Array<{ id: number; url: string }>> {
