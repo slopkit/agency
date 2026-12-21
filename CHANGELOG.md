@@ -229,6 +229,15 @@ All notable changes to this project are documented here. The format follows [Kee
   be read is counted `lane-unjudged` and keeps the tracker open instead of
   closing it on an answer nobody got.
 
+- Every publish proves the fleet after its loop. A role whose `latest` does not
+  resolve gets one bounded publish of its agent `latest` and one re-read; a role
+  the registry could not answer for gets no repair, and any role still missing
+  or unreadable ends the run red naming it. The publish summary carries
+  `fleet=11/11` or `fleet=MISSING:<roles>` / `fleet=UNREADABLE:<roles>`, and the
+  nightly `default-branch` line carries the same token and stays green whatever
+  it says. The read checks presence only, sends no credential, and never reports
+  a complete fleet it did not prove.
+
 ### Changed
 
 - A stored connection's issue events start no project pipeline (`RelayDeps.issuePipelines: false`): its projects do not include `agentic.yml`, so the `kit:sync-webhook` pipeline would run their own CI instead. Push sync already runs in the relay. The relay's own tenant keeps the pipeline.
@@ -366,6 +375,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - A lane started from a checkout path that holds a space, `#` or `%` runs now
   instead of exiting 0 having done nothing: its entrypoint test compared an
   encoded URL with the path as typed and read false there.
+- A red default branch whose trace holds only bare `ERROR:` lines reports their
+  count instead of `no count: no error summary in the trace`. The runner's
+  closing `ERROR: Job failed` stays excluded, and a non-zero oxlint summary is
+  still the count that wins.
 - A publish writes refs the CLI accepts, and a refusal ends the run in one
   line. `scripts/ci-publish-agents.sh` built
   `repo.slopkit.dev/agents/agency-<role>@latest` for both tags of every role,
