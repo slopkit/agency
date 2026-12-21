@@ -83,6 +83,8 @@ export type UpdateDescriptionOutput = {
   updated: boolean;
   section: DescriptionSection;
   characters: number;
+  /** The merge request's page. */
+  webUrl?: string;
 };
 
 function missingHeadings(
@@ -385,7 +387,7 @@ export async function updateDescription(
 
   // One read for both checks: the section rules above need the labels, and a
   // named MR needs its author.
-  const mr = await ctx.gitlab.getMergeRequest(mrIid);
+  const mr = await ctx.forge.getChange(mrIid);
   if (named !== undefined) {
     // An explicit iid must not be a way around the lane: a role writes the MRs
     // its own identity opened. The username comes from the identity table that
@@ -440,7 +442,7 @@ export async function updateDescription(
     : replaceBlock(mr.description ?? "", data.section, markdown);
 
   await step.do("update-description", async () => {
-    await ctx.gitlab.updateMergeRequest(mrIid, { description });
+    await ctx.forge.updateChange(mrIid, { description });
     return null;
   });
 
@@ -448,5 +450,6 @@ export async function updateDescription(
     updated: true,
     section: data.section,
     characters: description.length,
+    ...(mr.url ? { webUrl: mr.url } : {}),
   };
 }

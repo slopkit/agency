@@ -8,8 +8,9 @@
  * Durability is injected: `step` is Flue's replay runner in the Flue path and
  * `noStep` in the OpenCode path. Keep the `step` parameter last.
  */
+import { withRoleMarker } from "../../forge/note-role.ts";
 import { errorMessage } from "../../errors.ts";
-import { constants, existsSync, readdirSync } from "node:fs";
+import { constants } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { undraftTitle } from "../../gitlab/client.ts";
@@ -30,49 +31,10 @@ import {
   serializeFrontmatter,
 } from "../../sync/frontmatter.ts";
 import { assertAllowed } from "./acl.ts";
+import { projectRoot } from "./project-root.ts";
 import type { StepRunner } from "../step.ts";
+import { linksOf } from "./links.ts";
 import type { ToolContext } from "../types.ts";
-
-/** The repository root containing `dir`, or `null` when there is none. */
-function enclosingGitRoot(dir: string): string | null {
-  let current = dir;
-  for (;;) {
-    if (existsSync(join(current, ".git"))) return current;
-    const parent = dirname(current);
-    if (parent === current) return null;
-    current = parent;
-  }
-}
-
-/**
- * Where pushed paths are read from.
- *
- * `CI_PROJECT_DIR` is authoritative inside a pipeline. Otherwise resolve the
- * checkout instead of trusting the process cwd: a session that starts one
- * directory above the clone (or inside a subdirectory) still pushes paths
- * relative to the repository. Pushing from the bare workdir is how
- * `test-…/hello.txt` landed on a branch next to the real `hello.txt`.
- */
-function projectRoot(): string {
-  const ci = (process.env.CI_PROJECT_DIR || "").trim();
-  if (ci) return ci;
-  const cwd = process.cwd();
-  const enclosing = enclosingGitRoot(cwd);
-  if (enclosing) return enclosing;
-  // An empty workdir that holds exactly one fresh clone: take it. Several
-  // candidates are ambiguous, and a wrong choice commits under the wrong root.
-  try {
-    const clones = readdirSync(cwd, { withFileTypes: true })
-      .filter((entry) =>
-        entry.isDirectory() && existsSync(join(cwd, entry.name, ".git"))
-      )
-      .map((entry) => join(cwd, entry.name));
-    if (clones.length === 1) return clones[0]!;
-  } catch {
-    // Unreadable cwd: fall through to it and let the caller's `access` fail.
-  }
-  return cwd;
-}
 
 /** Reject a path the commits API would resolve outside the repository. */
 function repoPath(value: string): string {
@@ -88,19 +50,30 @@ function repoPath(value: string): string {
 }
 
 
+/**
+ * An agent note as posted: the session link, the hidden role marker that
+ * says which role wrote it, and, when every role posts as one account
+ * (`single` mode), the role named in a visible header. Idempotent.
+ */
 export function attachSessionFooter(
   body: string,
-  ctx: Pick<ToolContext, "role" | "projectId" | "mrIid">,
+  ctx: Pick<ToolContext, "role" | "projectId" | "mrIid" | "identityMode">,
 ): string {
-  if (!ctx.projectId) return body;
-  return withSessionFooter(
-    body,
-    agencySessionUrl({
-      projectId: ctx.projectId,
-      mrIid: ctx.mrIid,
-      role: ctx.role,
-    }),
-  );
+  const header = `**${ctx.role}** ·`;
+  const headed = ctx.identityMode === "single" && !body.startsWith(header)
+    ? `${header} ${body}`
+    : body;
+  const footed = ctx.projectId
+    ? withSessionFooter(
+      headed,
+      agencySessionUrl({
+        projectId: ctx.projectId,
+        mrIid: ctx.mrIid,
+        role: ctx.role,
+      }),
+    )
+    : headed;
+  return withRoleMarker(footed, ctx.role);
 }
 
 export type CommentOutput = {
@@ -108,6 +81,12 @@ export type CommentOutput = {
   noteId: number;
   mrIid: number;
   commitSha: string;
+  /** The merge request's page, when the comment went on one. */
+  webUrl?: string;
+  /** The note on the merge request. */
+  noteUrl?: string;
+  /** The commit a commit comment was left on. */
+  commitUrl?: string;
 };
 
 export type CommentImage = {
@@ -123,8 +102,12 @@ async function screenshotSection(
   images: readonly CommentImage[],
 ): Promise<string> {
   const rendered: string[] = [];
+  // A relative path is relative to the repository, as `git_push_branch` paths
+  // are: the session starts above the clone, so the process cwd is not it.
+  const root = projectRoot();
   for (const image of images) {
-    const uploaded = await ctx.gitlab.uploadFile(image.path);
+    const path = isAbsolute(image.path) ? image.path : join(root, image.path);
+    const uploaded = await ctx.forge.uploadFile(path);
     const caption = image.caption?.trim();
     rendered.push(
       caption ? `**${caption}**\n\n${uploaded.markdown}` : uploaded.markdown,
@@ -146,9 +129,18 @@ export async function comment(
       const body = images.length > 0
         ? `${args.body.trim()}\n\n${await screenshotSection(ctx, images)}`
         : args.body;
-      return ctx.gitlab.createMrNote(mrIid, attachSessionFooter(body, ctx));
+      return ctx.forge.addChangeNote(mrIid, attachSessionFooter(body, ctx));
     });
-    return { posted: true, noteId: note.id, mrIid, commitSha: "" };
+    const links = await linksOf(ctx);
+    return {
+      posted: true,
+      noteId: note.id,
+      mrIid,
+      commitSha: "",
+      ...(links
+        ? { webUrl: links.change(mrIid), noteUrl: links.changeNote(mrIid, note.id) }
+        : {}),
+    };
   }
   if (images.length > 0) {
     throw new Error("Images need a merge request; a commit comment has no MR");
@@ -156,12 +148,19 @@ export async function comment(
   const commitSha = ctx.commitSha;
   if (commitSha) {
     const note = await step.do("comment", () =>
-      ctx.gitlab.createCommitComment(
+      ctx.forge.addCommitComment(
         commitSha,
         attachSessionFooter(args.body, ctx),
       ),
     );
-    return { posted: true, noteId: note.id ?? 0, mrIid: 0, commitSha };
+    const links = await linksOf(ctx);
+    return {
+      posted: true,
+      noteId: note.id ?? 0,
+      mrIid: 0,
+      commitSha,
+      ...(links ? { commitUrl: links.commit(commitSha) } : {}),
+    };
   }
   throw new Error("No merge request iid or commit SHA in context");
 }
@@ -242,7 +241,7 @@ export async function splitToPlans(
     }> = [];
     for (const rel of written) {
       const content = await readFile(join(root, rel), "utf8");
-      const existing = await ctx.gitlab.getFile(rel, defaultBranch);
+      const existing = await ctx.forge.getFile(rel, defaultBranch);
       actions.push({
         action: (existing ? "update" : "create") as "create" | "update",
         filePath: rel,
@@ -251,7 +250,7 @@ export async function splitToPlans(
     }
     const mode = process.env.KIT_AGENT_MODE || "split";
     await step.do("commit", async () => {
-      await ctx.gitlab.commitFiles({
+      await ctx.forge.commitFiles({
         branch: defaultBranch,
         commitMessage: mode === "epic-split"
           ? `kit: split tasks from epic` +
@@ -395,7 +394,12 @@ async function assertJanitorLaneFree(
     : null;
   if (!lane) return;
   const label = lane === "refactor" ? KIT.refactor : KIT.spec;
-  const { mrs } = await ctx.gitlab.listMergeRequestsByLabels([label]);
+  const mrs = (await ctx.forge.listOpenChangesByLabels([label])).map((c) => ({
+    iid: c.number,
+    labels: c.labels,
+    ...(c.author ? { author: c.author } : {}),
+    source_branch: c.sourceBranch,
+  }));
   const holder = openJanitorLaneMr(lane, mrs);
   if (!holder) return;
   throw new Error(
@@ -420,7 +424,7 @@ export async function openDraft(
   await assertJanitorLaneFree(ctx, data.kind);
 
   await step.do("create-branch", async () => {
-    await ctx.gitlab.createBranch(branch, defaultBranch);
+    await ctx.forge.createBranch(branch, defaultBranch);
     // Flue durable steps reject undefined; return a recorded value.
     return null;
   });
@@ -436,7 +440,7 @@ export async function openDraft(
     } catch {
       throw new Error(`file not found: ${filePath}`);
     }
-    const existing = await ctx.gitlab.getFile(filePath, branch);
+    const existing = await ctx.forge.getFile(filePath, branch);
     actions.push({
       action: existing ? "update" : "create",
       filePath,
@@ -444,7 +448,7 @@ export async function openDraft(
     });
   }
   await step.do("commit", async () => {
-    await ctx.gitlab.commitFiles({
+    await ctx.forge.commitFiles({
       branch,
       commitMessage: rules.commitMessage(data.slug),
       actions,
@@ -455,7 +459,7 @@ export async function openDraft(
 
   const labels = rules.labels(data, ctx.role);
   const mr = await step.do("open-mr", async () => {
-    const created = await ctx.gitlab.createMergeRequest({
+    const created = await ctx.forge.createChange({
       sourceBranch: branch,
       targetBranch: defaultBranch,
       title: data.title,
@@ -467,7 +471,7 @@ export async function openDraft(
       draft: rules.draft,
     });
     // Record only the small identity, not the whole MR payload.
-    return { iid: created.iid, web_url: created.web_url };
+    return { iid: created.number, web_url: created.url };
   });
 
   // Record the MR on the plan file itself.
@@ -490,7 +494,7 @@ export async function openDraft(
         { ...existing.frontmatter, mr_iid: mr.iid },
         existing.body,
       );
-      await ctx.gitlab.commitFiles({
+      await ctx.forge.commitFiles({
         branch,
         commitMessage: `plan: link ${data.slug} to !${mr.iid}`,
         actions: [{ action: "update", filePath: planPath, content: next }],
@@ -522,6 +526,10 @@ export type PushBranchOutput = {
   branch: string;
   files: string[];
   removed: string[];
+  /** The branch's page on the host. */
+  branchUrl?: string;
+  /** The merge request the branch belongs to, when the session has one. */
+  webUrl?: string;
 };
 
 export async function pushBranch(
@@ -539,7 +547,7 @@ export async function pushBranch(
   // The whole push is one durable step: recovery replays the recorded
   // outcome instead of re-reading files (which would report "unchanged"
   // and hide that the push already happened).
-  return await step.do("push", async () => {
+  const out: PushBranchOutput = await step.do("push", async () => {
     const root = projectRoot();
     const branch = await resolvePushBranch(ctx, data.branch);
     if (!branch) throw new Error("No branch to push to");
@@ -553,7 +561,7 @@ export async function pushBranch(
       const abs = join(root, rel);
       await access(abs, constants.R_OK);
       const content = await readFile(abs, "utf8");
-      const existing = await ctx.gitlab.getFile(rel, branch);
+      const existing = await ctx.forge.getFile(rel, branch);
       // Skip unchanged files — GitLab will happily create an empty commit
       // for an update with identical content.
       if (existing === content) continue;
@@ -566,7 +574,7 @@ export async function pushBranch(
     // A removal needs no local file: it names what must be gone from the
     // branch. Skipping an absent path keeps a retried push idempotent.
     for (const rel of removals) {
-      const existing = await ctx.gitlab.getFile(rel, branch);
+      const existing = await ctx.forge.getFile(rel, branch);
       if (existing === null) continue;
       actions.push({ action: "delete", filePath: rel });
     }
@@ -581,7 +589,7 @@ export async function pushBranch(
         removed: [],
       };
     }
-    await ctx.gitlab.commitFiles({
+    await ctx.forge.commitFiles({
       branch,
       commitMessage: data.commitMessage,
       actions,
@@ -596,6 +604,13 @@ export async function pushBranch(
       ),
     };
   });
+  const links = await linksOf(ctx);
+  if (!links) return out;
+  return {
+    ...out,
+    branchUrl: links.branch(out.branch),
+    ...(ctx.mrIid > 0 ? { webUrl: links.change(ctx.mrIid) } : {}),
+  };
 }
 
 export type AskHumanInput = {
@@ -608,6 +623,10 @@ export type AskHumanOutput = {
   mrIid: number;
   label: string;
   noteId: number;
+  /** The merge request's page. */
+  webUrl?: string;
+  /** The question's note. */
+  noteUrl?: string;
   /** False when the MR already carried `human::question`. */
   labelAdded: boolean;
 };
@@ -635,8 +654,8 @@ export async function askHuman(
   }
   const mrIid = data.mrIid ?? ctx.mrIid;
   if (!mrIid) throw new Error("No merge request iid in context");
-  const mr = await ctx.gitlab.getMergeRequest(mrIid);
-  if (mr.state !== "opened") {
+  const mr = await ctx.forge.getChange(mrIid);
+  if (mr.state !== "open") {
     throw new Error(
       `cannot ask a human on a ${mr.state} merge request (question is live-work)`,
     );
@@ -644,11 +663,11 @@ export async function askHuman(
   const labelAdded = !mr.labels.includes(HUMAN.question);
   const note = await step.do("ask", async () => {
     if (labelAdded) {
-      await ctx.gitlab.updateMergeRequest(mrIid, {
-        labels: [...mr.labels, HUMAN.question].join(","),
+      await ctx.forge.updateChange(mrIid, {
+        labels: [...mr.labels, HUMAN.question],
       });
     }
-    const created = await ctx.gitlab.createMrNote(
+    const created = await ctx.forge.addChangeNote(
       mrIid,
       attachSessionFooter(
         `**SlopKit ${ctx.role} asks a human:**\n\n${question}`,
@@ -657,12 +676,16 @@ export async function askHuman(
     );
     return { id: created.id };
   });
+  const links = await linksOf(ctx);
   return {
     asked: true,
     mrIid,
     label: HUMAN.question,
     noteId: note.id,
     labelAdded,
+    ...(links
+      ? { webUrl: links.change(mrIid), noteUrl: links.changeNote(mrIid, note.id) }
+      : {}),
   };
 }
 
@@ -695,10 +718,10 @@ async function clearMergedMrLabels(
 ): Promise<void> {
   const clear = await clearLiveWorkLabelsAfterMerge(
     {
-      read: async () => (await ctx.gitlab.getMergeRequest(mrIid)).labels,
+      read: async () => (await ctx.forge.getChange(mrIid)).labels,
       write: async (labels) => {
-        await ctx.gitlab.updateMergeRequest(mrIid, {
-          labels: labels.join(","),
+        await ctx.forge.updateChange(mrIid, {
+          labels,
         });
       },
     },
@@ -729,7 +752,7 @@ export async function merge(
   assertAllowed(ctx, "mr.merge");
   const mrIid = data.mrIid ?? ctx.mrIid;
   if (!mrIid) throw new Error("No merge request iid in context");
-  const mr = await ctx.gitlab.getMergeRequest(mrIid);
+  const mr = await ctx.forge.getChange(mrIid);
   if (mr.state === "merged") {
     return { merged: true, reason: "already_merged" };
   }
@@ -808,7 +831,7 @@ export async function merge(
   // means the tree that was built is the tree that lands, and "nothing ran" is
   // not a failure.
   if (!specMerge) {
-    const pipelines = await ctx.gitlab.listMergeRequestPipelines(mrIid);
+    const pipelines = await ctx.forge.listCiRuns(mrIid);
     const latest = pipelines.find((pipeline) =>
       pipeline.status !== "skipped" && pipeline.status !== "manual"
     );
@@ -817,20 +840,20 @@ export async function merge(
         merged: false,
         reason: "pipeline_not_green",
         pipelineStatus: latest.status,
-        webUrl: latest.web_url ?? "",
+        webUrl: latest.url ?? "",
       };
     }
   }
-  if (mr.has_conflicts) {
+  if (mr.hasConflicts) {
     return {
       merged: false,
       reason: "conflicts",
-      targetBranch: mr.target_branch,
+      targetBranch: mr.targetBranch,
     };
   }
   if (mr.draft) {
     await step.do("undraft", () =>
-      ctx.gitlab.updateMergeRequest(mrIid, {
+      ctx.forge.updateChange(mrIid, {
         draft: false,
         title: undraftTitle(mr.title),
       }),
@@ -838,13 +861,22 @@ export async function merge(
   }
   try {
     const merged = await step.do("merge", async () => {
-      const result = await ctx.gitlab.mergeMergeRequest(mrIid, {
-        sha: mr.sha,
+      // On GitHub the repository's rules decide: the merge happens now or
+      // auto-merge waits for its required checks and reviews.
+      const result = await ctx.forge.mergeChange(mrIid, {
+        ...(mr.headSha ? { sha: mr.headSha } : {}),
+        ...(ctx.forge.kind === "github" ? { whenChecksPass: true } : {}),
       });
-      return { state: result.state, web_url: result.web_url };
+      return { state: result.state, web_url: result.url };
     });
     if (merged.state === "merged") {
       await clearMergedMrLabels(ctx, mrIid, labels);
+    } else if (ctx.forge.kind === "github" && merged.state === "open") {
+      return {
+        merged: false,
+        reason: "auto_merge_enabled",
+        webUrl: merged.web_url,
+      };
     }
     return { merged: merged.state === "merged", webUrl: merged.web_url };
   } catch (error) {
@@ -853,7 +885,7 @@ export async function merge(
       return {
         merged: false,
         reason: "conflicts",
-        targetBranch: mr.target_branch,
+        targetBranch: mr.targetBranch,
       };
     }
     throw error;
@@ -862,15 +894,15 @@ export async function merge(
 
 /** Prefer explicit arg → CI MR source branch env → MR API → commit ref. */
 export async function resolvePushBranch(
-  ctx: Pick<ToolContext, "mrIid" | "gitlab">,
+  ctx: Pick<ToolContext, "mrIid" | "forge">,
   explicit?: string,
 ): Promise<string> {
   if (explicit?.trim()) return explicit.trim();
   const fromCi = (process.env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME || "").trim();
   if (fromCi && fromCi !== "HEAD") return fromCi;
   if (ctx.mrIid) {
-    const mr = await ctx.gitlab.getMergeRequest(ctx.mrIid);
-    if (mr.source_branch) return mr.source_branch;
+    const mr = await ctx.forge.getChange(ctx.mrIid);
+    if (mr.sourceBranch) return mr.sourceBranch;
   }
   const ref = (process.env.CI_COMMIT_REF_NAME || "").trim();
   if (ref && ref !== "HEAD") return ref;

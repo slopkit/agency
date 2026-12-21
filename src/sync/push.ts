@@ -7,6 +7,12 @@ export type SyncPushItem = {
   path: string;
   frontmatter: KitFrontmatter;
   body: string;
+  /**
+   * Whether this push changed the file. Absent means the caller has no range
+   * information and every item is eligible; false keeps the item in ownership
+   * grouping without considering it for a write.
+   */
+  changed?: boolean;
 };
 
 export type SyncPushResult = {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addFrontmatterKey,
   parseFrontmatter,
+  removeFrontmatterKey,
   serializeFrontmatter,
 } from "./frontmatter.ts";
 import { plansRoot, slopkitRoot, specsRoot } from "./paths.ts";
@@ -61,5 +62,24 @@ describe("addFrontmatterKey", () => {
     expect(addFrontmatterKey(md, "mr_iid", 3)).toBe(
       "---\r\ntitle: Hello\r\nmr_iid: 3\r\n---\r\nBody\r\n",
     );
+  });
+});
+
+describe("removeFrontmatterKey", () => {
+  it("removes one key and leaves the rest of the block byte for byte", () => {
+    const md = "---\ntitle: Demo\nkind: spec\nmr_iid: 3\n---\n# Demo\n";
+    expect(removeFrontmatterKey(md, "mr_iid")).toBe(
+      "---\ntitle: Demo\nkind: spec\n---\n# Demo\n",
+    );
+  });
+
+  it("drops a block left with no keys", () => {
+    expect(removeFrontmatterKey("---\nmr_iid: 3\n---\n# Demo\n", "mr_iid"))
+      .toBe("# Demo\n");
+  });
+
+  it("does nothing when the key is absent", () => {
+    const md = "---\ntitle: Demo\n---\nBody\n";
+    expect(removeFrontmatterKey(md, "mr_iid")).toBe(md);
   });
 });

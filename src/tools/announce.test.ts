@@ -4,11 +4,13 @@ import { START_NOTE_MARKER, isStartNote } from "../gitlab/start-note.ts";
 import { createAnnounceTool } from "./announce.ts";
 import { createStartNoteLatch } from "./core/announce.ts";
 import { ToolNotAllowedError, type ToolContext } from "./types.ts";
+import type { GitLabClient } from "../gitlab/client.ts";
+import { gitLabForge } from "../forge/gitlab.ts";
 
 function mockGitlab() {
   return {
     createMrNote: vi.fn(async () => ({ id: 99 })),
-  } as unknown as ToolContext["gitlab"];
+  } as unknown as GitLabClient;
 }
 
 function makeCtx(overrides: Partial<ToolContext> = {}): ToolContext {
@@ -16,7 +18,7 @@ function makeCtx(overrides: Partial<ToolContext> = {}): ToolContext {
     role: "developer",
     projectId: "1",
     mrIid: 3,
-    gitlab: mockGitlab(),
+    forge: gitLabForge(mockGitlab()),
     getCurrentLabels: async () => [],
     getLabelEvents: async () => [],
     applyStatusChange: async () => undefined,
@@ -59,7 +61,7 @@ async function post(
 describe("mr_announce", () => {
   it("posts one sentence with the invisible mark and the session footer", async () => {
     const gitlab = mockGitlab();
-    const out = await post(makeCtx({ gitlab }), createStartNoteLatch(false, () => {}));
+    const out = await post(makeCtx({ forge: gitLabForge(gitlab) }), createStartNoteLatch(false, () => {}));
     expect(out).toEqual({ posted: true, reason: "", noteId: 99, mrIid: 3 });
     const body = vi.mocked(gitlab.createMrNote).mock.calls[0]?.[1] ?? "";
     expect(body.startsWith(
@@ -73,7 +75,7 @@ describe("mr_announce", () => {
   it("answers a second call in the same turn and posts nothing", async () => {
     const gitlab = mockGitlab();
     const latch = createStartNoteLatch(false, () => {});
-    const ctx = makeCtx({ gitlab });
+    const ctx = makeCtx({ forge: gitLabForge(gitlab) });
     expect((await post(ctx, latch)).posted).toBe(true);
     const second = await post(ctx, latch, "A second sentence that must not post.");
     expect(second).toEqual({
@@ -87,7 +89,7 @@ describe("mr_announce", () => {
 
   it("announces again on the next wake of the same session", async () => {
     const gitlab = mockGitlab();
-    const ctx = makeCtx({ gitlab });
+    const ctx = makeCtx({ forge: gitLabForge(gitlab) });
     // One persisted flag, as `usePersistentState` keeps it across turns.
     let posted = false;
     const markPosted = () => {
@@ -115,7 +117,7 @@ describe("mr_announce", () => {
   it("posts nothing and does not fail without a merge request", async () => {
     const gitlab = mockGitlab();
     const out = await post(
-      makeCtx({ gitlab, mrIid: 0 }),
+      makeCtx({ forge: gitLabForge(gitlab), mrIid: 0 }),
       createStartNoteLatch(false, () => {}),
     );
     expect(out).toEqual({
@@ -136,7 +138,7 @@ describe("mr_announce", () => {
   it("refuses an empty sentence", async () => {
     const gitlab = mockGitlab();
     await expect(
-      post(makeCtx({ gitlab }), createStartNoteLatch(false, () => {}), "   "),
+      post(makeCtx({ forge: gitLabForge(gitlab) }), createStartNoteLatch(false, () => {}), "   "),
     ).rejects.toThrow(/one sentence/);
     expect(vi.mocked(gitlab.createMrNote)).not.toHaveBeenCalled();
   });

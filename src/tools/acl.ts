@@ -4,7 +4,7 @@ import type { ToolName } from "./types.ts";
 const MEMORY_TOOLS = [
   "memory.read",
   "memory.write",
-  "memory.search",
+  "memory.grep",
   "memory.list",
   "memory.projects",
 ] as const satisfies readonly ToolName[];
@@ -131,6 +131,8 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
     "session.stop",
     "web.search",
     ...MEMORY_TOOLS,
+    // The Flue roles mount `ask` over MCP; the operator calls it from a tool.
+    "memory.ask",
   ],
 };
 

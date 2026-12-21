@@ -59,7 +59,7 @@ describe("opencode adapters", () => {
  */
 function mirroredPaths(layer: string): Set<string> {
   const out = new Set<string>();
-  const re = /files\."\.opencode\/kit\/([^"]+)"\.source = /g;
+  const re = /files\."\.opencode\/kit\/([^"]+)"\.source\s*=\s*/g;
   for (const m of layer.matchAll(re)) out.add(m[1]);
   return out;
 }

@@ -35,7 +35,8 @@ export const PUSH_BRANCH_DESCRIPTION =
 export const RETYPE_DESCRIPTION =
   "Change this MR between `kit::spec` and `kit::task` in place, keeping its branch and history. " +
   "Downgrade (scaffolder): a spec that turned out trivial becomes the task that implements it — no " +
-  "spec merge, no split, no second MR; status stays draft so the planner plans. " +
+  "spec merge, no split, no second MR; status stays draft so the planner plans. Moving the link removes " +
+  "`mr_iid` from the spec brief and keeps it on the task plan, which owns it from then on. " +
   "Escalate (planner/developer): a task that turned out bigger than its description goes back to the " +
   "scaffolder to size and split. Retyping always puts the MR back in draft.";
 
@@ -54,6 +55,7 @@ export const MERGE_DESCRIPTION =
   "If the pipeline failed, fix CI, push, and call again. " +
   "If GitLab reports conflicts, merge the target branch into this MR branch, resolve, push, wait for green, then call again. " +
   "A successful merge clears every `status::*` label and an open `human::question`, and keeps the rest; do not set a status afterwards. " +
+  "On GitHub, `reason: auto_merge_enabled` means the repository's rules (required checks or reviews) hold the merge and GitHub merges it once they pass; your part is done. " +
   "Do not use raw glab.";
 
 export const WEB_SEARCH_DESCRIPTION =
@@ -66,10 +68,12 @@ export const MEMORY_READ_DESCRIPTION =
   "Read one markdown page from the group memory wiki (shared/ or this role's notes).";
 export const MEMORY_WRITE_DESCRIPTION =
   "Create or update a markdown page in the group memory wiki and push it.";
-export const MEMORY_SEARCH_DESCRIPTION =
-  "Search markdown pages in the group memory wiki (shared, role, or both). Uses ripgrep when available.";
+export const MEMORY_GREP_DESCRIPTION =
+  "Grep markdown pages in the group memory wiki (shared, role, or both) for a regular expression. Prints each matching line with its path and line number. Uses ripgrep when available.";
 export const MEMORY_LIST_DESCRIPTION =
   "List markdown pages under a memory wiki scope.";
+export const MEMORY_ASK_DESCRIPTION =
+  "Ask the shared memory one self-contained question. A separate agent that has read every shared page answers with the pages it used, or says the memory does not say. It does not see your role's own pages and takes longer than a grep: use it when you do not know what to grep for, or when the answer spans several pages.";
 
 export const TRANSCRIPT_WINDOW_DESCRIPTION =
   "Read one session stream as a line-addressed window. Starts at a human turn, keeps the log that follows, compresses a tool call to its name and a short input with a reference to its output, and ends at the next human turn or after `maxLines` lines. The last field is the cursor for the next window. Use `session_transcripts` to find a stream path.";
@@ -89,7 +93,7 @@ export const OPEN_DRAFT_KINDS = [
   "refactor",
 ] as const;
 export const MEMORY_READ_SCOPES = ["shared", "role"] as const;
-export const MEMORY_SEARCH_SCOPES = ["shared", "role", "both"] as const;
+export const MEMORY_GREP_SCOPES = ["shared", "role", "both"] as const;
 
 export const PLAN_PATH_ARG_DESCRIPTION = "Repo-relative plan file to commit.";
 export const PATHS_ARG_DESCRIPTION =
