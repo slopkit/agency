@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { RuntimeClient } from "@slopkit/runtime-client";
+import { roleRuntimeClient } from "../runtime/role-runtime.ts";
 import {
   assertConversationId,
   operatorConversationId,
@@ -140,7 +140,7 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   assertConversationId(conversationId);
-  const client = RuntimeClient.fromEnv(process.env);
+  const client = roleRuntimeClient("operator", process.env);
   const result = await dispatchOperatorStart({
     client: client as unknown as OperatorRuntimeClient,
     conversationId,

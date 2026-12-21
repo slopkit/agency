@@ -7,7 +7,7 @@
  * — is read here, never through `relay/server.ts`. Not every export is a
  * `RelayDeps` field: `MISSING_RUNTIME` is the error for a runtime the
  * environment cannot address, `ciCapNotified` is process-lifetime state, and
- * `ciCapKey`, `gitlabForProject`, `resolveClient` and `makeTrigger` are helpers
+ * `ciCapKey`, `forgeForProject`, `resolveClient` and `makeTrigger` are helpers
  * (the last two also serve the handler, which is why they live beside the
  * defaults that call them). They live in this module rather than in
  * `relay/server.ts` so that the HTTP boundary answers routing questions and
@@ -20,12 +20,38 @@
  * stay in `relay/server.ts`, as does the webhook-check TTL that wiring owns.
  * Nothing here may import that module.
  */
-import { RuntimeClient, type CreateSessionInput } from "@slopkit/runtime-client";
+import type {
+  CreateSessionInput,
+  RuntimeClient,
+  RuntimeSession,
+} from "@slopkit/runtime-client";
+import { ALL_KIT_ROLES } from "../src/roles.ts";
+import {
+  roleOfAgent,
+  roleOfSessionName,
+  roleRigToken,
+  triggerAuthHeaders,
+} from "../src/runtime/rig-tokens.ts";
+import {
+  adminRuntimeClient,
+  roleRuntimeClient,
+  type RoleRuntimeClient,
+} from "../src/runtime/role-runtime.ts";
 import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
-import { gatherPreflightFromGitLab } from "../src/agent-ci/wake-context.ts";
+import { gatherPreflight } from "../src/agent-ci/wake-context.ts";
 import { errorMessage } from "../src/errors.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
+import { forgeKindFromEnv, gitHubRepoOf } from "../src/forge/from-env.ts";
+import { gitHubForge } from "../src/forge/github.ts";
+import { gitLabForge } from "../src/forge/gitlab.ts";
+import { GITHUB_API_URL } from "../src/github/http.ts";
+import type { Forge } from "../src/forge/types.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import type { IdentityRole } from "../src/agents/identities.ts";
+import { envTokenProvider } from "../src/tenants/env-tenant.ts";
+import { preflightIdentities } from "../src/tenants/identities.ts";
+import { withRoleMarker } from "../src/forge/note-role.ts";
+import type { ForgeConnection } from "../src/tenants/types.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
 import { KIT } from "../src/gitlab/labels.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
@@ -54,24 +80,88 @@ export function resolveClient(
   deps: { client?: RuntimeApi },
 ): RuntimeApi | null {
   if (deps.client) return deps.client;
-  let client: RuntimeClient;
-  try {
-    client = RuntimeClient.fromEnv(env);
-  } catch {
-    return null;
-  }
+  const admin = adminRuntimeClient(env);
+  const childRoles = ALL_KIT_ROLES.filter((role) => roleRigToken(role, env));
   const trigger = makeTrigger(env);
+  if (childRoles.length === 0) {
+    if (!admin) return null;
+    return {
+      getByName: (name) => admin.getByName(name),
+      list: () => admin.list(),
+      create: (input) => admin.create(input as unknown as CreateSessionInput),
+      prompt: (session, prompt) => admin.prompt(session, prompt),
+      resume: (id) => admin.resume(id),
+      delete: (id) => admin.delete(id),
+      trigger,
+    };
+  }
+  if (!(env.RIG_RUNTIME_URL || "").trim()) return null;
+  return routedRuntime(env, admin, trigger);
+}
+
+/**
+ * One relay client over every role's: each call goes to the client of the role
+ * its session belongs to (`roleRuntimeClient`: the role's child token when it
+ * has one, else the administrative token). The role comes off the session name,
+ * the agent, or — for a bare id — the record this client last returned for it.
+ * Listing and deleting are administrative whatever the role (see
+ * `src/runtime/role-runtime.ts`).
+ */
+function routedRuntime(
+  env: NodeJS.ProcessEnv,
+  admin: RuntimeClient | null,
+  trigger: RuntimeApi["trigger"],
+): RuntimeApi {
+  const clients = new Map<string, RoleRuntimeClient>();
+  const roleOfId = new Map<string, string>();
+  const forRole = (role: string | null): RoleRuntimeClient => {
+    if (role && roleRigToken(role, env)) {
+      let client = clients.get(role);
+      if (!client) {
+        client = roleRuntimeClient(role, env);
+        clients.set(role, client);
+      }
+      return client;
+    }
+    if (!admin) throw new Error(MISSING_RUNTIME);
+    return admin;
+  };
+  const remember = <T extends RuntimeSession | null>(session: T): T => {
+    if (session) {
+      const role = (session.name && roleOfSessionName(session.name)) ??
+        roleOfAgent(session.agent);
+      if (role) roleOfId.set(session.id, role);
+    }
+    return session;
+  };
+  const roleOf = (session: { id: string; name?: string; agent?: string }) =>
+    (session.name && roleOfSessionName(session.name)) ||
+    (session.agent && roleOfAgent(session.agent)) ||
+    roleOfId.get(session.id) || null;
   return {
-    getByName: (name) => client.getByName(name),
-    list: () => client.list(),
-    create: (input) => client.create(input as unknown as CreateSessionInput),
-    prompt: (session, prompt) => client.prompt(session, prompt),
-    resume: (id) => client.resume(id),
-    delete: (id) => client.delete(id),
+    getByName: async (name) =>
+      remember(await forRole(roleOfSessionName(name)).getByName(name)),
+    list: async () => (await forRole(null).list()).map(remember),
+    create: async (input) =>
+      remember(
+        await forRole(roleOfAgent(input.agent)).create(
+          input as unknown as CreateSessionInput,
+        ),
+      ),
+    prompt: (session, prompt) => forRole(roleOf(session)).prompt(session, prompt),
+    resume: async (id) =>
+      remember(await forRole(roleOfId.get(id) ?? roleOfSessionName(id)).resume(id)),
+    delete: (id) => forRole(roleOfId.get(id) ?? null).delete(id),
     trigger,
   };
 }
 
+/**
+ * The trigger POST. The webhook secret is its credential; a role with a child
+ * token also sends that token as `Authorization: Bearer`, so a session the
+ * trigger creates belongs to it and gets its secret bag (the role's PAT), and
+ * `input.env` carries no PAT (`roleCreateEnv`).
+ */
 export function makeTrigger(
   env: NodeJS.ProcessEnv,
 ): (input: TriggerInput) => Promise<TriggerResult> {
@@ -97,6 +187,7 @@ export function makeTrigger(
         "x-gitlab-token": token,
         "x-gitlab-event": "work",
         "x-gitlab-event-uuid": crypto.randomUUID(),
+        ...triggerAuthHeaders(input.agent, env),
         ...(input.env
           ? { "x-kit-session-env": JSON.stringify(input.env) }
           : {}),
@@ -116,15 +207,11 @@ export async function defaultEnsureWebhook(
 ): Promise<void> {
   const token = gitlabToken(env);
   if (!token || !opts.hookUrl) return;
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
-  const result = await gitlab.ensureProjectWebhook({
-    url: opts.hookUrl,
-    token: env.KIT_WEBHOOK_TOKEN || undefined,
-  });
+  const result = await forgeForProject(opts.projectId, token, env)
+    .ensureWebhook({
+      url: opts.hookUrl,
+      ...(env.KIT_WEBHOOK_TOKEN ? { secret: env.KIT_WEBHOOK_TOKEN } : {}),
+    });
   console.log(
     `relay: ensure-webhook ${result.action} id=${result.id} ` +
       `project=${opts.projectId} url=${opts.hookUrl}`,
@@ -189,10 +276,22 @@ export async function defaultPromptOperator(
   return true;
 }
 
+function pushSyncSummary(result: Awaited<ReturnType<typeof runPushSync>>): string {
+  const summary = `updated=${result.updated.length} unchanged=${
+    result.unchanged.length
+  } skipped=${result.skipped.length} duplicate=${
+    result.duplicates.length
+  } closed=${result.closed.length} failed=${result.failed.length}`;
+  return result.unresolvedRange
+    ? `${summary} range=${result.unresolvedRange}`
+    : summary;
+}
+
 export async function defaultSyncPushFromRef(
   opts: {
     projectId: string;
-    sha: string;
+    sha: string | null;
+    previousSha?: string | null;
     recordEvent?: RelayObservability["recordEvent"];
   },
   env: NodeJS.ProcessEnv,
@@ -216,35 +315,36 @@ export async function defaultSyncPushFromRef(
     );
     return;
   }
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
-  const result = await runPushSync(opts.sha, {
-    // Explicit bindings: spreading the client would drop its prototype methods.
-    listTree: (path, ref) => gitlab.listTree(path, ref),
-    getFile: (filePath, ref) => gitlab.getFile(filePath, ref),
-    updateMergeRequest: (iid, body) => gitlab.updateMergeRequest(iid, body),
-    updateIssue: (iid, body) => gitlab.updateIssue(iid, body),
-    // Read before write: with `mr_iid` now on every plan, an unguarded push
-    // rewrites every plan MR's description, including the ones nobody touched.
-    getMergeRequest: (iid) => gitlab.getMergeRequest(iid),
-  });
-  console.log(
-    `relay: push sync project=${opts.projectId} sha=${opts.sha.slice(0, 8)} ` +
-      `updated=${result.updated.length} unchanged=${result.unchanged.length} ` +
-      `skipped=${result.skipped.length} failed=${result.failed.length}`,
+  const result = await runPushSync(
+    opts.sha,
+    // Read before write: with `mr_iid` on every plan, an unguarded push would
+    // rewrite every plan MR's description, including the ones nobody touched.
+    // The read also carries the target's state so closed/merged targets stay
+    // history rather than being projected onto again.
+    forgeForProject(opts.projectId, token, env),
+    { previousSha: opts.previousSha ?? null },
   );
+  const summary = pushSyncSummary(result);
+  const shortSha = opts.sha?.slice(0, 8) || "deleted";
+  console.log(
+    `relay: push sync project=${opts.projectId} sha=${shortSha} ${summary}`,
+  );
+  const ok = result.failed.length === 0 &&
+    !result.unresolvedRange?.startsWith("comparison failed");
   recordEvent({
     kind: "push-sync",
     projectId: opts.projectId,
     action: "sync",
-    ok: result.failed.length === 0,
-    detail: `updated=${result.updated.length} unchanged=${
-      result.unchanged.length
-    } skipped=${result.skipped.length} failed=${result.failed.length}`,
+    ok,
+    detail: summary,
   });
+  for (const duplicate of result.duplicates) {
+    console.warn(
+      `relay: push sync duplicate ${duplicate.kind} ${duplicate.iid} paths=${
+        duplicate.paths.join(",")
+      }`,
+    );
+  }
   for (const failure of result.failed.slice(0, 5)) {
     recordEvent({
       kind: "push-sync",
@@ -272,21 +372,19 @@ export async function defaultPostRelayNote(
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
   const role = (opts.role || "documenter").trim();
-  const roleToken = (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
-  const token = roleToken ||
-    (env.KIT_TOKEN_DOCUMENTER || gitlabToken(env)).trim();
+  const tokens = envTokenProvider(env);
+  const read = (name: string) =>
+    tokens.forRole(name as IdentityRole).catch(() => null);
+  const token = (await read(role)) || (await read("documenter")) ||
+    gitlabToken(env).trim();
   if (!token) {
     console.error(
       `relay: ${role} failure note skipped project=${opts.projectId} mr=!${opts.mrIid} (no token)`,
     );
     return;
   }
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
-  await gitlab.createMrNote(opts.mrIid, opts.body);
+  await forgeForProject(opts.projectId, token, env)
+    .addChangeNote(opts.mrIid, withRoleMarker(opts.body, role));
 }
 
 /**
@@ -299,18 +397,36 @@ export function ciCapKey(projectId: string, mrIid: number): string {
   return `${projectId}:${mrIid}`;
 }
 
-export function gitlabForProject(projectId: string, token: string) {
-  return createGitLabClient({
-    apiUrl: gitlabApiUrl(),
+/**
+ * The forge of one repository, as `token`. `KIT_FORGE=github` in the env makes
+ * it GitHub (`projectId` is the repository id or `owner/repo`, see
+ * `gitHubRepoOf`, and `GITHUB_API_URL` the API); otherwise GitLab, its host from `GITLAB_HOST` or `CI_API_V4_URL`.
+ */
+export function forgeForProject(
+  projectId: string,
+  token: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Forge {
+  if (forgeKindFromEnv(env) === "github") {
+    return gitHubForge({
+      apiUrl: env.GITHUB_API_URL?.trim() || GITHUB_API_URL,
+      repo: gitHubRepoOf(projectId, env),
+      token,
+    });
+  }
+  return gitLabForge(createGitLabClient({
+    apiUrl: gitlabApiUrl(env),
     projectId,
     token,
-  });
+  }));
 }
 
 export async function defaultReadMr(opts: {
   projectId: string;
   mrIid: number;
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<{
   id: number;
   labels: string[];
@@ -327,35 +443,37 @@ export async function defaultReadMr(opts: {
   hasConflicts?: boolean;
   detailedMergeStatus?: string | null;
 } | null> {
-  const mr = await gitlabForProject(opts.projectId, opts.token)
-    .getMergeRequest(opts.mrIid);
+  const mr = await forgeForProject(opts.projectId, opts.token, opts.env)
+    .getChange(opts.mrIid);
   return {
     id: mr.id,
     labels: mr.labels,
     state: mr.state,
-    hasConflicts: mr.has_conflicts === true,
-    detailedMergeStatus: mr.detailed_merge_status ?? null,
+    hasConflicts: mr.hasConflicts === true,
+    detailedMergeStatus: mr.mergeStatus ?? null,
     ...(mr.title ? { title: mr.title } : {}),
-    ...(mr.web_url ? { webUrl: mr.web_url } : {}),
+    ...(mr.url ? { webUrl: mr.url } : {}),
   };
 }
 
 export async function defaultReadProjectPath(opts: {
   projectId: string;
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<string | null> {
-  const project = await gitlabForProject(opts.projectId, opts.token)
-    .getProject();
-  return project.path_with_namespace ?? null;
+  return await forgeForProject(opts.projectId, opts.token, opts.env).getRepoPath();
 }
 
 export async function defaultReadMrLabelEvents(opts: {
   projectId: string;
   mrIid: number;
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<LaneLabelEvent[]> {
-  return await gitlabForProject(opts.projectId, opts.token)
-    .fetchMrLabelEvents(opts.mrIid);
+  return await forgeForProject(opts.projectId, opts.token, opts.env)
+    .listLabelEvents(opts.mrIid);
 }
 
 export async function defaultWriteMrLabels(opts: {
@@ -363,10 +481,12 @@ export async function defaultWriteMrLabels(opts: {
   mrIid: number;
   labels: string[];
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<void> {
-  await gitlabForProject(opts.projectId, opts.token).updateMergeRequest(
+  await forgeForProject(opts.projectId, opts.token, opts.env).updateChange(
     opts.mrIid,
-    { labels: opts.labels.join(",") },
+    { labels: opts.labels },
   );
 }
 
@@ -397,17 +517,9 @@ export async function defaultRecordSession(
     return;
   }
   const runtimeUrl = (env.RIG_RUNTIME_URL || "").trim();
-  const gitlab = createGitLabClient({
-    apiUrl: gitlabApiUrl(env),
-    projectId: opts.projectId,
-    token,
-  });
   try {
     const result = await recordSessionOnMr({
-      gitlab: {
-        getMergeRequest: (iid) => gitlab.getMergeRequest(iid),
-        updateMergeRequest: (iid, body) => gitlab.updateMergeRequest(iid, body),
-      },
+      forge: forgeForProject(opts.projectId, token, env),
       mrIid: opts.mrIid,
       entry: {
         role: opts.role,
@@ -432,39 +544,46 @@ export async function defaultReadMrPipelines(opts: {
   projectId: string;
   mrIid: number;
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<Array<{ status: string }>> {
-  return await gitlabForProject(opts.projectId, opts.token)
-    .listMergeRequestPipelines(opts.mrIid);
+  return await forgeForProject(opts.projectId, opts.token, opts.env)
+    .listCiRuns(opts.mrIid);
 }
 
 export async function defaultReadOpenJanitorMrs(opts: {
   projectId: string;
   token: string;
+  /** The handler's env: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
 }): Promise<JanitorLaneMr[]> {
-  const { mrs } = await gitlabForProject(opts.projectId, opts.token)
-    .listMergeRequestsByLabels([KIT.refactor, KIT.spec]);
-  return mrs;
+  const changes = await forgeForProject(opts.projectId, opts.token, opts.env)
+    .listOpenChangesByLabels([KIT.refactor, KIT.spec]);
+  return changes.map((c) => ({
+    iid: c.number,
+    labels: c.labels,
+    ...(c.author ? { author: c.author } : {}),
+    source_branch: c.sourceBranch,
+  }));
 }
 
 export async function defaultPreflight(
   work: AgentWork,
   env: NodeJS.ProcessEnv,
+  connection?: ForgeConnection,
 ): Promise<PreflightDecision> {
   const token = gitlabToken(env);
   if (!token || !work.projectId || !work.mrIid) {
     return { skip: false, message: work.message, priorSuccessAt: null };
   }
-  return gatherPreflightFromGitLab({
-    env: {
-      apiUrl: gitlabApiUrl(env),
-      token,
-      projectId: work.projectId,
-      mrIid: work.mrIid,
-    },
+  return gatherPreflight({
+    forge: forgeForProject(work.projectId, token, env),
+    mrIid: work.mrIid,
     role: work.role,
     baseMessage: work.message,
     ...(work.requestedByOperator ? { requestedByOperator: true } : {}),
     ...(work.pipelineResult ? { pipelineResult: true } : {}),
     ...(work.redrive ? { redrive: work.redrive } : {}),
+    ...(connection ? { identities: preflightIdentities(connection) } : {}),
   });
 }

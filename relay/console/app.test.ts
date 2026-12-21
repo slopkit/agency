@@ -570,6 +570,63 @@ describe("task screen", () => {
     expect(posted).toEqual([{ iid: 55, body: "looks good", token: "access-1" }]);
   });
 
+  it("runs a task action as the signed-in user and passes its answer through", async () => {
+    const seen: unknown[] = [];
+    const deps = baseDeps({
+      actOnTask: async (options) => {
+        seen.push(options);
+        return options.action === "unblock"
+          ? { ok: false, status: 409, error: "unblock needs status::blocked; the task is status::draft" }
+          : { ok: true, message: "status::draft → status::ready" };
+      },
+    });
+    const session = await seedSession(deps);
+    const post = (body: unknown) => call(deps, {
+      method: "POST",
+      url: "/api/task/action",
+      headers: { cookie: `kit_console=${session.id}`, origin: ORIGIN, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const ok = await post({ projectId: 8, iid: 55, action: "approve-design" });
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.body)).toEqual({ message: "status::draft → status::ready" });
+    expect(seen).toEqual([{ projectId: 8, iid: 55, token: "access-1", action: "approve-design" }]);
+    expect((await post({ projectId: 8, iid: 55, action: "unblock" })).status).toBe(409);
+    expect((await post({ projectId: 8, iid: 55, action: "delete-repo" })).status).toBe(400);
+  });
+
+  it("answers 501 for actions and diffs when the relay offers none", async () => {
+    const deps = baseDeps();
+    const session = await seedSession(deps);
+    const action = await call(deps, {
+      method: "POST",
+      url: "/api/task/action",
+      headers: { cookie: `kit_console=${session.id}`, origin: ORIGIN, "content-type": "application/json" },
+      body: JSON.stringify({ projectId: 8, iid: 55, action: "merge" }),
+    });
+    expect(action.status).toBe(501);
+    const diff = await call(deps, {
+      url: "/api/task/diff?projectId=8&iid=55",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(diff.status).toBe(501);
+  });
+
+  it("serves a task's diff with the user's token", async () => {
+    const deps = baseDeps({
+      taskDiff: async ({ token }) => [{
+        oldPath: "a.ts", newPath: "a.ts", diff: `+${token}`, newFile: false, deletedFile: false, renamedFile: false,
+      }],
+    });
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/api/task/diff?projectId=8&iid=55",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body).files[0].diff).toBe("+access-1");
+  });
+
   it("refuses an empty comment and a comment from another origin", async () => {
     const deps = baseDeps();
     const session = await seedSession(deps);

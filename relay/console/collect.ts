@@ -5,7 +5,7 @@
  * they may see. The only relay credential used is the runtime token, which
  * lists sessions the relay itself created.
  */
-import type { GitLabMr } from "../../src/gitlab/client.ts";
+import type { Change } from "../../src/forge/types.ts";
 import type { LabelEvent } from "../../src/gitlab/mr-history.ts";
 import { countReviewTestRounds } from "../../src/gitlab/mr-history.ts";
 import { parseAgencySessionName } from "../../src/runtime/session.ts";
@@ -26,7 +26,7 @@ export type RuntimeSessionRef = { name?: string; status: string };
 
 export type CollectDeps = {
   projects(token: string): Promise<ProjectRef[]>;
-  mrs(projectId: number, token: string): Promise<GitLabMr[]>;
+  mrs(projectId: number, token: string): Promise<Change[]>;
   labelEvents(
     projectId: number,
     mrIid: number,
@@ -54,7 +54,7 @@ export function indexSessions(
 }
 
 export function toConsoleMr(
-  mr: GitLabMr,
+  mr: Change,
   project: ProjectRef,
   session: ConsoleSessionRef | null,
   rounds: number | null,
@@ -62,13 +62,13 @@ export function toConsoleMr(
   return {
     projectId: project.id,
     projectPath: project.path,
-    iid: mr.iid,
+    iid: mr.number,
     title: mr.title,
-    webUrl: mr.web_url,
-    sourceBranch: mr.source_branch,
-    kind: kindOf(mr.labels || []),
-    status: parseMrStatus(mr.labels || []) ?? "",
-    question: (mr.labels || []).includes(HUMAN.question),
+    webUrl: mr.url,
+    sourceBranch: mr.sourceBranch,
+    kind: kindOf(mr.labels),
+    status: parseMrStatus(mr.labels) ?? "",
+    question: mr.labels.includes(HUMAN.question),
     rounds,
     roundBudget: MAX_REVIEW_TEST_ROUNDS,
     session,
@@ -102,11 +102,11 @@ export async function collectInbox(
   const rows = await Promise.all(limited.map(async (project) => {
     const mrs = await deps.mrs(project.id, options.token).catch(() => []);
     return mrs
-      .filter((mr) => kindOf(mr.labels || []) !== "other")
+      .filter((mr) => kindOf(mr.labels) !== "other")
       .map((mr) => toConsoleMr(
         mr,
         project,
-        sessions.get(`${project.id}-${mr.iid}`) ?? null,
+        sessions.get(`${project.id}-${mr.number}`) ?? null,
         null,
       ));
   }));

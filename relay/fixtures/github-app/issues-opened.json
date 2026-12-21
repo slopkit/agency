@@ -1,0 +1,49 @@
+{
+  "action": "opened",
+  "issue": {
+    "url": "https://api.github.com/repos/Acme-Corp/app/issues/7",
+    "repository_url": "https://api.github.com/repos/Acme-Corp/app",
+    "html_url": "https://github.com/Acme-Corp/app/issues/7",
+    "id": 2771100412,
+    "node_id": "I_kwDONl0Yn86lK0x8",
+    "number": 7,
+    "title": "Export fails on empty rows",
+    "user": { "login": "jdoe", "id": 5512001, "type": "User", "site_admin": false },
+    "labels": [],
+    "state": "open",
+    "locked": false,
+    "assignees": [],
+    "comments": 0,
+    "created_at": "2026-12-19T10:14:52Z",
+    "updated_at": "2026-12-19T10:14:52Z",
+    "closed_at": null,
+    "author_association": "MEMBER",
+    "body": "Exporting a sheet with an empty row throws."
+  },
+  "repository": {
+    "id": 912004511,
+    "node_id": "R_kgDONl0Ynw",
+    "name": "app",
+    "full_name": "Acme-Corp/app",
+    "private": true,
+    "owner": {
+      "login": "Acme-Corp",
+      "id": 98123401,
+      "node_id": "O_kgDOBdkQiQ",
+      "type": "Organization",
+      "site_admin": false
+    },
+    "html_url": "https://github.com/Acme-Corp/app",
+    "default_branch": "main"
+  },
+  "organization": {
+    "login": "Acme-Corp",
+    "id": 98123401,
+    "node_id": "O_kgDOBdkQiQ"
+  },
+  "sender": { "login": "jdoe", "id": 5512001, "type": "User", "site_admin": false },
+  "installation": {
+    "id": 61834020,
+    "node_id": "MDIzOkludGVncmF0aW9uSW5zdGFsbGF0aW9uNjE4MzQwMjA="
+  }
+}

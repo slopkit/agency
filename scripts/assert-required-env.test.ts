@@ -208,7 +208,7 @@ describe(".gitlab-ci.yml guards", () => {
     // The guard is the last entry, so the setup has already run.
     const entries = guard.split("\n").filter((l) => /^\s+- /.test(l));
     expect(entries.at(-1)?.trim()).toBe(
-      "- node --experimental-strip-types scripts/assert-required-env.ts",
+      '- node --experimental-strip-types scripts/assert-required-env.ts --require "$GUARD_REQUIRED_REFS"',
     );
   });
 
@@ -358,6 +358,21 @@ describe(".gitlab-ci.yml guards", () => {
       // turns feedback off.
       "KIT_FEEDBACK_PROJECTS",
       "MOB_API_KEY",
+      // The memory-ask token; unset only leaves `ask` unmounted.
+      "MEM_ASK_TOKEN",
+      // Rig child tokens: unset keeps that role on RIG_RUNTIME_TOKEN, which is
+      // the per-role switch and the rollback (docs/rig-child-tokens.md).
+      "RIG_TOKEN_SCAFFOLDER",
+      "RIG_TOKEN_PLANNER",
+      "RIG_TOKEN_DEVELOPER",
+      "RIG_TOKEN_REVIEWER",
+      "RIG_TOKEN_TESTER",
+      "RIG_TOKEN_DOCUMENTER",
+      "RIG_TOKEN_GUARDIAN",
+      "RIG_TOKEN_JANITOR",
+      "RIG_TOKEN_STEWARD",
+      "RIG_TOKEN_OPERATOR",
+      "RIG_TOKEN_INDEXER",
     ];
     const coveredByAnyOf: readonly string[] = ANY_OF.flat();
     const unexpected = [...new Set(refs)].filter(

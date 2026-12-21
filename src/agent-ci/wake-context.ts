@@ -7,11 +7,12 @@
  * module is the seam between them, so the ten-minute policy is written once and
  * a person changing a wake decision never reads a retry rule.
  */
-import { readMrContext } from "../gitlab/mr-context.ts";
 import type { MrContextPatience } from "../gitlab/mr-context.ts";
+import type { Forge } from "../forge/types.ts";
 import {
   decidePreflight,
   type PreflightDecision,
+  type PreflightIdentities,
   type RedrivePreflight,
 } from "./preflight.ts";
 
@@ -31,13 +32,6 @@ export const WAKE_PATIENCE: MrContextPatience = {
   maxElapsedMs: 10 * 60 * 1000,
 };
 
-export type GitLabFetchEnv = {
-  apiUrl: string;
-  token: string;
-  projectId: string;
-  mrIid: number;
-};
-
 /**
  * Read one merge request's context and decide whether this wake proceeds.
  *
@@ -45,8 +39,9 @@ export type GitLabFetchEnv = {
  * from the decision's module, and nothing about what a wake decides changed
  * with it.
  */
-export async function gatherPreflightFromGitLab(args: {
-  env: GitLabFetchEnv;
+export async function gatherPreflight(args: {
+  forge: Pick<Forge, "readChangeContext">;
+  mrIid: number;
   role: string;
   baseMessage: string;
   /** The operator named this role on the MR; see `PreflightInput`. */
@@ -55,13 +50,11 @@ export async function gatherPreflightFromGitLab(args: {
   pipelineResult?: boolean;
   /** The nightly re-drive asked for this run; see `PreflightInput`. */
   redrive?: RedrivePreflight;
-  /** Inject a fake fetch in tests; the reader builds no request of its own. */
-  fetchFn?: typeof fetch;
+  /** Whose notes and labels are whose; SlopKit's rules when absent. */
+  identities?: PreflightIdentities;
 }): Promise<PreflightDecision> {
-  const context = await readMrContext({
-    ...args.env,
+  const context = await args.forge.readChangeContext(args.mrIid, {
     patience: WAKE_PATIENCE,
-    ...(args.fetchFn ? { fetchFn: args.fetchFn } : {}),
   });
   return decidePreflight({
     role: args.role,
@@ -73,5 +66,6 @@ export async function gatherPreflightFromGitLab(args: {
     requestedByOperator: args.requestedByOperator,
     pipelineResult: args.pipelineResult,
     ...(args.redrive ? { redrive: args.redrive } : {}),
+    ...(args.identities ? { identities: args.identities } : {}),
   });
 }

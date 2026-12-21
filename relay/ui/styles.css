@@ -923,3 +923,58 @@ h1.title {
   .composer { position: fixed; left: 12px; right: 12px; bottom: calc(58px + env(safe-area-inset-bottom, 0px)); z-index: 30; margin: 0; }
   .page--composer { padding-bottom: 200px; }
 }
+
+/* ── task actions and diff ───────────────────────────────────────────── */
+.task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+.diff { display: grid; gap: 8px; margin: 8px 0 16px; }
+.diff-file { border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: 8px; overflow: hidden; }
+.diff-file > summary { cursor: pointer; padding: 6px 10px; display: flex; gap: 8px; align-items: center; }
+.diff-body {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font: 12px/1.5 var(--mono, ui-monospace, monospace);
+}
+.diff-add { color: #7ee2a8; }
+.diff-del { color: #ff7a70; }
+.diff-hunk { color: #8fa8ff; }
+
+/* ── hosted account views ──────────────────────────────────────────────── */
+.panel {
+  margin: 0 0 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.panel h2 { margin: 0 0 10px; font-size: var(--fs-sm); font-weight: 600; }
+.hosted-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0; }
+.hosted-form label { display: flex; flex-direction: column; gap: 4px; color: var(--text-3); font-size: var(--fs-xs); }
+.hosted-form input, .hosted-form select {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+.hosted-form button, .hosted-btn {
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.hosted-form button:hover, .hosted-btn:hover { background: var(--surface-3); }
+.panel .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

@@ -99,5 +99,6 @@ export async function loadSlopkitConfig(
       defaults.previewEnvironments,
     sync,
     agentDevenv,
+    ...(file.runtime ? { runtime: file.runtime } : {}),
   };
 }

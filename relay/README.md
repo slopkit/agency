@@ -472,8 +472,10 @@ UI still asks for the runtime token there. Nothing is pasted into `/debug`.
 
 ## Deploy
 
-One Push app (`deploy.nix`): **`kit-relay`**. Used for prod and MR review apps.
-Agents run on the Rig runtime, not in this namespace.
+Two Push apps from the same image. **`kit-relay`** (`deploy.nix`) is SlopKit's
+own relay, used for prod and MR review apps. **`kit-relay-cloud`**
+(`deploy-cloud.nix`) is the hosted relay; see [Hosted mode](#hosted-mode).
+Agents run on the Rig runtime, not in these namespaces.
 
 ```bash
 kubectl logs -n kit-relay -l app=relay --tail=100
@@ -494,6 +496,7 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 | `RELAY_PUBLIC_ORIGIN` | Console origin: OAuth redirect base and the CSRF `Origin` check. Set per deploy job: `https://relay.slopkit.dev` in production, the review host in `deploy_review` |
 | `FLUE_DATABASE_URL` | Postgres for the console session table and the silent-wake stream check. The relay's copy is **composed in `deploy.nix`** from `FLUE_PG_USER` / `FLUE_PG_PASSWORD` / `FLUE_PG_DATABASE` at `postgresql.postgresql.svc.cluster.local:5432`: the group `FLUE_DATABASE_URL` stays on `127.0.0.1` for discworld's `kubectl-postgres-tunnel`, and inside a pod that address is the pod itself (sign-in then dies with `ECONNREFUSED`). Same composition as `slopkit/rig`'s `deploy.nix` |
 | `KIT_TOKEN_STEWARD` (and the other roles) | Forwarded as that session's `GITLAB_TOKEN` at dispatch |
+| `RIG_TOKEN_<ROLE>` | Optional. That role's Rig child token, whose secret bag holds its PAT. With it the relay creates, reads, resumes and prompts the role's sessions as the child (a trigger carries it as `Authorization: Bearer`) and forwards no `GITLAB_TOKEN`; list and delete stay on `RIG_RUNTIME_TOKEN`. Not guarded: unset keeps the role on `RIG_RUNTIME_TOKEN`. See [docs/rig-child-tokens.md](../docs/rig-child-tokens.md) |
 | `DEEPSEEK_API_KEY` | **Required.** The operator's model key; a started session cannot run without it. Guarded by `kit:assert-secrets` |
 | `BRAVE_API_KEY` | `web_search` for the operator session. Not guarded: missing only disables search |
 | `GAWK_PUSH_TOKEN` | quickpage push token, forwarded to every session (operator and role) as `GAWK_PUSH_TOKEN` so the `quickpage` skill can publish. Not guarded and not in the readiness list: missing only stops page publishing. `QUICKPAGE_URL` is forwarded too when set |
@@ -511,7 +514,7 @@ this GitLab instance without relying on the shared Rig runtime env.
 
 | Variable | Value | When sent |
 |----------|-------|-----------|
-| `GITLAB_TOKEN` | `KIT_TOKEN_<ROLE>` from the relay env | When that role's PAT is set; otherwise the relay sends no env at all. |
+| `GITLAB_TOKEN` | `KIT_TOKEN_<ROLE>` from the relay env | When that role's PAT is set and the role has no `RIG_TOKEN_<ROLE>` (then the PAT comes from the child token's bag). A role with neither gets no env at all. |
 | `GITLAB_HOST` | `GITLAB_HOST` from the relay env, default `gitlab.techtailors.net` | Always. |
 | `GAWK_PUSH_TOKEN` | `GAWK_PUSH_TOKEN` from the relay env | When set. Optional: without it the `quickpage` skill reports the missing token. `QUICKPAGE_URL` rides along when set. |
 | `KIT_MEMORY_GROUP` | `KIT_MEMORY_GROUP`, else `CI_PROJECT_NAMESPACE` | When the relay can resolve it. `memory_*` tools target this group's `kit-memory` wiki. |
@@ -541,6 +544,292 @@ Because the resolver prefers it over `CI_PROJECT_NAMESPACE`, a session with no
 explicit value reads and writes the `slopkit` group's wiki even when the
 project sits in another group.
 
+## Tenants and connections
+
+The variables above make the relay's own tenant, `default`, with one GitLab
+connection: `bot-<role>` users with `KIT_TOKEN_<ROLE>`, the group token for
+shared work, `KIT_WEBHOOK_TOKEN` on its hooks and the runtime in
+`RIG_RUNTIME_URL` (`envTenant` in `src/tenants/env-tenant.ts`). Its hooks
+arrive at `POST /hooks/gitlab`, as before.
+
+More GitLab connections, on other instances or for other teams, live in the
+relay's database and are managed with `scripts/tenants.ts`:
+
+```bash
+export FLUE_DATABASE_URL=postgres://…   # the relay's database
+node --experimental-strip-types scripts/tenants.ts put-tenant acme "Acme" default
+node --experimental-strip-types scripts/tenants.ts put-runtime acme default \
+  https://rig.acme.example bao://tenant/acme/rig#token
+node --experimental-strip-types scripts/tenants.ts put-connection acme-gitlab.json
+node --experimental-strip-types scripts/tenants.ts list
+```
+
+A connection file names its forge, URLs, identity mode and where each
+credential lives:
+
+```json
+{
+  "id": "acme-gl",
+  "tenantId": "acme",
+  "forge": "gitlab",
+  "apiUrl": "https://gitlab.acme.example/api/v4",
+  "webUrl": "https://gitlab.acme.example",
+  "identityMode": "single",
+  "shared": { "username": "group_12_bot_agency", "tokenRef": "bao://tenant/acme/gitlab#token" },
+  "webhookSecretRef": "bao://tenant/acme/gitlab#webhook",
+  "memoryNamespace": "acme"
+}
+```
+
+- **Identity modes.** `single` acts for every role as one access token;
+  `per-role` and `machine-users` give each role its own account under `roles`
+  (`{ "reviewer": { "username": …, "tokenRef": … } }`). A role with no account
+  in those modes cannot act on that connection. `service` is the token for
+  work that belongs to no role; it defaults to `shared`.
+- **Summoning.** `@<identity> <role>` and `/agency <role>` work in every mode;
+  `@<role-account>` works where roles have accounts.
+- **Credentials are references.** `env://NAME` reads the relay's env;
+  `bao://<path>#<field>` reads OpenBao or Vault KV v2, configured with
+  `BAO_ADDR` (or `VAULT_ADDR`), `BAO_KV_MOUNT` (default `secret`), and either
+  `BAO_TOKEN` or Kubernetes auth (`BAO_K8S_ROLE`, `BAO_K8S_MOUNT`). The store
+  refuses a pasted value, and `list` prints references only.
+- **Hooks.** A stored connection's hooks arrive at
+  `POST /hooks/gitlab/<connection id>`. The relay builds that connection's
+  handler from its own credentials and its tenant's default runtime; nothing
+  of the `default` tenant's env (tokens, model keys, memory group) is in it.
+  The handler creates and repairs project hooks with that URL, so add the
+  connection's identity to a project and send one event (or run
+  `ensure-webhook`) to enrol it.
+
+### GitHub connections
+
+A GitHub connection (`"forge": "github"`, `apiUrl` `https://api.github.com`,
+`webUrl` `https://github.com`, or a GitHub Enterprise host's) receives its
+deliveries at `POST /hooks/github/<connection id>`. The relay checks
+`X-Hub-Signature-256` against `webhookSecretRef` before it reads anything else,
+then builds one handler per repository.
+
+```json
+{
+  "id": "acme-gh",
+  "tenantId": "acme",
+  "forge": "github",
+  "apiUrl": "https://api.github.com",
+  "webUrl": "https://github.com",
+  "identityMode": "single",
+  "shared": { "username": "acme-agency[bot]", "appId": "123456", "tokenRef": "bao://tenant/acme/github#private_key" },
+  "webhookSecretRef": "bao://tenant/acme/github#webhook"
+}
+```
+
+- **Apps.** An identity with an `appId` is a GitHub App, and its `tokenRef`
+  names the App's private key. The relay mints an installation token for each
+  repository it serves, and mints a new one before the old one expires. Point
+  the App's webhook at the connection's URL. The relay adds no repository hooks
+  for an App, so no event arrives twice.
+- **Machine users.** In the `machine-users` mode each role's `tokenRef` is
+  that account's PAT. The relay adds a repository hook for these, as on GitLab.
+- **Words.** Labels keep agency's scoped names: `status::ready` is stored on
+  GitHub as `status:ready`. Reactions are display only. Workflow runs count as
+  the pipeline.
+- **Sessions.** A session on GitHub gets `KIT_FORGE=github`,
+  `GITHUB_REPOSITORY` and its role's token as `GITHUB_TOKEN`. It gets the same
+  token as `GITLAB_TOKEN`, with `GITLAB_HOST` set to the GitHub host, because
+  Rig reads its clone credential from those names. An installation token lasts
+  an hour, so a session that runs longer loses forge access until its next
+  wake.
+- **Checks and merging.** The reviewer's and tester's verdicts are the
+  commit statuses `agency/review` and `agency/test`; add them to the
+  repository's required checks. `pr_merge` merges at once when the rules
+  allow it, and otherwise turns on auto-merge.
+- **Not yet on GitHub:** memory, the daily roles and the console.
+
+### Daily roles
+
+The relay runs the daily roles itself (`src/scheduler/`): every five minutes it
+lists each GitLab connection's enrolled projects (member, not archived,
+`.slopkit/config.ts` or `.mjs` on the default branch) and starts each job whose
+slot has passed today, UTC:
+
+| Job | Default slot | Runs |
+|---|---|---|
+| `indexer` | 05:00 | the indexer's daily session (not the map step, which needs a checkout) |
+| `guardian` | 06:00 | `runGuardianDaily` |
+| `janitor` | 07:00 | `runJanitorSurvey` |
+| `documenter-sweep` | 08:00 | `runDocumenterSweep` |
+
+A connection moves a job with `"schedule": { "guardian": "09:30" }` or turns it
+off with `false`. Each run is claimed in `agency_daily_run` (one row per
+connection, project, job and UTC day), so several relay pods start it once; the
+row keeps the outcome. A relay down at a slot runs the job when it comes back,
+the same day. The scheduler needs the database; without `FLUE_DATABASE_URL` it
+is off.
+
+The `default` tenant keeps its GitLab pipeline schedules
+(`kit:ensure-*-schedule`) until `KIT_RELAY_SCHEDULER=on` is set on the relay;
+set it and delete those schedules together, or every role runs twice that day.
+
+Not yet: a project choosing a runtime other than its tenant's default
+(`runtime` in `.slopkit/config.ts` is read by the config loader, not by the
+relay), and the silent-wake detector on a tenant runtime, whose streams this
+relay cannot read.
+
+## Hosted mode
+
+`KIT_HOSTED=1` makes a relay the hosted one. SlopKit runs it at
+`relay.cloud.slopkit.dev` (`deploy-cloud.nix`), invite only. Self-hosting
+stays the default; this is the other option.
+
+- **No env tenant.** The registry serves stored tenants only.
+  `POST /hooks/gitlab` and `POST /hooks/github` answer 404, and so do the
+  routes that read or act across every tenant: `/debug`, `/api/state`,
+  `/api/events`, the re-drive route and `/api/operator/*`. `/health` and the
+  console stay; the console acts with the signed-in person's own token.
+- **One App, one URL.** The public GitHub App delivers everything to
+  `POST /hooks/github/app`. The relay checks `X-Hub-Signature-256` against the
+  secret `KIT_GITHUB_APP_WEBHOOK_SECRET_REF` names before it reads anything.
+- **Installations.** An `installation` or `installation_repositories` event is
+  about the account in `installation.account.login`. Its tenant id is
+  `gh-<login>`, lowercased; a login that does not fit a tenant id is ignored.
+  - On the allow-list: `created`, `unsuspend`, `new_permissions_accepted` and
+    every `installation_repositories` event put tenant `gh-<login>` with one
+    GitHub connection of the same id. Its identity is the App, in mode
+    `single`: `<slug>[bot]`, key `KIT_GITHUB_APP_KEY_REF`, `appId`
+    `KIT_GITHUB_APP_ID`. An existing tenant keeps its name and runtimes.
+    `suspend` marks the tenant, and its deliveries then wake nothing.
+  - Not on the list: the installation is recorded on the waitlist (login,
+    installation id, time) and nothing else happens.
+  - `deleted` removes the tenant (and its connection and runtimes) and the
+    waitlist row.
+- **Every other delivery** goes to the tenant of the account that sent it, to
+  the same per-repository handler `/hooks/github/<connection id>` builds.
+  Only installation events name the account, so the relay reads the
+  repository's owner (or the organization) instead; an App receives
+  deliveries only for repositories of accounts that installed it. A delivery
+  for an account with no tenant, or a suspended one, gets 202 and wakes
+  nothing.
+- **Runtimes.** A tenant has no Rig runtime until one is registered with
+  `put-runtime`; until then its wakes start nothing. Sessions on a hosted
+  relay never receive the relay's database DSN (`relayDsnForSession`).
+
+The allow-list is managed with `scripts/tenants.ts`:
+
+```bash
+export FLUE_DATABASE_URL=postgres://…   # the hosted relay's database
+node --experimental-strip-types scripts/tenants.ts invite Acme-Corp
+node --experimental-strip-types scripts/tenants.ts waitlist
+node --experimental-strip-types scripts/tenants.ts uninvite acme-corp
+```
+
+Inviting an account already on the waitlist makes its tenant at once. That
+needs the App settings below in the script's env (`BAO_ADDR` and `BAO_TOKEN`
+when they are references); without them the invite is kept and the relay makes
+the tenant on the account's next delivery. `uninvite` stops future
+admissions and leaves an existing tenant alone; `rm-tenant gh-<login>`
+removes it.
+
+| Variable | Purpose |
+|----------|---------|
+| `KIT_HOSTED` | `1` turns hosted mode on |
+| `KIT_GITHUB_APP_ID` | The App's numeric id; may be a `bao://` reference |
+| `KIT_GITHUB_APP_SLUG` | The App's slug, so its comments are read as its own (`<slug>[bot]`); may be a reference |
+| `KIT_GITHUB_APP_KEY_REF` | Reference to the App's private key |
+| `KIT_GITHUB_APP_WEBHOOK_SECRET_REF` | Reference to the App's webhook secret |
+| `KIT_CONSOLE_OAUTH_CLIENT_ID` / `_SECRET` | The App's OAuth client, for console sign-in with `KIT_CONSOLE_FORGE=github`; may be references |
+
+Settings that may be references (`KIT_GITHUB_APP_ID`, `KIT_GITHUB_APP_SLUG`,
+`KIT_CONSOLE_OAUTH_CLIENT_ID`, `KIT_CONSOLE_OAUTH_CLIENT_SECRET`,
+`KIT_CONSOLE_SECRET`) are read once when the relay starts, on any relay; a
+reference that cannot be read stops it there. `deploy-cloud.nix` names every
+App setting under `bao://platform/github-app` and reads it as OpenBao role
+`kit-relay-cloud`. Its database is its own (Push `postgres.enable`, the
+`DATABASE_URL` in the pod). The CI jobs `deploy-cloud` and `wait-cloud` are
+manual on the default branch.
+
+### Accounts and runtimes
+
+Admins and account owners manage tenants from the console instead of
+`scripts/tenants.ts`. Every route below is under `/api/hosted/` and answers
+404 unless `KIT_HOSTED=1` and the console signs in with GitHub
+(`KIT_CONSOLE_FORGE=github`). Signed out is 401, not allowed is 403, and a write
+from another origin is 403 `bad origin`.
+
+- **Admin:** a GitHub login in `KIT_HOSTED_ADMINS` (comma-separated, any
+  case). Admins use the console view `#/admin` and may act on any tenant.
+- **Owner of `gh-<login>`:** for a user account, that user. For an
+  organization, its owners. The relay asks GitHub with the signed-in person's
+  own token on each request: `GET /user/memberships/orgs/<org>` for a write,
+  and one paginated `GET /user/memberships/orgs?state=active` for
+  `GET /api/hosted/me`. The GitHub App needs the Organization permission
+  "Members: read", or that call fails for user tokens and no organization has
+  an owner. Adding the permission to an existing App makes each organization
+  that installed it accept the new permission; until it does, that
+  organization has no owners (GitHub answers the membership call with 403). A
+  GitHub rate limit is a 503, not a 403.
+- **Runtime registrations.** A tenant has at most one runtime, and it is the
+  tenant's default. A SlopKit runtime (an entry of `KIT_HOSTED_RUNTIMES`) is
+  registered as `slopkit-<name>`. The owner's own runtime is registered as
+  `own`.
+
+| Action | Before approval (waitlist) | After approval |
+|---|---|---|
+| Request a SlopKit runtime | account owner (a wish, no effect) | nobody but an admin |
+| Attach a SlopKit runtime | admin, when approving | admin only |
+| Set own runtime | account owner | owner, any time |
+| Remove the runtime | none | owner or admin |
+
+An owner may move from a SlopKit runtime to their own, never back. An invite
+made ahead of install may carry a SlopKit runtime. It is attached only when
+admission creates the tenant, and used once: admission, approval and an
+uninstall clear it, so a reinstall comes back without a runtime. An existing
+tenant keeps its runtime. Inviting from the console a login that is already
+on the waitlist is a 409 that points to Approve.
+
+An own runtime is checked when it is saved, not on each wake. It must
+
+- use `https`;
+- not be on a SlopKit domain: the host of any `KIT_HOSTED_RUNTIMES` entry,
+  its registrable domain (its last two labels, e.g. `slopkit.dev`) or any
+  host under it (a trailing dot is ignored);
+- resolve to no address in `KIT_HOSTED_BLOCKED_NETS` or in the ranges that
+  are always blocked (private, loopback, link-local, unique-local, CGNAT,
+  unspecified, IPv4-mapped IPv6);
+- answer `GET <url>/v1/sessions` with `Authorization: Bearer <token>` with a
+  2xx within 5 seconds. Redirects are not followed.
+
+The token is written to OpenBao at `tenant/gh-<login>/runtime/own`
+(field `token`). The database keeps only the reference
+`bao://tenant/gh-<login>/runtime/own#token`. A refused runtime is a 422 that
+names the failed check; OpenBao or GitHub being down is a 503.
+
+| Route | Who | Purpose |
+|---|---|---|
+| `GET /api/hosted/me` | signed in | Roles, owned tenants and waitlisted accounts |
+| `POST /api/hosted/onboarding` | owner, on the waitlist | Request a SlopKit runtime or set an own one before approval |
+| `POST /api/hosted/runtime` | owner | Set the tenant's own runtime |
+| `POST /api/hosted/runtime/remove` | owner | Remove the tenant's runtime |
+| `GET /api/hosted/admin` | admin | Waitlist, invites, tenants and the offered runtimes |
+| `POST /api/hosted/admin/approve` | admin | Admit a waitlisted account, with a runtime or none |
+| `POST /api/hosted/admin/invite` | admin | Invite a login ahead of install, with an optional runtime |
+| `POST /api/hosted/admin/uninvite` | admin | Withdraw an invite |
+| `POST /api/hosted/admin/runtime` | admin | Set or clear a tenant's SlopKit runtime |
+| `POST /api/hosted/admin/remove` | admin | Remove a tenant |
+
+The console shows `#/pending` to an owner whose account is waiting,
+`#/settings` to an owner of an approved tenant, and `#/admin` to an admin.
+
+| Variable | Purpose |
+|----------|---------|
+| `KIT_HOSTED_ADMINS` | Comma-separated GitHub logins that are admins |
+| `KIT_HOSTED_RUNTIMES` | JSON list `[{ "name", "label", "url", "tokenRef", "triggerTokenRef"? }]` of SlopKit runtimes; tokens are references. `url` must be `https` |
+| `KIT_HOSTED_BLOCKED_NETS` | Comma-separated CIDRs an own runtime may not resolve into; a bare IP is `/32` or `/128`. A malformed entry is an error. `deploy-cloud.nix` sets agentix's public address |
+
+From a checkout, `scripts/tenants.ts invite <login> --runtime slopkit-<name>`
+invites a login like the console's invite, with one difference: for a login
+already on the waitlist it admits the account at once (the console sends you
+to Approve instead). It exits 2 for a runtime that `KIT_HOSTED_RUNTIMES` does
+not offer.
+
 ## Local run
 
 ```bash
@@ -565,10 +854,17 @@ the MR exists (commit message `plan: link <slug> to !<iid>`). That line is the o
 plan → MR edge: `kit::spec` / `kit::epic` / `kit::task` labels carry the kind and no field carries
 the parent, so a plan file without its own iid cannot be joined to its MR.
 
-`mr_iid` also makes the file eligible for the push webhook's description sync
-(`applyPushSync`), which is otherwise dormant. That sync reads the remote description first and
-skips the PUT when it already matches the plan body, so a no-op push does not rewrite 35+ MR
-descriptions.
+`mr_iid` also makes the file a mirror that the push webhook projects onto its merge request. One
+mirror file owns one merge request: the push sync reads ownership across the pushed tree before
+writing, so a target claimed by two files is reported with both paths and never written, even when
+the push changed only one of them. A push writes only the mirror files among its changed paths,
+taken from GitLab's compare read between the previous and new SHA rather than the webhook's
+truncated commit list. It never writes a merged or closed merge request, and a state read that
+fails is counted as failed rather than written blind. A push that touches no mirror file walks none
+of the mirror tree; a range that cannot be resolved (no previous SHA, deleted ref, failed, empty or
+truncated comparison) writes nothing and names the reason in the relay's push-sync log line and
+event. Retyping a spec to a task moves the link from the brief to the task plan, so the tree keeps
+one owner.
 
 Backfill for plans that predate the write-back:
 
@@ -578,10 +874,12 @@ node --experimental-strip-types scripts/link-plan-mrs.ts --apply    # write
 ```
 
 It matches branch first and title second, never guesses: a branch with two MRs is `ambiguous` and
-gets nothing. It writes only the one line it adds, without a YAML round trip, so the diff is the
-backfill and nothing else. The last line counts everything (`linked=N branch_only=N unchanged=N
-unmatched=N ambiguous=N failed=N`) and the script exits 1 when a plan is unmatched, ambiguous, or a
-lookup failed, so a CI run cannot look green with orphans in it.
+gets nothing. A plan whose matched merge request is already claimed by another mirror file is
+`owned` and is not linked. It writes only the one line it adds, without a YAML round trip, so the
+diff is the backfill and nothing else. The last line counts everything (`linked=N branch_only=N
+unchanged=N unmatched=N ambiguous=N owned=N failed=N`) and the script exits 1 when a plan is
+unmatched, ambiguous, already owned, or a lookup failed, so a CI run cannot look green with orphans
+in it.
 
 Two details matter if you write a script of your own against this code:
 
@@ -605,7 +903,8 @@ relay’s `KIT_WEBHOOK_TOKEN` (or the group `GITLAB_WEBHOOK_TOKEN`); `ensure-web
 refuses to register a hook without it.
 `ensure-webhook` (CLI at setup, or first inbound webhook) registers Push / Issue / MR / Comment /
 Pipeline hooks.
-A branch push walks `.slopkit/specs` and `.slopkit/plans` at that SHA and updates existing issues/MRs.
+A branch push projects only the mirror files among its changed paths at that SHA and updates their
+existing issues and open merge requests, with the same one-owner rule as above.
 
 Pipeline events only reach a project’s hook once `kit:ensure-webhook` has re-run there after this
 change; the registration is a PUT, so re-running updates the existing hook instead of duplicating

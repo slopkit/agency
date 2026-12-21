@@ -16,9 +16,10 @@
  * Env: GITLAB_TOKEN (or KIT_TOKEN_DOCUMENTER), CI_PROJECT_ID, CI_PROJECT_PATH,
  * CI_PROJECT_URL, CI_DEFAULT_BRANCH, GITLAB_HOST.
  */
-import { RuntimeClient } from "@slopkit/runtime-client";
+import { roleRuntimeClient } from "../runtime/role-runtime.ts";
 import { documenterSweepConversationId } from "../agent-ci/conversation-id.ts";
 import { createGitLabClient } from "../gitlab/client.ts";
+import { gitLabForge } from "../forge/gitlab.ts";
 import { gitlabEnvConfig } from "../gitlab/env.ts";
 import { KIT, STATUS } from "../gitlab/labels.ts";
 import type { LabelEvent } from "../gitlab/mr-history.ts";
@@ -27,6 +28,7 @@ import {
   agencyDocumenterSweepSessionName,
   agencyDocumenterSweepSessionPrefix,
 } from "../runtime/session.ts";
+import { assertRoleToken } from "../runtime/role-env.ts";
 import {
   ciRunFromEnv,
   dispatchDailySession,
@@ -158,11 +160,7 @@ export function buildSweepPrompt(
 export function assertDocumenterConfigured(
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  if (!(env.KIT_TOKEN_DOCUMENTER || "").trim()) {
-    throw new Error(
-      "KIT_TOKEN_DOCUMENTER is not set; run kit:ensure-identities on the default branch first",
-    );
-  }
+  assertRoleToken("documenter", env);
 }
 
 export async function dispatchDocumenterSweep(opts: {
@@ -198,42 +196,49 @@ export async function dispatchDocumenterSweep(opts: {
   });
 }
 
-async function main(): Promise<void> {
-  assertDocumenterConfigured();
-  const run = ciRunFromEnv(process.env, {
-    repoUrl: process.env.KIT_DOCUMENTER_REPO_URL,
+/** One project's documentation sweep; see `runGuardianDaily` for the env. */
+export async function runDocumenterSweep(env: NodeJS.ProcessEnv): Promise<string> {
+  assertDocumenterConfigured(env);
+  const run = ciRunFromEnv(env, {
+    repoUrl: env.KIT_DOCUMENTER_REPO_URL,
   });
   const since = new Date(
     Date.now() - SWEEP_WINDOW_HOURS * 60 * 60 * 1000,
   );
-  const { apiUrl, token } = gitlabEnvConfig();
-  const gitlab = createGitLabClient({
+  const { apiUrl, token } = gitlabEnvConfig(env);
+  const forge = gitLabForge(createGitLabClient({
     apiUrl,
     projectId: run.projectId,
     token,
-  });
-  const mrs = await gitlab.listMergedMergeRequests({
-    updatedAfter: since.toISOString(),
-  });
+  }));
+  const merged = await forge.listMergedChangesSince(since.toISOString());
   const mrGaps = await findUndocumentedMerges({
-    mrs,
-    labelEvents: (mrIid) => gitlab.fetchMrLabelEvents(mrIid),
+    mrs: merged.map((c) => ({
+      iid: c.number,
+      title: c.title,
+      merged_at: c.mergedAt ?? null,
+      labels: c.labels,
+      web_url: c.url,
+    })),
+    labelEvents: (mrIid) => forge.listLabelEvents(mrIid),
     since,
   });
+  const commits = await forge.listCommitsSince({
+    ref: run.defaultBranch,
+    since: since.toISOString(),
+  }).catch(() => []);
   const commitGaps = await findUndocumentedCommits({
-    commits: await gitlab.listCommitsSince({
-      ref: run.defaultBranch,
-      since: since.toISOString(),
-    }).catch(() => []),
-    mergeRequestsFor: (sha) => gitlab.mergeRequestsForCommit(sha),
+    commits: commits.map((c) => ({
+      id: c.sha,
+      title: c.title,
+      parent_ids: c.parentShas,
+    })),
+    mergeRequestsFor: (sha) => forge.listChangesForCommit(sha),
     since,
   });
   const gaps = [...mrGaps, ...commitGaps];
   if (gaps.length === 0) {
-    console.log(
-      `documenter-sweep: nothing missing since ${since.toISOString()}`,
-    );
-    return;
+    return `documenter-sweep: nothing missing since ${since.toISOString()}`;
   }
   console.log(
     `documenter-sweep: ${gaps.length} change(s) without documentation: ${
@@ -242,14 +247,18 @@ async function main(): Promise<void> {
       ).join(",")
     }`,
   );
-  const client = RuntimeClient.fromEnv(process.env);
+  const client = roleRuntimeClient("documenter", env);
   const result = await dispatchDocumenterSweep({
     client: client as unknown as SweepRuntimeClient,
     ...run,
     gaps,
-    env: documenterCreateEnv(process.env),
+    env: documenterCreateEnv(env),
   });
-  console.log(dispatchLine(result));
+  return dispatchLine(result);
+}
+
+async function main(): Promise<void> {
+  console.log(await runDocumenterSweep(process.env));
 }
 
 if (import.meta.main) {

@@ -12,6 +12,8 @@ import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { gitlabEnvConfig } from "../src/gitlab/env.ts";
 import { cloneDepthForRole, resolveJobClone } from "../src/relay/clone.ts";
+import { forgeFromEnv, forgeKindFromEnv, gitHubRepoOf } from "../src/forge/from-env.ts";
+import { forgeText } from "../src/forge/vocabulary.ts";
 import { utcDay } from "../src/util/day.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
@@ -187,6 +189,13 @@ export function agencyLeaf(role: string): string {
 
 export type DispatchDeps = {
   client: RuntimeApi;
+  /**
+   * The handler's environment: role tokens, create-time forwards, the memory
+   * group. A connection's handler passes its own, so nothing in the dispatch
+   * falls back to the process env and another tenant's credentials. Absent
+   * means `process.env`.
+   */
+  env?: NodeJS.ProcessEnv;
   preflight?: (work: AgentWork) => Promise<PreflightDecision>;
   resolveClone?: (work: AgentWork) => Promise<{ cloneUrl: string; branch: string }>;
   consumeColdStart?: (projectId: string, mrIid: number) => boolean;
@@ -264,6 +273,7 @@ function wakeFailure(
     work,
     notifyFailure: deps.notifyFailure,
     castMarker: deps.castMarker,
+    ...(deps.env ? { env: deps.env } : {}),
   };
 }
 
@@ -382,8 +392,9 @@ async function createStewardSession(
   lifecycle: SessionLifecycleDeps,
   name: string,
 ): Promise<RuntimeSession> {
-  const day = agencyStewardSessionDay({ env: process.env });
-  const steward = stewardCreateSettings(work, process.env);
+  const env = deps.env ?? process.env;
+  const day = agencyStewardSessionDay({ env });
+  const steward = stewardCreateSettings(work, env);
   const host = deps.imageHost ?? "repo.slopkit.dev";
   const agent = agencyImageRef(work.role, host);
   relayLog(
@@ -403,7 +414,7 @@ async function createStewardSession(
     date: day.date,
     ...mentionContext(work),
   };
-  const createEnv = stewardCreateEnv(process.env);
+  const createEnv = stewardCreateEnv(env);
   return await createOrJoinSession(
     work,
     name,
@@ -448,7 +459,9 @@ async function createOperatorSession(
     role: "operator",
     ...mentionContext(work),
   };
-  const createEnv = operatorCreateEnv(process.env, { ownerSession: name });
+  const createEnv = operatorCreateEnv(deps.env ?? process.env, {
+    ownerSession: name,
+  });
   return await createOrJoinSession(
     work,
     name,
@@ -503,7 +516,7 @@ async function createIndexerSession(
     date: today,
     ...mentionContext(work),
   };
-  const createEnv = indexerCreateEnv(process.env);
+  const createEnv = indexerCreateEnv(deps.env ?? process.env);
   return await createOrJoinSession(
     work,
     name,
@@ -777,8 +790,9 @@ async function triggerWork(
   const env = roleCreateEnv({
     role: work.role,
     ...(work.projectPath ? { projectPath: work.projectPath } : {}),
-    token: relayRoleToken(work.role),
+    token: await relayRoleToken(work.role, deps.env),
     emptyAnswer: "omit-env",
+    ...(deps.env ? { env: deps.env } : {}),
   });
   const input: TriggerInput = {
     agent: agencyLeaf(work.role),
@@ -1002,6 +1016,8 @@ async function dispatchWork(
       prompt,
     ].join("\n");
   }
+  // The wake text is written in GitLab's words; a GitHub session reads its own.
+  prompt = forgeText(prompt, forgeKindFromEnv(deps.env ?? process.env));
 
   // Stamped once per wake, before the dispatch attempt: it seeds the silence
   // window *and* the failure-note key, so the throw path and the detector agree
@@ -1097,6 +1113,9 @@ export async function resolveCloneFromEnv(
   }
   const branch =
     work.mode === "split" || work.mode === "epic-split" ? "target" : "source";
+  if (forgeKindFromEnv(env) === "github") {
+    return await resolveGitHubClone(work, env, token, branch);
+  }
   return resolveJobClone({
     projectId: work.projectId,
     mrIid: work.mrIid,
@@ -1105,4 +1124,30 @@ export async function resolveCloneFromEnv(
     branch,
     ...(work.defaultBranch ? { defaultBranch: work.defaultBranch } : {}),
   });
+}
+
+/**
+ * The GitHub clone: `<web>/<owner>/<repo>.git` and the pull request's branch.
+ * Rig sends the session's token as Basic auth to `GITLAB_HOST`, which a
+ * GitHub session sets to the GitHub host, so the URL carries no credential.
+ */
+async function resolveGitHubClone(
+  work: AgentWork,
+  env: NodeJS.ProcessEnv,
+  token: string,
+  branch: "source" | "target",
+): Promise<{ cloneUrl: string; branch: string }> {
+  const forge = forgeFromEnv(work.projectId, { ...env, GITHUB_TOKEN: token });
+  const web = (env.KIT_FORGE_WEB_URL || "https://github.com").replace(/\/+$/, "");
+  const cloneUrl = `${web}/${gitHubRepoOf(work.projectId, env)}.git`;
+  if (work.mrIid <= 0) {
+    const name = work.defaultBranch || await forge.getDefaultBranch() || "";
+    if (!name) throw new Error("resolveGitHubClone: no default branch");
+    return { cloneUrl, branch: name };
+  }
+  const change = await forge.getChange(work.mrIid);
+  return {
+    cloneUrl,
+    branch: branch === "target" ? change.targetBranch : change.sourceBranch,
+  };
 }
