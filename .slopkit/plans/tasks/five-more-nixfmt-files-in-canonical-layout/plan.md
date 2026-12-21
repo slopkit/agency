@@ -5,6 +5,7 @@ kind: task
 spec: guardian-five-more-nixfmt-entries-leave-the-expect-list
 source_mr_iid: 370
 split_from_mr_iid: 370
+mr_iid: 371
 ---
 ---
 title: Five more Nix formatting entries leave the expect list
