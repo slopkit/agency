@@ -1,6 +1,7 @@
 ---
 title: A protector red from a GitLab 503 is retried
 kind: spec
+mr_iid: 369
 ---
 # A protector red from a GitLab 503 is retried
 
