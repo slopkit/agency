@@ -1,6 +1,7 @@
 ---
 title: Five more Nix formatting entries leave the expect list
 kind: spec
+mr_iid: 370
 ---
 # Five more Nix formatting entries leave the expect list
 
