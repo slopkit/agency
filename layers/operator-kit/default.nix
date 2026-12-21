@@ -9,7 +9,12 @@
 # There is no way to compose a layer for its packages while dropping its services:
 # `mergeService` overrides fields, and a null-command service throws. So the
 # operator gets its own layer. Do not edit `layers/agency`; the eight MR roles keep Flue.
-{ lib, layers, pkgs, ... }:
+{
+  lib,
+  layers,
+  pkgs,
+  ...
+}:
 let
   # The Flue-free runtime dependencies the shared tool bodies import. Same npm
   # derivation as `layers/agency`, but it composes no `flue`: `--omit=dev
@@ -17,7 +22,7 @@ let
   # runtime deps. The tool sources come from the `files` entries at the bottom.
   agencyTools = pkgs.buildNpmPackage {
     pname = "slopkit-agency-operator-tools";
-    version = "0.1.0";
+    version = "0.2.1";
     src = lib.fileset.toSource {
       root = ../..;
       fileset = lib.fileset.unions [
@@ -26,10 +31,13 @@ let
         ../../.npmrc
       ];
     };
-    npmDepsHash = "sha256-JFyBcC9CfdQRlAFfYvRwSq/LO4UoSQDfkyb+fU7XdMo=";
+    npmDepsHash = "sha256-3mhWs/QNRhDfOWI07eb3gLaII3+W4sR2+MI3cZZukiw=";
     nodejs = pkgs.nodejs_26;
     dontNpmBuild = true;
-    npmInstallFlags = [ "--omit=dev" "--omit=peer" ];
+    npmInstallFlags = [
+      "--omit=dev"
+      "--omit=peer"
+    ];
     installPhase = ''
       runHook preInstall
       mkdir -p $out/lib/node_modules
@@ -48,12 +56,11 @@ let
   #
   # `builtins.toFile` returns a store *path*, which is what
   # `tools.<name>.source` is typed as; a derivation here fails evaluation.
-  rewriteTool = src:
-    builtins.toFile "bot-operator-tool-${baseNameOf src}"
-      (builtins.replaceStrings
-        [ "\"@slopkit/agency/" ]
-        [ "\"../kit/" ]
-        (builtins.readFile src));
+  rewriteTool =
+    src:
+    builtins.toFile "bot-operator-tool-${baseNameOf src}" (
+      builtins.replaceStrings [ "\"@slopkit/agency/" ] [ "\"../kit/" ] (builtins.readFile src)
+    );
 
 in
 {
@@ -99,7 +106,7 @@ in
   };
 
   # `scripts/wait-ci.sh` needs `glab` and `grep`; `sed`/`awk`/`diff` are table
-  # stakes for a shell an agent is told to work in, and `rg` backs memory_search.
+  # stakes for a shell an agent is told to work in, and `rg` backs memory_grep.
   # `glab` stays here rather than via `layers.gitlab` so only the operator and the
   # steward compose that layer. OpenCode itself comes from the `opencode` layer.
   packages = [
@@ -109,6 +116,8 @@ in
     pkgs.diffutils
     pkgs.ripgrep
     pkgs.glab
+    # GitHub sessions (`KIT_FORGE=github`): `gh` reads `GITHUB_TOKEN`.
+    pkgs.gh
   ];
 
   # `layers/opencode` generates `opencode.json` from the composed models, so the
@@ -121,9 +130,15 @@ in
       baseURL = "https://api.deepseek.com/v1";
       apiKeyEnv = "DEEPSEEK_API_KEY";
       models = {
-        deepseek-v4-flash = { name = "DeepSeek V4 Flash"; };
-        deepseek-chat = { name = "DeepSeek Chat"; };
-        deepseek-reasoner = { name = "DeepSeek Reasoner"; };
+        deepseek-v4-flash = {
+          name = "DeepSeek V4 Flash";
+        };
+        deepseek-chat = {
+          name = "DeepSeek Chat";
+        };
+        deepseek-reasoner = {
+          name = "DeepSeek Reasoner";
+        };
       };
     };
   };
@@ -137,7 +152,10 @@ in
       { domain = "api.openai.com"; }
       { domain = "api.anthropic.com"; }
     ];
-    fs.writeAllow = [ "/workspace" "/home/agent" ];
+    fs.writeAllow = [
+      "/workspace"
+      "/home/agent"
+    ];
   };
 
   files."AGENTS.md" = {
@@ -223,13 +241,17 @@ in
       description = "Create or update a page in the group memory wiki.";
       source = rewriteTool ../../src/tools/opencode/memory-write.ts;
     };
-    "memory-search" = {
+    "memory-grep" = {
       description = "Search the group memory wiki.";
-      source = rewriteTool ../../src/tools/opencode/memory-search.ts;
+      source = rewriteTool ../../src/tools/opencode/memory-grep.ts;
     };
     "memory-list" = {
       description = "List pages under a memory wiki scope.";
       source = rewriteTool ../../src/tools/opencode/memory-list.ts;
+    };
+    "memory-ask" = {
+      description = "Ask the shared memory a question; a separate agent that has read it answers.";
+      source = rewriteTool ../../src/tools/opencode/memory-ask.ts;
     };
     "memory-projects" = {
       description = "List the project knowledge bases in the memory wiki.";
@@ -256,6 +278,14 @@ in
   files.".opencode/kit/agent-ci/conversation-id.ts".source = ../../src/agent-ci/conversation-id.ts;
   files.".opencode/kit/agents/identities.ts".source = ../../src/agents/identities.ts;
   files.".opencode/kit/errors.ts".source = ../../src/errors.ts;
+  files.".opencode/kit/forge/gitlab.ts".source = ../../src/forge/gitlab.ts;
+  files.".opencode/kit/forge/types.ts".source = ../../src/forge/types.ts;
+  files.".opencode/kit/forge/note-role.ts".source = ../../src/forge/note-role.ts;
+  files.".opencode/kit/forge/from-env.ts".source = ../../src/forge/from-env.ts;
+  files.".opencode/kit/forge/github.ts".source = ../../src/forge/github.ts;
+  files.".opencode/kit/forge/github-labels.ts".source = ../../src/forge/github-labels.ts;
+  files.".opencode/kit/forge/verdict-checks.ts".source = ../../src/forge/verdict-checks.ts;
+  files.".opencode/kit/github/http.ts".source = ../../src/github/http.ts;
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
   files.".opencode/kit/gitlab/env.ts".source = ../../src/gitlab/env.ts;
   files.".opencode/kit/gitlab/http.ts".source = ../../src/gitlab/http.ts;
@@ -272,6 +302,8 @@ in
   files.".opencode/kit/memory/backend.ts".source = ../../src/memory/backend.ts;
   files.".opencode/kit/memory/core.ts".source = ../../src/memory/core.ts;
   files.".opencode/kit/memory/gitlab-api.ts".source = ../../src/memory/gitlab-api.ts;
+  files.".opencode/kit/memory/mcp-call.ts".source = ../../src/memory/mcp-call.ts;
+  files.".opencode/kit/memory/operator-layer.ts".source = ../../src/memory/operator-layer.ts;
   files.".opencode/kit/memory/paths.ts".source = ../../src/memory/paths.ts;
   files.".opencode/kit/memory/repo.ts".source = ../../src/memory/repo.ts;
   files.".opencode/kit/memory/store.ts".source = ../../src/memory/store.ts;
@@ -288,8 +320,12 @@ in
   files.".opencode/kit/tools/core/acl.ts".source = ../../src/tools/core/acl.ts;
   files.".opencode/kit/tools/core/description.ts".source = ../../src/tools/core/description.ts;
   files.".opencode/kit/tools/core/gitlab-actions.ts".source = ../../src/tools/core/gitlab-actions.ts;
-  files.".opencode/kit/tools/core/session-transcripts.ts".source = ../../src/tools/core/session-transcripts.ts;
-  files.".opencode/kit/tools/core/transcript-window.ts".source = ../../src/tools/core/transcript-window.ts;
+  files.".opencode/kit/tools/core/links.ts".source = ../../src/tools/core/links.ts;
+  files.".opencode/kit/tools/core/project-root.ts".source = ../../src/tools/core/project-root.ts;
+  files.".opencode/kit/tools/core/session-transcripts.ts".source =
+    ../../src/tools/core/session-transcripts.ts;
+  files.".opencode/kit/tools/core/transcript-window.ts".source =
+    ../../src/tools/core/transcript-window.ts;
   files.".opencode/kit/tools/core/session-stop.ts".source = ../../src/tools/core/session-stop.ts;
   files.".opencode/kit/tools/core/set-status.ts".source = ../../src/tools/core/set-status.ts;
   files.".opencode/kit/tools/core/subscriptions.ts".source = ../../src/tools/core/subscriptions.ts;
