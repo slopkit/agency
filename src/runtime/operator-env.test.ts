@@ -275,7 +275,27 @@ describe("operatorCreateEnv", () => {
     ).toBeUndefined();
   });
 
-  it("never puts the operator on the tiered memory: it runs no mem service", () => {
+  it("forwards the ask token and runtime on the layer backend only", () => {
+    const layered = operatorCreateEnv({
+      KIT_TOKEN_OPERATOR: "pat",
+      KIT_MEMORY_LAYER_GROUPS: "slopkit",
+      MEM_ASK_TOKEN: "ask-jwt",
+      RIG_RUNTIME_URL: "https://rig.example",
+    } as NodeJS.ProcessEnv);
+    expect(layered).toMatchObject({
+      KIT_MEMORY_BACKEND: "layer",
+      MEM_ASK_TOKEN: "ask-jwt",
+      MEM_ASK_RUNTIME_URL: "https://rig.example",
+    });
+    const builtin = operatorCreateEnv({
+      KIT_TOKEN_OPERATOR: "pat",
+      MEM_ASK_TOKEN: "ask-jwt",
+      RIG_RUNTIME_URL: "https://rig.example",
+    } as NodeJS.ProcessEnv);
+    expect(builtin).not.toHaveProperty("MEM_ASK_TOKEN");
+  });
+
+  it("never puts the operator on the tiered memory: it serves the flat wiki", () => {
     expect(
       operatorCreateEnv({
         KIT_TOKEN_OPERATOR: "pat",

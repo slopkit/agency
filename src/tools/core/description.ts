@@ -83,6 +83,8 @@ export type UpdateDescriptionOutput = {
   updated: boolean;
   section: DescriptionSection;
   characters: number;
+  /** The merge request's page. */
+  webUrl?: string;
 };
 
 function missingHeadings(
@@ -448,5 +450,6 @@ export async function updateDescription(
     updated: true,
     section: data.section,
     characters: description.length,
+    ...(mr.url ? { webUrl: mr.url } : {}),
   };
 }

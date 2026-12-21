@@ -15,7 +15,9 @@ import type {
   Forge,
   ReadPatience,
   ReactionTarget,
+  ForgeLinks,
 } from "./types.ts";
+import { forgeLinks } from "./types.ts";
 
 const STATES: Record<string, ChangeState> = {
   opened: "open",
@@ -73,8 +75,19 @@ export class GitLabForge implements Forge {
 
   readonly client: GitLabClient;
 
+  private webUrl: Promise<string | null> | null = null;
+
   constructor(client: GitLabClient) {
     this.client = client;
+  }
+
+  async links(): Promise<ForgeLinks | null> {
+    this.webUrl ??= this.client.getProject().then((project) => project.web_url ?? null);
+    this.webUrl.catch(() => {
+      this.webUrl = null;
+    });
+    const base = await this.webUrl;
+    return base ? forgeLinks("gitlab", base) : null;
   }
 
   async getRepoPath(): Promise<string | null> {

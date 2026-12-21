@@ -7,7 +7,13 @@
     protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
   };
 
-  outputs = { nixpkgs, kit, protector, ... }:
+  outputs =
+    {
+      nixpkgs,
+      kit,
+      protector,
+      ...
+    }:
     import ../role-outputs.nix {
       inherit nixpkgs kit;
       role = "operator";

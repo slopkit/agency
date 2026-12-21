@@ -6,12 +6,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The operator has the same memory as the Flue roles. It composes rig's `memory-services` (the mem service and `ask`) with no Flue, and on the layer backend its `memory-read`, `memory-write`, `memory-grep` and `memory-list` tools call its mem service, which commits as `bot-operator`. Off the layer they keep the built-in path. The new `memory-ask` tool forwards a question to the shared memory-ask session, as `mcp__memory-ask__ask` does for the Flue roles, and the operator's create env carries `MEM_ASK_TOKEN` and `MEM_ASK_RUNTIME_URL` on the layer backend. Needs a rig with the `memory-services` layer.
+- Tool results carry web links, so a transcript can link what an agent did: `mr_comment` and `mr_ask_human` return `webUrl` and `noteUrl` (a commit comment returns `commitUrl`); `mr_update_description`, `mr_set_status` and `mr_retype` return the MR's `webUrl`; `git_push_branch` returns `branchUrl`, and `webUrl` when the session has an MR; `memory_write` returns `fileUrl` and `commitUrl` in the memory project. A forge exposes them as `links()`; a host that does not say where the repository is, or a failed lookup, leaves them out and never fails the tool.
 - Hosted mode (`KIT_HOSTED=1`), step 6 of the multi-forge spec: a relay with no env tenant that serves one public GitHub App for every tenant, invite only. See the relay README, *Hosted mode*.
   - `POST /hooks/github/app` checks the App's signature (`KIT_GITHUB_APP_WEBHOOK_SECRET_REF`). An installation by an invited account makes tenant `gh-<login>` with the App as its one identity; any other installation goes on the waitlist. Uninstalling removes the tenant, and suspending it stops its wakes.
   - Every other App delivery goes to the tenant of the account that sent it. An account with no tenant gets 202 and wakes nothing.
   - `/hooks/gitlab`, `/hooks/github`, `/debug`, `/api/state`, `/api/events`, the re-drive route and `/api/operator/*` answer 404 on a hosted relay, because they read or act across every tenant.
   - `scripts/tenants.ts` gains `invite`, `uninvite` and `waitlist`. Inviting an account on the waitlist makes its tenant at once.
 - `deploy-cloud.nix`: the hosted relay as the Push app `kit-relay-cloud` at `relay.cloud.slopkit.dev`, with its own database and every App setting as a `bao://platform/github-app` reference. The `deploy-cloud` and `wait-cloud` jobs are manual on the default branch until the App and its DNS record exist.
+- Hosted relay: admins approve and pre-invite accounts and attach SlopKit runtimes from the console; owners set their own runtime. See the relay README, *Accounts and runtimes*.
+  - Routes `/api/hosted/*` (served only when the console signs in with GitHub) and the console views `#/pending`, `#/settings` and `#/admin`. An own runtime must be `https`, must not sit on a SlopKit runtime's domain or a blocked network, and must answer `GET /v1/sessions`; its token goes to OpenBao, never the database.
+  - New settings `KIT_HOSTED_ADMINS`, `KIT_HOSTED_RUNTIMES` and `KIT_HOSTED_BLOCKED_NETS`, set in `deploy-cloud.nix`.
+  - `scripts/tenants.ts invite <login> --runtime slopkit-<name>` attaches a SlopKit runtime when the invite makes the tenant.
+  - The GitHub App needs the Organization permission "Members: read", so the relay can ask whether a person owns an organization.
 - `KIT_CONSOLE_OAUTH_CLIENT_ID`, `KIT_CONSOLE_OAUTH_CLIENT_SECRET`, `KIT_CONSOLE_SECRET`, `KIT_GITHUB_APP_ID` and `KIT_GITHUB_APP_SLUG` may be `bao://` references; the relay reads them when it starts.
 
 ### Security
@@ -20,6 +27,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- CI jobs no longer carry the `k8s` tag, so either Nix runner can take them, agentix or discworld. That includes the jobs in `templates/gitlab-ci/agentic.yml`. The tag had pinned them to the agentix runner alone, so they queued there while discworld sat idle. None of them talk to the cluster. Push's `deploy` keeps `[nix, k8s]`.
 - The relay deployed at relay.slopkit.dev reads `bao://` references from agentix's OpenBao (`BAO_ADDR`, Kubernetes auth as role `kit-relay`), so a stored connection can keep its credentials there instead of in env. That role may only read `secret/data/tenant/*`.
 
 ## [0.2.1] - 2026-12-19
@@ -221,6 +229,15 @@ All notable changes to this project are documented here. The format follows [Kee
   be read is counted `lane-unjudged` and keeps the tracker open instead of
   closing it on an answer nobody got.
 
+- Every publish proves the fleet after its loop. A role whose `latest` does not
+  resolve gets one bounded publish of its agent `latest` and one re-read; a role
+  the registry could not answer for gets no repair, and any role still missing
+  or unreadable ends the run red naming it. The publish summary carries
+  `fleet=11/11` or `fleet=MISSING:<roles>` / `fleet=UNREADABLE:<roles>`, and the
+  nightly `default-branch` line carries the same token and stays green whatever
+  it says. The read checks presence only, sends no credential, and never reports
+  a complete fleet it did not prove.
+
 ### Changed
 
 - A stored connection's issue events start no project pipeline (`RelayDeps.issuePipelines: false`): its projects do not include `agentic.yml`, so the `kit:sync-webhook` pipeline would run their own CI instead. Push sync already runs in the relay. The relay's own tenant keeps the pipeline.
@@ -358,6 +375,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - A lane started from a checkout path that holds a space, `#` or `%` runs now
   instead of exiting 0 having done nothing: its entrypoint test compared an
   encoded URL with the path as typed and read false there.
+- A red default branch whose trace holds only bare `ERROR:` lines reports their
+  count instead of `no count: no error summary in the trace`. The runner's
+  closing `ERROR: Job failed` stays excluded, and a non-zero oxlint summary is
+  still the count that wins.
 - A publish writes refs the CLI accepts, and a refusal ends the run in one
   line. `scripts/ci-publish-agents.sh` built
   `repo.slopkit.dev/agents/agency-<role>@latest` for both tags of every role,

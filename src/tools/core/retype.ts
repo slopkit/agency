@@ -44,6 +44,8 @@ export type RetypeOutput = {
   reason: string;
   kind: "spec" | "task";
   labels: string[];
+  /** The merge request's page. */
+  webUrl?: string;
 };
 
 const KIND_LABELS: string[] = [KIT.spec, KIT.epic, KIT.task];
@@ -126,6 +128,7 @@ export async function retypeMr(
       reason: "already_that_kind",
       kind: data.kind,
       labels: mr.labels,
+      ...(mr.url ? { webUrl: mr.url } : {}),
     };
   }
   const escalation = data.kind === "spec";
@@ -187,5 +190,6 @@ export async function retypeMr(
     reason: escalation ? "escalated" : "downgraded",
     kind: data.kind,
     labels: nextLabels,
+    ...(mr.url ? { webUrl: mr.url } : {}),
   };
 }

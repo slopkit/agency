@@ -166,6 +166,7 @@ describe("operator acl", () => {
       "memory.grep",
       "memory.list",
       "memory.projects",
+      "memory.ask",
     ]));
   });
 
@@ -307,7 +308,7 @@ describe("memory tools by backend", () => {
     expect(toolNames(layer)).toContain("mr_comment");
   });
 
-  it("keeps the built-in memory tools when the layer backend has no MEM_MCP_URL (the operator runs no mem service)", () => {
+  it("keeps the built-in memory tools when the layer backend has no MEM_MCP_URL (no mem service to call)", () => {
     const tools = createToolsForRole("operator", mockCtx({ role: "operator" }), {
       env: { KIT_MEMORY_BACKEND: "layer" } as NodeJS.ProcessEnv,
     });

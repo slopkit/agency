@@ -205,6 +205,7 @@ export function createConsoleHandler(deps: ConsoleDeps) {
 
 const ASSETS: Record<string, string> = {
   "/app.js": "app.js",
+  "/hosted-views.js": "hosted-views.js",
   "/styles.css": "styles.css",
   "/fonts/bricolage.woff2": "fonts/bricolage.woff2",
   "/fonts/geist-mono.woff2": "fonts/geist-mono.woff2",

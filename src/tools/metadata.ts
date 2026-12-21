@@ -72,6 +72,8 @@ export const MEMORY_GREP_DESCRIPTION =
   "Grep markdown pages in the group memory wiki (shared, role, or both) for a regular expression. Prints each matching line with its path and line number. Uses ripgrep when available.";
 export const MEMORY_LIST_DESCRIPTION =
   "List markdown pages under a memory wiki scope.";
+export const MEMORY_ASK_DESCRIPTION =
+  "Ask the shared memory one self-contained question. A separate agent that has read every shared page answers with the pages it used, or says the memory does not say. It does not see your role's own pages and takes longer than a grep: use it when you do not know what to grep for, or when the answer spans several pages.";
 
 export const TRANSCRIPT_WINDOW_DESCRIPTION =
   "Read one session stream as a line-addressed window. Starts at a human turn, keeps the log that follows, compresses a tool call to its name and a short input with a reference to its output, and ends at the next human turn or after `maxLines` lines. The last field is the cursor for the next window. Use `session_transcripts` to find a stream path.";

@@ -11,12 +11,10 @@
 { lib, pkgs, ... }:
 let
   skills = import ./skills.nix { inherit pkgs; };
-  localSkills = lib.mapAttrsToList
-    (name: _: {
-      inherit name;
-      path = ./local + "/${name}";
-    })
-    (lib.filterAttrs (_: type: type == "directory") (builtins.readDir ./local));
+  localSkills = lib.mapAttrsToList (name: _: {
+    inherit name;
+    path = ./local + "/${name}";
+  }) (lib.filterAttrs (_: type: type == "directory") (builtins.readDir ./local));
 in
 {
   description = "Operator skills: Agency-owned workflow skills plus write-tech docs skills.";

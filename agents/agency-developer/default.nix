@@ -16,5 +16,7 @@
     layers.impeccable
     layers.agent-browser
     layers.quickpage
+    # OPENROUTER_API_KEY and openrouter.ai egress, for demo runs on free models.
+    layers.openrouter
   ];
 }

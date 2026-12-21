@@ -14,11 +14,12 @@ describe("refresh-webhooks CI rules", () => {
     ci.indexOf("\nkit:ensure-webhook-daily:"),
   );
 
-  it("is schedule-only, gated by KIT_RUN_WEBHOOK_REFRESH, and runs on agentix", () => {
+  it("is schedule-only, gated by KIT_RUN_WEBHOOK_REFRESH, and runs on any Nix runner", () => {
     expect(job).toContain(
       'if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_WEBHOOK_REFRESH == "1"',
     );
-    expect(job).toContain("k8s");
+    expect(job).toContain("- nix");
+    expect(job).not.toContain("k8s");
     expect(job).toContain("when: always");
     expect(job).toContain("when: never");
   });

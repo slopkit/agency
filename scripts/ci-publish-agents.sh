@@ -107,17 +107,31 @@ else
   TARGETS=("${ROLES[@]}")
 fi
 
-# One builder for both kinds: the ref a publish writes is the image host, the
-# kind's path, the target and its tag after `:`. Nothing else in this script
-# builds a publish ref, so a shape this CLI refuses can only be changed here —
-# and `src/ci/publish-agents.test.ts` pins the printed refs of an agent and of
-# the chromium layer so such a change reds the merge request that makes it.
+# One pair of builders for every publish ref: the image host, the kind's path,
+# the target and its tag after `:`. `target_ref` picks the pair for the run's
+# kind; a fleet repair always names an agent `latest` through `agent_ref`,
+# even inside a layer run, so a shape this CLI refuses can only be changed
+# here — and `src/ci/publish-agents.test.ts` pins the printed refs of an agent
+# and of the chromium layer so such a change reds the merge request that makes
+# it.
+agent_ref() { # role tag
+  echo "$HOST/agents/agency-$1:$2"
+}
+
+layer_ref() { # layer tag
+  echo "$HOST/layers/$1:$2"
+}
+
 target_ref() { # target tag
   if [[ "$KIND" == "layer" ]]; then
-    echo "$HOST/layers/$1:$2"
+    layer_ref "$1" "$2"
   else
-    echo "$HOST/agents/agency-$1:$2"
+    agent_ref "$1" "$2"
   fi
+}
+
+agent_latest_ref() { # role
+  agent_ref "$1" latest
 }
 
 if [[ -n "$PRINT_REFS" ]]; then
@@ -411,11 +425,19 @@ TAG_ARGS=(--tag latest --tag "$TAG")
 if [[ -n "${CI_COMMIT_SHORT_SHA:-}" && "$TAG" == "$CI_COMMIT_SHORT_SHA" ]]; then
   TAG_ARGS+=(--immutable-tag "$TAG")
 fi
+READ_BACK_NEEDED=1
+if [[ -n "$STOPPED_LINE" && $PUBLISHED -eq 0 ]]; then
+  READ_BACK_NEEDED=0
+fi
 READ_BACK=0
 FRESHNESS="ok"
-if [[ -n "$STOPPED_LINE" && $PUBLISHED -eq 0 ]]; then
+FLEET="unknown"
+FLEET_RED=0
+REPAIR_FAILED=0
+if [[ $READ_BACK_NEEDED -eq 0 ]]; then
   echo "read-back skipped: the run stopped on the ref shape before writing a tag"
   FRESHNESS="skipped"
+  FLEET="skipped"
 elif [[ -n "$NODE" ]]; then
   "$NODE" --experimental-strip-types scripts/assert-publish-freshness.ts \
     --host "$HOST" --started "$STARTED" "${TAG_ARGS[@]}" "${TARGET_ARGS[@]}" \
@@ -426,6 +448,64 @@ else
 fi
 if [[ $READ_BACK -ne 0 ]]; then
   FRESHNESS="red"
+fi
+
+# Ask the one fleet question after the loop: every role's `latest` at the route
+# `rig` pulls. A missing role gets one bounded agent-latest publish and one
+# re-read, even inside a layer run; an unreadable role gets no repair and reds.
+# The inventory module owns the read and the spelling, and emits a diagnostic
+# line on stderr for every role that is not present. A run that stopped on the
+# ref shape reads no fleet, and a host without Node cannot run the inventory:
+# neither may claim the fleet is complete.
+refresh_fleet() { # sets FLEET_TOKEN FLEET_MISSING FLEET_UNREADABLE
+  local out status=0 parsed
+  out="$("$NODE" --experimental-strip-types scripts/fleet-inventory.ts --host "$HOST")" || status=$?
+  if [[ $status -ne 0 ]]; then
+    echo "ERROR: fleet inventory failed (status ${status})"
+    return "$status"
+  fi
+  parsed="$(printf '%s\n' "$out" | sed -nE 's/^fleet-inventory (fleet=[^ ]+) missing=([^ ]*) unreadable=([^ ]*)$/\1|\2|\3/p' | tail -n 1)"
+  if [[ -z "$parsed" ]]; then
+    echo "ERROR: fleet inventory printed no result line"
+    return 1
+  fi
+  IFS='|' read -r FLEET_TOKEN FLEET_MISSING FLEET_UNREADABLE <<< "$parsed"
+}
+if [[ $READ_BACK_NEEDED -eq 0 || -z "$NODE" ]]; then
+  : # skipped with the read-back, or no Node to run the inventory
+elif ! refresh_fleet; then
+  FLEET="unknown"
+  FLEET_RED=1
+else
+  if [[ -n "$FLEET_MISSING" ]]; then
+    IFS=',' read -r -a MISSING_ROLES <<< "$FLEET_MISSING"
+    for role in "${MISSING_ROLES[@]}"; do
+      repair_ref="$(agent_latest_ref "$role")"
+      repair_out="$CALL_OUTPUT/repair-${role}.log"
+      echo "fleet repair ${role}: publishing ${repair_ref} once"
+      if publish_ref "$repair_ref" "$repair_out"; then
+        :
+      else
+        echo "ERROR: publish failed for ${repair_ref}"
+        REPAIR_FAILED=1
+      fi
+    done
+    if ! refresh_fleet; then
+      FLEET="unknown"
+      FLEET_RED=1
+    fi
+  fi
+  if [[ $FLEET_RED -eq 0 && -n "${FLEET_TOKEN:-}" ]]; then
+    FLEET="${FLEET_TOKEN#fleet=}"
+    if [[ -n "$FLEET_MISSING" ]]; then
+      echo "ERROR: fleet missing: ${FLEET_MISSING//,/ }"
+      FLEET_RED=1
+    fi
+    if [[ -n "$FLEET_UNREADABLE" ]]; then
+      echo "ERROR: fleet unreadable: ${FLEET_UNREADABLE//,/ }"
+      FLEET_RED=1
+    fi
+  fi
 fi
 
 # The summary's count is named for what this run published: a layer run has no
@@ -446,7 +526,7 @@ if [[ ${#NOT_REUSED_LAYERS[@]} -gt 0 ]]; then
   not_reused="$(printf '%s\n' "${NOT_REUSED_LAYERS[@]}" | sort -u | tr '\n' ' ')"
   echo "WARNING: browser layer(s) not reused: ${not_reused% }"
 fi
-echo "publish-agents summary: ${COUNT_KEY}=${#TARGETS[@]} failed_calls=${#FAILED[@]} attempted=${ATTEMPTED} skipped=$((PLANNED - ATTEMPTED)) layers_reused=${REUSED_LAYERS} layers_not_reused=${#NOT_REUSED_LAYERS[@]} freshness=${FRESHNESS}"
-if [[ -n "$STOPPED_LINE" || ${#FAILED[@]} -gt 0 || $READ_BACK -ne 0 ]]; then
+echo "publish-agents summary: ${COUNT_KEY}=${#TARGETS[@]} failed_calls=${#FAILED[@]} attempted=${ATTEMPTED} skipped=$((PLANNED - ATTEMPTED)) layers_reused=${REUSED_LAYERS} layers_not_reused=${#NOT_REUSED_LAYERS[@]} freshness=${FRESHNESS} fleet=${FLEET}"
+if [[ -n "$STOPPED_LINE" || ${#FAILED[@]} -gt 0 || $READ_BACK -ne 0 || $FLEET_RED -ne 0 || $REPAIR_FAILED -ne 0 ]]; then
   exit 1
 fi

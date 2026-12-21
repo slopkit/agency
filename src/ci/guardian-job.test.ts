@@ -11,9 +11,10 @@ describe("guardian-review CI rules", () => {
 
   const job = ci.slice(ci.indexOf("\nkit:guardian-review:"));
 
-  it("is schedule-only, gated by KIT_RUN_GUARDIAN, and runs on agentix", () => {
+  it("is schedule-only, gated by KIT_RUN_GUARDIAN, and runs on any Nix runner", () => {
     expect(job).toContain('if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_GUARDIAN == "1"');
-    expect(job).toContain("k8s");
+    expect(job).toContain("- nix");
+    expect(job).not.toContain("k8s");
     expect(job).toContain("when: always");
     expect(job).toContain("when: never");
   });
