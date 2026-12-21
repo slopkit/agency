@@ -54,18 +54,18 @@ a retry keyed on exit status alone can tell the two apart.
 
 ## Solution
 
-When `protector:check` stops because GitLab answered a 502 or 503 during its pinned-code fetch,
-GitLab runs it again, up to two times, without a person retrying the job. A policy finding still
-ends the first run red, because it exits with status 1. A single degraded GitLab minute no longer
-closes the merge gate for every open merge request or sends the developer to ask a human for a
-retry.
+When the Protector check job stops because GitLab answered a 502 or 503 during its pinned-code
+fetch, GitLab runs it again, up to two times, without a person retrying the job. A policy finding
+still ends the first run red, because it exits with status 1. A single degraded GitLab minute no
+longer closes the merge gate for every open merge request or sends the developer to ask a human
+for a retry.
 
 ## Delivery shape
 
-- Size: tiny
+- Size: small
 - Shape: single-task
-- Rationale: one retry block on one existing job, matching the exit-code rule the daily handoff
-  jobs already use; no new job, stage, secret or policy rule.
+- Rationale: one job definition with an exit-code retry, plus disabling the component's own job
+  because its `when` list merges into that job; no new stage, secret, script or policy rule.
 
 ## User Stories
 
@@ -78,45 +78,79 @@ retry.
 
 ## Implementation Decisions
 
-- The retry selects exit status only. GitLab 19.7 silently loses the exit-code retry when a
-  `when` list sits beside `exit_codes`; this is recorded above the daily handoff jobs in
-  [the CI configuration](../../../.gitlab-ci.yml) and pinned by
-  [`src/ci/dispatch-retry-jobs.test.ts`](../../../src/ci/dispatch-retry-jobs.test.ts). The
-  `protector:check` override therefore carries `max: 2` and `exit_codes: [2, 128]`, and no
-  `when:`.
-- Proposed change, the existing `protector:check` override block at the end of
-  [`.gitlab-ci.yml`](../../../.gitlab-ci.yml):
+- The retry selects exit status only. GitLab takes one selection, and a job holding a `when` list
+  beside `exit_codes` silently loses the exit-code retry, the rule pinned for the daily handoff
+  jobs by
+  [`src/ci/dispatch-retry-jobs.test.ts`](../../../src/ci/dispatch-retry-jobs.test.ts). The job
+  that runs the check carries `max: 2`, `exit_codes: [2, 128]` and no `when`.
+
+- The component's `protector:check` job cannot carry that retry. The included
+  `slopkit/protector/check` job sets `retry: max: 2, when: [runner_system_failure,
+  scheduler_failure]`, and GitLab merges included job hashes into the local job of the same
+  name. Through the project's CI lint on 2026-12-21, a local `retry` with `exit_codes` on
+  `protector:check` merged to a mapping with both `when` and `exit_codes`, the pair that loses
+  the exit-code retry.
+
+- Keep the component include and its inputs (`stage: check`, `gate: ci`, `version: 540841b1`).
+  The local `protector:check` block disables the included job with `rules: [{when: never}]`. A
+  local `protector-check` job in the same `check` stage, tagged `nix`, runs the check instead
+  and references the included job's `stage`, `image`, `interruptible`, `coverage`, `variables`,
+  `script` and `artifacts` with `!reference`, so the component still owns the script and pinned
+  inputs. Only the component's five `rules` entries (merge request, default branch, pipeline,
+  trigger, api) are copied into the local job, because the `protector:check` override replaced
+  the rules a reference would read. Shape, as merged and linted on 2026-12-21:
 
   ```yaml
   protector:check:
-    tags:
-      - nix
-    # Protector fetches its pinned rules and adapters with git on every run. A
-    # GitLab 502/503 ends that fetch at exit 2 or 128; a policy finding is
-    # exit 1 and stays red on the first run. Exit-code matching only, because
-    # GitLab drops the exit-code retry beside a `when` list.
+    rules:
+      - when: never
+
+  protector-check:
+    stage: !reference [protector:check, stage]
+    image: !reference [protector:check, image]
+    interruptible: !reference [protector:check, interruptible]
+    tags: [nix]
     retry:
       max: 2
-      exit_codes:
-        - 2
-        - 128
+      exit_codes: [2, 128]
+    coverage: !reference [protector:check, coverage]
+    variables: !reference [protector:check, variables]
+    script: !reference [protector:check, script]
+    artifacts: !reference [protector:check, artifacts]
+    rules:
+      - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      - if: $CI_PIPELINE_SOURCE == "pipeline"
+      - if: $CI_PIPELINE_SOURCE == "trigger"
+      - if: $CI_PIPELINE_SOURCE == "api"
   ```
 
-- This replaces the runner-system retry the `slopkit/protector/check` component sets on this job
-  (a dropped runner), because GitLab accepts one selection. The remote component include, its
-  inputs, the `tags` override and the stage stay as they are.
+  In the linted merged configuration, `protector-check` resolves with `retry: max: 2,
+  exit_codes: [2, 128]` and no `when`, and `protector:check` carries only `rules: [{when:
+  never}]`.
+
+- This drops the dropped-runner retry the component sets on its job (a delayed script failure
+  now waits for a person), because GitLab accepts one selection. A GitLab 502/503 cost 14 red
+  jobs in five hours on 12-20; a dropped runner is rarer.
+- The job that runs changes name from `protector:check` to `protector-check`. No script or doc
+  in this repository reads the `protector:check` job by name.
 - No new secret, variable, stage or pipeline rule.
 
 ## Testing Decisions
 
 The CI-config assertions in
 [`src/ci/dispatch-retry-jobs.test.ts`](../../../src/ci/dispatch-retry-jobs.test.ts) already read a
-job block from `.gitlab-ci.yml` and inspect its `retry:` mapping. Add `protector:check` there:
-its retry max is 2, its `exit_codes` are 2 and 128, and it has no `when` key. The test reads the
-file only; no runner or GitLab API is needed.
+job block from `.gitlab-ci.yml` and inspect its `retry:` mapping. Cover the two local blocks
+there: `protector:check` has no `retry` key and its rules disable it with `when: never`;
+`protector-check` has retry max 2, `exit_codes` 2 and 128, no `when` key, and references the
+component job's script, variables and artifacts. The test reads the file only, so no runner or
+GitLab API is needed; the merged-config check against the included component belongs in the
+task's proof, not in the unit test.
 
 ## Out of Scope
 
+- Changing the `slopkit/protector/check` component, its hardcoded retry, or its inputs. Its job
+  stays included and keeps owning the check script; the local job references that script.
 - Other jobs that fetch from GitLab. `get_sources` runs before the script and its failures are
   runner failures, which the default retry already covers.
 - The `kit-publish-dry-run` red from the `memory-services` split. Branches older than the split
@@ -135,6 +169,13 @@ file only; no runner or GitLab API is needed.
   scheduler_failure]`, as the deploy jobs use.** A policy finding also exits as `script_failure`
   (exit 1), so a real violation would be tried three times before the gate turned red. The daily
   handoff jobs already chose exit-code matching for the same reason.
+- **Rejected: putting `retry: max: 2, exit_codes: [2, 128]` on the included `protector:check`
+  job.** GitLab merges included job hashes, so the component's `when: [runner_system_failure,
+  scheduler_failure]` survives beside `exit_codes`; a job holding both silently loses the
+  exit-code retry. Verified through the project's CI lint on 2026-12-21.
+- **Rejected: neutralizing the component's `when` with `when: null` or `when: []` in the
+  override.** Both lint valid, but they leave a `when` key whose empty value relies on
+  undocumented retry handling; the separate local job has no `when` key at all.
 - **Rejected: keeping the component's dropped-runner retry and making no change.** A dropped
   runner is rarer than a GitLab 503; keeping a retry that fires on neither of the 14 failures
   leaves the merge gate shut during every degraded hour.
@@ -147,6 +188,8 @@ file only; no runner or GitLab API is needed.
 - GitLab Docs, "CI/CD YAML syntax reference", `retry`, `retry:when`, `retry:exit_codes`:
   retry max is 0, 1 or 2; `exit_codes` selects specific script exit codes and a non-matching
   exit code is not retried. https://docs.gitlab.com/ci/yaml/#retry
+- Protector CI component template, `protector:check` job retry and inputs:
+  https://gitlab.techtailors.net/slopkit/protector/-/blob/main/templates/check.yml
 - Google SRE Book, "Handling Overload": a per-request retry budget of up to three attempts, then
   let the failure bubble up. https://sre.google/sre-book/handling-overload/
 - Google SRE Book, "Addressing Cascading Failures": limit retries per request, and separate

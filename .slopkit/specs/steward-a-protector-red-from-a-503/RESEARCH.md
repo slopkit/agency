@@ -40,9 +40,45 @@ GitLab retries only the two exit codes, so the finding still fails on its first 
 
 > GitLab takes one or the other, and a job holding both silently loses the exit-code retry.
 
-Read against this project: the `protector:check` override uses `max: 2` and `exit_codes: [2,
-128]` with no `when:`. That drops the component's runner-system retry on this job; the spec
-records the trade.
+Read against this project: the retried Protector job uses `max: 2` and `exit_codes: [2, 128]`
+with no `when:`. That drops the component's runner-system retry on that job; the spec records
+the trade.
+
+## GitLab include merge on the same job name
+
+`slopkit/protector` `templates/check.yml` on `main` (fetched 2026-12-21) defines the included
+job with a retry:
+
+> protector:check:
+>   ...
+>   retry:
+>     max: 2
+>     when: [runner_system_failure, scheduler_failure]
+
+GitLab merges hashes from an included job into a local job of the same name. Checked through
+`POST /projects/slopkit%2Fagency/ci/lint` with `include_merged_yaml: true` on 2026-12-21: a
+local `protector:check` carrying `retry: max: 2, exit_codes: [2, 128]` produced this merged job:
+
+> retry:
+>   max: 2
+>   when:
+>   - runner_system_failure
+>   - scheduler_failure
+>   exit_codes:
+>   - 2
+>   - 128
+
+So overriding `retry` on the included job leaves both keys in place, which is the pair
+`src/ci/dispatch-retry-jobs.test.ts` says silently loses the exit-code retry.
+
+The fix shape, also linted through the same endpoint against this repository's
+`.gitlab-ci.yml`: override `protector:check` with `rules: [{when: never}]`, and declare a local
+`protector-check` job with `stage`, `image`, `interruptible`, `coverage`, `variables`, `script`
+and `artifacts` pulled with `!reference [protector:check, ...]`, the component's five `rules`
+copied (the override replaced the ones a reference would read), `tags: [nix]`, and
+`retry: max: 2, exit_codes: [2, 128]`. The merged configuration was valid, `protector:check`
+had `rules: - when: never`, and `protector-check` resolved with `retry: max: 2, exit_codes: [2,
+128]` and no `when`.
 
 ## Google SRE Book, "Handling Overload"
 
