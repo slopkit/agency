@@ -39,5 +39,27 @@ in
     layers.quickpage
     layers.agent-browser
     layers.operator-kit
+    # Rig's memory services (the mem service and `ask`), the same ones the
+    # Flue roles mount. OpenCode reaches them through the operator-kit
+    # `memory-*` tools, which read the two URLs below from their env.
+    layers.memory-services
   ];
+
+  # The mem service serves `roles/operator/` and commits as the operator's bot.
+  agent.services.mem.env = {
+    MEM_ROLE = "operator";
+    MEM_HARNESS = "opencode";
+    GIT_AUTHOR_NAME = "bot-operator";
+    GIT_AUTHOR_EMAIL = "bot-operator@slopkit.dev";
+    GIT_COMMITTER_NAME = "bot-operator";
+    GIT_COMMITTER_EMAIL = "bot-operator@slopkit.dev";
+  };
+  # `ask` names the asking role to the shared memory-ask session.
+  agent.services.mem-ask.env.MEM_ROLE = "operator";
+  # Template addresses; the runtime rebinds them per session in every
+  # service's env, OpenCode's included.
+  agent.services.opencode.env = {
+    MEM_MCP_URL = "http://127.0.0.1:7341/mcp";
+    MEM_ASK_MCP_URL = "http://127.0.0.1:7343/mcp";
+  };
 }

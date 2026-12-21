@@ -1,6 +1,13 @@
 {
   "name": "@slopkit/agency",
-  "version": "0.1.0",
+  "version": "0.2.1",
+  "description": "A team of coding agents that plan, write, review, test and document changes on GitLab and GitHub.",
+  "license": "EUPL-1.2",
+  "homepage": "https://agency.slopkit.dev/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/slopkit/agency.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=26"
@@ -53,6 +60,7 @@
     "./gitlab/labels.ts": "./src/gitlab/labels.ts",
     "./gitlab/client.ts": "./src/gitlab/client.ts",
     "./memory/core.ts": "./src/memory/core.ts",
+    "./memory/operator-layer.ts": "./src/memory/operator-layer.ts",
     "./roles.ts": "./src/roles.ts",
     "./relay/turn-lane.ts": "./src/relay/turn-lane.ts",
     "./relay/wake-delivery.ts": "./src/relay/wake-delivery.ts",
@@ -65,6 +73,7 @@
     "./tools/core/transcript-window.ts": "./src/tools/core/transcript-window.ts"
   },
   "scripts": {
+    "build:npm": "node scripts/build-npm.ts",
     "test": "vitest run",
     "check:types": "oxlint --type-aware --type-check",
     "lint": "oxlint --type-aware",
@@ -82,7 +91,8 @@
     "cleanup:archived": "node --experimental-strip-types scripts/remove-archived-projects.ts",
     "indexer:map": "node --experimental-strip-types src/cli/indexer-map.ts",
     "indexer:daily": "node --experimental-strip-types src/cli/indexer-daily.ts",
-    "eval:indexer": "node --experimental-strip-types scripts/eval-indexer.ts"
+    "eval:indexer": "node --experimental-strip-types scripts/eval-indexer.ts",
+    "rig:tokens": "node --experimental-strip-types scripts/rig-child-tokens.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.0.0",

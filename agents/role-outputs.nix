@@ -1,17 +1,18 @@
 # Shared outputs for an Agency role flake.
 # Callers keep `inputs` in their own flake.nix so Nix can parse them statically.
 # Role flakes pass extra layers via extraLayerModules (attrset of modules).
-{ role
-, description
-, nixpkgs
-, kit
-  # The slopkit/mem flake. Every role built from `role.nix` passes it; the
-  # operator, which does not, gets no memory-flat-wiki layer.
-, mem ? null
-, extraLayerModules ? { }
+{
+  role,
+  nixpkgs,
+  kit,
+  extraLayerModules ? { },
+  ...
 }:
 let
-  systems = [ "x86_64-linux" "aarch64-linux" ];
+  systems = [
+    "x86_64-linux"
+    "aarch64-linux"
+  ];
   forAllSystems = nixpkgs.lib.genAttrs systems;
   layerModules = {
     base = kit.layers.base;
@@ -20,16 +21,22 @@ let
     unslop = kit.layers.unslop;
     agency = import ../layers/agency/default.nix;
     slopkit-feedback = import ../layers/slopkit-feedback/default.nix;
-  } // nixpkgs.lib.optionalAttrs (mem != null) {
-    memory-flat-wiki = import ../layers/memory-flat-wiki/default.nix { inherit mem; };
-  } // extraLayerModules;
+    # Rig's memory layer: the mem service and `ask`, wired into Flue. It
+    # composes `memory-services` (the two services, no harness), which the
+    # operator composes on its own. It pins slopkit/mem.
+    memory = kit.layers.memory;
+    memory-services = kit.layers.memory-services;
+  }
+  // extraLayerModules;
   agentModule = import ./agency-${role}/default.nix;
-  materialize = { pkgs }:
+  materialize =
+    { pkgs }:
     kit.lib.materializeAgent {
       inherit pkgs layerModules;
       inherit agentModule;
     };
-  sessionRoot = { pkgs }:
+  sessionRoot =
+    { pkgs }:
     (kit.lib.forPkgs pkgs).sessionRootAgent {
       inherit layerModules agentModule;
     };
@@ -37,9 +44,12 @@ in
 {
   agent = agentModule;
 
-  packages = forAllSystems (system:
-    let pkgs = nixpkgs.legacyPackages.${system};
-    in {
+  packages = forAllSystems (
+    system:
+    let
+      pkgs = nixpkgs.legacyPackages.${system};
+    in
+    {
       default = materialize { inherit pkgs; };
       root = sessionRoot { inherit pkgs; };
     }

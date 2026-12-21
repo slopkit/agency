@@ -1,12 +1,19 @@
 # @slopkit/agency — package CI (Node 26) + SlopKit Push deploy
 #
-# Pin package and integration jobs to the discworld shell runner
-# (`nix` + `discworld`). Deploy uses Push tags `[nix, k8s]` via `.push:deploy`.
-# The daily maintenance jobs and `publish-agents` run on the agentix runner
-# (`nix` + `k8s`) so they are not blocked when discworld is offline.
+# Every job here is tagged `nix` alone, so any Nix runner takes it: agentix
+# when discworld is offline, either one when both are up. Only `deploy` talks to
+# the cluster, and it gets Push's tags `[nix, k8s]` from `.push:deploy`.
 # Acceptor: deploy.nix (kit-relay). Agents run on Rig (`rig-runtime.slopkit.dev`).
 
 include:
+  # Run the Protector build `.protector/stack.nix` pins: bump its protector
+  # `rev` and `version` here together, to a short SHA published under
+  # `packages/generic/protector`.
+  - component: $CI_SERVER_FQDN/slopkit/protector/check@main
+    inputs:
+      stage: check
+      gate: ci
+      version: "540841b1"
   - component: $CI_SERVER_FQDN/slopkit/push/deploy@main
     inputs:
       deploy_nix: deploy.nix
@@ -77,7 +84,6 @@ variables:
 .test_node:
   tags:
     - nix
-    - k8s
   image:
     name: node:26
     pull_policy: if-not-present
@@ -93,7 +99,6 @@ merge-request-meta:
   stage: .pre
   tags:
     - nix
-    - k8s
   script:
     - 'echo "MR !${CI_MERGE_REQUEST_IID}: ${CI_MERGE_REQUEST_TITLE}"'
     - 'echo "source=${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME} target=${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"'
@@ -180,14 +185,7 @@ flake-checks:
   # 18184 both died that way).
   timeout: 2h
   script:
-    - |
-      nix build --no-link --print-out-paths --inputs-from . \
-        '.#checks.x86_64-linux.agency-session-tools' \
-        '.#checks.x86_64-linux.agency-steward-layers' \
-        '.#checks.x86_64-linux.agency-operator-opencode' \
-        '.#checks.x86_64-linux.agency-layer-npm' \
-        '.#checks.x86_64-linux.agency-memory-layer' \
-        '.#checks.x86_64-linux.agency-devenv-layers'
+    - nix build --no-link --print-out-paths --inputs-from . '.#checks.x86_64-linux.agency-session-tools' '.#checks.x86_64-linux.agency-steward-layers' '.#checks.x86_64-linux.agency-operator-opencode' '.#checks.x86_64-linux.agency-layer-npm' '.#checks.x86_64-linux.agency-memory-layer' '.#checks.x86_64-linux.agency-devenv-layers'
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: &flake_check_paths
@@ -234,7 +232,6 @@ flake-checks:
 .publish_agents:
   tags:
     - nix
-    - k8s
   stage: publish
   interruptible: false
   # Ten roles × two tags is twenty named publishes where the four-call version
@@ -251,7 +248,7 @@ flake-checks:
 publish-agents:
   extends: .publish_agents
   # Publishing builds/pushes every agency-* image and is disk-heavy; serialize
-  # it so overlapping main pushes cannot exhaust the agentix disk. Only the job
+  # it so overlapping main pushes cannot exhaust a runner's disk. Only the job
   # that writes tags takes the lock.
   resource_group: kit-publish
   needs:
@@ -267,6 +264,22 @@ publish-agents:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       changes: *publish_paths
 
+# Publish @slopkit/agency to npmjs.org, so self-hosters and projects outside
+# gitlab.techtailors.net can install it. Manual on purpose: releasing is a
+# person's decision. Bump the version in package.json, merge, then start this
+# job on that main pipeline. It skips a version npmjs.org already has.
+# NPM_TOKEN is protected, so the job exists only on main.
+npm-publish:
+  extends: .test_node
+  stage: deploy
+  interruptible: false
+  script:
+    - bash scripts/ci-publish-npm.sh
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      when: manual
+      allow_failure: true
+
 # Default branch: publish the chromium layer alone, before every role. Stock
 # nixpkgs chromium is a ~213 MB NAR and a ~1.8 GB closure. `flake.nix` computes
 # this layer's root — and `agent-browser`'s, which composes it — from the local
@@ -280,7 +293,6 @@ publish-agents:
 publish-chromium:
   tags:
     - nix
-    - k8s
   stage: publish
   interruptible: false
   # The same tag-writing lock as the role publisher: two of these at once is the
@@ -433,8 +445,7 @@ test-integration-main:
     # does not add one: the guard died with 127 and the deploy never ran on the
     # last two main pipelines. Same flake-locked fallback as .test_node.
     - !reference [.agentix_node, before_script]
-    - node --experimental-strip-types scripts/assert-required-env.ts
-      --require "$GUARD_REQUIRED_REFS"
+    - node --experimental-strip-types scripts/assert-required-env.ts --require "$GUARD_REQUIRED_REFS"
 
 deploy:
   # Gitaly and the registry intermittently answer 503 during an outage; the
@@ -466,6 +477,45 @@ deploy:
     # Guarded: without the operator's model key a started session cannot run.
     DEEPSEEK_API_KEY: $DEEPSEEK_API_KEY
 
+# The hosted relay, relay.cloud.slopkit.dev (deploy-cloud.nix): the same image
+# in hosted mode, as its own Push app. Its own job names, because the
+# component's fixed `deploy`/`wait` would merge a second include into the
+# first; these extend the hidden templates instead and keep their script,
+# setup and tags. Manual until the GitHub App and the DNS record exist. The
+# manifest reads no CI secret (every App setting is a bao:// reference), so
+# there is no guard step.
+deploy-cloud:
+  extends: .push:deploy
+  resource_group: kit-relay-cloud
+  variables:
+    DEPLOY_NIX: deploy-cloud.nix
+  environment:
+    name: cloud
+    url: https://relay.cloud.slopkit.dev
+  needs:
+    - job: test-node
+      optional: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+
+wait-cloud:
+  extends: .push:wait
+  resource_group: kit-relay-cloud
+  variables:
+    DEPLOY_NIX: deploy-cloud.nix
+  needs:
+    - job: deploy-cloud
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+
 deploy_review:
   # Gitaly and the registry intermittently answer 503 during an outage; the
   # preview deploy is idempotent, so retry a failed script too, not
@@ -486,7 +536,8 @@ deploy_review:
     # job variable but not an export. CI_COMMIT_SHA is the commit deploy.nix
     # stamps into the preview (RELAY_GIT_COMMIT), so exact equality against it
     # is exact by construction — no forge request, no token.
-    - export RELAY_PUBLIC_ORIGIN="https://$(bash scripts/relay-preview-name.sh).slopkit.dev"
+    - relay_origin=$(bash scripts/relay-preview-name.sh)
+    - export RELAY_PUBLIC_ORIGIN="https://${relay_origin}.slopkit.dev"
     - !reference [.push:deploy, script]
     # A green deploy means the manifest was applied, not that anything serves.
     # This gate is what makes the review environment's "successful deployment"
@@ -535,8 +586,7 @@ stop_review:
       changes: *code_changes
       when: manual
 
-# Daily cleanup: archive + delete leftover test projects. Runs on the agentix
-# runner so it is not blocked when discworld is offline. Gated by the
+# Daily cleanup: archive + delete leftover test projects. Gated by the
 # maintenance schedule variable so the guardian schedule does not trigger it.
 cleanup-projects:
   extends: .test_node
@@ -544,7 +594,6 @@ cleanup-projects:
   interruptible: false
   tags:
     - nix
-    - k8s
   variables:
     # `GITLAB_TOKEN` is set in `script:` instead of here: a group variable of
     # that name exists (the non-admin bot) and outranks this block, which is why
@@ -653,7 +702,11 @@ default-branch:
 
 # GitLab does not retry a webhook delivery the relay refused, so each one is a
 # lost wake. This names, per project, every refused relay delivery in the last
-# 24 h from GitLab's own hook history; see docs/maintenance-checks.md.
+# 24 h from GitLab's own hook history, and re-drives a refused merge-request
+# label edge in another project through the relay's existing re-drive route;
+# see docs/maintenance-checks.md. The relay base and token come from the group
+# `KIT_WEBHOOK_URL` / `KIT_WEBHOOK_TOKEN` and the maintenance project from
+# `CI_PROJECT_ID`; with any missing it still counts and says it cannot act.
 webhook-deliveries:
   extends: .test_node
   stage: maintenance
@@ -662,7 +715,7 @@ webhook-deliveries:
     GITLAB_HOST: gitlab.techtailors.net
   script:
     # The group token reads every project's hooks; assigned here for the same
-    # reason as `default-branch`. The report only reads.
+    # reason as `default-branch`. The report writes nothing to GitLab itself.
     - GITLAB_TOKEN="$GITLAB_GROUP_ACCESS_TOKEN" node --experimental-strip-types scripts/report-webhook-deliveries.ts
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
@@ -681,7 +734,6 @@ kit:assert-secrets:
   needs: []
   tags:
     - nix
-    - k8s
   variables:
     # Same names the deploy job passes to deploy.nix.
     RELAY_GITLAB_TOKEN: $RELAY_GITLAB_TOKEN
@@ -702,16 +754,15 @@ kit:assert-secrets:
     RELAY_PUBLIC_ORIGIN: $RELAY_PUBLIC_ORIGIN
     DEEPSEEK_API_KEY: $DEEPSEEK_API_KEY
   script:
-    - node --experimental-strip-types scripts/assert-required-env.ts
-      --require "$GUARD_REQUIRED_REFS"
+    - node --experimental-strip-types scripts/assert-required-env.ts --require "$GUARD_REQUIRED_REFS"
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always
     - when: never
 
-# Daily steward review: dispatch the agency-steward Rig session. Runs on the
-# agentix runner; gated by the maintenance schedule variable.
+# Daily steward review: dispatch the agency-steward Rig session. Gated by the
+# maintenance schedule variable.
 steward-review:
   extends: .test_node
   stage: maintenance
@@ -720,7 +771,6 @@ steward-review:
   needs: []
   tags:
     - nix
-    - k8s
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
@@ -759,14 +809,12 @@ steward-page:
   needs: []
   tags:
     - nix
-    - k8s
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
   # No `npm ci`: the guard imports nothing but node built-ins.
   script:
-    - node --experimental-strip-types scripts/assert-steward-page.ts
-      --date "$(date -u +%F)" --wait-s 1800
+    - node --experimental-strip-types scripts/assert-steward-page.ts --date "$(date -u +%F)" --wait-s 1800
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"
       when: always
@@ -798,11 +846,7 @@ kit:ensure-identities:
     KIT_IDENTITIES_GROUP: slopkit
   script:
     - npm ci
-    - |
-      if [ -z "${KIT_ADMIN_TOKEN}" ]; then
-        echo "KIT_ADMIN_TOKEN is empty: set the group variable on slopkit to an instance-admin PAT with api scope" >&2
-        exit 1
-      fi
+    - 'if [ -z "${KIT_ADMIN_TOKEN}" ]; then echo "KIT_ADMIN_TOKEN is empty: set the group variable on slopkit to an instance-admin PAT with api scope" >&2; exit 1; fi'
     - node --experimental-strip-types scripts/ensure-agent-identities.ts
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
@@ -836,10 +880,15 @@ kit:indexer-eval:
   stage: maintenance
   tags:
     - nix
-    - k8s
   script:
     - npm run eval:indexer -- prepare
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual
   allow_failure: true
+
+# Run Protector's check on the Nix runner, as slopkit/cram does: the Execution
+# Shell is substituted from cache.slopkit.dev, which other runners cannot use.
+protector:check:
+  tags:
+    - nix
