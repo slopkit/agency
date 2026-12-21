@@ -1,9 +1,8 @@
 # @slopkit/agency — package CI (Node 26) + SlopKit Push deploy
 #
-# Pin package and integration jobs to the discworld shell runner
-# (`nix` + `discworld`). Deploy uses Push tags `[nix, k8s]` via `.push:deploy`.
-# The daily maintenance jobs and `publish-agents` run on the agentix runner
-# (`nix` + `k8s`) so they are not blocked when discworld is offline.
+# Every job here is tagged `nix` alone, so any Nix runner takes it: agentix
+# when discworld is offline, either one when both are up. Only `deploy` talks to
+# the cluster, and it gets Push's tags `[nix, k8s]` from `.push:deploy`.
 # Acceptor: deploy.nix (kit-relay). Agents run on Rig (`rig-runtime.slopkit.dev`).
 
 include:
@@ -85,7 +84,6 @@ variables:
 .test_node:
   tags:
     - nix
-    - k8s
   image:
     name: node:26
     pull_policy: if-not-present
@@ -101,7 +99,6 @@ merge-request-meta:
   stage: .pre
   tags:
     - nix
-    - k8s
   script:
     - 'echo "MR !${CI_MERGE_REQUEST_IID}: ${CI_MERGE_REQUEST_TITLE}"'
     - 'echo "source=${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME} target=${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"'
@@ -226,6 +223,8 @@ flake-checks:
   - flake.lock
   - scripts/ci-publish-agents.sh
   - scripts/assert-publish-freshness.ts
+  # The fleet inventory both the publisher's repair and the read-back share.
+  - scripts/fleet-inventory.ts
   # The refusal decision the publisher asks between calls: a shape it stops on
   # is a change to the publish contract, so the dry run belongs on it.
   - scripts/publish-shape.ts
@@ -233,7 +232,6 @@ flake-checks:
 .publish_agents:
   tags:
     - nix
-    - k8s
   stage: publish
   interruptible: false
   # Ten roles × two tags is twenty named publishes where the four-call version
@@ -250,7 +248,7 @@ flake-checks:
 publish-agents:
   extends: .publish_agents
   # Publishing builds/pushes every agency-* image and is disk-heavy; serialize
-  # it so overlapping main pushes cannot exhaust the agentix disk. Only the job
+  # it so overlapping main pushes cannot exhaust a runner's disk. Only the job
   # that writes tags takes the lock.
   resource_group: kit-publish
   needs:
@@ -295,7 +293,6 @@ npm-publish:
 publish-chromium:
   tags:
     - nix
-    - k8s
   stage: publish
   interruptible: false
   # The same tag-writing lock as the role publisher: two of these at once is the
@@ -326,6 +323,7 @@ publish-chromium:
         - .gitlab-ci.yml
         - scripts/ci-publish-agents.sh
         - scripts/assert-publish-freshness.ts
+        - scripts/fleet-inventory.ts
         - scripts/publish-shape.ts
 
 # Merge request: build one image, publish no tag, read nothing back. A plan-only
@@ -588,8 +586,7 @@ stop_review:
       changes: *code_changes
       when: manual
 
-# Daily cleanup: archive + delete leftover test projects. Runs on the agentix
-# runner so it is not blocked when discworld is offline. Gated by the
+# Daily cleanup: archive + delete leftover test projects. Gated by the
 # maintenance schedule variable so the guardian schedule does not trigger it.
 cleanup-projects:
   extends: .test_node
@@ -597,7 +594,6 @@ cleanup-projects:
   interruptible: false
   tags:
     - nix
-    - k8s
   variables:
     # `GITLAB_TOKEN` is set in `script:` instead of here: a group variable of
     # that name exists (the non-admin bot) and outranks this block, which is why
@@ -738,7 +734,6 @@ kit:assert-secrets:
   needs: []
   tags:
     - nix
-    - k8s
   variables:
     # Same names the deploy job passes to deploy.nix.
     RELAY_GITLAB_TOKEN: $RELAY_GITLAB_TOKEN
@@ -766,8 +761,8 @@ kit:assert-secrets:
       when: always
     - when: never
 
-# Daily steward review: dispatch the agency-steward Rig session. Runs on the
-# agentix runner; gated by the maintenance schedule variable.
+# Daily steward review: dispatch the agency-steward Rig session. Gated by the
+# maintenance schedule variable.
 steward-review:
   extends: .test_node
   stage: maintenance
@@ -776,7 +771,6 @@ steward-review:
   needs: []
   tags:
     - nix
-    - k8s
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
@@ -815,7 +809,6 @@ steward-page:
   needs: []
   tags:
     - nix
-    - k8s
   variables:
     GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
@@ -887,7 +880,6 @@ kit:indexer-eval:
   stage: maintenance
   tags:
     - nix
-    - k8s
   script:
     - npm run eval:indexer -- prepare
   rules:

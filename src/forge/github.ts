@@ -43,7 +43,9 @@ import type {
   NewChange,
   ReactionTarget,
   ReadPatience,
+  ForgeLinks,
 } from "./types.ts";
+import { forgeLinks } from "./types.ts";
 
 type GhUser = { id?: number; login?: string; name?: string | null; type?: string };
 type GhLabel = { name?: string | null };
@@ -247,6 +249,7 @@ export class GitHubForge implements Forge {
   private repoInfo: Promise<{
     full_name: string;
     default_branch?: string;
+    html_url?: string;
     permissions?: { push?: boolean };
   }> | null = null;
 
@@ -278,6 +281,7 @@ export class GitHubForge implements Forge {
     this.repoInfo ??= this.get<{
       full_name: string;
       default_branch?: string;
+      html_url?: string;
       permissions?: { push?: boolean };
     }>("");
     this.repoInfo.catch(() => {
@@ -299,6 +303,11 @@ export class GitHubForge implements Forge {
 
   async getDefaultBranch(): Promise<string | null> {
     return (await this.info()).default_branch ?? null;
+  }
+
+  async links(): Promise<ForgeLinks | null> {
+    const base = (await this.info()).html_url;
+    return base ? forgeLinks("github", base) : null;
   }
 
   async ensureWebhook(input: { url: string; secret?: string }) {

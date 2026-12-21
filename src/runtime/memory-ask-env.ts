@@ -1,6 +1,6 @@
 /**
  * The forwards a session needs for the memory layer's `ask` (rig
- * `layers/memory/ask.mjs`), which creates and prompts a shared memory-ask
+ * `layers/memory-services/ask.mjs`), which creates and prompts a shared memory-ask
  * session on the rig runtime.
  *
  * Only a session on the layer backend runs the memory layer's services, so

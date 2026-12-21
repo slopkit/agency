@@ -365,7 +365,7 @@ group token, not as a `bot-*` identity, and `--no-issue` stops before the re-dri
 maintenance schedule and prints one line:
 
 ```
-default-branch: sha=fcb952f4 head=17412 success | last-red=17411 test-node (9 x TS2451) 4h40m ago
+default-branch: sha=fcb952f4 head=17412 success | last-red=17411 test-node (9 x TS2451) 4h40m ago | fleet=11/11
 ```
 
 `sha` is the branch head, `head` the newest push to the branch and its result. `last-red` is the
@@ -373,6 +373,11 @@ newest failed push: the job that failed, the error count from its trace with the
 it, and how long ago it was. When that pipeline does not sit on the branch head the segment says
 `(at 16d1e8c0)`; when its finish time cannot be read it says `age unknown` rather than inventing
 one.
+
+`fleet` says whether every role's `latest` resolves at the registry route `rig` pulls, and never
+claims a complete fleet unless every role answered present. A role the registry has no tag for, or
+could not answer for, is named in the token instead (`fleet=MISSING:developer,janitor`, or
+`fleet=UNREADABLE:reviewer`). The inventory reads presence only, not image age.
 
 Schedules are not pushes. The maintenance crons run on `main` as well, so the newest pipeline on the
 branch is usually tonight's schedule, and its red is a maintenance finding rather than a broken tree:
@@ -384,17 +389,19 @@ A failed job that GitLab refused because an older deployment had already run is 
 because "red" and "broken" are different words:
 
 ```
-default-branch: sha=848cd838 head=17376 success | last-red=17375 deploy (superseded, production=262627dd) 4h3m ago
+default-branch: sha=848cd838 head=17376 success | last-red=17375 deploy (superseded, production=262627dd) 4h3m ago | fleet=11/11
 ```
 
 The classification is GitLab's own: the job's `failure_reason` is `failed_outdated_deployment_job`.
 The deployments API cannot make that call — a broken deploy and a superseded one both leave a failed
 deployment beside an earlier success — so it is read only for the sha production runs.
 
-The count needs one job's trace, so it is bounded: failed jobs only, a two-mebibyte read. An expired,
-oversized, or summary-less trace leaves the job named with no count, and the line still prints. A
-report that drops its line because a log was large would be the 29-minute `publish-agents` problem
-again.
+The count needs one job's trace, so it is bounded: failed jobs only, a two-mebibyte read. A non-zero
+oxlint summary wins; otherwise each error line counts, including the bare `ERROR:` lines a publish
+helper prints. The runner's closing `ERROR: Job failed` is not an error it found and stays out. An
+expired, oversized, or summary-less trace leaves the job named with no count, and the line still
+prints. A report that drops its line because a log was large would be the 29-minute `publish-agents`
+problem again.
 
 **The job is green whatever the line says.** It exits non-zero only when it cannot read the default
 branch at all — no token, no project, a refused branch or pipeline read — because that is a broken
@@ -525,6 +532,14 @@ build from before the chromium switch. The symptoms looked separate — a live i
 tester took `testing` straight to `deploy-approved` because the image still carried the old prompt,
 and `publish-agents` red on `main`. The read-back is where the image age is stated:
 `read developer@latest status=200 verdict=stale`.
+
+## A publish that proves the fleet
+
+After its publish loop, a role or layer run asks whether every role's `latest` resolves. A missing
+role gets one bounded publish of its agent `latest` and one re-read, even when the run was a layer
+one. A role the registry could not answer for gets no repair. Any role still missing or unreadable
+at the end reds the run and names the role, and the summary carries `fleet=` beside `freshness=`.
+The nightly `default-branch` line uses the same read and stays green whatever it says.
 
 ## A dev shell with no engine
 

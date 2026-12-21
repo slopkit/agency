@@ -58,7 +58,10 @@ create table if not exists agency_hosted_waitlist (
   login text primary key,
   installation_id bigint not null,
   created_at timestamptz not null default now()
-)`;
+);
+alter table agency_hosted_invite add column if not exists runtime text;
+alter table agency_hosted_waitlist add column if not exists requested_runtime text;
+alter table agency_hosted_waitlist add column if not exists requested_runtime_url text`;
 
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const MODES: readonly IdentityMode[] = ["single", "per-role", "machine-users"];
@@ -192,6 +195,9 @@ function identitiesOf(connection: ForgeConnection): Identities {
   return out;
 }
 
+/** A login invited before it installed the App, with the runtime an admin chose. */
+export type InviteEntry = { login: string; runtime?: string; createdAt: string };
+
 /** An account that installed the hosted App without an invite. */
 export type WaitlistEntry = {
   /** The GitHub login, lowercased. */
@@ -199,6 +205,10 @@ export type WaitlistEntry = {
   installationId: number;
   /** When it first installed the App, ISO 8601. */
   createdAt: string;
+  /** A SlopKit runtime name, or `own`, that the account asked for. */
+  requestedRuntime?: string;
+  /** The own runtime's URL, when `requestedRuntime` is `own`. */
+  requestedRuntimeUrl?: string;
 };
 
 export type TenantStore = {
@@ -212,8 +222,14 @@ export type TenantStore = {
   removeRuntime(tenantId: string, name: string): Promise<boolean>;
   /** Mark a tenant suspended (its App installation is), or clear the mark. */
   setSuspended(id: string, suspended: boolean): Promise<boolean>;
-  /** Hosted relay: put a GitHub login on the allow-list. */
-  invite(login: string): Promise<void>;
+  /**
+   * Hosted relay: put a GitHub login on the allow-list. `runtime` undefined
+   * keeps the stored invite runtime, null clears it, a string sets it.
+   */
+  invite(login: string, runtime?: string | null): Promise<void>;
+  invites(): Promise<InviteEntry[]>;
+  /** The runtime an admin chose with the invite, or null. */
+  inviteRuntime(login: string): Promise<string | null>;
   uninvite(login: string): Promise<boolean>;
   invited(login: string): Promise<boolean>;
   /** Hosted relay: record an installation by an account that is not invited. */
@@ -221,6 +237,8 @@ export type TenantStore = {
   removeWaitlist(login: string): Promise<boolean>;
   /** The waitlist, oldest first. */
   waitlist(): Promise<WaitlistEntry[]>;
+  /** Record (or clear, with null) what a waitlisted account asked for. */
+  setWaitlistRequest(login: string, request: { runtime: string; url?: string } | null): Promise<boolean>;
 };
 
 export function createTenantStore(db: Queryable): TenantStore {
@@ -366,13 +384,46 @@ export function createTenantStore(db: Queryable): TenantStore {
       return rows.length > 0;
     },
 
-    async invite(login) {
+    async invite(login, runtime) {
       const key = loginKey(login);
       await ensure();
       await db.query(
-        "insert into agency_hosted_invite (login) values ($1) on conflict (login) do nothing",
-        [key],
+        `insert into agency_hosted_invite (login, runtime) values ($1, $2)
+         on conflict (login) do update
+           set runtime = case when $3::boolean then agency_hosted_invite.runtime else excluded.runtime end`,
+        [key, runtime ?? null, runtime === undefined],
       );
+    },
+
+    async invites() {
+      await ensure();
+      const { rows } = await db.query<{ login: string; runtime: string | null; created_at: Date | string }>(
+        "select login, runtime, created_at from agency_hosted_invite order by created_at, login",
+      );
+      return rows.map((row) => ({
+        login: row.login,
+        ...(row.runtime ? { runtime: row.runtime } : {}),
+        createdAt: iso(row.created_at),
+      }));
+    },
+
+    async inviteRuntime(login) {
+      await ensure();
+      const { rows } = await db.query<{ runtime: string | null }>(
+        "select runtime from agency_hosted_invite where login = $1",
+        [login.trim().toLowerCase()],
+      );
+      return rows[0]?.runtime ?? null;
+    },
+
+    async setWaitlistRequest(login, request) {
+      await ensure();
+      const { rows } = await db.query(
+        `update agency_hosted_waitlist set requested_runtime = $2, requested_runtime_url = $3
+          where login = $1 returning login`,
+        [login.trim().toLowerCase(), request?.runtime ?? null, request?.url ?? null],
+      );
+      return rows.length > 0;
     },
 
     async uninvite(login) {
@@ -421,15 +472,18 @@ export function createTenantStore(db: Queryable): TenantStore {
         login: string;
         installation_id: string | number;
         created_at: Date | string;
+        requested_runtime?: string | null;
+        requested_runtime_url?: string | null;
       }>(
-        "select login, installation_id, created_at from agency_hosted_waitlist order by created_at, login",
+        `select login, installation_id, created_at, requested_runtime, requested_runtime_url
+           from agency_hosted_waitlist order by created_at, login`,
       );
       return rows.map((row) => ({
         login: row.login,
         installationId: Number(row.installation_id),
-        createdAt: row.created_at instanceof Date
-          ? row.created_at.toISOString()
-          : String(row.created_at),
+        createdAt: iso(row.created_at),
+        ...(row.requested_runtime ? { requestedRuntime: row.requested_runtime } : {}),
+        ...(row.requested_runtime_url ? { requestedRuntimeUrl: row.requested_runtime_url } : {}),
       }));
     },
   };
@@ -445,6 +499,10 @@ export function loginKey(login: string): string {
     throw new Error(`${JSON.stringify(login)} is not a GitHub login that fits a tenant id`);
   }
   return key;
+}
+
+function iso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : String(value);
 }
 
 /** `gh-` plus the login must still match `ID`. */

@@ -33,6 +33,7 @@ import {
 import { assertAllowed } from "./acl.ts";
 import { projectRoot } from "./project-root.ts";
 import type { StepRunner } from "../step.ts";
+import { linksOf } from "./links.ts";
 import type { ToolContext } from "../types.ts";
 
 /** Reject a path the commits API would resolve outside the repository. */
@@ -80,6 +81,12 @@ export type CommentOutput = {
   noteId: number;
   mrIid: number;
   commitSha: string;
+  /** The merge request's page, when the comment went on one. */
+  webUrl?: string;
+  /** The note on the merge request. */
+  noteUrl?: string;
+  /** The commit a commit comment was left on. */
+  commitUrl?: string;
 };
 
 export type CommentImage = {
@@ -124,7 +131,16 @@ export async function comment(
         : args.body;
       return ctx.forge.addChangeNote(mrIid, attachSessionFooter(body, ctx));
     });
-    return { posted: true, noteId: note.id, mrIid, commitSha: "" };
+    const links = await linksOf(ctx);
+    return {
+      posted: true,
+      noteId: note.id,
+      mrIid,
+      commitSha: "",
+      ...(links
+        ? { webUrl: links.change(mrIid), noteUrl: links.changeNote(mrIid, note.id) }
+        : {}),
+    };
   }
   if (images.length > 0) {
     throw new Error("Images need a merge request; a commit comment has no MR");
@@ -137,7 +153,14 @@ export async function comment(
         attachSessionFooter(args.body, ctx),
       ),
     );
-    return { posted: true, noteId: note.id ?? 0, mrIid: 0, commitSha };
+    const links = await linksOf(ctx);
+    return {
+      posted: true,
+      noteId: note.id ?? 0,
+      mrIid: 0,
+      commitSha,
+      ...(links ? { commitUrl: links.commit(commitSha) } : {}),
+    };
   }
   throw new Error("No merge request iid or commit SHA in context");
 }
@@ -503,6 +526,10 @@ export type PushBranchOutput = {
   branch: string;
   files: string[];
   removed: string[];
+  /** The branch's page on the host. */
+  branchUrl?: string;
+  /** The merge request the branch belongs to, when the session has one. */
+  webUrl?: string;
 };
 
 export async function pushBranch(
@@ -520,7 +547,7 @@ export async function pushBranch(
   // The whole push is one durable step: recovery replays the recorded
   // outcome instead of re-reading files (which would report "unchanged"
   // and hide that the push already happened).
-  return await step.do("push", async () => {
+  const out: PushBranchOutput = await step.do("push", async () => {
     const root = projectRoot();
     const branch = await resolvePushBranch(ctx, data.branch);
     if (!branch) throw new Error("No branch to push to");
@@ -577,6 +604,13 @@ export async function pushBranch(
       ),
     };
   });
+  const links = await linksOf(ctx);
+  if (!links) return out;
+  return {
+    ...out,
+    branchUrl: links.branch(out.branch),
+    ...(ctx.mrIid > 0 ? { webUrl: links.change(ctx.mrIid) } : {}),
+  };
 }
 
 export type AskHumanInput = {
@@ -589,6 +623,10 @@ export type AskHumanOutput = {
   mrIid: number;
   label: string;
   noteId: number;
+  /** The merge request's page. */
+  webUrl?: string;
+  /** The question's note. */
+  noteUrl?: string;
   /** False when the MR already carried `human::question`. */
   labelAdded: boolean;
 };
@@ -638,12 +676,16 @@ export async function askHuman(
     );
     return { id: created.id };
   });
+  const links = await linksOf(ctx);
   return {
     asked: true,
     mrIid,
     label: HUMAN.question,
     noteId: note.id,
     labelAdded,
+    ...(links
+      ? { webUrl: links.change(mrIid), noteUrl: links.changeNote(mrIid, note.id) }
+      : {}),
   };
 }
 

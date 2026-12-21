@@ -81,8 +81,9 @@ export type MemorySystem = "flat-wiki" | "tiered";
  *   row in `shared/projects/index.md`), next to the code map and `meta.md` the
  *   `kit:indexer-map` job writes there (`src/cli/indexer-map.ts`), and every
  *   role's brief points at that page (`src/indexer/prompt.ts`).
- * - `operator`: OpenCode, no mem service (`flake.nix` check
- *   `agency-memory-layer`); its `memory_*` adapters write the flat wiki.
+ * - `operator`: OpenCode; its `memory-*` adapters call its mem service (rig
+ *   `memory-services`, `flake.nix` check `agency-memory-layer`), which serves
+ *   the flat wiki.
  */
 export const FLAT_WIKI_ROLES: ReadonlySet<string> = new Set([
   "steward",
@@ -171,7 +172,7 @@ export const TIERED_MEMORY_TOOLS = [
 
 /**
  * Flue's MCP server name for the memory layer's `ask` service (rig
- * `layers/memory/ask.mjs`): its one tool is `mcp__memory-ask__ask`, answered
+ * `layers/memory-services/ask.mjs`): its one tool is `mcp__memory-ask__ask`, answered
  * by a shared memory-ask session that has read the whole shared memory.
  */
 export const MEMORY_ASK_SERVER = "memory-ask";
@@ -186,11 +187,12 @@ export type MemoryLayer = {
 };
 
 /**
- * The mem service to mount, from rig's `memory` layer's Flue env
- * (`MEM_MCP_URL`, and `MEM_ASK_MCP_URL` for `ask`), or null when the session
- * is on the builtin backend or runs without the layer (the operator). The
+ * The mem service to mount, from rig's `memory` layer's Flue env, or the
+ * operator's OpenCode env (`MEM_MCP_URL`, and `MEM_ASK_MCP_URL` for `ask`),
+ * or null when the session is on the builtin backend or runs without the
+ * services. The
  * tools are the system's: the service serves `tiered` only when the session
- * was created with `KIT_MEMORY_SYSTEM=tiered` (rig `layers/memory/mem-env.sh`), so the
+ * was created with `KIT_MEMORY_SYSTEM=tiered` (rig `layers/memory-services/mem-env.sh`), so the
  * session reads that value alone, never the project list, and the two cannot
  * disagree.
  */

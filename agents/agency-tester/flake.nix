@@ -14,6 +14,7 @@
       extraLayerModules = {
         quickpage = import ../../layers/quickpage/default.nix;
         agent-browser = kit.layers.agent-browser;
+        openrouter = kit.layers.openrouter;
         chromium = import ../../layers/chromium/default.nix;
         devenv = import ../../layers/devenv/default.nix;
         osmani-browser = (import ../../layers/fetched-skills/default.nix).osmani-browser;

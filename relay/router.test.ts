@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { createTenantRegistry } from "../src/tenants/registry.ts";
 import type { SecretStore } from "../src/tenants/secrets.ts";
+import { createMemoryTenantStore } from "../src/tenants/memory-store.ts";
 import type { TenantStore } from "../src/tenants/store.ts";
 import type { Tenant } from "../src/tenants/types.ts";
 import { createRelayRouter, type RelayDeps } from "./server.ts";
@@ -193,6 +194,19 @@ describe("createRelayRouter", () => {
   });
 });
 
+describe("createRelayRouter, not hosted", () => {
+  it("leaves /api/hosted/* to the main handler", async () => {
+    const router = createRelayRouter({ RELAY_GIT_COMMIT: "abc" }, {}, {
+      registry: createTenantRegistry({ env: {}, store: { list: () => Promise.resolve([]) } as unknown as TenantStore }),
+      secrets: { get: () => Promise.resolve(null) },
+    });
+    const req = Object.assign(Readable.from([]), {
+      method: "GET", url: "/api/hosted/me", headers: {},
+    }) as unknown as IncomingMessage;
+    expect(await send(router, req)).not.toBe(401);
+  });
+});
+
 describe("createRelayRouter, hosted", () => {
   const fixture = (name: string) =>
     JSON.parse(readFileSync(new URL(`./fixtures/github-app/${name}.json`, import.meta.url), "utf8")) as Record<string, unknown>;
@@ -206,6 +220,13 @@ describe("createRelayRouter, hosted", () => {
     KIT_GITHUB_APP_SLUG: "slopkit-agency",
     KIT_GITHUB_APP_KEY_REF: "bao://platform/github-app#private_key",
     KIT_GITHUB_APP_WEBHOOK_SECRET_REF: "bao://platform/github-app#webhook_secret",
+  };
+  /** The console signs in with GitHub; the account routes need it. */
+  const githubConsoleEnv = {
+    ...hostedEnv,
+    KIT_CONSOLE_FORGE: "github",
+    KIT_CONSOLE_OAUTH_CLIENT_ID: "Iv1.test",
+    KIT_CONSOLE_OAUTH_CLIENT_SECRET: "test-client-secret",
   };
   const appSecrets: SecretStore = {
     get: (ref) => Promise.resolve(
@@ -241,6 +262,9 @@ describe("createRelayRouter, hosted", () => {
       invite: (login) => Promise.resolve(void invited.add(login.toLowerCase())),
       uninvite: (login) => Promise.resolve(invited.delete(login.toLowerCase())),
       invited: (login) => Promise.resolve(invited.has(login.toLowerCase())),
+      invites: () => Promise.resolve([...invited].map((login) => ({ login, createdAt: "2026-12-19T00:00:00.000Z" }))),
+      inviteRuntime: () => Promise.resolve(null),
+      setWaitlistRequest: () => Promise.resolve(false),
       putWaitlist: (e) => Promise.resolve(void waitlist.set(e.login.toLowerCase(), e.installationId)),
       removeWaitlist: (login) => Promise.resolve(waitlist.delete(login.toLowerCase())),
       waitlist: () => Promise.resolve([...waitlist].map(([login, installationId]) => ({
@@ -250,14 +274,19 @@ describe("createRelayRouter, hosted", () => {
     return { store, tenants, waitlist };
   }
 
-  function hostedSetup(invites: string[] = []) {
+  function hostedSetup(
+    invites: string[] = [],
+    extra: { consoleSession?: () => Promise<null> } = {},
+    env: NodeJS.ProcessEnv = hostedEnv,
+  ) {
     const mem = memoryStore(invites);
     const built: Array<{ env: NodeJS.ProcessEnv; deps: RelayDeps }> = [];
     const seen: string[] = [];
-    const router = createRelayRouter(hostedEnv, {}, {
-      registry: createTenantRegistry({ env: hostedEnv, store: mem.store }),
+    const router = createRelayRouter(env, {}, {
+      registry: createTenantRegistry({ env, store: mem.store }),
       store: mem.store,
       secrets: appSecrets,
+      ...extra,
       // The App's private key would mint installation tokens over HTTP.
       tokensFor: (connection) => ({
         connection,
@@ -288,6 +317,127 @@ describe("createRelayRouter, hosted", () => {
       headers: { "x-github-event": event, "x-hub-signature-256": signature },
     }) as unknown as IncomingMessage;
   }
+
+  it("serves the account routes, answering 401 without a session", async () => {
+    const { router } = hostedSetup([], { consoleSession: async () => null }, githubConsoleEnv);
+    const req = Object.assign(Readable.from([]), {
+      method: "GET", url: "/api/hosted/me", headers: {},
+    }) as unknown as IncomingMessage;
+    expect(await send(router, req)).toBe(401);
+  });
+
+  it("answers the account routes 404 unless the console signs in with GitHub", async () => {
+    const { router } = hostedSetup([], { consoleSession: async () => null });
+    const req = Object.assign(Readable.from([]), {
+      method: "GET", url: "/api/hosted/me", headers: {},
+    }) as unknown as IncomingMessage;
+    expect(await send(router, req)).toBe(404);
+  });
+
+  it("attaches the runtime an invite carries", async () => {
+    const shared = {
+      name: "shared", label: "SlopKit shared", url: "https://rig-runtime.slopkit.dev",
+      tokenRef: "bao://platform/runtime/shared#token",
+    };
+    const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
+    const store = createMemoryTenantStore();
+    await store.invite("acme-corp", "slopkit-shared");
+    const router = createRelayRouter(env, {}, {
+      registry: createTenantRegistry({ env, store }),
+      store,
+      secrets: appSecrets,
+      tokensFor: (connection) => ({
+        connection,
+        forRole: () => Promise.resolve("ghs_installation"),
+        service: () => Promise.resolve("ghs_installation"),
+        webhookSecret: () => appSecrets.get(connection.webhookSecretRef ?? ""),
+      }),
+      handlerFor: () => (_req: IncomingMessage, res: ServerResponse) => {
+        res.writeHead(204).end();
+        return Promise.resolve();
+      },
+    });
+    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toBe(204);
+    expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
+  });
+
+  it("uses an invite's runtime once: a reinstall after uninstall comes back without it", async () => {
+    const shared = {
+      name: "shared", label: "SlopKit shared", url: "https://rig-runtime.slopkit.dev",
+      tokenRef: "bao://platform/runtime/shared#token",
+    };
+    const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
+    const store = createMemoryTenantStore();
+    await store.invite("acme-corp", "slopkit-shared");
+    const router = createRelayRouter(env, {}, {
+      registry: createTenantRegistry({ env, store }),
+      store,
+      secrets: appSecrets,
+      tokensFor: (connection) => ({
+        connection,
+        forRole: () => Promise.resolve("ghs_installation"),
+        service: () => Promise.resolve("ghs_installation"),
+        webhookSecret: () => appSecrets.get(connection.webhookSecretRef ?? ""),
+      }),
+      handlerFor: () => (_req: IncomingMessage, res: ServerResponse) => {
+        res.writeHead(204).end();
+        return Promise.resolve();
+      },
+    });
+    const created = fixture("installation-created");
+    expect(await send(router, appDelivery("installation", created))).toBe(204);
+    expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
+    expect(await store.inviteRuntime("acme-corp")).toBeNull();
+    expect(await send(router, appDelivery("installation", { ...created, action: "deleted" }))).toBe(204);
+    expect(await store.invited("acme-corp")).toBe(true);
+    expect(await send(router, appDelivery("installation", created))).toBe(204);
+    const tenant = (await store.list())[0];
+    expect(tenant?.id).toBe("gh-acme-corp");
+    expect(tenant?.defaultRuntime).toBeUndefined();
+    expect(tenant?.runtimes).toEqual([]);
+  });
+
+  it("clears an invite's runtime on uninstall even when it was never used", async () => {
+    const env = { ...hostedEnv };
+    const store = createMemoryTenantStore();
+    await store.invite("acme-corp", "slopkit-shared");
+    const router = createRelayRouter(env, {}, {
+      registry: createTenantRegistry({ env, store }),
+      store,
+      secrets: appSecrets,
+    });
+    const created = fixture("installation-created");
+    expect(await send(router, appDelivery("installation", { ...created, action: "deleted" }))).toBe(204);
+    expect(await store.invited("acme-corp")).toBe(true);
+    expect(await store.inviteRuntime("acme-corp")).toBeNull();
+  });
+
+  it("admits without a runtime the invite names but the relay does not offer", async () => {
+    const shared = {
+      name: "shared", label: "SlopKit shared", url: "https://rig-runtime.slopkit.dev",
+      tokenRef: "bao://platform/runtime/shared#token",
+    };
+    const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
+    const store = createMemoryTenantStore();
+    await store.invite("acme-corp", "slopkit-gone");
+    const router = createRelayRouter(env, {}, {
+      registry: createTenantRegistry({ env, store }),
+      store,
+      secrets: appSecrets,
+      tokensFor: (connection) => ({
+        connection,
+        forRole: () => Promise.resolve("ghs_installation"),
+        service: () => Promise.resolve("ghs_installation"),
+        webhookSecret: () => appSecrets.get(connection.webhookSecretRef ?? ""),
+      }),
+      handlerFor: () => (_req: IncomingMessage, res: ServerResponse) => {
+        res.writeHead(204).end();
+        return Promise.resolve();
+      },
+    });
+    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toBe(204);
+    expect((await store.list())[0]?.defaultRuntime).toBeUndefined();
+  });
 
   it("makes tenant gh-<login> when an invited account installs the App", async () => {
     const { router, tenants, waitlist } = hostedSetup(["acme-corp"]);

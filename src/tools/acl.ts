@@ -131,6 +131,8 @@ const ALLOWED: Record<KitRole, readonly ToolName[]> = {
     "session.stop",
     "web.search",
     ...MEMORY_TOOLS,
+    // The Flue roles mount `ask` over MCP; the operator calls it from a tool.
+    "memory.ask",
   ],
 };
 

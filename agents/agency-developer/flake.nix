@@ -14,6 +14,7 @@
       extraLayerModules = {
         quickpage = import ../../layers/quickpage/default.nix;
         agent-browser = kit.layers.agent-browser;
+        openrouter = kit.layers.openrouter;
         chromium = import ../../layers/chromium/default.nix;
         writing = import ../../layers/writing/default.nix;
         review-writing = import ../../layers/review-writing/default.nix;

@@ -1,5 +1,6 @@
 import { DEFAULT_GITLAB_HOST } from "../gitlab/env.ts";
 import { memoryBackendCreateEnv } from "../memory/backend.ts";
+import { memoryAskCreateEnv } from "./memory-ask-env.ts";
 import { relayDsnForSession } from "../tenants/hosted.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
 import { roleRigToken } from "./rig-tokens.ts";
@@ -21,9 +22,11 @@ import { roleRigToken } from "./rig-tokens.ts";
  *     not inherit the CI job env, so `memory_*` tools have no wiki target
  *     without it.
  *   - `KIT_MEMORY_BACKEND` — `layer` for a group in `KIT_MEMORY_LAYER_GROUPS`.
- *     The operator runs no mem service; its built-in `memory_*` adapters then
- *     write `kit-memory-flat-wiki` (`memoryProjectFromEnv`). Never
+ *     The session's mem service (rig `memory-services`) then serves the flat
+ *     wiki and the `memory-*` adapters call it. Never
  *     `KIT_MEMORY_SYSTEM=tiered`, whatever the project (`FLAT_WIKI_ROLES`).
+ *   - `MEM_ASK_TOKEN` / `MEM_ASK_RUNTIME_URL` — on the layer backend only, for
+ *     `memory-ask` (`memoryAskCreateEnv`).
  *   - `FLUE_DATABASE_URL` — the transcripts DSN, so transcripts work without a
  *     kubectl tunnel. It must not be declared in the operator-kit layer
  *     (`flake.nix` asserts the operator-kit secretspec has no
@@ -192,8 +195,10 @@ export function operatorCreateEnv(
   const substantive = Object.keys(out).filter((k) => k !== "KIT_SESSION_NAME");
   if (substantive.length === 0 && !bagged) return undefined;
   // After the "anything to forward" check: the backend alone makes no session.
-  // The operator is a flat-wiki role: it runs no mem service.
-  Object.assign(out, memoryBackendCreateEnv(env, { role: "operator" }));
+  // The operator is a flat-wiki role. On the layer backend its mem service
+  // serves the flat wiki, and `ask` gets the shared ask token and runtime.
+  const memoryEnv = memoryBackendCreateEnv(env, { role: "operator" });
+  Object.assign(out, memoryEnv, memoryAskCreateEnv(memoryEnv, env));
   out.GITLAB_HOST = (env.GITLAB_HOST || DEFAULT_GITLAB_HOST).trim();
   if (env.KIT_IDENTITY_MODE?.trim()) {
     out.KIT_IDENTITY_MODE = env.KIT_IDENTITY_MODE.trim();

@@ -53,6 +53,10 @@ export type MemoryWriteOutput = {
   sha?: string;
   attempts: number;
   error: string;
+  /** The file at the commit that wrote it. */
+  fileUrl?: string;
+  /** The commit that wrote it. */
+  commitUrl?: string;
 };
 export type MemoryGrepOutput = {
   hits: Array<{ path: string; line: number; text: string }>;
@@ -103,12 +107,19 @@ export async function memoryWriteTool(
         content: data.content,
       }),
     );
+    const web = repo.project.webUrl?.replace(/\/+$/, "");
     return {
       path: out.path,
       committed: out.committed,
       ...(out.sha !== undefined ? { sha: out.sha } : {}),
       attempts: out.attempts,
       error: "",
+      ...(web && out.sha
+        ? {
+          fileUrl: `${web}/-/blob/${out.sha}/${out.path}`,
+          commitUrl: `${web}/-/commit/${out.sha}`,
+        }
+        : {}),
     };
   } catch (err) {
     return {

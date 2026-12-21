@@ -26,7 +26,8 @@ export type ToolName =
   | "memory.write"
   | "memory.grep"
   | "memory.list"
-  | "memory.projects";
+  | "memory.projects"
+  | "memory.ask";
 
 export type ToolContext = {
   role: KitRole;

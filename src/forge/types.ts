@@ -21,6 +21,41 @@ export type ReadPatience = MrContextPatience;
 
 export type ForgeKind = "gitlab" | "github";
 
+/**
+ * Web links into a repository on its host, for tool results a person or a
+ * chat transcript can open.
+ */
+export type ForgeLinks = {
+  /** The repository's own page. */
+  repo: string;
+  change(number: number): string;
+  /** One comment on a change. */
+  changeNote(number: number, noteId: number): string;
+  commit(sha: string): string;
+  branch(name: string): string;
+};
+
+/** Build the links for a repository whose web URL is `base`. */
+export function forgeLinks(kind: ForgeKind, base: string): ForgeLinks {
+  const repo = base.replace(/\/+$/, "");
+  if (kind === "github") {
+    return {
+      repo,
+      change: (number) => `${repo}/pull/${number}`,
+      changeNote: (number, noteId) => `${repo}/pull/${number}#issuecomment-${noteId}`,
+      commit: (sha) => `${repo}/commit/${sha}`,
+      branch: (name) => `${repo}/tree/${name}`,
+    };
+  }
+  return {
+    repo,
+    change: (number) => `${repo}/-/merge_requests/${number}`,
+    changeNote: (number, noteId) => `${repo}/-/merge_requests/${number}#note_${noteId}`,
+    commit: (sha) => `${repo}/-/commit/${sha}`,
+    branch: (name) => `${repo}/-/tree/${name}`,
+  };
+}
+
 export type ForgeActor = {
   id?: number;
   username?: string;
@@ -142,6 +177,11 @@ export interface Forge {
 
   /** The repository's path on its host (`group/project`, `owner/repo`). */
   getRepoPath(): Promise<string | null>;
+  /**
+   * Web links into the repository, or null when the host does not say where
+   * it is. Optional: a forge without it simply returns results with no links.
+   */
+  links?(): Promise<ForgeLinks | null>;
   /** The repository's default branch, or null when the host does not say. */
   getDefaultBranch(): Promise<string | null>;
   /** Point a webhook of this repository at `url`, creating or updating it. */

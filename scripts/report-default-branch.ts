@@ -44,6 +44,13 @@ import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { gitlabFetch } from "../src/gitlab/http.ts";
 import { flagValue } from "../src/util/cli-args.ts";
+import {
+  DEFAULT_HOST,
+  fleetToken,
+  readFleetInventory,
+  registryRead,
+  summarizeFleet,
+} from "./fleet-inventory.ts";
 
 type FetchImpl = (
   input: string | URL | Request,
@@ -82,10 +89,12 @@ const TS_CODE = /\bTS\d{4}\b/g;
 const TRACE_PREFIX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z \d{2}[OE] ?/;
 /**
  * One error when there is no summary to trust instead: a lint error, a tsc
- * error, or an unhandled one (`RuntimeHttpError: … 503`). The runner's own
- * closing line is not an error it found, so it is excluded.
+ * error, an unhandled one (`RuntimeHttpError: … 503`), or a bare `ERROR:` line
+ * a publish helper prints (`ERROR: ABSENT chromium@… the registry has no such
+ * tag`). The runner's own closing line is not an error it found, so it is
+ * excluded.
  */
-const ERROR_LINE = /^\s*(?:×|error TS\d{4}:|\w*Error:)/;
+const ERROR_LINE = /^\s*(?:×|error TS\d{4}:|\w*Error:|ERROR:)/;
 const RUNNER_EPILOGUE = /^\s*ERROR: Job failed/;
 
 type Pipeline = {
@@ -149,11 +158,18 @@ export type DefaultBranchLine = {
   /** The newest push to the branch, or none. */
   head: { pipeline: number; status: string; sha: string } | null;
   lastRed: LastRed | null;
+  /** The fleet inventory token, e.g. `fleet=11/11` or `fleet=MISSING:developer`. */
+  fleet: string;
 };
 
 export type RunOptions = {
   env: Record<string, string | undefined>;
   fetchImpl: FetchImpl;
+  /**
+   * The registry's fetch. Separate from `fetchImpl` on purpose: the GitLab
+   * calls carry PRIVATE-TOKEN, and the registry HEAD must never carry it.
+   */
+  registryFetchImpl?: FetchImpl;
   args?: string[];
   /** Fixed in tests; the age of a red is otherwise read from the clock. */
   now?: Date;
@@ -238,7 +254,7 @@ export function renderLine(line: DefaultBranchLine): string {
     : `head=${line.head.pipeline} ${line.head.status}` +
       (line.head.sha === line.sha ? "" : ` (at ${shortSha(line.head.sha)})`);
   const red = line.lastRed === null ? "last-red=none" : renderRed(line.lastRed);
-  return `default-branch: sha=${shortSha(line.sha)} ${head} | ${red}`;
+  return `default-branch: sha=${shortSha(line.sha)} ${head} | ${red} | ${line.fleet}`;
 }
 
 function renderRed(red: LastRed): string {
@@ -444,6 +460,7 @@ async function lastRed(
 export async function main({
   env,
   fetchImpl,
+  registryFetchImpl,
   args = [],
   now = new Date(),
   log = console.log,
@@ -510,6 +527,10 @@ export async function main({
   }
   const red = newestPush(reds.value);
 
+  const inventory = await readFleetInventory({
+    host: env.RIG_IMAGE_HOST?.trim() || DEFAULT_HOST,
+    readRegistry: registryRead(registryFetchImpl ?? fetch),
+  });
   log(renderLine({
     sha,
     head: latest
@@ -525,6 +546,7 @@ export async function main({
         log,
       )
       : null,
+    fleet: fleetToken(summarizeFleet(inventory)),
   }));
   return 0;
 }

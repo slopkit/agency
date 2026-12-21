@@ -44,6 +44,19 @@
       KIT_CONSOLE_OAUTH_CLIENT_ID = "bao://platform/github-app#client_id";
       KIT_CONSOLE_OAUTH_CLIENT_SECRET = "bao://platform/github-app#client_secret";
 
+      KIT_HOSTED_ADMINS = "wito-dev";
+      KIT_HOSTED_RUNTIMES = builtins.toJSON [
+        {
+          name = "shared";
+          label = "SlopKit shared";
+          url = "https://rig-runtime.slopkit.dev";
+          tokenRef = "bao://platform/runtime/shared#token";
+          triggerTokenRef = "bao://platform/runtime/shared#trigger";
+        }
+      ];
+      # agentix's public address; private ranges are always refused.
+      KIT_HOSTED_BLOCKED_NETS = "51.255.95.233/32";
+
       # Public origin: the OAuth redirect, the CSRF origin check, and the base
       # of each tenant connection's own hook URL.
       RELAY_PUBLIC_ORIGIN = "https://relay.cloud.slopkit.dev";

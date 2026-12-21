@@ -8,11 +8,18 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+
+// Each test blocks its worker in spawnSync; yield between tests so Vitest can
+// service its task-update RPC (60 s timeout) on a long, loaded CI run.
+afterEach(async () => {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+});
 
 /** Every `agents/agency-<role>` directory: the publish loop's own input. */
 const ROLE_DIRS = readdirSync("agents", { withFileTypes: true })
@@ -148,6 +155,7 @@ describe("publish-agents layout", () => {
     expect(block).toContain("rig agent build agency-developer");
     expect(block).not.toContain("rig publish");
     expect(block).not.toContain("assert-publish-freshness");
+    expect(block).not.toContain("fleet-inventory");
   });
 
   it("bounds every rig call that can hang, with a grace behind the bound", () => {
@@ -215,6 +223,7 @@ describe("publish-agents CI jobs", () => {
     "db.ts",
     "scripts/ci-publish-agents.sh",
     "scripts/assert-publish-freshness.ts",
+    "scripts/fleet-inventory.ts",
     "scripts/publish-shape.ts",
   ];
 
@@ -397,6 +406,11 @@ if [[ "$1" == "publish" ]]; then
   if [[ " \${AGENT_UNCHANGED_ON:-} " == *" \${role} "* ]]; then
     echo "rig: agent agency-\${role}: unchanged (/nix/store/eee-agency-\${role})" >&2
   fi
+  if [[ -n "\${REGISTRY_STATE:-}" && "$ref" == */agents/agency-*:latest ]]; then
+    recorded="\${ref#*/agents/agency-}"
+    recorded="\${recorded%%:*}"
+    echo "$recorded" >> "$REGISTRY_STATE"
+  fi
 fi
 exit 0
 `;
@@ -417,16 +431,28 @@ type ScriptRun = {
  * `classifier: false` leaves `scripts/publish-shape.ts` out of the workspace,
  * which is how a host without the check looks: the loop must attempt every
  * target and name each failure, never stop on a guess.
+ *
+ * `node: false` removes both Node and nix from the spawned PATH, which is how
+ * a host without Node looks: the read-back and the fleet inventory must say
+ * why they could not run rather than claim the fleet is complete.
+ *
+ * The fleet inventory runs for real under the stub `node`, driven by a fake
+ * registry read: `FLEET_MISSING` roles answer 404 until a publish of their
+ * `latest` appears in `REGISTRY_STATE` (written by the stub `rig`), and are
+ * still missing on the re-read; `FLEET_STILL_MISSING` roles answer 404 even
+ * after a repair; `FLEET_UNREADABLE` carries `role:503` / `role:throw` answers
+ * that never repair.
  */
 function runPublishScript(
   env: Record<string, string> = {},
   args: string[] = [],
-  options: { classifier?: boolean } = {},
+  options: { classifier?: boolean; node?: boolean } = {},
 ): ScriptRun {
   const dir = mkdtempSync(join(tmpdir(), "publish-agents-"));
   try {
     mkdirSync(join(dir, "scripts"), { recursive: true });
     mkdirSync(join(dir, "bin"), { recursive: true });
+    mkdirSync(join(dir, "src", "util"), { recursive: true });
     cpSync(
       "scripts/ci-publish-agents.sh",
       join(dir, "scripts/ci-publish-agents.sh"),
@@ -435,43 +461,144 @@ function runPublishScript(
       "scripts/assert-publish-freshness.ts",
       join(dir, "scripts/assert-publish-freshness.ts"),
     );
+    cpSync(
+      "scripts/fleet-inventory.ts",
+      join(dir, "scripts/fleet-inventory.ts"),
+    );
+    cpSync("src/errors.ts", join(dir, "src", "errors.ts"));
+    cpSync("src/util/cli-args.ts", join(dir, "src", "util", "cli-args.ts"));
     if (options.classifier !== false) {
       cpSync(
         "scripts/publish-shape.ts",
         join(dir, "scripts/publish-shape.ts"),
       );
-      // The classifier reads its flags from the tree; the real Node needs that
-      // module beside it in the temp dir too.
-      mkdirSync(join(dir, "src", "util"), { recursive: true });
-      cpSync("src/util/cli-args.ts", join(dir, "src", "util", "cli-args.ts"));
     }
     // The publish loop's input, and this check's: the real tree.
     cpSync("agents", join(dir, "agents"), { recursive: true });
 
     const log = join(dir, "calls.log");
+    const driver = join(dir, "fleet-driver.ts");
+    writeFileSync(
+      driver,
+      `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { run } from "./scripts/fleet-inventory.ts";
+
+const marker = process.env.FLEET_READ_MARKER ?? "";
+let readIndex = 0;
+if (marker) {
+  readIndex = existsSync(marker) ? Number(readFileSync(marker, "utf8")) : 0;
+  writeFileSync(marker, String(readIndex + 1));
+}
+const stateFile = process.env.REGISTRY_STATE ?? "";
+const state = stateFile && existsSync(stateFile)
+  ? readFileSync(stateFile, "utf8").split("\\n").filter(Boolean)
+  : [];
+const list = (name: string) =>
+  new Set(
+    (process.env[name] ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+  );
+const missing = list("FLEET_MISSING");
+const stillMissing = list("FLEET_STILL_MISSING");
+const unreadable = new Map(
+  (process.env.FLEET_UNREADABLE ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const parts = entry.split(":");
+      return [parts[0] ?? "", parts[1] ?? ""] as const;
+    }),
+);
+const readRegistry = async (url: string) => {
+  const role = /\\/agency-([a-z-]+)\\/tags\\/latest$/.exec(url)?.[1] ?? "";
+  const bad = unreadable.get(role);
+  if (bad === "throw") throw new Error("registry unreachable");
+  if (bad !== undefined && bad !== "") return { status: Number(bad) };
+  if (stillMissing.has(role)) return { status: 404 };
+  if (missing.has(role)) {
+    return readIndex > 0 && state.includes(role)
+      ? { status: 200 }
+      : { status: 404 };
+  }
+  return { status: 200 };
+};
+const scriptIndex = process.argv.findIndex((arg) =>
+  arg.endsWith("fleet-inventory.ts")
+);
+const args = scriptIndex >= 0
+  ? process.argv.slice(scriptIndex + 1)
+  : process.argv.slice(2);
+process.exitCode = await run({ args, readRegistry });
+`,
+    );
+
     const stub = (name: string, body: string) => {
       writeFileSync(join(dir, "bin", name), `#!/usr/bin/env bash\n${body}\n`);
       chmodSync(join(dir, "bin", name), 0o755);
     };
-    // The read-back is faked: this check has no registry. The refusal decision
-    // is the real module, run by the real Node, because the point of the test
-    // is the pair — the loop's records and the one function over them.
-    stub(
-      "node",
-      `echo "node $*" >> "$CALL_LOG"
+    if (options.node !== false) {
+      // The read-back is faked; the refusal decision and the fleet inventory
+      // are the real modules under the real Node, because the point of the
+      // test is the loop's records and the one function over them.
+      stub(
+        "node",
+        `echo "node $*" >> "$CALL_LOG"
 case "$*" in
   *publish-shape.ts*) exec "$REAL_NODE" "$@" ;;
+  *fleet-inventory.ts*)
+    if [[ -n "\${FLEET_REAL:-}\${FLEET_MISSING:-}\${FLEET_UNREADABLE:-}\${FLEET_STILL_MISSING:-}" ]]; then
+      exec "$REAL_NODE" --experimental-strip-types "$FAKE_FLEET_DRIVER" "$@"
+    fi
+    echo "fleet-inventory fleet=11/11 missing= unreadable="
+    ;;
 esac
 exit 0`,
-    );
-    // `nix build … nixpkgs#nodejs_26` must resolve to the stub node, so the
-    // read-back runs here instead of being skipped: the script appends
-    // `/bin/node` to what nix prints.
-    stub("nix", `echo '${dir}'`);
+      );
+      // `nix build … nixpkgs#nodejs_26` must resolve to the stub node, so the
+      // checks run here instead of being skipped: the script appends `/bin/node`
+      // to what nix prints.
+      stub("nix", `echo '${dir}'`);
+    }
     // Not named `rig`: the script downloads it to ./rig in this same directory,
     // and curl truncating its own source is a race.
     writeFileSync(join(dir, "fake-rig"), STUB_RIG);
     chmodSync(join(dir, "fake-rig"), 0o755);
+
+    let path = `${join(dir, "bin")}:${process.env.PATH ?? ""}`;
+    if (options.node === false) {
+      // Coreutils and curl only: no `node` or `nix` anywhere on PATH, so the
+      // script's own resolution finds neither.
+      const restricted = join(dir, "restricted");
+      mkdirSync(restricted, { recursive: true });
+      for (
+        const name of [
+          "awk",
+          "bash",
+          "cat",
+          "chmod",
+          "curl",
+          "date",
+          "df",
+          "dirname",
+          "grep",
+          "head",
+          "mktemp",
+          "rm",
+          "sed",
+          "sort",
+          "tee",
+          "timeout",
+          "tr",
+          "uniq",
+        ]
+      ) {
+        const found = spawnSync("bash", ["-c", `command -v ${name}`], {
+          encoding: "utf8",
+        }).stdout.trim();
+        if (found) symlinkSync(found, join(restricted, name));
+      }
+      path = `${join(dir, "bin")}:${restricted}`;
+    }
 
     const result = spawnSync("bash", ["scripts/ci-publish-agents.sh", ...args], {
       cwd: dir,
@@ -480,9 +607,12 @@ exit 0`,
         // The stubs first, then the runner's own PATH: the agentix shell
         // executor keeps bash and curl outside /usr/bin, and a hardcoded PATH
         // made the spawn fail with an ENOENT the log could not explain.
-        PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`,
+        PATH: path,
         CALL_LOG: log,
         REAL_NODE: process.execPath,
+        FAKE_FLEET_DRIVER: driver,
+        FLEET_READ_MARKER: join(dir, "fleet-reads"),
+        REGISTRY_STATE: join(dir, "registry-state"),
         // curl copies the stub in; the script downloads `rig` to ./rig itself.
         RIG_CLI_URL: `file://${join(dir, "fake-rig")}`,
         RIG_IMAGE_HOST: "repo.test",
@@ -625,8 +755,16 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(stdout).toContain(
       `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 attempted=${
         ROLE_DIRS.length * 2
-      } skipped=0 layers_reused=16 layers_not_reused=0 freshness=ok`,
+      } skipped=0 layers_reused=16 layers_not_reused=0 freshness=ok fleet=11/11`,
     );
+    // The fleet inventory ran once against the publish host, and an all-present
+    // fleet made no extra publish call.
+    const inventory = calls.filter((c) =>
+      c.startsWith("node ") && c.includes("fleet-inventory.ts")
+    );
+    expect(inventory).toHaveLength(1);
+    expect(inventory[0]).toContain("--host repo.test");
+    expect(calls.some((c) => c.includes("fleet repair"))).toBe(false);
   });
 
   it("opens the trace with the CLI version and the ref shape it will write", () => {
@@ -637,9 +775,15 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
       "publish-agents ref=main sha=1a2b3c4 mode=publish started=2026-11-11T16:00:00Z cli=0.5.1 refs=name:tag",
     );
     // Both other modes carry it too: a dry run and a layer run.
-    const dry = runPublishScript({ RIG_PUBLISH_DRY_RUN: "1" });
+    const dry = runPublishScript({
+      RIG_PUBLISH_DRY_RUN: "1",
+      FLEET_MISSING: "developer",
+    });
     expect(dry.stdout.split("\n")[0]).toContain("mode=dry-run");
     expect(dry.stdout.split("\n")[0]).toContain("cli=0.5.1 refs=name:tag");
+    // A dry run reads no fleet and claims no token.
+    expect(dry.calls.some((c) => c.includes("fleet-inventory.ts"))).toBe(false);
+    expect(dry.stdout).not.toContain("fleet=");
     const layer = runPublishScript({}, ["--layer", "chromium"]);
     expect(layer.stdout.split("\n")[0]).toContain(
       "mode=publish started=2026-11-11T16:00:00Z cli=0.5.1 refs=name:tag",
@@ -824,6 +968,7 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     const started = Date.now();
     const { calls, stdout, status } = runPublishScript({
       REFUSE_ON: "agency-developer:latest",
+      FLEET_MISSING: "developer",
     });
     const elapsed = Date.now() - started;
     expect(
@@ -847,7 +992,11 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(stdout).toContain(
       `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 attempted=1 skipped=21`,
     );
-    expect(stdout).toContain("freshness=skipped");
+    expect(stdout).toContain("freshness=skipped fleet=skipped");
+    // A refused shape reads no inventory and makes no repair, even when a role
+    // would otherwise have been reported missing.
+    expect(calls.some((c) => c.includes("fleet-inventory.ts"))).toBe(false);
+    expect(stdout).not.toContain("fleet=11/11");
     expect(status).toBe(1);
     expect(elapsed).toBeLessThan(20_000);
   });
@@ -910,6 +1059,137 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     // Budget 1 s plus grace 2 s ends a child that would otherwise sit 60 s: the
     // measurement, not a text match, is what proves the KILL was sent.
     expect(elapsed).toBeLessThan(20_000);
+  });
+});
+
+describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  const latestRef = (role: string) =>
+    `publish repo.test/agents/agency-${role}:latest --system x86_64-linux`;
+  const commitRef = (role: string) =>
+    `publish repo.test/agents/agency-${role}:1a2b3c4 --system x86_64-linux`;
+  const inventoryCalls = (calls: string[]) =>
+    calls.filter((call) =>
+      call.startsWith("node ") && call.includes("fleet-inventory.ts")
+    );
+
+  it("repairs one missing role's latest once and ends green after the re-read", () => {
+    const { calls, stdout, stderr, status } = runPublishScript({
+      FLEET_MISSING: "developer",
+    });
+    expect(status).toBe(0);
+    // The loop's publish plus exactly one repair: no extra commit tag.
+    expect(calls.filter((c) => c === latestRef("developer"))).toHaveLength(2);
+    expect(calls.filter((c) => c === commitRef("developer"))).toHaveLength(1);
+    expect(inventoryCalls(calls)).toHaveLength(2);
+    expect(stdout).toContain(
+      "fleet repair developer: publishing repo.test/agents/agency-developer:latest once",
+    );
+    expect(stdout).toContain(
+      "rig call: publish repo.test/agents/agency-developer:latest budget=900s",
+    );
+    expect(stderr).toContain(
+      "fleet MISSING developer@latest the registry has no such tag",
+    );
+    expect(stdout).toContain("freshness=ok fleet=11/11");
+  });
+
+  it("reds naming the role whose latest is still missing after one repair", () => {
+    const { calls, stdout, status } = runPublishScript({
+      FLEET_MISSING: "developer",
+      FLEET_STILL_MISSING: "developer",
+    });
+    expect(status).toBe(1);
+    expect(calls.filter((c) => c === latestRef("developer"))).toHaveLength(2);
+    expect(inventoryCalls(calls)).toHaveLength(2);
+    expect(stdout).toContain("ERROR: fleet missing: developer");
+    expect(stdout).toContain("fleet=MISSING:developer");
+    expect(stdout).not.toContain("fleet=11/11");
+  });
+
+  it("makes no repair publish for an unreadable role and reds naming both", () => {
+    const { calls, stdout, stderr, status } = runPublishScript({
+      FLEET_UNREADABLE: "reviewer:503,tester:throw",
+    });
+    expect(status).toBe(1);
+    expect(
+      calls.filter((c) => c.startsWith("publish ")),
+    ).toHaveLength(ROLE_DIRS.length * 2);
+    expect(calls.filter((c) => c === latestRef("reviewer"))).toHaveLength(1);
+    expect(calls.filter((c) => c === latestRef("tester"))).toHaveLength(1);
+    expect(inventoryCalls(calls)).toHaveLength(1);
+    expect(stdout).toContain("ERROR: fleet unreadable: reviewer tester");
+    expect(stdout).toContain("fleet=UNREADABLE:reviewer,tester");
+    expect(stdout).not.toContain("fleet=11/11");
+    expect(stderr).toContain(
+      "fleet UNREADABLE reviewer@latest the registry answered 503, so the tag could not be read",
+    );
+    expect(stderr).toContain(
+      "fleet UNREADABLE tester@latest read failed: registry unreachable",
+    );
+  });
+
+  it("repairs a missing role's agent latest from a chromium layer run", () => {
+    const { calls, stdout, status } = runPublishScript(
+      { FLEET_MISSING: "developer" },
+      ["--layer", "chromium"],
+    );
+    expect(status).toBe(0);
+    expect(calls.filter((c) => c.startsWith("publish "))).toEqual([
+      "publish repo.test/layers/chromium:latest --system x86_64-linux",
+      "publish repo.test/layers/chromium:1a2b3c4 --system x86_64-linux",
+      latestRef("developer"),
+    ]);
+    expect(calls.some((c) => c.includes("layers/agency-developer"))).toBe(false);
+    expect(calls.filter((c) => c === commitRef("developer"))).toHaveLength(0);
+    expect(stdout).toContain("layers=1 failed_calls=0 attempted=2 skipped=0");
+    expect(stdout).toContain("freshness=ok fleet=11/11");
+  });
+
+  it("names the role and budget when the repair itself trips its bound", () => {
+    const started = Date.now();
+    const { calls, stdout, status } = runPublishScript(
+      {
+        FLEET_MISSING: "developer",
+        KIT_PUBLISH_ROLE_BUDGET: "1",
+        KIT_PUBLISH_KILL_GRACE: "2",
+        SLEEP_ON: "agency-developer:latest",
+        SLEEP_FOR: "60",
+      },
+      ["--layer", "chromium"],
+    );
+    const elapsed = Date.now() - started;
+    expect(status).toBe(1);
+    expect(calls.filter((c) => c === latestRef("developer"))).toHaveLength(1);
+    expect(stdout).toContain(
+      "ERROR: publish repo.test/agents/agency-developer:latest exceeded its 1s budget; killed after a 2s grace",
+    );
+    expect(stdout).toContain(
+      "ERROR: publish failed for repo.test/agents/agency-developer:latest",
+    );
+    expect(stdout).toContain("fleet=MISSING:developer");
+    expect(elapsed).toBeLessThan(20_000);
+  });
+
+  it("still repairs a missing role after the loop recorded a failed target", () => {
+    const { calls, stdout, status } = runPublishScript({
+      FAIL_ON: "agency-operator:1a2b3c4",
+      FLEET_MISSING: "developer",
+    });
+    expect(status).toBe(1);
+    expect(calls.filter((c) => c === latestRef("operator"))).toHaveLength(1);
+    expect(calls.filter((c) => c === latestRef("developer"))).toHaveLength(2);
+    expect(inventoryCalls(calls)).toHaveLength(2);
+    expect(stdout).toContain("failed_calls=1");
+    expect(stdout).toContain("fleet=11/11");
+  });
+
+  it("ends red and never claims 11/11 when Node cannot be found", () => {
+    const { calls, stdout, status } = runPublishScript({}, [], { node: false });
+    expect(status).toBe(1);
+    expect(inventoryCalls(calls)).toHaveLength(0);
+    expect(stdout).toContain("ERROR: no Node to read the tags back");
+    expect(stdout).toContain("freshness=red fleet=unknown");
+    expect(stdout).not.toContain("fleet=11/11");
   });
 });
 

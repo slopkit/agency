@@ -20,11 +20,12 @@ function jobBlock(name: string): string {
 describe("steward-review CI rules", () => {
   const job = jobBlock("steward-review");
 
-  it("is schedule-only, gated by KIT_RUN_MAINTENANCE, and runs on agentix", () => {
+  it("is schedule-only, gated by KIT_RUN_MAINTENANCE, and runs on any Nix runner", () => {
     expect(job).toContain(
       'if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"',
     );
-    expect(job).toContain("k8s");
+    expect(job).toContain("- nix");
+    expect(job).not.toContain("k8s");
     expect(job).toContain("when: always");
     expect(job).toContain("when: never");
   });
@@ -61,7 +62,8 @@ describe("steward-page CI rules", () => {
   it("is a maintenance job that starts without waiting for the review job", () => {
     expect(job).toContain("stage: maintenance");
     expect(job).toContain("needs: []");
-    expect(job).toContain("k8s");
+    expect(job).toContain("- nix");
+    expect(job).not.toContain("k8s");
   });
 
   it("runs the page guard with an explicit budget", () => {
