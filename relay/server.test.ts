@@ -4597,6 +4597,31 @@ describe("createRelayHandler — a GitHub connection", () => {
     expect(harness.mock.triggered).toHaveLength(1);
   });
 
+  it("wakes once for a pull request opened with labels and their deliveries", async () => {
+    const labels = ["kit::spec", "status::draft"];
+    const harness = gitHubHarness({
+      readMr: async () => ({ id: 700, labels, state: "open" }),
+    });
+    const opened = {
+      ...prPayload("opened", "", ["kit:spec", "status:draft"]),
+      sender: { id: 9, login: "slopkit[bot]" },
+    };
+    await deliverGitHub(harness, opened, "pull_request");
+    await deliverGitHub(
+      harness,
+      prPayload("labeled", "kit:spec", ["kit:spec", "status:draft"]),
+      "pull_request",
+    );
+    await deliverGitHub(
+      harness,
+      prPayload("labeled", "status:draft", ["kit:spec", "status:draft"]),
+      "pull_request",
+    );
+    expect(harness.mock.triggered.map((t) => t.sessionName)).toEqual([
+      "agency-55-7-scaffolder",
+    ]);
+  });
+
   it("creates the labels of a repository it hears from", async () => {
     const { ensured } = await postGitHub(comment);
     expect(ensured).toEqual([{ projectId: "55", defaultBranch: "main" }]);
