@@ -1,3 +1,8 @@
+---
+name: protector
+description: Use when a project has a `.protector/` directory or legacy `protector.*.nix` files, or a Protector CI check failed; keep its layout current with `protector sync` and re-prove violations with `protector check`.
+---
+
 # Protector
 
 Use the `protector` binary to keep this project on the current layout and
