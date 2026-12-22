@@ -1,7 +1,7 @@
 /**
  * GitHub App authentication: the App's JWT, and installation tokens minted
  * with it. An installation token lives an hour; `installationTokenSource`
- * caches one and mints the next five minutes before it expires.
+ * caches one and mints the next once less than 40 minutes of it are left.
  */
 import { createSign } from "node:crypto";
 import { githubRequest, type GitHubCall } from "./http.ts";
@@ -65,11 +65,16 @@ export async function mintInstallationToken(
   return { token: res.token, expiresAt: res.expires_at };
 }
 
-const REFRESH_BEFORE_MS = 5 * 60_000;
+/**
+ * A token goes into an agent session with each turn, and the session uses it
+ * until the turn ends. Minting the next one with 40 minutes left gives every
+ * turn at least that long; turns rarely run past it.
+ */
+const REFRESH_BEFORE_MS = 40 * 60_000;
 
 /**
  * A function answering a valid installation token for `repoPath`, cached
- * until five minutes before it expires. Concurrent callers share one mint.
+ * until 40 minutes before it expires. Concurrent callers share one mint.
  */
 export function installationTokenSource(
   base: CallBase,

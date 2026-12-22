@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- On GitHub, the relay mints the next App installation token once less than 40 minutes of the current one are left, not 5. Each agent turn is given the token current when it starts, so a turn that started near the end of a token's hour met `401 Bad credentials` before it finished.
 - GitHub sends one delivery per label, so a status change (the old label off, the new one on) woke the next role twice. The relay now reads the labels once the deliveries settle and wakes once per state.
 - A GitHub pull request opened with labels woke its role twice: once for the `opened` delivery and once for the first `labeled` one. The open now goes through the same label-wake gate.
 - Agents' notes on GitHub spell labels as GitHub shows them (`status:approved`, not `status::approved`), and a mirrored title's `Draft:` prefix no longer lands in a pull request's title.
