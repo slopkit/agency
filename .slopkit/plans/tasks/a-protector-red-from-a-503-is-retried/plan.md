@@ -5,6 +5,7 @@ kind: task
 spec: steward-a-protector-red-from-a-503
 source_mr_iid: 369
 split_from_mr_iid: 369
+mr_iid: 376
 ---
 # A protector check stopped by a GitLab 503 runs again by itself
 
