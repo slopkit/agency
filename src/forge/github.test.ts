@@ -193,7 +193,7 @@ describe("app auth", () => {
     expect(verify.verify(publicKey, Buffer.from(s!, "base64url"))).toBe(true);
   });
 
-  it("caches the installation token until shortly before it expires", async () => {
+  it("caches the installation token until 40 minutes before it expires", async () => {
     let now = Date.parse("2026-12-19T10:00:00Z");
     let minted = 0;
     const { fn } = fakeFetch({
@@ -214,9 +214,9 @@ describe("app auth", () => {
     );
     const [a, b] = await Promise.all([source(), source()]);
     expect([a, b]).toEqual(["tok1", "tok1"]);
-    now = Date.parse("2026-12-19T10:50:00Z");
+    now = Date.parse("2026-12-19T10:19:00Z");
     expect(await source()).toBe("tok1");
-    now = Date.parse("2026-12-19T10:56:00Z");
+    now = Date.parse("2026-12-19T10:21:00Z");
     expect(await source()).toBe("tok2");
   });
 });
