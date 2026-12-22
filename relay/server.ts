@@ -2085,6 +2085,20 @@ async function handleAgentWebhook(
       // The guardian is `bot-guardian`, so kit::protector self-advance flows
       // through this same path — no separate branch.
       const actor = event.actor?.username;
+      // On GitHub a pull request opened with labels also sends a `labeled`
+      // delivery per label, in either order with this one. Both go through
+      // the label-wake gate, so whichever comes first wakes the role.
+      if (
+        ctx.connection.forge === "github" && ctx.labelWakes &&
+        parseMrStatus(labels) &&
+        !ctx.labelWakes.admit(`${ctx.projectId}:${mrIid}`, labels)
+      ) {
+        console.log(
+          `relay: mr open coalesced project=${ctx.projectId} mr=!${mrIid} ` +
+            `labels=${labels.join(",")}`,
+        );
+        return { dispatched: 0 };
+      }
       // The role the opener acts for, if it is one of ours.
       const actingRole = roleOfAccount(ctx.connection, actor);
       if (!actingRole) {
