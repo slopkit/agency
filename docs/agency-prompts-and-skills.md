@@ -141,7 +141,8 @@ Sizes the brief, writes the SPEC, and splits merged work.
 - **Prompt emphasis:** editing `SPEC.md` on an existing spec MR is allowed
   without prior approval; stay in `draft` until the human is satisfied; write
   the planning block after every `mr_open_draft`; prefer one `kit::task` for
-  tiny work; after a spec merge open epics only (or one tiny task); after an
+  tiny work; retype a draft spec of one task or one epic in place with
+  `mr_retype` instead of merging it; after a spec merge open epics only (or one tiny task); after an
   epic merge open tasks under it. The epic-split prompt and the mount now both
   use `write-tech-task-plan`.
 - **Tools:** announce, comment, set status, open draft, update description,
@@ -378,7 +379,7 @@ Conversation-scoped orchestrator across projects.
 
 | Skill | Used by | Contract it sets |
 | --- | --- | --- |
-| `scaffolding` | Scaffolder | Size the brief; retype tiny work to a task; split only after the spec's Delivery shape |
+| `scaffolding` | Scaffolder | Size the brief; retype tiny work to a task and one-epic work to an epic; split only after the spec's Delivery shape |
 | `grilling` | Scaffolder | Ask the human one decision at a time via `mr_ask_human`; look up facts yourself |
 | `to-spec` | Scaffolder | Turn the conversation and repo into `SPEC.md` without re-interviewing |
 | `to-tickets` | Scaffolder | Cut vertical, independently reviewable tickets with blocking edges |

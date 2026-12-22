@@ -217,7 +217,7 @@ export function createRetypeTool(ctx: ToolContext) {
     name: "mr_retype",
     description: RETYPE_DESCRIPTION,
     input: v.object({
-      kind: v.picklist(["spec", "task"] as const),
+      kind: v.picklist(["spec", "epic", "task"] as const),
       title: v.optional(v.string()),
       description: v.optional(v.string()),
     }),

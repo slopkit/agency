@@ -77,6 +77,56 @@ describe("retypeMr", () => {
     });
   });
 
+  it("downgrades a draft spec to an epic and keeps it in draft", async () => {
+    const { context, updateMergeRequest } = ctx([KIT.spec, STATUS.draft]);
+    const result = await retypeMr(context, { kind: "epic" }, stepStub);
+    expect(result).toMatchObject({
+      retyped: true,
+      reason: "downgraded",
+      kind: "epic",
+    });
+    const labels = String(updateMergeRequest.mock.calls[0]?.[1]?.labels);
+    expect(labels).toContain(KIT.epic);
+    expect(labels).toContain(STATUS.draft);
+    expect(labels).not.toContain(KIT.spec);
+    expect(labels).not.toContain(KIT.task);
+    // Still draft, so the planner plans the epic next.
+    expect(updateMergeRequest.mock.calls[1]?.[1]).toMatchObject({
+      draft: true,
+      title: "Draft: A small fix",
+    });
+  });
+
+  it("refuses to turn a task into an epic", async () => {
+    const { context, updateMergeRequest } = ctx(
+      [KIT.task, STATUS.draft],
+      "Draft: A task",
+      "planner",
+    );
+    await expect(retypeMr(context, { kind: "epic" }, stepStub))
+      .rejects.toThrow(/only a spec can become an epic/);
+    expect(updateMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("refuses to make an epic of a spec that already left draft", async () => {
+    const { context } = ctx([KIT.spec, STATUS.ready]);
+    await expect(retypeMr(context, { kind: "epic" }, stepStub))
+      .rejects.toThrow(/only a draft spec can become an epic/);
+  });
+
+  it("escalates a draft epic back to a spec", async () => {
+    const { context, updateMergeRequest } = ctx(
+      [KIT.epic, STATUS.draft],
+      "Draft: Too big",
+      "planner",
+    );
+    const result = await retypeMr(context, { kind: "spec" }, stepStub);
+    expect(result.reason).toBe("escalated");
+    const labels = String(updateMergeRequest.mock.calls[0]?.[1]?.labels);
+    expect(labels).toContain(KIT.spec);
+    expect(labels).not.toContain(KIT.epic);
+  });
+
   it("escalates a ready task back to a draft spec", async () => {
     const { context, updateMergeRequest } = ctx(
       [KIT.task, STATUS.ready],
@@ -147,6 +197,42 @@ describe("retypeMr moves the merge request link off the spec brief", () => {
     const planLocal = await readFile(join(dir, planRel), "utf8");
     expect(specLocal).not.toContain("mr_iid");
     expect(planLocal).toContain("mr_iid: 3");
+  });
+
+  it("puts the link on an existing epic plan when the spec becomes an epic", async () => {
+    dir = await mkdtemp(join(tmpdir(), "kit-retype-epic-"));
+    process.env.CI_PROJECT_DIR = dir;
+    const specRel = ".slopkit/specs/demo/SPEC.md";
+    const epicRel = ".slopkit/plans/epics/demo/plan.md";
+    const taskRel = ".slopkit/plans/tasks/demo/plan.md";
+    await mkdir(join(dir, ".slopkit/specs/demo"), { recursive: true });
+    await mkdir(join(dir, ".slopkit/plans/epics/demo"), { recursive: true });
+    await mkdir(join(dir, ".slopkit/plans/tasks/demo"), { recursive: true });
+    await writeFile(join(dir, specRel), "---\nmr_iid: 3\n---\n# Demo\n", "utf8");
+    await writeFile(
+      join(dir, epicRel),
+      "---\ntitle: Demo\nkind: epic\n---\nBody.\n",
+      "utf8",
+    );
+    await writeFile(
+      join(dir, taskRel),
+      "---\ntitle: Demo\nkind: task\n---\nBody.\n",
+      "utf8",
+    );
+    const { context, commitFiles } = ctx([KIT.spec, STATUS.draft]);
+    await retypeMr(context, { kind: "epic" }, stepStub);
+    expect(commitFiles).toHaveBeenCalledOnce();
+    const actions = new Map(
+      commitFiles.mock.calls[0]![0].actions.map((action) => [
+        action.filePath,
+        action.content,
+      ]),
+    );
+    expect(actions.get(specRel)).toBe("# Demo\n");
+    expect(actions.get(epicRel)).toContain("mr_iid: 3");
+    // A task plan of the same slug is not the owner of an epic MR.
+    expect(actions.has(taskRel)).toBe(false);
+    expect(await readFile(join(dir, epicRel), "utf8")).toContain("mr_iid: 3");
   });
 
   it("still drops the brief link when no task plan exists yet", async () => {

@@ -20,10 +20,12 @@ The contract for what a plan says lives in the layer skills:
 3. Do not enumerate what changes in each file. Name a module, interface, or
    file only when a dependency, a risk, or a defect requires the reader to find
    it — and never prescribe the fix.
-   On a retyped task, the task plan owns the merge request link (`mr_iid` in
-   its frontmatter): drop it from the spec brief if the brief still carries it,
-   set it on the task plan, and never claim a merge request another mirror file
-   in the tree already owns.
+   On a retyped task or epic,
+   the task or epic plan owns the merge request link (`mr_iid` in its
+   frontmatter): drop it from the spec brief if the brief still carries it, set
+   it on the plan, and never claim a merge request another mirror file in the
+   tree already owns. A retyped epic has no plan yet: write it under
+   `.slopkit/plans/epics/<spec slug>/plan.md`, from the SPEC on this branch.
 4. Write the MR's planning block with `mr_update_description`
    (`section: "plan"`), in the shape `mr-description` gives: outcome, a
    direct link to the plan file on this branch, problem, what changes, and
