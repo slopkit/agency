@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- GitHub repositories get onto the lane without a CI template. See the relay README, *GitHub connections*.
+  - The relay creates the `kit`, `status` and `human` labels on a repository the first time an event shows it enrolled (`.slopkit/config.ts` or `.mjs` on the default branch), and again every six hours. A push to the default branch checks at once, so adding the config enrols the repository on that push. It does this for every connection without `agentic.yml`: GitHub, and stored GitLab connections.
+  - `/agency scaffolder`, `/agency planner` or `/agency developer` on an issue opens a draft pull request for it: a spec at `status:draft`, or a task at `status:draft` or `status:ready`. The plan file carries the issue's text and `mr_iid`, and the pull request wakes the role. A second summon links the open pull request; another role gets a note saying where to summon it.
+  - Summoning the scaffolder, planner or developer on a GitHub pull request with no status label puts it on the lane at that role's step first, so the role's own status moves work.
+
+### Fixed
+
+- GitHub sends one delivery per label, so a status change (the old label off, the new one on) woke the next role twice. The relay now reads the labels once the deliveries settle and wakes once per state.
+- Agents' notes on GitHub spell labels as GitHub shows them (`status:approved`, not `status::approved`), and a mirrored title's `Draft:` prefix no longer lands in a pull request's title.
+
+### Security
+
+- On GitHub, a summon from someone without write access to the repository (`author_association` other than owner, member or collaborator) wakes nothing and opens nothing. On a public repository anyone can comment.
+
 - `mr_retype kind=epic`: the scaffolder turns a draft spec whose split would open exactly one epic into that epic in place, as it already does with a tiny spec and `kind=task`. The spec merge, the split wake and the second MR go away; the planner writes the epic plan on the same MR, and the epic's merge splits it into tasks. Only a draft `kit::spec` can become an epic, and the spec brief's `mr_iid` moves to `.slopkit/plans/epics/<slug>/plan.md` when that plan exists.
 
 - The operator has the same memory as the Flue roles. It composes rig's `memory-services` (the mem service and `ask`) with no Flue, and on the layer backend its `memory-read`, `memory-write`, `memory-grep` and `memory-list` tools call its mem service, which commits as `bot-operator`. Off the layer they keep the built-in path. The new `memory-ask` tool forwards a question to the shared memory-ask session, as `mcp__memory-ask__ask` does for the Flue roles, and the operator's create env carries `MEM_ASK_TOKEN` and `MEM_ASK_RUNTIME_URL` on the layer backend. Needs a rig with the `memory-services` layer.

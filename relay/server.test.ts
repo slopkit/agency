@@ -4460,12 +4460,17 @@ describe("createRelayHandler — a GitHub connection", () => {
     sender: { id: 3, login: "alice" },
   };
 
-  async function postGitHub(body: unknown, signatureSecret = "gh-secret") {
-    const raw = JSON.stringify(body);
-    const { createHmac } = await import("node:crypto");
-    const signature = "sha256=" +
-      createHmac("sha256", signatureSecret).update(raw).digest("hex");
+  type GitHubHarness = {
+    handler: ReturnType<typeof createRelayHandler>;
+    mock: ReturnType<typeof mockRuntimeClient>;
+    ensured: Array<{ projectId: string; defaultBranch: string }>;
+    lanes: Array<{ issueNumber: number; role: string; defaultBranch: string; actor?: string }>;
+  };
+
+  function gitHubHarness(extra: Partial<RelayDeps> = {}): GitHubHarness {
     const mock = mockRuntimeClient();
+    const ensured: GitHubHarness["ensured"] = [];
+    const lanes: GitHubHarness["lanes"] = [];
     const handler = createRelayHandler(ghEnv, {
       connection,
       client: mock.client,
@@ -4474,17 +4479,159 @@ describe("createRelayHandler — a GitHub connection", () => {
       fetchPreviousNoteAuthor: async () => null,
       recordSession: async () => {},
       ensureWebhook: async () => {},
+      ensureLabels: async (opts) => {
+        ensured.push(opts);
+        return "ensured";
+      },
+      openIssueLane: async (opts) => {
+        lanes.push(opts);
+        return { action: "opened", number: 9, url: "https://github.com/acme/app/pull/9", kind: "task" };
+      },
+      labelSettleMs: 0,
       issuePipelines: false,
+      ...extra,
     });
+    return { handler, mock, ensured, lanes };
+  }
+
+  async function deliverGitHub(
+    harness: GitHubHarness,
+    body: unknown,
+    event = "issue_comment",
+    signatureSecret = "gh-secret",
+  ) {
+    const raw = JSON.stringify(body);
+    const { createHmac } = await import("node:crypto");
+    const signature = "sha256=" +
+      createHmac("sha256", signatureSecret).update(raw).digest("hex");
     const { req, res, done } = mockReqRes(raw, "POST", "/hooks/github", {
-      "x-github-event": "issue_comment",
+      "x-github-event": event,
       "x-hub-signature-256": signature,
     });
-    const pending = handler(req, res);
+    const pending = harness.handler(req, res);
     const result = await done;
     await pending;
-    return { ...result, ...mock };
+    return result;
   }
+
+  async function postGitHub(body: unknown, signatureSecret = "gh-secret") {
+    const harness = gitHubHarness();
+    const result = await deliverGitHub(harness, body, "issue_comment", signatureSecret);
+    return { ...result, ...harness.mock, ensured: harness.ensured, lanes: harness.lanes };
+  }
+
+  const prPayload = (action: string, label: string, labels: string[]) => ({
+    action,
+    label: { name: label },
+    pull_request: {
+      number: 7,
+      id: 700,
+      title: "Add thing",
+      state: "open",
+      labels: labels.map((name) => ({ name })),
+      html_url: "https://github.com/acme/app/pull/7",
+      base: { ref: "main" },
+      user: { id: 3, login: "alice" },
+    },
+    repository: comment.repository,
+    sender: { id: 4, login: "acme-reviewer" },
+  });
+
+  it("wakes once for the two deliveries of one status change", async () => {
+    // A status write is the old label off and the new one on: two deliveries
+    // that both read the settled state.
+    const settled = ["kit::task", "status::ready-for-review"];
+    const harness = gitHubHarness({
+      readMr: async () => ({ id: 700, labels: settled, state: "open" }),
+    });
+    await deliverGitHub(
+      harness,
+      prPayload("unlabeled", "status:in-progress", ["kit:task"]),
+      "pull_request",
+    );
+    await deliverGitHub(
+      harness,
+      prPayload("labeled", "status:ready-for-review", ["kit:task", "status:ready-for-review"]),
+      "pull_request",
+    );
+    expect(harness.mock.triggered.map((t) => t.sessionName)).toEqual([
+      "agency-55-7-reviewer",
+    ]);
+  });
+
+  it("wakes on the state the labels settled on, not the delivery's snapshot", async () => {
+    const harness = gitHubHarness({
+      readMr: async () => ({ id: 700, labels: ["kit::task", "status::approved"], state: "open" }),
+    });
+    await deliverGitHub(
+      harness,
+      prPayload("labeled", "status:ready-for-review", ["kit:task", "status:ready-for-review"]),
+      "pull_request",
+    );
+    expect(harness.mock.triggered.map((t) => t.sessionName)).toEqual([
+      "agency-55-7-tester",
+    ]);
+  });
+
+  it("puts a plain pull request on the lane when a person summons the developer", async () => {
+    const writes: Array<{ mrIid: number; labels: string[] }> = [];
+    const harness = gitHubHarness({
+      writeMrLabels: async (opts) => {
+        writes.push({ mrIid: opts.mrIid, labels: opts.labels });
+      },
+      readMr: async () => ({ id: 700, labels: ["kit::task", "status::ready"], state: "open" }),
+    });
+    await deliverGitHub(harness, {
+      ...comment,
+      comment: { id: 13, body: "@acme-developer build this", author_association: "OWNER" },
+      issue: { ...comment.issue, labels: [] },
+    });
+    expect(writes).toEqual([{ mrIid: 7, labels: ["kit::task", "status::ready"] }]);
+    expect(harness.mock.triggered.map((t) => t.sessionName)).toEqual(["agency-55-7-developer"]);
+    // The deliveries of that label write wake nobody a second time.
+    await deliverGitHub(
+      harness,
+      prPayload("labeled", "status:ready", ["kit:task", "status:ready"]),
+      "pull_request",
+    );
+    expect(harness.mock.triggered).toHaveLength(1);
+  });
+
+  it("creates the labels of a repository it hears from", async () => {
+    const { ensured } = await postGitHub(comment);
+    expect(ensured).toEqual([{ projectId: "55", defaultBranch: "main" }]);
+  });
+
+  it("ignores a summon from someone without write access", async () => {
+    const { triggered } = await postGitHub({
+      ...comment,
+      comment: { ...comment.comment, author_association: "NONE" },
+    });
+    expect(triggered).toHaveLength(0);
+  });
+
+  it("opens a lane change for a summon on an issue", async () => {
+    const { status, triggered, lanes } = await postGitHub({
+      ...comment,
+      comment: { id: 12, body: "/agency developer", author_association: "OWNER" },
+      issue: { number: 3, id: 300, title: "Fold accents", state: "open", labels: [] },
+    });
+    expect(status).toBe(204);
+    expect(lanes).toEqual([
+      { projectId: "55", issueNumber: 3, role: "developer", defaultBranch: "main", actor: "alice" },
+    ]);
+    // The change's own deliveries wake the developer, not the issue note.
+    expect(triggered).toHaveLength(0);
+  });
+
+  it("does not open a lane for an issue summon from someone without write access", async () => {
+    const { lanes } = await postGitHub({
+      ...comment,
+      comment: { id: 12, body: "/agency developer", author_association: "CONTRIBUTOR" },
+      issue: { number: 3, id: 300, title: "Fold accents", state: "open", labels: [] },
+    });
+    expect(lanes).toHaveLength(0);
+  });
 
   it("wakes the summoned role with a GitHub session env", async () => {
     const { status, triggered } = await postGitHub(comment);

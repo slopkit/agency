@@ -642,6 +642,30 @@ then builds one handler per repository.
   commit statuses `agency/review` and `agency/test`; add them to the
   repository's required checks. `pr_merge` merges at once when the rules
   allow it, and otherwise turns on auto-merge.
+- **Enrolment.** The relay creates the agency labels on a repository the first
+  time an event shows `.slopkit/config.ts` (or `.mjs`) on its default branch,
+  and refreshes them every six hours; a push to the default branch checks at
+  once. Stored GitLab connections get the same, since their projects have no
+  `kit:ensure-labels` job.
+- **Starting work.** GitHub has no plan-file CI, so work starts from an issue
+  or a pull request:
+  - `/agency scaffolder` on an issue opens a draft spec pull request
+    (`kit:spec`, `status:draft`, `.slopkit/specs/issue-<n>/SPEC.md`);
+    `/agency planner` and `/agency developer` open a task
+    (`.slopkit/plans/tasks/issue-<n>/plan.md`) at `status:draft` or
+    `status:ready`. The plan file holds the issue's text and `mr_iid`, and says
+    `Closes #<n>` (a task) or `Part of #<n>` (a spec). The pull request's own
+    deliveries wake the role. One pull request per issue and lane: a second
+    summon links it. Other roles answer with a note.
+  - Summoning the scaffolder, planner or developer on a pull request with no
+    status label first adds the lane labels for that step (`kit:task` and
+    `status:ready` for the developer). A reviewer or tester summon stays a
+    one-off.
+- **Who may summon.** A comment or review whose author is not an owner,
+  member or collaborator (`author_association`) wakes nothing.
+- **One wake per state.** GitHub sends a delivery per label, so the relay waits
+  2.5 s, reads the pull request's labels and wakes once per label state within
+  a minute. The gate is per relay process.
 - **Not yet on GitHub:** memory, the daily roles and the console.
 
 ### Daily roles
