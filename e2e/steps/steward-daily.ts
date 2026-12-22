@@ -50,16 +50,18 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 
 async function readBody(req: IncomingMessage): Promise<any> {
   const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string));
+  }
   const raw = Buffer.concat(chunks).toString("utf8");
   return raw ? JSON.parse(raw) : {};
 }
 
 async function listen(
-  handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
+  handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void,
 ): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = createServer((req, res) => {
-    handler(req, res).catch((error: unknown) => {
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    Promise.resolve(handler(req, res)).catch((error: unknown) => {
       res.writeHead(500, { "content-type": "text/plain" });
       res.end(String(error));
     });
@@ -147,7 +149,7 @@ async function runtimeServer(
 async function gitlabServer(
   s: WatchState,
 ): Promise<{ url: string; close: () => Promise<void> }> {
-  return await listen(async (req, res) => {
+  return await listen((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     s.pageReads.push(url.pathname + url.search);
     if (req.method === "GET" && url.pathname.includes("/repository/files/")) {
@@ -157,14 +159,14 @@ async function gitlabServer(
   });
 }
 
-After(async (ctx) => {
+After(async (ctx: Context) => {
   const current = ctx.state as unknown as Partial<WatchState>;
   for (const server of current.servers ?? []) await server.close();
 });
 
 Given(
   "the steward's daily page is missing and its session fails before its first turn",
-  async (ctx) => {
+  async (ctx: Context) => {
     const date = new Date().toISOString().slice(0, 10);
     const s: WatchState = {
       servers: [],
@@ -185,13 +187,13 @@ Given(
   },
 );
 
-When("the steward daily job follows the missing page", async (ctx) => {
+When("the steward daily job follows the missing page", async (ctx: Context) => {
   const s = state(ctx);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     RIG_RUNTIME_URL: String(ctx.state.runtimeUrl),
     RIG_RUNTIME_TOKEN: "runtime-token",
-    CI_API_V4_URL: `${ctx.state.gitlabUrl}/api/v4`,
+    CI_API_V4_URL: `${String(ctx.state.gitlabUrl)}/api/v4`,
     GITLAB_TOKEN: "gitlab-token",
     KIT_TOKEN_STEWARD: "secret-steward-pat",
     BRAVE_API_KEY: "secret-brave-key",
@@ -227,17 +229,17 @@ When("the steward daily job follows the missing page", async (ctx) => {
     );
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (chunk) => (stdout += String(chunk)));
-    child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       reject(new Error(`steward-daily did not exit in 15s: ${stderr}`));
     }, 15_000);
-    child.on("error", (error) => {
+    child.on("error", (error: Error) => {
       clearTimeout(timer);
       reject(error);
     });
-    child.on("close", (code) => {
+    child.on("close", (code: number | null) => {
       clearTimeout(timer);
       resolve({ stdout, stderr, code });
     });
@@ -250,7 +252,7 @@ When("the steward daily job follows the missing page", async (ctx) => {
 
 Then(
   "the trace names one replacement with its new session id and no prompt",
-  async (ctx) => {
+  async (ctx: Context) => {
     const s = state(ctx);
     assert.equal(s.stderr, "", `stderr should be empty: ${s.stderr}`);
     const lines = (s.stdout ?? "")
@@ -295,7 +297,7 @@ Then(
 
 Then(
   "no secret from the session's environment appears in the trace",
-  async (ctx) => {
+  (ctx: Context) => {
     const s = state(ctx);
     const trace = s.stdout ?? "";
     for (const secret of ["secret-steward-pat", "secret-brave-key", "runtime-token"]) {
@@ -307,7 +309,7 @@ Then(
   },
 );
 
-Then("the job exits with status 0 without failing the pipeline", async (ctx) => {
+Then("the job exits with status 0 without failing the pipeline", (ctx: Context) => {
   const s = state(ctx);
   assert.equal(s.exitCode, 0, "the watch exits 0; the page guard owns the red");
 });
