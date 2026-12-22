@@ -33,10 +33,12 @@ export const PUSH_BRANCH_DESCRIPTION =
   "Omit `branch` to resolve the MR source branch automatically. After `mr_open_draft`, pass `branch` (the docs/plan branch) — detached HEAD in document mode is the default branch, not the docs branch. Do not shell out to discover the branch.";
 
 export const RETYPE_DESCRIPTION =
-  "Change this MR between `kit::spec` and `kit::task` in place, keeping its branch and history. " +
-  "Downgrade (scaffolder): a spec that turned out trivial becomes the task that implements it — no " +
-  "spec merge, no split, no second MR; status stays draft so the planner plans. Moving the link removes " +
-  "`mr_iid` from the spec brief and keeps it on the task plan, which owns it from then on. " +
+  "Change this MR between `kit::spec` and `kit::epic` or `kit::task` in place, keeping its branch and history. " +
+  "Downgrade (scaffolder): a spec that turned out trivial becomes the task that implements it (`kind=task`), " +
+  "and a spec whose split would open exactly one epic becomes that epic (`kind=epic`) — no spec merge, no " +
+  "split wake, no second MR; status stays draft so the planner plans. Only a draft spec can be downgraded. " +
+  "Moving the link removes `mr_iid` from the spec brief and keeps it on the task or epic plan, which owns " +
+  "it from then on. " +
   "Escalate (planner/developer): a task that turned out bigger than its description goes back to the " +
   "scaffolder to size and split. Retyping always puts the MR back in draft.";
 

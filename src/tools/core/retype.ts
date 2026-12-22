@@ -11,6 +11,10 @@
  * before the merge-and-split and becomes the implementation MR. Status stays
  * `draft`, so the planner still plans it.
  *
+ * Downgrade (scaffolder, spec → epic): a spec whose split would open exactly
+ * one epic becomes that epic instead. The spec merge and the split wake are
+ * skipped; the planner plans the epic, and its merge splits it into tasks.
+ *
  * Escalate (planner/developer, task → spec): a task that turned out bigger than
  * its description goes back to the scaffolder to size and split.
  */
@@ -33,8 +37,10 @@ import { projectRoot } from "./project-root.ts";
 import type { StepRunner } from "../step.ts";
 import type { ToolContext } from "../types.ts";
 
+export type RetypeKind = "spec" | "epic" | "task";
+
 export type RetypeInput = {
-  kind: "spec" | "task";
+  kind: RetypeKind;
   title?: string;
   description?: string;
 };
@@ -42,13 +48,25 @@ export type RetypeInput = {
 export type RetypeOutput = {
   retyped: boolean;
   reason: string;
-  kind: "spec" | "task";
+  kind: RetypeKind;
   labels: string[];
   /** The merge request's page. */
   webUrl?: string;
 };
 
 const KIND_LABELS: string[] = [KIT.spec, KIT.epic, KIT.task];
+
+const TARGET_LABEL: Record<RetypeKind, string> = {
+  spec: KIT.spec,
+  epic: KIT.epic,
+  task: KIT.task,
+};
+
+/** Where the plan that owns a downgraded MR lives, by kind. */
+const PLAN_DIR: Record<Exclude<RetypeKind, "spec">, string> = {
+  epic: "epics",
+  task: "tasks",
+};
 
 type LinkMove = {
   filePath: string;
@@ -65,14 +83,15 @@ function specSlug(relPath: string): string | null {
 
 /**
  * A downgraded spec brief must stop claiming the merge request before the
- * planner writes the task plan that owns it. Move `mr_iid` off every brief
- * that still claims this MR, and onto an existing task plan for the same slug.
- * When no task plan exists yet, only the brief link is dropped; the planner
- * instruction writes `mr_iid` onto the task plan it creates.
+ * planner writes the task or epic plan that owns it. Move `mr_iid` off every
+ * brief that still claims this MR, and onto an existing plan of the target
+ * kind for the same slug. When no such plan exists yet, only the brief link is
+ * dropped; the planner instruction writes `mr_iid` onto the plan it creates.
  */
 async function planLinkMoves(
   root: string,
   mrIid: number,
+  kind: Exclude<RetypeKind, "spec">,
 ): Promise<{ moves: LinkMove[]; slugs: string[] }> {
   const { items } = await collectPushItems(root);
   const byPath = new Map(
@@ -96,7 +115,7 @@ async function planLinkMoves(
   }
 
   for (const slug of slugs) {
-    const planPath = `.slopkit/plans/tasks/${slug}/plan.md`;
+    const planPath = `.slopkit/plans/${PLAN_DIR[kind]}/${slug}/plan.md`;
     const plan = byPath.get(planPath);
     if (!plan || plan.frontmatter.mr_iid !== undefined) continue;
     const raw = await readFile(plan.path, "utf8");
@@ -121,7 +140,7 @@ export async function retypeMr(
   if (!status) {
     throw new Error("MR has no recognizable status::* label");
   }
-  const target = data.kind === "spec" ? KIT.spec : KIT.task;
+  const target = TARGET_LABEL[data.kind];
   if (mr.labels.includes(target)) {
     return {
       retyped: false,
@@ -132,9 +151,12 @@ export async function retypeMr(
     };
   }
   const escalation = data.kind === "spec";
+  if (data.kind === "epic" && !mr.labels.includes(KIT.spec)) {
+    throw new Error("only a spec can become an epic");
+  }
   if (!escalation && status !== STATUS.draft) {
     throw new Error(
-      `only a draft spec can become a task; this MR is ${status}`,
+      `only a draft spec can become ${data.kind === "epic" ? "an" : "a"} ${data.kind}; this MR is ${status}`,
     );
   }
 
@@ -147,9 +169,9 @@ export async function retypeMr(
   const title = data.title?.trim() || stripped;
 
   const root = projectRoot();
-  const link = !escalation
-    ? await planLinkMoves(root, mrIid)
-    : { moves: [], slugs: [] };
+  const link = data.kind === "spec"
+    ? { moves: [], slugs: [] }
+    : await planLinkMoves(root, mrIid, data.kind);
   const linkMoves = link.moves;
 
   await step.do("retype", async () => {

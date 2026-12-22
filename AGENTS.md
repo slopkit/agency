@@ -186,14 +186,16 @@ the wake once, with the same prompt, session, conversation id and note key, and 
 that second attempt is silent too. A detector read failure — stream or status — stands down rather
 than posting.
 
-**Staged split on merge:** `kit::spec` merge → scaffolder `split` (epics, or one task if tiny).
+**Staged split on merge:** `kit::spec` merge → scaffolder `split` (epics; a spec of one task or one epic is retyped instead of merged).
 `kit::epic` merge → scaffolder `epic-split` (tasks for that epic). Then planners/developers on the
 task MRs. Any other merge only wipes the MR's sessions: the documentation step ran on the branch, before the merge, at `status::testing-done`.
 
 **The small lane.** A spec and a task are the same artifact at two sizes, so a spec that turns out
 trivial does not need a merge: `mr_retype` moves the MR to `kit::task` in place — same branch, same
 history — and the planner plans it next. That removes the spec merge, the split wake, and the second
-MR, and a tiny change costs seven wakes instead of ten. Retyping is bidirectional: a planner or
+MR, and a tiny change costs seven wakes instead of ten. A spec whose split would open exactly one
+epic is retyped the same way, to `kit::epic`: the planner writes the epic plan on the same MR, and
+that epic's merge splits it into tasks. Retyping is bidirectional: a planner or
 developer that finds a task bigger than its description escalates it back to `kit::spec` for the
 scaffolder to size. A downgrade is refused once the MR has left `draft`.
 

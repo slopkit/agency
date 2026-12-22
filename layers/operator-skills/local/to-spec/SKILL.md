@@ -36,7 +36,7 @@ answer, in `mr_comment`.
    ## Delivery shape
 
    - Size: tiny | medium | large
-   - Shape: single-task | epic+tasks | milestones
+   - Shape: single-task | single-epic | epics | milestones
    - Rationale: one sentence
    ```
 
@@ -50,6 +50,8 @@ answer, in `mr_comment`.
 
 6. If the work turns out tiny, do not write a spec at all: `mr_retype
    kind=task` turns this MR into the task, and the planner plans it next.
+   If it is one epic's worth, write the spec, then `mr_retype kind=epic`
+   turns this MR into that epic, and the planner writes the epic plan next.
 
 Do not break the work into tasks here. The Delivery shape decides whether it
-becomes epics or one task; the epic plan decides the task list.
+becomes one task, one epic, or several epics; the epic plan decides the task list.
