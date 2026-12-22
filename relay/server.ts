@@ -20,6 +20,7 @@ import {
   type TriggerVars,
 } from "../src/relay/gitlab-payload.ts";
 import type { ForgeEvent } from "../src/forge/events.ts";
+import type { KitRole } from "../src/roles.ts";
 import { forgeKindFromEnv } from "../src/forge/from-env.ts";
 import { gitHubEvent, verifyGitHubSignature } from "../src/forge/github-events.ts";
 import { gitLabEvent } from "../src/forge/gitlab-events.ts";
@@ -146,6 +147,15 @@ import {
   requireStartAuth,
 } from "./operator-api.ts";
 import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
+import {
+  createLabelWakeGate,
+  ensureLabelCatalog,
+  ISSUE_LANE_ROLES,
+  isEnrolled,
+  summonLaneLabels,
+  type IssueLaneOutcome,
+  openLaneFromIssue,
+} from "../src/relay/forge-lane.ts";
 /** Shape the dashboard needs from the project list. */
 type DashboardProjects = Array<{ id: string; path: string; name: string }>;
 
@@ -242,6 +252,29 @@ export type RelayDeps = {
    * needs labels may leave them out, and the wake then names no refusal rather
    * than inventing one.
    */
+  /**
+   * How long a GitHub label delivery waits before the relay reads the change's
+   * labels. A status change is two deliveries (the old label off, the new one
+   * on); after the wait both read the same state, and the label-wake gate
+   * admits one. Tests pass 0.
+   */
+  labelSettleMs?: number;
+  /**
+   * Create the agency labels on an enrolled repository that has no CI job for
+   * it (`kit:ensure-labels`). Runs once per project per
+   * `LABEL_ENSURE_TTL_MS`. Tests inject a recorder.
+   */
+  ensureLabels?: (opts: { projectId: string; defaultBranch: string }) => Promise<
+    "ensured" | "not-enrolled"
+  >;
+  /** Open the lane change a summon on an issue asks for. Tests inject it. */
+  openIssueLane?: (opts: {
+    projectId: string;
+    issueNumber: number;
+    role: KitRole;
+    defaultBranch: string;
+    actor?: string;
+  }) => Promise<IssueLaneOutcome>;
   readMr?: (opts: {
     projectId: string;
     mrIid: number;
@@ -512,6 +545,15 @@ function webhookTokenRefusal(
 /** How long a successful webhook check holds before the next event re-checks. */
 const WEBHOOK_ENSURE_TTL_MS = 60 * 60 * 1000;
 
+/** How long an enrolled project's labels hold before an event checks them again. */
+const LABEL_ENSURE_TTL_MS = 6 * 60 * 60 * 1000;
+/** How long a project without `.slopkit/config.*` waits before it is read again. */
+const LABEL_NOT_ENROLLED_TTL_MS = 10 * 60 * 1000;
+/** See `RelayDeps.labelSettleMs`. */
+const LABEL_SETTLE_MS = 2500;
+/** Two deliveries of one label state closer than this wake once. */
+const LABEL_WAKE_WINDOW_MS = 60 * 1000;
+
 /**
  * One merged MR starts at most one post-merge sweep in this process.
  *
@@ -688,6 +730,62 @@ export function createRelayHandler(
         );
       });
   };
+
+  // A repository on a connection without `agentic.yml` gets its labels from
+  // the relay, the first time an event shows it enrolled (and again after
+  // `LABEL_ENSURE_TTL_MS`). The env tenant's GitLab projects keep the CI job.
+  const relayEnsuresLabels = deps.ensureLabels !== undefined ||
+    deps.issuePipelines === false || forgeKindFromEnv(env) === "github";
+  const ensureLabels = deps.ensureLabels ??
+    (async (opts: { projectId: string; defaultBranch: string }) => {
+      const forge = forgeForProject(opts.projectId, gitlabToken(env), env);
+      if (!(await isEnrolled(forge, opts.defaultBranch))) return "not-enrolled" as const;
+      const { created, updated } = await ensureLabelCatalog(forge);
+      console.log(
+        `relay: ensure-labels project=${opts.projectId} created=${created} updated=${updated}`,
+      );
+      return "ensured" as const;
+    });
+  const ensuredLabels = new Map<string, number>();
+  const ensureLabelsOnce = (
+    opts: { projectId: string; defaultBranch: string },
+    force = false,
+  ) => {
+    if (!relayEnsuresLabels) return;
+    const key = opts.projectId;
+    const now = Date.now();
+    const until = ensuredLabels.get(key);
+    if (!force && until !== undefined && now < until) return;
+    ensuredLabels.set(key, now + LABEL_ENSURE_TTL_MS);
+    void Promise.resolve()
+      .then(() => ensureLabels(opts))
+      .then((outcome) => {
+        if (outcome === "not-enrolled") {
+          ensuredLabels.set(key, Date.now() + LABEL_NOT_ENROLLED_TTL_MS);
+        }
+      })
+      .catch((error) => {
+        ensuredLabels.delete(key);
+        console.error(
+          `relay: ensure-labels failed project=${opts.projectId}: ${errorMessage(error)}`,
+        );
+      });
+  };
+  const labelWakes = createLabelWakeGate({ windowMs: LABEL_WAKE_WINDOW_MS });
+  const openIssueLane = deps.openIssueLane ??
+    ((opts: {
+      projectId: string;
+      issueNumber: number;
+      role: KitRole;
+      defaultBranch: string;
+      actor?: string;
+    }) =>
+      openLaneFromIssue(forgeForProject(opts.projectId, gitlabToken(env), env), {
+        issueNumber: opts.issueNumber,
+        role: opts.role,
+        defaultBranch: opts.defaultBranch,
+        ...(opts.actor ? { actor: opts.actor } : {}),
+      }));
 
   // The event ring outlives the process that kept it. Built once per handler,
   // next to the other process singletons, so a second handler in the same
@@ -1082,6 +1180,12 @@ export function createRelayHandler(
       if (!(onGitHub && serviceIdentity(connection)?.appId)) {
         ensureWebhookOnce({ projectId, hookUrl: webhookHookUrl(env, req.headers) });
       }
+      // A push to the default branch may be the one that enrols the project,
+      // so it checks again even inside the TTL.
+      ensureLabelsOnce(
+        { projectId, defaultBranch: ref },
+        event.kind === "push" && event.ref === `refs/heads/${ref}`,
+      );
 
       if (event.kind === "push") {
         const pushSha = event.sha;
@@ -1278,6 +1382,10 @@ export function createRelayHandler(
             : {}),
           env,
           subscriptionLine,
+          defaultBranch: ref,
+          labelWakes,
+          labelSettleMs: deps.labelSettleMs ?? LABEL_SETTLE_MS,
+          openIssueLane,
         });
         if (!handled) {
           console.log(`relay: ignore object_kind=${kind}`);
@@ -1313,6 +1421,94 @@ type AgentHandleResult =
 
 function missingRuntime(): AgentHandleResult {
   return { dispatched: 0, error: MISSING_RUNTIME };
+}
+
+/** GitHub's per-label deliveries; GitLab sends one update with every label. */
+function isPerLabelDelivery(hostKind: string): boolean {
+  return hostKind === "pull_request.labeled" ||
+    hostKind === "pull_request.unlabeled";
+}
+
+/**
+ * The change's labels once the deliveries of one write have landed. The
+ * payload's own list is the fallback: a failed read still wakes on what the
+ * delivery said.
+ */
+async function settledLabels(
+  ctx: {
+    projectId: string;
+    apiToken: string;
+    env: NodeJS.ProcessEnv;
+    labelSettleMs?: number;
+    readMr?: RelayDeps["readMr"];
+  },
+  mrIid: number,
+  fallback: string[],
+): Promise<string[]> {
+  const wait = ctx.labelSettleMs ?? 0;
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  try {
+    const read = ctx.readMr
+      ? await ctx.readMr({ projectId: ctx.projectId, mrIid, token: ctx.apiToken })
+      : await defaultReadMr({
+        projectId: ctx.projectId,
+        mrIid,
+        token: ctx.apiToken,
+        env: ctx.env,
+      });
+    return read?.labels ?? fallback;
+  } catch (error) {
+    console.error(
+      `relay: label read failed project=${ctx.projectId} mr=!${mrIid}: ${errorMessage(error)}`,
+    );
+    return fallback;
+  }
+}
+
+/**
+ * A summon on an issue: open the lane change it asks for (see
+ * `openLaneFromIssue`). The change's own open or label deliveries wake the
+ * role, so this dispatches nothing itself.
+ */
+async function summonOnIssue(
+  event: Extract<ForgeEvent, { kind: "note" }>,
+  ctx: {
+    connection: ForgeConnection;
+    projectId: string;
+    dispatchDeps: DispatchDeps | null;
+    defaultBranch?: string;
+    openIssueLane?: NonNullable<RelayDeps["openIssueLane"]>;
+  },
+): Promise<AgentHandleResult> {
+  const issueNumber = event.issueNumber;
+  if (!issueNumber || !ctx.openIssueLane || event.note.system) return null;
+  if (isMachineActor(ctx.connection, event.actor)) return null;
+  const roles = summonedRoles(ctx.connection, event.note.body.slice(0, 4000));
+  if (roles.length === 0) return null;
+  const who = event.actor?.username ?? "?";
+  if (event.authorCanWrite === false) {
+    console.log(
+      `relay: issue summon ignored project=${ctx.projectId} issue=#${issueNumber} ` +
+        `user=${who} (no write access)`,
+    );
+    return null;
+  }
+  // A change nobody can work would sit open with a status that promises work.
+  if (!ctx.dispatchDeps) return missingRuntime();
+  const role = roles.find((r) => ISSUE_LANE_ROLES.includes(r)) ?? roles[0]!;
+  const outcome = await ctx.openIssueLane({
+    projectId: ctx.projectId,
+    issueNumber,
+    role,
+    defaultBranch: ctx.defaultBranch || "main",
+    ...(event.actor?.username ? { actor: event.actor.username } : {}),
+  });
+  console.log(
+    `relay: issue summon project=${ctx.projectId} issue=#${issueNumber} ` +
+      `role=${role} user=${who} outcome=${outcome.action}` +
+      ("number" in outcome ? ` mr=!${outcome.number}` : ""),
+  );
+  return { dispatched: 0 };
 }
 
 /**
@@ -1506,6 +1702,13 @@ async function handleAgentWebhook(
      * message; the MR path itself is unchanged.
      */
     subscriptionLine?: string;
+    /** The project's default branch, from the delivery. */
+    defaultBranch?: string;
+    /** One wake per label state; see `createLabelWakeGate`. */
+    labelWakes?: { admit(change: string, labels: readonly string[]): boolean };
+    /** See `RelayDeps.labelSettleMs`. */
+    labelSettleMs?: number;
+    openIssueLane?: NonNullable<RelayDeps["openIssueLane"]>;
   },
 ): Promise<AgentHandleResult> {
   const run = (work: AgentWork) => {
@@ -1533,8 +1736,18 @@ async function handleAgentWebhook(
   if (event.kind === "note") {
     const user = event.actor;
     const mr = event.change;
-    if (!mr) return null;
+    if (!mr) return await summonOnIssue(event, ctx);
     if (event.note.system) return null;
+    if (
+      event.authorCanWrite === false &&
+      !isMachineActor(ctx.connection, user)
+    ) {
+      console.log(
+        `relay: note ignored project=${ctx.projectId} mr=!${mr.number} ` +
+          `user=${user?.username ?? "?"} (no write access)`,
+      );
+      return null;
+    }
 
     const noteBody = event.note.body.slice(0, 4000);
     // Parsed once: the bot-drop guard and the operator note's role list are the
@@ -1628,6 +1841,35 @@ async function handleAgentWebhook(
       );
       return { dispatched: 0 };
     }
+    // A person summoning a lane role on a change with no status has asked for
+    // that step: put the change on the lane first, so the role's status moves
+    // have a status to move from. The label deliveries this write causes are
+    // the same state, so the gate keeps them from waking the role again.
+    // GitHub only: GitLab projects reach the lane through their plan files and
+    // CI sync, and a GitLab summon on a plain MR stays a one-off.
+    const adopt = !operator && mr.state === "open" && mentions[0] &&
+        ctx.connection.forge === "github"
+      ? summonLaneLabels(mentions[0], labels)
+      : null;
+    if (adopt && ctx.apiToken) {
+      ctx.labelWakes?.admit(`${ctx.projectId}:${mrIid}`, adopt);
+      try {
+        await (ctx.writeMrLabels ?? defaultWriteMrLabels)({
+          projectId: ctx.projectId,
+          mrIid,
+          labels: adopt,
+          token: ctx.apiToken,
+        });
+        console.log(
+          `relay: note put mr on the lane project=${ctx.projectId} mr=!${mrIid} ` +
+            `labels=${adopt.join(",")}`,
+        );
+      } catch (error) {
+        console.error(
+          `relay: lane labels failed project=${ctx.projectId} mr=!${mrIid}: ${errorMessage(error)}`,
+        );
+      }
+    }
     const mrTitle = mr.title.trim() || undefined;
     const mrUrl = mr.url;
     const author = user?.username || undefined;
@@ -1707,7 +1949,7 @@ async function handleAgentWebhook(
     const { action, change } = event;
     const mrIid = change.number;
     const mrId = change.id;
-    const labels = change.labels;
+    let labels = change.labels;
 
     console.log(
       `relay: mr project=${ctx.projectId} mr=!${mrIid} action=${action} ` +
@@ -1903,6 +2145,19 @@ async function handleAgentWebhook(
         return null;
       }
       if (!ctx.dispatchDeps) return missingRuntime();
+      // GitHub sends one delivery per label. Read the state they settle on and
+      // wake once for it; GitLab's one update already carries the whole set.
+      if (isPerLabelDelivery(event.hostKind) && ctx.labelWakes) {
+        const settled = await settledLabels(ctx, mrIid, labels);
+        if (!ctx.labelWakes.admit(`${ctx.projectId}:${mrIid}`, settled)) {
+          console.log(
+            `relay: mr label update coalesced project=${ctx.projectId} mr=!${mrIid} ` +
+              `labels=${settled.join(",") || "(none)"}`,
+          );
+          return { dispatched: 0 };
+        }
+        labels = settled;
+      }
       const roles = resolveDispatchRoles({ labels });
       console.log(
         `relay: mr label update project=${ctx.projectId} mr=!${mrIid} ` +

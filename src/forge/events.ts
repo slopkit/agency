@@ -71,6 +71,12 @@ export type NoteEvent = Base & {
   change?: EventChange;
   /** The issue the note is on, when it is on one. */
   issueNumber?: number;
+  /**
+   * Whether the note's author may write to the repository, when the payload
+   * says (GitHub's `author_association`). A summon from someone who cannot is
+   * not acted on: on a public repository anyone can comment.
+   */
+  authorCanWrite?: boolean;
 };
 
 export type CiEvent = Base & {

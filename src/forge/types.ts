@@ -147,6 +147,15 @@ export type CiRun = {
 };
 
 /** A change, or one note on it. `name` is the host's emoji name. */
+/** An issue as the relay reads it: what a summon on it is about. */
+export type Issue = {
+  number: number;
+  title: string;
+  description: string;
+  state: "open" | "closed";
+  url: string;
+};
+
 export type ReactionTarget = { change: number; noteId?: number };
 
 export type FileAction = {
@@ -258,6 +267,10 @@ export interface Forge {
   /** Upload a local file; `markdown` is ready to paste into a note. */
   uploadFile(path: string): Promise<{ markdown: string }>;
 
+  /** An issue's title, description and state. */
+  getIssue(number: number): Promise<Issue>;
+  /** Comment on an issue. */
+  addIssueNote(number: number, body: string): Promise<{ id?: number }>;
   /** Update an issue's title or description; absent fields are left alone. */
   updateIssue(
     number: number,

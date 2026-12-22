@@ -23,6 +23,18 @@ export function fromGitHubLabel(label: string): string {
   return label.replace(ONE_COLON, "$1::");
 }
 
+/** Agency's own label scopes, as they appear in prose. */
+const LABELS_IN_TEXT = /\b(status|kit|human)::(?=[a-z])/g;
+
+/**
+ * Text a person reads on GitHub, with agency's labels spelled as GitHub shows
+ * them: an agent writes `status::approved` (its tools take that word), a
+ * reader sees the label `status:approved`.
+ */
+export function gitHubLabelsInText(text: string): string {
+  return text.replace(LABELS_IN_TEXT, "$1:");
+}
+
 export function fromGitHubLabels(
   labels: ReadonlyArray<string | { name?: string | null }> | null | undefined,
 ): string[] {

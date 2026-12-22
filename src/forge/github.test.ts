@@ -2,7 +2,7 @@ import { generateKeyPairSync, createVerify } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { appJwt, installationTokenSource } from "../github/app-auth.ts";
 import { githubPages, nextLink } from "../github/http.ts";
-import { fromGitHubLabel, toGitHubLabel } from "./github-labels.ts";
+import { fromGitHubLabel, gitHubLabelsInText, toGitHubLabel } from "./github-labels.ts";
 import {
   changeFromGitHub,
   ciStatus,
@@ -83,6 +83,14 @@ describe("github labels", () => {
     expect(fromGitHubLabel("a::b")).toBe("a::b");
     expect(fromGitHubLabel(toGitHubLabel("human::question"))).toBe(
       "human::question",
+    );
+  });
+
+  it("spells agency's labels as GitHub shows them in prose", () => {
+    expect(gitHubLabelsInText("Setting `status::deploy-approved` on a kit::task."))
+      .toBe("Setting `status:deploy-approved` on a kit:task.");
+    expect(gitHubLabelsInText("human::question is open; std::vector stays")).toBe(
+      "human:question is open; std::vector stays",
     );
   });
 });

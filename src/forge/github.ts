@@ -16,6 +16,7 @@ import type {
   MrNote,
 } from "../gitlab/mr-context-rows.ts";
 import { withRetry } from "../gitlab/retry.ts";
+import { undraftTitle } from "../gitlab/client.ts";
 import {
   githubFetch,
   githubGraphql,
@@ -28,6 +29,7 @@ import {
   fromGitHubLabel,
   fromGitHubLabels,
   toGitHubLabel,
+  gitHubLabelsInText,
 } from "./github-labels.ts";
 import type {
   Change,
@@ -44,6 +46,7 @@ import type {
   ReactionTarget,
   ReadPatience,
   ForgeLinks,
+  Issue,
 } from "./types.ts";
 import { forgeLinks } from "./types.ts";
 
@@ -357,7 +360,10 @@ export class GitHubForge implements Forge {
 
   async updateChange(number: number, patch: ChangePatch): Promise<void> {
     const body: Record<string, unknown> = {};
-    if (patch.title !== undefined) body.title = patch.title;
+    // GitLab keeps draft in the title (`Draft: …`), and callers that mirror a
+    // title keep that prefix. A pull request's draft is its own flag, so the
+    // prefix would only be text in its title.
+    if (patch.title !== undefined) body.title = undraftTitle(patch.title);
     if (patch.description !== undefined) body.body = patch.description;
     if (Object.keys(body).length > 0) {
       await this.send("PATCH", `/pulls/${number}`, body);
@@ -386,7 +392,7 @@ export class GitHubForge implements Forge {
     const pr = await this.send<GitHubPull>("POST", "/pulls", {
       head: input.sourceBranch,
       base: input.targetBranch,
-      title: input.title,
+      title: undraftTitle(input.title),
       ...(input.description !== undefined ? { body: input.description } : {}),
       ...(input.draft !== undefined ? { draft: input.draft } : {}),
     });
@@ -629,7 +635,7 @@ export class GitHubForge implements Forge {
     const res = await this.send<{ id: number }>(
       "POST",
       `/issues/${number}/comments`,
-      { body },
+      { body: gitHubLabelsInText(body) },
     );
     return { id: res.id };
   }
@@ -728,6 +734,28 @@ export class GitHubForge implements Forge {
       parents: [],
     });
     await this.createRef(branch, commit.sha);
+  }
+
+  async getIssue(number: number): Promise<Issue> {
+    const issue = await this.get<{
+      number: number;
+      title?: string;
+      body?: string | null;
+      state?: string;
+      html_url?: string;
+    }>(`/issues/${number}`);
+    return {
+      number: issue.number,
+      title: issue.title ?? "",
+      description: issue.body ?? "",
+      state: issue.state === "closed" ? "closed" : "open",
+      url: issue.html_url ?? "",
+    };
+  }
+
+  async addIssueNote(number: number, body: string): Promise<{ id?: number }> {
+    // An issue and a pull request share GitHub's comment thread.
+    return await this.addChangeNote(number, body);
   }
 
   async updateIssue(
