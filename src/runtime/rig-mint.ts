@@ -9,11 +9,15 @@
  * - the operator's `session_stop` gets a token that manages the Agency
  *   tenant's sessions (`manages: ["label:agency"]`): it lists, reads, stops
  *   and deletes the sessions Agency's role tokens created, holds no scope, and
- *   enters, creates or prompts nothing (`mintOperatorControlToken`);
+ *   enters, creates or prompts nothing; one per operator session, for a
+ *   day, refreshed on each wake (`mintOperatorControlToken`,
+ *   `refreshOperatorControlToken`);
  * - a hosted tenant's relay handlers get one runtime token per tenant, sent as
  *   the trigger `Authorization: Bearer` so the tenant's sessions belong to it
  *   (`src/tenants/tenant-runtime-token.ts`).
  */
+
+import { CONTROL_TOKEN_UPLOAD } from "./session-control.ts";
 
 /** What `POST /v1/tokens` takes (the fields the relay uses). */
 export type MintRequest = {
@@ -24,6 +28,8 @@ export type MintRequest = {
   manages?: string[];
   ttlMs?: number;
   copyBag?: boolean;
+  /** A token this one replaces (administrative minter only): its sessions move over. */
+  replaces?: string;
 };
 
 export type MintedToken = { id: string; token: string };
@@ -61,67 +67,108 @@ export function operatorControlTenant(env: NodeJS.ProcessEnv): string {
   return label ? `label:${label}` : AGENCY_TENANT;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** How long an operator session's control token lives. */
-export const OPERATOR_CONTROL_TTL_MS = 90 * DAY_MS;
+const HOUR_MS = 60 * 60 * 1000;
 
 /**
- * How long the relay hands the same control token to new operator sessions.
- * Every one of them may hold the same token (it manages the same tenant), and
- * minting per start would leave one token record per mention on the runtime.
- * A session created at the end of this window still has 60 days on it.
+ * How long an operator session's control token lives. The relay mints a fresh
+ * one each time it wakes the session (`refreshOperatorControlToken`), so a
+ * session in use always holds a live one and a token read out of a session
+ * stops working a day later.
  */
-export const OPERATOR_CONTROL_REUSE_MS = 30 * DAY_MS;
+export const OPERATOR_CONTROL_TTL_MS = 24 * HOUR_MS;
 
-const minted = new Map<string, { token: string; at: number }>();
-
-/** Forget the reused control tokens (tests). */
-export function forgetOperatorControlTokens(): void {
-  minted.clear();
+/** The label of the control token minted for operator session `session`. */
+export function operatorControlLabel(session?: string): string {
+  return session ? `agency/operator-control/${session}` : "agency/operator-control";
 }
 
 /**
- * A token for operator sessions' `session_stop`: it manages its tenant's role
- * sessions (`operatorControlTenant`) and nothing else. One is reused for
- * `OPERATOR_CONTROL_REUSE_MS` per runtime and tenant. Minted with the administrative
- * `RIG_RUNTIME_TOKEN` the caller holds; `undefined` (and a log line) when the
- * runtime is not configured or refuses, so the session starts and
- * `session_stop` answers "runtime client not configured".
+ * A token for operator session `session`'s `session_stop`: it manages its
+ * tenant's role sessions (`operatorControlTenant`) and nothing else, lives
+ * `OPERATOR_CONTROL_TTL_MS`, and is labelled with the session's name, so the
+ * runtime's token list says which session holds which. One per call; its id
+ * (the JWT's jti, what `rig token revoke` takes) is logged. Minted with the
+ * administrative `RIG_RUNTIME_TOKEN` the caller holds; `undefined` (and a log
+ * line) when the runtime is not configured or refuses, so the session starts
+ * and `session_stop` answers "runtime client not configured".
+ *
+ * A managing token cannot also be bound to one session (Rig refuses `manages`
+ * on a session-bound token), so "bound to the session" is the label and the
+ * per-session mint, not a runtime check.
  */
 export async function mintOperatorControlToken(
   env: NodeJS.ProcessEnv = process.env,
   fetchFn: typeof fetch = fetch,
-  now: () => number = Date.now,
+  session?: string,
 ): Promise<string | undefined> {
+  return (await mintOperatorControl(env, fetchFn, session))?.token;
+}
+
+async function mintOperatorControl(
+  env: NodeJS.ProcessEnv,
+  fetchFn: typeof fetch,
+  session?: string,
+): Promise<{ token: string; minted: boolean } | undefined> {
   const url = (env.RIG_RUNTIME_URL || "").trim();
   // A hosted tenant's handler already holds its tenant's managing token
-  // (`connectionEnv`) and no administrative one to mint with.
+  // (`connectionEnv`, renewed there) and no administrative one to mint with.
   const premade = (env.KIT_RUNTIME_CONTROL_TOKEN || "").trim();
-  if (url && premade) return premade;
+  if (url && premade) return { token: premade, minted: false };
   const admin = (env.RIG_RUNTIME_TOKEN || "").trim();
   if (!url || !admin) return undefined;
-  const tenant = operatorControlTenant(env);
-  const key = `${url}\n${tenant}`;
-  const reused = minted.get(key);
-  if (reused && now() - reused.at < OPERATOR_CONTROL_REUSE_MS) return reused.token;
+  const label = operatorControlLabel(session);
   try {
     const fresh = await mintRigToken(
       url,
       admin,
       {
-        label: "agency/operator-control",
+        label,
         scopes: [],
-        manages: [tenant],
+        manages: [operatorControlTenant(env)],
         ttlMs: OPERATOR_CONTROL_TTL_MS,
         copyBag: false,
       },
       fetchFn,
     );
-    minted.set(key, { token: fresh.token, at: now() });
-    return fresh.token;
+    console.log(`operator control token minted label=${label} id=${fresh.id}`);
+    return { token: fresh.token, minted: true };
   } catch (err) {
     console.error(`operator control token not minted: ${(err as Error).message}`);
     return undefined;
+  }
+}
+
+/**
+ * Give a running operator session a fresh control token: mint one and upload
+ * it to the session's `$HOME/uploads/kit/session-control-token`, which
+ * `session_stop` reads before its create-time `KIT_SESSION_CONTROL_TOKEN`.
+ * Rig has no route that changes a running session's env, and the upload route
+ * takes the administrative token. Best effort: a failure is logged and the
+ * session keeps the token it has until that one expires.
+ */
+export async function refreshOperatorControlToken(
+  env: NodeJS.ProcessEnv,
+  session: { id: string; name: string },
+  fetchFn: typeof fetch = fetch,
+): Promise<boolean> {
+  const fresh = await mintOperatorControl(env, fetchFn, session.name);
+  // A premade (hosted) token is the one the session was created with.
+  if (!fresh?.minted) return false;
+  const url = (env.RIG_RUNTIME_URL || "").trim().replace(/\/+$/, "");
+  const admin = (env.RIG_RUNTIME_TOKEN || "").trim();
+  try {
+    const res = await fetchFn(
+      `${url}/v1/sessions/${encodeURIComponent(session.id)}/files?path=${encodeURIComponent(CONTROL_TOKEN_UPLOAD)}`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${admin}`, "content-type": "application/octet-stream" },
+        body: fresh.token,
+      },
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+    return true;
+  } catch (err) {
+    console.error(`operator control token not refreshed for ${session.name}: ${(err as Error).message}`);
+    return false;
   }
 }

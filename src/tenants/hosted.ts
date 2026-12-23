@@ -59,9 +59,102 @@ export function hostedAppFromEnv(
   };
 }
 
-/** The tenant id for a GitHub login; throws when the login cannot be one. */
-export function hostedTenantId(login: string): string {
+/** A GitHub account as an installation or a delivery names it. */
+export type HostedAccount = { id: number; login: string };
+
+/**
+ * The tenant id for a GitHub account: its numeric id, which a rename keeps and
+ * nobody else can take over, unlike its login. Throws when there is none.
+ */
+export function hostedTenantId(account: HostedAccount): string {
+  if (!Number.isSafeInteger(account.id) || account.id <= 0) {
+    throw new Error(`GitHub account id ${JSON.stringify(account.id)} is not a positive integer`);
+  }
+  loginKey(account.login);
+  return `gh-${account.id}`;
+}
+
+/** The id tenants had before they were keyed on the account id. */
+export function legacyHostedTenantId(login: string): string {
   return `gh-${loginKey(login)}`;
+}
+
+/** The account a delivery's payload names, or null when it names none. */
+export function deliveryAccount(payload: {
+  installation?: { account?: { id?: unknown; login?: unknown } };
+  repository?: { owner?: { id?: unknown; login?: unknown } };
+  organization?: { id?: unknown; login?: unknown };
+}): HostedAccount | null {
+  for (const who of [payload.installation?.account, payload.repository?.owner, payload.organization]) {
+    const id = Number(who?.id);
+    if (typeof who?.login === "string" && who.login && Number.isSafeInteger(id) && id > 0) {
+      return { id, login: who.login };
+    }
+  }
+  return null;
+}
+
+/**
+ * The account a waitlisted login installed with: the id its installation
+ * recorded, else GitHub's public `GET /users/<login>` (a row from before ids
+ * were kept).
+ */
+export async function waitlistedAccount(
+  entry: { login: string; accountId?: number },
+  apiUrl: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<HostedAccount> {
+  if (entry.accountId) return { id: entry.accountId, login: entry.login };
+  const res = await fetchFn(`${apiUrl.replace(/\/+$/, "")}/users/${encodeURIComponent(entry.login)}`, {
+    headers: { accept: "application/vnd.github+json" },
+  });
+  if (!res.ok) throw new Error(`GitHub account ${entry.login}: HTTP ${res.status}`);
+  const body = (await res.json()) as { id?: unknown; login?: unknown };
+  const id = Number(body.id);
+  if (!Number.isSafeInteger(id) || id <= 0 || String(body.login).toLowerCase() !== entry.login.toLowerCase()) {
+    throw new Error(`GitHub account ${entry.login}: no id in the answer`);
+  }
+  return { id, login: entry.login };
+}
+
+/**
+ * The hosted tenant of `account`, found by its login: the console knows an
+ * account by login, and a tenant's name is its login when it was admitted.
+ */
+export function hostedTenantByLogin(tenants: Tenant[], login: string): Tenant | undefined {
+  const key = login.trim().toLowerCase();
+  let legacy: string | undefined;
+  try {
+    legacy = legacyHostedTenantId(login);
+  } catch {
+    legacy = undefined;
+  }
+  return tenants.find((t) => t.id.startsWith("gh-") && t.name.toLowerCase() === key) ??
+    tenants.find((t) => t.id === legacy);
+}
+
+/**
+ * Move a tenant still keyed by its login (`gh-<login>`) to its account id:
+ * its connection, runtimes, default runtime and suspension. Returns the new
+ * id, or null when there was nothing to move. Its runtime tokens are minted
+ * anew under the new id, so its sessions from before start cold.
+ */
+export async function migrateLegacyTenant(
+  store: TenantStore,
+  app: HostedApp,
+  account: HostedAccount,
+): Promise<string | null> {
+  const id = hostedTenantId(account);
+  const tenants = await store.list();
+  const legacy = tenants.find((t) => t.id === legacyHostedTenantId(account.login));
+  if (!legacy || legacy.id === id || tenants.some((t) => t.id === id)) return null;
+  await store.putTenant({ id, name: account.login.trim(), defaultRuntime: legacy.defaultRuntime ?? null });
+  await store.putConnection(hostedConnection(account, app));
+  for (const runtime of legacy.runtimes) await store.putRuntime(id, runtime);
+  if (legacy.suspended) await store.setSuspended(id, true);
+  await store.removeTenant(legacy.id);
+  console.log(`relay: hosted tenant ${legacy.id} moved to ${id} (account ${account.login})`);
+  return id;
 }
 
 /**
@@ -69,8 +162,8 @@ export function hostedTenantId(login: string): string {
  * it shares the tenant's id. The webhook secret is the App's: deliveries
  * reach the connection's handler still signed by the App.
  */
-export function hostedConnection(login: string, app: HostedApp): ForgeConnection {
-  const id = hostedTenantId(login);
+export function hostedConnection(account: HostedAccount, app: HostedApp): ForgeConnection {
+  const id = hostedTenantId(account);
   return {
     id,
     tenantId: id,
@@ -196,10 +289,12 @@ export function runtimeKind(tenant: Tenant): { kind: "slopkit" | "own" | "none";
 export async function admitAccount(
   store: TenantStore,
   app: HostedApp,
-  login: string,
+  account: HostedAccount,
   runtime?: RuntimeRegistration | null,
 ): Promise<string> {
-  const connection = hostedConnection(login, app);
+  const login = account.login;
+  await migrateLegacyTenant(store, app, account);
+  const connection = hostedConnection(account, app);
   const exists = (await store.list()).some((tenant) => tenant.id === connection.tenantId);
   if (!exists) await store.putTenant({ id: connection.tenantId, name: login.trim() });
   await store.putConnection(connection);

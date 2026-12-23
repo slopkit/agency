@@ -15,7 +15,7 @@ import { oauthConfigFromEnv } from "./oauth.ts";
 import type { ConsoleSession } from "./sessions.ts";
 import {
   OWN_RUNTIME, SLOPKIT_PREFIX, admitAccount, hostedAdmins, hostedAppFromEnv, hostedRuntimesFromEnv,
-  hostedTenantId, isHosted, ownRuntimeRef, runtimeKind, setTenantRuntime, slopkitRegistration,
+  hostedTenantByLogin, hostedTenantId, isHosted, legacyHostedTenantId, waitlistedAccount, ownRuntimeRef, runtimeKind, setTenantRuntime, slopkitRegistration,
   type HostedRuntime,
 } from "../../src/tenants/hosted.ts";
 import { checkOwnRuntime, blockedNetsFromEnv, type RuntimeCheckDeps } from "../../src/tenants/runtime-check.ts";
@@ -112,8 +112,13 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
     return { name: OWN_RUNTIME, url: checked.url, tokenRef: ref };
   };
 
-  const tenantFor = async (login: string) =>
-    (await store.list()).find((t) => t.id === hostedTenantId(login));
+  const tenantFor = async (login: string) => hostedTenantByLogin(await store.list(), login);
+  /** The id a waitlisted login's tenant will have, for the refs written before it exists. */
+  const futureTenantId = async (login: string) => {
+    const entry = (await store.waitlist()).find((w) => w.login === login);
+    if (!entry) throw new Refused(409, "install the App first");
+    return hostedTenantId(await waitlistedAccount(entry, apiUrl, deps.fetchFn));
+  };
 
   const routes: Record<string, (req: IncomingMessage, s: ConsoleSession) => Promise<unknown>> = {
     "GET /api/hosted/me": async (_req, s) => {
@@ -126,7 +131,7 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       const accounts = [];
       for (const w of waitlist) {
         if (mine(w.login)) {
-          accounts.push({ login: w.login, tenantId: hostedTenantId(w.login), state: "pending", request: {
+          accounts.push({ login: w.login, ...(w.accountId ? { tenantId: `gh-${w.accountId}` } : {}), state: "pending", request: {
             ...(w.requestedRuntime ? { runtime: w.requestedRuntime } : {}),
             ...(w.requestedRuntimeUrl ? { url: w.requestedRuntimeUrl } : {}),
           } });
@@ -134,7 +139,7 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       }
       for (const t of tenants) {
         if (!t.id.startsWith("gh-")) continue;
-        const login = t.id.slice(3);
+        const login = t.name;
         if (mine(login)) {
           accounts.push({ login, tenantId: t.id, state: "approved", runtime: runtimeKind(t), ...(t.suspended ? { suspended: true } : {}) });
         }
@@ -158,7 +163,7 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
         const reg = slopkitByName(`${SLOPKIT_PREFIX}${String(choice.name ?? "")}`);
         await store.setWaitlistRequest(login, { runtime: reg.name });
       } else if (choice?.kind === "own") {
-        const reg = await ownRuntime(hostedTenantId(login), choice.url, choice.token);
+        const reg = await ownRuntime(await futureTenantId(login), choice.url, choice.token);
         await store.setWaitlistRequest(login, { runtime: OWN_RUNTIME, url: reg.url });
       } else {
         throw new Refused(400, "runtime.kind must be slopkit or own");
@@ -192,7 +197,7 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
         waitlist,
         invites,
         tenants: tenants.filter((t) => t.id.startsWith("gh-")).map((t) => ({
-          id: t.id, login: t.id.slice(3), runtime: runtimeKind(t), ...(t.suspended ? { suspended: true } : {}),
+          id: t.id, login: t.name, runtime: runtimeKind(t), ...(t.suspended ? { suspended: true } : {}),
         })),
         offered: offered().map(({ name, label, url }) => ({ id: `${SLOPKIT_PREFIX}${name}`, label, host: new URL(url).host })),
       };
@@ -209,7 +214,10 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       let runtime: RuntimeRegistration | null = null;
       if (body.runtime === OWN_RUNTIME) {
         if (entry.requestedRuntime !== OWN_RUNTIME || !entry.requestedRuntimeUrl) throw new Refused(422, "the account did not give its own runtime");
-        const tokenRef = ownRuntimeRef(hostedTenantId(login));
+        // Onboarding stored it under the account's id, or (a row from before
+        // ids) under its login.
+        const byId = ownRuntimeRef(await futureTenantId(login));
+        const tokenRef = (await secrets.get(byId)) ? byId : ownRuntimeRef(legacyHostedTenantId(login));
         if (!(await secrets.get(tokenRef))) throw new Refused(422, "the account's runtime token is missing");
         runtime = { name: OWN_RUNTIME, url: entry.requestedRuntimeUrl, tokenRef };
       } else if (body.runtime) {
@@ -218,7 +226,7 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       // Approval decides the runtime; a stale invite runtime must not outlive it.
       await store.invite(login, null);
       const existed = await tenantFor(login);
-      const tenantId = await admitAccount(store, app, login, runtime);
+      const tenantId = await admitAccount(store, app, await waitlistedAccount(entry, apiUrl, deps.fetchFn), runtime);
       // admitAccount attaches a runtime only to a tenant it creates.
       if (existed && runtime) await setTenantRuntime(store, tenantId, runtime);
       return { ok: true, tenantId };
@@ -251,7 +259,8 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
     "POST /api/hosted/admin/remove": async (req, s) => {
       requireAdmin(s);
       const login = loginOf(await json(req));
-      const removed = await store.removeTenant(hostedTenantId(login));
+      const tenant = await tenantFor(login);
+      const removed = tenant ? await store.removeTenant(tenant.id) : false;
       await store.uninvite(login);
       return { ok: removed };
     },

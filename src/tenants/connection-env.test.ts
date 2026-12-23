@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { operatorCreateEnv } from "../runtime/operator-env.ts";
+import { roleCreateEnv } from "../runtime/role-env.ts";
 import { connectionEnv, connectionHookUrl } from "./connection-env.ts";
+import { parseStoredToken, TENANT_TOKEN_RENEW_MS, TENANT_TOKEN_TTL_MS } from "./tenant-runtime-token.ts";
 import type { SecretStore } from "./secrets.ts";
 import type { ForgeConnection } from "./types.ts";
 
@@ -138,6 +141,7 @@ describe("connectionEnv", () => {
     const writable = () => {
       const values: Record<string, string> = {
         "bao://acme#service": "svc",
+        "bao://acme#reviewer": "rev",
         "bao://acme#hook": "hook",
         "bao://acme#trigger": "trig",
         "bao://platform/runtime/shared#token": "platform-admin",
@@ -187,8 +191,10 @@ describe("connectionEnv", () => {
       for (const [, init] of fetchFn.mock.calls) {
         expect(new Headers(init?.headers).get("authorization")).toBe("Bearer platform-admin");
       }
-      expect(values["bao://tenant/acme/runtime/shared/session#token"]).toBe("session-1");
-      expect(values["bao://tenant/acme/runtime/shared/manage#token"]).toBe("manage-2");
+      expect(parseStoredToken(values["bao://tenant/acme/runtime/shared/session#token"] ?? null))
+        .toMatchObject({ token: "session-1", id: "t1" });
+      expect(parseStoredToken(values["bao://tenant/acme/runtime/shared/manage#token"] ?? null))
+        .toMatchObject({ token: "manage-2", id: "t2" });
 
       // The next handler build reads them back: the tenant's sessions stay its own.
       const again = minting();
@@ -201,6 +207,55 @@ describe("connectionEnv", () => {
       });
       expect(again).not.toHaveBeenCalled();
       expect(next.RIG_TOKEN_REVIEWER).toBe("session-1");
+    });
+
+    it("renews a token near its expiry by replacing it, and keeps a fresh one", async () => {
+      const { values, store } = writable();
+      const now = 1_000_000;
+      values["bao://tenant/acme/runtime/shared/session#token"] = JSON.stringify({
+        token: "old-session", id: "o1", expiresAt: now + TENANT_TOKEN_RENEW_MS - 1,
+      });
+      values["bao://tenant/acme/runtime/shared/manage#token"] = "bare-manage";
+      const fetchFn = minting();
+      const { tenantRuntimeTokens } = await import("./tenant-runtime-token.ts");
+      const got = await tenantRuntimeTokens({ tenantId: "acme", runtime: shared, secrets: store, fetchFn, now: () => now });
+      expect(got).toMatchObject({ session: "session-1", manage: "manage-2" });
+      const bodies = fetchFn.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+      expect(bodies[0]).toMatchObject({ replaces: "old-session", ttlMs: TENANT_TOKEN_TTL_MS });
+      expect(bodies[1]).toMatchObject({ replaces: "bare-manage", manages: ["label:hosted/acme"] });
+      const again = minting();
+      await tenantRuntimeTokens({ tenantId: "acme", runtime: shared, secrets: store, fetchFn: again, now: () => now });
+      expect(again).not.toHaveBeenCalled();
+    });
+
+    it("namespaces the tenant's session names", async () => {
+      const { store } = writable();
+      const env = await connectionEnv({
+        base: { ...base, KIT_HOSTED: "1" },
+        connection: perRole,
+        runtime: shared,
+        secrets: store,
+        fetchFn: minting(),
+      });
+      expect(env.KIT_SESSION_NAMESPACE).toBe("acme");
+    });
+
+    it("still gives every role session and the operator its forge token", async () => {
+      const { store } = writable();
+      const env = await connectionEnv({
+        base: { ...base, KIT_HOSTED: "1" },
+        connection: perRole,
+        runtime: shared,
+        secrets: store,
+        fetchFn: minting(),
+      });
+      // The tenant's session token was minted with an empty bag.
+      expect(
+        roleCreateEnv({ role: "reviewer", token: env.KIT_TOKEN_REVIEWER, env, emptyAnswer: "omit-env" }),
+      ).toMatchObject({ GITLAB_TOKEN: "rev" });
+      expect(operatorCreateEnv({ ...env, KIT_TOKEN_OPERATOR: "op-pat" })).toMatchObject({
+        GITLAB_TOKEN: "op-pat",
+      });
     });
 
     it("leaves the handler without a runtime token when none can be minted", async () => {

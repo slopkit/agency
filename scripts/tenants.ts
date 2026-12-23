@@ -34,6 +34,7 @@ import { Pool } from "pg";
 import {
   SLOPKIT_PREFIX,
   admitAccount,
+  waitlistedAccount,
   hostedAppFromEnv,
   hostedRuntimesFromEnv,
   slopkitRegistration,
@@ -129,7 +130,8 @@ async function main(argv: string[]): Promise<number> {
           );
           return 1;
         }
-        const tenantId = await admitAccount(store, app, login, entry ? slopkitRegistration(entry) : null);
+        const account = await waitlistedAccount(waiting, app.apiUrl);
+        const tenantId = await admitAccount(store, app, account, entry ? slopkitRegistration(entry) : null);
         // The invite's runtime is used once, by this admission.
         await store.invite(login, null);
         console.log(`invited ${login}; tenant ${tenantId} made from the waitlist`);

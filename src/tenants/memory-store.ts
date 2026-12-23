@@ -80,7 +80,14 @@ export function createMemoryTenantStore(): TenantStore & { tenants: Map<string, 
     putWaitlist: run((e) => {
       const key = loginKey(e.login);
       const old = waitlist.get(key);
-      waitlist.set(key, { ...old, login: key, installationId: e.installationId, createdAt: old?.createdAt ?? now() });
+      const accountId = e.accountId ?? old?.accountId;
+      waitlist.set(key, {
+        ...old,
+        login: key,
+        installationId: e.installationId,
+        ...(accountId ? { accountId } : {}),
+        createdAt: old?.createdAt ?? now(),
+      });
     }),
     removeWaitlist: run((login) => waitlist.delete(lower(login))),
     waitlist: run(() => [...waitlist.values()]),

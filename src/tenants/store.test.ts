@@ -148,16 +148,18 @@ describe("hosted invites and waitlist", () => {
   it("upserts a waitlist row and lists it oldest first", async () => {
     const { db, calls } = fakeDb({
       "from agency_hosted_waitlist": [
-        { login: "acme-corp", installation_id: "61834020", created_at: new Date("2026-12-19T10:02:11Z") },
+        { login: "acme-corp", installation_id: "61834020", account_id: "4242", created_at: new Date("2026-12-19T10:02:11Z") },
+        { login: "old-row", installation_id: "7", account_id: null, created_at: new Date("2026-12-20T10:02:11Z") },
       ],
     });
     const store = createTenantStore(db);
-    await store.putWaitlist({ login: "Acme-Corp", installationId: 61834020 });
+    await store.putWaitlist({ login: "Acme-Corp", installationId: 61834020, accountId: 4242 });
     const insert = calls.find((c) => c.sql.includes("insert into agency_hosted_waitlist"));
-    expect(insert?.params).toEqual(["acme-corp", 61834020]);
+    expect(insert?.params).toEqual(["acme-corp", 61834020, 4242]);
     expect(insert?.sql).toMatch(/on conflict \(login\) do update/);
     expect(await store.waitlist()).toEqual([
-      { login: "acme-corp", installationId: 61834020, createdAt: "2026-12-19T10:02:11.000Z" },
+      { login: "acme-corp", installationId: 61834020, accountId: 4242, createdAt: "2026-12-19T10:02:11.000Z" },
+      { login: "old-row", installationId: 7, createdAt: "2026-12-20T10:02:11.000Z" },
     ]);
   });
 
@@ -168,6 +170,7 @@ describe("hosted invites and waitlist", () => {
     expect(create).toMatch(/create table if not exists agency_hosted_invite/);
     expect(create).toMatch(/create table if not exists agency_hosted_waitlist/);
     expect(create).toMatch(/add column if not exists suspended_at/);
+    expect(create).toMatch(/add column if not exists account_id bigint/);
   });
 });
 

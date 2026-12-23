@@ -105,13 +105,21 @@ the session has no `RIG_RUNTIME_URL`/`KIT_SESSION_CONTROL_TOKEN` pair, the tool 
 `README.md` § Session control.
 
 **No runtime secret reaches a session.** The operator's `session_stop` runs on a
-token the relay mints (`mintOperatorControlToken`, `src/runtime/rig-mint.ts`; one per 30 days, 90-day life):
-no scope, `manages: ["label:agency"]`. Never forward `RIG_RUNTIME_TOKEN`,
+token the relay mints (`mintOperatorControlToken`, `src/runtime/rig-mint.ts`): one per operator session,
+labelled `agency/operator-control/<session>`, 24 hours, no scope, `manages: ["label:agency"]`, its id logged.
+Each wake of a running operator session uploads a fresh one to `$HOME/uploads/kit/session-control-token`
+(`refreshOperatorControlToken`), which `session_stop` reads first. Never forward `RIG_RUNTIME_TOKEN`,
 `RIG_TOKEN_*`, `KIT_WEBHOOK_TOKEN` or `GITLAB_WEBHOOK_TOKEN` in a create env or
 `x-kit-session-env`; Rig answers 400. On the hosted relay a tenant's handler holds
 only its tenant's tokens (`src/tenants/tenant-runtime-token.ts`), never the
-shared runtime's administrative one. Sessions pinned to a token the roles no
-longer hold: `node scripts/stale-agency-sessions.ts [--delete]`.
+shared runtime's administrative one: they expire after 30 days and are renewed
+with `replaces` 10 days before. A hosted session's child token has an empty bag, so
+`KIT_RIG_TOKEN_BAG=none` keeps the forge token in the create env, and its session
+names carry the tenant (`KIT_SESSION_NAMESPACE`, `src/runtime/session-namespace.ts`).
+Hosted tenant ids are `gh-<numeric account id>`; a `gh-<login>` tenant moves on its
+next delivery or approval (`migrateLegacyTenant`). Sessions pinned to a token the
+roles no longer hold: `node scripts/stale-agency-sessions.ts` lists them with their
+tenant and spares hosted ones; `--delete` deletes them.
 
 **Steward schedule:** the daily maintenance schedule runs the `steward-review` job alongside
 `cleanup-projects`. Both are gated by

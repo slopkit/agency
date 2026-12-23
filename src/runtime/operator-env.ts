@@ -3,7 +3,7 @@ import { memoryBackendCreateEnv } from "../memory/backend.ts";
 import { memoryAskCreateEnv } from "./memory-ask-env.ts";
 import { relayDsnForSession } from "../tenants/hosted.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
-import { roleRigToken } from "./rig-tokens.ts";
+import { roleRigToken, roleTokenInBag } from "./rig-tokens.ts";
 
 /**
  * Create-time env for an operator conversation session.
@@ -138,7 +138,7 @@ export function operatorCreateEnv(
   // Each forward below is one input to one output, through the same predicate
   // `operatorEnvAudit` reports on.
   // With a child token the PAT is in its bag, not in this payload.
-  const bagged = !!roleRigToken("operator", env);
+  const bagged = roleTokenInBag("operator", env);
   const roleToken = nonEmpty(env.KIT_TOKEN_OPERATOR);
   if (roleToken && !bagged) out.GITLAB_TOKEN = roleToken;
   const memoryGroup = memoryGroupOf(env);
@@ -173,9 +173,15 @@ export function operatorCreateEnv(
   // entry point) supplies it; on its own it is not enough to be useful.
   const ownerSession = (opts.ownerSession || "").trim();
   if (ownerSession) out.KIT_SESSION_NAME = ownerSession;
+  // A hosted tenant's names carry its namespace on the runtime; `session_stop`
+  // takes it off again (`session-namespace.ts`).
+  const namespace = nonEmpty(env.KIT_SESSION_NAMESPACE);
+  if (namespace) out.KIT_SESSION_NAMESPACE = namespace;
   // The session name alone is not enough to be useful, so it does not count
   // toward "there is something to forward".
-  const substantive = Object.keys(out).filter((k) => k !== "KIT_SESSION_NAME");
+  const substantive = Object.keys(out).filter(
+    (k) => k !== "KIT_SESSION_NAME" && k !== "KIT_SESSION_NAMESPACE",
+  );
   if (substantive.length === 0 && !bagged) return undefined;
   // After the "anything to forward" check: the backend alone makes no session.
   // The operator is a flat-wiki role. On the layer backend its mem service

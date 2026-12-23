@@ -14,7 +14,9 @@
  * Nothing here may import `@flue/runtime`; the no-Flue guard test walks the
  * adapter's relative import graph and reaches this file.
  */
-import { RuntimeClient } from "@slopkit/runtime-client";
+import { readFileSync } from "node:fs";
+import { RuntimeClient, type RuntimeSession } from "@slopkit/runtime-client";
+import { inNamespace, sessionNamespace } from "./session-namespace.ts";
 
 /** The slice of the supervisor API `session_stop` needs. */
 export type SessionControlClient = {
@@ -36,18 +38,49 @@ export type SessionControlClient = {
  */
 export function sessionControlClientFromEnv(
   env: NodeJS.ProcessEnv = process.env,
+  readToken: (path: string) => string | undefined = readTokenFile,
 ): SessionControlClient | null {
   let client: RuntimeClient;
   try {
     client = RuntimeClient.fromEnv({
       RIG_RUNTIME_URL: env.RIG_RUNTIME_URL,
-      RIG_RUNTIME_TOKEN: env.KIT_SESSION_CONTROL_TOKEN,
+      RIG_RUNTIME_TOKEN: currentControlToken(env, readToken),
     });
   } catch {
     return null;
   }
+  // A hosted tenant's sessions carry its namespace; the tool names plain ones.
+  const ns = sessionNamespace(env);
   return {
-    list: () => client.list(),
+    list: async () =>
+      (await client.list())
+        .map((s) => inNamespace(ns, s))
+        .filter((s): s is RuntimeSession => s !== null),
     delete: (id) => client.delete(id),
   };
+}
+
+/**
+ * Where the relay drops the session's current control token
+ * (`$HOME/uploads/<this>`, `refreshOperatorControlToken`). The token in the
+ * create env expires after a day; the relay writes a fresh one at each wake.
+ */
+export const CONTROL_TOKEN_UPLOAD = "kit/session-control-token";
+
+function readTokenFile(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/** The uploaded token when there is one, else the create env's. */
+export function currentControlToken(
+  env: NodeJS.ProcessEnv,
+  readToken: (path: string) => string | undefined = readTokenFile,
+): string | undefined {
+  const home = (env.HOME || "").trim();
+  const uploaded = home ? (readToken(`${home}/uploads/${CONTROL_TOKEN_UPLOAD}`) || "").trim() : "";
+  return uploaded || (env.KIT_SESSION_CONTROL_TOKEN || "").trim() || undefined;
 }

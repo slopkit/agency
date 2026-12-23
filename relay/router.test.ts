@@ -392,7 +392,7 @@ describe("createRelayRouter, hosted", () => {
     expect(await store.invited("acme-corp")).toBe(true);
     expect(await send(router, appDelivery("installation", created))).toBe(204);
     const tenant = (await store.list())[0];
-    expect(tenant?.id).toBe("gh-acme-corp");
+    expect(tenant?.id).toBe("gh-98123401");
     expect(tenant?.defaultRuntime).toBeUndefined();
     expect(tenant?.runtimes).toEqual([]);
   });
@@ -439,13 +439,13 @@ describe("createRelayRouter, hosted", () => {
     expect((await store.list())[0]?.defaultRuntime).toBeUndefined();
   });
 
-  it("makes tenant gh-<login> when an invited account installs the App", async () => {
+  it("makes tenant gh-<account id> when an invited account installs the App", async () => {
     const { router, tenants, waitlist } = hostedSetup(["acme-corp"]);
     expect(await send(router, appDelivery("installation", fixture("installation-created")))).toBe(204);
-    expect([...tenants.keys()]).toEqual(["gh-acme-corp"]);
-    expect(tenants.get("gh-acme-corp")?.connections).toEqual([{
-      id: "gh-acme-corp",
-      tenantId: "gh-acme-corp",
+    expect([...tenants.keys()]).toEqual(["gh-98123401"]);
+    expect(tenants.get("gh-98123401")?.connections).toEqual([{
+      id: "gh-98123401",
+      tenantId: "gh-98123401",
       forge: "github",
       apiUrl: "https://api.github.com",
       webUrl: "https://github.com",
@@ -472,9 +472,9 @@ describe("createRelayRouter, hosted", () => {
     const created = fixture("installation-created");
     await send(router, appDelivery("installation", created));
     await send(router, appDelivery("installation", { ...created, action: "suspend" }));
-    expect(tenants.get("gh-acme-corp")?.suspended).toBe(true);
+    expect(tenants.get("gh-98123401")?.suspended).toBe(true);
     await send(router, appDelivery("installation", { ...created, action: "unsuspend" }));
-    expect(tenants.get("gh-acme-corp")?.suspended).toBeUndefined();
+    expect(tenants.get("gh-98123401")?.suspended).toBeUndefined();
     expect(await send(router, appDelivery("installation", { ...created, action: "deleted" }))).toBe(204);
     expect(tenants.size).toBe(0);
   });
@@ -485,13 +485,13 @@ describe("createRelayRouter, hosted", () => {
     const issue = fixture("issues-opened");
     expect(await send(router, appDelivery("issues", issue))).toBe(204);
     expect(built).toHaveLength(1);
-    expect(built[0]?.deps.connection?.id).toBe("gh-acme-corp");
+    expect(built[0]?.deps.connection?.id).toBe("gh-98123401");
     expect(built[0]?.env).toMatchObject({
       KIT_FORGE: "github",
       GITHUB_REPOSITORY: "Acme-Corp/app",
       GITLAB_TOKEN: "ghs_installation",
       KIT_WEBHOOK_TOKEN: appSecret,
-      KIT_WEBHOOK_URL: "https://relay.cloud.test/hooks/github/gh-acme-corp",
+      KIT_WEBHOOK_URL: "https://relay.cloud.test/hooks/github/gh-98123401",
     });
     expect(seen).toEqual([`/hooks/github issues ${Buffer.byteLength(JSON.stringify(issue))}`]);
   });
@@ -501,7 +501,7 @@ describe("createRelayRouter, hosted", () => {
     const issue = fixture("issues-opened");
     const stranger = {
       ...issue,
-      repository: { full_name: "someone/else", owner: { login: "someone" } },
+      repository: { full_name: "someone/else", owner: { id: 555, login: "someone" } },
       organization: undefined,
     };
     expect(await send(router, appDelivery("issues", stranger))).toBe(202);
@@ -517,8 +517,16 @@ describe("createRelayRouter, hosted", () => {
     await send(router, appDelivery("installation", fixture("installation-created")));
     await store.invite("Acme-Corp");
     expect(await send(router, appDelivery("issues", fixture("issues-opened")))).toBe(204);
-    expect([...tenants.keys()]).toEqual(["gh-acme-corp"]);
+    expect([...tenants.keys()]).toEqual(["gh-98123401"]);
     expect(built).toHaveLength(1);
+  });
+
+  it("moves a tenant keyed by its login to its account id on the next delivery", async () => {
+    const { router, store, tenants, built } = hostedSetup();
+    await store.putTenant({ id: "gh-acme-corp", name: "Acme-Corp" });
+    expect(await send(router, appDelivery("issues", fixture("issues-opened")))).toBe(204);
+    expect([...tenants.keys()]).toEqual(["gh-98123401"]);
+    expect(built[0]?.deps.connection?.id).toBe("gh-98123401");
   });
 
   it("refuses a bad signature before it reads the delivery", async () => {

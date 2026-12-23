@@ -30,6 +30,22 @@ export function roleRigToken(
   return value || undefined;
 }
 
+/**
+ * Whether the role's child token carries its forge token in its secret bag,
+ * so no create env or trigger header forwards one. Agency's own child tokens
+ * do (`scripts/rig-child-tokens.ts mint` fills the bag). A hosted tenant's
+ * session token does not: it is minted with an empty bag, and its handler env
+ * says so with `KIT_RIG_TOKEN_BAG=none` (`connectionEnv`), so the per-repo
+ * forge token still travels with each session.
+ */
+export function roleTokenInBag(
+  role: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (!roleRigToken(role, env)) return false;
+  return (env.KIT_RIG_TOKEN_BAG || "").trim().toLowerCase() !== "none";
+}
+
 /** The Rig agent (image leaf) every session of `role` runs. */
 export function roleAgentName(role: string): string {
   return `agency-${role}`;
@@ -67,6 +83,9 @@ export function roleOfAgent(agent: string): string | null {
  * (`agency-steward-<date>`, `agency-operator-<id>`, `agency-guardian-…`).
  */
 export function roleOfSessionName(name: string): string | null {
+  // A hosted tenant's runtime name carries its namespace (`<ns>.agency-…`,
+  // `session-namespace.ts`); the role is the plain name's.
+  name = name.replace(/^[a-z0-9][a-z0-9-]*\./, "");
   const ref = parseAgencySessionName(name);
   if (ref && KIT_ROLES.has(ref.role)) return ref.role;
   const match = /^agency-([a-z]+)-/.exec(name);

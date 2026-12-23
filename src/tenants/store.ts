@@ -61,7 +61,8 @@ create table if not exists agency_hosted_waitlist (
 );
 alter table agency_hosted_invite add column if not exists runtime text;
 alter table agency_hosted_waitlist add column if not exists requested_runtime text;
-alter table agency_hosted_waitlist add column if not exists requested_runtime_url text`;
+alter table agency_hosted_waitlist add column if not exists requested_runtime_url text;
+alter table agency_hosted_waitlist add column if not exists account_id bigint`;
 
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const MODES: readonly IdentityMode[] = ["single", "per-role", "machine-users"];
@@ -203,6 +204,8 @@ export type WaitlistEntry = {
   /** The GitHub login, lowercased. */
   login: string;
   installationId: number;
+  /** The account's numeric GitHub id, when the installation named it. */
+  accountId?: number;
   /** When it first installed the App, ISO 8601. */
   createdAt: string;
   /** A SlopKit runtime name, or `own`, that the account asked for. */
@@ -233,7 +236,7 @@ export type TenantStore = {
   uninvite(login: string): Promise<boolean>;
   invited(login: string): Promise<boolean>;
   /** Hosted relay: record an installation by an account that is not invited. */
-  putWaitlist(entry: { login: string; installationId: number }): Promise<void>;
+  putWaitlist(entry: { login: string; installationId: number; accountId?: number }): Promise<void>;
   removeWaitlist(login: string): Promise<boolean>;
   /** The waitlist, oldest first. */
   waitlist(): Promise<WaitlistEntry[]>;
@@ -451,9 +454,10 @@ export function createTenantStore(db: Queryable): TenantStore {
         : `installation id ${JSON.stringify(entry.installationId)} is not a positive integer`);
       await ensure();
       await db.query(
-        `insert into agency_hosted_waitlist (login, installation_id) values ($1, $2)
-         on conflict (login) do update set installation_id = excluded.installation_id`,
-        [key, entry.installationId],
+        `insert into agency_hosted_waitlist (login, installation_id, account_id) values ($1, $2, $3)
+         on conflict (login) do update set installation_id = excluded.installation_id,
+           account_id = coalesce(excluded.account_id, agency_hosted_waitlist.account_id)`,
+        [key, entry.installationId, entry.accountId ?? null],
       );
     },
 
@@ -474,13 +478,15 @@ export function createTenantStore(db: Queryable): TenantStore {
         created_at: Date | string;
         requested_runtime?: string | null;
         requested_runtime_url?: string | null;
+        account_id?: string | number | null;
       }>(
-        `select login, installation_id, created_at, requested_runtime, requested_runtime_url
+        `select login, installation_id, created_at, requested_runtime, requested_runtime_url, account_id
            from agency_hosted_waitlist order by created_at, login`,
       );
       return rows.map((row) => ({
         login: row.login,
         installationId: Number(row.installation_id),
+        ...(row.account_id ? { accountId: Number(row.account_id) } : {}),
         createdAt: iso(row.created_at),
         ...(row.requested_runtime ? { requestedRuntime: row.requested_runtime } : {}),
         ...(row.requested_runtime_url ? { requestedRuntimeUrl: row.requested_runtime_url } : {}),

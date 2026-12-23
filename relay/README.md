@@ -487,7 +487,7 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 |----------|---------|
 | `RELAY_GITLAB_TOKEN` (or `GITLAB_GROUP_ACCESS_TOKEN`) | Webhook auth, issue sync, preflight, clone URL lookup |
 | `RIG_RUNTIME_URL` | Rig supervisor base URL (set in `deploy.nix`) |
-| `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API, and the bearer scripts use for `/api/operator/*`. Never forwarded to a session: an operator session gets a token the relay mints from it for `session_stop` (`KIT_SESSION_CONTROL_TOKEN`, `src/runtime/rig-mint.ts`). On the hosted relay a tenant's handler holds its tenant's managing token here instead, never the shared runtime's (`src/tenants/tenant-runtime-token.ts`) |
+| `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API, and the bearer scripts use for `/api/operator/*`. Never forwarded to a session: an operator session gets a token the relay mints from it for `session_stop` (`KIT_SESSION_CONTROL_TOKEN`, `src/runtime/rig-mint.ts`). On the hosted relay a tenant's handler holds its tenant's managing token here instead, never the shared runtime's (`src/tenants/tenant-runtime-token.ts`; 30 days, renewed with `replaces` 10 days before, stored as JSON with its id and expiry) |
 | `KIT_WEBHOOK_TOKEN` | Inbound webhook auth; forwarded to the operator session |
 | `KIT_MEMORY_GROUP` | Forwarded, so `memory_*` has a wiki target |
 | `KIT_TOKEN_OPERATOR` | Operator PAT, forwarded as `GITLAB_TOKEN` on an operator session create (`operatorCreateEnv`), and read with `/user` so the relay knows which GitLab user id may dispatch an agent by mention (§ Operator dispatch, above). Point it at a machine identity, never a person's PAT: a person's notes would become mention-only and stop clearing `human::question` |
@@ -713,16 +713,22 @@ stays the default; this is the other option.
   `POST /hooks/github/app`. The relay checks `X-Hub-Signature-256` against the
   secret `KIT_GITHUB_APP_WEBHOOK_SECRET_REF` names before it reads anything.
 - **Installations.** An `installation` or `installation_repositories` event is
-  about the account in `installation.account.login`. Its tenant id is
-  `gh-<login>`, lowercased; a login that does not fit a tenant id is ignored.
+  about the account in `installation.account`. Its tenant id is
+  `gh-<account id>`, GitHub's numeric id, so a renamed login keeps its tenant;
+  the tenant's name is the login. A login that does not fit a tenant id is
+  ignored. A tenant made before ids were used (`gh-<login>`) moves to its id,
+  with its runtimes and suspension, on the account's next delivery or approval;
+  its sessions start cold under the new id.
   - On the allow-list: `created`, `unsuspend`, `new_permissions_accepted` and
-    every `installation_repositories` event put tenant `gh-<login>` with one
+    every `installation_repositories` event put tenant `gh-<account id>` with one
     GitHub connection of the same id. Its identity is the App, in mode
     `single`: `<slug>[bot]`, key `KIT_GITHUB_APP_KEY_REF`, `appId`
     `KIT_GITHUB_APP_ID`. An existing tenant keeps its name and runtimes.
     `suspend` marks the tenant, and its deliveries then wake nothing.
   - Not on the list: the installation is recorded on the waitlist (login,
-    installation id, time) and nothing else happens.
+    installation id, account id, time) and nothing else happens. A row from
+    before the account id was kept is looked up on approval
+    (`GET /users/<login>`).
   - `deleted` removes the tenant (and its connection and runtimes) and the
     waitlist row.
 - **Every other delivery** goes to the tenant of the account that sent it, to
@@ -749,7 +755,7 @@ Inviting an account already on the waitlist makes its tenant at once. That
 needs the App settings below in the script's env (`BAO_ADDR` and `BAO_TOKEN`
 when they are references); without them the invite is kept and the relay makes
 the tenant on the account's next delivery. `uninvite` stops future
-admissions and leaves an existing tenant alone; `rm-tenant gh-<login>`
+admissions and leaves an existing tenant alone; `rm-tenant gh-<account id>`
 removes it.
 
 | Variable | Purpose |
@@ -780,7 +786,7 @@ from another origin is 403 `bad origin`.
 
 - **Admin:** a GitHub login in `KIT_HOSTED_ADMINS` (comma-separated, any
   case). Admins use the console view `#/admin` and may act on any tenant.
-- **Owner of `gh-<login>`:** for a user account, that user. For an
+- **Owner of a hosted tenant (`gh-<account id>`, named `<login>`):** for a user account, that user. For an
   organization, its owners. The relay asks GitHub with the signed-in person's
   own token on each request: `GET /user/memberships/orgs/<org>` for a write,
   and one paginated `GET /user/memberships/orgs?state=active` for
@@ -821,9 +827,9 @@ An own runtime is checked when it is saved, not on each wake. It must
 - answer `GET <url>/v1/sessions` with `Authorization: Bearer <token>` with a
   2xx within 5 seconds. Redirects are not followed.
 
-The token is written to OpenBao at `tenant/gh-<login>/runtime/own`
+The token is written to OpenBao at `tenant/gh-<account id>/runtime/own`
 (field `token`). The database keeps only the reference
-`bao://tenant/gh-<login>/runtime/own#token`. A refused runtime is a 422 that
+`bao://tenant/gh-<account id>/runtime/own#token`. A refused runtime is a 422 that
 names the failed check; OpenBao or GitHub being down is a 503.
 
 | Route | Who | Purpose |

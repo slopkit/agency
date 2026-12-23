@@ -917,6 +917,36 @@ describe("dispatchAgentWork", () => {
     );
   });
 
+  it("mints the control token for the session by name, and refreshes it before prompting a running one", async () => {
+    const mock = mockClient([
+      session({ id: "op-1", name: "agency-operator-47-102", agent: "x", status: "running" }),
+    ]);
+    const order: string[] = [];
+    const minted: string[] = [];
+    await dispatchAgentWork(operatorWork, {
+      client: { ...mock.client, prompt: async (s: RuntimeSession) => void order.push(`prompt:${s.id}`) },
+      mintControlToken: (_env, name) => {
+        minted.push(name);
+        return Promise.resolve("control-token");
+      },
+      refreshControlToken: async (_env, s) => void order.push(`refresh:${s.id}:${s.name}`),
+    });
+    expect(minted).toEqual([]);
+    expect(order).toEqual(["refresh:op-1:agency-operator-47-102", "prompt:op-1"]);
+    // A new session gets its token at create, labelled with its name.
+    const fresh = mockClient();
+    await dispatchAgentWork(operatorWork, {
+      client: fresh.client,
+      mintControlToken: (_env, name) => {
+        minted.push(name);
+        return Promise.resolve("control-token");
+      },
+      refreshControlToken: async () => void order.push("refresh:unexpected"),
+    });
+    expect(minted).toEqual(["agency-operator-47-102"]);
+    expect(order).toHaveLength(2);
+  });
+
   it("forwards KIT_SESSION_NAME so self-refusal and subscriptions can identify the session", async () => {
     await withEnv(
       {

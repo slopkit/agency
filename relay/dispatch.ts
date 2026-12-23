@@ -32,7 +32,10 @@ import {
 } from "./wake-silence.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import { roleCreateEnv } from "../src/runtime/role-env.ts";
-import { mintOperatorControlToken } from "../src/runtime/rig-mint.ts";
+import { mintOperatorControlToken, refreshOperatorControlToken } from "../src/runtime/rig-mint.ts";
+
+/** `mintOperatorControlToken` for operator session `session`. */
+const mintControl = (env: NodeJS.ProcessEnv, session: string) => mintOperatorControlToken(env, fetch, session);
 import {
   OPERATOR_AGENT,
   OPERATOR_REPO_URL_DEFAULT,
@@ -218,7 +221,12 @@ export type DispatchDeps = {
    * `mintOperatorControlToken` against the handler env's runtime. Tests stub
    * it so no request leaves the process.
    */
-  mintControlToken?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
+  mintControlToken?: (env: NodeJS.ProcessEnv, session: string) => Promise<string | undefined>;
+  /**
+   * Hands a running operator session a fresh control token before it is
+   * prompted again (`refreshOperatorControlToken`). Tests stub it.
+   */
+  refreshControlToken?: (env: NodeJS.ProcessEnv, session: { id: string; name: string }) => Promise<unknown>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   createReadyTimeoutMs?: number;
@@ -469,7 +477,7 @@ async function createOperatorSession(
   const relayEnv = deps.env ?? process.env;
   const createEnv = operatorCreateEnv(relayEnv, {
     ownerSession: name,
-    controlToken: await (deps.mintControlToken ?? mintOperatorControlToken)(relayEnv),
+    controlToken: await (deps.mintControlToken ?? mintControl)(relayEnv, name),
   });
   return await createOrJoinSession(
     work,
@@ -481,7 +489,12 @@ async function createOperatorSession(
       workdir: { kind: "clone", url: repoUrl, ref: branch },
       ...(createEnv ? { env: createEnv } : {}),
     },
-    { prompt, logSuffix: " (operator)" },
+    {
+      prompt,
+      logSuffix: " (operator)",
+      beforePrompt: (session) =>
+        (deps.refreshControlToken ?? refreshOperatorControlToken)(relayEnv, { id: session.id, name }),
+    },
     lifecycle,
   );
 }
@@ -577,6 +590,8 @@ function operatorConversation(
     mentionPrompt: (message) => operatorMentionPrompt(work, message),
     createSession: () =>
       createOperatorSession(work, prompt, deps, lifecycle, name),
+    beforePrompt: (session) =>
+      (deps.refreshControlToken ?? refreshOperatorControlToken)(deps.env ?? process.env, { id: session.id, name }),
   };
 }
 
@@ -709,7 +724,8 @@ export async function startOperatorSession(
   input: OperatorStartInput,
   deps: {
     client: RuntimeApi;
-    mintControlToken?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
+    mintControlToken?: (env: NodeJS.ProcessEnv, session: string) => Promise<string | undefined>;
+    refreshControlToken?: (env: NodeJS.ProcessEnv, session: { id: string; name: string }) => Promise<unknown>;
   },
 ): Promise<OperatorStartResult> {
   const id = assertConversationId(input.conversationId);
@@ -719,16 +735,14 @@ export async function startOperatorSession(
   // after it: the helper sets no `CI_*` var today, so this overrides nothing,
   // and staying second means a future forward there cannot silently redirect
   // `mr_comment`.
-  const env: Record<string, string> = {
+  const env = async (): Promise<Record<string, string>> => ({
     ...operatorCreateEnv(process.env, {
       ownerSession: name,
-      controlToken: await (deps.mintControlToken ?? mintOperatorControlToken)(process.env),
+      controlToken: await (deps.mintControlToken ?? mintControl)(process.env, name),
     }),
     CI_PROJECT_ID: input.projectId,
-  };
-  if (input.mrIid && input.mrIid > 0) {
-    env.CI_MERGE_REQUEST_IID = String(input.mrIid);
-  }
+    ...(input.mrIid && input.mrIid > 0 ? { CI_MERGE_REQUEST_IID: String(input.mrIid) } : {}),
+  });
   relayLog(
     `start name=${name} project=${input.projectId} mr=${input.mrIid ?? "none"} ` +
       `${promptMeta(prompt)}`,
@@ -745,6 +759,8 @@ export async function startOperatorSession(
     defaultBranch: "main",
     prompt,
     env,
+    beforePrompt: (session) =>
+      (deps.refreshControlToken ?? refreshOperatorControlToken)(process.env, { id: session.id, name }),
     context: {
       conversationId: operatorConversationId(id),
       role: "operator",

@@ -27,6 +27,12 @@ import type {
 } from "@slopkit/runtime-client";
 import { ALL_KIT_ROLES } from "../src/roles.ts";
 import {
+  namespacedClient,
+  namespacedName,
+  plainName,
+  sessionNamespace,
+} from "../src/runtime/session-namespace.ts";
+import {
   roleOfAgent,
   roleOfSessionName,
   roleRigToken,
@@ -80,6 +86,31 @@ export function resolveClient(
   deps: { client?: RuntimeApi },
 ): RuntimeApi | null {
   if (deps.client) return deps.client;
+  const client = runtimeClientOf(env);
+  return client ? namespacedRuntime(sessionNamespace(env), client) : null;
+}
+
+/**
+ * `client` with its session names in `ns` (`src/runtime/session-namespace.ts`),
+ * including the trigger's pinned name and the session it answers with.
+ */
+export function namespacedRuntime(ns: string | undefined, client: RuntimeApi): RuntimeApi {
+  if (!ns) return client;
+  const named = namespacedClient(ns, client);
+  return {
+    ...named,
+    trigger: async (input) => {
+      const result = await client.trigger({
+        ...input,
+        sessionName: namespacedName(ns, input.sessionName),
+      });
+      if (!result.session) return result;
+      return { ...result, session: plainName(ns, result.session) ?? result.session };
+    },
+  };
+}
+
+function runtimeClientOf(env: NodeJS.ProcessEnv): RuntimeApi | null {
   const admin = adminRuntimeClient(env);
   const childRoles = ALL_KIT_ROLES.filter((role) => roleRigToken(role, env));
   const trigger = makeTrigger(env);

@@ -15,10 +15,11 @@
 import { AGENT_IDENTITIES } from "../agents/identities.ts";
 import { ALL_KIT_ROLES } from "../roles.ts";
 import { roleRigTokenVar } from "../runtime/rig-tokens.ts";
+import { SESSION_NAMESPACE_VAR } from "../runtime/session-namespace.ts";
 import { isHosted, OWN_RUNTIME } from "./hosted.ts";
 import { identityFor } from "./identities.ts";
 import type { SecretStore } from "./secrets.ts";
-import { tenantRuntimeTokens } from "./tenant-runtime-token.ts";
+import { tenantNamespace, tenantRuntimeTokens } from "./tenant-runtime-token.ts";
 import { tokenProvider, type TokenProvider } from "./tokens.ts";
 import type { ForgeConnection, RuntimeRegistration } from "./types.ts";
 
@@ -123,6 +124,11 @@ export async function connectionEnv(opts: {
         ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
       });
       for (const role of ALL_KIT_ROLES) set(roleRigTokenVar(role), own.session);
+      // That token's bag is empty: each session still gets its forge token
+      // (the per-repo App token on GitHub) in its env.
+      set("KIT_RIG_TOKEN_BAG", "none");
+      // Its session names are its own on the shared runtime.
+      set(SESSION_NAMESPACE_VAR, tenantNamespace(connection.tenantId));
       set("RIG_RUNTIME_TOKEN", own.manage);
       set("KIT_RUNTIME_CONTROL_TOKEN", own.manage);
       set("KIT_RUNTIME_TENANT_LABEL", own.label);

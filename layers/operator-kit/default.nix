@@ -312,6 +312,7 @@ in
   files.".opencode/kit/roles.ts".source = ../../src/roles.ts;
   files.".opencode/kit/runtime/session.ts".source = ../../src/runtime/session.ts;
   files.".opencode/kit/runtime/session-control.ts".source = ../../src/runtime/session-control.ts;
+  files.".opencode/kit/runtime/session-namespace.ts".source = ../../src/runtime/session-namespace.ts;
   files.".opencode/kit/subscriptions/match.ts".source = ../../src/subscriptions/match.ts;
   files.".opencode/kit/subscriptions/store.ts".source = ../../src/subscriptions/store.ts;
   files.".opencode/kit/subscriptions/types.ts".source = ../../src/subscriptions/types.ts;
