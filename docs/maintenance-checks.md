@@ -16,6 +16,7 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left, and work MRs whose status role never ran |
 | `cleanup-projects` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | leftover `dev-agency/test-*` projects |
 | `steward-review` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the steward's own review of this repo |
+| `identity-roster` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | declared roles the forge does not have, or holds below their declared access level |
 | `indexer-review` | daily indexer schedule | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's knowledge base: the code map, then the session that mines and retires entries |
 | `indexer-map` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | a forced rebuild of the code map, without a session |
 | `indexer-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand knowledge pass without a map rebuild; optional, so it never blocks the pipeline |
@@ -29,9 +30,11 @@ The first section is the exception in kind: it is not a scheduled job but the de
 
 ## The schedule gate
 
-All three scheduled jobs run only when `$CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"`.
-`stalled-merges` and `steward-review` carry `needs: []`, so a job that reads GitLab does not queue
-behind deploy or the live integration run; `cleanup-projects` still waits for the earlier stages.
+Every job on this project's maintenance schedule runs only when
+`$CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"`.
+`stalled-merges`, `steward-review`, `default-branch`, `webhook-deliveries` and `identity-roster`
+carry `needs: []`, so a job that reads GitLab does not queue behind deploy or the live integration
+run; `cleanup-projects` still waits for the earlier stages.
 
 The `KIT_RUN_MAINTENANCE` half is not bookkeeping. Every enrolled project has its own guardian,
 janitor, and indexer crons; without the gate, a project's scheduled pipeline would run this report
@@ -446,6 +449,26 @@ with no refused label edge prints none of these lines.
 Like `default-branch`, the job is green whatever it finds and exits non-zero only when it cannot
 list the group. A hook whose history it could not read is named `unread`, never counted as clean.
 It reads six projects at a time; a hundred projects take a few minutes.
+
+## The identity roster
+
+`identity-roster` runs `scripts/report-identity-roster.ts` on the maintenance schedule, as the group
+token, and asserts every role the identity catalog declares against the forge. One trace line per
+declared role:
+
+```
+roster bot-steward: user=present group=20/20 projects=slopkit/agency:40/40,slopkit/kit-memory:40/40,slopkit/kit-memory-flat-wiki:40/40,slopkit/kit-memory-tiered:40/40 token=present
+roster bot-indexer: user=absent group=0/40 token=present findings=user=absent
+roster bot-developer: user=present group=50/40 token=missing notes=group:50>40
+```
+
+A declared role the forge does not hold, or holds below its declared group or direct project level,
+is a finding. A level above declared and the token variable's presence are notes on the line; the
+variable read reports presence only and no value reaches the trace. Findings go to one ledger issue
+labelled `kit::identity-roster`, opened on the first bad night, commented on and rewritten when the
+finding set changes, and closed by the first clean night; a clean night opens nothing. Like
+`default-branch`, the job is green whatever it finds and exits non-zero only when the roster cannot
+be read, and then it touches no issue.
 
 ## What a `scope:` line means
 

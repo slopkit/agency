@@ -25,7 +25,13 @@
  */
 import { AGENT_IDENTITIES, type AgentIdentity } from "../src/agents/identities.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
-import { gitlabFetch, gitlabPages } from "../src/gitlab/http.ts";
+import {
+  accessGet,
+  findUserId,
+  listGroupMembers,
+  projectAccessLevel,
+  type AccessCall,
+} from "../src/integration/agent-access.ts";
 import { accessForRole } from "./ensure-agent-identities.ts";
 
 // Reading members needs Reporter, nothing more, and `gitlabToken` names the
@@ -73,7 +79,7 @@ export function diffAccess(
   return rows;
 }
 
-function call() {
+function call(): AccessCall {
   return {
     apiUrl: gitlabApiUrl(process.env, "pipeline"),
     token: gitlabToken(process.env),
@@ -99,56 +105,22 @@ export function setApiFetch(fn: typeof fetch): void {
 export async function apiGet(
   path: string,
 ): Promise<{ status: number; json: unknown }> {
-  const res = await gitlabFetch({ ...call(), path });
-  const text = await res.text();
-  let json: unknown = null;
-  if (text) {
-    try {
-      json = JSON.parse(text);
-    } catch {
-      // non-JSON body
-    }
-  }
-  return { status: res.status, json };
+  return await accessGet(call(), path);
 }
 
 async function userIdFor(username: string): Promise<number | null> {
-  const { status, json } = await apiGet(
-    `/users?username=${encodeURIComponent(username)}`,
-  );
-  if (status !== 200 || !Array.isArray(json)) {
-    throw new Error(`list users ${username}: ${status}`);
-  }
-  const hit = json.find((u: { username?: string }) => u.username === username);
-  return hit ? (hit as { id: number }).id : null;
+  return await findUserId(call(), username);
 }
 
-type Member = { id: number; access_level: number };
-
 async function groupMembers(): Promise<Map<number, number>> {
-  const { items } = await gitlabPages<Member>({
-    ...call(),
-    path: `/groups/${encodeURIComponent(GROUP)}/members/all?per_page=100`,
-    pageSize: 100,
-    error: `list group members ${GROUP}`,
-  });
-  return new Map(items.map((m) => [m.id, m.access_level]));
+  return await listGroupMembers(call(), GROUP);
 }
 
 async function projectLevel(
   project: string,
   userId: number,
 ): Promise<number> {
-  const enc = encodeURIComponent(project);
-  const { status, json } = await apiGet(
-    `/projects/${enc}/members/all/${userId}`,
-  );
-  // 404 is "not a member" — exactly the drift we want to report, not a throw.
-  if (status === 404) return 0;
-  if (status !== 200 || !json || typeof json !== "object") {
-    throw new Error(`get project member ${project}/${userId}: ${status}`);
-  }
-  return (json as { access_level?: number }).access_level ?? 0;
+  return await projectAccessLevel(call(), project, userId);
 }
 
 async function actualFor(

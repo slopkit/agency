@@ -234,6 +234,12 @@ All notable changes to this project are documented here. The format follows [Kee
   instead of counted as a break. The job is green whatever the line says; it
   exits non-zero only when it cannot read the default branch, because that is a
   broken check rather than a finding.
+- A nightly `identity-roster` job asserts every role the identity catalog declares against the forge:
+  one trace line per role with whether its user exists, its live group and direct project levels
+  against the declared ladder, and its token variable's presence. Absent or below-level roles are
+  findings and go to one `kit::identity-roster` ledger issue, opened on the first finding, updated
+  when the set changes and closed by a clean night; surplus levels and token presence stay notes.
+  The job is green for findings and exits non-zero only when the roster cannot be read.
 - The nightly `stalled-merges` report asks a second question: which open work
   merge request has sat on a status label for twelve hours or more with no
   report note from the role that label names. A merge request ready for review
