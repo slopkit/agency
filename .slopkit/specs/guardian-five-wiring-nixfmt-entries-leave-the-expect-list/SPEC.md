@@ -1,7 +1,6 @@
 ---
 title: Five wiring-focused Nix formatting entries leave the expect list
 kind: spec
-mr_iid: 382
 ---
 # Five wiring-focused Nix formatting entries leave the expect list
 
