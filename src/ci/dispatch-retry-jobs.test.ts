@@ -47,6 +47,35 @@ describe("the daily handoff jobs", () => {
   });
 });
 
+describe("the protector check", () => {
+  it("disables the included job and runs nothing in it", () => {
+    // The included job's `retry: when` list would merge into a local `retry`
+    // here and silently drop the exit-code retry, so this block only turns the
+    // component's job off.
+    const block = jobBlock(".gitlab-ci.yml", "protector:check").trimEnd();
+    expect(block).toBe("  rules:\n    - when: never");
+  });
+
+  it("runs the component's script with an exit-code retry for a 502/503 fetch", () => {
+    const block = jobBlock(".gitlab-ci.yml", "protector-check");
+    const retry = retryBlock(block);
+    expect(retry).toContain("max: 2");
+    expect(retry).toMatch(/exit_codes:\s*\[2,\s*128\]/);
+    expect(retry).not.toContain("when:");
+    for (const key of [
+      "stage",
+      "image",
+      "interruptible",
+      "coverage",
+      "variables",
+      "script",
+      "artifacts",
+    ]) {
+      expect(block).toContain(`  ${key}: !reference [protector:check, ${key}]`);
+    }
+  });
+});
+
 describe("kit:refresh-webhooks", () => {
   it("keeps its runner retry and gains no exit_codes", () => {
     // It runs `reconcile-project-hooks.ts` and never calls the runtime, so a
