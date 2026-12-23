@@ -6,6 +6,7 @@ import {
   operatorConversationId,
 } from "../agent-ci/conversation-id.ts";
 import { errorMessage } from "../errors.ts";
+import { cliFlags } from "../util/cli-args.ts";
 import {
   OPERATOR_AGENT,
   OPERATOR_REPO_URL_DEFAULT,
@@ -132,13 +133,9 @@ export async function dispatchOperatorStart(opts: {
 export function conversationIdFromArgv(
   argv: string[] = process.argv.slice(2),
 ): string | undefined {
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i] ?? "";
-    if (arg === "--conversation-id") {
-      return (argv[i + 1] ?? "").trim() || undefined;
-    }
-    if (arg.startsWith("--conversation-id=")) {
-      return arg.slice("--conversation-id=".length).trim() || undefined;
+  for (const { flag, value } of cliFlags(argv)) {
+    if (flag === "--conversation-id") {
+      return (value() ?? "").trim() || undefined;
     }
   }
   return undefined;

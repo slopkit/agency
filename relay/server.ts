@@ -74,6 +74,7 @@ import {
   gitlabToken,
 } from "../src/gitlab/env.ts";
 import { gitlabFetch } from "../src/gitlab/http.ts";
+import { GITHUB_WEB_URL } from "../src/github/http.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
   buildSubscriptionPrompt,
@@ -1174,7 +1175,7 @@ export function createRelayHandler(
       const event = onGitHub ? gitHubEvent(gitlabEvent, payload) : gitLabEvent(payload);
       const kind = event.hostKind;
       const gitlabUrl = onGitHub
-        ? (env.KIT_FORGE_WEB_URL || "https://github.com").replace(/\/+$/, "")
+        ? (env.KIT_FORGE_WEB_URL || GITHUB_WEB_URL).replace(/\/+$/, "")
         : gitlabBaseUrl(env);
       const fromHook = event.repo;
       const projectId = fromHook?.id || env.GITLAB_PROJECT_ID || "";

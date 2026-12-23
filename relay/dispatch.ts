@@ -15,6 +15,7 @@ import { cloneDepthForRole, resolveJobClone } from "../src/relay/clone.ts";
 import { forgeFromEnv, forgeKindFromEnv, gitHubRepoOf } from "../src/forge/from-env.ts";
 import { forgeText } from "../src/forge/vocabulary.ts";
 import { utcDay } from "../src/util/day.ts";
+import { GITHUB_WEB_URL } from "../src/github/http.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import {
   relayRoleToken,
@@ -1181,7 +1182,7 @@ async function resolveGitHubClone(
   branch: "source" | "target",
 ): Promise<{ cloneUrl: string; branch: string }> {
   const forge = forgeFromEnv(work.projectId, { ...env, GITHUB_TOKEN: token });
-  const web = (env.KIT_FORGE_WEB_URL || "https://github.com").replace(/\/+$/, "");
+  const web = (env.KIT_FORGE_WEB_URL || GITHUB_WEB_URL).replace(/\/+$/, "");
   const cloneUrl = `${web}/${gitHubRepoOf(work.projectId, env)}.git`;
   if (work.mrIid <= 0) {
     const name = work.defaultBranch || await forge.getDefaultBranch() || "";

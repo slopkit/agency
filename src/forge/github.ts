@@ -18,6 +18,7 @@ import type {
 import { withRetry } from "../gitlab/retry.ts";
 import { undraftTitle } from "../gitlab/client.ts";
 import {
+  GITHUB_WEB_URL,
   githubFetch,
   githubGraphql,
   githubPages,
@@ -709,7 +710,7 @@ export class GitHubForge implements Forge {
       content: bytes.toString("base64"),
       branch,
     });
-    const url = `https://github.com/${await this.fullName()}/blob/${branch}/${enc(target)}?raw=true`;
+    const url = `${GITHUB_WEB_URL}/${await this.fullName()}/blob/${branch}/${enc(target)}?raw=true`;
     const image = /\.(png|jpe?g|gif|webp|svg)$/i.test(name);
     return { markdown: `${image ? "!" : ""}[${name}](${url})` };
   }
