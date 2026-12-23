@@ -270,3 +270,30 @@ export async function openLaneFromIssue(
   );
   return { action: "opened", number: change.number, url: change.url ?? "", kind: lane.kind };
 }
+
+const LANE_BRANCH = /^(?:spec|plan)\/issue-(\d+)$/;
+
+/** The issue a lane branch (`spec/issue-3`, `plan/issue-3`) was opened for. */
+export function issueOfLaneBranch(branch: string | undefined): number | null {
+  const match = branch ? LANE_BRANCH.exec(branch) : null;
+  return match?.[1] ? Number(match[1]) : null;
+}
+
+/**
+ * Close the issue a merged task's lane was opened for. The change's
+ * description is the plan by then (push sync projects it), so no closing
+ * keyword survives for the forge to act on.
+ */
+export async function closeLaneIssue(
+  forge: Pick<Forge, "kind" | "getIssue" | "addIssueNote" | "updateIssue">,
+  args: { issueNumber: number; changeNumber: number },
+): Promise<"closed" | "already-closed"> {
+  const issue = await forge.getIssue(args.issueNumber);
+  if (issue.state !== "open") return "already-closed";
+  await forge.addIssueNote(
+    args.issueNumber,
+    forgeText(`Done in !${args.changeNumber}, which merged.`, forge.kind),
+  );
+  await forge.updateIssue(args.issueNumber, { state: "closed" });
+  return "closed";
+}

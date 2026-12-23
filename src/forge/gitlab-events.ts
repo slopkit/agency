@@ -109,6 +109,7 @@ function mrEventChange(event: Obj, attrs: Obj): EventChange {
     attrs.url ?? mr?.web_url ?? mr?.url ?? attrs.web_url ?? "",
   ).trim();
   const target = String(attrs.target_branch ?? "").trim();
+  const source = String(attrs.source_branch ?? "").trim();
   const author = actorOf(mr?.author);
   return {
     number: Number(attrs.iid),
@@ -118,6 +119,7 @@ function mrEventChange(event: Obj, attrs: Obj): EventChange {
     labels: attrLabels.length > 0 ? attrLabels : labelTitles(event.labels),
     ...(url ? { url } : {}),
     ...(target ? { targetBranch: target } : {}),
+    ...(source ? { sourceBranch: source } : {}),
     ...(attrs.merged_at !== undefined
       ? { mergedAt: attrs.merged_at as string | null }
       : {}),

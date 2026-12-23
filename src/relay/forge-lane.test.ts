@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { LABEL_CATALOG } from "../gitlab/labels.ts";
 import type { Change, CommitInput, Issue, NewChange } from "../forge/types.ts";
 import {
+  closeLaneIssue,
+  issueOfLaneBranch,
   createLabelWakeGate,
   ensureLabelCatalog,
   isEnrolled,
@@ -198,5 +200,57 @@ describe("summonLaneLabels", () => {
     expect(summonLaneLabels("developer", ["kit::task", "status::approved"])).toBeNull();
     expect(summonLaneLabels("reviewer", [])).toBeNull();
     expect(summonLaneLabels("tester", [])).toBeNull();
+  });
+});
+
+describe("issueOfLaneBranch", () => {
+  it("reads the issue a lane branch was opened for", () => {
+    expect(issueOfLaneBranch("plan/issue-3")).toBe(3);
+    expect(issueOfLaneBranch("spec/issue-12")).toBe(12);
+  });
+
+  it("is null for any other branch", () => {
+    expect(issueOfLaneBranch("feature/issue-3")).toBeNull();
+    expect(issueOfLaneBranch("plan/issue-3-extra")).toBeNull();
+    expect(issueOfLaneBranch(undefined)).toBeNull();
+  });
+});
+
+describe("closeLaneIssue", () => {
+  function issueForge(state: Issue["state"]) {
+    const notes: string[] = [];
+    const patches: Array<{ number: number; patch: unknown }> = [];
+    const forge = {
+      kind: "github" as const,
+      getIssue: async (number: number): Promise<Issue> => ({
+        number,
+        title: "slugify: optional maximum length",
+        description: "",
+        state,
+        url: `https://github.com/acme/app/issues/${number}`,
+      }),
+      addIssueNote: async (_number: number, body: string) => {
+        notes.push(body);
+        return {};
+      },
+      updateIssue: async (number: number, patch: unknown) => {
+        patches.push({ number, patch });
+      },
+    };
+    return { forge, notes, patches };
+  }
+
+  it("closes the open issue with a note naming the merged change", async () => {
+    const { forge, notes, patches } = issueForge("open");
+    expect(await closeLaneIssue(forge, { issueNumber: 3, changeNumber: 4 })).toBe("closed");
+    expect(patches).toEqual([{ number: 3, patch: { state: "closed" } }]);
+    expect(notes).toEqual(["Done in #4, which merged."]);
+  });
+
+  it("leaves a closed issue alone", async () => {
+    const { forge, notes, patches } = issueForge("closed");
+    expect(await closeLaneIssue(forge, { issueNumber: 3, changeNumber: 4 })).toBe("already-closed");
+    expect(patches).toEqual([]);
+    expect(notes).toEqual([]);
   });
 });

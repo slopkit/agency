@@ -4559,6 +4559,69 @@ describe("createRelayHandler — a GitHub connection", () => {
     ]);
   });
 
+  it("does not wake the developer for the in-progress it set itself", async () => {
+    const harness = gitHubHarness({
+      readMr: async () => ({ id: 700, labels: ["kit::task", "status::in-progress"], state: "open" }),
+    });
+    await deliverGitHub(
+      harness,
+      {
+        ...prPayload("labeled", "status:in-progress", ["kit:task", "status:in-progress"]),
+        sender: { id: 5, login: "acme-developer" },
+      },
+      "pull_request",
+    );
+    expect(harness.mock.triggered).toHaveLength(0);
+  });
+
+  it("wakes the developer when a person sets in-progress", async () => {
+    const harness = gitHubHarness({
+      readMr: async () => ({ id: 700, labels: ["kit::task", "status::in-progress"], state: "open" }),
+    });
+    await deliverGitHub(
+      harness,
+      {
+        ...prPayload("labeled", "status:in-progress", ["kit:task", "status:in-progress"]),
+        sender: { id: 3, login: "alice" },
+      },
+      "pull_request",
+    );
+    expect(harness.mock.triggered.map((t) => t.sessionName)).toEqual([
+      "agency-55-7-developer",
+    ]);
+  });
+
+  it("closes the issue a merged task lane was opened for", async () => {
+    const closed: Array<{ projectId: string; issueNumber: number; changeNumber: number }> = [];
+    const harness = gitHubHarness({
+      closeIssueLane: async (opts) => {
+        closed.push(opts);
+        return "closed";
+      },
+      readMr: async () => ({ id: 700, labels: ["kit::task"], state: "merged" }),
+      writeMrLabels: async () => {},
+    });
+    const merged = (labels: string[], ref: string) => {
+      const base = prPayload("closed", "", labels);
+      return {
+        ...base,
+        pull_request: {
+          ...base.pull_request,
+          state: "closed",
+          merged: true,
+          merged_at: "2026-12-23T04:54:58Z",
+          head: { ref },
+        },
+      };
+    };
+    await deliverGitHub(harness, merged(["kit:task", "status:deploy-approved"], "plan/issue-3"), "pull_request");
+    expect(closed).toEqual([{ projectId: "55", issueNumber: 3, changeNumber: 7 }]);
+    // A spec stays open for the tasks its split creates; other branches are not lanes.
+    await deliverGitHub(harness, merged(["kit:spec"], "spec/issue-5"), "pull_request");
+    await deliverGitHub(harness, merged(["kit:task"], "feature/thing"), "pull_request");
+    expect(closed).toHaveLength(1);
+  });
+
   it("wakes on the state the labels settled on, not the delivery's snapshot", async () => {
     const harness = gitHubHarness({
       readMr: async () => ({ id: 700, labels: ["kit::task", "status::approved"], state: "open" }),

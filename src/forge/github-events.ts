@@ -73,6 +73,7 @@ function actorOf(value: unknown): EventActor | undefined {
 function changeOf(pr: Obj): EventChange {
   const merged = Boolean(pr.merged_at) || pr.merged === true;
   const base = record(pr.base);
+  const head = record(pr.head);
   const author = actorOf(pr.user);
   const url = typeof pr.html_url === "string" ? pr.html_url : "";
   const state = merged ? "merged" : pr.state === "open" ? "open" : pr.state === "closed" ? "closed" : "";
@@ -84,6 +85,7 @@ function changeOf(pr: Obj): EventChange {
     labels: fromGitHubLabels(pr.labels as Array<{ name?: string }> | undefined),
     ...(url ? { url } : {}),
     ...(typeof base?.ref === "string" ? { targetBranch: base.ref } : {}),
+    ...(typeof head?.ref === "string" ? { sourceBranch: head.ref } : {}),
     ...(pr.merged_at !== undefined
       ? { mergedAt: pr.merged_at as string | null }
       : {}),
