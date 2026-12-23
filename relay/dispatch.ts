@@ -32,6 +32,7 @@ import {
 } from "./wake-silence.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import { roleCreateEnv } from "../src/runtime/role-env.ts";
+import { mintOperatorControlToken } from "../src/runtime/rig-mint.ts";
 import {
   OPERATOR_AGENT,
   OPERATOR_REPO_URL_DEFAULT,
@@ -212,6 +213,12 @@ export type DispatchDeps = {
   }) => Promise<void>;
   /** Default: fire-and-forget. Tests can collect the promise. */
   scheduleRecover?: (task: () => Promise<void>) => void;
+  /**
+   * Mints the operator session's control token (`rig-mint.ts`). Default:
+   * `mintOperatorControlToken` against the handler env's runtime. Tests stub
+   * it so no request leaves the process.
+   */
+  mintControlToken?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   createReadyTimeoutMs?: number;
@@ -459,8 +466,10 @@ async function createOperatorSession(
     role: "operator",
     ...mentionContext(work),
   };
-  const createEnv = operatorCreateEnv(deps.env ?? process.env, {
+  const relayEnv = deps.env ?? process.env;
+  const createEnv = operatorCreateEnv(relayEnv, {
     ownerSession: name,
+    controlToken: await (deps.mintControlToken ?? mintOperatorControlToken)(relayEnv),
   });
   return await createOrJoinSession(
     work,
@@ -698,7 +707,10 @@ export function operatorStartPrompt(
  */
 export async function startOperatorSession(
   input: OperatorStartInput,
-  deps: { client: RuntimeApi },
+  deps: {
+    client: RuntimeApi;
+    mintControlToken?: (env: NodeJS.ProcessEnv) => Promise<string | undefined>;
+  },
 ): Promise<OperatorStartResult> {
   const id = assertConversationId(input.conversationId);
   const name = agencyOperatorSessionName(id);
@@ -708,7 +720,10 @@ export async function startOperatorSession(
   // and staying second means a future forward there cannot silently redirect
   // `mr_comment`.
   const env: Record<string, string> = {
-    ...operatorCreateEnv(process.env, { ownerSession: name }),
+    ...operatorCreateEnv(process.env, {
+      ownerSession: name,
+      controlToken: await (deps.mintControlToken ?? mintOperatorControlToken)(process.env),
+    }),
     CI_PROJECT_ID: input.projectId,
   };
   if (input.mrIid && input.mrIid > 0) {
@@ -859,6 +874,18 @@ async function triggerWork(
       return { id: retry.session ?? name, action: "trigger" };
     }
     throw new Error(`trigger retry failed name=${name} status=${retry.status}`);
+  }
+  if (result.status === 403) {
+    // The name is pinned to a session this caller's token cannot reach: one
+    // created before the role had a child token, as the runtime's operator.
+    // Not deleted here: on a shared runtime it may be another tenant's, and a
+    // delete loses the conversation. `scripts/stale-agency-sessions.ts` lists
+    // such sessions and deletes them on request.
+    const message = `trigger refused 403 name=${name}: the session is pinned ` +
+      "to another token (made before this role's child token?); list it with " +
+      "`node scripts/stale-agency-sessions.ts` and delete it with `--delete`";
+    console.error(`relay: ${message}`);
+    throw new Error(message);
   }
   throw new Error(`trigger failed name=${name} status=${result.status}`);
 }

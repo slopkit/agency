@@ -186,6 +186,14 @@ export async function createOrJoinSession(
         await deps.client.prompt(session, prompt);
         return session;
       }
+      // Taken, yet not this caller's to see: a session made before the role
+      // had its own token (as the runtime's operator), or another tenant's.
+      console.error(
+        `relay: create failed name=${name}: the name is taken by a session ` +
+          "this token cannot reach; list it with " +
+          "`node scripts/stale-agency-sessions.ts` and delete it with `--delete`",
+      );
+      throw error;
     }
     console.error(`relay: create failed name=${name}: ${message}`);
     throw error;

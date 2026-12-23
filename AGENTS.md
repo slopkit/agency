@@ -100,9 +100,18 @@ agent is safe to try.
 stops its own conversation session (`agency-operator-*`), matched against its
 `KIT_SESSION_NAME` and against the operator name prefix. And a stop must name one
 unambiguous session: zero matches and multiple matches both stop nothing. When
-the session has no `RIG_RUNTIME_URL`/`RIG_RUNTIME_TOKEN` pair, the tool answers
+the session has no `RIG_RUNTIME_URL`/`KIT_SESSION_CONTROL_TOKEN` pair, the tool answers
 `runtime client not configured` rather than throwing. The full contract lives in
 `README.md` § Session control.
+
+**No runtime secret reaches a session.** The operator's `session_stop` runs on a
+token the relay mints (`mintOperatorControlToken`, `src/runtime/rig-mint.ts`; one per 30 days, 90-day life):
+no scope, `manages: ["label:agency"]`. Never forward `RIG_RUNTIME_TOKEN`,
+`RIG_TOKEN_*`, `KIT_WEBHOOK_TOKEN` or `GITLAB_WEBHOOK_TOKEN` in a create env or
+`x-kit-session-env`; Rig answers 400. On the hosted relay a tenant's handler holds
+only its tenant's tokens (`src/tenants/tenant-runtime-token.ts`), never the
+shared runtime's administrative one. Sessions pinned to a token the roles no
+longer hold: `node scripts/stale-agency-sessions.ts [--delete]`.
 
 **Steward schedule:** the daily maintenance schedule runs the `steward-review` job alongside
 `cleanup-projects`. Both are gated by

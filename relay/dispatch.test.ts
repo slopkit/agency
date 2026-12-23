@@ -566,6 +566,22 @@ describe("dispatchAgentWork", () => {
     expect(mock.triggered).toHaveLength(2);
   });
 
+  it("names the cleanup script, and deletes nothing, when a pinned name 403s", async () => {
+    const existing = session({ id: "sess-old", name: "agency-42-3-developer" });
+    const mock = mockClient([existing]);
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      return { ok: false, status: 403 };
+    };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(dispatchAgentWork(work, { client: mock.client })).rejects.toThrow(
+      /403 name=agency-42-3-developer.*stale-agency-sessions/,
+    );
+    expect(mock.deleted).toEqual([]);
+    expect(mock.triggered).toHaveLength(1);
+    error.mockRestore();
+  });
+
   it("retries the trigger on transient 5xx (Cloudflare 524) and lands", async () => {
     const mock = mockClient();
     let calls = 0;
@@ -871,20 +887,32 @@ describe("dispatchAgentWork", () => {
     expect(mock.created[0]?.name).toBe("agency-operator-3-7");
   });
 
-  it("forwards the runtime pair so the operator's session_stop has a client", async () => {
+  it("forwards a minted control token, never the admin token, for session_stop", async () => {
     await withEnv(
       {
         KIT_TOKEN_OPERATOR: "operator-pat",
         RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev",
         RIG_RUNTIME_TOKEN: "runtime-token",
+        KIT_WEBHOOK_TOKEN: "hook-token",
       },
       async () => {
         const mock = mockClient();
-        await dispatchAgentWork(operatorWork, { client: mock.client });
-        expect(mock.created[0]?.env).toMatchObject({
-          RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev",
-          RIG_RUNTIME_TOKEN: "runtime-token",
+        const minted: NodeJS.ProcessEnv[] = [];
+        await dispatchAgentWork(operatorWork, {
+          client: mock.client,
+          mintControlToken: (env) => {
+            minted.push(env);
+            return Promise.resolve("control-token");
+          },
         });
+        expect(minted[0]?.RIG_RUNTIME_TOKEN).toBe("runtime-token");
+        const env = mock.created[0]?.env ?? {};
+        expect(env).toMatchObject({
+          RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev",
+          KIT_SESSION_CONTROL_TOKEN: "control-token",
+        });
+        expect(Object.values(env)).not.toContain("runtime-token");
+        expect(Object.values(env)).not.toContain("hook-token");
       },
     );
   });

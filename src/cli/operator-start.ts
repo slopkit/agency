@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { roleRuntimeClient } from "../runtime/role-runtime.ts";
+import { mintOperatorControlToken } from "../runtime/rig-mint.ts";
 import {
   assertConversationId,
   operatorConversationId,
@@ -149,6 +150,7 @@ async function main(): Promise<void> {
     prompt: buildStartPrompt(conversationId),
     env: operatorCreateEnv(process.env, {
       ownerSession: agencyOperatorSessionName(conversationId),
+      controlToken: await mintOperatorControlToken(process.env),
     }),
   });
   console.log(`operator-start ${result.action} id=${result.id}`);

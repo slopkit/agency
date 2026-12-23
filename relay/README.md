@@ -310,7 +310,7 @@ The relay serves a signed-in console at `/` and keeps the machine routes public.
 | `GET /api/events` | Recent events for CI, `x-gitlab-token` = `KIT_WEBHOOK_TOKEN` |
 | `GET /api/operator/projects` | `{ projects: [{ id, path, name }] }`, 60s cache |
 | `GET /api/operator/mrs?projectId=` | `{ mrs: [{ iid, title, url, author, branch, labels }] }`, 25s cache per project |
-| `GET /api/operator/env` | `{ names: [{ name, present }] }` — nine names, never a value |
+| `GET /api/operator/env` | `{ names: [{ name, present }] }` — eight names, never a value |
 | `POST /api/operator/start` | Start or continue an operator session (below) |
 
 **The re-drive route.** `POST /api/redrive` is the one route a CI job has that can create a session.
@@ -419,8 +419,8 @@ session is live in the Rig UI within a few seconds.
   prompted, a parked one (`stopped` / `suspended` / `archived`) is resumed on its
   home so its transcript survives, and a dead one is deleted before the recreate.
 - **Readiness is a warning, not a blocker.** The list under the form reports which
-  of the nine names are present (PAT, memory group, transcripts DSN, runtime
-  pair, DeepSeek key, Brave key, webhook token, operator repo URL, extra provider
+  of the eight names are present (PAT, memory group, transcripts DSN, runtime
+  pair, DeepSeek key, Brave key, operator repo URL, extra provider
   key). A missing model key means the session starts and its first turn fails, so
   the warning is the thing to read before pressing Start.
 
@@ -487,7 +487,7 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 |----------|---------|
 | `RELAY_GITLAB_TOKEN` (or `GITLAB_GROUP_ACCESS_TOKEN`) | Webhook auth, issue sync, preflight, clone URL lookup |
 | `RIG_RUNTIME_URL` | Rig supervisor base URL (set in `deploy.nix`) |
-| `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API, and the bearer scripts use for `/api/operator/*` |
+| `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API, and the bearer scripts use for `/api/operator/*`. Never forwarded to a session: an operator session gets a token the relay mints from it for `session_stop` (`KIT_SESSION_CONTROL_TOKEN`, `src/runtime/rig-mint.ts`). On the hosted relay a tenant's handler holds its tenant's managing token here instead, never the shared runtime's (`src/tenants/tenant-runtime-token.ts`) |
 | `KIT_WEBHOOK_TOKEN` | Inbound webhook auth; forwarded to the operator session |
 | `KIT_MEMORY_GROUP` | Forwarded, so `memory_*` has a wiki target |
 | `KIT_TOKEN_OPERATOR` | Operator PAT, forwarded as `GITLAB_TOKEN` on an operator session create (`operatorCreateEnv`), and read with `/user` so the relay knows which GitLab user id may dispatch an agent by mention (§ Operator dispatch, above). Point it at a machine identity, never a person's PAT: a person's notes would become mention-only and stop clearing `human::question` |

@@ -2783,13 +2783,13 @@ describe("createRelayHandler — operator list and readiness routes", () => {
     expect(res.status).toBe(400);
   });
 
-  it("reports the nine readiness names and never a value", async () => {
+  it("reports the eight readiness names and never a value", async () => {
     const res = await callPanel("GET", "/api/operator/env", { headers: AUTH });
     expect(res.status).toBe(200);
     const body = JSON.parse(res.body) as {
       names: Array<{ name: string; present: boolean }>;
     };
-    expect(body.names).toHaveLength(9);
+    expect(body.names).toHaveLength(8);
     expect(body.names.find((n) => n.name === "DEEPSEEK_API_KEY")).toEqual({
       name: "DEEPSEEK_API_KEY",
       present: true,
