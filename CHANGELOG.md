@@ -13,6 +13,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The reviewer could not read the skills its own skills send it to. `write-tech-pr-comment` and `write-tech-commit-message` open with "Read write-tech-core first", and `reviewing` checks descriptions against `write-tech-pr-description`, but the reviewer mounted neither, so each wake ended with `Packaged skill file not found`. The other writing roles had the same gap for `write-tech-core`. Every role now mounts the skills its skills name, and a link to a sibling skill reaches the model as the skill's name.
+- The reviewer, developer and documenter clone the full history. On rig's `--depth 1` clone of the source branch there was no target branch and no merge base, so the reviewer's `git diff HEAD~1` failed and it read the whole tree as the change. The prompt's context names both branches, and every role fetches and fast-forwards its checkout at the start of a wake, which a re-run had skipped and so reviewed the commit it saw last.
+- A GitHub session no longer mounts the GitLab wiki's `memory_*` tools, which failed on every wake with `resolve namespace slopkit: 404`. Its instructions say there is no group memory on this forge yet.
 - On GitHub, the relay mints the next App installation token once less than 40 minutes of the current one are left, not 5. Each agent turn is given the token current when it starts, so a turn that started near the end of a token's hour met `401 Bad credentials` before it finished.
 - GitHub sends one delivery per label, so a status change (the old label off, the new one on) woke the next role twice. The relay now reads the labels once the deliveries settle and wakes once per state.
 - A GitHub pull request opened with labels woke its role twice: once for the `opened` delivery and once for the first `labeled` one. The open now goes through the same label-wake gate.

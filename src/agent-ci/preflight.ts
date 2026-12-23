@@ -315,6 +315,8 @@ export function buildAgentMessage(args: {
   lines.push(`- Role: ${args.role}`);
   lines.push(`- Title: ${args.mr.title}`);
   if (args.mr.webUrl) lines.push(`- URL: ${args.mr.webUrl}`);
+  const branchLine = mrBranchLine(args.mr);
+  if (branchLine) lines.push(branchLine);
   lines.push(
     `- Labels: ${args.mr.labels.length ? args.mr.labels.join(", ") : "(none)"}`,
   );
@@ -408,6 +410,15 @@ function rerunReason(args: {
       "since — no human change, no peer handoff";
   }
   return "A human changed status/kit labels or commented since then";
+}
+
+/**
+ * The branch pair, so a review can name its fixed point (`origin/<target>`)
+ * without asking the forge, and a re-run knows what to fetch.
+ */
+export function mrBranchLine(mr: MrSnapshot): string | undefined {
+  if (!mr.sourceBranch || !mr.targetBranch) return undefined;
+  return `- Branches: \`${mr.sourceBranch}\` into \`${mr.targetBranch}\``;
 }
 
 function truncate(text: string, max: number): string {

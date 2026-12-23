@@ -19,6 +19,7 @@ export function Scaffolder(options?: { model?: string }) {
   useSkill(grilling);
   useSkill(toSpec);
   useSkill(toTickets);
+  useLayerSkill("write-tech-core");
   useLayerSkill("write-tech-spec");
   useLayerSkill("write-tech-epic-plan");
   useLayerSkill("write-tech-task-plan");

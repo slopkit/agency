@@ -17,6 +17,7 @@ export function Planner(options?: { model?: string }) {
   useSkill(planning);
   useSkill(domainModeling);
   useSkill(qualityBar);
+  useLayerSkill("write-tech-core");
   useLayerSkill("write-tech-task-plan");
   useLayerSkill("write-tech-epic-plan");
   useLayerSkill("write-tech-pr-description");

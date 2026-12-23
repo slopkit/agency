@@ -444,8 +444,43 @@
                 # Developer commits and reviewer comments get the same writing
                 # contract, so a format change lands in both trees.
                 for role in "$developer" "$reviewer"; do
-                  for skill in write-tech-commit-message write-tech-pr-comment; do
+                  for skill in write-tech-core write-tech-commit-message write-tech-pr-comment \
+                    write-tech-pr-description; do
                     [ -f "$role/skills/$skill/SKILL.md" ]
+                  done
+                done
+                touch "$out"
+              '';
+          agency-skill-links =
+            pkgs.runCommand "check-agency-skill-links"
+              {
+                inherit
+                  scaffolder
+                  planner
+                  developer
+                  reviewer
+                  tester
+                  documenter
+                  steward
+                  guardian
+                  janitor
+                  indexer
+                  ;
+              }
+              ''
+                set -euo pipefail
+                # A skill that says "Read [x](../x/SKILL.md) first" needs x in
+                # the same image, or the read fails on every wake (the reviewer
+                # had write-tech-pr-comment without write-tech-core).
+                for role in "$scaffolder" "$planner" "$developer" "$reviewer" "$tester" \
+                  "$documenter" "$steward" "$guardian" "$janitor" "$indexer"; do
+                  for md in "$role"/skills/*/SKILL.md; do
+                    for dep in $(grep -o '](\.\./[a-z0-9-]*/SKILL\.md)' "$md" | sed 's#^](\.\./##; s#/SKILL\.md)$##' | sort -u); do
+                      if [ ! -f "$role/skills/$dep/SKILL.md" ]; then
+                        echo "FAIL: $md links $dep, which $role does not mount" >&2
+                        exit 1
+                      fi
+                    done
                   done
                 done
                 touch "$out"

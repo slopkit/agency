@@ -258,6 +258,16 @@ describe("createSetStatusTool", () => {
     expect(comment?.description).not.toMatch(/\bMR\b|merge request/);
   });
 
+  it("mounts no builtin memory tools on GitHub, whose wiki does not exist", () => {
+    const github = createToolsForRole("reviewer", {
+      ...mockCtx({ role: "reviewer" }),
+      forge: gitHubForge({ repo: "acme/app", token: "t" }),
+    }, { env: {} });
+    expect(github.map((t) => t.name).some((n) => n.startsWith("memory_"))).toBe(false);
+    const gitlab = createToolsForRole("reviewer", mockCtx({ role: "reviewer" }), { env: {} });
+    expect(gitlab.map((t) => t.name)).toContain("memory_read");
+  });
+
   it("createToolsForRole(developer) has no separate undraft tool", () => {
     const tools = createToolsForRole("developer", mockCtx());
     const names = tools.map((t) => (t as { name: string }).name);

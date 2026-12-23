@@ -14,7 +14,9 @@ Run both axes in this session (no parallel `Agent` / subagent tool in SlopKit CI
 
 ### 1. Pin the fixed point
 
-Use the merge request target branch (or its merge-base with `HEAD`) unless the human named another fixed point.
+Use the merge request target branch (or its merge-base with `HEAD`) unless the human named another fixed point. The MR context's `Branches` line names both: the fixed point is `origin/<target>`.
+
+The checkout is not refreshed between wakes, so first run `git fetch origin` and `git merge --ff-only origin/<source>`: a re-run otherwise reviews the commit the last wake saw. If `origin/<target>` does not resolve or `git merge-base origin/<target> HEAD` finds nothing, the clone is shallow; run `git fetch --unshallow origin` and retry. Never review `HEAD~1` or the whole tree in place of the MR diff.
 
 Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`.
 

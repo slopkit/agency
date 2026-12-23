@@ -22,7 +22,9 @@ export function Reviewer(options?: { model?: string }) {
   useSkill(mrDescription);
   useLayerSkill("security-and-hardening");
   useLayerSkill("impeccable");
+  useLayerSkill("write-tech-core");
   useLayerSkill("write-tech-pr-comment");
+  useLayerSkill("write-tech-pr-description");
   useLayerSkill("write-tech-commit-message");
   useLayerSkill("quickpage");
   return agentInstructions(

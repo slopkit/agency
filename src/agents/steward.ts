@@ -39,6 +39,7 @@ export function Steward(options?: { model?: string }) {
   const input = (base.initial ?? {}) as StewardInitialData;
   useLayerSkill("brave-search");
   useLayerSkill("research");
+  useLayerSkill("write-tech-core");
   useLayerSkill("write-tech-spec");
   useLayerSkill("write-tech-pr-description");
   useSkill(mrDescription);
