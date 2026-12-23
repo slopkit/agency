@@ -6,6 +6,7 @@ import {
   layerSkillMdCandidates,
   parseSkillMarkdown,
   resolveLayerSkillMd,
+  siblingSkillLinksAsNames,
 } from "./layer-skill.ts";
 
 describe("parseSkillMarkdown", () => {
@@ -49,5 +50,24 @@ describe("resolveLayerSkillMd", () => {
 
   it("returns undefined when the layer was not materialized", () => {
     expect(resolveLayerSkillMd("missing-skill", ["/no/such/session"])).toBeUndefined();
+  });
+});
+
+describe("siblingSkillLinksAsNames", () => {
+  it("names a sibling skill instead of a path no packaged skill can open", () => {
+    expect(
+      siblingSkillLinksAsNames("Read [write-tech-core](../write-tech-core/SKILL.md) first."),
+    ).toBe("Read the `write-tech-core` skill first.");
+  });
+
+  it("keeps link text that differs from the name", () => {
+    expect(
+      siblingSkillLinksAsNames("See [the base rules](../write-tech-core/SKILL.md)."),
+    ).toBe("See the base rules (the `write-tech-core` skill).");
+  });
+
+  it("leaves other links alone", () => {
+    const text = "[checklist](references/security-checklist.md) and [x](https://e.x/SKILL.md)";
+    expect(siblingSkillLinksAsNames(text)).toBe(text);
   });
 });

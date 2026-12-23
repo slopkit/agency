@@ -37,6 +37,7 @@ export function Indexer(options?: { model?: string }) {
   const base = mountAgentBase("indexer", options);
   const input = (base.initial ?? {}) as IndexerInitialData;
   useSkill(indexer);
+  useLayerSkill("write-tech-core");
   useLayerSkill("write-tech-spec");
   useLayerSkill("quickpage");
   const ctx = toolContextFromEnv("indexer", {

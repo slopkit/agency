@@ -618,6 +618,8 @@ export class GitHubForge implements Forge {
           labels: fromGitHubLabels(pr.labels),
           description: pr.body ?? "",
           webUrl: pr.html_url,
+          sourceBranch: pr.head.ref,
+          targetBranch: pr.base.ref,
         },
         notes,
         commits: mrCommits,

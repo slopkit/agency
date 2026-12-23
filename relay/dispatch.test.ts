@@ -352,8 +352,9 @@ describe("dispatchAgentWork", () => {
       workdirClone: "https://gitlab.example/g/p.git",
       workdirRef: "feature/x",
     });
-    // Only the janitor opts into full history; every other role keeps depth 1.
-    expect(mock.triggered[0]).not.toHaveProperty("workdirDepth");
+    // The developer diffs against the target and merges it in a conflict,
+    // so it clones the full history.
+    expect(mock.triggered[0]).toHaveProperty("workdirDepth", "0");
     expect(mock.triggered[0]?.payload).toMatchObject({
       conversationId: "kit-mr-1001-developer",
       projectId: "42",

@@ -18,6 +18,17 @@ import { commaListIncludes } from "../util/comma-list.ts";
 
 export type MemoryBackend = "builtin" | "layer";
 
+/**
+ * Whether the builtin wiki can serve a session on this forge. It is a GitLab
+ * project in a GitLab group, so a GitHub session has no builtin memory: its
+ * `memory_*` calls would fail with `resolve namespace <group>: 404` on every
+ * wake. Such a session mounts no builtin memory tools and its instructions
+ * name none, until GitHub gets a memory repo of its own.
+ */
+export function builtinMemoryOnForge(forge: "gitlab" | "github"): boolean {
+  return forge === "gitlab";
+}
+
 export const BUILTIN_MEMORY_PROJECT = "kit-memory";
 export const LAYER_MEMORY_PROJECT = "kit-memory-flat-wiki";
 /** The agency layer's `KIT_MEMORY_GROUP` default (`layers/agency/default.nix`). */

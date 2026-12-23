@@ -20,6 +20,7 @@ import { errorMessage } from "../errors.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { projectKnowledgeBlock } from "../indexer/prompt.ts";
 import {
+  builtinMemoryOnForge,
   MEMORY_ASK_SERVER,
   MEMORY_ASK_TOOLS,
   MEMORY_SERVER,
@@ -205,6 +206,10 @@ const STEWARD_ANNOUNCE_RULE =
 const MEMORY_RULE =
   "- Group memory wiki: use `memory_read` / `memory_write` / `memory_grep` / `memory_list` (shared vs your role scope). Timeline entries are written automatically after each run.";
 
+/** A session whose forge has no builtin wiki and that mounts no mem layer. */
+const NO_MEMORY_RULE =
+  "- There is no group memory on this forge yet: no `memory_*` tools are mounted. Where a skill says to read or write memory, skip that step; this repository and its pull requests are the record.";
+
 /**
  * The digest without its timeline, which changes after every run: the flat
  * wiki's `### Recent timeline` section (up to the next `##`/`###` heading or
@@ -237,6 +242,7 @@ const TIERED_MEMORY_RULE = `- Group memory: your memory arrives as a message wra
 const SHARED_INSTRUCTIONS = `
 ## SlopKit rules
 - Shell commands already run in the project checkout (\`CI_PROJECT_DIR\`); do not \`cd\` into it first.
+- The checkout persists across wakes of this session and nothing updates it for you. On an MR, start each wake with \`git fetch origin\` and \`git merge --ff-only origin/<source>\` (the MR context's \`Branches\` line) before you read code, or you read the commit the last wake saw.
 - Work under \`.slopkit/\` (specs, plans, notes). Keep GitLab issues/MRs in sync via tools and sync jobs.
 ${GLAB_MUTATION_RULE}
 - To put file changes on the **current MR** branch, call \`git_push_branch\` with \`commitMessage\` + \`paths\` and omit \`branch\` — the tool resolves that MR's source branch (checkout is often detached HEAD). After \`mr_open_draft\`, pass \`branch\` (the new docs/plan branch). Document mode checks out the default branch, not a docs branch.
@@ -266,6 +272,8 @@ export function sharedInstructionsForRole(
   backend: MemoryBackend = "builtin",
   system: MemorySystem = "flat-wiki",
   ask = false,
+  /** False when the builtin wiki is unreachable and no layer stands in. */
+  memory = true,
 ): string {
   const layerRule = system === "tiered" ? TIERED_MEMORY_RULE : LAYER_MEMORY_RULE;
   const shared =
@@ -274,7 +282,9 @@ export function sharedInstructionsForRole(
         MEMORY_RULE,
         ask ? `${layerRule}\n${ASK_MEMORY_RULE}` : layerRule,
       )
-      : SHARED_INSTRUCTIONS;
+      : memory
+        ? SHARED_INSTRUCTIONS
+        : SHARED_INSTRUCTIONS.replace(MEMORY_RULE, NO_MEMORY_RULE);
   if (role === "steward") {
     return shared
       .replace(GLAB_MUTATION_RULE, STEWARD_GLAB_RULE)
@@ -668,10 +678,13 @@ export function agentInstructions(
     : "";
   const role = session?.role;
   const backend = session?.memoryBackend ?? "builtin";
+  const forge = forgeKindFromEnv();
+  // `createToolsForRole` mounts the builtin tools on the same condition.
+  const memory = backend === "layer" || builtinMemoryOnForge(forge);
   const digest =
     backend === "layer"
       ? (session?.memoryDigest ?? "")
-      : role
+      : role && memory
         ? peekMemoryDigest(role)
         : "";
   const system = backend === "layer"
@@ -680,7 +693,7 @@ export function agentInstructions(
   const digestBlock = digest ? `\n\n${digest}` : "";
   // The project's knowledge base is a flat-wiki page, which a tiered session's
   // tools cannot read, so the brief does not send it there.
-  const knowledgeBlock = system === "tiered"
+  const knowledgeBlock = system === "tiered" || !memory
     ? ""
     : projectKnowledgeBlock(session?.projectPath ?? "", role);
   const knowledge = knowledgeBlock ? `\n\n${knowledgeBlock}` : "";
@@ -688,7 +701,7 @@ export function agentInstructions(
   // `ask` is mounted with the layer when it serves it and the session holds a token.
   const ask = backend === "layer" && Boolean(memoryLayerFromEnv()?.askUrl);
   return forgeText(
-    `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend, system, ask)}${feedback}${knowledge}${sessionBlock}${digestBlock}`,
-    forgeKindFromEnv(),
+    `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend, system, ask, memory)}${feedback}${knowledge}${sessionBlock}${digestBlock}`,
+    forge,
   );
 }

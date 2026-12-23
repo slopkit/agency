@@ -54,6 +54,7 @@ export function Janitor(options?: { model?: string }) {
   useSkill(tdd);
   useSkill(verification);
   useSkill(diagnosingBugs);
+  useLayerSkill("write-tech-core");
   useLayerSkill("write-tech-spec");
   useLayerSkill("write-tech-pr-description");
   useSkill(mrDescription);

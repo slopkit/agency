@@ -1,6 +1,6 @@
 import type { AgentRole } from "../gitlab/labels.ts";
 import { isAgentRole, type KitRole } from "../roles.ts";
-import { memoryLayerFromEnv } from "../memory/backend.ts";
+import { builtinMemoryOnForge, memoryLayerFromEnv } from "../memory/backend.ts";
 import { createMemoryTools } from "../memory/tools.ts";
 import { isToolAllowed } from "./acl.ts";
 import { createAnnounceTool } from "./announce.ts";
@@ -101,7 +101,8 @@ export function createToolsForRole(
   }
   if (
     isToolAllowed(role, "memory.read") &&
-    !memoryLayerFromEnv(options?.env ?? process.env)
+    !memoryLayerFromEnv(options?.env ?? process.env) &&
+    builtinMemoryOnForge(ctx.forge.kind)
   ) {
     tools.push(...createMemoryTools(bound));
   }

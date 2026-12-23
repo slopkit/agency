@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildAgentMessage,
   decidePreflight,
   humanLabelChangeAfter,
   isBotUser,
@@ -703,5 +704,39 @@ describe("start notes and the preflight anchor", () => {
     expect(decision.message).toContain("please retry");
     expect(decision.message).toContain("Fixed the anchor");
     expect(decision.message).not.toContain("Rework the preflight anchor");
+  });
+});
+
+describe("buildAgentMessage branches", () => {
+  const base = {
+    baseMessage: "wake",
+    role: "reviewer",
+    notes: [],
+    commits: [],
+    priorSuccessAt: null,
+    priorNoteId: null,
+    labelEvents: [],
+  };
+
+  it("names the source and target, the review's fixed point", () => {
+    const text = buildAgentMessage({
+      ...base,
+      mr: {
+        title: "t",
+        labels: [],
+        description: "",
+        sourceBranch: "spec/issue-3",
+        targetBranch: "main",
+      },
+    });
+    expect(text).toContain("- Branches: `spec/issue-3` into `main`");
+  });
+
+  it("leaves the line out when the forge did not say", () => {
+    const text = buildAgentMessage({
+      ...base,
+      mr: { title: "t", labels: [], description: "" },
+    });
+    expect(text).not.toContain("Branches:");
   });
 });
