@@ -2172,6 +2172,21 @@ async function handleAgentWebhook(
         }
         labels = settled;
       }
+      // `in-progress` is the working state a role writes as its turn starts
+      // (the developer, the janitor on a refactor). Waking on it hands the role
+      // that wrote it a second prompt while it works. A person who sets it
+      // still wakes the role.
+      if (
+        !answered &&
+        parseMrStatus(labels) === STATUS.inProgress &&
+        isMachineActor(ctx.connection, { username: actor })
+      ) {
+        console.log(
+          `relay: mr label update is the role's own in-progress project=${ctx.projectId} ` +
+            `mr=!${mrIid} (actor=${actor})`,
+        );
+        return { dispatched: 0 };
+      }
       const roles = resolveDispatchRoles({ labels });
       console.log(
         `relay: mr label update project=${ctx.projectId} mr=!${mrIid} ` +

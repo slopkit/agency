@@ -4559,6 +4559,38 @@ describe("createRelayHandler — a GitHub connection", () => {
     ]);
   });
 
+  it("does not wake the developer for the in-progress it set itself", async () => {
+    const harness = gitHubHarness({
+      readMr: async () => ({ id: 700, labels: ["kit::task", "status::in-progress"], state: "open" }),
+    });
+    await deliverGitHub(
+      harness,
+      {
+        ...prPayload("labeled", "status:in-progress", ["kit:task", "status:in-progress"]),
+        sender: { id: 5, login: "acme-developer" },
+      },
+      "pull_request",
+    );
+    expect(harness.mock.triggered).toHaveLength(0);
+  });
+
+  it("wakes the developer when a person sets in-progress", async () => {
+    const harness = gitHubHarness({
+      readMr: async () => ({ id: 700, labels: ["kit::task", "status::in-progress"], state: "open" }),
+    });
+    await deliverGitHub(
+      harness,
+      {
+        ...prPayload("labeled", "status:in-progress", ["kit:task", "status:in-progress"]),
+        sender: { id: 3, login: "alice" },
+      },
+      "pull_request",
+    );
+    expect(harness.mock.triggered.map((t) => t.sessionName)).toEqual([
+      "agency-55-7-developer",
+    ]);
+  });
+
   it("wakes on the state the labels settled on, not the delivery's snapshot", async () => {
     const harness = gitHubHarness({
       readMr: async () => ({ id: 700, labels: ["kit::task", "status::approved"], state: "open" }),
