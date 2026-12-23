@@ -32,6 +32,8 @@ export type EventChange = {
   labels: string[];
   url?: string;
   targetBranch?: string;
+  /** The branch the change merges from. */
+  sourceBranch?: string;
   /** Present when the payload said when it merged. */
   mergedAt?: string | null;
   author?: EventActor;

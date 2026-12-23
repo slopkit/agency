@@ -118,6 +118,12 @@ export type ChangeDiff = {
 };
 
 /** Fields a change update may set; absent fields are left alone. */
+export type IssuePatch = {
+  title?: string;
+  description?: string;
+  state?: "open" | "closed";
+};
+
 export type ChangePatch = {
   title?: string;
   description?: string;
@@ -271,11 +277,8 @@ export interface Forge {
   getIssue(number: number): Promise<Issue>;
   /** Comment on an issue. */
   addIssueNote(number: number, body: string): Promise<{ id?: number }>;
-  /** Update an issue's title or description; absent fields are left alone. */
-  updateIssue(
-    number: number,
-    patch: { title?: string; description?: string },
-  ): Promise<void>;
+  /** Update an issue's title, description or state; absent fields are left alone. */
+  updateIssue(number: number, patch: IssuePatch): Promise<void>;
 
   /** Every entry under `path` at `ref`, recursively; empty when it is absent. */
   listTree(

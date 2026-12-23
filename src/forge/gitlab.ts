@@ -17,6 +17,7 @@ import type {
   ReactionTarget,
   ForgeLinks,
   Issue,
+  IssuePatch,
 } from "./types.ts";
 import { forgeLinks } from "./types.ts";
 
@@ -257,11 +258,12 @@ export class GitLabForge implements Forge {
     return this.client.createIssueNote(number, body);
   }
 
-  async updateIssue(
-    number: number,
-    patch: { title?: string; description?: string },
-  ): Promise<void> {
-    await this.client.updateIssue(number, gitLabUpdateBody(patch));
+  async updateIssue(number: number, patch: IssuePatch): Promise<void> {
+    const { state, ...rest } = patch;
+    await this.client.updateIssue(number, {
+      ...gitLabUpdateBody(rest),
+      ...(state ? { state_event: state === "closed" ? "close" : "reopen" } : {}),
+    });
   }
 
   listTree(path: string, ref: string) {

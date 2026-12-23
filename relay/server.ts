@@ -149,8 +149,10 @@ import {
 import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
 import {
   createLabelWakeGate,
+  closeLaneIssue,
   ensureLabelCatalog,
   ISSUE_LANE_ROLES,
+  issueOfLaneBranch,
   isEnrolled,
   summonLaneLabels,
   type IssueLaneOutcome,
@@ -275,6 +277,15 @@ export type RelayDeps = {
     defaultBranch: string;
     actor?: string;
   }) => Promise<IssueLaneOutcome>;
+  /**
+   * Close the issue a merged task's lane was opened for (`closeLaneIssue`).
+   * Tests inject it.
+   */
+  closeIssueLane?: (opts: {
+    projectId: string;
+    issueNumber: number;
+    changeNumber: number;
+  }) => Promise<"closed" | "already-closed">;
   readMr?: (opts: {
     projectId: string;
     mrIid: number;
@@ -785,6 +796,13 @@ export function createRelayHandler(
         role: opts.role,
         defaultBranch: opts.defaultBranch,
         ...(opts.actor ? { actor: opts.actor } : {}),
+      }));
+
+  const closeIssueLane = deps.closeIssueLane ??
+    ((opts: { projectId: string; issueNumber: number; changeNumber: number }) =>
+      closeLaneIssue(forgeForProject(opts.projectId, gitlabToken(env), env), {
+        issueNumber: opts.issueNumber,
+        changeNumber: opts.changeNumber,
       }));
 
   // The event ring outlives the process that kept it. Built once per handler,
@@ -1386,6 +1404,7 @@ export function createRelayHandler(
           labelWakes,
           labelSettleMs: deps.labelSettleMs ?? LABEL_SETTLE_MS,
           openIssueLane,
+          closeIssueLane,
         });
         if (!handled) {
           console.log(`relay: ignore object_kind=${kind}`);
@@ -1709,6 +1728,7 @@ async function handleAgentWebhook(
     /** See `RelayDeps.labelSettleMs`. */
     labelSettleMs?: number;
     openIssueLane?: NonNullable<RelayDeps["openIssueLane"]>;
+    closeIssueLane?: NonNullable<RelayDeps["closeIssueLane"]>;
   },
 ): Promise<AgentHandleResult> {
   const run = (work: AgentWork) => {
@@ -1991,6 +2011,27 @@ async function handleAgentWebhook(
           change.mergedAt != null;
         if (terminalMerge) {
           await clearMergedMrLabels(ctx, mrIid);
+        }
+      }
+      // A task's lane issue is done when the task merges. Its description is
+      // the plan by then, so no closing keyword is left for the forge to see.
+      // A spec stays open for the tasks its split creates.
+      const laneIssue = issueOfLaneBranch(change.sourceBranch);
+      if (laneIssue && labels.includes(KIT.task) && ctx.closeIssueLane) {
+        try {
+          const closed = await ctx.closeIssueLane({
+            projectId: ctx.projectId,
+            issueNumber: laneIssue,
+            changeNumber: mrIid,
+          });
+          console.log(
+            `relay: mr merge → lane issue #${laneIssue} ${closed} project=${ctx.projectId} mr=!${mrIid}`,
+          );
+        } catch (error) {
+          console.error(
+            `relay: lane issue #${laneIssue} not closed project=${ctx.projectId} ` +
+              `mr=!${mrIid} (${errorMessage(error)})`,
+          );
         }
       }
       if (!ctx.dispatchDeps) return missingRuntime();

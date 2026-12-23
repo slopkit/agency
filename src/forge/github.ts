@@ -47,6 +47,7 @@ import type {
   ReadPatience,
   ForgeLinks,
   Issue,
+  IssuePatch,
 } from "./types.ts";
 import { forgeLinks } from "./types.ts";
 
@@ -760,13 +761,11 @@ export class GitHubForge implements Forge {
     return await this.addChangeNote(number, body);
   }
 
-  async updateIssue(
-    number: number,
-    patch: { title?: string; description?: string },
-  ): Promise<void> {
+  async updateIssue(number: number, patch: IssuePatch): Promise<void> {
     const body: Record<string, unknown> = {};
     if (patch.title !== undefined) body.title = patch.title;
     if (patch.description !== undefined) body.body = patch.description;
+    if (patch.state !== undefined) body.state = patch.state;
     if (Object.keys(body).length === 0) return;
     await this.send("PATCH", `/issues/${number}`, body);
   }
