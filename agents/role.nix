@@ -20,8 +20,7 @@ in
       layers.ask
       layers.slopkit-feedback
     ];
-    services.flue.env.FLUE_AGENT_MODULE =
-      "/lib/node_modules/@slopkit/agency/src/agents/${role}.ts";
+    services.flue.env.FLUE_AGENT_MODULE = "/lib/node_modules/@slopkit/agency/src/agents/${role}.ts";
     # The ask layer's service. A template address, as the memory layer's are:
     # the runtime rebinds it per session.
     services.flue.env.ASK_MCP_URL = "http://127.0.0.1:7344/mcp";

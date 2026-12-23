@@ -2,8 +2,7 @@
 
 let
   # Same compiled CLI Agency CI downloads (slopkit/rig generic `rig/latest`).
-  rigCliUrl =
-    "https://gitlab.techtailors.net/api/v4/projects/slopkit%2Frig/packages/generic/rig/latest/rig-linux-x64";
+  rigCliUrl = "https://gitlab.techtailors.net/api/v4/projects/slopkit%2Frig/packages/generic/rig/latest/rig-linux-x64";
 in
 {
   packages = with pkgs; [
