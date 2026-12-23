@@ -13,7 +13,7 @@
  *   roster bot-steward: user=present group=20/20 projects=slopkit/agency:40/40,…
  *     token=present
  *   roster bot-indexer: user=absent group=0/40 token=present findings=user=absent
- *   roster bot-operator: user=present group=50/50 token=missing notes=group:50>50
+ *   roster bot-developer: user=present group=50/40 token=missing notes=group:50>40
  *
  * Findings are a declared role that is absent, or one below its declared level
  * (group or project). Live above declared is a note and never a finding. Token

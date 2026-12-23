@@ -435,9 +435,9 @@ token, and asserts every role the identity catalog declares against the forge. O
 declared role:
 
 ```
-roster bot-steward: user=present group=20/20 projects=slopkit/agency:40/40 token=present
+roster bot-steward: user=present group=20/20 projects=slopkit/agency:40/40,slopkit/kit-memory:40/40,slopkit/kit-memory-flat-wiki:40/40,slopkit/kit-memory-tiered:40/40 token=present
 roster bot-indexer: user=absent group=0/40 token=present findings=user=absent
-roster bot-operator: user=present group=50/50 token=missing notes=group:50>50
+roster bot-developer: user=present group=50/40 token=missing notes=group:50>40
 ```
 
 A declared role the forge does not hold, or holds below its declared group or direct project level,
