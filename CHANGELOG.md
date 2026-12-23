@@ -83,6 +83,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - CI jobs no longer carry the `k8s` tag, so either Nix runner can take them, agentix or discworld. That includes the jobs in `templates/gitlab-ci/agentic.yml`. The tag had pinned them to the agentix runner alone, so they queued there while discworld sat idle. None of them talk to the cluster. Push's `deploy` keeps `[nix, k8s]`.
 - The relay deployed at relay.slopkit.dev reads `bao://` references from agentix's OpenBao (`BAO_ADDR`, Kubernetes auth as role `kit-relay`), so a stored connection can keep its credentials there instead of in env. That role may only read `secret/data/tenant/*`.
 
+### Fixed
+
+- `steward-review` replaces a daily session that failed before its first turn, or is absent after an accepted create, once with a fresh session—the same name, prompt, clone and day context—instead of sending it a prompt the runtime refuses. The trace names the outcome (`watch replace=…`) and the closing line carries `replaced=`. A live `idle` session still gets its one prompt, working sessions are left alone, and `steward-page` keeps the red.
+
 ## [0.2.1] - 2026-12-19
 
 ### Fixed
