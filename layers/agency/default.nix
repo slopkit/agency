@@ -69,8 +69,10 @@ in
       secret = true;
     };
     GITLAB_WEBHOOK_TOKEN = {
-      description = "GitLab webhook secret token (shared with the kit-relay trigger POST)";
-      required = true;
+      # The runtime reads it to check the kit-relay's trigger POST; no session
+      # needs it, and Rig refuses it in a session's env.
+      description = "GitLab webhook secret token (checks the kit-relay trigger POST; never in a session)";
+      required = false;
       secret = true;
     };
     FLUE_DATABASE_URL = {

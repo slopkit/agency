@@ -49,9 +49,12 @@ import {
 } from "../src/tenants/secrets.ts";
 import {
   admitAccount,
+  hostedAdminProblems,
   hostedAppFromEnv,
   hostedRuntimesFromEnv,
   hostedTenantId,
+  deliveryAccount,
+  refreshTenantName,
   isHosted,
   slopkitRegistration,
   SLOPKIT_PREFIX,
@@ -2504,14 +2507,15 @@ export function createRelayRouter(
     event: string,
     payload: GitHubDelivery,
   ) => {
-    const login = payload.installation?.account?.login;
-    if (typeof login !== "string" || !login) {
+    const account = deliveryAccount({ installation: payload.installation });
+    if (!account) {
       res.writeHead(400).end("installation names no account");
       return;
     }
+    const login = account.login;
     let tenantId: string;
     try {
-      tenantId = hostedTenantId(login);
+      tenantId = hostedTenantId(account);
     } catch {
       console.log(`relay: hosted installation by ${JSON.stringify(login)} ignored (login fits no tenant id)`);
       accepted(res, "account cannot be a tenant");
@@ -2520,18 +2524,25 @@ export function createRelayRouter(
     const action = String(payload.action ?? "");
     if (event === "installation" && action === "deleted") {
       const removed = await store.removeTenant(tenantId);
-      await store.removeWaitlist(login);
+      await store.removeWaitlist(account.id);
       // A reinstall is admitted again, but never back onto a SlopKit runtime.
-      if (await store.invited(login)) await store.invite(login, null);
+      const invite = await store.invitedAccount(account.id);
+      if (invite) await store.invite({ accountId: account.id, login: invite.login, runtime: null });
       registry.invalidate();
       console.log(`relay: hosted ${login} uninstalled${removed ? `, tenant ${tenantId} removed` : ""}`);
       res.writeHead(204).end();
       return;
     }
-    if (!(await store.invited(login))) {
+    // Invites are kept by account id: a login renamed and registered again by
+    // another account is not the invited account.
+    // An account approved from the waitlist has a tenant and no invite: it
+    // stays admitted.
+    const invite = await store.invitedAccount(account.id);
+    const admitted = !!invite || (await store.list()).some((t) => t.id === tenantId);
+    if (!admitted) {
       const installationId = Number(payload.installation?.id);
       if (Number.isSafeInteger(installationId) && installationId > 0) {
-        await store.putWaitlist({ login, installationId });
+        await store.putWaitlist({ login, installationId, accountId: account.id });
       }
       console.log(`relay: hosted ${login} is not invited; waitlisted`);
       accepted(res, "waitlisted");
@@ -2540,13 +2551,13 @@ export function createRelayRouter(
     if (event === "installation" && action === "suspend") {
       await store.setSuspended(tenantId, true);
     } else {
-      const choice = await store.inviteRuntime(login);
+      const choice = invite?.runtime ?? null;
       const offered = hostedRuntimesFromEnv(env);
       const entry = choice ? offered.find((r) => `${SLOPKIT_PREFIX}${r.name}` === choice) : undefined;
       if (choice && !entry) console.log(`relay: hosted ${login} invite names runtime ${choice}, which is not offered; admitted without one`);
-      await admitAccount(store, app, login, entry ? slopkitRegistration(entry) : null);
+      await admitAccount(store, app, account, entry ? slopkitRegistration(entry) : null);
       // An invite's runtime is used once, by the admission that creates the tenant.
-      if (choice) await store.invite(login, null);
+      if (choice && invite) await store.invite({ accountId: account.id, login: invite.login, runtime: null });
     }
     registry.invalidate();
     console.log(`relay: hosted ${login} ${event}.${action} -> tenant ${tenantId}`);
@@ -2604,23 +2615,25 @@ export function createRelayRouter(
       // Only installation events carry the account; any other delivery names
       // the repository (or organization) it is about, which belongs to the
       // account that installed the App.
-      const login = payload.installation?.account?.login ??
-        payload.repository?.owner?.login ?? payload.organization?.login;
-      if (typeof login !== "string" || !login) {
+      const account = deliveryAccount(payload);
+      if (!account) {
         res.writeHead(204).end();
         return;
       }
       let tenantId: string;
       try {
-        tenantId = hostedTenantId(login);
+        tenantId = hostedTenantId(account);
       } catch {
         accepted(res, "no tenant");
         return;
       }
+      // A tenant still keyed by its login (`gh-<login>`) is found by nothing
+      // here: `scripts/migrate-hosted-tenants.ts` moves it, before deploy.
       let tenant = (await registry.tenants()).find((t) => t.id === tenantId);
-      if (!tenant && (await store.invited(login))) {
+      if (tenant && (await refreshTenantName(store, tenant, account))) registry.invalidate();
+      if (!tenant && (await store.invitedAccount(account.id))) {
         // Invited after it installed, and the invite could not admit it then.
-        await admitAccount(store, app, login);
+        await admitAccount(store, app, account);
         registry.invalidate();
         tenant = (await registry.tenants()).find((t) => t.id === tenantId);
       }
@@ -2681,9 +2694,9 @@ export function createRelayRouter(
 /** The parts of a GitHub delivery the router reads. */
 type GitHubDelivery = {
   action?: unknown;
-  installation?: { id?: unknown; account?: { login?: unknown } };
-  repository?: { full_name?: unknown; owner?: { login?: unknown } };
-  organization?: { login?: unknown };
+  installation?: { id?: unknown; account?: { id?: unknown; login?: unknown } };
+  repository?: { full_name?: unknown; owner?: { id?: unknown; login?: unknown } };
+  organization?: { id?: unknown; login?: unknown };
 };
 
 /**
@@ -2753,6 +2766,7 @@ if (import.meta.main) {
         ? `relay: hosted mode, App not configured (${app.missing.join(", ")} unset)`
         : `relay: hosted mode, App ${app.appId} (${app.slug}) at /hooks/github/app`,
     );
+    for (const problem of hostedAdminProblems(process.env)) console.warn(`relay: ${problem}`);
   }
   const handler = createRelayRouter();
   startRelayScheduler(process.env);

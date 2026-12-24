@@ -17,7 +17,6 @@ const NAMES = [
   { name: "RIG_RUNTIME_URL+RIG_RUNTIME_TOKEN", present: true },
   { name: "DEEPSEEK_API_KEY", present: false },
   { name: "BRAVE_API_KEY", present: false },
-  { name: "GITLAB_WEBHOOK_TOKEN", present: true },
   { name: "KIT_OPERATOR_REPO_URL", present: false },
   { name: "ANTHROPIC_API_KEY+OPENAI_API_KEY", present: false },
 ];

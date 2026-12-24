@@ -44,7 +44,12 @@
       KIT_CONSOLE_OAUTH_CLIENT_ID = "bao://platform/github-app#client_id";
       KIT_CONSOLE_OAUTH_CLIENT_SECRET = "bao://platform/github-app#client_secret";
 
-      KIT_HOSTED_ADMINS = "wito-dev";
+      # `<login>:<numeric GitHub user id>`: admins are matched on the id, so
+      # someone who registers a renamed admin's login is not one; the login is
+      # only a label. Any other form admits nobody. 2626131 is what
+      # `gh api users/wito-dev --jq .id` returned on 2026-12-24 (account
+      # created 2012-10-22).
+      KIT_HOSTED_ADMINS = "wito-dev:2626131";
       KIT_HOSTED_RUNTIMES = builtins.toJSON [
         {
           name = "shared";

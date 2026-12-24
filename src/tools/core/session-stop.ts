@@ -131,7 +131,7 @@ export async function sessionStop(
     return {
       stopped: false,
       error:
-        "runtime client not configured (RIG_RUNTIME_TOKEN): this session was " +
+        "runtime client not configured (KIT_SESSION_CONTROL_TOKEN): this session was " +
         "not started through an operator entry point",
     };
   }

@@ -39,7 +39,8 @@ Why this shape:
 | `getByName`, `resume` | Child, then the administrative token for a session the child does not own | A session made before the migration belongs to no child |
 | Prompt | Child over the `/v1/acp` WebSocket (`session/prompt`), then the administrative `/v1/sessions/{id}/acp` for a session the child does not own | `POST /v1/sessions/{id}/acp` and `/prompt` are administrative |
 | List, delete (wipe on merge, a dead session's recreate, a daily lane's cleanup) | Administrative token | `DELETE` has no child equivalent: `session/close` only stops, and a wiped MR must start cold. A listing that feeds a delete has to see every session |
-| The operator session's `session_stop` | Administrative token, forwarded as today | It deletes other roles' sessions, which no child can reach |
+| The operator session's `session_stop` | A token the relay mints with the administrative one for each operator session (`src/runtime/rig-mint.ts`): label `agency/operator-control/<session>`, 24 hours, no scope, `manages: ["label:agency"]`, forwarded as `KIT_SESSION_CONTROL_TOKEN`. Each wake of a running session uploads a fresh one to `$HOME/uploads/kit/session-control-token`, which `session_stop` reads first; the relay logs each token's id | It lists, reads, stops and deletes Agency's role sessions and nothing else; the administrative token never reaches a session, and Rig refuses a create env holding it |
+| A hosted tenant's handler (`KIT_HOSTED=1`, the shared runtime) | The tenant's session token as every `RIG_TOKEN_<ROLE>` (empty bag, so `KIT_RIG_TOKEN_BAG=none` keeps the forge token in the create env), its managing token as `RIG_RUNTIME_TOKEN` (`src/tenants/tenant-runtime-token.ts`; 30 days, renewed with `replaces` 10 days before). Session names carry the tenant (`KIT_SESSION_NAMESPACE`) | The shared runtime's administrative token would make every tenant's sessions the runtime operator's |
 | The relay dashboard's session list | Administrative token | It lists every role's sessions |
 | A role without `RIG_TOKEN_<ROLE>` | Administrative token and the PAT in `env`, as before | The per-role switch |
 
@@ -79,6 +80,21 @@ Nothing changes until a `RIG_TOKEN_<ROLE>` variable exists. Each step can be sto
    them already has a child).
 6. **Later**, once no session made before the migration is still wanted, `RIG_RUNTIME_TOKEN` is needed only for
    deletes, the dashboard and the operator's `session_stop`.
+
+7. **Clean up pinned sessions.** A session made before its role's child token keeps its name: a trigger for it
+   then answers 403 and a create "name already exists", and the relay logs which one. List them, and delete the
+   ones no longer wanted (each delete ends that conversation; the next mention starts the role cold). The runtime
+   is shared with the hosted relay, so the script counts an `agency-*` session only when it has no token at all,
+   or when its token chain does not end at `agency` or `hosted/*`. Of those it lists only the stuck ones: it asks
+   for the session's name with the role's `RIG_TOKEN_<ROLE>`, as the relay would, and lists it on 403 or 404. A role
+   without a child token (often the steward and the indexer) makes its sessions with the administrative token, which
+   reaches them, so they are spared. Run it with the relay's `RIG_TOKEN_<ROLE>` values; each row says why:
+
+   ```sh
+   RIG_RUNTIME_URL=https://rig-runtime.slopkit.dev RIG_RUNTIME_TOKEN=… \
+     node scripts/stale-agency-sessions.ts            # id, name, status, tenant, reason
+   RIG_RUNTIME_URL=… RIG_RUNTIME_TOKEN=… node scripts/stale-agency-sessions.ts --delete
+   ```
 
 **Rollback:** delete the role's `RIG_TOKEN_<ROLE>` variable and redeploy. Sessions the child created stay reachable
 with the administrative token. Revoking the child (`rig token revoke <id>`) instead stops and archives its sessions.

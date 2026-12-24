@@ -233,18 +233,21 @@ which returns `undefined` when it would be empty so callers can omit `env`:
 | `KIT_TOKEN_OPERATOR` | `GITLAB_TOKEN` | The operator PAT. Without it every GitLab tool fails with "No GitLab token". Not forwarded when `RIG_TOKEN_OPERATOR` is set: the session then gets it from that child token's bag ([rig-child-tokens.md](rig-child-tokens.md)). |
 | `KIT_MEMORY_GROUP` (or `CI_PROJECT_NAMESPACE`) | `KIT_MEMORY_GROUP` | The kit-memory wiki target. Rig sessions do not inherit the CI job env, so `memory_*` has no target without it. |
 | `FLUE_DATABASE_URL` | `FLUE_DATABASE_URL` | The transcripts DSN, so transcripts do not need a kubectl tunnel. It travels only in this create payload. The operator composes no flue layer, and the operator-kit secretspec must not declare it. |
-| `RIG_RUNTIME_URL` + `RIG_RUNTIME_TOKEN` | `RIG_RUNTIME_URL` + `RIG_RUNTIME_TOKEN` | The Rig supervisor URL and bearer token, forwarded as a pair so `session_stop` can reach the runtime. `RuntimeClient.fromEnv` throws unless both are set, so the helper forwards one only when the other is present and non-blank. This stays the administrative token with child tokens: stopping another role's session is a delete no child token may make. |
+| `RIG_RUNTIME_URL` + a control token the caller mints (`mintOperatorControlToken`) | `RIG_RUNTIME_URL` + `KIT_SESSION_CONTROL_TOKEN` | Forwarded as a pair so `session_stop` can reach the runtime. The caller mints the token with its administrative `RIG_RUNTIME_TOKEN` (`src/runtime/rig-mint.ts`): no scope, `manages: ["label:agency"]` (a hosted tenant: its own label), so it lists, reads, stops and deletes Agency's role sessions and nothing else. One per operator session (label `agency/operator-control/<session>`), 24 hours, its id logged; each wake of a running session uploads a fresh one to `$HOME/uploads/kit/session-control-token`, which `session_stop` reads before the env (`refreshOperatorControlToken`). The administrative token itself is never forwarded: the operator reads untrusted MR text, so whatever its env holds a prompt injection can print, and Rig refuses a create env holding it (400). |
 | `KIT_SESSION_NAME` (from the caller's `ownerSession`) | `KIT_SESSION_NAME` | This session's own name, so `session_stop` and the subscription tools can refuse a call that names themselves. Both entry points supply it (`agencyOperatorSessionName`). It does not count toward "there is something to forward": a create carrying only this returns `undefined` like an empty one. |
 | `DEEPSEEK_API_KEY` | `DEEPSEEK_API_KEY` | The model key. Rig sessions do not inherit the runtime's env, so the first model call fails without it. |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | same names | Ride along when the human configured another provider. |
 | `BRAVE_API_KEY` | `BRAVE_API_KEY` | Web search. Missing only disables search. |
 | `GAWK_PUSH_TOKEN` | `GAWK_PUSH_TOKEN` | quickpage push token (`layers/quickpage`). Missing only stops page publishing; not in the readiness audit. Every role session gets it too, from `roleCreateEnv`. |
-| `KIT_WEBHOOK_TOKEN` (else `GITLAB_WEBHOOK_TOKEN`) | `GITLAB_WEBHOOK_TOKEN` | Forwarded under the name the operator-kit layer declares, because a name nothing resolves is as good as no secret. The relay's own spelling wins; a child project's `GITLAB_WEBHOOK_TOKEN` is the fallback. |
 | `KIT_OPERATOR_REPO_URL` | `KIT_OPERATOR_REPO_URL` | The chat-stack clone the session owns, when the caller overrides the default. |
 | `GITLAB_HOST` | `GITLAB_HOST` | Always set last, defaulting to `gitlab.techtailors.net`, so resolvers do not fall back to an inherited `CI_API_V4_URL`. |
 
-That is nine inputs as `operatorEnvAudit` counts them (the runtime pair counts once, because half a
-pair is the same as none), which is the number the start panel and `GET /api/operator/env` report.
+The inbound webhook secret (`KIT_WEBHOOK_TOKEN` / `GITLAB_WEBHOOK_TOKEN`) is never forwarded: with
+it a session could forge webhooks, and Rig refuses it. Project hooks are reconciled from the relay's
+CI (`scripts/reconcile-project-hooks.ts`).
+
+That is eight inputs as `operatorEnvAudit` counts them (the runtime pair, `RIG_RUNTIME_URL` +
+`RIG_RUNTIME_TOKEN` on the relay, counts once, because half a pair mints nothing), which is the number the start panel and `GET /api/operator/env` report.
 
 The workdir URL has one named home, `OPERATOR_REPO_URL_DEFAULT` in
 `src/runtime/operator-env.ts`. `KIT_OPERATOR_REPO_URL` overrides it, and both entry points read it
@@ -286,7 +289,7 @@ Two refusals, both returned as an error rather than thrown, and both before the 
 caller's own session, compared against `KIT_SESSION_NAME`, and any name under the operator's session
 prefix, so the operator cannot stop an operator session even when it cannot tell whose it is.
 
-When `RIG_RUNTIME_URL` and `RIG_RUNTIME_TOKEN` are not both set in the session, the client factory in
+When `RIG_RUNTIME_URL` and `KIT_SESSION_CONTROL_TOKEN` are not both set in the session, the client factory in
 `src/runtime/session-control.ts` returns `null` and the tool answers `runtime client not configured`
 instead of throwing at the model. A session created by the relay or by `operator:start` gets the pair
 from `operatorCreateEnv`. A session started without that env, or with only one half of the pair,

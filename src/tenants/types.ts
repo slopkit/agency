@@ -105,4 +105,6 @@ export type Tenant = {
    * suspended: its deliveries wake nothing until it is unsuspended.
    */
   suspended?: boolean;
+  /** When the tenant was first stored (hosted: when its account was admitted). */
+  createdAt?: string;
 };

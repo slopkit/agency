@@ -25,7 +25,26 @@ export interface SecretStore {
    * the whole secret at that path: a KV v2 write makes a new version holding
    * only this field.
    */
-  put?(ref: string, value: string): Promise<void>;
+  put?(ref: string, value: string, opts?: { cas?: number }): Promise<void>;
+  /**
+   * The value and its KV v2 version, read past any cache; version 0 when the
+   * path was never written. With `put`'s `cas`, two writers of one path
+   * (two relay replicas) cannot both win: the loser's write throws
+   * `SecretConflict`.
+   */
+  versioned?(ref: string): Promise<{ value: string | null; version: number }>;
+  /** Delete the path a reference names, every version of it (OpenBao). */
+  remove?(ref: string): Promise<void>;
+}
+
+/** A `put` whose `cas` no longer names the path's current version. */
+export class SecretConflict extends Error {
+  override name = "SecretConflict";
+}
+
+/** Whether `err` is a `SecretConflict`, also one from another copy of this module. */
+export function isSecretConflict(err: unknown): boolean {
+  return err instanceof SecretConflict || (err instanceof Error && err.name === "SecretConflict");
 }
 
 export type SecretRef =
@@ -145,6 +164,9 @@ export function baoSecretStore(
   const dataUrl = (path: string) =>
     `${address}/v1/${mount}/data/` +
     path.split("/").map(encodeURIComponent).join("/");
+  const metadataUrl = (path: string) =>
+    `${address}/v1/${mount}/metadata/` +
+    path.split("/").map(encodeURIComponent).join("/");
 
   async function send(url: string, init: RequestInit = {}): Promise<Response> {
     const go = async () =>
@@ -189,7 +211,7 @@ export function baoSecretStore(
       const value = data?.[parsed.field];
       return typeof value === "string" && value.trim() ? value.trim() : null;
     },
-    async put(ref, value) {
+    async put(ref, value, opts) {
       const parsed = parseSecretRef(ref);
       if (parsed.scheme !== "bao") {
         throw new Error(`OpenBao secret store cannot write ${parsed.scheme}://`);
@@ -200,10 +222,42 @@ export function baoSecretStore(
       const res = await send(dataUrl(parsed.path), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ data: { [parsed.field]: value } }),
+        body: JSON.stringify({
+          ...(opts?.cas !== undefined ? { options: { cas: opts.cas } } : {}),
+          data: { [parsed.field]: value },
+        }),
       });
-      if (!res.ok) throw new Error(`OpenBao write ${parsed.path}: HTTP ${res.status}`);
       values.delete(parsed.path);
+      if (res.status === 400 && opts?.cas !== undefined) {
+        const text = await res.text().catch(() => "");
+        if (/check-and-set/i.test(text)) throw new SecretConflict(`${parsed.path}: another writer changed it first`);
+      }
+      if (!res.ok) throw new Error(`OpenBao write ${parsed.path}: HTTP ${res.status}`);
+    },
+    async versioned(ref) {
+      const parsed = parseSecretRef(ref);
+      if (parsed.scheme !== "bao") {
+        throw new Error(`OpenBao secret store cannot read ${parsed.scheme}://`);
+      }
+      const res = await send(dataUrl(parsed.path));
+      // A deleted latest version answers 404 with its metadata: a CAS write
+      // must still name that version.
+      if (!res.ok && res.status !== 404) throw new Error(`OpenBao read ${parsed.path}: HTTP ${res.status}`);
+      const body = await res.json().catch(() => ({})) as {
+        data?: { data?: Record<string, unknown> | null; metadata?: { version?: number } };
+      };
+      const version = Number(body.data?.metadata?.version ?? 0) || 0;
+      const raw = res.ok ? body.data?.data?.[parsed.field] : undefined;
+      return { value: typeof raw === "string" && raw.trim() ? raw.trim() : null, version };
+    },
+    async remove(ref) {
+      const parsed = parseSecretRef(ref);
+      if (parsed.scheme !== "bao") {
+        throw new Error(`OpenBao secret store cannot delete ${parsed.scheme}://`);
+      }
+      const res = await send(metadataUrl(parsed.path), { method: "DELETE" });
+      values.delete(parsed.path);
+      if (!res.ok && res.status !== 404) throw new Error(`OpenBao delete ${parsed.path}: HTTP ${res.status}`);
     },
   };
 }
@@ -236,6 +290,11 @@ export function baoConfigFromEnv(
  * `bao://` reference without OpenBao configured fails loudly rather than
  * reading as unset.
  */
+const baoOnly = (ref: string) => `${ref} needs OpenBao, but BAO_ADDR is not set`;
+function baoRef(ref: string): void {
+  if (parseSecretRef(ref).scheme !== "bao") throw new Error(`${ref}: only bao:// references can be written`);
+}
+
 export function secretStoreFromEnv(
   env: NodeJS.ProcessEnv = process.env,
   deps: BaoDeps = {},
@@ -252,13 +311,20 @@ export function secretStoreFromEnv(
       }
       return bao.get(ref);
     },
-    async put(ref, value) {
-      const parsed = parseSecretRef(ref);
-      if (parsed.scheme !== "bao") {
-        throw new Error(`${ref}: only bao:// references can be written`);
-      }
-      if (!bao?.put) throw new Error(`${ref} needs OpenBao, but BAO_ADDR is not set`);
-      await bao.put(ref, value);
+    async put(ref, value, opts) {
+      baoRef(ref);
+      if (!bao?.put) throw new Error(baoOnly(ref));
+      await bao.put(ref, value, opts);
+    },
+    async versioned(ref) {
+      baoRef(ref);
+      if (!bao?.versioned) throw new Error(baoOnly(ref));
+      return await bao.versioned(ref);
+    },
+    async remove(ref) {
+      baoRef(ref);
+      if (!bao?.remove) throw new Error(baoOnly(ref));
+      await bao.remove(ref);
     },
   };
 }

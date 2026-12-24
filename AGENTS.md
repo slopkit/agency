@@ -100,9 +100,38 @@ agent is safe to try.
 stops its own conversation session (`agency-operator-*`), matched against its
 `KIT_SESSION_NAME` and against the operator name prefix. And a stop must name one
 unambiguous session: zero matches and multiple matches both stop nothing. When
-the session has no `RIG_RUNTIME_URL`/`RIG_RUNTIME_TOKEN` pair, the tool answers
+the session has no `RIG_RUNTIME_URL`/`KIT_SESSION_CONTROL_TOKEN` pair, the tool answers
 `runtime client not configured` rather than throwing. The full contract lives in
 `README.md` § Session control.
+
+**No runtime secret reaches a session.** The operator's `session_stop` runs on a
+token the relay mints (`mintOperatorControlToken`, `src/runtime/rig-mint.ts`): one per operator session,
+labelled `agency/operator-control/<session>`, 24 hours, no scope, `manages: ["label:agency"]`, its id logged.
+Each wake of a running operator session uploads a fresh one to `$HOME/uploads/kit/session-control-token`
+(`refreshOperatorControlToken`), which `session_stop` reads first. Never forward `RIG_RUNTIME_TOKEN`,
+`RIG_TOKEN_*`, `KIT_WEBHOOK_TOKEN` or `GITLAB_WEBHOOK_TOKEN` in a create env or
+`x-kit-session-env`; Rig answers 400. On the hosted relay a tenant's handler holds
+only its tenant's tokens (`src/tenants/tenant-runtime-token.ts`), never the
+shared runtime's administrative one: they expire after 30 days and are renewed
+with `replaces` 10 days before. A hosted session's child token has an empty bag, so
+`KIT_RIG_TOKEN_BAG=none` keeps the forge token in the create env, and its session
+names carry the tenant (`KIT_SESSION_NAMESPACE`, `src/runtime/session-namespace.ts`).
+Hosted tenant ids are `gh-<numeric account id>`, and every hosted decision is made
+on numeric ids, never on logins (a login can be renamed and registered again):
+the console's owners (`ownedAccounts`), admins (`KIT_HOSTED_ADMINS` entries
+`<login>:<user id>`, anything else refused with a startup warning), and the
+waitlist and invites, which are keyed by `account_id`. A delivery only refreshes
+a tenant's name. `gh-<login>` tenants are moved offline, relay scaled to 0, by
+`scripts/migrate-hosted-tenants.ts`: the dry run is read-only (a read-only
+transaction, no DDL), a tenant maps by login only under the checks in
+`src/tenants/migrate-hosted.ts` (else `--map`), and `--write` journals each move
+and removes the legacy tenant last, so a rerun finishes it; the relay finds none.
+Operator control tokens are refreshed only when less than 12 h is left
+(`OPERATOR_CONTROL_REFRESH_BELOW_MS`). Tenant token renewal is single-writer across replicas (a
+check-and-set claim on the OpenBao version). Sessions pinned to a token the roles
+no longer hold: `node scripts/stale-agency-sessions.ts` lists only the stuck ones
+(the role's `RIG_TOKEN_<ROLE>` gets 403/404 for the name; a role without one is
+spared) with a reason per row; `--delete` deletes them.
 
 **Steward schedule:** the daily maintenance schedule runs the `steward-review` job alongside
 `cleanup-projects`. Both are gated by

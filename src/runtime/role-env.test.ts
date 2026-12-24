@@ -28,6 +28,21 @@ describe("roleCreateEnv", () => {
     ).not.toHaveProperty("GITHUB_TOKEN");
   });
 
+  it("forwards the PAT when the child token's bag is empty (a hosted tenant)", () => {
+    const out = roleCreateEnv({
+      role: "developer",
+      token: "app-token",
+      env: env({
+        RIG_TOKEN_DEVELOPER: "jwt",
+        KIT_RIG_TOKEN_BAG: "none",
+        KIT_FORGE: "github",
+        GITHUB_REPOSITORY: "a/b",
+      }),
+      emptyAnswer: "omit-env",
+    });
+    expect(out).toMatchObject({ GITLAB_TOKEN: "app-token", GITHUB_TOKEN: "app-token" });
+  });
+
   it("builds the env for a bagged role with no PAT of its own here", () => {
     // `omit-env` means "no credential, no session env"; the bag is the credential.
     expect(

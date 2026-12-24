@@ -759,7 +759,7 @@
                   tools/core/session-transcripts.ts tools/core/transcript-window.ts \
                   tools/core/session-stop.ts \
                   tools/core/subscriptions.ts tools/core/web-search.ts \
-                  runtime/session.ts runtime/session-control.ts \
+                  runtime/session.ts runtime/session-control.ts runtime/session-namespace.ts \
                   subscriptions/match.ts subscriptions/store.ts subscriptions/types.ts \
                   agent-ci/conversation-id.ts indexer/registry.ts indexer/slug.ts \
                   tools/step.ts tools/context.ts tools/opencode/shared.ts \
