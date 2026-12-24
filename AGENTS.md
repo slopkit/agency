@@ -119,10 +119,15 @@ names carry the tenant (`KIT_SESSION_NAMESPACE`, `src/runtime/session-namespace.
 Hosted tenant ids are `gh-<numeric account id>`, and every hosted decision is made
 on numeric ids, never on logins (a login can be renamed and registered again):
 the console's owners (`ownedAccounts`), admins (`KIT_HOSTED_ADMINS` entries
-`<login>:<user id>`), invites and waitlist rows (`account_id`). A delivery only
-refreshes a tenant's name. `gh-<login>` tenants are moved offline, before deploy,
-by `scripts/migrate-hosted-tenants.ts` (dry run by default, `--write`); the relay
-finds none. Tenant token renewal is single-writer across replicas (a
+`<login>:<user id>`, anything else refused with a startup warning), and the
+waitlist and invites, which are keyed by `account_id`. A delivery only refreshes
+a tenant's name. `gh-<login>` tenants are moved offline, relay scaled to 0, by
+`scripts/migrate-hosted-tenants.ts`: the dry run is read-only (a read-only
+transaction, no DDL), a tenant maps by login only under the checks in
+`src/tenants/migrate-hosted.ts` (else `--map`), and `--write` journals each move
+and removes the legacy tenant last, so a rerun finishes it; the relay finds none.
+Operator control tokens are refreshed only when less than 12 h is left
+(`OPERATOR_CONTROL_REFRESH_BELOW_MS`). Tenant token renewal is single-writer across replicas (a
 check-and-set claim on the OpenBao version). Sessions pinned to a token the roles
 no longer hold: `node scripts/stale-agency-sessions.ts` lists only the stuck ones
 (the role's `RIG_TOKEN_<ROLE>` gets 403/404 for the name; a role without one is

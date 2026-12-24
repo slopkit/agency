@@ -1,23 +1,37 @@
 /**
  * The offline move of hosted tenants from login ids (`gh-<login>`) to account
  * ids (`gh-<account id>`), which `scripts/migrate-hosted-tenants.ts` runs
- * before the relay that keys on ids is deployed.
+ * while the relay is stopped, before the relay that keys on ids is deployed.
  *
- * The account id comes from the hosted App's installations, which GitHub
- * keeps by id: never from `GET /users/<login>`, which answers for whoever
- * holds the login now. A legacy tenant maps to the one installation whose
- * account has the tenant's login and which existed when the tenant was made;
- * an account that renamed since, or a login someone else installed with
- * later, matches nothing and is skipped with the reason, for an admin to map
- * by hand (`--map gh-<login>=<installation id>`).
+ * What a legacy tenant record holds: its id (the login), a name, a default
+ * runtime, a creation time, the App connection (the App's settings, nothing
+ * of the account's) and its runtimes. Nothing id-like: no installation id, no
+ * repository id, no account id. So the account has to be found from the
+ * login, which GitHub lets anyone take once its owner renames, and the
+ * migration maps one by itself only when all of these hold:
  *
- * Moving a tenant writes `gh-<id>` with the legacy tenant's runtimes (an own
- * runtime's token copied to the new path), default runtime and suspension,
- * removes `gh-<login>`, revokes the runtime tokens minted for it
- * (`hosted/gh-<login>` and `hosted/gh-<login>/manage`, which never expired
- * before), and deletes its OpenBao paths. Waitlist rows get the account id of
- * their installation. Invites without an id get one only when an
- * installation has their login; the rest are listed for the admin.
+ * - exactly one installation of the App has the login now;
+ * - that installation existed when the tenant was made (it is what made it);
+ * - its account existed before the tenant was made;
+ * - the installation is not on the waitlist (an account that waits was not
+ *   admitted, so it is not this tenant);
+ * - no console sign-in shows the login held by another GitHub user id.
+ *
+ * Anything else is skipped with the reason and the evidence, for an admin to
+ * map by hand (`--map gh-<login>=<installation id>`). Every move prints the
+ * account's id and creation time and the installation's id and creation time.
+ *
+ * A move is resumable: it is written to a journal before anything else, and
+ * the legacy tenant is removed last, after its runtime tokens are revoked and
+ * its OpenBao paths deleted. A run that stops anywhere is run again and
+ * finishes the moves the journal names, whatever the logins say by then.
+ *
+ * Waitlist rows get the account id of their installation (installation ids
+ * are GitHub's, never reused). A row whose installation is gone is skipped,
+ * and of rows sharing an installation (an account renamed while waiting) only
+ * the one with the installation's current login is kept. Invites from before
+ * ids are not matched to anyone: an invite names a login as it was when the
+ * admin typed it, so each is listed for the admin to invite again.
  */
 import {
   OWN_RUNTIME,
@@ -27,7 +41,7 @@ import {
   type HostedAccount,
   type HostedApp,
 } from "./hosted.ts";
-import type { InviteEntry, TenantStore, WaitlistEntry } from "./store.ts";
+import type { TenantStore } from "./store.ts";
 import type { SecretStore } from "./secrets.ts";
 import { tenantRuntimeLabel, tenantRuntimeRefs } from "./tenant-runtime-token.ts";
 import type { Tenant } from "./types.ts";
@@ -35,9 +49,21 @@ import type { Tenant } from "./types.ts";
 /** An App installation as `GET /app/installations` lists it. */
 export type Installation = {
   id: number;
-  account: { id: number; login: string };
+  account: { id: number; login: string; type?: string };
   created_at: string;
 };
+
+/** What GitHub says about an account, by id. */
+export type AccountFacts = { createdAt: string };
+
+/** A waitlist row as the relay from before ids stored it. */
+export type LegacyWaitlistRow = { login: string; installationId: number; accountId?: number; createdAt?: string };
+/** An invite as the relay from before ids stored it. */
+export type LegacyInvite = { login: string; accountId?: number };
+/** A console sign-in: the GitHub user id that held `username` then. */
+export type SignIn = { userId: number; username: string };
+/** A move a run started (`agency_hosted_migration`). */
+export type JournalEntry = { legacyId: string; tenantId: string; installationId: number };
 
 /** How much later than its installation a tenant may have been made. */
 const CREATED_SLACK_MS = 10 * 60 * 1000;
@@ -47,16 +73,20 @@ export type TenantMove = {
   tenantId: string;
   account: HostedAccount;
   installationId: number;
-  how: "installation" | "map";
+  how: "login" | "map" | "resume";
+  /** Printed with the move: the account's and installation's creation times, the tenant's. */
+  evidence: string;
 };
 export type Skip = { what: string; reason: string };
 export type WaitlistFix = { login: string; installationId: number; accountId: number };
-export type InviteFix = { login: string; accountId: number; installationId: number };
+export type WaitlistDrop = { login: string; installationId: number; reason: string };
 
 export type MigrationPlan = {
   moves: TenantMove[];
   waitlist: WaitlistFix[];
-  invites: InviteFix[];
+  waitlistDrops: WaitlistDrop[];
+  /** Journal entries whose legacy tenant is gone already: only the entry is left to clear. */
+  finished: JournalEntry[];
   skips: Skip[];
 };
 
@@ -67,50 +97,80 @@ export function isLegacyHostedId(id: string): boolean {
 
 const lower = (s: string) => s.toLowerCase();
 
+/** The installations whose account facts the plan needs: every one with a legacy tenant's login, and every mapped one. */
+export function accountsToLookUp(input: { tenants: Tenant[]; installations: Installation[]; map?: Map<string, number> }): Installation[] {
+  const logins = new Set(input.tenants.filter((t) => isLegacyHostedId(t.id)).map((t) => t.id.slice("gh-".length)));
+  const mapped = new Set(input.map?.values() ?? []);
+  return input.installations.filter((i) => logins.has(lower(i.account.login)) || mapped.has(i.id));
+}
+
 /** What the migration would do; reads nothing and writes nothing. */
 export function planMigration(input: {
   tenants: Tenant[];
-  waitlist: WaitlistEntry[];
-  invites: InviteEntry[];
+  waitlist: LegacyWaitlistRow[];
+  invites: LegacyInvite[];
   installations: Installation[];
+  /** Account id → what GitHub says of it; `accountsToLookUp` names which. */
+  accounts: Map<number, AccountFacts>;
+  signIns?: SignIn[];
+  journal?: JournalEntry[];
   /** `gh-<login>` → installation id, from `--map`. */
   map?: Map<string, number>;
 }): MigrationPlan {
-  const plan: MigrationPlan = { moves: [], waitlist: [], invites: [], skips: [] };
+  const plan: MigrationPlan = { moves: [], waitlist: [], waitlistDrops: [], finished: [], skips: [] };
   const byInstallation = new Map(input.installations.map((i) => [i.id, i]));
-  const existing = new Set(input.tenants.map((t) => t.id));
+  const existing = new Map(input.tenants.map((t) => [t.id, t]));
+  const journal = new Map((input.journal ?? []).map((j) => [j.legacyId, j]));
+  const waiting = new Set(input.waitlist.map((w) => w.installationId));
   const taken = new Set<string>();
+  const evidenceOf = (installation: Installation, tenant: Tenant) => {
+    const facts = input.accounts.get(installation.account.id);
+    return `account ${installation.account.login} id ${installation.account.id} created ${facts?.createdAt ?? "unknown"}, ` +
+      `installation ${installation.id} created ${installation.created_at}, tenant created ${tenant.createdAt ?? "unknown"}`;
+  };
+
+  for (const entry of journal.values()) {
+    if (!existing.has(entry.legacyId)) plan.finished.push(entry);
+  }
+
   for (const tenant of input.tenants) {
     if (!isLegacyHostedId(tenant.id)) continue;
     const login = tenant.id.slice("gh-".length);
+    const started = journal.get(tenant.id);
+    if (started) {
+      // A run moved part of it: finish that move, whatever the login names now.
+      const installation = byInstallation.get(started.installationId);
+      const accountId = hostedAccountId(started.tenantId)!;
+      plan.moves.push({
+        legacyId: tenant.id,
+        tenantId: started.tenantId,
+        account: { id: accountId, login: installation?.account.login ?? tenant.name },
+        installationId: started.installationId,
+        how: "resume",
+        evidence: installation ? evidenceOf(installation, tenant) : `installation ${started.installationId} is gone`,
+      });
+      taken.add(started.tenantId);
+      continue;
+    }
     const mapped = input.map?.get(tenant.id);
-    let installation: Installation | undefined;
-    let how: TenantMove["how"] = "installation";
+    let installation: Installation;
+    let how: TenantMove["how"];
     if (mapped !== undefined) {
-      installation = byInstallation.get(mapped);
-      how = "map";
-      if (!installation) {
+      const found = byInstallation.get(mapped);
+      if (!found) {
         plan.skips.push({ what: tenant.id, reason: `--map names installation ${mapped}, which the App does not have` });
         continue;
       }
+      installation = found;
+      how = "map";
     } else {
-      const created = tenant.createdAt ? Date.parse(tenant.createdAt) : NaN;
-      if (!Number.isFinite(created)) {
-        plan.skips.push({ what: tenant.id, reason: "the tenant has no creation time; map it with --map" });
+      const found = autoMap(tenant, login, input, waiting);
+      if (typeof found === "string") {
+        plan.skips.push({ what: tenant.id, reason: `${found}; check it and map it with --map ${tenant.id}=<installation id>` });
         continue;
       }
-      const sameLogin = input.installations.filter((i) => lower(i.account.login) === login);
-      const candidates = sameLogin.filter((i) => Date.parse(i.created_at) <= created + CREATED_SLACK_MS);
-      if (candidates.length !== 1) {
-        const reason = sameLogin.length === 0
-          ? "no installation has this login now (the account renamed, or uninstalled); map it with --map"
-          : candidates.length === 0
-          ? `the installation with this login (${sameLogin.map((i) => i.id).join(", ")}) is newer than the tenant: the login may belong to another account now; map it with --map`
-          : `${candidates.length} installations fit (${candidates.map((i) => i.id).join(", ")}); map it with --map`;
-        plan.skips.push({ what: tenant.id, reason });
-        continue;
-      }
-      installation = candidates[0]!;
+      installation = found;
+      how = "login";
     }
     const account = { id: installation.account.id, login: installation.account.login };
     const tenantId = `gh-${account.id}`;
@@ -119,51 +179,114 @@ export function planMigration(input: {
       continue;
     }
     taken.add(tenantId);
-    plan.moves.push({ legacyId: tenant.id, tenantId, account, installationId: installation.id, how });
+    plan.moves.push({ legacyId: tenant.id, tenantId, account, installationId: installation.id, how, evidence: evidenceOf(installation, tenant) });
   }
+
+  // Rows sharing an installation: keep the one with its login now, else the newest.
+  const rowsByInstallation = new Map<number, LegacyWaitlistRow[]>();
   for (const row of input.waitlist) {
     if (row.accountId) continue;
-    const installation = byInstallation.get(row.installationId);
+    rowsByInstallation.set(row.installationId, [...(rowsByInstallation.get(row.installationId) ?? []), row]);
+  }
+  const withId = new Map(input.waitlist.filter((w) => w.accountId).map((w) => [w.accountId!, w]));
+  for (const [installationId, rows] of rowsByInstallation) {
+    const installation = byInstallation.get(installationId);
     if (!installation) {
-      plan.skips.push({ what: `waitlist ${row.login}`, reason: `installation ${row.installationId} is gone; remove the row` });
+      for (const row of rows) {
+        plan.skips.push({ what: `waitlist ${row.login}`, reason: `installation ${installationId} is gone; it admits nobody (remove the row in the console)` });
+      }
       continue;
     }
-    plan.waitlist.push({ login: row.login, installationId: row.installationId, accountId: installation.account.id });
+    const keep = rows.find((r) => lower(r.login) === lower(installation.account.login)) ??
+      [...rows].sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))[0]!;
+    const other = withId.get(installation.account.id);
+    for (const row of rows) {
+      if (row !== keep || other) {
+        const reason = other
+          ? `account ${installation.account.id} already waits as ${other.login}`
+          : `installation ${installationId} waits as ${keep.login} too`;
+        plan.waitlistDrops.push({ login: row.login, installationId, reason });
+      } else {
+        plan.waitlist.push({ login: row.login, installationId, accountId: installation.account.id });
+      }
+    }
   }
+
   for (const invite of input.invites) {
     if (invite.accountId) continue;
-    const matches = input.installations.filter((i) => lower(i.account.login) === lower(invite.login));
-    if (matches.length !== 1) {
-      plan.skips.push({
-        what: `invite ${invite.login}`,
-        reason: "no installation has this login yet: it admits nobody; uninvite it and invite again in the console (which records the id)",
-      });
-      continue;
-    }
-    plan.invites.push({ login: invite.login, accountId: matches[0]!.account.id, installationId: matches[0]!.id });
+    plan.skips.push({
+      what: `invite ${invite.login}`,
+      reason: "made before ids, it names a login, which may belong to another account by now: it admits nobody; uninvite it and invite again in the console (which records the id)",
+    });
   }
   return plan;
 }
 
+/** The one installation a tenant maps to by its login, or why there is none. */
+function autoMap(
+  tenant: Tenant,
+  login: string,
+  input: { installations: Installation[]; accounts: Map<number, AccountFacts>; signIns?: SignIn[] },
+  waiting: Set<number>,
+): Installation | string {
+  const created = tenant.createdAt ? Date.parse(tenant.createdAt) : NaN;
+  if (!Number.isFinite(created)) return "the tenant has no creation time";
+  const sameLogin = input.installations.filter((i) => lower(i.account.login) === login);
+  if (sameLogin.length === 0) return "no installation has this login now (the account renamed, or uninstalled)";
+  if (sameLogin.length > 1) return `${sameLogin.length} installations have this login (${sameLogin.map((i) => i.id).join(", ")})`;
+  const installation = sameLogin[0]!;
+  const what = `installation ${installation.id} (account id ${installation.account.id})`;
+  if (!(Date.parse(installation.created_at) <= created + CREATED_SLACK_MS)) {
+    return `${what} was made ${installation.created_at}, after the tenant (${tenant.createdAt}): the login may belong to another account now`;
+  }
+  const facts = input.accounts.get(installation.account.id);
+  const accountCreated = facts ? Date.parse(facts.createdAt) : NaN;
+  if (!Number.isFinite(accountCreated)) return `GitHub did not say when account ${installation.account.id} was made`;
+  if (accountCreated > created) {
+    return `account ${installation.account.id} was made ${facts!.createdAt}, after the tenant (${tenant.createdAt})`;
+  }
+  if (waiting.has(installation.id)) return `${what} is on the waitlist, so it was never admitted as this tenant`;
+  const others = (input.signIns ?? []).filter((s) => lower(s.username) === login && s.userId !== installation.account.id);
+  if (others.length) {
+    return `the console saw login ${login} signed in as user id ${[...new Set(others.map((s) => s.userId))].join(", ")}, not ${installation.account.id}`;
+  }
+  return installation;
+}
+
 /** One line per planned change and skip, for the dry run and the log. */
 export function describePlan(plan: MigrationPlan): string[] {
+  const by = { login: "by login", map: "by --map", resume: "finishing an earlier run" } as const;
   return [
-    ...plan.moves.map((m) =>
-      `move ${m.legacyId} -> ${m.tenantId} (account ${m.account.login}, installation ${m.installationId}${m.how === "map" ? ", by --map" : ""})`
-    ),
+    ...plan.moves.map((m) => `move ${m.legacyId} -> ${m.tenantId} (${by[m.how]}; ${m.evidence})`),
+    ...plan.finished.map((j) => `finished ${j.legacyId} -> ${j.tenantId}: clear its journal entry`),
     ...plan.waitlist.map((w) => `waitlist ${w.login}: account id ${w.accountId} (installation ${w.installationId})`),
-    ...plan.invites.map((i) => `invite ${i.login}: account id ${i.accountId} (installation ${i.installationId}; check it is the account you invited)`),
+    ...plan.waitlistDrops.map((w) => `waitlist ${w.login}: drop the row (${w.reason})`),
     ...plan.skips.map((s) => `skip ${s.what}: ${s.reason}`),
   ];
+}
+
+/** How many changes `plan` makes. */
+export function planChanges(plan: MigrationPlan): number {
+  return plan.moves.length + plan.finished.length + plan.waitlist.length + plan.waitlistDrops.length;
 }
 
 export type ApplyDeps = {
   store: TenantStore;
   secrets: SecretStore;
   app: HostedApp;
+  /** Record a move before any of it is written. */
+  journalStart(entry: JournalEntry): Promise<void>;
+  /** Clear a move's entry once the legacy tenant is gone. */
+  journalEnd(legacyId: string): Promise<void>;
+  /** Give a waitlist row from before ids its account id. */
+  fixWaitlist(fix: WaitlistFix): Promise<void>;
+  /** Delete a waitlist row from before ids. */
+  dropWaitlist(drop: WaitlistDrop): Promise<void>;
   /**
    * Revoke every token with one of `labels` on each SlopKit runtime, and the
-   * ids given; returns what it revoked, as `<runtime>:<token id>`.
+   * ids given; returns what it revoked, as `<runtime>:<token id>`. Throws
+   * when a runtime cannot be asked, which stops the run before the tenant is
+   * removed.
    */
   revoke(labels: string[], ids: string[]): Promise<string[]>;
   log?: (line: string) => void;
@@ -179,33 +302,45 @@ function storedTokenId(raw: string | null): string | undefined {
   }
 }
 
-/** Do what `plan` says. Each tenant is moved whole before the next. */
+/**
+ * Do what `plan` says. Each tenant is moved whole before the next, in this
+ * order: journal, new tenant, revoke, delete paths, remove the legacy
+ * tenant, clear the journal. Every step can run twice; the first that throws
+ * stops the run, and running it again finishes from the journal.
+ */
 export async function applyMigration(plan: MigrationPlan, deps: ApplyDeps): Promise<void> {
   const { store, secrets } = deps;
   const log = deps.log ?? console.log;
   if (!secrets.put || !secrets.remove) throw new Error("the migration needs OpenBao to write and delete (BAO_ADDR, BAO_TOKEN)");
-  const tenants = new Map((await store.list()).map((t) => [t.id, t]));
+  for (const done of plan.finished) {
+    await deps.journalEnd(done.legacyId);
+    log(`finished ${done.legacyId} -> ${done.tenantId}`);
+  }
   for (const move of plan.moves) {
+    const tenants = new Map((await store.list()).map((t) => [t.id, t]));
     const legacy = tenants.get(move.legacyId);
     if (!legacy) {
       log(`skip ${move.legacyId}: gone since the plan was made`);
       continue;
     }
-    await store.putTenant({ id: move.tenantId, name: move.account.login, defaultRuntime: null });
+    await deps.journalStart({ legacyId: move.legacyId, tenantId: move.tenantId, installationId: move.installationId });
+    if (!tenants.has(move.tenantId)) await store.putTenant({ id: move.tenantId, name: move.account.login, defaultRuntime: null });
     await store.putConnection(hostedConnection(move.account, deps.app));
     for (const runtime of legacy.runtimes) {
       let tokenRef = runtime.tokenRef;
       if (runtime.name === OWN_RUNTIME && runtime.tokenRef === ownRuntimeRef(move.legacyId)) {
-        const value = await secrets.get(runtime.tokenRef);
-        if (!value) throw new Error(`${move.legacyId}: ${runtime.tokenRef} is empty; set the runtime again after the move`);
         tokenRef = ownRuntimeRef(move.tenantId);
-        await secrets.put(tokenRef, value);
+        // A rerun finds it copied, and the legacy path maybe deleted.
+        if (!(await secrets.get(tokenRef).catch(() => null))) {
+          const value = await secrets.get(runtime.tokenRef);
+          if (!value) throw new Error(`${move.legacyId}: ${runtime.tokenRef} is empty; set the runtime again after the move`);
+          await secrets.put(tokenRef, value);
+        }
       }
       await store.putRuntime(move.tenantId, { ...runtime, tokenRef });
     }
     await store.putTenant({ id: move.tenantId, name: move.account.login, defaultRuntime: legacy.defaultRuntime ?? null });
     if (legacy.suspended) await store.setSuspended(move.tenantId, true);
-    await store.removeTenant(move.legacyId);
     // Its tokens: the stored ids, and by label whatever else was minted.
     const label = tenantRuntimeLabel(move.legacyId);
     const ids: string[] = [];
@@ -220,14 +355,17 @@ export async function applyMigration(plan: MigrationPlan, deps: ApplyDeps): Prom
     }
     const revoked = await deps.revoke([label, `${label}/manage`], ids);
     for (const ref of [...paths, ownRuntimeRef(move.legacyId)]) await secrets.remove(ref);
+    // Last: until here a rerun finds the legacy tenant and its journal entry.
+    await store.removeTenant(move.legacyId);
+    await deps.journalEnd(move.legacyId);
     log(`moved ${move.legacyId} -> ${move.tenantId}; revoked ${revoked.length ? revoked.join(", ") : "no tokens"}; deleted ${paths.length + 1} OpenBao paths`);
   }
   for (const fix of plan.waitlist) {
-    await store.putWaitlist({ login: fix.login, installationId: fix.installationId, accountId: fix.accountId });
+    await deps.fixWaitlist(fix);
     log(`waitlist ${fix.login}: account id ${fix.accountId}`);
   }
-  for (const fix of plan.invites) {
-    await store.invite(fix.login, undefined, fix.accountId);
-    log(`invite ${fix.login}: account id ${fix.accountId}`);
+  for (const drop of plan.waitlistDrops) {
+    await deps.dropWaitlist(drop);
+    log(`waitlist ${drop.login}: dropped (${drop.reason})`);
   }
 }

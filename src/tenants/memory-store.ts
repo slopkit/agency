@@ -1,17 +1,17 @@
 /**
  * A TenantStore in memory, for tests of code that reads and writes tenants.
  * Mirrors the Postgres store's rules: ids and references are checked the same
- * way, logins are lowercased, and a tenant's runtimes go with it.
+ * way, logins are lowercased, the waitlist and invites are keyed by account
+ * id, and a tenant's runtimes go with it.
  */
 import { connectionProblem, loginKey, runtimeProblem, type InviteEntry, type TenantStore, type WaitlistEntry } from "./store.ts";
 import type { Tenant } from "./types.ts";
 
 export function createMemoryTenantStore(): TenantStore & { tenants: Map<string, Tenant> } {
   const tenants = new Map<string, Tenant>();
-  const invites = new Map<string, InviteEntry>();
-  const waitlist = new Map<string, WaitlistEntry>();
+  const invites = new Map<number, InviteEntry>();
+  const waitlist = new Map<number, WaitlistEntry>();
   const now = () => new Date().toISOString();
-  const lower = (login: string) => login.trim().toLowerCase();
   const fail = (problem: string | null) => {
     if (problem) throw new Error(problem);
   };
@@ -68,37 +68,39 @@ export function createMemoryTenantStore(): TenantStore & { tenants: Map<string, 
       else delete t.suspended;
       return true;
     }),
-    invite: run((login, runtime, accountId) => {
-      const key = loginKey(login);
-      const old = invites.get(key);
-      const kept = runtime === undefined ? old?.runtime : runtime;
-      const id = accountId ?? old?.accountId;
-      invites.set(key, {
-        login: key,
-        ...(id ? { accountId: id } : {}),
+    invite: run((e) => {
+      const login = loginKey(e.login);
+      fail(Number.isSafeInteger(e.accountId) && e.accountId > 0 ? null : `account id ${JSON.stringify(e.accountId)} is not a positive integer`);
+      const old = invites.get(e.accountId);
+      const kept = e.runtime === undefined ? old?.runtime : e.runtime;
+      invites.set(e.accountId, {
+        login,
+        accountId: e.accountId,
         ...(kept ? { runtime: kept } : {}),
         createdAt: old?.createdAt ?? now(),
       });
     }),
-    uninvite: run((login) => invites.delete(lower(login))),
+    // Every row here has an id; a string names a row from before ids, of which there are none.
+    uninvite: run((key) => typeof key === "number" && invites.delete(key)),
     invites: run(() => [...invites.values()]),
-    invitedAccount: run((accountId) => [...invites.values()].find((i) => i.accountId === accountId) ?? null),
+    invitedAccount: run((accountId) => invites.get(accountId) ?? null),
     putWaitlist: run((e) => {
-      const key = loginKey(e.login);
-      const old = waitlist.get(key);
-      const accountId = e.accountId ?? old?.accountId;
-      waitlist.set(key, {
+      const login = loginKey(e.login);
+      fail(Number.isSafeInteger(e.installationId) && e.installationId > 0 ? null : `installation id ${JSON.stringify(e.installationId)} is not a positive integer`);
+      fail(Number.isSafeInteger(e.accountId) && e.accountId > 0 ? null : `account id ${JSON.stringify(e.accountId)} is not a positive integer`);
+      const old = waitlist.get(e.accountId);
+      waitlist.set(e.accountId, {
         ...old,
-        login: key,
+        login,
         installationId: e.installationId,
-        ...(accountId ? { accountId } : {}),
+        accountId: e.accountId,
         createdAt: old?.createdAt ?? now(),
       });
     }),
-    removeWaitlist: run((login) => waitlist.delete(lower(login))),
+    removeWaitlist: run((key) => typeof key === "number" && waitlist.delete(key)),
     waitlist: run(() => [...waitlist.values()]),
-    setWaitlistRequest: run((login, request) => {
-      const entry = waitlist.get(lower(login));
+    setWaitlistRequest: run((accountId, request) => {
+      const entry = waitlist.get(accountId);
       if (!entry) return false;
       delete entry.requestedRuntime;
       delete entry.requestedRuntimeUrl;

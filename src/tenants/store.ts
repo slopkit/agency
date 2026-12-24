@@ -6,6 +6,12 @@
  * `webhookSecretRef` is checked with `parseSecretRef` before it is written, so
  * a pasted token is refused instead of stored. Tables are created on first
  * use, like the relay's event log and console sessions.
+ *
+ * The waitlist and the invites are keyed by the GitHub account id, never the
+ * login: a login can be renamed and registered by another account, which
+ * then gets a row of its own instead of taking over the first one's. Rows
+ * from before ids (account_id null) stay until an admin removes them by
+ * login; they admit nobody.
  */
 import { AGENT_IDENTITIES, type IdentityRole } from "../agents/identities.ts";
 import { parseSecretRef } from "./secrets.ts";
@@ -62,6 +68,19 @@ create table if not exists agency_hosted_waitlist (
 alter table agency_hosted_invite add column if not exists runtime text;
 alter table agency_hosted_waitlist add column if not exists requested_runtime text;
 alter table agency_hosted_waitlist add column if not exists requested_runtime_url text;
+alter table agency_hosted_waitlist add column if not exists account_id bigint;
+alter table agency_hosted_invite add column if not exists account_id bigint;
+alter table agency_hosted_waitlist drop constraint if exists agency_hosted_waitlist_pkey;
+alter table agency_hosted_invite drop constraint if exists agency_hosted_invite_pkey;
+create unique index if not exists agency_hosted_waitlist_account on agency_hosted_waitlist (account_id);
+create unique index if not exists agency_hosted_invite_account on agency_hosted_invite (account_id)`;
+
+/**
+ * The columns `scripts/migrate-hosted-tenants.ts` writes, added without the
+ * key change above: the relay from before account ids still upserts the
+ * waitlist and invites on their login while the migration runs.
+ */
+export const MIGRATION_COLUMNS = `
 alter table agency_hosted_waitlist add column if not exists account_id bigint;
 alter table agency_hosted_invite add column if not exists account_id bigint`;
 
@@ -208,13 +227,11 @@ function identitiesOf(connection: ForgeConnection): Identities {
   return out;
 }
 
-/** A login invited before it installed the App, with the runtime an admin chose. */
 /**
- * A hosted invite. `accountId` is the GitHub account the login named when the
- * admin invited it: an installation is admitted by that id alone, so a login
- * renamed and taken over by another account admits nobody. A row without one
- * (from before ids) admits nobody until `scripts/migrate-hosted-tenants.ts`
- * fills it in.
+ * A hosted invite, of the GitHub account `accountId` that `login` named when
+ * the admin invited it. An installation is admitted by that id alone, so a
+ * login renamed and taken over by another account admits nobody. A row from
+ * before ids has no `accountId` and admits nobody: invite the account again.
  */
 export type InviteEntry = { login: string; accountId?: number; runtime?: string; createdAt: string };
 
@@ -223,7 +240,7 @@ export type WaitlistEntry = {
   /** The GitHub login, lowercased. */
   login: string;
   installationId: number;
-  /** The account's numeric GitHub id, when the installation named it. */
+  /** The account's numeric GitHub id; absent only on a row from before ids, which admits nobody. */
   accountId?: number;
   /** When it first installed the App, ISO 8601. */
   createdAt: string;
@@ -245,26 +262,32 @@ export type TenantStore = {
   /** Mark a tenant suspended (its App installation is), or clear the mark. */
   setSuspended(id: string, suspended: boolean): Promise<boolean>;
   /**
-   * Hosted relay: put a GitHub login, and the account id it names, on the
+   * Hosted relay: put GitHub account `accountId` (now named `login`) on the
    * allow-list. `runtime` undefined keeps the stored invite runtime, null
-   * clears it, a string sets it; `accountId` undefined keeps the stored id.
+   * clears it, a string sets it.
    */
-  invite(login: string, runtime?: string | null, accountId?: number): Promise<void>;
+  invite(entry: { accountId: number; login: string; runtime?: string | null }): Promise<void>;
   invites(): Promise<InviteEntry[]>;
   /** The invite of GitHub account `accountId`, whatever its login is now. */
   invitedAccount(accountId: number): Promise<InviteEntry | null>;
-  uninvite(login: string): Promise<boolean>;
+  /** Remove account `key`'s invite; a string removes a row from before ids by its login. */
+  uninvite(key: number | string): Promise<boolean>;
   /** Hosted relay: record an installation by an account that is not invited. */
-  putWaitlist(entry: { login: string; installationId: number; accountId?: number }): Promise<void>;
-  removeWaitlist(login: string): Promise<boolean>;
+  putWaitlist(entry: { login: string; installationId: number; accountId: number }): Promise<void>;
+  /** Remove account `key`'s row; a string removes a row from before ids by its login. */
+  removeWaitlist(key: number | string): Promise<boolean>;
   /** The waitlist, oldest first. */
   waitlist(): Promise<WaitlistEntry[]>;
-  /** Record (or clear, with null) what a waitlisted account asked for. */
-  setWaitlistRequest(login: string, request: { runtime: string; url?: string } | null): Promise<boolean>;
+  /** Record (or clear, with null) what waitlisted account `accountId` asked for. */
+  setWaitlistRequest(accountId: number, request: { runtime: string; url?: string } | null): Promise<boolean>;
 };
 
-export function createTenantStore(db: Queryable): TenantStore {
-  let ready: Promise<void> | null = null;
+/**
+ * `schema: false` runs no DDL, for the migration script, which must not
+ * change the schema the running relay uses (`MIGRATION_COLUMNS`).
+ */
+export function createTenantStore(db: Queryable, opts: { schema?: boolean } = {}): TenantStore {
+  let ready: Promise<void> | null = opts.schema === false ? Promise.resolve() : null;
   const ensure = () => {
     ready ||= db.query(CREATE_TABLES).then(() => undefined, (error: unknown) => {
       ready = null;
@@ -408,15 +431,15 @@ export function createTenantStore(db: Queryable): TenantStore {
       return rows.length > 0;
     },
 
-    async invite(login, runtime, accountId) {
-      const key = loginKey(login);
+    async invite(entry) {
+      const key = loginKey(entry.login);
+      fail(accountProblem(entry.accountId));
       await ensure();
       await db.query(
-        `insert into agency_hosted_invite (login, runtime, account_id) values ($1, $2, $4)
-         on conflict (login) do update
-           set runtime = case when $3::boolean then agency_hosted_invite.runtime else excluded.runtime end,
-               account_id = coalesce(excluded.account_id, agency_hosted_invite.account_id)`,
-        [key, runtime ?? null, runtime === undefined, accountId ?? null],
+        `insert into agency_hosted_invite (account_id, login, runtime) values ($1, $2, $3)
+         on conflict (account_id) do update set login = excluded.login,
+           runtime = case when $4::boolean then agency_hosted_invite.runtime else excluded.runtime end`,
+        [entry.accountId, key, entry.runtime ?? null, entry.runtime === undefined],
       );
     },
 
@@ -437,21 +460,23 @@ export function createTenantStore(db: Queryable): TenantStore {
       return rows[0] ? inviteFromRow(rows[0]) : null;
     },
 
-    async setWaitlistRequest(login, request) {
+    async setWaitlistRequest(accountId, request) {
       await ensure();
       const { rows } = await db.query(
         `update agency_hosted_waitlist set requested_runtime = $2, requested_runtime_url = $3
-          where login = $1 returning login`,
-        [login.trim().toLowerCase(), request?.runtime ?? null, request?.url ?? null],
+          where account_id = $1 returning login`,
+        [accountId, request?.runtime ?? null, request?.url ?? null],
       );
       return rows.length > 0;
     },
 
-    async uninvite(login) {
+    async uninvite(key) {
       await ensure();
       const { rows } = await db.query(
-        "delete from agency_hosted_invite where login = $1 returning login",
-        [login.trim().toLowerCase()],
+        typeof key === "number"
+          ? "delete from agency_hosted_invite where account_id = $1 returning login"
+          : "delete from agency_hosted_invite where login = $1 and account_id is null returning login",
+        [typeof key === "number" ? key : key.trim().toLowerCase()],
       );
       return rows.length > 0;
     },
@@ -461,20 +486,23 @@ export function createTenantStore(db: Queryable): TenantStore {
       fail(Number.isSafeInteger(entry.installationId) && entry.installationId > 0
         ? null
         : `installation id ${JSON.stringify(entry.installationId)} is not a positive integer`);
+      fail(accountProblem(entry.accountId));
       await ensure();
       await db.query(
-        `insert into agency_hosted_waitlist (login, installation_id, account_id) values ($1, $2, $3)
-         on conflict (login) do update set installation_id = excluded.installation_id,
-           account_id = coalesce(excluded.account_id, agency_hosted_waitlist.account_id)`,
-        [key, entry.installationId, entry.accountId ?? null],
+        `insert into agency_hosted_waitlist (account_id, login, installation_id) values ($1, $2, $3)
+         on conflict (account_id) do update set login = excluded.login,
+           installation_id = excluded.installation_id`,
+        [entry.accountId, key, entry.installationId],
       );
     },
 
-    async removeWaitlist(login) {
+    async removeWaitlist(key) {
       await ensure();
       const { rows } = await db.query(
-        "delete from agency_hosted_waitlist where login = $1 returning login",
-        [login.trim().toLowerCase()],
+        typeof key === "number"
+          ? "delete from agency_hosted_waitlist where account_id = $1 returning login"
+          : "delete from agency_hosted_waitlist where login = $1 and account_id is null returning login",
+        [typeof key === "number" ? key : key.trim().toLowerCase()],
       );
       return rows.length > 0;
     },
@@ -502,6 +530,10 @@ export function createTenantStore(db: Queryable): TenantStore {
       }));
     },
   };
+}
+
+function accountProblem(id: unknown): string | null {
+  return Number.isSafeInteger(id) && (id as number) > 0 ? null : `account id ${JSON.stringify(id)} is not a positive integer`;
 }
 
 /**

@@ -9,7 +9,7 @@
  *   node --experimental-strip-types scripts/tenants.ts rm-connection <id>
  *   node --experimental-strip-types scripts/tenants.ts rm-runtime <tenant> <name>
  *   node --experimental-strip-types scripts/tenants.ts invite <github-login> --id <github-account-id> [--runtime slopkit-<name>]
- *   node --experimental-strip-types scripts/tenants.ts uninvite <github-login>
+ *   node --experimental-strip-types scripts/tenants.ts uninvite <github-account-id | login of an invite from before ids>
  *   node --experimental-strip-types scripts/tenants.ts waitlist
  *
  * Reads `FLUE_DATABASE_URL` (or `DATABASE_URL`), the relay's database. A
@@ -124,7 +124,7 @@ async function main(argv: string[]): Promise<number> {
           console.error(`tenants: runtime ${runtime} is not in KIT_HOSTED_RUNTIMES (offered: ${names})`);
           return 2;
         }
-        await store.invite(login, runtime, accountId);
+        await store.invite({ accountId, login, runtime });
         const waiting = (await store.waitlist()).find((entry) => entry.accountId === accountId);
         if (!waiting) {
           console.log(`invited ${login}; its tenant is made when it installs the App`);
@@ -143,13 +143,16 @@ async function main(argv: string[]): Promise<number> {
         if (!account) throw new Error("unreachable: the waitlist row was found by its account id");
         const tenantId = await admitAccount(store, app, account, entry ? slopkitRegistration(entry) : null);
         // The invite's runtime is used once, by this admission.
-        await store.invite(login, null);
+        await store.invite({ accountId, login, runtime: null });
         console.log(`invited ${login}; tenant ${tenantId} made from the waitlist`);
         return 0;
       }
-      case "uninvite":
+      case "uninvite": {
         need(1);
-        return report(await store.uninvite(args[0] as string));
+        // An account id, or the login of an invite from before ids.
+        const key = /^[1-9][0-9]*$/.test(args[0] as string) ? Number(args[0]) : (args[0] as string);
+        return report(await store.uninvite(key));
+      }
       case "waitlist":
         console.log(JSON.stringify(await store.waitlist(), null, 2));
         return 0;

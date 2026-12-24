@@ -207,10 +207,10 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       const choice = body.runtime as { kind?: string; name?: string; url?: string; token?: string } | undefined;
       if (choice?.kind === "slopkit") {
         const reg = slopkitByName(`${SLOPKIT_PREFIX}${String(choice.name ?? "")}`);
-        await store.setWaitlistRequest(entry.login, { runtime: reg.name });
+        await store.setWaitlistRequest(account.id, { runtime: reg.name });
       } else if (choice?.kind === "own") {
         const reg = await ownRuntime(tenantId, choice.url, choice.token);
-        await store.setWaitlistRequest(entry.login, { runtime: OWN_RUNTIME, url: reg.url });
+        await store.setWaitlistRequest(account.id, { runtime: OWN_RUNTIME, url: reg.url });
       } else {
         throw new Refused(400, "runtime.kind must be slopkit or own");
       }
@@ -248,8 +248,9 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
     "POST /api/hosted/admin/approve": async (req, s) => {
       requireAdmin(s);
       const body = await json(req);
-      const login = loginOf(body);
-      const entry = (await store.waitlist()).find((w) => w.login === login);
+      const id = Number(body.accountId);
+      if (!Number.isSafeInteger(id) || id <= 0) throw new Refused(400, "accountId must be the row's GitHub account id");
+      const entry = await waitlistFor(id);
       if (!entry) throw new Refused(409, "not on the waitlist");
       const account = waitlistedAccount(entry);
       if (!account) throw new Refused(409, "this row has no GitHub account id; run scripts/migrate-hosted-tenants.ts");
@@ -267,7 +268,7 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       }
       // Approval decides the runtime; a stale invite runtime must not outlive it.
       const invite = await store.invitedAccount(account.id);
-      if (invite) await store.invite(invite.login, null);
+      if (invite) await store.invite({ accountId: account.id, login: invite.login, runtime: null });
       const existed = await tenantById(tenantId);
       await admitAccount(store, app, account, runtime);
       // admitAccount attaches a runtime only to a tenant it creates.
@@ -280,17 +281,24 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       const body = await json(req);
       const login = loginOf(body);
       const runtime = body.runtime ? slopkitByName(body.runtime).name : null;
-      if ((await store.waitlist()).some((w) => w.login === login)) throw new Refused(409, "already waiting; use Approve");
       // The invite admits the account this login names now, by id: whoever
       // takes the login over after a rename is not invited.
       const accountId = await githubAccountId(login, s.accessToken);
-      await store.invite(login, runtime, accountId);
+      if (await waitlistFor(accountId)) throw new Refused(409, "already waiting; use Approve");
+      await store.invite({ accountId, login, runtime });
       return { ok: true, accountId };
     },
 
     "POST /api/hosted/admin/uninvite": async (req, s) => {
       requireAdmin(s);
-      return { ok: await store.uninvite(loginOf(await json(req))) };
+      const body = await json(req);
+      // An invite by its account id; one from before ids by its login.
+      if (body.accountId !== undefined) {
+        const id = Number(body.accountId);
+        if (!Number.isSafeInteger(id) || id <= 0) throw new Refused(400, "accountId must be a GitHub account id");
+        return { ok: await store.uninvite(id) };
+      }
+      return { ok: await store.uninvite(loginOf(body)) };
     },
 
     "POST /api/hosted/admin/runtime": async (req, s) => {
@@ -305,8 +313,7 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       requireAdmin(s);
       const tenant = await adminTenant(await json(req));
       const removed = await store.removeTenant(tenant.id);
-      const invite = await store.invitedAccount(hostedAccountId(tenant.id)!);
-      if (invite) await store.uninvite(invite.login);
+      await store.uninvite(hostedAccountId(tenant.id)!);
       return { ok: removed };
     },
   };

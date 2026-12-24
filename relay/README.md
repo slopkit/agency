@@ -732,8 +732,11 @@ stays the default; this is the other option.
     installation id, account id, time) and nothing else happens. A row from
     before the account id was kept admits nobody until the migration fills its
     id in from its installation.
-  - Invites are kept by account id: an installation is admitted only when its
-    account's id is invited.
+  - The waitlist and the invites are keyed by account id, not login: an
+    installation is admitted only when its account's id is invited, and an
+    account that registers a renamed login gets its own waitlist row instead
+    of taking over the first account's. Approve and uninvite name the account
+    id (`accountId`); an invite from before ids is uninvited by its login.
   - `deleted` removes the tenant (and its connection and runtimes) and the
     waitlist row.
 - **Every other delivery** goes to the tenant of the account that sent it, to
@@ -753,7 +756,7 @@ The allow-list is managed with `scripts/tenants.ts`:
 export FLUE_DATABASE_URL=postgres://…   # the hosted relay's database
 node --experimental-strip-types scripts/tenants.ts invite Acme-Corp --id 1234567   # gh api users/Acme-Corp --jq .id
 node --experimental-strip-types scripts/tenants.ts waitlist
-node --experimental-strip-types scripts/tenants.ts uninvite acme-corp
+node --experimental-strip-types scripts/tenants.ts uninvite 1234567   # or the login of an invite from before ids
 ```
 
 Inviting an account already on the waitlist makes its tenant at once. That
@@ -763,17 +766,27 @@ the tenant on the account's next delivery. `uninvite` stops future
 admissions and leaves an existing tenant alone; `rm-tenant gh-<account id>`
 removes it.
 
-**Moving `gh-<login>` tenants** (once, before deploying the relay that keys
-on ids): `scripts/migrate-hosted-tenants.ts` reads the App's installations
-with its JWT and maps each legacy tenant to the one installation whose account
-has its login and existed when the tenant was made. A renamed account, or a
-login another account installed with later, is skipped with the reason; map
-it by hand with `--map gh-<login>=<installation id>`. It is a dry run unless
-given `--write`. Writing moves the tenant whole (runtimes, an own runtime's
-token, default runtime, suspension), revokes its `hosted/gh-<login>` tokens on
-every SlopKit runtime, deletes its OpenBao paths, and fills in the account id
-of waitlist rows (from their installation) and of invites an installation
-names. It needs the relay's database and App settings and an OpenBao token
+**Moving `gh-<login>` tenants** (once, with the hosted relay scaled to 0,
+before deploying the relay that keys on ids; the steps are in rig's
+`docs/ops/post-incident-rotation.md`): `scripts/migrate-hosted-tenants.ts`
+reads the App's installations with its JWT. A legacy tenant holds nothing
+id-like, so it is mapped by its login, and only when exactly one installation
+has the login, that installation existed when the tenant was made, its account
+existed before, it is not on the waitlist, and no console sign-in shows the
+login held by another user id. Everything else is skipped with the reason; map
+it by hand with `--map gh-<login>=<installation id>`. Every move prints the
+account's id and creation time and the installation's id and creation time.
+
+The dry run (the default) reads in a read-only transaction and writes
+nothing. `--write` adds only the migration's columns and its journal table
+(`agency_hosted_migration`), then moves each tenant: journal entry, new
+tenant (runtimes, an own runtime's token, default runtime, suspension),
+revoke its `hosted/gh-<login>` tokens on every SlopKit runtime, delete its
+OpenBao paths, and remove the legacy tenant last. A run that stops is run
+again and finishes from the journal. Waitlist rows get their installation's
+account id; of rows sharing an installation, only the one with its current
+login is kept. Invites from before ids are listed, never matched: invite them
+again. It needs the relay's database and App settings and an OpenBao token
 that may delete under `secret/metadata/tenant/`.
 
 | Variable | Purpose |
@@ -860,9 +873,9 @@ names the failed check; OpenBao or GitHub being down is a 503.
 | `POST /api/hosted/runtime` | owner | Set the tenant's own runtime |
 | `POST /api/hosted/runtime/remove` | owner | Remove the tenant's runtime |
 | `GET /api/hosted/admin` | admin | Waitlist, invites, tenants and the offered runtimes |
-| `POST /api/hosted/admin/approve` | admin | Admit a waitlisted account, with a runtime or none |
+| `POST /api/hosted/admin/approve` | admin | Admit a waitlisted account by `accountId`, with a runtime or none |
 | `POST /api/hosted/admin/invite` | admin | Invite a login ahead of install, with an optional runtime |
-| `POST /api/hosted/admin/uninvite` | admin | Withdraw an invite |
+| `POST /api/hosted/admin/uninvite` | admin | Withdraw an invite by `accountId` (or by `login`, one from before ids) |
 | `POST /api/hosted/admin/runtime` | admin | Set or clear a tenant's SlopKit runtime |
 | `POST /api/hosted/admin/remove` | admin | Remove a tenant |
 

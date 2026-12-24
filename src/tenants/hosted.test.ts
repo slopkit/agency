@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   admitAccount,
+  hostedAdminProblems,
   hostedAdmins,
   hostedAppFromEnv,
   hostedRuntimesFromEnv,
@@ -105,7 +106,7 @@ describe("admitAccount", () => {
       putTenant: (t: { id: string }) => Promise.resolve(void calls.push(`tenant ${t.id}`)),
       putConnection: (c: { id: string }) => Promise.resolve(void calls.push(`connection ${c.id}`)),
       setSuspended: (id: string, on: boolean) => Promise.resolve(!!calls.push(`suspended ${id} ${on}`)),
-      removeWaitlist: (login: string) => Promise.resolve(!!calls.push(`unwait ${login}`)),
+      removeWaitlist: (key: number | string) => Promise.resolve(!!calls.push(`unwait ${key}`)),
     };
     return { store: s as unknown as TenantStore, calls };
   }
@@ -113,16 +114,16 @@ describe("admitAccount", () => {
   it("makes the tenant and its connection, and drops the waitlist row", async () => {
     const { store: s, calls } = store([]);
     expect(await admitAccount(s, app, { id: 42, login: "Acme-Corp" })).toBe("gh-42");
-    expect(calls).toEqual(["tenant gh-42", "connection gh-42", "unwait Acme-Corp"]);
+    expect(calls).toEqual(["tenant gh-42", "connection gh-42", "unwait 42"]);
   });
 
   it("keeps an existing tenant's runtimes, renames it to the current login, and lifts a suspension", async () => {
     const { store: s, calls } = store([{ id: "gh-42", name: "Acme", connections: [], runtimes: [], suspended: true }]);
     await admitAccount(s, app, { id: 42, login: "acme-corp" });
-    expect(calls).toEqual(["tenant gh-42", "connection gh-42", "suspended gh-42 false", "unwait acme-corp"]);
+    expect(calls).toEqual(["tenant gh-42", "connection gh-42", "suspended gh-42 false", "unwait 42"]);
     const { store: same, calls: sameCalls } = store([{ id: "gh-42", name: "acme-corp", connections: [], runtimes: [] }]);
     await admitAccount(same, app, { id: 42, login: "acme-corp" });
-    expect(sameCalls).toEqual(["connection gh-42", "suspended gh-42 false", "unwait acme-corp"]);
+    expect(sameCalls).toEqual(["connection gh-42", "suspended gh-42 false", "unwait 42"]);
   });
 });
 
@@ -147,11 +148,18 @@ describe("hostedRuntimesFromEnv", () => {
 });
 
 describe("hostedAdmins", () => {
-  it("reads numeric user ids, labelled or bare", () => {
-    expect([...hostedAdmins({ KIT_HOSTED_ADMINS: " wito-dev:1234, 99 " })]).toEqual([1234, 99]);
+  it("reads <login>:<id> entries and matches on the id", () => {
+    expect([...hostedAdmins({ KIT_HOSTED_ADMINS: " wito-dev:1234, b:99 " })]).toEqual([1234, 99]);
   });
-  it("admits nobody for an entry without an id: a login can be taken over", () => {
-    expect([...hostedAdmins({ KIT_HOSTED_ADMINS: "wito-dev, x:0, 12a" })]).toEqual([]);
+  it("refuses a bare login, a bare number and a bad id: they admit nobody", () => {
+    expect([...hostedAdmins({ KIT_HOSTED_ADMINS: "wito-dev, 99, x:0, x:12a, :5" })]).toEqual([]);
+  });
+  it("names every refused entry, and an empty list, for the startup warning", () => {
+    expect(hostedAdminProblems({ KIT_HOSTED: "1", KIT_HOSTED_ADMINS: "wito-dev:1, 99" })).toEqual([
+      expect.stringContaining('"99" is not <login>:<numeric GitHub user id>'),
+    ]);
+    expect(hostedAdminProblems({ KIT_HOSTED: "1", KIT_HOSTED_ADMINS: "99" })).toHaveLength(2);
+    expect(hostedAdminProblems({ KIT_HOSTED: "1", KIT_HOSTED_ADMINS: "a:1" })).toEqual([]);
   });
 });
 

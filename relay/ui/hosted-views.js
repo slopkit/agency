@@ -55,13 +55,13 @@ export function renderAdmin(a) {
   return `
     <section class="panel"><h2>Waitlist</h2>
       ${(a.waitlist || []).map((w) => `
-        <form class="hosted-form row" data-action="approve" data-login="${esc(w.login)}">
+        <form class="hosted-form row" data-action="approve" data-login="${esc(w.login)}"${w.accountId ? ` data-tenant="gh-${esc(w.accountId)}"` : ""}>
           <span class="mono">${esc(w.login)}</span>
           <span class="mono">${w.accountId ? `id ${esc(w.accountId)}` : "no account id: run the migration"}</span>
           <span>installed ${esc(w.createdAt)}</span>
           <span>${w.requestedRuntime === "own" ? `asks for own runtime ${esc(w.requestedRuntimeUrl)}` : w.requestedRuntime ? `asks for ${esc(w.requestedRuntime)}` : "no request"}</span>
           ${runtimeSelect(offered, w.requestedRuntime, w.requestedRuntime === "own")}
-          <button type="submit">Approve</button>
+          ${w.accountId ? `<button type="submit">Approve</button>` : ""}
         </form>`).join("") || "<p>Nobody is waiting.</p>"}
     </section>
     <section class="panel"><h2>Invite before install</h2>
@@ -72,7 +72,7 @@ export function renderAdmin(a) {
       </form>
       ${(a.invites || []).map((i) => `
         <p class="row"><span class="mono">${esc(i.login)}</span> <span class="mono">${i.accountId ? `id ${esc(i.accountId)}` : "no account id: admits nobody"}</span> <span>${esc(i.runtime || "no runtime")}</span>
-          <button type="button" class="hosted-btn" data-action="uninvite" data-login="${esc(i.login)}">Uninvite</button></p>`).join("")}
+          <button type="button" class="hosted-btn" data-action="uninvite" data-login="${esc(i.login)}"${i.accountId ? ` data-tenant="gh-${esc(i.accountId)}"` : ""}>Uninvite</button></p>`).join("")}
     </section>
     <section class="panel"><h2>Tenants</h2>
       ${(a.tenants || []).map((t) => `
@@ -91,11 +91,13 @@ export function renderAdmin(a) {
 /**
  * The request a hosted form or button sends, or null when it sends nothing
  * (an admin's "Keep their own runtime"). The relay decides on `tenantId`
- * (`gh-<account id>`); `login` names a waitlist row or a new invite.
+ * (`gh-<account id>`), or the account id it names for a waitlist row or an
+ * invite; `login` names a new invite, or an invite from before ids.
  */
 export function hostedRequest(action, login, data, tenantId) {
   const runtime = data.get("runtime") || null;
   const account = tenantId ? { tenantId } : { login };
+  const accountId = /^gh-[1-9][0-9]*$/.test(tenantId || "") ? Number(tenantId.slice(3)) : null;
   switch (action) {
     case "request-slopkit":
       return { path: "/api/hosted/onboarding", body: { ...account, runtime: { kind: "slopkit", name: data.get("name") } } };
@@ -106,11 +108,12 @@ export function hostedRequest(action, login, data, tenantId) {
     case "remove-runtime":
       return { path: "/api/hosted/runtime/remove", body: account };
     case "approve":
-      return { path: "/api/hosted/admin/approve", body: { login, runtime } };
+      // A row from before ids cannot be approved: it names no account.
+      return accountId ? { path: "/api/hosted/admin/approve", body: { accountId, runtime } } : null;
     case "invite":
       return { path: "/api/hosted/admin/invite", body: { login: data.get("login"), runtime } };
     case "uninvite":
-      return { path: "/api/hosted/admin/uninvite", body: { login } };
+      return { path: "/api/hosted/admin/uninvite", body: accountId ? { accountId } : { login } };
     case "set-slopkit":
       if (runtime === "keep") return null;
       return { path: "/api/hosted/admin/runtime", body: { tenantId, runtime } };

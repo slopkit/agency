@@ -104,6 +104,22 @@ export async function mintOperatorControlToken(
   return (await mintOperatorControl(env, fetchFn, session))?.token;
 }
 
+/**
+ * When a refresh is skipped: while the token the relay last handed operator
+ * session `<runtime url> <label>` has more than this left, a wake or a
+ * subscription hit mints nothing, so a burst of hits mints one token, not one
+ * each (every mint is a record on the runtime until it expires).
+ */
+export const OPERATOR_CONTROL_REFRESH_BELOW_MS = 12 * HOUR_MS;
+
+/** Expiry of the control token last minted per `<runtime url> <label>`, in this process. */
+const controlExpiry = new Map<string, number>();
+
+/** Forget which control tokens were minted (tests). */
+export function resetOperatorControlCache(): void {
+  controlExpiry.clear();
+}
+
 async function mintOperatorControl(
   env: NodeJS.ProcessEnv,
   fetchFn: typeof fetch,
@@ -131,6 +147,7 @@ async function mintOperatorControl(
       fetchFn,
     );
     console.log(`operator control token minted label=${label} id=${fresh.id}`);
+    if (session) controlExpiry.set(`${url} ${label}`, Date.now() + OPERATOR_CONTROL_TTL_MS);
     return { token: fresh.token, minted: true };
   } catch (err) {
     console.error(`operator control token not minted: ${(err as Error).message}`);
@@ -145,15 +162,30 @@ async function mintOperatorControl(
  * Rig has no route that changes a running session's env, and the upload route
  * takes the administrative token. Best effort: a failure is logged and the
  * session keeps the token it has until that one expires.
+ *
+ * Skipped (false) while the token this process last minted for the session
+ * has more than `OPERATOR_CONTROL_REFRESH_BELOW_MS` left; a concurrent call
+ * waits for nothing and skips too. Another replica or a restart mints at most
+ * once more per window.
  */
 export async function refreshOperatorControlToken(
   env: NodeJS.ProcessEnv,
   session: { id: string; name: string },
   fetchFn: typeof fetch = fetch,
 ): Promise<boolean> {
+  const key = `${(env.RIG_RUNTIME_URL || "").trim()} ${operatorControlLabel(session.name)}`;
+  const now = Date.now();
+  if ((controlExpiry.get(key) ?? 0) - now > OPERATOR_CONTROL_REFRESH_BELOW_MS) return false;
+  // Claim the window before the mint, so a burst mints once.
+  const previous = controlExpiry.get(key);
+  controlExpiry.set(key, now + OPERATOR_CONTROL_TTL_MS);
   const fresh = await mintOperatorControl(env, fetchFn, session.name);
   // A premade (hosted) token is the one the session was created with.
-  if (!fresh?.minted) return false;
+  if (!fresh?.minted) {
+    if (previous === undefined) controlExpiry.delete(key);
+    else controlExpiry.set(key, previous);
+    return false;
+  }
   const url = (env.RIG_RUNTIME_URL || "").trim().replace(/\/+$/, "");
   const admin = (env.RIG_RUNTIME_TOKEN || "").trim();
   try {
@@ -168,6 +200,9 @@ export async function refreshOperatorControlToken(
     if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
     return true;
   } catch (err) {
+    // Not in the session: the next hit tries again.
+    if (previous === undefined) controlExpiry.delete(key);
+    else controlExpiry.set(key, previous);
     console.error(`operator control token not refreshed for ${session.name}: ${(err as Error).message}`);
     return false;
   }

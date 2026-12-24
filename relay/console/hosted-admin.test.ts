@@ -123,10 +123,18 @@ describe("hosted admin routes", () => {
     expect(invited).toEqual({ status: 200, body: { ok: true, accountId: 30 } });
     expect(await store.invitedAccount(30)).toMatchObject({ login: "acme", runtime: "slopkit-shared" });
     await store.putWaitlist({ login: "bob", installationId: 9, accountId: 77 });
-    expect((await call("/api/hosted/admin/approve", { login: "bob", runtime: "slopkit-shared" })).status).toBe(200);
+    expect((await call("/api/hosted/admin/approve", { accountId: 77, runtime: "slopkit-shared" })).status).toBe(200);
     const bob = (await store.list()).find((t) => t.id === "gh-77");
     expect(bob?.defaultRuntime).toBe("slopkit-shared");
     expect(await store.waitlist()).toEqual([]);
+  });
+
+  it("let an admin uninvite by account id", async () => {
+    const { store, call } = await setup();
+    await store.invite({ accountId: 30, login: "acme" });
+    expect((await call("/api/hosted/admin/uninvite", { accountId: "x" })).status).toBe(400);
+    expect(await call("/api/hosted/admin/uninvite", { accountId: 30 })).toEqual({ status: 200, body: { ok: true } });
+    expect(await store.invites()).toEqual([]);
   });
 
   it("refuse an invite of a login GitHub does not know", async () => {
@@ -164,12 +172,6 @@ describe("hosted admin routes", () => {
     await store.putWaitlist({ login: "acme", installationId: 3, accountId: 30 });
     expect((await call("/api/hosted/onboarding", { login: "acme", runtime: { kind: "slopkit", name: "shared" } })).status).toBe(403);
     expect((await call("/api/hosted/onboarding", { tenantId: "gh-30", runtime: { kind: "slopkit", name: "shared" } })).status).toBe(403);
-  });
-
-  it("refuse onboarding a waitlist row without an account id: it belongs to nobody until the migration", async () => {
-    const { store, call } = await setup({ user: "bob" });
-    await store.putWaitlist({ login: "bob", installationId: 9 });
-    expect((await call("/api/hosted/onboarding", { login: "bob", runtime: { kind: "slopkit", name: "shared" } })).status).toBe(409);
   });
 
   it("let an org owner set their own runtime after approval, never a SlopKit one", async () => {
@@ -271,24 +273,24 @@ describe("hosted admin routes", () => {
     const { store, call } = await setup();
     await store.putTenant({ id: "gh-77", name: "bob" });
     await store.putWaitlist({ login: "bob", installationId: 9, accountId: 77 });
-    expect((await call("/api/hosted/admin/approve", { login: "bob", runtime: "slopkit-shared" })).status).toBe(200);
+    expect((await call("/api/hosted/admin/approve", { accountId: 77, runtime: "slopkit-shared" })).status).toBe(200);
     expect((await store.list()).find((t) => t.id === "gh-77")?.defaultRuntime).toBe("slopkit-shared");
   });
 
   it("never let an owner attach a SlopKit runtime through the invite or approve routes", async () => {
     const { store, call } = await setup({ user: "bob" });
     await store.putWaitlist({ login: "bob", installationId: 9, accountId: 77 });
-    expect((await call("/api/hosted/admin/approve", { login: "bob", runtime: "slopkit-shared" })).status).toBe(403);
+    expect((await call("/api/hosted/admin/approve", { accountId: 77, runtime: "slopkit-shared" })).status).toBe(403);
     expect((await store.list())).toEqual([]);
   });
 
   it("approve an own runtime the account supplied while waitlisted", async () => {
     const { store, written, call } = await setup();
     await store.putWaitlist({ login: "bob", installationId: 9, accountId: 77 });
-    await store.setWaitlistRequest("bob", { runtime: "own", url: "https://rig.bob.test" });
-    expect((await call("/api/hosted/admin/approve", { login: "bob", runtime: "own" })).status).toBe(422);
+    await store.setWaitlistRequest(77, { runtime: "own", url: "https://rig.bob.test" });
+    expect((await call("/api/hosted/admin/approve", { accountId: 77, runtime: "own" })).status).toBe(422);
     written.set("bao://tenant/gh-77/runtime/own#token", "rig_tok");
-    expect((await call("/api/hosted/admin/approve", { login: "bob", runtime: "own" })).status).toBe(200);
+    expect((await call("/api/hosted/admin/approve", { accountId: 77, runtime: "own" })).status).toBe(200);
     const bob = (await store.list()).find((t) => t.id === "gh-77");
     expect(bob?.defaultRuntime).toBe("own");
     expect(bob?.runtimes[0]?.url).toBe("https://rig.bob.test");
@@ -296,26 +298,29 @@ describe("hosted admin routes", () => {
 
   it("clear a stale invite runtime when approving, so it never comes back", async () => {
     const { store, call } = await setup();
-    await store.invite("bob", "slopkit-shared", 77);
+    await store.invite({ accountId: 77, login: "bob", runtime: "slopkit-shared" });
     await store.putWaitlist({ login: "bob", installationId: 9, accountId: 77 });
-    expect((await call("/api/hosted/admin/approve", { login: "bob" })).status).toBe(200);
+    expect((await call("/api/hosted/admin/approve", { accountId: 77 })).status).toBe(200);
     expect(await store.invitedAccount(77)).toMatchObject({ login: "bob" });
     expect((await store.invitedAccount(77))?.runtime).toBeUndefined();
     expect((await store.list()).find((t) => t.id === "gh-77")?.defaultRuntime).toBeUndefined();
   });
 
-  it("refuse to approve a waitlist row without an account id, and never ask GitHub for one by login", async () => {
+  it("approve by account id only: a login names nobody, and a reclaimed login is another row", async () => {
     const calls: string[] = [];
     const fetchFn = (async (url: string) => {
       calls.push(url);
       return new Response(JSON.stringify({ id: 88, login: "bob" }), { status: 200 });
     }) as typeof fetch;
     const { store, call } = await setup({ fetchFn });
-    await store.putWaitlist({ login: "bob", installationId: 9 });
-    const r = await call("/api/hosted/admin/approve", { login: "bob" });
-    expect(r.status).toBe(409);
-    expect(r.body?.error).toMatch(/migrate-hosted-tenants/);
-    expect(await store.list()).toEqual([]);
+    await store.putWaitlist({ login: "bob", installationId: 9, accountId: 77 });
+    // Account 77 renamed away; account 88 took "bob" and installed.
+    await store.putWaitlist({ login: "bob", installationId: 10, accountId: 88 });
+    expect((await call("/api/hosted/admin/approve", { login: "bob" })).status).toBe(400);
+    expect((await call("/api/hosted/admin/approve", { accountId: 99 })).status).toBe(409);
+    expect((await call("/api/hosted/admin/approve", { accountId: 77 })).status).toBe(200);
+    expect((await store.list()).map((t) => t.id)).toEqual(["gh-77"]);
+    expect((await store.waitlist()).map((w) => w.accountId)).toEqual([88]);
     expect(calls).toEqual([]);
   });
 
@@ -331,7 +336,7 @@ describe("hosted admin routes", () => {
   it("let an admin change and remove a tenant by its id", async () => {
     const { store, call } = await setup();
     await store.putTenant({ id: "gh-30", name: "acme" });
-    await store.invite("acme", null, 30);
+    await store.invite({ accountId: 30, login: "acme", runtime: null });
     expect((await call("/api/hosted/admin/runtime", { tenantId: "gh-30", runtime: "slopkit-shared" })).status).toBe(200);
     expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
     expect((await call("/api/hosted/admin/runtime", { login: "acme", runtime: null })).status).toBe(400);

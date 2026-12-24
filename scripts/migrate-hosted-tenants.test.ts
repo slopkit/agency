@@ -1,5 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { appInstallations, parseArgs, runtimeRevoker } from "./migrate-hosted-tenants.ts";
+import type { HostedApp } from "../src/tenants/hosted.ts";
+import { appInstallations, parseArgs, runMigration, runtimeRevoker, serialQueries } from "./migrate-hosted-tenants.ts";
+
+const app: HostedApp = {
+  appId: "1", slug: "slopkit-agency", keyRef: "bao://platform/github-app#private_key",
+  webhookSecretRef: "bao://platform/github-app#webhook_secret", apiUrl: "https://api.github.com", webUrl: "https://github.com",
+};
+
+/** A database from before account ids: no account_id columns, no journal. */
+function legacyDb() {
+  const sql: string[] = [];
+  const columns = [
+    ...["id", "name", "default_runtime", "created_at", "suspended_at"].map((c) => ["agency_tenant", c]),
+    ...["login", "installation_id", "created_at", "requested_runtime"].map((c) => ["agency_hosted_waitlist", c]),
+    ...["login", "created_at", "runtime"].map((c) => ["agency_hosted_invite", c]),
+    ...["gitlab_user_id", "username"].map((c) => ["kit_console_sessions", c]),
+  ];
+  const db = {
+    sql,
+    async query(text: string) {
+      sql.push(text.trim());
+      const rows = (): unknown[] => {
+        if (text.includes("information_schema")) return columns.map(([table_name, column_name]) => ({ table_name, column_name }));
+        if (text.includes("from agency_tenant")) return [{ id: "gh-acme", name: "acme", default_runtime: null, suspended_at: null, created_at: "2026-06-01T10:00:00.000Z" }];
+        if (text.includes("from agency_hosted_waitlist")) return [{ login: "bob", installation_id: 700, account_id: null, created_at: "2026-06-02T00:00:00Z" }];
+        if (text.includes("from agency_hosted_invite")) return [{ login: "carol", account_id: null }];
+        if (text.includes("from kit_console_sessions")) return [{ user_id: 7, username: "acme" }];
+        return [];
+      };
+      return { rows: rows() as never[] };
+    },
+  };
+  return db;
+}
 
 describe("migrate-hosted-tenants", () => {
   it("is a dry run unless told --write, and reads --map", () => {
@@ -48,5 +81,62 @@ describe("migrate-hosted-tenants", () => {
       "DELETE https://rig.test/v1/tokens/b Bearer admin",
       "DELETE https://rig.test/v1/tokens/e Bearer admin",
     ]);
+  });
+
+  it("dry run: reads a schema from before ids in a read-only transaction and writes nothing", async () => {
+    const db = legacyDb();
+    const lines: string[] = [];
+    const code = await runMigration({ write: false, map: new Map() }, {
+      db, app, secrets: { get: async () => null },
+      installations: async () => [
+        { id: 501, account: { id: 7, login: "acme" }, created_at: "2026-06-01T09:59:00Z" },
+        { id: 700, account: { id: 77, login: "bob" }, created_at: "2026-06-02T00:00:00Z" },
+      ],
+      accounts: async (list) => new Map(list.map((i) => [i.account.id, { createdAt: "2015-01-01T00:00:00Z" }])),
+      revoke: async () => {
+        throw new Error("the dry run revoked");
+      },
+      log: (l) => lines.push(l), warn: () => {},
+    });
+    expect(code).toBe(1);
+    expect(db.sql[0]).toBe("begin transaction read only");
+    expect(db.sql.at(-1)).toBe("rollback");
+    for (const statement of db.sql) expect(statement).toMatch(/^(select|begin transaction read only$|rollback$)/);
+    expect(lines).toEqual([
+      expect.stringMatching(/^move gh-acme -> gh-7 \(by login; account acme id 7 created 2015-01-01T00:00:00Z, installation 501 created/),
+      "waitlist bob: account id 77 (installation 700)",
+      expect.stringMatching(/^skip invite carol: /),
+    ]);
+  });
+
+  it("--write adds only the migration's columns and journal before it moves anything", async () => {
+    const db = legacyDb();
+    await runMigration({ write: true, map: new Map() }, {
+      db, app, secrets: { get: async () => null, put: async () => {}, remove: async () => {} },
+      installations: async () => [],
+      accounts: async () => new Map(),
+      revoke: async () => [],
+      log: () => {}, warn: () => {},
+    });
+    const ddl = db.sql.filter((s) => /^(alter|create|drop)/i.test(s) || /\n\s*(alter|create|drop)/i.test(s));
+    expect(ddl.join("\n")).not.toMatch(/drop constraint|unique index/);
+    expect(ddl.join("\n")).toMatch(/add column if not exists account_id/);
+    expect(ddl.join("\n")).toMatch(/create table if not exists agency_hosted_migration/);
+  });
+
+  it("sends one query at a time on the one connection", async () => {
+    let busy = 0;
+    let most = 0;
+    const db = serialQueries({
+      async query(sql: string) {
+        most = Math.max(most, ++busy);
+        await new Promise((r) => setTimeout(r, 1));
+        busy--;
+        if (sql === "bad") throw new Error("bad");
+        return { rows: [] };
+      },
+    });
+    await Promise.all([db.query("a"), db.query("bad").catch(() => {}), db.query("c")]);
+    expect(most).toBe(1);
   });
 });

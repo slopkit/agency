@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AGENCY_TENANT,
   mintOperatorControlToken,
   mintRigToken,
   OPERATOR_CONTROL_TTL_MS,
   refreshOperatorControlToken,
+  resetOperatorControlCache,
 } from "./rig-mint.ts";
 
 function answering(status: number, body: unknown) {
@@ -105,6 +106,59 @@ describe("mintOperatorControlToken", () => {
 });
 
 describe("refreshOperatorControlToken", () => {
+  beforeEach(() => resetOperatorControlCache());
+  afterEach(() => vi.useRealTimers());
+
+  it("mints once for a burst of hits and again once less than 12 h is left", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T00:00:00Z"));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    let mints = 0;
+    const fetchFn = vi.fn((url: string | URL | Request) => {
+      if (String(url).endsWith("/v1/tokens")) mints++;
+      return Promise.resolve(
+        String(url).endsWith("/v1/tokens")
+          ? new Response(JSON.stringify({ id: `t${mints}`, token: "fresh" }), { status: 201 })
+          : new Response("{}", { status: 201 }),
+      );
+    });
+    const env = { RIG_RUNTIME_URL: "https://rig.example", RIG_RUNTIME_TOKEN: "admin" } as NodeJS.ProcessEnv;
+    const session = { id: "s1", name: "agency-operator-a" };
+    const burst = await Promise.all(Array.from({ length: 20 }, () => refreshOperatorControlToken(env, session, fetchFn)));
+    expect(burst.filter(Boolean)).toHaveLength(1);
+    expect(mints).toBe(1);
+    vi.setSystemTime(new Date("2026-12-24T11:59:00Z"));
+    expect(await refreshOperatorControlToken(env, session, fetchFn)).toBe(false);
+    expect(mints).toBe(1);
+    vi.setSystemTime(new Date("2026-12-24T12:01:00Z"));
+    expect(await refreshOperatorControlToken(env, session, fetchFn)).toBe(true);
+    expect(mints).toBe(2);
+    // Another session is its own window.
+    expect(await refreshOperatorControlToken(env, { id: "s2", name: "agency-operator-b" }, fetchFn)).toBe(true);
+    log.mockRestore();
+  });
+
+  it("counts the token minted at create time, and tries again after a failed upload", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    let upload = 500;
+    const fetchFn = vi.fn((url: string | URL | Request) => Promise.resolve(
+      String(url).endsWith("/v1/tokens")
+        ? new Response(JSON.stringify({ id: "t", token: "fresh" }), { status: 201 })
+        : new Response("x", { status: upload }),
+    ));
+    const env = { RIG_RUNTIME_URL: "https://rig.example", RIG_RUNTIME_TOKEN: "admin" } as NodeJS.ProcessEnv;
+    expect(await refreshOperatorControlToken(env, { id: "s1", name: "a" }, fetchFn)).toBe(false);
+    upload = 201;
+    expect(await refreshOperatorControlToken(env, { id: "s1", name: "a" }, fetchFn)).toBe(true);
+    await mintOperatorControlToken(env, fetchFn, "b");
+    const before = fetchFn.mock.calls.length;
+    expect(await refreshOperatorControlToken(env, { id: "s2", name: "b" }, fetchFn)).toBe(false);
+    expect(fetchFn.mock.calls.length).toBe(before);
+    log.mockRestore();
+    error.mockRestore();
+  });
+
   it("mints a fresh token and uploads it into the session with the administrative token", async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     const fetchFn = vi.fn((url: string | URL | Request, init?: RequestInit) => {

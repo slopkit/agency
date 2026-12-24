@@ -240,8 +240,11 @@ describe("createRelayRouter, hosted", () => {
   /** An in-memory tenant store with the hosted tables. */
   function memoryStore(invites: Array<{ login: string; accountId?: number }> = []) {
     const tenants = new Map<string, Tenant>();
-    const invited = new Map(invites.map((i) => [i.login, i.accountId]));
+    // By account id; a fixture invite from before ids by its login.
+    const invited = new Map<number | string, { login: string; accountId?: number }>(invites.map((i) => [i.accountId ?? i.login, i]));
+    /** login → installation id, for the assertions; `waitIds` keys it by account id. */
     const waitlist = new Map<string, number>();
+    const waitIds = new Map<number, string>();
     const store: TenantStore = {
       list: () => Promise.resolve([...tenants.values()].map((t) => structuredClone(t))),
       putTenant: (t) => {
@@ -263,22 +266,28 @@ describe("createRelayRouter, hosted", () => {
         if (tenant) tenant.suspended = suspended || undefined;
         return Promise.resolve(!!tenant);
       },
-      invite: (login, _runtime, accountId) => {
-        const key = login.toLowerCase();
-        invited.set(key, accountId ?? invited.get(key));
+      invite: (e) => {
+        invited.set(e.accountId, { login: e.login.toLowerCase(), accountId: e.accountId });
         return Promise.resolve();
       },
-      uninvite: (login) => Promise.resolve(invited.delete(login.toLowerCase())),
-      invites: () => Promise.resolve([...invited].map(([login, accountId]) => ({
-        login, ...(accountId ? { accountId } : {}), createdAt: "2026-12-19T00:00:00.000Z",
-      }))),
+      uninvite: (key) => Promise.resolve(invited.delete(key)),
+      invites: () => Promise.resolve([...invited.values()].map((i) => ({ ...i, createdAt: "2026-12-19T00:00:00.000Z" }))),
       invitedAccount: (id) => {
-        const hit = [...invited].find(([, accountId]) => accountId === id);
-        return Promise.resolve(hit ? { login: hit[0], accountId: id, createdAt: "2026-12-19T00:00:00.000Z" } : null);
+        const hit = invited.get(id);
+        return Promise.resolve(hit ? { ...hit, createdAt: "2026-12-19T00:00:00.000Z" } : null);
       },
       setWaitlistRequest: () => Promise.resolve(false),
-      putWaitlist: (e) => Promise.resolve(void waitlist.set(e.login.toLowerCase(), e.installationId)),
-      removeWaitlist: (login) => Promise.resolve(waitlist.delete(login.toLowerCase())),
+      putWaitlist: (e) => {
+        const old = waitIds.get(e.accountId);
+        if (old) waitlist.delete(old);
+        waitIds.set(e.accountId, e.login.toLowerCase());
+        return Promise.resolve(void waitlist.set(e.login.toLowerCase(), e.installationId));
+      },
+      removeWaitlist: (key) => {
+        const login = typeof key === "number" ? waitIds.get(key) : key;
+        if (typeof key === "number") waitIds.delete(key);
+        return Promise.resolve(login !== undefined && waitlist.delete(login));
+      },
       waitlist: () => Promise.resolve([...waitlist].map(([login, installationId]) => ({
         login, installationId, createdAt: "2026-12-19T00:00:00.000Z",
       }))),
@@ -353,7 +362,7 @@ describe("createRelayRouter, hosted", () => {
     };
     const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
     const store = createMemoryTenantStore();
-    await store.invite("acme-corp", "slopkit-shared", ACME.accountId);
+    await store.invite({ accountId: ACME.accountId, login: "acme-corp", runtime: "slopkit-shared" });
     const router = createRelayRouter(env, {}, {
       registry: createTenantRegistry({ env, store }),
       store,
@@ -380,7 +389,7 @@ describe("createRelayRouter, hosted", () => {
     };
     const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
     const store = createMemoryTenantStore();
-    await store.invite("acme-corp", "slopkit-shared", ACME.accountId);
+    await store.invite({ accountId: ACME.accountId, login: "acme-corp", runtime: "slopkit-shared" });
     const router = createRelayRouter(env, {}, {
       registry: createTenantRegistry({ env, store }),
       store,
@@ -412,7 +421,7 @@ describe("createRelayRouter, hosted", () => {
   it("clears an invite's runtime on uninstall even when it was never used", async () => {
     const env = { ...hostedEnv };
     const store = createMemoryTenantStore();
-    await store.invite("acme-corp", "slopkit-shared", ACME.accountId);
+    await store.invite({ accountId: ACME.accountId, login: "acme-corp", runtime: "slopkit-shared" });
     const router = createRelayRouter(env, {}, {
       registry: createTenantRegistry({ env, store }),
       store,
@@ -431,7 +440,7 @@ describe("createRelayRouter, hosted", () => {
     };
     const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
     const store = createMemoryTenantStore();
-    await store.invite("acme-corp", "slopkit-gone", ACME.accountId);
+    await store.invite({ accountId: ACME.accountId, login: "acme-corp", runtime: "slopkit-gone" });
     const router = createRelayRouter(env, {}, {
       registry: createTenantRegistry({ env, store }),
       store,
@@ -527,7 +536,7 @@ describe("createRelayRouter, hosted", () => {
   it("admits a waitlisted account on its next delivery once it is invited", async () => {
     const { router, store, tenants, built } = hostedSetup();
     await send(router, appDelivery("installation", fixture("installation-created")));
-    await store.invite("Acme-Corp", undefined, ACME.accountId);
+    await store.invite({ accountId: ACME.accountId, login: "Acme-Corp" });
     expect(await send(router, appDelivery("issues", fixture("issues-opened")))).toBe(204);
     expect([...tenants.keys()]).toEqual(["gh-98123401"]);
     expect(built).toHaveLength(1);

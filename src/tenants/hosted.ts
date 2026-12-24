@@ -204,26 +204,46 @@ export function hostedRuntimesFromEnv(env: NodeJS.ProcessEnv = process.env): Hos
 }
 
 /**
- * `KIT_HOSTED_ADMINS`: the admins' numeric GitHub user ids, comma separated,
- * each optionally labelled with a login for the reader (`wito-dev:1234`).
- * Admins are matched on the id alone: a login can be renamed and registered
- * by someone else. An entry without an id admits nobody and is reported once.
+ * `KIT_HOSTED_ADMINS`: the admins as `<login>:<numeric GitHub user id>`,
+ * comma separated (`wito-dev:2626131`). Admins are matched on the id alone:
+ * a login can be renamed and registered by someone else, so the login is only
+ * a label for the reader. Any other entry (a bare login, a bare number) is
+ * refused, admits nobody and is reported once; the relay reports them at
+ * startup too (`hostedAdminProblems`).
  */
 export function hostedAdmins(env: NodeJS.ProcessEnv = process.env): Set<number> {
   const ids = new Set<number>();
-  for (const raw of (env.KIT_HOSTED_ADMINS ?? "").split(",")) {
-    const entry = raw.trim();
-    if (!entry) continue;
-    const match = /^(?:[A-Za-z0-9-]+:)?([1-9][0-9]{0,15})$/.exec(entry);
-    const id = match ? Number(match[1]) : NaN;
-    if (Number.isSafeInteger(id)) {
+  for (const entry of adminEntries(env)) {
+    const id = adminId(entry);
+    if (id !== null) {
       ids.add(id);
     } else if (!warnedAdmins.has(entry)) {
       warnedAdmins.add(entry);
-      console.error(`relay: KIT_HOSTED_ADMINS entry ${JSON.stringify(entry)} has no numeric GitHub user id; it admits nobody`);
+      console.error(`relay: ${adminProblem(entry)}`);
     }
   }
   return ids;
+}
+
+/** Each `KIT_HOSTED_ADMINS` entry that admits nobody, with why; for startup. */
+export function hostedAdminProblems(env: NodeJS.ProcessEnv = process.env): string[] {
+  const problems = adminEntries(env).filter((e) => adminId(e) === null).map(adminProblem);
+  if (isHosted(env) && hostedAdmins(env).size === 0) problems.push("KIT_HOSTED_ADMINS names no admin; the console has no hosted admin");
+  return problems;
+}
+
+function adminEntries(env: NodeJS.ProcessEnv): string[] {
+  return (env.KIT_HOSTED_ADMINS ?? "").split(",").map((e) => e.trim()).filter(Boolean);
+}
+
+function adminId(entry: string): number | null {
+  const match = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}):([1-9][0-9]{0,15})$/.exec(entry);
+  const id = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+function adminProblem(entry: string): string {
+  return `KIT_HOSTED_ADMINS entry ${JSON.stringify(entry)} is not <login>:<numeric GitHub user id>; it admits nobody (gh api users/<login> --jq .id)`;
 }
 const warnedAdmins = new Set<string>();
 
@@ -288,7 +308,7 @@ export async function admitAccount(
   await store.putConnection(connection);
   if (exists) await store.setSuspended(connection.tenantId, false);
   if (runtime && !exists) await setTenantRuntime(store, connection.tenantId, runtime);
-  await store.removeWaitlist(login);
+  await store.removeWaitlist(account.id);
   return connection.tenantId;
 }
 

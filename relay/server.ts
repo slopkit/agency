@@ -49,6 +49,7 @@ import {
 } from "../src/tenants/secrets.ts";
 import {
   admitAccount,
+  hostedAdminProblems,
   hostedAppFromEnv,
   hostedRuntimesFromEnv,
   hostedTenantId,
@@ -2523,10 +2524,10 @@ export function createRelayRouter(
     const action = String(payload.action ?? "");
     if (event === "installation" && action === "deleted") {
       const removed = await store.removeTenant(tenantId);
-      await store.removeWaitlist(login);
+      await store.removeWaitlist(account.id);
       // A reinstall is admitted again, but never back onto a SlopKit runtime.
       const invite = await store.invitedAccount(account.id);
-      if (invite) await store.invite(invite.login, null);
+      if (invite) await store.invite({ accountId: account.id, login: invite.login, runtime: null });
       registry.invalidate();
       console.log(`relay: hosted ${login} uninstalled${removed ? `, tenant ${tenantId} removed` : ""}`);
       res.writeHead(204).end();
@@ -2556,7 +2557,7 @@ export function createRelayRouter(
       if (choice && !entry) console.log(`relay: hosted ${login} invite names runtime ${choice}, which is not offered; admitted without one`);
       await admitAccount(store, app, account, entry ? slopkitRegistration(entry) : null);
       // An invite's runtime is used once, by the admission that creates the tenant.
-      if (choice && invite) await store.invite(invite.login, null);
+      if (choice && invite) await store.invite({ accountId: account.id, login: invite.login, runtime: null });
     }
     registry.invalidate();
     console.log(`relay: hosted ${login} ${event}.${action} -> tenant ${tenantId}`);
@@ -2765,6 +2766,7 @@ if (import.meta.main) {
         ? `relay: hosted mode, App not configured (${app.missing.join(", ")} unset)`
         : `relay: hosted mode, App ${app.appId} (${app.slug}) at /hooks/github/app`,
     );
+    for (const problem of hostedAdminProblems(process.env)) console.warn(`relay: ${problem}`);
   }
   const handler = createRelayRouter();
   startRelayScheduler(process.env);
