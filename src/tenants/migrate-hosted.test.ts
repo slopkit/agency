@@ -36,7 +36,7 @@ describe("planMigration (the dry run)", () => {
 
   it("maps by login only the one installation that made the tenant, and prints the evidence", () => {
     const plan = planMigration({
-      tenants: [tenant("gh-acme"), tenant("gh-42")], ...none,
+      tenants: [tenant("gh-acme"), { ...tenant("gh-42"), name: "other" }], ...none,
       installations: [install(500, 42, "other"), install(501, 7, "Acme")],
       accounts: facts(7),
     });
@@ -51,7 +51,9 @@ describe("planMigration (the dry run)", () => {
   it("refuses the rename swap: B installed early under another login, then took A's login", () => {
     // B (id 9) installed as "zed" before gh-acme existed and waits; A (id 7)
     // made gh-acme, then renamed to "acme-new"; B renamed "zed" -> "acme".
-    const installations = [install(600, 9, "acme", "2026-05-01T00:00:00.000Z"), install(501, 7, "acme-new")];
+    // Each check alone, with A's installation out of the picture (A's would
+    // turn auto-mapping off for the run; see the next test).
+    const installations = [install(600, 9, "acme", "2026-05-01T00:00:00.000Z")];
     const waitlist = [{ login: "zed", installationId: 600 }];
     const input = { tenants: [tenant("gh-acme")], waitlist, invites: [], installations, accounts: facts(7, 9) };
     const plan = planMigration(input);
@@ -70,8 +72,39 @@ describe("planMigration (the dry run)", () => {
     // Unknown account age: skipped too.
     expect(planMigration({ ...input, waitlist: [], accounts: new Map() }).skips[0]?.reason).toMatch(/did not say when account 9 was made/);
     // The admin maps it to A's installation by hand.
-    const mapped = planMigration({ ...input, map: new Map([["gh-acme", 501]]) });
+    const mapped = planMigration({ ...input, installations: [...installations, install(501, 7, "acme-new")], map: new Map([["gh-acme", 501]]) });
+    expect(mapped.doubts).toEqual([]);
     expect(mapped.moves).toMatchObject([{ legacyId: "gh-acme", tenantId: "gh-7", how: "map" }]);
+  });
+
+  it("refuses every auto-map when the run shows a rename: B admitted as zed renamed into A's old login, no sign-in left", () => {
+    // A (id 7) made gh-acme and renamed to acme-new; B (id 9), admitted as
+    // gh-zed, then renamed zed -> acme. Nothing is waitlisted and A signed
+    // out, so B's installation passes every per-tenant check for gh-acme.
+    const input = {
+      tenants: [tenant("gh-acme"), tenant("gh-zed"), tenant("gh-beta")], ...none,
+      installations: [install(600, 9, "acme", "2026-05-01T00:00:00.000Z"), install(501, 7, "acme-new"), install(502, 8, "beta")],
+      accounts: facts(7, 8, 9),
+    };
+    const plan = planMigration(input);
+    expect(plan.moves).toEqual([]);
+    expect(plan.doubts).toEqual([
+      "gh-zed: no installation has login zed now (a rename, or an uninstall)",
+      "installation 501 (account acme-new id 7) matches no tenant and is not waiting (a rename, or a tenant removed while installed)",
+    ]);
+    // Even gh-beta, which nothing is wrong with, waits for --map.
+    expect(plan.skips.map((x) => x.what)).toEqual(["gh-acme", "gh-zed", "gh-beta"]);
+    expect(plan.skips[0]?.reason).toMatch(/^auto-mapping is off for this run/);
+    expect(describePlan(plan).slice(0, 3)).toEqual([
+      `doubt ${plan.doubts[0]}`,
+      `doubt ${plan.doubts[1]}`,
+      "doubt: so no tenant is mapped by its login in this run; give every one --map",
+    ]);
+    // Every tenant mapped by hand goes through.
+    const mapped = planMigration({ ...input, map: new Map([["gh-acme", 501], ["gh-zed", 600], ["gh-beta", 502]]) });
+    expect(mapped.moves.map((m) => [m.legacyId, m.tenantId, m.how])).toEqual([
+      ["gh-acme", "gh-7", "map"], ["gh-zed", "gh-9", "map"], ["gh-beta", "gh-8", "map"],
+    ]);
   });
 
   it("skips a login someone installed with after the tenant was made, and two installations with one login", () => {
@@ -91,7 +124,8 @@ describe("planMigration (the dry run)", () => {
 
   it("skips a renamed account, and takes it with --map", () => {
     const input = { tenants: [tenant("gh-acme")], ...none, installations: [install(501, 7, "acme-renamed")], accounts: facts(7) };
-    expect(planMigration(input).skips[0]?.reason).toMatch(/no installation has this login/);
+    expect(planMigration(input).skips[0]?.reason).toMatch(/auto-mapping is off/);
+    expect(planMigration(input).doubts[0]).toMatch(/gh-acme: no installation has login acme/);
     const mapped = planMigration({ ...input, map: new Map([["gh-acme", 501]]) });
     expect(mapped.moves).toMatchObject([{ legacyId: "gh-acme", tenantId: "gh-7", account: { id: 7, login: "acme-renamed" }, installationId: 501, how: "map" }]);
     expect(planMigration({ ...input, map: new Map([["gh-acme", 999]]) }).skips[0]?.reason).toMatch(/does not have/);
@@ -113,7 +147,10 @@ describe("planMigration (the dry run)", () => {
   });
 
   it("finishes a move the journal names, whatever the login says now", () => {
-    const journal: JournalEntry[] = [{ legacyId: "gh-acme", tenantId: "gh-7", installationId: 501 }, { legacyId: "gh-gone", tenantId: "gh-8", installationId: 502 }];
+    const journal: JournalEntry[] = [
+      { legacyId: "gh-acme", tenantId: "gh-7", installationId: 501, targetWritten: true },
+      { legacyId: "gh-gone", tenantId: "gh-8", installationId: 502 },
+    ];
     const plan = planMigration({
       tenants: [tenant("gh-acme"), tenant("gh-7")], ...none,
       // Someone else has the login now; the journal still names id 7.
@@ -122,6 +159,31 @@ describe("planMigration (the dry run)", () => {
     expect(plan.moves).toMatchObject([{ legacyId: "gh-acme", tenantId: "gh-7", how: "resume", installationId: 501 }]);
     expect(plan.finished).toEqual([journal[1]]);
     expect(plan.skips).toEqual([]);
+  });
+
+  it("doubts a tenant named after its own number: an all-digit login's legacy tenant reads as an account id", () => {
+    const plan = planMigration({
+      tenants: [{ ...tenant("gh-12345"), name: "12345" }, tenant("gh-acme")], ...none,
+      installations: [install(501, 7, "acme")], accounts: facts(7),
+    });
+    expect(plan.doubts).toEqual([expect.stringMatching(/^gh-12345: named 12345, its own number/)]);
+    expect(plan.moves).toEqual([]);
+  });
+
+  it("does not resume onto a gh-<id> the earlier run did not make, nor over a different --map", () => {
+    const base = {
+      tenants: [tenant("gh-acme"), tenant("gh-7")], ...none,
+      installations: [install(501, 7, "acme"), install(502, 8, "other")], accounts: facts(7, 8),
+    };
+    const foreign = planMigration({ ...base, journal: [{ legacyId: "gh-acme", tenantId: "gh-7", installationId: 501 }] });
+    expect(foreign.moves).toEqual([]);
+    expect(foreign.skips[0]?.reason).toMatch(/gh-7 exists and that run did not make it.*--forget gh-acme/);
+    const remapped = planMigration({
+      ...base, journal: [{ legacyId: "gh-acme", tenantId: "gh-7", installationId: 501, targetWritten: true }],
+      map: new Map([["gh-acme", 502]]),
+    });
+    expect(remapped.moves).toEqual([]);
+    expect(remapped.skips[0]?.reason).toMatch(/not installation 502; --forget gh-acme first/);
   });
 
   it("gives waitlist rows the account id of their installation, drops a duplicate, and never matches an invite by login", () => {
@@ -174,6 +236,7 @@ async function world() {
   const deps: ApplyDeps = {
     store, secrets, app, log: (l) => lines.push(l),
     journalStart: async (e) => void (journal.has(e.legacyId) || journal.set(e.legacyId, e)),
+    journalTargetWritten: async (id) => void journal.set(id, { ...journal.get(id)!, targetWritten: true }),
     journalEnd: async (id) => void journal.delete(id),
     fixWaitlist: async (f) => void fixes.push(f),
     dropWaitlist: async (d) => void fixes.push({ drop: d }),

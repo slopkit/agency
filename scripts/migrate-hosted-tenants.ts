@@ -47,10 +47,13 @@ import { resolveEnvRefs, secretStoreFromEnv, type SecretStore } from "../src/ten
 import { createTenantStore, MIGRATION_COLUMNS, type Queryable } from "../src/tenants/store.ts";
 import type { Tenant } from "../src/tenants/types.ts";
 
-const USAGE = "usage: migrate-hosted-tenants.ts [--write] [--map gh-<login>=<installation id> …]";
+const USAGE = "usage: migrate-hosted-tenants.ts [--write] [--map gh-<login>=<installation id> …] [--forget gh-<login> …]";
 
-export function parseArgs(argv: string[]): { write: boolean; map: Map<string, number> } {
+export type Args = { write: boolean; map: Map<string, number>; forget?: Set<string> };
+
+export function parseArgs(argv: string[]): Args {
   const map = new Map<string, number>();
+  const forget = new Set<string>();
   let write = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -60,11 +63,15 @@ export function parseArgs(argv: string[]): { write: boolean; map: Map<string, nu
       const match = /^(gh-[a-z0-9][a-z0-9-]*)=([1-9][0-9]*)$/.exec(argv[++i] ?? "");
       if (!match) throw new Error(`--map takes gh-<login>=<installation id>\n${USAGE}`);
       map.set(match[1]!, Number(match[2]));
+    } else if (arg === "--forget") {
+      const id = argv[++i] ?? "";
+      if (!/^gh-[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error(`--forget takes gh-<login>\n${USAGE}`);
+      forget.add(id);
     } else {
       throw new Error(`unknown argument ${arg}\n${USAGE}`);
     }
   }
-  return { write, map };
+  return { write, map, ...(forget.size ? { forget } : {}) };
 }
 
 /** Every installation of the App, page by page, with its JWT. */
@@ -142,7 +149,8 @@ create table if not exists agency_hosted_migration (
   tenant_id text not null,
   installation_id bigint not null,
   started_at timestamptz not null default now()
-)`;
+);
+alter table agency_hosted_migration add column if not exists target_written boolean not null default false`;
 
 export type State = {
   tenants: Tenant[];
@@ -197,10 +205,16 @@ export async function readState(db: Queryable): Promise<State> {
     state.signIns = signIns.rows.map((r) => ({ userId: Number(r.user_id), username: String(r.username) }));
   }
   if (has("agency_hosted_migration")) {
-    const journal = await db.query<{ legacy_id: string; tenant_id: string; installation_id: string | number }>(
-      "select legacy_id, tenant_id, installation_id from agency_hosted_migration order by legacy_id",
+    const written = has("agency_hosted_migration", "target_written") ? "target_written" : "false as target_written";
+    const journal = await db.query<{ legacy_id: string; tenant_id: string; installation_id: string | number; target_written: boolean }>(
+      `select legacy_id, tenant_id, installation_id, ${written} from agency_hosted_migration order by legacy_id`,
     );
-    state.journal = journal.rows.map((r) => ({ legacyId: r.legacy_id, tenantId: r.tenant_id, installationId: Number(r.installation_id) }));
+    state.journal = journal.rows.map((r) => ({
+      legacyId: r.legacy_id,
+      tenantId: r.tenant_id,
+      installationId: Number(r.installation_id),
+      ...(r.target_written ? { targetWritten: true } : {}),
+    }));
   }
   return state;
 }
@@ -217,8 +231,12 @@ export type RunDeps = {
   warn?: (line: string) => void;
 };
 
-/** The dry run or the write; answers the exit code. */
-export async function runMigration(args: { write: boolean; map: Map<string, number> }, deps: RunDeps): Promise<number> {
+/**
+ * The dry run or the write; answers the exit code. `--forget` drops a
+ * tenant's journal entry first (planned without it in the dry run), so a
+ * move an earlier run started can be mapped anew.
+ */
+export async function runMigration(args: Args, deps: RunDeps): Promise<number> {
   const log = deps.log ?? console.log;
   const warn = deps.warn ?? console.error;
   const { db } = deps;
@@ -236,6 +254,16 @@ export async function runMigration(args: { write: boolean; map: Map<string, numb
       await db.query("rollback");
     }
   }
+  for (const legacyId of args.forget ?? []) {
+    const entry = state.journal.find((j) => j.legacyId === legacyId);
+    if (!entry) {
+      warn(`--forget ${legacyId}: no journal entry`);
+      continue;
+    }
+    if (args.write) await db.query("delete from agency_hosted_migration where legacy_id = $1", [legacyId]);
+    log(`forget ${legacyId}: the move to ${entry.tenantId} an earlier run started${args.write ? "" : " (dry run: planned without it)"}`);
+  }
+  state.journal = state.journal.filter((j) => !args.forget?.has(j.legacyId));
   const accounts = await deps.accounts(accountsToLookUp({ tenants: state.tenants, installations, map: args.map }));
   const plan = planMigration({ ...state, installations, accounts, map: args.map });
   for (const line of describePlan(plan)) log(line);
@@ -253,6 +281,9 @@ export async function runMigration(args: { write: boolean; map: Map<string, numb
           "insert into agency_hosted_migration (legacy_id, tenant_id, installation_id) values ($1, $2, $3) on conflict (legacy_id) do nothing",
           [e.legacyId, e.tenantId, e.installationId],
         );
+      },
+      journalTargetWritten: async (legacyId) => {
+        await db.query("update agency_hosted_migration set target_written = true where legacy_id = $1", [legacyId]);
       },
       journalEnd: async (legacyId) => {
         await db.query("delete from agency_hosted_migration where legacy_id = $1", [legacyId]);

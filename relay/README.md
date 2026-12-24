@@ -773,8 +773,13 @@ reads the App's installations with its JWT. A legacy tenant holds nothing
 id-like, so it is mapped by its login, and only when exactly one installation
 has the login, that installation existed when the tenant was made, its account
 existed before, it is not on the waitlist, and no console sign-in shows the
-login held by another user id. Everything else is skipped with the reason; map
-it by hand with `--map gh-<login>=<installation id>`. Every move prints the
+login held by another user id. Any sign of a rename in the run (a legacy tenant whose login no installation
+has, an installation off the waitlist that matches no tenant, or a `gh-<n>`
+tenant named `<n>`, an all-digit login's) turns auto-mapping off for every
+tenant. Everything else is skipped with the reason; map
+it by hand with `--map gh-<login>=<installation id>`. A journaled move wins over
+a later `--map`, and is not resumed onto a `gh-<id>` it did not write;
+`--forget gh-<login>` drops its journal entry. Every move prints the
 account's id and creation time and the installation's id and creation time.
 
 The dry run (the default) reads in a read-only transaction and writes

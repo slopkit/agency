@@ -15,7 +15,13 @@
  * - its account existed before the tenant was made;
  * - the installation is not on the waitlist (an account that waits was not
  *   admitted, so it is not this tenant);
- * - no console sign-in shows the login held by another GitHub user id.
+ * - no console sign-in shows the login held by another GitHub user id;
+ * - and nothing in the run shows a rename at all: no legacy tenant whose
+ *   login no installation has, and no installation (off the waitlist) that
+ *   matches no tenant. A rename shows up as both, and the checks above miss
+ *   an attacker admitted under their own login who renamed into a victim's
+ *   old login once the victim renamed away (sign-in rows go at logout). So
+ *   one sign of a rename turns auto-mapping off for every tenant of the run.
  *
  * Anything else is skipped with the reason and the evidence, for an admin to
  * map by hand (`--map gh-<login>=<installation id>`). Every move prints the
@@ -62,8 +68,12 @@ export type LegacyWaitlistRow = { login: string; installationId: number; account
 export type LegacyInvite = { login: string; accountId?: number };
 /** A console sign-in: the GitHub user id that held `username` then. */
 export type SignIn = { userId: number; username: string };
-/** A move a run started (`agency_hosted_migration`). */
-export type JournalEntry = { legacyId: string; tenantId: string; installationId: number };
+/**
+ * A move a run started (`agency_hosted_migration`). `targetWritten`: the run
+ * wrote `tenantId` itself, so a resume may find it; a `tenantId` that exists
+ * without it was made by someone else.
+ */
+export type JournalEntry = { legacyId: string; tenantId: string; installationId: number; targetWritten?: boolean };
 
 /** How much later than its installation a tenant may have been made. */
 const CREATED_SLACK_MS = 10 * 60 * 1000;
@@ -88,6 +98,8 @@ export type MigrationPlan = {
   /** Journal entries whose legacy tenant is gone already: only the entry is left to clear. */
   finished: JournalEntry[];
   skips: Skip[];
+  /** Why auto-mapping is off for this run; empty when it is on. */
+  doubts: string[];
 };
 
 /** `gh-<login>`: a hosted tenant id that is not an account id. */
@@ -117,7 +129,7 @@ export function planMigration(input: {
   /** `gh-<login>` → installation id, from `--map`. */
   map?: Map<string, number>;
 }): MigrationPlan {
-  const plan: MigrationPlan = { moves: [], waitlist: [], waitlistDrops: [], finished: [], skips: [] };
+  const plan: MigrationPlan = { moves: [], waitlist: [], waitlistDrops: [], finished: [], skips: [], doubts: renameDoubts(input) };
   const byInstallation = new Map(input.installations.map((i) => [i.id, i]));
   const existing = new Map(input.tenants.map((t) => [t.id, t]));
   const journal = new Map((input.journal ?? []).map((j) => [j.legacyId, j]));
@@ -137,6 +149,21 @@ export function planMigration(input: {
     if (!isLegacyHostedId(tenant.id)) continue;
     const login = tenant.id.slice("gh-".length);
     const started = journal.get(tenant.id);
+    const mapped = input.map?.get(tenant.id);
+    if (started && mapped !== undefined && mapped !== started.installationId) {
+      plan.skips.push({
+        what: tenant.id,
+        reason: `an earlier run started moving it to ${started.tenantId} (installation ${started.installationId}), not installation ${mapped}; --forget ${tenant.id} first to map it anew`,
+      });
+      continue;
+    }
+    if (started && existing.has(started.tenantId) && !started.targetWritten) {
+      plan.skips.push({
+        what: tenant.id,
+        reason: `an earlier run started moving it, but ${started.tenantId} exists and that run did not make it; remove one of the two by hand, or --forget ${tenant.id}`,
+      });
+      continue;
+    }
     if (started) {
       // A run moved part of it: finish that move, whatever the login names now.
       const installation = byInstallation.get(started.installationId);
@@ -152,7 +179,6 @@ export function planMigration(input: {
       taken.add(started.tenantId);
       continue;
     }
-    const mapped = input.map?.get(tenant.id);
     let installation: Installation;
     let how: TenantMove["how"];
     if (mapped !== undefined) {
@@ -163,6 +189,9 @@ export function planMigration(input: {
       }
       installation = found;
       how = "map";
+    } else if (plan.doubts.length) {
+      plan.skips.push({ what: tenant.id, reason: `auto-mapping is off for this run (see the doubt lines); check it and map it with --map ${tenant.id}=<installation id>` });
+      continue;
     } else {
       const found = autoMap(tenant, login, input, waiting);
       if (typeof found === "string") {
@@ -222,6 +251,45 @@ export function planMigration(input: {
   return plan;
 }
 
+/**
+ * Signs of a rename anywhere in the run, each of which turns auto-mapping
+ * off: a legacy tenant (not journaled) whose login no installation has, and
+ * an installation off the waitlist that matches no tenant by login, by
+ * account id (`gh-<id>`), by `--map` or by the journal.
+ */
+function renameDoubts(input: {
+  tenants: Tenant[];
+  waitlist: LegacyWaitlistRow[];
+  installations: Installation[];
+  journal?: JournalEntry[];
+  map?: Map<string, number>;
+}): string[] {
+  const doubts: string[] = [];
+  const journaled = new Set((input.journal ?? []).map((j) => j.legacyId));
+  const logins = new Set(input.installations.map((i) => lower(i.account.login)));
+  const legacy = input.tenants.filter((t) => isLegacyHostedId(t.id) && !journaled.has(t.id));
+  for (const t of legacy) {
+    if (!logins.has(t.id.slice("gh-".length))) doubts.push(`${t.id}: no installation has login ${t.id.slice("gh-".length)} now (a rename, or an uninstall)`);
+  }
+  // A login may be all digits: its legacy tenant then reads as an account
+  // id, and the relay would give it to that account. A tenant made by the
+  // relay that keys on ids is named after a login, never after its own id.
+  for (const t of input.tenants) {
+    if (hostedAccountId(t.id) !== null && t.name === t.id.slice("gh-".length)) {
+      doubts.push(`${t.id}: named ${t.name}, its own number: the legacy tenant of an all-digit login? Check it, and move or remove it by hand`);
+    }
+  }
+  const tenantIds = new Set(input.tenants.map((t) => t.id));
+  const legacyLogins = new Set(legacy.map((t) => t.id.slice("gh-".length)));
+  const claimed = new Set([...(input.map?.values() ?? []), ...(input.journal ?? []).map((j) => j.installationId)]);
+  const waiting = new Set(input.waitlist.map((w) => w.installationId));
+  for (const i of input.installations) {
+    if (waiting.has(i.id) || claimed.has(i.id) || tenantIds.has(`gh-${i.account.id}`) || legacyLogins.has(lower(i.account.login))) continue;
+    doubts.push(`installation ${i.id} (account ${i.account.login} id ${i.account.id}) matches no tenant and is not waiting (a rename, or a tenant removed while installed)`);
+  }
+  return doubts;
+}
+
 /** The one installation a tenant maps to by its login, or why there is none. */
 function autoMap(
   tenant: Tenant,
@@ -257,6 +325,8 @@ function autoMap(
 export function describePlan(plan: MigrationPlan): string[] {
   const by = { login: "by login", map: "by --map", resume: "finishing an earlier run" } as const;
   return [
+    ...plan.doubts.map((d) => `doubt ${d}`),
+    ...(plan.doubts.length ? ["doubt: so no tenant is mapped by its login in this run; give every one --map"] : []),
     ...plan.moves.map((m) => `move ${m.legacyId} -> ${m.tenantId} (${by[m.how]}; ${m.evidence})`),
     ...plan.finished.map((j) => `finished ${j.legacyId} -> ${j.tenantId}: clear its journal entry`),
     ...plan.waitlist.map((w) => `waitlist ${w.login}: account id ${w.accountId} (installation ${w.installationId})`),
@@ -276,6 +346,8 @@ export type ApplyDeps = {
   app: HostedApp;
   /** Record a move before any of it is written. */
   journalStart(entry: JournalEntry): Promise<void>;
+  /** Record that the run wrote the move's `gh-<id>` tenant. */
+  journalTargetWritten(legacyId: string): Promise<void>;
   /** Clear a move's entry once the legacy tenant is gone. */
   journalEnd(legacyId: string): Promise<void>;
   /** Give a waitlist row from before ids its account id. */
@@ -323,8 +395,12 @@ export async function applyMigration(plan: MigrationPlan, deps: ApplyDeps): Prom
       log(`skip ${move.legacyId}: gone since the plan was made`);
       continue;
     }
+    if (move.how !== "resume" && tenants.has(move.tenantId)) {
+      throw new Error(`${move.tenantId} appeared since the plan was made; is the relay still running? Nothing of ${move.legacyId} was written`);
+    }
     await deps.journalStart({ legacyId: move.legacyId, tenantId: move.tenantId, installationId: move.installationId });
     if (!tenants.has(move.tenantId)) await store.putTenant({ id: move.tenantId, name: move.account.login, defaultRuntime: null });
+    await deps.journalTargetWritten(move.legacyId);
     await store.putConnection(hostedConnection(move.account, deps.app));
     for (const runtime of legacy.runtimes) {
       let tokenRef = runtime.tokenRef;

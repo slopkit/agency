@@ -40,6 +40,8 @@ describe("migrate-hosted-tenants", () => {
     expect(parseArgs(["--map", "gh-acme=501", "--write"])).toEqual({ write: true, map: new Map([["gh-acme", 501]]) });
     expect(() => parseArgs(["--map", "gh-7=x"])).toThrow(/--map/);
     expect(() => parseArgs(["--force"])).toThrow(/unknown argument/);
+    expect(parseArgs(["--forget", "gh-acme"]).forget).toEqual(new Set(["gh-acme"]));
+    expect(() => parseArgs(["--forget", "gh-7 x"])).toThrow(/--forget/);
   });
 
   it("lists every installation with the App JWT, page by page", async () => {
@@ -138,5 +140,33 @@ describe("migrate-hosted-tenants", () => {
     });
     await Promise.all([db.query("a"), db.query("bad").catch(() => {}), db.query("c")]);
     expect(most).toBe(1);
+  });
+
+  it("--forget drops a journal entry: planned without it in the dry run, deleted with --write", async () => {
+    for (const write of [false, true]) {
+      const db = legacyDb();
+      const query = db.query.bind(db);
+      db.query = async (text: string, params?: unknown[]) => {
+        if (text.includes("information_schema")) {
+          const r = await query(text);
+          return { rows: [...r.rows, ...["legacy_id", "tenant_id", "installation_id", "target_written"].map((c) => ({ table_name: "agency_hosted_migration", column_name: c }))] as never[] };
+        }
+        if (text.startsWith("select") && text.includes("from agency_hosted_migration")) {
+          sqlParams.push(params);
+          return { rows: [{ legacy_id: "gh-acme", tenant_id: "gh-9", installation_id: 600, target_written: false }] as never[] };
+        }
+        return query(text);
+      };
+      const sqlParams: unknown[] = [];
+      const lines: string[] = [];
+      await runMigration({ write, map: new Map([["gh-acme", 501]]), forget: new Set(["gh-acme"]) }, {
+        db, app, secrets: { get: async () => null, put: async () => {}, remove: async () => {} },
+        installations: async () => [{ id: 501, account: { id: 7, login: "acme" }, created_at: "2026-06-01T09:59:00Z" }],
+        accounts: async () => new Map(), revoke: async () => [], log: (l) => lines.push(l), warn: () => {},
+      });
+      expect(lines[0]).toMatch(/^forget gh-acme: the move to gh-9/);
+      expect(lines.some((l) => l.startsWith("move gh-acme -> gh-7 (by --map"))).toBe(true);
+      expect(db.sql.includes("delete from agency_hosted_migration where legacy_id = $1")).toBe(write);
+    }
   });
 });
