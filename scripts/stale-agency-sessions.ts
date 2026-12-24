@@ -11,20 +11,31 @@
  *   node scripts/stale-agency-sessions.ts            list them (the default)
  *   node scripts/stale-agency-sessions.ts --delete   delete them as well
  *
- * A session counts as stale when its name is an Agency one (`agency-…`, or
+ * A session is a candidate when its name is an Agency one (`agency-…`, or
  * a hosted tenant's namespaced `<tenant>.agency-…`) and either
  * no token created it (the runtime's operator, or a tokenless trigger), or
  * the JWT that did is revoked, unknown, or does not descend from a live
  * Agency root (`agency`) or a hosted tenant's (`hosted/<tenant>`). The shared
  * runtime also serves the hosted relay's tenants, whose sessions carry the
  * same `agency-` names: those are never listed, nor is a session an opaque
- * token created. Each row names the session's tenant. The default only lists;
+ * token created.
+ *
+ * A candidate is stuck, and listed, only when the relay cannot reach it. A
+ * role without `RIG_TOKEN_<ROLE>` (often the steward and the indexer) makes
+ * its sessions with the administrative token, which reaches every session:
+ * those are spared. For a role with one, the script asks the runtime for the
+ * session's name with that token, as the relay would, and lists the session
+ * only when the answer is 403 or 404. A hosted tenant's namespaced session is
+ * always made with the tenant's own token, so one no token made is stuck.
+ * Every row says why. Run it with the relay's `RIG_TOKEN_<ROLE>` values; with
+ * none set, every bare-named candidate is spared. The default only lists;
  * deleting one ends its conversation, and the next mention starts the role
  * cold.
  *
  * Env: RIG_RUNTIME_URL; RIG_RUNTIME_TOKEN (the administrative token: only it
- * lists every session and token).
+ * lists every session and token); the relay's RIG_TOKEN_<ROLE> values.
  */
+import { roleOfSessionName, roleRigTokenVar } from "../src/runtime/rig-tokens.ts";
 
 type SessionRow = {
   id: string;
@@ -89,7 +100,7 @@ export function tenantOf(session: SessionRow, roots: Map<string, string | null>)
 /** An Agency session name, bare or in a tenant's namespace (`session-namespace.ts`). */
 const AGENCY_NAME = /^(?:[a-z0-9][a-z0-9-]*\.)?agency-/;
 
-/** Agency-named sessions no live Agency or hosted root's tokens reach. */
+/** Agency-named sessions no live Agency or hosted root's tokens made: the candidates. */
 export function staleSessions(sessions: SessionRow[], tokens: TokenRow[]): SessionRow[] {
   const roots = rootLabels(tokens);
   return sessions.filter((s) => {
@@ -99,6 +110,34 @@ export function staleSessions(sessions: SessionRow[], tokens: TokenRow[]): Sessi
     const label = roots.get(s.tokenJti);
     return !(label && keptRoot(label));
   });
+}
+
+/**
+ * Whether the relay is locked out of a candidate session, and why. `probe`
+ * answers the HTTP status of a by-name lookup with a role's token.
+ */
+export async function judge(
+  session: SessionRow,
+  env: NodeJS.ProcessEnv,
+  probe: (name: string, roleToken: string) => Promise<number>,
+): Promise<{ stuck: boolean; reason: string }> {
+  const name = session.name ?? "";
+  if (name.includes(".")) {
+    return { stuck: true, reason: "a hosted tenant's session, which its relay makes with the tenant's token; no live tenant token made this one" };
+  }
+  const role = roleOfSessionName(name);
+  if (!role) return { stuck: false, reason: "the name names no Agency role; check it by hand" };
+  const variable = roleRigTokenVar(role);
+  const roleToken = (env[variable] || "").trim();
+  if (!roleToken) {
+    return { stuck: false, reason: `${variable} is unset here: the relay makes ${role} sessions with the administrative token, which reaches this one` };
+  }
+  const status = await probe(name, roleToken);
+  if (status === 403 || status === 404) {
+    return { stuck: true, reason: `${variable} gets ${status} for this name: the relay can neither prompt nor replace it` };
+  }
+  if (status >= 200 && status < 300) return { stuck: false, reason: `${variable} reaches it (${status})` };
+  throw new Error(`GET /v1/sessions/by-name/${name} with ${variable}: HTTP ${status}`);
 }
 
 export async function runStaleSessions(
@@ -126,12 +165,25 @@ export async function runStaleSessions(
   };
   const { tokens = [] } = (await call("GET", "/v1/tokens")) as { tokens?: TokenRow[] };
   const { sessions = [] } = (await call("GET", "/v1/sessions")) as { sessions?: SessionRow[] };
-  const stale = staleSessions(sessions, tokens);
+  const candidates = staleSessions(sessions, tokens);
   const roots = rootLabels(tokens);
-  for (const session of stale) {
-    out(`${session.id}\t${session.name}\t${session.status ?? "?"}\t${tenantOf(session, roots)}`);
+  /** The status the runtime gives `roleToken` for the session's name. */
+  const probe = async (name: string, roleToken: string): Promise<number> =>
+    (await fetchFn(`${baseUrl}/v1/sessions/by-name/${encodeURIComponent(name)}`, {
+      headers: { authorization: `Bearer ${roleToken}` },
+    })).status;
+  const stale: SessionRow[] = [];
+  for (const session of candidates) {
+    const { stuck, reason } = await judge(session, env, probe);
+    const row = `${session.id}\t${session.name}\t${session.status ?? "?"}\t${tenantOf(session, roots)}\t${reason}`;
+    if (stuck) {
+      stale.push(session);
+      out(row);
+    } else {
+      err(`spared ${row}`);
+    }
   }
-  err(`${stale.length} stale Agency session(s) of ${sessions.length}`);
+  err(`${stale.length} stuck Agency session(s) of ${sessions.length} (${candidates.length - stale.length} candidate(s) spared)`);
   if (remove) {
     for (const session of stale) {
       await call("DELETE", `/v1/sessions/${encodeURIComponent(session.id)}`);

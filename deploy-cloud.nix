@@ -44,6 +44,9 @@
       KIT_CONSOLE_OAUTH_CLIENT_ID = "bao://platform/github-app#client_id";
       KIT_CONSOLE_OAUTH_CLIENT_SECRET = "bao://platform/github-app#client_secret";
 
+      # `<login>:<numeric GitHub user id>`: admins are matched on the id, so
+      # someone who registers a renamed admin's login is not one. An entry
+      # without an id admits nobody (`gh api users/<login> --jq .id`).
       KIT_HOSTED_ADMINS = "wito-dev";
       KIT_HOSTED_RUNTIMES = builtins.toJSON [
         {

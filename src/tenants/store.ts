@@ -62,7 +62,19 @@ create table if not exists agency_hosted_waitlist (
 alter table agency_hosted_invite add column if not exists runtime text;
 alter table agency_hosted_waitlist add column if not exists requested_runtime text;
 alter table agency_hosted_waitlist add column if not exists requested_runtime_url text;
-alter table agency_hosted_waitlist add column if not exists account_id bigint`;
+alter table agency_hosted_waitlist add column if not exists account_id bigint;
+alter table agency_hosted_invite add column if not exists account_id bigint`;
+
+type InviteRow = { login: string; runtime: string | null; account_id: string | number | null; created_at: Date | string };
+
+function inviteFromRow(row: InviteRow): InviteEntry {
+  return {
+    login: row.login,
+    ...(row.account_id ? { accountId: Number(row.account_id) } : {}),
+    ...(row.runtime ? { runtime: row.runtime } : {}),
+    createdAt: iso(row.created_at),
+  };
+}
 
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const MODES: readonly IdentityMode[] = ["single", "per-role", "machine-users"];
@@ -197,7 +209,14 @@ function identitiesOf(connection: ForgeConnection): Identities {
 }
 
 /** A login invited before it installed the App, with the runtime an admin chose. */
-export type InviteEntry = { login: string; runtime?: string; createdAt: string };
+/**
+ * A hosted invite. `accountId` is the GitHub account the login named when the
+ * admin invited it: an installation is admitted by that id alone, so a login
+ * renamed and taken over by another account admits nobody. A row without one
+ * (from before ids) admits nobody until `scripts/migrate-hosted-tenants.ts`
+ * fills it in.
+ */
+export type InviteEntry = { login: string; accountId?: number; runtime?: string; createdAt: string };
 
 /** An account that installed the hosted App without an invite. */
 export type WaitlistEntry = {
@@ -226,15 +245,15 @@ export type TenantStore = {
   /** Mark a tenant suspended (its App installation is), or clear the mark. */
   setSuspended(id: string, suspended: boolean): Promise<boolean>;
   /**
-   * Hosted relay: put a GitHub login on the allow-list. `runtime` undefined
-   * keeps the stored invite runtime, null clears it, a string sets it.
+   * Hosted relay: put a GitHub login, and the account id it names, on the
+   * allow-list. `runtime` undefined keeps the stored invite runtime, null
+   * clears it, a string sets it; `accountId` undefined keeps the stored id.
    */
-  invite(login: string, runtime?: string | null): Promise<void>;
+  invite(login: string, runtime?: string | null, accountId?: number): Promise<void>;
   invites(): Promise<InviteEntry[]>;
-  /** The runtime an admin chose with the invite, or null. */
-  inviteRuntime(login: string): Promise<string | null>;
+  /** The invite of GitHub account `accountId`, whatever its login is now. */
+  invitedAccount(accountId: number): Promise<InviteEntry | null>;
   uninvite(login: string): Promise<boolean>;
-  invited(login: string): Promise<boolean>;
   /** Hosted relay: record an installation by an account that is not invited. */
   putWaitlist(entry: { login: string; installationId: number; accountId?: number }): Promise<void>;
   removeWaitlist(login: string): Promise<boolean>;
@@ -266,8 +285,9 @@ export function createTenantStore(db: Queryable): TenantStore {
           name: string;
           default_runtime: string | null;
           suspended_at?: unknown;
+          created_at?: Date | string;
         }>(
-          "select id, name, default_runtime, suspended_at from agency_tenant order by id",
+          "select id, name, default_runtime, suspended_at, created_at from agency_tenant order by id",
         ),
         db.query<ConnectionRow>(
           `select id, tenant_id, forge, api_url, web_url, identity_mode, settings
@@ -300,6 +320,7 @@ export function createTenantStore(db: Queryable): TenantStore {
           })),
         ...(row.default_runtime ? { defaultRuntime: row.default_runtime } : {}),
         ...(row.suspended_at ? { suspended: true } : {}),
+        ...(row.created_at ? { createdAt: iso(row.created_at) } : {}),
       }));
     },
 
@@ -387,36 +408,33 @@ export function createTenantStore(db: Queryable): TenantStore {
       return rows.length > 0;
     },
 
-    async invite(login, runtime) {
+    async invite(login, runtime, accountId) {
       const key = loginKey(login);
       await ensure();
       await db.query(
-        `insert into agency_hosted_invite (login, runtime) values ($1, $2)
+        `insert into agency_hosted_invite (login, runtime, account_id) values ($1, $2, $4)
          on conflict (login) do update
-           set runtime = case when $3::boolean then agency_hosted_invite.runtime else excluded.runtime end`,
-        [key, runtime ?? null, runtime === undefined],
+           set runtime = case when $3::boolean then agency_hosted_invite.runtime else excluded.runtime end,
+               account_id = coalesce(excluded.account_id, agency_hosted_invite.account_id)`,
+        [key, runtime ?? null, runtime === undefined, accountId ?? null],
       );
     },
 
     async invites() {
       await ensure();
-      const { rows } = await db.query<{ login: string; runtime: string | null; created_at: Date | string }>(
-        "select login, runtime, created_at from agency_hosted_invite order by created_at, login",
+      const { rows } = await db.query<InviteRow>(
+        "select login, runtime, account_id, created_at from agency_hosted_invite order by created_at, login",
       );
-      return rows.map((row) => ({
-        login: row.login,
-        ...(row.runtime ? { runtime: row.runtime } : {}),
-        createdAt: iso(row.created_at),
-      }));
+      return rows.map(inviteFromRow);
     },
 
-    async inviteRuntime(login) {
+    async invitedAccount(accountId) {
       await ensure();
-      const { rows } = await db.query<{ runtime: string | null }>(
-        "select runtime from agency_hosted_invite where login = $1",
-        [login.trim().toLowerCase()],
+      const { rows } = await db.query<InviteRow>(
+        "select login, runtime, account_id, created_at from agency_hosted_invite where account_id = $1",
+        [accountId],
       );
-      return rows[0]?.runtime ?? null;
+      return rows[0] ? inviteFromRow(rows[0]) : null;
     },
 
     async setWaitlistRequest(login, request) {
@@ -433,15 +451,6 @@ export function createTenantStore(db: Queryable): TenantStore {
       await ensure();
       const { rows } = await db.query(
         "delete from agency_hosted_invite where login = $1 returning login",
-        [login.trim().toLowerCase()],
-      );
-      return rows.length > 0;
-    },
-
-    async invited(login) {
-      await ensure();
-      const { rows } = await db.query(
-        "select login from agency_hosted_invite where login = $1",
         [login.trim().toLowerCase()],
       );
       return rows.length > 0;

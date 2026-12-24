@@ -27,11 +27,20 @@
  * before expiries (a bare token) is replaced at the next handler build.
  * Revoking a token (`rig token revoke <id>`) and deleting its OpenBao path
  * mints a new one at the next build, without the old one's sessions.
+ *
+ * Renewal has one writer across relay replicas. A replica first claims the
+ * path with a check-and-set write on its OpenBao version (the record plus
+ * `claim.until`, `RENEW_CLAIM_MS` ahead), mints only if that write wins, and
+ * stores the new token with a check-and-set on the claim's version. A
+ * replica that loses the claim, or whose mint fails (the other replica's
+ * `replaces` revoked the old token first), reads the path again and takes
+ * what the winner stored. A store without versions (tests, one replica)
+ * keeps the in-process guard only.
  */
 import { ALL_KIT_ROLES } from "../roles.ts";
 import { mintRigToken } from "../runtime/rig-mint.ts";
 import { roleAgentName } from "../runtime/rig-tokens.ts";
-import type { SecretStore } from "./secrets.ts";
+import { isSecretConflict, type SecretStore } from "./secrets.ts";
 import type { RuntimeRegistration } from "./types.ts";
 
 /** What the session token may do: create and prompt, nothing else. */
@@ -78,6 +87,33 @@ export const TENANT_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const TENANT_TOKEN_RENEW_MS = 10 * 24 * 60 * 60 * 1000;
 
 type StoredToken = { token: string; id?: string; expiresAt?: number };
+/** A path's record: a token, a renewal claim, or both. */
+type StoredRecord = Partial<StoredToken> & { claim?: { until: number } };
+
+/** How long a renewal claim holds off the other replicas. */
+export const RENEW_CLAIM_MS = 2 * 60 * 1000;
+/** How long a replica waits for another's renewal before it gives up. */
+const CLAIM_WAIT_TRIES = 10;
+const CLAIM_WAIT_MS = 1000;
+
+function parseRecord(raw: string | null): StoredRecord {
+  if (!raw) return {};
+  if (raw.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw) as StoredRecord;
+      const until = Number(parsed.claim?.until);
+      return {
+        ...(typeof parsed.token === "string" && parsed.token ? { token: parsed.token } : {}),
+        ...(typeof parsed.id === "string" ? { id: parsed.id } : {}),
+        ...(typeof parsed.expiresAt === "number" ? { expiresAt: parsed.expiresAt } : {}),
+        ...(Number.isFinite(until) ? { claim: { until } } : {}),
+      };
+    } catch {
+      // A bare token that happens to start with a brace.
+    }
+  }
+  return { token: raw.trim() };
+}
 
 /** What OpenBao holds at a token path: JSON, or a bare token from before. */
 export function parseStoredToken(raw: string | null): StoredToken | null {
@@ -102,48 +138,127 @@ export function parseStoredToken(raw: string | null): StoredToken | null {
 /** One mint at a time per path: two first webhooks must not mint twice. */
 const pending = new Map<string, Promise<string>>();
 
-async function stored(
-  secrets: SecretStore,
-  ref: string,
-  mint: (replaces: string | undefined) => Promise<{ id: string; token: string }>,
-  now: () => number,
-): Promise<string> {
-  const existing = parseStoredToken(await secrets.get(ref));
-  const fresh = existing?.expiresAt !== undefined &&
-    existing.expiresAt - now() > TENANT_TOKEN_RENEW_MS;
-  if (existing && fresh) return existing.token;
+type Mint = (replaces: string | undefined) => Promise<{ id: string; token: string }>;
+type Clock = { now: () => number; sleep: (ms: number) => Promise<void> };
+
+const isFresh = (r: StoredRecord, now: number) =>
+  !!r.token && r.expiresAt !== undefined && r.expiresAt - now > TENANT_TOKEN_RENEW_MS;
+const isValid = (r: StoredRecord, now: number) => !!r.token && (r.expiresAt ?? Infinity) > now;
+
+async function stored(secrets: SecretStore, ref: string, mint: Mint, clock: Clock): Promise<string> {
+  const versioned = secrets.versioned?.bind(secrets);
+  const first = versioned
+    ? await versioned(ref)
+    : { value: await secrets.get(ref), version: 0 };
+  const existing = parseRecord(first.value);
+  if (isFresh(existing, clock.now())) return existing.token!;
   const running = pending.get(ref);
   if (running) return await running;
   const put = secrets.put?.bind(secrets);
   if (!put) {
     // A store that cannot write keeps what it has until it expires.
-    if (existing && (existing.expiresAt ?? Infinity) > now()) return existing.token;
+    if (isValid(existing, clock.now())) return existing.token!;
     throw new Error(`${ref}: the secret store cannot write`);
   }
-  const task = (async () => {
-    const minted = await mint(existing?.token);
-    const value: StoredToken = {
-      token: minted.token,
-      id: minted.id,
-      expiresAt: now() + TENANT_TOKEN_TTL_MS,
-    };
-    await put(ref, JSON.stringify(value));
-    console.log(`relay: tenant runtime token ${ref} ${existing ? "renewed" : "minted"} id=${minted.id}`);
-    return minted.token;
-  })();
+  const task = versioned
+    ? renewSingleWriter(ref, mint, clock, put, versioned, existing, first.version)
+    : renewInProcess(ref, mint, clock, put, existing);
   pending.set(ref, task);
   try {
     return await task;
-  } catch (err) {
-    // A renewal that fails keeps the current token while it is valid.
-    if (existing && (existing.expiresAt ?? 0) > now()) {
-      console.error(`relay: ${ref} not renewed: ${(err as Error).message}`);
-      return existing.token;
-    }
-    throw err;
   } finally {
     pending.delete(ref);
   }
+}
+
+function record(minted: { id: string; token: string }, now: number): string {
+  const value: StoredToken = { token: minted.token, id: minted.id, expiresAt: now + TENANT_TOKEN_TTL_MS };
+  return JSON.stringify(value);
+}
+
+/** A store without versions: one writer per process, as before. */
+async function renewInProcess(
+  ref: string, mint: Mint, clock: Clock,
+  put: NonNullable<SecretStore["put"]>, existing: StoredRecord,
+): Promise<string> {
+  try {
+    const minted = await mint(existing.token);
+    await put(ref, record(minted, clock.now()));
+    console.log(`relay: tenant runtime token ${ref} ${existing.token ? "renewed" : "minted"} id=${minted.id}`);
+    return minted.token;
+  } catch (err) {
+    // A renewal that fails keeps the current token while it is valid.
+    if (isValid(existing, clock.now())) {
+      console.error(`relay: ${ref} not renewed: ${(err as Error).message}`);
+      return existing.token!;
+    }
+    throw err;
+  }
+}
+
+async function renewSingleWriter(
+  ref: string, mint: Mint, clock: Clock,
+  put: NonNullable<SecretStore["put"]>,
+  versioned: NonNullable<SecretStore["versioned"]>,
+  existing: StoredRecord, version: number,
+): Promise<string> {
+  /**
+   * What the winner stored. While its claim holds, the old token is about to
+   * be revoked by its `replaces`, so wait for the new one; take the old one
+   * only once the claim is gone (the winner's mint failed) or the wait ran out.
+   */
+  const winners = async (): Promise<string> => {
+    for (let i = 0; ; i++) {
+      const now = clock.now();
+      const again = parseRecord((await versioned(ref)).value);
+      if (isFresh(again, now)) return again.token!;
+      const claimed = (again.claim?.until ?? 0) > now;
+      if ((!claimed || i >= CLAIM_WAIT_TRIES) && isValid(again, now)) return again.token!;
+      if (!claimed || i >= CLAIM_WAIT_TRIES) {
+        throw new Error(`${ref}: another relay replica holds the renewal and no valid token is stored yet`);
+      }
+      await clock.sleep(CLAIM_WAIT_MS);
+    }
+  };
+  const now = clock.now();
+  if ((existing.claim?.until ?? 0) > now) return await winners();
+  const claim: StoredRecord = {
+    ...(existing.token ? { token: existing.token } : {}),
+    ...(existing.id ? { id: existing.id } : {}),
+    ...(existing.expiresAt !== undefined ? { expiresAt: existing.expiresAt } : {}),
+    claim: { until: now + RENEW_CLAIM_MS },
+  };
+  try {
+    await put(ref, JSON.stringify(claim), { cas: version });
+  } catch (err) {
+    if (isSecretConflict(err)) return await winners();
+    throw err;
+  }
+  let minted: { id: string; token: string };
+  try {
+    minted = await mint(existing.token);
+  } catch (err) {
+    // Give the claim back, so the next build tries again at once.
+    const back = { ...claim };
+    delete back.claim;
+    if (back.token) await put(ref, JSON.stringify(back), { cas: version + 1 }).catch(() => {});
+    if (isValid(existing, clock.now())) {
+      console.error(`relay: ${ref} not renewed: ${(err as Error).message}`);
+      return existing.token!;
+    }
+    throw err;
+  }
+  try {
+    await put(ref, record(minted, clock.now()), { cas: version + 1 });
+  } catch (err) {
+    if (!isSecretConflict(err)) throw err;
+    // The claim ran out under a slow mint and another replica took over: its
+    // token is the one stored, and this one is left to expire.
+    console.error(`relay: ${ref}: renewal claim lost; token ${minted.id} is not stored`);
+    return await winners();
+  }
+  console.log(`relay: tenant runtime token ${ref} ${existing.token ? "renewed" : "minted"} id=${minted.id}`);
+  return minted.token;
 }
 
 /**
@@ -158,9 +273,13 @@ export async function tenantRuntimeTokens(opts: {
   secrets: SecretStore;
   fetchFn?: typeof fetch;
   now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<TenantRuntimeTokens> {
   const { tenantId, runtime, secrets } = opts;
-  const now = opts.now ?? Date.now;
+  const clock: Clock = {
+    now: opts.now ?? Date.now,
+    sleep: opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+  };
   const label = tenantRuntimeLabel(tenantId);
   const refs = tenantRuntimeRefs(tenantId, runtime.name);
   const admin = async () => {
@@ -179,13 +298,13 @@ export async function tenantRuntimeTokens(opts: {
       scopes: [...TENANT_SESSION_SCOPES],
       agents: ALL_KIT_ROLES.map(roleAgentName),
       ...common(replaces),
-    }, opts.fetchFn), now);
+    }, opts.fetchFn), clock);
   const manage = await stored(secrets, refs.manage, async (replaces) =>
     await mintRigToken(runtime.url, await admin(), {
       label: `${label}/manage`,
       scopes: [],
       manages: [`label:${label}`],
       ...common(replaces),
-    }, opts.fetchFn), now);
+    }, opts.fetchFn), clock);
   return { label, session, manage };
 }

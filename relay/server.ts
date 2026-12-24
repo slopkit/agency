@@ -53,8 +53,7 @@ import {
   hostedRuntimesFromEnv,
   hostedTenantId,
   deliveryAccount,
-  legacyHostedTenantId,
-  migrateLegacyTenant,
+  refreshTenantName,
   isHosted,
   slopkitRegistration,
   SLOPKIT_PREFIX,
@@ -2523,17 +2522,23 @@ export function createRelayRouter(
     }
     const action = String(payload.action ?? "");
     if (event === "installation" && action === "deleted") {
-      const removed = (await store.removeTenant(tenantId)) ||
-        (await store.removeTenant(legacyHostedTenantId(login)));
+      const removed = await store.removeTenant(tenantId);
       await store.removeWaitlist(login);
       // A reinstall is admitted again, but never back onto a SlopKit runtime.
-      if (await store.invited(login)) await store.invite(login, null);
+      const invite = await store.invitedAccount(account.id);
+      if (invite) await store.invite(invite.login, null);
       registry.invalidate();
       console.log(`relay: hosted ${login} uninstalled${removed ? `, tenant ${tenantId} removed` : ""}`);
       res.writeHead(204).end();
       return;
     }
-    if (!(await store.invited(login))) {
+    // Invites are kept by account id: a login renamed and registered again by
+    // another account is not the invited account.
+    // An account approved from the waitlist has a tenant and no invite: it
+    // stays admitted.
+    const invite = await store.invitedAccount(account.id);
+    const admitted = !!invite || (await store.list()).some((t) => t.id === tenantId);
+    if (!admitted) {
       const installationId = Number(payload.installation?.id);
       if (Number.isSafeInteger(installationId) && installationId > 0) {
         await store.putWaitlist({ login, installationId, accountId: account.id });
@@ -2543,16 +2548,15 @@ export function createRelayRouter(
       return;
     }
     if (event === "installation" && action === "suspend") {
-      await migrateLegacyTenant(store, app, account);
       await store.setSuspended(tenantId, true);
     } else {
-      const choice = await store.inviteRuntime(login);
+      const choice = invite?.runtime ?? null;
       const offered = hostedRuntimesFromEnv(env);
       const entry = choice ? offered.find((r) => `${SLOPKIT_PREFIX}${r.name}` === choice) : undefined;
       if (choice && !entry) console.log(`relay: hosted ${login} invite names runtime ${choice}, which is not offered; admitted without one`);
       await admitAccount(store, app, account, entry ? slopkitRegistration(entry) : null);
       // An invite's runtime is used once, by the admission that creates the tenant.
-      if (choice) await store.invite(login, null);
+      if (choice && invite) await store.invite(invite.login, null);
     }
     registry.invalidate();
     console.log(`relay: hosted ${login} ${event}.${action} -> tenant ${tenantId}`);
@@ -2615,7 +2619,6 @@ export function createRelayRouter(
         res.writeHead(204).end();
         return;
       }
-      const login = account.login;
       let tenantId: string;
       try {
         tenantId = hostedTenantId(account);
@@ -2623,10 +2626,11 @@ export function createRelayRouter(
         accepted(res, "no tenant");
         return;
       }
-      // A tenant still keyed by its login moves to its account id.
-      if (await migrateLegacyTenant(store, app, account)) registry.invalidate();
+      // A tenant still keyed by its login (`gh-<login>`) is found by nothing
+      // here: `scripts/migrate-hosted-tenants.ts` moves it, before deploy.
       let tenant = (await registry.tenants()).find((t) => t.id === tenantId);
-      if (!tenant && (await store.invited(login))) {
+      if (tenant && (await refreshTenantName(store, tenant, account))) registry.invalidate();
+      if (!tenant && (await store.invitedAccount(account.id))) {
         // Invited after it installed, and the invite could not admit it then.
         await admitAccount(store, app, account);
         registry.invalidate();

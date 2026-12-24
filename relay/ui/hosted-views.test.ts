@@ -40,11 +40,24 @@ describe("hosted views", () => {
     expect(html).toMatch(/<option value="keep" selected>Keep their own runtime<\/option>/);
     const form = new FormData();
     form.set("runtime", "keep");
-    expect(hostedRequest("set-slopkit", "acme", form)).toBeNull();
+    expect(hostedRequest("set-slopkit", "acme", form, "gh-acme")).toBeNull();
     form.set("runtime", "");
-    expect(hostedRequest("set-slopkit", "acme", form)).toEqual({ path: "/api/hosted/admin/runtime", body: { login: "acme", runtime: null } });
+    expect(hostedRequest("set-slopkit", "acme", form, "gh-acme")).toEqual({ path: "/api/hosted/admin/runtime", body: { tenantId: "gh-acme", runtime: null } });
     form.set("runtime", "slopkit-shared");
-    expect(hostedRequest("set-slopkit", "acme", form)).toEqual({ path: "/api/hosted/admin/runtime", body: { login: "acme", runtime: "slopkit-shared" } });
+    expect(hostedRequest("set-slopkit", "acme", form, "gh-acme")).toEqual({ path: "/api/hosted/admin/runtime", body: { tenantId: "gh-acme", runtime: "slopkit-shared" } });
+    expect(html).toContain('data-tenant="gh-acme"');
+  });
+
+  it("owner: forms carry the tenant id, and requests decide on it, not on the login", () => {
+    const me = { accounts: [{ login: "acme", tenantId: "gh-30", state: "approved", runtime: { kind: "none" } }] };
+    expect(renderSettings(me)).toContain('data-tenant="gh-30"');
+    const form = new FormData();
+    form.set("url", "https://rig.acme.test");
+    form.set("token", "t");
+    expect(hostedRequest("set-own", "acme", form, "gh-30")).toEqual({
+      path: "/api/hosted/runtime", body: { tenantId: "gh-30", url: "https://rig.acme.test", token: "t" },
+    });
+    expect(hostedRequest("remove-runtime", "acme", new FormData(), "gh-30")).toEqual({ path: "/api/hosted/runtime/remove", body: { tenantId: "gh-30" } });
   });
 
   it("admin: a tenant without an own runtime has no Keep option", () => {

@@ -129,10 +129,18 @@ describe("hosted invites and waitlist", () => {
   it("keys invites by the lowercased login", async () => {
     const { db, calls } = fakeDb({ "from agency_hosted_invite": [{ login: "acme-corp" }] });
     const store = createTenantStore(db);
-    await store.invite(" Acme-Corp ");
-    expect(calls.find((c) => c.sql.includes("insert into agency_hosted_invite"))?.params).toEqual(["acme-corp", null, true]);
-    expect(await store.invited("ACME-CORP")).toBe(true);
-    expect(calls.at(-1)?.params).toEqual(["acme-corp"]);
+    await store.invite(" Acme-Corp ", undefined, 42);
+    expect(calls.find((c) => c.sql.includes("insert into agency_hosted_invite"))?.params).toEqual(["acme-corp", null, true, 42]);
+  });
+
+  it("finds an invite by account id, not by login", async () => {
+    const { db, calls } = fakeDb({
+      "from agency_hosted_invite": [{ login: "acme-corp", runtime: null, account_id: "42", created_at: "2026-12-24T00:00:00.000Z" }],
+    });
+    const store = createTenantStore(db);
+    expect(await store.invitedAccount(42)).toEqual({ login: "acme-corp", accountId: 42, createdAt: "2026-12-24T00:00:00.000Z" });
+    expect(calls.at(-1)?.sql).toContain("where account_id = $1");
+    expect(calls.at(-1)?.params).toEqual([42]);
   });
 
   it("refuses a login that cannot become a tenant id, before the database", async () => {
@@ -181,8 +189,8 @@ describe("hosted invites and waitlist requests", () => {
     await store.invite("Acme", "slopkit-shared");
     await store.invite("acme");
     const writes = calls.filter((c) => c.sql.includes("insert into agency_hosted_invite"));
-    expect(writes[0]?.params).toEqual(["acme", "slopkit-shared", false]);
-    expect(writes[1]?.params).toEqual(["acme", null, true]);
+    expect(writes[0]?.params).toEqual(["acme", "slopkit-shared", false, null]);
+    expect(writes[1]?.params).toEqual(["acme", null, true, null]);
     expect(writes[1]?.sql).toMatch(/case when \$3::boolean then agency_hosted_invite\.runtime else excluded\.runtime end/);
   });
 
@@ -191,7 +199,7 @@ describe("hosted invites and waitlist requests", () => {
     const store = createTenantStore(db);
     await store.invite("acme", null);
     const write = calls.find((c) => c.sql.includes("insert into agency_hosted_invite"));
-    expect(write?.params).toEqual(["acme", null, false]);
+    expect(write?.params).toEqual(["acme", null, false, null]);
   });
 
   it("lists invites with their runtime", async () => {

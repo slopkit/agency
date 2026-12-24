@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultSyncPushFromRef, makeTrigger, resolveClient } from "./env-deps.ts";
+import { defaultPromptOperator, defaultSyncPushFromRef, makeTrigger, resolveClient } from "./env-deps.ts";
 import type { RelayEvent } from "./observability.ts";
 
 const PLAN = [
@@ -351,5 +351,32 @@ describe("Rig child tokens on the relay's runtime calls", () => {
         RIG_TOKEN_STEWARD: "jwt",
       } as NodeJS.ProcessEnv, {}),
     ).not.toBeNull();
+  });
+});
+
+describe("defaultPromptOperator", () => {
+  it("hands the operator a fresh control token before a subscription prompt, a turn no wake starts", async () => {
+    const order: string[] = [];
+    const client = {
+      getByName: async (name: string) => (order.push(`get ${name}`), { id: "s1", name, status: "stopped" }),
+      resume: async (id: string) => (order.push(`resume ${id}`), { id, name: "agency-operator-c1", status: "running" }),
+      prompt: async (s: { id: string }) => void order.push(`prompt ${s.id}`),
+    };
+    const refreshControlToken = async (_env: NodeJS.ProcessEnv, s: { id: string; name: string }) =>
+      void order.push(`refresh ${s.id} ${s.name}`);
+    const ok = await defaultPromptOperator(
+      { session: "agency-operator-c1", prompt: "pipeline failed" },
+      {},
+      { client: client as never, refreshControlToken },
+    );
+    expect(ok).toBe(true);
+    expect(order).toEqual(["get agency-operator-c1", "resume s1", "refresh s1 agency-operator-c1", "prompt s1"]);
+  });
+
+  it("refreshes nothing for a session that was never created", async () => {
+    const refreshControlToken = vi.fn(async () => true);
+    const client = { getByName: async () => null };
+    expect(await defaultPromptOperator({ session: "agency-operator-x", prompt: "p" }, {}, { client: client as never, refreshControlToken })).toBe(false);
+    expect(refreshControlToken).not.toHaveBeenCalled();
   });
 });

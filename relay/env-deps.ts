@@ -63,6 +63,7 @@ import { KIT } from "../src/gitlab/labels.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
 import { recordSessionOnMr } from "../src/relay/session-index.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import { refreshOperatorControlToken } from "../src/runtime/rig-mint.ts";
 import { isResumableStatus } from "../src/runtime/session.ts";
 import { createSubscriptionStore } from "../src/subscriptions/store.ts";
 import type { Subscription } from "../src/subscriptions/types.ts";
@@ -277,12 +278,20 @@ export async function defaultReadSubscriptions(
  * existing home first, so a subscription hit keeps the operator's context
  * instead of failing the prompt. `failed` is terminal: the prompt is attempted
  * as-is and its error surfaces to the caller.
+ *
+ * A subscription hit is an operator turn no wake starts, so it hands the
+ * session a fresh control token first (`refreshOperatorControlToken`), as a
+ * wake does: an operator kept busy by its subscriptions alone keeps a live
+ * `session_stop`.
  */
 export async function defaultPromptOperator(
   opts: { session: string; prompt: string },
   env: NodeJS.ProcessEnv,
   /** Whatever carries the handler's client seam; `RelayDeps` qualifies. */
-  deps: { client?: RuntimeApi },
+  deps: {
+    client?: RuntimeApi;
+    refreshControlToken?: (env: NodeJS.ProcessEnv, session: { id: string; name: string }) => Promise<unknown>;
+  },
 ): Promise<boolean> {
   const client = resolveClient(env, deps);
   if (!client) {
@@ -303,6 +312,7 @@ export async function defaultPromptOperator(
     );
     existing = await client.resume(existing.id);
   }
+  await (deps.refreshControlToken ?? refreshOperatorControlToken)(env, { id: existing.id, name: opts.session });
   await client.prompt(existing, opts.prompt);
   return true;
 }

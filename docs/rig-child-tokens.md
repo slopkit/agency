@@ -85,11 +85,14 @@ Nothing changes until a `RIG_TOKEN_<ROLE>` variable exists. Each step can be sto
    then answers 403 and a create "name already exists", and the relay logs which one. List them, and delete the
    ones no longer wanted (each delete ends that conversation; the next mention starts the role cold). The runtime
    is shared with the hosted relay, so the script counts an `agency-*` session only when it has no token at all,
-   or when its token chain does not end at `agency` or `hosted/*`; it prints each row's tenant and lists by default:
+   or when its token chain does not end at `agency` or `hosted/*`. Of those it lists only the stuck ones: it asks
+   for the session's name with the role's `RIG_TOKEN_<ROLE>`, as the relay would, and lists it on 403 or 404. A role
+   without a child token (often the steward and the indexer) makes its sessions with the administrative token, which
+   reaches them, so they are spared. Run it with the relay's `RIG_TOKEN_<ROLE>` values; each row says why:
 
    ```sh
    RIG_RUNTIME_URL=https://rig-runtime.slopkit.dev RIG_RUNTIME_TOKEN=… \
-     node scripts/stale-agency-sessions.ts            # id, name, status, tenant
+     node scripts/stale-agency-sessions.ts            # id, name, status, tenant, reason
    RIG_RUNTIME_URL=… RIG_RUNTIME_TOKEN=… node scripts/stale-agency-sessions.ts --delete
    ```
 

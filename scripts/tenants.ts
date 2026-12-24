@@ -8,7 +8,7 @@
  *   node --experimental-strip-types scripts/tenants.ts rm-tenant <id>
  *   node --experimental-strip-types scripts/tenants.ts rm-connection <id>
  *   node --experimental-strip-types scripts/tenants.ts rm-runtime <tenant> <name>
- *   node --experimental-strip-types scripts/tenants.ts invite <github-login> [--runtime slopkit-<name>]
+ *   node --experimental-strip-types scripts/tenants.ts invite <github-login> --id <github-account-id> [--runtime slopkit-<name>]
  *   node --experimental-strip-types scripts/tenants.ts uninvite <github-login>
  *   node --experimental-strip-types scripts/tenants.ts waitlist
  *
@@ -26,7 +26,10 @@
  * Without them the invite is kept and the relay admits the account on its
  * next delivery. `--runtime` attaches the SlopKit runtime `slopkit-<name>`
  * (an entry of `KIT_HOSTED_RUNTIMES`) when the invite makes the tenant; an id
- * that is not offered is refused with exit code 2. `uninvite` stops future admissions; it leaves an existing
+ * that is not offered is refused with exit code 2. `--id` is the account's
+ * numeric GitHub id (`gh api users/<login> --jq .id`): the relay admits an
+ * installation by that id alone, so a login renamed and registered again by
+ * someone else is not invited. `uninvite` stops future admissions; it leaves an existing
  * tenant alone (`rm-tenant` removes it).
  */
 import { readFile } from "node:fs/promises";
@@ -107,6 +110,12 @@ async function main(argv: string[]): Promise<number> {
           console.error("tenants: --runtime needs a value, slopkit-<name>");
           return 2;
         }
+        const idFlag = args.indexOf("--id");
+        const accountId = idFlag === -1 ? NaN : Number(args[idFlag + 1]);
+        if (!Number.isSafeInteger(accountId) || accountId <= 0) {
+          console.error("tenants: invite needs --id <github-account-id> (gh api users/<login> --jq .id)");
+          return 2;
+        }
         const login = loginKey(args[0] as string);
         const offered = hostedRuntimesFromEnv(process.env);
         const entry = runtime ? offered.find((r) => `${SLOPKIT_PREFIX}${r.name}` === runtime) : undefined;
@@ -115,8 +124,8 @@ async function main(argv: string[]): Promise<number> {
           console.error(`tenants: runtime ${runtime} is not in KIT_HOSTED_RUNTIMES (offered: ${names})`);
           return 2;
         }
-        await store.invite(login, runtime);
-        const waiting = (await store.waitlist()).find((entry) => entry.login === login);
+        await store.invite(login, runtime, accountId);
+        const waiting = (await store.waitlist()).find((entry) => entry.accountId === accountId);
         if (!waiting) {
           console.log(`invited ${login}; its tenant is made when it installs the App`);
           return 0;
@@ -130,7 +139,8 @@ async function main(argv: string[]): Promise<number> {
           );
           return 1;
         }
-        const account = await waitlistedAccount(waiting, app.apiUrl);
+        const account = waitlistedAccount(waiting);
+        if (!account) throw new Error("unreachable: the waitlist row was found by its account id");
         const tenantId = await admitAccount(store, app, account, entry ? slopkitRegistration(entry) : null);
         // The invite's runtime is used once, by this admission.
         await store.invite(login, null);

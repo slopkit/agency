@@ -715,10 +715,13 @@ stays the default; this is the other option.
 - **Installations.** An `installation` or `installation_repositories` event is
   about the account in `installation.account`. Its tenant id is
   `gh-<account id>`, GitHub's numeric id, so a renamed login keeps its tenant;
-  the tenant's name is the login. A login that does not fit a tenant id is
-  ignored. A tenant made before ids were used (`gh-<login>`) moves to its id,
-  with its runtimes and suspension, on the account's next delivery or approval;
-  its sessions start cold under the new id.
+  the tenant's name is the login, refreshed from each signed delivery. A login
+  that does not fit a tenant id is ignored. Nothing is ever looked up by login:
+  a login can be renamed and registered again by another account. A tenant made
+  before ids were used (`gh-<login>`) is found by nothing; move it before
+  deploying with `scripts/migrate-hosted-tenants.ts` (below).
+  - An account approved from the waitlist has a tenant and no invite; its
+    later installation events keep it admitted.
   - On the allow-list: `created`, `unsuspend`, `new_permissions_accepted` and
     every `installation_repositories` event put tenant `gh-<account id>` with one
     GitHub connection of the same id. Its identity is the App, in mode
@@ -727,8 +730,10 @@ stays the default; this is the other option.
     `suspend` marks the tenant, and its deliveries then wake nothing.
   - Not on the list: the installation is recorded on the waitlist (login,
     installation id, account id, time) and nothing else happens. A row from
-    before the account id was kept is looked up on approval
-    (`GET /users/<login>`).
+    before the account id was kept admits nobody until the migration fills its
+    id in from its installation.
+  - Invites are kept by account id: an installation is admitted only when its
+    account's id is invited.
   - `deleted` removes the tenant (and its connection and runtimes) and the
     waitlist row.
 - **Every other delivery** goes to the tenant of the account that sent it, to
@@ -746,7 +751,7 @@ The allow-list is managed with `scripts/tenants.ts`:
 
 ```bash
 export FLUE_DATABASE_URL=postgres://…   # the hosted relay's database
-node --experimental-strip-types scripts/tenants.ts invite Acme-Corp
+node --experimental-strip-types scripts/tenants.ts invite Acme-Corp --id 1234567   # gh api users/Acme-Corp --jq .id
 node --experimental-strip-types scripts/tenants.ts waitlist
 node --experimental-strip-types scripts/tenants.ts uninvite acme-corp
 ```
@@ -757,6 +762,19 @@ when they are references); without them the invite is kept and the relay makes
 the tenant on the account's next delivery. `uninvite` stops future
 admissions and leaves an existing tenant alone; `rm-tenant gh-<account id>`
 removes it.
+
+**Moving `gh-<login>` tenants** (once, before deploying the relay that keys
+on ids): `scripts/migrate-hosted-tenants.ts` reads the App's installations
+with its JWT and maps each legacy tenant to the one installation whose account
+has its login and existed when the tenant was made. A renamed account, or a
+login another account installed with later, is skipped with the reason; map
+it by hand with `--map gh-<login>=<installation id>`. It is a dry run unless
+given `--write`. Writing moves the tenant whole (runtimes, an own runtime's
+token, default runtime, suspension), revokes its `hosted/gh-<login>` tokens on
+every SlopKit runtime, deletes its OpenBao paths, and fills in the account id
+of waitlist rows (from their installation) and of invites an installation
+names. It needs the relay's database and App settings and an OpenBao token
+that may delete under `secret/metadata/tenant/`.
 
 | Variable | Purpose |
 |----------|---------|
@@ -784,13 +802,16 @@ Admins and account owners manage tenants from the console instead of
 (`KIT_CONSOLE_FORGE=github`). Signed out is 401, not allowed is 403, and a write
 from another origin is 403 `bad origin`.
 
-- **Admin:** a GitHub login in `KIT_HOSTED_ADMINS` (comma-separated, any
-  case). Admins use the console view `#/admin` and may act on any tenant.
+- **Admin:** a GitHub user id in `KIT_HOSTED_ADMINS` (comma-separated
+  `<login>:<user id>`, the login only a label; `gh api users/<login> --jq .id`).
+  An entry without an id admits nobody and is logged. Admins use the console view `#/admin` and may act on any tenant.
 - **Owner of a hosted tenant (`gh-<account id>`, named `<login>`):** for a user account, that user. For an
   organization, its owners. The relay asks GitHub with the signed-in person's
-  own token on each request: `GET /user/memberships/orgs/<org>` for a write,
-  and one paginated `GET /user/memberships/orgs?state=active` for
-  `GET /api/hosted/me`. The GitHub App needs the Organization permission
+  own token on each request, one paginated
+  `GET /user/memberships/orgs?state=active`, and matches organizations by
+  numeric id. A route names its account by `tenantId` (`gh-<id>`), or by a
+  login among the caller's own accounts; a tenant's stored name decides
+  nothing. The GitHub App needs the Organization permission
   "Members: read", or that call fails for user tokens and no organization has
   an owner. Adding the permission to an existing App makes each organization
   that installed it accept the new permission; until it does, that
@@ -850,7 +871,7 @@ The console shows `#/pending` to an owner whose account is waiting,
 
 | Variable | Purpose |
 |----------|---------|
-| `KIT_HOSTED_ADMINS` | Comma-separated GitHub logins that are admins |
+| `KIT_HOSTED_ADMINS` | Comma-separated admins as `<login>:<numeric GitHub user id>`; matched on the id |
 | `KIT_HOSTED_RUNTIMES` | JSON list `[{ "name", "label", "url", "tokenRef", "triggerTokenRef"? }]` of SlopKit runtimes; tokens are references. `url` must be `https` |
 | `KIT_HOSTED_BLOCKED_NETS` | Comma-separated CIDRs an own runtime may not resolve into; a bare IP is `/32` or `/128`. A malformed entry is an error. `deploy-cloud.nix` sets agentix's public address |
 

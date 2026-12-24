@@ -5,10 +5,10 @@ import {
   hostedAppFromEnv,
   hostedRuntimesFromEnv,
   deliveryAccount,
-  hostedTenantByLogin,
+  hostedAccountId,
   hostedTenantId,
   legacyHostedTenantId,
-  migrateLegacyTenant,
+  refreshTenantName,
   waitlistedAccount,
   isHosted,
   ownRuntimeRef,
@@ -71,27 +71,28 @@ describe("hosted settings", () => {
     expect(deliveryAccount({ installation: { account: { login: "acme" } } })).toBeNull();
   });
 
-  it("finds a tenant by login, by name or by its legacy id", () => {
-    const tenants = [
-      { id: "gh-42", name: "Acme", connections: [], runtimes: [] },
-      { id: "gh-old", name: "stale-name", connections: [], runtimes: [] },
-    ] as Tenant[];
-    expect(hostedTenantByLogin(tenants, "acme")?.id).toBe("gh-42");
-    expect(hostedTenantByLogin(tenants, "OLD")?.id).toBe("gh-old");
-    expect(hostedTenantByLogin(tenants, "nobody")).toBeUndefined();
+  it("reads the account id of a hosted tenant id, and of nothing else", () => {
+    expect(hostedAccountId("gh-42")).toBe(42);
+    expect(hostedAccountId("gh-acme")).toBeNull();
+    expect(hostedAccountId("gh-042")).toBeNull();
+    expect(hostedAccountId("gh-99999999999999999999")).toBeNull();
+    expect(hostedAccountId("acme")).toBeNull();
   });
 
-  it("takes a waitlisted account's stored id, else asks GitHub", async () => {
-    expect(await waitlistedAccount({ login: "acme", accountId: 9 }, "https://api.github.test")).toEqual({ id: 9, login: "acme" });
-    const urls: string[] = [];
-    const fetchFn = ((url: string | URL | Request) => {
-      urls.push(String(url));
-      return Promise.resolve(new Response(JSON.stringify({ id: 11, login: "Acme" })));
-    }) as typeof fetch;
-    expect(await waitlistedAccount({ login: "acme" }, "https://api.github.test/", fetchFn)).toEqual({ id: 11, login: "acme" });
-    expect(urls).toEqual(["https://api.github.test/users/acme"]);
-    const other = (() => Promise.resolve(new Response(JSON.stringify({ id: 12, login: "someone-else" })))) as typeof fetch;
-    await expect(waitlistedAccount({ login: "acme" }, "https://api.github.test", other)).rejects.toThrow(/no id/);
+  it("takes a waitlisted account's stored id and never guesses one from the login", () => {
+    expect(waitlistedAccount({ login: "acme", accountId: 9 })).toEqual({ id: 9, login: "acme" });
+    expect(waitlistedAccount({ login: "acme" })).toBeNull();
+  });
+
+  it("renames a tenant to the login its delivery names, keeping its runtime", async () => {
+    const store = createMemoryTenantStore();
+    await store.putTenant({ id: "gh-42", name: "acme", defaultRuntime: "own" });
+    expect(await refreshTenantName(store, (await store.list())[0]!, { id: 42, login: "acme-renamed" })).toBe(true);
+    expect((await store.list())[0]).toMatchObject({ id: "gh-42", name: "acme-renamed", defaultRuntime: "own" });
+    expect(await refreshTenantName(store, (await store.list())[0]!, { id: 42, login: "acme-renamed" })).toBe(false);
+    // Another account's delivery never renames this tenant.
+    expect(await refreshTenantName(store, (await store.list())[0]!, { id: 43, login: "acme" })).toBe(false);
+    expect((await store.list())[0]?.name).toBe("acme-renamed");
   });
 });
 
@@ -115,25 +116,13 @@ describe("admitAccount", () => {
     expect(calls).toEqual(["tenant gh-42", "connection gh-42", "unwait Acme-Corp"]);
   });
 
-  it("keeps an existing tenant's name and runtimes, and lifts a suspension", async () => {
+  it("keeps an existing tenant's runtimes, renames it to the current login, and lifts a suspension", async () => {
     const { store: s, calls } = store([{ id: "gh-42", name: "Acme", connections: [], runtimes: [], suspended: true }]);
     await admitAccount(s, app, { id: 42, login: "acme-corp" });
-    expect(calls).toEqual(["connection gh-42", "suspended gh-42 false", "unwait acme-corp"]);
-  });
-
-  it("moves a tenant keyed by its login to its account id, keeping runtimes and suspension", async () => {
-    const store = createMemoryTenantStore();
-    await store.putTenant({ id: "gh-acme", name: "acme", defaultRuntime: "own" });
-    await store.putRuntime("gh-acme", { name: "own", url: "https://rig.acme.test", tokenRef: ownRuntimeRef("gh-acme") });
-    await store.setSuspended("gh-acme", true);
-    expect(await migrateLegacyTenant(store, app, { id: 5, login: "Acme" })).toBe("gh-5");
-    const tenants = await store.list();
-    expect(tenants.map((t) => t.id)).toEqual(["gh-5"]);
-    expect(tenants[0]?.defaultRuntime).toBe("own");
-    expect(tenants[0]?.runtimes[0]?.tokenRef).toBe(ownRuntimeRef("gh-acme"));
-    expect(tenants[0]?.suspended).toBe(true);
-    expect(tenants[0]?.connections[0]?.tenantId).toBe("gh-5");
-    expect(await migrateLegacyTenant(store, app, { id: 5, login: "Acme" })).toBeNull();
+    expect(calls).toEqual(["tenant gh-42", "connection gh-42", "suspended gh-42 false", "unwait acme-corp"]);
+    const { store: same, calls: sameCalls } = store([{ id: "gh-42", name: "acme-corp", connections: [], runtimes: [] }]);
+    await admitAccount(same, app, { id: 42, login: "acme-corp" });
+    expect(sameCalls).toEqual(["connection gh-42", "suspended gh-42 false", "unwait acme-corp"]);
   });
 });
 
@@ -158,8 +147,11 @@ describe("hostedRuntimesFromEnv", () => {
 });
 
 describe("hostedAdmins", () => {
-  it("lowercases and splits", () => {
-    expect([...hostedAdmins({ KIT_HOSTED_ADMINS: " Wito-Dev, other " })]).toEqual(["wito-dev", "other"]);
+  it("reads numeric user ids, labelled or bare", () => {
+    expect([...hostedAdmins({ KIT_HOSTED_ADMINS: " wito-dev:1234, 99 " })]).toEqual([1234, 99]);
+  });
+  it("admits nobody for an entry without an id: a login can be taken over", () => {
+    expect([...hostedAdmins({ KIT_HOSTED_ADMINS: "wito-dev, x:0, 12a" })]).toEqual([]);
   });
 });
 

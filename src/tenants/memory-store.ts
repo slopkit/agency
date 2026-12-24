@@ -30,6 +30,7 @@ export function createMemoryTenantStore(): TenantStore & { tenants: Map<string, 
         runtimes: old?.runtimes ?? [],
         ...(t.defaultRuntime ? { defaultRuntime: t.defaultRuntime } : {}),
         ...(old?.suspended ? { suspended: true } : {}),
+        createdAt: old?.createdAt ?? now(),
       });
     }),
     putConnection: run((c) => {
@@ -67,16 +68,21 @@ export function createMemoryTenantStore(): TenantStore & { tenants: Map<string, 
       else delete t.suspended;
       return true;
     }),
-    invite: run((login, runtime) => {
+    invite: run((login, runtime, accountId) => {
       const key = loginKey(login);
       const old = invites.get(key);
       const kept = runtime === undefined ? old?.runtime : runtime;
-      invites.set(key, { login: key, ...(kept ? { runtime: kept } : {}), createdAt: old?.createdAt ?? now() });
+      const id = accountId ?? old?.accountId;
+      invites.set(key, {
+        login: key,
+        ...(id ? { accountId: id } : {}),
+        ...(kept ? { runtime: kept } : {}),
+        createdAt: old?.createdAt ?? now(),
+      });
     }),
     uninvite: run((login) => invites.delete(lower(login))),
-    invited: run((login) => invites.has(lower(login))),
     invites: run(() => [...invites.values()]),
-    inviteRuntime: run((login) => invites.get(lower(login))?.runtime ?? null),
+    invitedAccount: run((accountId) => [...invites.values()].find((i) => i.accountId === accountId) ?? null),
     putWaitlist: run((e) => {
       const key = loginKey(e.login);
       const old = waitlist.get(key);

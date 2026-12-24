@@ -116,10 +116,17 @@ shared runtime's administrative one: they expire after 30 days and are renewed
 with `replaces` 10 days before. A hosted session's child token has an empty bag, so
 `KIT_RIG_TOKEN_BAG=none` keeps the forge token in the create env, and its session
 names carry the tenant (`KIT_SESSION_NAMESPACE`, `src/runtime/session-namespace.ts`).
-Hosted tenant ids are `gh-<numeric account id>`; a `gh-<login>` tenant moves on its
-next delivery or approval (`migrateLegacyTenant`). Sessions pinned to a token the
-roles no longer hold: `node scripts/stale-agency-sessions.ts` lists them with their
-tenant and spares hosted ones; `--delete` deletes them.
+Hosted tenant ids are `gh-<numeric account id>`, and every hosted decision is made
+on numeric ids, never on logins (a login can be renamed and registered again):
+the console's owners (`ownedAccounts`), admins (`KIT_HOSTED_ADMINS` entries
+`<login>:<user id>`), invites and waitlist rows (`account_id`). A delivery only
+refreshes a tenant's name. `gh-<login>` tenants are moved offline, before deploy,
+by `scripts/migrate-hosted-tenants.ts` (dry run by default, `--write`); the relay
+finds none. Tenant token renewal is single-writer across replicas (a
+check-and-set claim on the OpenBao version). Sessions pinned to a token the roles
+no longer hold: `node scripts/stale-agency-sessions.ts` lists only the stuck ones
+(the role's `RIG_TOKEN_<ROLE>` gets 403/404 for the name; a role without one is
+spared) with a reason per row; `--delete` deletes them.
 
 **Steward schedule:** the daily maintenance schedule runs the `steward-review` job alongside
 `cleanup-projects`. Both are gated by

@@ -1,88 +1,48 @@
 import { describe, expect, it } from "vitest";
-import { ownedOrgs, ownsAccount } from "./ownership.ts";
+import { ownedAccounts } from "./ownership.ts";
 
 const api = "https://api.github.com";
-const reply = (status: number, body: unknown = {}, headers: Record<string, string> = {}) =>
+const who = { token: "t", apiUrl: api, userId: 10, username: "Bob" };
+const reply = (status: number, body: unknown = [], headers: Record<string, string> = {}) =>
   (async () => new Response(JSON.stringify(body), { status, headers })) as typeof fetch;
+const org = (id: number, login: string, role = "admin", state = "active") => ({ state, role, organization: { id, login } });
 
-describe("ownsAccount", () => {
-  it("is the user's own account, case-insensitively, without asking GitHub", async () => {
-    const never = (async () => { throw new Error("no call expected"); }) as typeof fetch;
-    expect(await ownsAccount({ login: "Wito-Dev", username: "wito-dev", token: "t", apiUrl: api }, never)).toBe(true);
-  });
-
-  it("is an org the user is an active admin of", async () => {
-    let seen = "";
-    const fetchFn = (async (url: string) => {
-      seen = url;
-      return new Response(JSON.stringify({ state: "active", role: "admin" }), { status: 200 });
-    }) as typeof fetch;
-    expect(await ownsAccount({ login: "acme", username: "bob", token: "t", apiUrl: api }, fetchFn)).toBe(true);
-    expect(seen).toBe("https://api.github.com/user/memberships/orgs/acme");
-  });
-
-  it("refuses a plain member, a pending admin, and a stranger", async () => {
-    const who = { login: "acme", username: "bob", token: "t", apiUrl: api };
-    expect(await ownsAccount(who, reply(200, { state: "active", role: "member" }))).toBe(false);
-    expect(await ownsAccount(who, reply(200, { state: "pending", role: "admin" }))).toBe(false);
-    expect(await ownsAccount(who, reply(404))).toBe(false);
-    expect(await ownsAccount(who, reply(403))).toBe(false);
-  });
-
-  it("throws when GitHub fails", async () => {
-    await expect(ownsAccount({ login: "acme", username: "bob", token: "t", apiUrl: api }, reply(502)))
-      .rejects.toThrow(/HTTP 502/);
-  });
-});
-
-describe("ownsAccount on a rate limit", () => {
-  const who = { login: "acme", username: "bob", token: "t", apiUrl: api };
-
-  it("throws on a 403 or 429 that says the limit is used up", async () => {
-    await expect(ownsAccount(who, reply(403, {}, { "x-ratelimit-remaining": "0" }))).rejects.toThrow(/rate limit/);
-    await expect(ownsAccount(who, reply(403, {}, { "retry-after": "60" }))).rejects.toThrow(/rate limit/);
-    await expect(ownsAccount(who, reply(429, {}, { "retry-after": "60" }))).rejects.toThrow(/rate limit/);
-    await expect(ownsAccount(who, reply(429))).rejects.toThrow(/rate limit/);
-  });
-
-  it("keeps a plain 403 as not an owner", async () => {
-    expect(await ownsAccount(who, reply(403, {}, { "x-ratelimit-remaining": "4999" }))).toBe(false);
-  });
-});
-
-describe("ownedOrgs", () => {
-  const input = { token: "t", apiUrl: api };
-
-  it("returns the lowercased orgs the user is an admin of, following pages", async () => {
+describe("ownedAccounts", () => {
+  it("maps the user's own id and every org they actively administer, by id, following pages", async () => {
     const seen: string[] = [];
     const fetchFn = (async (url: string) => {
       seen.push(url);
-      if (url.includes("page=2")) {
-        return new Response(JSON.stringify([
-          { state: "active", role: "admin", organization: { login: "Second-Org" } },
-        ]), { status: 200 });
-      }
-      return new Response(JSON.stringify([
-        { state: "active", role: "admin", organization: { login: "Acme" } },
-        { state: "active", role: "member", organization: { login: "plain" } },
-      ]), {
+      if (url.endsWith("page=2")) return new Response(JSON.stringify([org(31, "Beta")]), { status: 200 });
+      return new Response(JSON.stringify([org(30, "Acme"), org(32, "member-only", "member"), org(33, "pending", "admin", "pending")]), {
         status: 200,
-        headers: { link: `<${api}/user/memberships/orgs?state=active&per_page=100&page=2>; rel="next", <${api}/user/memberships/orgs?state=active&per_page=100&page=2>; rel="last"` },
+        headers: { link: `<${api}/user/memberships/orgs?page=2>; rel="next"` },
       });
     }) as typeof fetch;
-    expect(await ownedOrgs(input, fetchFn)).toEqual(new Set(["acme", "second-org"]));
-    expect(seen).toEqual([
-      `${api}/user/memberships/orgs?state=active&per_page=100`,
-      `${api}/user/memberships/orgs?state=active&per_page=100&page=2`,
-    ]);
+    expect([...(await ownedAccounts(who, fetchFn))]).toEqual([[10, "bob"], [30, "acme"], [31, "beta"]]);
+    expect(seen).toEqual([`${api}/user/memberships/orgs?state=active&per_page=100`, `${api}/user/memberships/orgs?page=2`]);
   });
 
-  it("is empty when the token may not read memberships", async () => {
-    expect(await ownedOrgs(input, reply(403))).toEqual(new Set());
+  it("decides by id: an org that took over a login the user's account had is not the user's", async () => {
+    // The user renamed away from "acme"; somebody else's org registered it.
+    const owned = await ownedAccounts({ ...who, userId: 10, username: "acme-renamed" }, reply(200, [org(77, "other", "admin")]));
+    expect(owned.has(10)).toBe(true);
+    expect([...owned.values()]).not.toContain("acme");
   });
 
-  it("throws on a rate limit or a failure", async () => {
-    await expect(ownedOrgs(input, reply(429, [], { "retry-after": "5" }))).rejects.toThrow(/rate limit/);
-    await expect(ownedOrgs(input, reply(502))).rejects.toThrow(/HTTP 502/);
+  it("is only the user when the token may not read memberships", async () => {
+    expect([...(await ownedAccounts(who, reply(403)))]).toEqual([[10, "bob"]]);
+    expect([...(await ownedAccounts(who, reply(404)))]).toEqual([[10, "bob"]]);
+  });
+
+  it("drops a membership without a numeric id", async () => {
+    const page = [{ state: "active", role: "admin", organization: { login: "noid" } }, org(0, "zero")];
+    expect([...(await ownedAccounts(who, reply(200, page)))]).toEqual([[10, "bob"]]);
+  });
+
+  it("throws on a rate limit or a failure, so the route answers 503 and not a wrong 403", async () => {
+    await expect(ownedAccounts(who, reply(403, {}, { "x-ratelimit-remaining": "0" }))).rejects.toThrow(/rate limit/);
+    await expect(ownedAccounts(who, reply(403, {}, { "retry-after": "60" }))).rejects.toThrow(/rate limit/);
+    await expect(ownedAccounts(who, reply(429))).rejects.toThrow(/rate limit/);
+    await expect(ownedAccounts(who, reply(502))).rejects.toThrow(/HTTP 502/);
   });
 });

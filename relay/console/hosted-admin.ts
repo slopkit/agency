@@ -4,23 +4,30 @@
  * while waitlisted and set their own runtime after approval. Only an admin
  * ever puts a tenant on a SlopKit runtime.
  *
+ * Every decision is made on numeric GitHub ids, never on logins: a tenant is
+ * `gh-<account id>`, an owner is whoever GitHub says administers that id
+ * (`ownedAccounts`), an admin is a user id in `KIT_HOSTED_ADMINS`. A login can
+ * be renamed and registered again by someone else, so it only ever picks
+ * among the accounts the caller already owns.
+ *
  * Returns false for paths it does not own, and for every path when the relay
  * is not hosted. Every route answers 404 unless the console signs in with
  * GitHub (`KIT_CONSOLE_FORGE=github`).
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { BodyTooLarge, readBody } from "../http-body.ts";
+import { GitHubRequestError, githubRequest } from "../../src/github/http.ts";
 import { requestOrigin } from "./app.ts";
 import { oauthConfigFromEnv } from "./oauth.ts";
 import type { ConsoleSession } from "./sessions.ts";
 import {
   OWN_RUNTIME, SLOPKIT_PREFIX, admitAccount, hostedAdmins, hostedAppFromEnv, hostedRuntimesFromEnv,
-  hostedTenantByLogin, hostedTenantId, isHosted, legacyHostedTenantId, waitlistedAccount, ownRuntimeRef, runtimeKind, setTenantRuntime, slopkitRegistration,
-  type HostedRuntime,
+  hostedAccountId, hostedTenantId, isHosted, waitlistedAccount, ownRuntimeRef, runtimeKind, setTenantRuntime, slopkitRegistration,
+  type HostedAccount, type HostedRuntime,
 } from "../../src/tenants/hosted.ts";
 import { checkOwnRuntime, blockedNetsFromEnv, type RuntimeCheckDeps } from "../../src/tenants/runtime-check.ts";
-import { ownedOrgs, ownsAccount } from "../../src/tenants/ownership.ts";
-import { loginKey, type TenantStore } from "../../src/tenants/store.ts";
+import { ownedAccounts } from "../../src/tenants/ownership.ts";
+import { loginKey, type TenantStore, type WaitlistEntry } from "../../src/tenants/store.ts";
 import type { SecretStore } from "../../src/tenants/secrets.ts";
 import type { RuntimeRegistration } from "../../src/tenants/types.ts";
 
@@ -54,7 +61,7 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
   const { env, store, secrets } = deps;
   const apiUrl = (env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
   const offered = (): HostedRuntime[] => hostedRuntimesFromEnv(env);
-  const isAdmin = (s: ConsoleSession) => hostedAdmins(env).has(s.username.toLowerCase());
+  const isAdmin = (s: ConsoleSession) => hostedAdmins(env).has(s.userId);
 
   const sameOrigin = (req: IncomingMessage): boolean => {
     const origin = String(req.headers.origin || "").replace(/\/$/, "");
@@ -80,11 +87,26 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
     }
   };
 
-  const owns = async (s: ConsoleSession, login: string): Promise<boolean> =>
-    isAdmin(s) || ownsAccount({ login, username: s.username, token: s.accessToken, apiUrl }, deps.fetchFn);
+  /** The accounts `s` may manage, by id; an admin's is not asked of GitHub. */
+  const owned = (s: ConsoleSession): Promise<Map<number, string>> =>
+    ownedAccounts({ token: s.accessToken, apiUrl, userId: s.userId, username: s.username }, deps.fetchFn);
 
-  const requireOwner = async (s: ConsoleSession, login: string) => {
-    if (!(await owns(s, login))) throw new Refused(403, "not allowed");
+  /**
+   * The account a body names, one the caller owns: by `tenantId` (`gh-<id>`)
+   * when given, else by a login among the caller's own accounts. 403 when the
+   * caller owns no such account.
+   */
+  const ownedAccount = async (s: ConsoleSession, body: Record<string, unknown>): Promise<HostedAccount> => {
+    const mine = await owned(s);
+    if (body.tenantId !== undefined) {
+      const id = hostedAccountId(String(body.tenantId));
+      const login = id === null ? undefined : mine.get(id);
+      if (id === null || login === undefined) throw new Refused(403, "not allowed");
+      return { id, login };
+    }
+    const login = loginOf(body).toLowerCase();
+    for (const [id, l] of mine) if (l === login) return { id, login: l };
+    throw new Refused(403, "not allowed");
   };
 
   const requireAdmin = (s: ConsoleSession) => {
@@ -112,12 +134,36 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
     return { name: OWN_RUNTIME, url: checked.url, tokenRef: ref };
   };
 
-  const tenantFor = async (login: string) => hostedTenantByLogin(await store.list(), login);
-  /** The id a waitlisted login's tenant will have, for the refs written before it exists. */
-  const futureTenantId = async (login: string) => {
-    const entry = (await store.waitlist()).find((w) => w.login === login);
-    if (!entry) throw new Refused(409, "install the App first");
-    return hostedTenantId(await waitlistedAccount(entry, apiUrl, deps.fetchFn));
+  const tenantById = async (tenantId: string) => (await store.list()).find((t) => t.id === tenantId);
+
+  /** The waitlist row of account `id`; a row without an id belongs to nobody until the migration fills it in. */
+  const waitlistFor = async (id: number): Promise<WaitlistEntry | undefined> =>
+    (await store.waitlist()).find((w) => w.accountId === id);
+
+  /** An admin's target tenant, by `tenantId`; 404 when there is none. */
+  const adminTenant = async (body: Record<string, unknown>) => {
+    const tenantId = String(body.tenantId ?? "");
+    if (hostedAccountId(tenantId) === null) throw new Refused(400, "tenantId must be gh-<account id>");
+    const tenant = await tenantById(tenantId);
+    if (!tenant) throw new Refused(404, "no such tenant");
+    return tenant;
+  };
+
+  /** The numeric id of the GitHub account `login` names now; 422 when there is none. */
+  const githubAccountId = async (login: string, token: string): Promise<number> => {
+    let body: { id?: unknown };
+    try {
+      body = await githubRequest<{ id?: unknown }>(
+        { apiUrl, token, ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}) },
+        { path: `/users/${encodeURIComponent(login)}` },
+      );
+    } catch (error) {
+      if (error instanceof GitHubRequestError && error.status === 404) throw new Refused(422, `no GitHub account ${login}`);
+      throw error;
+    }
+    const id = Number(body.id);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("GitHub user lookup: no id");
+    return id;
   };
 
   const routes: Record<string, (req: IncomingMessage, s: ConsoleSession) => Promise<unknown>> = {
@@ -125,23 +171,22 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       const [tenants, waitlist] = await Promise.all([store.list(), store.waitlist()]);
       // One GitHub listing per request, not one call per account.
       const admin = isAdmin(s);
-      const orgs = admin ? new Set<string>() : await ownedOrgs({ token: s.accessToken, apiUrl }, deps.fetchFn);
-      const username = s.username.toLowerCase();
-      const mine = (login: string) => admin || login.toLowerCase() === username || orgs.has(login.toLowerCase());
+      const ids = admin ? new Map<number, string>() : await owned(s);
+      const mine = (id: number | null | undefined) => admin || (!!id && ids.has(id));
       const accounts = [];
       for (const w of waitlist) {
-        if (mine(w.login)) {
-          accounts.push({ login: w.login, ...(w.accountId ? { tenantId: `gh-${w.accountId}` } : {}), state: "pending", request: {
+        if (mine(w.accountId)) {
+          accounts.push({ login: w.login, tenantId: `gh-${w.accountId}`, state: "pending", request: {
             ...(w.requestedRuntime ? { runtime: w.requestedRuntime } : {}),
             ...(w.requestedRuntimeUrl ? { url: w.requestedRuntimeUrl } : {}),
           } });
         }
       }
       for (const t of tenants) {
-        if (!t.id.startsWith("gh-")) continue;
-        const login = t.name;
-        if (mine(login)) {
-          accounts.push({ login, tenantId: t.id, state: "approved", runtime: runtimeKind(t), ...(t.suspended ? { suspended: true } : {}) });
+        const id = hostedAccountId(t.id);
+        if (id === null) continue;
+        if (mine(id)) {
+          accounts.push({ login: ids.get(id) ?? t.name, tenantId: t.id, state: "approved", runtime: runtimeKind(t), ...(t.suspended ? { suspended: true } : {}) });
         }
       }
       const pending = accounts.some((a) => a.state === "pending");
@@ -154,17 +199,18 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
 
     "POST /api/hosted/onboarding": async (req, s) => {
       const body = await json(req);
-      const login = loginOf(body);
-      await requireOwner(s, login);
-      if (await tenantFor(login)) throw new Refused(409, "this account is already approved; only SlopKit can change its SlopKit runtime");
-      if (!(await store.waitlist()).some((w) => w.login === login)) throw new Refused(409, "install the App first");
+      const account = await ownedAccount(s, body);
+      const tenantId = hostedTenantId(account);
+      if (await tenantById(tenantId)) throw new Refused(409, "this account is already approved; only SlopKit can change its SlopKit runtime");
+      const entry = await waitlistFor(account.id);
+      if (!entry) throw new Refused(409, "install the App first");
       const choice = body.runtime as { kind?: string; name?: string; url?: string; token?: string } | undefined;
       if (choice?.kind === "slopkit") {
         const reg = slopkitByName(`${SLOPKIT_PREFIX}${String(choice.name ?? "")}`);
-        await store.setWaitlistRequest(login, { runtime: reg.name });
+        await store.setWaitlistRequest(entry.login, { runtime: reg.name });
       } else if (choice?.kind === "own") {
-        const reg = await ownRuntime(await futureTenantId(login), choice.url, choice.token);
-        await store.setWaitlistRequest(login, { runtime: OWN_RUNTIME, url: reg.url });
+        const reg = await ownRuntime(tenantId, choice.url, choice.token);
+        await store.setWaitlistRequest(entry.login, { runtime: OWN_RUNTIME, url: reg.url });
       } else {
         throw new Refused(400, "runtime.kind must be slopkit or own");
       }
@@ -173,18 +219,14 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
 
     "POST /api/hosted/runtime": async (req, s) => {
       const body = await json(req);
-      const login = loginOf(body);
-      await requireOwner(s, login);
-      const tenant = await tenantFor(login);
+      const tenant = await tenantById(hostedTenantId(await ownedAccount(s, body)));
       if (!tenant) throw new Refused(409, "this account is not approved yet");
       await setTenantRuntime(store, tenant.id, await ownRuntime(tenant.id, body.url, body.token));
       return { ok: true };
     },
 
     "POST /api/hosted/runtime/remove": async (req, s) => {
-      const login = loginOf(await json(req));
-      await requireOwner(s, login);
-      const tenant = await tenantFor(login);
+      const tenant = await tenantById(hostedTenantId(await ownedAccount(s, await json(req))));
       if (!tenant) throw new Refused(409, "this account is not approved yet");
       await setTenantRuntime(store, tenant.id, null);
       return { ok: true };
@@ -209,24 +251,25 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       const login = loginOf(body);
       const entry = (await store.waitlist()).find((w) => w.login === login);
       if (!entry) throw new Refused(409, "not on the waitlist");
+      const account = waitlistedAccount(entry);
+      if (!account) throw new Refused(409, "this row has no GitHub account id; run scripts/migrate-hosted-tenants.ts");
+      const tenantId = hostedTenantId(account);
       const app = hostedAppFromEnv(env);
       if ("missing" in app) throw new Error(`hosted App not configured: ${app.missing.join(", ")}`);
       let runtime: RuntimeRegistration | null = null;
       if (body.runtime === OWN_RUNTIME) {
         if (entry.requestedRuntime !== OWN_RUNTIME || !entry.requestedRuntimeUrl) throw new Refused(422, "the account did not give its own runtime");
-        // Onboarding stored it under the account's id, or (a row from before
-        // ids) under its login.
-        const byId = ownRuntimeRef(await futureTenantId(login));
-        const tokenRef = (await secrets.get(byId)) ? byId : ownRuntimeRef(legacyHostedTenantId(login));
+        const tokenRef = ownRuntimeRef(tenantId);
         if (!(await secrets.get(tokenRef))) throw new Refused(422, "the account's runtime token is missing");
         runtime = { name: OWN_RUNTIME, url: entry.requestedRuntimeUrl, tokenRef };
       } else if (body.runtime) {
         runtime = slopkitByName(body.runtime);
       }
       // Approval decides the runtime; a stale invite runtime must not outlive it.
-      await store.invite(login, null);
-      const existed = await tenantFor(login);
-      const tenantId = await admitAccount(store, app, await waitlistedAccount(entry, apiUrl, deps.fetchFn), runtime);
+      const invite = await store.invitedAccount(account.id);
+      if (invite) await store.invite(invite.login, null);
+      const existed = await tenantById(tenantId);
+      await admitAccount(store, app, account, runtime);
       // admitAccount attaches a runtime only to a tenant it creates.
       if (existed && runtime) await setTenantRuntime(store, tenantId, runtime);
       return { ok: true, tenantId };
@@ -238,8 +281,11 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
       const login = loginOf(body);
       const runtime = body.runtime ? slopkitByName(body.runtime).name : null;
       if ((await store.waitlist()).some((w) => w.login === login)) throw new Refused(409, "already waiting; use Approve");
-      await store.invite(login, runtime);
-      return { ok: true };
+      // The invite admits the account this login names now, by id: whoever
+      // takes the login over after a rename is not invited.
+      const accountId = await githubAccountId(login, s.accessToken);
+      await store.invite(login, runtime, accountId);
+      return { ok: true, accountId };
     },
 
     "POST /api/hosted/admin/uninvite": async (req, s) => {
@@ -250,18 +296,17 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
     "POST /api/hosted/admin/runtime": async (req, s) => {
       requireAdmin(s);
       const body = await json(req);
-      const tenant = await tenantFor(loginOf(body));
-      if (!tenant) throw new Refused(404, "no such tenant");
+      const tenant = await adminTenant(body);
       await setTenantRuntime(store, tenant.id, body.runtime ? slopkitByName(body.runtime) : null);
       return { ok: true };
     },
 
     "POST /api/hosted/admin/remove": async (req, s) => {
       requireAdmin(s);
-      const login = loginOf(await json(req));
-      const tenant = await tenantFor(login);
-      const removed = tenant ? await store.removeTenant(tenant.id) : false;
-      await store.uninvite(login);
+      const tenant = await adminTenant(await json(req));
+      const removed = await store.removeTenant(tenant.id);
+      const invite = await store.invitedAccount(hostedAccountId(tenant.id)!);
+      if (invite) await store.uninvite(invite.login);
       return { ok: removed };
     },
   };

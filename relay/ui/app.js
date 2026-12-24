@@ -1046,16 +1046,16 @@ async function hostedPost(path, body) {
   return out;
 }
 
-async function hostedAction(action, login, data) {
-  const request = hostedRequest(action, login, data);
+async function hostedAction(action, login, data, tenantId) {
+  const request = hostedRequest(action, login, data, tenantId);
   if (!request) return null;
-  if (action === "remove-tenant" && !confirm(`Remove tenant gh-${login} and its runtime?`)) return null;
+  if (action === "remove-tenant" && !confirm(`Remove tenant ${tenantId} (${login}) and its runtime?`)) return null;
   return hostedPost(request.path, request.body);
 }
 
-async function runHosted(action, login, data) {
+async function runHosted(action, login, data, tenantId) {
   try {
-    const out = await hostedAction(action, login, data);
+    const out = await hostedAction(action, login, data, tenantId);
     state.notice = out === null ? "Nothing changed." : "Saved.";
   } catch (error) {
     state.notice = String(error.message || error);
@@ -1067,14 +1067,14 @@ root.addEventListener("submit", (event) => {
   const form = event.target.closest?.(".hosted-form");
   if (!form) return;
   event.preventDefault();
-  void runHosted(form.dataset.action, form.dataset.login, new FormData(form));
+  void runHosted(form.dataset.action, form.dataset.login, new FormData(form), form.dataset.tenant);
 });
 
 root.addEventListener("click", (event) => {
   const hostedButton = event.target.closest(".hosted-btn");
   if (hostedButton) {
     event.preventDefault();
-    void runHosted(hostedButton.dataset.action, hostedButton.dataset.login, new FormData());
+    void runHosted(hostedButton.dataset.action, hostedButton.dataset.login, new FormData(), hostedButton.dataset.tenant);
     return;
   }
   const actionButton = event.target.closest("[data-task-action]");

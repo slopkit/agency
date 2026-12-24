@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   baoConfigFromEnv,
   baoSecretStore,
+  isSecretConflict,
   envSecretStore,
   parseSecretRef,
   resolveEnvRefs,
@@ -198,5 +199,54 @@ describe("baoSecretStore.put", () => {
   it("refuses env:// through secretStoreFromEnv", async () => {
     const store = secretStoreFromEnv({ BAO_ADDR: "http://bao:8200", BAO_TOKEN: "t" });
     await expect(store.put!("env://X", "v")).rejects.toThrow(/only bao:\/\//);
+  });
+});
+
+describe("baoSecretStore versions", () => {
+  it("writes with check-and-set and names a lost race SecretConflict", async () => {
+    const sent: Array<{ url: string; body: unknown }> = [];
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      sent.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+      return new Response(JSON.stringify({ errors: ["check-and-set parameter did not match the current version"] }), { status: 400 });
+    }) as typeof fetch;
+    const store = baoSecretStore({ address: "http://bao:8200", token: "t" }, { fetch: fetchFn });
+    const err = await store.put!("bao://tenant/gh-5/runtime/shared/session#token", "v", { cas: 3 }).catch((e: unknown) => e);
+    expect(isSecretConflict(err)).toBe(true);
+    expect(sent[0]).toEqual({
+      url: "http://bao:8200/v1/secret/data/tenant/gh-5/runtime/shared/session",
+      body: { options: { cas: 3 }, data: { token: "v" } },
+    });
+    // Without cas a 400 is an ordinary failure.
+    const plain = await store.put!("bao://a#f", "v").catch((e: unknown) => e);
+    expect(isSecretConflict(plain)).toBe(false);
+  });
+
+  it("reads the version past the cache, also of a deleted latest version", async () => {
+    let calls = 0;
+    const fetchFn = (async () => {
+      calls++;
+      return calls === 1
+        ? json(200, { data: { data: { token: "x" }, metadata: { version: 4 } } })
+        : json(404, { data: { data: null, metadata: { version: 5, deletion_time: "2026-12-24T00:00:00Z" } } });
+    }) as typeof fetch;
+    const store = baoSecretStore({ address: "http://bao:8200", token: "t" }, { fetch: fetchFn });
+    expect(await store.versioned!("bao://a#token")).toEqual({ value: "x", version: 4 });
+    expect(await store.versioned!("bao://a#token")).toEqual({ value: null, version: 5 });
+    expect(calls).toBe(2);
+  });
+
+  it("deletes every version through the metadata path; a missing path is fine", async () => {
+    const seen: string[] = [];
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      seen.push(`${init?.method} ${url}`);
+      return new Response(null, { status: seen.length === 1 ? 204 : 404 });
+    }) as typeof fetch;
+    const store = baoSecretStore({ address: "http://bao:8200", token: "t" }, { fetch: fetchFn });
+    await store.remove!("bao://tenant/gh-acme/runtime/own#token");
+    await store.remove!("bao://tenant/gh-acme/runtime/own#token");
+    expect(seen).toEqual([
+      "DELETE http://bao:8200/v1/secret/metadata/tenant/gh-acme/runtime/own",
+      "DELETE http://bao:8200/v1/secret/metadata/tenant/gh-acme/runtime/own",
+    ]);
   });
 });

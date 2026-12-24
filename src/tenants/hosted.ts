@@ -95,66 +95,36 @@ export function deliveryAccount(payload: {
 }
 
 /**
- * The account a waitlisted login installed with: the id its installation
- * recorded, else GitHub's public `GET /users/<login>` (a row from before ids
- * were kept).
+ * The account a waitlist row installed with: the id its installation event
+ * carried. A row from before ids were kept has none, and nothing here guesses
+ * it from the login (a login can be renamed and taken over):
+ * `scripts/migrate-hosted-tenants.ts` reads it from the row's installation.
  */
-export async function waitlistedAccount(
-  entry: { login: string; accountId?: number },
-  apiUrl: string,
-  fetchFn: typeof fetch = fetch,
-): Promise<HostedAccount> {
-  if (entry.accountId) return { id: entry.accountId, login: entry.login };
-  const res = await fetchFn(`${apiUrl.replace(/\/+$/, "")}/users/${encodeURIComponent(entry.login)}`, {
-    headers: { accept: "application/vnd.github+json" },
-  });
-  if (!res.ok) throw new Error(`GitHub account ${entry.login}: HTTP ${res.status}`);
-  const body = (await res.json()) as { id?: unknown; login?: unknown };
-  const id = Number(body.id);
-  if (!Number.isSafeInteger(id) || id <= 0 || String(body.login).toLowerCase() !== entry.login.toLowerCase()) {
-    throw new Error(`GitHub account ${entry.login}: no id in the answer`);
-  }
-  return { id, login: entry.login };
+export function waitlistedAccount(entry: { login: string; accountId?: number }): HostedAccount | null {
+  return entry.accountId ? { id: entry.accountId, login: entry.login } : null;
+}
+
+/** The numeric account id of a hosted tenant id (`gh-<id>`), or null for any other. */
+export function hostedAccountId(tenantId: string): number | null {
+  const match = /^gh-([1-9][0-9]{0,18})$/.exec(tenantId);
+  const id = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(id) ? id : null;
 }
 
 /**
- * The hosted tenant of `account`, found by its login: the console knows an
- * account by login, and a tenant's name is its login when it was admitted.
+ * Keep a hosted tenant's name the account's current login: a signed delivery
+ * names the account by id and login, and the console shows the name. Returns
+ * whether it changed.
  */
-export function hostedTenantByLogin(tenants: Tenant[], login: string): Tenant | undefined {
-  const key = login.trim().toLowerCase();
-  let legacy: string | undefined;
-  try {
-    legacy = legacyHostedTenantId(login);
-  } catch {
-    legacy = undefined;
-  }
-  return tenants.find((t) => t.id.startsWith("gh-") && t.name.toLowerCase() === key) ??
-    tenants.find((t) => t.id === legacy);
-}
-
-/**
- * Move a tenant still keyed by its login (`gh-<login>`) to its account id:
- * its connection, runtimes, default runtime and suspension. Returns the new
- * id, or null when there was nothing to move. Its runtime tokens are minted
- * anew under the new id, so its sessions from before start cold.
- */
-export async function migrateLegacyTenant(
+export async function refreshTenantName(
   store: TenantStore,
-  app: HostedApp,
+  tenant: Tenant,
   account: HostedAccount,
-): Promise<string | null> {
-  const id = hostedTenantId(account);
-  const tenants = await store.list();
-  const legacy = tenants.find((t) => t.id === legacyHostedTenantId(account.login));
-  if (!legacy || legacy.id === id || tenants.some((t) => t.id === id)) return null;
-  await store.putTenant({ id, name: account.login.trim(), defaultRuntime: legacy.defaultRuntime ?? null });
-  await store.putConnection(hostedConnection(account, app));
-  for (const runtime of legacy.runtimes) await store.putRuntime(id, runtime);
-  if (legacy.suspended) await store.setSuspended(id, true);
-  await store.removeTenant(legacy.id);
-  console.log(`relay: hosted tenant ${legacy.id} moved to ${id} (account ${account.login})`);
-  return id;
+): Promise<boolean> {
+  if (tenant.id !== hostedTenantId(account) || tenant.name === account.login) return false;
+  await store.putTenant({ id: tenant.id, name: account.login, defaultRuntime: tenant.defaultRuntime ?? null });
+  console.log(`relay: hosted tenant ${tenant.id} renamed ${tenant.name} -> ${account.login}`);
+  return true;
 }
 
 /**
@@ -233,12 +203,29 @@ export function hostedRuntimesFromEnv(env: NodeJS.ProcessEnv = process.env): Hos
   });
 }
 
-/** `KIT_HOSTED_ADMINS`: GitHub logins, comma separated, lowercased. */
-export function hostedAdmins(env: NodeJS.ProcessEnv = process.env): Set<string> {
-  return new Set(
-    (env.KIT_HOSTED_ADMINS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
-  );
+/**
+ * `KIT_HOSTED_ADMINS`: the admins' numeric GitHub user ids, comma separated,
+ * each optionally labelled with a login for the reader (`wito-dev:1234`).
+ * Admins are matched on the id alone: a login can be renamed and registered
+ * by someone else. An entry without an id admits nobody and is reported once.
+ */
+export function hostedAdmins(env: NodeJS.ProcessEnv = process.env): Set<number> {
+  const ids = new Set<number>();
+  for (const raw of (env.KIT_HOSTED_ADMINS ?? "").split(",")) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    const match = /^(?:[A-Za-z0-9-]+:)?([1-9][0-9]{0,15})$/.exec(entry);
+    const id = match ? Number(match[1]) : NaN;
+    if (Number.isSafeInteger(id)) {
+      ids.add(id);
+    } else if (!warnedAdmins.has(entry)) {
+      warnedAdmins.add(entry);
+      console.error(`relay: KIT_HOSTED_ADMINS entry ${JSON.stringify(entry)} has no numeric GitHub user id; it admits nobody`);
+    }
+  }
+  return ids;
 }
+const warnedAdmins = new Set<string>();
 
 export function slopkitRegistration(entry: HostedRuntime): RuntimeRegistration {
   return {
@@ -293,10 +280,11 @@ export async function admitAccount(
   runtime?: RuntimeRegistration | null,
 ): Promise<string> {
   const login = account.login;
-  await migrateLegacyTenant(store, app, account);
   const connection = hostedConnection(account, app);
-  const exists = (await store.list()).some((tenant) => tenant.id === connection.tenantId);
-  if (!exists) await store.putTenant({ id: connection.tenantId, name: login.trim() });
+  const existing = (await store.list()).find((tenant) => tenant.id === connection.tenantId);
+  const exists = !!existing;
+  if (existing) await refreshTenantName(store, existing, account);
+  else await store.putTenant({ id: connection.tenantId, name: login.trim() });
   await store.putConnection(connection);
   if (exists) await store.setSuspended(connection.tenantId, false);
   if (runtime && !exists) await setTenantRuntime(store, connection.tenantId, runtime);
