@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { roleRuntimeClient } from "../runtime/role-runtime.ts";
+import { mintOperatorControlToken, refreshOperatorControlToken } from "../runtime/rig-mint.ts";
 import {
   assertConversationId,
   operatorConversationId,
@@ -57,8 +58,18 @@ export async function dispatchOperatorStart(opts: {
   repoUrl: string;
   defaultBranch: string;
   prompt: string;
-  /** Extra create-time env (see `operatorCreateEnv`). */
-  env?: Record<string, string>;
+  /**
+   * Extra create-time env (see `operatorCreateEnv`). A function is called only
+   * when a session is created, so a control token is not minted for a session
+   * that is only prompted.
+   */
+  env?: Record<string, string> | (() => Promise<Record<string, string> | undefined>);
+  /**
+   * Runs before an existing session is prompted: the caller hands it a fresh
+   * control token there (`refreshOperatorControlToken`), since its create-time
+   * env keeps the one it started with.
+   */
+  beforePrompt?: (session: { id: string }) => Promise<unknown>;
   /**
    * Extra `work.context` merged over the default (`conversationId`, `role`,
    * `mode: "start"`). The relay's start panel adds the picked project and MR so
@@ -70,6 +81,7 @@ export async function dispatchOperatorStart(opts: {
   const name = agencyOperatorSessionName(id);
   const existing = await opts.client.getByName(name);
   if (existing && isLiveStatus(existing.status)) {
+    await opts.beforePrompt?.(existing);
     await opts.client.prompt(existing, opts.prompt);
     return { action: "prompt", id: existing.id };
   }
@@ -79,6 +91,7 @@ export async function dispatchOperatorStart(opts: {
     try {
       const woken = await opts.client.resume(existing.id);
       if (isLiveStatus(woken.status)) {
+        await opts.beforePrompt?.(woken);
         await opts.client.prompt(woken, opts.prompt);
         return { action: "prompt", id: woken.id };
       }
@@ -91,6 +104,7 @@ export async function dispatchOperatorStart(opts: {
   }
   // A dead session keeps its name, so clear it before recreating.
   if (existing) await opts.client.delete(existing.id);
+  const env = typeof opts.env === "function" ? await opts.env() : opts.env;
   const created = await opts.client.create({
     name,
     agent: OPERATOR_AGENT,
@@ -109,7 +123,7 @@ export async function dispatchOperatorStart(opts: {
       url: opts.repoUrl,
       ref: opts.defaultBranch,
     },
-    ...(opts.env ? { env: opts.env } : {}),
+    ...(env ? { env } : {}),
   });
   return { action: "create", id: created.id };
 }
@@ -141,15 +155,19 @@ async function main(): Promise<void> {
   }
   assertConversationId(conversationId);
   const client = roleRuntimeClient("operator", process.env);
+  const name = agencyOperatorSessionName(conversationId);
   const result = await dispatchOperatorStart({
     client: client as unknown as OperatorRuntimeClient,
     conversationId,
     repoUrl: process.env.KIT_OPERATOR_REPO_URL || OPERATOR_REPO_URL_DEFAULT,
     defaultBranch: process.env.CI_DEFAULT_BRANCH || "main",
     prompt: buildStartPrompt(conversationId),
-    env: operatorCreateEnv(process.env, {
-      ownerSession: agencyOperatorSessionName(conversationId),
-    }),
+    env: async () =>
+      operatorCreateEnv(process.env, {
+        ownerSession: name,
+        controlToken: await mintOperatorControlToken(process.env, fetch, name),
+      }),
+    beforePrompt: (session) => refreshOperatorControlToken(process.env, { id: session.id, name }),
   });
   console.log(`operator-start ${result.action} id=${result.id}`);
 }

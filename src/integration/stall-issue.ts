@@ -19,7 +19,10 @@
  * and `syncStallIssue` is the thin GitLab sequence around them.
  */
 import { isAgentUsername } from "../agents/identities.ts";
-import type { StalledMerge } from "./approved-merge-latency.ts";
+import {
+  APPROVAL_LABELS,
+  type StalledMerge,
+} from "./approved-merge-latency.ts";
 import {
   attemptLines,
   attemptsMarker,
@@ -52,15 +55,21 @@ export type CountedEvent = { iid: number; at: string };
  * tracker used to print a number nobody could enumerate, and a count nobody can
  * check is what a description rewrite turned into a false story. `bounded` says
  * the walk stopped at its page budget, so the number is a lower bound — printed
- * with a `+` and subtracted as the number it is, which can only raise the floor
- * and keep the tracker open. `unreadable` says the read failed: it subtracts
- * nothing and prints `?`, because "could not tell" and "none merged" are the
- * two answers a reader must be able to tell apart.
+ * with a `+` and accounting for nothing, because a lower bound is not a name.
+ * `unreadable` says the read failed: it accounts for nothing and prints `?`,
+ * because "could not tell" and "none merged" are the two answers a reader must
+ * be able to tell apart.
  */
 export type CountedEvents = {
   events: readonly CountedEvent[];
   bounded: boolean;
   unreadable: boolean;
+};
+
+/** One open merge request tonight, with the labels it currently carries. */
+export type OpenMergeRequest = {
+  iid: number;
+  labels: readonly string[];
 };
 
 export type StallIssueOpts = {
@@ -76,6 +85,25 @@ export type StallIssueOpts = {
   mentions: readonly string[];
   /** Labelling the issue is how the next run finds it. */
   labels: readonly string[];
+  /**
+   * Tonight's open listing: every open merge request with the labels it carries
+   * now.
+   *
+   * The third exit from the recorded set reads it: a recorded merge request
+   * that lost its approval label is still open work. The lane question already
+   * walks this listing, so the caller keeps it rather than asking twice.
+   */
+  open: readonly OpenMergeRequest[];
+  /**
+   * The approval-labelled open merge requests this run read, before the work
+   * filter — the same population `scanned` counts.
+   *
+   * Written into its own marker so the next clean night accounts for each iid
+   * rather than comparing project-wide counts. Required, not optional, for the
+   * same reason as `read`: a caller that forgot it would record an empty set
+   * and let the next night close over nothing.
+   */
+  scannedSet: readonly number[];
   /**
    * MRs the label-filtered read returned this run.
    *
@@ -101,23 +129,21 @@ export type StallIssueOpts = {
   /**
    * MRs merged inside the window, counted by merge time.
    *
-   * The caller owns the clock read; this module stays I/O-free. A merge removes
-   * an MR from an `opened` listing without anything being wrong, so this much
-   * shrink is explained and the rest is not. Keyed on `merged_at`, not on the
-   * record's `updated_at`: a description rewrite moves `updated_at`, and
-   * counting that as a merge both lies in the description and widens this
-   * guard by exactly the window it must not widen.
+   * The caller owns the clock read; this module stays I/O-free. A complete read
+   * accounts for a recorded merge request it names; a bounded or unreadable one
+   * accounts for nothing. Keyed on `merged_at`, not on the record's
+   * `updated_at`: a description rewrite moves `updated_at`, and counting that
+   * as a merge both lies in the description and claims an exit no merge
+   * supports.
    */
   merged: CountedEvents;
   /**
    * MRs closed inside the window, counted by close time.
    *
-   * The sibling of `merged`, and it exists because closures are the far more
-   * common way a backlog shrinks: a person closing twenty-three MRs took the
-   * opened listing from fifteen to zero with nothing wrong at all, and a guard
-   * that subtracts merges alone read that as six MRs nobody could account for.
-   * A count that could not be read stays empty, which subtracts nothing and
-   * keeps the guard strict.
+   * The sibling of `merged`: closures are the far more common way a cleared
+   * backlog leaves the approval set, and a recorded merge request a close event
+   * names took that exit. A read that could not be made stays empty and
+   * accounts for nothing.
    */
   closed: CountedEvents;
   /**
@@ -281,7 +307,7 @@ export function namedEvents(count: CountedEvents): {
  *
  * One spelling for the trace and the description, so a reader who sees a bound
  * in one place sees the same bound in the other, and a failed read never prints
- * the zero it subtracts — that zero would read as a quiet night.
+ * the zero it accounts for — that zero would read as a quiet night.
  */
 export function countedText(count: CountedEvents): string {
   if (count.unreadable) return "?";
@@ -387,6 +413,243 @@ export function recordedScan(
   return { scanned, at: match[2] };
 }
 
+/** The approval-labelled iids a scan read: unique, ascending, comma-joined. */
+export function scannedSetKey(iids: readonly number[]): string {
+  return [...new Set(iids)].sort((a, b) => a - b).join(",");
+}
+
+/**
+ * The HTML marker a description carries for the approval-labelled set a scan
+ * read, terminator included.
+ *
+ * Every iid is written and none is capped: the set is the record the next clean
+ * night accounts for, and a capped marker would silently drop recorded merge
+ * requests from it.
+ */
+export function scannedSetMarker(iids: readonly number[]): string {
+  return `<!-- scanned-set:${scannedSetKey(iids)} -->`;
+}
+
+/**
+ * The approval-labelled set a description recorded, or null when it has none.
+ *
+ * A description written before this marker existed returns null, which is what
+ * tells the close decision to reconcile the legacy `scanned:` count instead.
+ * An empty marker is the empty set, not an absent one.
+ */
+export function recordedScannedSet(
+  description: string | null | undefined,
+): number[] | null {
+  if (!description) return null;
+  const match = /<!-- scanned-set:([0-9, ]*) -->/.exec(description);
+  if (!match) return null;
+  const raw = match[1].trim();
+  if (raw === "") return [];
+  const iids: number[] = [];
+  for (const part of raw.split(",")) {
+    const token = part.trim();
+    if (!/^\d+$/.test(token)) return null;
+    iids.push(Number(token));
+  }
+  return [...new Set(iids)].sort((a, b) => a - b);
+}
+
+/** How one recorded merge request left the approval set tonight. */
+export type AccountingExit =
+  | "present"
+  | "merged"
+  | "closed"
+  | "open-unlabelled"
+  | "legacy-drop";
+
+/** One iid the night accounted for, and the exit that accounted for it. */
+export type AccountedIid = { iid: number; exit: AccountingExit };
+
+/**
+ * The legacy drop a description without a set marker implies.
+ *
+ * Its `scanned:` count describes the same population the set records, so the
+ * difference from tonight's read is the drop that must be covered by distinct
+ * merge and close event names from complete reads.
+ */
+export type LegacyDrop = {
+  /** `scanned:` of the description. */
+  from: number;
+  /** Tonight's approval-labelled read. */
+  to: number;
+  /** The drop, floored at zero. */
+  needed: number;
+  /** Distinct event names from complete reads. */
+  named: number;
+  /** Drop no event name covers. */
+  uncovered: number;
+};
+
+/**
+ * The close decision for one clean night: what was recorded, how each iid was
+ * accounted for, and what could not be.
+ *
+ * `mode` says which record the decision read: `set` (the recorded marker),
+ * `legacy` (the old `scanned:` count), or `first` (no scan recorded at all).
+ * `complete` is the only thing that allows a close; a first run never is.
+ */
+export type CloseAccounting = {
+  mode: "set" | "legacy" | "first";
+  /** The recorded approval-labelled set, in `set` mode only. */
+  recorded: readonly number[];
+  /** The legacy drop, in `legacy` mode only. */
+  legacyDrop: LegacyDrop | null;
+  /** Every iid the night accounted for, with the exit it took. */
+  accounted: readonly AccountedIid[];
+  /** Recorded iids no exit could account for. */
+  unexplained: readonly number[];
+  /** True when nothing is unexplained and any legacy drop is covered. */
+  complete: boolean;
+};
+
+/** Everything one clean-night close decision reads, already fetched. */
+export type CloseInputs = {
+  /** The recorded approval-labelled set; null when the description predates it. */
+  recorded: readonly number[] | null;
+  /** The legacy `scanned:` count; null when the description has no scan at all. */
+  lastScanned: number | null;
+  /** Tonight's approval-labelled read, before the work filter. */
+  tonight: readonly number[];
+  /** Tonight's read count, the same population as `tonight`. */
+  tonightScanned: number;
+  /** Tonight's open listing with each merge request's labels. */
+  open: readonly OpenMergeRequest[];
+  merged: CountedEvents;
+  closed: CountedEvents;
+};
+
+/** Only a complete read names events; a bounded or failed one accounts for nothing. */
+function completeEvents(count: CountedEvents): readonly CountedEvent[] {
+  return count.bounded || count.unreadable ? [] : count.events;
+}
+
+/**
+ * The close decision as one pure accounting.
+ *
+ * A recorded iid is accounted for when it is in tonight's approval-labelled
+ * read, named by a merge or close event from a complete read inside the window,
+ * or still open without an approval label in tonight's open listing. Anything
+ * else is unexplained and keeps the tracker open. A legacy description compares
+ * the drop its `scanned:` count implies against the distinct event names from
+ * complete reads.
+ */
+export function accountForClose(input: CloseInputs): CloseAccounting {
+  if (input.recorded === null && input.lastScanned === null) {
+    return {
+      mode: "first",
+      recorded: [],
+      legacyDrop: null,
+      accounted: [],
+      unexplained: [],
+      complete: false,
+    };
+  }
+  if (input.recorded === null) {
+    const from = input.lastScanned ?? 0;
+    const needed = Math.max(0, from - input.tonightScanned);
+    const names = new Set<number>();
+    for (const event of completeEvents(input.merged)) names.add(event.iid);
+    for (const event of completeEvents(input.closed)) names.add(event.iid);
+    const sorted = [...names].sort((a, b) => a - b);
+    const uncovered = Math.max(0, needed - sorted.length);
+    return {
+      mode: "legacy",
+      recorded: [],
+      legacyDrop: {
+        from,
+        to: input.tonightScanned,
+        needed,
+        named: sorted.length,
+        uncovered,
+      },
+      // The drop needs this many distinct names; the lowest iids in order are
+      // the ones the trace names as its exits.
+      accounted: sorted.slice(0, needed).map((iid) => ({
+        iid,
+        exit: "legacy-drop" as const,
+      })),
+      unexplained: [],
+      complete: uncovered === 0,
+    };
+  }
+  const recorded = [...new Set(input.recorded)].sort((a, b) => a - b);
+  const tonight = new Set(input.tonight);
+  const mergedIids = new Set(completeEvents(input.merged).map((e) => e.iid));
+  const closedIids = new Set(completeEvents(input.closed).map((e) => e.iid));
+  const open = new Map(input.open.map((mr) => [mr.iid, mr.labels]));
+  const accounted: AccountedIid[] = [];
+  const unexplained: number[] = [];
+  for (const iid of recorded) {
+    const labels = open.get(iid);
+    let exit: AccountingExit | null = null;
+    if (tonight.has(iid)) {
+      exit = "present";
+    } else if (mergedIids.has(iid)) {
+      exit = "merged";
+    } else if (closedIids.has(iid)) {
+      exit = "closed";
+    } else if (
+      labels !== undefined &&
+      !labels.some((label) => APPROVAL_LABELS.includes(label))
+    ) {
+      exit = "open-unlabelled";
+    }
+    if (exit === null) unexplained.push(iid);
+    else accounted.push({ iid, exit });
+  }
+  return {
+    mode: "set",
+    recorded,
+    legacyDrop: null,
+    accounted,
+    unexplained,
+    complete: unexplained.length === 0,
+  };
+}
+
+/**
+ * The one trace line naming a clean night's accounting: the recorded set, each
+ * accounted iid with its exit, and the unexplained iids.
+ *
+ * It answers "why did it not close" from the trace without opening the issue.
+ */
+export function accountingLine(accounting: CloseAccounting): string {
+  const recorded = accounting.mode === "set"
+    ? accounting.recorded.join(",") || "-"
+    : accounting.mode === "legacy"
+    ? `legacy(${accounting.legacyDrop?.from ?? 0}->${accounting.legacyDrop?.to ?? 0})`
+    : "none";
+  const exits = accounting.accounted.map((e) => `${e.iid}:${e.exit}`).join(",") ||
+    "-";
+  const unexplained = accounting.unexplained.join(",") || "-";
+  const uncovered = accounting.legacyDrop && accounting.legacyDrop.uncovered > 0
+    ? ` uncovered=${accounting.legacyDrop.uncovered}`
+    : "";
+  return `close-accounting: recorded=${recorded} exits=${exits} unexplained=${unexplained}${uncovered}`;
+}
+
+/**
+ * Why the accounting could not justify a close.
+ *
+ * Names every unexplained iid in set mode, and the uncovered drop in legacy
+ * mode, so a reader of the trace or the reason never has to open the issue to
+ * find out which record stopped the close.
+ */
+function unaccountedReason(accounting: CloseAccounting): string {
+  if (accounting.mode === "legacy") {
+    const drop = accounting.legacyDrop;
+    return `legacy drop of ${drop?.needed ?? 0} (scanned ${drop?.from ?? 0}, tonight ${drop?.to ?? 0}) is covered by ${drop?.named ?? 0} distinct merge/close event name(s); ${drop?.uncovered ?? 0} uncovered`;
+  }
+  return `unaccounted recorded merge request(s): ${
+    accounting.unexplained.map((iid) => `!${iid}`).join(", ")
+  }`;
+}
+
 /**
  * Whether a project member is somebody a mention means anything to.
  *
@@ -431,6 +694,7 @@ function bodyFor(
     countedMarker(opts.merged, opts.closed),
     `<!-- read:${opts.read} pages:${opts.pages} merged:${countedText(opts.merged)} closed:${countedText(opts.closed)} -->`,
     `<!-- scanned:${opts.scanned} at:${opts.now} -->`,
+    scannedSetMarker(opts.scannedSet),
     `Merge requests on \`${opts.projectPath}\` that nobody is moving: approved with`,
     "no merge step, or sitting on a status whose role never ran.",
     "",
@@ -482,24 +746,29 @@ export type StallIssueResult = {
   issueIid?: number;
   /** Why the issue stayed open on a clean run. Carried to the CI trace. */
   reason?: string;
+  /** The clean night's accounting, for the trace line. Absent on a finding night. */
+  accounting?: CloseAccounting;
 };
 
 /**
  * Keep the project's stall issue in step with this run.
  *
  * Clean means both questions came back empty. With either having findings the
- * tracker opens or stays open; with neither, and no lane candidate left
- * unjudged, it closes.
+ * tracker opens or stays open; with neither, no lane candidate left unjudged,
+ * and every recorded merge request accounted for, it closes.
  *
- * - nothing stalled and no lane finding, issue open, this scan covered the last
- *   recorded one → close it (nothing to report is the goal).
+ * - nothing stalled and no lane finding, issue open, every recorded merge
+ *   request accounted for by an exit → close it (nothing to report is the goal).
  * - the same, but a lane candidate could not be read → keep it open and say
- *   why: a partial pass must not report itself as a clean night.
- * - nothing to report, issue open, this scan read less than the last one did →
- *   keep it open and say why, for the same reason.
- * - nothing to report and the window holds more merge and close events than the
- *   last scan read → keep it open and say the arithmetic contradicts it: those
- *   numbers cannot describe one project, so at least one read is broken.
+ *   why, and still advance the recorded set: a partial pass must not report
+ *   itself as a clean night, but the record must not freeze on the same
+ *   population until a stall rewrites it.
+ * - nothing to report, issue open, a recorded merge request has no exit (or a
+ *   legacy drop has no event names to cover it) → keep it open and name what is
+ *   unaccounted for; the recorded marker stays where it was so the missing exit
+ *   is judged again against the same record.
+ * - nothing to report, issue open, no scan recorded at all → keep it open and
+ *   write tonight's recorded set, silently.
  * - nothing to report, no issue → do nothing.
  * - anything to report, no issue → create it and mention the members once.
  * - the issue describes the same thing → no comment. A nightly "still broken"
@@ -524,58 +793,35 @@ export async function syncStallIssue(
   opts: StallIssueOpts,
   stalled: readonly StalledMerge[],
 ): Promise<StallIssueResult> {
-  const open = await api.listOpenIssues();
-  const existing = open[0];
+  const openIssues = await api.listOpenIssues();
+  const existing = openIssues[0];
   const nothingToReport = stalled.length === 0 && opts.lanes.length === 0;
 
   if (nothingToReport) {
     if (!existing) return { action: "none" };
-    if (opts.laneUnjudged > 0) {
-      // A merge request the report could not judge is not a merge request it
-      // found nothing on. Silent: the CI trace carries the count, and a nightly
-      // comment on an unchanged tracker is the noise this issue replaces.
-      return {
-        action: "kept-open",
-        issueIid: existing.iid,
-        reason:
-          `kept open: ${opts.laneUnjudged} lane candidate(s) unjudged; a partial pass is not a clean night`,
-      };
-    }
     const last = recordedScan(existing.description);
-    if (last === null) {
-      // A first run closes nothing: there is no earlier read to say this one
-      // saw as much. Closing the only tracker on an unverified read is the bug
-      // this guard exists for.
-      return {
-        action: "kept-open",
-        issueIid: existing.iid,
-        reason: "kept open: no recorded scan; a first run closes nothing",
-      };
+    const accounting = accountForClose({
+      recorded: recordedScannedSet(existing.description),
+      lastScanned: last?.scanned ?? null,
+      tonight: opts.scannedSet,
+      tonightScanned: opts.scanned,
+      open: opts.open,
+      merged: opts.merged,
+      closed: opts.closed,
+    });
+    const unjudged = opts.laneUnjudged > 0;
+    const reasons: string[] = [];
+    if (unjudged) {
+      reasons.push(
+        `${opts.laneUnjudged} lane candidate(s) unjudged; a partial pass is not a clean night`,
+      );
     }
-    // Known limit: the marker only moves when `bodyFor` writes a description,
-    // so a tracker kept open by this guard goes on comparing against the same
-    // count until stalls return. A drop is still caught — the number just
-    // cannot recover on its own, and the cost of that is a tracker open too
-    // long, never one closed too early.
-    const merged = opts.merged.events.length;
-    const closed = opts.closed.events.length;
-    // Before the floor, because the floor it would compute here is negative and
-    // no scan can fail a negative number: more merge and close events than the
-    // last scan had open merge requests at all is arithmetic one project cannot
-    // produce, so it is a failed read whatever the scan says. It fires on a
-    // genuine burst too — the counts are project-wide and the recorded scan
-    // counts only approval-labelled open merge requests — and the cost of that
-    // is a tracker open one night too long, which is the safe direction.
-    if (merged + closed > last.scanned) {
-      return {
-        action: "kept-open",
-        issueIid: existing.iid,
-        reason:
-          `kept open: ${merged} merged + ${closed} closed since the last scan exceed its ${last.scanned} scanned merge request(s); the arithmetic contradicts the last scan, so treat it as a failed read`,
-      };
+    if (accounting.mode === "first") {
+      reasons.push("no recorded scan; a first run closes nothing");
+    } else if (!accounting.complete) {
+      reasons.push(unaccountedReason(accounting));
     }
-    const floor = last.scanned - merged - closed;
-    if (opts.scanned >= floor) {
+    if (reasons.length === 0) {
       // A merged MR that kept a status label must not pin a tracker open past
       // the stalls it was opened for: the close path reads the stalls alone.
       // It cannot be silently dropped either, or it stays unread until the
@@ -586,15 +832,24 @@ export async function syncStallIssue(
         description: bodyFor(opts, stallDigest(stalled)),
         state_event: "close",
       });
-      return { action: "closed", issueIid: existing.iid };
+      return { action: "closed", issueIid: existing.iid, accounting };
     }
+    // The marker advances on a complete accounting even while the tracker stays
+    // open — an unjudged lane, or a first run writing the marker it lacked. A
+    // night with an unexplained record leaves the description where it was, so
+    // the missing exit is judged again against the same record next night.
     // Silent on purpose: a nightly comment on a tracker nobody changed is the
-    // noise this issue replaces. The CI trace carries the number.
+    // noise this issue replaces. The CI trace carries the accounting.
+    if (accounting.mode === "first" || accounting.complete) {
+      await api.updateIssue(existing.iid, {
+        description: bodyFor(opts, stallDigest(stalled)),
+      });
+    }
     return {
       action: "kept-open",
       issueIid: existing.iid,
-      reason:
-        `kept open: scanned=${opts.scanned} < last-good ${last.scanned} - merged ${merged} - closed ${closed}; treat as read failure, not a fix`,
+      reason: `kept open: ${reasons.join("; ")}`,
+      accounting,
     };
   }
 
@@ -618,7 +873,8 @@ export async function syncStallIssue(
     lanesRecorded &&
     description.includes(attemptsMarker(opts.attempts)) &&
     description.includes(mergedWithStatusMarker(opts.mergedWithStatus)) &&
-    description.includes(countedMarker(opts.merged, opts.closed))
+    description.includes(countedMarker(opts.merged, opts.closed)) &&
+    description.includes(scannedSetMarker(opts.scannedSet))
   ) {
     return { action: "unchanged", issueIid: existing.iid };
   }

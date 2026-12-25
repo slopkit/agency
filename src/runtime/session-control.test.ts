@@ -20,19 +20,19 @@ describe("sessionControlClientFromEnv", () => {
     ).toBeNull();
     expect(
       sessionControlClientFromEnv({
-        RIG_RUNTIME_TOKEN: "rt",
+        KIT_SESSION_CONTROL_TOKEN: "rt",
       } as NodeJS.ProcessEnv),
     ).toBeNull();
     expect(
       sessionControlClientFromEnv({
         RIG_RUNTIME_URL: "",
-        RIG_RUNTIME_TOKEN: "rt",
+        KIT_SESSION_CONTROL_TOKEN: "rt",
       } as NodeJS.ProcessEnv),
     ).toBeNull();
     expect(
       sessionControlClientFromEnv({
         RIG_RUNTIME_URL: "https://rig.example",
-        RIG_RUNTIME_TOKEN: "",
+        KIT_SESSION_CONTROL_TOKEN: "",
       } as NodeJS.ProcessEnv),
     ).toBeNull();
   });
@@ -49,7 +49,7 @@ describe("sessionControlClientFromEnv", () => {
     vi.stubGlobal("fetch", fetchMock);
     const client = sessionControlClientFromEnv({
       RIG_RUNTIME_URL: "https://rig.example",
-      RIG_RUNTIME_TOKEN: "rt",
+      KIT_SESSION_CONTROL_TOKEN: "rt",
     } as NodeJS.ProcessEnv);
     expect(client).not.toBeNull();
     expect(typeof client!.list).toBe("function");
@@ -64,8 +64,34 @@ describe("sessionControlClientFromEnv", () => {
       Promise.resolve(new Response("nope", { status: 500 })));
     const client = sessionControlClientFromEnv({
       RIG_RUNTIME_URL: "https://rig.example",
-      RIG_RUNTIME_TOKEN: "rt",
+      KIT_SESSION_CONTROL_TOKEN: "rt",
     } as NodeJS.ProcessEnv);
     await expect(client!.list()).rejects.toThrow();
+  });
+
+  it("authenticates with the control token, never the administrative one", async () => {
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) =>
+      Promise.resolve(
+        new Response(JSON.stringify({ sessions: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    expect(
+      sessionControlClientFromEnv({
+        RIG_RUNTIME_URL: "https://rig.example",
+        RIG_RUNTIME_TOKEN: "admin",
+      } as NodeJS.ProcessEnv),
+    ).toBeNull();
+    const client = sessionControlClientFromEnv({
+      RIG_RUNTIME_URL: "https://rig.example",
+      RIG_RUNTIME_TOKEN: "admin",
+      KIT_SESSION_CONTROL_TOKEN: "control",
+    } as NodeJS.ProcessEnv);
+    await client!.list();
+    const headers = new Headers(fetchMock.mock.calls[0]![1]?.headers);
+    expect(headers.get("authorization")).toBe("Bearer control");
   });
 });

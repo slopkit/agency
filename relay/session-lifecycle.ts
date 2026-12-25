@@ -157,7 +157,12 @@ export async function createOrJoinSession(
   work: AgentWork,
   name: string,
   request: Omit<SessionCreateRequest, "name">,
-  opts: { prompt: string; logSuffix: string },
+  opts: {
+    prompt: string;
+    logSuffix: string;
+    /** Runs before a session that already exists is prompted (a fresh control token). */
+    beforePrompt?: (session: RuntimeSession) => Promise<unknown>;
+  },
   deps: SessionLifecycleDeps,
 ): Promise<RuntimeSession> {
   const { relayLog } = deps;
@@ -183,9 +188,18 @@ export async function createOrJoinSession(
           `create raced name=${name} → prompt id=${existing.id} status=${existing.status}`,
         );
         const session = await resumeIfParked(work, existing, deps);
+        await opts.beforePrompt?.(session);
         await deps.client.prompt(session, prompt);
         return session;
       }
+      // Taken, yet not this caller's to see: a session made before the role
+      // had its own token (as the runtime's operator), or another tenant's.
+      console.error(
+        `relay: create failed name=${name}: the name is taken by a session ` +
+          "this token cannot reach; list it with " +
+          "`node scripts/stale-agency-sessions.ts` and delete it with `--delete`",
+      );
+      throw error;
     }
     console.error(`relay: create failed name=${name}: ${message}`);
     throw error;
@@ -206,6 +220,11 @@ export type ConversationRoleSpec = {
   name: string;
   /** Create this role's session; called again for a recreate. */
   createSession: () => Promise<RuntimeSession>;
+  /**
+   * Runs before an existing session is prompted with a mention: the operator
+   * hands it a fresh control token there (`refreshOperatorControlToken`).
+   */
+  beforePrompt?: (session: RuntimeSession) => Promise<unknown>;
   /** The prompt that joins an existing session for this role. */
   mentionPrompt: (prompt: string) => string;
   /** The log suffix that names the role, `""` for the steward. */
@@ -356,6 +375,7 @@ export async function dispatchConversationSession(
       `mr=!${work.mrIid} ${promptMeta(mentionPrompt)}`,
   );
   try {
+    await role.beforePrompt?.(session);
     await deps.client.prompt(session, mentionPrompt);
   } catch (error) {
     const message = errorMessage(error);

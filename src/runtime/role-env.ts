@@ -3,7 +3,7 @@ import { memoryBackendCreateEnv, memoryGroupFromEnv } from "../memory/backend.ts
 import { feedbackCreateEnv } from "./feedback-env.ts";
 import { memoryAskCreateEnv } from "./memory-ask-env.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
-import { roleRigToken } from "./rig-tokens.ts";
+import { roleTokenInBag } from "./rig-tokens.ts";
 
 /**
  * The create-time env a created session forwards.
@@ -81,7 +81,7 @@ export function roleCreateEnv(opts: {
   const env = opts.env ?? process.env;
   const out: Record<string, string> = {};
   // The bag supplies the PAT: forward none, but build the rest of the env.
-  const bagged = !!roleRigToken(opts.role, env);
+  const bagged = roleTokenInBag(opts.role, env);
   const token = bagged ? "" : (opts.token || "").trim();
   if (token) out.GITLAB_TOKEN = token;
   if (!token && !bagged && opts.emptyAnswer === "omit-env") return undefined;

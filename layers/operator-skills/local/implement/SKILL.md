@@ -38,7 +38,8 @@ the handoff, the changes-requested loop, and the merge step.
    evidence.
 7. **REQUIRED SUB-SKILL:** `requesting-code-review`. Run that review in this
    session (no reviewer subagent). Use its `code-reviewer.md` template against
-   the MR target / merge-base. Fix **mandatory** findings. **Optional** findings
+   the MR target / merge-base (`origin/<target>` from the MR context's
+   `Branches` line; `git fetch origin` first). Fix **mandatory** findings. **Optional** findings
    are your judgement: fix them or say why you did not.
 8. `mr_set_status` → `status::ready-for-review` (this undrafts the MR).
 

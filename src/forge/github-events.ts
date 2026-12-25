@@ -73,6 +73,7 @@ function actorOf(value: unknown): EventActor | undefined {
 function changeOf(pr: Obj): EventChange {
   const merged = Boolean(pr.merged_at) || pr.merged === true;
   const base = record(pr.base);
+  const head = record(pr.head);
   const author = actorOf(pr.user);
   const url = typeof pr.html_url === "string" ? pr.html_url : "";
   const state = merged ? "merged" : pr.state === "open" ? "open" : pr.state === "closed" ? "closed" : "";
@@ -84,6 +85,7 @@ function changeOf(pr: Obj): EventChange {
     labels: fromGitHubLabels(pr.labels as Array<{ name?: string }> | undefined),
     ...(url ? { url } : {}),
     ...(typeof base?.ref === "string" ? { targetBranch: base.ref } : {}),
+    ...(typeof head?.ref === "string" ? { sourceBranch: head.ref } : {}),
     ...(pr.merged_at !== undefined
       ? { mergedAt: pr.merged_at as string | null }
       : {}),
@@ -113,6 +115,17 @@ function changeAction(action: string, pr: Obj): string {
 }
 
 const ZERO_SHA = /^0+$/;
+
+/** `author_association` values that come with write access to the repository. */
+const WRITERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+/** `{ authorCanWrite }` from a comment or review, when it names an association. */
+function writerOf(entry: Obj): { authorCanWrite?: boolean } {
+  const association = entry.author_association;
+  return typeof association === "string"
+    ? { authorCanWrite: WRITERS.has(association) }
+    : {};
+}
 
 /** One GitHub delivery as a forge event. */
 export function gitHubEvent(name: string, payload: Obj): ForgeEvent {
@@ -168,9 +181,15 @@ export function gitHubEvent(name: string, payload: Obj): ForgeEvent {
       system: false,
     };
     if (issue.pull_request) {
-      return { ...base, kind: "note", note, change: changeOf(issue) };
+      return { ...base, kind: "note", note, change: changeOf(issue), ...writerOf(comment) };
     }
-    return { ...base, kind: "note", note, issueNumber: Number(issue.number ?? 0) };
+    return {
+      ...base,
+      kind: "note",
+      note,
+      issueNumber: Number(issue.number ?? 0),
+      ...writerOf(comment),
+    };
   }
 
   if (name === "pull_request_review_comment" && action === "created" && pr) {
@@ -184,6 +203,7 @@ export function gitHubEvent(name: string, payload: Obj): ForgeEvent {
         system: false,
       },
       change: changeOf(pr),
+      ...writerOf(comment),
     };
   }
 
@@ -200,6 +220,7 @@ export function gitHubEvent(name: string, payload: Obj): ForgeEvent {
           system: false,
         },
         change: changeOf(pr),
+        ...writerOf(review),
       };
     }
   }

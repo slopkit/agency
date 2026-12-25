@@ -58,6 +58,7 @@ describe("the schedule catalog covers the CI config", () => {
     expect(SCHEDULED.map((job) => job.name).sort()).toEqual([
       "cleanup-projects",
       "default-branch",
+      "identity-roster",
       "kit:assert-secrets",
       "kit:documenter-sweep",
       "kit:guardian-review",
@@ -125,6 +126,7 @@ describe("the schedule catalog covers the CI config", () => {
     expect(maintenance).toEqual([
       "cleanup-projects",
       "default-branch",
+      "identity-roster",
       "kit:assert-secrets",
       "stalled-merges",
       "steward-page",

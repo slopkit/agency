@@ -40,6 +40,17 @@ turns GitLab webhooks into Rig sessions. `README.md` and `docs/guide.md` describ
   `rig publish` archives each layer as a self-contained flake and rejects imports from outside it.
 - Add a role only when it owns a distinct lane.
 
+## Secrets and tenants
+
+- No runtime secret reaches a session. Never forward `RIG_RUNTIME_TOKEN`, `RIG_TOKEN_*`,
+  `KIT_WEBHOOK_TOKEN` or `GITLAB_WEBHOOK_TOKEN` in a create env or `x-kit-session-env`; Rig answers
+  400. The operator's `session_stop` runs on a control token the relay mints for it
+  (`docs/architecture/runtime-tokens.md`).
+- On the hosted relay a tenant's handler holds only that tenant's tokens, never the shared
+  runtime's administrative one.
+- Every hosted decision is made on numeric GitHub ids (`gh-<account id>` tenants, `<login>:<user
+  id>` admins), never on logins: a login can be renamed and registered again.
+
 ## Child projects
 
 - All agentic files of a child project live in one `.slopkit/` tree (config, specs, plans, mirrors,

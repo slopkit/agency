@@ -438,9 +438,15 @@ Conversation-scoped orchestrator across projects.
 | `protector` | `layers/protector` | Guardian, Operator |
 | `writing` layer | `layers/writing` | Scaffolder, Planner, Developer, Guardian, Janitor, Steward, Operator |
 | `quickpage` | `layers/quickpage` (skill from `slopkit/skills`) | Every role, Operator included |
-| `review-writing` layer | `layers/review-writing` | Developer, Reviewer, Janitor |
+| `review-writing` layer (`write-tech-core`, commit message, PR comment, PR description) | `layers/review-writing` | Developer, Reviewer, Janitor |
 | `operator-skills` layer | `layers/operator-skills` | Operator (every Agency-owned skill plus the write-tech docs set) |
 | `unslop` layer | kit layer | Operator |
+
+`review-writing` carries `write-tech-core` and `write-tech-pr-description` because the comment and
+commit skills open with "Read write-tech-core first" and the reviewer checks descriptions. A role
+activates `write-tech-core` with every other `write-tech-*` skill, and `useLayerSkill` turns a
+`../<name>/SKILL.md` link into the skill's name; `src/agents/skill-dependencies.test.ts` and the
+`agency-skill-links` check keep both true.
 
 ## 5. Wake prompts
 

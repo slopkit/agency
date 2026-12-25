@@ -12,9 +12,10 @@ clones the MR branch and runs warm Flue as a session service; `FLUE_AGENT_MODULE
 package path of the role's module (`agents/role.nix`), not a name resolved against the clone. The
 steward, indexer and operator are conversation-scoped instead, named by conversation id.
 
-Every role gets a shallow clone except the janitor, which gets the full history (`depth: 0` on the
-survey create, `workdirDepth=0` on the relay trigger): blame, deleted code and how an abstraction
-grew are part of its survey. It also composes the `devenv` layer, so it runs the project's own
+Roles get rig's `--depth 1` snapshot except four (`cloneDepthForRole`). The janitor gets the full
+history (`depth: 0` on the survey create, `workdirDepth=0` on the relay trigger): blame, deleted
+code and how an abstraction grew are part of its survey. The reviewer, developer and documenter
+get full clones too, because they diff an MR against `origin/<target>`. It also composes the `devenv` layer, so it runs the project's own
 checks in the project's own shell.
 
 Create recovery (`relay/session-lifecycle.ts`): a parked session (`stopped`, `suspended`,

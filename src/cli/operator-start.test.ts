@@ -90,6 +90,28 @@ describe("dispatchOperatorStart", () => {
     expect(creates).toEqual([]);
   });
 
+  it("builds the env (and its control token) only for a create, and refreshes a prompted session first", async () => {
+    let built = 0;
+    const env = async () => {
+      built += 1;
+      return { KIT_SESSION_CONTROL_TOKEN: "fresh" };
+    };
+    const live = fakeClient({ id: "live", name: "agency-operator-design-review", agent: OPERATOR_AGENT, status: "running" });
+    const order: string[] = [];
+    await dispatchOperatorStart({
+      ...base,
+      client: { ...live.client, prompt: async (s: { id: string }) => void order.push(`prompt:${s.id}`) } as never,
+      env,
+      beforePrompt: async (s) => void order.push(`refresh:${s.id}`),
+    });
+    expect(built).toBe(0);
+    expect(order).toEqual(["refresh:live", "prompt:live"]);
+    const fresh = fakeClient(null);
+    await dispatchOperatorStart({ ...base, client: fresh.client as never, env });
+    expect(built).toBe(1);
+    expect(fresh.creates[0]?.env).toEqual({ KIT_SESSION_CONTROL_TOKEN: "fresh" });
+  });
+
   it("resumes a parked session on its home and prompts it", async () => {
     // The transcript is the conversation: recreating a stopped session would
     // start over, so a start wakes it in place.

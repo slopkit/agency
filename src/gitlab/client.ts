@@ -627,6 +627,30 @@ export class GitLabClient {
     return items;
   }
 
+  async getIssue(issueIid: number): Promise<{
+    iid: number;
+    title?: string;
+    description?: string | null;
+    state?: string;
+    web_url?: string;
+  }> {
+    return await this.request<{
+      iid: number;
+      title?: string;
+      description?: string | null;
+      state?: string;
+      web_url?: string;
+    }>("GET", `/issues/${issueIid}`, {
+      error: `read issue #${issueIid}`,
+    }) as {
+      iid: number;
+      title?: string;
+      description?: string | null;
+      state?: string;
+      web_url?: string;
+    };
+  }
+
   async updateIssue(
     issueIid: number,
     body: Record<string, unknown>,

@@ -74,8 +74,10 @@ in
       secret = true;
     };
     GITLAB_WEBHOOK_TOKEN = {
-      description = "GitLab webhook secret token (shared with the kit-relay trigger POST)";
-      required = true;
+      # The runtime reads it to check the kit-relay's trigger POST; no session
+      # needs it, and Rig refuses it in a session's env.
+      description = "GitLab webhook secret token (checks the kit-relay trigger POST; never in a session)";
+      required = false;
       secret = true;
     };
     DEEPSEEK_API_KEY = {
@@ -310,6 +312,7 @@ in
   files.".opencode/kit/roles.ts".source = ../../src/roles.ts;
   files.".opencode/kit/runtime/session.ts".source = ../../src/runtime/session.ts;
   files.".opencode/kit/runtime/session-control.ts".source = ../../src/runtime/session-control.ts;
+  files.".opencode/kit/runtime/session-namespace.ts".source = ../../src/runtime/session-namespace.ts;
   files.".opencode/kit/subscriptions/match.ts".source = ../../src/subscriptions/match.ts;
   files.".opencode/kit/subscriptions/store.ts".source = ../../src/subscriptions/store.ts;
   files.".opencode/kit/subscriptions/types.ts".source = ../../src/subscriptions/types.ts;

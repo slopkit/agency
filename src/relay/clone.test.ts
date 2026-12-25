@@ -136,9 +136,11 @@ describe("resolveJobClone", () => {
 });
 
 describe("cloneDepthForRole", () => {
-  it("gives the janitor the full history and leaves every other role on default", () => {
-    expect(cloneDepthForRole("janitor")).toBe(0);
-    for (const role of ["developer", "tester", "reviewer", "steward"]) {
+  it("gives the roles that diff against the target the full history", () => {
+    for (const role of ["janitor", "reviewer", "developer", "documenter"]) {
+      expect(cloneDepthForRole(role)).toBe(0);
+    }
+    for (const role of ["tester", "steward", "planner", "scaffolder"]) {
       expect(cloneDepthForRole(role)).toBeUndefined();
     }
   });

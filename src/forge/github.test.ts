@@ -2,7 +2,7 @@ import { generateKeyPairSync, createVerify } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { appJwt, installationTokenSource } from "../github/app-auth.ts";
 import { githubPages, nextLink } from "../github/http.ts";
-import { fromGitHubLabel, toGitHubLabel } from "./github-labels.ts";
+import { fromGitHubLabel, gitHubLabelsInText, toGitHubLabel } from "./github-labels.ts";
 import {
   changeFromGitHub,
   ciStatus,
@@ -83,6 +83,14 @@ describe("github labels", () => {
     expect(fromGitHubLabel("a::b")).toBe("a::b");
     expect(fromGitHubLabel(toGitHubLabel("human::question"))).toBe(
       "human::question",
+    );
+  });
+
+  it("spells agency's labels as GitHub shows them in prose", () => {
+    expect(gitHubLabelsInText("Setting `status::deploy-approved` on a kit::task."))
+      .toBe("Setting `status:deploy-approved` on a kit:task.");
+    expect(gitHubLabelsInText("human::question is open; std::vector stays")).toBe(
+      "human:question is open; std::vector stays",
     );
   });
 });
@@ -185,7 +193,7 @@ describe("app auth", () => {
     expect(verify.verify(publicKey, Buffer.from(s!, "base64url"))).toBe(true);
   });
 
-  it("caches the installation token until shortly before it expires", async () => {
+  it("caches the installation token until 40 minutes before it expires", async () => {
     let now = Date.parse("2026-12-19T10:00:00Z");
     let minted = 0;
     const { fn } = fakeFetch({
@@ -206,9 +214,9 @@ describe("app auth", () => {
     );
     const [a, b] = await Promise.all([source(), source()]);
     expect([a, b]).toEqual(["tok1", "tok1"]);
-    now = Date.parse("2026-12-19T10:50:00Z");
+    now = Date.parse("2026-12-19T10:19:00Z");
     expect(await source()).toBe("tok1");
-    now = Date.parse("2026-12-19T10:56:00Z");
+    now = Date.parse("2026-12-19T10:21:00Z");
     expect(await source()).toBe("tok2");
   });
 });

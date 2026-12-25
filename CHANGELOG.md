@@ -6,6 +6,47 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- GitHub repositories get onto the lane without a CI template. See the relay README, *GitHub connections*.
+  - The relay creates the `kit`, `status` and `human` labels on a repository the first time an event shows it enrolled (`.slopkit/config.ts` or `.mjs` on the default branch), and again every six hours. A push to the default branch checks at once, so adding the config enrols the repository on that push. It does this for every connection without `agentic.yml`: GitHub, and stored GitLab connections.
+  - `/agency scaffolder`, `/agency planner` or `/agency developer` on an issue opens a draft pull request for it: a spec at `status:draft`, or a task at `status:draft` or `status:ready`. The plan file carries the issue's text and `mr_iid`, and the pull request wakes the role. A second summon links the open pull request; another role gets a note saying where to summon it.
+  - Summoning the scaffolder, planner or developer on a GitHub pull request with no status label puts it on the lane at that role's step first, so the role's own status moves work.
+
+### Fixed
+
+- The reviewer could not read the skills its own skills send it to. `write-tech-pr-comment` and `write-tech-commit-message` open with "Read write-tech-core first", and `reviewing` checks descriptions against `write-tech-pr-description`, but the reviewer mounted neither, so each wake ended with `Packaged skill file not found`. The other writing roles had the same gap for `write-tech-core`. Every role now mounts the skills its skills name, and a link to a sibling skill reaches the model as the skill's name.
+- The reviewer, developer and documenter clone the full history. On rig's `--depth 1` clone of the source branch there was no target branch and no merge base, so the reviewer's `git diff HEAD~1` failed and it read the whole tree as the change. The prompt's context names both branches, and every role fetches and fast-forwards its checkout at the start of a wake, which a re-run had skipped and so reviewed the commit it saw last.
+- A GitHub session no longer mounts the GitLab wiki's `memory_*` tools, which failed on every wake with `resolve namespace slopkit: 404`. Its instructions say there is no group memory on this forge yet.
+- When a task opened from an issue (`plan/issue-<n>`, or `spec/issue-<n>` retyped to `kit::task`) merges, the relay closes that issue with a note naming the merged change. Push sync replaces the change's description with the plan, so no `Closes #<n>` survived for the forge to act on and the issue stayed open. A merged spec leaves its issue open for the tasks its split creates.
+- The relay no longer wakes a role for the `status::in-progress` it set itself. The developer (and the janitor on a refactor) writes it as its turn starts, and the relay answered with a second prompt to the same session while it worked. A person who sets it still wakes the role.
+- On GitHub, the relay mints the next App installation token once less than 40 minutes of the current one are left, not 5. Each agent turn is given the token current when it starts, so a turn that started near the end of a token's hour met `401 Bad credentials` before it finished.
+- GitHub sends one delivery per label, so a status change (the old label off, the new one on) woke the next role twice. The relay now reads the labels once the deliveries settle and wakes once per state.
+- A GitHub pull request opened with labels woke its role twice: once for the `opened` delivery and once for the first `labeled` one. The open now goes through the same label-wake gate.
+- Agents' notes on GitHub spell labels as GitHub shows them (`status:approved`, not `status::approved`), and a mirrored title's `Draft:` prefix no longer lands in a pull request's title.
+
+### Security
+
+- The operator session no longer holds the runtime's administrative token or the inbound webhook secret. It reads untrusted MR text, so a prompt injection could print either. The relay mints it a token for `session_stop` alone: no scope, and it manages (lists, reads, stops, deletes) Agency's role sessions only, as `KIT_SESSION_CONTROL_TOKEN`. Rig now refuses a create env holding either secret with a 400, so deploy this before that Rig.
+- On the hosted relay, a tenant's handlers no longer run on the shared runtime's administrative token, which created every tenant's sessions as the runtime's operator: they shared its secrets and could find each other's sessions by name. The relay mints each tenant a session token (`label hosted/<tenant>`; `session:create`, `acp`) for every role and a managing token for list, by-name and delete, once, and keeps them in OpenBao under `tenant/<tenant>/runtime/<runtime>/{session,manage}`. A tenant whose tokens cannot be minted gets no runtime token, and its dispatches fail.
+- A trigger whose session name is pinned to another token (a session made before the role's child token) answers 403. The relay neither deletes nor retries it; it logs the name and the cleanup. `node scripts/stale-agency-sessions.ts` lists the Agency sessions no live Agency token reaches, and `--delete` deletes them.
+- Hosted role sessions get their forge token again. Every hosted role runs on its tenant's session token, which has an empty bag, but the create env dropped `GITHUB_TOKEN`/`GITLAB_TOKEN` for any role with a `RIG_TOKEN_<ROLE>`. The hosted env now sets `KIT_RIG_TOKEN_BAG=none`, and the token is dropped only when the child token's bag holds it.
+- The operator's control token lives 24 hours instead of 90 days, is minted per operator session (label `agency/operator-control/<session>`, id logged), and a fresh one is uploaded into a running session on each wake (`$HOME/uploads/kit/session-control-token`), so a token read out of a session stops working within a day.
+- Hosted tenant ids are the GitHub account's numeric id (`gh-<id>`), so a renamed or re-registered login cannot take over another account's tenant. The waitlist and the invite list keep the account id (`account_id`).
+- Hosted tenant runtime tokens expire after 30 days and are renewed with `replaces` 10 days before, so their sessions move to the new token. They are stored as JSON with their id and expiry; a bare token from before is renewed on first use.
+- Hosted session names carry their tenant (`<tenant>.agency-…`, `KIT_SESSION_NAMESPACE`), so two tenants' MR and conversation sessions never meet on the shared runtime's names.
+- `scripts/stale-agency-sessions.ts` no longer counts hosted tenants' sessions on the shared runtime. A session counts only if it has no token, or its token chain does not end at `agency` or `hosted/*`. It lists by default, prints each row's tenant, and deletes only with `--delete`.
+- Hosted accounts are decided by numeric GitHub id everywhere, never by login. The console's owner routes checked `hostedTenantByLogin`, which matched the tenant's stored name: after a rename, whoever registered the old login could point the account's tenant at their own runtime and receive its per-repository App tokens. Owners now come from `ownedAccounts` (the user's id and the ids of organizations they administer), routes take `tenantId`, admins are user ids (`KIT_HOSTED_ADMINS=<login>:<id>`; an entry without an id admits nobody), and invites are kept by account id (the console resolves the login when an admin invites; `scripts/tenants.ts invite` takes `--id`). A delivery refreshes the tenant's name. The on-delivery move of `gh-<login>` tenants is gone: run `scripts/migrate-hosted-tenants.ts` before deploying, which maps each tenant through the App's installations, revokes its never-expiring `hosted/gh-<login>` tokens and deletes its OpenBao paths.
+- Two relay replicas renewing a tenant token at once no longer hand out a revoked one. Renewal claims the OpenBao path with a check-and-set on its version, mints only when the claim wins and stores with a second check-and-set; the other replica waits for the stored token. The OpenBao policy needs `create` and `update` on `secret/data/tenant/*`.
+- A subscription prompt (a GitLab event an operator subscribed to) refreshes the operator's control token first, as a wake does, so an operator kept busy only by its subscriptions keeps a working `session_stop`.
+- `scripts/stale-agency-sessions.ts --delete` deleted every tokenless `agency-*` session, including those of roles without a `RIG_TOKEN_<ROLE>`, which the relay makes with the administrative token and still reaches. It now lists only the sessions the role's current token gets 403 or 404 for, and prints why each row is listed or spared.
+- The hosted migration could move a tenant to the wrong account. An account that installed the App under another login and later took a renamed owner's login was the only installation with that login, so `scripts/migrate-hosted-tenants.ts` moved the tenant, its runtimes and its own-runtime token to it. A legacy tenant holds nothing id-like, so it now maps by login only when one installation has the login, the installation existed when the tenant was made, the account existed before, the installation is not on the waitlist and no console sign-in shows the login held by another user id; anything else needs `--map`. Each move prints the account's and installation's ids and creation times.
+- The migration still auto-mapped when an account admitted under its own login renamed into another's old login after that one renamed away and signed out: every per-tenant check passed. Any sign of a rename in the run (a legacy tenant whose login no installation has, an installation off the waitlist matching no tenant, a `gh-<n>` tenant named `<n>`, which an all-digit login's legacy tenant looks like) now turns auto-mapping off for every tenant, with `doubt` lines. A journaled move no longer wins silently over a later `--map`, or resumes onto a `gh-<id>` it did not write: both skip, and `--forget gh-<login>` drops the entry.
+- The migration removed each legacy tenant before revoking its tokens and deleting its OpenBao paths, so a failed revoke left them for good: a rerun found no tenant to clean up. It now journals each move (`agency_hosted_migration`), revokes and deletes first, removes the tenant last, and a rerun finishes from the journal.
+- The migration's dry run ran the relay's DDL. It now reads in a read-only transaction and creates nothing; `--write` adds only the columns it fills and its journal, not the relay's key change.
+- The hosted waitlist and invites are keyed by account id. Keyed by login, an account that registered a renamed login and installed overwrote the first account's pending row and its id; it now gets a row of its own. Approve and uninvite take `accountId`. Invites from before ids are no longer matched to an installation's current login: the migration lists them, to invite again.
+- `KIT_HOSTED_ADMINS` takes only `<login>:<numeric id>`. A bare number counted as an id; it and any other form are refused with a warning at startup and admit nobody. `deploy-cloud.nix` sets `wito-dev:2626131`.
+- Each subscription prompt minted the operator a day-long control token, so a burst filled the runtime's token records. A wake or prompt now mints only when the session's current token has less than 12 hours left.
+- On GitHub, a summon from someone without write access to the repository (`author_association` other than owner, member or collaborator) wakes nothing and opens nothing. On a public repository anyone can comment.
+
 - `mr_retype kind=epic`: the scaffolder turns a draft spec whose split would open exactly one epic into that epic in place, as it already does with a tiny spec and `kind=task`. The spec merge, the split wake and the second MR go away; the planner writes the epic plan on the same MR, and the epic's merge splits it into tasks. Only a draft `kit::spec` can become an epic, and the spec brief's `mr_iid` moves to `.slopkit/plans/epics/<slug>/plan.md` when that plan exists.
 
 - The operator has the same memory as the Flue roles. It composes rig's `memory-services` (the mem service and `ask`) with no Flue, and on the layer backend its `memory-read`, `memory-write`, `memory-grep` and `memory-list` tools call its mem service, which commits as `bot-operator`. Off the layer they keep the built-in path. The new `memory-ask` tool forwards a question to the shared memory-ask session, as `mcp__memory-ask__ask` does for the Flue roles, and the operator's create env carries `MEM_ASK_TOKEN` and `MEM_ASK_RUNTIME_URL` on the layer backend. Needs a rig with the `memory-services` layer.
@@ -215,6 +256,12 @@ All notable changes to this project are documented here. The format follows [Kee
   instead of counted as a break. The job is green whatever the line says; it
   exits non-zero only when it cannot read the default branch, because that is a
   broken check rather than a finding.
+- A nightly `identity-roster` job asserts every role the identity catalog declares against the forge:
+  one trace line per role with whether its user exists, its live group and direct project levels
+  against the declared ladder, and its token variable's presence. Absent or below-level roles are
+  findings and go to one `kit::identity-roster` ledger issue, opened on the first finding, updated
+  when the set changes and closed by a clean night; surplus levels and token presence stay notes.
+  The job is green for findings and exits non-zero only when the roster cannot be read.
 - The nightly `stalled-merges` report asks a second question: which open work
   merge request has sat on a status label for twelve hours or more with no
   report note from the role that label names. A merge request ready for review
@@ -275,9 +322,7 @@ All notable changes to this project are documented here. The format follows [Kee
   changes the plan and that the plan cannot settle, and a question is not a step
   of the handoff.
 - The daily `stalled-merges` tracker counts closed merge requests beside merged
-  ones, so a backlog that people cleared closes the issue that tracked it
-  instead of holding it open as a suspected failed read. The description states
-  both numbers.
+  ones and states both numbers in the description.
 - Agents merge their own work. `mr_merge` needs `status::deploy-approved`, a
   green pipeline (or none), and no conflicts, with no human approval in the
   gate. Each role merges only its own lane: documenter `kit::docs`, guardian its
@@ -328,6 +373,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The nightly `stalled-merges` tracker closes on the first clean night after a
+  backlog clears, even when the merges and closes that cleared it were outside
+  the approval-labelled set. It compared approval-labelled scan counts with
+  project-wide merge and close counts, so a quiet night could stay open forever
+  naming a merge request that had already merged. The description now records
+  the approval-labelled open merge requests the scan read, and a clean night
+  closes only when every recorded merge request is in tonight's read, named by a
+  merge or close event inside the window, or still open without an approval
+  label; otherwise the issue stays open and names the unaccounted ones. A legacy
+  `scanned:` description reconciles in one night against distinct event names,
+  and a bounded or unreadable event read accounts for nothing.
 - `mr_comment` `images` resolves a relative path against the repository root, as `git_push_branch` does. It read the path against the session's working directory, which sits above the clone, so a Hunt screenshot such as `e2e/.hunt/runs/…/home.png` failed to upload.
 - The tester ran Hunt only when a `hunt.toml` sat at the repository root, which no project had, so it never wrote a Scenario or posted a screenshot. It now finds the suite anywhere (`git ls-files '*hunt.toml'`), links the `hunt` layer's `$HUNT_SDK` when `npm ci` cannot install `@slopkit/hunt`, reaches the preview the way the suite's README says, writes Scenarios on its own initiative (the first one in an empty suite too), and pushes them before it sets a status. A suite that cannot reach the preview is a finding, not a pass.
 - A role's first memory call no longer fails for good when GitLab is slow. mem 0.4.2 sends

@@ -51,6 +51,23 @@ export function parseSkillMarkdown(
   return { name, description, instructions: match[2] };
 }
 
+/**
+ * Turn a link to a sibling skill (`[write-tech-core](../write-tech-core/SKILL.md)`)
+ * into its name. A skill reaches Flue as one packaged skill, so the relative
+ * path names nothing the session can open: the model sent it to
+ * `read_skill_resource` and got "Packaged skill file not found" on every wake.
+ * By name, it activates the skill instead.
+ */
+export function siblingSkillLinksAsNames(instructions: string): string {
+  return instructions.replace(
+    /\[([^\]]+)\]\(\.\.\/([a-z0-9][a-z0-9-]*)\/SKILL\.md\)/g,
+    (_link, text: string, name: string) =>
+      text === name || text === `\`${name}\``
+        ? `the \`${name}\` skill`
+        : `${text} (the \`${name}\` skill)`,
+  );
+}
+
 function unquote(value: string): string {
   const trimmed = value.trim();
   if (
@@ -99,7 +116,7 @@ export function useLayerSkill(name: string): void {
   useSkill(defineSkill({
     name: parsed.name,
     description: parsed.description,
-    instructions: parsed.instructions,
+    instructions: siblingSkillLinksAsNames(parsed.instructions),
     files: loadSiblingFiles(dirname(mdPath)),
   }));
 }

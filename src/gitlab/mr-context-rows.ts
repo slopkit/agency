@@ -29,6 +29,10 @@ export type MrSnapshot = {
   labels: string[];
   description: string;
   webUrl?: string;
+  /** The branch the change lives on; the session's workdir is a clone of it. */
+  sourceBranch?: string;
+  /** The branch the change merges into: the review's fixed point. */
+  targetBranch?: string;
 };
 
 export type MrNote = {
@@ -62,6 +66,8 @@ export type GitLabMrRow = {
   labels?: string[] | null;
   description?: string | null;
   web_url?: string;
+  source_branch?: string | null;
+  target_branch?: string | null;
 };
 
 /** One discussion's note, as GitLab returns it. */
@@ -177,6 +183,8 @@ export function mapMrSnapshot(row: GitLabMrRow): MrSnapshot {
     labels: row.labels ?? [],
     description: row.description || "",
     ...(row.web_url ? { webUrl: row.web_url } : {}),
+    ...(row.source_branch ? { sourceBranch: row.source_branch } : {}),
+    ...(row.target_branch ? { targetBranch: row.target_branch } : {}),
   };
 }
 

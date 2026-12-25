@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ALL_AGENT_ROLES } from "../gitlab/labels.ts";
 import {
+  agencyDocumenterSweepSessionName,
+  agencyDocumenterSweepSessionPrefix,
   agencyGuardianSessionName,
   agencyGuardianSessionPrefix,
+  agencyIndexerMentionSessionName,
+  agencyIndexerMentionSessionPrefix,
+  agencyIndexerSessionName,
+  agencyIndexerSessionPrefix,
   agencyJanitorSessionName,
   agencyJanitorSessionPrefix,
   agencyOperatorSessionName,
@@ -239,6 +245,33 @@ describe("agencyJanitorSessionName", () => {
       "agency-janitor-42-2026-11-09",
     );
     expect(agencyJanitorSessionPrefix("42")).toBe("agency-janitor-42-");
+  });
+});
+
+describe("agencyDocumenterSweepSessionName", () => {
+  it("names the documenter sweep session per project and day", () => {
+    expect(agencyDocumenterSweepSessionName("42", "2026-11-15")).toBe(
+      "agency-documenter-42-2026-11-15",
+    );
+    expect(agencyDocumenterSweepSessionPrefix("42")).toBe(
+      "agency-documenter-42-",
+    );
+  });
+});
+
+describe("agencyIndexerSessionName", () => {
+  it("names the indexer day session per project", () => {
+    expect(agencyIndexerSessionName("42", "2026-11-20")).toBe(
+      "agency-indexer-42-2026-11-20",
+    );
+    expect(agencyIndexerSessionPrefix("42")).toBe("agency-indexer-42-");
+  });
+
+  it("names the mention conversation without a project or date", () => {
+    expect(agencyIndexerMentionSessionName("47-102")).toBe(
+      "agency-indexer-47-102",
+    );
+    expect(agencyIndexerMentionSessionPrefix()).toBe("agency-indexer-");
   });
 });
 

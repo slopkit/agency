@@ -27,6 +27,7 @@ export function Developer(options?: { model?: string }) {
   useLayerSkill("requesting-code-review");
   useLayerSkill("security-and-hardening");
   useLayerSkill("impeccable");
+  useLayerSkill("write-tech-core");
   useLayerSkill("write-tech-commit-message");
   useLayerSkill("write-tech-pr-description");
   useSkill(mrDescription);

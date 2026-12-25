@@ -59,9 +59,72 @@ export function hostedAppFromEnv(
   };
 }
 
-/** The tenant id for a GitHub login; throws when the login cannot be one. */
-export function hostedTenantId(login: string): string {
+/** A GitHub account as an installation or a delivery names it. */
+export type HostedAccount = { id: number; login: string };
+
+/**
+ * The tenant id for a GitHub account: its numeric id, which a rename keeps and
+ * nobody else can take over, unlike its login. Throws when there is none.
+ */
+export function hostedTenantId(account: HostedAccount): string {
+  if (!Number.isSafeInteger(account.id) || account.id <= 0) {
+    throw new Error(`GitHub account id ${JSON.stringify(account.id)} is not a positive integer`);
+  }
+  loginKey(account.login);
+  return `gh-${account.id}`;
+}
+
+/** The id tenants had before they were keyed on the account id. */
+export function legacyHostedTenantId(login: string): string {
   return `gh-${loginKey(login)}`;
+}
+
+/** The account a delivery's payload names, or null when it names none. */
+export function deliveryAccount(payload: {
+  installation?: { account?: { id?: unknown; login?: unknown } };
+  repository?: { owner?: { id?: unknown; login?: unknown } };
+  organization?: { id?: unknown; login?: unknown };
+}): HostedAccount | null {
+  for (const who of [payload.installation?.account, payload.repository?.owner, payload.organization]) {
+    const id = Number(who?.id);
+    if (typeof who?.login === "string" && who.login && Number.isSafeInteger(id) && id > 0) {
+      return { id, login: who.login };
+    }
+  }
+  return null;
+}
+
+/**
+ * The account a waitlist row installed with: the id its installation event
+ * carried. A row from before ids were kept has none, and nothing here guesses
+ * it from the login (a login can be renamed and taken over):
+ * `scripts/migrate-hosted-tenants.ts` reads it from the row's installation.
+ */
+export function waitlistedAccount(entry: { login: string; accountId?: number }): HostedAccount | null {
+  return entry.accountId ? { id: entry.accountId, login: entry.login } : null;
+}
+
+/** The numeric account id of a hosted tenant id (`gh-<id>`), or null for any other. */
+export function hostedAccountId(tenantId: string): number | null {
+  const match = /^gh-([1-9][0-9]{0,18})$/.exec(tenantId);
+  const id = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+/**
+ * Keep a hosted tenant's name the account's current login: a signed delivery
+ * names the account by id and login, and the console shows the name. Returns
+ * whether it changed.
+ */
+export async function refreshTenantName(
+  store: TenantStore,
+  tenant: Tenant,
+  account: HostedAccount,
+): Promise<boolean> {
+  if (tenant.id !== hostedTenantId(account) || tenant.name === account.login) return false;
+  await store.putTenant({ id: tenant.id, name: account.login, defaultRuntime: tenant.defaultRuntime ?? null });
+  console.log(`relay: hosted tenant ${tenant.id} renamed ${tenant.name} -> ${account.login}`);
+  return true;
 }
 
 /**
@@ -69,8 +132,8 @@ export function hostedTenantId(login: string): string {
  * it shares the tenant's id. The webhook secret is the App's: deliveries
  * reach the connection's handler still signed by the App.
  */
-export function hostedConnection(login: string, app: HostedApp): ForgeConnection {
-  const id = hostedTenantId(login);
+export function hostedConnection(account: HostedAccount, app: HostedApp): ForgeConnection {
+  const id = hostedTenantId(account);
   return {
     id,
     tenantId: id,
@@ -140,12 +203,49 @@ export function hostedRuntimesFromEnv(env: NodeJS.ProcessEnv = process.env): Hos
   });
 }
 
-/** `KIT_HOSTED_ADMINS`: GitHub logins, comma separated, lowercased. */
-export function hostedAdmins(env: NodeJS.ProcessEnv = process.env): Set<string> {
-  return new Set(
-    (env.KIT_HOSTED_ADMINS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
-  );
+/**
+ * `KIT_HOSTED_ADMINS`: the admins as `<login>:<numeric GitHub user id>`,
+ * comma separated (`wito-dev:2626131`). Admins are matched on the id alone:
+ * a login can be renamed and registered by someone else, so the login is only
+ * a label for the reader. Any other entry (a bare login, a bare number) is
+ * refused, admits nobody and is reported once; the relay reports them at
+ * startup too (`hostedAdminProblems`).
+ */
+export function hostedAdmins(env: NodeJS.ProcessEnv = process.env): Set<number> {
+  const ids = new Set<number>();
+  for (const entry of adminEntries(env)) {
+    const id = adminId(entry);
+    if (id !== null) {
+      ids.add(id);
+    } else if (!warnedAdmins.has(entry)) {
+      warnedAdmins.add(entry);
+      console.error(`relay: ${adminProblem(entry)}`);
+    }
+  }
+  return ids;
 }
+
+/** Each `KIT_HOSTED_ADMINS` entry that admits nobody, with why; for startup. */
+export function hostedAdminProblems(env: NodeJS.ProcessEnv = process.env): string[] {
+  const problems = adminEntries(env).filter((e) => adminId(e) === null).map(adminProblem);
+  if (isHosted(env) && hostedAdmins(env).size === 0) problems.push("KIT_HOSTED_ADMINS names no admin; the console has no hosted admin");
+  return problems;
+}
+
+function adminEntries(env: NodeJS.ProcessEnv): string[] {
+  return (env.KIT_HOSTED_ADMINS ?? "").split(",").map((e) => e.trim()).filter(Boolean);
+}
+
+function adminId(entry: string): number | null {
+  const match = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}):([1-9][0-9]{0,15})$/.exec(entry);
+  const id = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+function adminProblem(entry: string): string {
+  return `KIT_HOSTED_ADMINS entry ${JSON.stringify(entry)} is not <login>:<numeric GitHub user id>; it admits nobody (gh api users/<login> --jq .id)`;
+}
+const warnedAdmins = new Set<string>();
 
 export function slopkitRegistration(entry: HostedRuntime): RuntimeRegistration {
   return {
@@ -196,16 +296,19 @@ export function runtimeKind(tenant: Tenant): { kind: "slopkit" | "own" | "none";
 export async function admitAccount(
   store: TenantStore,
   app: HostedApp,
-  login: string,
+  account: HostedAccount,
   runtime?: RuntimeRegistration | null,
 ): Promise<string> {
-  const connection = hostedConnection(login, app);
-  const exists = (await store.list()).some((tenant) => tenant.id === connection.tenantId);
-  if (!exists) await store.putTenant({ id: connection.tenantId, name: login.trim() });
+  const login = account.login;
+  const connection = hostedConnection(account, app);
+  const existing = (await store.list()).find((tenant) => tenant.id === connection.tenantId);
+  const exists = !!existing;
+  if (existing) await refreshTenantName(store, existing, account);
+  else await store.putTenant({ id: connection.tenantId, name: login.trim() });
   await store.putConnection(connection);
   if (exists) await store.setSuspended(connection.tenantId, false);
   if (runtime && !exists) await setTenantRuntime(store, connection.tenantId, runtime);
-  await store.removeWaitlist(login);
+  await store.removeWaitlist(account.id);
   return connection.tenantId;
 }
 

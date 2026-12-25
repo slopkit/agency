@@ -21,12 +21,14 @@
  * finds nothing. A job that goes red every night is a job people mute; an issue
  * in the inbox is not.
  *
- * The two numbers that decide whether a clean run may close that issue are
- * events, not records: a merge counts when its merge time is inside the window,
- * a closure when its close time is. Both reads keep the merge requests they
- * counted, so the tally in the issue names the ones behind it — a record-edit
- * count (`updated_at`) both lied about a quiet week and widened the tolerance
- * that closes the tracker.
+ * Whether a clean run may close that issue is decided by a set, not by project
+ * counts: the approval-labelled merge requests the last scan read, each
+ * accounted for when it is in tonight's read, named by a merge or close event
+ * inside the window, or still open without an approval label. The two event
+ * reads keep the merge requests they counted, so the tally in the issue names
+ * the ones behind it — a record-edit count (`updated_at`) both lied about a
+ * quiet week and claimed an exit no merge supports. The project-wide counts
+ * stay in the description and the trace as context.
  *
  * It never touches merge requests: no merge, no MR comment, no relabel. Its
  * writes are the issue it owns and, when the relay's URL and token are
@@ -61,12 +63,14 @@ import {
   WORK_LABELS,
 } from "../src/integration/approved-merge-latency.ts";
 import {
+  accountingLine,
   countedText,
   namedEvents,
   recordedScan,
   syncStallIssue,
   type CountedEvent,
   type CountedEvents,
+  type OpenMergeRequest,
   type StallIssueApi,
 } from "../src/integration/stall-issue.ts";
 import {
@@ -146,19 +150,25 @@ async function clockFor(
 }
 
 /**
- * Every open merge request that carries a work kind and a status.
+ * The open listing and the lane question's candidates read from it.
  *
- * One plain open listing, filtered here: the approval-labelled read the report
+ * One plain open listing, kept whole: the approval-labelled read the report
  * already does asks about two labels that everything in this question is
- * earlier than, so it cannot answer it.
+ * earlier than, so it cannot answer it, and the close decision needs every
+ * open merge request's labels to tell one that lost its approval label from one
+ * that disappeared.
  */
-async function laneCandidates(
+async function walkOpenMergeRequests(
   client: GitLabClient,
   log: (...args: unknown[]) => void,
-): Promise<LaneCandidate[]> {
-  const open = await client.listOpenMergeRequests("opened");
-  const candidates: LaneCandidate[] = [];
-  for (const mr of open) {
+): Promise<{ open: OpenMergeRequest[]; lanes: LaneCandidate[] }> {
+  const rows = await client.listOpenMergeRequests("opened");
+  const open: OpenMergeRequest[] = rows.map((mr) => ({
+    iid: mr.iid,
+    labels: mr.labels,
+  }));
+  const lanes: LaneCandidate[] = [];
+  for (const mr of rows) {
     if (!isLaneCandidate(mr.labels)) continue;
     const clock = await clockFor(client, mr, log);
     let notes: LaneCandidate["notes"] = null;
@@ -170,9 +180,9 @@ async function laneCandidates(
         log(`!${mr.iid}: notes unreadable (${message.slice(0, 160)})`);
       }
     }
-    candidates.push({ iid: mr.iid, labels: mr.labels, clock, notes });
+    lanes.push({ iid: mr.iid, labels: mr.labels, clock, notes });
   }
-  return candidates;
+  return { open, lanes };
 }
 
 /**
@@ -278,7 +288,7 @@ function insideWindow(time: string, boundary: number): boolean {
  * these with `merged_after`; the check here is what makes "at or after" a time
  * comparison. The host has no close-date filter, so closures arrive as records
  * that changed since the marker, and the picker drops one a host answers as
- * merged (the same merge must not be subtracted as a merge and again as a
+ * merged (the same merge must not be accounted for as a merge and again as a
  * closure) and one with no `closed_at` (a description rewrite on an old closed
  * record must not read as a fresh closure).
  */
@@ -324,13 +334,12 @@ function reportCounted(
  * One counted event read: the rows inside the window, named, and whether the
  * read was complete.
  *
- * A shrink of the opened listing is only suspicious beyond what legitimate
- * merges and closures explain, and closures are the common case: a person
- * clearing a backlog is not a failed read. A failed read is empty and marked
- * unreadable: it subtracts nothing, which makes the guard stricter, and the
- * summary prints `?` instead of the zero — the safe direction is the one that
- * keeps the tracker open, and the honest direction is the one that says it
- * could not look.
+ * A recorded merge request is accounted for by a merge or close event that
+ * names it, and only a complete read names events. A failed read is empty and
+ * marked unreadable: it accounts for nothing, which keeps the tracker open,
+ * and the summary prints `?` instead of the zero — the safe direction is the
+ * one that keeps the tracker open, and the honest direction is the one that
+ * says it could not look.
  */
 async function countedSinceRead(opts: {
   label: "merged-since" | "closed-since";
@@ -349,7 +358,7 @@ async function countedSinceRead(opts: {
   } catch (error) {
     const message = errorMessage(error);
     opts.log(
-      `${opts.label} unreadable (${message.slice(0, 160)}): subtracting none`,
+      `${opts.label} unreadable (${message.slice(0, 160)}): accounting for none`,
     );
     return { events: [], bounded: false, unreadable: true };
   }
@@ -498,8 +507,10 @@ export async function main({
     mr.labels.some((l) => WORK_LABELS.includes(l))
   );
   // The second question reads its own listing: an open MR whose status role
-  // never ran is in an earlier state than either approval label.
-  const lanes = await laneCandidates(client, log);
+  // never ran is in an earlier state than either approval label. The whole
+  // listing is kept too: it supplies the "still open, label removed" exit the
+  // close decision reads.
+  const { open, lanes } = await walkOpenMergeRequests(client, log);
   const now = new Date();
   const laneReport = unstartedLanes(lanes, now, laneMinAgeHours);
   log(
@@ -614,6 +625,8 @@ export async function main({
     mentions,
     labels: [STALL_LABEL],
     scanned: mrs.length,
+    scannedSet: mrs.map((mr) => mr.iid),
+    open,
     read: mrs.length,
     pages,
     merged,
@@ -628,6 +641,7 @@ export async function main({
     `issue: ${result.action}${result.issueIid ? ` #${result.issueIid}` : ""}` +
       `${result.reason ? ` (${result.reason})` : ""}`,
   );
+  if (result.accounting) log(accountingLine(result.accounting));
   return 0;
 }
 

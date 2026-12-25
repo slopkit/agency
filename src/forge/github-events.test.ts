@@ -117,6 +117,22 @@ describe("gitHubEvent", () => {
     expect(event.kind === "note" && event.change).toBeUndefined();
   });
 
+  it("says whether a comment's author may write to the repository", () => {
+    const note = (association?: string) => gitHubEvent("issue_comment", {
+      action: "created",
+      comment: { id: 12, body: "hi", ...(association ? { author_association: association } : {}) },
+      issue: { number: 3, title: "Bug" },
+      repository,
+    });
+    for (const writer of ["OWNER", "MEMBER", "COLLABORATOR"]) {
+      expect(note(writer)).toMatchObject({ authorCanWrite: true });
+    }
+    for (const reader of ["CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE"]) {
+      expect(note(reader)).toMatchObject({ authorCanWrite: false });
+    }
+    expect(note()).not.toHaveProperty("authorCanWrite");
+  });
+
   it("ignores edited comments and empty reviews", () => {
     expect(gitHubEvent("issue_comment", {
       action: "edited",

@@ -3,7 +3,7 @@ import { memoryBackendCreateEnv } from "../memory/backend.ts";
 import { memoryAskCreateEnv } from "./memory-ask-env.ts";
 import { relayDsnForSession } from "../tenants/hosted.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
-import { roleRigToken } from "./rig-tokens.ts";
+import { roleRigToken, roleTokenInBag } from "./rig-tokens.ts";
 
 /**
  * Create-time env for an operator conversation session.
@@ -34,26 +34,22 @@ import { roleRigToken } from "./rig-tokens.ts";
  *     only in this create `env` payload.
  *   - `GITLAB_HOST` — the agency-owned instance, so the session's resolvers do
  *     not fall back to a `CI_API_V4_URL` inherited from the runtime.
- *   - `RIG_RUNTIME_URL` / `RIG_RUNTIME_TOKEN` — the Rig supervisor base URL and
- *     bearer token, forwarded as a pair. `RuntimeClient.fromEnv` reads exactly
- *     these two names and throws without both; `session_stop` builds its client
- *     through that factory. Forwarding the token gives the operator session the
- *     supervisor's full authority (list/create/prompt/delete any session),
- *     which is the surface stop needs and is intended per the SPEC ("authority
- *     is the token, not a state-machine edge"). It stays the administrative
- *     token after the move to Rig child tokens: a child token reaches only the
- *     sessions it created and cannot `DELETE`, and stopping another role's
- *     stuck session is exactly what this tool is for.
+ *   - `RIG_RUNTIME_URL` / `KIT_SESSION_CONTROL_TOKEN` — the Rig supervisor
+ *     base URL and a token the caller minted for this session
+ *     (`mintOperatorControlToken`, passed as `opts.controlToken`), forwarded as
+ *     a pair for `session_stop` (`session-control.ts`). The token manages
+ *     Agency's role sessions (lists, reads, stops, deletes them) and nothing
+ *     else. The administrative `RIG_RUNTIME_TOKEN` is never forwarded: the
+ *     operator reads untrusted MR text, so whatever its env holds a prompt
+ *     injection can print, and the runtime refuses a create env holding it.
  *   - `DEEPSEEK_API_KEY` — the model key. Rig sessions do not inherit the
  *     runtime's env, so without it the operator's first model call fails.
  *     `BRAVE_API_KEY` is the same for `web_search`, and `ANTHROPIC_API_KEY` /
  *     `OPENAI_API_KEY` ride along when the human configured another provider.
- *   - `GITLAB_WEBHOOK_TOKEN` — the inbound webhook secret, forwarded under the
- *     name the operator-kit layer declares (`layers/operator-kit/default.nix`)
- *     and the one the agency layer's trigger auth reads. The relay accepts
- *     either spelling, so it wins `KIT_WEBHOOK_TOKEN` first and falls back; the
- *     session gets the declared name, because a name nothing resolves is as
- *     good as no secret at all.
+ *   - Never the inbound webhook secret (`KIT_WEBHOOK_TOKEN` /
+ *     `GITLAB_WEBHOOK_TOKEN`): with it a session could forge webhooks, and the
+ *     runtime refuses it. Project hooks are reconciled by the relay's CI
+ *     (`scripts/reconcile-project-hooks.ts`), not from a session.
  *   - `KIT_OPERATOR_REPO_URL` — the chat-stack clone a started session owns.
  *   - `GAWK_PUSH_TOKEN` (and `QUICKPAGE_URL` when overridden) — the quickpage
  *     push token, through `quickpageCreateEnv`. Optional and not audited: a
@@ -93,13 +89,15 @@ function nonEmpty(value: string | undefined): string | undefined {
 
 /**
  * The secret and wiring names the operator session needs to talk to its model
- * and to GitLab. Nine entries: the runtime pair counts once, because half a
- * pair is the same as none.
+ * and to GitLab. Eight entries: the runtime pair counts once, because half a
+ * pair is the same as none (the caller mints the session's control token from
+ * `RIG_RUNTIME_TOKEN`, which the session itself never gets).
  */
 export function operatorEnvAudit(
   env: NodeJS.ProcessEnv = process.env,
 ): Array<{ name: string; present: boolean }> {
-  // Both or neither: half a pair leaves the client unbuildable, so it is absent.
+  // Both or neither: the relay mints the session's control token from this
+  // pair, and half a pair mints nothing, so it is absent.
   const pair = !!nonEmpty(env.RIG_RUNTIME_URL) && !!nonEmpty(env.RIG_RUNTIME_TOKEN);
   return [
     {
@@ -111,7 +109,6 @@ export function operatorEnvAudit(
     { name: "RIG_RUNTIME_URL+RIG_RUNTIME_TOKEN", present: pair },
     { name: "DEEPSEEK_API_KEY", present: !!nonEmpty(env.DEEPSEEK_API_KEY) },
     { name: "BRAVE_API_KEY", present: !!nonEmpty(env.BRAVE_API_KEY) },
-    { name: WEBHOOK_TOKEN_NAME, present: !!webhookTokenOf(env) },
     { name: "KIT_OPERATOR_REPO_URL", present: !!nonEmpty(env.KIT_OPERATOR_REPO_URL) },
     { name: "ANTHROPIC_API_KEY+OPENAI_API_KEY", present: !!anthropicOrOpenai(env) },
   ];
@@ -120,19 +117,6 @@ export function operatorEnvAudit(
 function memoryGroupOf(env: NodeJS.ProcessEnv): string | undefined {
   return nonEmpty(env.KIT_MEMORY_GROUP) ?? nonEmpty(env.CI_PROJECT_NAMESPACE);
 }
-
-/**
- * The inbound webhook token. One secret, two spellings: the relay's own name is
- * `KIT_WEBHOOK_TOKEN` and child projects inherit `GITLAB_WEBHOOK_TOKEN`, so
- * either input is accepted here. The output name is fixed — see
- * `WEBHOOK_TOKEN_NAME` — because that is what the operator-kit layer declares.
- */
-function webhookTokenOf(env: NodeJS.ProcessEnv): string | undefined {
-  return nonEmpty(env.KIT_WEBHOOK_TOKEN) ?? nonEmpty(env.GITLAB_WEBHOOK_TOKEN);
-}
-
-/** The name `webhookTokenOf`'s value is forwarded under. */
-const WEBHOOK_TOKEN_NAME = "GITLAB_WEBHOOK_TOKEN";
 
 function anthropicOrOpenai(
   env: NodeJS.ProcessEnv,
@@ -148,27 +132,28 @@ function anthropicOrOpenai(
 
 export function operatorCreateEnv(
   env: NodeJS.ProcessEnv = process.env,
-  opts: { ownerSession?: string } = {},
+  opts: { ownerSession?: string; controlToken?: string } = {},
 ): Record<string, string> | undefined {
   const out: Record<string, string> = {};
   // Each forward below is one input to one output, through the same predicate
   // `operatorEnvAudit` reports on.
   // With a child token the PAT is in its bag, not in this payload.
-  const bagged = !!roleRigToken("operator", env);
+  const bagged = roleTokenInBag("operator", env);
   const roleToken = nonEmpty(env.KIT_TOKEN_OPERATOR);
   if (roleToken && !bagged) out.GITLAB_TOKEN = roleToken;
   const memoryGroup = memoryGroupOf(env);
   if (memoryGroup) out.KIT_MEMORY_GROUP = memoryGroup;
   const dsn = relayDsnForSession(env, nonEmpty(env.FLUE_DATABASE_URL));
   if (dsn) out.FLUE_DATABASE_URL = dsn;
-  // Both or neither: `RuntimeClient.fromEnv` throws unless both are set, so
-  // forwarding one alone would create a session whose `session_stop` still
-  // cannot reach the runtime. Omitting the pair keeps the "not configured" path.
+  // Both or neither: one alone would create a session whose `session_stop`
+  // still cannot reach the runtime. Omitting the pair keeps the "not
+  // configured" path. The token is the caller's minted control token, never
+  // the administrative one.
   const runtimeUrl = nonEmpty(env.RIG_RUNTIME_URL);
-  const runtimeToken = nonEmpty(env.RIG_RUNTIME_TOKEN);
-  if (runtimeUrl && runtimeToken) {
+  const controlToken = nonEmpty(opts.controlToken);
+  if (runtimeUrl && controlToken) {
     out.RIG_RUNTIME_URL = runtimeUrl;
-    out.RIG_RUNTIME_TOKEN = runtimeToken;
+    out.KIT_SESSION_CONTROL_TOKEN = controlToken;
   }
   // The operator talks to its model and searches the web from its own session,
   // so it carries this key rather than the shared Rig runtime. No legacy-name
@@ -177,8 +162,6 @@ export function operatorCreateEnv(
   if (deepseek) out.DEEPSEEK_API_KEY = deepseek;
   const brave = nonEmpty(env.BRAVE_API_KEY);
   if (brave) out.BRAVE_API_KEY = brave;
-  const webhookToken = webhookTokenOf(env);
-  if (webhookToken) out[WEBHOOK_TOKEN_NAME] = webhookToken;
   const repoUrl = nonEmpty(env.KIT_OPERATOR_REPO_URL);
   if (repoUrl) out.KIT_OPERATOR_REPO_URL = repoUrl;
   const other = anthropicOrOpenai(env);
@@ -190,9 +173,15 @@ export function operatorCreateEnv(
   // entry point) supplies it; on its own it is not enough to be useful.
   const ownerSession = (opts.ownerSession || "").trim();
   if (ownerSession) out.KIT_SESSION_NAME = ownerSession;
+  // A hosted tenant's names carry its namespace on the runtime; `session_stop`
+  // takes it off again (`session-namespace.ts`).
+  const namespace = nonEmpty(env.KIT_SESSION_NAMESPACE);
+  if (namespace) out.KIT_SESSION_NAMESPACE = namespace;
   // The session name alone is not enough to be useful, so it does not count
   // toward "there is something to forward".
-  const substantive = Object.keys(out).filter((k) => k !== "KIT_SESSION_NAME");
+  const substantive = Object.keys(out).filter(
+    (k) => k !== "KIT_SESSION_NAME" && k !== "KIT_SESSION_NAMESPACE",
+  );
   if (substantive.length === 0 && !bagged) return undefined;
   // After the "anything to forward" check: the backend alone makes no session.
   // The operator is a flat-wiki role. On the layer backend its mem service

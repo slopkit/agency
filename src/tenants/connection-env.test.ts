@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { operatorCreateEnv } from "../runtime/operator-env.ts";
+import { roleCreateEnv } from "../runtime/role-env.ts";
 import { connectionEnv, connectionHookUrl } from "./connection-env.ts";
+import { parseStoredToken, TENANT_TOKEN_RENEW_MS, TENANT_TOKEN_TTL_MS } from "./tenant-runtime-token.ts";
 import type { SecretStore } from "./secrets.ts";
 import type { ForgeConnection } from "./types.ts";
 
@@ -126,5 +129,162 @@ describe("connectionEnv", () => {
     expect(env.GITLAB_HOST).toBeUndefined();
     expect(env.GITLAB_GROUP_ACCESS_TOKEN).toBeUndefined();
     expect(env.KIT_MEMORY_GROUP).toBeUndefined();
+  });
+
+  describe("on the hosted relay's shared runtime", () => {
+    const shared = {
+      name: "shared",
+      url: "https://rig.slopkit.test",
+      tokenRef: "bao://platform/runtime/shared#token",
+      triggerTokenRef: "bao://acme#trigger",
+    };
+    const writable = () => {
+      const values: Record<string, string> = {
+        "bao://acme#service": "svc",
+        "bao://acme#reviewer": "rev",
+        "bao://acme#hook": "hook",
+        "bao://acme#trigger": "trig",
+        "bao://platform/runtime/shared#token": "platform-admin",
+      };
+      const store: SecretStore = {
+        get: (ref) => Promise.resolve(values[ref] ?? null),
+        put: (ref, value) => {
+          values[ref] = value;
+          return Promise.resolve();
+        },
+      };
+      return { values, store };
+    };
+    const minting = () => {
+      let n = 0;
+      return vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+        n += 1;
+        const body = JSON.parse(String(init?.body)) as { manages?: string[] };
+        const token = body.manages ? `manage-${n}` : `session-${n}`;
+        return Promise.resolve(new Response(JSON.stringify({ id: `t${n}`, token }), { status: 201 }));
+      });
+    };
+
+    it("gives the handler its tenant's tokens, never the runtime's administrative one", async () => {
+      const { values, store } = writable();
+      const fetchFn = minting();
+      const env = await connectionEnv({
+        base: { ...base, KIT_HOSTED: "1" },
+        connection: perRole,
+        runtime: shared,
+        secrets: store,
+        fetchFn,
+      });
+      expect(Object.values(env)).not.toContain("platform-admin");
+      expect(env).toMatchObject({
+        RIG_RUNTIME_URL: "https://rig.slopkit.test",
+        RIG_TOKEN_REVIEWER: "session-1",
+        RIG_TOKEN_OPERATOR: "session-1",
+        RIG_RUNTIME_TOKEN: "manage-2",
+        KIT_RUNTIME_CONTROL_TOKEN: "manage-2",
+        KIT_RUNTIME_TENANT_LABEL: "hosted/acme",
+        GITLAB_WEBHOOK_TOKEN: "trig",
+      });
+      const bodies = fetchFn.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+      expect(bodies[0]).toMatchObject({ label: "hosted/acme", scopes: ["session:create", "acp"] });
+      expect(bodies[1]).toMatchObject({ scopes: [], manages: ["label:hosted/acme"] });
+      for (const [, init] of fetchFn.mock.calls) {
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer platform-admin");
+      }
+      expect(parseStoredToken(values["bao://tenant/acme/runtime/shared/session#token"] ?? null))
+        .toMatchObject({ token: "session-1", id: "t1" });
+      expect(parseStoredToken(values["bao://tenant/acme/runtime/shared/manage#token"] ?? null))
+        .toMatchObject({ token: "manage-2", id: "t2" });
+
+      // The next handler build reads them back: the tenant's sessions stay its own.
+      const again = minting();
+      const next = await connectionEnv({
+        base: { ...base, KIT_HOSTED: "1" },
+        connection: perRole,
+        runtime: shared,
+        secrets: store,
+        fetchFn: again,
+      });
+      expect(again).not.toHaveBeenCalled();
+      expect(next.RIG_TOKEN_REVIEWER).toBe("session-1");
+    });
+
+    it("renews a token near its expiry by replacing it, and keeps a fresh one", async () => {
+      const { values, store } = writable();
+      const now = 1_000_000;
+      values["bao://tenant/acme/runtime/shared/session#token"] = JSON.stringify({
+        token: "old-session", id: "o1", expiresAt: now + TENANT_TOKEN_RENEW_MS - 1,
+      });
+      values["bao://tenant/acme/runtime/shared/manage#token"] = "bare-manage";
+      const fetchFn = minting();
+      const { tenantRuntimeTokens } = await import("./tenant-runtime-token.ts");
+      const got = await tenantRuntimeTokens({ tenantId: "acme", runtime: shared, secrets: store, fetchFn, now: () => now });
+      expect(got).toMatchObject({ session: "session-1", manage: "manage-2" });
+      const bodies = fetchFn.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+      expect(bodies[0]).toMatchObject({ replaces: "old-session", ttlMs: TENANT_TOKEN_TTL_MS });
+      expect(bodies[1]).toMatchObject({ replaces: "bare-manage", manages: ["label:hosted/acme"] });
+      const again = minting();
+      await tenantRuntimeTokens({ tenantId: "acme", runtime: shared, secrets: store, fetchFn: again, now: () => now });
+      expect(again).not.toHaveBeenCalled();
+    });
+
+    it("namespaces the tenant's session names", async () => {
+      const { store } = writable();
+      const env = await connectionEnv({
+        base: { ...base, KIT_HOSTED: "1" },
+        connection: perRole,
+        runtime: shared,
+        secrets: store,
+        fetchFn: minting(),
+      });
+      expect(env.KIT_SESSION_NAMESPACE).toBe("acme");
+    });
+
+    it("still gives every role session and the operator its forge token", async () => {
+      const { store } = writable();
+      const env = await connectionEnv({
+        base: { ...base, KIT_HOSTED: "1" },
+        connection: perRole,
+        runtime: shared,
+        secrets: store,
+        fetchFn: minting(),
+      });
+      // The tenant's session token was minted with an empty bag.
+      expect(
+        roleCreateEnv({ role: "reviewer", token: env.KIT_TOKEN_REVIEWER, env, emptyAnswer: "omit-env" }),
+      ).toMatchObject({ GITLAB_TOKEN: "rev" });
+      expect(operatorCreateEnv({ ...env, KIT_TOKEN_OPERATOR: "op-pat" })).toMatchObject({
+        GITLAB_TOKEN: "op-pat",
+      });
+    });
+
+    it("leaves the handler without a runtime token when none can be minted", async () => {
+      const { store } = writable();
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const env = await connectionEnv({
+        base: { ...base, KIT_HOSTED: "1" },
+        connection: perRole,
+        runtime: shared,
+        secrets: store,
+        fetchFn: vi.fn(() => Promise.resolve(new Response("{}", { status: 403 }))),
+      });
+      expect(env.RIG_RUNTIME_TOKEN).toBeUndefined();
+      expect(env.RIG_TOKEN_REVIEWER).toBeUndefined();
+      expect(Object.values(env)).not.toContain("platform-admin");
+      expect(error).toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    it("keeps a tenant's own runtime token: that runtime is the tenant's", async () => {
+      const { store } = writable();
+      const env = await connectionEnv({
+        base: { ...base, KIT_HOSTED: "1" },
+        connection: perRole,
+        runtime: { name: "own", url: "https://rig.acme.test", tokenRef: "bao://acme#service" },
+        secrets: store,
+      });
+      expect(env.RIG_RUNTIME_TOKEN).toBe("svc");
+      expect(env.RIG_TOKEN_REVIEWER).toBeUndefined();
+    });
   });
 });

@@ -30,6 +30,7 @@ export function Guardian(options?: { model?: string }) {
   const input = (base.initial ?? {}) as GuardianInitialData;
   useSkill(guardianSkill);
   useLayerSkill("protector");
+  useLayerSkill("write-tech-core");
   useLayerSkill("write-tech-spec");
   useLayerSkill("write-tech-pr-description");
   useSkill(mrDescription);

@@ -389,6 +389,34 @@ describe("memory on the builtin backend", () => {
   }
 });
 
+describe("memory on a GitHub session", () => {
+  it("names no builtin wiki tool and drops its digest and knowledge page", async () => {
+    await withEnv(
+      { ...LAYER_ENV, KIT_FORGE: "github", KIT_MEMORY_BACKEND: undefined, KIT_MEMORY_LAYER_GROUPS: undefined },
+      async () => {
+        const { base } = await wake(vi.fn(async () => "never"));
+        expect(base.memoryBackend).toBe("builtin");
+        const text = agentInstructions("blurb", { ...base, projectPath: "acme/app" });
+        // `memory_read` resolves a GitLab group, which 404s from a GitHub
+        // session on every wake.
+        expect(text).not.toContain("memory_read");
+        expect(text).not.toContain("memory_project_list");
+        expect(text).not.toContain("## Built-in digest");
+        expect(text).not.toContain("## Project knowledge");
+        expect(text).toContain("no group memory on this forge");
+      },
+    );
+  });
+
+  it("keeps the layer's rule when the session mounts mem", async () => {
+    await withEnv({ ...LAYER_ENV, KIT_FORGE: "github" }, async () => {
+      const { base } = await wake(async () => "");
+      expect(base.memoryBackend).toBe("layer");
+      expect(agentInstructions("blurb", base)).toContain(memoryToolName("read"));
+    });
+  });
+});
+
 describe("sharedInstructionsForRole on the layer", () => {
   it("names every mem tool as Flue mounts it and maps the skills' names", () => {
     const text = sharedInstructionsForRole("developer", "layer");

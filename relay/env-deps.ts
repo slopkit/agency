@@ -27,6 +27,12 @@ import type {
 } from "@slopkit/runtime-client";
 import { ALL_KIT_ROLES } from "../src/roles.ts";
 import {
+  namespacedClient,
+  namespacedName,
+  plainName,
+  sessionNamespace,
+} from "../src/runtime/session-namespace.ts";
+import {
   roleOfAgent,
   roleOfSessionName,
   roleRigToken,
@@ -57,6 +63,7 @@ import { KIT } from "../src/gitlab/labels.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
 import { recordSessionOnMr } from "../src/relay/session-index.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import { refreshOperatorControlToken } from "../src/runtime/rig-mint.ts";
 import { isResumableStatus } from "../src/runtime/session.ts";
 import { createSubscriptionStore } from "../src/subscriptions/store.ts";
 import type { Subscription } from "../src/subscriptions/types.ts";
@@ -80,6 +87,31 @@ export function resolveClient(
   deps: { client?: RuntimeApi },
 ): RuntimeApi | null {
   if (deps.client) return deps.client;
+  const client = runtimeClientOf(env);
+  return client ? namespacedRuntime(sessionNamespace(env), client) : null;
+}
+
+/**
+ * `client` with its session names in `ns` (`src/runtime/session-namespace.ts`),
+ * including the trigger's pinned name and the session it answers with.
+ */
+export function namespacedRuntime(ns: string | undefined, client: RuntimeApi): RuntimeApi {
+  if (!ns) return client;
+  const named = namespacedClient(ns, client);
+  return {
+    ...named,
+    trigger: async (input) => {
+      const result = await client.trigger({
+        ...input,
+        sessionName: namespacedName(ns, input.sessionName),
+      });
+      if (!result.session) return result;
+      return { ...result, session: plainName(ns, result.session) ?? result.session };
+    },
+  };
+}
+
+function runtimeClientOf(env: NodeJS.ProcessEnv): RuntimeApi | null {
   const admin = adminRuntimeClient(env);
   const childRoles = ALL_KIT_ROLES.filter((role) => roleRigToken(role, env));
   const trigger = makeTrigger(env);
@@ -246,12 +278,20 @@ export async function defaultReadSubscriptions(
  * existing home first, so a subscription hit keeps the operator's context
  * instead of failing the prompt. `failed` is terminal: the prompt is attempted
  * as-is and its error surfaces to the caller.
+ *
+ * A subscription hit is an operator turn no wake starts, so it hands the
+ * session a fresh control token first (`refreshOperatorControlToken`), as a
+ * wake does: an operator kept busy by its subscriptions alone keeps a live
+ * `session_stop`.
  */
 export async function defaultPromptOperator(
   opts: { session: string; prompt: string },
   env: NodeJS.ProcessEnv,
   /** Whatever carries the handler's client seam; `RelayDeps` qualifies. */
-  deps: { client?: RuntimeApi },
+  deps: {
+    client?: RuntimeApi;
+    refreshControlToken?: (env: NodeJS.ProcessEnv, session: { id: string; name: string }) => Promise<unknown>;
+  },
 ): Promise<boolean> {
   const client = resolveClient(env, deps);
   if (!client) {
@@ -272,6 +312,7 @@ export async function defaultPromptOperator(
     );
     existing = await client.resume(existing.id);
   }
+  await (deps.refreshControlToken ?? refreshOperatorControlToken)(env, { id: existing.id, name: opts.session });
   await client.prompt(existing, opts.prompt);
   return true;
 }

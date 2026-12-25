@@ -13,8 +13,13 @@
  * the same way the env tenant's do, as create-time forwards.
  */
 import { AGENT_IDENTITIES } from "../agents/identities.ts";
+import { ALL_KIT_ROLES } from "../roles.ts";
+import { roleRigTokenVar } from "../runtime/rig-tokens.ts";
+import { SESSION_NAMESPACE_VAR } from "../runtime/session-namespace.ts";
+import { isHosted, OWN_RUNTIME } from "./hosted.ts";
 import { identityFor } from "./identities.ts";
 import type { SecretStore } from "./secrets.ts";
+import { tenantNamespace, tenantRuntimeTokens } from "./tenant-runtime-token.ts";
 import { tokenProvider, type TokenProvider } from "./tokens.ts";
 import type { ForgeConnection, RuntimeRegistration } from "./types.ts";
 
@@ -68,6 +73,8 @@ export async function connectionEnv(opts: {
   /** `owner/repo`; required on GitHub when an identity is an App. */
   repo?: string;
   tokens?: TokenProvider;
+  /** For minting a hosted tenant's runtime tokens (tests). */
+  fetchFn?: typeof fetch;
 }): Promise<NodeJS.ProcessEnv> {
   const { base, connection, runtime, secrets, repo } = opts;
   const github = connection.forge === "github";
@@ -103,7 +110,40 @@ export async function connectionEnv(opts: {
   // repo moves onto the forge port.
   if (!github) set("KIT_MEMORY_GROUP", connection.memoryNamespace);
 
-  if (runtime) {
+  if (runtime && isHosted(base) && runtime.name !== OWN_RUNTIME) {
+    // A runtime the hosted relay shares between tenants: the handler gets the
+    // tenant's own tokens, never the runtime's administrative one
+    // (`tenant-runtime-token.ts`). Without them it gets no runtime token, and
+    // its dispatches fail instead of running as the runtime's operator.
+    set("RIG_RUNTIME_URL", runtime.url);
+    try {
+      const own = await tenantRuntimeTokens({
+        tenantId: connection.tenantId,
+        runtime,
+        secrets,
+        ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
+      });
+      for (const role of ALL_KIT_ROLES) set(roleRigTokenVar(role), own.session);
+      // That token's bag is empty: each session still gets its forge token
+      // (the per-repo App token on GitHub) in its env.
+      set("KIT_RIG_TOKEN_BAG", "none");
+      // Its session names are its own on the shared runtime.
+      set(SESSION_NAMESPACE_VAR, tenantNamespace(connection.tenantId));
+      set("RIG_RUNTIME_TOKEN", own.manage);
+      set("KIT_RUNTIME_CONTROL_TOKEN", own.manage);
+      set("KIT_RUNTIME_TENANT_LABEL", own.label);
+    } catch (err) {
+      console.error(
+        `relay: connection ${connection.id}: no runtime token for tenant ` +
+          `${connection.tenantId} on ${runtime.name}: ${(err as Error).message}`,
+      );
+    }
+    if (runtime.triggerTokenRef) {
+      set("GITLAB_WEBHOOK_TOKEN", await secrets.get(runtime.triggerTokenRef));
+    }
+  } else if (runtime) {
+    // A self-hosted relay's runtime, or a hosted tenant's own: the runtime is
+    // the tenant's, so its token is too.
     set("RIG_RUNTIME_URL", runtime.url);
     set("RIG_RUNTIME_TOKEN", await secrets.get(runtime.tokenRef));
     if (runtime.triggerTokenRef) {

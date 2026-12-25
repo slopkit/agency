@@ -10,16 +10,26 @@ export type JobCloneTarget = {
 };
 
 /**
- * Clone depth for a role's workdir, or `undefined` for the runtime default.
+ * Roles whose workdir needs the full history.
  *
- * The janitor is the one role that reads history as part of its job: blame,
- * deleted code, and how an abstraction grew all need the parent commits, so a
- * shallow clone would hide the evidence it is meant to survey. Rig takes `0`
- * to mean "full history" and omits the depth flag; the survey CLI passes the
- * same value through the create API, and the relay through `workdirDepth`.
+ * The janitor reads history as part of its job: blame, deleted code, and how
+ * an abstraction grew all need the parent commits. The reviewer, developer
+ * and documenter diff the MR against its target (`git diff
+ * origin/<target>...HEAD`), and the developer merges the target in to resolve
+ * a conflict. Rig's default clone is `--depth 1 --branch <source>`, which has
+ * neither the target branch nor a merge base: a reviewer on it saw
+ * `fatal: bad revision 'HEAD~1'` and read the whole tree as the diff.
+ */
+const FULL_HISTORY_ROLES = new Set(["janitor", "reviewer", "developer", "documenter"]);
+
+/**
+ * Clone depth for a role's workdir, or `undefined` for the runtime default.
+ * Rig takes `0` to mean "full history" and omits the depth flag; the survey
+ * CLI passes the same value through the create API, and the relay through
+ * `workdirDepth`.
  */
 export function cloneDepthForRole(role: string): number | undefined {
-  return role === "janitor" ? 0 : undefined;
+  return FULL_HISTORY_ROLES.has(role) ? 0 : undefined;
 }
 
 export type ResolveJobCloneOpts = {

@@ -118,6 +118,12 @@ export type ChangeDiff = {
 };
 
 /** Fields a change update may set; absent fields are left alone. */
+export type IssuePatch = {
+  title?: string;
+  description?: string;
+  state?: "open" | "closed";
+};
+
 export type ChangePatch = {
   title?: string;
   description?: string;
@@ -147,6 +153,15 @@ export type CiRun = {
 };
 
 /** A change, or one note on it. `name` is the host's emoji name. */
+/** An issue as the relay reads it: what a summon on it is about. */
+export type Issue = {
+  number: number;
+  title: string;
+  description: string;
+  state: "open" | "closed";
+  url: string;
+};
+
 export type ReactionTarget = { change: number; noteId?: number };
 
 export type FileAction = {
@@ -258,11 +273,12 @@ export interface Forge {
   /** Upload a local file; `markdown` is ready to paste into a note. */
   uploadFile(path: string): Promise<{ markdown: string }>;
 
-  /** Update an issue's title or description; absent fields are left alone. */
-  updateIssue(
-    number: number,
-    patch: { title?: string; description?: string },
-  ): Promise<void>;
+  /** An issue's title, description and state. */
+  getIssue(number: number): Promise<Issue>;
+  /** Comment on an issue. */
+  addIssueNote(number: number, body: string): Promise<{ id?: number }>;
+  /** Update an issue's title, description or state; absent fields are left alone. */
+  updateIssue(number: number, patch: IssuePatch): Promise<void>;
 
   /** Every entry under `path` at `ref`, recursively; empty when it is absent. */
   listTree(

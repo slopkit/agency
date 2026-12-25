@@ -1,4 +1,7 @@
-import { assertConversationId } from "../agent-ci/conversation-id.ts";
+import {
+  assertConversationId,
+  OPERATOR_SESSION_PREFIX,
+} from "../agent-ci/conversation-id.ts";
 import { utcDay } from "../util/day.ts";
 
 const DEFAULT_RUNTIME_URL = "https://rig-runtime.slopkit.dev";
@@ -53,7 +56,7 @@ export function parseAgencySessionName(name: string): AgencySessionRef | null {
 }
 
 export function agencyStewardSessionName(date: string): string {
-  return `agency-steward-${date}`;
+  return `${agencyStewardSessionPrefix()}${date}`;
 }
 
 export function agencyStewardSessionPrefix(): string {
@@ -68,22 +71,27 @@ export function agencyStewardSessionPrefix(): string {
  * an `AgentRole` and is never label-dispatched.
  */
 export function agencyOperatorSessionName(conversationId: string): string {
-  return `agency-operator-${conversationId}`;
+  return `${OPERATOR_SESSION_PREFIX}${conversationId}`;
 }
 
 export function agencyOperatorSessionPrefix(): string {
-  return "agency-operator-";
+  return OPERATOR_SESSION_PREFIX;
+}
+
+/** `agency-<role>-<projectId>-`, shared by a daily session's name and prefix. */
+function dailySessionPrefix(role: string, projectId: string): string {
+  return `agency-${role}-${projectId}-`;
 }
 
 export function agencyGuardianSessionName(
   projectId: string,
   date: string,
 ): string {
-  return `agency-guardian-${projectId}-${date}`;
+  return `${agencyGuardianSessionPrefix(projectId)}${date}`;
 }
 
 export function agencyGuardianSessionPrefix(projectId: string): string {
-  return `agency-guardian-${projectId}-`;
+  return dailySessionPrefix("guardian", projectId);
 }
 
 /**
@@ -95,11 +103,11 @@ export function agencyJanitorSessionName(
   projectId: string,
   date: string,
 ): string {
-  return `agency-janitor-${projectId}-${date}`;
+  return `${agencyJanitorSessionPrefix(projectId)}${date}`;
 }
 
 export function agencyJanitorSessionPrefix(projectId: string): string {
-  return `agency-janitor-${projectId}-`;
+  return dailySessionPrefix("janitor", projectId);
 }
 
 /**
@@ -113,11 +121,11 @@ export function agencyDocumenterSweepSessionName(
   projectId: string,
   date: string,
 ): string {
-  return `agency-documenter-${projectId}-${date}`;
+  return `${agencyDocumenterSweepSessionPrefix(projectId)}${date}`;
 }
 
 export function agencyDocumenterSweepSessionPrefix(projectId: string): string {
-  return `agency-documenter-${projectId}-`;
+  return dailySessionPrefix("documenter", projectId);
 }
 
 /**
@@ -127,7 +135,7 @@ export function agencyDocumenterSweepSessionPrefix(projectId: string): string {
  * the conversation instead of paying for another checkout.
  */
 export function agencyIndexerMentionSessionName(conversationId: string): string {
-  return `agency-indexer-${conversationId}`;
+  return `${agencyIndexerMentionSessionPrefix()}${conversationId}`;
 }
 
 export function agencyIndexerMentionSessionPrefix(): string {
@@ -143,11 +151,11 @@ export function agencyIndexerSessionName(
   projectId: string,
   date: string,
 ): string {
-  return `agency-indexer-${projectId}-${date}`;
+  return `${agencyIndexerSessionPrefix(projectId)}${date}`;
 }
 
 export function agencyIndexerSessionPrefix(projectId: string): string {
-  return `agency-indexer-${projectId}-`;
+  return dailySessionPrefix("indexer", projectId);
 }
 
 /**

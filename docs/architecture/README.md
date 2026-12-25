@@ -5,6 +5,8 @@ How agency behaves, by topic. Each fact has one home; follow the link rather tha
 - [dispatch.md](dispatch.md): sessions, preflight, the staged split, the small lane, the round
   budget.
 - [memory.md](memory.md): the group-memory backends and the start-of-run digest.
+- [runtime-tokens.md](runtime-tokens.md): the operator's control token, hosted tenant tokens and
+  ids, stale sessions.
 - [../guide.md](../guide.md): roles and statuses, the documentation step, the operator session,
   session control, operator dispatch, role images.
 - [../../relay/README.md](../../relay/README.md): the event table, wakes and the chat lane, wake

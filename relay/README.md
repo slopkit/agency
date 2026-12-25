@@ -310,7 +310,7 @@ The relay serves a signed-in console at `/` and keeps the machine routes public.
 | `GET /api/events` | Recent events for CI, `x-gitlab-token` = `KIT_WEBHOOK_TOKEN` |
 | `GET /api/operator/projects` | `{ projects: [{ id, path, name }] }`, 60s cache |
 | `GET /api/operator/mrs?projectId=` | `{ mrs: [{ iid, title, url, author, branch, labels }] }`, 25s cache per project |
-| `GET /api/operator/env` | `{ names: [{ name, present }] }` — nine names, never a value |
+| `GET /api/operator/env` | `{ names: [{ name, present }] }` — eight names, never a value |
 | `POST /api/operator/start` | Start or continue an operator session (below) |
 
 **The re-drive route.** `POST /api/redrive` is the one route a CI job has that can create a session.
@@ -419,8 +419,8 @@ session is live in the Rig UI within a few seconds.
   prompted, a parked one (`stopped` / `suspended` / `archived`) is resumed on its
   home so its transcript survives, and a dead one is deleted before the recreate.
 - **Readiness is a warning, not a blocker.** The list under the form reports which
-  of the nine names are present (PAT, memory group, transcripts DSN, runtime
-  pair, DeepSeek key, Brave key, webhook token, operator repo URL, extra provider
+  of the eight names are present (PAT, memory group, transcripts DSN, runtime
+  pair, DeepSeek key, Brave key, operator repo URL, extra provider
   key). A missing model key means the session starts and its first turn fails, so
   the warning is the thing to read before pressing Start.
 
@@ -487,7 +487,7 @@ kubectl logs -n kit-relay -l app=relay --tail=100
 |----------|---------|
 | `RELAY_GITLAB_TOKEN` (or `GITLAB_GROUP_ACCESS_TOKEN`) | Webhook auth, issue sync, preflight, clone URL lookup |
 | `RIG_RUNTIME_URL` | Rig supervisor base URL (set in `deploy.nix`) |
-| `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API, and the bearer scripts use for `/api/operator/*` |
+| `RIG_RUNTIME_TOKEN` | Bearer token for the Rig API, and the bearer scripts use for `/api/operator/*`. Never forwarded to a session: an operator session gets a token the relay mints from it for `session_stop` (`KIT_SESSION_CONTROL_TOKEN`, `src/runtime/rig-mint.ts`). On the hosted relay a tenant's handler holds its tenant's managing token here instead, never the shared runtime's (`src/tenants/tenant-runtime-token.ts`; 30 days, renewed with `replaces` 10 days before, stored as JSON with its id and expiry) |
 | `KIT_WEBHOOK_TOKEN` | Inbound webhook auth; forwarded to the operator session |
 | `KIT_MEMORY_GROUP` | Forwarded, so `memory_*` has a wiki target |
 | `KIT_TOKEN_OPERATOR` | Operator PAT, forwarded as `GITLAB_TOKEN` on an operator session create (`operatorCreateEnv`), and read with `/user` so the relay knows which GitLab user id may dispatch an agent by mention (§ Operator dispatch, above). Point it at a machine identity, never a person's PAT: a person's notes would become mention-only and stop clearing `human::question` |
@@ -642,6 +642,30 @@ then builds one handler per repository.
   commit statuses `agency/review` and `agency/test`; add them to the
   repository's required checks. `pr_merge` merges at once when the rules
   allow it, and otherwise turns on auto-merge.
+- **Enrolment.** The relay creates the agency labels on a repository the first
+  time an event shows `.slopkit/config.ts` (or `.mjs`) on its default branch,
+  and refreshes them every six hours; a push to the default branch checks at
+  once. Stored GitLab connections get the same, since their projects have no
+  `kit:ensure-labels` job.
+- **Starting work.** GitHub has no plan-file CI, so work starts from an issue
+  or a pull request:
+  - `/agency scaffolder` on an issue opens a draft spec pull request
+    (`kit:spec`, `status:draft`, `.slopkit/specs/issue-<n>/SPEC.md`);
+    `/agency planner` and `/agency developer` open a task
+    (`.slopkit/plans/tasks/issue-<n>/plan.md`) at `status:draft` or
+    `status:ready`. The plan file holds the issue's text and `mr_iid`, and says
+    `Closes #<n>` (a task) or `Part of #<n>` (a spec). The pull request's own
+    deliveries wake the role. One pull request per issue and lane: a second
+    summon links it. Other roles answer with a note.
+  - Summoning the scaffolder, planner or developer on a pull request with no
+    status label first adds the lane labels for that step (`kit:task` and
+    `status:ready` for the developer). A reviewer or tester summon stays a
+    one-off.
+- **Who may summon.** A comment or review whose author is not an owner,
+  member or collaborator (`author_association`) wakes nothing.
+- **One wake per state.** GitHub sends a delivery per label, so the relay waits
+  2.5 s, reads the pull request's labels and wakes once per label state within
+  a minute. The gate is per relay process.
 - **Not yet on GitHub:** memory, the daily roles and the console.
 
 ### Daily roles
@@ -689,16 +713,30 @@ stays the default; this is the other option.
   `POST /hooks/github/app`. The relay checks `X-Hub-Signature-256` against the
   secret `KIT_GITHUB_APP_WEBHOOK_SECRET_REF` names before it reads anything.
 - **Installations.** An `installation` or `installation_repositories` event is
-  about the account in `installation.account.login`. Its tenant id is
-  `gh-<login>`, lowercased; a login that does not fit a tenant id is ignored.
+  about the account in `installation.account`. Its tenant id is
+  `gh-<account id>`, GitHub's numeric id, so a renamed login keeps its tenant;
+  the tenant's name is the login, refreshed from each signed delivery. A login
+  that does not fit a tenant id is ignored. Nothing is ever looked up by login:
+  a login can be renamed and registered again by another account. A tenant made
+  before ids were used (`gh-<login>`) is found by nothing; move it before
+  deploying with `scripts/migrate-hosted-tenants.ts` (below).
+  - An account approved from the waitlist has a tenant and no invite; its
+    later installation events keep it admitted.
   - On the allow-list: `created`, `unsuspend`, `new_permissions_accepted` and
-    every `installation_repositories` event put tenant `gh-<login>` with one
+    every `installation_repositories` event put tenant `gh-<account id>` with one
     GitHub connection of the same id. Its identity is the App, in mode
     `single`: `<slug>[bot]`, key `KIT_GITHUB_APP_KEY_REF`, `appId`
     `KIT_GITHUB_APP_ID`. An existing tenant keeps its name and runtimes.
     `suspend` marks the tenant, and its deliveries then wake nothing.
   - Not on the list: the installation is recorded on the waitlist (login,
-    installation id, time) and nothing else happens.
+    installation id, account id, time) and nothing else happens. A row from
+    before the account id was kept admits nobody until the migration fills its
+    id in from its installation.
+  - The waitlist and the invites are keyed by account id, not login: an
+    installation is admitted only when its account's id is invited, and an
+    account that registers a renamed login gets its own waitlist row instead
+    of taking over the first account's. Approve and uninvite name the account
+    id (`accountId`); an invite from before ids is uninvited by its login.
   - `deleted` removes the tenant (and its connection and runtimes) and the
     waitlist row.
 - **Every other delivery** goes to the tenant of the account that sent it, to
@@ -716,17 +754,45 @@ The allow-list is managed with `scripts/tenants.ts`:
 
 ```bash
 export FLUE_DATABASE_URL=postgres://…   # the hosted relay's database
-node --experimental-strip-types scripts/tenants.ts invite Acme-Corp
+node --experimental-strip-types scripts/tenants.ts invite Acme-Corp --id 1234567   # gh api users/Acme-Corp --jq .id
 node --experimental-strip-types scripts/tenants.ts waitlist
-node --experimental-strip-types scripts/tenants.ts uninvite acme-corp
+node --experimental-strip-types scripts/tenants.ts uninvite 1234567   # or the login of an invite from before ids
 ```
 
 Inviting an account already on the waitlist makes its tenant at once. That
 needs the App settings below in the script's env (`BAO_ADDR` and `BAO_TOKEN`
 when they are references); without them the invite is kept and the relay makes
 the tenant on the account's next delivery. `uninvite` stops future
-admissions and leaves an existing tenant alone; `rm-tenant gh-<login>`
+admissions and leaves an existing tenant alone; `rm-tenant gh-<account id>`
 removes it.
+
+**Moving `gh-<login>` tenants** (once, with the hosted relay scaled to 0,
+before deploying the relay that keys on ids; the steps are in rig's
+`docs/ops/post-incident-rotation.md`): `scripts/migrate-hosted-tenants.ts`
+reads the App's installations with its JWT. A legacy tenant holds nothing
+id-like, so it is mapped by its login, and only when exactly one installation
+has the login, that installation existed when the tenant was made, its account
+existed before, it is not on the waitlist, and no console sign-in shows the
+login held by another user id. Any sign of a rename in the run (a legacy tenant whose login no installation
+has, an installation off the waitlist that matches no tenant, or a `gh-<n>`
+tenant named `<n>`, an all-digit login's) turns auto-mapping off for every
+tenant. Everything else is skipped with the reason; map
+it by hand with `--map gh-<login>=<installation id>`. A journaled move wins over
+a later `--map`, and is not resumed onto a `gh-<id>` it did not write;
+`--forget gh-<login>` drops its journal entry. Every move prints the
+account's id and creation time and the installation's id and creation time.
+
+The dry run (the default) reads in a read-only transaction and writes
+nothing. `--write` adds only the migration's columns and its journal table
+(`agency_hosted_migration`), then moves each tenant: journal entry, new
+tenant (runtimes, an own runtime's token, default runtime, suspension),
+revoke its `hosted/gh-<login>` tokens on every SlopKit runtime, delete its
+OpenBao paths, and remove the legacy tenant last. A run that stops is run
+again and finishes from the journal. Waitlist rows get their installation's
+account id; of rows sharing an installation, only the one with its current
+login is kept. Invites from before ids are listed, never matched: invite them
+again. It needs the relay's database and App settings and an OpenBao token
+that may delete under `secret/metadata/tenant/`.
 
 | Variable | Purpose |
 |----------|---------|
@@ -754,13 +820,16 @@ Admins and account owners manage tenants from the console instead of
 (`KIT_CONSOLE_FORGE=github`). Signed out is 401, not allowed is 403, and a write
 from another origin is 403 `bad origin`.
 
-- **Admin:** a GitHub login in `KIT_HOSTED_ADMINS` (comma-separated, any
-  case). Admins use the console view `#/admin` and may act on any tenant.
-- **Owner of `gh-<login>`:** for a user account, that user. For an
+- **Admin:** a GitHub user id in `KIT_HOSTED_ADMINS` (comma-separated
+  `<login>:<user id>`, the login only a label; `gh api users/<login> --jq .id`).
+  An entry without an id admits nobody and is logged. Admins use the console view `#/admin` and may act on any tenant.
+- **Owner of a hosted tenant (`gh-<account id>`, named `<login>`):** for a user account, that user. For an
   organization, its owners. The relay asks GitHub with the signed-in person's
-  own token on each request: `GET /user/memberships/orgs/<org>` for a write,
-  and one paginated `GET /user/memberships/orgs?state=active` for
-  `GET /api/hosted/me`. The GitHub App needs the Organization permission
+  own token on each request, one paginated
+  `GET /user/memberships/orgs?state=active`, and matches organizations by
+  numeric id. A route names its account by `tenantId` (`gh-<id>`), or by a
+  login among the caller's own accounts; a tenant's stored name decides
+  nothing. The GitHub App needs the Organization permission
   "Members: read", or that call fails for user tokens and no organization has
   an owner. Adding the permission to an existing App makes each organization
   that installed it accept the new permission; until it does, that
@@ -797,9 +866,9 @@ An own runtime is checked when it is saved, not on each wake. It must
 - answer `GET <url>/v1/sessions` with `Authorization: Bearer <token>` with a
   2xx within 5 seconds. Redirects are not followed.
 
-The token is written to OpenBao at `tenant/gh-<login>/runtime/own`
+The token is written to OpenBao at `tenant/gh-<account id>/runtime/own`
 (field `token`). The database keeps only the reference
-`bao://tenant/gh-<login>/runtime/own#token`. A refused runtime is a 422 that
+`bao://tenant/gh-<account id>/runtime/own#token`. A refused runtime is a 422 that
 names the failed check; OpenBao or GitHub being down is a 503.
 
 | Route | Who | Purpose |
@@ -809,9 +878,9 @@ names the failed check; OpenBao or GitHub being down is a 503.
 | `POST /api/hosted/runtime` | owner | Set the tenant's own runtime |
 | `POST /api/hosted/runtime/remove` | owner | Remove the tenant's runtime |
 | `GET /api/hosted/admin` | admin | Waitlist, invites, tenants and the offered runtimes |
-| `POST /api/hosted/admin/approve` | admin | Admit a waitlisted account, with a runtime or none |
+| `POST /api/hosted/admin/approve` | admin | Admit a waitlisted account by `accountId`, with a runtime or none |
 | `POST /api/hosted/admin/invite` | admin | Invite a login ahead of install, with an optional runtime |
-| `POST /api/hosted/admin/uninvite` | admin | Withdraw an invite |
+| `POST /api/hosted/admin/uninvite` | admin | Withdraw an invite by `accountId` (or by `login`, one from before ids) |
 | `POST /api/hosted/admin/runtime` | admin | Set or clear a tenant's SlopKit runtime |
 | `POST /api/hosted/admin/remove` | admin | Remove a tenant |
 
@@ -820,7 +889,7 @@ The console shows `#/pending` to an owner whose account is waiting,
 
 | Variable | Purpose |
 |----------|---------|
-| `KIT_HOSTED_ADMINS` | Comma-separated GitHub logins that are admins |
+| `KIT_HOSTED_ADMINS` | Comma-separated admins as `<login>:<numeric GitHub user id>`; matched on the id |
 | `KIT_HOSTED_RUNTIMES` | JSON list `[{ "name", "label", "url", "tokenRef", "triggerTokenRef"? }]` of SlopKit runtimes; tokens are references. `url` must be `https` |
 | `KIT_HOSTED_BLOCKED_NETS` | Comma-separated CIDRs an own runtime may not resolve into; a bare IP is `/32` or `/128`. A malformed entry is an error. `deploy-cloud.nix` sets agentix's public address |
 

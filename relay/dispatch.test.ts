@@ -352,8 +352,9 @@ describe("dispatchAgentWork", () => {
       workdirClone: "https://gitlab.example/g/p.git",
       workdirRef: "feature/x",
     });
-    // Only the janitor opts into full history; every other role keeps depth 1.
-    expect(mock.triggered[0]).not.toHaveProperty("workdirDepth");
+    // The developer diffs against the target and merges it in a conflict,
+    // so it clones the full history.
+    expect(mock.triggered[0]).toHaveProperty("workdirDepth", "0");
     expect(mock.triggered[0]?.payload).toMatchObject({
       conversationId: "kit-mr-1001-developer",
       projectId: "42",
@@ -563,6 +564,22 @@ describe("dispatchAgentWork", () => {
     expect(result.action).toBe("trigger");
     expect(mock.deleted).toEqual(["sess-dead"]);
     expect(mock.triggered).toHaveLength(2);
+  });
+
+  it("names the cleanup script, and deletes nothing, when a pinned name 403s", async () => {
+    const existing = session({ id: "sess-old", name: "agency-42-3-developer" });
+    const mock = mockClient([existing]);
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      return { ok: false, status: 403 };
+    };
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(dispatchAgentWork(work, { client: mock.client })).rejects.toThrow(
+      /403 name=agency-42-3-developer.*stale-agency-sessions/,
+    );
+    expect(mock.deleted).toEqual([]);
+    expect(mock.triggered).toHaveLength(1);
+    error.mockRestore();
   });
 
   it("retries the trigger on transient 5xx (Cloudflare 524) and lands", async () => {
@@ -870,22 +887,64 @@ describe("dispatchAgentWork", () => {
     expect(mock.created[0]?.name).toBe("agency-operator-3-7");
   });
 
-  it("forwards the runtime pair so the operator's session_stop has a client", async () => {
+  it("forwards a minted control token, never the admin token, for session_stop", async () => {
     await withEnv(
       {
         KIT_TOKEN_OPERATOR: "operator-pat",
         RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev",
         RIG_RUNTIME_TOKEN: "runtime-token",
+        KIT_WEBHOOK_TOKEN: "hook-token",
       },
       async () => {
         const mock = mockClient();
-        await dispatchAgentWork(operatorWork, { client: mock.client });
-        expect(mock.created[0]?.env).toMatchObject({
-          RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev",
-          RIG_RUNTIME_TOKEN: "runtime-token",
+        const minted: NodeJS.ProcessEnv[] = [];
+        await dispatchAgentWork(operatorWork, {
+          client: mock.client,
+          mintControlToken: (env) => {
+            minted.push(env);
+            return Promise.resolve("control-token");
+          },
         });
+        expect(minted[0]?.RIG_RUNTIME_TOKEN).toBe("runtime-token");
+        const env = mock.created[0]?.env ?? {};
+        expect(env).toMatchObject({
+          RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev",
+          KIT_SESSION_CONTROL_TOKEN: "control-token",
+        });
+        expect(Object.values(env)).not.toContain("runtime-token");
+        expect(Object.values(env)).not.toContain("hook-token");
       },
     );
+  });
+
+  it("mints the control token for the session by name, and refreshes it before prompting a running one", async () => {
+    const mock = mockClient([
+      session({ id: "op-1", name: "agency-operator-47-102", agent: "x", status: "running" }),
+    ]);
+    const order: string[] = [];
+    const minted: string[] = [];
+    await dispatchAgentWork(operatorWork, {
+      client: { ...mock.client, prompt: async (s: RuntimeSession) => void order.push(`prompt:${s.id}`) },
+      mintControlToken: (_env, name) => {
+        minted.push(name);
+        return Promise.resolve("control-token");
+      },
+      refreshControlToken: async (_env, s) => void order.push(`refresh:${s.id}:${s.name}`),
+    });
+    expect(minted).toEqual([]);
+    expect(order).toEqual(["refresh:op-1:agency-operator-47-102", "prompt:op-1"]);
+    // A new session gets its token at create, labelled with its name.
+    const fresh = mockClient();
+    await dispatchAgentWork(operatorWork, {
+      client: fresh.client,
+      mintControlToken: (_env, name) => {
+        minted.push(name);
+        return Promise.resolve("control-token");
+      },
+      refreshControlToken: async () => void order.push("refresh:unexpected"),
+    });
+    expect(minted).toEqual(["agency-operator-47-102"]);
+    expect(order).toHaveLength(2);
   });
 
   it("forwards KIT_SESSION_NAME so self-refusal and subscriptions can identify the session", async () => {
