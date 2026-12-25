@@ -74,6 +74,22 @@ describe("the protector check", () => {
       expect(block).toContain(`  ${key}: !reference [protector:check, ${key}]`);
     }
   });
+
+  it("keeps the component's runner tag and every pipeline source it ran on", () => {
+    // The rules are copied, not referenced: dropping one would leave that
+    // pipeline source with no protector check and no failing test.
+    const block = jobBlock(".gitlab-ci.yml", "protector-check");
+    expect(block).toMatch(/\n {2}tags:\n {4}- nix\n/);
+    for (const rule of [
+      '$CI_PIPELINE_SOURCE == "merge_request_event"',
+      "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH",
+      '$CI_PIPELINE_SOURCE == "pipeline"',
+      '$CI_PIPELINE_SOURCE == "trigger"',
+      '$CI_PIPELINE_SOURCE == "api"',
+    ]) {
+      expect(block).toContain(`    - if: ${rule}\n`);
+    }
+  });
 });
 
 describe("kit:refresh-webhooks", () => {

@@ -17,6 +17,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A `protector-check` stopped by a GitLab 502 or 503 runs again by itself. The
+  included `protector:check` retried runner and scheduler failures only, so a
+  pinned clone or fetch that exited 2 or 128 on a 5xx red the gate until a
+  person pressed Retry. The local `protector-check` now takes the component
+  job by `!reference` with `retry: {max: 2, exit_codes: [2, 128]}`, and the
+  included job is turned off. A policy finding exits 1 and still reds the first run.
 - A red `kit-publish-dry-run` no longer tells readers to create an agent
   directory that is there. `rig` maps every failed evaluation of the role's
   catalog attribute to its missing-agent advice, so five pipelines red on 13
