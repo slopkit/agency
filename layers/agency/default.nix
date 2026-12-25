@@ -165,6 +165,11 @@ in
       models = {
         deepseek-v4-flash = {
           name = "DeepSeek V4 Flash";
+          # The model takes 1M tokens, but Flue compacts near the window and
+          # every tool call resends the whole conversation: at 1M, role
+          # sessions grew to 150k-385k tokens per call. 300k keeps them
+          # compacting before that.
+          contextWindow = 300000;
         };
         deepseek-chat = {
           name = "DeepSeek Chat";
