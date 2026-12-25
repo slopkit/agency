@@ -204,12 +204,35 @@ export type DailySessionDispatch = {
   retrySleep?: (ms: number) => Promise<void>;
 };
 
+/**
+ * The calls a non-live replacement makes: read the day's session back, remove
+ * the failed one, create the fresh one. No prune, no prompt.
+ */
+export type DailySessionReplaceClient = Pick<
+  DailySessionClient,
+  "getByName" | "create" | "delete"
+>;
+
+/** The dispatch inputs, without the client a caller supplies. */
+export type DailySessionDispatchInputs = Omit<DailySessionDispatch, "client">;
+
+/** The inputs a non-live replacement needs. */
+export type DailySessionReplacementInputs = DailySessionDispatchInputs & {
+  client: DailySessionReplaceClient;
+};
+
+/** What a replacement did, as the trace names it. */
+export type DailySessionReplaceOutcome =
+  | { outcome: "accepted"; id: string }
+  | { outcome: "refused" }
+  | { outcome: "unconfirmed" };
+
 /** The phase a failure line names: the two calls that start work, or a read. */
 type DispatchAction = "create" | "prompt" | "dispatch";
 
 /** The line a reader gets when the runtime may or may not have taken the work. */
 function unconfirmed(
-  opts: DailySessionDispatch,
+  opts: DailySessionReplacementInputs,
   action: DispatchAction,
   detail: string,
 ): DispatchUnconfirmedError {
@@ -221,7 +244,7 @@ function unconfirmed(
 
 /** The line a reader gets when the runtime answered about the request itself. */
 function rejected(
-  opts: DailySessionDispatch,
+  opts: DailySessionReplacementInputs,
   action: DispatchAction,
   status: number | null,
   detail: string,
@@ -232,7 +255,7 @@ function rejected(
   );
 }
 
-function pipelineTag(opts: DailySessionDispatch): string {
+function pipelineTag(opts: DailySessionReplacementInputs): string {
   return opts.pipeline ? ` pipeline=${opts.pipeline}` : "";
 }
 
@@ -246,7 +269,7 @@ function pipelineTag(opts: DailySessionDispatch): string {
  * beside the dispatch that sends it.
  */
 function sessionContext(
-  opts: DailySessionDispatch,
+  opts: DailySessionReplacementInputs,
 ): Record<string, unknown> {
   return {
     conversationId: opts.conversationId,
@@ -297,13 +320,16 @@ export function ciRunFromEnv(
   };
 }
 
-export async function dispatchDailySession(
-  opts: DailySessionDispatch,
-): Promise<DailySessionResult> {
+type RunCall = <T>(label: string, call: () => Promise<T>) => Promise<T>;
+type ReadCall = <T>(label: string, call: () => Promise<T>) => Promise<T>;
+
+function retryRunner(
+  opts: DailySessionReplacementInputs,
+): { run: RunCall; read: ReadCall } {
   const retry: DispatchRetryOpts = opts.retrySleep
     ? { sleep: opts.retrySleep }
     : {};
-  const run = <T>(label: string, call: () => Promise<T>): Promise<T> =>
+  const run: RunCall = (label, call) =>
     withDispatchRetry(`${opts.label} ${label}`, call, retry);
 
   /**
@@ -312,10 +338,7 @@ export async function dispatchDailySession(
    * retries it) rather than as the raw client error a pipeline cannot act on.
    * A refusal inside the same call is still a refusal.
    */
-  const read = async <T>(
-    label: string,
-    call: () => Promise<T>,
-  ): Promise<T> => {
+  const read: ReadCall = async (label, call) => {
     try {
       return await run(label, call);
     } catch (error) {
@@ -340,6 +363,14 @@ export async function dispatchDailySession(
     }
   };
 
+  return { run, read };
+}
+
+export async function dispatchDailySession(
+  opts: DailySessionDispatch,
+): Promise<DailySessionResult> {
+  const { run, read } = retryRunner(opts);
+
   const existing = await read("getByName", () => opts.client.getByName(opts.name));
   const all = await read("list", () => opts.client.list());
   const old = all.filter((s) =>
@@ -357,16 +388,50 @@ export async function dispatchDailySession(
     try {
       await opts.client.prompt(existing, opts.prompt);
     } catch (error) {
-      return await verifyAfterFailure(opts, run, {
-        action: "prompt",
+      return await verifyPromptAfterFailure(opts, run, {
         pruned: base.pruned,
         error,
       });
     }
     return { ...base, action: "prompt", id: existing.id, verdict: "accepted" };
   }
+  const replaced = await replaceNonLive(opts, existing, run, read);
+  if (replaced.outcome !== "accepted") throw replaced.error;
+  return {
+    ...base,
+    action: "create",
+    id: replaced.id,
+    verdict: replaced.verdict,
+  };
+}
+
+/**
+ * Delete a non-live same-day session when one was read, then create a fresh one
+ * under the same name, prompt, clone, environment and day context. Never
+ * prompts, and never prunes: the first dispatch owns the prune and the live
+ * prompt, the watch's single replacement owns neither.
+ */
+async function replaceNonLive(
+  opts: DailySessionReplacementInputs,
+  existing: DailySessionRef | null,
+  run: RunCall,
+  read: ReadCall,
+): Promise<
+  | { outcome: "accepted"; id: string; verdict: "accepted" | "verified-started" }
+  | { outcome: "refused"; error: DispatchUnconfirmedError }
+  | { outcome: "unconfirmed"; error: DispatchUnconfirmedError }
+> {
   if (existing) {
-    await read(`delete ${existing.id}`, () => opts.client.delete(existing.id));
+    try {
+      await read(`delete ${existing.id}`, () => opts.client.delete(existing.id));
+    } catch (error) {
+      if (error instanceof DispatchUnconfirmedError) {
+        return error.kind === "refused"
+          ? { outcome: "refused", error }
+          : { outcome: "unconfirmed", error };
+      }
+      throw error;
+    }
   }
   try {
     const created = await opts.client.create({
@@ -382,39 +447,46 @@ export async function dispatchDailySession(
       },
       ...(opts.env ? { env: opts.env } : {}),
     });
-    return { ...base, action: "create", id: created.id, verdict: "accepted" };
+    return { outcome: "accepted", id: created.id, verdict: "accepted" };
   } catch (error) {
-    return await verifyAfterFailure(opts, run, {
-      action: "create",
-      pruned: base.pruned,
-      error,
-    });
+    return await verifyCreateAfterFailure(opts, run, error);
   }
+}
+
+/**
+ * The watch-facing replacement: the shared non-live step, reduced to the
+ * outcome its trace names. It never throws a runtime failure and never prompts.
+ */
+export async function replaceDailySession(
+  opts: DailySessionReplacementInputs,
+  existing: DailySessionRef | null,
+): Promise<DailySessionReplaceOutcome> {
+  const { run, read } = retryRunner(opts);
+  const result = await replaceNonLive(opts, existing, run, read);
+  return result.outcome === "accepted"
+    ? { outcome: "accepted", id: result.id }
+    : { outcome: result.outcome };
 }
 
 /**
  * The read taken after a `prompt` or `create` threw.
  *
- * Returns a result when the read turns the failure into a verified dispatch and
- * throws `DispatchUnconfirmedError` when it does not. The call is never
- * repeated: the read is the only new request.
+ * Returns the answered sentence and whatever session the read found; throws
+ * `DispatchUnconfirmedError` when the call was refused or the read cannot
+ * settle whether the work started.
  */
-async function verifyAfterFailure(
-  opts: DailySessionDispatch,
-  run: <T>(label: string, call: () => Promise<T>) => Promise<T>,
-  failed: {
-    action: "create" | "prompt";
-    pruned: number;
-    error: unknown;
-  },
-): Promise<DailySessionResult> {
-  const { action } = failed;
-  const status = dispatchErrorStatus(failed.error);
+async function readBackAfterFailure(
+  opts: DailySessionReplacementInputs,
+  run: RunCall,
+  action: "create" | "prompt",
+  error: unknown,
+): Promise<{ answered: string; session: DailySessionRef | null }> {
+  const status = dispatchErrorStatus(error);
   // An answer about the request itself (`401`, `403`, `404`) cannot become an
   // acceptance, so asking again is noise. A *no-answer* — a dead socket, a
-  // TypeError — is not a refusal: nothing said no, and a read can settle what
+  // `TypeError` — is not a refusal: nothing said no, and a read can settle what
   // the call left unknown, so it takes the read path.
-  if (!isRetryableDispatchError(failed.error) && status !== null) {
+  if (!isRetryableDispatchError(error) && status !== null) {
     throw rejected(
       opts,
       action,
@@ -425,7 +497,7 @@ async function verifyAfterFailure(
 
   const answered = status === null
     ? `the call got no answer (${
-      errorMessage(failed.error)
+      errorMessage(error)
     })`
     : `the call answered ${status}`;
   let session: DailySessionRef | null;
@@ -453,42 +525,77 @@ async function verifyAfterFailure(
       })`,
     );
   }
+  return { answered, session };
+}
 
-  if (action === "prompt") {
-    if (session && isWorkingStatus(session.status)) {
-      return {
-        label: opts.label,
-        action,
-        id: session.id,
-        pruned: failed.pruned,
-        verdict: session.status === "creating"
-          ? "verified-creating"
-          : "verified-running",
-      };
-    }
-    throw unconfirmed(
-      opts,
-      action,
-      `${answered} and ${
-        session ? `the session reads ${session.status}` : "no session exists under that name"
-      }, so the turn did not start`,
-    );
-  }
-
-  if (session) {
+async function verifyPromptAfterFailure(
+  opts: DailySessionReplacementInputs,
+  run: RunCall,
+  failed: { pruned: number; error: unknown },
+): Promise<DailySessionResult> {
+  const { answered, session } = await readBackAfterFailure(
+    opts,
+    run,
+    "prompt",
+    failed.error,
+  );
+  if (session && isWorkingStatus(session.status)) {
     return {
       label: opts.label,
-      action,
+      action: "prompt",
       id: session.id,
       pruned: failed.pruned,
-      verdict: "verified-started",
+      verdict: session.status === "creating"
+        ? "verified-creating"
+        : "verified-running",
     };
   }
   throw unconfirmed(
     opts,
-    action,
-    `${answered} and no session exists under that name, so the work did not start`,
+    "prompt",
+    `${answered} and ${
+      session ? `the session reads ${session.status}` : "no session exists under that name"
+    }, so the turn did not start`,
   );
+}
+
+async function verifyCreateAfterFailure(
+  opts: DailySessionReplacementInputs,
+  run: RunCall,
+  error: unknown,
+): Promise<
+  | { outcome: "accepted"; id: string; verdict: "accepted" | "verified-started" }
+  | { outcome: "refused"; error: DispatchUnconfirmedError }
+  | { outcome: "unconfirmed"; error: DispatchUnconfirmedError }
+> {
+  let answered: string;
+  let session: DailySessionRef | null;
+  try {
+    ({ answered, session } = await readBackAfterFailure(
+      opts,
+      run,
+      "create",
+      error,
+    ));
+  } catch (readError) {
+    if (readError instanceof DispatchUnconfirmedError) {
+      return readError.kind === "refused"
+        ? { outcome: "refused", error: readError }
+        : { outcome: "unconfirmed", error: readError };
+    }
+    throw readError;
+  }
+  if (session) {
+    return { outcome: "accepted", id: session.id, verdict: "verified-started" };
+  }
+  return {
+    outcome: "unconfirmed",
+    error: unconfirmed(
+      opts,
+      "create",
+      `${answered} and no session exists under that name, so the work did not start`,
+    ),
+  };
 }
 
 function daysBetween(a: string, b: string): number {

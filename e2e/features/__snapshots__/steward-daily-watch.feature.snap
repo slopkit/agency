@@ -1,0 +1,11 @@
+// Hunt Snapshot v1
+
+exports[`A failed daily session is replaced once in the same night › watch trace`] = `
+[
+  "steward-daily create id=new-1 pruned=0 verdict=accepted",
+  "watch page attempt 1 404 missing roles/steward/daily/<date>.md",
+  "watch session=failed name=agency-steward-<date>",
+  "watch replace=accepted id=new-2",
+  "watch page=missing session=failed prompted=0 replaced=1",
+]
+`;

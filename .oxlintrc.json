@@ -35,5 +35,5 @@
       }
     }
   ],
-  "ignorePatterns": ["node_modules/**", "dist/**", "gitlab-overlay/overlay/**"]
+  "ignorePatterns": ["node_modules/**", "dist/**", "gitlab-overlay/overlay/**", "e2e/**"]
 }

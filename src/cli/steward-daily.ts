@@ -10,11 +10,16 @@
  * reads the session it dispatched and asks once whether that session is still
  * working.
  *
- * One recovery, and it is a prompt: the same session, prompted in place, is the
- * trade the relay's silent-wake detector already makes. A second session would
- * be a second clone and two writers on one page; a resume is not needed for the
- * failure this is built for, because a turn that ends leaves the session live
- * and `idle`.
+ * Recovery follows what the runtime says about the session. A live `idle`
+ * session keeps its one prompt, as the relay's silent-wake detector does: its
+ * turn ended and its transcript can continue with the page as the next
+ * instruction. A session that read `failed` has nothing to wake (the runtime
+ * refuses the prompt with `409`), so the watch replaces it once through the
+ * shared dispatch's non-live step — delete the failed same-day session, create
+ * a fresh one with the first dispatch's inputs — and does the same for an
+ * absent session when it holds those inputs. One prompt and one replacement at
+ * most per run, neither retried; `running`, `creating` and `idle` are never
+ * deleted.
  *
  * The watch never decides the pipeline. It exits `0` with one closing line
  * whatever it saw, and `steward-page` keeps its own red — the only job that sees
@@ -35,8 +40,11 @@ import {
   dispatchDailySession,
   dispatchExitCode,
   dispatchLine,
+  replaceDailySession,
   reportDispatchError,
   type DailySessionClient,
+  type DailySessionDispatch,
+  type DailySessionDispatchInputs,
   type DailySessionRef,
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
@@ -81,7 +89,7 @@ export function buildDailyPrompt(date: string, run: DailyRun = {}): string {
   return parts.join(" ");
 }
 
-export async function dispatchStewardDaily(opts: {
+export type StewardDispatchOptions = {
   client: StewardRuntimeClient;
   date: string;
   agencyRepoUrl: string;
@@ -97,8 +105,16 @@ export async function dispatchStewardDaily(opts: {
   pipeline?: string;
   /** The waits between retries; a test injects a no-op (see dispatch-retry.ts). */
   retrySleep?: (ms: number) => Promise<void>;
-}): Promise<DailySessionResult> {
-  return dispatchDailySession({
+};
+
+/**
+ * The inputs the first dispatch used, assembled once so the watch's replacement
+ * sends the same prompt, clone, environment, day context and retry sleep.
+ */
+function stewardDailyInputs(
+  opts: StewardDispatchOptions,
+): DailySessionDispatch {
+  return {
     client: opts.client,
     label: "steward-daily",
     name: agencyStewardSessionName(opts.date),
@@ -119,7 +135,13 @@ export async function dispatchStewardDaily(opts: {
     env: opts.env,
     pipeline: opts.pipeline,
     retrySleep: opts.retrySleep,
-  });
+  };
+}
+
+export async function dispatchStewardDaily(
+  opts: StewardDispatchOptions,
+): Promise<DailySessionResult> {
+  return dispatchDailySession(stewardDailyInputs(opts));
 }
 
 /** How long the watch follows the run it dispatched, in seconds. */
@@ -142,6 +164,8 @@ export type WatchOutcome = {
   session?: string;
   /** Prompts the runtime accepted. A refusal does not count. */
   prompted: number;
+  /** Replacements the runtime accepted. A refusal does not count. */
+  replaced: number;
   /** Page reads the watch made. */
   polls: number;
 };
@@ -158,15 +182,26 @@ export function recoveryPrompt(date: string): string {
 /** The one line the watch's window ends on. */
 export function watchLine(outcome: WatchOutcome): string {
   const session = outcome.session === undefined ? "" : ` session=${outcome.session}`;
-  return `watch page=${outcome.page}${session} prompted=${outcome.prompted}`;
+  return `watch page=${outcome.page}${session} prompted=${outcome.prompted} replaced=${outcome.replaced}`;
 }
+
+/** The calls the watch makes: read and prompt a session, or replace it. */
+export type StewardWatchClient = Pick<
+  StewardRuntimeClient,
+  "getByName" | "prompt" | "delete" | "create"
+>;
 
 export type StewardWatchOptions = {
   /** The day the dispatch targeted, taken once by the caller. */
   date: string;
-  /** The dispatch's own client: `getByName` and `prompt` are all the watch uses. */
-  client: Pick<StewardRuntimeClient, "getByName" | "prompt">;
+  /** The dispatch's own client, widened for the replacement's delete and create. */
+  client: StewardWatchClient;
   readPage: StewardPageReader;
+  /**
+   * The inputs the first dispatch used. Absent means the watch has nothing to
+   * create a replacement with, so absent and failed reads act nothing.
+   */
+  replacement?: DailySessionDispatchInputs;
   /** Follows the run this long; the CLI's `--watch-s` overrides, the job passes nothing. */
   windowS?: number;
   /** Injected so the suite does not wait twelve minutes. */
@@ -181,9 +216,10 @@ export type StewardWatchOptions = {
  * again cannot change a credential answer, and a page this job cannot see is no
  * proof it is absent), and every other class polls again. Only a `not-yet` says
  * the page is absent, and only then is the session read — a working session is
- * waited on, anything else is prompted once. Reads never decide anything: a page
- * read that throws is `could-not-read`, a session read that throws is "next
- * poll", and neither prompts.
+ * waited on, `failed` and absent are replaced once, and any other non-live
+ * status is prompted once. Reads never decide anything: a page read that throws
+ * is `could-not-read`, a session read that throws is "next poll", and neither
+ * acts.
  */
 export async function watchStewardRun(
   opts: StewardWatchOptions,
@@ -200,13 +236,32 @@ export async function watchStewardRun(
 
   let prompted = 0;
   let promptTried = false;
+  let replaced = 0;
+  let replaceTried = false;
   let session: string | undefined;
   let made = 0;
+  const replacement = opts.replacement
+    ? { ...opts.replacement, client: opts.client }
+    : undefined;
   // Initialised for the compiler; the loop runs at least once.
   let last: StewardPageRead = {
     path: pagePath(opts.date),
     code: "000",
     verdict: "could-not-read",
+  };
+
+  const replace = async (failed: DailySessionRef | null): Promise<void> => {
+    if (replaceTried || !replacement) return;
+    // Once, ever, and never retried: a replacement that starts and fails again
+    // does not start a third session.
+    replaceTried = true;
+    const result = await replaceDailySession(replacement, failed);
+    if (result.outcome === "accepted") {
+      replaced++;
+      log(`watch replace=accepted id=${result.id}`);
+    } else {
+      log(`watch replace=${result.outcome}`);
+    }
   };
 
   const readSession = async (): Promise<void> => {
@@ -221,11 +276,18 @@ export async function watchStewardRun(
     if (!found) {
       session = "absent";
       log(`watch session=absent name=${name}`);
+      await replace(null);
       return;
     }
     session = found.status;
     log(`watch session=${found.status} name=${name}`);
-    if (promptTried || isWorkingStatus(found.status)) return;
+    // A failed session has nothing to wake: replace it once instead of sending
+    // the prompt the runtime refuses with 409. A live session is never deleted.
+    if (found.status === "failed") {
+      await replace(found);
+      return;
+    }
+    if (isWorkingStatus(found.status) || promptTried) return;
     // Once, ever: a refusal is its own line and is not retried, because one
     // prompt is the whole recovery policy.
     promptTried = true;
@@ -267,6 +329,7 @@ export async function watchStewardRun(
     page: PAGE_WORD[last.verdict],
     ...(session !== undefined ? { session } : {}),
     prompted,
+    replaced,
     polls: made,
   };
   log(watchLine(outcome));
@@ -309,7 +372,7 @@ export async function runStewardDaily(
   const now = opts.now ?? (() => new Date());
   const date = opts.date ?? utcDay(now());
   const log = opts.log ?? console.log;
-  const dispatch = await dispatchStewardDaily({
+  const dispatchInputs = stewardDailyInputs({
     client: opts.client,
     date,
     agencyRepoUrl: opts.agencyRepoUrl,
@@ -322,11 +385,13 @@ export async function runStewardDaily(
     ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
     ...(opts.retrySleep ? { retrySleep: opts.retrySleep } : {}),
   });
+  const dispatch = await dispatchDailySession(dispatchInputs);
   log(dispatchLine(dispatch));
   const watch = await watchStewardRun({
     date,
     client: opts.client,
     readPage: opts.readPage,
+    replacement: dispatchInputs,
     ...(opts.watchWindowS !== undefined ? { windowS: opts.watchWindowS } : {}),
     ...(opts.sleep ? { sleep: opts.sleep } : {}),
     log,

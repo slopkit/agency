@@ -16,6 +16,13 @@ Steps read the base URL of the environment from `HUNT_BASE_URL`: a merge request
 
 When Steps need anything else (a token, a seeded account, an agent the environment must have), name the variable here and say where it comes from, for example a job artifact of the preview deploy. Never commit a secret.
 
+This project is a CLI and has no preview URL. Its Steps run the job entry from
+this checkout (`src/cli/steward-daily.ts`) against local throwaway HTTP servers
+that speak the Rig runtime session API and GitLab's raw-file endpoint. Run
+`npm ci` at the repository root (for the job's own dependencies) and in `e2e/`
+(for `@slopkit/hunt`), then `hunt run` from `e2e/`. No environment URL or
+credential is needed.
+
 ## Run it
 
 ```console
