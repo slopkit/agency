@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { operatorCreateEnv } from "../runtime/operator-env.ts";
 import { roleCreateEnv } from "../runtime/role-env.ts";
 import { connectionEnv, connectionHookUrl } from "./connection-env.ts";
+import { resetMemoryRepoCache } from "./memory-repo.ts";
 import { parseStoredToken, TENANT_TOKEN_RENEW_MS, TENANT_TOKEN_TTL_MS } from "./tenant-runtime-token.ts";
 import type { SecretStore } from "./secrets.ts";
 import type { ForgeConnection } from "./types.ts";
@@ -95,8 +96,10 @@ describe("connectionEnv", () => {
   });
 
   it("names GitHub, its URLs and the repo's tokens on a GitHub connection", async () => {
+    resetMemoryRepoCache();
     const asked: Array<string | undefined> = [];
     const env = await connectionEnv({
+      fetchFn: (() => Promise.resolve(new Response("{}", { status: 404 }))) as typeof fetch,
       base,
       connection: {
         ...perRole,
@@ -129,6 +132,45 @@ describe("connectionEnv", () => {
     expect(env.GITLAB_HOST).toBeUndefined();
     expect(env.GITLAB_GROUP_ACCESS_TOKEN).toBeUndefined();
     expect(env.KIT_MEMORY_GROUP).toBeUndefined();
+  });
+
+  it("names the GitHub memory org once its agency-memory repo exists", async () => {
+    resetMemoryRepoCache();
+    const seen: string[] = [];
+    const fetchFn = ((url: string) => {
+      seen.push(String(url));
+      return Promise.resolve(Response.json({
+        id: 1,
+        full_name: "acme/agency-memory",
+        clone_url: "https://github.com/acme/agency-memory.git",
+        default_branch: "main",
+      }));
+    }) as typeof fetch;
+    const env = await connectionEnv({
+      base,
+      connection: {
+        ...perRole,
+        forge: "github",
+        apiUrl: "https://api.github.com/",
+        webUrl: "https://github.com",
+        memoryNamespace: undefined,
+      },
+      runtime: null,
+      secrets,
+      repo: "acme/app",
+      fetchFn,
+      tokens: {
+        connection: perRole,
+        forRole: (role, repo) => Promise.resolve(`${role}@${repo}`),
+        service: (repo) => Promise.resolve(`svc@${repo}`),
+        webhookSecret: () => Promise.resolve("hook"),
+      },
+    });
+    expect(seen).toEqual(["https://api.github.com/repos/acme/agency-memory"]);
+    expect(env.KIT_MEMORY_GROUP).toBe("acme");
+    // The session it creates forwards the org with the forge.
+    expect(roleCreateEnv({ role: "reviewer", token: "t", env, emptyAnswer: "omit-env" }))
+      .toMatchObject({ KIT_MEMORY_GROUP: "acme", KIT_FORGE: "github" });
   });
 
   describe("on the hosted relay's shared runtime", () => {

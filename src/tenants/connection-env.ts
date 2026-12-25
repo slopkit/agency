@@ -18,6 +18,7 @@ import { roleRigTokenVar } from "../runtime/rig-tokens.ts";
 import { SESSION_NAMESPACE_VAR } from "../runtime/session-namespace.ts";
 import { isHosted, OWN_RUNTIME } from "./hosted.ts";
 import { identityFor } from "./identities.ts";
+import { githubMemoryGroup } from "./memory-repo.ts";
 import type { SecretStore } from "./secrets.ts";
 import { tenantNamespace, tenantRuntimeTokens } from "./tenant-runtime-token.ts";
 import { tokenProvider, type TokenProvider } from "./tokens.ts";
@@ -106,9 +107,20 @@ export async function connectionEnv(opts: {
   }
   set("KIT_WEBHOOK_TOKEN", await tokens.webhookSecret());
   set("KIT_WEBHOOK_URL", connectionHookUrl(base, connection));
-  // Memory lives on GitLab today; a GitHub tenant gets none until the memory
-  // repo moves onto the forge port.
-  if (!github) set("KIT_MEMORY_GROUP", connection.memoryNamespace);
+  // GitHub memory is `<org>/agency-memory`, named only once it exists.
+  if (github) {
+    set(
+      "KIT_MEMORY_GROUP",
+      await githubMemoryGroup({
+        connection,
+        repo,
+        token: service,
+        ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
+      }),
+    );
+  } else {
+    set("KIT_MEMORY_GROUP", connection.memoryNamespace);
+  }
 
   if (runtime && isHosted(base) && runtime.name !== OWN_RUNTIME) {
     // A runtime the hosted relay shares between tenants: the handler gets the

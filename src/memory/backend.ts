@@ -18,16 +18,29 @@ import { commaListIncludes } from "../util/comma-list.ts";
 
 export type MemoryBackend = "builtin" | "layer";
 
-/**
- * Whether the builtin wiki can serve a session on this forge. It is a GitLab
- * project in a GitLab group, so a GitHub session has no builtin memory: its
- * `memory_*` calls would fail with `resolve namespace <group>: 404` on every
- * wake. Such a session mounts no builtin memory tools and its instructions
- * name none, until GitHub gets a memory repo of its own.
- */
-export function builtinMemoryOnForge(forge: "gitlab" | "github"): boolean {
-  return forge === "gitlab";
+/** True when the session's forge is GitHub (`KIT_FORGE=github`). */
+export function memoryOnGitHub(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.KIT_FORGE?.trim().toLowerCase() === "github";
 }
+
+/**
+ * Whether the builtin memory can serve a session on this forge. On GitLab it
+ * always can: the relay creates `<group>/kit-memory` when it is missing. On
+ * GitHub it lives in `<org>/agency-memory`, which the App cannot create; the
+ * relay names the org in `KIT_MEMORY_GROUP` only once that repo exists
+ * (`src/tenants/memory-repo.ts`). Without it the session mounts no memory
+ * tools and its instructions name none, because every `memory_*` call would
+ * fail on every wake.
+ */
+export function builtinMemoryOnForge(
+  forge: "gitlab" | "github",
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return forge === "gitlab" || Boolean(env.KIT_MEMORY_GROUP?.trim());
+}
+
+/** The memory repo in a GitHub organisation or account. */
+export const GITHUB_MEMORY_REPO = "agency-memory";
 
 export const BUILTIN_MEMORY_PROJECT = "kit-memory";
 export const LAYER_MEMORY_PROJECT = "kit-memory-flat-wiki";

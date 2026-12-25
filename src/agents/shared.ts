@@ -201,7 +201,7 @@ const MEMORY_RULE =
 
 /** A session whose forge has no builtin wiki and that mounts no mem layer. */
 const NO_MEMORY_RULE =
-  "- There is no group memory on this forge yet: no `memory_*` tools are mounted. Where a skill says to read or write memory, skip that step; this repository and its pull requests are the record.";
+  "- There is no group memory here yet: no `memory_*` tools are mounted. Where a skill says to read or write memory, skip that step; this repository and its pull requests are the record.";
 
 /**
  * The digest without its timeline, which changes after every run: the flat
