@@ -9,6 +9,8 @@ import {
 import codeReview from "../skills/code-review/SKILL.md";
 import { useLayerSkill } from "../skills/layer-skill.ts";
 import qualityBar from "../skills/quality-bar/SKILL.md";
+import domainModeling from "../skills/domain-modeling/SKILL.md";
+import tdd from "../skills/tdd/SKILL.md";
 import reviewing from "../skills/reviewing/SKILL.md";
 import reviewDocumentation from "../skills/review-documentation/SKILL.md";
 import mrDescription from "../skills/mr-description/SKILL.md";
@@ -18,6 +20,8 @@ export function Reviewer(options?: { model?: string }) {
   useSkill(reviewing);
   useSkill(codeReview);
   useSkill(qualityBar);
+  useSkill(domainModeling);
+  useSkill(tdd);
   useSkill(reviewDocumentation);
   useSkill(mrDescription);
   useLayerSkill("security-and-hardening");

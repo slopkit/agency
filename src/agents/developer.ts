@@ -10,6 +10,7 @@ import diagnosingBugs from "../skills/diagnosing-bugs/SKILL.md";
 import implement from "../skills/implement/SKILL.md";
 import { useLayerSkill } from "../skills/layer-skill.ts";
 import qualityBar from "../skills/quality-bar/SKILL.md";
+import domainModeling from "../skills/domain-modeling/SKILL.md";
 import receivingCodeReview from "../skills/receiving-code-review/SKILL.md";
 import tdd from "../skills/tdd/SKILL.md";
 import verification from "../skills/verification-before-completion/SKILL.md";
@@ -19,6 +20,7 @@ export function Developer(options?: { model?: string }) {
   const session = mountAgentRuntime("developer", options);
   useSkill(implement);
   useSkill(qualityBar);
+  useSkill(domainModeling);
   useSkill(tdd);
   useSkill(diagnosingBugs);
   useSkill(receivingCodeReview);
