@@ -26,6 +26,8 @@ let
     # operator composes on its own. It pins slopkit/mem.
     memory = kit.layers.memory;
     memory-services = kit.layers.memory-services;
+    # Questions about the products' docs (slopkit/smartass).
+    ask = kit.layers.ask;
   }
   // extraLayerModules;
   agentModule = import ./agency-${role}/default.nix;

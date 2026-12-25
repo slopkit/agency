@@ -466,6 +466,32 @@ describe("memory on a GitHub session", () => {
   });
 });
 
+describe("the docs' ask", () => {
+  const ASK_ENV = { ASK_MCP_URL: "http://127.0.0.1:41235/mcp", SMARTASS_TOKEN: "t" };
+
+  it("is mounted and explained on the built-in memory too", async () => {
+    await withEnv({ ...LAYER_ENV, ...ASK_ENV, KIT_MEMORY_BACKEND: undefined }, async () => {
+      mountAgentBase("developer", quiet);
+      expect(flue.mcp).toHaveLength(1);
+      expect(flue.mcp[0]).toMatchObject({
+        name: "ask",
+        url: "http://127.0.0.1:41235/mcp",
+        tools: ["ask"],
+        optional: true,
+      });
+      expect(agentInstructions("Blurb")).toContain("`mcp__ask__ask`");
+    });
+  });
+
+  it("is neither without the token", async () => {
+    await withEnv({ ...LAYER_ENV, ...ASK_ENV, SMARTASS_TOKEN: undefined }, async () => {
+      mountAgentBase("developer", { ...quiet, fetchStartup: async () => "" });
+      expect(flue.mcp.map((server) => server.name)).toEqual(["memory"]);
+      expect(agentInstructions("Blurb")).not.toContain("mcp__ask__ask");
+    });
+  });
+});
+
 describe("sharedInstructionsForRole on the layer", () => {
   it("names every mem tool as Flue mounts it and maps the skills' names", () => {
     const text = sharedInstructionsForRole("developer", "layer");

@@ -1,5 +1,6 @@
 import { DEFAULT_GITLAB_HOST } from "../gitlab/env.ts";
 import { memoryBackendCreateEnv, memoryGroupFromEnv } from "../memory/backend.ts";
+import { askCreateEnv } from "./ask-env.ts";
 import { feedbackCreateEnv } from "./feedback-env.ts";
 import { memoryAskCreateEnv } from "./memory-ask-env.ts";
 import { quickpageCreateEnv } from "./quickpage-env.ts";
@@ -36,7 +37,8 @@ import { roleTokenInBag } from "./rig-tokens.ts";
  *     not fall back to a `CI_API_V4_URL` inherited from the runtime.
  *
  * Every session also gets the quickpage forwards (`quickpageCreateEnv`) when the
- * relay holds them, so any role can publish a page, and the Mob key
+ * relay holds them, so any role can publish a page, what `ask` needs
+ * (`askCreateEnv`) when the relay holds its token, and the Mob key
  * (`feedbackCreateEnv`) when its project (`projectPath`, else the creator's
  * `CI_PROJECT_PATH`) opted in to SlopKit feedback.
  *
@@ -108,7 +110,7 @@ export function roleCreateEnv(opts: {
   if (env.KIT_IDENTITY_MODE?.trim()) {
     out.KIT_IDENTITY_MODE = env.KIT_IDENTITY_MODE.trim();
   }
-  Object.assign(out, quickpageCreateEnv(env));
+  Object.assign(out, quickpageCreateEnv(env), askCreateEnv(env));
   Object.assign(
     out,
     feedbackCreateEnv(opts.projectPath ?? env.CI_PROJECT_PATH, env),

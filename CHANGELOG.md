@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows [Kee
   - `/agency scaffolder`, `/agency planner` or `/agency developer` on an issue opens a draft pull request for it: a spec at `status:draft`, or a task at `status:draft` or `status:ready`. The plan file carries the issue's text and `mr_iid`, and the pull request wakes the role. A second summon links the open pull request; another role gets a note saying where to summon it.
   - Summoning the scaffolder, planner or developer on a GitHub pull request with no status label puts it on the lane at that role's step first, so the role's own status moves work.
 
+- Every Flue role can call `mcp__ask__ask` (`corpus`, `question`) to learn how mem, pot or rig works: a shared session of rig's `oracle` agent that has read their docs and `--help` answers (rig `layers/ask`, slopkit/smartass). It works on either memory backend. Set the masked, protected variable `SMARTASS_TOKEN` on this project to turn it on; without it no session has the tool. A session that holds the token can read the model key in its bag, so use one with a spending limit. The operator and hosted tenants do not get it.
+
 - GitHub organisations get agent memory: the private repo `<org>/agency-memory`, with the same layout and `memory_*` tools as GitLab's `kit-memory`. `npm run memory:init -- <org>` creates it with your own `gh` sign-in, because the App has no permission to create repositories, and shares it with the App when the App covers selected repositories only. The relay turns memory on for an org's sessions once the App can read the repo. See the relay README, *GitHub connections*.
 
 ### Fixed

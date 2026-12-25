@@ -186,6 +186,17 @@
       if askToken == "" then { } else { MEM_ASK_TOKEN = askToken; }
     )
     // (
+      # The rig token a session's `ask` tool reaches the shared oracles with
+      # (`askCreateEnv`), minted with `rig token mint --label ask --scope
+      # session:create --scope acp --agent oracle` and ANTHROPIC_API_KEY put in
+      # its bag. A session can read that key. Unset, no session has the tool.
+      # Left out when empty, like the groups.
+      let
+        token = variables.SMARTASS_TOKEN or "";
+      in
+      if token == "" then { } else { SMARTASS_TOKEN = token; }
+    )
+    // (
       # Rig child tokens, one per role (`src/runtime/rig-tokens.ts`), minted
       # under Agency's root token by `scripts/rig-child-tokens.ts` with the
       # role's PAT in the bag. A role whose token is set creates, reads and
