@@ -2,21 +2,34 @@ import { describe, expect, it } from "vitest";
 import {
   attributeSchedules,
   DAILY_LANES,
-  janitorLane,
   kitJobNames,
+  RETIRED_JOBS,
+  type DailyLane,
   type ScheduleRef,
+  webhookLane,
 } from "./daily-lanes.ts";
 
 /**
  * The fixture is the list endpoint's shape — `id` and `description`, no
- * `variables` — because that is what production reads. The rows below are the
- * ones `slopkit/agency` actually carried on 2026-11-14.
+ * `variables` — because that is what production reads. `SURVEY` and the
+ * guardian row are rows `slopkit/agency` actually carried.
  */
 const SURVEY = { id: 18, description: "Daily janitor survey (kit:janitor-survey)" };
-const REVIEW = { id: 20, description: "Daily janitor review (kit:janitor-review)" };
+const GUARDIAN = { id: 13, description: "Daily guardian review (kit:guardian-review)" };
+const REFRESH = { id: 12, description: webhookLane.description };
+
+/** A second lane, so the foreign-row rule has another lane to point at. */
+const other: DailyLane = {
+  label: "other",
+  description: "Daily other (kit:other-job)",
+  cron: "0 4 * * *",
+  gate: { key: "KIT_RUN_OTHER", value: "1" },
+  jobs: ["kit:other-job"],
+};
+const LANES = [webhookLane, other];
 
 function attribute(schedules: ScheduleRef[]) {
-  return attributeSchedules(schedules, janitorLane);
+  return attributeSchedules(schedules, webhookLane, LANES);
 }
 
 describe("kitJobNames", () => {
@@ -33,48 +46,43 @@ describe("kitJobNames", () => {
 
 describe("attributeSchedules", () => {
   it("keeps the lane's own row and reports it present", () => {
-    const out = attribute([REVIEW]);
-    expect(out.own?.id).toBe(20);
+    const out = attribute([REFRESH]);
+    expect(out.own?.id).toBe(12);
     expect(out.leftovers).toEqual([]);
     expect(out.unowned).toEqual([]);
   });
 
   it("keeps the first copy of the lane's description and flags the rest", () => {
-    const out = attribute([REVIEW, { ...REVIEW, id: 21 }]);
-    expect(out.own?.id).toBe(20);
+    const out = attribute([REFRESH, { ...REFRESH, id: 21 }]);
+    expect(out.own?.id).toBe(12);
     expect(out.duplicates.map((s) => s.id)).toEqual([21]);
   });
 
-  it("calls the empty-variable survey row this lane's leftover, by job name", () => {
-    // The row that deployed production for nothing: no variables, so only the
-    // description says whose it is.
-    const out = attribute([SURVEY, REVIEW]);
-    expect(out.own?.id).toBe(20);
-    expect(out.leftovers).toEqual([{ schedule: SURVEY, job: "kit:janitor-survey" }]);
-  });
-
   it("treats any other description naming this lane's job as a leftover", () => {
-    const row = { id: 7, description: "Nightly tidy (kit:janitor-review)" };
-    // Not the lane's own string, so there is no row to keep; but the job it
-    // names is this lane's, so the row is this lane's to remove.
+    const row = { id: 7, description: "Nightly hooks (kit:refresh-webhooks)" };
     const out = attribute([row]);
     expect(out.own).toBeNull();
-    expect(out.leftovers).toEqual([{ schedule: row, job: "kit:janitor-review" }]);
+    expect(out.leftovers).toEqual([{ schedule: row, job: "kit:refresh-webhooks" }]);
+  });
+
+  it("calls a row naming a job the relay now starts a leftover of any lane", () => {
+    // These jobs no longer run on a schedule, so their rows would start an
+    // empty pipeline every day; whichever lane reconciles first removes them.
+    const out = attribute([SURVEY, GUARDIAN, REFRESH]);
+    expect(out.own?.id).toBe(12);
+    expect(out.leftovers).toEqual([
+      { schedule: SURVEY, job: "kit:janitor-survey" },
+      { schedule: GUARDIAN, job: "kit:guardian-review" },
+    ]);
+    expect(out.unowned).toEqual([]);
   });
 
   it("leaves another lane's job untouched and unmentioned", () => {
-    const out = attribute([
-      { id: 13, description: "Daily guardian review (kit:guardian-review)" },
-      REVIEW,
-    ]);
-    expect(out.own?.id).toBe(20);
+    const row = { id: 40, description: other.description };
+    const out = attribute([row, REFRESH]);
     expect(out.leftovers).toEqual([]);
     expect(out.unowned).toEqual([]);
-    expect(out.foreign).toEqual([{
-      schedule: { id: 13, description: "Daily guardian review (kit:guardian-review)" },
-      job: "kit:guardian-review",
-      lane: "guardian",
-    }]);
+    expect(out.foreign).toEqual([{ schedule: row, job: "kit:other-job", lane: "other" }]);
   });
 
   it("fails the reconcile on a kit: job no lane owns", () => {
@@ -87,25 +95,15 @@ describe("attributeSchedules", () => {
   });
 
   it("leaves a row naming no kit: job in place, without failing", () => {
-    const maintenance = {
-      id: 1,
-      description: "Daily maintenance (cleanup + steward)",
-    };
-    const out = attribute([maintenance, REVIEW]);
+    const maintenance = { id: 1, description: "Daily maintenance (cleanup + steward)" };
+    const out = attribute([maintenance, REFRESH]);
     expect(out.unattributed).toEqual([maintenance]);
     expect(out.leftovers).toEqual([]);
     expect(out.unowned).toEqual([]);
   });
 
-  it("gives the janitor its job and no other lane's", () => {
-    const owners = DAILY_LANES.flatMap((lane) =>
-      lane.jobs.map((job) => ({ job, lane: lane.label }))
-    );
-    expect(owners.filter((o) => o.job === "kit:janitor-survey")).toEqual([
-      { job: "kit:janitor-survey", lane: "janitor" },
-    ]);
-    expect(owners.filter((o) => o.job === "kit:guardian-review")).toEqual([
-      { job: "kit:guardian-review", lane: "guardian" },
-    ]);
+  it("gives no lane a retired job", () => {
+    const claimed = DAILY_LANES.flatMap((lane) => lane.jobs);
+    for (const job of RETIRED_JOBS) expect(claimed).not.toContain(job);
   });
 });

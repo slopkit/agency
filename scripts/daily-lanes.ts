@@ -17,8 +17,8 @@
  * ownership is that name, checked against this catalog.
  *
  * A lane's exact description is the row it reconciles. Any other description
- * naming one of the lane's own jobs is a leftover from an older bootstrap and is
- * deleted. A description naming another lane's job belongs to that lane. A
+ * naming one of the lane's own jobs, or a job retired from schedules
+ * (`RETIRED_JOBS`), is a leftover and is deleted. A description naming another lane's job belongs to that lane. A
  * description naming a `kit:` job no lane owns fails the reconcile, because a
  * name this repo cannot attribute is a row it should have removed rather than a
  * row to keep quietly. A description naming no `kit:` job is left alone: a
@@ -48,42 +48,7 @@ export type DailyLane = {
   jobs: string[];
 };
 
-const guardian: DailyLane = {
-  label: "guardian",
-  description: "Daily guardian review (kit:guardian-review)",
-  cron: "0 6 * * *",
-  gate: { key: "KIT_RUN_GUARDIAN", value: "1" },
-  jobs: ["kit:guardian-review"],
-};
-
-/**
- * The survey shares a name with the review on purpose. It is a janitor job, it
- * cannot run on a schedule, and a row described as the survey is therefore a
- * leftover of this lane — not an orphan the reconcile has to leave in place
- * because it cannot say whose it was.
- */
-const janitor: DailyLane = {
-  label: "janitor",
-  description: "Daily janitor review (kit:janitor-review)",
-  cron: "0 7 * * *",
-  gate: { key: "KIT_RUN_JANITOR", value: "1" },
-  jobs: ["kit:janitor-review", "kit:janitor-survey"],
-};
-
-/**
- * The documentation sweep runs after the janitor so the day's merges have
- * settled. Its job is the one thing the merge flow cannot do: catch a merge
- * that skipped the documentation step, and prune docs that went stale.
- */
-const documenter: DailyLane = {
-  label: "documenter",
-  description: "Daily documentation sweep (kit:documenter-sweep)",
-  cron: "0 8 * * *",
-  gate: { key: "KIT_RUN_DOCS_SWEEP", value: "1" },
-  jobs: ["kit:documenter-sweep"],
-};
-
-/** Runs an hour before the others so the daily crons do not collide. */
+/** The one lane left on a pipeline schedule: it starts no model session. */
 const webhook: DailyLane = {
   label: "webhook",
   description: "Daily relay webhook refresh (kit:refresh-webhooks)",
@@ -92,32 +57,26 @@ const webhook: DailyLane = {
   jobs: ["kit:refresh-webhooks"],
 };
 
-/**
- * The indexer runs before the other daily roles so the guardian and the janitor
- * read a page written the same morning. It owns no MR lane, so its schedule row
- * is the only trigger besides a manual run.
- */
-const indexer: DailyLane = {
-  label: "indexer",
-  description: "Daily indexer review (kit:indexer-review)",
-  cron: "0 5 * * *",
-  gate: { key: "KIT_RUN_INDEXER", value: "1" },
-  jobs: ["kit:indexer-review", "kit:indexer-map", "kit:indexer-survey"],
-};
+export const DAILY_LANES: readonly DailyLane[] = [webhook];
 
-export const DAILY_LANES: readonly DailyLane[] = [
-  documenter,
-  indexer,
-  guardian,
-  janitor,
-  webhook,
-];
-
-export const documenterLane = documenter;
-export const indexerLane = indexer;
-export const guardianLane = guardian;
-export const janitorLane = janitor;
 export const webhookLane = webhook;
+
+/**
+ * Jobs that ran on pipeline schedules before the relay started the daily roles
+ * as manual CI jobs (`src/scheduler/`). A row naming one is a leftover of
+ * whichever lane reconciles next: a schedule would run nothing now, because
+ * these jobs' rules no longer admit a scheduled pipeline, and the row would
+ * start an empty pipeline every day.
+ */
+export const RETIRED_JOBS: readonly string[] = [
+  "kit:guardian-review",
+  "kit:janitor-review",
+  "kit:janitor-survey",
+  "kit:documenter-sweep",
+  "kit:indexer-review",
+  "kit:indexer-map",
+  "kit:indexer-survey",
+];
 
 /** `kit:janitor-review` and friends, as a description spells them. */
 const KIT_JOB_NAME = /kit:[a-z0-9][a-z0-9_-]*/gi;
@@ -143,7 +102,7 @@ export type ScheduleAttribution = {
   own: ScheduleRef | null;
   /** Further copies of this lane's exact description. */
   duplicates: ScheduleRef[];
-  /** Rows naming one of this lane's jobs under another description. */
+  /** Rows naming one of this lane's jobs under another description, or a retired job. */
   leftovers: ScheduleLeftover[];
   /** Rows naming another lane's job: untouched and unmentioned. */
   foreign: ScheduleForeign[];
@@ -183,7 +142,9 @@ export function attributeSchedules(
       unattributed.push(schedule);
       continue;
     }
-    const mine = names.find((name) => lane.jobs.includes(name));
+    const mine = names.find((name) =>
+      lane.jobs.includes(name) || RETIRED_JOBS.includes(name)
+    );
     if (mine) {
       leftovers.push({ schedule, job: mine });
       continue;

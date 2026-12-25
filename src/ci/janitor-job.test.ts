@@ -1,29 +1,25 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-describe("janitor-survey CI rules", () => {
+describe("janitor CI rules", () => {
   const ci = readFileSync("templates/gitlab-ci/agentic.yml", "utf8");
   const dailyStart = ci.indexOf("\nkit:janitor-review:");
   const manualStart = ci.indexOf("\nkit:janitor-survey:");
-  const bootstrapStart = ci.indexOf("\nkit:ensure-janitor-schedule:");
   const daily = ci.slice(dailyStart, manualStart);
-  const manual = ci.slice(manualStart, bootstrapStart);
+  const manual = ci.slice(manualStart, ci.indexOf("\n# ", manualStart + 1));
 
-  it("defines the daily, manual, and schedule-bootstrap jobs", () => {
-    expect(ci.indexOf("\nkit:janitor-review:")).toBeGreaterThanOrEqual(0);
-    expect(ci.indexOf("\nkit:janitor-survey:")).toBeGreaterThanOrEqual(0);
-    expect(ci.indexOf("\nkit:ensure-janitor-schedule:")).toBeGreaterThanOrEqual(
-      0,
-    );
+  it("defines the daily and the manual job, and no schedule bootstrap", () => {
+    expect(dailyStart).toBeGreaterThanOrEqual(0);
+    expect(manualStart).toBeGreaterThan(dailyStart);
+    expect(ci).not.toContain("kit:ensure-janitor-schedule:");
   });
 
-  it("gates the daily job by KIT_RUN_JANITOR and keeps it red on failure", () => {
-    expect(daily).toContain(
-      'if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_JANITOR == "1"',
-    );
-    expect(daily).toContain("when: always");
-    expect(daily).toContain("when: never");
-    expect(daily).toContain("allow_failure: false");
+  it("makes the daily job manual where KIT_DAILY_JOBS names the janitor", () => {
+    expect(daily).toContain("$KIT_DAILY_JOBS =~ /\\bjanitor\\b/");
+    expect(daily).toContain("when: manual");
+    expect(daily).toContain("needs: []");
+    expect(daily).toContain("allow_failure: true");
+    expect(daily).not.toContain("when: always");
   });
 
   it("makes the manual survey optional so it cannot block main", () => {
@@ -43,14 +39,5 @@ describe("janitor-survey CI rules", () => {
         'node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/janitor-survey.ts"',
       );
     }
-  });
-
-  it("ships the schedule bootstrap job", () => {
-    const bootstrap = ci.slice(bootstrapStart);
-    expect(bootstrap).toContain(
-      "scripts/ensure-janitor-schedule.ts",
-    );
-    expect(bootstrap).toContain("when: manual");
-    expect(bootstrap).toContain("allow_failure: true");
   });
 });

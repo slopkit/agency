@@ -72,7 +72,7 @@ without the tool, since its daily run has no MR: a mention on a merge request ge
 `glab mr note`.
 
 The **janitor** is a parallel quality lane, not a step in that chain. It surveys the project (manual
-`kit:janitor-survey`, the daily `kit:janitor-review` cron, or `@bot-janitor` on an MR) and ships one
+`kit:janitor-survey`, the daily `kit:janitor-review` the relay plays, or `@bot-janitor` on an MR) and ships one
 `kit::refactor` MR: a tidy batch, or one larger move — extracting an API layer into its own module,
 package, or crate, adopting a maintained dependency in place of hand-written code, or a structural
 change whose only behavior deltas are declared (HTML nesting that renders the same, log wording) —
@@ -102,10 +102,10 @@ Checks are a closed catalog (`path-exists`, `path-gone`, `grep`, `script`, `pipe
 the page is model-authored and the job executes what it names. `memory_project_list` reads the
 registry; every role's brief names its own project's page. The map is measured by
 `npm run eval:indexer`, which compares an agent with the map against one with `grep` only and passes
-only when accuracy holds and median tokens fall to 60% or less. The daily cron runs the map job and
+only when accuracy holds and median tokens fall to 60% or less. The daily run is the map job and
 then the session in one CI job (`kit:indexer-review`), so a failed map is never followed by a session
 reading yesterday's; `kit:indexer-map` and `kit:indexer-survey` are the manual halves, and
-`kit:ensure-indexer-schedule` creates the 05:00 cron. A mention on a merge request starts the
+the relay plays `kit:indexer-review` daily where `KIT_DAILY_JOBS` names `indexer`. A mention on a merge request starts the
 indexer's correction session: check the claim against the code, then fix the page or defend it, and
 reply with `glab mr note`. See `docs/maintenance-checks.md` for the jobs and their gates.
 

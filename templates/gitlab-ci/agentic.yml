@@ -226,8 +226,18 @@ kit:ensure-labels:
       when: manual
   allow_failure: true
 
-# Daily guardian review: dispatch the agency-guardian Rig session. Gated by the KIT_RUN_GUARDIAN variable that `ensure-guardian-schedule`
-# sets on the per-project cron (so other schedules do not trigger it).
+# The daily roles. Each is a manual job on default-branch pipelines that the
+# relay plays once a day (`src/scheduler/`): a project asks for a role by naming
+# it in its `KIT_DAILY_JOBS` CI/CD variable, e.g. `guardian janitor`. The relay
+# finds the job in the newest default-branch pipeline that has it, plays it at
+# the project's own minute of the role's off-peak window, and retries it there
+# the next day. A person can play the same job by hand. `needs: []` keeps a
+# daily job playable whatever the earlier stages did, and `allow_failure`
+# keeps a red run from blocking a deploy.
+#
+# Roles: `indexer`, `guardian`, `janitor`, `documenter-sweep`.
+
+# Daily guardian review: dispatch the agency-guardian Rig session.
 kit:guardian-review:
   extends: .kit_node
   stage: maintenance
@@ -245,22 +255,16 @@ kit:guardian-review:
     max: 2
     exit_codes:
       - 75
+  # Manual where `KIT_DAILY_JOBS` names `guardian`; see the daily roles note.
+  needs: []
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_GUARDIAN == "1"
-      when: always
-    - when: never
-
-kit:ensure-guardian-schedule:
-  extends: .kit_node
-  stage: sync
-  script:
-    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-guardian-schedule.ts"
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule" && $KIT_DAILY_JOBS =~ /\bguardian\b/
       when: manual
+    - when: never
   allow_failure: true
 
-# Daily janitor review: the quality pass. Gated by KIT_RUN_JANITOR, which `ensure-janitor-schedule` sets on the cron.
+# Daily janitor review: the quality pass. Set KIT_JANITOR_FOCUS on a manual
+# play to point it at a path or area.
 kit:janitor-review:
   extends: .kit_node
   stage: maintenance
@@ -275,11 +279,13 @@ kit:janitor-review:
     max: 2
     exit_codes:
       - 75
+  # Manual where `KIT_DAILY_JOBS` names `janitor`; see the daily roles note.
+  needs: []
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_JANITOR == "1"
-      when: always
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule" && $KIT_DAILY_JOBS =~ /\bjanitor\b/
+      when: manual
     - when: never
-  allow_failure: false
+  allow_failure: true
 
 # Manual janitor survey. A `when: manual` job with `allow_failure: false`
 # blocks every later stage of the pipeline, so this one is allow_failure true:
@@ -297,21 +303,10 @@ kit:janitor-survey:
       when: manual
   allow_failure: true
 
-kit:ensure-janitor-schedule:
-  extends: .kit_node
-  stage: sync
-  script:
-    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-janitor-schedule.ts"
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
-      when: manual
-  allow_failure: true
-
 # Daily documentation sweep. One run per project per day looks for merges from
 # the last 24 hours that never carried the documentation step, and prunes
 # documentation that no longer matches the code. A clean window dispatches
 # nothing, so a repository that documents its own work costs nothing here.
-# Gated by KIT_RUN_DOCS_SWEEP, which `ensure-documenter-sweep` sets on the cron.
 kit:documenter-sweep:
   extends: .kit_node
   stage: maintenance
@@ -323,11 +318,13 @@ kit:documenter-sweep:
     max: 2
     exit_codes:
       - 75
+  # Manual where `KIT_DAILY_JOBS` names `documenter-sweep`; see the daily roles note.
+  needs: []
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_DOCS_SWEEP == "1"
-      when: always
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule" && $KIT_DAILY_JOBS =~ /\bdocumenter-sweep\b/
+      when: manual
     - when: never
-  allow_failure: false
+  allow_failure: true
 
 # Manual sweep, for a project that wants one outside the daily window.
 kit:documenter-sweep-now:
@@ -342,20 +339,9 @@ kit:documenter-sweep-now:
       when: manual
   allow_failure: true
 
-kit:ensure-documenter-sweep:
-  extends: .kit_node
-  stage: sync
-  script:
-    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-documenter-sweep.ts"
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
-      when: manual
-  allow_failure: true
-
 # Daily indexer: the deterministic code map, then the session that writes the
 # knowledge pages. Both in one job because the order is the contract — a map
-# that failed must not be followed by a session reading yesterday's, and the
-# schedule test requires one scheduled job per lane.
+# that failed must not be followed by a session reading yesterday's.
 #
 # GITLAB_TOKEN is assigned in `script:` rather than through `variables:`: a
 # group variable outranks a job's `variables:` block, so `GITLAB_TOKEN: $KIT_TOKEN_INDEXER`
@@ -373,11 +359,13 @@ kit:indexer-review:
     max: 2
     exit_codes:
       - 75
+  # Manual where `KIT_DAILY_JOBS` names `indexer`; see the daily roles note.
+  needs: []
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_INDEXER == "1"
-      when: always
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule" && $KIT_DAILY_JOBS =~ /\bindexer\b/
+      when: manual
     - when: never
-  allow_failure: false
+  allow_failure: true
 
 # Manual map rebuild, no session. Answers "the map is wrong or missing" without
 # paying for a knowledge run; forces past the unchanged-branch gate.
@@ -402,16 +390,6 @@ kit:indexer-survey:
     - nix
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/indexer-daily.ts"
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
-      when: manual
-  allow_failure: true
-
-kit:ensure-indexer-schedule:
-  extends: .kit_node
-  stage: sync
-  script:
-    - node --experimental-strip-types "$KIT_AGENCY_ROOT/scripts/ensure-indexer-schedule.ts"
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual

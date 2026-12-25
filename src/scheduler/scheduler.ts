@@ -2,14 +2,20 @@
  * The relay's scheduler for the daily roles.
  *
  * Every tick it walks the tenants' GitLab connections, lists each one's
- * enrolled projects, and for every job whose slot has passed today claims the
- * run and starts it with the connection's env plus the project, the way a CI
- * job's env names it. It replaces the per-project GitLab pipeline schedules
- * and their `ensure-*-schedule` jobs: a project needs nothing but enrolment.
+ * enrolled projects, and for every job whose slot on a project has passed
+ * today claims the run and starts it. Each project has its own minute inside a
+ * job's window (`jobs.ts`), so the starts spread over the window instead of
+ * landing in one tick.
  *
- * The relay's own tenant keeps its pipeline schedules until
- * `KIT_RELAY_SCHEDULER=on`, so turning this on and deleting the schedules is
- * one deliberate switch rather than a day with every role run twice.
+ * The relay's own tenant starts the project's manual CI job (`ci-jobs.ts`):
+ * the run gets a checkout, a job log and the project's own CI/CD variables,
+ * and a project opts in per role with `KIT_DAILY_JOBS`. A stored connection's
+ * projects carry no such jobs, so the relay runs the role itself, with the
+ * connection's env plus the project the way a CI job's env names it.
+ *
+ * The own tenant is scheduled only with `KIT_RELAY_SCHEDULER=on`, so turning
+ * it on and deleting the old pipeline schedules is one deliberate switch
+ * rather than a day with every role run twice.
  */
 import { runDocumenterSweep } from "../cli/documenter-sweep.ts";
 import { runGuardianDaily } from "../cli/guardian-daily.ts";
@@ -22,12 +28,21 @@ import type { TenantRegistry } from "../tenants/registry.ts";
 import type { SecretStore } from "../tenants/secrets.ts";
 import type { ForgeConnection } from "../tenants/types.ts";
 import type { DailyRunClaims } from "./claims.ts";
+import { playCiJobs, type CiJobOutcome, type PlayCiJobsOpts } from "./ci-jobs.ts";
 import { listEnrolledGitLabProjects, type EnrolledProject } from "./gitlab-projects.ts";
-import { dueJobs, slotsFor, utcDayOf, type DailyJob } from "./jobs.ts";
+import {
+  anyWindowOpen,
+  CI_JOBS,
+  dueJobs,
+  slotsFor,
+  utcDayOf,
+  type DailyJob,
+} from "./jobs.ts";
 
 export type DailyRunner = (env: NodeJS.ProcessEnv) => Promise<string>;
 
-export const DAILY_RUNNERS: Readonly<Record<DailyJob, DailyRunner>> = {
+/** In-process runs for stored connections. The steward is the agency's own: none. */
+export const DAILY_RUNNERS: Readonly<Partial<Record<DailyJob, DailyRunner>>> = {
   indexer: runIndexerDaily,
   guardian: runGuardianDaily,
   janitor: runJanitorSurvey,
@@ -42,7 +57,8 @@ export type RelaySchedulerDeps = {
   registry: TenantRegistry;
   secrets: SecretStore;
   claims: DailyRunClaims;
-  runners?: Readonly<Record<DailyJob, DailyRunner>>;
+  runners?: Readonly<Partial<Record<DailyJob, DailyRunner>>>;
+  playJobs?: (opts: PlayCiJobsOpts) => Promise<CiJobOutcome>;
   listProjects?: (opts: { apiUrl: string; token: string }) => Promise<EnrolledProject[]>;
   now?: () => number;
   log?: (line: string) => void;
@@ -69,6 +85,7 @@ export function projectRunEnv(
 export function createRelayScheduler(deps: RelaySchedulerDeps) {
   const runners = deps.runners ?? DAILY_RUNNERS;
   const listProjects = deps.listProjects ?? listEnrolledGitLabProjects;
+  const playJobs = deps.playJobs ?? playCiJobs;
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((line: string) => console.log(`relay: scheduler ${line}`));
   const projectCache = new Map<string, { at: number; projects: EnrolledProject[] }>();
@@ -84,6 +101,10 @@ export function createRelayScheduler(deps: RelaySchedulerDeps) {
     return out;
   };
 
+  /** The own tenant's projects run the role as their CI job. */
+  const viaCi = (connection: ForgeConnection): boolean =>
+    connection.tenantId === ENV_TENANT_ID;
+
   const envFor = async (connection: ForgeConnection): Promise<NodeJS.ProcessEnv> => {
     const isDefault = connection.id === (await deps.registry.connection())?.id;
     if (isDefault) return deps.env;
@@ -94,25 +115,50 @@ export function createRelayScheduler(deps: RelaySchedulerDeps) {
     return connectionEnv({ base: deps.env, connection, runtime, secrets: deps.secrets });
   };
 
+  const tokenOf = (env: NodeJS.ProcessEnv): string =>
+    (env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "").trim();
+
   const projectsOf = async (
     connection: ForgeConnection,
     env: NodeJS.ProcessEnv,
   ): Promise<EnrolledProject[]> => {
     const cached = projectCache.get(connection.id);
     if (cached && now() - cached.at < PROJECTS_TTL_MS) return cached.projects;
-    const token = (env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "").trim();
+    const token = tokenOf(env);
     if (!token) throw new Error("no service token");
     const projects = await listProjects({ apiUrl: connection.apiUrl, token });
     projectCache.set(connection.id, { at: now(), projects });
     return projects;
   };
 
+  /** Start one job on one project; the line says how and what happened. */
+  async function startJob(
+    connection: ForgeConnection,
+    env: NodeJS.ProcessEnv,
+    project: EnrolledProject,
+    job: DailyJob,
+  ): Promise<{ ok: boolean; detail: string }> {
+    if (viaCi(connection)) {
+      const outcome = await playJobs({
+        apiUrl: connection.apiUrl,
+        token: tokenOf(env),
+        projectId: project.id,
+        ref: project.defaultBranch,
+        jobs: CI_JOBS[job],
+      });
+      return { ok: true, detail: `via=ci ${outcome.started ? "" : "skipped "}${outcome.detail}` };
+    }
+    const runner = runners[job];
+    if (!runner) return { ok: true, detail: "via=relay skipped no in-process run" };
+    return { ok: true, detail: `via=relay ${await runner(projectRunEnv(env, project))}` };
+  }
+
   async function tickOnce(): Promise<void> {
     const at = now();
     const day = utcDayOf(at);
     for (const connection of await scheduled()) {
-      const jobs = dueJobs(at, slotsFor(connection.schedule));
-      if (jobs.length === 0) continue;
+      const slots = slotsFor(connection.schedule);
+      if (!anyWindowOpen(at, slots)) continue;
       let env: NodeJS.ProcessEnv;
       let projects: EnrolledProject[];
       try {
@@ -123,13 +169,13 @@ export function createRelayScheduler(deps: RelaySchedulerDeps) {
         continue;
       }
       for (const project of projects) {
-        for (const job of jobs) {
+        for (const job of dueJobs(at, slots, project.id)) {
+          if (!viaCi(connection) && !runners[job]) continue;
           const key = { connectionId: connection.id, projectId: project.id, job, day };
           if (!(await deps.claims.claim(key))) continue;
           let outcome: { ok: boolean; detail: string };
           try {
-            const line = await runners[job](projectRunEnv(env, project));
-            outcome = { ok: true, detail: line };
+            outcome = await startJob(connection, env, project, job);
           } catch (error) {
             outcome = { ok: false, detail: errorMessage(error) };
           }

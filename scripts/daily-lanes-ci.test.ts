@@ -60,14 +60,8 @@ describe("the schedule catalog covers the CI config", () => {
       "default-branch",
       "identity-roster",
       "kit:assert-secrets",
-      "kit:documenter-sweep",
-      "kit:guardian-review",
-      "kit:indexer-review",
-      "kit:janitor-review",
       "kit:refresh-webhooks",
       "stalled-merges",
-      "steward-page",
-      "steward-review",
       "webhook-deliveries",
     ]);
   });
@@ -116,7 +110,8 @@ describe("the schedule catalog covers the CI config", () => {
   });
 
   it("leaves the agency's own maintenance jobs to the maintenance schedule", () => {
-    // These are this project's own nightly work; no lane's reconcile creates,
+    // These are this project's own nightly reports; none starts a model
+    // session (the steward is a relay-played job now). No lane's reconcile creates,
     // keeps, or deletes their row (the live one is `Daily maintenance
     // (cleanup + steward)`, which names no kit: job at all and is therefore
     // untouched by every reconcile).
@@ -129,8 +124,6 @@ describe("the schedule catalog covers the CI config", () => {
       "identity-roster",
       "kit:assert-secrets",
       "stalled-merges",
-      "steward-page",
-      "steward-review",
       "webhook-deliveries",
     ]);
     const claimed = DAILY_LANES.flatMap((lane) => lane.jobs);
