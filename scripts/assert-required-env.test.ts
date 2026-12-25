@@ -362,6 +362,8 @@ describe(".gitlab-ci.yml guards", () => {
       "MEM_ASK_TOKEN",
       // The relay scheduler switch; unset (every review app) starts no daily role.
       "KIT_RELAY_SCHEDULER",
+      // The oracle token; unset only leaves the docs' `ask` unmounted.
+      "SMARTASS_TOKEN",
       // Rig child tokens: unset keeps that role on RIG_RUNTIME_TOKEN, which is
       // the per-role switch and the rollback (docs/rig-child-tokens.md).
       "RIG_TOKEN_SCAFFOLDER",

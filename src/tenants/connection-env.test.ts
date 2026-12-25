@@ -41,6 +41,7 @@ const base: NodeJS.ProcessEnv = {
   KIT_MEMORY_GROUP: "slopkit",
   RIG_RUNTIME_URL: "https://rig.slopkit.test",
   RIG_RUNTIME_TOKEN: "slopkit-rig",
+  SMARTASS_TOKEN: "slopkit-ask",
 };
 
 describe("connectionHookUrl", () => {

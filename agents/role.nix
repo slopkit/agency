@@ -1,5 +1,6 @@
 # Shared Agency role agent module. Compose: unslop + agency (agency pulls
-# flue+git) + memory (rig's: the mem service and `ask`) + slopkit-feedback (Mob,
+# flue+git) + memory (rig's: the mem service and `ask`) + ask (rig's: questions about
+# the products' docs) + slopkit-feedback (Mob,
 # active only for projects in KIT_FEEDBACK_PROJECTS: the relay forwards the
 # key to those alone).
 { role, description }:
@@ -16,10 +17,14 @@ in
       layers.unslop
       layers.agency
       layers.memory
+      layers.ask
       layers.slopkit-feedback
     ];
     services.flue.env.FLUE_AGENT_MODULE =
       "/lib/node_modules/@slopkit/agency/src/agents/${role}.ts";
+    # The ask layer's service. A template address, as the memory layer's are:
+    # the runtime rebinds it per session.
+    services.flue.env.ASK_MCP_URL = "http://127.0.0.1:7344/mcp";
     # The mem service serves this role's `roles/<role>/` scope and commits as
     # the role's bot, for shared pages too.
     services.mem.env = {

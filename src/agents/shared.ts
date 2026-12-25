@@ -48,6 +48,13 @@ import {
   type WakeMarkerPlan,
 } from "../relay/wake-markers.ts";
 import {
+  ASK_INSTRUCTION,
+  ASK_SERVER,
+  ASK_TOOLS,
+  askFetch,
+  askUrlFromEnv,
+} from "../runtime/ask-env.ts";
+import {
   FEEDBACK_INSTRUCTION,
   feedbackEnabled,
 } from "../runtime/feedback-env.ts";
@@ -498,6 +505,19 @@ export function mountAgentBase(
       });
     }
   }
+  // Rig's ask layer: a shared oracle that has read the products' docs. The
+  // first question after a quiet hour starts it and loads the docs into it.
+  const askUrl = askUrlFromEnv();
+  if (askUrl) {
+    useMcpConnection({
+      name: ASK_SERVER,
+      url: askUrl,
+      tools: [...ASK_TOOLS],
+      fetch: askFetch(role),
+      timeoutMs: 620_000,
+      optional: true,
+    });
+  }
   // Hash of the last digest sent to the model in this session.
   const [memoryDigestHash, setMemoryDigestHash] = usePersistentState(
     "memoryDigestHash",
@@ -696,10 +716,11 @@ export function agentInstructions(
     : projectKnowledgeBlock(session?.projectPath ?? "", role);
   const knowledge = knowledgeBlock ? `\n\n${knowledgeBlock}` : "";
   const feedback = feedbackEnabled() ? `\n\n${FEEDBACK_INSTRUCTION}` : "";
-  // `ask` is mounted with the layer when it serves it and the session holds a token.
+  const askDocs = askUrlFromEnv() ? `\n\n${ASK_INSTRUCTION}` : "";
+  // Memory's `ask` is mounted with the layer when it serves it and the session holds a token.
   const ask = backend === "layer" && Boolean(memoryLayerFromEnv()?.askUrl);
   return forgeText(
-    `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend, system, ask, memory)}${feedback}${knowledge}${digestBlock}`,
+    `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend, system, ask, memory)}${askDocs}${feedback}${knowledge}${digestBlock}`,
     forge,
   );
 }
