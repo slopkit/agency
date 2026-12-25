@@ -503,9 +503,10 @@ export function mountAgentBase(
     "memoryDigestHash",
     "",
   );
-  // The digest text the model was last told, for the renders after the
-  // message: turn two on, later wakes, and the prompt Flue re-renders after
-  // compaction.
+  // The first digest text posted to this session, frozen: the instructions
+  // render it on every later call, and the provider caches the conversation by
+  // its exact prefix, so it never changes once posted. A later digest whose
+  // indexes changed reaches the model as an appended message instead.
   const [memoryDigest, setMemoryDigest] = usePersistentState(
     "memoryDigest",
     "",
@@ -551,15 +552,10 @@ export function mountAgentBase(
       if (text) {
         // Agency appends the role timeline after every run, so the digest's
         // timeline changes on almost every wake. Only the indexes decide
-        // whether the model is told again; the stored text is always the
-        // freshest, timeline included.
+        // whether the model is told again.
         const hash = createHash("sha256")
           .update(withoutTimeline(text))
           .digest("hex");
-        // The instructions render the stored text, and any change to them
-        // makes the provider read the whole conversation again uncached, so
-        // it is stored only when the model is told: a timeline-only change
-        // leaves the instructions byte-identical.
         if (hash !== memoryDigestHash) {
           ctx.append({
             kind: "signal",
@@ -568,9 +564,14 @@ export function mountAgentBase(
             body: text,
           });
           setMemoryDigestHash(hash);
-          if (text !== memoryDigest) setMemoryDigest(text);
+          if (!memoryDigest) setMemoryDigest(text);
         }
       }
+    } else if (!memoryDigest) {
+      // The built-in digest is read from the checkout at every render, and
+      // the checkout changes under a running session; freeze the first one.
+      const peeked = peekMemoryDigest(role);
+      if (peeked) setMemoryDigest(peeked);
     }
   });
 
@@ -656,7 +657,8 @@ export { toolContextFromEnv };
  * and the provider caches a conversation by its exact prefix, so this text must
  * not change between calls or wakes: one changed byte makes the next call read
  * the whole history uncached (2026-12: half of all uncached input). Nothing
- * per-wake goes here; the wake's own message carries it.
+ * per-wake goes here; the wake's own message carries it, and the memory digest
+ * is the one first posted to the session.
  */
 export function agentInstructions(
   roleBlurb: string,
@@ -681,7 +683,7 @@ export function agentInstructions(
     backend === "layer"
       ? (session?.memoryDigest ?? "")
       : role && memory
-        ? peekMemoryDigest(role)
+        ? (session?.memoryDigest || peekMemoryDigest(role))
         : "";
   const system = backend === "layer"
     ? (session?.memorySystem ?? "flat-wiki")
