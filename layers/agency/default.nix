@@ -170,6 +170,25 @@ in
           # sessions grew to 150k-385k tokens per call. 300k keeps them
           # compacting before that.
           contextWindow = 300000;
+          # DeepSeek's list price (api-docs.deepseek.com/quick_start/pricing),
+          # so each call's usage record carries what it cost. A cache miss is
+          # billed as input; there is no cache-write charge. The peak is
+          # 01:00-04:00 and 06:00-10:00 UTC on weekdays, at twice the price;
+          # Chinese public holidays are off-peak and not modelled here.
+          cost = {
+            input = 0.15;
+            output = 0.6;
+            cacheRead = 0.003;
+            peak = {
+              hours = [
+                "01:00-04:00"
+                "06:00-10:00"
+              ];
+              input = 0.3;
+              output = 1.2;
+              cacheRead = 0.006;
+            };
+          };
         };
         deepseek-chat = {
           name = "DeepSeek Chat";
