@@ -5,6 +5,7 @@ import {
   TIERED_MEMORY_TOOLS,
 } from "../memory/backend.ts";
 import { memoryTurn, setMemoryTurn, type MemoryCaller } from "../memory/layer.ts";
+import { peekMemoryDigest } from "../memory/peek.ts";
 import { agentInstructions, mountAgentBase, resetWakeMarkers, sharedInstructionsForRole } from "./shared.ts";
 
 /** The Flue hooks, recorded; persistent state lives in a map across mounts. */
@@ -250,12 +251,19 @@ describe("memory on the layer backend", () => {
     await withEnv(LAYER_ENV, async () => {
       const digest = (shared: string, timeline: string) =>
         `## Memory digest\n\n### Shared index\n\n${shared}\n\n### Recent timeline\n\n${timeline}`;
-      await wake(async () => digest("shared facts", "- run 1"));
+      const first = digest("shared facts", "- run 1");
+      await wake(async () => first);
+      const render = () =>
+        agentInstructions("blurb", mountAgentBase("developer", { ...quiet, fetchStartup: async () => "" }));
+      const before = render();
       const changed = digest("shared facts\nnew fact", "- run 1");
       expect((await wake(async () => changed)).appended).toEqual([
         { kind: "signal", type: "agency_memory", tagName: "memory", body: changed },
       ]);
-      expect(flue.state.get("memoryDigest")).toBe(changed);
+      // The posted digest stays frozen in the instructions, so the cached
+      // prefix holds; the change reaches the model only as the new message.
+      expect(flue.state.get("memoryDigest")).toBe(first);
+      expect(render()).toBe(before);
     });
   });
 
@@ -390,7 +398,8 @@ describe("memory on the builtin backend", () => {
           expect(appended).toEqual([]);
           expect(fetchStartup).not.toHaveBeenCalled();
           expect(flue.state.has("memoryDigestHash")).toBe(false);
-          expect(flue.state.has("memoryDigest")).toBe(false);
+          // The first built-in digest is frozen for the session's later renders.
+          expect(flue.state.get("memoryDigest")).toBe(peekMemoryDigest("developer"));
           const text = agentInstructions("blurb", base);
           expect(text).toContain("## Built-in digest");
           expect(text).toContain("use `memory_read`");
