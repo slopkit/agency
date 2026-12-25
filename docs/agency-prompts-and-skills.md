@@ -442,6 +442,12 @@ Conversation-scoped orchestrator across projects.
 | `operator-skills` layer | `layers/operator-skills` | Operator (every Agency-owned skill plus the write-tech docs set) |
 | `unslop` layer | kit layer | Operator |
 
+`review-writing` carries `write-tech-core` and `write-tech-pr-description` because the comment and
+commit skills open with "Read write-tech-core first" and the reviewer checks descriptions. A role
+activates `write-tech-core` with every other `write-tech-*` skill, and `useLayerSkill` turns a
+`../<name>/SKILL.md` link into the skill's name; `src/agents/skill-dependencies.test.ts` and the
+`agency-skill-links` check keep both true.
+
 ## 5. Wake prompts
 
 A wake is the turn that starts a session's work. The relay sends most of them;

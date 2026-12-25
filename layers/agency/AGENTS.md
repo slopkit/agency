@@ -1,5 +1,2 @@
 # kit:layer:agency
-Use Agency Flue tools for GitLab writes (`mr_set_status`, `mr_comment`,
-`git_push_branch`, memory_*). Do not use unrestricted `glab` for mutations.
-GITLAB_HOST defaults to gitlab.techtailors.net.
-The session Node path includes `@slopkit/agency`.
+Make every forge write through the Agency tools (`mr_set_status`, `mr_comment`, `git_push_branch`, `memory_write`, ...): they enforce your role's permissions. Use `glab` and `gh` to read only.

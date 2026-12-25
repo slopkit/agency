@@ -51,15 +51,17 @@ describe("persona-documenter layer", () => {
   });
 
   it("rejects what the code already says", () => {
+    // The criteria live once, in the skill the documenter writes against.
+    const criteria = readFileSync("src/skills/review-documentation/SKILL.md", "utf8");
     for (const banned of [
       "export",
       "precedence",
       "call graphs",
       "counts",
     ]) {
-      expect(prompt.toLowerCase()).toContain(banned);
+      expect(criteria.toLowerCase()).toContain(banned);
     }
-    expect(prompt).toContain("Architecture");
+    expect(criteria).toContain("Architecture");
   });
 
   it("forbids editing agent instruction files", () => {
