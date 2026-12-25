@@ -104,7 +104,18 @@ export async function memoryInit(opts: {
     return { repo, created, access: "manual", settingsUrl };
   };
 
-  if (!installation) return manual(`cannot read the ${app} App's installation on ${owner}`);
+  if (!installation) {
+    // Listing an org's installations needs the `admin:org` scope, which
+    // `gh auth login` does not ask for. An App on every repository needs
+    // nothing more; check the page.
+    const hint = org && !installations
+      ? ` (gh needs the admin:org scope to read it: \`gh auth refresh -s admin:org\`)`
+      : "";
+    return manual(
+      `cannot read the ${app} App's installation on ${owner}${hint}. ` +
+        `If it covers all repositories, nothing more is needed; otherwise`,
+    );
+  }
   if (installation.repository_selection === "all") {
     log(`the ${app} App covers every repository in ${owner}`);
     return { repo, created, access: "all" };

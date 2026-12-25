@@ -71,6 +71,7 @@ describe("memoryInit", () => {
       access: "manual",
       settingsUrl: "https://github.com/organizations/acme/settings/installations",
     });
+    expect(lines.at(-1)).toContain("gh auth refresh -s admin:org");
     expect(lines.at(-1)).toContain("add acme/agency-memory to the slopkit App");
   });
 
