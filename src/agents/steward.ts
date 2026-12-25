@@ -50,8 +50,6 @@ export function Steward(options?: { model?: string }) {
     useTool(tool);
   }
   return agentInstructions(blurb(input), {
-    round: base.round,
-    notes: base.notes,
     role: "steward",
     projectPath: base.projectPath,
     memoryBackend: base.memoryBackend,

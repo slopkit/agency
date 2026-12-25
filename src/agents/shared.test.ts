@@ -210,7 +210,7 @@ describe("announcement rule", () => {
 
   it("is stated once in the shared block every role inherits", () => {
     for (const role of ROLES) {
-      const text = agentInstructions("blurb", { round: 1, notes: [], role });
+      const text = agentInstructions("blurb", { role });
       expect(occurrences(text, ANCHOR), role).toBe(1);
       expect(text).toContain("When the wake asks nothing of this role");
       expect(text).toMatch(/One per wake[.:]/);
@@ -218,17 +218,11 @@ describe("announcement rule", () => {
   });
 
   it("names the mounted tool for the MR roles and glab for the steward", () => {
-    const developer = agentInstructions("blurb", {
-      round: 1,
-      notes: [],
-      role: "developer",
+    const developer = agentInstructions("blurb", { role: "developer",
     });
     expect(developer).toContain("call `mr_announce`");
     expect(developer).toContain("when this wake will change something");
-    const steward = agentInstructions("blurb", {
-      round: 1,
-      notes: [],
-      role: "steward",
+    const steward = agentInstructions("blurb", { role: "steward",
     });
     expect(steward).toContain("`glab mr note`");
     expect(steward).not.toContain("`mr_announce`");
@@ -252,10 +246,7 @@ describe("announcement rule", () => {
 
 describe("agentInstructions glab policy", () => {
   it("gives the steward a read/reply carve-out", () => {
-    const text = agentInstructions("blurb", {
-      round: 1,
-      notes: [],
-      role: "steward",
+    const text = agentInstructions("blurb", { role: "steward",
     });
     expect(text).toContain(
       "You MAY use `glab` for reads and to reply on MRs (`glab mr note`)",
@@ -264,30 +255,21 @@ describe("agentInstructions glab policy", () => {
   });
 
   it("keeps the mounted-tools-only rule for the MR roles", () => {
-    const text = agentInstructions("blurb", {
-      round: 1,
-      notes: [],
-      role: "developer",
+    const text = agentInstructions("blurb", { role: "developer",
     });
     expect(text).toContain("Do not run unrestricted");
     expect(text).not.toContain("You MAY use `glab` for reads");
   });
 
   it("gives the janitor its own refactor merge lane", () => {
-    const text = agentInstructions("blurb", {
-      round: 1,
-      notes: [],
-      role: "janitor",
+    const text = agentInstructions("blurb", { role: "janitor",
     });
     expect(text).toContain("You merge only `kit::refactor` MRs");
     expect(text).not.toContain("No human approval is involved");
   });
 
   it("tells the MR roles human input is only for questions", () => {
-    const text = agentInstructions("blurb", {
-      round: 1,
-      notes: [],
-      role: "developer",
+    const text = agentInstructions("blurb", { role: "developer",
     });
     expect(text).toContain("call `mr_ask_human`");
     expect(text).toContain("human::question");

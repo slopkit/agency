@@ -48,8 +48,6 @@ export function Indexer(options?: { model?: string }) {
     useTool(tool);
   }
   return agentInstructions(blurb(input), {
-    round: base.round,
-    notes: base.notes,
     role: "indexer",
     projectPath: base.projectPath,
     memoryBackend: base.memoryBackend,
