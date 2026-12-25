@@ -551,6 +551,9 @@
                 jq -e '.services.flue.env.FLUE_AGENT_MODULE | endswith("/src/agents/tester.ts")' \
                   "$tester/services.json" >/dev/null
                 jq -e '.mode == "service"' "$developer/harness.json" >/dev/null
+                # The default model is priced, so usage records carry cost.
+                jq -e '.providers.deepseek.models["deepseek-v4-flash"].cost | .input == 0.15 and .peak.input == 0.3 and .peak.days == [1,2,3,4,5]' \
+                  "$developer/harness.json" >/dev/null
                 touch "$out"
               '';
           agency-memory-layer =
