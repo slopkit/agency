@@ -503,8 +503,9 @@ export function mountAgentBase(
     "memoryDigestHash",
     "",
   );
-  // The digest text itself, for the renders after the message: turn two on,
-  // later wakes, and the prompt Flue re-renders after compaction.
+  // The digest text the model was last told, for the renders after the
+  // message: turn two on, later wakes, and the prompt Flue re-renders after
+  // compaction.
   const [memoryDigest, setMemoryDigest] = usePersistentState(
     "memoryDigest",
     "",
@@ -555,6 +556,10 @@ export function mountAgentBase(
         const hash = createHash("sha256")
           .update(withoutTimeline(text))
           .digest("hex");
+        // The instructions render the stored text, and any change to them
+        // makes the provider read the whole conversation again uncached, so
+        // it is stored only when the model is told: a timeline-only change
+        // leaves the instructions byte-identical.
         if (hash !== memoryDigestHash) {
           ctx.append({
             kind: "signal",
@@ -563,8 +568,8 @@ export function mountAgentBase(
             body: text,
           });
           setMemoryDigestHash(hash);
+          if (text !== memoryDigest) setMemoryDigest(text);
         }
-        if (text !== memoryDigest) setMemoryDigest(text);
       }
     }
   });
@@ -646,11 +651,16 @@ export function useFeedbackSkill(env: NodeJS.ProcessEnv = process.env): boolean 
 // keeps every existing importer unchanged.
 export { toolContextFromEnv };
 
+/**
+ * A role's system instructions. Flue re-renders them before every model call,
+ * and the provider caches a conversation by its exact prefix, so this text must
+ * not change between calls or wakes: one changed byte makes the next call read
+ * the whole history uncached (2026-12: half of all uncached input). Nothing
+ * per-wake goes here; the wake's own message carries it.
+ */
 export function agentInstructions(
   roleBlurb: string,
   session?: {
-    round: number;
-    notes: string[];
     role?: KitRole;
     /** The project this session works on, when it is known at mount time. */
     projectPath?: string;
@@ -662,13 +672,6 @@ export function agentInstructions(
     memoryDigest?: string;
   },
 ): string {
-  const sessionBlock = session
-    ? `\n\n## Session (persisted)\n- Round: ${session.round}\n- Notes:\n${
-        session.notes.length
-          ? session.notes.map((n) => `  - ${n}`).join("\n")
-          : "  - (none yet)"
-      }`
-    : "";
   const role = session?.role;
   const backend = session?.memoryBackend ?? "builtin";
   const forge = forgeKindFromEnv();
@@ -694,7 +697,7 @@ export function agentInstructions(
   // `ask` is mounted with the layer when it serves it and the session holds a token.
   const ask = backend === "layer" && Boolean(memoryLayerFromEnv()?.askUrl);
   return forgeText(
-    `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend, system, ask, memory)}${feedback}${knowledge}${sessionBlock}${digestBlock}`,
+    `${roleBlurb}\n\n${sharedInstructionsForRole(role, backend, system, ask, memory)}${feedback}${knowledge}${digestBlock}`,
     forge,
   );
 }

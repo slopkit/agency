@@ -224,9 +224,25 @@ describe("memory on the layer backend", () => {
       const digest = (timeline: string) =>
         `## Memory digest\n\n### Shared index\n\nshared facts\n\n### Recent timeline\n\n${timeline}`;
       expect((await wake(async () => digest("- run 1"))).appended).toHaveLength(1);
+      const first = digest("- run 1");
       const later = digest("- run 1\n- run 2");
       expect((await wake(async () => later)).appended).toEqual([]);
-      expect(flue.state.get("memoryDigest")).toBe(later);
+      // The instructions keep what the model was told, so they stay cached.
+      expect(flue.state.get("memoryDigest")).toBe(first);
+    });
+  });
+
+  it("renders the same instructions on every wake while the indexes hold", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const digest = (timeline: string) =>
+        `## Memory digest\n\n### Shared index\n\nshared facts\n\n### Recent timeline\n\n${timeline}`;
+      await wake(async () => digest("- run 1"));
+      const render = () =>
+        agentInstructions("blurb", mountAgentBase("developer", { ...quiet, fetchStartup: async () => "" }));
+      const first = render();
+      await wake(async () => digest("- run 1\n- run 2"));
+      await wake(async () => digest("- run 1\n- run 2\n- run 3"));
+      expect(render()).toBe(first);
     });
   });
 
@@ -338,7 +354,7 @@ describe("memory on the tiered system", () => {
       expect((await wake(async () => digest("- 2026-12-19 10:00 janitor: one\n"))).appended).toHaveLength(1);
       const later = digest("- 2026-12-19 10:00 janitor: one\n- 2026-12-19 11:00 janitor: two\n");
       expect((await wake(async () => later)).appended).toEqual([]);
-      expect(flue.state.get("memoryDigest")).toBe(later);
+      expect(flue.state.get("memoryDigest")).toBe(digest("- 2026-12-19 10:00 janitor: one\n"));
     });
   });
 
