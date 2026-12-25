@@ -199,6 +199,21 @@ export class GitLabForge implements Forge {
     }));
   }
 
+  async latestDefaultBranchPipeline() {
+    const branch = await this.getDefaultBranch();
+    if (!branch) return null;
+    const [pipeline] = await this.client.listProjectPipelines({
+      ref: branch,
+      perPage: 1,
+    });
+    if (!pipeline) return null;
+    return {
+      id: pipeline.id,
+      status: pipeline.status,
+      ...(pipeline.web_url !== undefined ? { url: pipeline.web_url } : {}),
+    };
+  }
+
   readChangeContext(number: number, opts?: { patience?: ReadPatience }) {
     return this.client.readMrContext(number, opts?.patience);
   }

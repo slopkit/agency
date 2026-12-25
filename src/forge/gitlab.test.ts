@@ -94,4 +94,22 @@ describe("GitLabForge", () => {
       { id: 2, status: "skipped" },
     ]);
   });
+
+  it("reads the latest default-branch pipeline", async () => {
+    const client = {
+      getProject: vi.fn(async () => ({ default_branch: "main" })),
+      listProjectPipelines: vi.fn(async () => [
+        { id: 5, status: "failed", web_url: "https://p/5" },
+      ]),
+    } as unknown as GitLabClient;
+    expect(await gitLabForge(client).latestDefaultBranchPipeline()).toEqual({
+      id: 5,
+      status: "failed",
+      url: "https://p/5",
+    });
+    expect(client.listProjectPipelines).toHaveBeenCalledWith({
+      ref: "main",
+      perPage: 1,
+    });
+  });
 });

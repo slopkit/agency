@@ -1036,6 +1036,26 @@ describe("one request shape", () => {
   });
 });
 
+describe("listProjectPipelines", () => {
+  it("asks for the ref's newest pipeline, newest first", async () => {
+    const fetchFn = vi.fn(async () =>
+      new Response(JSON.stringify([{ id: 5, status: "failed" }]), {
+        status: 200,
+      })
+    );
+    const client = createGitLabClient({ ...CONFIG, fetchFn });
+    expect(
+      await client.listProjectPipelines({ ref: "main", perPage: 1 }),
+    ).toEqual([{ id: 5, status: "failed" }]);
+    const url = String((fetchFn.mock.calls[0] as unknown[])[0]);
+    expect(url).toContain("/projects/102/pipelines?");
+    expect(url).toContain("ref=main");
+    expect(url).toContain("per_page=1");
+    expect(url).toContain("order_by=id");
+    expect(url).toContain("sort=desc");
+  });
+});
+
 describe("undraftTitle", () => {
   it.each([
     ["Draft: Plan", "Plan"],

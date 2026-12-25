@@ -19,7 +19,7 @@ import { useLayerSkill } from "../skills/layer-skill.ts";
  * rewrite the page around the answer.
  */
 const MENTION_BRIEFING =
-  "A person corrected your knowledge base. Read the note, check the claim against this project's code, and either fix the page or defend what it says with evidence. Answer on the MR with `glab mr note -R <project> <iid>`; you have no `mr_comment` tool, no status to set, and no merge to make. Never edit `notes.md`: if a person wants to record something themselves, that file is theirs.";
+  "A person corrected your knowledge base. Read the note, check the claim against this project's code, and either fix the page or defend what it says with evidence. Write pages with the session's checked write tool (`memory_write`; `mcp__memory__write` on the memory layer), which runs each `verify:` line before the wiki write. Answer on the MR with `glab mr note -R <project> <iid>`; you have no `mr_comment` tool, no status to set, and no merge to make. Never edit `notes.md`: if a person wants to record something themselves, that file is theirs.";
 
 function blurb(input: IndexerInitialData | undefined): string {
   if (input?.mode === "mention") {
@@ -42,6 +42,7 @@ export function Indexer(options?: { model?: string }) {
   useLayerSkill("quickpage");
   const ctx = toolContextFromEnv("indexer", {
     projectId: base.projectId,
+    projectPath: base.projectPath,
     mrIid: base.mrIid,
   });
   for (const tool of createToolsForRole("indexer", ctx)) {

@@ -22,6 +22,7 @@ import {
   createTranscriptWindowTool,
 } from "./transcript-window.ts";
 import { createWebSearchTool } from "./web-search.ts";
+import { createIndexerWriteTool } from "./indexer-write.ts";
 import type { ToolContext } from "./types.ts";
 import type { ForgeKind } from "../forge/types.ts";
 import { forgeText, forgeToolName } from "../forge/vocabulary.ts";
@@ -99,12 +100,27 @@ export function createToolsForRole(
   if (isToolAllowed(role, "web.search")) {
     tools.push(createWebSearchTool(bound));
   }
+  const env = options?.env ?? process.env;
+  const layer = memoryLayerFromEnv(env);
+  const builtinMemory = builtinMemoryOnForge(ctx.forge.kind, env);
+  // The indexer's one write tool: it runs the page's `verify:` lines before
+  // forwarding to the memory backend, and its name is the raw write's own so
+  // the memory rule's tool name stays accurate on either backend. It mounts on
+  // the same condition as the memory tools it stands in for.
+  if (role === "indexer" && (layer || builtinMemory)) {
+    tools.push(createIndexerWriteTool(bound, { env }));
+  }
   if (
     isToolAllowed(role, "memory.read") &&
-    !memoryLayerFromEnv(options?.env ?? process.env) &&
-    builtinMemoryOnForge(ctx.forge.kind, options?.env ?? process.env)
+    !layer &&
+    builtinMemory
   ) {
-    tools.push(...createMemoryTools(bound));
+    const memoryTools = createMemoryTools(bound);
+    tools.push(
+      ...(role === "indexer"
+        ? memoryTools.filter((tool) => tool.name !== "memory_write")
+        : memoryTools),
+    );
   }
 
   return onForge(tools, ctx.forge.kind);

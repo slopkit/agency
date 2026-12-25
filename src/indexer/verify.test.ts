@@ -130,6 +130,47 @@ describe("runVerify", () => {
     const out = await runVerify({ op: "pipeline-green" }, { dir: "/repo" });
     expect(out).toMatchObject({ ok: false, unavailable: true });
   });
+
+  it("passes a pipeline answer's unavailable flag through and marks a throw unavailable", async () => {
+    const unavailable = await runVerify({ op: "pipeline-green" }, {
+      dir: "/repo",
+      pipelineGreen: async () => ({
+        ok: false,
+        unavailable: true,
+        detail: "pipeline request failed: 403",
+      }),
+    });
+    expect(unavailable).toMatchObject({
+      ok: false,
+      unavailable: true,
+      detail: "pipeline request failed: 403",
+    });
+    const thrown = await runVerify({ op: "pipeline-green" }, {
+      dir: "/repo",
+      pipelineGreen: async () => {
+        throw new Error("ECONNRESET");
+      },
+    });
+    expect(thrown).toMatchObject({ ok: false, unavailable: true });
+    expect(thrown.detail).toContain("ECONNRESET");
+  });
+
+  it("marks a check cut off at the timeout as timed out, not just failed", async () => {
+    const out = await runVerify({ op: "script", name: "slow" }, {
+      dir: "/repo",
+      timeoutMs: 50,
+      run: async () => result({ code: 124, stderr: "timed out after 50ms" }),
+      readManifest: async () => ({ scripts: { slow: "sleep 10" } }),
+    });
+    expect(out).toMatchObject({
+      ok: false,
+      timedOut: true,
+      detail: "timed out after 50ms",
+    });
+    expect(verifyLine({ op: "script", name: "slow" }, out)).toBe(
+      "script slow -> timed-out: timed out after 50ms",
+    );
+  });
 });
 
 describe("verifyLine", () => {

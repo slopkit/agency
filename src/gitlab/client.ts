@@ -1092,6 +1092,25 @@ export class GitLabClient {
     ) ?? [];
   }
 
+  /**
+   * The newest project pipelines on `ref` (`/projects/:id/pipelines`), default
+   * branch by default. One page is enough for the latest pipeline read.
+   */
+  async listProjectPipelines(
+    opts: { ref?: string; perPage?: number } = {},
+  ): Promise<GitLabPipeline[]> {
+    const query = new URLSearchParams();
+    if (opts.ref) query.set("ref", opts.ref);
+    query.set("per_page", String(opts.perPage ?? 1));
+    query.set("order_by", "id");
+    query.set("sort", "desc");
+    return await this.request<GitLabPipeline[]>(
+      "GET",
+      `/pipelines?${query.toString()}`,
+      { error: "list project pipelines" },
+    ) ?? [];
+  }
+
   async mergeMergeRequest(
     mrIid: number,
     opts?: { sha?: string; whenPipelineSucceeds?: boolean },

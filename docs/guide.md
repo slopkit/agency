@@ -98,8 +98,8 @@ job builds the code map from `textDocument/documentSymbol` answers plus a syntax
 edges, caps the global page at 600 lines, and writes one page per module; the session writes the
 knowledge pages (`index.md`, `decisions.md`, `known-issues.md`, `runbook.md`, `ownership.md`,
 `glossary.md`, `invariants.md`, `history.md`) and never touches `notes.md`, the map, or `meta.md`.
-Checks are a closed catalog (`path-exists`, `path-gone`, `grep`, `script`, `pipeline-green`) because
-the page is model-authored and the job executes what it names. `memory_project_list` reads the
+Checks are a closed catalog described in the `indexer` skill because the page is model-authored and
+the indexer's checked write runs what it names before the wiki write. `memory_project_list` reads the
 registry; every role's brief names its own project's page. The map is measured by
 `npm run eval:indexer`, which compares an agent with the map against one with `grep` only and passes
 only when accuracy holds and median tokens fall to 60% or less. The daily run is the map job and
