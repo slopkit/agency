@@ -7,6 +7,7 @@ import { memoryBackendFromEnv } from "./backend.ts";
 import {
   ensureMemoryProject,
   getMemoryProject,
+  memoryGitUser,
   type MemoryGitlabConfig,
   type MemoryProject,
 } from "./gitlab-api.ts";
@@ -30,6 +31,8 @@ export type MemoryRepo = {
    * rather than in `.git/config`, so a reused workdir on disk holds no secret.
    */
   token?: string;
+  /** The username git sends with `token`; `oauth2` when absent (GitLab). */
+  gitUser?: string;
 };
 
 export type CommitResult = {
@@ -134,12 +137,14 @@ async function ensureStubsOnDisk(
  * every call, and rejected by GitLab as `HTTP Basic: Access denied`.
  *
  * So the username prompt gets `oauth2` and everything else gets the token.
+ * GitHub wants `x-access-token` for an installation token instead, passed as
+ * `KIT_MEMORY_GIT_USER`.
  * Matching on the prompt rather than an argument verb keeps this correct for
  * every call form git uses here (verified with `git credential fill`).
  */
 const ASKPASS_BODY = `#!/bin/sh
 case "$1" in
-  Username*) printf '%s\\n' "oauth2" ;;
+  Username*) printf '%s\\n' "\${KIT_MEMORY_GIT_USER:-oauth2}" ;;
   *) printf '%s\\n' "$KIT_MEMORY_PAT" ;;
 esac
 `;
@@ -169,6 +174,8 @@ export async function withAskpass(
   token: string | undefined,
   runGit: RunGit,
   args: string[],
+  /** The username for `token`; `oauth2` when absent. */
+  gitUser?: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   if (!token) return runGit(args, dir);
   const gitDir = join(dir, ".git");
@@ -189,7 +196,11 @@ export async function withAskpass(
     return await runGit(
       ["-c", "credential.helper=", "-c", `core.askPass=${helper}`, ...args],
       dir,
-      { KIT_MEMORY_PAT: token, GIT_TERMINAL_PROMPT: "0" },
+      {
+        KIT_MEMORY_PAT: token,
+        GIT_TERMINAL_PROMPT: "0",
+        ...(gitUser ? { KIT_MEMORY_GIT_USER: gitUser } : {}),
+      },
     );
   } finally {
     // A helper left on disk on a reused workdir recreates the leak.
@@ -251,7 +262,7 @@ export async function commitAndPush(opts: {
   const wait = opts.sleep ?? sleep;
   let lastError = "";
   for (let attempt = 1; attempt <= MAX_PUSH_ATTEMPTS; attempt++) {
-    const push = await withAskpass(dir, pushToken, runGit, pushArgs);
+    const push = await withAskpass(dir, pushToken, runGit, pushArgs, opts.repo.gitUser);
     if (push.code === 0) {
       const head = await runGit(["rev-parse", "--short", "HEAD"], dir);
       const sha = head.stdout.trim() || undefined;
@@ -268,6 +279,7 @@ export async function commitAndPush(opts: {
         pushToken,
         runGit,
         ["pull", "--rebase", "origin", branch],
+        opts.repo.gitUser,
       );
       if (pull.code !== 0) {
         // A rebase that fails is a real conflict, not something a retry fixes.
@@ -337,6 +349,7 @@ async function ensureMemoryRepoOnce(opts: {
   }
   const dir = opts.checkoutDir ?? memoryCheckoutDir(opts.projectRoot);
   const branch = project.defaultBranch || "main";
+  const gitUser = memoryGitUser(opts.cfg);
   const plainUrl = project.httpUrlToRepo;
 
   const cloned = !(await pathExists(join(dir, ".git")));
@@ -354,7 +367,7 @@ async function ensureMemoryRepoOnce(opts: {
       branch,
       plainUrl,
       name,
-    ]);
+    ], gitUser);
     if (clone.code !== 0) {
       // Fresh project may lack the named branch; drop a partial dest and retry.
       await wipeCheckout(dir);
@@ -362,7 +375,7 @@ async function ensureMemoryRepoOnce(opts: {
         "clone",
         plainUrl,
         name,
-      ]);
+      ], gitUser);
       if (retry.code !== 0) {
         throw new Error(
           `memory clone failed: ${retry.stderr || clone.stderr}`,
@@ -376,7 +389,13 @@ async function ensureMemoryRepoOnce(opts: {
   // so a workdir cloned before the askpass change is cleaned up here too.
   await runGit(["remote", "set-url", "origin", plainUrl], dir);
   // The token travels with the repo object, in memory only.
-  const repo: MemoryRepo = { dir, project, branch, token: opts.cfg.token };
+  const repo: MemoryRepo = {
+    dir,
+    project,
+    branch,
+    token: opts.cfg.token,
+    ...(gitUser ? { gitUser } : {}),
+  };
   if (cloned) {
     // A fresh clone already has the branch checked out and current enough.
     return seedIfNeeded(repo, opts.role, runGit);
@@ -388,7 +407,7 @@ async function ensureMemoryRepoOnce(opts: {
   const fetched = await withAskpass(dir, opts.cfg.token, runGit, [
     "fetch",
     "origin",
-  ]);
+  ], gitUser);
   if (fetched.code !== 0) {
     throw new Error(
       `memory refresh failed: ${fetched.stderr || fetched.stdout}`,
@@ -400,7 +419,7 @@ async function ensureMemoryRepoOnce(opts: {
     "--ff-only",
     "origin",
     branch,
-  ]);
+  ], gitUser);
   if (pulled.code !== 0) {
     throw new Error(
       `memory refresh failed: ${pulled.stderr || pulled.stdout}`,

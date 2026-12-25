@@ -38,6 +38,15 @@ const NEEDS: Array<{ when: (name: string) => boolean; needs: string }> = [
     when: (name) => name === "mr-description" || name === "reviewing",
     needs: "write-tech-pr-description",
   },
+  {
+    // quality-bar hands the glossary to domain-modeling and test writing to tdd.
+    when: (name) => name === "quality-bar",
+    needs: "domain-modeling",
+  },
+  {
+    when: (name) => name === "quality-bar",
+    needs: "tdd",
+  },
 ];
 
 describe("role skill dependencies", () => {

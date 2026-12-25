@@ -304,6 +304,7 @@ in
   files.".opencode/kit/memory/backend.ts".source = ../../src/memory/backend.ts;
   files.".opencode/kit/memory/core.ts".source = ../../src/memory/core.ts;
   files.".opencode/kit/memory/gitlab-api.ts".source = ../../src/memory/gitlab-api.ts;
+  files.".opencode/kit/memory/github-api.ts".source = ../../src/memory/github-api.ts;
   files.".opencode/kit/memory/mcp-call.ts".source = ../../src/memory/mcp-call.ts;
   files.".opencode/kit/memory/operator-layer.ts".source = ../../src/memory/operator-layer.ts;
   files.".opencode/kit/memory/paths.ts".source = ../../src/memory/paths.ts;

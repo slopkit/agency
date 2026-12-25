@@ -666,7 +666,23 @@ then builds one handler per repository.
 - **One wake per state.** GitHub sends a delivery per label, so the relay waits
   2.5 s, reads the pull request's labels and wakes once per label state within
   a minute. The gate is per relay process.
-- **Not yet on GitHub:** memory, the daily roles and the console.
+- **Memory.** The agents' memory is the private repo `<org>/agency-memory`
+  (the connection's `memoryNamespace` when set, else the repository's owner),
+  with GitLab's `kit-memory` layout. The App cannot create a repository, so
+  someone who can create repositories in the org runs, from an agency
+  checkout with `gh` signed in:
+
+  ```sh
+  npm run memory:init -- <org>
+  ```
+
+  It creates the repo and, when the App is installed on selected repositories
+  only, adds it to the installation (or prints the settings page to add it
+  on). The relay names the org in a session's `KIT_MEMORY_GROUP` only while
+  the App can read that repo, checking every five minutes while it is missing.
+  Until then the sessions mount no `memory_*` tools, and the relay logs
+  `no memory for <org>` with the command.
+- **Not yet on GitHub:** the daily roles and the console.
 
 ### Daily roles
 

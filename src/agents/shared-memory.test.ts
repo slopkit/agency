@@ -392,7 +392,13 @@ describe("memory on the builtin backend", () => {
 describe("memory on a GitHub session", () => {
   it("names no builtin wiki tool and drops its digest and knowledge page", async () => {
     await withEnv(
-      { ...LAYER_ENV, KIT_FORGE: "github", KIT_MEMORY_BACKEND: undefined, KIT_MEMORY_LAYER_GROUPS: undefined },
+      {
+        ...LAYER_ENV,
+        KIT_FORGE: "github",
+        KIT_MEMORY_BACKEND: undefined,
+        KIT_MEMORY_LAYER_GROUPS: undefined,
+        KIT_MEMORY_GROUP: undefined,
+      },
       async () => {
         const { base } = await wake(vi.fn(async () => "never"));
         expect(base.memoryBackend).toBe("builtin");
@@ -403,7 +409,25 @@ describe("memory on a GitHub session", () => {
         expect(text).not.toContain("memory_project_list");
         expect(text).not.toContain("## Built-in digest");
         expect(text).not.toContain("## Project knowledge");
-        expect(text).toContain("no group memory on this forge");
+        expect(text).toContain("no group memory here yet");
+      },
+    );
+  });
+
+  it("names the builtin tools once the relay names the org's agency-memory", async () => {
+    await withEnv(
+      {
+        ...LAYER_ENV,
+        KIT_FORGE: "github",
+        KIT_MEMORY_BACKEND: undefined,
+        KIT_MEMORY_LAYER_GROUPS: undefined,
+        KIT_MEMORY_GROUP: "acme",
+      },
+      async () => {
+        const { base } = await wake(vi.fn(async () => "never"));
+        const text = agentInstructions("blurb", { ...base, projectPath: "acme/app" });
+        expect(text).toContain("memory_read");
+        expect(text).not.toContain("no group memory here yet");
       },
     );
   });

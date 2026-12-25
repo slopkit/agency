@@ -102,7 +102,7 @@ export function createToolsForRole(
   if (
     isToolAllowed(role, "memory.read") &&
     !memoryLayerFromEnv(options?.env ?? process.env) &&
-    builtinMemoryOnForge(ctx.forge.kind)
+    builtinMemoryOnForge(ctx.forge.kind, options?.env ?? process.env)
   ) {
     tools.push(...createMemoryTools(bound));
   }

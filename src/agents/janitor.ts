@@ -13,6 +13,7 @@ import codeReview from "../skills/code-review/SKILL.md";
 import diagnosingBugs from "../skills/diagnosing-bugs/SKILL.md";
 import janitor from "../skills/janitor/SKILL.md";
 import qualityBar from "../skills/quality-bar/SKILL.md";
+import domainModeling from "../skills/domain-modeling/SKILL.md";
 import refactoring from "../skills/refactoring/SKILL.md";
 import tdd from "../skills/tdd/SKILL.md";
 import verification from "../skills/verification-before-completion/SKILL.md";
@@ -51,6 +52,7 @@ export function Janitor(options?: { model?: string }) {
   useSkill(refactoring);
   useSkill(codeReview);
   useSkill(qualityBar);
+  useSkill(domainModeling);
   useSkill(tdd);
   useSkill(verification);
   useSkill(diagnosingBugs);

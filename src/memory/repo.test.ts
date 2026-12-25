@@ -826,6 +826,26 @@ describe("askpass helper body", () => {
     expect(written).not.toMatch(/^printf '%s\\n' "\$KIT_MEMORY_PAT"$/m);
   });
 
+  it("gives x-access-token for the username prompt when asked to (GitHub)", async () => {
+    const { mkdtemp, mkdir } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { spawnSync } = await import("node:child_process");
+    const dir = await mkdtemp(join(tmpdir(), "kit-askpass-"));
+    await mkdir(join(dir, ".git"), { recursive: true });
+    let user = "";
+    const runGit: RunGit = (args, _cwd, env) => {
+      const helper = (args.find((a) => a.startsWith("core.askPass=")) ?? "").slice("core.askPass=".length);
+      user = spawnSync("sh", [helper, "Username for 'https://github.com': "], {
+        encoding: "utf8",
+        env: { ...process.env, ...env },
+      }).stdout.trim();
+      return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+    };
+    await withAskpass(dir, "ghs_x", runGit, ["fetch", "origin"], "x-access-token");
+    expect(user).toBe("x-access-token");
+  });
+
   it("does not leave an empty .git behind when it had to create one", async () => {
     const { mkdtemp, access } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");

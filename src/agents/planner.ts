@@ -10,6 +10,7 @@ import domainModeling from "../skills/domain-modeling/SKILL.md";
 import { useLayerSkill } from "../skills/layer-skill.ts";
 import planning from "../skills/planning/SKILL.md";
 import qualityBar from "../skills/quality-bar/SKILL.md";
+import tdd from "../skills/tdd/SKILL.md";
 import mrDescription from "../skills/mr-description/SKILL.md";
 
 export function Planner(options?: { model?: string }) {
@@ -17,6 +18,7 @@ export function Planner(options?: { model?: string }) {
   useSkill(planning);
   useSkill(domainModeling);
   useSkill(qualityBar);
+  useSkill(tdd);
   useLayerSkill("write-tech-core");
   useLayerSkill("write-tech-task-plan");
   useLayerSkill("write-tech-epic-plan");

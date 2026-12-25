@@ -152,7 +152,7 @@ Sizes the brief, writes the SPEC, and splits merged work.
 
 Deepens a task or epic plan and hands it off with `status::ready`.
 
-- **Skills:** `planning`, `domain-modeling`, `quality-bar`; layer
+- **Skills:** `planning`, `domain-modeling`, `quality-bar`, `tdd`; layer
   `write-tech-task-plan`, `write-tech-epic-plan`, `write-tech-pr-description`,
   `security-and-hardening`.
 - **Prompt emphasis:** behaviour, risks, dependencies, acceptance criteria, and
@@ -172,7 +172,7 @@ Deepens a task or epic plan and hands it off with `status::ready`.
 
 Implements the task and performs the merge after deploy approval.
 
-- **Skills:** `implement`, `quality-bar`, `tdd`, `diagnosing-bugs`,
+- **Skills:** `implement`, `quality-bar`, `domain-modeling`, `tdd`, `diagnosing-bugs`,
   `receiving-code-review`, `verification-before-completion`; layer
   `executing-plans`, `requesting-code-review`, `security-and-hardening`,
   `impeccable`, `write-tech-commit-message`, `write-tech-pr-description`. Runs
@@ -196,7 +196,7 @@ Implements the task and performs the merge after deploy approval.
 
 Reviews implementation MRs.
 
-- **Skills:** `reviewing`, `code-review`, `quality-bar`; layer
+- **Skills:** `reviewing`, `code-review`, `quality-bar`, `domain-modeling`, `tdd`; layer
   `security-and-hardening`, `impeccable`, `write-tech-pr-comment`,
   `write-tech-commit-message`. Runs with `agent-browser`.
 - **Prompt emphasis:** review the diff against the plan and mark every finding
@@ -298,7 +298,7 @@ Daily protector maintenance.
 
 Quality pass in two lanes: direct refactors and planned structural work.
 
-- **Skills:** `janitor`, `refactoring`, `code-review`, `quality-bar`, `tdd`,
+- **Skills:** `janitor`, `refactoring`, `code-review`, `quality-bar`, `domain-modeling`, `tdd`,
   `verification-before-completion`, `diagnosing-bugs`; layer
   `write-tech-spec`, `write-tech-pr-description`, `write-tech-pr-comment`,
   `write-tech-commit-message`, `security-and-hardening`. Runs in `devenv`, and
@@ -384,10 +384,10 @@ Conversation-scoped orchestrator across projects.
 | `to-spec` | Scaffolder | Turn the conversation and repo into `SPEC.md` without re-interviewing |
 | `to-tickets` | Scaffolder | Cut vertical, independently reviewable tickets with blocking edges |
 | `planning` | Planner | Deepen the plan; write the planning block; hand off with `status::ready`; retype up when too big |
-| `domain-modeling` | Planner | Maintain `CONTEXT.md` and ADRs while designing |
+| `domain-modeling` | Planner, Developer, Reviewer, Janitor | Maintain `CONTEXT.md` and ADRs while designing |
 | `implement` | Developer | The one MR workflow: in-progress → executing-plans → execution block → requesting-code-review → ready-for-review → merge step |
 | `quality-bar` | Planner, Developer, Reviewer, Janitor | The senior-engineer bar: legibility, deep modules, types, architecture, tidy commits, tests |
-| `tdd` | Developer, Janitor | Red-green loop, seams, good-test rules, mocking guidance |
+| `tdd` | Planner, Developer, Reviewer, Janitor | Red-green loop, seams, good-test rules, mocking guidance |
 | `diagnosing-bugs` | Developer, Tester, Janitor | Build a tight failing signal before changing code |
 | `receiving-code-review` | Developer | Verify feedback before implementing it; mandatory findings first, optional are judgement |
 | `verification-before-completion` | Developer, Tester, Janitor | No completion claim without fresh evidence |

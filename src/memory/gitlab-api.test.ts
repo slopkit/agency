@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ensureMemoryProject,
   memoryConfigFromEnv,
+  memoryFileLinks,
+  memoryGitUser,
   memoryProjectFullPath,
 } from "./gitlab-api.ts";
 
@@ -147,5 +149,71 @@ describe("ensureMemoryProject", () => {
     });
     const p = await ensureMemoryProject(cfg, fetchFn as typeof fetch);
     expect(p.id).toBe(11);
+  });
+});
+
+describe("memory on GitHub", () => {
+  const env = {
+    KIT_FORGE: "github",
+    GITHUB_TOKEN: "ghs_t",
+    GITHUB_API_URL: "https://api.github.com/",
+    KIT_MEMORY_GROUP: "acme",
+    CI_PROJECT_PATH: "acme/app",
+  };
+
+  it("targets <org>/agency-memory with the GitHub token", () => {
+    expect(memoryConfigFromEnv(env)).toEqual({
+      forge: "github",
+      apiUrl: "https://api.github.com",
+      token: "ghs_t",
+      groupPath: "acme",
+      projectPath: "agency-memory",
+    });
+    expect(memoryGitUser({ forge: "github" })).toBe("x-access-token");
+    expect(memoryGitUser({})).toBeUndefined();
+  });
+
+  it("has no config until the relay names the org", () => {
+    // The repo's owner is not enough: its memory repo may not exist.
+    expect(memoryConfigFromEnv({ ...env, KIT_MEMORY_GROUP: "" })).toBeNull();
+  });
+
+  it("reads the repo, and names the command that creates a missing one", async () => {
+    const cfg = memoryConfigFromEnv(env)!;
+    const found = vi.fn(() =>
+      Promise.resolve(Response.json({
+        id: 7,
+        full_name: "acme/agency-memory",
+        clone_url: "https://github.com/acme/agency-memory.git",
+        default_branch: "main",
+        html_url: "https://github.com/acme/agency-memory",
+      }))
+    ) as unknown as typeof fetch;
+    const project = await ensureMemoryProject(cfg, found);
+    expect(project).toMatchObject({
+      httpUrlToRepo: "https://github.com/acme/agency-memory.git",
+      forge: "github",
+    });
+    expect(memoryFileLinks(project, "abc123", "shared/index.md")).toEqual({
+      fileUrl: "https://github.com/acme/agency-memory/blob/abc123/shared/index.md",
+      commitUrl: "https://github.com/acme/agency-memory/commit/abc123",
+    });
+    const missing = (() => Promise.resolve(new Response("{}", { status: 404 }))) as typeof fetch;
+    await expect(ensureMemoryProject(cfg, missing)).rejects.toThrow(
+      "acme/agency-memory missing: create it with `npm run memory:init -- acme`",
+    );
+  });
+
+  it("links GitLab files under /-/", () => {
+    expect(memoryFileLinks({
+      id: 1,
+      pathWithNamespace: "g/kit-memory",
+      httpUrlToRepo: "u",
+      defaultBranch: "main",
+      webUrl: "https://gl.example/g/kit-memory/",
+    }, "abc", "a.md")).toEqual({
+      fileUrl: "https://gl.example/g/kit-memory/-/blob/abc/a.md",
+      commitUrl: "https://gl.example/g/kit-memory/-/commit/abc",
+    });
   });
 });

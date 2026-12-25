@@ -9,7 +9,7 @@ import { PROJECT_REGISTRY_PATH } from "../indexer/slug.ts";
 import { assertAllowed } from "../tools/core/acl.ts";
 import type { StepRunner } from "../tools/step.ts";
 import type { ToolContext } from "../tools/types.ts";
-import { memoryConfigFromEnv } from "./gitlab-api.ts";
+import { memoryConfigFromEnv, memoryFileLinks } from "./gitlab-api.ts";
 import { ensureMemoryRepo, type MemoryRepo } from "./repo.ts";
 import {
   memoryList,
@@ -25,13 +25,16 @@ async function repoFor(ctx: ToolContext): Promise<MemoryRepo | { error: string }
   if (!cfg) {
     return {
       error:
-        "No GitLab token or memory group configured (need GITLAB_GROUP_ACCESS_TOKEN or GITLAB_TOKEN, and CI_PROJECT_NAMESPACE or KIT_MEMORY_GROUP)",
+        "No forge token or memory group configured (need GITLAB_GROUP_ACCESS_TOKEN or GITLAB_TOKEN, and CI_PROJECT_NAMESPACE or KIT_MEMORY_GROUP)",
     };
   }
   try {
     if (!cachedRepo) {
       cachedRepo = await ensureMemoryRepo({ cfg, role: ctx.role });
     }
+    // A GitHub installation token expires after an hour and the session gets
+    // a fresh one per turn: push with the current one.
+    cachedRepo.token = cfg.token;
     return cachedRepo;
   } catch (err) {
     return {
@@ -107,19 +110,14 @@ export async function memoryWriteTool(
         content: data.content,
       }),
     );
-    const web = repo.project.webUrl?.replace(/\/+$/, "");
+    const links = out.sha ? memoryFileLinks(repo.project, out.sha, out.path) : null;
     return {
       path: out.path,
       committed: out.committed,
       ...(out.sha !== undefined ? { sha: out.sha } : {}),
       attempts: out.attempts,
       error: "",
-      ...(web && out.sha
-        ? {
-          fileUrl: `${web}/-/blob/${out.sha}/${out.path}`,
-          commitUrl: `${web}/-/commit/${out.sha}`,
-        }
-        : {}),
+      ...links,
     };
   } catch (err) {
     return {

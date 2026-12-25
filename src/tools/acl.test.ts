@@ -258,12 +258,18 @@ describe("createSetStatusTool", () => {
     expect(comment?.description).not.toMatch(/\bMR\b|merge request/);
   });
 
-  it("mounts no builtin memory tools on GitHub, whose wiki does not exist", () => {
+  it("mounts builtin memory tools on GitHub only once the org's memory repo exists", () => {
     const github = createToolsForRole("reviewer", {
       ...mockCtx({ role: "reviewer" }),
       forge: gitHubForge({ repo: "acme/app", token: "t" }),
     }, { env: {} });
     expect(github.map((t) => t.name).some((n) => n.startsWith("memory_"))).toBe(false);
+    // The relay names the org once `<org>/agency-memory` exists.
+    const withRepo = createToolsForRole("reviewer", {
+      ...mockCtx({ role: "reviewer" }),
+      forge: gitHubForge({ repo: "acme/app", token: "t" }),
+    }, { env: { KIT_MEMORY_GROUP: "acme" } });
+    expect(withRepo.map((t) => t.name)).toContain("memory_read");
     const gitlab = createToolsForRole("reviewer", mockCtx({ role: "reviewer" }), { env: {} });
     expect(gitlab.map((t) => t.name)).toContain("memory_read");
   });

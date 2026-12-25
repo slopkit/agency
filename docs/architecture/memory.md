@@ -20,6 +20,13 @@ carries `KIT_MEMORY_BACKEND=layer`. On the layer, `KIT_MEMORY_TIERED_PROJECTS` (
 (`FLAT_WIKI_ROLES`): their output is a flat-wiki page something else reads. The run timeline and
 agency's own wiki writes stay on the flat wiki on either system.
 
+On GitHub, builtin memory is the private repo `<org>/agency-memory` (the connection's
+`memoryNamespace`, else the repository's owner), read and pushed with the App's installation token.
+The App cannot create a repository, so `npm run memory:init -- <org>` creates it with the person's
+own `gh` sign-in (`src/cli/memory-init.ts`). The relay names the org in `KIT_MEMORY_GROUP` only
+once the App can read that repo (`src/tenants/memory-repo.ts`); until then the session mounts no
+`memory_*` tools and its instructions say there is no group memory yet.
+
 The operator has no Flue module; its `memory-*` OpenCode adapters call the session's mem service on
 the layer and fall back to the builtin bodies otherwise.
 
