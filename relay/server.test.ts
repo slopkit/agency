@@ -1069,6 +1069,40 @@ describe("createRelayHandler — Rig dispatch", () => {
     });
   });
 
+  it("does not wake the tester for the testing it set itself", async () => {
+    const labels = [{ title: "kit::task" }, { title: "status::testing" }];
+    const { triggered } = await postHook({
+      object_kind: "merge_request",
+      project,
+      user: { username: "bot-tester" },
+      object_attributes: { action: "update", id: 2010, iid: 20, title: "feat", labels },
+      changes: {
+        labels: {
+          previous: [{ title: "kit::task" }, { title: "status::approved" }],
+          current: labels,
+        },
+      },
+    });
+    expect(triggered).toEqual([]);
+  });
+
+  it("wakes the tester when a person sets testing", async () => {
+    const labels = [{ title: "kit::task" }, { title: "status::testing" }];
+    const { triggered } = await postHook({
+      object_kind: "merge_request",
+      project,
+      user: { username: "alice" },
+      object_attributes: { action: "update", id: 2010, iid: 20, title: "feat", labels },
+      changes: {
+        labels: {
+          previous: [{ title: "kit::task" }, { title: "status::approved" }],
+          current: labels,
+        },
+      },
+    });
+    expect(triggered.map((t) => t.sessionName)).toEqual(["agency-42-20-tester"]);
+  });
+
   it("dispatches the documenter at testing-done with the docs step prompt", async () => {
     const labels = [{ title: "kit::task" }, { title: "status::testing-done" }];
     const { status, triggered } = await postHook({

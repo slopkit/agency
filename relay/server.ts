@@ -66,7 +66,7 @@ import { REDRIVE_PATH } from "../src/integration/stall-redrive.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
 import type { DailySessionClient } from "../src/runtime/daily-session.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
-import { HUMAN, KIT, STATUS, parseMrStatus } from "../src/gitlab/labels.ts";
+import { HUMAN, KIT, type MrStatus, STATUS, parseMrStatus } from "../src/gitlab/labels.ts";
 import { clearLiveWorkLabelsAfterMerge } from "../src/gitlab/merged-labels.ts";
 import {
   gitlabApiUrlForBase,
@@ -2216,17 +2216,18 @@ async function handleAgentWebhook(
         }
         labels = settled;
       }
-      // `in-progress` is the working state a role writes as its turn starts
-      // (the developer, the janitor on a refactor). Waking on it hands the role
-      // that wrote it a second prompt while it works. A person who sets it
-      // still wakes the role.
+      // `in-progress` and `testing` are the working states a role writes as
+      // its turn starts (the developer and the janitor; the tester). Waking on
+      // one hands the role that wrote it a second prompt while it works. A
+      // person who sets one still wakes the role.
+      const status = parseMrStatus(labels);
       if (
         !answered &&
-        parseMrStatus(labels) === STATUS.inProgress &&
+        status !== null && OWN_WORKING_STATES.has(status) &&
         isMachineActor(ctx.connection, { username: actor })
       ) {
         console.log(
-          `relay: mr label update is the role's own in-progress project=${ctx.projectId} ` +
+          `relay: mr label update is the role's own ${status} project=${ctx.projectId} ` +
             `mr=!${mrIid} (actor=${actor})`,
         );
         return { dispatched: 0 };
@@ -2265,6 +2266,15 @@ async function handleAgentWebhook(
 
   return null;
 }
+
+/**
+ * States a role sets on its own MR as its turn starts. A machine account
+ * writing one is that role at work, never a reason to wake anyone.
+ */
+const OWN_WORKING_STATES: ReadonlySet<MrStatus> = new Set([
+  STATUS.inProgress,
+  STATUS.testing,
+]);
 
 /** How long a connection's handler, and the secrets in its env, are reused. */
 const CONNECTION_HANDLER_TTL_MS = 5 * 60 * 1000;
