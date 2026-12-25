@@ -686,28 +686,43 @@ then builds one handler per repository.
 
 ### Daily roles
 
-The relay runs the daily roles itself (`src/scheduler/`): every five minutes it
+The relay starts the daily roles (`src/scheduler/`): every five minutes it
 lists each GitLab connection's enrolled projects (member, not archived,
 `.slopkit/config.ts` or `.mjs` on the default branch) and starts each job whose
-slot has passed today, UTC:
+slot on that project has passed today. Each job has a window in UTC, and each
+project gets its own minute inside it (a hash of project and job, the same
+every day), so sixty projects do not start sixty sessions in one tick. The
+windows sit in DeepSeek's off-peak hours; peak is 01:00–04:00 and
+06:00–10:00 UTC on weekdays, when tokens cost twice as much.
 
-| Job | Default slot | Runs |
-|---|---|---|
-| `indexer` | 05:00 | the indexer's daily session (not the map step, which needs a checkout) |
-| `guardian` | 06:00 | `runGuardianDaily` |
-| `janitor` | 07:00 | `runJanitorSurvey` |
-| `documenter-sweep` | 08:00 | `runDocumenterSweep` |
+| Job | Default window (UTC) | CI job the relay plays | In-process run (stored connections) |
+|---|---|---|---|
+| `steward` | 10:00–10:30 | `steward-review` + `steward-page` (this repo) | none |
+| `indexer` | 10:00–11:00 | `kit:indexer-review` | the indexer's daily session (not the map step, which needs a checkout) |
+| `guardian` | 11:00–13:00 | `kit:guardian-review` | `runGuardianDaily` |
+| `janitor` | 13:00–15:00 | `kit:janitor-review` | `runJanitorSurvey` |
+| `documenter-sweep` | 15:00–17:00 | `kit:documenter-sweep` | `runDocumenterSweep` |
 
-A connection moves a job with `"schedule": { "guardian": "09:30" }` or turns it
-off with `false`. Each run is claimed in `agency_daily_run` (one row per
-connection, project, job and UTC day), so several relay pods start it once; the
-row keeps the outcome. A relay down at a slot runs the job when it comes back,
-the same day. The scheduler needs the database; without `FLUE_DATABASE_URL` it
-is off.
+**The relay's own tenant** plays the project's manual CI job: the run gets a
+checkout, a job log and the project's own CI/CD variables. A project asks for a
+role by naming it in its `KIT_DAILY_JOBS` CI/CD variable (`guardian janitor`);
+without it the job is not in its pipelines and the relay records
+`via=ci skipped no kit:… in the last N main pipelines`. The relay looks for the
+job in the five newest non-schedule default-branch pipelines, plays it, and the
+next day retries it there. It never creates a pipeline, which would run the
+project's deploy too. The own tenant is scheduled only with
+`KIT_RELAY_SCHEDULER=on`, a protected CI/CD variable on `slopkit/agency`, so a
+review app never starts a role.
 
-The `default` tenant keeps its GitLab pipeline schedules
-(`kit:ensure-*-schedule`) until `KIT_RELAY_SCHEDULER=on` is set on the relay;
-set it and delete those schedules together, or every role runs twice that day.
+**A stored connection** has no such jobs, so the relay runs the role itself
+with the connection's env plus the project.
+
+A connection moves a job with `"schedule": { "guardian": "09:30" }` (every
+project at that minute) or `"12:00-14:00"` (spread), or turns it off with
+`false`. Each run is claimed in `agency_daily_run` (one row per connection,
+project, job and UTC day), so several relay pods start it once; the row keeps
+the outcome. A relay down at a slot runs the job when it comes back, the same
+day. The scheduler needs the database; without `FLUE_DATABASE_URL` it is off.
 
 Not yet: a project choosing a runtime other than its tenant's default
 (`runtime` in `.slopkit/config.ts` is read by the config loader, not by the

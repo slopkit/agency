@@ -360,6 +360,8 @@ describe(".gitlab-ci.yml guards", () => {
       "MOB_API_KEY",
       // The memory-ask token; unset only leaves `ask` unmounted.
       "MEM_ASK_TOKEN",
+      // The relay scheduler switch; unset (every review app) starts no daily role.
+      "KIT_RELAY_SCHEDULER",
       // Rig child tokens: unset keeps that role on RIG_RUNTIME_TOKEN, which is
       // the per-role switch and the rollback (docs/rig-child-tokens.md).
       "RIG_TOKEN_SCAFFOLDER",

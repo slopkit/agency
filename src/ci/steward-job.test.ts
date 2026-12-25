@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 
 const ci = readFileSync(".gitlab-ci.yml", "utf8");
 
+/** The relay plays both steward jobs (`src/scheduler/`), never a schedule. */
+const STEWARD_RULE =
+  'if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule" && $KIT_DAILY_JOBS =~ /\\bsteward\\b/';
+
 /**
  * One top-level job block: from its key to the next column-0 line. A blank
  * line before the next job must not truncate it — `steward-page` follows
@@ -20,14 +24,14 @@ function jobBlock(name: string): string {
 describe("steward-review CI rules", () => {
   const job = jobBlock("steward-review");
 
-  it("is schedule-only, gated by KIT_RUN_MAINTENANCE, and runs on any Nix runner", () => {
-    expect(job).toContain(
-      'if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"',
-    );
+  it("is a manual job where KIT_DAILY_JOBS names the steward, on any Nix runner", () => {
+    expect(job).toContain(STEWARD_RULE);
     expect(job).toContain("- nix");
     expect(job).not.toContain("k8s");
-    expect(job).toContain("when: always");
+    expect(job).toContain("when: manual");
     expect(job).toContain("when: never");
+    expect(job).toContain("allow_failure: true");
+    expect(job).not.toContain("KIT_RUN_MAINTENANCE");
   });
 
   it("runs the steward daily dispatcher", () => {
@@ -37,7 +41,7 @@ describe("steward-review CI rules", () => {
   it("names the run in the script block, before the dispatcher", () => {
     const script = job.slice(job.indexOf("script:"), job.indexOf("rules:"));
     expect(script).toContain(
-      'echo "steward-daily pipeline=$CI_PIPELINE_ID scheduled_at=$CI_PIPELINE_CREATED_AT"',
+      'echo "steward-daily pipeline=$CI_PIPELINE_ID job=$CI_JOB_ID started_at=$CI_JOB_STARTED_AT"',
     );
     expect(script.indexOf("steward-daily pipeline=")).toBeLessThan(
       script.indexOf("src/cli/steward-daily.ts"),
@@ -74,11 +78,10 @@ describe("steward-page CI rules", () => {
     expect(job).toContain("--wait-s 1800");
   });
 
-  it("shares steward-review's schedule rule and nothing else", () => {
-    expect(job).toContain(
-      'if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"',
-    );
-    expect(job).toContain("when: always");
+  it("shares steward-review's rule and nothing else", () => {
+    expect(job).toContain(STEWARD_RULE);
+    expect(job).toContain("when: manual");
+    expect(job).toContain("allow_failure: true");
     expect(job).toContain("when: never");
     expect(job).toContain("GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN");
   });

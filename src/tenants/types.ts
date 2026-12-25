@@ -74,10 +74,13 @@ export type ForgeConnection = {
   memoryNamespace?: string;
   /**
    * When the relay runs each daily role for this connection's projects, as
-   * `HH:MM` UTC, or `false` for never. Absent jobs keep their default slot
-   * (`DEFAULT_SLOTS` in `src/scheduler/jobs.ts`).
+   * `HH:MM` UTC (every project at that minute), `HH:MM-HH:MM` (each project at
+   * its own minute in the range), or `false` for never. Absent jobs keep their
+   * default window (`DEFAULT_WINDOWS` in `src/scheduler/jobs.ts`).
    */
-  schedule?: Partial<Record<"indexer" | "guardian" | "janitor" | "documenter-sweep", string | false>>;
+  schedule?: Partial<
+    Record<"steward" | "indexer" | "guardian" | "janitor" | "documenter-sweep", string | false>
+  >;
 };
 
 /** A Rig runtime a tenant registered; projects pick one by `name`. */

@@ -133,6 +133,16 @@
       if gawkPush == "" then { } else { GAWK_PUSH_TOKEN = gawkPush; }
     )
     // (
+      # The relay's daily-role scheduler for its own tenant (`src/scheduler/`):
+      # `on` makes it play each project's manual daily CI jobs. A protected
+      # CI/CD variable, so only the production deploy carries it and a review
+      # app never starts a role. Left out when empty, like the lists below.
+      let
+        scheduler = variables.KIT_RELAY_SCHEDULER or "";
+      in
+      if scheduler == "" then { } else { KIT_RELAY_SCHEDULER = scheduler; }
+    )
+    // (
       # SlopKit feedback (`layers/slopkit-feedback`, `feedbackCreateEnv`): the
       # projects that opted in (`group/project`, comma list, `*` for all) and
       # the Mob API key their sessions post with. Each is left out when empty,

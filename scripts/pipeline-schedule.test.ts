@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attributeSchedules, janitorLane } from "./daily-lanes.ts";
+import { attributeSchedules, type DailyLane } from "./daily-lanes.ts";
 import {
   ensureSchedule,
   scheduleApi,
@@ -9,8 +9,8 @@ import {
 } from "./pipeline-schedule.ts";
 
 /**
- * One `scheduleApi` case covers the guardian, janitor, and webhook schedule
- * jobs: each `ensure-*-schedule.ts` takes its endpoint from here.
+ * One `scheduleApi` case covers every schedule job: each
+ * `ensure-*-schedule.ts` takes its endpoint from here.
  */
 describe("scheduleApi", () => {
   it("aims at the pipeline instance when the two variables disagree", () => {
@@ -45,6 +45,18 @@ describe("scheduleDryRun", () => {
     expect(scheduleDryRun([], { KIT_SCHEDULE_DRY_RUN: "0" })).toBe(false);
   });
 });
+
+/**
+ * A lane in the shape the janitor's had while it ran on a schedule: its rows
+ * are the ones `slopkit/agency` carried, which is what these cases replay.
+ */
+const janitorLane: DailyLane = {
+  label: "janitor",
+  description: "Daily janitor review (kit:janitor-review)",
+  cron: "0 7 * * *",
+  gate: { key: "KIT_RUN_JANITOR", value: "1" },
+  jobs: ["kit:janitor-review", "kit:janitor-survey"],
+};
 
 /** What the reconcile asked the API to do, in order. */
 type Call = { method: string; url: string; body?: unknown };
@@ -188,12 +200,12 @@ describe("ensureSchedule", () => {
   });
 
   it("leaves another lane's row and a no-job row alone", async () => {
-    const guardian = {
-      id: 13,
-      description: "Daily guardian review (kit:guardian-review)",
+    const refresh = {
+      id: 12,
+      description: "Daily relay webhook refresh (kit:refresh-webhooks)",
     };
     const maintenance = { id: 1, description: "Daily maintenance (cleanup + steward)" };
-    const { calls, fetchFn } = fakeApi([guardian, maintenance, REVIEW]);
+    const { calls, fetchFn } = fakeApi([refresh, maintenance, REVIEW]);
     const { lines, run } = reconcile({ calls, fetchFn });
     await run();
     expect(lines).toEqual(["janitor schedule id=20 present (vars ensured)"]);
@@ -240,7 +252,7 @@ describe("ensureSchedule", () => {
 });
 
 describe("janitor attribution against the live rows", () => {
-  it("keeps the review, deletes the survey, and ignores the maintenance row", () => {
+  it("keeps the review, deletes the survey and the retired guardian row, ignores the rest", () => {
     const out = attributeSchedules([
       { id: 1, description: "Daily maintenance (cleanup + steward)" },
       { id: 12, description: "Daily relay webhook refresh (kit:refresh-webhooks)" },
@@ -249,8 +261,8 @@ describe("janitor attribution against the live rows", () => {
       REVIEW,
     ], janitorLane);
     expect(out.own?.id).toBe(20);
-    expect(out.leftovers.map((l) => l.schedule.id)).toEqual([18]);
-    expect(out.foreign.map((f) => f.schedule.id)).toEqual([12, 13]);
+    expect(out.leftovers.map((l) => l.schedule.id)).toEqual([13, 18]);
+    expect(out.foreign.map((f) => f.schedule.id)).toEqual([12]);
     expect(out.unattributed.map((s) => s.id)).toEqual([1]);
     expect(out.unowned).toEqual([]);
   });

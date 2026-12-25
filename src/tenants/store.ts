@@ -13,6 +13,7 @@
  * from before ids (account_id null) stay until an admin removes them by
  * login; they admit nobody.
  */
+import { DAILY_JOBS, slotWindow } from "../scheduler/jobs.ts";
 import { AGENT_IDENTITIES, type IdentityRole } from "../agents/identities.ts";
 import { parseSecretRef } from "./secrets.ts";
 import type {
@@ -143,8 +144,8 @@ export function connectionProblem(connection: ForgeConnection): string | null {
   if (apps.length > 0 && connection.forge !== "github") return "appId is for GitHub Apps; this connection is not GitHub";
   if (apps.some((id) => !/^\d+$/.test(id))) return "appId must be the GitHub App's numeric id";
   for (const [job, slot] of Object.entries(connection.schedule ?? {})) {
-    if (!["indexer", "guardian", "janitor", "documenter-sweep"].includes(job)) return `unknown scheduled job ${JSON.stringify(job)}`;
-    if (slot !== false && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(slot))) return `schedule.${job} must be "HH:MM" (UTC) or false`;
+    if (!(DAILY_JOBS as readonly string[]).includes(job)) return `unknown scheduled job ${JSON.stringify(job)}`;
+    if (slot !== false && !slotWindow(String(slot))) return `schedule.${job} must be "HH:MM" or "HH:MM-HH:MM" (UTC), or false`;
   }
   if (connection.machinePattern) {
     try {

@@ -15,12 +15,12 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | --- | --- | --- | --- |
 | `stalled-merges` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | approved work MRs with no merge step left, and work MRs whose status role never ran |
 | `cleanup-projects` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | leftover `dev-agency/test-*` projects |
-| `steward-review` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | the steward's own review of this repo |
+| `steward-review`, `steward-page` | played by the relay daily (`steward`) | `.gitlab-ci.yml`, `stage: maintenance` | the steward's own review of this repo, and proof that its page landed |
 | `identity-roster` | daily maintenance schedule | `.gitlab-ci.yml`, `stage: maintenance` | declared roles the forge does not have, or holds below their declared access level |
-| `indexer-review` | daily indexer schedule | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's knowledge base: the code map, then the session that mines and retires entries |
+| `indexer-review` | played by the relay daily (`indexer`) | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's knowledge base: the code map, then the session that mines and retires entries |
 | `indexer-map` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | a forced rebuild of the code map, without a session |
 | `indexer-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand knowledge pass without a map rebuild; optional, so it never blocks the pipeline |
-| `janitor-review` | daily janitor schedule | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's refactoring backlog, one direct MR and/or one planned spec |
+| `janitor-review` | played by the relay daily (`janitor`) | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's refactoring backlog, one direct MR and/or one planned spec |
 | `janitor-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand quality pass; optional, so it never blocks the pipeline |
 | `agency-layer-npm` | MR or `main` push that touches `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a stale `npmDepsHash` |
 | `agency-devenv-layers` | the same gate: `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a dev-shell image with no `nix` engine, a missing package registry, or a role on the wrong side of the `devenv` layer |
@@ -31,40 +31,41 @@ The first section is the exception in kind: it is not a scheduled job but the de
 ## The schedule gate
 
 Every job on this project's maintenance schedule runs only when
-`$CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"`.
-`stalled-merges`, `steward-review`, `default-branch`, `webhook-deliveries` and `identity-roster`
-carry `needs: []`, so a job that reads GitLab does not queue behind deploy or the live integration
-run; `cleanup-projects` still waits for the earlier stages.
+`$CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"`. None of them starts a model
+session. `stalled-merges`, `default-branch`, `webhook-deliveries` and `identity-roster` carry
+`needs: []`, so a job that reads GitLab does not queue behind deploy or the live integration run;
+`cleanup-projects` still waits for the earlier stages.
 
-The `KIT_RUN_MAINTENANCE` half is not bookkeeping. Every enrolled project has its own guardian,
-janitor, and indexer crons; without the gate, a project's scheduled pipeline would run this report
-against that project with the agency grouped token, and file its findings in the wrong place. The gate
-distinguishes the agency's own maintenance schedule from every other scheduled pipeline.
+The `KIT_RUN_MAINTENANCE` half is not bookkeeping: without it, another project's scheduled pipeline
+would run these reports against that project with the agency grouped token, and file its findings in
+the wrong place.
 
-The janitor cron is gated separately by `KIT_RUN_JANITOR=1`, which `kit:ensure-janitor-schedule`
-sets on the 07:00 UTC schedule (`kit:janitor-review`). `kit:janitor-survey` is the manual job on the
-default branch, so a human can ask for a survey now; `KIT_JANITOR_FOCUS` narrows it to a path or
-area. A merged `kit::refactor` MR also starts a survey from the relay's merge webhook, so the cron is
-the fallback for the case where a refactor or a janitor plan is already open. The manual job is
-`allow_failure: true` because a `when: manual` job with `allow_failure:
-false` blocks every later stage; the daily job is the one that must be red. Neither writes a
-`status::*` label outside a `kit::refactor` MR, and neither merges a non-refactor MR.
+## The daily roles
 
-The indexer cron is gated the same way by `KIT_RUN_INDEXER=1`, which `kit:ensure-indexer-schedule`
-sets on the 05:00 UTC schedule. `kit:indexer-review` runs the deterministic map job and then the
-knowledge session in that one job, because a map that failed must not be followed by a session
-reading yesterday's; it is `allow_failure: false`. `kit:indexer-map` (`KIT_INDEXER_FORCE=1`, so it
-does not stop at an unchanged default branch) and `kit:indexer-survey` are the manual halves on the
-default branch, both optional. The indexer has no MR lane and writes no `status::*` label: its output
-is the page in the memory wiki. `kit:ensure-identities` in the agency repository mints the
-`bot-indexer` user and the group-wide `KIT_TOKEN_INDEXER` variable that the two jobs writing the
-wiki export in `script:` (`kit:indexer-review` and `kit:indexer-map`). `kit:indexer-survey`
-dispatches without an export and works because the PAT is forwarded on session create, so a survey
-missing the line is not misconfigured. When the `bot-indexer` identity exists but the variable does
-not, that script refuses to mint a PAT unless it is given `--rotate`, which is where a project that
-has already run the identity step stands. Per project, one manual `kit:ensure-indexer-schedule` run
-on the default branch creates the cron row. Until the token exists, the daily job fails with that
-name instead of writing the wiki as the bot.
+The steward, indexer, guardian, janitor and documentation sweep are not on pipeline schedules. Each
+is a manual job on default-branch pipelines, and the relay plays it once a day in an off-peak window,
+at each project's own minute (`relay/README.md`, "Daily roles"). A project asks for a role by naming
+it in its `KIT_DAILY_JOBS` CI/CD variable, for example `guardian janitor`; a project without the
+variable has none of these jobs. Every daily job is `needs: []`, so it can be played whatever the
+earlier stages did, and `allow_failure: true`, because a `when: manual` job with
+`allow_failure: false` blocks every later stage. A person can play the same job by hand.
+
+`kit:janitor-survey` is the janitor's manual job for a person; `KIT_JANITOR_FOCUS` narrows it to a
+path or area. A merged `kit::refactor` MR also starts a survey from the relay's merge webhook, so the
+daily run is the fallback for the case where a refactor or a janitor plan is already open. Neither
+writes a `status::*` label outside a `kit::refactor` MR, and neither merges a non-refactor MR.
+
+`kit:indexer-review` runs the deterministic map job and then the knowledge session in that one job,
+because a map that failed must not be followed by a session reading yesterday's.
+`kit:indexer-map` (`KIT_INDEXER_FORCE=1`, so it does not stop at an unchanged default branch) and
+`kit:indexer-survey` are the manual halves on the default branch. The indexer has no MR lane and
+writes no `status::*` label: its output is the page in the memory wiki. `kit:ensure-identities` in
+the agency repository mints the `bot-indexer` user and the group-wide `KIT_TOKEN_INDEXER` variable
+that the two jobs writing the wiki export in `script:` (`kit:indexer-review` and `kit:indexer-map`).
+`kit:indexer-survey` dispatches without an export and works because the PAT is forwarded on session
+create. When the `bot-indexer` identity exists but the variable does not, that script refuses to
+mint a PAT unless it is given `--rotate`. Until the token exists, the daily job fails with that name
+instead of writing the wiki as the bot.
 
 ## Which schedule belongs to which lane
 
@@ -72,40 +73,33 @@ A pipeline schedule is a GitLab row, not a line in the YAML: it outlives the boo
 it. This project carried a `Daily janitor survey (kit:janitor-survey)` row with no variables from an
 older bootstrap, and every 07:03 it started a pipeline whose only jobs were `deploy` and `wait` — a
 production rollout on an unchanged commit, one minute before the pipeline that did the real work.
-The survey job cannot run on a schedule at all, so no variable would ever have made that row useful.
 
 Ownership is therefore the `kit:` job name in the description, read against the catalog in
-`scripts/daily-lanes.ts`. The catalog holds four lanes: the indexer (05:00, `kit:indexer-review`),
-the guardian (06:00, `kit:guardian-review`), the janitor (07:00, `kit:janitor-review` and the
-manual `kit:janitor-survey`), and the webhook refresh (05:00, `kit:refresh-webhooks`). Each
-`kit:ensure-*-schedule` job reconciles its lane:
+`scripts/daily-lanes.ts`. One lane is left there, the webhook refresh (05:00,
+`kit:refresh-webhooks`), which starts no session. `kit:ensure-webhook-daily` reconciles it:
 
 - its own description: kept, created if absent, gate variable re-asserted;
-- a different description naming one of its jobs: deleted, with one line naming the id, the
-  description, the job, and the row's gate variable or `gate=none`;
+- a different description naming one of its jobs, or a job the relay now plays
+  (`RETIRED_JOBS`: the guardian, janitor, indexer and documenter jobs): deleted, with one line
+  naming the id, the description, the job, and the row's gate variable or `gate=none`;
 - a description naming another lane's job: untouched;
 - a description naming a `kit:` job no lane owns: the job fails, naming the schedule id, before
   anything is deleted;
 - a description naming no `kit:` job (the maintenance row reads `Daily maintenance (cleanup +
   steward)`): untouched.
 
-The four are manual jobs on a default-branch pipeline. Play one with `KIT_SCHEDULE_DRY_RUN=1` to get
-the preview: it reads the project, prints the same lines the real pass would write, and changes
-nothing. From a checkout the same thing is a flag:
+Play it with `KIT_SCHEDULE_DRY_RUN=1` to get the preview: it reads the project, prints the same
+lines the real pass would write, and changes nothing. From a checkout the same thing is a flag:
 
 ```bash
 GITLAB_TOKEN=… CI_PROJECT_ID=102 node --experimental-strip-types \
-  scripts/ensure-janitor-schedule.ts --dry-run
+  scripts/ensure-webhook-schedule.ts --dry-run
 ```
 
-The indexer's lane is `scripts/ensure-indexer-schedule.ts`; every lane's script takes the same
-`--dry-run` flag.
-
-Neither the job nor the script takes an argument in CI, so the variable is the only way to see the
-deletion before it happens. The job is `allow_failure: true`, so a reconcile that fails — on an
-unowned `kit:` row, or a refused read — leaves the pipeline green: read the job log, not the pipeline
-status. `scripts/daily-lanes-ci.test.ts` checks the catalog against both CI files, so a renamed
-scheduled job fails a test instead of quietly dropping out of its lane.
+The job is `allow_failure: true`, so a reconcile that fails — on an unowned `kit:` row, or a refused
+read — leaves the pipeline green: read the job log, not the pipeline status.
+`scripts/daily-lanes-ci.test.ts` checks the catalog against both CI files, so a renamed scheduled
+job fails a test instead of quietly dropping out of its lane.
 
 ## A handoff that outlasts a rollout
 
