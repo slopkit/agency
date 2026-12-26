@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -108,10 +108,22 @@ describe("runVerify", () => {
     );
   });
 
-  it("matches a grep check through the real runner", async () => {
+  it("matches a grep check through the real runner with stdin at EOF", async () => {
     const dir = await mkdtemp(join(tmpdir(), "verify-grep-"));
+    const bin = join(dir, "bin");
+    const previousPath = process.env.PATH;
     try {
+      await mkdir(bin, { recursive: true });
+      // The CI test image has no ripgrep. This stand-in blocks while stdin is
+      // an open pipe, as rg does, and answers only when it sees EOF.
+      const rg = join(bin, "rg");
+      await writeFile(
+        rg,
+        "#!/usr/bin/env node\nprocess.stdin.resume();\nprocess.stdin.on('end', () => process.stdout.write('a.ts\\n'));\n",
+      );
+      await chmod(rg, 0o755);
       await writeFile(join(dir, "a.ts"), "export const x = 1\n");
+      process.env.PATH = `${bin}:${previousPath ?? ""}`;
       const out = await runVerify(
         { op: "grep", glob: "*.ts", pattern: "export const" },
         { dir, timeoutMs: 2000 },
@@ -120,6 +132,8 @@ describe("runVerify", () => {
       expect(out.timedOut).toBeUndefined();
       expect(out.detail).toContain("a.ts");
     } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
       await rm(dir, { recursive: true, force: true });
     }
   });
