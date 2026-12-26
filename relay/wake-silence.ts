@@ -209,6 +209,20 @@ function wakeStreamPath(work: AgentWork): string {
   return streamPathForConversation(work.role, wakeConversationId(work));
 }
 
+/**
+ * What the retry did, for the note and the next window.
+ *
+ * `outcome` is the phrase the note carries. `replacedAt` is stamped when a
+ * replacement landed (delete and fresh trigger finished), so the second
+ * silence window starts there rather than at the retry's start. `refused` ends
+ * the wait at once: a provider refusal that a fresh session cannot fix.
+ */
+export type WakeRetryResult = {
+  outcome: string;
+  replacedAt?: string;
+  refused?: boolean;
+};
+
 /** What one attempt at a wake looks like from outside the runtime. */
 type WakeVerdict =
   /** A visible entry arrived inside the window. */
@@ -338,7 +352,7 @@ function silentWakeDetail(
 async function notifyIfWakeStaysSilent(
   silence: WakeSilenceOptions,
   dispatchedAt: string,
-  retry: () => Promise<string>,
+  retry: () => Promise<WakeRetryResult>,
 ): Promise<void> {
   const work = silence.work;
   const transcripts = silence.transcripts;
@@ -366,9 +380,9 @@ async function notifyIfWakeStaysSilent(
   if (await awaitWakeVerdict(watch, dispatchedAt) !== "silent") return;
 
   const retriedAt = new Date(now()).toISOString();
-  let retryOutcome: string;
+  let result: WakeRetryResult;
   try {
-    retryOutcome = await retry();
+    result = await retry();
   } catch (error) {
     const message = errorMessage(error);
     relayLog(
@@ -385,15 +399,25 @@ async function notifyIfWakeStaysSilent(
     );
     return;
   }
-  relayLog(`wake silent path=${path} windowMs=${windowMs} → ${retryOutcome}`);
-  if (await awaitWakeVerdict(watch, retriedAt) !== "silent") return;
+  relayLog(`wake silent path=${path} windowMs=${windowMs} → ${result.outcome}`);
+  if (result.refused) {
+    relayLog(`wake provider refused path=${path} → note`);
+    await notifyDispatchFailure(
+      silence,
+      silentWakeDetail(work, windowMs, result.outcome),
+      dispatchedAt,
+    );
+    return;
+  }
+  const secondSince = result.replacedAt ?? retriedAt;
+  if (await awaitWakeVerdict(watch, secondSince) !== "silent") return;
   relayLog(`wake silent twice path=${path} → note`);
   await notifyDispatchFailure(
     silence,
     silentWakeDetail(
       work,
       windowMs,
-      `retried once (${retryOutcome}) and stayed silent`,
+      `retried once (${result.outcome}) and stayed silent`,
     ),
     dispatchedAt,
   );
@@ -406,7 +430,7 @@ async function notifyIfWakeStaysSilent(
 export function scheduleSilenceCheck(
   silence: WakeSilenceOptions,
   dispatchedAt: string,
-  retry: () => Promise<string>,
+  retry: () => Promise<WakeRetryResult>,
 ): void {
   if (!silence.transcripts || !silence.notifyFailure) return;
   const work = silence.work;

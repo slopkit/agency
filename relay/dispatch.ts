@@ -29,8 +29,10 @@ import {
   transcriptReadPool,
   type TranscriptReader,
   type WakeFailureReport,
+  type WakeRetryResult,
   type WakeSilenceOptions,
 } from "./wake-silence.ts";
+import { classifyProviderRefusal } from "../src/runtime/provider-refusal.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import { roleCreateEnv } from "../src/runtime/role-env.ts";
 import { mintOperatorControlToken, refreshOperatorControlToken } from "../src/runtime/rig-mint.ts";
@@ -346,15 +348,19 @@ async function retryTriggeredWake(
   work: AgentWork,
   prompt: string,
   deps: DispatchDeps,
-): Promise<string> {
+): Promise<WakeRetryResult> {
   const name = agencySessionNameFor(work);
   const existing = await deps.client.getByName(name);
   // Live means a turn can take another prompt where it stands: `idle` (the turn
   // ended), or `creating` when the create has already blown its ready budget —
   // the only reason the verdict lets that status through to here.
   if (existing && isLiveStatus(existing.status)) {
-    await deps.client.prompt(existing, prompt);
-    return `prompted the ${existing.status} session`;
+    try {
+      await deps.client.prompt(existing, prompt);
+      return { outcome: `prompted the ${existing.status} session` };
+    } catch (error) {
+      return await retryAfterPromptRefused(work, prompt, deps, existing, error);
+    }
   }
   if (existing && isResumableStatus(existing.status)) {
     const resumed = await resumeIfParked(
@@ -362,11 +368,46 @@ async function retryTriggeredWake(
       existing,
       lifecycleDeps(work, deps),
     );
-    await deps.client.prompt(resumed, prompt);
-    return "prompted the resumed session";
+    try {
+      await deps.client.prompt(resumed, prompt);
+      return { outcome: "prompted the resumed session" };
+    } catch (error) {
+      return await retryAfterPromptRefused(work, prompt, deps, resumed, error);
+    }
   }
   await triggerWork(work, prompt, deps);
-  return "triggered the session again";
+  return { outcome: "triggered the session again" };
+}
+
+/**
+ * Decide what a refused retry prompt means.
+ *
+ * A replaceable provider or session fault is answered by deleting the named
+ * session once and triggering a fresh one with the same work, prompt, clone and
+ * environment. A billing refusal is permanent for this key, so it ends the wait
+ * with the provider's answer and touches no session. Anything else keeps the
+ * existing behaviour: the throw reaches the silence check, which posts the
+ * could-not-be-sent note. A delete that throws stops before the trigger and
+ * keeps that same path.
+ */
+async function retryAfterPromptRefused(
+  work: AgentWork,
+  prompt: string,
+  deps: DispatchDeps,
+  session: { id: string },
+  error: unknown,
+): Promise<WakeRetryResult> {
+  const refusal = classifyProviderRefusal(error);
+  if (refusal === "billing") {
+    return { outcome: "provider refused: insufficient balance", refused: true };
+  }
+  if (refusal !== "replaceable") throw error;
+  await deps.client.delete(session.id);
+  await triggerWork(work, prompt, deps);
+  return {
+    outcome: "replaced the session",
+    replacedAt: new Date(deps.now?.() ?? Date.now()).toISOString(),
+  };
 }
 
 
