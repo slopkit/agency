@@ -1,0 +1,49 @@
+import type { ServerResponse } from "node:http";
+
+/**
+ * The relay's shared reply helpers.
+ *
+ * Every route writes the same shapes: JSON with `application/json`, plain text
+ * with `text/plain`, HTML with `text/html; charset=utf-8`, and the empty 204
+ * ack. Callers that need the console's `no-store` / `nosniff` pair pass it in;
+ * relay routes do not gain those headers.
+ */
+
+export function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): void {
+  res.writeHead(status, { "Content-Type": "application/json", ...headers })
+    .end(JSON.stringify(body));
+}
+
+export function sendText(
+  res: ServerResponse,
+  status: number,
+  body: string,
+  headers: Record<string, string> = {},
+): void {
+  res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(body);
+}
+
+export function sendHtml(
+  res: ServerResponse,
+  status: number,
+  body: string,
+  headers: Record<string, string> = {},
+): void {
+  res.writeHead(status, {
+    "Content-Type": "text/html; charset=utf-8",
+    ...headers,
+  }).end(body);
+}
+
+/**
+ * The one 204 home: writes only when nothing has started the response, so a
+ * stage that already acked (or answered with a refusal) never answers twice.
+ */
+export function ackOnce(res: ServerResponse): void {
+  if (!res.headersSent) res.writeHead(204).end();
+}
