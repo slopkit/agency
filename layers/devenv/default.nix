@@ -51,7 +51,10 @@
       { domain = "pypi.org"; }
       { domain = "files.pythonhosted.org"; }
     ];
-    fs.writeAllow = [ "$HOME" "/workspace" ];
+    fs.writeAllow = [
+      "$HOME"
+      "/workspace"
+    ];
   };
 
   files.".config/nix/nix.conf" = {
