@@ -19,6 +19,14 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - The developer's and tester's shell has `OPENROUTER_API_KEY`, so they can record the demo runs a task asks for on free OpenRouter models. Their sessions already held the key, but Flue's shell passes on only the variables it is told to, so `rig run <name>-demo` found none and the role stopped to ask a person for it. No other role's shell gets it, and roles still run on the model they ran on before.
+- A model-provider refusal is handled as a provider or session fault instead of a
+  silent wake. When a silent wake's retry prompt is refused because the provider is
+  not configured or the session lost its filesystem, the relay replaces that session
+  once with a fresh one and re-wakes it, starting the next silence window at the
+  replacement; an insufficient-balance refusal deletes nothing and posts `provider
+  refused: insufficient balance` on the MR. A `steward-review` watch whose recovery
+  prompt is refused with the same answers stops on that poll and fails with the
+  provider's line instead of polling out its window and exiting 0.
 - A `protector-check` stopped by a GitLab 502 or 503 runs again by itself. The
   included `protector:check` retried runner and scheduler failures only, so a
   pinned clone or fetch that exited 2 or 128 on a 5xx red the gate until a

@@ -209,6 +209,20 @@ function wakeStreamPath(work: AgentWork): string {
   return streamPathForConversation(work.role, wakeConversationId(work));
 }
 
+/**
+ * What the retry did, for the note and the next window.
+ *
+ * `outcome` is the phrase the note carries. `replacedAt` is stamped when a
+ * replacement landed (delete and fresh trigger finished), so the second
+ * silence window starts there rather than at the retry's start. `refused` ends
+ * the wait at once: a provider refusal that a fresh session cannot fix.
+ */
+export type WakeRetryResult = {
+  outcome: string;
+  replacedAt?: string;
+  refused?: boolean;
+};
+
 /** What one attempt at a wake looks like from outside the runtime. */
 type WakeVerdict =
   /** A visible entry arrived inside the window. */
@@ -325,10 +339,13 @@ function silentWakeDetail(
  * Post the note when the runtime accepted a wake and the conversation stayed
  * silent past the window (SPEC Item 1, option (a)).
  *
- * A silence verdict earns one retry, and the note is written only if the retry
- * is silent too. The retry's window is stamped when the retry starts, so late
- * work from the first attempt cannot read as the second attempt's reply; the
- * note keeps the original stamp, so one wake still has one note key.
+ * A silence verdict earns one retry. When the retry sent a prompt or trigger,
+ * the note is written only if the second window is silent too; that window
+ * starts when the retry started, or when a replacement completed
+ * (`replacedAt`), so late work from the first attempt cannot read as the
+ * replacement's reply. A provider refusal ends the wait at once and posts the
+ * note with the provider's answer. The note keeps the original stamp, so one
+ * wake still has one note key.
  *
  * The reader returns `null` on a failed read, and `null` is deliberately *not*
  * silence: a detector outage must never produce a note. The check shares
@@ -338,7 +355,7 @@ function silentWakeDetail(
 async function notifyIfWakeStaysSilent(
   silence: WakeSilenceOptions,
   dispatchedAt: string,
-  retry: () => Promise<string>,
+  retry: () => Promise<WakeRetryResult>,
 ): Promise<void> {
   const work = silence.work;
   const transcripts = silence.transcripts;
@@ -366,9 +383,9 @@ async function notifyIfWakeStaysSilent(
   if (await awaitWakeVerdict(watch, dispatchedAt) !== "silent") return;
 
   const retriedAt = new Date(now()).toISOString();
-  let retryOutcome: string;
+  let result: WakeRetryResult;
   try {
-    retryOutcome = await retry();
+    result = await retry();
   } catch (error) {
     const message = errorMessage(error);
     relayLog(
@@ -385,15 +402,25 @@ async function notifyIfWakeStaysSilent(
     );
     return;
   }
-  relayLog(`wake silent path=${path} windowMs=${windowMs} → ${retryOutcome}`);
-  if (await awaitWakeVerdict(watch, retriedAt) !== "silent") return;
+  relayLog(`wake silent path=${path} windowMs=${windowMs} → ${result.outcome}`);
+  if (result.refused) {
+    relayLog(`wake provider refused path=${path} → note`);
+    await notifyDispatchFailure(
+      silence,
+      silentWakeDetail(work, windowMs, result.outcome),
+      dispatchedAt,
+    );
+    return;
+  }
+  const secondSince = result.replacedAt ?? retriedAt;
+  if (await awaitWakeVerdict(watch, secondSince) !== "silent") return;
   relayLog(`wake silent twice path=${path} → note`);
   await notifyDispatchFailure(
     silence,
     silentWakeDetail(
       work,
       windowMs,
-      `retried once (${retryOutcome}) and stayed silent`,
+      `retried once (${result.outcome}) and stayed silent`,
     ),
     dispatchedAt,
   );
@@ -406,7 +433,7 @@ async function notifyIfWakeStaysSilent(
 export function scheduleSilenceCheck(
   silence: WakeSilenceOptions,
   dispatchedAt: string,
-  retry: () => Promise<string>,
+  retry: () => Promise<WakeRetryResult>,
 ): void {
   if (!silence.transcripts || !silence.notifyFailure) return;
   const work = silence.work;

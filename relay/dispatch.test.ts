@@ -1143,6 +1143,256 @@ describe("dispatchAgentWork", () => {
     );
   });
 
+  it.each([
+    "FlueError: dispatch(...) failed: Provider is not configured: deepseek",
+    "session agency-42-3-developer has no filesystem",
+  ])(
+    "replaces the session once when the retry prompt fails with %s",
+    async (message) => {
+      resetFailureNotes();
+      const mock = mockClient([
+        session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
+      ]);
+      const prompted: Array<{ id: string; prompt: string }> = [];
+      mock.client.prompt = async (session, prompt) => {
+        prompted.push({ id: session.id, prompt });
+        throw new Error(message);
+      };
+      const notifyFailure = vi.fn(async () => undefined);
+      const tasks: Promise<void>[] = [];
+      await dispatchAgentWork(work, {
+        client: mock.client,
+        notifyFailure,
+        transcripts: { streamEntriesSince: async () => 0 },
+        silentWakeWindowMs: 0,
+        sleep: async () => {},
+        scheduleRecover: (task) => {
+          tasks.push(task());
+        },
+      });
+      await Promise.all(tasks);
+      expect(prompted).toEqual([
+        { id: "sess-idle", prompt: "please deepen auth" },
+      ]);
+      expect(mock.deleted).toEqual(["sess-idle"]);
+      // The fresh trigger carries the first dispatch's conversation id, prompt,
+      // clone and environment: it is the same wake, on a fresh session.
+      expect(mock.triggered).toHaveLength(2);
+      expect(mock.triggered[1]).toEqual(mock.triggered[0]);
+      expect(notifyFailure).toHaveBeenCalledTimes(1);
+      expect(notifyFailure).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining(
+            "retried once (replaced the session) and stayed silent",
+          ),
+        }),
+      );
+    },
+  );
+
+  it.each(["insufficient_balance_error", "402 Insufficient Balance"])(
+    "ends a billing refusal (%s) with no session call and the provider's answer",
+    async (message) => {
+      resetFailureNotes();
+      const mock = mockClient([
+        session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
+      ]);
+      mock.client.prompt = async () => {
+        throw new Error(message);
+      };
+      const notifyFailure = vi.fn(
+        async (_opts: { message: string }) => undefined,
+      );
+      const tasks: Promise<void>[] = [];
+      await dispatchAgentWork(work, {
+        client: mock.client,
+        notifyFailure,
+        transcripts: { streamEntriesSince: async () => 0 },
+        silentWakeWindowMs: 0,
+        sleep: async () => {},
+        scheduleRecover: (task) => {
+          tasks.push(task());
+        },
+      });
+      await Promise.all(tasks);
+      expect(mock.deleted).toEqual([]);
+      expect(mock.triggered).toHaveLength(1);
+      expect(notifyFailure).toHaveBeenCalledTimes(1);
+      const note = String(notifyFailure.mock.calls[0]?.[0]?.message ?? "");
+      expect(note).toContain("provider refused: insufficient balance");
+      expect(note).not.toContain("stayed silent");
+      expect(note).not.toContain("could not be re-sent");
+    },
+  );
+
+  it("leaves an ordinary retry failure on today's could-not-be-sent path", async () => {
+    resetFailureNotes();
+    const mock = mockClient([
+      session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
+    ]);
+    mock.client.prompt = async () => {
+      throw new Error("runtime 502");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: { streamEntriesSince: async () => 0 },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(mock.deleted).toEqual([]);
+    expect(mock.triggered).toHaveLength(1);
+    expect(notifyFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining(
+          "retried once and could not be re-sent: runtime 502",
+        ),
+      }),
+    );
+  });
+
+  it("stops before the fresh trigger when the delete of the replaceable session is refused", async () => {
+    resetFailureNotes();
+    const mock = mockClient([
+      session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
+    ]);
+    mock.client.prompt = async () => {
+      throw new Error("Provider is not configured: deepseek");
+    };
+    mock.client.delete = async () => {
+      throw new Error("delete failed: 500");
+    };
+    const notifyFailure = vi.fn(async () => undefined);
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: { streamEntriesSince: async () => 0 },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(mock.triggered).toHaveLength(1);
+    expect(notifyFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining(
+          "retried once and could not be re-sent: delete failed: 500",
+        ),
+      }),
+    );
+  });
+
+  it("starts the replacement's silence window at the replacement's completion", async () => {
+    resetFailureNotes();
+    const mock = mockClient([
+      session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
+    ]);
+    mock.client.prompt = async () => {
+      throw new Error("Provider is not configured: deepseek");
+    };
+    let clock = 1_000_000;
+    let triggers = 0;
+    const baseTrigger = mock.client.trigger;
+    mock.client.trigger = async (input) => {
+      triggers += 1;
+      // The replacement takes five seconds to delete and trigger.
+      if (triggers === 2) clock += 5_000;
+      return await baseTrigger(input);
+    };
+    const sinceIsos: string[] = [];
+    const notifyFailure = vi.fn(async () => undefined);
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      transcripts: {
+        streamEntriesSince: async (_path, sinceIso) => {
+          sinceIsos.push(sinceIso);
+          return 0;
+        },
+      },
+      silentWakeWindowMs: 0,
+      now: () => clock,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    expect(sinceIsos[0]).toBe("1970-01-01T00:16:40.000Z");
+    expect(sinceIsos.at(-1)).toBe("1970-01-01T00:16:45.000Z");
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a token in a billing refusal out of the provider-refused note", async () => {
+    resetFailureNotes();
+    const token = "glpat-dev-secret-token";
+    const mock = mockClient([
+      session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
+    ]);
+    mock.client.prompt = async () => {
+      throw new Error(`insufficient_balance_error ${token}`);
+    };
+    const notifyFailure = vi.fn(
+      async (_opts: { message: string }) => undefined,
+    );
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      env: { KIT_TOKEN_DEVELOPER: token } as NodeJS.ProcessEnv,
+      notifyFailure,
+      transcripts: { streamEntriesSince: async () => 0 },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    const note = String(notifyFailure.mock.calls[0]?.[0]?.message ?? "");
+    expect(note).not.toContain(token);
+    expect(note).toContain("provider refused: insufficient balance");
+  });
+
+  it("redacts a token carried in runtime error text from the failure note", async () => {
+    resetFailureNotes();
+    const token = "glpat-dev-secret-token";
+    const mock = mockClient([
+      session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
+    ]);
+    mock.client.prompt = async () => {
+      throw new Error(`runtime 502 from ${token}`);
+    };
+    const notifyFailure = vi.fn(
+      async (_opts: { message: string }) => undefined,
+    );
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      env: { KIT_TOKEN_DEVELOPER: token } as NodeJS.ProcessEnv,
+      notifyFailure,
+      transcripts: { streamEntriesSince: async () => 0 },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    const note = String(notifyFailure.mock.calls[0]?.[0]?.message ?? "");
+    expect(note).not.toContain(token);
+    expect(note).toContain("[redacted]");
+  });
+
   it("posts only one note when the dispatch also failed", async () => {
     // The throw path wins: the silence check must not add a second note for the
     // same wake.

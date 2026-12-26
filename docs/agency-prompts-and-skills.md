@@ -481,8 +481,9 @@ These are the texts the relay hands a role as the turn that woke it.
 Separate from prompts: the relay posts a **silent-wake note** when a
 reply-expecting wake produces no assistant text or tool outcome within 120
 seconds *and* its session is not running, after re-sending the wake once; a wake
-whose second attempt is silent too is the one the MR hears about. That note
-names the role, the reason and the retry, and is not itself a prompt.
+whose second attempt is silent too is the one the MR hears about, and an
+insufficient-balance refusal posts the note at once. That note names the role,
+the reason and the retry, and is not itself a prompt.
 
 The marker a wake leaves is not a prompt either: a comment naming a role collects
 👀 when its run starts and ✅ when it ends, a wake with no comment collects the
