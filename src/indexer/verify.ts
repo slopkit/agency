@@ -139,6 +139,35 @@ function clip(text: string, limit: number): string {
   return flat.length <= limit ? flat : `${flat.slice(0, limit - 1)}…`;
 }
 
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+type RunAnswer =
+  | { ok: true; result: ProcessResult }
+  | { ok: false; outcome: VerifyOutcome };
+
+async function runCheck(
+  run: VerifyRunner,
+  command: string,
+  args: string[],
+  timeoutMs: number,
+  limit: number,
+): Promise<RunAnswer> {
+  try {
+    return { ok: true, result: await run(command, args, { timeoutMs }) };
+  } catch (error) {
+    return {
+      ok: false,
+      outcome: {
+        ok: false,
+        unavailable: true,
+        detail: clip(`cannot run ${command}: ${errorText(error)}`, limit),
+      },
+    };
+  }
+}
+
 function timedOutMessage(
   result: ProcessResult,
   fallback: string,
@@ -167,12 +196,14 @@ export async function runVerify(
   switch (check.op) {
     case "path-exists":
     case "path-gone": {
-      const result = await run("rg", [
+      const answer = await runCheck(run, "rg", [
         "--files",
         "--glob",
         check.glob,
         "--null",
-      ], { timeoutMs });
+      ], timeoutMs, limit);
+      if (!answer.ok) return answer.outcome;
+      const result = answer.result;
       if (result.code === 124) {
         return {
           ok: false,
@@ -200,13 +231,15 @@ export async function runVerify(
       };
     }
     case "grep": {
-      const result = await run("rg", [
+      const answer = await runCheck(run, "rg", [
         "--files-with-matches",
         "--glob",
         check.glob,
         "--",
         check.pattern,
-      ], { timeoutMs });
+      ], timeoutMs, limit);
+      if (!answer.ok) return answer.outcome;
+      const result = answer.result;
       if (result.code === 124) {
         return {
           ok: false,
@@ -246,7 +279,15 @@ export async function runVerify(
           detail: `no "${check.name}" script in the package manifest`,
         };
       }
-      const result = await run("npm", ["run", "--silent", check.name], { timeoutMs });
+      const answer = await runCheck(
+        run,
+        "npm",
+        ["run", "--silent", check.name],
+        timeoutMs,
+        limit,
+      );
+      if (!answer.ok) return answer.outcome;
+      const result = answer.result;
       if (result.code === 124) {
         return {
           ok: false,
@@ -276,12 +317,7 @@ export async function runVerify(
         return {
           ok: false,
           unavailable: true,
-          detail: clip(
-            `pipeline request failed: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-            limit,
-          ),
+          detail: clip(`pipeline request failed: ${errorText(error)}`, limit),
         };
       }
       return {

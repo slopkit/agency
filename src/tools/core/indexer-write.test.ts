@@ -183,6 +183,69 @@ describe("indexerWriteTool: checked project pages", () => {
     expect(result.decision).toBe("written");
   });
 
+  it("checks a bulleted verify line in the skill's known-issues layout", async () => {
+    const dir = await checkout({
+      "package.json": JSON.stringify({ scripts: { "test:int": "vitest" } }),
+    });
+    const content = [
+      "# Known issues",
+      "",
+      "## KI-7 `bun test` hangs when the database tunnel is stale",
+      "- type: environment",
+      "- opened: 2026-08-02 · last verified: 2026-11-20",
+      "- symptom: the integration suite hangs at 0% for more than ten minutes",
+      "- cause: the tunnel dies silently and the DSN still resolves",
+      "- fix: restart the tunnel, then `bun run test:int`",
+      "- verify: script test:int",
+      "- source: <pipeline URL>, <MR permalink>",
+    ].join("\n");
+    const data: IndexerWriteData = {
+      scope: "shared",
+      path: "projects/slopkit--agency/known-issues.md",
+      content,
+    };
+    const run: VerifyRunner = async (command, args) => {
+      if (command === "npm") return { code: 0, stdout: "", stderr: "" };
+      return await rgRunner(dir)(command, args);
+    };
+    const result = await indexerWriteTool(context(), data, step, {
+      ...baseDeps(dir),
+      run,
+      enforced: true,
+    });
+    expect(forwardOk).toHaveBeenCalledWith(data);
+    expect(result.decision).toBe("written");
+    expect(result.checks).toMatchObject({ ran: 1, passed: 1, failed: 0 });
+    expect(result.report).toContain(
+      "script test:int -> ok: npm run test:int exited 0",
+    );
+  });
+
+  it("reads * and + list markers and refuses an unparseable bulleted check", async () => {
+    const dir = await checkout({ "present.txt": "ok\n" });
+    const result = await indexerWriteTool(
+      context(),
+      page("* verify: path-exists present.txt\n+ verify: path-exists missing.txt"),
+      step,
+      { ...baseDeps(dir), enforced: true },
+    );
+    expect(forwardOk).not.toHaveBeenCalled();
+    expect(result.decision).toBe("refused");
+    expect(result.checks).toMatchObject({ ran: 2, passed: 1, failed: 1 });
+    expect(result.report).toContain(
+      "path-exists missing.txt -> failed: no file matches missing.txt",
+    );
+    const bad = await indexerWriteTool(
+      context(),
+      page("- verify: rm -rf /"),
+      step,
+      baseDeps(dir),
+    );
+    expect(forwardOk).not.toHaveBeenCalled();
+    expect(bad.decision).toBe("refused");
+    expect(bad.report).toContain('unknown check "rm"');
+  });
+
   it("refuses an unparseable line in both dry run and enforced state", async () => {
     const dir = await checkout();
     for (const enforced of [false, true]) {
@@ -439,6 +502,27 @@ describe("indexerWriteTool: checked project pages", () => {
 });
 
 describe("indexerWriteTool: unchecked writes pass through as before", () => {
+  it("refuses a path the memory resolver rejects instead of forwarding it unchecked", async () => {
+    const dir = await checkout();
+    for (const path of [
+      "../projects/slopkit--agency/index.md",
+      "/shared/projects/slopkit--agency/index.md",
+      "roles/developer/index.md",
+    ]) {
+      forwardOk.mockClear();
+      const result = await indexerWriteTool(
+        context(),
+        { scope: "shared", path, content: "verify: path-exists missing.txt" },
+        step,
+        { ...baseDeps(dir), enforced: true },
+      );
+      expect(forwardOk, path).not.toHaveBeenCalled();
+      expect(result.decision, path).toBe("refused");
+      expect(result.committed, path).toBe(false);
+      expect(result.report, path).toContain("the page was not written");
+    }
+  });
+
   it("does not check the registry, meta, code map, role pages, or another project's page", async () => {
     const dir = await checkout();
     const failing = "verify: path-exists missing.txt";

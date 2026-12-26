@@ -107,7 +107,11 @@ export function createToolsForRole(
   // forwarding to the memory backend, and its name is the raw write's own so
   // the memory rule's tool name stays accurate on either backend. It mounts on
   // the same condition as the memory tools it stands in for.
-  if (role === "indexer" && (layer || builtinMemory)) {
+  if (
+    role === "indexer" &&
+    isToolAllowed(role, "memory.write") &&
+    (layer || builtinMemory)
+  ) {
     tools.push(createIndexerWriteTool(bound, { env }));
   }
   if (

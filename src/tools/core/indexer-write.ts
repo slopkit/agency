@@ -214,23 +214,30 @@ async function defaultForward(
 
 type VerifyLine = { line: number; text: string };
 
+const VERIFY_LINE = /^\s*(?:[-*+]\s+)?(verify:.*)$/i;
+
 function verifyLinesIn(content: string): VerifyLine[] {
   const out: VerifyLine[] = [];
   const lines = content.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    if (/^\s*verify:/i.test(line)) {
-      out.push({ line: i + 1, text: line.trim() });
+    const match = VERIFY_LINE.exec(lines[i]!);
+    if (match) {
+      out.push({ line: i + 1, text: match[1]!.trim() });
     }
   }
   return out;
 }
 
+type CheckedPage =
+  | { kind: "unchecked" }
+  | { kind: "invalid"; error: string }
+  | { kind: "checked"; path: string };
+
 function checkedPage(
   data: IndexerWriteData,
   projectPath: string,
-): string | null {
-  if (!projectPath) return null;
+): CheckedPage {
+  if (!projectPath) return { kind: "unchecked" };
   let normalized: string;
   try {
     normalized = resolveMemoryPath({
@@ -238,23 +245,23 @@ function checkedPage(
       role: "indexer",
       path: data.path,
     });
-  } catch {
-    return null;
+  } catch (error) {
+    return { kind: "invalid", error: errorMessage(error) };
   }
   let root: string;
   try {
     root = `shared/${projectRoot(projectPath)}/`;
-  } catch {
-    return null;
+  } catch (error) {
+    return { kind: "invalid", error: errorMessage(error) };
   }
-  if (!normalized.startsWith(root)) return null;
+  if (!normalized.startsWith(root)) return { kind: "unchecked" };
   const rest = normalized.slice(root.length);
   // The map job owns `meta.md` and the code map; a write to either passes
   // through as before.
   if (!rest || rest === "meta.md" || rest.startsWith("code-map/")) {
-    return null;
+    return { kind: "unchecked" };
   }
-  return normalized;
+  return { kind: "checked", path: normalized };
 }
 
 type CheckOutcome = {
@@ -304,10 +311,23 @@ export async function indexerWriteTool(
     ((input: IndexerWriteData) => defaultForward(ctx, input, step, env, deps.fetchImpl));
 
   const page = checkedPage(data, projectPath);
-  if (!page) return await forward(data);
+  if (page.kind === "unchecked") return await forward(data);
 
   const enforced = deps.enforced ?? indexerSessionEnforced(env);
   const state: IndexerWriteState = enforced ? "enforced" : "dry-run";
+  if (page.kind === "invalid") {
+    const report =
+      `indexer write refused (${state}): ${page.error}; the page was not written.`;
+    return {
+      path: data.path,
+      committed: false,
+      attempts: 0,
+      error: report,
+      state,
+      decision: "refused",
+      report,
+    };
+  }
   const dir = checkoutDir(deps, env);
   const checkout = await (deps.checkoutSha ?? (() => readCheckoutSha(dir, env)))();
 
@@ -338,7 +358,7 @@ export async function indexerWriteTool(
       `  checkout ${checkout}`,
     ].join("\n");
     return {
-      path: page,
+      path: page.path,
       committed: false,
       attempts: 0,
       error: firstLine(report),
@@ -382,7 +402,7 @@ export async function indexerWriteTool(
       `  checkout ${checkout}`,
     ].join("\n");
     return {
-      path: page,
+      path: page.path,
       committed: false,
       attempts: 0,
       error: firstLine(report),
@@ -426,7 +446,7 @@ export async function indexerWriteTool(
 
   return {
     ...answer,
-    path: answer.path ?? page,
+    path: answer.path ?? page.path,
     committed: writeError ? false : (answer.committed ?? true),
     attempts: answer.attempts ?? 0,
     error: writeError,

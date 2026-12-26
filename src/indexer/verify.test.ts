@@ -155,6 +155,26 @@ describe("runVerify", () => {
     expect(thrown.detail).toContain("ECONNRESET");
   });
 
+  it("reports a runner that cannot spawn as unavailable", async () => {
+    const rg = await runVerify({ op: "path-exists", glob: "x" }, {
+      dir: "/repo",
+      run: async () => {
+        throw new Error("spawn rg ENOENT");
+      },
+    });
+    expect(rg).toMatchObject({ ok: false, unavailable: true });
+    expect(rg.detail).toContain("spawn rg ENOENT");
+    const npm = await runVerify({ op: "script", name: "test" }, {
+      dir: "/repo",
+      readManifest: async () => ({ scripts: { test: "vitest" } }),
+      run: async () => {
+        throw new Error("spawn npm ENOENT");
+      },
+    });
+    expect(npm).toMatchObject({ ok: false, unavailable: true });
+    expect(npm.detail).toContain("spawn npm ENOENT");
+  });
+
   it("marks a check cut off at the timeout as timed out, not just failed", async () => {
     const out = await runVerify({ op: "script", name: "slow" }, {
       dir: "/repo",
