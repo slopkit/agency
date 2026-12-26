@@ -1,7 +1,6 @@
 ---
 title: A model-provider refusal replaces the session once
 kind: spec
-mr_iid: 400
 ---
 # A model-provider refusal replaces the session once
 
