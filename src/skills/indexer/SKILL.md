@@ -27,10 +27,10 @@ by `--` (`slopkit/agency` → `slopkit--agency`).
 | `history.md` | One line per retired entry, naming the wiki revision that held the old text. |
 | `notes.md` | Humans write here. You never write it. |
 
-Two files are already written when you start: `code-map/index.md` and
-`code-map/<module>.md`, built by the map job, and `meta.md`, which records the
-commit and extractor. Read them; never edit them, and never restate a code map
-in prose.
+Three things are already written when you start: `code-map/index.md` and
+`code-map/<module>.md`, built by the map job; `meta.md`, which records the
+commit and extractor; and your project's row in `shared/projects/index.md`.
+Read them; never edit them, and never restate a code map in prose.
 
 ## Sources, in this order
 
@@ -154,8 +154,9 @@ non-existent install method, is the case to keep in mind.
 ## The registry
 
 `shared/projects/index.md` maps slug → project path → page → one-line summary →
-last update. Update your project's row when your `index.md` summary changes, and
-leave every other row alone.
+last update. The map run writes your project's row from `index.md`; never edit
+the table. The row is a discovery aid and the page is the source, so a summary
+may be one run behind the page.
 
 ## Mentions
 

@@ -225,6 +225,7 @@ describe("publish-agents CI jobs", () => {
     "scripts/assert-publish-freshness.ts",
     "scripts/fleet-inventory.ts",
     "scripts/publish-shape.ts",
+    "scripts/publish-dry-run.ts",
   ];
 
   const base = block(".publish_agents");
@@ -357,6 +358,10 @@ describe("publish-agents CI jobs", () => {
  * `SLEEP_FOR` is how long it sits. `TRAP_TERM_ON` makes that call ignore TERM,
  * so only the kill grace can end it. Every call is logged before it sleeps, so
  * the log still shows what the script attempted.
+ *
+ * The dry run's build answers `AGENT_BUILD_OUT`/`AGENT_BUILD_ERR` and exits
+ * `AGENT_BUILD_STATUS` (default 0), so a red build's missing-agent line can be
+ * supplied verbatim.
  */
 const STUB_RIG = `#!/usr/bin/env bash
 echo "$*" >> "$CALL_LOG"
@@ -378,6 +383,19 @@ refuse() {
   echo "error: invalid image '$1' — tags use ':' (name:tag); '@' names a runner" >&2
   exit 1
 }
+if [[ "$1" == "workspace" && "$2" == "update" ]]; then
+  : > .workspace-updated
+  exit 0
+fi
+if [[ "$1" == "agent" && "$2" == "build" ]]; then
+  if [[ -n "\${AGENT_BUILD_OUT:-}" ]]; then
+    printf '%s\\n' "$AGENT_BUILD_OUT"
+  fi
+  if [[ -n "\${AGENT_BUILD_ERR:-}" ]]; then
+    printf '%s\\n' "$AGENT_BUILD_ERR" >&2
+  fi
+  exit "\${AGENT_BUILD_STATUS:-0}"
+fi
 if [[ "$1" == "publish" ]]; then
   ref="$2"
   [[ "$ref" == *@* ]] && refuse "$ref"
@@ -442,11 +460,21 @@ type ScriptRun = {
  * still missing on the re-read; `FLEET_STILL_MISSING` roles answer 404 even
  * after a repair; `FLEET_UNREADABLE` carries `role:503` / `role:throw` answers
  * that never repair.
+ *
+ * `omitAgents` removes role directories after the tree is copied (the script
+ * exits early on an empty role list, so the absent-directory case keeps another
+ * role). `nodeUnavailable` builds a PATH without the `node` stub, which is how
+ * a host where no Node resolves looks without dropping bash or the other stubs.
  */
 function runPublishScript(
   env: Record<string, string> = {},
   args: string[] = [],
-  options: { classifier?: boolean; node?: boolean } = {},
+  options: {
+    classifier?: boolean;
+    node?: boolean;
+    omitAgents?: string[];
+    nodeUnavailable?: boolean;
+  } = {},
 ): ScriptRun {
   const dir = mkdtempSync(join(tmpdir(), "publish-agents-"));
   try {
@@ -467,14 +495,28 @@ function runPublishScript(
     );
     cpSync("src/errors.ts", join(dir, "src", "errors.ts"));
     cpSync("src/util/cli-args.ts", join(dir, "src", "util", "cli-args.ts"));
+    cpSync(
+      "scripts/publish-dry-run.ts",
+      join(dir, "scripts", "publish-dry-run.ts"),
+    );
     if (options.classifier !== false) {
       cpSync(
         "scripts/publish-shape.ts",
-        join(dir, "scripts/publish-shape.ts"),
+        join(dir, "scripts", "publish-shape.ts"),
       );
     }
+    // Both classifiers read flags from the tree; the real Node needs that
+    // module beside them in the temp dir too.
+    mkdirSync(join(dir, "src", "util"), { recursive: true });
+    cpSync("src/util/cli-args.ts", join(dir, "src", "util", "cli-args.ts"));
     // The publish loop's input, and this check's: the real tree.
     cpSync("agents", join(dir, "agents"), { recursive: true });
+    for (const role of options.omitAgents ?? []) {
+      rmSync(join(dir, "agents", `agency-${role}`), {
+        recursive: true,
+        force: true,
+      });
+    }
 
     const log = join(dir, "calls.log");
     const driver = join(dir, "fleet-driver.ts");
@@ -543,6 +585,7 @@ process.exitCode = await run({ args, readRegistry });
       stub(
         "node",
         `echo "node $*" >> "$CALL_LOG"
+if [[ -n "\${NODE_SILENT:-}" ]]; then exit 0; fi
 case "$*" in
   *publish-shape.ts*) exec "$REAL_NODE" "$@" ;;
   *fleet-inventory.ts*)
@@ -551,13 +594,38 @@ case "$*" in
     fi
     echo "fleet-inventory fleet=11/11 missing= unreadable="
     ;;
+  *publish-dry-run.ts*) exec "$REAL_NODE" "$@" ;;
 esac
 exit 0`,
       );
-      // `nix build … nixpkgs#nodejs_26` must resolve to the stub node, so the
-      // checks run here instead of being skipped: the script appends `/bin/node`
-      // to what nix prints.
-      stub("nix", `echo '${dir}'`);
+      // `nix build` resolves Node to the stub node, so the decisions run here
+      // instead of being skipped: the script appends `/bin/node` to what nix
+      // prints. `nix eval` answers the dry-run helper from the case's env, or
+      // hangs, so the evaluator's words and its silence are both controllable.
+      stub(
+        "nix",
+        `if [[ "$1" == "eval" ]]; then
+  echo "nix $*" >> "$CALL_LOG"
+  if [[ ! -f .workspace-updated ]]; then
+    echo "nix eval ran outside the workspace the run updated" >&2
+    exit 99
+  fi
+  if [[ -n "\${NIX_EVAL_SLEEP:-}" ]]; then sleep "\${NIX_EVAL_SLEEP}"; fi
+  if [[ -n "\${NIX_EVAL_STDOUT:-}" ]]; then printf '%s\\n' "$NIX_EVAL_STDOUT"; fi
+  if [[ -n "\${NIX_EVAL_STDERR:-}" ]]; then printf '%s\\n' "$NIX_EVAL_STDERR" >&2; fi
+  status="\${NIX_EVAL_STATUS:-}"
+  if [[ -z "$status" ]]; then
+    if [[ -n "\${NIX_EVAL_STDERR:-}" ]]; then status=1; else status=0; fi
+  fi
+  exit "$status"
+fi
+if [[ "$1" == "build" ]]; then
+  if [[ -n "\${NIX_BUILD_NONE:-}" ]]; then exit 1; fi
+  echo '${dir}'
+  exit 0
+fi
+echo '${dir}'`,
+      );
     }
     // Not named `rig`: the script downloads it to ./rig in this same directory,
     // and curl truncating its own source is a race.
@@ -598,6 +666,39 @@ exit 0`,
         if (found) symlinkSync(found, join(restricted, name));
       }
       path = `${join(dir, "bin")}:${restricted}`;
+    } else if (options.nodeUnavailable) {
+      // A host with no Node: keep the shell and core tools, leave `node` out.
+      rmSync(join(dir, "bin", "node"), { force: true });
+      const sysbin = join(dir, "sysbin");
+      mkdirSync(sysbin, { recursive: true });
+      const dirs = (process.env.PATH ?? "/usr/bin:/bin")
+        .split(":")
+        .filter(Boolean);
+      for (const name of [
+        "bash",
+        "env",
+        "chmod",
+        "curl",
+        "timeout",
+        "sed",
+        "head",
+        "mktemp",
+        "rm",
+        "cat",
+        "sleep",
+      ]) {
+        for (const entry of dirs) {
+          const target = join(entry, name);
+          if (!existsSync(target)) continue;
+          try {
+            symlinkSync(target, join(sysbin, name));
+            break;
+          } catch {
+            // Another directory already supplied it; keep the first.
+          }
+        }
+      }
+      path = `${join(dir, "bin")}:${sysbin}`;
     }
 
     const result = spawnSync("bash", ["scripts/ci-publish-agents.sh", ...args], {
@@ -931,6 +1032,8 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(calls.some((call) => call.includes("assert-publish-freshness.ts"))).toBe(
       false,
     );
+    // A budget trip is never classified, so no evaluator is asked.
+    expect(calls.some((call) => call.startsWith("nix eval"))).toBe(false);
     // 3 s of budget and grace against a build that would sit for 60.
     expect(elapsed).toBeLessThan(20_000);
   });
@@ -1193,3 +1296,124 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
   });
 });
 
+
+/**
+ * The one decision a red dry run makes, run end to end against the stub `rig`,
+ * a `nix` stub that distinguishes `eval` from the Node-resolution build, and
+ * the real helper module through the real Node.
+ */
+describe("publish-agents dry run names what the evaluator saw", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
+  const ROLE = "agency-developer";
+  const DIRECTORY = "agents/agency-developer";
+  const ATTRIBUTE = '.#rig.catalog.agents."agency-developer"';
+  const MISSING = `error: agent '${ROLE}' not found (${DIRECTORY}). Create it: rig agent new ${ROLE}`;
+  const EVALUATOR_ERROR =
+    "error: path '/nix/store/abc-source/flake.nix' is not a valid flake reference";
+
+  it("names the role and attribute before a green build, and shows its output", () => {
+    const { calls, stdout, status } = runPublishScript({
+      RIG_PUBLISH_DRY_RUN: "1",
+      AGENT_BUILD_OUT: "rig: built agency-developer",
+    });
+    expect(status).toBe(0);
+    const attributeLine = stdout
+      .split("\n")
+      .find((line) => line.includes(`role=${ROLE}`) && line.includes(ATTRIBUTE));
+    expect(attributeLine).toBeDefined();
+    expect(stdout.indexOf(ATTRIBUTE)).toBeLessThan(
+      stdout.indexOf("rig call: dry-run build agency-developer"),
+    );
+    expect(stdout).toContain("rig: built agency-developer");
+    expect(calls.some((call) => call.startsWith("publish "))).toBe(false);
+    expect(calls.some((call) => call.startsWith("nix eval"))).toBe(false);
+  });
+
+  it("replaces the tool's advice with the directory, attribute and evaluator words", () => {
+    const { calls, stdout, status } = runPublishScript({
+      RIG_PUBLISH_DRY_RUN: "1",
+      AGENT_BUILD_ERR: MISSING,
+      AGENT_BUILD_STATUS: "1",
+      NIX_EVAL_STDERR: EVALUATOR_ERROR,
+    });
+    expect(status).toBe(1);
+    expect(stdout).toContain(DIRECTORY);
+    expect(stdout).toContain(ATTRIBUTE);
+    expect(stdout).toContain(EVALUATOR_ERROR);
+    // The build's advice never reaches the trace, even before the helper runs.
+    expect(stdout).not.toContain("Create it");
+    const evalCall = calls.find((call) => call.startsWith("nix eval "));
+    expect(evalCall).toBeDefined();
+    expect(evalCall).toContain(
+      "--json --no-update-lock-file --no-write-lock-file",
+    );
+    expect(evalCall).toContain(ATTRIBUTE);
+    const helperCall = calls.find((call) =>
+      call.includes("scripts/publish-dry-run.ts")
+    );
+    expect(helperCall).toContain("--status 1");
+    expect(helperCall).toContain(`--role ${ROLE}`);
+  });
+
+  it("keeps the tool's advice when the role directory is absent", () => {
+    const { calls, stdout, status } = runPublishScript(
+      {
+        RIG_PUBLISH_DRY_RUN: "1",
+        AGENT_BUILD_ERR: MISSING,
+        AGENT_BUILD_STATUS: "1",
+        NIX_EVAL_STDERR: EVALUATOR_ERROR,
+      },
+      [],
+      { omitAgents: ["developer"] },
+    );
+    expect(status).toBe(1);
+    expect(stdout).toContain(MISSING);
+    expect(stdout).not.toContain(EVALUATOR_ERROR);
+    expect(calls.some((call) => call.startsWith("nix eval"))).toBe(false);
+  });
+
+  it("keeps the build's output when the evaluator hangs past its bound", () => {
+    const started = Date.now();
+    const { stdout, status } = runPublishScript({
+      RIG_PUBLISH_DRY_RUN: "1",
+      AGENT_BUILD_ERR: MISSING,
+      AGENT_BUILD_STATUS: "1",
+      NIX_EVAL_SLEEP: "60",
+      KIT_PUBLISH_BUILD_BUDGET: "1",
+      KIT_PUBLISH_KILL_GRACE: "2",
+    });
+    const elapsed = Date.now() - started;
+    expect(status).toBe(1);
+    expect(stdout).toContain(MISSING);
+    expect(stdout).not.toContain("exceeded its");
+    expect(elapsed).toBeLessThan(20_000);
+  });
+
+  it("keeps the attribute line and the build's output when no Node resolves", () => {
+    const { stdout, status } = runPublishScript(
+      {
+        RIG_PUBLISH_DRY_RUN: "1",
+        AGENT_BUILD_ERR: MISSING,
+        AGENT_BUILD_STATUS: "1",
+        NIX_EVAL_STDERR: EVALUATOR_ERROR,
+      },
+      [],
+      { nodeUnavailable: true },
+    );
+    expect(status).toBe(1);
+    expect(stdout).toContain(`role=${ROLE}`);
+    expect(stdout).toContain(MISSING);
+    expect(stdout).not.toContain(EVALUATOR_ERROR);
+  });
+
+  it("keeps the build's output when the helper produces no decision", () => {
+    const { stdout, status } = runPublishScript({
+      RIG_PUBLISH_DRY_RUN: "1",
+      AGENT_BUILD_ERR: MISSING,
+      AGENT_BUILD_STATUS: "1",
+      NODE_SILENT: "1",
+    });
+    expect(status).toBe(1);
+    expect(stdout).toContain(`role=${ROLE}`);
+    expect(stdout).toContain(MISSING);
+  });
+});

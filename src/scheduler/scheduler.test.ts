@@ -7,7 +7,8 @@ import type { Tenant } from "../tenants/types.ts";
 import { createDailyRunClaims, type DailyRunClaims, type DailyRunKey } from "./claims.ts";
 import { listEnrolledGitLabProjects } from "./gitlab-projects.ts";
 import { playCiJobs } from "./ci-jobs.ts";
-import { anyWindowOpen, CI_JOBS, DAILY_JOBS, dueJobs, projectSlot, slotMinutes, slotsFor, slotWindow, utcDayOf } from "./jobs.ts";
+import { anyWindowOpen, CI_JOBS, DAILY_JOBS, dueJobs, projectSlot, slotMinutes, slotsFor, slotWindow } from "./jobs.ts";
+import { utcDay } from "../util/day.ts";
 import { createRelayScheduler, projectRunEnv } from "./scheduler.ts";
 
 const at = (iso: string) => Date.parse(iso);
@@ -61,7 +62,7 @@ describe("slots", () => {
     expect(dueJobs(minute(guardianAt - 1), slots, "7")).not.toContain("guardian");
     expect(dueJobs(minute(guardianAt), slots, "7")).toContain("guardian");
     expect(dueJobs(at("2026-12-19T23:00:00Z"), slots, "7")).toHaveLength(5);
-    expect(utcDayOf(at("2026-12-19T23:59:00Z"))).toBe("2026-12-19");
+    expect(utcDay(at("2026-12-19T23:59:00Z"))).toBe("2026-12-19");
   });
 });
 

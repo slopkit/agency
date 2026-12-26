@@ -16,7 +16,7 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { BodyTooLarge, readBody } from "../http-body.ts";
-import { GitHubRequestError, githubRequest } from "../../src/github/http.ts";
+import { GITHUB_API_URL, GitHubRequestError, githubRequest } from "../../src/github/http.ts";
 import { requestOrigin } from "./app.ts";
 import { oauthConfigFromEnv } from "./oauth.ts";
 import type { ConsoleSession } from "./sessions.ts";
@@ -59,7 +59,7 @@ function send(res: ServerResponse, status: number, body: unknown): void {
 
 export function createHostedAdmin(deps: HostedAdminDeps) {
   const { env, store, secrets } = deps;
-  const apiUrl = (env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
+  const apiUrl = (env.GITHUB_API_URL || GITHUB_API_URL).replace(/\/+$/, "");
   const offered = (): HostedRuntime[] => hostedRuntimesFromEnv(env);
   const isAdmin = (s: ConsoleSession) => hostedAdmins(env).has(s.userId);
 

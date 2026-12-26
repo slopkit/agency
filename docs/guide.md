@@ -99,8 +99,11 @@ edges, caps the global page at 600 lines, and writes one page per module; the se
 knowledge pages (`index.md`, `decisions.md`, `known-issues.md`, `runbook.md`, `ownership.md`,
 `glossary.md`, `invariants.md`, `history.md`) and never touches `notes.md`, the map, or `meta.md`.
 Checks are a closed catalog described in the `indexer` skill because the page is model-authored and
-the indexer's checked write runs what it names before the wiki write. `memory_project_list` reads the
-registry; every role's brief names its own project's page. The map is measured by
+the indexer's checked write runs what it names before the wiki write. Every map run also writes the
+project's row in `shared/projects/index.md`, the registry `memory_project_list` reads; the row
+points at the project's page and takes its summary from that page. `npm run indexer:registry-backfill`
+fills the table for project pages that predate the map run. Every role's brief names its own
+project's page. The map is measured by
 `npm run eval:indexer`, which compares an agent with the map against one with `grep` only and passes
 only when accuracy holds and median tokens fall to 60% or less. The daily run is the map job and
 then the session in one CI job (`kit:indexer-review`), so a failed map is never followed by a session

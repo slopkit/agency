@@ -68,7 +68,10 @@ in
         { domain = "*.githubusercontent.com"; }
         { domain = "impeccable.style"; }
       ];
-      fs.writeAllow = [ "/home/agent" "/workspace" ];
+      fs.writeAllow = [
+        "/home/agent"
+        "/workspace"
+      ];
     };
     skills = [
       {

@@ -132,8 +132,11 @@ if it reports a missing page, check `steward-review`'s attempt count before beli
 page every 15 s for 720 s, and while the page is missing it reads that session. A live `idle` session
 is prompted once; a `failed` or absent one is replaced once with a fresh session under the same name,
 prompt, clone, environment and day context, because a failed session has nothing to wake. `running`
-and `creating` are left alone. So the dispatch job can last the handoff's ladder plus 720 s — 400 +
-720 from the two constants, still inside the page guard's 1800 s — and the watch itself exits 0: the
+and `creating` are left alone. A recovery prompt the model provider refuses stops the poll on that
+poll and fails the job with the provider's answer (exit 1), because no further poll can fix a
+missing provider configuration or an empty balance; an ordinary refused prompt keeps polling. So
+the dispatch job can last the handoff's ladder plus 720 s — 400 +
+720 from the two constants, still inside the page guard's 1800 s — and otherwise the watch itself exits 0: the
 red stays with `steward-page`, which is the only job that sees the whole half hour.
 
 ## Stalled merges

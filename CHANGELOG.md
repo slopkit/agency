@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The indexer's map run writes its project's row in the shared wiki's project registry (`shared/projects/index.md`), so a plain read of that table leads to the project's page; the row's summary comes from the page and untouched rows keep their text. `npm run indexer:registry-backfill -- --apply` registers the project pages that already exist, naming pages the forge no longer knows or cannot resolve; without `--apply` it only reports.
 - GitHub repositories get onto the lane without a CI template. See the relay README, *GitHub connections*.
   - The relay creates the `kit`, `status` and `human` labels on a repository the first time an event shows it enrolled (`.slopkit/config.ts` or `.mjs` on the default branch), and again every six hours. A push to the default branch checks at once, so adding the config enrols the repository on that push. It does this for every connection without `agentic.yml`: GitHub, and stored GitLab connections.
   - `/agency scaffolder`, `/agency planner` or `/agency developer` on an issue opens a draft pull request for it: a spec at `status:draft`, or a task at `status:draft` or `status:ready`. The plan file carries the issue's text and `mr_iid`, and the pull request wakes the role. A second summon links the open pull request; another role gets a note saying where to summon it.
@@ -17,6 +18,30 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The developer's and tester's shell has `OPENROUTER_API_KEY`, so they can record the demo runs a task asks for on free OpenRouter models. Their sessions already held the key, but Flue's shell passes on only the variables it is told to, so `rig run <name>-demo` found none and the role stopped to ask a person for it. No other role's shell gets it, and roles still run on the model they ran on before.
+- A model-provider refusal is handled as a provider or session fault instead of a
+  silent wake. When a silent wake's retry prompt is refused because the provider is
+  not configured or the session lost its filesystem, the relay replaces that session
+  once with a fresh one and re-wakes it, starting the next silence window at the
+  replacement; an insufficient-balance refusal deletes nothing and posts `provider
+  refused: insufficient balance` on the MR. A `steward-review` watch whose recovery
+  prompt is refused with the same answers stops on that poll and fails with the
+  provider's line instead of polling out its window and exiting 0.
+- A `protector-check` stopped by a GitLab 502 or 503 runs again by itself. The
+  included `protector:check` retried runner and scheduler failures only, so a
+  pinned clone or fetch that exited 2 or 128 on a 5xx red the gate until a
+  person pressed Retry. The local `protector-check` now takes the component
+  job by `!reference` with `retry: {max: 2, exit_codes: [2, 128]}`, and the
+  included job is turned off. A policy finding exits 1 and still reds the first run.
+- A red `kit-publish-dry-run` no longer tells readers to create an agent
+  directory that is there. `rig` maps every failed evaluation of the role's
+  catalog attribute to its missing-agent advice, so five pipelines red on 13
+  December pointed at a directory every checkout had. The dry run now prints
+  the role directory and catalog attribute it built, and when the advice
+  appears beside an existing directory it prints the evaluator's own error
+  instead. An absent directory, a budget trip, or an evaluator that cannot
+  answer keeps the build's output unchanged, and the run still exits with the
+  build's own status.
 - A role session's memory digest is frozen in its instructions once it is first posted. A digest whose indexes change later reaches the model only as an appended `<memory>` message. Re-rendering the new digest into the instructions used to make DeepSeek read the whole conversation again uncached. That happened every time any role wrote a note on the tiered system, and every time the checkout changed on the built-in one. The instructions also no longer carry the session round, which changed at every wake.
 - The tester is no longer woken by the `status::testing` it sets as its own turn starts. That label used to queue a second prompt into the session that was already testing. A person who sets `status::testing` still wakes the tester.
 - Role sessions compact their conversation before it reaches 300,000 tokens. `deepseek-v4-flash` took its 1,000,000-token window from rig's model table, so Flue almost never compacted, and since every tool call resends the whole conversation, sessions grew to 150,000–385,000 tokens per call: about 2,700 calls used 354M tokens in five hours. The agency layer now sets `contextWindow = 300000` on the model.
@@ -33,6 +58,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
+- The CI template (`agentic.yml`) no longer puts `GITLAB_TOKEN` in the address
+  it installs agency from. It showed in the process list of shared shell
+  runners, and npm wrote it into the cached `node_modules/.package-lock.json`.
+  git now reads it from the job's environment.
 - The operator session no longer holds the runtime's administrative token or the inbound webhook secret. It reads untrusted MR text, so a prompt injection could print either. The relay mints it a token for `session_stop` alone: no scope, and it manages (lists, reads, stops, deletes) Agency's role sessions only, as `KIT_SESSION_CONTROL_TOKEN`. Rig now refuses a create env holding either secret with a 400, so deploy this before that Rig.
 - On the hosted relay, a tenant's handlers no longer run on the shared runtime's administrative token, which created every tenant's sessions as the runtime's operator: they shared its secrets and could find each other's sessions by name. The relay mints each tenant a session token (`label hosted/<tenant>`; `session:create`, `acp`) for every role and a managing token for list, by-name and delete, once, and keeps them in OpenBao under `tenant/<tenant>/runtime/<runtime>/{session,manage}`. A tenant whose tokens cannot be minted gets no runtime token, and its dispatches fail.
 - A trigger whose session name is pinned to another token (a session made before the role's child token) answers 403. The relay neither deletes nor retries it; it logs the name and the cleanup. `node scripts/stale-agency-sessions.ts` lists the Agency sessions no live Agency token reaches, and `--delete` deletes them.

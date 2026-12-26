@@ -47,6 +47,51 @@ describe("the daily handoff jobs", () => {
   });
 });
 
+describe("the protector check", () => {
+  it("disables the included job and runs nothing in it", () => {
+    // The included job's `retry: when` list would merge into a local `retry`
+    // here and silently drop the exit-code retry, so this block only turns the
+    // component's job off.
+    const block = jobBlock(".gitlab-ci.yml", "protector:check").trimEnd();
+    expect(block).toBe("  rules:\n    - when: never");
+  });
+
+  it("runs the component's script with an exit-code retry for a 502/503 fetch", () => {
+    const block = jobBlock(".gitlab-ci.yml", "protector-check");
+    const retry = retryBlock(block);
+    expect(retry).toContain("max: 2");
+    expect(retry).toMatch(/exit_codes:\s*\[2,\s*128\]/);
+    expect(retry).not.toContain("when:");
+    for (const key of [
+      "stage",
+      "image",
+      "interruptible",
+      "coverage",
+      "variables",
+      "script",
+      "artifacts",
+    ]) {
+      expect(block).toContain(`  ${key}: !reference [protector:check, ${key}]`);
+    }
+  });
+
+  it("keeps the component's runner tag and every pipeline source it ran on", () => {
+    // The rules are copied, not referenced: dropping one would leave that
+    // pipeline source with no protector check and no failing test.
+    const block = jobBlock(".gitlab-ci.yml", "protector-check");
+    expect(block).toMatch(/\n {2}tags:\n {4}- nix\n/);
+    for (const rule of [
+      '$CI_PIPELINE_SOURCE == "merge_request_event"',
+      "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH",
+      '$CI_PIPELINE_SOURCE == "pipeline"',
+      '$CI_PIPELINE_SOURCE == "trigger"',
+      '$CI_PIPELINE_SOURCE == "api"',
+    ]) {
+      expect(block).toContain(`    - if: ${rule}\n`);
+    }
+  });
+});
+
 describe("kit:refresh-webhooks", () => {
   it("keeps its runner retry and gains no exit_codes", () => {
     // It runs `reconcile-project-hooks.ts` and never calls the runtime, so a
