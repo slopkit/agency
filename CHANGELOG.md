@@ -48,6 +48,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
+- The CI template (`agentic.yml`) no longer puts `GITLAB_TOKEN` in the address
+  it installs agency from. It showed in the process list of shared shell
+  runners, and npm wrote it into the cached `node_modules/.package-lock.json`.
+  git now reads it from the job's environment.
 - The operator session no longer holds the runtime's administrative token or the inbound webhook secret. It reads untrusted MR text, so a prompt injection could print either. The relay mints it a token for `session_stop` alone: no scope, and it manages (lists, reads, stops, deletes) Agency's role sessions only, as `KIT_SESSION_CONTROL_TOKEN`. Rig now refuses a create env holding either secret with a 400, so deploy this before that Rig.
 - On the hosted relay, a tenant's handlers no longer run on the shared runtime's administrative token, which created every tenant's sessions as the runtime's operator: they shared its secrets and could find each other's sessions by name. The relay mints each tenant a session token (`label hosted/<tenant>`; `session:create`, `acp`) for every role and a managing token for list, by-name and delete, once, and keeps them in OpenBao under `tenant/<tenant>/runtime/<runtime>/{session,manage}`. A tenant whose tokens cannot be minted gets no runtime token, and its dispatches fail.
 - A trigger whose session name is pinned to another token (a session made before the role's child token) answers 403. The relay neither deletes nor retries it; it logs the name and the cleanup. `node scripts/stale-agency-sessions.ts` lists the Agency sessions no live Agency token reaches, and `--delete` deletes them.

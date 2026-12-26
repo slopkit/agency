@@ -132,10 +132,22 @@ variables:
       if [ -f package.json ] && grep -q "\"$KIT_AGENCY_PKG\"" package.json 2>/dev/null && [ -f package-lock.json ]; then
         npm ci
         npm install @flue/cli@2.0.3 "$SDK" --no-save
-      elif [ -n "${GITLAB_TOKEN:-}" ]; then
-        npm install "git+https://oauth2:${GITLAB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" @flue/cli@2.0.3 "$SDK" --no-save
-      elif [ -n "${CI_JOB_TOKEN:-}" ]; then
-        npm install "git+https://gitlab-ci-token:${CI_JOB_TOKEN}@${HOST}/${KIT_AGENCY_PROJECT}.git#${KIT_AGENCY_REF}" @flue/cli@2.0.3 "$SDK" --no-save
+      elif [ -n "${GITLAB_TOKEN:-${CI_JOB_TOKEN:-}}" ]; then
+        # git asks this helper for the credentials, and it reads the token from
+        # the environment. A token in the URL would show in `ps` on a shell
+        # runner and stay in the cached node_modules/.package-lock.json. The
+        # empty helper drops any other one for this host, and the url rule keeps
+        # the runner's own rewrite to a job-token URL out: git takes the longest
+        # match.
+        kit_agency_git="https://${HOST}/${KIT_AGENCY_PROJECT}.git"
+        (
+          export GIT_CONFIG_COUNT=3
+          export GIT_CONFIG_KEY_0="credential.https://${HOST}.helper" GIT_CONFIG_VALUE_0=""
+          export GIT_CONFIG_KEY_1="credential.https://${HOST}.helper"
+          export GIT_CONFIG_VALUE_1='!f() { test "$1" = get || exit 0; if [ -n "$GITLAB_TOKEN" ]; then echo username=oauth2; echo "password=$GITLAB_TOKEN"; else echo username=gitlab-ci-token; echo "password=$CI_JOB_TOKEN"; fi; }; f'
+          export GIT_CONFIG_KEY_2="url.${kit_agency_git}.insteadOf" GIT_CONFIG_VALUE_2="${kit_agency_git}"
+          npm install "git+${kit_agency_git}#${KIT_AGENCY_REF}" @flue/cli@2.0.3 "$SDK" --no-save
+        )
       else
         npm install "$KIT_AGENCY_PKG@$[[ inputs.agency_version ]]" @flue/cli@2.0.3 "$SDK" --no-save
       fi
