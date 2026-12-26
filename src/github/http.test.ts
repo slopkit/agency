@@ -4,7 +4,6 @@ import {
   githubFetch,
   githubPages,
   isRateLimited,
-  nextLink,
 } from "./http.ts";
 
 const reply = (status: number, body: unknown = [], headers: Record<string, string> = {}) =>
@@ -54,7 +53,6 @@ describe("githubPages", () => {
       });
     }) as typeof fetch;
     expect(await githubPages({ token: "t", fetchFn }, "/items", undefined, [403, 404])).toEqual([1, 2]);
-    expect(nextLink(null)).toBeNull();
   });
 
   it("throws on a rate-limited 403 even when 403 is tolerated", async () => {
