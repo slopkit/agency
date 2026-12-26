@@ -397,6 +397,28 @@ describe("indexerWriteTool: checked project pages", () => {
     expect(result.decision).toBe("would-refuse");
   });
 
+  it("returns promptly when a script check times out with a grandchild running", async () => {
+    const dir = await checkout({
+      "package.json": JSON.stringify({ scripts: { slow: "sleep 5; echo done" } }),
+    });
+    const started = Date.now();
+    const result = await indexerWriteTool(
+      context(),
+      page("verify: script slow"),
+      step,
+      {
+        ...baseDeps(dir),
+        run: (command, args, opts) =>
+          runProcess(command, args, dir, { timeoutMs: opts?.timeoutMs }),
+        timeoutMs: 200,
+        enforced: false,
+      },
+    );
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(result.checks).toMatchObject({ ran: 1, timedOut: 1, failed: 0 });
+    expect(result.report).toContain("script slow -> timed-out");
+  });
+
   it("forwards to the mem service with the session caller headers", async () => {
     const dir = await checkout({ "present.txt": "ok\n" });
     const seen: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];

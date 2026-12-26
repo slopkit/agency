@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseVerify, renderVerify, runVerify, verifyLine } from "./verify.ts";
 import type { ProcessResult } from "../util/process.ts";
@@ -103,6 +106,22 @@ describe("runVerify", () => {
       ["--files-with-matches", "--glob", "src/**/*.ts", "--", "rust"],
       expect.anything(),
     );
+  });
+
+  it("matches a grep check through the real runner", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "verify-grep-"));
+    try {
+      await writeFile(join(dir, "a.ts"), "export const x = 1\n");
+      const out = await runVerify(
+        { op: "grep", glob: "*.ts", pattern: "export const" },
+        { dir, timeoutMs: 2000 },
+      );
+      expect(out).toMatchObject({ ok: true });
+      expect(out.timedOut).toBeUndefined();
+      expect(out.detail).toContain("a.ts");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("refuses a script the manifest does not declare", async () => {

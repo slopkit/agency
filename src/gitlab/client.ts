@@ -101,6 +101,7 @@ export type GitLabNote = {
 export type GitLabPipeline = {
   id: number;
   status: string;
+  source?: string;
   web_url?: string;
 };
 

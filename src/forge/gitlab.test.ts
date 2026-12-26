@@ -95,21 +95,27 @@ describe("GitLabForge", () => {
     ]);
   });
 
-  it("reads the latest default-branch pipeline", async () => {
+  it("reads the latest default-branch pipeline, skipping merged-results pipelines", async () => {
     const client = {
       getProject: vi.fn(async () => ({ default_branch: "main" })),
       listProjectPipelines: vi.fn(async () => [
-        { id: 5, status: "failed", web_url: "https://p/5" },
+        {
+          id: 6,
+          status: "failed",
+          source: "merge_request_event",
+          web_url: "https://p/6",
+        },
+        { id: 5, status: "success", source: "push", web_url: "https://p/5" },
       ]),
     } as unknown as GitLabClient;
     expect(await gitLabForge(client).latestDefaultBranchPipeline()).toEqual({
       id: 5,
-      status: "failed",
+      status: "success",
       url: "https://p/5",
     });
     expect(client.listProjectPipelines).toHaveBeenCalledWith({
       ref: "main",
-      perPage: 1,
+      perPage: 20,
     });
   });
 });

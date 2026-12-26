@@ -202,10 +202,13 @@ export class GitLabForge implements Forge {
   async latestDefaultBranchPipeline() {
     const branch = await this.getDefaultBranch();
     if (!branch) return null;
-    const [pipeline] = await this.client.listProjectPipelines({
+    const pipelines = await this.client.listProjectPipelines({
       ref: branch,
-      perPage: 1,
+      perPage: 20,
     });
+    // A merged-results pipeline can carry the default branch's ref while
+    // belonging to an MR; it must not decide whether the branch is green.
+    const pipeline = pipelines.find((p) => p.source !== "merge_request_event");
     if (!pipeline) return null;
     return {
       id: pipeline.id,
