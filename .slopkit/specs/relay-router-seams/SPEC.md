@@ -8,7 +8,8 @@ mr_iid: 404
 ## Problem Statement
 
 `createRelayHandler` is being given one handler per route group by the
-`relay-handler-seams` epic (`!320`). Its outer sibling, `createRelayRouter`
+`relay-handler-seams` epic (`!320`), through its two tasks (`!396`, `!397`). Its
+outer sibling, `createRelayRouter`
 (`relay/server.ts:2309`–`:2702`, 394 lines), is left as it is there, on the
 stated ground that "a later spec can take the outer router on its own". This is
 that spec.
@@ -58,11 +59,10 @@ still gets the same status, headers and body as today.
 ## Delivery shape
 
 - Size: medium
-- Shape: epic + two tasks, mirroring the handler epic's split
-- Rationale: connection dispatch and hosted App/boundary have separate
-  authorities and failure answers, and each is large enough to review alone;
-  both touch `createRelayRouter`'s closure, so they ship one at a time and
-  depend on the shared reply/ack module from the handler epic's first task.
+- Shape: single-epic
+- Rationale: one closure split into two reviewable route groups after the
+  handler epic's shared reply/ack module lands; the epic plan picks the task
+  boundary when the epic merges.
 
 ## User Stories
 
@@ -97,11 +97,11 @@ still gets the same status, headers and body as today.
   Each group returns whether it answered. The env handler is the last entry and
   owns the fall-through.
 - **Shared reply and ack home.** The router uses the reply/ack module that the
-  handler epic's first task creates (`sendJson`, `sendText`, `sendHtml`,
-  `ackOnce`), not a second copy. Its four 204 sites become `ackOnce` calls and
-  its plain-text answers keep exactly the headers and bodies they send today.
-  If the module has not landed when the task starts, the task takes the module
-  from that task's branch or waits for it; it does not add another reply helper.
+  handler epic's first task (`!396`) creates (`sendJson`, `sendText`,
+  `sendHtml`, `ackOnce`), not a second copy. Its four 204 sites become
+  `ackOnce` calls and its plain-text answers keep exactly the headers and
+  bodies they send today. This work starts once `!396` is on main; it does not
+  add a second reply helper or copy the module from an unmerged branch.
 - **Connection dispatch as one group.** The connection group owns the registry
   lookup for a connection id, the default-connection exclusion, the per-forge
   dispatch, the per-connection token provider cache, the five-minute handler
@@ -137,7 +137,8 @@ still gets the same status, headers and body as today.
   checks its signature on the raw body before parsing and before minting
   anything, and fails closed when the webhook secret is unset. Body limits
   stay at the webhook maximum; `413` keeps its error text, `401` its
-  `text/plain` body, `400` its JSON-message body, `404` its plain body, `503`
+  `text/plain` body, `400` its plain `body is not JSON` or
+  `installation names no account` body, `404` its plain `not found` body, `503`
   its `connection unavailable` body with `text/plain`, and `202` its reason
   body.
 - **No new state or crossing.** No new environment variable, option, route,
