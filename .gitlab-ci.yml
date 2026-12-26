@@ -923,6 +923,35 @@ kit:indexer-eval:
 
 # Run Protector's check on the Nix runner, as slopkit/cram does: the Execution
 # Shell is substituted from cache.slopkit.dev, which other runners cannot use.
+#
+# The included `protector:check` job carries a `retry: when` list, and GitLab
+# deep-merges an included job's hash into a local job of the same name. A job
+# with both `when` and `exit_codes` silently loses the exit-code retry, so the
+# included job is disabled here and `protector-check` runs the component's own
+# script: a GitLab 502/503 during a pinned clone or fetch exits 2 or 128 and is
+# retried, while a policy finding exits 1 and reds the first run.
 protector:check:
+  rules:
+    - when: never
+
+protector-check:
+  stage: !reference [protector:check, stage]
+  image: !reference [protector:check, image]
+  interruptible: !reference [protector:check, interruptible]
   tags:
     - nix
+  retry:
+    max: 2
+    exit_codes: [2, 128]
+  coverage: !reference [protector:check, coverage]
+  variables: !reference [protector:check, variables]
+  script: !reference [protector:check, script]
+  artifacts: !reference [protector:check, artifacts]
+  # The component job's rules, copied: the local `protector:check` override
+  # replaced the rules a `!reference` would read.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "pipeline"
+    - if: $CI_PIPELINE_SOURCE == "trigger"
+    - if: $CI_PIPELINE_SOURCE == "api"
