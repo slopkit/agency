@@ -232,17 +232,19 @@ and, when the window closes empty, asks the runtime what the session is doing.
   too (`isWorkingStatus` in `src/runtime/session.ts` — live minus `idle`).
 - **One retry, never a loop.** A silent wake is re-sent once through the
   transport that carried it, with the same prompt, session name and conversation
-  id, and its own window stamped when the retry starts. An existing session is
-  woken in place (prompted when idle, resumed when parked) because the trigger
-  route answers a duplicate session name by deleting and recreating it, which
-  would throw away the transcript the deadline just read. A prompt the provider
-  refuses is handled by kind: a provider that is not configured or a session
-  whose filesystem is gone deletes that named session and triggers a fresh one
-  with the same wake, once, and the next window starts when the replacement
-  landed; an insufficient-balance refusal touches no session and posts the note
-  as `provider refused: insufficient balance`. Any other refusal keeps the
-  could-not-be-sent path. The note is written only if the retry is silent too,
-  and it names the window, the conversation and what the retry came back with.
+  id. An existing session is woken in place (prompted when idle, resumed when
+  parked) because the trigger route answers a duplicate session name by deleting
+  and recreating it, which would throw away the transcript the deadline just
+  read. A prompt the provider refuses is handled by kind: a provider that is not
+  configured or a session whose filesystem is gone deletes that named session
+  and triggers a fresh one with the same wake, once, and the next window starts
+  when the replacement landed; an insufficient-balance refusal touches no
+  session and posts the note at once as `provider refused: insufficient
+  balance`. Any other refusal keeps the could-not-be-sent path. A prompt or
+  trigger retry's own window is stamped when the retry starts (or when a
+  replacement landed), and the note is written only if that second window is
+  silent too; it names the window, the conversation and what the retry came back
+  with.
   **Known gap:** the retry is the one path here that can create a session, and it
   runs up to two windows (≈4 min) after the dispatch. An MR that merges, or is
   closed and wiped, inside that window can get one idle session created after the
