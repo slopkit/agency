@@ -30,12 +30,12 @@ import type { ForgeConnection } from "../tenants/types.ts";
 import type { DailyRunClaims } from "./claims.ts";
 import { playCiJobs, type CiJobOutcome, type PlayCiJobsOpts } from "./ci-jobs.ts";
 import { listEnrolledGitLabProjects, type EnrolledProject } from "./gitlab-projects.ts";
+import { utcDay } from "../util/day.ts";
 import {
   anyWindowOpen,
   CI_JOBS,
   dueJobs,
   slotsFor,
-  utcDayOf,
   type DailyJob,
 } from "./jobs.ts";
 
@@ -155,7 +155,7 @@ export function createRelayScheduler(deps: RelaySchedulerDeps) {
 
   async function tickOnce(): Promise<void> {
     const at = now();
-    const day = utcDayOf(at);
+    const day = utcDay(at);
     for (const connection of await scheduled()) {
       const slots = slotsFor(connection.schedule);
       if (!anyWindowOpen(at, slots)) continue;
