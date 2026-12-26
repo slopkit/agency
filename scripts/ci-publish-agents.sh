@@ -162,12 +162,13 @@ fi
 # the header names the CLI version, which only the downloaded binary can answer.
 # It keeps a budget and a named failure all the same — a download that wedges
 # used to leave no line at all until the job timeout — and its error line carries
-# the URL and the status, which is everything the download knows.
+# the URL and the status, which is everything the download knows. The job token
+# comes on stdin: an argument would show it in the runner's process list.
 download_status=0
 timeout --kill-after="$KILL_GRACE" "$UPDATE_BUDGET" curl -fsSL \
   -H "Cache-Control: no-cache" \
-  ${CI_JOB_TOKEN:+-H "JOB-TOKEN: ${CI_JOB_TOKEN}"} \
-  "$RIG_CLI_URL" -o ./rig || download_status=$?
+  ${CI_JOB_TOKEN:+-H @-} \
+  "$RIG_CLI_URL" -o ./rig <<<"JOB-TOKEN: ${CI_JOB_TOKEN:-}" || download_status=$?
 if [[ $download_status -eq 124 || $download_status -eq 137 ]]; then
   echo "ERROR: rig CLI download from ${RIG_CLI_URL} exceeded its ${UPDATE_BUDGET}s budget; killed after a ${KILL_GRACE}s grace"
   exit 124
