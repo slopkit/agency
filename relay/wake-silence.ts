@@ -339,10 +339,13 @@ function silentWakeDetail(
  * Post the note when the runtime accepted a wake and the conversation stayed
  * silent past the window (SPEC Item 1, option (a)).
  *
- * A silence verdict earns one retry, and the note is written only if the retry
- * is silent too. The retry's window is stamped when the retry starts, so late
- * work from the first attempt cannot read as the second attempt's reply; the
- * note keeps the original stamp, so one wake still has one note key.
+ * A silence verdict earns one retry. When the retry sent a prompt or trigger,
+ * the note is written only if the second window is silent too; that window
+ * starts when the retry started, or when a replacement completed
+ * (`replacedAt`), so late work from the first attempt cannot read as the
+ * replacement's reply. A provider refusal ends the wait at once and posts the
+ * note with the provider's answer. The note keeps the original stamp, so one
+ * wake still has one note key.
  *
  * The reader returns `null` on a failed read, and `null` is deliberately *not*
  * silence: a detector outage must never produce a note. The check shares

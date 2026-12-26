@@ -1333,6 +1333,36 @@ describe("dispatchAgentWork", () => {
     expect(notifyFailure).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a token in a billing refusal out of the provider-refused note", async () => {
+    resetFailureNotes();
+    const token = "glpat-dev-secret-token";
+    const mock = mockClient([
+      session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
+    ]);
+    mock.client.prompt = async () => {
+      throw new Error(`insufficient_balance_error ${token}`);
+    };
+    const notifyFailure = vi.fn(
+      async (_opts: { message: string }) => undefined,
+    );
+    const tasks: Promise<void>[] = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      env: { KIT_TOKEN_DEVELOPER: token } as NodeJS.ProcessEnv,
+      notifyFailure,
+      transcripts: { streamEntriesSince: async () => 0 },
+      silentWakeWindowMs: 0,
+      sleep: async () => {},
+      scheduleRecover: (task) => {
+        tasks.push(task());
+      },
+    });
+    await Promise.all(tasks);
+    const note = String(notifyFailure.mock.calls[0]?.[0]?.message ?? "");
+    expect(note).not.toContain(token);
+    expect(note).toContain("provider refused: insufficient balance");
+  });
+
   it("redacts a token carried in runtime error text from the failure note", async () => {
     resetFailureNotes();
     const token = "glpat-dev-secret-token";

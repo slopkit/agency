@@ -331,7 +331,10 @@ function wakeSilence(
  * resumed when parked, prompted when it is idle — because `triggerWork` answers
  * a duplicate session name with a 409 and its fallback deletes then recreates,
  * which would throw away the transcript of the very session the deadline just
- * found. Only an absent (or unrecoverable) session is triggered again.
+ * found. An absent (or unrecoverable) session is triggered again. A prompt
+ * refused with a replaceable provider or session fault deletes the named
+ * session and triggers a fresh one with the same wake; a billing refusal makes
+ * no session call and returns the provider's answer for the note.
  *
  * The one `creating` session that reaches here is a create that already outlived
  * its ready budget (`wake-silence.ts`'s `awaitWakeVerdict` only calls it silent
