@@ -1,0 +1,13 @@
+// Hunt Snapshot v1
+
+exports[`The backfill names skipped pages and writes nothing on a dry run › backfill dry run report`] = `
+[
+  "registry backfill slopkit/kit-memory-flat-wiki dry-run=true",
+  "would write slopkit--agency -> slopkit/agency (shared/projects/slopkit--agency/index.md)",
+  "would write slopkit--cram -> slopkit/cram (shared/projects/slopkit--cram/index.md)",
+  "skip       shared/projects/slopkit--dead/index.md (no live project)",
+  "would write slopkit--dev-agency--test-live -> slopkit/dev-agency/test-live (shared/projects/slopkit--dev-agency--test-live/index.md)",
+  "skip       shared/projects/slopkit-rig.md (loose file)",
+  "registered=3 unchanged=0 skipped_dead=1 skipped_loose=1 skipped_ambiguous=0 failed=0 committed=false dry-run=true",
+]
+`;
