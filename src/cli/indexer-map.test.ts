@@ -234,11 +234,16 @@ describe("runIndexerMap registry row", () => {
       ),
     ).toHaveLength(1);
 
-    const unchanged = await runIndexerMap(env, deps);
+    const unchanged = await runIndexerMap({ ...env, now: "2026-12-26" }, deps);
     expect(unchanged.rebuilt).toBe(false);
     expect(unchanged.committed).toBe(false);
     expect(commitCount(repo.dir)).toBe(beforeRestore + 1);
     expect(git(repo.dir, ["status", "--porcelain"]).trim()).toBe("");
+    expect(
+      parseProjectRegistry(
+        await readFile(join(repo.dir, "shared/projects/index.md"), "utf8"),
+      )[0]?.updated,
+    ).toBe("2026-12-25");
   });
 
   it("writes an empty summary before the page exists, then picks up the lead", async () => {
@@ -264,11 +269,12 @@ describe("runIndexerMap registry row", () => {
       "# Fresh\n\nThe fresh project leads with `a | b`.\n",
     );
     await commitAll(repo, "add page");
-    const result = await runIndexerMap(env, deps);
+    const result = await runIndexerMap({ ...env, now: "2026-12-26" }, deps);
     expect(result.committed).toBe(true);
     const updated = parseProjectRegistry(
       await readFile(join(repo.dir, "shared/projects/index.md"), "utf8"),
     )[0];
     expect(updated?.summary).toBe("The fresh project leads with `a | b`.");
+    expect(updated?.updated).toBe("2026-12-26");
   });
 });

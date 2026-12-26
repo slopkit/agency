@@ -28,6 +28,7 @@ import {
 } from "../indexer/publish.ts";
 import {
   pageSummary,
+  parseProjectRegistry,
   registryEntry,
   upsertRegistryEntry,
 } from "../indexer/registry.ts";
@@ -129,6 +130,8 @@ export async function syncProjectRegistry(opts: {
   repo: MemoryRepo;
   projectPath: string;
   updated: string;
+  /** True when the map itself rebuilt, so the row carries this run's date. */
+  rebuilt?: boolean;
   read?: typeof memoryRead;
 }): Promise<boolean> {
   const read = opts.read ?? memoryRead;
@@ -143,6 +146,19 @@ export async function syncProjectRegistry(opts: {
     summary: pageSummary(page),
     updated: opts.updated,
   });
+  const existing = parseProjectRegistry(current).find(
+    (row) => row.slug === entry.slug,
+  );
+  // The run's date belongs to a row this run writes. A row whose content
+  // already matches is left byte-identical, so an unchanged map run on a later
+  // day commits nothing.
+  if (
+    !opts.rebuilt && existing && existing.updated !== "" &&
+    existing.project === entry.project && existing.page === entry.page &&
+    existing.summary === entry.summary
+  ) {
+    return false;
+  }
   const next = upsertRegistryEntry(current, entry);
   if (next === current) return false;
   const abs = join(opts.repo.dir, "shared", PROJECT_REGISTRY_PATH);
@@ -269,6 +285,7 @@ export async function runIndexerMap(
       repo,
       projectPath: env.projectPath,
       updated,
+      rebuilt: gate.rebuild,
       read,
     });
 
