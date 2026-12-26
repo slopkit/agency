@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ALL_AGENT_ROLES } from "../gitlab/labels.ts";
 import * as v from "valibot";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ALL_KIT_ROLES } from "../roles.ts";
 import type { WakeMarkerOutcome, WakeMarkerPlan } from "../relay/wake-markers.ts";
 import { WAKE_MARKERS } from "../relay/wake-markers.ts";
@@ -26,6 +26,7 @@ const flue = vi.hoisted(() => ({
   starts: [] as Array<() => unknown>,
   finishes: [] as Array<() => Promise<void> | void>,
   initial: undefined as Record<string, unknown> | undefined,
+  sandboxes: [] as Array<{ env?: Record<string, string | undefined> }>,
 }));
 
 vi.mock("@flue/runtime", () => ({
@@ -38,7 +39,9 @@ vi.mock("@flue/runtime", () => ({
   useInitialData: () => flue.initial,
   useMcpConnection: () => {},
   useModel: () => {},
-  useSandbox: () => {},
+  useSandbox: (sandbox: { env?: Record<string, string | undefined> }) => {
+    flue.sandboxes.push(sandbox);
+  },
   useSkill: () => {},
   useTool: () => {},
   usePersistentState: (_key: string, initial: unknown) => {
@@ -296,6 +299,34 @@ async function withEnv<T>(
     }
   }
 }
+
+describe("the shell's OpenRouter key", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  function shellEnv(role: (typeof ALL_KIT_ROLES)[number]) {
+    flue.sandboxes.length = 0;
+    mountAgentBase(role);
+    return flue.sandboxes[0]?.env ?? {};
+  }
+
+  it("reaches the developer and the tester, who record demo runs", () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "sk-or-test");
+    const holders = ALL_KIT_ROLES.filter(
+      (role) => shellEnv(role).OPENROUTER_API_KEY !== undefined,
+    );
+    expect([...holders].sort()).toEqual(["developer", "tester"]);
+    expect(shellEnv("developer").OPENROUTER_API_KEY).toBe("sk-or-test");
+  });
+
+  it("is unset, not empty, when the session has no key", () => {
+    vi.stubEnv("OPENROUTER_API_KEY", undefined);
+    expect(shellEnv("developer").OPENROUTER_API_KEY).toBeUndefined();
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    expect(shellEnv("tester").OPENROUTER_API_KEY).toBeUndefined();
+  });
+});
 
 describe("run-hook wake markers", () => {
   // The plan carries the session's own PAT from GITLAB_TOKEN and drops a ✅
