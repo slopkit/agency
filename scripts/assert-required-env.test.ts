@@ -354,6 +354,8 @@ describe(".gitlab-ci.yml guards", () => {
       "KIT_MEMORY_LAYER_GROUPS",
       // The tiered memory project list; unset keeps every session on the flat wiki.
       "KIT_MEMORY_TIERED_PROJECTS",
+      // The indexer check-enforcement list; unset keeps every project in dry run.
+      "KIT_INDEXER_ENFORCED_PROJECTS",
       // SlopKit feedback: the opted-in projects and the Mob key. Unset only
       // turns feedback off.
       "KIT_FEEDBACK_PROJECTS",

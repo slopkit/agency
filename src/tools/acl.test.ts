@@ -330,4 +330,44 @@ describe("memory tools by backend", () => {
     });
     expect(toolNames(tools)).toContain("memory_read");
   });
+
+  it("gives the indexer one checked write tool in place of the raw write", () => {
+    const builtin = createToolsForRole(
+      "indexer",
+      mockCtx({ role: "indexer", projectPath: "slopkit/agency" }),
+      { env: {} as NodeJS.ProcessEnv },
+    );
+    expect(toolNames(builtin).filter((n) => n === "memory_write")).toHaveLength(1);
+    const builtinWrite = builtin.find((t) => (t as { name: string }).name === "memory_write") as
+      | { description: string }
+      | undefined;
+    expect(builtinWrite?.description).toContain("verify:");
+    expect(toolNames(builtin)).toContain("memory_read");
+
+    const layer = createToolsForRole(
+      "indexer",
+      mockCtx({ role: "indexer", projectPath: "slopkit/agency" }),
+      {
+        env: {
+          KIT_MEMORY_BACKEND: "layer",
+          MEM_MCP_URL: "http://127.0.0.1:7341/mcp",
+        } as NodeJS.ProcessEnv,
+      },
+    );
+    const layerNames = toolNames(layer);
+    expect(layerNames).toContain("mcp__memory__write");
+    expect(layerNames).not.toContain("memory_write");
+    const layerWrite = layer.find(
+      (t) => (t as { name: string }).name === "mcp__memory__write",
+    ) as { description: string } | undefined;
+    expect(layerWrite?.description).toContain("verify:");
+
+    const steward = createToolsForRole("steward", mockCtx({ role: "steward" }), {
+      env: {} as NodeJS.ProcessEnv,
+    });
+    const stewardWrite = steward.find(
+      (t) => (t as { name: string }).name === "memory_write",
+    ) as { description: string } | undefined;
+    expect(stewardWrite?.description).not.toContain("verify:");
+  });
 });

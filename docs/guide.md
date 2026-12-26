@@ -98,8 +98,11 @@ job builds the code map from `textDocument/documentSymbol` answers plus a syntax
 edges, caps the global page at 600 lines, and writes one page per module; the session writes the
 knowledge pages (`index.md`, `decisions.md`, `known-issues.md`, `runbook.md`, `ownership.md`,
 `glossary.md`, `invariants.md`, `history.md`) and never touches `notes.md`, the map, or `meta.md`.
-Checks are a closed catalog (`path-exists`, `path-gone`, `grep`, `script`, `pipeline-green`) because
-the page is model-authored and the job executes what it names. Every map run also writes the
+Checks are a closed catalog described in the `indexer` skill because the page is model-authored and
+the indexer's checked write runs what it names before the wiki write. A failing check refuses the
+write on a project named in `KIT_INDEXER_ENFORCED_PROJECTS` (a comma list of `group/project`);
+every other project is in dry run and reports each check's outcome while still writing the page.
+Every map run also writes the
 project's row in `shared/projects/index.md`, the registry `memory_project_list` reads; the row
 points at the project's page and takes its summary from that page. `npm run indexer:registry-backfill`
 fills the table for project pages that predate the map run. Every role's brief names its own

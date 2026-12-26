@@ -199,6 +199,24 @@ export class GitLabForge implements Forge {
     }));
   }
 
+  async latestDefaultBranchPipeline() {
+    const branch = await this.getDefaultBranch();
+    if (!branch) return null;
+    const pipelines = await this.client.listProjectPipelines({
+      ref: branch,
+      perPage: 20,
+    });
+    // A merged-results pipeline can carry the default branch's ref while
+    // belonging to an MR; it must not decide whether the branch is green.
+    const pipeline = pipelines.find((p) => p.source !== "merge_request_event");
+    if (!pipeline) return null;
+    return {
+      id: pipeline.id,
+      status: pipeline.status,
+      ...(pipeline.web_url !== undefined ? { url: pipeline.web_url } : {}),
+    };
+  }
+
   readChangeContext(number: number, opts?: { patience?: ReadPatience }) {
     return this.client.readMrContext(number, opts?.patience);
   }

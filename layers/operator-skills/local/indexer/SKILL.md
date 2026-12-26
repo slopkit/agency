@@ -86,8 +86,8 @@ Rules:
 ```
 
 - `type` is one of `flaky`, `bug`, `stale`, `broken`, `environment`, `dependency`.
-- Every entry must have a `verify:` the map job can actually run. An entry whose
-  check cannot run is not an entry; it is a rumour.
+- Every entry must have a `verify:` the indexer's own write can actually run.
+  An entry whose check cannot run is not an entry; it is a rumour.
 - A check that no longer reproduces retires the entry after one more run, and
   the retire line names the captured output.
 
@@ -117,6 +117,17 @@ followed back.
 Nothing else. There is no shell form, and a command line is not a check. If none
 of these expresses what you need, the claim does not carry a check, and it says
 so.
+
+Write project pages with the session's checked write tool (`memory_write`; on
+the memory layer it is `mcp__memory__write`). Before the write reaches the wiki,
+the tool runs every `verify:` line in the incoming page in this project's
+checkout. On an enforced project a failing check refuses the write and returns
+the line and what it observed; on a project in dry run the result lists every
+outcome and the page is still written. A check that cannot run is reported
+`unavailable`: it is not a pass and it does not refuse the write. A `script`
+check that outlives the timeout is cut off and reported on its own line. Any
+`verify:` line outside this grammar is refused in both states with the
+catalog's error, so repair or retire the entry and write again.
 
 ## Links
 

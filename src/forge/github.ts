@@ -573,6 +573,21 @@ export class GitHubForge implements Forge {
     return run ? [run] : [];
   }
 
+  async latestDefaultBranchPipeline(): Promise<CiRun | null> {
+    const branch = await this.getDefaultBranch();
+    if (!branch) return null;
+    const res = await this.get<{ workflow_runs?: GhRun[] }>(
+      `/actions/runs?branch=${encodeURIComponent(branch)}&per_page=1`,
+    );
+    const run = res.workflow_runs?.[0];
+    if (!run) return null;
+    return {
+      id: run.id,
+      status: ciStatus(run),
+      ...(run.html_url ? { url: run.html_url } : {}),
+    };
+  }
+
   async readChangeContext(
     number: number,
     opts?: { patience?: ReadPatience },

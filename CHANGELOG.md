@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- An indexer session's write of a project page runs that page's `verify:` checks in the project's checkout before the page reaches the wiki. A failing check refuses the write on a project named in `KIT_INDEXER_ENFORCED_PROJECTS` (a comma list of `group/project`), naming the line and what the check observed; every other project is in dry run and writes the page while reporting each check's outcome. A `verify:` line outside the catalog is refused in either state.
 - The indexer's map run writes its project's row in the shared wiki's project registry (`shared/projects/index.md`), so a plain read of that table leads to the project's page; the row's summary comes from the page and untouched rows keep their text. `npm run indexer:registry-backfill -- --apply` registers the project pages that already exist, naming pages the forge no longer knows or cannot resolve; without `--apply` it only reports.
 - GitHub repositories get onto the lane without a CI template. See the relay README, *GitHub connections*.
   - The relay creates the `kit`, `status` and `human` labels on a repository the first time an event shows it enrolled (`.slopkit/config.ts` or `.mjs` on the default branch), and again every six hours. A push to the default branch checks at once, so adding the config enrols the repository on that push. It does this for every connection without `agentic.yml`: GitHub, and stored GitLab connections.

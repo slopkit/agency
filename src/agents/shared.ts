@@ -21,6 +21,7 @@ import type { AgentRole } from "../gitlab/labels.ts";
 import { projectKnowledgeBlock } from "../indexer/prompt.ts";
 import {
   builtinMemoryOnForge,
+  INDEXER_MEMORY_TOOLS,
   MEMORY_ASK_SERVER,
   MEMORY_ASK_TOOLS,
   MEMORY_SERVER,
@@ -495,7 +496,11 @@ export function mountAgentBase(
     useMcpConnection({
       name: MEMORY_SERVER,
       url: memoryLayer.url,
-      tools: memoryLayer.tools,
+      // The indexer's write is agency's checked tool under the same name; raw
+      // mem `write` must not sit beside it.
+      tools: role === "indexer"
+        ? [...INDEXER_MEMORY_TOOLS]
+        : memoryLayer.tools,
       fetch: memoryFetch(memoryCaller),
       // mem pulls before every call and commits and pushes after it, under
       // its store lock; each git step has a 30 s deadline and a push may retry

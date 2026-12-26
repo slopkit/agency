@@ -583,7 +583,9 @@ async function createIndexerSession(
     date: today,
     ...mentionContext(work),
   };
-  const createEnv = indexerCreateEnv(deps.env ?? process.env);
+  const createEnv = indexerCreateEnv(deps.env ?? process.env, {
+    projectPath: work.projectPath,
+  });
   return await createOrJoinSession(
     work,
     name,
