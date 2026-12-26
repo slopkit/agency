@@ -91,6 +91,7 @@
     "cleanup:archived": "node --experimental-strip-types scripts/remove-archived-projects.ts",
     "indexer:map": "node --experimental-strip-types src/cli/indexer-map.ts",
     "indexer:daily": "node --experimental-strip-types src/cli/indexer-daily.ts",
+    "indexer:registry-backfill": "node --experimental-strip-types scripts/backfill-project-registry.ts",
     "eval:indexer": "node --experimental-strip-types scripts/eval-indexer.ts",
     "rig:tokens": "node --experimental-strip-types scripts/rig-child-tokens.ts",
     "memory:init": "node --experimental-strip-types src/cli/memory-init.ts"

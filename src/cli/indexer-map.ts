@@ -2,11 +2,14 @@
  * `kit:indexer-map` — build one project's code map and publish it to the wiki.
  *
  * Deterministic half of the indexer. It shells the map out of the checkout,
- * stops when the default branch has not moved since the last run, and commits
- * every page of this run together so a project is never half-mapped.
+ * stops rebuilding when the default branch has not moved since the last run,
+ * and commits every page of this run together so a project is never
+ * half-mapped. The registry row is evaluated on every invocation, including an
+ * unchanged commit, so a missing or stale row is restored.
  *
  * The session that writes the knowledge pages starts after this job; this job's
- * only job is the artifact `grep` cannot give a cold reader.
+ * only job is the artifact `grep` cannot give a cold reader and the row that
+ * makes the page findable.
  */
 import { writeFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -23,9 +26,26 @@ import {
   renderPublishMeta,
   shouldRebuild,
 } from "../indexer/publish.ts";
-import { projectMetaPath, projectSlug } from "../indexer/slug.ts";
-import { memoryConfigFromEnv } from "../memory/gitlab-api.ts";
-import { commitAndPush, ensureMemoryRepo } from "../memory/repo.ts";
+import {
+  pageSummary,
+  registryEntry,
+  upsertRegistryEntry,
+} from "../indexer/registry.ts";
+import {
+  PROJECT_REGISTRY_PATH,
+  projectIndexPath,
+  projectMetaPath,
+  projectSlug,
+} from "../indexer/slug.ts";
+import {
+  memoryConfigFromEnv,
+  type MemoryGitlabConfig,
+} from "../memory/gitlab-api.ts";
+import {
+  commitAndPush,
+  ensureMemoryRepo,
+  type MemoryRepo,
+} from "../memory/repo.ts";
 import { memoryRead } from "../memory/store.ts";
 import { utcDay } from "../util/day.ts";
 import { runProcess } from "../util/process.ts";
@@ -66,15 +86,79 @@ export type IndexerMapResult = {
   error: string;
 };
 
+/** Seams the map step's tests substitute; production uses the real ones. */
+export type IndexerMapDeps = {
+  cfg?: MemoryGitlabConfig | null;
+  ensureRepo?: typeof ensureMemoryRepo;
+  commitAndPush?: typeof commitAndPush;
+  readMemory?: typeof memoryRead;
+  listSourceFiles?: typeof listSourceFiles;
+  extractFiles?: typeof extractFiles;
+};
+
 function previousCommit(meta: string): string | null {
   return metaCommit(meta);
+}
+
+function isMissing(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error &&
+    (error as { code?: string }).code === "ENOENT";
+}
+
+async function readOptional(
+  read: typeof memoryRead,
+  repo: MemoryRepo,
+  path: string,
+): Promise<string> {
+  try {
+    return await read(repo, { scope: "shared", role: "indexer", path });
+  } catch (error) {
+    if (isMissing(error)) return "";
+    throw error;
+  }
+}
+
+/**
+ * Write this project's registry row when it differs from the table on disk.
+ *
+ * The summary is the lead of the project's `index.md`; a page that does not
+ * exist yet gives an empty summary rather than invented text. Returns whether
+ * the registry file changed.
+ */
+export async function syncProjectRegistry(opts: {
+  repo: MemoryRepo;
+  projectPath: string;
+  updated: string;
+  read?: typeof memoryRead;
+}): Promise<boolean> {
+  const read = opts.read ?? memoryRead;
+  const current = await readOptional(read, opts.repo, PROJECT_REGISTRY_PATH);
+  const page = await readOptional(
+    read,
+    opts.repo,
+    projectIndexPath(opts.projectPath),
+  );
+  const entry = registryEntry({
+    project: opts.projectPath,
+    summary: pageSummary(page),
+    updated: opts.updated,
+  });
+  const next = upsertRegistryEntry(current, entry);
+  if (next === current) return false;
+  const abs = join(opts.repo.dir, "shared", PROJECT_REGISTRY_PATH);
+  await mkdir(dirname(abs), { recursive: true });
+  await writeFile(abs, next, "utf8");
+  return true;
 }
 
 /**
  * Build, gate, publish. Every failure is returned rather than thrown so the CI
  * job can print one actionable line instead of a stack trace.
  */
-export async function runIndexerMap(env: IndexerMapEnv): Promise<IndexerMapResult> {
+export async function runIndexerMap(
+  env: IndexerMapEnv,
+  deps: IndexerMapDeps = {},
+): Promise<IndexerMapResult> {
   const empty: IndexerMapResult = {
     rebuilt: false,
     reason: "",
@@ -85,7 +169,7 @@ export async function runIndexerMap(env: IndexerMapEnv): Promise<IndexerMapResul
     modules: 0,
     error: "",
   };
-  const cfg = memoryConfigFromEnv();
+  const cfg = deps.cfg !== undefined ? deps.cfg : memoryConfigFromEnv();
   if (!cfg) {
     return {
       ...empty,
@@ -93,9 +177,15 @@ export async function runIndexerMap(env: IndexerMapEnv): Promise<IndexerMapResul
         "No GitLab token or memory group configured (need GITLAB_GROUP_ACCESS_TOKEN or GITLAB_TOKEN, and CI_PROJECT_NAMESPACE or KIT_MEMORY_GROUP)",
     };
   }
+  const ensureRepo = deps.ensureRepo ?? ensureMemoryRepo;
+  const commit = deps.commitAndPush ?? commitAndPush;
+  const read = deps.readMemory ?? memoryRead;
+  const listFiles = deps.listSourceFiles ?? listSourceFiles;
+  const extract = deps.extractFiles ?? extractFiles;
+
   let repo;
   try {
-    repo = await ensureMemoryRepo({ cfg, role: "indexer" });
+    repo = await ensureRepo({ cfg, role: "indexer" });
   } catch (error) {
     return { ...empty, error: errorMessage(error) };
   }
@@ -103,7 +193,7 @@ export async function runIndexerMap(env: IndexerMapEnv): Promise<IndexerMapResul
   const metaPath = projectMetaPath(env.projectPath);
   let previousMeta = "";
   try {
-    previousMeta = await memoryRead(repo, {
+    previousMeta = await read(repo, {
       scope: "shared",
       role: "indexer",
       path: metaPath,
@@ -116,74 +206,86 @@ export async function runIndexerMap(env: IndexerMapEnv): Promise<IndexerMapResul
     currentCommit: env.commit,
     ...(env.force !== undefined ? { force: env.force } : {}),
   });
-  if (!gate.rebuild) {
-    return { ...empty, reason: gate.reason };
-  }
-
-  let paths: string[];
-  try {
-    paths = await listSourceFiles(env.projectDir);
-  } catch (error) {
-    return { ...empty, reason: gate.reason, error: errorMessage(error) };
-  }
-
-  const extracted = await extractFiles({
-    dir: env.projectDir,
-    paths,
-    ...(env.projectServer ? { projectServer: env.projectServer } : {}),
-  });
   const generated = env.now ?? utcDay();
-  const input = {
-    files: extracted.files,
-    extractor: extracted.extractor,
-    ...(extracted.server ? { server: extracted.server } : {}),
-    commit: env.commit,
-    generated,
-  };
-  const { pages, modules } = buildMapPages(input);
-  const symbols = extracted.files.reduce((sum, file) => sum + file.symbols.length, 0);
-  const meta = renderPublishMeta({
-    commit: env.commit,
-    generated,
-    extractor: extracted.extractor,
-    ...(extracted.server ? { server: extracted.server } : {}),
-    files: extracted.files.length,
-    symbols,
-    modules: modules.length,
-    ...(extracted.fallbackFiles ? { fallbackFiles: extracted.fallbackFiles } : {}),
-  });
+  const updated = /^\d{4}-\d{2}-\d{2}/.test(generated)
+    ? generated.slice(0, 10)
+    : utcDay();
 
-  const targets = publishTargets(env.projectPath, pages, meta);
+  let result: IndexerMapResult = { ...empty, reason: gate.reason };
   try {
-    for (const target of targets) {
-      const abs = join(repo.dir, "shared", target.path);
-      await mkdir(dirname(abs), { recursive: true });
-      await writeFile(abs, target.content, "utf8");
+    if (gate.rebuild) {
+      const paths = await listFiles(env.projectDir);
+      const extracted = await extract({
+        dir: env.projectDir,
+        paths,
+        ...(env.projectServer ? { projectServer: env.projectServer } : {}),
+      });
+      const input = {
+        files: extracted.files,
+        extractor: extracted.extractor,
+        ...(extracted.server ? { server: extracted.server } : {}),
+        commit: env.commit,
+        generated,
+      };
+      const { pages, modules } = buildMapPages(input);
+      const symbols = extracted.files.reduce(
+        (sum, file) => sum + file.symbols.length,
+        0,
+      );
+      const meta = renderPublishMeta({
+        commit: env.commit,
+        generated,
+        extractor: extracted.extractor,
+        ...(extracted.server ? { server: extracted.server } : {}),
+        files: extracted.files.length,
+        symbols,
+        modules: modules.length,
+        ...(extracted.fallbackFiles
+          ? { fallbackFiles: extracted.fallbackFiles }
+          : {}),
+      });
+
+      const targets = publishTargets(env.projectPath, pages, meta);
+      for (const target of targets) {
+        const abs = join(repo.dir, "shared", target.path);
+        await mkdir(dirname(abs), { recursive: true });
+        await writeFile(abs, target.content, "utf8");
+      }
+      result = {
+        ...result,
+        rebuilt: true,
+        pages: pages.length,
+        files: extracted.files.length,
+        symbols,
+        modules: modules.length,
+        extractor: extracted.extractor,
+      };
     }
+
+    // The registry step runs on every invocation: the rebuild gate covers the
+    // map artifact, while a missing or stale row is restored even when the
+    // commit has not moved.
+    await syncProjectRegistry({
+      repo,
+      projectPath: env.projectPath,
+      updated,
+      read,
+    });
+
+    const push = await commit({
+      repo,
+      message: gate.rebuild
+        ? `indexer: code map for ${env.projectPath} at ${env.commit.slice(0, 8)}`
+        : `indexer: registry row for ${env.projectPath} at ${env.commit.slice(0, 8)}`,
+      runGit: (args, cwd, envOverlay) =>
+        runProcess("git", args, cwd, envOverlay
+          ? { env: { ...process.env, ...envOverlay } }
+          : {}),
+    });
+    return { ...result, committed: push.committed };
   } catch (error) {
     return { ...empty, reason: gate.reason, error: errorMessage(error) };
   }
-
-  const push = await commitAndPush({
-    repo,
-    message: `indexer: code map for ${env.projectPath} at ${env.commit.slice(0, 8)}`,
-    runGit: (args, cwd, envOverlay) =>
-      runProcess("git", args, cwd, envOverlay
-        ? { env: { ...process.env, ...envOverlay } }
-        : {}),
-  });
-
-  return {
-    rebuilt: true,
-    reason: gate.reason,
-    committed: push.committed,
-    pages: pages.length,
-    files: extracted.files.length,
-    symbols,
-    modules: modules.length,
-    extractor: extracted.extractor,
-    error: "",
-  };
 }
 
 function requireEnv(name: string): string {
@@ -212,7 +314,13 @@ export async function main(): Promise<number> {
     return 1;
   }
   if (!result.rebuilt) {
-    console.log(`indexer-map ${slug}: unchanged (${result.reason})`);
+    if (!result.committed) {
+      console.log(`indexer-map ${slug}: unchanged (${result.reason})`);
+    } else {
+      console.log(
+        `indexer-map ${slug}: unchanged (${result.reason}), registry updated, committed=true`,
+      );
+    }
     return 0;
   }
   console.log(
