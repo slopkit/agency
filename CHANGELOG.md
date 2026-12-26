@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The developer's and tester's shell has `OPENROUTER_API_KEY`, so they can record the demo runs a task asks for on free OpenRouter models. Their sessions already held the key, but Flue's shell passes on only the variables it is told to, so `rig run <name>-demo` found none and the role stopped to ask a person for it. No other role's shell gets it, and roles still run on the model they ran on before.
 - A `protector-check` stopped by a GitLab 502 or 503 runs again by itself. The
   included `protector:check` retried runner and scheduler failures only, so a
   pinned clone or fetch that exited 2 or 128 on a 5xx red the gate until a
