@@ -152,6 +152,36 @@ export type CiRun = {
   url?: string;
 };
 
+/** One job of a CI run. `status` is the host's own word, as on `CiRun`. */
+export type CiJob = {
+  id: number;
+  name: string;
+  status: string;
+  url?: string;
+};
+
+/** A change's latest CI run: the commit it ran on and each job's newest attempt. */
+export type CiRunJobs = CiRun & {
+  sha: string;
+  jobs: CiJob[];
+};
+
+/**
+ * Restarting one job of a change's CI. The three calls come together: a host
+ * without them has no restart, and `mr_restart_job` says so.
+ */
+export type CiRestart = {
+  /** The change's latest run with its jobs, or null when none ran. */
+  latestRun(number: number): Promise<CiRunJobs | null>;
+  /**
+   * Whether the job deploys somewhere other than a review, test or staging
+   * environment. An environment the host cannot place counts as production.
+   */
+  deploysToProduction(jobId: number): Promise<boolean>;
+  /** Run the job again on the same commit; answers the new attempt. */
+  restart(jobId: number): Promise<CiJob>;
+};
+
 /** A change, or one note on it. `name` is the host's emoji name. */
 /** An issue as the relay reads it: what a summon on it is about. */
 export type Issue = {
@@ -247,6 +277,8 @@ export interface Forge {
   canWrite(): Promise<boolean>;
   /** The change's newest CI runs, newest first. */
   listCiRuns(number: number): Promise<CiRun[]>;
+  /** Restarting a failed CI job. Optional: GitHub's adapter has none yet. */
+  readonly ciRestart?: CiRestart;
   /** The latest pipeline on the repository's default branch, or null when none ran. */
   latestDefaultBranchPipeline(): Promise<CiRun | null>;
   readChangeContext(

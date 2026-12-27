@@ -11,6 +11,7 @@ import {
   createMergeTool,
   createOpenDraftTool,
   createPushBranchTool,
+  createRestartJobTool,
   createRetypeTool,
   createSplitToPlansTool,
   createUpdateDescriptionTool,
@@ -84,6 +85,9 @@ export function createToolsForRole(
   }
   if (isToolAllowed(role, "mr.askHuman")) {
     tools.push(createAskHumanTool(bound));
+  }
+  if (isToolAllowed(role, "mr.restartJob")) {
+    tools.push(createRestartJobTool(bound));
   }
   if (isToolAllowed(role, "mr.retype")) {
     tools.push(createRetypeTool(bound));

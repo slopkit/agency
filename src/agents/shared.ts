@@ -197,7 +197,7 @@ const MERGE_GATE_RULE =
   "- Merging needs `status::deploy-approved` and a green latest pipeline (or none). No human approval is involved — agents merge their own work. Documenter may also merge `kit::docs` from `status::approved` when `kit::preview` is absent; it never merges the feature MR it documented. A red pipeline is a fix job, not a merge. Conflicts: merge the target branch into this MR, resolve, push, wait for green, merge.";
 
 const ASK_HUMAN_RULE =
-  "- Human interaction is for questions only. When a decision, a missing credential, or an ambiguity stops you, call `mr_ask_human` with the question: it applies `human::question` and posts the question on the MR. A human reply clears the label and wakes you. An open question blocks `mr_merge`, so never merge over one.";
+  "- Human interaction is for questions only. When a decision, a missing credential, or an ambiguity stops you, call `mr_ask_human` with the question: it applies `human::question` and posts the question on the MR. A human reply clears the label and wakes you. An open question blocks `mr_merge`, so never merge over one. When a check fails for a reason your change did not cause, restart it yourself, at most twice, before you ask.";
 
 const ANNOUNCE_RULE =
   "- Say what you are starting, once: when this wake will change something — a file, a branch, an MR, a merge — call `mr_announce` with one short sentence naming that work, before the read that takes minutes. When the wake asks nothing of this role — the state it would change is already set, another role owns the lane, the answer changes nothing — post no note. One per wake: a second `mr_announce` in the same turn answers `already_announced` and posts nothing.";

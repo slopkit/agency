@@ -199,6 +199,10 @@ in
       description = "Ask a human for a decision: applies human::question and posts the question.";
       source = rewriteTool ../../src/tools/opencode/mr-ask-human.ts;
     };
+    "mr-restart-job" = {
+      description = "Restart a failed CI job of this session's merge request, at most twice per commit.";
+      source = rewriteTool ../../src/tools/opencode/mr-restart-job.ts;
+    };
     "git-push-branch" = {
       description = "Commit local file changes and push them to a branch via the GitLab API.";
       source = rewriteTool ../../src/tools/opencode/git-push-branch.ts;
@@ -286,6 +290,7 @@ in
   files.".opencode/kit/forge/from-env.ts".source = ../../src/forge/from-env.ts;
   files.".opencode/kit/forge/github.ts".source = ../../src/forge/github.ts;
   files.".opencode/kit/forge/github-labels.ts".source = ../../src/forge/github-labels.ts;
+  files.".opencode/kit/forge/vocabulary.ts".source = ../../src/forge/vocabulary.ts;
   files.".opencode/kit/forge/verdict-checks.ts".source = ../../src/forge/verdict-checks.ts;
   files.".opencode/kit/github/http.ts".source = ../../src/github/http.ts;
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
@@ -298,6 +303,7 @@ in
   files.".opencode/kit/gitlab/mr-context.ts".source = ../../src/gitlab/mr-context.ts;
   files.".opencode/kit/gitlab/mr-history.ts".source = ../../src/gitlab/mr-history.ts;
   files.".opencode/kit/gitlab/retry.ts".source = ../../src/gitlab/retry.ts;
+  files.".opencode/kit/gitlab/start-note.ts".source = ../../src/gitlab/start-note.ts;
   files.".opencode/kit/gitlab/status-machine.ts".source = ../../src/gitlab/status-machine.ts;
   files.".opencode/kit/indexer/registry.ts".source = ../../src/indexer/registry.ts;
   files.".opencode/kit/indexer/slug.ts".source = ../../src/indexer/slug.ts;
@@ -326,6 +332,7 @@ in
   files.".opencode/kit/tools/core/gitlab-actions.ts".source = ../../src/tools/core/gitlab-actions.ts;
   files.".opencode/kit/tools/core/links.ts".source = ../../src/tools/core/links.ts;
   files.".opencode/kit/tools/core/project-root.ts".source = ../../src/tools/core/project-root.ts;
+  files.".opencode/kit/tools/core/restart-job.ts".source = ../../src/tools/core/restart-job.ts;
   files.".opencode/kit/tools/core/session-transcripts.ts".source =
     ../../src/tools/core/session-transcripts.ts;
   files.".opencode/kit/tools/core/transcript-window.ts".source =

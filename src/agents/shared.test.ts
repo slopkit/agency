@@ -278,6 +278,14 @@ describe("agentInstructions glab policy", () => {
     expect(text).toContain("human::question");
     expect(text).not.toContain("human::approved");
   });
+
+  it("tells every role to restart a failed check itself before it asks", () => {
+    for (const role of [...ALL_AGENT_ROLES, "steward"] as const) {
+      expect(agentInstructions("blurb", { role }), role).toContain(
+        "When a check fails for a reason your change did not cause, restart it yourself, at most twice, before you ask.",
+      );
+    }
+  });
 });
 
 async function withEnv<T>(

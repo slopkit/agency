@@ -48,6 +48,12 @@ export const ASK_HUMAN_DESCRIPTION =
   "choice, an ambiguity only the owner can resolve. A human reply clears the label and wakes you; an " +
   "open question also blocks `mr_merge`, so do not ask and keep merging in the same turn.";
 
+export const RESTART_JOB_DESCRIPTION =
+  "Restart one failed CI job of the latest pipeline on this session's merge request, on the same commit. " +
+  "Name it in `job`: the job's name, or its id. `reason` is one sentence saying why the failure is not this change's; it goes in the note the restart posts. " +
+  "A job may be restarted twice per commit, counted over every role and session; after that it refuses and you call `mr_ask_human`. " +
+  "It also refuses a job that did not fail, a job of any other merge request or pipeline, and a job that deploys to production.";
+
 export const MERGE_DESCRIPTION =
   "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline. " +
   "No human approval is needed: agents merge their own work. " +
@@ -102,5 +108,9 @@ export const PATHS_ARG_DESCRIPTION =
   "Repo-relative paths to commit (docs kind).";
 export const BRANCH_ARG_DESCRIPTION =
   "Target branch; omit to resolve the MR source branch.";
+export const RESTART_JOB_ARG_DESCRIPTION =
+  "The failed job's name as the pipeline shows it, or its numeric id.";
+export const RESTART_REASON_ARG_DESCRIPTION =
+  "One sentence: why this failure is not caused by the change.";
 export const MR_IID_ARG_DESCRIPTION =
   "MR iid; omit to use the session's MR.";

@@ -19,6 +19,7 @@ import {
   pushBranch,
   splitToPlans,
 } from "./core/gitlab-actions.ts";
+import { restartJob } from "./core/restart-job.ts";
 import type { ToolContext } from "./types.ts";
 import {
   ASK_HUMAN_DESCRIPTION,
@@ -28,6 +29,9 @@ import {
   OPEN_DRAFT_KINDS,
   PLAN_ITEM_KINDS,
   PUSH_BRANCH_DESCRIPTION,
+  RESTART_JOB_ARG_DESCRIPTION,
+  RESTART_JOB_DESCRIPTION,
+  RESTART_REASON_ARG_DESCRIPTION,
   RETYPE_DESCRIPTION,
   SPLIT_TO_PLANS_DESCRIPTION,
   UPDATE_DESCRIPTION_DESCRIPTION,
@@ -208,6 +212,21 @@ export function createAskHumanTool(ctx: ToolContext) {
           step,
         ),
       };
+    },
+  });
+}
+
+export function createRestartJobTool(ctx: ToolContext) {
+  return defineTool({
+    name: "mr_restart_job",
+    description: RESTART_JOB_DESCRIPTION,
+    input: v.object({
+      job: v.pipe(v.string(), v.description(RESTART_JOB_ARG_DESCRIPTION)),
+      reason: v.pipe(v.string(), v.description(RESTART_REASON_ARG_DESCRIPTION)),
+    }),
+    durable: true,
+    async run({ data, step }) {
+      return { output: await restartJob(ctx, data, step) };
     },
   });
 }

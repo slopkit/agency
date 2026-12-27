@@ -111,6 +111,8 @@ intent:
 - `mr_ask_human` is the only way to ask for a person: it applies
   `human::question` and posts the question. A human reply (or removing the
   label) clears it and wakes the role.
+- A check that fails for a reason the change did not cause is restarted with
+  `mr_restart_job`, at most twice, before a person is asked.
 - Talk to the human with `mr_comment` for summaries.
 - Say what you are starting, once: when this wake will change something, call
   `mr_announce` with one sentence naming the work before the read that takes
@@ -146,7 +148,7 @@ Sizes the brief, writes the SPEC, and splits merged work.
   epic merge open tasks under it. The epic-split prompt and the mount now both
   use `write-tech-task-plan`.
 - **Tools:** announce, comment, set status, open draft, update description,
-  split to plans, push branch, ask human, retype, memory.
+  split to plans, push branch, ask human, restart job, retype, memory.
 
 ### Planner — Hermione
 
@@ -166,7 +168,7 @@ Deepens a task or epic plan and hands it off with `status::ready`.
   that the plan cannot settle. Escalate to a spec with `mr_retype` when the
   task is too big.
 - **Tools:** announce, comment, set status, update description, push branch,
-  ask human, retype, memory.
+  ask human, restart job, retype, memory.
 
 ### Developer — Elliot
 
@@ -190,7 +192,7 @@ Implements the task and performs the merge after deploy approval.
   Use `devenv shell`. Merge when the pipeline is green and the MR is
   deploy-approved; ask with `mr_ask_human` when a decision is not yours.
 - **Tools:** announce, comment, set status, update description, push branch,
-  merge, ask human, retype, memory.
+  merge, ask human, restart job, retype, memory.
 
 ### Reviewer — Gilfoyle
 
@@ -208,8 +210,8 @@ Reviews implementation MRs.
   the design gate, so do not re-litigate visuals it already passed. Use the
   security skill when the diff touches auth, input, secrets, sessions, uploads,
   storage, or integrations.
-- **Tools:** announce, comment, set status, ask human, memory. No push, no
-  merge.
+- **Tools:** announce, comment, set status, ask human, restart job, memory. No
+  push, no merge.
 
 ### Tester — Donna
 
@@ -233,7 +235,7 @@ Verifies behaviour and sends the deploy signal.
   specific mandatory comments when the UI is not up to standard. Only a passing
   UI gets `deploy-approved`. Never approve an MR.
 - **Tools:** announce, comment (with screenshot attachments), set status, ask
-  human, push branch, memory.
+  human, restart job, push branch, memory.
 
 ### Documenter — Barbara
 
@@ -255,7 +257,7 @@ Works inside the merge request, after the tester and before the final review.
   instruction files, `.slopkit/`, or a spec under `docs/superpowers/`.
 - **Tools:** announce, comment, set status, open draft (the sweep's `kit::docs`
   MR), update description, push branch, merge (`kit::docs` only), ask human,
-  memory (lessons only).
+  restart job, memory (lessons only).
 
 ### Steward — Alfred
 
@@ -271,7 +273,8 @@ Daily audit of the agency itself.
   captures the findings. Never change MR status, never merge, never read
   secrets. A mention on a merge request gets one short `glab mr note` naming the
   work before the research; a daily run names no MR, so it announces nothing.
-- **Tools:** open draft, update description, ask human, session transcripts, web
+- **Tools:** open draft, update description, ask human, restart job (refused: a
+  steward session has no merge request of its own), session transcripts, web
   search, memory. May use `glab` for reads and MR replies. No start-note tool:
   the steward's announce rule is a reply, not a tool call.
 
@@ -292,7 +295,7 @@ Daily protector maintenance.
   comments, and because its lane has no branch write it asks a human when the
   fix needs one. Refactors only; never silence a violation.
 - **Tools:** announce, comment, set status, open draft, update description,
-  merge, ask human, memory.
+  merge, ask human, restart job, memory.
 
 ### Janitor — Winston
 
@@ -329,7 +332,7 @@ Quality pass in two lanes: direct refactors and planned structural work.
   fix and wait, and only at `deploy-approved` does a red pipeline move the MR to
   `changes-requested`. Never merge a non-refactor MR.
 - **Tools:** announce, comment, set status, open draft, update description,
-  push branch, merge, ask human, memory.
+  push branch, merge, ask human, restart job, memory.
 
 ### Indexer — Ada
 
@@ -368,7 +371,7 @@ Conversation-scoped orchestrator across projects.
   effect: a comment that names `@bot-<role>` starts that role on its MR, which
   is how you restart a stopped agent (a mention of `@bot-operator` in your own
   comment starts nothing); read a stuck agent's transcript before stopping it.
-- **Tools:** MR tools (including ask human), plans, session transcripts,
+- **Tools:** MR tools (including ask human and restart job), plans, session transcripts,
   subscriptions, session stop, web search, memory.
 
 
