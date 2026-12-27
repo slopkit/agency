@@ -2,16 +2,19 @@
  * Console HTTP surface.
  *
  * Routes: `/` (the app shell), `/debug` (the old relay dashboard, now gated),
- * `/auth/login`, `/auth/callback`, `/auth/logout`, and `/api/*`. Webhooks and
- * `/health` are handled by `relay/server.ts` before this module sees the
- * request, so this module never has to reason about them.
+ * `/auth/login`, `/auth/callback`, `/auth/logout`, and `/api/*`. `/health`, the
+ * event read and the re-drive route are answered before the console sees the
+ * request, and the operator prefix and the webhook come after it, so this
+ * module never has to reason about them.
  *
- * Returns `false` for any path it does not own, so the caller keeps its 404.
+ * Returns `false` for any path it does not own, so the ordered route list falls
+ * through to the next group or its 404.
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readBody } from "../http-body.ts";
+import { sendHtml as replyHtml, sendJson as replyJson } from "../reply.ts";
 import {
   decrypt,
   encrypt,
@@ -942,16 +945,17 @@ export function cookie(
   return parts.join("; ");
 }
 
+const CONSOLE_REPLY_HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+};
+
 function sendJson(
   res: ServerResponse,
   status: number,
   body: unknown,
 ): void {
-  res.writeHead(status, {
-    "Content-Type": "application/json",
-    "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
-  }).end(JSON.stringify(body));
+  replyJson(res, status, body, CONSOLE_REPLY_HEADERS);
 }
 
 function sendHtml(
@@ -961,11 +965,7 @@ function sendHtml(
 ): void {
   const status = typeof statusOrBody === "number" ? statusOrBody : 200;
   const body = typeof statusOrBody === "number" ? maybeBody ?? "" : statusOrBody;
-  res.writeHead(status, {
-    "Content-Type": "text/html; charset=utf-8",
-    "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
-  }).end(body);
+  replyHtml(res, status, body, CONSOLE_REPLY_HEADERS);
 }
 
 function escapeHtml(value: string): string {

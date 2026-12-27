@@ -114,14 +114,18 @@ import {
   resolveClient,
 } from "./env-deps.ts";
 import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
-import { bodyOr413, readBody, WEBHOOK_MAX_BODY_BYTES } from "./http-body.ts";
-import { serveRedriveRequest } from "./redrive.ts";
+import { readBody, WEBHOOK_MAX_BODY_BYTES } from "./http-body.ts";
+import { sendBody } from "./reply.ts";
+import { createEventsHandler } from "./routes/events.ts";
+import { createHealthHandler } from "./routes/health.ts";
+import { createOperatorHandler } from "./routes/operator.ts";
+import { createRedriveHandler } from "./routes/redrive.ts";
+import type { RouteHandler } from "./routes/types.ts";
 import {
   createWebhookHandler,
-  webhookTokenRefusal,
   type AgentHandleResult,
 } from "./webhook.ts";
-import { renderRelayDashboard, renderStartResult } from "./web.ts";
+import { renderRelayDashboard } from "./web.ts";
 import {
   createConsoleHandler,
   resolveSession,
@@ -139,11 +143,7 @@ import { oauthConfigFromEnv } from "./console/oauth.ts";
 import { sessionStoreFromEnv } from "./console/store-from-env.ts";
 import { createHostedAdmin } from "./console/hosted-admin.ts";
 import type { ConsoleSession } from "./console/sessions.ts";
-import {
-  createOperatorListRoutes,
-  handleOperatorStart,
-  requireStartAuth,
-} from "./operator-api.ts";
+import { createOperatorListRoutes } from "./operator-api.ts";
 import { operatorEnvAudit } from "../src/runtime/operator-env.ts";
 import {
   createLabelWakeGate,
@@ -978,175 +978,40 @@ export function createRelayHandler(
     },
   });
 
+  const routes: RouteHandler[] = [
+    createHealthHandler({ env }),
+    createEventsHandler({ env, readEvents }),
+    createRedriveHandler({
+      env,
+      resolveClient: () => resolveClient(env, deps),
+      buildDispatchDeps,
+      readMr: deps.readMr ?? defaultReadMr,
+      readMrLabelEvents: deps.readMrLabelEvents ?? defaultReadMrLabelEvents,
+      readMrPipelines: deps.readMrPipelines ?? defaultReadMrPipelines,
+      readProjectPath: deps.readProjectPath ?? defaultReadProjectPath,
+      ...(deps.now ? { now: deps.now } : {}),
+    }),
+    handleConsole,
+    createOperatorHandler({
+      env,
+      consoleSession,
+      lists: operatorLists,
+      resolveClient: () => resolveClient(env, deps),
+      ...(deps.gitlabRead ? { gitlabRead: deps.gitlabRead } : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+    }),
+    webhookHandler,
+    (_req, res) => {
+      sendBody(res, 404, "not found");
+      return Promise.resolve(true);
+    },
+  ];
+
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
-    const path = url.pathname;
-
-    if (req.method === "GET" && path === "/health") {
-      const commit = (env.RELAY_GIT_COMMIT || "").trim();
-      const body = commit ? `ok ${commit}\n` : "ok\n";
-      res.writeHead(200, { "Content-Type": "text/plain" }).end(body);
-      return;
+    for (const route of routes) {
+      if (await route(req, res, url)) return;
     }
-
-    // The one `/api/*` route CI can read. The console's routes need a signed-in
-    // browser; the integration job has no cookie but does hold the webhook
-    // token, so the read is gated exactly like the write it reports on.
-    if (req.method === "GET" && path === "/api/events") {
-      const refusal = webhookTokenRefusal(req, env);
-      if (refusal) {
-        res.writeHead(401, { "Content-Type": "application/json" }).end(
-          JSON.stringify({ error: refusal }),
-        );
-        return;
-      }
-      const rawLimit = Number(url.searchParams.get("limit"));
-      const limit = Number.isFinite(rawLimit) && rawLimit > 0
-        ? Math.min(Math.trunc(rawLimit), 200)
-        : 100;
-      const { eventSource, caughtUp, events } = await readEvents(limit);
-      res.writeHead(200, { "Content-Type": "application/json" }).end(
-        JSON.stringify({ eventSource, eventsCaughtUp: caughtUp, events }),
-      );
-      return;
-    }
-
-    // The one route a CI job has that can create a session. Gated exactly like
-    // `/api/events` — the same webhook token, failing closed when it is unset —
-    // because the token holder could already forge a webhook that dispatches a
-    // role. See `serveRedriveRequest` for what it re-checks.
-    if (req.method === "POST" && path === REDRIVE_PATH) {
-      const refusal = webhookTokenRefusal(req, env);
-      if (refusal) {
-        res.writeHead(401, { "Content-Type": "application/json" }).end(
-          JSON.stringify({ outcome: "refused", reason: refusal }),
-        );
-        return;
-      }
-      const client = resolveClient(env, deps);
-      await serveRedriveRequest(req, res, {
-        env,
-        client,
-        dispatchDeps: client ? buildDispatchDeps(client) : null,
-        readMr: deps.readMr ?? defaultReadMr,
-        readMrLabelEvents: deps.readMrLabelEvents ?? defaultReadMrLabelEvents,
-        readMrPipelines: deps.readMrPipelines ?? defaultReadMrPipelines,
-        readProjectPath: deps.readProjectPath ?? defaultReadProjectPath,
-        ...(deps.now ? { now: deps.now } : {}),
-      });
-      return;
-    }
-
-    // Everything except /health and the webhook belongs to the console, which
-    // owns `/` and gates `/debug` and `/api/*` on a GitLab session.
-    if (await handleConsole(req, res, url)) return;
-    // ---- the operator start routes ----------------------------------------
-    // The panel on `/debug` calls these with the console session; a script can
-    // send the relay's own runtime token as a bearer instead. Anything else on
-    // this prefix answers 401 rather than 404, so a misconfigured client says
-    // "unauthorized" instead of "not found".
-    const operatorPrefix = "/api/operator/";
-    const isOperatorRoute = path.startsWith(operatorPrefix);
-    if (
-      isOperatorRoute && !requireStartAuth(req.headers, env) &&
-      !(await consoleSession(req))
-    ) {
-      res.writeHead(401, { "Content-Type": "application/json" }).end(
-        JSON.stringify({
-          error:
-            "sign in to the relay console, or send the relay's runtime token as Authorization: Bearer",
-        }),
-      );
-      return;
-    }
-
-    if (req.method === "GET" && path === "/api/operator/env") {
-      res.writeHead(200, { "Content-Type": "application/json" }).end(
-        JSON.stringify({ names: operatorEnvAudit(env) }),
-      );
-      return;
-    }
-
-    const lists = operatorLists;
-
-    if (req.method === "GET" && path === "/api/operator/projects") {
-      const result = await lists.projects();
-      res.writeHead(result.status, { "Content-Type": "application/json" })
-        .end(JSON.stringify(result.json));
-      return;
-    }
-
-    if (req.method === "GET" && path === "/api/operator/mrs") {
-      // Only ids the project list just served are offered to the picker, so an
-      // unknown one is a 400 here rather than a GitLab read the picker never
-      // asked for.
-      const known = await lists.projects();
-      const knownIds = known.status === 200
-        ? (known.json as { projects: Array<{ id: string }> }).projects.map((x) =>
-          x.id
-        )
-        : undefined;
-      const result = await lists.mrs(url.searchParams.get("projectId"), knownIds);
-      res.writeHead(result.status, { "Content-Type": "application/json" })
-        .end(JSON.stringify(result.json));
-      return;
-    }
-
-    if (req.method === "POST" && path === "/api/operator/start") {
-      const raw = await bodyOr413(req, res, true);
-      if (raw === null) return;
-      let body: unknown;
-      try {
-        body = JSON.parse(raw || "{}");
-      } catch {
-        res.writeHead(400, { "Content-Type": "application/json" }).end(
-          JSON.stringify({ error: "body must be JSON" }),
-        );
-        return;
-      }
-      // A form POST sends Accept: text/html (or nothing); fetch() sends
-      // application/json. Anything that names text/html gets the page.
-      const accept = String(req.headers.accept ?? "").toLowerCase();
-      const acceptsJson = !accept.includes("text/html");
-      const result = await handleOperatorStart(
-        body,
-        {
-          ...(resolveClient(env, deps) ? { client: resolveClient(env, deps)! } : {}),
-          ...(deps.gitlabRead
-            ? { gitlab: (read) => deps.gitlabRead!(read.path) }
-            : {}),
-          ...(deps.now ? { now: deps.now } : {}),
-        },
-        { acceptsJson, env },
-      );
-      if (acceptsJson || result.status !== 200) {
-        res.writeHead(result.status, { "Content-Type": "application/json" })
-          .end(JSON.stringify(result.json));
-        return;
-      }
-      // No-JS fallback: the form POST lands here and gets a small page back
-      // that links the session and returns to the dashboard.
-      const data = result.json as {
-        action: string;
-        name: string;
-        id: string;
-        sessionUrl: string;
-      };
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(
-        renderStartResult(data),
-      );
-      return;
-    }
-
-    if (isOperatorRoute) {
-      res.writeHead(404, { "Content-Type": "application/json" }).end(
-        JSON.stringify({ error: "not found" }),
-      );
-      return;
-    }
-
-    if (await webhookHandler(req, res, url)) return;
-    res.writeHead(404).end("not found");
   };
 }
 
