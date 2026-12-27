@@ -60,7 +60,6 @@ export type ConnectionHandlers = {
     repo?: string,
   ) => Promise<RelayHandler>;
   unavailable: (res: ServerResponse, id: string, error: unknown) => void;
-  accepted: (res: ServerResponse, why: string) => void;
   deliver: (
     req: IncomingMessage,
     res: ServerResponse,
@@ -162,10 +161,6 @@ export function createConnectionHandlers(
     sendText(res, 503, "connection unavailable");
   };
 
-  const accepted = (res: ServerResponse, why: string) => {
-    sendText(res, 202, why);
-  };
-
   /** A verified GitHub delivery, to its repository's handler. */
   const deliver = async (
     req: IncomingMessage,
@@ -194,5 +189,5 @@ export function createConnectionHandlers(
     return handler(replayedRequest(req, raw, `/hooks/github${search}`), res);
   };
 
-  return { tokensFor, handlerFor, unavailable, accepted, deliver };
+  return { tokensFor, handlerFor, unavailable, deliver };
 }
