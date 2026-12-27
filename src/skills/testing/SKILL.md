@@ -5,7 +5,7 @@ description: Verify work against plans after preview deploy or when preview envs
 
 # Testing
 
-1. Read the full plan chain (spec/epic/task) under `.slopkit/`. Verify each acceptance criterion in the MR description on the preview; when a criterion cannot be exercised, say which one and what was checked instead. Flag a `Proof` entry that claims something the preview does not show.
+1. Read the full plan chain (spec/epic/task) under `.slopkit/`. Verify each acceptance criterion of the task plan (of the MR description, when no plan file is linked) on the preview; when a criterion cannot be exercised, say which one and what was checked instead. Start with what the description lists under `Not covered by tests`, and flag a claim there that the preview does not show.
 2. If previews exist, verify on the preview environment (`status::testing`).
 3. When the work has a UI or preview URL: **REQUIRED SUB-SKILL:**
    `browser-testing-with-devtools`. Use its procedure (real browser, DOM,
@@ -92,12 +92,37 @@ description: Verify work against plans after preview deploy or when preview envs
    UI goes on to `testing-done`.
 7. On failures, `mr_set_status` → `status::changes-requested` (Developer must
    re-enter review afterward).
-8. On success, `mr_set_status` → `status::testing-done`. That hands the MR to
+8. **Write the note fresh** for someone deciding whether to trust the result; your
+   working list of checks is the material, not the draft. It has these parts, each
+   present only when there is something to say:
+
+   - the verdict, with the commit and where you tested;
+   - what broke;
+   - what you could not exercise and why, with the test that covers it when you
+     have run or read one;
+   - the Scenarios you added, by name;
+   - the screenshots.
+
+   "Every criterion holds" already covers each criterion that passed and how the
+   code is built, and the pipeline shows the type check, lint and unit tests.
+
+   ```markdown
+   Tested `f933e4d0` on <preview url>: every criterion holds.
+
+   Not exercised: the retry after a 503, because the preview cannot make the
+   secret store fail.
+
+   Added Scenario "The GitHub App hook path is a connection hook when not hosted".
+   ```
+
+   A failure names the criterion, what you did, what happened and what should
+   have happened.
+9. On success, `mr_set_status` → `status::testing-done`. That hands the MR to
    the documenter, and the reviewer's documentation pass follows; you do not
    deploy-approve a code MR. A `kit::docs` MR is already documentation and has no
    documenting step, so it goes `testing` → `deploy-approved` from you. Never
    approve an MR yourself.
-9. If a question only a person can answer blocks the verification, call
+10. If a question only a person can answer blocks the verification, call
    `mr_ask_human` — do not invent the answer and do not merge over the question.
-10. You cannot set `status::approved` (that is Reviewer-only). Round budget is 10
+11. You cannot set `status::approved` (that is Reviewer-only). Round budget is 10
     since the last human answer or `blocked`.

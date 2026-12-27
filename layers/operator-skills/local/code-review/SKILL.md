@@ -59,17 +59,31 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 Perform **Standards** and **Spec** reviews yourself in this session (sequentially is fine). Keep findings separate — do not merge or rerank across axes.
 
-**Standards** — report, per file/hunk where relevant: (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls — documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words.
+**Standards** — report, per file/hunk where relevant: (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls — documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces.
 
-**Spec** — report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words.
+**Spec** — report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding.
 
 If the spec is missing, skip Spec and note this in the final report.
 
 ### 5. Aggregate
 
-Present the two reports under `## Standards` and `## Spec` headings via `mr_comment`. Do **not** merge or rerank findings — the two axes are deliberately separate (see _Why two axes_).
+Post one `mr_comment`. Its first line is the commit and the verdict: "changes requested", "approved, 2 optional findings", or "no findings". Then come the findings, mandatory and optional, under `## Standards` and `## Spec`. A heading appears only above a finding. Do **not** merge or rerank findings across axes (see _Why two axes_).
 
-End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes — that's the reranking the separation exists to prevent.
+The note is the list of things the author has to act on or decide. Each finding stands alone: where it is, what goes wrong, what would resolve it. What you checked and found sound is already said by the verdict. Name a check only when you could not run it and the tester should.
+
+```markdown
+Reviewed `f85f6546`: changes requested.
+
+## Spec
+
+- **Mandatory** `relay/webhook.ts:184` hardcodes `https://github.com`, which `main` replaced with `GITHUB_WEB_URL`. Merging as is brings the literal back; use the constant.
+
+## Standards
+
+- **Optional** `relay/webhook.ts:459` works out the forge again for each request although the handler already knows it. Pass it through so the two cannot disagree.
+```
+
+With no findings the whole note is: Reviewed `f933e4d0`: no findings.
 
 ## Why two axes
 

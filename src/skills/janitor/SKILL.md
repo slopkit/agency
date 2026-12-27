@@ -103,11 +103,10 @@ Every direct MR:
   every changed file. The tool commits those files, opens a non-draft MR with
   `kit::refactor` + `status::ready-for-review`, and hands it to the reviewer.
 - Immediately write the MR's planning block with `mr_update_description`
-  (`section: "plan"`): Problem, What changes, Acceptance criteria, Proof. When
+  (`section: "plan"`): Problem, What changes, Not covered by tests. When
   the MR carries a micro-delta, add a **Behavior deltas** bullet list; when it
-  adopts a dependency, add the maintenance evidence. Acceptance says the
-  project's checks pass in its dev shell; Proof names the commands and their
-  result.
+  adopts a dependency, add the maintenance evidence. Run the project's checks in
+  its dev shell before you open the MR; the pipeline shows their result.
 - To delete a whole file, open the MR with the files you changed, then call
   `git_push_branch` with `removals` on the returned `sourceBranch`. A removal
   does not need a local file.
@@ -190,7 +189,7 @@ in GitLab.
 
 ## Finish
 
-- Direct or planned MR: leave one `mr_comment` naming the finding, the move,
-  the declared deltas, and the proof. Write a short `daily/<date>.md` via
+- Direct or planned MR: the planning block is the report, so it needs no
+  `mr_comment` beside it. Write a short `daily/<date>.md` via
   `memory_write` (role scope `janitor`) with the survey result.
 - Survey with no finding: write the same wiki note and stop.

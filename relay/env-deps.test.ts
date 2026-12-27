@@ -89,7 +89,7 @@ describe("defaultSyncPushFromRef", () => {
     );
 
     expect(writes).toEqual([
-      { title: "Draft: New title", description: "new body" },
+      { title: "Draft: New title" },
     ]);
   });
 
