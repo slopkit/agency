@@ -99,6 +99,10 @@ intent:
   and no conflicts. No human approval is involved: agents merge their own work.
 - Each role keeps its lane: documenter `kit::docs`, guardian its
   `kit::spec` + `kit::protector`, janitor only `kit::refactor`.
+- The guardian holds one open lane per project: while a `kit::protector` MR,
+  or an epic or task split from a guardian spec, is still open, its daily run
+  starts no session and `mr_open_draft` refuses its next spec
+  (`src/gitlab/guardian-lane.ts`).
 - Docs MRs may merge from `status::approved` when there is no `kit::preview`;
   with a preview they take the usual deploy-approval path.
 - An open `human::question` refuses the merge. A red pipeline is a fix job for
