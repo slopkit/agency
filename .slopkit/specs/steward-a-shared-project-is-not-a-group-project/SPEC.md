@@ -82,10 +82,10 @@ project the group does own still reds the sweep and is still named.
 
 ## Delivery shape
 
-- Size: small
+- Size: tiny
 - Shape: single-task
-- Rationale: one rule about what counts as a group project, two callers of the listing that already
-  exist, one URL parameter and one filter. No new job, credential, secret, label or status.
+- Rationale: one rule about what counts as a group project, two existing callers of the listing,
+  one URL parameter and one filter. No new job, credential, secret, label or status.
 
 ## User Stories
 
