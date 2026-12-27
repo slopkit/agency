@@ -32,6 +32,7 @@
 import { errorMessage } from "../src/errors.ts";
 import { GitLabClient, type GitLabNote } from "../src/gitlab/client.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { splitGroupProjects } from "../src/gitlab/group-projects.ts";
 import { gitlabPages } from "../src/gitlab/http.ts";
 import {
   redriveEndpoint,
@@ -151,16 +152,19 @@ async function read<T>(fn: () => Promise<T>): Promise<Read<T>> {
   }
 }
 
-function listProjects(api: Api, group: string): Promise<Read<Project[]>> {
-  return read(async () =>
-    (await gitlabPages<Project>({
+type ProjectListing = { projects: Project[]; shared: Project[] };
+
+function listProjects(api: Api, group: string): Promise<Read<ProjectListing>> {
+  return read(async () => {
+    const { items } = await gitlabPages<Project>({
       ...api,
       path: `/groups/${encodeURIComponent(group)}/projects` +
-        "?include_subgroups=true&archived=false&per_page=100",
+        "?include_subgroups=true&archived=false&per_page=100&with_shared=false",
       pageSize: 100,
       error: `list ${group} projects`,
-    })).items
-  );
+    });
+    return splitGroupProjects(items, group);
+  });
 }
 
 function listHooks(api: Api, projectId: number): Promise<Read<Hook[]>> {
@@ -441,18 +445,19 @@ export async function main(opts: {
     fetchFn: opts.fetchImpl,
   };
 
-  const projects = await listProjects(api, group);
-  if (!projects.ok) {
+  const listing = await listProjects(api, group);
+  if (!listing.ok) {
     logError(
-      `report-webhook-deliveries: could not list ${group}: ${projects.message}`,
+      `report-webhook-deliveries: could not list ${group}: ${listing.message}`,
     );
     return 1;
   }
+  const { projects, shared } = listing.value;
 
   // Projects are read a few at a time: one at a time took over ten minutes
   // for a hundred projects. Lines are printed in project order regardless.
   const results = await mapLimit(
-    projects.value,
+    projects,
     PROJECT_CONCURRENCY,
     (project) => readProject(api, project, since),
   );
@@ -467,6 +472,12 @@ export async function main(opts: {
     if (result.refused) failing += 1;
     for (const line of result.lines) log(line);
   }
+  for (const project of shared) {
+    log(
+      `webhook-deliveries: skip shared project=${project.path_with_namespace}` +
+        ` (not a project of group ${group})`,
+    );
+  }
   await redriveRefused(
     {
       api,
@@ -474,12 +485,12 @@ export async function main(opts: {
       fetchImpl: opts.fetchImpl,
       log,
     },
-    projects.value,
+    projects,
     results.flatMap((result) => result.entries),
   );
   log(
-    `webhook-deliveries: projects=${projects.value.length} hooks=${hooks}` +
-      ` refused=${refused} in ${failing} project(s)` +
+    `webhook-deliveries: projects=${projects.length} shared=${shared.length}` +
+      ` hooks=${hooks} refused=${refused} in ${failing} project(s)` +
       ` since=${since.toISOString().replace(/\.\d+Z$/, "Z")} unread=${unread}`,
   );
   return 0;
