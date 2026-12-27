@@ -7,9 +7,9 @@
  * long as the daily lanes wait out a rollout (`DELAY_BOUNDS_MS`, 3:20 to 6:40).
  *
  * Only an answer that means *the runtime never took this wake* is waited out
- * (`isRuntimeUnreachable`). An answer that may hide a delivered wake (`504`,
- * `520`, `524`) is the caller's to weigh, because sending it again can run the
- * role twice.
+ * (`isRuntimeUnreachable`). An answer that may hide a delivered wake (`502`,
+ * `504`, `520`, `524`) is the caller's to weigh, because sending it again can
+ * run the role twice.
  */
 import { errorMessage } from "../src/errors.ts";
 import {
@@ -23,7 +23,12 @@ const RELAY_STOPPED = "the relay restarted while waiting for the runtime";
 /** Wakes sleeping between two tries, each with the way to end its wait. */
 const waiting = new Set<() => void>();
 
-function interruptibleSleep(ms: number): Promise<void> {
+/** Set once the relay is told to stop: a wait that would start now ends at once. */
+let stopping = false;
+
+/** Sleep between two tries of a wake; rejects as soon as the relay stops. */
+export function wakeSleep(ms: number): Promise<void> {
+  if (stopping) return Promise.reject(new Error(RELAY_STOPPED));
   return new Promise((resolve, reject) => {
     const stop = () => {
       clearTimeout(timer);
@@ -38,14 +43,20 @@ function interruptibleSleep(ms: number): Promise<void> {
   });
 }
 
+/** Test helper: the relay is running again. */
+export function resetWakeWaits(): void {
+  stopping = false;
+}
+
 /**
- * End every wait at once, and say how many there were.
+ * End every wait at once, refuse new ones, and say how many there were.
  *
  * The waits live in this process, so a relay that stops would take the wake and
  * its failure note with it. Ending the wait sends each one down its ordinary
  * failure path, which posts the note.
  */
 export function abandonWaitingWakes(): number {
+  stopping = true;
   const stops = [...waiting];
   for (const stop of stops) stop();
   return stops.length;
@@ -68,7 +79,7 @@ export async function waitForRuntime<T>(
       {
         log: opts.log,
         retryable: isRuntimeUnreachable,
-        sleep: opts.sleep ?? interruptibleSleep,
+        sleep: opts.sleep ?? wakeSleep,
       },
     );
   } catch (error) {

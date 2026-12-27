@@ -614,7 +614,7 @@ describe("dispatchAgentWork", () => {
 
   it("waits out a runtime rollout and delivers the wake without a note", async () => {
     const mock = mockClient();
-    const answers = [503, 503, 502, 503, 503];
+    const answers = [503, 503, 521, 503, 503];
     mock.client.trigger = async (input) => {
       mock.triggered.push(input);
       const status = answers.shift();
@@ -646,7 +646,11 @@ describe("dispatchAgentWork", () => {
     let calls = 0;
     mock.client.trigger = async (input) => {
       calls += 1;
-      if (calls === 1) throw new TypeError("fetch failed");
+      if (calls === 1) {
+        throw new TypeError("fetch failed", {
+          cause: Object.assign(new Error("refused"), { code: "ECONNREFUSED" }),
+        });
+      }
       return { ok: true, status: 200, session: input.sessionName };
     };
     await dispatchAgentWork(work, { client: mock.client, sleep: async () => {} });
@@ -713,7 +717,29 @@ describe("dispatchAgentWork", () => {
     expect(mock.triggered[0]?.workdirRef).toBe("feat");
   });
 
-  it("waits out a rollout for an operator mention and joins the session", async () => {
+  it("never repeats an operator prompt an outage cut off", async () => {
+    const mock = mockClient([
+      session({ id: "sess-op", name: "agency-operator-102-47", status: "idle" }),
+    ]);
+    mock.client.getByName = async (name) =>
+      session({ id: "sess-op", name, status: "idle" });
+    let prompts = 0;
+    mock.client.prompt = async () => {
+      prompts += 1;
+      throw Object.assign(new Error("session/prompt failed: 503"), { status: 503 });
+    };
+    await expect(
+      dispatchAgentWork(operatorWork, {
+        client: mock.client,
+        mintControlToken: async () => undefined,
+        refreshControlToken: async () => undefined,
+        sleep: async () => {},
+      }),
+    ).rejects.toThrow(/503/);
+    expect(prompts).toBe(1);
+  });
+
+  it("waits out a rollout for an operator mention", async () => {
     const mock = mockClient();
     const lookup = mock.client.getByName;
     let calls = 0;

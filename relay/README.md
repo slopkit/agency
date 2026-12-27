@@ -207,15 +207,18 @@ count it as work by the role it names.
 
 A runtime rollout answers `503` for one to two minutes: the runtime drains and asks the sender to
 deliver again. `relay/runtime-wait.ts` does that. An answer that means the runtime never took the
-wake (`502`, `503`, `521`-`523`, or no server at all) is sent again up to five times over 3:20 to
+wake (`503`, `521`-`523`, or no server to connect to) is sent again up to five times over 3:20 to
 6:40, the waits the daily lanes use, and the note goes out only when the last try fails too; it says
-how often the relay tried. The conversation roles wait the same way, although they owe no note.
+how often the relay tried.
 
-- `500`, `504`, `520` and `524` keep the short budget of three tries in 25 seconds. The runtime may
-  have taken the wake before the answer was lost, so every further try risks running the role twice.
+- `500`, `502`, `504`, `520` and `524` keep the short budget of three tries in 25 seconds. The
+  runtime may have taken the wake before the answer was lost, so every further try risks running the
+  role twice.
+- A conversation role (steward, operator, indexer) waits on its session lookup only. Its prompt is
+  answered when the whole turn ends, so a prompt that an outage cuts off is never sent again.
 - The forge read that names the clone waits like the preflight read does, up to ten minutes.
-- The waits live in the relay's memory. When the relay itself stops, it ends each wait and posts that
-  wake's failure note, so no wake disappears without a word.
+- The waits live in the relay's memory. When the relay is told to stop, it ends each wait, starts no
+  new one, and posts the failure note of every wake that owes one.
 - **Known gap:** a wake is not checked again before a late try. A merge request merged or closed
   during the outage can still get one session for it; the role finds the merge request closed and
   stops.

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abandonWaitingWakes, waitForRuntime } from "./runtime-wait.ts";
+import { abandonWaitingWakes, resetWakeWaits, waitForRuntime } from "./runtime-wait.ts";
 
 const away = () =>
   Promise.reject(Object.assign(new Error("trigger failed: 503"), { status: 503 }));
 
 afterEach(() => {
   vi.useRealTimers();
+  resetWakeWaits();
 });
 
 describe("abandonWaitingWakes", () => {
@@ -24,6 +25,13 @@ describe("abandonWaitingWakes", () => {
       });
     }
     expect(abandonWaitingWakes()).toBe(0);
+  });
+
+  it("refuses a wait that would start after the relay was told to stop", async () => {
+    expect(abandonWaitingWakes()).toBe(0);
+    await expect(waitForRuntime("late", away, { log: () => {} })).rejects.toThrow(
+      "the relay restarted while waiting for the runtime",
+    );
   });
 
   it("forgets a wait that ended by itself", async () => {

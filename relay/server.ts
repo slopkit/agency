@@ -2200,8 +2200,9 @@ if (import.meta.main) {
   process.once("SIGTERM", () => {
     const wakes = abandonWaitingWakes();
     if (wakes) console.log(`relay: stopping with ${wakes} wake(s) waiting for the runtime`);
-    // Time for those wakes' failure notes, then the signal does what it did
-    // before this handler existed.
+    // Time for those wakes' failure notes, then the signal does what it does
+    // without a handler: it ends a local relay, and a container's first process
+    // ignores it, so work in flight keeps the pod's grace period.
     setTimeout(() => process.kill(process.pid, "SIGTERM"), wakes ? 15_000 : 0);
   });
 }

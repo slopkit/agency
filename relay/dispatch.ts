@@ -54,7 +54,7 @@ import { withRetry } from "../src/gitlab/retry.ts";
 import { WAKE_PATIENCE } from "../src/agent-ci/wake-context.ts";
 import { isRuntimeUnreachable } from "../src/runtime/dispatch-retry.ts";
 import { getRelayObservability } from "./observability.ts";
-import { waitForRuntime } from "./runtime-wait.ts";
+import { waitForRuntime, wakeSleep } from "./runtime-wait.ts";
 import {
   indexerMentionPrompt,
   mrPayload,
@@ -900,7 +900,7 @@ async function triggerWork(
       // for a moment must not cost the wake.
       const clone = await withRetry(() => resolveClone(work), {
         ...WAKE_PATIENCE,
-        ...(deps.sleep ? { sleep: deps.sleep } : {}),
+        sleep: deps.sleep ?? wakeSleep,
         ...(deps.now ? { now: deps.now } : {}),
         onRetry: (error, attempt, delayMs) =>
           relayLog(
@@ -928,8 +928,7 @@ async function triggerWork(
   // Rig creates the session inline, so a heavy agent image (tester) can exceed
   // Cloudflare's 100s origin timeout (524). Retry transient failures: the first
   // attempt warms the store closure, so a later attempt lands.
-  const sleep = deps.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = deps.sleep ?? wakeSleep;
   const send = () =>
     waitForRuntime(
       `trigger name=${name}`,
@@ -1162,19 +1161,15 @@ async function dispatchWork(
           obs.recordEvent({ ...baseEvent, ...outcome });
         },
       };
-      // Each try looks the session up again, so one the lost answer did create
-      // is joined rather than created twice.
-      return await waitForRuntime(
-        `dispatch role=${work.role} mr=!${work.mrIid}`,
-        () =>
-          dispatchConversationSession(
-            work,
-            prompt,
-            conversationRole(work, prompt, deps, lifecycle),
-            lifecycle,
-          ),
+      const role = conversationRole(work, prompt, deps, lifecycle);
+      // Only a read is repeated. A prompt here answers when the whole turn
+      // ends, so an outage in the middle of one must not send it again.
+      await waitForRuntime(
+        `dispatch lookup name=${role.name}`,
+        () => deps.client.getByName(role.name),
         { log: relayLog, ...(deps.sleep ? { sleep: deps.sleep } : {}) },
       );
+      return await dispatchConversationSession(work, prompt, role, lifecycle);
     }
 
     const triggered = await triggerWork(work, prompt, deps);

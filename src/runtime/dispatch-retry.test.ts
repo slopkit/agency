@@ -208,14 +208,19 @@ describe("withDispatchRetry", () => {
   });
 
   it("tells a runtime that took nothing from an answer lost on the way back", () => {
-    for (const status of [502, 503, 521, 522, 523]) {
+    for (const status of [503, 521, 522, 523]) {
       expect(isRuntimeUnreachable(httpError(status))).toBe(true);
     }
-    for (const status of [401, 409, 500, 504, 520, 524]) {
+    for (const status of [401, 409, 500, 502, 504, 520, 524]) {
       expect(isRuntimeUnreachable(httpError(status))).toBe(false);
     }
-    expect(isRuntimeUnreachable(new TypeError("fetch failed"))).toBe(true);
-    expect(isRuntimeUnreachable(new TypeError("x is not a function"))).toBe(false);
+    const network = (code: string) =>
+      new TypeError("fetch failed", { cause: Object.assign(new Error(code), { code }) });
+    expect(isRuntimeUnreachable(network("ECONNREFUSED"))).toBe(true);
+    // Both can follow a request the runtime read and is still working on.
+    expect(isRuntimeUnreachable(network("ECONNRESET"))).toBe(false);
+    expect(isRuntimeUnreachable(network("UND_ERR_HEADERS_TIMEOUT"))).toBe(false);
+    expect(isRuntimeUnreachable(new TypeError("fetch failed"))).toBe(false);
   });
 
   it("honours a custom attempt count and takes its waits from the series", async () => {

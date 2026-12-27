@@ -90,21 +90,33 @@ export function isRetryableDispatchError(error: unknown): boolean {
 
 /**
  * Answers that say the request never reached a runtime that could take it: a
- * runtime draining for a restart (`503`), or an edge with no origin behind it.
- * `504`, `520` and `524` are left out: the origin was reached and may have done
- * the work before the answer was lost.
+ * runtime draining for a restart (`503`), or an edge that found no origin to
+ * connect to. `502`, `504`, `520` and `524` are left out: the origin may have
+ * been reached and done the work before the answer was lost.
  */
-const UNREACHABLE = new Set([502, 503, 521, 522, 523]);
+const UNREACHABLE = new Set([503, 521, 522, 523]);
+
+/** `fetch` failures from before a connection existed, so nothing was sent. */
+const NEVER_CONNECTED = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
 
 /**
  * True when a request can be sent again without doing its work twice, because
  * the runtime was not there to take it. A `fetch` that found no server carries
- * no status, only its `TypeError`.
+ * no status, only the network code of its cause; a connection that broke later
+ * is not on that list, because the runtime may have read the request.
  */
 export function isRuntimeUnreachable(error: unknown): boolean {
   const status = dispatchErrorStatus(error);
   if (status !== null) return UNREACHABLE.has(status);
-  return error instanceof TypeError && error.message === "fetch failed";
+  const cause = (error as { cause?: { code?: unknown } } | null)?.cause;
+  return typeof cause?.code === "string" && NEVER_CONNECTED.has(cause.code);
 }
 
 export type DispatchRetryOpts = {
