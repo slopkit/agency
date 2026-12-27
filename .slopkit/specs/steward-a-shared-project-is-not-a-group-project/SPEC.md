@@ -1,7 +1,6 @@
 ---
 title: A project shared into the group is not one of the group's projects
 kind: spec
-mr_iid: 415
 ---
 # A project shared into the group is not one of the group's projects
 
