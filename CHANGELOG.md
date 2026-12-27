@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `mr_set_status` no longer takes back a status another role has set since. When a runtime rollout cut a session off during the call, the session ran it again afterwards from the status it remembered, and a merge request the reviewer had just moved to `status::deploy-approved` fell back to `status::documented` and stopped. The call now writes nothing in that case and answers with the current status.
 - A project another namespace shares into a group no longer reds the nightly `kit:refresh-webhooks` sweep or counts as `unread` in the `webhook-deliveries` report. Both jobs list the group's own projects only; any shared row a listing still returns is named in a skip line and counted as `shared=`, and a 403 on a project inside the group's tree still fails the sweep and is still named.
 - The developer's and tester's shell has `OPENROUTER_API_KEY`, so they can record the demo runs a task asks for on free OpenRouter models. Their sessions already held the key, but Flue's shell passes on only the variables it is told to, so `rig run <name>-demo` found none and the role stopped to ask a person for it. No other role's shell gets it, and roles still run on the model they ran on before.
 - A model-provider refusal is handled as a provider or session fault instead of a
