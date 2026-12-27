@@ -28,7 +28,7 @@
 
 import { errorMessage } from "../src/errors.ts";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, matchesGlob as nodeMatchesGlob } from "node:path";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { gitlabFetch } from "../src/gitlab/http.ts";
 
@@ -130,57 +130,25 @@ function unquote(value: string): string {
 }
 
 /**
- * One glob against one repo path. A `**` segment crosses `/` (and, followed by
- * another segment, may match zero of them), `*` and `?` stay inside one
- * segment, everything else is literal. No `{a,b}` alternation and no character
- * classes: the anchor contains neither, and a matcher that guesses is worse
- * here than one that does not.
+ * Node's glob matcher with GitLab's dotfile rule.
+ *
+ * GitLab compares `changes:` paths with `File.fnmatch` and `FNM_DOTMATCH`, so
+ * a wildcard segment covers a dot-prefixed name: the templates glob counts
+ * `templates/child/.gitlab-ci.yml`. `path.matchesGlob` takes no options and
+ * uses minimatch's `dot: false`, dropping those paths and printing
+ * `integration=skipped` where GitLab runs the job. Prefixing every segment
+ * with a literal keeps a leading dot inside the segment, so Node's matcher —
+ * with its full `[]`, `{}` and extglob syntax — sees the same path GitLab
+ * does; only `**` keeps its meaning as a whole segment.
  */
 export function matchesGlob(path: string, glob: string): boolean {
-  const pathParts = path.split("/");
-  const globParts = glob.split("/");
-
-  const walk = (p: number, g: number): boolean => {
-    if (g === globParts.length) return p === pathParts.length;
-    const segment = globParts[g];
-    if (segment === "**") {
-      // Zero segments: `src/**/*` has to match `src/index.ts`.
-      return walk(p, g + 1) || (p < pathParts.length && walk(p + 1, g));
-    }
-    return p < pathParts.length && matchSegment(pathParts[p], segment) &&
-      walk(p + 1, g + 1);
-  };
-
-  return walk(0, 0);
-}
-
-function matchSegment(value: string, pattern: string): boolean {
-  // Iterative backtracking: `*` is the only construct that needs it. Indices
-  // address UTF-16 units on both sides, which is all a segment match needs.
-  let vi = 0;
-  let pi = 0;
-  let starAt = -1;
-  let starValue = 0;
-
-  while (vi < value.length) {
-    if (pi < pattern.length && pattern[pi] === "*") {
-      starAt = pi;
-      starValue = vi;
-      pi += 1;
-      continue;
-    }
-    if (pi < pattern.length && (pattern[pi] === "?" || pattern[pi] === value[vi])) {
-      vi += 1;
-      pi += 1;
-      continue;
-    }
-    if (starAt < 0) return false;
-    starValue += 1;
-    vi = starValue;
-    pi = starAt + 1;
-  }
-  while (pi < pattern.length && pattern[pi] === "*") pi += 1;
-  return pi === pattern.length;
+  const prefixedPath = path.split("/").map((segment) => `x${segment}`).join(
+    "/",
+  );
+  const prefixedGlob = glob.split("/").map((segment) =>
+    segment === "**" ? segment : `x${segment}`
+  ).join("/");
+  return nodeMatchesGlob(prefixedPath, prefixedGlob);
 }
 
 export function matchesAnyGlob(path: string, globs: string[]): boolean {

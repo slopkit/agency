@@ -17,6 +17,7 @@ import { local } from "@flue/runtime/node";
 import * as v from "valibot";
 import { getProjectModel } from "../config/model.ts";
 import { errorMessage } from "../errors.ts";
+import { gitlabToken } from "../gitlab/env.ts";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { projectKnowledgeBlock } from "../indexer/prompt.ts";
 import {
@@ -426,10 +427,7 @@ export function mountAgentBase(
       // Prefer the child checkout when agency sources are copied elsewhere.
       cwd: projectRoot,
       env: {
-        GITLAB_TOKEN:
-          process.env.GITLAB_TOKEN ||
-          process.env.GITLAB_GROUP_ACCESS_TOKEN ||
-          "",
+        GITLAB_TOKEN: gitlabToken(process.env),
         CI_PROJECT_ID: projectId,
         CI_MERGE_REQUEST_IID: mrIid > 0 ? String(mrIid) : "",
         KIT_COMMIT_SHA: commitSha,

@@ -22,6 +22,7 @@ import { runGuardianDaily } from "../cli/guardian-daily.ts";
 import { runIndexerDaily } from "../cli/indexer-daily.ts";
 import { runJanitorSurvey } from "../cli/janitor-survey.ts";
 import { errorMessage } from "../errors.ts";
+import { gitlabToken } from "../gitlab/env.ts";
 import { connectionEnv } from "../tenants/connection-env.ts";
 import { ENV_TENANT_ID } from "../tenants/env-tenant.ts";
 import type { TenantRegistry } from "../tenants/registry.ts";
@@ -115,16 +116,13 @@ export function createRelayScheduler(deps: RelaySchedulerDeps) {
     return connectionEnv({ base: deps.env, connection, runtime, secrets: deps.secrets });
   };
 
-  const tokenOf = (env: NodeJS.ProcessEnv): string =>
-    (env.GITLAB_TOKEN || env.GITLAB_GROUP_ACCESS_TOKEN || "").trim();
-
   const projectsOf = async (
     connection: ForgeConnection,
     env: NodeJS.ProcessEnv,
   ): Promise<EnrolledProject[]> => {
     const cached = projectCache.get(connection.id);
     if (cached && now() - cached.at < PROJECTS_TTL_MS) return cached.projects;
-    const token = tokenOf(env);
+    const token = gitlabToken(env);
     if (!token) throw new Error("no service token");
     const projects = await listProjects({ apiUrl: connection.apiUrl, token });
     projectCache.set(connection.id, { at: now(), projects });
@@ -141,7 +139,7 @@ export function createRelayScheduler(deps: RelaySchedulerDeps) {
     if (viaCi(connection)) {
       const outcome = await playJobs({
         apiUrl: connection.apiUrl,
-        token: tokenOf(env),
+        token: gitlabToken(env),
         projectId: project.id,
         ref: project.defaultBranch,
         jobs: CI_JOBS[job],

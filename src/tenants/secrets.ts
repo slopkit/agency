@@ -16,6 +16,7 @@
  *   field defaults to `value`.
  */
 import { readFile } from "node:fs/promises";
+import { errorMessage } from "../errors.ts";
 
 export interface SecretStore {
   /** The value a reference names, or null when it is unset or empty. */
@@ -363,7 +364,7 @@ export async function resolveEnvRefs(
       value = await secrets.get(raw);
     } catch (error) {
       throw new Error(
-        `${name}: cannot read ${raw}: ${error instanceof Error ? error.message : String(error)}`,
+        `${name}: cannot read ${raw}: ${errorMessage(error)}`,
       );
     }
     if (!value) throw new Error(`${name}: ${raw} is empty or missing`);
