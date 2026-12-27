@@ -87,6 +87,11 @@ intent:
 
 - One `mr_set_status` call per transition; it also applies draft/undraft and
   posts the changes-requested note.
+- `mr_set_status` writes only while the MR is still at the status it read, or
+  already at the target. When another role has moved it on, or sent it back
+  after this call's own write landed, the call writes nothing and answers
+  `movedOn` with the current status. A session cut off by a runtime rollout
+  replays its last call, and the replay must not undo a newer status.
 - `status::approved` is a signal to the tester, not a GitLab approval.
 - Review/test rounds are capped at 10 since the last human answer or `blocked`.
 - `status::blocked` is a person's stop; agents never set it. On budget

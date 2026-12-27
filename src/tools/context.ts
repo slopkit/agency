@@ -11,7 +11,7 @@ import { undraftTitle } from "../gitlab/client.ts";
 import { forgeFromEnv, forgeTokenFromEnv } from "../forge/from-env.ts";
 import { verdictCheck } from "../forge/verdict-checks.ts";
 import { errorMessage } from "../errors.ts";
-import { KIT, isStatusLabel } from "../gitlab/labels.ts";
+import { KIT, isStatusLabel, parseMrStatus } from "../gitlab/labels.ts";
 import type { KitRole } from "../roles.ts";
 import { attachSessionFooter } from "./core/gitlab-actions.ts";
 import type { ToolContext } from "./types.ts";
@@ -70,6 +70,19 @@ export function toolContextFromEnv(
         return;
       }
       const mr = await forge.getChange(mrIid);
+      // A durable step cut off before it was recorded runs again when the
+      // session comes back, still holding the `from` it read the first time. By
+      // then another role may have moved the MR, and this write would take its
+      // status away: rig!224 lost `deploy-approved` that way when a runtime
+      // rollout replaced the pod mid-call. `to` still passes, so a replay can
+      // finish the side effects after a label write that landed.
+      if (!mr.labels.includes(from) && !mr.labels.includes(to)) {
+        const current = parseMrStatus(mr.labels);
+        console.log(
+          `[setStatus] ${from} → ${to} not written: MR is at ${current ?? "no status"}`,
+        );
+        return { current };
+      }
       const next = mr.labels.filter((l) => !isStatusLabel(l)).concat([to]);
       // The documentation marker outlives the status it was born from: the
       // merge strip removes `status::*` and leaves this, which is how a merged

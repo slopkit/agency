@@ -731,9 +731,10 @@ export type MergeOutput = Record<string, string | boolean>;
  * write is lost. It is one call on an already-merged MR; a label-events round
  * trip would not close it.
  *
- * A same-turn `mr_set_status` after this still re-adds a label, because the
- * status machine does not know the MR is merged. That is commented here, not
- * locked — the nightly stall report names any record that escaped.
+ * An `mr_set_status` that starts or replays after this writes nothing, because
+ * the MR carries no status to leave. Only one that read the MR before the strip
+ * and writes after it can still re-add a label; the nightly stall report names
+ * any record that escaped.
  */
 async function clearMergedMrLabels(
   ctx: ToolContext,
