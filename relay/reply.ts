@@ -1,5 +1,22 @@
 import type { ServerResponse } from "node:http";
 
+/** Extra headers a reply carries beyond its content type. */
+export type ReplyHeaders = Record<string, string>;
+
+/**
+ * Write a body with exactly the headers the caller names. There is no default
+ * `Content-Type`: the unknown-route 404 sends none, while the named helpers
+ * below send their own.
+ */
+export function sendBody(
+  res: ServerResponse,
+  status: number,
+  body: string,
+  headers: ReplyHeaders = {},
+): void {
+  res.writeHead(status, headers).end(body);
+}
+
 /**
  * The relay's shared reply helpers.
  *
@@ -8,12 +25,11 @@ import type { ServerResponse } from "node:http";
  * ack. Callers that need the console's `no-store` / `nosniff` pair pass it in;
  * relay routes do not gain those headers.
  */
-
 export function sendJson(
   res: ServerResponse,
   status: number,
   body: unknown,
-  headers: Record<string, string> = {},
+  headers: ReplyHeaders = {},
 ): void {
   res.writeHead(status, { "Content-Type": "application/json", ...headers })
     .end(JSON.stringify(body));
@@ -23,16 +39,16 @@ export function sendText(
   res: ServerResponse,
   status: number,
   body: string,
-  headers: Record<string, string> = {},
+  headers: ReplyHeaders = {},
 ): void {
-  res.writeHead(status, { "Content-Type": "text/plain", ...headers }).end(body);
+  sendBody(res, status, body, { "Content-Type": "text/plain", ...headers });
 }
 
 export function sendHtml(
   res: ServerResponse,
   status: number,
   body: string,
-  headers: Record<string, string> = {},
+  headers: ReplyHeaders = {},
 ): void {
   res.writeHead(status, {
     "Content-Type": "text/html; charset=utf-8",

@@ -1,9 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { createConsoleHandler, type ConsoleDeps } from "./app.ts";
 import { createMemorySessionStore } from "./sessions.ts";
 import type { CollectResult } from "./collect.ts";
 import type { OAuthConfig } from "./oauth.ts";
+import { createRelayHandler } from "../server.ts";
+import { mockReqRes, resetRelayState } from "../test-support.ts";
+
+afterEach(resetRelayState);
 
 const ORIGIN = "https://relay.example";
 const OAUTH: OAuthConfig = {
@@ -852,5 +856,81 @@ describe("callback failures", () => {
     expect(result.status).toBe(500);
     expect(result.body).toContain("Could not keep you signed in");
     expect(result.body).toContain("could not save the session");
+  });
+});
+
+describe("console through the relay handler", () => {
+  it("GET / serves the console app shell", async () => {
+    const handler = createRelayHandler(
+      { RIG_RUNTIME_URL: "https://rig-runtime.slopkit.dev" },
+      {},
+    );
+    const { req, res, done } = mockReqRes("", "GET", "/");
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(200);
+    // The console owns `/`; the old dashboard moved to `/debug`.
+    const body = String(result.body);
+    expect(body).toContain("app.js");
+    expect(body).not.toContain("Recent events");
+  });
+
+  it("gates /api/state behind a console session", async () => {
+    const handler = createRelayHandler(
+      { RIG_RUNTIME_URL: "https://rig.example/" },
+      {},
+    );
+    const { req, res, done } = mockReqRes("", "GET", "/api/state");
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    // It used to be a public JSON snapshot; the console now owns it and the
+    // debug page reads it with the session cookie.
+    expect(result.status).toBe(401);
+  });
+
+  it("gates /debug behind a console session", async () => {
+    const handler = createRelayHandler(
+      { RIG_RUNTIME_URL: "https://rig.example/" },
+      {},
+    );
+    const { req, res, done } = mockReqRes("", "GET", "/debug");
+    const handlerPromise = handler(req, res);
+    const result = await done;
+    await handlerPromise;
+    expect(result.status).toBe(401);
+  });
+});
+
+describe("console reply headers", () => {
+  it("keeps no-store and nosniff on a JSON reply", async () => {
+    const deps = baseDeps();
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/api/session",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(200);
+    expect(result.headers).toEqual({
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
+  });
+
+  it("keeps no-store and nosniff on an HTML reply", async () => {
+    const deps = baseDeps();
+    const session = await seedSession(deps);
+    const result = await call(deps, {
+      url: "/debug",
+      headers: { cookie: `kit_console=${session.id}` },
+    });
+    expect(result.status).toBe(200);
+    expect(result.headers).toEqual({
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
   });
 });

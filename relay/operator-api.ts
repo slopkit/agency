@@ -145,7 +145,8 @@ export type OperatorApiDeps = {
 
 /**
  * Every route here answers JSON. The one HTML reply (`/api/operator/start` for a
- * form POST) is built in server.ts, because it is a rendering concern.
+ * form POST) is built in `relay/routes/operator.ts`, because it is a rendering
+ * concern.
  */
 export type OperatorApiResult = { status: number; json: unknown };
 

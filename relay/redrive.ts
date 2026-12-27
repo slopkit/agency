@@ -30,6 +30,43 @@ import { bodyOr413 } from "./http-body.ts";
 /** The only fields a re-drive request may carry; anything else is refused. */
 const REDRIVE_FIELDS = new Set(["projectId", "mrIid", "role"]);
 
+export type RedriveRequestDeps = {
+  env: NodeJS.ProcessEnv;
+  /** Null when the relay has no runtime: the route then answers as refused. */
+  client: RuntimeApi | null;
+  dispatchDeps: DispatchDeps | null;
+  readMr: (args: {
+    projectId: string;
+    mrIid: number;
+    token: string;
+  }) => Promise<{
+    id: number;
+    labels: string[];
+    state: string;
+    title?: string;
+    webUrl?: string;
+    hasConflicts?: boolean;
+    detailedMergeStatus?: string | null;
+  } | null>;
+  readMrLabelEvents: (args: {
+    projectId: string;
+    mrIid: number;
+    token: string;
+  }) => Promise<LaneLabelEvent[]>;
+  /** The MR's pipelines, for the refusal a stall wake names. */
+  readMrPipelines: (args: {
+    projectId: string;
+    mrIid: number;
+    token: string;
+  }) => Promise<Array<{ id?: number; status: string }>>;
+  /** `group/project`, for the session context a label-driven wake carries. */
+  readProjectPath: (args: {
+    projectId: string;
+    token: string;
+  }) => Promise<string | null>;
+  now?: () => number;
+};
+
 /**
  * `POST /api/redrive` — the nightly report asking for one more wake.
  *
@@ -52,45 +89,11 @@ const REDRIVE_FIELDS = new Set(["projectId", "mrIid", "role"]);
  * `human::question`. The wake's markers land on the merge request, because no
  * comment carried it.
  */
+
 export async function serveRedriveRequest(
   req: IncomingMessage,
   res: ServerResponse,
-  opts: {
-    env: NodeJS.ProcessEnv;
-    /** Null when the relay has no runtime: the route then answers as refused. */
-    client: RuntimeApi | null;
-    dispatchDeps: DispatchDeps | null;
-    readMr: (args: {
-      projectId: string;
-      mrIid: number;
-      token: string;
-    }) => Promise<{
-      id: number;
-      labels: string[];
-      state: string;
-      title?: string;
-      webUrl?: string;
-      hasConflicts?: boolean;
-      detailedMergeStatus?: string | null;
-    } | null>;
-    readMrLabelEvents: (args: {
-      projectId: string;
-      mrIid: number;
-      token: string;
-    }) => Promise<LaneLabelEvent[]>;
-    /** The MR's pipelines, for the refusal a stall wake names. */
-    readMrPipelines: (args: {
-      projectId: string;
-      mrIid: number;
-      token: string;
-    }) => Promise<Array<{ id?: number; status: string }>>;
-    /** `group/project`, for the session context a label-driven wake carries. */
-    readProjectPath: (args: {
-      projectId: string;
-      token: string;
-    }) => Promise<string | null>;
-    now?: () => number;
-  },
+  opts: RedriveRequestDeps,
 ): Promise<void> {
   const answer = (status: number, body: unknown) => {
     res.writeHead(status, { "Content-Type": "application/json" }).end(

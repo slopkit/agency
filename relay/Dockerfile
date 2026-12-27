@@ -12,6 +12,7 @@ COPY relay/server.ts relay/env-deps.ts relay/dispatch.ts \
   relay/session-lifecycle.ts relay/http-body.ts relay/redrive.ts relay/webhook-refusal.ts \
   relay/reply.ts relay/webhook.ts \
   relay/ttl-cache.ts ./relay/
+COPY relay/routes ./relay/routes/
 COPY relay/console ./relay/console/
 COPY relay/ui ./relay/ui/
 COPY src ./src
