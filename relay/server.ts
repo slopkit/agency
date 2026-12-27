@@ -118,6 +118,7 @@ import {
   type GitHubDelivery,
 } from "./connection-handlers.ts";
 import { ackOnce, sendBody, sendText } from "./reply.ts";
+import { abandonWaitingWakes } from "./runtime-wait.ts";
 import { createConnectionsHandler } from "./routes/connections.ts";
 import { createEventsHandler } from "./routes/events.ts";
 import { createHealthHandler } from "./routes/health.ts";
@@ -2195,5 +2196,12 @@ if (import.meta.main) {
     });
   }).listen(port, () => {
     console.log(`slopkit webhook relay on :${port}`);
+  });
+  process.once("SIGTERM", () => {
+    const wakes = abandonWaitingWakes();
+    if (wakes) console.log(`relay: stopping with ${wakes} wake(s) waiting for the runtime`);
+    // Time for those wakes' failure notes, then the signal does what it did
+    // before this handler existed.
+    setTimeout(() => process.kill(process.pid, "SIGTERM"), wakes ? 15_000 : 0);
   });
 }

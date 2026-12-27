@@ -88,6 +88,25 @@ export function isRetryableDispatchError(error: unknown): boolean {
   return status !== null && RETRYABLE.has(status);
 }
 
+/**
+ * Answers that say the request never reached a runtime that could take it: a
+ * runtime draining for a restart (`503`), or an edge with no origin behind it.
+ * `504`, `520` and `524` are left out: the origin was reached and may have done
+ * the work before the answer was lost.
+ */
+const UNREACHABLE = new Set([502, 503, 521, 522, 523]);
+
+/**
+ * True when a request can be sent again without doing its work twice, because
+ * the runtime was not there to take it. A `fetch` that found no server carries
+ * no status, only its `TypeError`.
+ */
+export function isRuntimeUnreachable(error: unknown): boolean {
+  const status = dispatchErrorStatus(error);
+  if (status !== null) return UNREACHABLE.has(status);
+  return error instanceof TypeError && error.message === "fetch failed";
+}
+
 export type DispatchRetryOpts = {
   /**
    * Total calls, not retries: `6` is one call plus five retries. Defaults to
@@ -99,6 +118,8 @@ export type DispatchRetryOpts = {
   /** Injected so a test can pin the jitter; production uses `Math.random`. */
   random?: () => number;
   log?: (line: string) => void;
+  /** Which errors earn another call. Defaults to `isRetryableDispatchError`. */
+  retryable?: (error: unknown) => boolean;
 };
 
 /** Calls one dispatch makes before it gives up: derived from the series. */
@@ -134,20 +155,21 @@ export async function withDispatchRetry<T>(
   const sleep = opts.sleep ?? defaultSleep;
   const random = opts.random ?? Math.random;
   const log = opts.log ?? ((line: string) => console.log(line));
+  const retryable = opts.retryable ?? isRetryableDispatchError;
   for (let attempt = 1;; attempt++) {
     try {
       return await run();
     } catch (error) {
       const status = dispatchErrorStatus(error);
       if (
-        !isRetryableDispatchError(error) || attempt >= attempts ||
+        !retryable(error) || attempt >= attempts ||
         attempt > DELAY_BOUNDS_MS.length
       ) {
         throw error;
       }
       const delay = dispatchDelayMs(attempt, random);
       log(
-        `${label}: attempt ${attempt}/${attempts} failed status=${status}; retrying in ${
+        `${label}: attempt ${attempt}/${attempts} failed status=${status ?? "none"}; retrying in ${
           Math.round(delay / 1000)
         }s`,
       );

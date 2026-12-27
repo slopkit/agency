@@ -1,0 +1,41 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { abandonWaitingWakes, waitForRuntime } from "./runtime-wait.ts";
+
+const away = () =>
+  Promise.reject(Object.assign(new Error("trigger failed: 503"), { status: 503 }));
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("abandonWaitingWakes", () => {
+  it("ends every wait with a reason the failure note can carry", async () => {
+    vi.useFakeTimers();
+    const outcomes = Promise.allSettled([
+      waitForRuntime("a", away, { log: () => {} }),
+      waitForRuntime("b", away, { log: () => {} }),
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(abandonWaitingWakes()).toBe(2);
+    for (const outcome of await outcomes) {
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        reason: { message: "the relay restarted while waiting for the runtime" },
+      });
+    }
+    expect(abandonWaitingWakes()).toBe(0);
+  });
+
+  it("forgets a wait that ended by itself", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const done = waitForRuntime(
+      "a",
+      () => (++calls === 1 ? away() : Promise.resolve("ok")),
+      { log: () => {} },
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(done).resolves.toBe("ok");
+    expect(abandonWaitingWakes()).toBe(0);
+  });
+});

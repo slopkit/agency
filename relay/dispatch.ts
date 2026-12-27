@@ -50,7 +50,11 @@ import {
   buildStartPrompt,
   dispatchOperatorStart,
 } from "../src/cli/operator-start.ts";
+import { withRetry } from "../src/gitlab/retry.ts";
+import { WAKE_PATIENCE } from "../src/agent-ci/wake-context.ts";
+import { isRuntimeUnreachable } from "../src/runtime/dispatch-retry.ts";
 import { getRelayObservability } from "./observability.ts";
+import { waitForRuntime } from "./runtime-wait.ts";
 import {
   indexerMentionPrompt,
   mrPayload,
@@ -269,13 +273,24 @@ export type DispatchDeps = {
 
 // Rig creates sessions inline. A heavy agent image (tester's agent-browser)
 // can exceed Cloudflare's 100s origin timeout (524); retry so the warmed store
-// closure lets a later attempt land.
+// closure lets a later attempt land. An unreachable runtime (503, no origin) is
+// not counted here: `waitForRuntime` waits a rollout out.
 const TRIGGER_RETRY_ATTEMPTS = 3;
 const TRIGGER_RETRY_BACKOFF_MS = [5_000, 20_000];
 
 function isTransientTriggerStatus(status: number): boolean {
   // 0 = network/aborted request; 429 = rate limited; 5xx includes CF 524.
   return status === 0 || status === 429 || status >= 500;
+}
+
+/** A trigger the runtime was not there to take; `status` makes it retryable. */
+class TriggerUnreachableError extends Error {
+  status: number;
+  constructor(name: string, status: number) {
+    super(`trigger failed name=${name} status=${status}`);
+    this.name = "TriggerUnreachableError";
+    this.status = status;
+  }
 }
 
 function relayLog(message: string): void {
@@ -878,9 +893,21 @@ async function triggerWork(
     payload,
     ...(env ? { env } : {}),
   };
-  if (deps.resolveClone) {
+  const resolveClone = deps.resolveClone;
+  if (resolveClone) {
     try {
-      const clone = await deps.resolveClone(work);
+      // The same patience the preflight read has: a forge that stops answering
+      // for a moment must not cost the wake.
+      const clone = await withRetry(() => resolveClone(work), {
+        ...WAKE_PATIENCE,
+        ...(deps.sleep ? { sleep: deps.sleep } : {}),
+        ...(deps.now ? { now: deps.now } : {}),
+        onRetry: (error, attempt, delayMs) =>
+          relayLog(
+            `trigger clone transient name=${name} attempt=${attempt} ` +
+              `retry in ${delayMs}ms: ${errorMessage(error)}`,
+          ),
+      });
       input.workdirClone = clone.cloneUrl;
       input.workdirRef = clone.branch;
       const depth = cloneDepthForRole(work.role);
@@ -903,7 +930,18 @@ async function triggerWork(
   // attempt warms the store closure, so a later attempt lands.
   const sleep = deps.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  let result = await deps.client.trigger(input);
+  const send = () =>
+    waitForRuntime(
+      `trigger name=${name}`,
+      async () => {
+        const answer = await deps.client.trigger(input);
+        const refused = new TriggerUnreachableError(name, answer.status);
+        if (!answer.ok && isRuntimeUnreachable(refused)) throw refused;
+        return answer;
+      },
+      { log: relayLog, ...(deps.sleep ? { sleep: deps.sleep } : {}) },
+    );
+  let result = await send();
   for (
     let attempt = 2;
     !result.ok && isTransientTriggerStatus(result.status) &&
@@ -917,7 +955,7 @@ async function triggerWork(
         `retry ${attempt}/${TRIGGER_RETRY_ATTEMPTS} in ${delay}ms`,
     );
     await sleep(delay);
-    result = await deps.client.trigger(input);
+    result = await send();
   }
   if (result.ok) {
     relayLog(
@@ -931,7 +969,7 @@ async function triggerWork(
     );
     const existing = await deps.client.getByName(name);
     if (existing) await deps.client.delete(existing.id);
-    const retry = await deps.client.trigger(input);
+    const retry = await send();
     if (retry.ok) {
       relayLog(`trigger retry ok name=${name} session=${retry.session ?? "(none)"}`);
       return { id: retry.session ?? name, action: "trigger" };
@@ -1124,11 +1162,18 @@ async function dispatchWork(
           obs.recordEvent({ ...baseEvent, ...outcome });
         },
       };
-      return await dispatchConversationSession(
-        work,
-        prompt,
-        conversationRole(work, prompt, deps, lifecycle),
-        lifecycle,
+      // Each try looks the session up again, so one the lost answer did create
+      // is joined rather than created twice.
+      return await waitForRuntime(
+        `dispatch role=${work.role} mr=!${work.mrIid}`,
+        () =>
+          dispatchConversationSession(
+            work,
+            prompt,
+            conversationRole(work, prompt, deps, lifecycle),
+            lifecycle,
+          ),
+        { log: relayLog, ...(deps.sleep ? { sleep: deps.sleep } : {}) },
       );
     }
 

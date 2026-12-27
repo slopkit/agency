@@ -670,6 +670,20 @@ describe("start notes and the preflight anchor", () => {
     );
   });
 
+  it("never anchors on the relay's note that a wake was not delivered", () => {
+    // The relay posts it as the role itself, so it reads as the role's work.
+    const undelivered: MrNote = {
+      id: 5,
+      body: "Dispatch to developer failed: trigger failed name=x status=503",
+      createdAt: "2026-01-02T10:07:00Z",
+      author: "bot-developer",
+    };
+    expect(lastSuccessfulAgentNote([undelivered], "developer")).toBeNull();
+    expect(lastSuccessfulAgentNote([report, undelivered], "developer")?.id).toBe(
+      report.id,
+    );
+  });
+
   it("runs the wake a start note would have swallowed", () => {
     // The run that posted the start note died: the newest real note is the
     // report, and the human request came after it, so the retry runs.

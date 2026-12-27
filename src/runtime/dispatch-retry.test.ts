@@ -5,6 +5,7 @@ import {
   dispatchDelayMs,
   dispatchErrorStatus,
   isRetryableDispatchError,
+  isRuntimeUnreachable,
   withDispatchRetry,
 } from "./dispatch-retry.ts";
 
@@ -204,6 +205,17 @@ describe("withDispatchRetry", () => {
     ).rejects.toThrow(/fetch failed/);
     expect(calls).toBe(1);
     expect(sleeps).toEqual([]);
+  });
+
+  it("tells a runtime that took nothing from an answer lost on the way back", () => {
+    for (const status of [502, 503, 521, 522, 523]) {
+      expect(isRuntimeUnreachable(httpError(status))).toBe(true);
+    }
+    for (const status of [401, 409, 500, 504, 520, 524]) {
+      expect(isRuntimeUnreachable(httpError(status))).toBe(false);
+    }
+    expect(isRuntimeUnreachable(new TypeError("fetch failed"))).toBe(true);
+    expect(isRuntimeUnreachable(new TypeError("x is not a function"))).toBe(false);
   });
 
   it("honours a custom attempt count and takes its waits from the series", async () => {
