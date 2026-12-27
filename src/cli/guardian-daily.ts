@@ -16,6 +16,12 @@ import {
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
 import { guardianDailyBriefing } from "../runtime/daily-briefings.ts";
+import { errorMessage } from "../errors.ts";
+import { forgeFromEnv } from "../forge/from-env.ts";
+import {
+  guardianLaneHolder,
+  type GuardianLaneForge,
+} from "../gitlab/guardian-lane.ts";
 
 const AGENT = "repo.slopkit.dev/agency-guardian:latest";
 
@@ -71,12 +77,33 @@ export async function dispatchGuardianDaily(opts: {
  * One project's daily guardian run, from an env that names the project the
  * way a CI job does (`CI_PROJECT_*`). The pipeline passes its own env; the
  * relay scheduler passes a connection's env with the project filled in.
+ *
+ * A held lane (see `src/gitlab/guardian-lane.ts`) starts no session: the run
+ * would only survey a backlog it may not open a spec for. A lane check that
+ * fails dispatches anyway, because `mr_open_draft` refuses on the same rule.
  */
-export async function runGuardianDaily(env: NodeJS.ProcessEnv): Promise<string> {
+export async function runGuardianDaily(
+  env: NodeJS.ProcessEnv,
+  deps: {
+    forge?: GuardianLaneForge;
+    log?: (line: string) => void;
+  } = {},
+): Promise<string> {
+  const run = ciRunFromEnv(env, { repoUrl: env.KIT_GUARDIAN_REPO_URL });
+  const log = deps.log ?? ((line: string) => console.error(line));
+  try {
+    const forge = deps.forge ?? forgeFromEnv(run.projectId, env);
+    const holder = await guardianLaneHolder(forge, run.defaultBranch);
+    if (holder) {
+      return `guardian-daily skipped lane=!${holder.iid} reason=${holder.reason}`;
+    }
+  } catch (error) {
+    log(`guardian-daily lane check failed, dispatching: ${errorMessage(error)}`);
+  }
   const client = roleRuntimeClient("guardian", env);
   const result = await dispatchGuardianDaily({
     client: client as unknown as GuardianRuntimeClient,
-    ...ciRunFromEnv(env, { repoUrl: env.KIT_GUARDIAN_REPO_URL }),
+    ...run,
     env: guardianCreateEnv(env),
   });
   return dispatchLine(result);

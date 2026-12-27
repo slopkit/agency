@@ -14,6 +14,7 @@ import { constants } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { undraftTitle } from "../../gitlab/client.ts";
+import { guardianLaneHolder } from "../../gitlab/guardian-lane.ts";
 import {
   openJanitorLaneMr,
   type JanitorLane,
@@ -408,6 +409,28 @@ async function assertJanitorLaneFree(
   );
 }
 
+/**
+ * Refuse a guardian spec while the previous one's work is still open.
+ *
+ * The guardian merges its own spec, so an open spec is not what holds the lane:
+ * its split children are. `src/gitlab/guardian-lane.ts` decides, and the daily
+ * dispatch reads the same rule, so a held lane neither starts a run nor opens
+ * an MR.
+ */
+async function assertGuardianLaneFree(
+  ctx: ToolContext,
+  kind: OpenDraftInput["kind"],
+  defaultBranch: string,
+): Promise<void> {
+  if (ctx.role !== "guardian" || kind !== "spec") return;
+  const holder = await guardianLaneHolder(ctx.forge, defaultBranch);
+  if (!holder) return;
+  throw new Error(
+    `!${holder.iid} (${holder.reason}) still holds the guardian's lane; ` +
+      `open the next spec once the previous one's MRs have closed`,
+  );
+}
+
 export async function openDraft(
   ctx: ToolContext,
   data: OpenDraftInput,
@@ -422,6 +445,7 @@ export async function openDraft(
   if (commitPaths.length === 0) throw new Error(rules.missingPaths);
 
   await assertJanitorLaneFree(ctx, data.kind);
+  await assertGuardianLaneFree(ctx, data.kind, defaultBranch);
 
   await step.do("create-branch", async () => {
     await ctx.forge.createBranch(branch, defaultBranch);
