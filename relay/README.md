@@ -1020,7 +1020,8 @@ it. Until then a pipeline subscription on that project looks broken without bein
 A daily cron does that re-run for you. `kit:ensure-webhook-daily` (manual, default branch) creates
 one schedule per project that runs `kit:refresh-webhooks`, which walks the `slopkit` group and calls
 `ensureProjectWebhook` on every enrolled project — archived projects, `slopkit/dev-agency/test-*`,
-and `slopkit/kit-memory` are skipped. Create the cron once with `kit:ensure-webhook-daily` instead of
+and `slopkit/kit-memory` are skipped, and so is a project another namespace shares into the group,
+which the sweep names in a `skip shared project=…` line instead of refreshing. Create the cron once with `kit:ensure-webhook-daily` instead of
 re-running `kit:ensure-webhook` by hand; the job is gated on `KIT_RUN_WEBHOOK_REFRESH`, so the
 maintenance and guardian schedules do not fire it.
 
