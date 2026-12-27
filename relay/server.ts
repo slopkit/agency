@@ -15,21 +15,18 @@ import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import { stateWakeMessage } from "../src/relay/docs-step-message.ts";
 import {
-  mapWebhookToTriggerVars,
   touchesKitOrStatus,
   type TriggerVars,
 } from "../src/relay/gitlab-payload.ts";
 import type { ForgeEvent } from "../src/forge/events.ts";
 import type { KitRole } from "../src/roles.ts";
 import { forgeKindFromEnv } from "../src/forge/from-env.ts";
-import { gitHubEvent, verifyGitHubSignature } from "../src/forge/github-events.ts";
-import { gitLabEvent } from "../src/forge/gitlab-events.ts";
+import { verifyGitHubSignature } from "../src/forge/github-events.ts";
 import { envForgeConnection } from "../src/tenants/env-tenant.ts";
 import {
   isMachineActor,
   noteRoleOf,
   roleOfAccount,
-  serviceIdentity,
   summonedRoles,
 } from "../src/tenants/identities.ts";
 import { tokenProvider, type TokenProvider } from "../src/tenants/tokens.ts";
@@ -70,17 +67,10 @@ import { HUMAN, KIT, type MrStatus, STATUS, parseMrStatus } from "../src/gitlab/
 import { clearLiveWorkLabelsAfterMerge } from "../src/gitlab/merged-labels.ts";
 import {
   gitlabApiUrlForBase,
-  gitlabBaseUrl,
   gitlabToken,
 } from "../src/gitlab/env.ts";
 import { gitlabFetch } from "../src/gitlab/http.ts";
-import { GITHUB_WEB_URL } from "../src/github/http.ts";
 import type { AgentWork } from "../src/relay/types.ts";
-import {
-  buildSubscriptionPrompt,
-  matchingSubscriptions,
-  subscriptionFacts,
-} from "../src/relay/subscription.ts";
 import type { Subscription } from "../src/subscriptions/types.ts";
 import {
   ciWakeMessage,
@@ -125,8 +115,12 @@ import {
 } from "./env-deps.ts";
 import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
 import { bodyOr413, readBody, WEBHOOK_MAX_BODY_BYTES } from "./http-body.ts";
-import { recordWebhookRefusal, webhookTarget } from "./webhook-refusal.ts";
 import { serveRedriveRequest } from "./redrive.ts";
+import {
+  createWebhookHandler,
+  webhookTokenRefusal,
+  type AgentHandleResult,
+} from "./webhook.ts";
 import { renderRelayDashboard, renderStartResult } from "./web.ts";
 import {
   createConsoleHandler,
@@ -438,19 +432,6 @@ function relayObservability(
   return { log, obs };
 }
 
-/** Public /hooks/gitlab URL: KIT_WEBHOOK_URL, else Host on the inbound request. */
-export function webhookHookUrl(
-  env: NodeJS.ProcessEnv,
-  headers: IncomingMessage["headers"] = {},
-): string {
-  const fromEnv = (env.KIT_WEBHOOK_URL || "").trim();
-  if (fromEnv) return fromEnv;
-  const host = String(headers.host || "").trim();
-  if (!host) return "";
-  // Ingress talks to the pod over HTTP; public hook URLs stay https.
-  return `https://${host}/hooks/gitlab`;
-}
-
 /** Create a branch/tag pipeline (source=api). Custom variables work here. */
 export async function createProjectPipeline(opts: {
   gitlabUrl: string;
@@ -535,26 +516,6 @@ export function forgePreviousNote(env: NodeJS.ProcessEnv): FetchPreviousNoteAuth
     }
     return null;
   };
-}
-
-/**
- * Why a request's `x-gitlab-token` is refused, or `null` when it matches.
- *
- * Three routes are gated by the webhook token: the `/api/events` read, the
- * re-drive write, and the GitLab webhook itself. They answer 401 in their own
- * shapes, but what counts as a match, and that an unconfigured relay fails
- * closed rather than open, is one rule. The answer is the message the route
- * reports, so the wording cannot drift between them either.
- */
-function webhookTokenRefusal(
-  req: IncomingMessage,
-  env: NodeJS.ProcessEnv,
-): "bad or missing x-gitlab-token" | "KIT_WEBHOOK_TOKEN unset" | null {
-  const expected = (env.KIT_WEBHOOK_TOKEN || "").trim();
-  // Fail closed: no token configured means no anonymous request is accepted.
-  if (!expected) return "KIT_WEBHOOK_TOKEN unset";
-  const got = String(req.headers["x-gitlab-token"] || "");
-  return got === expected ? null : "bad or missing x-gitlab-token";
 }
 
 /** How long a successful webhook check holds before the next event re-checks. */
@@ -962,6 +923,61 @@ export function createRelayHandler(
   const consoleSession = deps.consoleSession ??
     ((req: IncomingMessage) => resolveSession(req, consoleConfig));
 
+  const webhookHandler = createWebhookHandler({
+    env,
+    connection,
+    issuePipelines: deps.issuePipelines !== false,
+    ensureWebhookOnce,
+    ensureLabelsOnce,
+    syncPushFromRef,
+    runProjectPipeline,
+    readSubscriptions: deps.readSubscriptions ??
+      ((args: { projectId: string }) => defaultReadSubscriptions(args)),
+    promptOperator: deps.promptOperator ??
+      ((args: { session: string; prompt: string }) =>
+        defaultPromptOperator(args, env, deps)),
+    dispatchAgent: async ({
+      event,
+      projectId,
+      projectPath,
+      gitlabUrl,
+      apiToken,
+      subscriptionLine,
+      defaultBranch,
+    }) => {
+      const client = resolveClient(env, deps);
+      const dispatchDeps: DispatchDeps | null = client
+        ? buildDispatchDeps(client)
+        : null;
+      return await handleAgentWebhook(event, {
+        connection,
+        projectId,
+        projectPath,
+        gitlabUrl,
+        apiToken,
+        dispatchDeps,
+        fetchPrevNote,
+        isOperatorActor,
+        markColdStart,
+        ...(deps.readMr ? { readMr: deps.readMr } : {}),
+        ...(deps.writeMrLabels ? { writeMrLabels: deps.writeMrLabels } : {}),
+        ...(deps.readMrPipelines
+          ? { readMrPipelines: deps.readMrPipelines }
+          : {}),
+        ...(deps.readOpenJanitorMrs
+          ? { readOpenJanitorMrs: deps.readOpenJanitorMrs }
+          : {}),
+        env,
+        subscriptionLine,
+        defaultBranch,
+        labelWakes,
+        labelSettleMs: deps.labelSettleMs ?? LABEL_SETTLE_MS,
+        openIssueLane,
+        closeIssueLane,
+      });
+    },
+  });
+
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
     const path = url.pathname;
@@ -1129,318 +1145,10 @@ export function createRelayHandler(
       return;
     }
 
-    const onGitHub = forgeKindFromEnv(env) === "github";
-    if (req.method !== "POST" || path !== (onGitHub ? "/hooks/github" : "/hooks/gitlab")) {
-      res.writeHead(404).end("not found");
-      return;
-    }
-    const gitlabEvent = String(
-      req.headers[onGitHub ? "x-github-event" : "x-gitlab-event"] ?? "",
-    );
-    const declaredBytes = Number(req.headers["content-length"] ?? "");
-    let bodyBytes: number | null = Number.isFinite(declaredBytes) && declaredBytes > 0
-      ? declaredBytes
-      : null;
-    let parsed: Record<string, unknown> | null = null;
-    const refuse = (status: number, reason: string) =>
-      recordWebhookRefusal({
-        status,
-        reason,
-        gitlabEvent,
-        bytes: bodyBytes,
-        ...webhookTarget(parsed),
-      });
-    // GitHub signs the body, so its check waits for the body below.
-    const refusal = onGitHub ? null : webhookTokenRefusal(req, env);
-    // Fail closed: no token configured means no anonymous webhook is accepted.
-    if (refusal) {
-      refuse(401, refusal);
-      res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
-      return;
-    }
-    try {
-      const raw = await readBody(req, WEBHOOK_MAX_BODY_BYTES);
-      bodyBytes = Buffer.byteLength(raw);
-      if (onGitHub) {
-        const secret = (env.KIT_WEBHOOK_TOKEN || "").trim();
-        const signature = String(req.headers["x-hub-signature-256"] ?? "");
-        if (!verifyGitHubSignature(secret, raw, signature)) {
-          refuse(401, secret ? "bad or missing x-hub-signature-256" : "KIT_WEBHOOK_TOKEN unset");
-          res.writeHead(401, { "Content-Type": "text/plain" }).end("unauthorized");
-          return;
-        }
-      }
-      const payload = JSON.parse(raw) as Record<string, unknown>;
-      parsed = payload;
-      const event = onGitHub ? gitHubEvent(gitlabEvent, payload) : gitLabEvent(payload);
-      const kind = event.hostKind;
-      const gitlabUrl = onGitHub
-        ? (env.KIT_FORGE_WEB_URL || GITHUB_WEB_URL).replace(/\/+$/, "")
-        : gitlabBaseUrl(env);
-      const fromHook = event.repo;
-      const projectId = fromHook?.id || env.GITLAB_PROJECT_ID || "";
-      // A payload with a project block defaults its branch to main; only one
-      // with none falls back to the configured trigger ref.
-      const ref = fromHook
-        ? fromHook.defaultBranch || "main"
-        : env.KIT_TRIGGER_REF || "main";
-      const apiToken = gitlabToken(env);
-
-      if (!projectId) {
-        refuse(500, `project id missing object_kind=${kind}`);
-        res.writeHead(500).end("project id missing from webhook");
-        return;
-      }
-
-      // Off the hot path: the hook that delivered this event exists, so the
-      // check only repairs drift (URL, token, triggers). It is a GitLab list
-      // call (~0.5-1s) that used to run before every ack and every dispatch;
-      // it now runs in the background, at most once per project and URL per
-      // `WEBHOOK_ENSURE_TTL_MS`, and a failure clears the slot for a retry.
-      // A GitHub App delivers through the App's own webhook; a repository
-      // hook as well would deliver every event twice.
-      if (!(onGitHub && serviceIdentity(connection)?.appId)) {
-        ensureWebhookOnce({ projectId, hookUrl: webhookHookUrl(env, req.headers) });
-      }
-      // A push to the default branch may be the one that enrols the project,
-      // so it checks again even inside the TTL.
-      ensureLabelsOnce(
-        { projectId, defaultBranch: ref },
-        event.kind === "push" && event.ref === `refs/heads/${ref}`,
-      );
-
-      if (event.kind === "push") {
-        const pushSha = event.sha;
-        if (!pushSha && !event.deleted) {
-          console.log(
-            `relay: ignore push project=${projectId} ref=${event.ref}`,
-          );
-          res.writeHead(204).end();
-          return;
-        }
-        // Ack before the (possibly slow) sync: it reads and writes the MR, and
-        // a handler that outlives GitLab's ~10s webhook timeout is recorded as
-        // a delivery failure (four in a row auto-disable the hook). A webhook
-        // worker held for the whole sync also delays every hook queued behind
-        // it, mentions included. GitLab does not retry a 500, so a failed sync
-        // is only logged.
-        res.writeHead(204).end();
-        try {
-          await syncPushFromRef({
-            projectId,
-            sha: pushSha,
-            previousSha: event.previousSha,
-            recordEvent: (event) => getRelayObservability().recordEvent(event),
-          });
-        } catch (error) {
-          const message = errorMessage(error);
-          console.error(
-            `relay: push sync failed project=${projectId}: ${message}`,
-          );
-          return;
-        }
-        const defaultBranch = ref;
-        const pushedBranch = event.ref.replace(
-          /^refs\/heads\//,
-          "",
-        );
-        // A direct push to the default branch starts nothing. Documentation
-        // happens on a merge request before its merge; a commit that skipped
-        // one is found by the daily sweep, which opens a docs MR with the
-        // evidence in front of a reviewer.
-        if (pushedBranch === defaultBranch) {
-          console.log(
-            `relay: push to ${defaultBranch} project=${projectId} sha=${
-              pushSha?.slice(0, 8) ?? "deleted"
-            } (no dispatch)`,
-          );
-        }
-        return;
-      }
-
-      // --- Subscriptions: prompt the operator on a subscribed pipeline / MR ---
-      // A `merge_request` matched by a subscription still rides the agent
-      // branch below (one dispatch table, no second dispatcher); only the
-      // `pipeline` kind goes no further.
-      const facts = subscriptionFacts(event, projectId);
-      let subscriptionLine: string | undefined;
-      if (facts) {
-        // Ack before the store read and the prompt: both are network calls that
-        // can outlive GitLab's ~10s webhook timeout, and four timeouts in a row
-        // auto-disable the hook (same reason as the push branch above).
-        res.writeHead(204).end();
-        try {
-          // Not redundant with the note path: a pipeline the operator pushed
-          // re-delivers with the operator as actor; prompting would loop it on
-          // its own work.
-          if (isMachineActor(connection, { username: facts.actor })) {
-            console.log(
-              `relay: subscription ignored (bot actor ${facts.actor}) project=${projectId}`,
-            );
-          } else {
-            const readSubscriptions = deps.readSubscriptions ??
-              ((args: { projectId: string }) => defaultReadSubscriptions(args));
-            const promptOperator = deps.promptOperator ??
-              ((args: { session: string; prompt: string }) =>
-                defaultPromptOperator(args, env, deps));
-            const subscriptions = await readSubscriptions({ projectId });
-            const matched = matchingSubscriptions(
-              subscriptions,
-              facts.subscriptionEvent,
-            );
-            if (matched.length === 0) {
-              console.log(
-                `relay: subscription no match project=${projectId} object=${facts.object} kind=${kind}`,
-              );
-            } else {
-              const prompt = buildSubscriptionPrompt({
-                projectPath: fromHook?.path,
-                projectId,
-                object: facts.object,
-                status: facts.status,
-                url: facts.url,
-                ref: facts.ref,
-              });
-              // One prompt per matched subscription's own session. The line is
-              // also reused to enrich the MR dispatch below, so a subscribed MR
-              // is reported once, not twice.
-              const sessions = new Set(matched.map((sub) => sub.ownerSession));
-              for (const session of sessions) {
-                try {
-                  await promptOperator({ session, prompt });
-                } catch (error) {
-                  // One unreachable session must not swallow the others.
-                  const message = errorMessage(error);
-                  console.error(
-                    `relay: subscription prompt failed session=${session}: ${message}`,
-                  );
-                }
-              }
-              subscriptionLine = prompt;
-            }
-          }
-        } catch (error) {
-          const message = errorMessage(error);
-          console.error(
-            `relay: subscription dispatch failed project=${projectId}: ${message}`,
-          );
-        }
-        // A pipeline falls through too: the operator prompt above is one
-        // consumer of the event, and the CI wake below is the other. It used to
-        // return here, so a red MR pipeline reached nobody.
-      }
-
-      // --- Issue sync: still create a project pipeline ---
-      const syncVars = deps.issuePipelines === false
-        ? null
-        : mapWebhookToTriggerVars(event);
-      if (deps.issuePipelines === false && event.kind === "issue") {
-        console.log(
-          `relay: issue event project=${projectId} (no sync pipeline on this connection)`,
-        );
-        res.writeHead(204).end();
-        return;
-      }
-      if (syncVars) {
-        console.log(
-          `relay: create sync pipeline project=${projectId} event=${syncVars.KIT_EVENT} action=${syncVars.KIT_ACTION || ""}`,
-        );
-        if (!apiToken) {
-          console.error("relay: no GITLAB_TOKEN");
-          res.writeHead(500).end("GITLAB_TOKEN required");
-          return;
-        }
-        const upstream = await runProjectPipeline({
-          gitlabUrl,
-          projectId,
-          token: apiToken,
-          ref,
-          variables: syncVars,
-        });
-        const text = await upstream.text();
-        if (!upstream.ok) {
-          console.error(
-            `relay: gitlab ${upstream.status} project=${projectId} ${text.slice(0, 500)}`,
-          );
-        } else {
-          console.log(`relay: ok ${upstream.status} project=${projectId}`);
-        }
-        res.writeHead(upstream.status, { "Content-Type": "application/json" })
-          .end(text);
-        return;
-      }
-
-      // --- Agent / lifecycle: Rig create / prompt / wipe (no MR pipelines) ---
-      const client = resolveClient(env, deps);
-      const dispatchDeps: DispatchDeps | null = client
-        ? buildDispatchDeps(client)
-        : null;
-      // Ack before the dispatch: preflight + clone + the Rig trigger routinely
-      // outlive GitLab's ~10s webhook timeout, which is recorded as a delivery
-      // failure (and can auto-disable the hook after 4 in a row). The handler
-      // still awaits the dispatch so the promise resolves after the work.
-      // A matched `merge_request` subscription already acked above.
-      if (!res.headersSent) res.writeHead(204).end();
-      try {
-        const handled = await handleAgentWebhook(event, {
-          connection,
-          projectId,
-          projectPath: fromHook?.path,
-          gitlabUrl,
-          apiToken,
-          dispatchDeps,
-          fetchPrevNote,
-          isOperatorActor,
-          markColdStart,
-          ...(deps.readMr ? { readMr: deps.readMr } : {}),
-          ...(deps.writeMrLabels
-            ? { writeMrLabels: deps.writeMrLabels }
-            : {}),
-          ...(deps.readMrPipelines
-            ? { readMrPipelines: deps.readMrPipelines }
-            : {}),
-          ...(deps.readOpenJanitorMrs
-            ? { readOpenJanitorMrs: deps.readOpenJanitorMrs }
-            : {}),
-          env,
-          subscriptionLine,
-          defaultBranch: ref,
-          labelWakes,
-          labelSettleMs: deps.labelSettleMs ?? LABEL_SETTLE_MS,
-          openIssueLane,
-          closeIssueLane,
-        });
-        if (!handled) {
-          console.log(`relay: ignore object_kind=${kind}`);
-          return;
-        }
-        if (handled.error) {
-          console.error(`relay: ${handled.error}`);
-          return;
-        }
-        console.log(
-          `relay: dispatched ${handled.dispatched} session(s) project=${projectId} kind=${kind}`,
-        );
-      } catch (error) {
-        const message = errorMessage(error);
-        console.error(`relay: ${message}`);
-      }
-    } catch (error) {
-      console.error("relay: handler error", error);
-      if (!res.headersSent) {
-        refuse(400, errorMessage(error));
-        res.writeHead(400).end(
-          errorMessage(error),
-        );
-      }
-    }
+    if (await webhookHandler(req, res, url)) return;
+    res.writeHead(404).end("not found");
   };
 }
-
-type AgentHandleResult =
-  | null
-  | { dispatched: number; error?: undefined }
-  | { dispatched: number; error: string };
 
 function missingRuntime(): AgentHandleResult {
   return { dispatched: 0, error: MISSING_RUNTIME };
