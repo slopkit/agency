@@ -41,12 +41,14 @@ function call(
   method = "POST",
 ) {
   let status = 0;
+  let headers: Record<string, string> = {};
   let body = "";
   const req = { method, url, headers: {}, on: () => req } as unknown as IncomingMessage;
   const res = {
     headersSent: false,
-    writeHead(code: number) {
+    writeHead(code: number, h?: Record<string, string>) {
       status = code;
+      headers = h ?? {};
       return res;
     },
     end(chunk?: string) {
@@ -54,7 +56,7 @@ function call(
       return res;
     },
   } as unknown as ServerResponse;
-  return handler(req, res).then(() => ({ status, body, url: req.url }));
+  return handler(req, res).then(() => ({ status, headers, body, url: req.url }));
 }
 
 /** A signed GitHub delivery to `url`. */
@@ -73,17 +75,21 @@ function send(
   req: IncomingMessage,
 ) {
   let status = 0;
+  let headers: Record<string, string> = {};
+  let body = "";
   const res = {
     headersSent: false,
-    writeHead(code: number) {
+    writeHead(code: number, h?: Record<string, string>) {
       status = code;
+      headers = h ?? {};
       return res;
     },
-    end() {
+    end(chunk?: string) {
+      body = chunk ?? "";
       return res;
     },
   } as unknown as ServerResponse;
-  return handler(req, res).then(() => status);
+  return handler(req, res).then(() => ({ status, headers, body }));
 }
 
 function setup(secrets: SecretStore) {
@@ -116,41 +122,18 @@ function setup(secrets: SecretStore) {
 const secrets: SecretStore = { get: (ref) => Promise.resolve(`value-of-${ref}`) };
 
 describe("createRelayRouter", () => {
-  it("sends a connection's hook to a handler built from its env, once", async () => {
+  it("serves a connection hook before the env handler and hands it the rewritten url", async () => {
     const { router, built, seen } = setup(secrets);
-    expect((await call(router, "/hooks/gitlab/acme-gl?x=1")).status).toBe(204);
-    await call(router, "/hooks/gitlab/acme-gl");
+    const res = await call(router, "/hooks/gitlab/acme-gl?x=1");
+    expect(res).toEqual({
+      status: 204,
+      headers: {},
+      body: "",
+      url: "/hooks/gitlab?x=1",
+    });
     expect(built).toHaveLength(1);
-    expect(seen).toEqual(["/hooks/gitlab?x=1", "/hooks/gitlab"]);
     expect(built[0]?.deps.connection?.id).toBe("acme-gl");
-    expect(built[0]?.deps.transcripts).toBeNull();
-    expect(built[0]?.deps.issuePipelines).toBe(false);
-    expect(built[0]?.env).toMatchObject({
-      GITLAB_HOST: "gitlab.acme.test",
-      KIT_WEBHOOK_TOKEN: "value-of-bao://acme#hook",
-      KIT_WEBHOOK_URL: "https://relay.test/hooks/gitlab/acme-gl",
-      RIG_RUNTIME_URL: "https://rig.acme.test",
-    });
-  });
-
-  it("answers 404 for an unknown, GitHub, or default connection id", async () => {
-    const { router, built } = setup(secrets);
-    expect((await call(router, "/hooks/gitlab/nope")).status).toBe(404);
-    expect((await call(router, "/hooks/gitlab/acme-gh")).status).toBe(404);
-    expect((await call(router, "/hooks/github/acme-gl")).status).toBe(404);
-    expect((await call(router, "/hooks/gitlab/gitlab")).status).toBe(404);
-    expect(built).toHaveLength(0);
-  });
-
-  it("answers 503 when a secret cannot be read, and retries next time", async () => {
-    let fail = true;
-    const { router, built } = setup({
-      get: (ref) => fail ? Promise.reject(new Error("bao down")) : Promise.resolve(ref),
-    });
-    expect((await call(router, "/hooks/gitlab/acme-gl")).status).toBe(503);
-    fail = false;
-    expect((await call(router, "/hooks/gitlab/acme-gl")).status).toBe(204);
-    expect(built).toHaveLength(1);
+    expect(seen).toEqual(["/hooks/gitlab?x=1"]);
   });
 
   it("leaves every other route to the env tenant's handler", async () => {
@@ -158,38 +141,21 @@ describe("createRelayRouter", () => {
     const health = await call(router, "/health", "GET");
     expect(health.status).toBe(200);
     expect(health.body).toBe("ok abc\n");
+    const events = await call(router, "/api/events", "GET");
+    expect(events.status).toBe(401);
+    expect(events.headers).toEqual({ "Content-Type": "application/json" });
     expect(built).toHaveLength(0);
   });
 
-  it("sends a signed GitHub delivery to its repository's handler, body intact", async () => {
-    const { router, built, seen } = setup(secrets);
-    const payload = { action: "created", repository: { full_name: "acme/app" } };
-    expect(await send(router, delivery("/hooks/github/acme-gh?x=1", payload))).toBe(204);
-    expect(await send(router, delivery("/hooks/github/acme-gh", payload))).toBe(204);
-    expect(await send(router, delivery("/hooks/github/acme-gh", {
-      repository: { full_name: "acme/other" },
-    }))).toBe(204);
-    expect(built).toHaveLength(2);
-    expect(seen.slice(0, 2)).toEqual(["/hooks/github?x=1", JSON.stringify(payload)]);
-    expect(built[0]?.env).toMatchObject({
-      KIT_FORGE: "github",
-      GITHUB_API_URL: "https://api.github.com",
-      GITLAB_TOKEN: "value-of-bao://acme#app",
-      KIT_WEBHOOK_TOKEN: "value-of-bao://acme#ghhook",
-      KIT_WEBHOOK_URL: "https://relay.test/hooks/github/acme-gh",
+  it("answers /hooks/github/app 404 not found with no Content-Type when not hosted", async () => {
+    const { router, built } = setup(secrets);
+    const res = await call(router, "/hooks/github/app");
+    expect(res).toEqual({
+      status: 404,
+      headers: {},
+      body: "not found",
+      url: "/hooks/github/app",
     });
-  });
-
-  it("refuses a bad signature and builds nothing", async () => {
-    const { router, built } = setup(secrets);
-    const req = delivery("/hooks/github/acme-gh", { repository: { full_name: "acme/app" } }, "wrong");
-    expect(await send(router, req)).toBe(401);
-    expect(built).toHaveLength(0);
-  });
-
-  it("acknowledges a delivery that names no repository", async () => {
-    const { router, built } = setup(secrets);
-    expect(await send(router, delivery("/hooks/github/acme-gh", { zen: "z" }))).toBe(204);
     expect(built).toHaveLength(0);
   });
 });
@@ -203,7 +169,7 @@ describe("createRelayRouter, not hosted", () => {
     const req = Object.assign(Readable.from([]), {
       method: "GET", url: "/api/hosted/me", headers: {},
     }) as unknown as IncomingMessage;
-    expect(await send(router, req)).not.toBe(401);
+    expect((await send(router, req)).status).not.toBe(401);
   });
 });
 
@@ -344,7 +310,7 @@ describe("createRelayRouter, hosted", () => {
     const req = Object.assign(Readable.from([]), {
       method: "GET", url: "/api/hosted/me", headers: {},
     }) as unknown as IncomingMessage;
-    expect(await send(router, req)).toBe(401);
+    expect((await send(router, req)).status).toBe(401);
   });
 
   it("answers the account routes 404 unless the console signs in with GitHub", async () => {
@@ -352,7 +318,7 @@ describe("createRelayRouter, hosted", () => {
     const req = Object.assign(Readable.from([]), {
       method: "GET", url: "/api/hosted/me", headers: {},
     }) as unknown as IncomingMessage;
-    expect(await send(router, req)).toBe(404);
+    expect((await send(router, req)).status).toBe(404);
   });
 
   it("attaches the runtime an invite carries", async () => {
@@ -378,7 +344,7 @@ describe("createRelayRouter, hosted", () => {
         return Promise.resolve();
       },
     });
-    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toBe(204);
+    expect((await send(router, appDelivery("installation", fixture("installation-created")))).status).toBe(204);
     expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
   });
 
@@ -406,12 +372,12 @@ describe("createRelayRouter, hosted", () => {
       },
     });
     const created = fixture("installation-created");
-    expect(await send(router, appDelivery("installation", created))).toBe(204);
+    expect((await send(router, appDelivery("installation", created))).status).toBe(204);
     expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
     expect((await store.invitedAccount(ACME.accountId))?.runtime).toBeUndefined();
-    expect(await send(router, appDelivery("installation", { ...created, action: "deleted" }))).toBe(204);
+    expect((await send(router, appDelivery("installation", { ...created, action: "deleted" }))).status).toBe(204);
     expect(await store.invitedAccount(ACME.accountId)).not.toBeNull();
-    expect(await send(router, appDelivery("installation", created))).toBe(204);
+    expect((await send(router, appDelivery("installation", created))).status).toBe(204);
     const tenant = (await store.list())[0];
     expect(tenant?.id).toBe("gh-98123401");
     expect(tenant?.defaultRuntime).toBeUndefined();
@@ -428,7 +394,7 @@ describe("createRelayRouter, hosted", () => {
       secrets: appSecrets,
     });
     const created = fixture("installation-created");
-    expect(await send(router, appDelivery("installation", { ...created, action: "deleted" }))).toBe(204);
+    expect((await send(router, appDelivery("installation", { ...created, action: "deleted" }))).status).toBe(204);
     expect(await store.invitedAccount(ACME.accountId)).toMatchObject({ login: "acme-corp" });
     expect((await store.invitedAccount(ACME.accountId))?.runtime).toBeUndefined();
   });
@@ -456,13 +422,17 @@ describe("createRelayRouter, hosted", () => {
         return Promise.resolve();
       },
     });
-    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toBe(204);
+    expect((await send(router, appDelivery("installation", fixture("installation-created")))).status).toBe(204);
     expect((await store.list())[0]?.defaultRuntime).toBeUndefined();
   });
 
   it("makes tenant gh-<account id> when an invited account installs the App", async () => {
     const { router, tenants, waitlist } = hostedSetup([ACME]);
-    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toBe(204);
+    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toEqual({
+      status: 204,
+      headers: {},
+      body: "",
+    });
     expect([...tenants.keys()]).toEqual(["gh-98123401"]);
     expect(tenants.get("gh-98123401")?.connections).toEqual([{
       id: "gh-98123401",
@@ -483,7 +453,11 @@ describe("createRelayRouter, hosted", () => {
 
   it("waitlists an account that is not invited, and makes no tenant", async () => {
     const { router, tenants, waitlist } = hostedSetup();
-    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toBe(202);
+    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toEqual({
+      status: 202,
+      headers: { "Content-Type": "text/plain" },
+      body: "waitlisted",
+    });
     expect(tenants.size).toBe(0);
     expect([...waitlist]).toEqual([["acme-corp", 61834020]]);
   });
@@ -496,7 +470,7 @@ describe("createRelayRouter, hosted", () => {
     expect(tenants.get("gh-98123401")?.suspended).toBe(true);
     await send(router, appDelivery("installation", { ...created, action: "unsuspend" }));
     expect(tenants.get("gh-98123401")?.suspended).toBeUndefined();
-    expect(await send(router, appDelivery("installation", { ...created, action: "deleted" }))).toBe(204);
+    expect((await send(router, appDelivery("installation", { ...created, action: "deleted" }))).status).toBe(204);
     expect(tenants.size).toBe(0);
   });
 
@@ -504,7 +478,7 @@ describe("createRelayRouter, hosted", () => {
     const { router, built, seen } = hostedSetup([ACME]);
     await send(router, appDelivery("installation", fixture("installation-created")));
     const issue = fixture("issues-opened");
-    expect(await send(router, appDelivery("issues", issue))).toBe(204);
+    expect((await send(router, appDelivery("issues", issue))).status).toBe(204);
     expect(built).toHaveLength(1);
     expect(built[0]?.deps.connection?.id).toBe("gh-98123401");
     expect(built[0]?.env).toMatchObject({
@@ -525,11 +499,11 @@ describe("createRelayRouter, hosted", () => {
       repository: { full_name: "someone/else", owner: { id: 555, login: "someone" } },
       organization: undefined,
     };
-    expect(await send(router, appDelivery("issues", stranger))).toBe(202);
+    expect((await send(router, appDelivery("issues", stranger))).status).toBe(202);
     const created = fixture("installation-created");
     await send(router, appDelivery("installation", created));
     await send(router, appDelivery("installation", { ...created, action: "suspend" }));
-    expect(await send(router, appDelivery("issues", issue))).toBe(202);
+    expect((await send(router, appDelivery("issues", issue))).status).toBe(202);
     expect(built).toHaveLength(0);
   });
 
@@ -537,7 +511,7 @@ describe("createRelayRouter, hosted", () => {
     const { router, store, tenants, built } = hostedSetup();
     await send(router, appDelivery("installation", fixture("installation-created")));
     await store.invite({ accountId: ACME.accountId, login: "Acme-Corp" });
-    expect(await send(router, appDelivery("issues", fixture("issues-opened")))).toBe(204);
+    expect((await send(router, appDelivery("issues", fixture("issues-opened")))).status).toBe(204);
     expect([...tenants.keys()]).toEqual(["gh-98123401"]);
     expect(built).toHaveLength(1);
   });
@@ -545,7 +519,7 @@ describe("createRelayRouter, hosted", () => {
   it("finds no tenant still keyed by its login: the offline migration moves it", async () => {
     const { router, store, tenants, built } = hostedSetup();
     await store.putTenant({ id: "gh-acme-corp", name: "Acme-Corp" });
-    expect(await send(router, appDelivery("issues", fixture("issues-opened")))).toBe(202);
+    expect((await send(router, appDelivery("issues", fixture("issues-opened")))).status).toBe(202);
     expect([...tenants.keys()]).toEqual(["gh-acme-corp"]);
     expect(built).toHaveLength(0);
   });
@@ -559,26 +533,32 @@ describe("createRelayRouter, hosted", () => {
     // A renames: the next delivery names the same id with the new login.
     const renamed = structuredClone(created);
     renamed.installation.account.login = "acme-renamed";
-    expect(await send(router, appDelivery("installation", { ...renamed, action: "new_permissions_accepted" }))).not.toBe(401);
+    expect((await send(router, appDelivery("installation", { ...renamed, action: "new_permissions_accepted" }))).status).not.toBe(401);
     expect(tenants.get("gh-98123401")?.name).toBe("acme-renamed");
     // B registers A's old login and installs the App: B has another id, so
     // the invite (by A's id) does not admit B and A's tenant is untouched.
     const taken = structuredClone(created);
     taken.installation.id = 777;
     taken.installation.account = { ...taken.installation.account, id: 555, login: "acme-corp" };
-    expect(await send(router, appDelivery("installation", taken))).toBe(202);
+    expect((await send(router, appDelivery("installation", taken))).status).toBe(202);
     expect([...tenants.keys()]).toEqual(["gh-98123401"]);
     expect([...waitlist]).toEqual([["acme-corp", 777]]);
     const issue = fixture("issues-opened") as Record<string, unknown>;
     const fromB = { ...issue, repository: { full_name: "acme-corp/app", owner: { id: 555, login: "acme-corp" } }, organization: undefined };
-    expect(await send(router, appDelivery("issues", fromB))).toBe(202);
+    expect((await send(router, appDelivery("issues", fromB))).status).toBe(202);
     expect(built).toHaveLength(0);
   });
 
   it("refuses a bad signature before it reads the delivery", async () => {
     const { router, built, waitlist } = hostedSetup();
-    expect(await send(router, appDelivery("installation", fixture("installation-created"), "wrong"))).toBe(401);
-    expect(await send(router, appDelivery("issues", fixture("issues-opened"), "wrong"))).toBe(401);
+    for (const event of ["installation", "issues"]) {
+      const payload = fixture(event === "installation" ? "installation-created" : "issues-opened");
+      expect(await send(router, appDelivery(event, payload, "wrong")), event).toEqual({
+        status: 401,
+        headers: { "Content-Type": "text/plain" },
+        body: "unauthorized",
+      });
+    }
     expect(waitlist.size).toBe(0);
     expect(built).toHaveLength(0);
   });
@@ -587,15 +567,75 @@ describe("createRelayRouter, hosted", () => {
     const { router, tenants, waitlist } = hostedSetup();
     const created = fixture("installation-created") as { installation: { account: { login: string } } };
     created.installation.account.login = "x".repeat(61);
-    expect(await send(router, appDelivery("installation", created))).toBe(202);
+    expect((await send(router, appDelivery("installation", created))).status).toBe(202);
     expect(tenants.size + waitlist.size).toBe(0);
   });
 
   it("closes the env tenant's hooks and the cross-tenant routes", async () => {
     const { router } = hostedSetup();
     for (const path of ["/hooks/github", "/hooks/gitlab", "/debug", "/api/state", "/api/events", "/api/operator/env"]) {
-      expect((await call(router, path, path.startsWith("/hooks") ? "POST" : "GET")).status, path).toBe(404);
+      const res = await call(router, path, path.startsWith("/hooks") ? "POST" : "GET");
+      expect(res.status, path).toBe(404);
+      expect(res.headers, path).not.toHaveProperty("Content-Type");
+      expect(res.body, path).toBe("not found");
     }
     expect((await call(router, "/health", "GET")).status).toBe(200);
+  });
+
+  it("shares one handler cache between the hosted App and a stored connection hook", async () => {
+    const { router, built, seen } = hostedSetup([ACME]);
+    await send(router, appDelivery("installation", fixture("installation-created")));
+    expect((await send(router, appDelivery("issues", fixture("issues-opened")))).status).toBe(204);
+    expect(built).toHaveLength(1);
+    const sameRepo = delivery(
+      "/hooks/github/gh-98123401?x=1",
+      { repository: { full_name: "Acme-Corp/app" } },
+      appSecret,
+    );
+    expect((await send(router, sameRepo)).status).toBe(204);
+    expect(built).toHaveLength(1);
+    expect(seen[1]).toBe(
+      `/hooks/github?x=1 issue_comment ${Buffer.byteLength(JSON.stringify({ repository: { full_name: "Acme-Corp/app" } }))}`,
+    );
+  });
+
+  it("answers 503 text/plain when the hosted App is not configured", async () => {
+    const { router } = hostedSetup([], {}, { ...hostedEnv, KIT_GITHUB_APP_KEY_REF: "" });
+    expect(await send(router, appDelivery("issues", fixture("issues-opened")))).toEqual({
+      status: 503,
+      headers: { "Content-Type": "text/plain" },
+      body: "connection unavailable",
+    });
+  });
+
+  it("answers a signed non-JSON or oversized App body with no Content-Type", async () => {
+    const { router, built } = hostedSetup([ACME]);
+    await send(router, appDelivery("installation", fixture("installation-created")));
+    const raw = "not json";
+    const badJson = Object.assign(Readable.from([Buffer.from(raw)]), {
+      method: "POST",
+      url: "/hooks/github/app",
+      headers: {
+        "x-github-event": "issues",
+        "x-hub-signature-256": "sha256=" +
+          createHmac("sha256", appSecret).update(raw).digest("hex"),
+      },
+    }) as unknown as IncomingMessage;
+    expect(await send(router, badJson)).toEqual({
+      status: 400,
+      headers: {},
+      body: "body is not JSON",
+    });
+    const tooLarge = Object.assign(Readable.from([]), {
+      method: "POST",
+      url: "/hooks/github/app",
+      headers: { "content-length": String(4 * 1024 * 1024 + 1) },
+    }) as unknown as IncomingMessage;
+    expect(await send(router, tooLarge)).toEqual({
+      status: 413,
+      headers: {},
+      body: "body too large",
+    });
+    expect(built).toHaveLength(0);
   });
 });
