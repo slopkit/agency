@@ -129,13 +129,19 @@ export type GitLabUpload = {
   markdown: string;
 };
 
-/** MIME types for the screenshots and images an agent publishes on an MR. */
+/**
+ * MIME types for the screenshots and recordings an agent publishes on an MR.
+ * GitLab plays the video types inline; a `.cast` (asciinema) becomes a link.
+ */
 const UPLOAD_CONTENT_TYPES: Record<string, string> = {
+  ".cast": "application/x-asciicast",
   ".gif": "image/gif",
   ".jpeg": "image/jpeg",
   ".jpg": "image/jpeg",
+  ".mp4": "video/mp4",
   ".png": "image/png",
   ".svg": "image/svg+xml",
+  ".webm": "video/webm",
   ".webp": "image/webp",
 };
 

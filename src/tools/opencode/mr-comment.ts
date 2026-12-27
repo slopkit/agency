@@ -12,12 +12,12 @@ export default tool({
       .array(tool.schema.object({
         path: tool.schema.string().describe("Local file path to upload."),
         caption: tool.schema.string().optional().describe(
-          "Short caption shown above the image.",
+          "Short caption shown above the file.",
         ),
       }))
       .optional()
       .describe(
-        "Local images to upload and append as a Screenshots section.",
+        "Local screenshots and recordings to upload and append under the body.",
       ),
   },
   async execute(args) {

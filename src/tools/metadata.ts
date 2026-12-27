@@ -6,7 +6,7 @@
 
 export const MR_COMMENT_DESCRIPTION =
   "Post a comment on the current merge request so the human can read and reply. On a direct default-branch push (no source MR), this posts a commit comment instead. " +
-  "`images` uploads local files to the project and appends them as a Screenshots section, so a reviewer can see the result without leaving the MR; use it for Hunt scenario screenshots and other visual proof, with a `caption` naming the scenario, screen, and state. Images need a merge request. " +
+  "`images` uploads local files to the project and appends them under the body, so a reviewer can see the result without leaving the MR; use it for Hunt scenario screenshots, short recordings of a flow (`.mp4` or `.webm`, which play inline on GitLab, or a terminal `.cast`, which is a link), and other visual proof, with a `caption` naming the scenario, screen, and state. Files need a merge request. " +
   "Write what the reader cannot get from the diff, the description, the pipeline or the status label: a verdict, a finding, a failed check, a decision and its reason. When you need an answer before you can continue, use `mr_ask_human` instead.";
 
 export const ANNOUNCE_DESCRIPTION =
