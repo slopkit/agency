@@ -9,6 +9,7 @@ import {
   type CreateSessionInputWithEnv,
   type RuntimeApi,
 } from "./dispatch.ts";
+import { abandonWaitingWakes, resetWakeWaits } from "./runtime-wait.ts";
 import { resetFailureNotes } from "./wake-silence.ts";
 import { mentionConversationKey } from "../src/runtime/session.ts";
 import type { AgentWork } from "../src/relay/types.ts";
@@ -610,6 +611,223 @@ describe("dispatchAgentWork", () => {
       dispatchAgentWork(work, { client: mock.client, sleep: async () => {} }),
     ).rejects.toThrow(/trigger failed .* status=524/);
     expect(mock.triggered).toHaveLength(3);
+  });
+
+  it("waits out a runtime rollout and delivers the wake without a note", async () => {
+    const mock = mockClient();
+    const answers = [503, 503, 521, 503, 503];
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      const status = answers.shift();
+      return status
+        ? { ok: false, status }
+        : { ok: true, status: 200, session: input.sessionName };
+    };
+    const slept: number[] = [];
+    const notifyFailure = vi.fn(async () => {});
+    const castMarker = markerRecorder();
+    const result = await dispatchAgentWork(work, {
+      client: mock.client,
+      notifyFailure,
+      castMarker,
+      sleep: async (ms) => {
+        slept.push(ms);
+      },
+    });
+    expect(result.action).toBe("trigger");
+    expect(mock.triggered).toHaveLength(6);
+    // A rollout takes one to two minutes; the shortest wait must cover it.
+    expect(slept.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThan(180_000);
+    expect(notifyFailure).not.toHaveBeenCalled();
+    expect(castMarker).not.toHaveBeenCalled();
+  });
+
+  it("keeps one wait budget when other errors interrupt the outage", async () => {
+    const mock = mockClient();
+    const answers = [503, 503, 503, 503, 503, 500, 503];
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      return { ok: false, status: answers.shift() ?? 503 };
+    };
+    await expect(
+      dispatchAgentWork(work, { client: mock.client, sleep: async () => {} }),
+    ).rejects.toThrow(/tried 7 times/);
+    expect(mock.triggered).toHaveLength(7);
+  });
+
+  it("does not read an earlier turn's output during the wait as the reply", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    const answers = [503, 503];
+    mock.client.trigger = async (input) => {
+      const status = answers.shift();
+      return status
+        ? { ok: false, status }
+        : { ok: true, status: 200, session: input.sessionName };
+    };
+    const start = Date.parse("2026-12-27T12:00:00Z");
+    let clock = start;
+    const windows: string[] = [];
+    const tasks: Array<() => Promise<void>> = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      notifyFailure: async () => {},
+      castMarker: markerRecorder(),
+      silentWakeWindowMs: 0,
+      scheduleRecover: (task) => {
+        tasks.push(task);
+      },
+      transcripts: {
+        streamEntriesSince: async (_path, sinceIso) => {
+          windows.push(sinceIso);
+          return 1;
+        },
+      },
+    });
+    const sentAt = clock;
+    await Promise.all(tasks.map((task) => task()));
+    expect(sentAt).toBeGreaterThan(start);
+    expect(windows).toEqual([new Date(sentAt).toISOString()]);
+  });
+
+  it("names the forge, not the runtime, when the relay stops during a clone read", async () => {
+    resetWakeWaits();
+    const mock = mockClient();
+    const outcome = dispatchAgentWork(work, {
+      client: mock.client,
+      castMarker: markerRecorder(),
+      resolveClone: async () => {
+        // Runs once the failed read is asleep before its next try.
+        setTimeout(abandonWaitingWakes, 0);
+        throw new Error("resolveJobClone project: 502");
+      },
+    }).catch((error: Error) => error.message);
+    expect(await outcome).toBe(
+      "resolveJobClone project: 502; the relay restarted before it could try again",
+    );
+    resetWakeWaits();
+  });
+
+  it("sends the wake again when no server answered at all", async () => {
+    const mock = mockClient();
+    let calls = 0;
+    mock.client.trigger = async (input) => {
+      calls += 1;
+      if (calls === 1) {
+        throw new TypeError("fetch failed", {
+          cause: Object.assign(new Error("refused"), { code: "ECONNREFUSED" }),
+        });
+      }
+      return { ok: true, status: 200, session: input.sessionName };
+    };
+    await dispatchAgentWork(work, { client: mock.client, sleep: async () => {} });
+    expect(calls).toBe(2);
+  });
+
+  it("notes a runtime that never came back once, with how often it tried", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      return { ok: false, status: 503 };
+    };
+    const notes: string[] = [];
+    await expect(
+      dispatchAgentWork(work, {
+        client: mock.client,
+        sleep: async () => {},
+        castMarker: markerRecorder(),
+        notifyFailure: async ({ message }) => {
+          notes.push(message);
+        },
+      }),
+    ).rejects.toThrow(/status=503/);
+    expect(mock.triggered).toHaveLength(6);
+    expect(notes).toEqual([
+      "Dispatch to developer failed: trigger failed name=agency-42-3-developer " +
+        "status=503 (runtime unreachable, tried 6 times)",
+    ]);
+  });
+
+  it("waits for the runtime after the 409 delete as well", async () => {
+    const mock = mockClient([
+      session({ id: "sess-dead", name: "agency-42-3-developer", status: "stopped" }),
+    ]);
+    const answers = [409, 503, 503];
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      const status = answers.shift();
+      return status
+        ? { ok: false, status }
+        : { ok: true, status: 200, session: input.sessionName };
+    };
+    await dispatchAgentWork(work, { client: mock.client, sleep: async () => {} });
+    expect(mock.deleted).toEqual(["sess-dead"]);
+    expect(mock.triggered).toHaveLength(4);
+  });
+
+  it("reads the clone again when the forge stops answering", async () => {
+    const mock = mockClient();
+    let reads = 0;
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      sleep: async () => {},
+      resolveClone: async () => {
+        reads += 1;
+        if (reads === 1) {
+          throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+        }
+        return { cloneUrl: "https://gitlab.example/a/b.git", branch: "feat" };
+      },
+    });
+    expect(reads).toBe(2);
+    expect(mock.triggered[0]?.workdirRef).toBe("feat");
+  });
+
+  it("never repeats an operator prompt an outage cut off", async () => {
+    const mock = mockClient([
+      session({ id: "sess-op", name: "agency-operator-102-47", status: "idle" }),
+    ]);
+    mock.client.getByName = async (name) =>
+      session({ id: "sess-op", name, status: "idle" });
+    let prompts = 0;
+    mock.client.prompt = async () => {
+      prompts += 1;
+      throw Object.assign(new Error("session/prompt failed: 503"), { status: 503 });
+    };
+    await expect(
+      dispatchAgentWork(operatorWork, {
+        client: mock.client,
+        mintControlToken: async () => undefined,
+        refreshControlToken: async () => undefined,
+        sleep: async () => {},
+      }),
+    ).rejects.toThrow(/503/);
+    expect(prompts).toBe(1);
+  });
+
+  it("waits out a rollout for an operator mention", async () => {
+    const mock = mockClient();
+    const lookup = mock.client.getByName;
+    let calls = 0;
+    mock.client.getByName = async (name) => {
+      calls += 1;
+      if (calls === 1) {
+        throw Object.assign(new Error("GET session failed: 503"), { status: 503 });
+      }
+      return await lookup(name);
+    };
+    const result = await dispatchAgentWork(operatorWork, {
+      client: mock.client,
+      mintControlToken: async () => undefined,
+      sleep: async () => {},
+    });
+    expect(result.action).toBe("create");
+    expect(mock.created).toHaveLength(1);
   });
 
   it("does not run preflight for split / epic-split", async () => {
