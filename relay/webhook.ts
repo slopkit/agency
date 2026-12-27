@@ -16,6 +16,7 @@ import { forgeKindFromEnv } from "../src/forge/from-env.ts";
 import { gitHubEvent, verifyGitHubSignature } from "../src/forge/github-events.ts";
 import { gitLabEvent } from "../src/forge/gitlab-events.ts";
 import { gitlabBaseUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { GITHUB_WEB_URL } from "../src/github/http.ts";
 import { mapWebhookToTriggerVars, type TriggerVars } from "../src/relay/gitlab-payload.ts";
 import {
   buildSubscriptionPrompt,
@@ -181,7 +182,7 @@ async function readEvent(
     : gitLabEvent(payload);
   const kind = event.hostKind;
   const gitlabUrl = run.onGitHub
-    ? (wiring.env.KIT_FORGE_WEB_URL || "https://github.com").replace(/\/+$/, "")
+    ? (wiring.env.KIT_FORGE_WEB_URL || GITHUB_WEB_URL).replace(/\/+$/, "")
     : gitlabBaseUrl(wiring.env);
   const fromHook = event.repo;
   const projectId = fromHook?.id || wiring.env.GITLAB_PROJECT_ID || "";
@@ -455,8 +456,8 @@ async function runWebhookTransaction(
   req: IncomingMessage,
   res: ServerResponse,
   wiring: WebhookWiring,
+  onGitHub: boolean,
 ): Promise<void> {
-  const onGitHub = forgeKindFromEnv(wiring.env) === "github";
   const gitlabEvent = String(
     req.headers[onGitHub ? "x-github-event" : "x-gitlab-event"] ?? "",
   );
@@ -498,7 +499,7 @@ export function createWebhookHandler(wiring: WebhookWiring) {
     url: URL,
   ): Promise<boolean> => {
     if (req.method !== "POST" || url.pathname !== path) return false;
-    await runWebhookTransaction(req, res, wiring);
+    await runWebhookTransaction(req, res, wiring, onGitHub);
     return true;
   };
 }

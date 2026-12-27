@@ -99,7 +99,7 @@ export async function runIndexerDaily(env: NodeJS.ProcessEnv): Promise<string> {
     client: client as unknown as IndexerRuntimeClient,
     ...ciRunFromEnv(env, { repoUrl: env.KIT_INDEXER_REPO_URL }),
     ...(env.KIT_INDEXER_MAP_LINE ? { mapLine: env.KIT_INDEXER_MAP_LINE } : {}),
-    env: indexerCreateEnv(env),
+    env: indexerCreateEnv(env, { projectPath: env.CI_PROJECT_PATH }),
   });
   return dispatchLine(result);
 }

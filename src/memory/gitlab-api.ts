@@ -4,6 +4,7 @@ import {
   memoryOnGitHub,
   memoryProjectFromEnv,
 } from "./backend.ts";
+import { GITHUB_API_URL } from "../github/http.ts";
 import { gitlabEnvConfig } from "../gitlab/env.ts";
 import { gitlabRequest } from "../gitlab/http.ts";
 import { getGitHubMemoryRepo, memoryRepoMissing } from "./github-api.ts";
@@ -60,7 +61,7 @@ export function memoryConfigFromEnv(
     if (!groupPath || !token) return null;
     return {
       forge: "github",
-      apiUrl: (env.GITHUB_API_URL?.trim() || "https://api.github.com").replace(/\/+$/, ""),
+      apiUrl: (env.GITHUB_API_URL?.trim() || GITHUB_API_URL).replace(/\/+$/, ""),
       token,
       groupPath,
       projectPath: env.KIT_MEMORY_PROJECT?.trim() || GITHUB_MEMORY_REPO,

@@ -12,6 +12,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   guardianDailyBriefing,
+  indexerDailyBriefing,
   janitorSurveyBriefing,
   stewardDailyBriefing,
 } from "./daily-briefings.ts";
@@ -147,6 +148,26 @@ describe("stewardDailyBriefing", () => {
 
   it("keeps the run's pipeline out of the job text", () => {
     expect(briefing).not.toContain("pipeline");
+  });
+});
+
+describe("indexerDailyBriefing", () => {
+  const briefing = indexerDailyBriefing();
+
+  it("says the map run writes the registry row and never asks the session to edit it", () => {
+    expect(briefing).toContain("The map run writes this project's row");
+    expect(briefing).toContain("never edit that table");
+    expect(briefing).not.toContain("update this project's row");
+  });
+
+  it("still keeps the page bounded and off human-owned or machine-owned files", () => {
+    expect(briefing).toContain("Keep `index.md` under about 40 lines");
+    expect(briefing).toContain("never write `notes.md`");
+  });
+
+  it("takes no run facts, so two runs carry identical job text", () => {
+    expect(indexerDailyBriefing.length).toBe(0);
+    expect(indexerDailyBriefing()).toBe(briefing);
   });
 });
 

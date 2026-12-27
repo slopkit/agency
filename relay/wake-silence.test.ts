@@ -184,7 +184,7 @@ describe("the undelivered-wake report", () => {
         schedule,
       }),
       "1970-01-01T00:16:40.000Z",
-      async () => "triggered the session again",
+      async () => ({ outcome: "triggered the session again" }),
     );
     await Promise.all(tasks);
     expect(notifyFailure).toHaveBeenCalledTimes(1);
@@ -335,7 +335,7 @@ describe("the silent-wake check", () => {
     const notifyFailure = vi.fn(async () => undefined);
     const castMarker = markerRecorder();
     const streamEntriesSince = vi.fn(async () => 0);
-    const retry = vi.fn(async () => "triggered the session again");
+    const retry = vi.fn(async () => ({ outcome: "triggered the session again" }));
     const { tasks, schedule } = collected();
     scheduleSilenceCheck(
       silenceOptions({
@@ -396,7 +396,7 @@ describe("the silent-wake check", () => {
         schedule,
       }),
       "1970-01-01T00:16:40.000Z",
-      async () => "triggered the session again",
+      async () => ({ outcome: "triggered the session again" }),
     );
     await Promise.all(tasks);
     expect(sinceIsos[0]).toBe("1970-01-01T00:16:40.000Z");
@@ -405,10 +405,75 @@ describe("the silent-wake check", () => {
     expect(notifyFailure).toHaveBeenCalledTimes(1);
   });
 
+  it("starts a replacement's window at the replacement's timestamp", async () => {
+    const notifyFailure = vi.fn(async () => undefined);
+    const sinceIsos: string[] = [];
+    const { tasks, schedule } = collected();
+    scheduleSilenceCheck(
+      silenceOptions({
+        notifyFailure,
+        transcripts: {
+          streamEntriesSince: async (_path: string, sinceIso: string) => {
+            sinceIsos.push(sinceIso);
+            return 0;
+          },
+        },
+        windowMs: 0,
+        now: () => 1_000_000,
+        sleep: async () => {},
+        schedule,
+      }),
+      "1970-01-01T00:16:40.000Z",
+      async () => ({
+        outcome: "replaced the session",
+        replacedAt: "1970-01-01T00:16:45.000Z",
+      }),
+    );
+    await Promise.all(tasks);
+    expect(sinceIsos.at(-1)).toBe("1970-01-01T00:16:45.000Z");
+    expect(notifyFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining(
+          "retried once (replaced the session) and stayed silent",
+        ),
+      }),
+    );
+  });
+
+  it("ends a provider-refused retry with the answer and no second window", async () => {
+    const notifyFailure = vi.fn(
+      async (_opts: { message: string }) => undefined,
+    );
+    const streamEntriesSince = vi.fn(async () => 0);
+    const { tasks, schedule } = collected();
+    scheduleSilenceCheck(
+      silenceOptions({
+        notifyFailure,
+        transcripts: { streamEntriesSince },
+        windowMs: 0,
+        now: () => 1_000_000,
+        sleep: async () => {},
+        schedule,
+      }),
+      "1970-01-01T00:16:40.000Z",
+      async () => ({
+        outcome: "provider refused: insufficient balance",
+        refused: true,
+      }),
+    );
+    await Promise.all(tasks);
+    // One check of the first window, none after the refusal.
+    expect(streamEntriesSince).toHaveBeenCalledTimes(1);
+    expect(notifyFailure).toHaveBeenCalledTimes(1);
+    const message = String(notifyFailure.mock.calls[0]?.[0]?.message ?? "");
+    expect(message).toContain("provider refused: insufficient balance");
+    expect(message).not.toContain("stayed silent");
+  });
+
   it("does not note the MR when the wake produced a visible reply", async () => {
     const notifyFailure = vi.fn(async () => undefined);
     const castMarker = markerRecorder();
-    const retry = vi.fn(async () => "triggered the session again");
+    const retry = vi.fn(async () => ({ outcome: "triggered the session again" }));
     const { tasks, schedule } = collected();
     scheduleSilenceCheck(
       silenceOptions({
@@ -431,7 +496,7 @@ describe("the silent-wake check", () => {
   it("does not note the MR when the stream read itself fails", async () => {
     // A detector outage is not silence: null must never become a note.
     const notifyFailure = vi.fn(async () => undefined);
-    const retry = vi.fn(async () => "triggered the session again");
+    const retry = vi.fn(async () => ({ outcome: "triggered the session again" }));
     const { tasks, schedule } = collected();
     scheduleSilenceCheck(
       silenceOptions({
@@ -455,7 +520,7 @@ describe("the silent-wake check", () => {
     for (const status of ["running", "creating"]) {
       const notifyFailure = vi.fn(async () => undefined);
       const castMarker = markerRecorder();
-      const retry = vi.fn(async () => "triggered the session again");
+      const retry = vi.fn(async () => ({ outcome: "triggered the session again" }));
       const { tasks, schedule } = collected();
       scheduleSilenceCheck(
         silenceOptions({
@@ -498,7 +563,7 @@ describe("the silent-wake check", () => {
         schedule,
       }),
       "1970-01-01T00:16:40.000Z",
-      async () => "triggered the session again",
+      async () => ({ outcome: "triggered the session again" }),
     );
     await Promise.all(tasks);
     expect(reads).toBe(2);
@@ -509,7 +574,7 @@ describe("the silent-wake check", () => {
     // A status read that throws is a runtime blip, not proof the session died:
     // read as dead it would re-dispatch a working session and then report it.
     const notifyFailure = vi.fn(async () => undefined);
-    const retry = vi.fn(async () => "triggered the session again");
+    const retry = vi.fn(async () => ({ outcome: "triggered the session again" }));
     const { tasks, schedule } = collected();
     scheduleSilenceCheck(
       silenceOptions({
@@ -585,7 +650,7 @@ describe("the silent-wake check", () => {
         schedule,
       }),
       "1970-01-01T00:16:40.000Z",
-      async () => "triggered the session again",
+      async () => ({ outcome: "triggered the session again" }),
     );
     await Promise.all(tasks);
     expect(calls.length).toBeGreaterThan(1);
@@ -601,7 +666,7 @@ describe("the silent-wake check", () => {
         schedule,
       }),
       "1970-01-01T00:16:40.000Z",
-      async () => "triggered the session again",
+      async () => ({ outcome: "triggered the session again" }),
     );
     expect(schedule).not.toHaveBeenCalled();
   });
@@ -621,7 +686,7 @@ describe("the silent-wake check", () => {
         schedule,
       }),
       "1970-01-01T00:16:40.000Z",
-      async () => "triggered the session again",
+      async () => ({ outcome: "triggered the session again" }),
     );
     await Promise.all(tasks);
     expect(notifyFailure).not.toHaveBeenCalled();
@@ -641,7 +706,7 @@ describe("the silent-wake check", () => {
         schedule,
       }),
       "1970-01-01T00:16:40.000Z",
-      async () => "triggered the session again",
+      async () => ({ outcome: "triggered the session again" }),
     );
     await Promise.all(tasks);
     expect(streamEntriesSince).not.toHaveBeenCalled();

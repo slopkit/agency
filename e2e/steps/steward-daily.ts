@@ -16,6 +16,9 @@ import path from "node:path";
 
 type Session = { id: string; name: string; agent: string; status: string };
 
+/** The runtime's answer when a recovery prompt is refused. */
+type PromptRefusal = { status: number; body: unknown };
+
 type WatchState = {
   servers: Array<{ close: () => Promise<void> }>;
   sessions: Map<string, Session>;
@@ -25,6 +28,10 @@ type WatchState = {
   prompts: string[];
   pageReads: string[];
   date: string;
+  /** The status the created session is read back with. */
+  createStatus: string;
+  /** Refuses a prompt with this runtime answer instead of accepting it. */
+  promptRefusal?: PromptRefusal;
   stdout?: string;
   stderr?: string;
   exitCode?: number | null;
@@ -108,9 +115,9 @@ async function runtimeServer(
         agent: body.agent,
         status: "creating",
       };
-      // The session is accepted, then fails before its first turn: the job's
-      // next read sees `failed`, which is the 2026-12-19 shape.
-      s.sessions.set(body.name, { ...created, status: "failed" });
+      // The session is accepted, then the job's next read sees its status:
+      // `failed` (the 2026-12-19 shape) or `idle` so the watch prompts it.
+      s.sessions.set(body.name, { ...created, status: s.createStatus });
       return json(res, 200, created);
     }
     if (method === "DELETE" && parts.length === 3 && parts[0] === "v1" &&
@@ -136,6 +143,9 @@ async function runtimeServer(
             message: `session/prompt failed: 409 session ${id} is failed`,
           },
         });
+      }
+      if (s.promptRefusal) {
+        return json(res, s.promptRefusal.status, s.promptRefusal.body);
       }
       return json(res, 200, {
         result: { stopReason: "end_turn", updates: [] },
@@ -164,30 +174,57 @@ After(async (ctx: Context) => {
   for (const server of current.servers ?? []) await server.close();
 });
 
+async function startNight(
+  ctx: Context,
+  opts: { createStatus: string; promptRefusal?: PromptRefusal },
+): Promise<void> {
+  const date = new Date().toISOString().slice(0, 10);
+  const s: WatchState = {
+    servers: [],
+    sessions: new Map(),
+    nextId: 1,
+    creates: [],
+    deletes: [],
+    prompts: [],
+    pageReads: [],
+    date,
+    createStatus: opts.createStatus,
+    ...(opts.promptRefusal ? { promptRefusal: opts.promptRefusal } : {}),
+  };
+  ctx.state = s as unknown as Record<string, unknown>;
+  const runtime = await runtimeServer(s);
+  const gitlab = await gitlabServer(s);
+  s.servers = [runtime, gitlab];
+  ctx.state.runtimeUrl = runtime.url;
+  ctx.state.gitlabUrl = gitlab.url;
+}
+
 Given(
   "the steward's daily page is missing and its session fails before its first turn",
   async (ctx: Context) => {
-    const date = new Date().toISOString().slice(0, 10);
-    const s: WatchState = {
-      servers: [],
-      sessions: new Map(),
-      nextId: 1,
-      creates: [],
-      deletes: [],
-      prompts: [],
-      pageReads: [],
-      date,
-    };
-    ctx.state = s as unknown as Record<string, unknown>;
-    const runtime = await runtimeServer(s);
-    const gitlab = await gitlabServer(s);
-    s.servers = [runtime, gitlab];
-    ctx.state.runtimeUrl = runtime.url;
-    ctx.state.gitlabUrl = gitlab.url;
+    await startNight(ctx, { createStatus: "failed" });
   },
 );
 
-When("the steward daily job follows the missing page", async (ctx: Context) => {
+Given(
+  "the steward's daily page is missing and the recovery prompt is refused for insufficient balance",
+  async (ctx: Context) => {
+    await startNight(ctx, {
+      createStatus: "idle",
+      promptRefusal: {
+        status: 402,
+        body: {
+          error: {
+            type: "insufficient_balance_error",
+            message: "Insufficient Balance",
+          },
+        },
+      },
+    });
+  },
+);
+
+async function followMissingPage(ctx: Context, watchS: number): Promise<void> {
   const s = state(ctx);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -223,7 +260,7 @@ When("the steward daily job follows the missing page", async (ctx: Context) => {
         "--experimental-strip-types",
         path.join(REPO_ROOT, "src/cli/steward-daily.ts"),
         "--watch-s",
-        "1",
+        String(watchS),
       ],
       { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
     );
@@ -248,7 +285,20 @@ When("the steward daily job follows the missing page", async (ctx: Context) => {
   s.stdout = result.stdout;
   s.stderr = result.stderr;
   s.exitCode = result.code;
+}
+
+When("the steward daily job follows the missing page", async (ctx: Context) => {
+  await followMissingPage(ctx, 1);
 });
+
+When(
+  "the steward daily job follows the missing page across a longer watch",
+  async (ctx: Context) => {
+    // Two polls' worth of window: a refused provider answer must end the watch
+    // on the first poll instead of sleeping toward the second.
+    await followMissingPage(ctx, 31);
+  },
+);
 
 Then(
   "the trace names one replacement with its new session id and no prompt",
@@ -313,3 +363,36 @@ Then("the job exits with status 0 without failing the pipeline", (ctx: Context) 
   const s = state(ctx);
   assert.equal(s.exitCode, 0, "the watch exits 0; the page guard owns the red");
 });
+
+Then(
+  "the trace names the refused recovery prompt with the provider's answer",
+  async (ctx: Context) => {
+    const s = state(ctx);
+    const lines = (s.stdout ?? "")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.replaceAll(s.date, "<date>"));
+    await ctx.expect(lines).toMatchSnapshot("refused prompt trace");
+    assert.equal(s.prompts.length, 1, "the recovery prompt is sent once");
+    assert.deepEqual(s.deletes, [], "a billing refusal deletes no session");
+    assert.equal(s.creates.length, 1, "only the dispatch creates a session");
+    assert.equal(s.pageReads.length, 1, "no further page poll after the refusal");
+  },
+);
+
+Then(
+  "the job exits with status 1 naming the provider's answer",
+  (ctx: Context) => {
+    const s = state(ctx);
+    assert.equal(s.exitCode, 1, `steward-daily must exit 1: ${s.stderr}`);
+    const lines = (s.stderr ?? "").trim().split("\n").filter(Boolean);
+    assert.equal(lines.length, 1, `one failure line, no stack: ${s.stderr}`);
+    assert.ok(
+      lines[0].includes("watch prompt refused") &&
+        lines[0].includes("insufficient_balance_error") &&
+        lines[0].includes("Insufficient Balance"),
+      `the failure line names the provider's answer: ${lines[0]}`,
+    );
+  },
+);

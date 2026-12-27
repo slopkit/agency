@@ -18,6 +18,7 @@ import type {
 import { withRetry } from "../gitlab/retry.ts";
 import { undraftTitle } from "../gitlab/client.ts";
 import {
+  GITHUB_WEB_URL,
   githubFetch,
   githubGraphql,
   githubPages,
@@ -572,6 +573,21 @@ export class GitHubForge implements Forge {
     return run ? [run] : [];
   }
 
+  async latestDefaultBranchPipeline(): Promise<CiRun | null> {
+    const branch = await this.getDefaultBranch();
+    if (!branch) return null;
+    const res = await this.get<{ workflow_runs?: GhRun[] }>(
+      `/actions/runs?branch=${encodeURIComponent(branch)}&per_page=1`,
+    );
+    const run = res.workflow_runs?.[0];
+    if (!run) return null;
+    return {
+      id: run.id,
+      status: ciStatus(run),
+      ...(run.html_url ? { url: run.html_url } : {}),
+    };
+  }
+
   async readChangeContext(
     number: number,
     opts?: { patience?: ReadPatience },
@@ -709,7 +725,7 @@ export class GitHubForge implements Forge {
       content: bytes.toString("base64"),
       branch,
     });
-    const url = `https://github.com/${await this.fullName()}/blob/${branch}/${enc(target)}?raw=true`;
+    const url = `${GITHUB_WEB_URL}/${await this.fullName()}/blob/${branch}/${enc(target)}?raw=true`;
     const image = /\.(png|jpe?g|gif|webp|svg)$/i.test(name);
     return { markdown: `${image ? "!" : ""}[${name}](${url})` };
   }

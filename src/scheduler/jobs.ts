@@ -92,11 +92,6 @@ export function projectSlot(window: SlotWindow, projectId: string, job: DailyJob
   return window.start + spread(`${projectId}:${job}`, window.end - window.start);
 }
 
-/** The UTC day of `nowMs`, `YYYY-MM-DD`. */
-export function utcDayOf(nowMs: number): string {
-  return new Date(nowMs).toISOString().slice(0, 10);
-}
-
 function minutesOf(nowMs: number): number {
   const now = new Date(nowMs);
   return now.getUTCHours() * 60 + now.getUTCMinutes();

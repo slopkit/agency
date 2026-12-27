@@ -101,6 +101,7 @@ export type GitLabNote = {
 export type GitLabPipeline = {
   id: number;
   status: string;
+  source?: string;
   web_url?: string;
 };
 
@@ -1089,6 +1090,25 @@ export class GitLabClient {
       "GET",
       `/merge_requests/${mrIid}/pipelines?per_page=5`,
       { error: `list pipelines for !${mrIid}` },
+    ) ?? [];
+  }
+
+  /**
+   * The newest project pipelines on `ref` (`/projects/:id/pipelines`), default
+   * branch by default. One page is enough for the latest pipeline read.
+   */
+  async listProjectPipelines(
+    opts: { ref?: string; perPage?: number } = {},
+  ): Promise<GitLabPipeline[]> {
+    const query = new URLSearchParams();
+    if (opts.ref) query.set("ref", opts.ref);
+    query.set("per_page", String(opts.perPage ?? 1));
+    query.set("order_by", "id");
+    query.set("sort", "desc");
+    return await this.request<GitLabPipeline[]>(
+      "GET",
+      `/pipelines?${query.toString()}`,
+      { error: "list project pipelines" },
     ) ?? [];
   }
 

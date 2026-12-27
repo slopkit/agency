@@ -9,3 +9,12 @@ exports[`A failed daily session is replaced once in the same night › watch tra
   "watch page=missing session=failed prompted=0 replaced=1",
 ]
 `;
+
+exports[`A refused daily recovery prompt fails the job with the provider's answer › refused prompt trace`] = `
+[
+  "steward-daily create id=new-1 pruned=0 verdict=accepted",
+  "watch page attempt 1 404 missing roles/steward/daily/<date>.md",
+  "watch session=idle name=agency-steward-<date>",
+  "watch prompt=refused session=idle id=new-1 error=session/prompt failed: 402 {\\"error\\":{\\"type\\":\\"insufficient_balance_error\\",\\"message\\":\\"Insufficient Balance\\"}}",
+]
+`;

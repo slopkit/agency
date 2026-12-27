@@ -748,6 +748,40 @@ describe("ensureMemoryRepo remote hygiene", () => {
 });
 
 describe("ensureMemoryRepo seeding", () => {
+  it("writes no stubs and pushes nothing when seed is false", async () => {
+    const { mkdtemp, mkdir, access } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const root = await mkdtemp(join(tmpdir(), "kit-mem-no-seed-"));
+    const dir = join(root, ".kit-memory");
+    await mkdir(join(dir, ".git"), { recursive: true });
+    const verbs: string[] = [];
+    const runGit: RunGit = async (args) => {
+      const name = verb(args);
+      verbs.push(name);
+      if (name === "status") {
+        return { code: 0, stdout: "A shared/index.md\n", stderr: "" };
+      }
+      if (name === "rev-parse") {
+        return { code: 0, stdout: "abc1234\n", stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    };
+
+    await ensureMemoryRepo({
+      cfg,
+      role: "indexer",
+      projectRoot: root,
+      fetchFn: memoryFetch("https://gitlab.example/dev-agency/kit-memory.git") as typeof fetch,
+      runGit,
+      seed: false,
+    });
+
+    expect(verbs).not.toContain("commit");
+    expect(verbs).not.toContain("push");
+    await expect(access(join(dir, "roles"))).rejects.toThrow();
+  });
+
   it("pushes the seeded stubs with the configured token, not anonymously", async () => {
     const { mkdtemp, mkdir } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");

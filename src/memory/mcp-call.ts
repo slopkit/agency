@@ -14,6 +14,8 @@ export type MemoryCallCaller = {
   harness: string;
   session: string;
   role: string;
+  /** The session round, when the harness has one (`x-mem-turn`). */
+  turn?: number;
 };
 
 export type MemoryCallResult = { text: string; error: string };
@@ -51,6 +53,9 @@ export async function callMemoryTool(
     headers["x-mem-harness"] = opts.caller.harness;
     if (opts.caller.session) headers["x-mem-session"] = opts.caller.session;
     headers["x-mem-role"] = opts.caller.role;
+    if (opts.caller.turn && opts.caller.turn > 0) {
+      headers["x-mem-turn"] = String(opts.caller.turn);
+    }
   }
   let reply: JsonRpcReply;
   try {

@@ -175,6 +175,16 @@
       if tieredProjects == "" then { } else { KIT_MEMORY_TIERED_PROJECTS = tieredProjects; }
     )
     // (
+      # Projects (`group/project`, comma list) whose indexer sessions enforce
+      # their page checks (`indexerCreateEnv`). Unset, every project is in dry
+      # run: a failing check is reported and the page is still written. Left
+      # out when empty, like the lists above.
+      let
+        indexerEnforced = variables.KIT_INDEXER_ENFORCED_PROJECTS or "";
+      in
+      if indexerEnforced == "" then { } else { KIT_INDEXER_ENFORCED_PROJECTS = indexerEnforced; }
+    )
+    // (
       # The rig token the memory layer's `ask` creates and prompts the shared
       # memory-ask session with (`memoryAskCreateEnv`), minted with
       # `rig token mint --label memory-ask --scope session:create --scope acp

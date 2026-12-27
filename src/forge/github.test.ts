@@ -159,6 +159,36 @@ describe("ci status", () => {
   });
 });
 
+describe("latest default-branch pipeline", () => {
+  it("reads the newest workflow run on the default branch", async () => {
+    const { forge: gh, calls } = forge({
+      "GET /repos/acme/app": {
+        full_name: "acme/app",
+        default_branch: "main",
+        html_url: "https://github.com/acme/app",
+      },
+      "GET /repos/acme/app/actions/runs?branch=main&per_page=1": {
+        workflow_runs: [
+          {
+            id: 22,
+            status: "completed",
+            conclusion: "failure",
+            html_url: "https://github.com/acme/app/actions/runs/22",
+          },
+        ],
+      },
+    });
+    expect(await gh.latestDefaultBranchPipeline()).toEqual({
+      id: 22,
+      status: "failed",
+      url: "https://github.com/acme/app/actions/runs/22",
+    });
+    expect(calls.map((c) => c.url)).toContain(
+      "/repos/acme/app/actions/runs?branch=main&per_page=1",
+    );
+  });
+});
+
 describe("http", () => {
   it("follows Link headers", async () => {
     const routes = fakeFetch({

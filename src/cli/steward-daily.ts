@@ -21,11 +21,14 @@
  * most per run, neither retried; `running`, `creating` and `idle` are never
  * deleted.
  *
- * The watch never decides the pipeline. It exits `0` with one closing line
- * whatever it saw, and `steward-page` keeps its own red — the only job that sees
- * the whole half hour. A dispatch that produced no session throws before the
- * watch, so a refusal still fails with its own code and its own delay rather
- * than sitting out a twelve-minute window first.
+ * A recovery prompt refused by the model provider is different: no page poll
+ * can fix a missing provider configuration or an empty balance, so the watch
+ * stops on that poll and fails the job with the provider's answer. An ordinary
+ * refusal keeps polling. Every other outcome exits `0` with one closing line,
+ * and `steward-page` keeps its own red — the only job that sees the whole half
+ * hour. A dispatch that produced no session throws before the watch, so a
+ * refusal still fails with its own code and its own delay rather than sitting
+ * out a twelve-minute window first.
  */
 import { roleRuntimeClient } from "../runtime/role-runtime.ts";
 import { stewardConversationId } from "../agent-ci/conversation-id.ts";
@@ -37,6 +40,7 @@ import {
 } from "../runtime/session.ts";
 import { stewardCreateEnv } from "../runtime/steward-env.ts";
 import {
+  DispatchUnconfirmedError,
   dispatchDailySession,
   dispatchExitCode,
   dispatchLine,
@@ -48,6 +52,8 @@ import {
   type DailySessionRef,
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
+import { classifyProviderRefusal } from "../runtime/provider-refusal.ts";
+import { redactToken } from "../relay/wake-markers.ts";
 import { stewardDailyBriefing } from "../runtime/daily-briefings.ts";
 import {
   pagePath,
@@ -207,6 +213,11 @@ export type StewardWatchOptions = {
   /** Injected so the suite does not wait twelve minutes. */
   sleep?: (ms: number) => Promise<void>;
   log?: (...args: unknown[]) => void;
+  /**
+   * A secret the runtime's error text must never carry into the log or the job
+   * line (the role's PAT, from the create env). Empty or absent changes nothing.
+   */
+  token?: string;
 };
 
 /**
@@ -233,6 +244,8 @@ export async function watchStewardRun(
   // The name the dispatch created or prompted, derived from the day it used.
   const name = agencyStewardSessionName(opts.date);
   const prompt = recoveryPrompt(opts.date);
+  const token = (opts.token ?? "").trim();
+  const redact = (message: string) => redactToken(message, token);
 
   let prompted = 0;
   let promptTried = false;
@@ -270,7 +283,7 @@ export async function watchStewardRun(
       found = await opts.client.getByName(name);
     } catch (e) {
       // Not a verdict: nothing is prompted, and the next poll reads again.
-      log(`watch session=unreadable error=${errorMessage(e)}`);
+      log(`watch session=unreadable error=${redact(errorMessage(e))}`);
       return;
     }
     if (!found) {
@@ -296,11 +309,19 @@ export async function watchStewardRun(
       prompted++;
       log(`watch prompt=accepted session=${found.status} id=${found.id}`);
     } catch (e) {
+      const message = redact(errorMessage(e));
       log(
-        `watch prompt=refused session=${found.status} id=${found.id} error=${
-          errorMessage(e)
-        }`,
+        `watch prompt=refused session=${found.status} id=${found.id} error=${message}`,
       );
+      // A provider refusal is a fault no further prompt or page poll can fix.
+      // End the watch through the dispatch failure path so the job prints the
+      // provider's own answer on one line and exits 1 (never the 75 retry).
+      if (classifyProviderRefusal(e) !== "ordinary") {
+        throw new DispatchUnconfirmedError(
+          `steward-daily watch prompt refused session=${name}: ${message}`,
+          "refused",
+        );
+      }
     }
   };
 
@@ -311,7 +332,7 @@ export async function watchStewardRun(
     } catch (e) {
       // The shared reader classifies a throw already; this keeps the watch
       // honest against a reader that does not.
-      last = { path: pagePath(opts.date), code: errorMessage(e), verdict: "could-not-read" };
+      last = { path: pagePath(opts.date), code: redact(errorMessage(e)), verdict: "could-not-read" };
     }
     log(
       `watch page attempt ${poll} ${last.code} ${PAGE_WORD[last.verdict]} ${last.path}`,
@@ -387,6 +408,8 @@ export async function runStewardDaily(
   });
   const dispatch = await dispatchDailySession(dispatchInputs);
   log(dispatchLine(dispatch));
+  const token = (opts.env?.GITLAB_TOKEN || opts.env?.GITHUB_TOKEN ||
+    opts.env?.KIT_TOKEN_STEWARD || "").trim();
   const watch = await watchStewardRun({
     date,
     client: opts.client,
@@ -394,6 +417,7 @@ export async function runStewardDaily(
     replacement: dispatchInputs,
     ...(opts.watchWindowS !== undefined ? { windowS: opts.watchWindowS } : {}),
     ...(opts.sleep ? { sleep: opts.sleep } : {}),
+    ...(token ? { token } : {}),
     log,
   });
   return { dispatch, watch };

@@ -182,6 +182,11 @@ export function memoryProjectFromEnv(
 export const MEMORY_SERVER = "memory";
 /** mem's flat-wiki tools. */
 export const DEFAULT_MEMORY_TOOLS = ["read", "write", "grep", "list"];
+/**
+ * The mem tools an indexer session mounts. Its write is agency's checked write
+ * tool, mounted under the same name, so raw `write` never sits beside it.
+ */
+export const INDEXER_MEMORY_TOOLS = ["read", "grep", "list"];
 /** mem's tiered tools. */
 export const TIERED_MEMORY_TOOLS = [
   "write",

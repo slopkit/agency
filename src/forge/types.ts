@@ -247,6 +247,8 @@ export interface Forge {
   canWrite(): Promise<boolean>;
   /** The change's newest CI runs, newest first. */
   listCiRuns(number: number): Promise<CiRun[]>;
+  /** The latest pipeline on the repository's default branch, or null when none ran. */
+  latestDefaultBranchPipeline(): Promise<CiRun | null>;
   readChangeContext(
     number: number,
     opts?: { patience?: ReadPatience },

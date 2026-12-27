@@ -5,6 +5,8 @@
  */
 
 export const GITHUB_API_URL = "https://api.github.com";
+/** GitHub's web origin, the default for `KIT_FORGE_WEB_URL`. */
+export const GITHUB_WEB_URL = "https://github.com";
 
 const API_VERSION = "2022-11-28";
 const DEFAULT_TIMEOUT_MS = 30_000;

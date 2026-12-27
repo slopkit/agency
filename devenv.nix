@@ -2,8 +2,7 @@
 
 let
   # Same compiled CLI Agency CI downloads (slopkit/rig generic `rig/latest`).
-  rigCliUrl =
-    "https://gitlab.techtailors.net/api/v4/projects/slopkit%2Frig/packages/generic/rig/latest/rig-linux-x64";
+  rigCliUrl = "https://gitlab.techtailors.net/api/v4/projects/slopkit%2Frig/packages/generic/rig/latest/rig-linux-x64";
 in
 {
   packages = with pkgs; [
@@ -36,9 +35,11 @@ in
       echo "rig: fetching $url" >&2
       auth=()
       if [ -n "''${GITLAB_TOKEN:-}" ]; then
-        auth=(-H "PRIVATE-TOKEN: $GITLAB_TOKEN")
+        # From stdin: an argument would show the token in `ps`.
+        auth=(-H @-)
       fi
-      curl -fsSL -H "Cache-Control: no-cache" "''${auth[@]}" "$url" -o "$dest"
+      curl -fsSL -H "Cache-Control: no-cache" "''${auth[@]}" "$url" -o "$dest" \
+        <<<"PRIVATE-TOKEN: ''${GITLAB_TOKEN:-}"
       chmod +x "$dest"
     fi
     exec "$dest" "$@"

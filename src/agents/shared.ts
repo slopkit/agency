@@ -21,6 +21,7 @@ import type { AgentRole } from "../gitlab/labels.ts";
 import { projectKnowledgeBlock } from "../indexer/prompt.ts";
 import {
   builtinMemoryOnForge,
+  INDEXER_MEMORY_TOOLS,
   MEMORY_ASK_SERVER,
   MEMORY_ASK_TOOLS,
   MEMORY_SERVER,
@@ -365,6 +366,13 @@ function initialString(
 }
 
 /**
+ * Roles whose shell gets `OPENROUTER_API_KEY`: they record `rig run <name>-demo`
+ * proofs on free OpenRouter models. They are the roles that compose rig's
+ * `openrouter` layer; the agency layer's own model stays on its own provider.
+ */
+const DEMO_RUN_ROLES: ReadonlySet<KitRole> = new Set(["developer", "tester"]);
+
+/**
  * Mount model, sandbox (project checkout), skills shared by every role, and
  * durable session state. Conversation identity comes from `flue run --id`
  * (stable per GitLab MR global id + role — history kept across CI runs).
@@ -441,6 +449,11 @@ export function mountAgentBase(
         NIX_SSL_CERT_FILE: process.env.NIX_SSL_CERT_FILE,
         NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS,
         CURL_CA_BUNDLE: process.env.CURL_CA_BUNDLE,
+        // The runtime hands the key to this process; the allowlist drops it,
+        // so without this a demo run reports that the session has no key.
+        OPENROUTER_API_KEY: DEMO_RUN_ROLES.has(role)
+          ? process.env.OPENROUTER_API_KEY || undefined
+          : undefined,
       },
     }),
   );
@@ -483,7 +496,11 @@ export function mountAgentBase(
     useMcpConnection({
       name: MEMORY_SERVER,
       url: memoryLayer.url,
-      tools: memoryLayer.tools,
+      // The indexer's write is agency's checked tool under the same name; raw
+      // mem `write` must not sit beside it.
+      tools: role === "indexer"
+        ? [...INDEXER_MEMORY_TOOLS]
+        : memoryLayer.tools,
       fetch: memoryFetch(memoryCaller),
       // mem pulls before every call and commits and pushes after it, under
       // its store lock; each git step has a 30 s deadline and a push may retry

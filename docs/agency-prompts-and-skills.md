@@ -340,16 +340,15 @@ Daily knowledge-base maintenance, one project at a time.
   wrote, then mine what changed since the last run in order — MR description
   blocks, human comments, human turns in session transcripts, commits. Record
   the decisions with the options that were rejected, and keep only what a check
-  from the fixed catalog can prove (`path-exists`, `path-gone`, `grep`,
-  `script <name>`, `pipeline-green`). An entry whose check fails moves out of
-  the active page into one line of `history.md`; a superseded decision is
-  replaced, never deleted. Never write `notes.md`, the code map, or `meta.md`,
-  and never restate module structure in prose. A day with nothing changed and
-  nothing stale is one line, then stop. A mention is a correction to one page:
-  check the claim against the code, fix the page or defend it, and answer with
-  `glab mr note`.
-- **Tools:** session transcripts, memory. No comment, status, or merge, because
-  its output is a wiki page rather than a merge request.
+  from the fixed catalog in the `indexer` skill can prove. An entry whose check
+  fails moves out of the active page into one line of `history.md`; a superseded
+  decision is replaced, never deleted. Never write `notes.md`, the code map, or
+  `meta.md`, and never restate module structure in prose. A day with nothing
+  changed and nothing stale is one line, then stop. A mention is a correction
+  to one page: check the claim against the code, fix the page or defend it, and
+  answer with `glab mr note`.
+- **Tools:** session transcripts, memory and the checked page write. No comment,
+  status, or merge, because its output is a wiki page rather than a merge request.
 
 ### Operator — Mycroft
 
@@ -481,8 +480,9 @@ These are the texts the relay hands a role as the turn that woke it.
 Separate from prompts: the relay posts a **silent-wake note** when a
 reply-expecting wake produces no assistant text or tool outcome within 120
 seconds *and* its session is not running, after re-sending the wake once; a wake
-whose second attempt is silent too is the one the MR hears about. That note
-names the role, the reason and the retry, and is not itself a prompt.
+whose second attempt is silent too is the one the MR hears about, and an
+insufficient-balance refusal posts the note at once. That note names the role,
+the reason and the retry, and is not itself a prompt.
 
 The marker a wake leaves is not a prompt either: a comment naming a role collects
 👀 when its run starts and ✅ when it ends, a wake with no comment collects the
