@@ -15,6 +15,7 @@ export const CHANGE_TOOLS = [
   "comment",
   "merge",
   "open_draft",
+  "restart_job",
   "retype",
   "set_status",
   "update_description",

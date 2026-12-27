@@ -49,6 +49,7 @@
     "./tools/core/acl.ts": "./src/tools/core/acl.ts",
     "./tools/core/description.ts": "./src/tools/core/description.ts",
     "./tools/core/gitlab-actions.ts": "./src/tools/core/gitlab-actions.ts",
+    "./tools/core/restart-job.ts": "./src/tools/core/restart-job.ts",
     "./tools/core/set-status.ts": "./src/tools/core/set-status.ts",
     "./tools/core/session-transcripts.ts": "./src/tools/core/session-transcripts.ts",
     "./tools/core/session-stop.ts": "./src/tools/core/session-stop.ts",

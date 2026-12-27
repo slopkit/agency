@@ -50,6 +50,10 @@ the label and wakes the agent, and `mr_merge` refuses while the question is open
 every `status::*` label — status describes live work, and a merged MR has none — whether it came from
 `mr_merge` or from the GitLab console. See `AGENTS.md`.
 
+A role restarts a failed CI job of its own merge request with `mr_restart_job`, at most twice for the
+same job on the same commit, and asks a person after that. See `docs/architecture/dispatch.md`,
+*Restarting a failed job*.
+
 A wake leaves a marker where it was asked. A comment naming `@bot-<role>` gets 👀 when that role's run
 for the wake starts and ✅ when it ends, cast as the role with its own token; a wake with no comment —
 a `status::*` transition, an approval, a pipeline result — gets the pair on the MR. A comment marks

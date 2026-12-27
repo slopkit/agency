@@ -12,6 +12,7 @@ export type ToolName =
   | "mr.updateDescription"
   | "mr.merge"
   | "mr.askHuman"
+  | "mr.restartJob"
   | "mr.retype"
   | "spec.splitToPlans"
   | "git.pushBranch"

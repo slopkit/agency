@@ -2,6 +2,7 @@ import { gitHubForge } from "../forge/github.ts";
 import type { ToolStep } from "@flue/runtime";
 import { describe, expect, it, vi } from "vitest";
 import { STATUS } from "../gitlab/labels.ts";
+import { ALL_AGENT_ROLES } from "../gitlab/labels.ts";
 import { isToolAllowed, toolsAllowedForRole } from "./acl.ts";
 import { createSetStatusTool, setStatusToolDescription } from "./set-status.ts";
 import { createToolsForRole } from "./create-tools.ts";
@@ -85,6 +86,28 @@ describe("ACL", () => {
   });
 });
 
+describe("mr.restartJob", () => {
+  it("goes with mr.askHuman: every role that can ask can restart first", () => {
+    for (const role of [...ALL_AGENT_ROLES, "steward", "operator", "indexer"] as const) {
+      expect(isToolAllowed(role, "mr.restartJob"), role).toBe(
+        isToolAllowed(role, "mr.askHuman"),
+      );
+    }
+    expect(isToolAllowed("indexer", "mr.restartJob")).toBe(false);
+  });
+
+  it("is mounted in every MR role's session, as pr_restart_job on GitHub", () => {
+    for (const role of ALL_AGENT_ROLES) {
+      const names = createToolsForRole(role, mockCtx({ role })).map((t) => t.name);
+      expect(names, role).toContain("mr_restart_job");
+    }
+    const github = createToolsForRole("developer", mockCtx({
+      forge: gitHubForge({ repo: "acme/app", token: "t" }),
+    })).map((t) => t.name);
+    expect(github).toContain("pr_restart_job");
+  });
+});
+
 describe("guardian acl", () => {
   it("grants merge/status/open/comment", () => {
     expect(isToolAllowed("guardian", "mr.merge")).toBe(true);
@@ -152,6 +175,7 @@ describe("operator acl", () => {
       "mr.updateDescription",
       "mr.merge",
       "mr.askHuman",
+      "mr.restartJob",
       "git.pushBranch",
       "spec.splitToPlans",
       "session.transcripts",

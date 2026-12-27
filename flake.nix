@@ -744,7 +744,7 @@
                 # exists to close. `.opencode/tools/` is home-relative, so it is
                 # in the materialized package (`$operator`), not the FHS root.
                 for adapter in mr-comment mr-set-status mr-open-draft mr-update-description \
-                  mr-merge mr-ask-human \
+                  mr-merge mr-ask-human mr-restart-job \
                   git-push-branch spec-split-to-plans session-transcripts \
                   session-transcript-window session-transcript-output \
                   session-stop session-subscribe session-unsubscribe \
@@ -753,16 +753,16 @@
                   assert "operator OpenCode tool '$adapter' is materialized" \
                     test -f "$operator/.opencode/tools/$adapter.ts"
                 done
-                # Exactly the twenty-one declared adapters; the layer installs only
+                # Exactly the twenty-two declared adapters; the layer installs only
                 # declared tools, so a stray file would mean a tool OpenCode is
                 # not told about (the shared helper lives in the mirrored kit).
                 assert "operator has no unlisted OpenCode tool" \
-                  test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 21
+                  test "$(ls "$operator/.opencode/tools" | wc -l)" -eq 22
                 # The layer installs the mirrored tool core beside the adapters as
                 # `files`, so their `../kit/...` resolves. A missing member is the
                 # "empty surface again" failure this task exists to close, so check
                 # the core entry points, not just the directory.
-                for kitfile in tools/core/gitlab-actions.ts tools/core/description.ts \
+                for kitfile in tools/core/gitlab-actions.ts tools/core/restart-job.ts tools/core/description.ts \
                   tools/core/set-status.ts \
                   tools/core/session-transcripts.ts tools/core/transcript-window.ts \
                   tools/core/session-stop.ts \

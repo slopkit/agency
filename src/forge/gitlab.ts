@@ -4,13 +4,15 @@
  * It only translates: every call is one client call with the same request as
  * before, so moving a module onto the port changes no request GitLab sees.
  */
-import type { GitLabClient, GitLabMr, GitLabNote } from "../gitlab/client.ts";
+import type { GitLabClient, GitLabJob, GitLabMr, GitLabNote } from "../gitlab/client.ts";
 import type {
+  CiRestart,
   ChangeDiff,
   Change,
   ChangeNote,
   ChangePatch,
   ChangeState,
+  CiJob,
   CommitCheck,
   Forge,
   ReadPatience,
@@ -71,6 +73,23 @@ export function gitLabUpdateBody(patch: ChangePatch): Record<string, unknown> {
   if (patch.draft !== undefined) body.draft = patch.draft;
   return body;
 }
+
+/** A GitLab job as a forge CI job. */
+function jobFromGitLab(job: GitLabJob): CiJob {
+  return {
+    id: job.id,
+    name: job.name,
+    status: job.status,
+    ...(job.web_url !== undefined ? { url: job.web_url } : {}),
+  };
+}
+
+/**
+ * The environment tiers a restart may deploy to. `other` is left out: GitLab
+ * gives it to any name it does not recognise, and agency's own hosted
+ * production (`cloud`) carries it.
+ */
+const NON_PRODUCTION_TIERS = new Set(["development", "testing", "staging"]);
 
 export class GitLabForge implements Forge {
   readonly kind = "gitlab" as const;
@@ -198,6 +217,36 @@ export class GitLabForge implements Forge {
       ...(p.web_url !== undefined ? { url: p.web_url } : {}),
     }));
   }
+
+  readonly ciRestart: CiRestart = {
+    latestRun: async (number) => {
+      // `external` pipelines hold only commit statuses (`agency/review`), so
+      // they have no job to restart.
+      const pipeline = (await this.client.listMergeRequestPipelines(number))
+        .find((p) => p.source !== "external");
+      if (!pipeline) return null;
+      const jobs = await this.client.listPipelineJobs(pipeline.id);
+      return {
+        id: pipeline.id,
+        status: pipeline.status,
+        sha: pipeline.sha ?? "",
+        ...(pipeline.web_url !== undefined ? { url: pipeline.web_url } : {}),
+        jobs: jobs.map(jobFromGitLab),
+      };
+    },
+    deploysToProduction: async (jobId) => {
+      const environment = await this.client.jobEnvironment(jobId);
+      return environment !== null &&
+        !NON_PRODUCTION_TIERS.has(environment.tier ?? "");
+    },
+    restart: async (jobId) => {
+      const job = await this.client.retryJob(jobId);
+      // GitLab hands a manual job's retry back unstarted.
+      return jobFromGitLab(
+        job.status === "manual" ? await this.client.playJob(job.id) : job,
+      );
+    },
+  };
 
   async latestDefaultBranchPipeline() {
     const branch = await this.getDefaultBranch();

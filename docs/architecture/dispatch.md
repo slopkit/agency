@@ -71,3 +71,25 @@ last human answer or `status::blocked`, counted from the MR's label history. `RO
 
 A red pipeline wakes the kind's merge owner, and three consecutive failures switch to one "ask a
 human" wake.
+
+## Restarting a failed job
+
+`mr_restart_job` (`src/tools/core/restart-job.ts`) restarts one failed job of the latest pipeline on
+the session's merge request, on the same commit. Every role with `mr_ask_human` has it.
+
+- **Two restarts per failure.** A failure is one job name on one commit: a push starts a new count, a
+  second pipeline on the same commit does not. The count is over every role, wake and session, and a
+  person's own Retry is not part of it.
+- **The count is in the merge request's notes.** Each restart posts a note with a hidden mark naming
+  the job, written before the restart. GitLab's list of retried jobs cannot hold the count: GitLab's
+  own `retry:` attempts are in it under the same user, and a role needs the tool most when an outage
+  has used those up.
+- **Refused:** a job that did not fail (a manual job nobody started included), a job that is not in
+  that pipeline, a merge request that is not open, a session without one (the steward, a daily run,
+  an operator unless the console started it on a merge request), and a job whose environment tier is
+  not `development`, `testing` or `staging`. The refusal says when to call `mr_ask_human`.
+- **Afterwards:** a failure wakes the kind's owner as any red pipeline does. A pass wakes a role only
+  where that role may merge, so the tool tells its caller to watch the job when it needs the result.
+- **GitHub:** the tool (`pr_restart_job`) answers `not_supported` and says to ask.
+
+GitLab needs the Developer role to retry a job; the `bot-*` accounts hold Maintainer.

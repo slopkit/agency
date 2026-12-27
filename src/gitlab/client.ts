@@ -102,6 +102,16 @@ export type GitLabPipeline = {
   id: number;
   status: string;
   source?: string;
+  /** The commit it ran on. */
+  sha?: string;
+  web_url?: string;
+};
+
+/** One CI job, as the pipeline-jobs, retry and play endpoints return it. */
+export type GitLabJob = {
+  id: number;
+  name: string;
+  status: string;
   web_url?: string;
 };
 
@@ -1091,6 +1101,73 @@ export class GitLabClient {
       `/merge_requests/${mrIid}/pipelines?per_page=5`,
       { error: `list pipelines for !${mrIid}` },
     ) ?? [];
+  }
+
+  /** Every job of a pipeline, each at its newest attempt (retried ones left out). */
+  async listPipelineJobs(pipelineId: number): Promise<GitLabJob[]> {
+    const { items } = await this.pages<GitLabJob>(
+      `/pipelines/${pipelineId}/jobs?per_page=100`,
+      { error: `list jobs of pipeline ${pipelineId}` },
+    );
+    return items;
+  }
+
+  /** Run a finished job again; GitLab answers 403 when it is not retryable. */
+  async retryJob(jobId: number): Promise<GitLabJob> {
+    return await this.request<GitLabJob>("POST", `/jobs/${jobId}/retry`, {
+      error: `retry job ${jobId}`,
+    }) as GitLabJob;
+  }
+
+  /** Start a job that waits for a manual start. */
+  async playJob(jobId: number): Promise<GitLabJob> {
+    return await this.request<GitLabJob>("POST", `/jobs/${jobId}/play`, {
+      error: `play job ${jobId}`,
+    }) as GitLabJob;
+  }
+
+  /**
+   * The environment a job deploys to, or null when it names none. The job's
+   * environment is only in GraphQL, the environment's tier is in REST; a tier
+   * GitLab does not answer is null.
+   */
+  async jobEnvironment(
+    jobId: number,
+  ): Promise<{ name: string; tier: string | null } | null> {
+    const error = `read environment of job ${jobId}`;
+    const path = (await this.getProject()).path_with_namespace;
+    const answer = await gitlabRequest<{
+      data?: {
+        project?: { job?: { expandedEnvironmentName?: string | null } | null } | null;
+      };
+      errors?: Array<{ message: string }>;
+    }>({
+      ...this.call(),
+      apiUrl: this.config.apiUrl.replace(/\/v4\/?$/, ""),
+      path: "/graphql",
+      method: "POST",
+      body: {
+        query:
+          "query($path: ID!, $job: JobID!) { project(fullPath: $path) { job(id: $job) { expandedEnvironmentName } } }",
+        variables: { path, job: `gid://gitlab/Ci::Build/${jobId}` },
+      },
+      error,
+    });
+    // GraphQL answers a refused or unknown job with a 200 and no job, which
+    // must not read as "deploys nowhere".
+    const job = answer?.data?.project?.job;
+    if (!job) {
+      const reason = answer?.errors?.map((e) => e.message).join("; ") || "no such job";
+      throw new GitLabRequestError(`${error}: ${reason}`);
+    }
+    const name = job.expandedEnvironmentName;
+    if (!name) return null;
+    const environments = await this.request<Array<{ name: string; tier?: string | null }>>(
+      "GET",
+      `/environments?name=${encodeURIComponent(name)}`,
+      { error },
+    ) ?? [];
+    return { name, tier: environments.find((e) => e.name === name)?.tier ?? null };
   }
 
   /**
