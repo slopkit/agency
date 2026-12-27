@@ -1,0 +1,42 @@
+// Hunt Snapshot v1
+
+exports[`The delivery report skips a shared project without counting it unread › delivery report trace`] = `
+[
+  "webhook-deliveries: skip shared project=wsosnowski/life-butler (not a project of group slopkit)",
+  "webhook-deliveries: projects=1 shared=1 hooks=1 refused=0 in 0 project(s) since=<now> unread=0",
+]
+`;
+
+exports[`The delivery report still counts a group project whose hooks answer 403 as unread › delivery report trace`] = `
+[
+  "webhook-deliveries: slopkit/agency unread hooks: list hooks of 102: 403 {\\"message\\":\\"403 Forbidden\\"}",
+  "webhook-deliveries: skip shared project=wsosnowski/life-butler (not a project of group slopkit)",
+  "webhook-deliveries: projects=1 shared=1 hooks=0 refused=0 in 0 project(s) since=<now> unread=1",
+]
+`;
+
+exports[`The hook refresh dry run lists only the group's own projects › hook refresh trace`] = `
+[
+  "refresh-webhooks group=slopkit projects=1/2 shared=1 dry-run=true",
+  "skip shared project=wsosnowski/life-butler (not a project of group slopkit)",
+  "would refresh slopkit/agency (102)",
+]
+`;
+
+exports[`The hook refresh skips a project shared into the group and refreshes the group's own project › hook refresh trace`] = `
+[
+  "refresh-webhooks group=slopkit projects=1/2 shared=1 dry-run=false",
+  "skip shared project=wsosnowski/life-butler (not a project of group slopkit)",
+  "hook refreshed id=102 project=slopkit/agency",
+  "refresh-webhooks done updated=1 failed=0",
+]
+`;
+
+exports[`The hook refresh still fails on a 403 for a project inside the group › hook refresh trace`] = `
+[
+  "refresh-webhooks group=slopkit projects=1/2 shared=1 dry-run=false",
+  "skip shared project=wsosnowski/life-butler (not a project of group slopkit)",
+  "hook refresh FAILED project=slopkit/agency: list hooks: 403 {\\"message\\":\\"403 Forbidden\\"}",
+  "refresh-webhooks done updated=0 failed=1",
+]
+`;
