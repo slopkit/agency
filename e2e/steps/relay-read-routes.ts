@@ -277,6 +277,25 @@ Then(
   },
 );
 
+When("a client posts to the GitHub App hook path", async (ctx: Context) => {
+  const s = state(ctx);
+  const base = s.base as string;
+  s.answers = {
+    ...(s.answers ?? {}),
+    appHook: await ask(base, "POST", "/hooks/github/app"),
+  };
+});
+
+Then(
+  "the GitHub App hook path answers not found without a content type",
+  (ctx: Context) => {
+    const answer = state(ctx).answers!.appHook;
+    assert.equal(answer.status, 404);
+    assert.equal(answer.body, "not found");
+    assert.equal(answer.headers["content-type"], undefined);
+  },
+);
+
 Then("a refused webhook answers unauthorized as plain text", (ctx: Context) => {
   const answer = state(ctx).answers!.webhookDenied;
   assert.equal(answer.status, 401);
