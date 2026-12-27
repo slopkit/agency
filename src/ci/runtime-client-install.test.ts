@@ -44,4 +44,17 @@ describe("kit_node runtime-client install", () => {
       "could not install @slopkit/runtime-client in the copied agency tree",
     );
   });
+
+  it("keeps the token out of the npm install arguments", () => {
+    // The job runs on shared shell runners, where `ps` shows every argument,
+    // and npm records the URL in node_modules/.package-lock.json, which is
+    // cached. git reads the token from the environment instead.
+    for (const line of beforeScript.split("\n")) {
+      expect(line).not.toMatch(/https?:\/\/[^\s"']*TOKEN[^\s"']*@/);
+    }
+    expect(beforeScript).toContain(
+      'npm install "git+${kit_agency_git}#${KIT_AGENCY_REF}"',
+    );
+    expect(beforeScript).toContain('"password=$GITLAB_TOKEN"');
+  });
 });

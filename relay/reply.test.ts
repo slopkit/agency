@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
 import { describe, expect, it } from "vitest";
-import { ackOnce, sendHtml, sendJson, sendText } from "./reply.ts";
+import { ackOnce, sendBody, sendHtml, sendJson, sendText } from "./reply.ts";
 
 function fakeRes(headersSent = false) {
   const state = {
@@ -51,17 +51,28 @@ describe("relay reply helpers", () => {
     });
   });
 
-  it("sends text with exactly the headers named", () => {
+  it("sends text with text/plain by default and the caller's headers", () => {
     const plain = fakeRes();
-    sendText(plain.res, 200, "ok\n", { "Content-Type": "text/plain" });
+    sendText(plain.res, 200, "ok\n");
     expect(plain.state.headers).toEqual({ "Content-Type": "text/plain" });
     expect(plain.state.body).toBe("ok\n");
 
-    const bare = fakeRes();
-    sendText(bare.res, 404, "not found");
-    expect(bare.state.status).toBe(404);
-    expect(bare.state.headers).toEqual({});
-    expect(bare.state.body).toBe("not found");
+    const withHeaders = fakeRes();
+    sendText(withHeaders.res, 401, "unauthorized", {
+      "Cache-Control": "no-store",
+    });
+    expect(withHeaders.state.headers).toEqual({
+      "Content-Type": "text/plain",
+      "Cache-Control": "no-store",
+    });
+  });
+
+  it("sends a body with exactly the headers named and no default type", () => {
+    const { res, state } = fakeRes();
+    sendBody(res, 404, "not found");
+    expect(state.status).toBe(404);
+    expect(state.headers).toEqual({});
+    expect(state.body).toBe("not found");
   });
 
   it("sends HTML with its content type and any caller headers", () => {

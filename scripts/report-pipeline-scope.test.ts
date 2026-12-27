@@ -287,6 +287,14 @@ describe("glob matching", () => {
       // Anchored at the root: a same-named file in a subdirectory is not it.
       ["docs/package.json", "package.json", false],
       [".gitlab-ci.yml", ".gitlab-ci.yml", true],
+      // GitLab's `changes:` matches dot names (`FNM_DOTMATCH`), so a `*` or
+      // `**` segment covers them too; `templates/**/*` is what runs the
+      // integration job on a push that only touches a child's dotfiles.
+      ["templates/child/.gitlab-ci.yml", "templates/**/*", true],
+      ["templates/child/.slopkit/config.ts", "templates/**/*", true],
+      ["project-template/.gitlab-ci.yml", "project-template/**/*", true],
+      ["project-template/.gitignore", "project-template/**/*", true],
+      [".foo.md", "*.md", true],
       ["src/index.ts", "relay/**/*", false],
       ["relay/src/index.ts", "relay/**/*", true],
     ];
@@ -295,11 +303,18 @@ describe("glob matching", () => {
     }
   });
 
-  it("treats other glob characters as literal", () => {
+  it("keeps a dot literal and `?` inside one segment", () => {
     expect(matchesGlob("a.b", "a.b")).toBe(true);
     expect(matchesGlob("axb", "a.b")).toBe(false);
     expect(matchesGlob("ab", "a?")).toBe(true);
     expect(matchesGlob("a/b", "a?")).toBe(false);
+  });
+
+  it("keeps Node's glob syntax beyond the anchor's shapes", () => {
+    expect(matchesGlob("a1", "a[0-9]")).toBe(true);
+    expect(matchesGlob("a10", "a[0-9]")).toBe(false);
+    expect(matchesGlob("foo.ts", "*.{ts,js}")).toBe(true);
+    expect(matchesGlob("foo.py", "*.{ts,js}")).toBe(false);
   });
 
   it("counts one path as a code path when any glob matches", () => {

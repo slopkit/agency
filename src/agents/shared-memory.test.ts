@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_MEMORY_TOOLS,
+  INDEXER_MEMORY_TOOLS,
   memoryToolName,
   TIERED_MEMORY_TOOLS,
 } from "../memory/backend.ts";
@@ -148,6 +149,46 @@ beforeEach(() => {
 });
 
 describe("memory on the layer backend", () => {
+  it("leaves the indexer's raw write unmounted and keeps the steward's", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      mountAgentBase("indexer", { ...quiet, fetchStartup: async () => "" });
+      expect(flue.mcp[0]).toMatchObject({
+        name: "memory",
+        tools: INDEXER_MEMORY_TOOLS,
+      });
+      expect(flue.mcp[0]?.tools).not.toContain("write");
+    });
+    flue.mcp.length = 0;
+    await withEnv(LAYER_ENV, async () => {
+      mountAgentBase("steward", { ...quiet, fetchStartup: async () => "" });
+      expect(flue.mcp[0]?.tools).toContain("write");
+    });
+  });
+
+  it("names the checked write tool in the indexer's instructions on both backends", async () => {
+    await withEnv(LAYER_ENV, async () => {
+      const base = mountAgentBase("indexer", {
+        ...quiet,
+        fetchStartup: async () => "",
+      });
+      expect(agentInstructions("blurb", base)).toContain("`mcp__memory__write`");
+    });
+    await withEnv(
+      {
+        ...LAYER_ENV,
+        KIT_MEMORY_BACKEND: undefined,
+        KIT_MEMORY_LAYER_GROUPS: undefined,
+      },
+      async () => {
+        const base = mountAgentBase("indexer", {
+          ...quiet,
+          fetchStartup: async () => "",
+        });
+        expect(agentInstructions("blurb", base)).toContain("`memory_write`");
+      },
+    );
+  });
+
   it("mounts the mem service with the caller's headers", async () => {
     await withEnv(LAYER_ENV, async () => {
       const seen: Headers[] = [];

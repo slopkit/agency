@@ -30,6 +30,7 @@
  * Output on stdout is the tokens only (`NAME=value` lines), so it can be piped
  * into a secret store; progress goes to stderr.
  */
+import { errorMessage } from "../src/errors.ts";
 import { ALL_KIT_ROLES } from "../src/roles.ts";
 import {
   roleAgentName,
@@ -226,7 +227,7 @@ export async function runRigTokens(
 
 if (import.meta.main) {
   runRigTokens(process.argv.slice(2), process.env).catch((error: unknown) => {
-    console.error(`rig-child-tokens: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`rig-child-tokens: ${errorMessage(error)}`);
     process.exit(1);
   });
 }

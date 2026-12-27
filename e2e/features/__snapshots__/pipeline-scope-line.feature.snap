@@ -1,0 +1,9 @@
+// Hunt Snapshot v1
+
+exports[`A docs-only push skips integration tests › scope line`] = `
+scope: source=push from=7289f5b7 to=16644a1b files=1 code_paths=0 integration=skipped (no code_changes path in 1 file)
+`;
+
+exports[`A push touching only a dot-prefixed template file expects integration tests › scope line`] = `
+scope: source=push from=7289f5b7 to=16644a1b files=1 code_paths=1 integration=expected
+`;

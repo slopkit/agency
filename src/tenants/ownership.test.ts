@@ -39,6 +39,23 @@ describe("ownedAccounts", () => {
     expect([...(await ownedAccounts(who, reply(200, page)))]).toEqual([[10, "bob"]]);
   });
 
+  it("keeps the orgs already found when a later page answers 403 or 404", async () => {
+    for (const status of [403, 404]) {
+      const fetchFn = (async (url: string) => {
+        if (url.endsWith("page=2")) return new Response("{}", { status });
+        return new Response(JSON.stringify([org(30, "Acme")]), {
+          status: 200,
+          headers: { link: `<${api}/user/memberships/orgs?page=2>; rel="next"` },
+        });
+      }) as typeof fetch;
+      expect([...(await ownedAccounts(who, fetchFn))]).toEqual([[10, "bob"], [30, "acme"]]);
+    }
+  });
+
+  it("treats a plain 403 as not an owner even with rate-limit headers left over", async () => {
+    expect([...(await ownedAccounts(who, reply(403, {}, { "x-ratelimit-remaining": "4999" })))]).toEqual([[10, "bob"]]);
+  });
+
   it("throws on a rate limit or a failure, so the route answers 503 and not a wrong 403", async () => {
     await expect(ownedAccounts(who, reply(403, {}, { "x-ratelimit-remaining": "0" }))).rejects.toThrow(/rate limit/);
     await expect(ownedAccounts(who, reply(403, {}, { "retry-after": "60" }))).rejects.toThrow(/rate limit/);

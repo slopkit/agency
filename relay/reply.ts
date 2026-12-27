@@ -4,9 +4,26 @@ import type { ServerResponse } from "node:http";
 export type ReplyHeaders = Record<string, string>;
 
 /**
- * Write a JSON reply: `Content-Type: application/json` plus any headers the
- * caller passes. The console passes its no-store / nosniff pair; relay routes
- * pass none and keep the bare content type they sent before.
+ * Write a body with exactly the headers the caller names. There is no default
+ * `Content-Type`: the unknown-route 404 sends none, while the named helpers
+ * below send their own.
+ */
+export function sendBody(
+  res: ServerResponse,
+  status: number,
+  body: string,
+  headers: ReplyHeaders = {},
+): void {
+  res.writeHead(status, headers).end(body);
+}
+
+/**
+ * The relay's shared reply helpers.
+ *
+ * Every route writes the same shapes: JSON with `application/json`, plain text
+ * with `text/plain`, HTML with `text/html; charset=utf-8`, and the empty 204
+ * ack. Callers that need the console's `no-store` / `nosniff` pair pass it in;
+ * relay routes do not gain those headers.
  */
 export function sendJson(
   res: ServerResponse,
@@ -18,24 +35,15 @@ export function sendJson(
     .end(JSON.stringify(body));
 }
 
-/**
- * Write a plain body with exactly the headers the caller names. There is no
- * default `Content-Type`: `/health` sends `text/plain`, while the unknown-route
- * 404 sends no type at all.
- */
 export function sendText(
   res: ServerResponse,
   status: number,
   body: string,
   headers: ReplyHeaders = {},
 ): void {
-  res.writeHead(status, headers).end(body);
+  sendBody(res, status, body, { "Content-Type": "text/plain", ...headers });
 }
 
-/**
- * Write an HTML reply with `Content-Type: text/html; charset=utf-8` plus any
- * headers the caller passes.
- */
 export function sendHtml(
   res: ServerResponse,
   status: number,
@@ -49,9 +57,8 @@ export function sendHtml(
 }
 
 /**
- * Ack a webhook with 204 only when nothing has started the response yet. The
- * guarded call: a stage that runs after an earlier stage may have replied must
- * not write headers a second time.
+ * The one 204 home: writes only when nothing has started the response, so a
+ * stage that already acked (or answered with a refusal) never answers twice.
  */
 export function ackOnce(res: ServerResponse): void {
   if (!res.headersSent) res.writeHead(204).end();

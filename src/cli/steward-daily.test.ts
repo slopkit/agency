@@ -11,6 +11,7 @@ import {
   watchStewardRun,
 } from "./steward-daily.ts";
 import {
+  DispatchUnconfirmedError,
   dispatchExitCode,
   dispatchLine,
   reportDispatchError,
@@ -729,6 +730,68 @@ describe("watchStewardRun", () => {
     expect(d.calls.filter((c) => c.startsWith("delete") || c.startsWith("create")))
       .toEqual([]);
   });
+
+  it.each([
+    "FlueError: dispatch(...) failed: Provider is not configured: deepseek",
+    "402 Insufficient Balance (insufficient_balance_error)",
+  ])(
+    "ends the watch on the poll whose recovery prompt was refused with %s",
+    async (message) => {
+      const pages = pageReader([404]);
+      const d = dailyClient({
+        statuses: ["idle"],
+        promptResults: [new Error(message)],
+      });
+      const h = harness();
+      const error = await watchStewardRun({
+        date: DAY,
+        client: d.client,
+        readPage: pages.readPage,
+        log: h.log,
+        sleep: h.sleep,
+      }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(DispatchUnconfirmedError);
+      expect((error as DispatchUnconfirmedError).kind).toBe("refused");
+      expect((error as Error).message).toContain(message);
+      expect(dispatchExitCode(error)).toBe(1);
+      // Stopped on that poll: no sleep and no further page read.
+      expect(pages.calls).toHaveLength(1);
+      expect(h.sleeps).toEqual([]);
+      expect(
+        h.lines.some((l) =>
+          l.startsWith("watch prompt=refused") && l.includes(message)
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("keeps polling to the end of its window on an ordinary refused prompt", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({
+      statuses: ["idle"],
+      promptResults: [
+        Object.assign(new Error("prompt failed: 400"), { status: 400 }),
+      ],
+    });
+    const h = harness();
+    const out = await watchStewardRun({
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out).toEqual({
+      page: "missing",
+      session: "idle",
+      prompted: 0,
+      replaced: 0,
+      polls: 48,
+    });
+    expect(pages.calls).toHaveLength(48);
+    expect(d.prompts).toHaveLength(1);
+    expect(h.lines.filter((l) => l.startsWith("watch prompt=refused"))).toHaveLength(1);
+  });
 });
 
 describe("runStewardDaily", () => {
@@ -816,6 +879,94 @@ describe("runStewardDaily", () => {
     expect(d.calls.filter((c) => c.startsWith("create"))).toEqual([
       `create:agency-steward-${DAY}`,
     ]);
+  });
+
+  it.each([
+    ["Provider is not configured: deepseek", "Provider is not configured: deepseek"],
+    ["402 Insufficient Balance", "Insufficient Balance"],
+  ])(
+    "exits 1 with the provider's answer when the watch's recovery prompt is refused with %s",
+    async (providerError, expected) => {
+      const pages = pageReader([404]);
+      const d = dailyClient({
+        statuses: ["idle", "idle"],
+        promptResults: [undefined, new Error(providerError)],
+      });
+      const h = harness();
+      const error = await runStewardDaily({
+        ...runBase,
+        date: DAY,
+        client: d.client,
+        readPage: pages.readPage,
+        log: h.log,
+        sleep: h.sleep,
+      }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(DispatchUnconfirmedError);
+      expect(dispatchExitCode(error)).toBe(1);
+      expect((error as Error).message).toContain(expected);
+      expect(pages.calls).toHaveLength(1);
+      expect(h.sleeps).toEqual([]);
+      const lines: unknown[] = [];
+      reportDispatchError(error, (line) => lines.push(line));
+      expect(lines).toHaveLength(1);
+      expect(String(lines[0])).toContain(expected);
+      expect(d.prompts).toHaveLength(2);
+    },
+  );
+
+  it("keeps the watch waiting and the job green on an ordinary refused prompt", async () => {
+    const pages = pageReader([404]);
+    const d = dailyClient({
+      statuses: ["idle", "idle"],
+      promptResults: [
+        undefined,
+        Object.assign(new Error("prompt failed: 400"), { status: 400 }),
+      ],
+    });
+    const h = harness();
+    const out = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      log: h.log,
+      sleep: h.sleep,
+    });
+    expect(out.watch).toEqual({
+      page: "missing",
+      session: "idle",
+      prompted: 0,
+      replaced: 0,
+      polls: 48,
+    });
+    expect(pages.calls).toHaveLength(48);
+  });
+
+  it("redacts the role token from the watch's printed provider line", async () => {
+    const token = "glpat-steward-secret-token";
+    const pages = pageReader([404]);
+    const d = dailyClient({
+      statuses: ["idle", "idle"],
+      promptResults: [
+        undefined,
+        new Error(`Provider is not configured: deepseek (${token})`),
+      ],
+    });
+    const h = harness();
+    const error = await runStewardDaily({
+      ...runBase,
+      date: DAY,
+      client: d.client,
+      readPage: pages.readPage,
+      env: { GITLAB_TOKEN: token },
+      log: h.log,
+      sleep: h.sleep,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DispatchUnconfirmedError);
+    expect(h.lines.join("\n")).not.toContain(token);
+    expect(h.lines.some((l) => l.includes("[redacted]"))).toBe(true);
+    expect((error as Error).message).not.toContain(token);
+    expect((error as Error).message).toContain("[redacted]");
   });
 
   it("writes no watch output for a dispatch that produced no session", async () => {

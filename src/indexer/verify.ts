@@ -8,6 +8,7 @@
  * the model never supplies a command line. The catalog is also what makes a
  * check testable: a fake runner asserts the exact argv a check produces.
  */
+import { errorMessage } from "../errors.ts";
 import { runProcess, type ProcessResult } from "../util/process.ts";
 
 export type VerifyCheck =
@@ -25,6 +26,8 @@ export type VerifyOutcome = {
   detail: string;
   /** True when the check could not run at all (no pipeline client, no manifest). */
   unavailable?: boolean;
+  /** True when the check outlived the run's timeout and was cut off. */
+  timedOut?: boolean;
 };
 
 export type VerifyRunner = (
@@ -39,8 +42,15 @@ export type VerifyContext = {
   run?: VerifyRunner;
   /** The project's package manifest, for `script`. */
   readManifest?: () => Promise<{ scripts?: Record<string, string> }>;
-  /** The latest default-branch pipeline, for `pipeline-green`. */
-  pipelineGreen?: () => Promise<{ ok: boolean; detail: string }>;
+  /**
+   * The latest default-branch pipeline, for `pipeline-green`. A request that
+   * did not answer answers `unavailable`, never `ok: false` alone.
+   */
+  pipelineGreen?: () => Promise<{
+    ok: boolean;
+    detail: string;
+    unavailable?: boolean;
+  }>;
   timeoutMs?: number;
   /** A check that finds nothing is not a pass when the repository is absent. */
   maxDetail?: number;
@@ -130,6 +140,40 @@ function clip(text: string, limit: number): string {
   return flat.length <= limit ? flat : `${flat.slice(0, limit - 1)}…`;
 }
 
+type RunAnswer =
+  | { ok: true; result: ProcessResult }
+  | { ok: false; outcome: VerifyOutcome };
+
+async function runCheck(
+  run: VerifyRunner,
+  command: string,
+  args: string[],
+  timeoutMs: number,
+  limit: number,
+): Promise<RunAnswer> {
+  try {
+    return { ok: true, result: await run(command, args, { timeoutMs }) };
+  } catch (error) {
+    return {
+      ok: false,
+      outcome: {
+        ok: false,
+        unavailable: true,
+        detail: clip(`cannot run ${command}: ${errorMessage(error)}`, limit),
+      },
+    };
+  }
+}
+
+function timedOutMessage(
+  result: ProcessResult,
+  fallback: string,
+  limit: number,
+): string {
+  const observed = result.stderr.trim();
+  return clip(observed || fallback, limit);
+}
+
 /**
  * Run one check. A failure to run is `unavailable`, never a pass: an entry that
  * cannot be verified must not be reported as verified.
@@ -149,12 +193,21 @@ export async function runVerify(
   switch (check.op) {
     case "path-exists":
     case "path-gone": {
-      const result = await run("rg", [
+      const answer = await runCheck(run, "rg", [
         "--files",
         "--glob",
         check.glob,
         "--null",
-      ], { timeoutMs });
+      ], timeoutMs, limit);
+      if (!answer.ok) return answer.outcome;
+      const result = answer.result;
+      if (result.code === 124) {
+        return {
+          ok: false,
+          timedOut: true,
+          detail: timedOutMessage(result, `timed out after ${timeoutMs}ms`, limit),
+        };
+      }
       if (result.code !== 0 && result.code !== 1) {
         return { ok: false, detail: clip(result.stderr || `rg exited ${result.code}`, limit) };
       }
@@ -175,13 +228,22 @@ export async function runVerify(
       };
     }
     case "grep": {
-      const result = await run("rg", [
+      const answer = await runCheck(run, "rg", [
         "--files-with-matches",
         "--glob",
         check.glob,
         "--",
         check.pattern,
-      ], { timeoutMs });
+      ], timeoutMs, limit);
+      if (!answer.ok) return answer.outcome;
+      const result = answer.result;
+      if (result.code === 124) {
+        return {
+          ok: false,
+          timedOut: true,
+          detail: timedOutMessage(result, `timed out after ${timeoutMs}ms`, limit),
+        };
+      }
       if (result.code !== 0 && result.code !== 1) {
         return { ok: false, detail: clip(result.stderr || `rg exited ${result.code}`, limit) };
       }
@@ -214,7 +276,26 @@ export async function runVerify(
           detail: `no "${check.name}" script in the package manifest`,
         };
       }
-      const result = await run("npm", ["run", "--silent", check.name], { timeoutMs });
+      const answer = await runCheck(
+        run,
+        "npm",
+        ["run", "--silent", check.name],
+        timeoutMs,
+        limit,
+      );
+      if (!answer.ok) return answer.outcome;
+      const result = answer.result;
+      if (result.code === 124) {
+        return {
+          ok: false,
+          timedOut: true,
+          detail: timedOutMessage(
+            result,
+            `npm run ${check.name} timed out after ${timeoutMs}ms`,
+            limit,
+          ),
+        };
+      }
       return {
         ok: result.code === 0,
         detail: result.code === 0
@@ -226,14 +307,33 @@ export async function runVerify(
       if (!ctx.pipelineGreen) {
         return { ok: false, unavailable: true, detail: "no pipeline client" };
       }
-      const result = await ctx.pipelineGreen();
-      return { ok: result.ok, detail: clip(result.detail, limit) };
+      let result: { ok: boolean; detail: string; unavailable?: boolean };
+      try {
+        result = await ctx.pipelineGreen();
+      } catch (error) {
+        return {
+          ok: false,
+          unavailable: true,
+          detail: clip(`pipeline request failed: ${errorMessage(error)}`, limit),
+        };
+      }
+      return {
+        ok: result.ok,
+        detail: clip(result.detail, limit),
+        ...(result.unavailable ? { unavailable: true } : {}),
+      };
     }
   }
 }
 
 /** Render a run's result as the one line a page or a log carries. */
 export function verifyLine(check: VerifyCheck, outcome: VerifyOutcome): string {
-  const state = outcome.unavailable ? "unavailable" : outcome.ok ? "ok" : "failed";
+  const state = outcome.timedOut
+    ? "timed-out"
+    : outcome.unavailable
+      ? "unavailable"
+      : outcome.ok
+        ? "ok"
+        : "failed";
   return `${renderVerify(check)} -> ${state}: ${outcome.detail}`;
 }

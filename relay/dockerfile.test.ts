@@ -89,7 +89,7 @@ describe("relay/Dockerfile copies what the server imports", () => {
     for (
       const path of [
         "reply.ts",
-        "webhook-token.ts",
+        "webhook.ts",
         "routes/types.ts",
         "routes/health.ts",
         "routes/events.ts",

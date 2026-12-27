@@ -32,6 +32,12 @@ export type ToolName =
 export type ToolContext = {
   role: KitRole;
   projectId: string;
+  /**
+   * The session context's `group/project`, when the caller has it. Indexer
+   * checks use it for the page slug and context-bound pipeline reads, never
+   * `process.env` (which is empty in the agent-server process).
+   */
+  projectPath?: string;
   mrIid: number;
   /** A wake with no MR: `mr_comment` posts a commit comment on this SHA. */
   commitSha?: string;

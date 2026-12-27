@@ -17,7 +17,7 @@ export function createHealthHandler(deps: HealthRouteDeps): RouteHandler {
     }
     const commit = (deps.env.RELAY_GIT_COMMIT || "").trim();
     const body = commit ? `ok ${commit}\n` : "ok\n";
-    sendText(res, 200, body, { "Content-Type": "text/plain" });
+    sendText(res, 200, body);
     return Promise.resolve(true);
   };
 }

@@ -8,6 +8,7 @@
  * bring their own Rig runtime (`scripts/tenants.ts put-runtime`); until one is
  * registered their wakes start nothing.
  */
+import { GITHUB_API_URL, GITHUB_WEB_URL } from "../github/http.ts";
 import { loginKey, type TenantStore } from "./store.ts";
 import { parseSecretRef } from "./secrets.ts";
 import type { ForgeConnection, RuntimeRegistration, Tenant } from "./types.ts";
@@ -54,8 +55,8 @@ export function hostedAppFromEnv(
     slug: read("KIT_GITHUB_APP_SLUG"),
     keyRef: read("KIT_GITHUB_APP_KEY_REF"),
     webhookSecretRef: read("KIT_GITHUB_APP_WEBHOOK_SECRET_REF"),
-    apiUrl: (read("GITHUB_API_URL") || "https://api.github.com").replace(/\/+$/, ""),
-    webUrl: (read("KIT_FORGE_WEB_URL") || "https://github.com").replace(/\/+$/, ""),
+    apiUrl: (read("GITHUB_API_URL") || GITHUB_API_URL).replace(/\/+$/, ""),
+    webUrl: (read("KIT_FORGE_WEB_URL") || GITHUB_WEB_URL).replace(/\/+$/, ""),
   };
 }
 

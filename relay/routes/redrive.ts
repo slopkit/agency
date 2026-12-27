@@ -2,7 +2,7 @@ import type { RuntimeApi, DispatchDeps } from "../dispatch.ts";
 import { serveRedriveRequest, type RedriveRequestDeps } from "../redrive.ts";
 import { sendJson } from "../reply.ts";
 import { REDRIVE_PATH } from "../../src/integration/stall-redrive.ts";
-import { webhookTokenRefusal } from "../webhook-token.ts";
+import { webhookTokenRefusal } from "../webhook.ts";
 import type { RouteHandler } from "./types.ts";
 
 export type RedriveRouteDeps = {

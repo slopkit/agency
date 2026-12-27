@@ -312,6 +312,8 @@ export async function ensureMemoryRepo(opts: {
   checkoutDir?: string;
   fetchFn?: typeof fetch;
   runGit?: RunGit;
+  /** Seed the role's stub pages when missing; false for read-only runs. */
+  seed?: boolean;
 }): Promise<MemoryRepo> {
   const dir = opts.checkoutDir ?? memoryCheckoutDir(opts.projectRoot);
   const hit = inflightByDir.get(dir);
@@ -332,6 +334,7 @@ async function ensureMemoryRepoOnce(opts: {
   checkoutDir?: string;
   fetchFn?: typeof fetch;
   runGit?: RunGit;
+  seed?: boolean;
 }): Promise<MemoryRepo> {
   const runGit = opts.runGit ?? defaultRunGit;
   // On the layer backend the wiki is seeded and given its union merge rule by
@@ -398,6 +401,7 @@ async function ensureMemoryRepoOnce(opts: {
   };
   if (cloned) {
     // A fresh clone already has the branch checked out and current enough.
+    if (opts.seed === false) return repo;
     return seedIfNeeded(repo, opts.role, runGit);
   }
   // These hit the private project through the sanitised origin, so they take
@@ -425,6 +429,7 @@ async function ensureMemoryRepoOnce(opts: {
       `memory refresh failed: ${pulled.stderr || pulled.stdout}`,
     );
   }
+  if (opts.seed === false) return repo;
   return seedIfNeeded(repo, opts.role, runGit);
 }
 

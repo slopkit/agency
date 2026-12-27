@@ -14,6 +14,18 @@ afterEach(() => {
   }
 });
 
+describe("toolContextFromEnv session context", () => {
+  it("keeps the context project path when the process env has none", () => {
+    delete process.env.CI_PROJECT_ID;
+    const ctx = toolContextFromEnv("indexer", {
+      projectId: "102",
+      projectPath: "slopkit/agency",
+    });
+    expect(ctx.projectId).toBe("102");
+    expect(ctx.projectPath).toBe("slopkit/agency");
+  });
+});
+
 describe("toolContextFromEnv on GitHub", () => {
   it("sets the status label and publishes the reviewer's check", async () => {
     delete process.env.CI_PROJECT_ID;

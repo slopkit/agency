@@ -8,7 +8,13 @@
 import { pkcePair, randomState } from "./crypto.ts";
 import { gitlabApiUrlForBase } from "../../src/gitlab/env.ts";
 import { gitlabFetch } from "../../src/gitlab/http.ts";
-import { GitHubRequestError, githubFetch, type GitHubResponse } from "../../src/github/http.ts";
+import {
+  GITHUB_API_URL,
+  GITHUB_WEB_URL,
+  GitHubRequestError,
+  githubFetch,
+  type GitHubResponse,
+} from "../../src/github/http.ts";
 
 export type OAuthConfig = {
   /** Which forge signs people in; GitLab when absent. */
@@ -49,8 +55,8 @@ export function oauthConfigFromEnv(
     if (!clientId || !clientSecret || !origin) return null;
     return {
       forge: "github",
-      baseUrl: (env.KIT_FORGE_WEB_URL || "https://github.com").trim().replace(/\/$/, ""),
-      apiUrl: (env.GITHUB_API_URL || "https://api.github.com").trim().replace(/\/$/, ""),
+      baseUrl: (env.KIT_FORGE_WEB_URL || GITHUB_WEB_URL).trim().replace(/\/$/, ""),
+      apiUrl: (env.GITHUB_API_URL || GITHUB_API_URL).trim().replace(/\/$/, ""),
       clientId,
       clientSecret,
       origin,

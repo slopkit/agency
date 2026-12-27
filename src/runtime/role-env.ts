@@ -1,4 +1,5 @@
 import { DEFAULT_GITLAB_HOST } from "../gitlab/env.ts";
+import { GITHUB_WEB_URL } from "../github/http.ts";
 import { memoryBackendCreateEnv, memoryGroupFromEnv } from "../memory/backend.ts";
 import { askCreateEnv } from "./ask-env.ts";
 import { feedbackCreateEnv } from "./feedback-env.ts";
@@ -101,7 +102,7 @@ export function roleCreateEnv(opts: {
     // GITLAB_TOKEN and sends it as Basic auth to GITLAB_HOST, so both name
     // the GitHub host and token as well.
     out.KIT_FORGE = "github";
-    out.GITLAB_HOST = new URL(env.KIT_FORGE_WEB_URL?.trim() || "https://github.com").host;
+    out.GITLAB_HOST = new URL(env.KIT_FORGE_WEB_URL?.trim() || GITHUB_WEB_URL).host;
     if (token) out.GITHUB_TOKEN = token;
     const repo = opts.projectPath || env.GITHUB_REPOSITORY?.trim();
     if (repo) out.GITHUB_REPOSITORY = repo;

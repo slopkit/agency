@@ -1,3 +1,6 @@
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseVerify, renderVerify, runVerify, verifyLine } from "./verify.ts";
 import type { ProcessResult } from "../util/process.ts";
@@ -105,6 +108,36 @@ describe("runVerify", () => {
     );
   });
 
+  it("matches a grep check through the real runner with stdin at EOF", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "verify-grep-"));
+    const bin = join(dir, "bin");
+    const previousPath = process.env.PATH;
+    try {
+      await mkdir(bin, { recursive: true });
+      // The CI test image has no ripgrep. This stand-in blocks while stdin is
+      // an open pipe, as rg does, and answers only when it sees EOF.
+      const rg = join(bin, "rg");
+      await writeFile(
+        rg,
+        "#!/usr/bin/env node\nprocess.stdin.resume();\nprocess.stdin.on('end', () => process.stdout.write('a.ts\\n'));\n",
+      );
+      await chmod(rg, 0o755);
+      await writeFile(join(dir, "a.ts"), "export const x = 1\n");
+      process.env.PATH = `${bin}:${previousPath ?? ""}`;
+      const out = await runVerify(
+        { op: "grep", glob: "*.ts", pattern: "export const" },
+        { dir, timeoutMs: 2000 },
+      );
+      expect(out).toMatchObject({ ok: true });
+      expect(out.timedOut).toBeUndefined();
+      expect(out.detail).toContain("a.ts");
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a script the manifest does not declare", async () => {
     const out = await runVerify({ op: "script", name: "rm-everything" }, {
       dir: "/repo",
@@ -129,6 +162,67 @@ describe("runVerify", () => {
   it("reports a missing pipeline client as unavailable, not as a pass", async () => {
     const out = await runVerify({ op: "pipeline-green" }, { dir: "/repo" });
     expect(out).toMatchObject({ ok: false, unavailable: true });
+  });
+
+  it("passes a pipeline answer's unavailable flag through and marks a throw unavailable", async () => {
+    const unavailable = await runVerify({ op: "pipeline-green" }, {
+      dir: "/repo",
+      pipelineGreen: async () => ({
+        ok: false,
+        unavailable: true,
+        detail: "pipeline request failed: 403",
+      }),
+    });
+    expect(unavailable).toMatchObject({
+      ok: false,
+      unavailable: true,
+      detail: "pipeline request failed: 403",
+    });
+    const thrown = await runVerify({ op: "pipeline-green" }, {
+      dir: "/repo",
+      pipelineGreen: async () => {
+        throw new Error("ECONNRESET");
+      },
+    });
+    expect(thrown).toMatchObject({ ok: false, unavailable: true });
+    expect(thrown.detail).toContain("ECONNRESET");
+  });
+
+  it("reports a runner that cannot spawn as unavailable", async () => {
+    const rg = await runVerify({ op: "path-exists", glob: "x" }, {
+      dir: "/repo",
+      run: async () => {
+        throw new Error("spawn rg ENOENT");
+      },
+    });
+    expect(rg).toMatchObject({ ok: false, unavailable: true });
+    expect(rg.detail).toContain("spawn rg ENOENT");
+    const npm = await runVerify({ op: "script", name: "test" }, {
+      dir: "/repo",
+      readManifest: async () => ({ scripts: { test: "vitest" } }),
+      run: async () => {
+        throw new Error("spawn npm ENOENT");
+      },
+    });
+    expect(npm).toMatchObject({ ok: false, unavailable: true });
+    expect(npm.detail).toContain("spawn npm ENOENT");
+  });
+
+  it("marks a check cut off at the timeout as timed out, not just failed", async () => {
+    const out = await runVerify({ op: "script", name: "slow" }, {
+      dir: "/repo",
+      timeoutMs: 50,
+      run: async () => result({ code: 124, stderr: "timed out after 50ms" }),
+      readManifest: async () => ({ scripts: { slow: "sleep 10" } }),
+    });
+    expect(out).toMatchObject({
+      ok: false,
+      timedOut: true,
+      detail: "timed out after 50ms",
+    });
+    expect(verifyLine({ op: "script", name: "slow" }, out)).toBe(
+      "script slow -> timed-out: timed out after 50ms",
+    );
   });
 });
 

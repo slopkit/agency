@@ -18,10 +18,16 @@ import type { ToolContext } from "./types.ts";
 
 export function toolContextFromEnv(
   role: KitRole,
-  opts?: { projectId?: string; mrIid?: number; commitSha?: string },
+  opts?: {
+    projectId?: string;
+    projectPath?: string;
+    mrIid?: number;
+    commitSha?: string;
+  },
 ): ToolContext {
   const projectId = opts?.projectId || process.env.CI_PROJECT_ID ||
     process.env.GITHUB_REPOSITORY || "";
+  const projectPath = opts?.projectPath?.trim() || "";
   const mrIid = opts?.mrIid && opts.mrIid > 0
     ? opts.mrIid
     : Number(process.env.CI_MERGE_REQUEST_IID || "0");
@@ -32,6 +38,7 @@ export function toolContextFromEnv(
   return {
     role,
     projectId,
+    ...(projectPath ? { projectPath } : {}),
     mrIid,
     ...(identityMode === "single" || identityMode === "per-role" ||
         identityMode === "machine-users"

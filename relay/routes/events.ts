@@ -1,6 +1,6 @@
 import type { EventRead } from "../observability.ts";
 import { sendJson } from "../reply.ts";
-import { webhookTokenRefusal } from "../webhook-token.ts";
+import { webhookTokenRefusal } from "../webhook.ts";
 import type { RouteHandler } from "./types.ts";
 
 export type EventsRouteDeps = {
