@@ -86,8 +86,10 @@ the session's merge request, on the same commit. Every role with `mr_ask_human` 
   has used those up.
 - **Refused:** a job that did not fail (a manual job nobody started included), a job that is not in
   that pipeline, a merge request that is not open, a session without one (the steward, a daily run,
-  an operator started without a merge request), and a job whose environment tier is not
-  `development`, `testing` or `staging`. The refusal says when to call `mr_ask_human`.
+  an operator unless the console started it on a merge request), and a job whose environment tier is
+  not `development`, `testing` or `staging`. The refusal says when to call `mr_ask_human`.
+- **Afterwards:** a failure wakes the kind's owner as any red pipeline does. A pass wakes a role only
+  where that role may merge, so the tool tells its caller to watch the job when it needs the result.
 - **GitHub:** the tool (`pr_restart_job`) answers `not_supported` and says to ask.
 
 GitLab needs the Developer role to retry a job; the `bot-*` accounts hold Maintainer.

@@ -166,10 +166,13 @@ export async function restartJob(
   }
   return {
     restarted: true,
+    mrIid,
     job: job.name,
     jobId: started.id,
     restart,
     restartsLeft: MAX_JOB_RESTARTS - restart,
     webUrl: started.url,
+    // The relay sends a green pipeline only to the role that may merge.
+    next: "A pass may wake nobody. If your next step needs the result, watch this job until it ends.",
   };
 }

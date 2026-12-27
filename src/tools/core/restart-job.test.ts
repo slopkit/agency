@@ -139,11 +139,13 @@ describe("mr_restart_job", () => {
     const gl = fakeGitLab();
     expect(await restart(gl.session())).toEqual({
       restarted: true,
+      mrIid: 3,
       job: "test-node",
       jobId: 103,
       restart: 1,
       restartsLeft: 1,
       webUrl: "https://gl/jobs/103",
+      next: expect.stringContaining("watch this job until it ends"),
     });
     expect(gl.state.retries).toEqual([100]);
     const [note] = gl.state.notes;

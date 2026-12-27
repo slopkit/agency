@@ -52,7 +52,8 @@ export const RESTART_JOB_DESCRIPTION =
   "Restart one failed CI job of the latest pipeline on this session's merge request, on the same commit. " +
   "Name it in `job`: the job's name, or its id. `reason` is one sentence saying why the failure is not this change's; it goes in the note the restart posts. " +
   "A job may be restarted twice per commit, counted over every role and session; after that it refuses and you call `mr_ask_human`. " +
-  "It also refuses a job that did not fail, a job of any other merge request or pipeline, and a job that deploys to production.";
+  "It also refuses a job that did not fail, a job of any other merge request or pipeline, and a job that deploys to production. " +
+  "A restart that passes may wake nobody: when your next step needs the result, watch the returned `jobId` until it ends before you stop.";
 
 export const MERGE_DESCRIPTION =
   "Merge this MR after tester deploy-approval when the latest pipeline is green, or when there is no pipeline. " +
