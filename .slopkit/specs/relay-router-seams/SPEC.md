@@ -6,12 +6,13 @@ kind: spec
 
 ## Problem Statement
 
-`createRelayHandler` is being given one handler per route group by the
-`relay-handler-seams` epic (`!320`), through its two tasks (`!396`, `!397`). Its
+`createRelayHandler` has one handler per route group from the
+`relay-handler-seams` epic (`!320`), through its two merged tasks (`!396`,
+`!397`), with `relay/reply.ts` and `relay/routes/types.ts` now on main. Its
 outer sibling, `createRelayRouter`
-(`relay/server.ts:2309`–`:2702`, 394 lines), is left as it is there, on the
-stated ground that "a later spec can take the outer router on its own". This is
-that spec.
+(`relay/server.ts:1882`–`:2276`, 395 lines, in a 2,368-line file), is left as
+it is there, on the stated ground that "a later spec can take the outer router
+on its own". This is that spec.
 
 The outer router holds four different jobs in one closure, all reachable only
 through its returned `(req, res) => Promise<void>` function:
@@ -38,19 +39,21 @@ router (`relay/router.test.ts`, 601 lines, 25 cases), so a change to admission
 or connection dispatch has to set up an envelope, a signature and a response
 recorder to observe a state change.
 
-The router also owns four bare `writeHead(204)` ack sites (`:2493`, `:2544`,
-`:2575`, `:2631`) and its own plain-text reply shapes (`unavailable`,
-`accepted`, and the inline `not found` / `unauthorized` / `body is not JSON`
-answers). The shared reply and ack home the handler epic introduces stops at the
-env handler's edge; without this split the router remains a second place where
-a relay status and header set are written by hand.
+The router also owns four bare `writeHead(204)` ack sites (`:2066`, `:2117`,
+`:2148`, `:2204`) and its own reply shapes (`unavailable`, `accepted`, and the
+inline `not found` / `unauthorized` / `body is not JSON` /
+`installation names no account` answers). The shared reply and ack home
+(`relay/reply.ts`, merged by `!396`) stops at the env handler's edge; without
+this split the router remains a second place where a relay status and header
+set are written by hand.
 
 ## Solution
 
 `createRelayRouter` becomes wiring plus an ordered list of route-group
-handlers, each with the shape the console and the handler epic use
-(`(req, res, url) => Promise<boolean>`), and the group answers through the same
-shared reply and ack helpers. Connection dispatch, the hosted App's deliveries
+handlers, each a `RouteHandler` (`relay/routes/types.ts`, the console and
+handler epic's `(req, res, url) => Promise<boolean>` shape), with new group
+modules under `relay/routes/`, and each group answers through the same shared
+reply and ack helpers in `relay/reply.ts`. Connection dispatch, the hosted App's deliveries
 (including the installation lifecycle as a decision separate from its HTTP
 answer), and the hosted boundary each have one readable home. Every request
 still gets the same status, headers and body as today.
@@ -59,9 +62,9 @@ still gets the same status, headers and body as today.
 
 - Size: medium
 - Shape: single-epic
-- Rationale: one closure split into two reviewable route groups after the
-  handler epic's shared reply/ack module lands; the epic plan picks the task
-  boundary when the epic merges.
+- Rationale: one closure split into two reviewable route groups; `!396` and
+  `!397` are merged and the shared reply/ack module is on main, and the epic
+  plan picks the task boundary.
 
 ## User Stories
 
@@ -74,7 +77,7 @@ still gets the same status, headers and body as today.
    only through the router.
 3. As whoever adds a hosted route or a connection kind, I want the router to be
    an ordered list of handlers with one last fall-through to the env tenant, so
-   adding a group does not mean adding another branch to one 394-line closure.
+   adding a group does not mean adding another branch to one 395-line closure.
 4. As a reviewer, I want every router reply and its four 204 acks to go through
    the shared reply/ack helpers, so a missed ack is a missing helper call rather
    than a missing `writeHead`.
@@ -93,14 +96,16 @@ still gets the same status, headers and body as today.
      id matches today's pattern (at most one trailing slash);
   5. the env tenant's handler for every other path and method.
 
-  Each group returns whether it answered. The env handler is the last entry and
-  owns the fall-through.
-- **Shared reply and ack home.** The router uses the reply/ack module that the
-  handler epic's first task (`!396`) creates (`sendJson`, `sendText`,
-  `sendHtml`, `ackOnce`), not a second copy. Its four 204 sites become
-  `ackOnce` calls and its plain-text answers keep exactly the headers and
-  bodies they send today. This work starts once `!396` is on main; it does not
-  add a second reply helper or copy the module from an unmerged branch.
+  Each group is a `RouteHandler` (`relay/routes/types.ts`) and returns whether
+  it answered. New group modules live under `relay/routes/`. The env handler is
+  the last entry and owns the fall-through.
+- **Shared reply and ack home.** The router uses `relay/reply.ts` (merged by
+  `!396`) as it is: `sendBody`, `sendJson`, `sendText`, `sendHtml` and
+  `ackOnce`, not a second copy. The 404, 413 and 400 replies use `sendBody` and
+  keep no Content-Type header; the 401, 503 and 202 replies use `sendText` and
+  keep `text/plain`; the four 204 sites become `ackOnce` calls with no headers
+  and no body. Each reply keeps exactly the body it sends today. The router
+  adds no second reply helper.
 - **Connection dispatch as one group.** The connection group owns the registry
   lookup for a connection id, the default-connection exclusion, the per-forge
   dispatch, the per-connection token provider cache, the five-minute handler
@@ -135,11 +140,12 @@ still gets the same status, headers and body as today.
   authentication stays in the connection's handler, not in the router; GitHub
   checks its signature on the raw body before parsing and before minting
   anything, and fails closed when the webhook secret is unset. Body limits
-  stay at the webhook maximum; `413` keeps its error text, `401` its
-  `text/plain` body, `400` its plain `body is not JSON` or
-  `installation names no account` body, `404` its plain `not found` body, `503`
-  its `connection unavailable` body with `text/plain`, and `202` its reason
-  body.
+  stay at the webhook maximum; `413` keeps its error text with no Content-Type
+  header, `401` its `text/plain` body, `400` its `body is not JSON` or
+  `installation names no account` body with no Content-Type header, `404` its
+  `not found` body with no Content-Type header, `503` its `connection
+  unavailable` body with `text/plain`, and `202` its `text/plain` reason body.
+  The 204s carry no headers and no body.
 - **No new state or crossing.** No new environment variable, option, route,
   status or header; no change to who may call what; the hosted account routes
   module keeps its own policy and wiring; the env handler, dispatch and
@@ -170,19 +176,25 @@ still gets the same status, headers and body as today.
   closed set before connection match, connection match before the env handler,
   account routes only when hosted with a store, and `/health` reaching the env
   handler in both modes.
-- One test proves the router's four acks are emitted through the shared ack
-  helper (or, if the helper writes only when nothing has been sent, that each
-  site still answers 204 once and writes no body).
+- One test proves the router's four acks are emitted through `ackOnce` (each
+  site still answers 204 once, with no headers and no body).
+- The router's reply headers are pinned: the response fakes in
+  `relay/router.test.ts` must capture the headers passed to `writeHead`, not
+  only the status, and the tests hold 404, 413 and 400 to no Content-Type
+  header, 401, 503 and 202 to `text/plain`, and every 204 to no headers and no
+  body.
 - Proof for the work: `npm run check:types`, `npm run lint`, `npm test` and
   `tests/workflow.integration.ts` on the default-branch pipeline. The MRs report
-  `wc -l relay/server.ts` (2,795 today), `createRelayRouter`'s length (394
-  today) and `relay/router.test.ts` (601 lines / 25 cases today), plus that
-  `relay/dockerfile.test.ts` copies every module the relay reaches.
+  `wc -l relay/server.ts` (2,368 today), `createRelayRouter`'s length (395
+  today, `relay/server.ts:1882`–`:2276`) and `relay/router.test.ts` (601 lines /
+  25 cases today), plus that `relay/dockerfile.test.ts` copies every module the
+  relay reaches.
 
 ## Out of Scope
 
-- `createRelayHandler` and its route groups, the webhook transaction and its
-  reply/ack module: the `relay-handler-seams` epic (`!320`) owns those.
+- `createRelayHandler` and its route groups, the webhook transaction and
+  `relay/reply.ts` itself: the `relay-handler-seams` epic (`!320`, `!396` and
+  `!397` merged) owns those.
 - The hosted account route bodies and policy (`relay/console/hosted-admin.ts`),
   the console's own routes, the hosted tenant store's schema or invariants.
 - Any route, method, status code, header or body change; any new endpoint; any
