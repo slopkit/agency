@@ -90,11 +90,13 @@ describe("relay/Dockerfile copies what the server imports", () => {
       const path of [
         "reply.ts",
         "webhook.ts",
+        "connection-handlers.ts",
         "routes/types.ts",
         "routes/health.ts",
         "routes/events.ts",
         "routes/redrive.ts",
         "routes/operator.ts",
+        "routes/connections.ts",
       ]
     ) {
       expect(relayModules("server.ts"), path).toContain(path);
