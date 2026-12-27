@@ -34,6 +34,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { Pool } from "pg";
+import { errorMessage } from "../src/errors.ts";
 import {
   SLOPKIT_PREFIX,
   admitAccount,
@@ -181,7 +182,7 @@ async function readStdin(): Promise<string> {
 main(process.argv.slice(2)).then(
   (code) => process.exit(code),
   (error: unknown) => {
-    console.error(`tenants: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`tenants: ${errorMessage(error)}`);
     process.exit(1);
   },
 );

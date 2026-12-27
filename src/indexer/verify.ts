@@ -8,6 +8,7 @@
  * the model never supplies a command line. The catalog is also what makes a
  * check testable: a fake runner asserts the exact argv a check produces.
  */
+import { errorMessage } from "../errors.ts";
 import { runProcess, type ProcessResult } from "../util/process.ts";
 
 export type VerifyCheck =
@@ -139,10 +140,6 @@ function clip(text: string, limit: number): string {
   return flat.length <= limit ? flat : `${flat.slice(0, limit - 1)}…`;
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 type RunAnswer =
   | { ok: true; result: ProcessResult }
   | { ok: false; outcome: VerifyOutcome };
@@ -162,7 +159,7 @@ async function runCheck(
       outcome: {
         ok: false,
         unavailable: true,
-        detail: clip(`cannot run ${command}: ${errorText(error)}`, limit),
+        detail: clip(`cannot run ${command}: ${errorMessage(error)}`, limit),
       },
     };
   }
@@ -317,7 +314,7 @@ export async function runVerify(
         return {
           ok: false,
           unavailable: true,
-          detail: clip(`pipeline request failed: ${errorText(error)}`, limit),
+          detail: clip(`pipeline request failed: ${errorMessage(error)}`, limit),
         };
       }
       return {
