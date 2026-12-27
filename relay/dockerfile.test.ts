@@ -83,4 +83,21 @@ describe("relay/Dockerfile copies what the server imports", () => {
     expect(copiedRelayFiles()).toContain("console");
     expect(relayModules("server.ts")).toContain("console/app.ts");
   });
+
+  it("copies the route directory as a directory", () => {
+    expect(copiedRelayFiles()).toContain("routes");
+    for (
+      const path of [
+        "reply.ts",
+        "webhook-token.ts",
+        "routes/types.ts",
+        "routes/health.ts",
+        "routes/events.ts",
+        "routes/redrive.ts",
+        "routes/operator.ts",
+      ]
+    ) {
+      expect(relayModules("server.ts"), path).toContain(path);
+    }
+  });
 });
