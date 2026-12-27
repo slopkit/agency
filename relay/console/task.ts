@@ -6,7 +6,7 @@
  * "changed the description") are the agency state machine talking, so they are
  * rendered as quiet system lines rather than as somebody's question.
  */
-import { isMachineUsername } from "../../src/agents/identities.ts";
+import { isAgentUsername, isMachineUsername } from "../../src/agents/identities.ts";
 import { markedRole } from "../../src/forge/note-role.ts";
 import { isLiveStatus } from "../../src/runtime/session.ts";
 import { availableActions, type TaskAction } from "./actions.ts";
@@ -64,9 +64,8 @@ export function roleFromUsername(username: string): string {
   return match?.[1] ?? "";
 }
 
-export function isAgentUsername(username: string): boolean {
-  return /^bot-[a-z]+$/.test(String(username || ""));
-}
+/** The console's agent-note test is the shared identity rule, re-exported for its callers. */
+export { isAgentUsername };
 
 export function conversationFrom(notes: ChangeNote[]): ConversationEntry[] {
   return notes.map((note) => {
