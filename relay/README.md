@@ -217,8 +217,11 @@ how often the relay tried.
 - A conversation role (steward, operator, indexer) waits on its session lookup only. Its prompt is
   answered when the whole turn ends, so a prompt that an outage cuts off is never sent again.
 - The forge read that names the clone waits like the preflight read does, up to ten minutes.
-- The waits live in the relay's memory. When the relay is told to stop, it ends each wait, starts no
-  new one, and posts the failure note of every wake that owes one.
+- The tries are counted per wake, so an outage interrupted by other errors does not start the waits
+  anew.
+- The waits live in the relay's memory. When the relay is told to stop, it ends the waits for the
+  runtime and for the clone read, starts no new one, and posts the failure note of every such wake
+  that owes one. A wake still in its preflight read is not covered.
 - **Known gap:** a wake is not checked again before a late try. A merge request merged or closed
   during the outage can still get one session for it; the role finds the merge request closed and
   stops.

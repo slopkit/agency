@@ -356,6 +356,7 @@ async function notifyIfWakeStaysSilent(
   silence: WakeSilenceOptions,
   dispatchedAt: string,
   retry: () => Promise<WakeRetryResult>,
+  sentAt: string,
 ): Promise<void> {
   const work = silence.work;
   const transcripts = silence.transcripts;
@@ -380,7 +381,7 @@ async function notifyIfWakeStaysSilent(
     now,
   };
 
-  if (await awaitWakeVerdict(watch, dispatchedAt) !== "silent") return;
+  if (await awaitWakeVerdict(watch, sentAt) !== "silent") return;
 
   const retriedAt = new Date(now()).toISOString();
   let result: WakeRetryResult;
@@ -429,11 +430,16 @@ async function notifyIfWakeStaysSilent(
 /**
  * Run the silence check in the background. Failures are logged, never thrown:
  * a detector problem must not fail a dispatch that succeeded.
+ *
+ * `dispatchedAt` names the wake in its note key; `sentAt` starts the window. The
+ * two are minutes apart when the relay waited for the runtime, and output of an
+ * earlier turn from that wait must not count as this wake's reply.
  */
 export function scheduleSilenceCheck(
   silence: WakeSilenceOptions,
   dispatchedAt: string,
   retry: () => Promise<WakeRetryResult>,
+  sentAt: string = dispatchedAt,
 ): void {
   if (!silence.transcripts || !silence.notifyFailure) return;
   const work = silence.work;
@@ -441,7 +447,7 @@ export function scheduleSilenceCheck(
     void task();
   });
   schedule(() =>
-    notifyIfWakeStaysSilent(silence, dispatchedAt, retry).catch((error) => {
+    notifyIfWakeStaysSilent(silence, dispatchedAt, retry, sentAt).catch((error) => {
       const message = errorMessage(error);
       console.error(
         `relay: silent-wake check failed role=${work.role} mr=!${work.mrIid}: ${message}`,

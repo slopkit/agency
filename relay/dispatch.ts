@@ -54,7 +54,7 @@ import { withRetry } from "../src/gitlab/retry.ts";
 import { WAKE_PATIENCE } from "../src/agent-ci/wake-context.ts";
 import { isRuntimeUnreachable } from "../src/runtime/dispatch-retry.ts";
 import { getRelayObservability } from "./observability.ts";
-import { waitForRuntime, wakeSleep } from "./runtime-wait.ts";
+import { waitForRuntime, wakeSleep, withStopCause, type WakeTries } from "./runtime-wait.ts";
 import {
   indexerMentionPrompt,
   mrPayload,
@@ -868,12 +868,18 @@ function lifecycleDeps(
   };
 }
 
-/** Trigger a session upsert; on a pinned-dead 409, delete and retry once. */
+/**
+ * Trigger a session upsert; on a pinned-dead 409, delete and retry once.
+ *
+ * `sentAt` is when the first trigger the runtime may have taken went out. A
+ * wait for the runtime can take minutes, in which an earlier turn still writes;
+ * the silence window starts here so that output is not read as this wake's.
+ */
 async function triggerWork(
   work: AgentWork,
   prompt: string,
   deps: DispatchDeps,
-): Promise<{ id: string; action: "trigger" }> {
+): Promise<{ id: string; action: "trigger"; sentAt: string }> {
   const name = agencySessionNameFor(work);
   const payload = mrPayload(work, prompt);
   // The token lookup stays here: `KIT_TOKEN_<ROLE>` is the relay's spelling of
@@ -895,6 +901,7 @@ async function triggerWork(
   };
   const resolveClone = deps.resolveClone;
   if (resolveClone) {
+    let failure: unknown;
     try {
       // The same patience the preflight read has: a forge that stops answering
       // for a moment must not cost the wake.
@@ -902,11 +909,13 @@ async function triggerWork(
         ...WAKE_PATIENCE,
         sleep: deps.sleep ?? wakeSleep,
         ...(deps.now ? { now: deps.now } : {}),
-        onRetry: (error, attempt, delayMs) =>
+        onRetry: (error, attempt, delayMs) => {
+          failure = error;
           relayLog(
             `trigger clone transient name=${name} attempt=${attempt} ` +
               `retry in ${delayMs}ms: ${errorMessage(error)}`,
-          ),
+          );
+        },
       });
       input.workdirClone = clone.cloneUrl;
       input.workdirRef = clone.branch;
@@ -916,7 +925,8 @@ async function triggerWork(
         `trigger clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch}` +
           ` depth=${depth ?? "default"}`,
       );
-    } catch (error) {
+    } catch (caught) {
+      const error = withStopCause(caught, failure);
       const message = errorMessage(error);
       console.error(`relay: trigger clone failed name=${name}: ${message}`);
       throw error;
@@ -929,16 +939,22 @@ async function triggerWork(
   // Cloudflare's 100s origin timeout (524). Retry transient failures: the first
   // attempt warms the store closure, so a later attempt lands.
   const sleep = deps.sleep ?? wakeSleep;
+  const tries: WakeTries = { count: 0 };
+  const stamp = () => new Date(deps.now?.() ?? Date.now()).toISOString();
+  let sentAt = stamp();
+  let maybeTaken = false;
   const send = () =>
     waitForRuntime(
       `trigger name=${name}`,
       async () => {
+        if (!maybeTaken) sentAt = stamp();
         const answer = await deps.client.trigger(input);
         const refused = new TriggerUnreachableError(name, answer.status);
         if (!answer.ok && isRuntimeUnreachable(refused)) throw refused;
+        maybeTaken = true;
         return answer;
       },
-      { log: relayLog, ...(deps.sleep ? { sleep: deps.sleep } : {}) },
+      { log: relayLog, tries, ...(deps.sleep ? { sleep: deps.sleep } : {}) },
     );
   let result = await send();
   for (
@@ -953,14 +969,21 @@ async function triggerWork(
       `trigger transient name=${name} status=${result.status} → ` +
         `retry ${attempt}/${TRIGGER_RETRY_ATTEMPTS} in ${delay}ms`,
     );
-    await sleep(delay);
+    try {
+      await sleep(delay);
+    } catch (error) {
+      throw withStopCause(
+        error,
+        new Error(`trigger failed name=${name} status=${result.status}`),
+      );
+    }
     result = await send();
   }
   if (result.ok) {
     relayLog(
       `trigger accepted name=${name} status=${result.status} session=${result.session ?? "(none)"}`,
     );
-    return { id: result.session ?? name, action: "trigger" };
+    return { id: result.session ?? name, action: "trigger", sentAt };
   }
   if (result.status === 409) {
     relayLog(
@@ -968,10 +991,12 @@ async function triggerWork(
     );
     const existing = await deps.client.getByName(name);
     if (existing) await deps.client.delete(existing.id);
+    // A fresh session follows, so its first send is the one to watch from.
+    maybeTaken = false;
     const retry = await send();
     if (retry.ok) {
       relayLog(`trigger retry ok name=${name} session=${retry.session ?? "(none)"}`);
-      return { id: retry.session ?? name, action: "trigger" };
+      return { id: retry.session ?? name, action: "trigger", sentAt };
     }
     throw new Error(`trigger retry failed name=${name} status=${retry.status}`);
   }
@@ -1146,9 +1171,9 @@ async function dispatchWork(
   // The wake text is written in GitLab's words; a GitHub session reads its own.
   prompt = forgeText(prompt, forgeKindFromEnv(deps.env ?? process.env));
 
-  // Stamped once per wake, before the dispatch attempt: it seeds the silence
-  // window *and* the failure-note key, so the throw path and the detector agree
-  // on which wake they are talking about (and two wakes on one MR differ).
+  // Stamped once per wake, before the dispatch attempt: it seeds the
+  // failure-note key, so the throw path and the silence detector agree on which
+  // wake they are talking about (and two wakes on one MR differ).
   const dispatchedAt = new Date(deps.now?.() ?? Date.now()).toISOString();
   try {
     // A conversation-scoped role needs create-time env (the role's PAT, the
@@ -1172,7 +1197,7 @@ async function dispatchWork(
       return await dispatchConversationSession(work, prompt, role, lifecycle);
     }
 
-    const triggered = await triggerWork(work, prompt, deps);
+    const { sentAt, ...triggered } = await triggerWork(work, prompt, deps);
     relayLog(
       `dispatch done action=trigger name=${triggered.id}`,
     );
@@ -1185,8 +1210,12 @@ async function dispatchWork(
     // Watch the conversation for the visible reply: a wake the runtime took and
     // left silent posts its note (option (a)). Scheduled, not awaited — the
     // webhook must not hold the connection for the window.
-    scheduleSilenceCheck(wakeSilence(work, deps), dispatchedAt, () =>
-      retryTriggeredWake(work, prompt, deps));
+    scheduleSilenceCheck(
+      wakeSilence(work, deps),
+      dispatchedAt,
+      () => retryTriggeredWake(work, prompt, deps),
+      sentAt,
+    );
     return triggered;
   } catch (error) {
     const message = errorMessage(error);

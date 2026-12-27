@@ -9,6 +9,7 @@ import {
   type CreateSessionInputWithEnv,
   type RuntimeApi,
 } from "./dispatch.ts";
+import { abandonWaitingWakes, resetWakeWaits } from "./runtime-wait.ts";
 import { resetFailureNotes } from "./wake-silence.ts";
 import { mentionConversationKey } from "../src/runtime/session.ts";
 import type { AgentWork } from "../src/relay/types.ts";
@@ -639,6 +640,76 @@ describe("dispatchAgentWork", () => {
     expect(slept.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThan(180_000);
     expect(notifyFailure).not.toHaveBeenCalled();
     expect(castMarker).not.toHaveBeenCalled();
+  });
+
+  it("keeps one wait budget when other errors interrupt the outage", async () => {
+    const mock = mockClient();
+    const answers = [503, 503, 503, 503, 503, 500, 503];
+    mock.client.trigger = async (input) => {
+      mock.triggered.push(input);
+      return { ok: false, status: answers.shift() ?? 503 };
+    };
+    await expect(
+      dispatchAgentWork(work, { client: mock.client, sleep: async () => {} }),
+    ).rejects.toThrow(/tried 7 times/);
+    expect(mock.triggered).toHaveLength(7);
+  });
+
+  it("does not read an earlier turn's output during the wait as the reply", async () => {
+    resetFailureNotes();
+    const mock = mockClient();
+    const answers = [503, 503];
+    mock.client.trigger = async (input) => {
+      const status = answers.shift();
+      return status
+        ? { ok: false, status }
+        : { ok: true, status: 200, session: input.sessionName };
+    };
+    const start = Date.parse("2026-12-27T12:00:00Z");
+    let clock = start;
+    const windows: string[] = [];
+    const tasks: Array<() => Promise<void>> = [];
+    await dispatchAgentWork(work, {
+      client: mock.client,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      notifyFailure: async () => {},
+      castMarker: markerRecorder(),
+      silentWakeWindowMs: 0,
+      scheduleRecover: (task) => {
+        tasks.push(task);
+      },
+      transcripts: {
+        streamEntriesSince: async (_path, sinceIso) => {
+          windows.push(sinceIso);
+          return 1;
+        },
+      },
+    });
+    const sentAt = clock;
+    await Promise.all(tasks.map((task) => task()));
+    expect(sentAt).toBeGreaterThan(start);
+    expect(windows).toEqual([new Date(sentAt).toISOString()]);
+  });
+
+  it("names the forge, not the runtime, when the relay stops during a clone read", async () => {
+    resetWakeWaits();
+    const mock = mockClient();
+    const outcome = dispatchAgentWork(work, {
+      client: mock.client,
+      castMarker: markerRecorder(),
+      resolveClone: async () => {
+        // Runs once the failed read is asleep before its next try.
+        setTimeout(abandonWaitingWakes, 0);
+        throw new Error("resolveJobClone project: 502");
+      },
+    }).catch((error: Error) => error.message);
+    expect(await outcome).toBe(
+      "resolveJobClone project: 502; the relay restarted before it could try again",
+    );
+    resetWakeWaits();
   });
 
   it("sends the wake again when no server answered at all", async () => {

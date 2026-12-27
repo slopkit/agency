@@ -21,7 +21,9 @@ describe("abandonWaitingWakes", () => {
     for (const outcome of await outcomes) {
       expect(outcome).toMatchObject({
         status: "rejected",
-        reason: { message: "the relay restarted while waiting for the runtime" },
+        reason: {
+          message: "trigger failed: 503; the relay restarted before it could try again",
+        },
       });
     }
     expect(abandonWaitingWakes()).toBe(0);
@@ -30,7 +32,7 @@ describe("abandonWaitingWakes", () => {
   it("refuses a wait that would start after the relay was told to stop", async () => {
     expect(abandonWaitingWakes()).toBe(0);
     await expect(waitForRuntime("late", away, { log: () => {} })).rejects.toThrow(
-      "the relay restarted while waiting for the runtime",
+      "trigger failed: 503; the relay restarted before it could try again",
     );
   });
 
