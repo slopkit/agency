@@ -26,12 +26,22 @@ export type GitHubCall = {
 
 export class GitHubRequestError extends Error {
   readonly status: number;
+  /** The failed response's headers, looked up case-insensitively. */
+  readonly headers: Headers;
 
-  constructor(message: string, status = 0) {
+  constructor(message: string, status = 0, headers: Headers = new Headers()) {
     super(message);
     this.name = "GitHubRequestError";
     this.status = status;
+    this.headers = headers;
   }
+}
+
+/** A 429, or a 403 that says the rate limit is used up. */
+export function isRateLimited(status: number, headers: Headers): boolean {
+  if (status === 429) return true;
+  return status === 403 &&
+    (headers.get("x-ratelimit-remaining") === "0" || headers.has("retry-after"));
 }
 
 export function apiBase(call: GitHubCall): string {
@@ -80,6 +90,7 @@ export async function githubFetch<T>(
         text.slice(0, 300)
       }`,
       res.status,
+      res.headers,
     );
   }
   let data: unknown = text;
@@ -113,12 +124,15 @@ export function nextLink(link: string | null): string | null {
 
 /**
  * Every item of a list, page by page. `pick` takes the items out of a page
- * whose body is an object (`{ workflow_runs: [...] }`).
+ * whose body is an object (`{ workflow_runs: [...] }`). A status in
+ * `tolerateStatuses` ends the walk and keeps the items already collected; a
+ * rate-limited answer still throws.
  */
 export async function githubPages<T>(
   call: GitHubCall,
   path: string,
   pick?: (page: unknown) => T[],
+  tolerateStatuses: readonly number[] = [],
 ): Promise<T[]> {
   const items: T[] = [];
   const sep = path.includes("?") ? "&" : "?";
@@ -126,9 +140,15 @@ export async function githubPages<T>(
     ? path
     : `${path}${sep}per_page=100`;
   for (let page = 0; next && page < MAX_PAGES; page++) {
-    const res: GitHubResponse<unknown> = await githubFetch<unknown>(call, {
-      path: next,
-    });
+    let res: GitHubResponse<unknown>;
+    try {
+      res = await githubFetch<unknown>(call, { path: next });
+    } catch (error) {
+      if (!(error instanceof GitHubRequestError)) throw error;
+      if (isRateLimited(error.status, error.headers)) throw error;
+      if (tolerateStatuses.includes(error.status)) break;
+      throw error;
+    }
     items.push(...(pick ? pick(res.data) : res.data as T[]));
     next = nextLink(res.link);
   }

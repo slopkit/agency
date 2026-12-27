@@ -1,0 +1,43 @@
+// Hunt Snapshot v1
+
+exports[`A membership answer that is not JSON counts as no organizations › console answer`] = `
+{
+  "body": {
+    "accounts": [],
+    "admin": false,
+  },
+  "status": 200,
+}
+`;
+
+exports[`A rate-limited membership read asks the person to try again › console answer`] = `
+{
+  "body": {
+    "error": "unavailable; try again",
+  },
+  "status": 503,
+}
+`;
+
+exports[`An owner keeps the account from an earlier membership page when the next page is refused › console answer`] = `
+{
+  "body": {
+    "accounts": [
+      {
+        "login": "acme",
+        "request": {},
+        "state": "pending",
+        "tenantId": "gh-30",
+      },
+    ],
+    "admin": false,
+    "offered": [
+      {
+        "label": "Shared",
+        "name": "shared",
+      },
+    ],
+  },
+  "status": 200,
+}
+`;
