@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildDailyPrompt, dispatchGuardianDaily } from "./guardian-daily.ts";
+import {
+  buildDailyPrompt,
+  dispatchGuardianDaily,
+  runGuardianDaily,
+} from "./guardian-daily.ts";
 import { dispatchLine, reportDispatchError } from "../runtime/daily-session.ts";
 import { guardianDailyBriefing } from "../runtime/daily-briefings.ts";
 
@@ -322,5 +326,43 @@ describe("dispatchGuardianDaily supervisor reads", () => {
     await expect(dispatchGuardianDaily({ ...base, client: client as never }))
       .rejects.toThrow(/522/);
     expect(createCalls).toHaveLength(1);
+  });
+});
+
+describe("runGuardianDaily lane gate", () => {
+  const env = {
+    CI_PROJECT_ID: "42",
+    CI_PROJECT_PATH: "slopkit/protector-demo",
+    CI_PROJECT_URL: "https://gitlab.techtailors.net/slopkit/protector-demo",
+    CI_DEFAULT_BRANCH: "main",
+  };
+
+  it("starts no session while a kit::protector MR is open", async () => {
+    const line = await runGuardianDaily(env, {
+      forge: {
+        listOpenChangesByLabels: async (labels) =>
+          labels.includes("kit::protector")
+            ? [{
+              number: 9,
+              id: 9,
+              title: "spec",
+              description: null,
+              state: "open",
+              labels: ["kit::spec", "kit::protector"],
+              draft: true,
+              url: "",
+              sourceBranch: "spec/guardian-x",
+              targetBranch: "main",
+            }]
+            : [],
+        getChange: async () => {
+          throw new Error("not read");
+        },
+        getFile: async () => null,
+      },
+    });
+    expect(line).toBe(
+      "guardian-daily skipped lane=!9 reason=open kit::protector MR",
+    );
   });
 });
