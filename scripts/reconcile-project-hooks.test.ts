@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { splitGroupProjects } from "../src/gitlab/group-projects.ts";
 import {
   listGroupProjects,
+  main,
   refreshHooks,
   selectEnrollableProjects,
   type EnrollableProject,
@@ -109,7 +111,7 @@ describe("listGroupProjects", () => {
       return json([]);
     });
 
-    const projects = await listGroupProjects("slopkit", {
+    const { projects, shared } = await listGroupProjects("slopkit", {
       fetchImpl: fetchImpl as never,
       api: "https://gitlab.example/api/v4",
       token: "t",
@@ -117,11 +119,12 @@ describe("listGroupProjects", () => {
 
     expect(projects[0]?.id).toBe(1);
     expect(projects).toHaveLength(100);
+    expect(shared).toEqual([]);
     const urls = fetchImpl.mock.calls.map((c) => String(c[0]));
     expect(urls).toEqual([
       "https://gitlab.example/api/v4/groups/slopkit",
-      "https://gitlab.example/api/v4/groups/42/projects?per_page=100&include_subgroups=true&page=1",
-      "https://gitlab.example/api/v4/groups/42/projects?per_page=100&include_subgroups=true&page=2",
+      "https://gitlab.example/api/v4/groups/42/projects?per_page=100&include_subgroups=true&with_shared=false&page=1",
+      "https://gitlab.example/api/v4/groups/42/projects?per_page=100&include_subgroups=true&with_shared=false&page=2",
     ]);
     // The request that returns 500 on this instance must never be made.
     expect(urls.some((u) => u.includes("/groups/slopkit/projects"))).toBe(false);
@@ -183,7 +186,7 @@ describe("listGroupProjects", () => {
       return pageOf(href) === 1 ? json(first, "2") : json([]);
     });
 
-    const projects = await listGroupProjects("slopkit", {
+    const { projects } = await listGroupProjects("slopkit", {
       fetchImpl: fetchImpl as never,
       api: "a",
       token: "t",
@@ -228,5 +231,113 @@ describe("listGroupProjects", () => {
       Accept: "application/json",
       "PRIVATE-TOKEN": "secret-token",
     });
+  });
+});
+
+describe("splitGroupProjects", () => {
+  it("keeps the group's own non-archived projects and splits out shared rows", () => {
+    const rows = [
+      project(1, "slopkit/agency"),
+      project(2, "slopkit/sub/real"),
+      project(3, "wsosnowski/life-butler"),
+      project(4, "slopkit/old", true),
+      project(5, "slopkit/dev-agency/test-abc"),
+      project(6, "slopkit-other/sibling"),
+    ];
+    const { projects, shared } = splitGroupProjects(rows, "slopkit");
+    expect(projects.map((p) => p.path_with_namespace)).toEqual([
+      "slopkit/agency",
+      "slopkit/sub/real",
+      "slopkit/dev-agency/test-abc",
+    ]);
+    expect(shared.map((p) => p.path_with_namespace)).toEqual([
+      "wsosnowski/life-butler",
+      "slopkit-other/sibling",
+    ]);
+  });
+});
+
+describe("main", () => {
+  const json = (body: unknown) => ({
+    ok: true,
+    status: 200,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+    headers: { get: () => null },
+  });
+  const env = {
+    GITLAB_TOKEN: "t",
+    KIT_WEBHOOK_URL: "https://relay.example/hooks/gitlab",
+    KIT_WEBHOOK_TOKEN: "hook-secret",
+  };
+  const listingFetch = (projects: EnrollableProject[]) =>
+    vi.fn(async (url: string | URL | Request) =>
+      String(url).endsWith("/groups/slopkit")
+        ? json({ id: 42 })
+        : json(projects)
+    );
+
+  it("skips a shared project, names it, counts it and exits 0", async () => {
+    const lines: string[] = [];
+    const refreshed: string[] = [];
+    const code = await main({
+      env,
+      fetchImpl: listingFetch([
+        project(102, "slopkit/agency"),
+        project(275, "wsosnowski/life-butler"),
+      ]) as never,
+      refreshProject: async (p) => {
+        refreshed.push(p.path_with_namespace);
+      },
+      log: (line) => lines.push(line),
+      logError: (line) => lines.push(line),
+    });
+    expect(code).toBe(0);
+    expect(refreshed).toEqual(["slopkit/agency"]);
+    expect(lines).toContain(
+      "skip shared project=wsosnowski/life-butler (not a project of group slopkit)",
+    );
+    expect(lines).toEqual([
+      "refresh-webhooks group=slopkit projects=1/2 shared=1 dry-run=false",
+      "skip shared project=wsosnowski/life-butler (not a project of group slopkit)",
+      "hook refreshed id=102 project=slopkit/agency",
+      "refresh-webhooks done updated=1 failed=0",
+    ]);
+  });
+
+  it("still names and fails a group project whose hook answers 403", async () => {
+    const lines: string[] = [];
+    const code = await main({
+      env,
+      fetchImpl: listingFetch([project(102, "slopkit/agency")]) as never,
+      refreshProject: async () => {
+        throw new Error("list hooks: 403");
+      },
+      log: (line) => lines.push(line),
+      logError: (line) => lines.push(line),
+    });
+    expect(code).toBe(1);
+    expect(lines).toContain(
+      "hook refresh FAILED project=slopkit/agency: list hooks: 403",
+    );
+    expect(lines.at(-1)).toBe("refresh-webhooks done updated=0 failed=1");
+  });
+
+  it("lists only the group's projects on --dry-run", async () => {
+    const lines: string[] = [];
+    const code = await main({
+      args: ["--dry-run"],
+      env,
+      fetchImpl: listingFetch([
+        project(102, "slopkit/agency"),
+        project(275, "wsosnowski/life-butler"),
+      ]) as never,
+      log: (line) => lines.push(line),
+      logError: (line) => lines.push(line),
+    });
+    expect(code).toBe(0);
+    expect(lines).toContain("would refresh slopkit/agency (102)");
+    expect(lines.some((l) => l.includes("wsosnowski/life-butler"))).toBe(true);
+    expect(lines.some((l) => l.includes("would refresh wsosnowski"))).toBe(false);
   });
 });

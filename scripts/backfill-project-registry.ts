@@ -84,7 +84,7 @@ export async function listForgeProjects(opts: {
       "listing projects from a GitHub-hosted wiki is not supported by this backfill",
     );
   }
-  const projects = await listGroupProjects(cfg.groupPath, {
+  const { projects } = await listGroupProjects(cfg.groupPath, {
     api: cfg.apiUrl,
     token: cfg.token,
     ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
