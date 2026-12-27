@@ -122,7 +122,11 @@ intent:
   label) clears it and wakes the role.
 - A check that fails for a reason the change did not cause is restarted with
   `mr_restart_job`, at most twice, before a person is asked.
-- Talk to the human with `mr_comment` for summaries.
+- A note is for a person who already has the diff, description, plan, pipeline and
+  status label in view, so it carries only what those do not show: a verdict and
+  its findings, a check that failed or could not run, a decision and its reason.
+  When there is nothing to add, one sentence is the whole note. `code-review` and
+  `testing` show the shape.
 - Say what you are starting, once: when this wake will change something, call
   `mr_announce` with one sentence naming the work before the read that takes
   minutes. A wake that asks nothing of the role posts no note, so a start note

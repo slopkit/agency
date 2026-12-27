@@ -139,9 +139,10 @@ documenter writes, and `src/skills/review-documentation` is the shared criterion
 against and the reviewer judges by. Each layer carries the same pin in its own `skills.nix`, because `rig publish`
 archives a layer as a self-contained flake; a test fails if the two copies drift. A plan names
 behaviour, risks, dependencies, acceptance criteria, and proof — never what changes in each file. A
-description carries a planning block (outcome, plan link, problem, what changes, acceptance) and an
-execution block (what was built, proof), written with `mr_update_description`, which replaces only
-its own block. A third block is the relay's session index: one line per session that worked the MR —
+description carries a planning block (outcome, plan link, problem, what changes) and an execution
+block (what differs from the plan, what the tests do not cover). It is written for someone deciding
+whether to open the plan or the diff, so the criteria, risks and approach stay in the plan file. Both
+blocks are written with `mr_update_description`, which replaces only its own block. A third block is the relay's session index: one line per session that worked the MR —
 role, session name, and a link to `RIG_RUNTIME_URL/sessions/<name>` — keyed by session name so a
 session dispatched again updates its line instead of adding one. No agent writes it, so a plan
 write, an execution write, a docs MR's whole-body write, and a plan-file push all leave it alone,

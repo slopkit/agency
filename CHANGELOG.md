@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A push that changes a plan or spec file no longer copies the whole file into the merge request description. It updates the title only.
 - A role wake that meets a runtime rollout is no longer lost. The relay gave up on a `503` after 25 seconds, while a rollout takes one to two minutes, and the merge request then waited until a person mentioned the role. It now sends the wake again for 3 to 7 minutes and posts "Dispatch to `<role>` failed" only when every try failed, or when the relay itself has to stop during the wait. A forge read that times out before the wake is tried again too.
 - The relay's "Dispatch to `<role>` failed" note no longer keeps that role from its next wake. It is posted as the role itself, so the loop guard read it as the role's own work and skipped wakes no person had caused.
 - `mr_set_status` no longer takes back a status another role has set since. When a runtime rollout cut a session off during the call, the session ran it again afterwards from the status it remembered, and a merge request the reviewer had just moved to `status::deploy-approved` fell back to `status::documented` and stopped. The call now writes nothing in that case and answers with the current status.
@@ -113,6 +114,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Agents write shorter merge request descriptions and comments. The planning block gives the outcome, the problem and what changes, and links the plan file for the rest; a comment carries a verdict, findings or a decision, not a list of what was checked and found fine. `mr_update_description` no longer requires an `## Acceptance criteria` section in the planning block, and the execution block has `## Not covered by tests` in place of `## Proof`.
 - The guardian keeps one open lane per project. While a `kit::protector` MR is open, or an epic or task split from a guardian spec has not closed, the daily `kit:guardian-review` run starts no session (it prints `guardian-daily skipped lane=!<iid>`) and `mr_open_draft` refuses the guardian's next spec. Before, it opened and merged a new spec every day while the last one's tasks were still in review.
 
 - Role sessions record what each DeepSeek call cost. `deepseek/deepseek-v4-flash` carries DeepSeek's list price in the agency layer (cache miss $0.15, cache hit $0.003, output $0.60 per million tokens; twice that 01:00–04:00 and 06:00–10:00 UTC on weekdays), and rig 0.5.52's Flue service writes it into every `assistant_message_completed` usage record instead of 0.

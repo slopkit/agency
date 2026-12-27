@@ -37,7 +37,6 @@ describe("runPushSync", () => {
     });
     expect(gitlab.updateChange).toHaveBeenCalledWith(3, {
       title: "Demo",
-      description: "\nHello",
     });
     expect(result.updated).toEqual([
       { path: ".slopkit/specs/demo/SPEC.md", kind: "mr", iid: 3 },

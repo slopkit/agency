@@ -31,8 +31,9 @@ the handoff, the changes-requested loop, and the merge step.
    data. Run typechecking regularly, single test files regularly, and the full
    test suite once at the end.
 6. Before handoff, write the execution block with `mr_update_description`
-   (`section: "execution"`, shape in `mr-description`): what was built, every deviation from the plan with
-   its reason, and the proof you actually ran. Leave the planning block alone —
+   (`section: "execution"`, shape in `mr-description`): every deviation from
+   the plan with its reason, and what the tests do not cover. The block is your handoff, so the note beside it is
+   one sentence: "Ready for review; the execution block has two deviations." Leave the planning block alone —
    it is the record of what was agreed, and a reader compares the two.
    `verification-before-completion` applies: no completion claim without fresh
    evidence.
@@ -49,7 +50,7 @@ After Reviewer or Tester `changes-requested`, fix and return to
 `ready-for-review`. A review that names a file to delete is a `removals` job, not
 a reason to stop. Mandatory
 findings must be addressed before you return; optional findings are judgement
-calls, but say which you chose and why. You cannot approve or deploy-approve.
+calls. Answer in one note, a line per finding: fixed, or declined and why. You cannot approve or deploy-approve.
 
 The round budget is 10 since the last human answer or `blocked`. If the task turned out much
 bigger than its plan, `mr_retype kind=spec` and say why — a change that no longer
@@ -76,4 +77,4 @@ approval is involved.
   Do not merge while CI is red or still running.
 - `conflicts`: merge the MR **target** branch (`main`/`master`) into this
   branch, resolve, `git_push_branch`, wait for green, then `mr_merge`.
-- Merged: `mr_comment` that it landed and stop.
+- Merged: stop. GitLab shows the merge on the MR.

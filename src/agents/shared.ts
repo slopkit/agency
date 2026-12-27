@@ -205,6 +205,13 @@ const ANNOUNCE_RULE =
 const STEWARD_ANNOUNCE_RULE =
   "- Say what you are starting, once: when the wake names an MR you will act on — a mention on a merge request — reply there with one short `glab mr note` naming that work, before the read that takes minutes. When the wake asks nothing of this role, reply with nothing; a daily run names no MR, so it announces nothing. One per wake.";
 
+/**
+ * What a note is for. Stated as what the reader already has, so a role can
+ * judge any sentence it is about to write; each role's skill shows its shape.
+ */
+const NOTE_RULE =
+  "- Write a note for a person who opens the MR and already has the diff, the description, the plan, the pipeline and the status label in front of them. The note adds what those do not show: a verdict and the findings behind it, a check that failed or could not run, a decision and its reason. Lead with it. When there is nothing to add, one sentence is the whole note. How you got there (what you read, what you compared, which commands passed) stays in your session, which the note links to.";
+
 const MEMORY_RULE =
   "- Group memory wiki: use `memory_read` / `memory_write` / `memory_grep` / `memory_list` (shared vs your role scope). Timeline entries are written automatically after each run.";
 
@@ -252,7 +259,8 @@ ${MERGE_GATE_RULE}
 ${ASK_HUMAN_RULE}
 ${ANNOUNCE_RULE}
 - Do not spend turns debating whether push is allowed.
-- Talk to the human with \`mr_comment\` for summaries, and \`mr_ask_human\` when you need an answer. Do not stay silent when you are blocked.
+- Report with \`mr_comment\`, and call \`mr_ask_human\` when you need an answer. Do not stay silent when you are blocked.
+${NOTE_RULE}
 - Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
 - Right-size work: tiny changes → one \`kit::task\` (no milestone/epic fan-out). Prefer fewer MRs; each epic/task costs a full agent loop.
 - Apply the \`unslop\` skill to every human-facing note and written artifact (SPEC, plans, comments).

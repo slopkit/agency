@@ -35,7 +35,6 @@ describe("applyPushSync", () => {
     );
     expect(updateChange).toHaveBeenCalledWith(1, {
       title: "Demo Spec",
-      description: "Spec body",
     });
     expect(updateIssue).toHaveBeenCalledWith(9, {
       title: "Epic",
@@ -54,11 +53,11 @@ describe("applyPushSync", () => {
     });
   });
 
-  it("skips a file whose remote description already matches", async () => {
+  it("skips a file whose remote title already matches", async () => {
     const updateChange = vi.fn(async () => ({}));
     const getChange = vi.fn(async () => ({
       title: "Plan",
-      description: "Plan body\n",
+      description: "Written by a person.",
       state: "open",
     }));
     const result = await applyPushSync(
@@ -75,13 +74,13 @@ describe("applyPushSync", () => {
     expect(result.skipped).toEqual([]);
   });
 
-  it("writes once when the remote body differs, then leaves it alone", async () => {
-    const remote = { title: "Plan", description: "old body\n", state: "open" };
+  it("writes once when the remote title differs, then leaves it alone", async () => {
+    const remote = { title: "Old plan", state: "open" };
     const updateChange = vi.fn(async (
       _iid: number,
       body: Record<string, unknown>,
     ) => {
-      remote.description = String(body.description);
+      remote.title = String(body.title);
     });
     const getChange = vi.fn(async () => ({ ...remote }));
     const gitlab: ApplyPushForge = {
@@ -123,7 +122,7 @@ describe("applyPushSync", () => {
         updateIssue: vi.fn(),
         getChange: vi.fn(async (iid: number) => {
           if (iid === 1) throw new Error("401 Unauthorized");
-          return { title: "Fine", description: "old\n", state: "open" };
+          return { title: "Old", description: "old\n", state: "open" };
         }),
       },
     );
@@ -225,7 +224,6 @@ describe("applyPushSync and a merge request's draft state", () => {
     const result = await applyPushSync([item("New title")], gitlab);
     expect(updateChange).toHaveBeenCalledWith(4, {
       title: "Draft: New title",
-      description: "body",
     });
     expect(result.updated).toEqual([
       { path: ".slopkit/plans/tasks/t/plan.md", kind: "mr", iid: 4 },
@@ -241,7 +239,6 @@ describe("applyPushSync and a merge request's draft state", () => {
     await applyPushSync([item("Draft: New title")], gitlab);
     expect(updateChange).toHaveBeenCalledWith(4, {
       title: "Draft: New title",
-      description: "body",
     });
   });
 
@@ -254,7 +251,6 @@ describe("applyPushSync and a merge request's draft state", () => {
     await applyPushSync([item("New title")], gitlab);
     expect(updateChange).toHaveBeenCalledWith(4, {
       title: "New title",
-      description: "body",
     });
   });
 
@@ -267,7 +263,6 @@ describe("applyPushSync and a merge request's draft state", () => {
     await applyPushSync([item("Draft: New title")], gitlab);
     expect(updateChange).toHaveBeenCalledWith(4, {
       title: "New title",
-      description: "body",
     });
   });
 
@@ -299,32 +294,7 @@ describe("applyPushSync and a merge request's draft state", () => {
     await applyPushSync([item("New title")], gitlab);
     expect(updateChange).toHaveBeenCalledWith(4, {
       title: "New title",
-      description: "body",
     });
-  });
-
-  it("omits the title on a description-only change to a draft merge request", async () => {
-    const { gitlab, updateChange } = gitlabWith({
-      title: "Draft: Plan",
-      description: "old body\n",
-      draft: true,
-    });
-    await applyPushSync([item("Plan", "new body\n")], gitlab);
-    const body = updateChange.mock.calls[0]?.[1] ?? {};
-    expect(body.description).toBe("new body");
-    expect(body).not.toHaveProperty("title");
-  });
-
-  it("omits the title on a description-only change to a ready merge request", async () => {
-    const { gitlab, updateChange } = gitlabWith({
-      title: "Plan",
-      description: "old body\n",
-      draft: false,
-    });
-    await applyPushSync([item("Plan", "new body\n")], gitlab);
-    const body = updateChange.mock.calls[0]?.[1] ?? {};
-    expect(body.description).toBe("new body");
-    expect(body).not.toHaveProperty("title");
   });
 
   it("compares and writes issue titles exactly, even with a draft prefix", async () => {
@@ -377,125 +347,50 @@ describe("applyPushSync and a merge request's draft state", () => {
   });
 });
 
-describe("applyPushSync and the blocks a file never wrote", () => {
-  const SESSIONS = [
-    "<!-- kit:sessions -->",
-    "",
-    "**Agent sessions**",
-    "",
-    "- developer · `agency-102-203-developer` · [open session](https://rig.example/sessions/agency-102-203-developer)",
-    "",
-    "<!-- /kit:sessions -->",
-  ].join("\n");
-
-  const PLAN_BLOCK = [
-    "<!-- kit:plan -->",
-    "",
-    "## Problem",
-    "",
-    "x",
-    "",
-    "## What changes",
-    "",
-    "y",
-    "",
-    "## Acceptance criteria",
-    "",
-    "z",
-    "",
-    "<!-- /kit:plan -->",
-  ].join("\n");
-
-  const EXECUTION_BLOCK = [
-    "<!-- kit:execution -->",
-    "",
-    "## What was built",
-    "",
-    "x",
-    "",
-    "## Proof",
-    "",
-    "y",
-    "",
-    "<!-- /kit:execution -->",
-  ].join("\n");
-
+describe("applyPushSync and a merge request's description", () => {
   const item = {
     path: ".slopkit/plans/tasks/t/plan.md",
     frontmatter: { title: "Plan", mr_iid: 4 },
-    body: "New body.\n",
+    body: "The whole plan.\n",
   };
 
-  it("reports a file unchanged when only the session block differs", async () => {
-    const updateChange = vi.fn(async (
-      _iid: number,
-      body: Record<string, unknown>,
-    ) => body);
-    const result = await applyPushSync([item], {
+  function forgeWith(title: string) {
+    const updateChange = vi.fn(
+      async (_iid: number, body: Record<string, unknown>) => body,
+    );
+    const forge: ApplyPushForge = {
       updateChange,
       updateIssue: vi.fn(),
       getChange: vi.fn(async () => ({
-        title: "Plan",
-        description: `New body.\n\n${SESSIONS}`,
+        title,
+        description: "<!-- kit:plan -->\n\nx\n\n<!-- /kit:plan -->",
         state: "open",
       })),
-    });
+    };
+    return { forge, updateChange };
+  }
+
+  it("leaves the description alone when the plan text changes", async () => {
+    const { forge, updateChange } = forgeWith("Plan");
+    const result = await applyPushSync([item], forge);
     expect(updateChange).not.toHaveBeenCalled();
     expect(result.unchanged).toEqual([item.path]);
   });
 
-  it("carries the session block through a body rewrite", async () => {
-    const updateChange = vi.fn(async (
-      _iid: number,
-      body: Record<string, unknown>,
-    ) => body);
-    await applyPushSync([item], {
-      updateChange,
-      updateIssue: vi.fn(),
-      getChange: vi.fn(async () => ({
-        title: "Plan",
-        description: `Old body.\n\n${SESSIONS}`,
-        state: "open",
-      })),
-    });
-    const written = String(
-      updateChange.mock.calls[0]?.[1]?.description ?? "",
-    );
-    expect(written.startsWith("New body.")).toBe(true);
-    expect(written).not.toContain("Old body.");
-    expect(written).toContain(SESSIONS);
+  it("sends no description with a changed title", async () => {
+    const { forge, updateChange } = forgeWith("Old plan");
+    await applyPushSync([item], forge);
+    expect(updateChange).toHaveBeenCalledExactlyOnceWith(4, { title: "Plan" });
   });
 
-  it("carries every owned block, not just the session index", async () => {
-    const updateChange = vi.fn(async (
-      _iid: number,
-      body: Record<string, unknown>,
-    ) => body);
-    const remote = [
-      "Old body.",
-      "",
-      PLAN_BLOCK,
-      "",
-      EXECUTION_BLOCK,
-      "",
-      SESSIONS,
-    ].join("\n");
-    const result = await applyPushSync([item], {
-      updateChange,
-      updateIssue: vi.fn(),
-      getChange: vi.fn(async () => ({
-        title: "Plan",
-        description: remote,
-        state: "open",
-      })),
-    });
-    expect(result.updated).toHaveLength(1);
-    const written = String(
-      updateChange.mock.calls[0]?.[1]?.description ?? "",
+  it("writes nothing for a file with no title", async () => {
+    const { forge, updateChange } = forgeWith("Old plan");
+    const result = await applyPushSync(
+      [{ ...item, frontmatter: { mr_iid: 4 } }],
+      forge,
     );
-    expect(written).toContain(PLAN_BLOCK);
-    expect(written).toContain(EXECUTION_BLOCK);
-    expect(written).toContain(SESSIONS);
+    expect(updateChange).not.toHaveBeenCalled();
+    expect(result.unchanged).toEqual([item.path]);
   });
 });
 
@@ -549,7 +444,7 @@ describe("applyPushSync ownership, state and changed paths", () => {
         updateChange,
         updateIssue: vi.fn(),
         getChange: vi.fn(async () => ({
-          title: "Plan",
+          title: "Old plan",
           description: "old body\n",
           state: "open",
         })),

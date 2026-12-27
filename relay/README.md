@@ -311,9 +311,9 @@ shape it:
 - **No agent owns it.** `replaceBlock` touches only its own block, and a docs
   MR's whole-body write carries the owned blocks through, so a plan write, an
   execution write and a documentation write all leave the index alone.
-- **Push sync reads the same table.** `applyPushSync` strips every owned block
-  before comparing the plan mirror and re-appends them when it writes, so a
-  relay-written line is not a body change and a plan-file push cannot drop it.
+- **Push sync leaves descriptions alone.** `applyPushSync` mirrors a plan file's
+  title to its MR and nothing else. The file is in the diff and linked from the
+  planning block, so its text is not copied into the description.
 
 The writer is the relay's shared identity (`GITLAB_TOKEN`), not a role PAT: the
 line already names the role, and a per-role token would make the index depend on

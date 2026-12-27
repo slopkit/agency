@@ -7,7 +7,7 @@
 export const MR_COMMENT_DESCRIPTION =
   "Post a comment on the current merge request so the human can read and reply. On a direct default-branch push (no source MR), this posts a commit comment instead. " +
   "`images` uploads local files to the project and appends them as a Screenshots section, so a reviewer can see the result without leaving the MR; use it for Hunt scenario screenshots and other visual proof, with a `caption` naming the scenario, screen, and state. Images need a merge request. " +
-  "Use this to summarize progress and talk to the user; when you need an answer before you can continue, use `mr_ask_human` instead.";
+  "Write what the reader cannot get from the diff, the description, the pipeline or the status label: a verdict, a finding, a failed check, a decision and its reason. When you need an answer before you can continue, use `mr_ask_human` instead.";
 
 export const ANNOUNCE_DESCRIPTION =
   "Say what this wake is starting: one short sentence naming the work you are about to change, posted before the read that takes minutes. Call it only when the wake asks for a change that will land — a file, a branch, an MR, a merge; post nothing when it asks nothing of this role. One call per turn: a second call answers `already_announced` and posts nothing.";
@@ -20,8 +20,8 @@ export const OPEN_DRAFT_DESCRIPTION =
 
 export const UPDATE_DESCRIPTION_DESCRIPTION =
   "Write one owned section of this merge request's description. " +
-  "section \"plan\" (scaffolder, planner, guardian, janitor, steward): outcome, plan link, problem, what changes, acceptance criteria. " +
-  "section \"execution\" (developer): what was built — including every deviation from the plan — and proof; leave it empty on a spec or epic. " +
+  "section \"plan\" (scaffolder, planner, guardian, janitor, steward): outcome, plan link, problem, what changes; the plan file keeps the rest. " +
+  "section \"execution\" (developer): what differs from the plan and why, and what the tests do not cover; leave it empty on a spec or epic. " +
   "section \"body\" (documenter, kit::docs only): the whole docs description, with what was documented and what was deliberately not. " +
   "Pass `mrIid` to write a named MR — a scheduled session has no MR context, and `mr_open_draft` returns the one it opened; it must be an MR this role's own identity opened. " +
   "Replaces only its own marker block, so the other block and any human text survive. Refuses a section that is missing a required heading.";

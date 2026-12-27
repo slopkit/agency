@@ -15,8 +15,6 @@
  * The session index is the one block no agent owns. It merges into the lines it
  * already holds instead of rewriting them, because the runtime wipes a session
  * on merge and the block is the only durable record that the session existed.
- * Push sync reads the same marker table, so a block it never authored is
- * neither a body change nor something a plan-file push may drop.
  */
 import { identityForRole } from "../../agents/identities.ts";
 import { KIT } from "../../gitlab/labels.ts";
@@ -32,9 +30,8 @@ export type DescriptionSection = (typeof DESCRIPTION_SECTIONS)[number];
  * Every block a document does not author, and its markers.
  *
  * `sessions` is the relay's session index; the other two belong to the tools.
- * The table is the one list both writers read: `replaceBlock` touches only the
- * block it was given, and push sync strips and carries all of them, so the
- * comparison and the write cannot disagree about which text is owned.
+ * `replaceBlock` touches only the block it was given, and `carryOwnedBlocks`
+ * keeps all of them through a whole-body write.
  */
 const MARKERS = {
   plan: ["<!-- kit:plan -->", "<!-- /kit:plan -->"],
@@ -59,8 +56,8 @@ export const REQUIRED_HEADINGS: Record<
   Exclude<DescriptionSection, "body">,
   readonly string[]
 > = {
-  plan: ["## Problem", "## What changes", "## Acceptance criteria"],
-  execution: ["## What was built", "## Proof"],
+  plan: ["## Problem", "## What changes"],
+  execution: ["## What was built", "## Not covered by tests"],
 };
 
 export const BODY_HEADINGS = [
@@ -202,9 +199,9 @@ function fencedLines(lines: readonly string[]): Set<number> {
  * notes write `` `<!-- kit:sessions -->` `` inline, and a plan that documents the
  * format fences a pair of them — and a looser match would treat that mention as
  * the block's boundary: the next write would splice from the quote to the real
- * closing marker and tear the text apart. `replaceBlock`,
- * `bodyWithoutOwnedBlocks`, `carryOwnedBlocks` and the session merge all read
- * this one function, so none of them can disagree about what a block is.
+ * closing marker and tear the text apart. `replaceBlock`, `carryOwnedBlocks`
+ * and the session merge all read this one function, so none of them can
+ * disagree about what a block is.
  */
 function blockRange(
   description: string,
@@ -255,31 +252,10 @@ function readBlock(
 }
 
 /**
- * The description with every owned block removed — what the mirrored file
- * authored, independent of what a tool or the relay wrote beside it.
- *
- * Push sync compares this, so a block the file never contained is not a change
- * and does not earn a description rewrite on every push.
- */
-export function bodyWithoutOwnedBlocks(description: string): string {
-  let out = description;
-  for (const block of OWNED_BLOCKS) {
-    for (
-      let range = blockRange(out, block);
-      range !== null;
-      range = blockRange(out, block)
-    ) {
-      out = `${out.slice(0, range.start)}${out.slice(range.end)}`;
-    }
-  }
-  return out.trim();
-}
-
-/**
  * `body` with each owned block from `from` that `body` lacks, appended.
  *
- * A whole-document write — push sync's plan mirror, a docs MR's body — would
- * otherwise erase the blocks that were written beside the body it is replacing.
+ * A whole-document write (a docs MR's body) would otherwise erase the blocks
+ * that were written beside the body it is replacing.
  */
 export function carryOwnedBlocks(
   body: string,

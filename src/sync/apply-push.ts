@@ -1,9 +1,5 @@
 import { errorMessage } from "../errors.ts";
 import { undraftTitle } from "../gitlab/client.ts";
-import {
-  bodyWithoutOwnedBlocks,
-  carryOwnedBlocks,
-} from "../tools/core/description.ts";
 import { duplicateClaims, targetKey } from "./ownership.ts";
 import type { SyncPushItem } from "./push.ts";
 
@@ -25,7 +21,6 @@ export type ApplyPushForge = {
   getChange?: (
     number: number,
   ) => Promise<{
-    description?: string | null;
     title?: string;
     draft?: boolean;
     state?: string;
@@ -71,7 +66,6 @@ export type ApplyPushResult = {
 };
 
 type RemoteMergeRequest = {
-  description?: string | null;
   title?: string;
   draft?: boolean;
   state?: string;
@@ -79,24 +73,16 @@ type RemoteMergeRequest = {
 
 type RemoteIssue = { description?: string | null; title?: string };
 
-function descriptionBody(item: SyncPushItem): MirrorText {
-  const body: MirrorText = { description: item.body };
-  if (typeof item.frontmatter.title === "string" && item.frontmatter.title) {
-    body.title = item.frontmatter.title;
-  }
-  return body;
+/** The title a file authored, or null when its frontmatter has none. */
+function authoredTitle(item: SyncPushItem): string | null {
+  const { title } = item.frontmatter;
+  return typeof title === "string" && title ? title : null;
 }
 
-function descriptionMatches(
-  current: { description?: string | null },
-  next: MirrorText,
-  ignoreOwnedBlocks = false,
-): boolean {
-  const describe = (value: unknown) => {
-    const text = String(value ?? "");
-    return ignoreOwnedBlocks ? bodyWithoutOwnedBlocks(text) : text;
-  };
-  return describe(current.description) === describe(next.description);
+/** An issue has no diff to show the file in, so it carries the whole text. */
+function issueText(item: SyncPushItem): MirrorText {
+  const title = authoredTitle(item);
+  return { description: item.body, ...(title === null ? {} : { title }) };
 }
 
 /**
@@ -109,7 +95,7 @@ function sameIssueText(
   current: RemoteIssue,
   next: MirrorText,
 ): boolean {
-  if (!descriptionMatches(current, next)) return false;
+  if ((current.description ?? "") !== (next.description ?? "")) return false;
   if (typeof next.title === "string" && (current.title ?? "") !== next.title) {
     return false;
   }
@@ -119,47 +105,30 @@ function sameIssueText(
 /**
  * The body for a merge request write, or null when the remote already matches.
  *
- * Draft state lives in GitLab's title prefix, so a read whose title matches
- * the authored title after stripping that prefix is a description-only change
- * and sends no `title` at all — rewriting the title is what undrafts the merge
- * request. A changed title carries the remote's draft state instead: `Draft:`
- * when the remote is draft, the plain title when it is not, with any prefix
- * the mirror itself carries stripped first so one is never doubled.
+ * Only the title is mirrored. The file itself is in the merge request's diff
+ * and linked from its planning block, so a copy in the description would give
+ * the reader the whole plan above the summary of it. The description belongs
+ * to `mr_update_description`, the relay's session index and people.
  *
- * A description replaces the whole remote body, so the owned blocks the file
- * never wrote — planning, execution, session index — are carried through.
+ * Draft state lives in GitLab's title prefix, so a remote title that matches
+ * after stripping that prefix is left alone: rewriting it is what undrafts the
+ * merge request. A changed title carries the remote's draft state instead:
+ * `Draft:` when the remote is draft, the plain title when it is not, with any
+ * prefix the mirror itself carries stripped first so one is never doubled.
  */
 function mergeRequestWrite(
   current: RemoteMergeRequest,
-  next: MirrorText,
+  authored: string | null,
 ): MirrorText | null {
-  const authoredTitle =
-    typeof next.title === "string" && next.title ? next.title : null;
-  const stripped = authoredTitle === null ? null : undraftTitle(authoredTitle);
-  const titlesMatch =
-    stripped === null || undraftTitle(current.title ?? "") === stripped;
-  if (titlesMatch && descriptionMatches(current, next, true)) return null;
-
-  const body: MirrorText = {
-    ...next,
-    description: carryOwnedBlocks(
-      typeof next.description === "string" ? next.description : "",
-      current.description,
-    ),
-  };
-  if (titlesMatch) {
-    delete body.title;
-  } else {
-    const title = stripped ?? "";
-    body.title = current.draft ? `Draft: ${title}` : title;
-  }
-  return body;
+  if (authored === null) return null;
+  const title = undraftTitle(authored);
+  if (undraftTitle(current.title ?? "") === title) return null;
+  return { title: current.draft ? `Draft: ${title}` : title };
 }
 
 async function syncMergeRequest(
   item: SyncPushItem,
   mrIid: number,
-  payload: MirrorText,
   forge: ApplyPushForge,
   result: ApplyPushResult,
   duplicateKeys: ReadonlySet<string>,
@@ -192,7 +161,7 @@ async function syncMergeRequest(
     return;
   }
 
-  const body = mergeRequestWrite(current, payload);
+  const body = mergeRequestWrite(current, authoredTitle(item));
   if (!body) {
     result.unchanged.push(item.path);
     return;
@@ -242,16 +211,15 @@ async function syncOne(
 
   const mrIid = item.frontmatter.mr_iid;
   const issueIid = item.frontmatter.gitlab_iid;
-  const payload = descriptionBody(item);
   const hasTarget =
     (typeof mrIid === "number" && mrIid > 0) ||
     (typeof issueIid === "number" && issueIid > 0);
 
   if (typeof mrIid === "number" && mrIid > 0) {
-    await syncMergeRequest(item, mrIid, payload, forge, result, duplicateKeys);
+    await syncMergeRequest(item, mrIid, forge, result, duplicateKeys);
   }
   if (typeof issueIid === "number" && issueIid > 0) {
-    await syncIssue(item, issueIid, payload, forge, result, duplicateKeys);
+    await syncIssue(item, issueIid, issueText(item), forge, result, duplicateKeys);
   }
 
   if (!hasTarget) result.skipped.push(item.path);
