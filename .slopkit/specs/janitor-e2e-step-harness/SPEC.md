@@ -19,7 +19,7 @@ The Hunt steps share one small harness of local servers, CLI runs and fake forge
 
 ## Delivery shape
 
-- Size: small
+- Size: tiny
 - Shape: single-task
 - Rationale: one shared support module and the step files that consume it; no product change and no new dependency.
 
@@ -36,7 +36,7 @@ The Hunt steps share one small harness of local servers, CLI runs and fake forge
 - The CLI runner runs a job entry or script from this checkout under `node --experimental-strip-types` with stdin ignored, captures stdout, stderr and exit code, and kills the child on timeout. The timeout and the label in the timeout error are arguments.
 - The fake Rig runtime session server covers the routes the suite uses: list sessions, lookup by name, create, delete and the session prompt. Its create status and its prompt refusal are parameters, and it records creates, deletes and prompts as today. The failed-create and billing-refusal Scenarios of the steward watch and the indexer create Scenario become options on the same server.
 - The fake GitLab server takes a route table keyed by method and path pattern, with per-route answers and recorded requests, rather than owning one generic answer. Small route helpers for repository compare, repository files, group and project listings and account membership sit beside it. Step files keep choosing the answers; they stop choosing how to parse a request and write a reply.
-- The environment scrub is one helper: it removes the forge, memory-backend, role child-token and pipeline variables a Scenario must not inherit, then merges the Scenario's own variables. The list lives once instead of once per Scenario.
+- The environment scrub is one helper: it removes the forge, memory-backend, role child-token and pipeline variables a Scenario must not inherit, then merges the Scenario's own variables. The shared list lives once; a variable that only one Scenario must drop stays with that Scenario.
 - The support module sits outside the Hunt step glob, so Hunt does not load it as step definitions.
 - Migration order: land the support module beside the current steps; move one step file per change, deleting its local copies and running the full suite after each, smallest first (pipeline scope, shared-project skip, indexer daily, steward daily, hosted ownership, relay read routes, indexer registry); then delete anything the support module no longer needs.
 - Scenario names, Given/When/Then wording, state keys read by assertions, snapshots and assertion messages stay exactly as they are. Only the local helper definitions move.
