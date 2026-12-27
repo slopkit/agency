@@ -91,14 +91,24 @@ export type CommentOutput = {
 };
 
 export type CommentImage = {
-  /** A local path the session can read, usually a Hunt run screenshot. */
+  /** A local path the session can read: a Hunt run screenshot or a recording. */
   path: string;
-  /** A short caption shown above the image. */
+  /** A short caption shown above the file. */
   caption?: string;
 };
 
-/** Render the uploaded screenshots as one Markdown section. */
-async function screenshotSection(
+/** Files that show a flow rather than one state of it. */
+const RECORDING = /\.(mp4|webm|cast)$/i;
+
+/** Heading for the uploaded files, naming only the kinds that are there. */
+function visualHeading(images: readonly CommentImage[]): string {
+  const recordings = images.filter((image) => RECORDING.test(image.path)).length;
+  if (recordings === 0) return "Screenshots";
+  return recordings === images.length ? "Recordings" : "Screenshots and recordings";
+}
+
+/** Render the uploaded screenshots and recordings as one Markdown section. */
+async function visualSection(
   ctx: ToolContext,
   images: readonly CommentImage[],
 ): Promise<string> {
@@ -114,7 +124,7 @@ async function screenshotSection(
       caption ? `**${caption}**\n\n${uploaded.markdown}` : uploaded.markdown,
     );
   }
-  return `### Screenshots\n\n${rendered.join("\n\n")}`;
+  return `### ${visualHeading(images)}\n\n${rendered.join("\n\n")}`;
 }
 
 export async function comment(
@@ -128,7 +138,7 @@ export async function comment(
   if (mrIid > 0) {
     const note = await step.do("comment", async () => {
       const body = images.length > 0
-        ? `${args.body.trim()}\n\n${await screenshotSection(ctx, images)}`
+        ? `${args.body.trim()}\n\n${await visualSection(ctx, images)}`
         : args.body;
       return ctx.forge.addChangeNote(mrIid, attachSessionFooter(body, ctx));
     });

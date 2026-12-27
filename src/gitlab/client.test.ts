@@ -211,6 +211,31 @@ describe("uploadFile", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    ["flow.mp4", "video/mp4"],
+    ["flow.webm", "video/webm"],
+    ["demo.cast", "application/x-asciicast"],
+  ])("sends the recording %s as %s", async (name, type) => {
+    const dir = await mkdtemp(join(tmpdir(), "gitlab-upload-"));
+    try {
+      const file = join(dir, name);
+      await writeFile(file, "recording");
+      const fetchFn = vi.fn(async (
+        _url: string | URL | Request,
+        _init?: RequestInit,
+      ) => new Response("{}", { status: 201 }));
+      const client = createGitLabClient({
+        ...CONFIG,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+      await client.uploadFile(file);
+      const form = fetchFn.mock.calls[0]?.[1]?.body as FormData;
+      expect((form.get("file") as File).type).toBe(type);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("fetchMrLabelEvents", () => {

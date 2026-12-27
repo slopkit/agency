@@ -375,11 +375,29 @@ function initialString(
 }
 
 /**
- * Roles whose shell gets `OPENROUTER_API_KEY`: they record `rig run <name>-demo`
- * proofs on free OpenRouter models. They are the roles that compose rig's
- * `openrouter` layer; the agency layer's own model stays on its own provider.
+ * Variables of a role's own layers that its shell gets. The runtime hands them
+ * to this process, and the sandbox allowlist drops every name not passed on, so
+ * a variable missing here looks unset to every command the role runs.
+ *
+ * - `OPENROUTER_API_KEY` (rig's `openrouter` layer): `rig run <name>-demo`
+ *   proofs on free models. The role's own model stays on its own provider.
+ * - `HUNT_TOKEN` and `HUNT_SDK` (rig's `hunt` layer): Hunt's hosted service,
+ *   which keeps runs and Scenario Videos, and the Step SDK to link.
  */
-const DEMO_RUN_ROLES: ReadonlySet<KitRole> = new Set(["developer", "tester"]);
+const LAYER_SHELL_ENV: Partial<Record<KitRole, readonly string[]>> = {
+  developer: ["OPENROUTER_API_KEY"],
+  tester: ["OPENROUTER_API_KEY", "HUNT_TOKEN", "HUNT_SDK"],
+};
+
+/** The role's `LAYER_SHELL_ENV` values; one with no value is left out, never "". */
+function layerShellEnv(role: KitRole): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of LAYER_SHELL_ENV[role] ?? []) {
+    const value = process.env[name];
+    if (value) env[name] = value;
+  }
+  return env;
+}
 
 /**
  * Mount model, sandbox (project checkout), skills shared by every role, and
@@ -455,11 +473,7 @@ export function mountAgentBase(
         NIX_SSL_CERT_FILE: process.env.NIX_SSL_CERT_FILE,
         NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS,
         CURL_CA_BUNDLE: process.env.CURL_CA_BUNDLE,
-        // The runtime hands the key to this process; the allowlist drops it,
-        // so without this a demo run reports that the session has no key.
-        OPENROUTER_API_KEY: DEMO_RUN_ROLES.has(role)
-          ? process.env.OPENROUTER_API_KEY || undefined
-          : undefined,
+        ...layerShellEnv(role),
       },
     }),
   );
