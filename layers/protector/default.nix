@@ -5,7 +5,10 @@
 {
   description = "Protector CLI binary + usage skill for the guardian agent.";
   skills = [
-    { name = "protector"; path = ./SKILL.md; }
+    {
+      name = "protector";
+      path = ./SKILL.md;
+    }
   ];
   packages = [ protector.packages.${pkgs.stdenv.hostPlatform.system}.default ];
 }
