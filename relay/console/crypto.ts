@@ -9,7 +9,6 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
-  createHmac,
   randomBytes,
   scryptSync,
   timingSafeEqual,
@@ -63,21 +62,6 @@ export function hashId(rawId: string): string {
 
 export function newSessionId(): string {
   return randomBytes(32).toString("base64url");
-}
-
-export function sign(key: Buffer, payload: string): string {
-  return createHmac("sha256", key).update(payload).digest("base64url");
-}
-
-export function verifySignature(
-  key: Buffer,
-  payload: string,
-  signature: string,
-): boolean {
-  const expected = Buffer.from(sign(key, payload));
-  const got = Buffer.from(signature);
-  if (expected.length !== got.length) return false;
-  return timingSafeEqual(expected, got);
 }
 
 /** PKCE (RFC 7636, S256). */

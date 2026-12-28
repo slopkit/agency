@@ -1,4 +1,5 @@
 import { DEFAULT_GITLAB_HOST } from "../gitlab/env.ts";
+import { forgeKindFromEnv } from "../forge/from-env.ts";
 import { GITHUB_WEB_URL } from "../github/http.ts";
 import { memoryBackendCreateEnv, memoryGroupFromEnv } from "../memory/backend.ts";
 import { askCreateEnv } from "./ask-env.ts";
@@ -97,7 +98,7 @@ export function roleCreateEnv(opts: {
   });
   Object.assign(out, memoryEnv, memoryAskCreateEnv(memoryEnv, env));
   out.GITLAB_HOST = (env.GITLAB_HOST || DEFAULT_GITLAB_HOST).trim();
-  if (env.KIT_FORGE?.trim().toLowerCase() === "github") {
+  if (forgeKindFromEnv(env) === "github") {
     // The tools act on GitHub. Rig still reads its clone credential from
     // GITLAB_TOKEN and sends it as Basic auth to GITLAB_HOST, so both name
     // the GitHub host and token as well.

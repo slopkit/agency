@@ -24,9 +24,6 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { cliFlags } from "../src/util/cli-args.ts";
 
-/** The role the merge-request dry run builds. */
-export const DRY_ROLE = "agency-developer";
-
 /** The flags `rig` passes to `nix eval` for a catalog attribute. */
 export const NIX_EVAL_FLAGS = [
   "--json",

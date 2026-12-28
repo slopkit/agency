@@ -117,26 +117,6 @@ function parseRecord(raw: string | null): StoredRecord {
   return { token: raw.trim() };
 }
 
-/** What OpenBao holds at a token path: JSON, or a bare token from before. */
-export function parseStoredToken(raw: string | null): StoredToken | null {
-  if (!raw) return null;
-  if (raw.trim().startsWith("{")) {
-    try {
-      const parsed = JSON.parse(raw) as Partial<StoredToken>;
-      if (typeof parsed.token === "string" && parsed.token) {
-        return {
-          token: parsed.token,
-          ...(typeof parsed.id === "string" ? { id: parsed.id } : {}),
-          ...(typeof parsed.expiresAt === "number" ? { expiresAt: parsed.expiresAt } : {}),
-        };
-      }
-    } catch {
-      // A bare token that happens to start with a brace: read it as one.
-    }
-  }
-  return { token: raw.trim() };
-}
-
 /** One mint at a time per path: two first webhooks must not mint twice. */
 const pending = new Map<string, Promise<string>>();
 
