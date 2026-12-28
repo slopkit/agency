@@ -9,10 +9,15 @@
  */
 import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
+import {
+  groupRoute,
+  jobEnv,
+  projectListingRoute,
+  runNode,
+  startRouteServer,
+  type LocalServer,
+  type Route,
+} from "../support/harness.ts";
 
 type ProjectRow = {
   id: number;
@@ -21,7 +26,7 @@ type ProjectRow = {
 };
 
 type SweepState = {
-  servers: Array<{ close: () => Promise<void> }>;
+  servers: LocalServer[];
   group: string;
   projects: ProjectRow[];
   hooksForbidden: Set<number>;
@@ -32,91 +37,49 @@ type SweepState = {
   exitCode?: number | null;
 };
 
-const REPO_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../..",
-);
-
 const RELAY_HOOK_URL = "https://relay.example/hooks/gitlab";
 
 function state(ctx: Context): SweepState {
   return ctx.state as unknown as SweepState;
 }
 
-function json(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body);
-  res.writeHead(status, {
-    "content-type": "application/json",
-    "content-length": Buffer.byteLength(text),
-  });
-  res.end(text);
-}
-
-async function listen(
-  handler: (req: IncomingMessage, res: ServerResponse) => void,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = createServer((req, res) => {
-    try {
-      handler(req, res);
-    } catch (error: unknown) {
-      res.writeHead(500, { "content-type": "text/plain" });
-      res.end(String(error));
-    }
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("local fake server did not bind a port");
-  }
-  return {
-    url: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
-}
-
 /** The GitLab REST contract the two nightly jobs read. */
-async function gitlabServer(
-  s: SweepState,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  return await listen((req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const p = url.pathname.replace(/^\/api\/v4/, "");
-    s.requests.push(`${req.method} ${p}${url.search}`);
-
-    if (req.method === "GET" && p === `/groups/${s.group}`) {
-      return json(res, 200, { id: 42 });
-    }
-    if (
-      req.method === "GET" &&
-      (p === `/groups/42/projects` || p === `/groups/${s.group}/projects`)
-    ) {
-      return json(res, 200, s.projects);
-    }
-
-    const hooks = /^\/projects\/(\d+)\/hooks$/.exec(p);
-    if (hooks) {
-      const id = Number(hooks[1]);
-      if (req.method === "GET") {
+function gitlabRoutes(s: SweepState): Route[] {
+  return [
+    groupRoute(`/api/v4/groups/${s.group}`),
+    projectListingRoute("/api/v4/groups/42/projects", () => ({
+      json: s.projects,
+    })),
+    projectListingRoute(`/api/v4/groups/${s.group}/projects`, () => ({
+      json: s.projects,
+    })),
+    {
+      method: "GET",
+      path: /^\/api\/v4\/projects\/(\d+)\/hooks$/,
+      answer: (_request, match) => {
+        const id = Number(match?.[1]);
         if (s.hooksForbidden.has(id)) {
-          return json(res, 403, { message: "403 Forbidden" });
+          return { status: 403, json: { message: "403 Forbidden" } };
         }
-        return json(res, 200, [{ id: 47, url: RELAY_HOOK_URL }]);
-      }
-      if (req.method === "POST") {
-        return json(res, 201, { id: 48 });
-      }
-    }
-    if (req.method === "PUT" && /^\/projects\/\d+\/hooks\/\d+$/.test(p)) {
-      return json(res, 200, { id: 47 });
-    }
-    if (
-      req.method === "GET" &&
-      /^\/projects\/\d+\/hooks\/\d+\/events$/.test(p)
-    ) {
-      return json(res, 200, []);
-    }
-    return json(res, 404, { message: "not found" });
-  });
+        return { json: [{ id: 47, url: RELAY_HOOK_URL }] };
+      },
+    },
+    {
+      method: "POST",
+      path: /^\/api\/v4\/projects\/\d+\/hooks$/,
+      answer: { status: 201, json: { id: 48 } },
+    },
+    {
+      method: "PUT",
+      path: /^\/api\/v4\/projects\/\d+\/hooks\/\d+$/,
+      answer: { json: { id: 47 } },
+    },
+    {
+      method: "GET",
+      path: /^\/api\/v4\/projects\/\d+\/hooks\/\d+\/events$/,
+      answer: { json: [] },
+    },
+  ];
 }
 
 async function runJob(
@@ -124,51 +87,30 @@ async function runJob(
   script: string,
   args: string[],
 ): Promise<void> {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    CI_API_V4_URL: `${s.baseUrl}/api/v4`,
-    GITLAB_TOKEN: "gitlab-token",
-    KIT_WEBHOOK_URL: RELAY_HOOK_URL,
-    KIT_WEBHOOK_TOKEN: "hook-secret",
-    KIT_GROUP: s.group,
-  };
-  delete env.GITLAB_HOST;
-  delete env.GITLAB_GROUP_ACCESS_TOKEN;
-  delete env.GITLAB_WEBHOOK_TOKEN;
-  delete env.CI_PROJECT_ID;
-  delete env.CI_PROJECT_ROOT_NAMESPACE;
+  const env = jobEnv(
+    {
+      CI_API_V4_URL: `${s.baseUrl}/api/v4`,
+      GITLAB_TOKEN: "gitlab-token",
+      KIT_WEBHOOK_URL: RELAY_HOOK_URL,
+      KIT_WEBHOOK_TOKEN: "hook-secret",
+      KIT_GROUP: s.group,
+    },
+    { drop: ["CI_PROJECT_ID", "CI_PROJECT_ROOT_NAMESPACE"] },
+  );
 
-  const result = await new Promise<{
-    stdout: string;
-    stderr: string;
-    code: number | null;
-  }>((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      ["--experimental-strip-types", path.join(REPO_ROOT, script), ...args],
-      { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`${script} did not exit in 15s: ${stderr}`));
-    }, 15_000);
-    child.on("error", (error: Error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on("close", (code: number | null) => {
-      clearTimeout(timer);
-      resolve({ stdout, stderr, code });
-    });
+  const result = await runNode(script, {
+    args,
+    env,
+    timeoutMs: 15_000,
+    label: script,
   });
 
   s.stdout = result.stdout;
   s.stderr = result.stderr;
   s.exitCode = result.code;
+  s.requests = (s.servers[0]?.requests ?? []).map(
+    (r) => `${r.method} ${r.path.replace(/^\/api\/v4/, "")}${r.query}`,
+  );
 }
 
 function traceLines(s: SweepState): string[] {
@@ -195,7 +137,7 @@ Given(
       requests: [],
       baseUrl: "",
     };
-    const server = await gitlabServer(s);
+    const server = await startRouteServer(gitlabRoutes(s));
     s.servers = [server];
     s.baseUrl = server.url;
     ctx.state = s as unknown as Record<string, unknown>;

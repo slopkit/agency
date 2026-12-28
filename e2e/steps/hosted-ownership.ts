@@ -9,24 +9,25 @@
  */
 import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { createRelayRouter } from "../../relay/server.ts";
 import { createMemoryTenantStore } from "../../src/tenants/memory-store.ts";
 import type { ConsoleSession } from "../../relay/console/sessions.ts";
-
-type Reply = {
-  status: number;
-  body: string;
-  headers?: Record<string, string>;
-};
+import {
+  accountMembershipRoute,
+  membershipPage,
+  startRouteServer,
+  startServer,
+  type LocalServer,
+  type MembershipPage,
+} from "../support/harness.ts";
 
 type HostedState = {
-  servers: Array<{ close: () => Promise<void> }>;
+  servers: LocalServer[];
   store: ReturnType<typeof createMemoryTenantStore>;
   consoleUrl?: string;
   githubUrl?: string;
-  githubRequests: Array<{ path: string; authorization: string | null }>;
-  pages: Reply[];
+  pages: MembershipPage[];
   answer?: { status: number; body: unknown };
 };
 
@@ -34,47 +35,6 @@ const OWNER = { login: "bob", id: 77 };
 
 function state(ctx: Context): HostedState {
   return ctx.state as unknown as HostedState;
-}
-
-function membershipPage(status: number, body: string, headers: Record<string, string> = {}): Reply {
-  return { status, body, headers };
-}
-
-async function listen(
-  handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    Promise.resolve(handler(req, res)).catch((error: unknown) => {
-      res.writeHead(500, { "content-type": "text/plain" });
-      res.end(String(error));
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("local fake server did not bind a port");
-  }
-  return {
-    url: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
-}
-
-/** GitHub's membership listing: page 1 by default, the next page when `page=2`. */
-async function githubServer(s: HostedState): Promise<{ url: string; close: () => Promise<void> }> {
-  return await listen((req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    s.githubRequests.push({ path: url.pathname + url.search, authorization: req.headers.authorization ?? null });
-    if (url.pathname !== "/user/memberships/orgs") {
-      res.writeHead(404, { "content-type": "application/json" });
-      res.end(JSON.stringify({ message: "not found" }));
-      return;
-    }
-    const page = Number(url.searchParams.get("page") ?? "1");
-    const reply = s.pages[Math.min(page, s.pages.length) - 1] ?? membershipPage(200, "[]");
-    res.writeHead(reply.status, { "content-type": "application/json", ...(reply.headers ?? {}) });
-    res.end(reply.body);
-  });
 }
 
 After(async (ctx: Context) => {
@@ -88,11 +48,12 @@ Given(
     const s: HostedState = {
       servers: [],
       store: createMemoryTenantStore(),
-      githubRequests: [],
       pages: [membershipPage(200, "[]")],
     };
     ctx.state = s as unknown as Record<string, unknown>;
-    const github = await githubServer(s);
+    const github = await startRouteServer([
+      accountMembershipRoute(() => s.pages),
+    ]);
     const env: NodeJS.ProcessEnv = {
       KIT_HOSTED: "1",
       RELAY_PUBLIC_ORIGIN: "https://relay.cloud.test",
@@ -120,7 +81,7 @@ Given(
       },
       consoleSession: session,
     });
-    const relay = await listen(async (req: IncomingMessage, res: ServerResponse) => {
+    const relay = await startServer(async (req: IncomingMessage, res) => {
       await handler(req, res);
     });
     s.servers = [github, relay];

@@ -9,19 +9,23 @@
  */
 import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
-
-type Session = { id: string; name: string; agent: string; status: string };
+import {
+  jobEnv,
+  rawFileRoute,
+  runNode,
+  startRigServer,
+  startRouteServer,
+  type LocalServer,
+  type RigSession,
+} from "../support/harness.ts";
 
 /** The runtime's answer when a recovery prompt is refused. */
 type PromptRefusal = { status: number; body: unknown };
 
 type WatchState = {
-  servers: Array<{ close: () => Promise<void> }>;
-  sessions: Map<string, Session>;
+  servers: LocalServer[];
+  gitlab?: LocalServer;
+  sessions: Map<string, RigSession>;
   nextId: number;
   creates: Array<Record<string, unknown>>;
   deletes: string[];
@@ -37,136 +41,8 @@ type WatchState = {
   exitCode?: number | null;
 };
 
-const REPO_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../..",
-);
-
 function state(ctx: Context): WatchState {
   return ctx.state as unknown as WatchState;
-}
-
-function json(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body);
-  res.writeHead(status, {
-    "content-type": "application/json",
-    "content-length": Buffer.byteLength(text),
-  });
-  res.end(text);
-}
-
-async function readBody(req: IncomingMessage): Promise<any> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string));
-  }
-  const raw = Buffer.concat(chunks).toString("utf8");
-  return raw ? JSON.parse(raw) : {};
-}
-
-async function listen(
-  handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    Promise.resolve(handler(req, res)).catch((error: unknown) => {
-      res.writeHead(500, { "content-type": "text/plain" });
-      res.end(String(error));
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("local fake server did not bind a port");
-  }
-  return {
-    url: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
-}
-
-/** The Rig runtime contract the job's client speaks, recording every call. */
-async function runtimeServer(
-  s: WatchState,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  return await listen(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const method = req.method ?? "GET";
-    const parts = url.pathname.split("/").filter(Boolean);
-
-    if (method === "GET" && parts.length === 4 && parts[0] === "v1" &&
-      parts[1] === "sessions" && parts[2] === "by-name") {
-      const name = decodeURIComponent(parts[3]);
-      const found = s.sessions.get(name);
-      if (!found) return json(res, 404, { error: "not found" });
-      return json(res, 200, found);
-    }
-    if (method === "GET" && parts.length === 2 && parts[0] === "v1" &&
-      parts[1] === "sessions") {
-      return json(res, 200, { sessions: [...s.sessions.values()] });
-    }
-    if (method === "POST" && parts.length === 2 && parts[0] === "v1" &&
-      parts[1] === "sessions") {
-      const body = await readBody(req);
-      const id = `new-${s.nextId++}`;
-      s.creates.push(body);
-      const created: Session = {
-        id,
-        name: body.name,
-        agent: body.agent,
-        status: "creating",
-      };
-      // The session is accepted, then the job's next read sees its status:
-      // `failed` (the 2026-12-19 shape) or `idle` so the watch prompts it.
-      s.sessions.set(body.name, { ...created, status: s.createStatus });
-      return json(res, 200, created);
-    }
-    if (method === "DELETE" && parts.length === 3 && parts[0] === "v1" &&
-      parts[1] === "sessions") {
-      const id = decodeURIComponent(parts[2]);
-      s.deletes.push(id);
-      for (const [name, session] of s.sessions) {
-        if (session.id === id) s.sessions.delete(name);
-      }
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    if (method === "POST" && parts.length === 4 && parts[0] === "v1" &&
-      parts[1] === "sessions" && parts[3] === "acp") {
-      const id = decodeURIComponent(parts[2]);
-      s.prompts.push(id);
-      const session = [...s.sessions.values()].find((x) => x.id === id);
-      if (!session || session.status === "failed") {
-        return json(res, 409, {
-          error: {
-            code: -32000,
-            message: `session/prompt failed: 409 session ${id} is failed`,
-          },
-        });
-      }
-      if (s.promptRefusal) {
-        return json(res, s.promptRefusal.status, s.promptRefusal.body);
-      }
-      return json(res, 200, {
-        result: { stopReason: "end_turn", updates: [] },
-      });
-    }
-    json(res, 404, { error: `no fake runtime route for ${method} ${url.pathname}` });
-  });
-}
-
-/** GitLab's raw-file endpoint: the wiki page is missing this night. */
-async function gitlabServer(
-  s: WatchState,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  return await listen((req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    s.pageReads.push(url.pathname + url.search);
-    if (req.method === "GET" && url.pathname.includes("/repository/files/")) {
-      return json(res, 404, { message: "404 File Not Found" });
-    }
-    json(res, 404, { message: "not found" });
-  });
 }
 
 After(async (ctx: Context) => {
@@ -192,9 +68,16 @@ async function startNight(
     ...(opts.promptRefusal ? { promptRefusal: opts.promptRefusal } : {}),
   };
   ctx.state = s as unknown as Record<string, unknown>;
-  const runtime = await runtimeServer(s);
-  const gitlab = await gitlabServer(s);
+  const runtime = await startRigServer(s, {
+    createReplyStatus: "creating",
+    // The session is accepted, then the job's next read sees its status:
+    // `failed` (the 2026-12-19 shape) or `idle` so the watch prompts it.
+    storedStatus: opts.createStatus,
+    ...(opts.promptRefusal ? { promptRefusal: opts.promptRefusal } : {}),
+  });
+  const gitlab = await startRouteServer([rawFileRoute()]);
   s.servers = [runtime, gitlab];
+  s.gitlab = gitlab;
   ctx.state.runtimeUrl = runtime.url;
   ctx.state.gitlabUrl = gitlab.url;
 }
@@ -226,8 +109,7 @@ Given(
 
 async function followMissingPage(ctx: Context, watchS: number): Promise<void> {
   const s = state(ctx);
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
+  const env = jobEnv({
     RIG_RUNTIME_URL: String(ctx.state.runtimeUrl),
     RIG_RUNTIME_TOKEN: "runtime-token",
     CI_API_V4_URL: `${String(ctx.state.gitlabUrl)}/api/v4`,
@@ -238,53 +120,19 @@ async function followMissingPage(ctx: Context, watchS: number): Promise<void> {
     CI_PROJECT_ID: "102",
     CI_PROJECT_PATH: "slopkit/agency",
     CI_DEFAULT_BRANCH: "main",
-  };
-  // A role child token or a memory-layer setting inherited from the shell
-  // would change the client path or the create env; keep the scenario plain.
-  delete env.RIG_TOKEN_STEWARD;
-  delete env.KIT_MEMORY_BACKEND;
-  delete env.KIT_MEMORY_LAYER_GROUPS;
-  delete env.KIT_MEMORY_TIERED_PROJECTS;
-  delete env.GITLAB_GROUP_ACCESS_TOKEN;
-  delete env.CI_PIPELINE_ID;
-  delete env.CI_PIPELINE_CREATED_AT;
+  });
 
-  const result = await new Promise<{
-    stdout: string;
-    stderr: string;
-    code: number | null;
-  }>((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [
-        "--experimental-strip-types",
-        path.join(REPO_ROOT, "src/cli/steward-daily.ts"),
-        "--watch-s",
-        String(watchS),
-      ],
-      { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`steward-daily did not exit in 15s: ${stderr}`));
-    }, 15_000);
-    child.on("error", (error: Error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on("close", (code: number | null) => {
-      clearTimeout(timer);
-      resolve({ stdout, stderr, code });
-    });
+  const result = await runNode("src/cli/steward-daily.ts", {
+    args: ["--watch-s", String(watchS)],
+    env,
+    timeoutMs: 15_000,
+    label: "steward-daily",
   });
 
   s.stdout = result.stdout;
   s.stderr = result.stderr;
   s.exitCode = result.code;
+  s.pageReads = (s.gitlab?.requests ?? []).map((r) => r.path + r.query);
 }
 
 When("the steward daily job follows the missing page", async (ctx: Context) => {
