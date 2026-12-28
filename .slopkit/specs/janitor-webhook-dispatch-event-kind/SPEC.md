@@ -7,19 +7,20 @@ kind: spec
 ## Problem Statement
 
 The relay turns a forge event into agent wakes through one dispatch function of
-576 lines in [relay/server.ts](../../../relay/server.ts), in a 2,014-line file on
-main `a2ab1a11`. It handles three event kinds in one body:
+566 lines in [relay/server.ts](../../../relay/server.ts), in a 2,016-line file on
+main `779a165e`. It handles three event kinds in one body:
 
 - `note` (about 160 lines): bot and operator identity checks, previous-note
   read, role resolution, GitHub lane adoption, and the dispatch loop.
 - `ci` (about 50 lines): merge request and pipeline reads, the consecutive
   failure cap, and the wake decision.
-- `change` (about 300 lines across reopen, close, merge, open and update): label
+- `change` (about 290 lines across reopen, close, merge, open and update): label
   writes, lane issue close, split wake, session wipes, the janitor sweep after
   a refactor merge, GitHub per-label coalescing, and the own-working-state skip.
 
-Five helpers beside it (settled labels, issue summon, human-opened merge request
-dispatch, merged-label clearing, question clearing) add about 210 lines.
+Six helpers beside it (the per-label delivery check, settled labels, issue
+summon, human-opened merge request dispatch, merged-label clearing, question
+clearing) add about 250 lines.
 
 Every branch reads one context object of 20 fields: connection, project path and
 id, GitLab URL and token, dispatch deps, previous-note reader, operator identity
@@ -33,7 +34,7 @@ took 119 commits in the ninety days to 2026-12-28, and recent ones touched this
 dispatch repeatedly: the subscription prompt line on a subscribed merge request,
 GitHub issue-lane open and close, the janitor sweep after a refactor merge, the
 label-wake gate, and merged-label clearing. Each change was reviewed against
-three unrelated event kinds in one 576-line diff. The webhook transaction around
+three unrelated event kinds in one 566-line diff. The webhook transaction around
 it is already a list of named stages ([relay/webhook.ts](../../../relay/webhook.ts)),
 and the route groups were split in earlier specs; this dispatch body is the
 largest piece those specs left behind.
@@ -56,7 +57,7 @@ webhook suite remains the behavior pin.
 
 - Size: medium
 - Shape: single-epic
-- Rationale: one 576-line dispatch body split by event kind, with the existing
+- Rationale: one 566-line dispatch body split by event kind, with the existing
   webhook suite pinning behavior and each kind reviewable on its own. The epic
   plan decides the task split.
 
@@ -103,15 +104,21 @@ webhook suite remains the behavior pin.
   still records a merge; a person's note clears an open question before
   dispatch; a GitHub label update reads the settled label set; an own working
   state skips only for a machine actor.
-- Per-handler state keeps its lifetime. The GitHub failure cap set and the
-  label-wake gate are still created once per handler and shared across
-  deliveries, never per event.
+- State keeps its lifetime. The GitHub failure cap set and the janitor sweep
+  key stay process-lifetime module sets that the wiring passes in and every
+  handler instance shares, including one handler per hosted connection; only
+  the label-wake gate is created once per handler instance, shared across
+  deliveries and by the note, open and update handlers. The server still
+  exports `resetJanitorSweeps`, which the unchanged webhook suite imports to
+  reset the sweep set.
 - Rules that already have a home stay there: role resolution, label predicates,
   the pure pipeline wake decision, lane label mapping and the identity catalog.
   Dispatch modules import them and do not restate them.
-- Dispatch modules do not import the server module; the server wires them, the
-  same one-way rule as the route groups. Any module the server reaches is on
-  the image copy list that the Dockerfile test walks.
+- Dispatch modules do not import the server module at runtime; the server wires
+  them, the same one-way rule as the route groups. The runtime-import test that
+  guards the route groups covers the new modules, checking both the same
+  directory (`./server.ts`) and a subdirectory (`../server.ts`). Any module the
+  server reaches is on the image copy list that the Dockerfile test walks.
 
 ## Migration order
 
@@ -126,7 +133,7 @@ Each step ships with the full suite green and no behavior delta.
 4. Move the change actions one at a time in this order: reopen, close, open,
    update, merge (the largest last), each with the suite green before the next.
 5. Shrink the shared context to the common inputs and per-kind slices, move the
-   five helper functions beside the handler that uses each, and update any
+   six helper functions beside the handler that uses each, and update any
    table or doc that names a new home.
 
 ## Risks
@@ -135,9 +142,13 @@ Each step ships with the full suite green and no behavior delta.
   tests. Keep exact wording and order, including the subscription line prepended
   before dispatch and the state-tailored message on label updates. Each step
   compares log output and dispatch calls in tests.
-- The failure cap set and label-wake gate hold state across deliveries. Rebuilding
-  either inside a handler call would re-arm a cap or coalesce window and change
-  behavior; the tests that send repeated events must pin the shared instance.
+- The failure cap set and janitor sweep set hold state for the process, and the
+  label-wake gate holds state for one handler instance. Rebuilding the cap or
+  sweep set per handler instance would re-arm a cap or a sweep, and the HTTP
+  suite would not catch it because its tests use the module set; a direct case
+  must show two handler instances sharing one cap set. Rebuilding the gate
+  inside a handler call would re-arm the coalesce window; a shared instance must
+  serve two deliveries and the note handler's lane adoption.
 - A branch's guard order is behavior. Merge label clearing above the runtime
   guard, note question clearing before dispatch, and the GitHub per-label
   settled read all decide whether a side effect or an error answer happens.
@@ -156,11 +167,12 @@ Each step ships with the full suite green and no behavior delta.
 - After each kind moves, test its handler directly at the dispatcher seam with
   injected context fakes, covering the decisions that were only observable
   through HTTP: note operator request versus bot drop, previous-author role
-  resolution and GitHub lane adoption; CI wake decision, failure cap, and the
-  missing merge request, token or runtime returns; change reopen, close, open,
-  update and merge including GitHub per-label coalescing, the own-working-state
-  skip for a machine actor, human question answers, merge label clearing with a
-  failing write, lane issue close, the janitor sweep and split wakes.
+  resolution and GitHub lane adoption; CI wake decision, failure cap (including
+  two handler instances sharing one cap set), and the missing merge request,
+  token or runtime returns; change reopen, close, open, update and merge
+  including GitHub per-label coalescing, the own-working-state skip for a
+  machine actor, human question answers, merge label clearing with a failing
+  write, lane issue close, the janitor sweep and split wakes.
 - Pure decisions keep their existing seams: the pipeline wake decision, role
   resolution, label predicates and identity catalog get no new fixture.
 - Prior art: the route-group tests beside their handlers, and the existing
