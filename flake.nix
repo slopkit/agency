@@ -578,6 +578,7 @@
                   jq -e '.services.ask.command == ["ask-service"]' "$role/services.json" >/dev/null
                   jq -e '.services.ask.env.ASK_LISTEN == "127.0.0.1:7344"' "$role/services.json" >/dev/null
                   jq -e '.services.flue.env.ASK_MCP_URL == "http://127.0.0.1:7344/mcp"' "$role/services.json" >/dev/null
+                  jq -e '.services.flue.env.FLUE_RUN_COST_LIMIT_USD == "1"' "$role/services.json" >/dev/null
                   # The tool list follows the session's memory system (memoryLayerFromEnv).
                   jq -e '.services.flue.env | has("MEM_MCP_TOOLS") | not' "$role/services.json" >/dev/null
                   test -x "$(jq -r .path "$role/runtime.json")/mem-service"

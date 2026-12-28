@@ -84,6 +84,23 @@ describe("relay/Dockerfile copies what the server imports", () => {
     expect(relayModules("server.ts")).toContain("console/app.ts");
   });
 
+  it("copies the dispatch directory as a directory", () => {
+    expect(copiedRelayFiles()).toContain("agent-dispatch");
+    for (
+      const path of [
+        "agent-dispatch/dispatcher.ts",
+        "agent-dispatch/ci.ts",
+        "agent-dispatch/note.ts",
+        "agent-dispatch/open.ts",
+        "agent-dispatch/update.ts",
+        "agent-dispatch/shared.ts",
+        "agent-dispatch/types.ts",
+      ]
+    ) {
+      expect(relayModules("server.ts"), path).toContain(path);
+    }
+  });
+
   it("copies the route directory as a directory", () => {
     expect(copiedRelayFiles()).toContain("routes");
     for (

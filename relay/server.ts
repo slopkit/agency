@@ -1,33 +1,18 @@
 import { errorMessage } from "../src/errors.ts";
-import { sleep } from "../src/util/timeout.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { Pool } from "pg";
-import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
 import {
   createOperatorIdentity,
   type OperatorActor,
 } from "../src/relay/operator-identity.ts";
-import {
-  roleFromLabels,
-} from "../src/agents/identities.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
-import { stateWakeMessage } from "../src/relay/docs-step-message.ts";
-import {
-  touchesKitOrStatus,
-  type TriggerVars,
-} from "../src/relay/gitlab-payload.ts";
+import type { TriggerVars } from "../src/relay/gitlab-payload.ts";
 import type { ForgeEvent } from "../src/forge/events.ts";
 import type { KitRole } from "../src/roles.ts";
 import { forgeKindFromEnv } from "../src/forge/from-env.ts";
 import { envForgeConnection } from "../src/tenants/env-tenant.ts";
-import {
-  isMachineActor,
-  noteRoleOf,
-  roleOfAccount,
-  summonedRoles,
-} from "../src/tenants/identities.ts";
 import type { TokenProvider } from "../src/tenants/tokens.ts";
 import type { ForgeConnection } from "../src/tenants/types.ts";
 import { createDailyRunClaims } from "../src/scheduler/claims.ts";
@@ -52,7 +37,7 @@ import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
 import type { DailySessionClient } from "../src/runtime/daily-session.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
-import { HUMAN, KIT, type MrStatus, STATUS, parseMrStatus } from "../src/gitlab/labels.ts";
+import { KIT } from "../src/gitlab/labels.ts";
 import { clearLiveWorkLabelsAfterMerge } from "../src/gitlab/merged-labels.ts";
 import {
   gitlabApiUrlForBase,
@@ -62,12 +47,6 @@ import { gitlabFetch } from "../src/gitlab/http.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import type { Subscription } from "../src/subscriptions/types.ts";
 import {
-  ciWakeMessage,
-  decidePipelineWake,
-  leadingFailures,
-} from "../src/relay/pipeline-wake.ts";
-import {
-  dispatchAgentWork,
   resolveCloneFromEnv,
   transcriptReaderFromEnv,
   type DispatchDeps,
@@ -83,8 +62,6 @@ import {
   type RelayObservability,
 } from "./observability.ts";
 import {
-  MISSING_RUNTIME,
-  ciCapKey,
   ciCapNotified,
   defaultEnsureWebhook,
   defaultPostRelayNote,
@@ -106,6 +83,12 @@ import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
 import { createConnectionHandlers } from "./connection-handlers.ts";
 import { sendBody } from "./reply.ts";
 import { abandonWaitingWakes } from "./runtime-wait.ts";
+import { dispatchAgentEvent } from "./agent-dispatch/dispatcher.ts";
+import {
+  createDispatchClosure,
+  logChangeEntry,
+  missingRuntime,
+} from "./agent-dispatch/shared.ts";
 import { createConnectionsHandler } from "./routes/connections.ts";
 import { createHostedAccountHandler } from "./routes/hosted-account.ts";
 import { createHostedAppHandler } from "./routes/hosted-app.ts";
@@ -143,10 +126,8 @@ import {
   createLabelWakeGate,
   closeLaneIssue,
   ensureLabelCatalog,
-  ISSUE_LANE_ROLES,
   issueOfLaneBranch,
   isEnrolled,
-  summonLaneLabels,
   type IssueLaneOutcome,
   openLaneFromIssue,
 } from "../src/relay/forge-lane.ts";
@@ -968,6 +949,7 @@ export function createRelayHandler(
         labelSettleMs: deps.labelSettleMs ?? LABEL_SETTLE_MS,
         openIssueLane,
         closeIssueLane,
+        ciCapNotified,
       });
     },
   });
@@ -1007,163 +989,6 @@ export function createRelayHandler(
       if (await route(req, res, url)) return;
     }
   };
-}
-
-function missingRuntime(): AgentHandleResult {
-  return { dispatched: 0, error: MISSING_RUNTIME };
-}
-
-/** GitHub's per-label deliveries; GitLab sends one update with every label. */
-function isPerLabelDelivery(hostKind: string): boolean {
-  return hostKind === "pull_request.labeled" ||
-    hostKind === "pull_request.unlabeled";
-}
-
-/**
- * The change's labels once the deliveries of one write have landed. The
- * payload's own list is the fallback: a failed read still wakes on what the
- * delivery said.
- */
-async function settledLabels(
-  ctx: {
-    projectId: string;
-    apiToken: string;
-    env: NodeJS.ProcessEnv;
-    labelSettleMs?: number;
-    readMr?: RelayDeps["readMr"];
-  },
-  mrIid: number,
-  fallback: string[],
-): Promise<string[]> {
-  const wait = ctx.labelSettleMs ?? 0;
-  if (wait > 0) await sleep(wait);
-  try {
-    const read = ctx.readMr
-      ? await ctx.readMr({ projectId: ctx.projectId, mrIid, token: ctx.apiToken })
-      : await defaultReadMr({
-        projectId: ctx.projectId,
-        mrIid,
-        token: ctx.apiToken,
-        env: ctx.env,
-      });
-    return read?.labels ?? fallback;
-  } catch (error) {
-    console.error(
-      `relay: label read failed project=${ctx.projectId} mr=!${mrIid}: ${errorMessage(error)}`,
-    );
-    return fallback;
-  }
-}
-
-/**
- * A summon on an issue: open the lane change it asks for (see
- * `openLaneFromIssue`). The change's own open or label deliveries wake the
- * role, so this dispatches nothing itself.
- */
-async function summonOnIssue(
-  event: Extract<ForgeEvent, { kind: "note" }>,
-  ctx: {
-    connection: ForgeConnection;
-    projectId: string;
-    dispatchDeps: DispatchDeps | null;
-    defaultBranch?: string;
-    openIssueLane?: NonNullable<RelayDeps["openIssueLane"]>;
-  },
-): Promise<AgentHandleResult> {
-  const issueNumber = event.issueNumber;
-  if (!issueNumber || !ctx.openIssueLane || event.note.system) return null;
-  if (isMachineActor(ctx.connection, event.actor)) return null;
-  const roles = summonedRoles(ctx.connection, event.note.body.slice(0, 4000));
-  if (roles.length === 0) return null;
-  const who = event.actor?.username ?? "?";
-  if (event.authorCanWrite === false) {
-    console.log(
-      `relay: issue summon ignored project=${ctx.projectId} issue=#${issueNumber} ` +
-        `user=${who} (no write access)`,
-    );
-    return null;
-  }
-  // A change nobody can work would sit open with a status that promises work.
-  if (!ctx.dispatchDeps) return missingRuntime();
-  const role = roles.find((r) => ISSUE_LANE_ROLES.includes(r)) ?? roles[0]!;
-  const outcome = await ctx.openIssueLane({
-    projectId: ctx.projectId,
-    issueNumber,
-    role,
-    defaultBranch: ctx.defaultBranch || "main",
-    ...(event.actor?.username ? { actor: event.actor.username } : {}),
-  });
-  console.log(
-    `relay: issue summon project=${ctx.projectId} issue=#${issueNumber} ` +
-      `role=${role} user=${who} outcome=${outcome.action}` +
-      ("number" in outcome ? ` mr=!${outcome.number}` : ""),
-  );
-  return { dispatched: 0 };
-}
-
-/**
- * A human opened an MR that already carries a `kit::*` kind.
- *
- * "Open a task and the planner picks it up" was false: human-opened MRs were
- * deliberately silent, so the opener had to add and remove a label to kick the
- * lane. A human who files work under a kit:: kind has said what they want, so
- * the state role wakes — the same role a label flip would have chosen.
- *
- * When the MR carries no `status::*` label the relay adds `status::draft` and
- * stops: that write arrives as a label-update webhook, which dispatches once.
- * Dispatching here as well would prompt the same session twice.
- */
-async function dispatchHumanOpenedMr(
-  ctx: { apiToken: string; dispatchDeps: DispatchDeps | null; env?: NodeJS.ProcessEnv },
-  args: {
-    projectId: string;
-    mrIid: number;
-    mrId: number;
-    labels: string[];
-    actor: string | undefined;
-    run: (work: AgentWork) => Promise<unknown>;
-  },
-): Promise<AgentHandleResult> {
-  const kind = args.labels.find(
-    (label) =>
-      label === KIT.spec ||
-      label === KIT.epic ||
-      label === KIT.task ||
-      label === KIT.docs,
-  );
-  if (!kind) return null;
-  if (!ctx.dispatchDeps) return missingRuntime();
-  const status = parseMrStatus(args.labels);
-  if (!status) {
-    if (!ctx.apiToken) return null;
-    const next = [...args.labels, STATUS.draft];
-    await forgeForProject(args.projectId, ctx.apiToken, ctx.env).updateChange(
-      args.mrIid,
-      { labels: next },
-    );
-    console.log(
-      `relay: mr open by ${args.actor ?? "?"} added ${STATUS.draft} ` +
-        `project=${args.projectId} mr=!${args.mrIid}`,
-    );
-    return { dispatched: 0 };
-  }
-  const role = roleFromLabels(args.labels);
-  if (!role) return { dispatched: 0 };
-  await args.run({
-    projectId: args.projectId,
-    mrIid: args.mrIid,
-    mrId: args.mrId,
-    role,
-    mode: "agent",
-    message:
-      `MR !${args.mrIid} opened by ${args.actor ?? "a human"} with ${kind} and ${status}`,
-    reason: "mr_opened",
-  });
-  console.log(
-    `relay: mr open by human project=${args.projectId} mr=!${args.mrIid} ` +
-      `role=${role}`,
-  );
-  return { dispatched: 1 };
 }
 
 /**
@@ -1224,50 +1049,6 @@ async function clearMergedMrLabels(
   }
 }
 
-/**
- * Clear `human::question` when a person replies on the MR.
- *
- * The label is the workflow's one "needs a human" marker: `mr_ask_human` adds
- * it and `mr_merge` refuses while it is present. A human reply is the answer, so
- * it goes before the note wake — the agent must be able to continue and merge.
- * Best-effort: the note still dispatches if the write fails, and the agent reads
- * the reply either way.
- */
-async function clearQuestionOnReply(
-  ctx: {
-    projectId: string;
-    apiToken: string;
-    readMr?: RelayDeps["readMr"];
-    writeMrLabels?: RelayDeps["writeMrLabels"];
-  },
-  mrIid: number,
-): Promise<void> {
-  try {
-    const readMr = ctx.readMr ?? defaultReadMr;
-    const writeMrLabels = ctx.writeMrLabels ?? defaultWriteMrLabels;
-    const mr = await readMr({
-      projectId: ctx.projectId,
-      mrIid,
-      token: ctx.apiToken,
-    });
-    if (!mr || !mr.labels.includes(HUMAN.question)) return;
-    await writeMrLabels({
-      projectId: ctx.projectId,
-      mrIid,
-      labels: mr.labels.filter((label) => label !== HUMAN.question),
-      token: ctx.apiToken,
-    });
-    console.log(
-      `relay: human question answered project=${ctx.projectId} mr=!${mrIid}`,
-    );
-  } catch (error) {
-    console.error(
-      `relay: human question label not cleared ` +
-        `project=${ctx.projectId} mr=!${mrIid} (${errorMessage(error)})`,
-    );
-  }
-}
-
 async function handleAgentWebhook(
   event: ForgeEvent,
   ctx: {
@@ -1300,240 +1081,25 @@ async function handleAgentWebhook(
     labelSettleMs?: number;
     openIssueLane?: NonNullable<RelayDeps["openIssueLane"]>;
     closeIssueLane?: NonNullable<RelayDeps["closeIssueLane"]>;
+    /**
+     * Merge requests whose consecutive-failure cap wake was already
+     * delivered; `createRelayHandler` passes the process-lifetime set.
+     */
+    ciCapNotified: Set<string>;
   },
 ): Promise<AgentHandleResult> {
-  const run = (work: AgentWork) => {
-    if (!ctx.dispatchDeps) return Promise.reject(new Error(MISSING_RUNTIME));
-    // Enrich, do not re-dispatch: a subscribed MR that has an agent-facing
-    // dispatch (a label-flip wake) carries the subscription line in that same
-    // message. Mechanical runs are deliberately left alone — the scaffolder
-    // split prompt is a scripted instruction where "decide whether to act"
-    // invites deliberation, and `wipe` has no message at all.
-    const enrich = ctx.subscriptionLine && work.mode === "agent" &&
-      work.message;
-    const message = enrich
-      ? `${ctx.subscriptionLine}\n\n${work.message}`
-      : work.message;
-    return dispatchAgentWork(
-      {
-        ...work,
-        message,
-        projectPath: work.projectPath ?? ctx.projectPath,
-      },
-      ctx.dispatchDeps,
-    );
-  };
+  const run = createDispatchClosure({
+    dispatchDeps: ctx.dispatchDeps,
+    projectPath: ctx.projectPath,
+    subscriptionLine: ctx.subscriptionLine,
+  });
 
-  if (event.kind === "note") {
-    const user = event.actor;
-    const mr = event.change;
-    if (!mr) return await summonOnIssue(event, ctx);
-    if (event.note.system) return null;
-    if (
-      event.authorCanWrite === false &&
-      !isMachineActor(ctx.connection, user)
-    ) {
-      console.log(
-        `relay: note ignored project=${ctx.projectId} mr=!${mr.number} ` +
-          `user=${user?.username ?? "?"} (no write access)`,
-      );
-      return null;
-    }
-
-    const noteBody = event.note.body.slice(0, 4000);
-    // Parsed once: the bot-drop guard and the operator note's role list are the
-    // same answer to "which roles does this note name".
-    const mentions = summonedRoles(ctx.connection, noteBody);
-
-    // The bot drop stays the default: a machine write never asks for an agent
-    // run. One exception — the operator naming a role in a comment is how a
-    // person restarts a stopped session without visiting the MR, and the
-    // operator's credential is a bot's. The exception is decided by user id
-    // (`isOperatorActor`), never by username, and only for a note that names a
-    // role other than the operator itself.
-    //
-    // A bot note that names no role is dropped here, before the runtime check:
-    // it dispatches nothing, so a relay with no Rig owes it no error either.
-    // A bot note that *does* name a role is a possible operator request, so it
-    // reaches the runtime check first — on a relay with no Rig that costs one
-    // logged error instead of one `/user` read, which is the cheaper failure.
-    const botActor = isMachineActor(ctx.connection, user);
-    const operatorRequest = botActor &&
-      mentions.some((role) => role !== "operator");
-    if (botActor && !operatorRequest) return null;
-
-    // Only a note that can dispatch reaches the runtime check and the identity
-    // read, in that order: no Rig means no `/user` call.
-    if (!ctx.dispatchDeps) return missingRuntime();
-
-    const operator = operatorRequest
-      ? await ctx.isOperatorActor(user)
-      : false;
-    if (operatorRequest) {
-      console.log(
-        `relay: note actor verdict project=${ctx.projectId} ` +
-          `mr=!${mr.number} user=${user?.username ?? "?"} ` +
-          `operator=${operator}`,
-      );
-    }
-    if (botActor && !operator) return null;
-
-    const mrIid = mr.number;
-    const mrId = mr.id;
-    const labels = mr.labels;
-    // A human replying is the answer to an agent's question. Clear the marker
-    // before dispatch so the reply that unblocks the agent also unblocks the
-    // merge it was refusing; a failed write leaves the note wake intact. An
-    // operator note is not an answer: the question stays open and the merge
-    // stays refused.
-    if (!operator && ctx.apiToken && labels.includes(HUMAN.question)) {
-      await clearQuestionOnReply(ctx, mrIid);
-    }
-    const currentNoteId = event.note.id;
-    let previousNoteAuthor: string | null = null;
-    let previousNoteBody: string | undefined;
-    // An operator request dispatches the roles it names and nothing else, so
-    // the previous author is not read for it (it would add a role).
-    if (!operator && ctx.apiToken) {
-      const previous = await ctx.fetchPrevNote({
-        gitlabUrl: ctx.gitlabUrl,
-        projectId: ctx.projectId,
-        token: ctx.apiToken,
-        mrIid,
-        currentNoteId,
-      });
-      previousNoteAuthor = typeof previous === "string"
-        ? previous
-        : previous?.author ?? null;
-      previousNoteBody = typeof previous === "string" ? undefined : previous?.body;
-    }
-    const roles = operator
-      ? resolveDispatchRoles({ labels, mentions, mentionsOnly: true }).filter(
-        (role) => role !== "operator",
-      )
-      : resolveDispatchRoles({
-        labels,
-        mentions,
-        previousRole: noteRoleOf(ctx.connection, {
-          author: previousNoteAuthor,
-          body: previousNoteBody ?? null,
-        }),
-        ignoreStateRole: mr.state === "merged" || mr.state === "closed",
-      });
-    console.log(
-      `relay: note project=${ctx.projectId} mr=!${mrIid} ` +
-        `user=${user?.username ?? "?"} actor=${operator ? "operator" : "human"} ` +
-        `labels=${labels.join(",") || "(none)"} ` +
-        `roles=${roles.join(",") || "(none)"} prevAuthor=${previousNoteAuthor ?? "none"}`,
-    );
-    if (roles.length === 0) {
-      console.log(
-        `relay: note no roles to dispatch project=${ctx.projectId} mr=!${mrIid}`,
-      );
-      return { dispatched: 0 };
-    }
-    // A person summoning a lane role on a change with no status has asked for
-    // that step: put the change on the lane first, so the role's status moves
-    // have a status to move from. The label deliveries this write causes are
-    // the same state, so the gate keeps them from waking the role again.
-    // GitHub only: GitLab projects reach the lane through their plan files and
-    // CI sync, and a GitLab summon on a plain MR stays a one-off.
-    const adopt = !operator && mr.state === "open" && mentions[0] &&
-        ctx.connection.forge === "github"
-      ? summonLaneLabels(mentions[0], labels)
-      : null;
-    if (adopt && ctx.apiToken) {
-      ctx.labelWakes?.admit(`${ctx.projectId}:${mrIid}`, adopt);
-      try {
-        await (ctx.writeMrLabels ?? defaultWriteMrLabels)({
-          projectId: ctx.projectId,
-          mrIid,
-          labels: adopt,
-          token: ctx.apiToken,
-        });
-        console.log(
-          `relay: note put mr on the lane project=${ctx.projectId} mr=!${mrIid} ` +
-            `labels=${adopt.join(",")}`,
-        );
-      } catch (error) {
-        console.error(
-          `relay: lane labels failed project=${ctx.projectId} mr=!${mrIid}: ${errorMessage(error)}`,
-        );
-      }
-    }
-    const mrTitle = mr.title.trim() || undefined;
-    const mrUrl = mr.url;
-    const author = user?.username || undefined;
-    let n = 0;
-    for (const role of roles) {
-      await run({
-        projectId: ctx.projectId,
-        mrIid,
-        mrId,
-        role,
-        mode: "agent",
-        message: noteBody,
-        reason: operator ? "operator_note" : "human_note",
-        ...(operator ? { requestedByOperator: true } : {}),
-        ...(currentNoteId != null ? { noteId: currentNoteId } : {}),
-        noteBody,
-        ...(author ? { author } : {}),
-        ...(mrTitle ? { mrTitle } : {}),
-        ...(mrUrl ? { mrUrl } : {}),
-      });
-      n += 1;
-    }
-    return { dispatched: n };
-  }
-
-  if (event.kind === "ci") {
-    const mrIid = event.changeNumber;
-    const status = event.status;
-    if (!mrIid || !status) return null;
-    if (!ctx.apiToken) return null;
-    if (!ctx.dispatchDeps) return missingRuntime();
-    const readMr = ctx.readMr ?? defaultReadMr;
-    const readPipelines = ctx.readMrPipelines ?? defaultReadMrPipelines;
-    const mr = await readMr({
-      projectId: ctx.projectId,
-      mrIid,
-      token: ctx.apiToken,
-    });
-    if (!mr) return null;
-    const pipelines = await readPipelines({
-      projectId: ctx.projectId,
-      mrIid,
-      token: ctx.apiToken,
-    }).catch(() => []);
-    const decision = decidePipelineWake({
-      pipelineStatus: status,
-      labels: mr.labels,
-      mrState: mr.state,
-      consecutiveFailures: leadingFailures(pipelines),
-      capAlreadyNotified: ciCapNotified.has(ciCapKey(ctx.projectId, mrIid)),
-    });
-    console.log(
-      `relay: pipeline project=${ctx.projectId} mr=!${mrIid} status=${status} ` +
-        `wake=${decision.wake} reason=${decision.reason}`,
-    );
-    if (!decision.wake) return { dispatched: 0 };
-    if (decision.reason === "ci_failed_cap") {
-      ciCapNotified.add(ciCapKey(ctx.projectId, mrIid));
-    }
-    await run({
-      projectId: ctx.projectId,
-      mrIid,
-      mrId: mr.id,
-      role: decision.role,
-      mode: "agent",
-      message: ciWakeMessage(decision, mrIid),
-      reason: decision.reason,
-      // A pipeline result is a new fact even when the role posted since the
-      // last label change; the preflight latch would drop exactly the wake the
-      // role promised to act on.
-      pipelineResult: true,
-    });
-    return { dispatched: 1 };
+  if (
+    event.kind === "note" || event.kind === "ci" ||
+    (event.kind === "change" &&
+      (event.action === "open" || event.action === "update"))
+  ) {
+    return await dispatchAgentEvent(event, ctx);
   }
 
   if (event.kind === "change") {
@@ -1542,10 +1108,7 @@ async function handleAgentWebhook(
     const mrId = change.id;
     let labels = change.labels;
 
-    console.log(
-      `relay: mr project=${ctx.projectId} mr=!${mrIid} action=${action} ` +
-        `labels=${labels.join(",") || "(none)"}`,
-    );
+    logChangeEntry(ctx, action, mrIid, labels);
 
     if (action === "reopen") {
       await ctx.markColdStart(ctx.projectId, mrIid);
@@ -1691,158 +1254,11 @@ async function handleAgentWebhook(
       return { dispatched: n };
     }
 
-    if (action === "open") {
-      // A bot-* agent opens an MR already labelled, so no label-update event
-      // follows and the lane role would never wake. Dispatch those.
-      // The guardian is `bot-guardian`, so kit::protector self-advance flows
-      // through this same path — no separate branch.
-      const actor = event.actor?.username;
-      // On GitHub a pull request opened with labels also sends a `labeled`
-      // delivery per label, in either order with this one. Both go through
-      // the label-wake gate, so whichever comes first wakes the role.
-      if (
-        ctx.connection.forge === "github" && ctx.labelWakes &&
-        parseMrStatus(labels) &&
-        !ctx.labelWakes.admit(`${ctx.projectId}:${mrIid}`, labels)
-      ) {
-        console.log(
-          `relay: mr open coalesced project=${ctx.projectId} mr=!${mrIid} ` +
-            `labels=${labels.join(",")}`,
-        );
-        return { dispatched: 0 };
-      }
-      // The role the opener acts for, if it is one of ours.
-      const actingRole = roleOfAccount(ctx.connection, actor);
-      if (!actingRole) {
-        return await dispatchHumanOpenedMr(ctx, {
-          projectId: ctx.projectId,
-          mrIid,
-          mrId,
-          labels,
-          actor,
-          run,
-        });
-      }
-      if (!ctx.dispatchDeps) return missingRuntime();
-      // The opener already acted; without this a scaffolder-opened draft spec
-      // would dispatch the scaffolder onto its own new MR.
-      const roles = resolveDispatchRoles({ labels })
-        .filter((role) => role !== actingRole);
-      console.log(
-        `relay: mr open project=${ctx.projectId} mr=!${mrIid} ` +
-          `roles=${roles.join(",") || "(none)"} (actor=${actor})`,
-      );
-      if (roles.length === 0) return { dispatched: 0 };
-      let n = 0;
-      for (const role of roles) {
-        await run({
-          projectId: ctx.projectId,
-          mrIid,
-          mrId,
-          role,
-          mode: "agent",
-          message: `MR !${mrIid} opened by ${actor}`,
-          reason: "mr_opened",
-        });
-        n += 1;
-      }
-      return { dispatched: n };
-    }
-
-    if (action === "update") {
-      const delta = event.labelDelta;
-      const mrState = change.state;
-      const answered = delta.removed.includes(HUMAN.question) &&
-        mrState !== "merged" && mrState !== "closed";
-      const actor = event.actor?.username;
-      // The relay clears `human::question` itself when a person replies, so the
-      // label-update event it causes must not wake the role a second time: the
-      // note path already dispatched it. A person removing the label by hand is
-      // a wake of its own — that is how "go ahead" is said without a note.
-      const selfCleared = answered &&
-        isMachineActor(ctx.connection, { username: actor });
-      if (
-        !touchesKitOrStatus(delta) && (!answered || selfCleared)
-      ) {
-        console.log(
-          `relay: mr update ignored (no kit/status/human question change) ` +
-            `project=${ctx.projectId} mr=!${mrIid}`,
-        );
-        return null;
-      }
-      if (!ctx.dispatchDeps) return missingRuntime();
-      // GitHub sends one delivery per label. Read the state they settle on and
-      // wake once for it; GitLab's one update already carries the whole set.
-      if (isPerLabelDelivery(event.hostKind) && ctx.labelWakes) {
-        const settled = await settledLabels(ctx, mrIid, labels);
-        if (!ctx.labelWakes.admit(`${ctx.projectId}:${mrIid}`, settled)) {
-          console.log(
-            `relay: mr label update coalesced project=${ctx.projectId} mr=!${mrIid} ` +
-              `labels=${settled.join(",") || "(none)"}`,
-          );
-          return { dispatched: 0 };
-        }
-        labels = settled;
-      }
-      // `in-progress` and `testing` are the working states a role writes as
-      // its turn starts (the developer and the janitor; the tester). Waking on
-      // one hands the role that wrote it a second prompt while it works. A
-      // person who sets one still wakes the role.
-      const status = parseMrStatus(labels);
-      if (
-        !answered &&
-        status !== null && OWN_WORKING_STATES.has(status) &&
-        isMachineActor(ctx.connection, { username: actor })
-      ) {
-        console.log(
-          `relay: mr label update is the role's own ${status} project=${ctx.projectId} ` +
-            `mr=!${mrIid} (actor=${actor})`,
-        );
-        return { dispatched: 0 };
-      }
-      const roles = resolveDispatchRoles({ labels });
-      console.log(
-        `relay: mr label update project=${ctx.projectId} mr=!${mrIid} ` +
-          `roles=${roles.join(",") || "(none)"} answered=${answered}`,
-      );
-      if (roles.length === 0) return { dispatched: 0 };
-      let n = 0;
-      const stateRole = roleFromLabels(labels);
-      for (const role of roles) {
-        const tailored = role === stateRole
-          ? stateWakeMessage(role, labels, mrIid)
-          : null;
-        await run({
-          projectId: ctx.projectId,
-          mrIid,
-          mrId,
-          role,
-          mode: "agent",
-          message: tailored ??
-            (answered
-              ? `MR !${mrIid} human::question cleared — a human answered. Read their reply and continue.`
-              : `MR !${mrIid} kit/status labels updated`),
-          reason: answered ? "human_question_answered" : "label_update",
-        });
-        n += 1;
-      }
-      return { dispatched: n };
-    }
-
     return null;
   }
 
   return null;
 }
-
-/**
- * States a role sets on its own MR as its turn starts. A machine account
- * writing one is that role at work, never a reason to wake anyone.
- */
-const OWN_WORKING_STATES: ReadonlySet<MrStatus> = new Set([
-  STATUS.inProgress,
-  STATUS.testing,
-]);
 
 type RelayHandler = ReturnType<typeof createRelayHandler>;
 

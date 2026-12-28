@@ -16,6 +16,7 @@ import { useLayerSkill } from "../skills/layer-skill.ts";
 import { stewardDailyBriefing } from "../runtime/daily-briefings.ts";
 import stewardSkill from "../skills/steward/SKILL.md";
 import mrDescription from "../skills/mr-description/SKILL.md";
+import { roleDurability, runCostLimitNote } from "./run-limits.ts";
 
 /**
  * Mention mode has its own text and never composes the daily briefing: the
@@ -59,4 +60,6 @@ export function Steward(options?: { model?: string }) {
 }
 Steward.initialData = stewardInitialDataSchema;
 Steward.agentName = "steward";
+Steward.durability = roleDurability;
+export const onRunCostLimit = runCostLimitNote("steward");
 Steward.identity = identityForRole("steward")!;

@@ -12,6 +12,7 @@ import scaffolding from "../skills/scaffolding/SKILL.md";
 import toSpec from "../skills/to-spec/SKILL.md";
 import toTickets from "../skills/to-tickets/SKILL.md";
 import mrDescription from "../skills/mr-description/SKILL.md";
+import { roleDurability, runCostLimitNote } from "./run-limits.ts";
 
 export function Scaffolder(options?: { model?: string }) {
   const session = mountAgentRuntime("scaffolder", options);
@@ -33,4 +34,6 @@ export function Scaffolder(options?: { model?: string }) {
 }
 Scaffolder.initialData = kitAgentInitialDataSchema;
 Scaffolder.agentName = "scaffolder";
+Scaffolder.durability = roleDurability;
+export const onRunCostLimit = runCostLimitNote("scaffolder");
 Scaffolder.identity = identityForRole("scaffolder")!;

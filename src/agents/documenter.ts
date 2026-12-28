@@ -8,6 +8,7 @@ import {
 } from "@slopkit/agency/runtime";
 import { useLayerSkill } from "../skills/layer-skill.ts";
 import reviewDocumentation from "../skills/review-documentation/SKILL.md";
+import { roleDurability, runCostLimitNote } from "./run-limits.ts";
 
 const WRITE_TECH_SKILLS = [
   "write-tech-core",
@@ -30,4 +31,6 @@ export function Documenter(options?: { model?: string }) {
 }
 Documenter.initialData = kitAgentInitialDataSchema;
 Documenter.agentName = "documenter";
+Documenter.durability = roleDurability;
+export const onRunCostLimit = runCostLimitNote("documenter");
 Documenter.identity = identityForRole("documenter")!;

@@ -19,6 +19,7 @@ import tdd from "../skills/tdd/SKILL.md";
 import verification from "../skills/verification-before-completion/SKILL.md";
 import { useLayerSkill } from "../skills/layer-skill.ts";
 import mrDescription from "../skills/mr-description/SKILL.md";
+import { roleDurability, runCostLimitNote } from "./run-limits.ts";
 
 function mentionBlurb(input: JanitorInitialData): string {
   const mr = input.mrIid ? `MR !${input.mrIid}` : "this MR";
@@ -74,4 +75,6 @@ export function Janitor(options?: { model?: string }) {
 }
 Janitor.initialData = janitorInitialDataSchema;
 Janitor.agentName = "janitor";
+Janitor.durability = roleDurability;
+export const onRunCostLimit = runCostLimitNote("janitor");
 Janitor.identity = identityForRole("janitor")!;

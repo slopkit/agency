@@ -34,7 +34,14 @@ include:
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # A push never cancels the `main` pipeline before it. The publish jobs run
+    # for what their own push changed, so a docs merge that cancels an image
+    # merge's pipeline does not publish in its place, and those images stay
+    # unpublished. The publish script keeps an older pipeline that publishes last
+    # from moving `latest` back.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      auto_cancel:
+        on_new_commit: none
     - if: $CI_PIPELINE_SOURCE == "schedule"
 
 default:
