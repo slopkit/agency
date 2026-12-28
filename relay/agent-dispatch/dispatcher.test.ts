@@ -1709,24 +1709,32 @@ describe("agent webhook dispatcher — update handler", () => {
     }
   });
 
-  it("returns null with no side effect for a change action it does not handle", async () => {
-    const { input, readMr, dispatch } = makeInput();
-    const result = await dispatchAgentEvent(
-      changeEvent("assigned", {
-        change: {
-          number: 12,
-          id: 7712,
-          title: "Fix the thing",
-          state: "open",
-          labels: ["kit::task"],
-        },
-        labelDelta: { added: [], removed: [] },
-      }),
-      input,
-    );
-    expect(result).toBeNull();
-    expect(readMr).not.toHaveBeenCalled();
-    expect(dispatch).not.toHaveBeenCalled();
+  it("returns null for a change action it does not handle after printing the entry line", async () => {
+    const logs = spyLogs();
+    try {
+      const { input, readMr, dispatch } = makeInput();
+      const result = await dispatchAgentEvent(
+        changeEvent("assigned", {
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task"],
+          },
+          labelDelta: { added: [], removed: [] },
+        }),
+        input,
+      );
+      expect(result).toBeNull();
+      expect(readMr).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+      const entry =
+        "relay: mr project=42 mr=!12 action=assigned labels=kit::task";
+      expect(logs.lines().filter((line) => line === entry)).toHaveLength(1);
+    } finally {
+      logs.restore();
+    }
   });
 });
 

@@ -11,7 +11,7 @@ import { handleMergeEvent } from "./merge.ts";
 import { handleNoteEvent } from "./note.ts";
 import { handleOpenEvent } from "./open.ts";
 import { handleReopenEvent } from "./reopen.ts";
-import { createDispatchClosure } from "./shared.ts";
+import { createDispatchClosure, logChangeEntry } from "./shared.ts";
 import { handleUpdateEvent } from "./update.ts";
 import type { AgentDispatchInput } from "./types.ts";
 
@@ -102,6 +102,15 @@ export async function dispatchAgentEvent(
         run,
       });
     }
+    // An unhandled action (approved, assigned, review_requested, ...) still
+    // records the delivery before the dispatcher ignores it, as the change
+    // branch did before its actions moved out.
+    logChangeEntry(
+      { projectId: input.projectId },
+      event.action,
+      event.change.number,
+      event.change.labels,
+    );
     return null;
   }
   return null;
