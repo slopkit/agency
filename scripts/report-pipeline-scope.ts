@@ -184,12 +184,8 @@ async function comparedPaths(
     }
     return { ok: true, value: [...paths] };
   } catch (error) {
-    return { ok: false, message: message(error) };
+    return { ok: false, message: errorMessage(error) };
   }
-}
-
-function message(error: unknown): string {
-  return errorMessage(error);
 }
 
 async function failure(res: Response): Promise<string> {
@@ -222,7 +218,7 @@ async function fromSha(
       ? { ok: true, value: body.id }
       : { ok: false, message: "merge base returned no id" };
   } catch (error) {
-    return { ok: false, message: message(error) };
+    return { ok: false, message: errorMessage(error) };
   }
 }
 

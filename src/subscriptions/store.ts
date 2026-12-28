@@ -65,16 +65,12 @@ const CREATE_TABLE = `
   )
 `;
 
-function message(err: unknown): string {
-  return errorMessage(err);
-}
-
 function ok<T>(value: T): StoreResult<T> {
   return { ok: true, value };
 }
 
 function fail<T>(err: unknown): StoreResult<T> {
-  return { ok: false, reason: message(err) };
+  return { ok: false, reason: errorMessage(err) };
 }
 
 /** Postgres row → Subscription, coercing the flat unique-key columns back. */
