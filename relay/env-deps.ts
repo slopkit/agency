@@ -15,10 +15,12 @@
  * change and a route change no longer share one diff.
  *
  * The handler keeps the wiring (which default fills which deps field) and the
- * decisions that need it: `ensureWebhookOnce`,
- * `maybeSweepJanitorAfterRefactorMerge`, `wipeWork` and `handleAgentWebhook`
- * stay in `relay/server.ts`, as does the webhook-check TTL that wiring owns.
- * Nothing here may import that module.
+ * per-handler singletons it owns: `ensureWebhookOnce` and the webhook-check
+ * TTL stay in `relay/server.ts`, which is wiring only. The event handlers and
+ * their helpers live under `relay/agent-dispatch/`: `merge.ts` owns the merge
+ * side effects and the janitor sweep, `wipe.ts` the wipe work close and merge
+ * deliver, `reopen.ts` the cold-start mark. Nothing here may import that
+ * module.
  */
 import type {
   CreateSessionInput,

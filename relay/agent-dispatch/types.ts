@@ -4,6 +4,7 @@
  * The dispatcher receives the shared closure inputs and each event kind's
  * slice; the handlers never import the server wiring that builds them.
  */
+import type { JanitorLaneMr } from "../../src/gitlab/janitor-lane.ts";
 import type { IssueLaneOutcome } from "../../src/relay/forge-lane.ts";
 import type { OperatorActor } from "../../src/relay/operator-identity.ts";
 import type { AgentWork } from "../../src/relay/types.ts";
@@ -74,6 +75,25 @@ export type OpenIssueLaneFn = (opts: {
   actor?: string;
 }) => Promise<IssueLaneOutcome>;
 
+/** Close the issue a merged task's lane was opened for. */
+export type CloseIssueLaneFn = (opts: {
+  projectId: string;
+  issueNumber: number;
+  changeNumber: number;
+}) => Promise<"closed" | "already-closed">;
+
+/** The open `kit::refactor` / `kit::spec` MRs, for the janitor merge sweep. */
+export type ReadOpenJanitorMrsFn = (opts: {
+  projectId: string;
+  token: string;
+}) => Promise<JanitorLaneMr[]>;
+
+/** Mark the merge request so its next session reads the tree afresh. */
+export type MarkColdStartHintFn = (
+  projectId: string,
+  mrIid: number,
+) => void | Promise<void>;
+
 /** One wake per label state; see `createLabelWakeGate`. */
 export type LabelWakeGate = {
   admit(change: string, labels: readonly string[]): boolean;
@@ -121,11 +141,40 @@ export type UpdateDispatchSlice = {
   labelSettleMs?: number;
 };
 
-/** What the dispatcher reads: the shared closure inputs plus each event slice. */
-export type AgentDispatchInput = DispatchClosureInput & NoteDispatchSlice & {
+/** The reopen event's slice: the cold-start marker only. */
+export type ReopenDispatchSlice = {
   projectId: string;
+  markColdStart: MarkColdStartHintFn;
+};
+
+/** The close event's slice: the runtime check and the wipe closure. */
+export type CloseDispatchSlice = {
+  projectId: string;
+  dispatchDeps: DispatchDeps | null;
+};
+
+/**
+ * The merge event's slice: the token-gated label write and lane issue close
+ * above the runtime guard, the split and wipe wakes, the janitor sweep inputs
+ * and the handler's environment.
+ */
+export type MergeDispatchSlice = {
+  projectId: string;
+  projectPath?: string;
+  gitlabUrl: string;
   apiToken: string;
+  dispatchDeps: DispatchDeps | null;
   readMr?: ReadMrFn;
+  writeMrLabels?: WriteMrLabelsFn;
+  closeIssueLane?: CloseIssueLaneFn;
+  readOpenJanitorMrs?: ReadOpenJanitorMrsFn;
+  /** The handler's environment: janitor create env, trigger-ref fallback. */
+  env?: NodeJS.ProcessEnv;
+};
+
+/** What the dispatcher reads: the shared closure inputs plus each event slice. */
+export type AgentDispatchInput = DispatchClosureInput & NoteDispatchSlice &
+  ReopenDispatchSlice & MergeDispatchSlice & {
   readMrPipelines?: ReadMrPipelinesFn;
   /**
    * Merge requests whose consecutive-failure cap wake was already delivered.
@@ -133,8 +182,6 @@ export type AgentDispatchInput = DispatchClosureInput & NoteDispatchSlice & {
    * shares it; direct cases inject their own set per case.
    */
   ciCapNotified: Set<string>;
-  /** The handler's environment: which forge and host; the process env when absent. */
-  env?: NodeJS.ProcessEnv;
   /** See `RelayDeps.labelSettleMs`. */
   labelSettleMs?: number;
 };

@@ -258,6 +258,10 @@ describe("createConnectionsHandler", () => {
         "../agent-dispatch/note.ts",
         "../agent-dispatch/open.ts",
         "../agent-dispatch/update.ts",
+        "../agent-dispatch/reopen.ts",
+        "../agent-dispatch/close.ts",
+        "../agent-dispatch/merge.ts",
+        "../agent-dispatch/wipe.ts",
         "../agent-dispatch/shared.ts",
         "../agent-dispatch/types.ts",
       ]

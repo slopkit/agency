@@ -7,9 +7,7 @@ import {
   type OperatorActor,
 } from "../src/relay/operator-identity.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
-import { buildSplitModeMessage } from "../src/relay/split-message.ts";
 import type { TriggerVars } from "../src/relay/gitlab-payload.ts";
-import type { ForgeEvent } from "../src/forge/events.ts";
 import type { KitRole } from "../src/roles.ts";
 import { forgeKindFromEnv } from "../src/forge/from-env.ts";
 import { envForgeConnection } from "../src/tenants/env-tenant.ts";
@@ -33,18 +31,13 @@ import {
   isHosted,
 } from "../src/tenants/hosted.ts";
 import type { TenantStore } from "../src/tenants/store.ts";
-import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
-import type { DailySessionClient } from "../src/runtime/daily-session.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
-import { KIT } from "../src/gitlab/labels.ts";
-import { clearLiveWorkLabelsAfterMerge } from "../src/gitlab/merged-labels.ts";
 import {
   gitlabApiUrlForBase,
   gitlabToken,
 } from "../src/gitlab/env.ts";
 import { gitlabFetch } from "../src/gitlab/http.ts";
-import type { AgentWork } from "../src/relay/types.ts";
 import type { Subscription } from "../src/subscriptions/types.ts";
 import {
   resolveCloneFromEnv,
@@ -84,11 +77,7 @@ import { createConnectionHandlers } from "./connection-handlers.ts";
 import { sendBody } from "./reply.ts";
 import { abandonWaitingWakes } from "./runtime-wait.ts";
 import { dispatchAgentEvent } from "./agent-dispatch/dispatcher.ts";
-import {
-  createDispatchClosure,
-  logChangeEntry,
-  missingRuntime,
-} from "./agent-dispatch/shared.ts";
+import type { MarkColdStartHintFn } from "./agent-dispatch/types.ts";
 import { createConnectionsHandler } from "./routes/connections.ts";
 import { createHostedAccountHandler } from "./routes/hosted-account.ts";
 import { createHostedAppHandler } from "./routes/hosted-app.ts";
@@ -98,10 +87,7 @@ import { createHealthHandler } from "./routes/health.ts";
 import { createOperatorHandler } from "./routes/operator.ts";
 import { createRedriveHandler } from "./routes/redrive.ts";
 import type { RouteHandler } from "./routes/types.ts";
-import {
-  createWebhookHandler,
-  type AgentHandleResult,
-} from "./webhook.ts";
+import { createWebhookHandler } from "./webhook.ts";
 import { renderRelayDashboard } from "./web.ts";
 import {
   createConsoleHandler,
@@ -126,7 +112,6 @@ import {
   createLabelWakeGate,
   closeLaneIssue,
   ensureLabelCatalog,
-  issueOfLaneBranch,
   isEnrolled,
   type IssueLaneOutcome,
   openLaneFromIssue,
@@ -149,10 +134,7 @@ export type FetchPreviousNoteAuthorFn = (opts: {
   currentNoteId?: number;
 }) => Promise<string | PreviousNote | null>;
 
-export type MarkColdStartHintFn = (
-  projectId: string,
-  mrIid: number,
-) => void | Promise<void>;
+export type { MarkColdStartHintFn };
 
 export type RelayDeps = {
   /**
@@ -506,127 +488,6 @@ const LABEL_SETTLE_MS = 2500;
 const LABEL_WAKE_WINDOW_MS = 60 * 1000;
 
 /**
- * One merged MR starts at most one post-merge sweep in this process.
- *
- * GitLab can retry a webhook, and the sweep opens no MR before the session has
- * read the tree, so an open-list check alone cannot tell a retry from the first
- * delivery. The key is the merged MR, which is what the sweep is for: a second
- * refactor merge is a different key and still gets its own sweep.
- */
-const janitorSweepsDispatched = new Set<string>();
-
-/** Test helper: forget which merges already started a sweep. */
-export function resetJanitorSweeps(): void {
-  janitorSweepsDispatched.clear();
-}
-
-/**
- * Ask for the next refactor when this merge emptied the janitor's direct lane.
- *
- * Best-effort by design: the merge is already recorded and the documenter wake
- * already went out, so a refused GitLab read, a missing janitor PAT, or an
- * unready runtime is one log line — never a failed delivery for a merge that
- * happened.
- */
-async function maybeSweepJanitorAfterRefactorMerge(opts: {
-  labels: readonly string[];
-  projectId: string;
-  projectPath?: string;
-  mrIid: number;
-  gitlabUrl: string;
-  defaultBranch: string;
-  apiToken: string;
-  client: RuntimeApi;
-  readOpenJanitorMrs?: RelayDeps["readOpenJanitorMrs"];
-  env: NodeJS.ProcessEnv;
-}): Promise<number> {
-  if (!opts.labels.includes(KIT.refactor)) return 0;
-  const key = `${opts.projectId}:${opts.mrIid}`;
-  if (janitorSweepsDispatched.has(key)) {
-    console.log(
-      `relay: janitor sweep skipped project=${opts.projectId} mr=!${opts.mrIid} ` +
-        `reason=already_ran`,
-    );
-    return 0;
-  }
-  const projectPath = (opts.projectPath || "").trim();
-  if (!projectPath) {
-    console.log(
-      `relay: janitor sweep skipped project=${opts.projectId} mr=!${opts.mrIid} ` +
-        `reason=no_project_path`,
-    );
-    return 0;
-  }
-  if (!opts.apiToken) {
-    console.log(
-      `relay: janitor sweep skipped project=${opts.projectId} mr=!${opts.mrIid} ` +
-        `reason=no_gitlab_token`,
-    );
-    return 0;
-  }
-  const repoUrl = (opts.env.KIT_JANITOR_REPO_URL || "").trim() ||
-    `${opts.gitlabUrl.replace(/\/$/, "")}/${projectPath}.git`;
-  try {
-    const readOpenJanitorMrs = opts.readOpenJanitorMrs ??
-      defaultReadOpenJanitorMrs;
-    const openMrs = await readOpenJanitorMrs({
-      projectId: opts.projectId,
-      token: opts.apiToken,
-    });
-    const outcome = await dispatchJanitorSweep({
-      projectId: opts.projectId,
-      projectPath,
-      repoUrl,
-      defaultBranch: opts.defaultBranch,
-      mrIid: opts.mrIid,
-      mergedLabels: opts.labels,
-      openMrs,
-      client: opts.client as unknown as DailySessionClient,
-      env: opts.env,
-    });
-    if (!outcome.ran) {
-      console.log(
-        `relay: janitor sweep skipped project=${opts.projectId} mr=!${opts.mrIid} ` +
-          `reason=${outcome.reason}`,
-      );
-      return 0;
-    }
-    janitorSweepsDispatched.add(key);
-    console.log(
-      `relay: janitor sweep ${outcome.action} project=${opts.projectId} ` +
-        `mr=!${opts.mrIid} session=${outcome.session}`,
-    );
-    return 1;
-  } catch (error) {
-    console.error(
-      `relay: janitor sweep failed project=${opts.projectId} mr=!${opts.mrIid}: ${
-        errorMessage(error)
-      }`,
-    );
-    return 0;
-  }
-}
-
-function wipeWork(
-  opts: {
-    projectId: string;
-    mrIid: number;
-    mrId: number;
-    reason: string;
-  },
-): AgentWork {
-  return {
-    projectId: opts.projectId,
-    mrIid: opts.mrIid,
-    mrId: opts.mrId,
-    role: "wipe",
-    mode: "wipe",
-    message: "",
-    reason: opts.reason,
-  };
-}
-
-/**
  * A stored connection's handler reads and writes through its own env (its
  * forge, its host), not the process env the default readers fall back to.
  */
@@ -924,7 +785,7 @@ export function createRelayHandler(
       const dispatchDeps: DispatchDeps | null = client
         ? buildDispatchDeps(client)
         : null;
-      return await handleAgentWebhook(event, {
+      return await dispatchAgentEvent(event, {
         connection,
         projectId,
         projectPath,
@@ -991,274 +852,8 @@ export function createRelayHandler(
   };
 }
 
-/**
- * Clear every live-work label from an MR whose merge this event announced:
- * `status::*` and an open `human::question`.
- *
- * The GitLab console merge is the other door into the same state the `mr_merge`
- * tool leaves behind, so it gets the same record: a merged MR carries no status
- * and no open question. The rule itself lives in
- * `clearLiveWorkLabelsAfterMerge` (`src/gitlab/merged-labels.ts`); what stays
- * here is this door's transport and its one difference from the tool — no
- * fallback list, because `attrs.labels` is a pre-merge snapshot and writing it
- * back could resurrect a label the merge path already changed.
- *
- * It strips only a merge, never a close: `attrs` says which action fired, and a
- * closed MR's status is still the state someone needs to read. When the webhook
- * omits `state`, a non-null `merged_at` is the same fact.
- *
- * Best-effort by design: a label about a merge that already happened must never
- * fail the delivery or delay the split/documenter wake. A failed read with no
- * fallback leaves the status in place, and the nightly report names the record.
- * The write produces a second `label_update` webhook on a merged MR, which
- * resolves no state role today and dispatches nobody.
- */
-async function clearMergedMrLabels(
-  ctx: {
-    projectId: string;
-    apiToken: string;
-    readMr?: RelayDeps["readMr"];
-    writeMrLabels?: RelayDeps["writeMrLabels"];
-  },
-  mrIid: number,
-): Promise<void> {
-  const readMr = ctx.readMr ?? defaultReadMr;
-  const writeMrLabels = ctx.writeMrLabels ?? defaultWriteMrLabels;
-  const clear = await clearLiveWorkLabelsAfterMerge({
-    read: async () =>
-      (await readMr({
-        projectId: ctx.projectId,
-        mrIid,
-        token: ctx.apiToken,
-      }))?.labels ?? null,
-    write: async (labels) => {
-      await writeMrLabels({
-        projectId: ctx.projectId,
-        mrIid,
-        labels,
-        token: ctx.apiToken,
-      });
-    },
-  });
-  const failed = clear.readError ?? clear.writeError;
-  if (failed !== undefined) {
-    console.error(
-      `relay: merge live-work labels not cleared ` +
-        `project=${ctx.projectId} mr=!${mrIid} (${errorMessage(failed)})`,
-    );
-  }
-}
-
-async function handleAgentWebhook(
-  event: ForgeEvent,
-  ctx: {
-    connection: ForgeConnection;
-    projectId: string;
-    projectPath?: string;
-    gitlabUrl: string;
-    apiToken: string;
-    dispatchDeps: DispatchDeps | null;
-    fetchPrevNote: FetchPreviousNoteAuthorFn;
-    isOperatorActor: (user: OperatorActor) => Promise<boolean>;
-    markColdStart: MarkColdStartHintFn;
-    readMr?: RelayDeps["readMr"];
-    writeMrLabels?: RelayDeps["writeMrLabels"];
-    readMrPipelines?: RelayDeps["readMrPipelines"];
-    readOpenJanitorMrs?: RelayDeps["readOpenJanitorMrs"];
-    /** The handler's environment: janitor create env, repo URL override. */
-    env: NodeJS.ProcessEnv;
-    /**
-     * Set when a stored subscription matched this event, so the operator does
-     * not get a second session for its own MR. Prepended to the MR dispatch
-     * message; the MR path itself is unchanged.
-     */
-    subscriptionLine?: string;
-    /** The project's default branch, from the delivery. */
-    defaultBranch?: string;
-    /** One wake per label state; see `createLabelWakeGate`. */
-    labelWakes?: { admit(change: string, labels: readonly string[]): boolean };
-    /** See `RelayDeps.labelSettleMs`. */
-    labelSettleMs?: number;
-    openIssueLane?: NonNullable<RelayDeps["openIssueLane"]>;
-    closeIssueLane?: NonNullable<RelayDeps["closeIssueLane"]>;
-    /**
-     * Merge requests whose consecutive-failure cap wake was already
-     * delivered; `createRelayHandler` passes the process-lifetime set.
-     */
-    ciCapNotified: Set<string>;
-  },
-): Promise<AgentHandleResult> {
-  const run = createDispatchClosure({
-    dispatchDeps: ctx.dispatchDeps,
-    projectPath: ctx.projectPath,
-    subscriptionLine: ctx.subscriptionLine,
-  });
-
-  if (
-    event.kind === "note" || event.kind === "ci" ||
-    (event.kind === "change" &&
-      (event.action === "open" || event.action === "update"))
-  ) {
-    return await dispatchAgentEvent(event, ctx);
-  }
-
-  if (event.kind === "change") {
-    const { action, change } = event;
-    const mrIid = change.number;
-    const mrId = change.id;
-    let labels = change.labels;
-
-    logChangeEntry(ctx, action, mrIid, labels);
-
-    if (action === "reopen") {
-      await ctx.markColdStart(ctx.projectId, mrIid);
-      console.log(
-        `relay: cold-start hint project=${ctx.projectId} mr=!${mrIid}`,
-      );
-      return { dispatched: 0 };
-    }
-
-    if (action === "close") {
-      if (!ctx.dispatchDeps) return missingRuntime();
-      await run(wipeWork({
-        projectId: ctx.projectId,
-        mrIid,
-        mrId,
-        reason: "mr_closed",
-      }));
-      return { dispatched: 1 };
-    }
-
-    if (action === "merge") {
-      // Above the runtime guard: the label is a record about a merge that
-      // already happened, and a relay with no Rig still owes GitLab that
-      // record. The write is best-effort — a failed label must never turn a
-      // delivered merge into an error response, and it must not delay or skip
-      // the split/documenter wake below.
-      //
-      // The write produces a second `label_update` webhook. Today that resolves
-      // no state role (the MR is merged), so it dispatches nobody; if `merge`
-      // ever consults `hasKitOrStatusLabelChange`, this becomes a loop.
-      if (ctx.apiToken) {
-        // A close is not a merge, so it keeps its status label.
-        const terminalMerge = change.state === "merged" ||
-          change.mergedAt != null;
-        if (terminalMerge) {
-          await clearMergedMrLabels(ctx, mrIid);
-        }
-      }
-      // A task's lane issue is done when the task merges. Its description is
-      // the plan by then, so no closing keyword is left for the forge to see.
-      // A spec stays open for the tasks its split creates.
-      const laneIssue = issueOfLaneBranch(change.sourceBranch);
-      if (laneIssue && labels.includes(KIT.task) && ctx.closeIssueLane) {
-        try {
-          const closed = await ctx.closeIssueLane({
-            projectId: ctx.projectId,
-            issueNumber: laneIssue,
-            changeNumber: mrIid,
-          });
-          console.log(
-            `relay: mr merge → lane issue #${laneIssue} ${closed} project=${ctx.projectId} mr=!${mrIid}`,
-          );
-        } catch (error) {
-          console.error(
-            `relay: lane issue #${laneIssue} not closed project=${ctx.projectId} ` +
-              `mr=!${mrIid} (${errorMessage(error)})`,
-          );
-        }
-      }
-      if (!ctx.dispatchDeps) return missingRuntime();
-      let n = 0;
-      const title = change.title;
-      const defaultBranch = event.repo?.defaultBranch ||
-        process.env.KIT_TRIGGER_REF ||
-        "main";
-      if (labels.includes(KIT.spec)) {
-        console.log(
-          `relay: mr merge → scaffolder split project=${ctx.projectId} mr=!${mrIid}`,
-        );
-        await run({
-          projectId: ctx.projectId,
-          mrIid,
-          mrId,
-          role: "scaffolder",
-          mode: "split",
-          message: buildSplitModeMessage({
-            mode: "split",
-            mrIid,
-            title,
-            defaultBranch,
-          }),
-          reason: "mr_merged_spec",
-        });
-        n += 1;
-      } else if (labels.includes(KIT.epic)) {
-        console.log(
-          `relay: mr merge → scaffolder epic-split project=${ctx.projectId} mr=!${mrIid}`,
-        );
-        await run({
-          projectId: ctx.projectId,
-          mrIid,
-          mrId,
-          role: "scaffolder",
-          mode: "epic-split",
-          message: buildSplitModeMessage({
-            mode: "epic-split",
-            mrIid,
-            title,
-            defaultBranch,
-          }),
-          reason: "mr_merged_epic",
-        });
-        n += 1;
-      } else if (labels.includes(KIT.docs)) {
-        await run(wipeWork({
-          projectId: ctx.projectId,
-          mrIid,
-          mrId,
-          reason: "mr_merged",
-        }));
-        n += 1;
-        console.log(
-          `relay: mr merge wipe-only ${KIT.docs} project=${ctx.projectId} mr=!${mrIid}`,
-        );
-      } else {
-        // Nothing runs after a merge now. The documentation step happened on
-        // the branch, before this merge, so the only work left is clearing the
-        // MR's sessions.
-        await run(wipeWork({
-          projectId: ctx.projectId,
-          mrIid,
-          mrId,
-          reason: "mr_merged",
-        }));
-        n += 1;
-      }
-      // A merged refactor empties the janitor's direct lane, so ask for the
-      // next one now instead of at the next cron. The helper refuses while a
-      // refactor or a janitor plan is already open, and leaves the schedule to
-      // cover that case.
-      n += await maybeSweepJanitorAfterRefactorMerge({
-        labels,
-        projectId: ctx.projectId,
-        projectPath: ctx.projectPath,
-        mrIid,
-        gitlabUrl: ctx.gitlabUrl,
-        defaultBranch,
-        apiToken: ctx.apiToken,
-        client: ctx.dispatchDeps.client,
-        readOpenJanitorMrs: ctx.readOpenJanitorMrs,
-        env: ctx.env,
-      });
-      return { dispatched: n };
-    }
-
-    return null;
-  }
-
-  return null;
-}
+/** Test helper: forget which merges already started a sweep. */
+export { resetJanitorSweeps } from "./agent-dispatch/merge.ts";
 
 type RelayHandler = ReturnType<typeof createRelayHandler>;
 

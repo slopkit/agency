@@ -44,8 +44,7 @@ export function missingRuntime(): AgentHandleResult {
 
 /**
  * The change delivery's entry line, printed once per delivery before any
- * action runs. It lives here while open, update and the remaining actions
- * share it, so no action prints it twice.
+ * action runs. Every change handler shares it, so no action prints it twice.
  */
 export function logChangeEntry(
   ctx: { projectId: string },

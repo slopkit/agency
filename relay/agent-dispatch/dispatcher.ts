@@ -1,13 +1,16 @@
 /**
  * One dispatch entry for agent wake events: it builds the shared dispatch
- * closure once and maps each event kind to its handler. An unknown kind
- * returns null with no side effect.
+ * closure once and maps each event kind to its handler. An unknown kind or
+ * action returns null with no side effect.
  */
 import type { ForgeEvent } from "../../src/forge/events.ts";
 import type { AgentHandleResult } from "../webhook.ts";
 import { handleCiEvent } from "./ci.ts";
+import { handleCloseEvent } from "./close.ts";
+import { handleMergeEvent } from "./merge.ts";
 import { handleNoteEvent } from "./note.ts";
 import { handleOpenEvent } from "./open.ts";
+import { handleReopenEvent } from "./reopen.ts";
 import { createDispatchClosure } from "./shared.ts";
 import { handleUpdateEvent } from "./update.ts";
 import type { AgentDispatchInput } from "./types.ts";
@@ -68,6 +71,34 @@ export async function dispatchAgentEvent(
         readMr: input.readMr,
         labelWakes: input.labelWakes,
         labelSettleMs: input.labelSettleMs,
+        run,
+      });
+    }
+    if (event.action === "reopen") {
+      return await handleReopenEvent(event, {
+        projectId: input.projectId,
+        markColdStart: input.markColdStart,
+      });
+    }
+    if (event.action === "close") {
+      return await handleCloseEvent(event, {
+        projectId: input.projectId,
+        dispatchDeps: input.dispatchDeps,
+        run,
+      });
+    }
+    if (event.action === "merge") {
+      return await handleMergeEvent(event, {
+        projectId: input.projectId,
+        projectPath: input.projectPath,
+        gitlabUrl: input.gitlabUrl,
+        apiToken: input.apiToken,
+        dispatchDeps: input.dispatchDeps,
+        readMr: input.readMr,
+        writeMrLabels: input.writeMrLabels,
+        closeIssueLane: input.closeIssueLane,
+        readOpenJanitorMrs: input.readOpenJanitorMrs,
+        env: input.env,
         run,
       });
     }
