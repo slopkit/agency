@@ -537,11 +537,17 @@ image merge used to cancel the running pipeline, publish included, and started n
 the images stayed unpublished until the next image change. A push to `main` now cancels nothing
 (`auto_cancel` in `.gitlab-ci.yml`).
 
-Both publish jobs hold the resource group `kit-publish`. Its process mode is `oldest_first`, so when
-two pipelines overlap the older one publishes first and `latest` ends at the newer push. The mode is
-kept in GitLab, not in this repository; read it with
-`glab api projects/slopkit%2Fagency/resource_groups/kit-publish`. A person who retries the publish job
-of an old pipeline still moves `latest` back to that revision.
+Both publish jobs hold the resource group `kit-publish`, which lets one publish run at a time but
+does not order them. When the older of two pipelines publishes last, it finds the newer commit's tag
+on an image card, writes its own commit tag only and says so: `<commit> is newer than this commit and
+has published: leaving latest alone`. The same goes for a publish job of an old pipeline that a person
+retries. To take `latest` back to an old revision, revert the change on `main`.
+
+Leave the resource group's process mode at `unordered`. Under `oldest_first` GitLab also waits for
+publish jobs that have not started, and one old pipeline stopped at a manual job holds the lock for
+good. On 28 December that stopped every publish for almost two hours. When a
+publish job stays in `waiting_for_resource` with nothing running, list what it waits for:
+`glab api projects/slopkit%2Fagency/resource_groups/kit-publish/upcoming_jobs`.
 
 ## A publish that outlives its budget
 
