@@ -9,10 +9,7 @@
  */
 import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
+import { json, listen, REPO_ROOT, runScript } from "../support.ts";
 
 type ScopeState = {
   servers: Array<{ close: () => Promise<void> }>;
@@ -23,47 +20,11 @@ type ScopeState = {
   exitCode?: number | null;
 };
 
-const REPO_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../..",
-);
-
 const FROM_SHA = "7289f5b7c1d2e3f405162738495a6b7c8d9e0f11";
 const TO_SHA = "16644a1b2c3d4e5f60718293a4b5c6d7e8f90123";
 
 function state(ctx: Context): ScopeState {
   return ctx.state as unknown as ScopeState;
-}
-
-function json(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body);
-  res.writeHead(status, {
-    "content-type": "application/json",
-    "content-length": Buffer.byteLength(text),
-  });
-  res.end(text);
-}
-
-async function listen(
-  handler: (req: IncomingMessage, res: ServerResponse) => void,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = createServer((req, res) => {
-    try {
-      handler(req, res);
-    } catch (error: unknown) {
-      res.writeHead(500, { "content-type": "text/plain" });
-      res.end(String(error));
-    }
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("local fake server did not bind a port");
-  }
-  return {
-    url: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
 }
 
 /** GitLab's repository compare endpoint, answering the Scenario's diff. */
@@ -121,35 +82,10 @@ When("the pipeline scope report runs", async (ctx: Context) => {
   delete env.GITLAB_GROUP_ACCESS_TOKEN;
   delete env.GITLAB_HOST;
 
-  const result = await new Promise<{
-    stdout: string;
-    stderr: string;
-    code: number | null;
-  }>((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [
-        "--experimental-strip-types",
-        path.join(REPO_ROOT, "scripts/report-pipeline-scope.ts"),
-      ],
-      { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`report-pipeline-scope did not exit in 15s: ${stderr}`));
-    }, 15_000);
-    child.on("error", (error: Error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on("close", (code: number | null) => {
-      clearTimeout(timer);
-      resolve({ stdout, stderr, code });
-    });
+  const result = await runScript({
+    script: "scripts/report-pipeline-scope.ts",
+    env,
+    label: "report-pipeline-scope",
   });
 
   s.stdout = result.stdout;

@@ -9,9 +9,7 @@
  */
 import { Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
+import { runScript } from "../support.ts";
 
 type InviteState = {
   runtimes: string[];
@@ -19,11 +17,6 @@ type InviteState = {
   stderr?: string;
   exitCode?: number | null;
 };
-
-const REPO_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../..",
-);
 
 function state(ctx: Context): InviteState {
   return ctx.state as unknown as InviteState;
@@ -62,38 +55,11 @@ When(
     delete env.KIT_GITHUB_APP_KEY_REF;
     delete env.KIT_GITHUB_APP_WEBHOOK_SECRET_REF;
 
-    const result = await new Promise<{
-      stdout: string;
-      stderr: string;
-      code: number | null;
-    }>((resolve, reject) => {
-      const child = spawn(
-        process.execPath,
-        [
-          "--experimental-strip-types",
-          path.join(REPO_ROOT, "scripts/tenants.ts"),
-          "invite",
-          login,
-          ...flagArgs.split(" ").filter(Boolean),
-        ],
-        { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
-      );
-      let stdout = "";
-      let stderr = "";
-      child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-      child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        reject(new Error(`tenants invite did not exit in 15s: ${stderr}`));
-      }, 15_000);
-      child.on("error", (error: Error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-      child.on("close", (code: number | null) => {
-        clearTimeout(timer);
-        resolve({ stdout, stderr, code });
-      });
+    const result = await runScript({
+      script: "scripts/tenants.ts",
+      args: ["invite", login, ...flagArgs.split(" ").filter(Boolean)],
+      env,
+      label: "tenants invite",
     });
     s.stdout = result.stdout;
     s.stderr = result.stderr;

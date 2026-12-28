@@ -8,10 +8,7 @@
  */
 import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
+import { json, listen, readBody, runScript } from "../support.ts";
 
 type HookRequest = {
   projectId: string;
@@ -27,53 +24,11 @@ type WebhookState = {
   exitCode?: number | null;
 };
 
-const REPO_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../..",
-);
 const WEBHOOK_URL = "https://relay.example/hooks/gitlab";
 const WEBHOOK_SECRET = "hook-secret";
 
 function state(ctx: Context): WebhookState {
   return ctx.state as unknown as WebhookState;
-}
-
-function json(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body);
-  res.writeHead(status, {
-    "content-type": "application/json",
-    "content-length": Buffer.byteLength(text),
-  });
-  res.end(text);
-}
-
-async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string));
-  }
-  const raw = Buffer.concat(chunks).toString("utf8");
-  return raw ? JSON.parse(raw) as Record<string, unknown> : {};
-}
-
-async function listen(
-  handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    Promise.resolve(handler(req, res)).catch((error: unknown) => {
-      res.writeHead(500, { "content-type": "text/plain" });
-      res.end(String(error));
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("local fake server did not bind a port");
-  }
-  return {
-    url: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
 }
 
 /** GitLab's project hooks API, with no hooks registered at the start. */
@@ -134,36 +89,11 @@ When(
     delete env.GITLAB_WEBHOOK_TOKEN;
     delete env.DATABASE_URL;
 
-    const result = await new Promise<{
-      stdout: string;
-      stderr: string;
-      code: number | null;
-    }>((resolve, reject) => {
-      const child = spawn(
-        process.execPath,
-        [
-          "--experimental-strip-types",
-          path.join(REPO_ROOT, "src/cli/ensure-webhook.ts"),
-          ...flagArgs.split(" ").filter(Boolean),
-        ],
-        { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
-      );
-      let stdout = "";
-      let stderr = "";
-      child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-      child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        reject(new Error(`ensure-webhook did not exit in 15s: ${stderr}`));
-      }, 15_000);
-      child.on("error", (error: Error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-      child.on("close", (code: number | null) => {
-        clearTimeout(timer);
-        resolve({ stdout, stderr, code });
-      });
+    const result = await runScript({
+      script: "src/cli/ensure-webhook.ts",
+      args: flagArgs.split(" ").filter(Boolean),
+      env,
+      label: "ensure-webhook",
     });
     s.stdout = result.stdout;
     s.stderr = result.stderr;

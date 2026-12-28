@@ -9,10 +9,7 @@
  */
 import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
+import { json, listen, runScript } from "../support.ts";
 
 type ProjectRow = {
   id: number;
@@ -32,46 +29,10 @@ type SweepState = {
   exitCode?: number | null;
 };
 
-const REPO_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../..",
-);
-
 const RELAY_HOOK_URL = "https://relay.example/hooks/gitlab";
 
 function state(ctx: Context): SweepState {
   return ctx.state as unknown as SweepState;
-}
-
-function json(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body);
-  res.writeHead(status, {
-    "content-type": "application/json",
-    "content-length": Buffer.byteLength(text),
-  });
-  res.end(text);
-}
-
-async function listen(
-  handler: (req: IncomingMessage, res: ServerResponse) => void,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = createServer((req, res) => {
-    try {
-      handler(req, res);
-    } catch (error: unknown) {
-      res.writeHead(500, { "content-type": "text/plain" });
-      res.end(String(error));
-    }
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("local fake server did not bind a port");
-  }
-  return {
-    url: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
 }
 
 /** The GitLab REST contract the two nightly jobs read. */
@@ -138,33 +99,7 @@ async function runJob(
   delete env.CI_PROJECT_ID;
   delete env.CI_PROJECT_ROOT_NAMESPACE;
 
-  const result = await new Promise<{
-    stdout: string;
-    stderr: string;
-    code: number | null;
-  }>((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      ["--experimental-strip-types", path.join(REPO_ROOT, script), ...args],
-      { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`${script} did not exit in 15s: ${stderr}`));
-    }, 15_000);
-    child.on("error", (error: Error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on("close", (code: number | null) => {
-      clearTimeout(timer);
-      resolve({ stdout, stderr, code });
-    });
-  });
+  const result = await runScript({ script, args, env });
 
   s.stdout = result.stdout;
   s.stderr = result.stderr;
