@@ -21,7 +21,7 @@ afterEach(async () => {
   await new Promise<void>((resolve) => setImmediate(resolve));
 });
 
-/** Every `agents/agency-<role>` directory: the publish loop's own input. */
+/** Every `agents/agency-<role>` directory: the publish's own input. */
 const ROLE_DIRS = readdirSync("agents", { withFileTypes: true })
   .filter((e) => e.isDirectory() && e.name.startsWith("agency-"))
   .map((e) => e.name.slice("agency-".length))
@@ -60,29 +60,27 @@ describe("publish-agents layout", () => {
     expect(ROLE_DIRS).toEqual(FLAKE_ROLES);
   });
 
-  it("publishes one named ref per role per tag, and never --all", () => {
+  it("publishes every role and both tags in one call, and never --all", () => {
     // `--all` drops every agent composing a `publish = false` layer and exits 0;
-    // that is the whole defect. Named refs, both tags, from the tree-derived
-    // role list.
+    // that is the whole defect. Named images from the tree-derived role list.
     expect(sh).not.toMatch(/rig publish --all/);
-    expect(sh).toContain('for tag in latest "$TAG"; do');
-    // One builder for both kinds, and its tag follows `:`: the CLI reserved `@`
-    // for a runner in 0.5.1 and refused every ref this script built for three
-    // days. The printed refs are exercised against the real script below; this
-    // is the line a reader would edit back.
-    expect(sh).toContain('echo "$HOST/agents/agency-$1:$2"');
+    // The CLI evaluates the workspace once per call, so a loop of calls is what
+    // made this job take half an hour.
+    expect(sh.match(/\.\/rig publish/g)).toHaveLength(1);
+    expect(sh).toContain('"${IMAGES[@]}" --tag latest --tag "$TAG"');
+    // The tag follows `:`: the CLI reserved `@` for a runner in 0.5.1 and
+    // refused every ref this script built for three days.
+    expect(sh).toContain('echo "$HOST/agents/agency-$1"');
     expect(sh).toContain("REF_SHAPE=");
     expect(sh).not.toMatch(/\$HOST\/[^"\n]*\$1@/);
-    expect(sh).toContain('ref="$(target_ref "$target" "$tag")"');
-    expect(sh).toContain('./rig publish "$1" --system "$SYSTEM"');
   });
 
   it("publishes a named layer alone with the same bounded call", () => {
-    // Chromium is one closure no role publish can upload inside its budget, so
-    // `--layer` exists and a layer run writes the layer ref, never an agent.
+    // Chromium's upload can outlast the publish of every role, so `--layer`
+    // exists and a layer run writes the layer, never an agent.
     expect(sh).toContain("--layer");
     expect(sh).toContain('LAYERS+=("$2")');
-    expect(sh).toContain('echo "$HOST/layers/$1:$2"');
+    expect(sh).toContain('echo "$HOST/layers/$1"');
     expect(sh).toContain("publish ${#TARGETS[@]} layer(s) by name");
   });
 
@@ -92,18 +90,7 @@ describe("publish-agents layout", () => {
     // after it, so the check runs in an empty environment.
     const print = sh.slice(0, sh.indexOf("RIG_CLI_URL="));
     expect(print).toContain("--print-refs");
-    expect(print).toContain("target_ref");
-  });
-
-  it("ends the run on a refused shape, and keeps every other failure", () => {
-    // One decision, shared with its check, over the calls the loop holds.
-    expect(sh).toContain("scripts/publish-shape.ts");
-    expect(sh).toContain('--planned "$PLANNED"');
-    expect(sh).toContain('STOPPED_LINE="$verdict_line"');
-    expect(sh).toContain("break 2");
-    // Nothing written, nothing to read back: stale verdicts would bury the one
-    // line the run exists to print.
-    expect(sh).toContain('FRESHNESS="skipped"');
+    expect(print).toContain("target_image");
   });
 
   it("names the CLI version and the ref shape in the trace's first line", () => {
@@ -120,12 +107,11 @@ describe("publish-agents layout", () => {
 
   it("reads the CLI's own verdict on the browser layers back", () => {
     // The reuse of a published layer is the CLI's `unchanged` line; the script
-    // must parse it and name the layer and the role it covered, so a closure
-    // fetch cannot hide in the job's wall clock.
+    // must parse it and name the layer, so a closure fetch cannot hide in the
+    // job's wall clock.
     expect(sh).toContain("BROWSER_LAYERS=(agent-browser chromium)");
-    expect(sh).toContain("rig: layer $1: unchanged");
-    expect(sh).toContain("reused layer ${layer} for ${role}");
-    expect(sh).toContain("was not reused for ${role}");
+    expect(sh).toContain("reused layer ${layer}");
+    expect(sh).toContain("browser layer ${layer} was not reused");
     // No pull step to go stale: the reuse is the CLI skipping an unchanged
     // layer, not a download into a store this build does not read.
     expect(sh).not.toMatch(/^\s*\.\/rig pull/m);
@@ -145,7 +131,7 @@ describe("publish-agents layout", () => {
     // After the publishes: a read-back before the writes compares nothing.
     expect(
       sh.indexOf("--experimental-strip-types scripts/assert-publish-freshness.ts"),
-    ).toBeGreaterThan(sh.indexOf('for tag in latest "$TAG"; do'));
+    ).toBeGreaterThan(sh.indexOf('"${IMAGES[@]}" --tag latest'));
   });
 
   it("dry-run builds the developer image, publishes nothing, reads nothing back", () => {
@@ -164,27 +150,27 @@ describe("publish-agents layout", () => {
     expect(sh).toContain("timeout --kill-after=");
     expect(sh).toContain('bounded "$UPDATE_BUDGET" "workspace update (kit input)"');
     expect(sh).toContain('bounded "$BUILD_BUDGET" "dry-run build agency-developer"');
-    expect(sh).toContain('bounded "$ROLE_BUDGET" "publish $1"');
+    expect(sh).toContain('bounded "$PUBLISH_BUDGET" "$label"');
     // A trip is reported as a budget, not passed through as a rig failure.
     expect(sh).toContain("exceeded its ${budget}s budget");
     expect(sh).toContain("killed after a ${KILL_GRACE}s grace");
   });
 
-  it("orders the budgets: build under publish, both far above a warm run and under the job", () => {
+  it("keeps every budget far above a warm run, and all of them inside the job", () => {
     const budgets = Object.fromEntries(
       [
         ...sh.matchAll(
-          /(UPDATE|BUILD|ROLE)_BUDGET="\$\{KIT_PUBLISH_\w+:-(\d+)\}"/g,
+          /(UPDATE|BUILD|PUBLISH)_BUDGET="\$\{KIT_PUBLISH_\w+:-(\d+)\}"/g,
         ),
       ].map((m) => [m[1]!, Number(m[2])]),
-    );
-    // The warm path measured on the traces is 21 to 43 s; ten times the worst.
-    const WARM = 43;
-    expect(budgets.BUILD).toBeLessThan(budgets.ROLE!);
-    for (const budget of [budgets.UPDATE, budgets.BUILD, budgets.ROLE]) {
-      expect(budget).toBeGreaterThanOrEqual(10 * WARM);
-      expect(budget).toBeLessThan(2 * 60 * 60);
-    }
+    ) as Record<"UPDATE" | "BUILD" | "PUBLISH", number>;
+    // The slowest warm build measured on the traces is 43 s; ten times that.
+    expect(budgets.UPDATE).toBeGreaterThanOrEqual(430);
+    expect(budgets.BUILD).toBeGreaterThanOrEqual(430);
+    expect(budgets.BUILD).toBeLessThan(budgets.PUBLISH);
+    // The update, the publish and one repair, back to back, under the job's 2 h:
+    // the last of them must still end in its own named line.
+    expect(budgets.UPDATE + 2 * budgets.PUBLISH).toBeLessThan(2 * 60 * 60);
     // Overridable, which is how a check trips one in seconds.
     expect(sh).toContain("${KIT_PUBLISH_KILL_GRACE:-");
   });
@@ -224,7 +210,6 @@ describe("publish-agents CI jobs", () => {
     "scripts/ci-publish-agents.sh",
     "scripts/assert-publish-freshness.ts",
     "scripts/fleet-inventory.ts",
-    "scripts/publish-shape.ts",
     "scripts/publish-dry-run.ts",
   ];
 
@@ -321,11 +306,14 @@ describe("publish-agents CI jobs", () => {
     expect(chromium).not.toContain("RIG_PUBLISH_DRY_RUN");
     // It writes tags like the role publisher, so it takes the same lock.
     expect(chromium).toContain("resource_group: kit-publish");
-    // A cold chromium closure needs more than one role publish's 900 s budget.
+    // A cold chromium closure needs more than the publish of every role does.
+    const script = readFileSync("scripts/ci-publish-agents.sh", "utf8");
     const budget = Number(
-      chromium.match(/KIT_PUBLISH_ROLE_BUDGET: "(\d+)"/)?.[1] ?? "0",
+      chromium.match(/KIT_PUBLISH_BUDGET: "(\d+)"/)?.[1] ?? "0",
     );
-    expect(budget).toBeGreaterThan(900);
+    expect(budget).toBeGreaterThan(
+      Number(script.match(/PUBLISH_BUDGET="\$\{KIT_PUBLISH_BUDGET:-(\d+)\}"/)?.[1]),
+    );
     // The role publisher waits for it, so the closure is cached before the
     // roles build the same layer.
     expect(publisher).toContain("job: publish-chromium");
@@ -339,20 +327,20 @@ describe("publish-agents CI jobs", () => {
 });
 
 /**
- * The stub `rig`. It speaks the two things the script reads back from the CLI:
- * `--version` (three lines, unless `VERSION_FAIL` makes it exit 1) and
- * `publish`'s layer lines — `rig: layer <name>: unchanged (<storePath>)` for a
- * layer the registry already holds, `… : evaluating` for one it writes again.
- * `LAYER_AGENT_BROWSER` / `LAYER_CHROMIUM` set the suffix of those lines.
- * `AGENT_UNCHANGED_ON` names roles whose image the registry already holds: the
- * CLI prints `rig: agent agency-<role>: unchanged (<storePath>)` and keeps the
- * older card.
+ * The stub `rig`. It speaks what the script reads back from the CLI:
+ * `--version` (three lines, unless `VERSION_FAIL` makes it exit 1) and, for
+ * `publish REF… --tag TAG…`, one line per layer and one `published …` line per
+ * image — `rig: layer <name>: unchanged (<storePath>)` for a layer the registry
+ * already holds under every tag, `… : evaluating` for one it writes again.
+ * `LAYER_AGENT_BROWSER` / `LAYER_CHROMIUM` / `LAYER_PUBLISH` replace what
+ * follows the name in those lines, as in `:latest: unchanged (…)`.
+ * `AGENT_UNCHANGED_ON` names roles whose image the registry already holds under
+ * every tag; `AGENT_LATEST_UNCHANGED_ON` those where only `latest` is kept.
  *
- * A publish ref carrying `@` is refused the way the real CLI refuses it, so an
- * end-to-end run on a ref this CLI would not accept cannot be green here.
- * `REFUSE_ON` refuses a ref the same way, a ref shape the loop must recognise
- * and stop on; `FAIL_ON` fails one the way a registry failure fails — the same
- * exit code and no refusal line, which is the difference under test.
+ * An image carrying `@` is refused the way the real CLI refuses it, before
+ * anything is published, so an end-to-end run on a ref this CLI would not accept
+ * cannot be green here; `REFUSE_ON` refuses one the same way. `FAIL_ON` names
+ * roles whose publish fails: the CLI goes on with the others and exits 1.
  *
  * A call can also hang: `SLEEP_ON` names it by a substring of its arguments and
  * `SLEEP_FOR` is how long it sits. `TRAP_TERM_ON` makes that call ignore TERM,
@@ -397,38 +385,51 @@ if [[ "$1" == "agent" && "$2" == "build" ]]; then
   exit "\${AGENT_BUILD_STATUS:-0}"
 fi
 if [[ "$1" == "publish" ]]; then
-  ref="$2"
-  [[ "$ref" == *@* ]] && refuse "$ref"
-  [[ -n "\${REFUSE_ON:-}" && "$ref" == *"$REFUSE_ON"* ]] && refuse "$ref"
-  if [[ -n "\${FAIL_ON:-}" && "$ref" == *"$FAIL_ON"* ]]; then
-    echo "error: could not publish '$ref' from 1 candidate(s)" >&2
-    exit 1
+  shift
+  refs=()
+  tags=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --tag) tags+=("$2"); shift 2 ;;
+      --system) shift 2 ;;
+      *) refs+=("$1"); shift ;;
+    esac
+  done
+  for ref in "\${refs[@]}"; do
+    [[ "$ref" == *@* ]] && refuse "$ref"
+    [[ -n "\${REFUSE_ON:-}" && "$ref" == *"$REFUSE_ON"* ]] && refuse "$ref"
+  done
+  layer_line() { echo "rig: layer $1\${2:-: unchanged (/nix/store/$3-$1)}" >&2; }
+  if [[ "\${refs[*]}" == *agency-tester* ]]; then
+    layer_line agent-browser "\${LAYER_AGENT_BROWSER:-}" aaa
+    layer_line chromium "\${LAYER_CHROMIUM:-}" ccc
   fi
-  if [[ "$ref" == */layers/* ]]; then
-    layer="\${ref#*/layers/}"
-    layer="\${layer%%:*}"
-    echo "rig: layer \${layer}: \${LAYER_PUBLISH:-unchanged (/nix/store/ddd-\${layer})}" >&2
-    exit 0
-  fi
-  role="\${ref#*/agents/agency-}"
-  role="\${role%%:*}"
-  case "$role" in
-    developer|operator|reviewer|tester)
-      echo "rig: layer agent-browser: \${LAYER_AGENT_BROWSER:-unchanged (/nix/store/aaa-agent-browser)}" >&2
-      echo "rig: layer chromium: \${LAYER_CHROMIUM:-unchanged (/nix/store/ccc-chromium)}" >&2
-      ;;
-    *)
-      echo "rig: layer agency: unchanged (/nix/store/bbb-agency)" >&2
-      ;;
-  esac
-  if [[ " \${AGENT_UNCHANGED_ON:-} " == *" \${role} "* ]]; then
-    echo "rig: agent agency-\${role}: unchanged (/nix/store/eee-agency-\${role})" >&2
-  fi
-  if [[ -n "\${REGISTRY_STATE:-}" && "$ref" == */agents/agency-*:latest ]]; then
-    recorded="\${ref#*/agents/agency-}"
-    recorded="\${recorded%%:*}"
-    echo "$recorded" >> "$REGISTRY_STATE"
-  fi
+  status=0
+  for ref in "\${refs[@]}"; do
+    name="\${ref##*/}"
+    if [[ "$ref" == */layers/* ]]; then
+      layer_line "$name" "\${LAYER_PUBLISH:-}" ddd
+      echo "published https://$ref/tags/\${tags[0]} storePath=/nix/store/ddd-$name"
+      continue
+    fi
+    role="\${name#agency-}"
+    if [[ " \${FAIL_ON:-} " == *" $role "* ]]; then
+      echo "error: publish https://$ref:\${tags[0]} failed: the registry answered 500" >&2
+      status=1
+      continue
+    fi
+    if [[ " \${AGENT_UNCHANGED_ON:-} " == *" $role "* ]]; then
+      echo "rig: agent $name: unchanged (/nix/store/eee-$name)" >&2
+    elif [[ " \${AGENT_LATEST_UNCHANGED_ON:-} " == *" $role "* ]]; then
+      echo "rig: agent $name:latest: unchanged (/nix/store/eee-$name)" >&2
+      echo "rig: agent $name: writing card :\${tags[1]}" >&2
+    fi
+    if [[ -n "\${REGISTRY_STATE:-}" && " \${tags[*]} " == *" latest "* ]]; then
+      echo "$role" >> "$REGISTRY_STATE"
+    fi
+    echo "published https://$ref/tags/\${tags[0]} storePath=/nix/store/eee-$name"
+  done
+  exit "$status"
 fi
 exit 0
 `;
@@ -445,10 +446,6 @@ type ScriptRun = {
  * `node`, and read the refs it actually wrote. A static assertion cannot see a
  * role being skipped, and the check that blessed the nine-role list is what
  * this replaces.
- *
- * `classifier: false` leaves `scripts/publish-shape.ts` out of the workspace,
- * which is how a host without the check looks: the loop must attempt every
- * target and name each failure, never stop on a guess.
  *
  * `node: false` removes both Node and nix from the spawned PATH, which is how
  * a host without Node looks: the read-back and the fleet inventory must say
@@ -470,7 +467,6 @@ function runPublishScript(
   env: Record<string, string> = {},
   args: string[] = [],
   options: {
-    classifier?: boolean;
     node?: boolean;
     omitAgents?: string[];
     nodeUnavailable?: boolean;
@@ -499,17 +495,7 @@ function runPublishScript(
       "scripts/publish-dry-run.ts",
       join(dir, "scripts", "publish-dry-run.ts"),
     );
-    if (options.classifier !== false) {
-      cpSync(
-        "scripts/publish-shape.ts",
-        join(dir, "scripts", "publish-shape.ts"),
-      );
-    }
-    // Both classifiers read flags from the tree; the real Node needs that
-    // module beside them in the temp dir too.
-    mkdirSync(join(dir, "src", "util"), { recursive: true });
-    cpSync("src/util/cli-args.ts", join(dir, "src", "util", "cli-args.ts"));
-    // The publish loop's input, and this check's: the real tree.
+    // The publish's input, and this check's: the real tree.
     cpSync("agents", join(dir, "agents"), { recursive: true });
     for (const role of options.omitAgents ?? []) {
       rmSync(join(dir, "agents", `agency-${role}`), {
@@ -579,15 +565,13 @@ process.exitCode = await run({ args, readRegistry });
       chmodSync(join(dir, "bin", name), 0o755);
     };
     if (options.node !== false) {
-      // The read-back is faked; the refusal decision and the fleet inventory
-      // are the real modules under the real Node, because the point of the
-      // test is the loop's records and the one function over them.
+      // The read-back is faked; the fleet inventory and the dry run's decision
+      // are the real modules under the real Node.
       stub(
         "node",
         `echo "node $*" >> "$CALL_LOG"
 if [[ -n "\${NODE_SILENT:-}" ]]; then exit 0; fi
 case "$*" in
-  *publish-shape.ts*) exec "$REAL_NODE" "$@" ;;
   *fleet-inventory.ts*)
     if [[ -n "\${FLEET_REAL:-}\${FLEET_MISSING:-}\${FLEET_UNREADABLE:-}\${FLEET_STILL_MISSING:-}" ]]; then
       exec "$REAL_NODE" --experimental-strip-types "$FAKE_FLEET_DRIVER" "$@"
@@ -833,16 +817,25 @@ describe("the refs a publish run would write", { timeout: SUBPROCESS_TIMEOUT_MS 
   });
 });
 
+/** The one call that publishes `images` of the stub host, as the stub logs it. */
+function publishCall(images: string[], tags = ["latest", "1a2b3c4"]): string {
+  return [
+    "publish",
+    ...images.map((image) => `repo.test/${image}`),
+    ...tags.flatMap((tag) => ["--tag", tag]),
+    "--system x86_64-linux",
+  ].join(" ");
+}
+
+const ROLE_IMAGES = ROLE_DIRS.map((role) => `agents/agency-${role}`);
+
+const publishCalls = (calls: string[]) =>
+  calls.filter((call) => call.startsWith("publish "));
+
 describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
   it("publishes both tags of every agents/ directory and reads them back", () => {
     const { calls, stdout, status } = runPublishScript();
-    const published = calls.filter((c) => c.startsWith("publish "));
-    const expected = ROLE_DIRS.flatMap((role) => [
-      `publish repo.test/agents/agency-${role}:latest --system x86_64-linux`,
-      `publish repo.test/agents/agency-${role}:1a2b3c4 --system x86_64-linux`,
-    ]);
-    expect(published.sort()).toEqual(expected.sort());
-    expect(published.join("\n")).not.toContain("--all");
+    expect(publishCalls(calls)).toEqual([publishCall(ROLE_IMAGES)]);
 
     // The read-back names every role it just published, both tags, and the
     // run's own start.
@@ -854,9 +847,7 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
 
     expect(status).toBe(0);
     expect(stdout).toContain(
-      `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 attempted=${
-        ROLE_DIRS.length * 2
-      } skipped=0 layers_reused=16 layers_not_reused=0 freshness=ok fleet=11/11`,
+      `publish-agents summary: roles=${ROLE_DIRS.length} published=${ROLE_DIRS.length} failed=0 unchanged=0 layers_reused=2 layers_not_reused=0 freshness=ok fleet=11/11`,
     );
     // The fleet inventory ran once against the publish host, and an all-present
     // fleet made no extra publish call.
@@ -865,7 +856,7 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     );
     expect(inventory).toHaveLength(1);
     expect(inventory[0]).toContain("--host repo.test");
-    expect(calls.some((c) => c.includes("fleet repair"))).toBe(false);
+    expect(stdout).not.toContain("fleet repair");
   });
 
   it("opens the trace with the CLI version and the ref shape it will write", () => {
@@ -893,19 +884,18 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
 
   it("prints exactly the refs the run writes", () => {
     // Two spellings of one shape would drift: the print mode and the publish
-    // must name the same refs, in the same order.
+    // must name the same images and tags, in the same order.
     const env = { RIG_IMAGE_HOST: "repo.test", RIG_TAG: "1a2b3c4" };
-    const { calls } = runPublishScript(env);
-    const written = calls
-      .filter((call) => call.startsWith("publish "))
-      .map((call) => call.split(" ")[1]!);
-    expect(runPrintRefs([], env).lines).toEqual(written);
-    const layer = runPublishScript(env, ["--layer", "chromium"]);
-    expect(runPrintRefs(["--layer", "chromium"], env).lines).toEqual(
-      layer.calls
-        .filter((call) => call.startsWith("publish "))
-        .map((call) => call.split(" ")[1]!),
-    );
+    const written = (args: string[]) =>
+      publishCalls(runPublishScript(env, args).calls).flatMap((call) => {
+        const words = call.split(" ").slice(1, -2);
+        const images = words.slice(0, words.indexOf("--tag"));
+        const tags = words.slice(images.length).filter((w) => w !== "--tag");
+        return images.flatMap((image) => tags.map((tag) => `${image}:${tag}`));
+      });
+    for (const args of [[], ["--layer", "chromium"]]) {
+      expect(runPrintRefs(args, env).lines).toEqual(written(args));
+    }
   });
 
   it("publishes every tag when the CLI cannot report a version", () => {
@@ -914,22 +904,15 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(stdout.split("\n")[0]).toContain(
       "cli=unknown refs=name:tag",
     );
-    expect(calls.filter((c) => c.startsWith("publish "))).toHaveLength(
-      ROLE_DIRS.length * 2,
-    );
+    expect(publishCalls(calls)).toEqual([publishCall(ROLE_IMAGES)]);
     expect(stdout).toContain("freshness=ok");
     expect(status).toBe(0);
   });
 
   it("publishes a named layer alone and reads it back", () => {
     const { calls, stdout, status } = runPublishScript({}, ["--layer", "chromium"]);
-    const published = calls.filter((c) => c.startsWith("publish "));
-    // Only the layer, both tags: a role ref here would put chromium's closure
-    // back inside an eleven-way race.
-    expect(published).toEqual([
-      "publish repo.test/layers/chromium:latest --system x86_64-linux",
-      "publish repo.test/layers/chromium:1a2b3c4 --system x86_64-linux",
-    ]);
+    // Only the layer, both tags: a role here would build and upload every role.
+    expect(publishCalls(calls)).toEqual([publishCall(["layers/chromium"])]);
     const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
     expect(readBack).toBeDefined();
     expect(readBack).toContain("--layer chromium");
@@ -938,7 +921,7 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     // older tag instead of calling it stale.
     expect(readBack).toContain("--unchanged chromium");
     expect(stdout).toContain("publish 1 layer(s) by name: chromium");
-    expect(stdout).toContain("layers=1 failed_calls=0 attempted=2 skipped=0");
+    expect(stdout).toContain("layers=1 published=1 failed=0 unchanged=1");
     expect(status).toBe(0);
   });
 
@@ -960,9 +943,22 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(plain).not.toContain("--unchanged");
   });
 
+  it("accepts an older `latest` when only the commit tag was written", () => {
+    // The usual push: the commit did not move this role's image, so `latest`
+    // stays and the new commit tag is written beside it.
+    const { calls, stdout } = runPublishScript({
+      AGENT_LATEST_UNCHANGED_ON: "developer",
+      LAYER_CHROMIUM: ":latest: unchanged (/nix/store/ccc-chromium)",
+    });
+    const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
+    expect(readBack!.match(/--unchanged \S+/g)).toEqual(["--unchanged developer"]);
+    expect(stdout).toContain("reused layer chromium (/nix/store/ccc-chromium)");
+    expect(stdout).toContain("unchanged=1 layers_reused=2 layers_not_reused=0");
+  });
+
   it("asks the read-back for a fresh tag when the layer was written again", () => {
     const { calls } = runPublishScript(
-      { LAYER_PUBLISH: "evaluating" },
+      { LAYER_PUBLISH: ": evaluating" },
       ["--layer", "chromium"],
     );
     const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
@@ -970,21 +966,18 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(readBack).not.toContain("--unchanged");
   });
 
-  it("names the browser layer and the role when a publish wrote it again", () => {
+  it("names the browser layer a publish wrote again", () => {
     // What a changed `chromium` layer looks like: the CLI prints the evaluating
     // line and never the unchanged one.
-    const { stdout, status } = runPublishScript({ LAYER_CHROMIUM: "evaluating" });
+    const { stdout, status } = runPublishScript({ LAYER_CHROMIUM: ": evaluating" });
     expect(stdout).toContain(
-      "WARNING: layer chromium was not reused for developer: this publish wrote a new copy",
-    );
-    expect(stdout).toContain(
-      "WARNING: browser layer(s) not reused: developer:chromium operator:chromium reviewer:chromium tester:chromium",
+      "WARNING: browser layer chromium was not reused: this publish wrote a new copy",
     );
     // `agent-browser` was still reused: the warning is per layer, not per run.
     expect(stdout).toContain(
-      "reused layer agent-browser for developer (/nix/store/aaa-agent-browser)",
+      "reused layer agent-browser (/nix/store/aaa-agent-browser)",
     );
-    expect(stdout).toContain("layers_reused=8 layers_not_reused=8");
+    expect(stdout).toContain("layers_reused=1 layers_not_reused=1");
     expect(status).toBe(0);
   });
 
@@ -998,18 +991,13 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     const { stdout } = runPublishScript();
     // The bound is the trace's own statement of what it will wait for, and the
     // first line a wedge leaves behind.
-    expect(stdout).toMatch(/^budgets: update=\d+s build=\d+s role=\d+s grace=\d+s$/m);
+    expect(stdout).toMatch(/^budgets: update=\d+s build=\d+s publish=\d+s grace=\d+s$/m);
     expect(stdout).toMatch(
       /^rig call: workspace update \(kit input\) budget=\d+s grace=\d+s$/m,
     );
-    for (const role of ROLE_DIRS) {
-      expect(stdout).toMatch(
-        new RegExp(
-          `^rig call: publish repo\\.test/agents/agency-${role}:latest budget=\\d+s grace=\\d+s$`,
-          "m",
-        ),
-      );
-    }
+    expect(stdout).toMatch(
+      /^rig call: publish 11 agent\(s\) as latest and 1a2b3c4 budget=\d+s grace=\d+s$/m,
+    );
   });
 
   it("ends the dry run on its own terms when the build outlives its budget", () => {
@@ -1038,112 +1026,61 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(elapsed).toBeLessThan(20_000);
   });
 
-  it("names a role whose publish outlived its budget and keeps publishing the rest", () => {
+  it("names every role when the publish outlives its budget, and reads back what it wrote", () => {
     const { calls, stdout, status } = runPublishScript({
-      KIT_PUBLISH_ROLE_BUDGET: "1",
+      KIT_PUBLISH_BUDGET: "1",
       KIT_PUBLISH_KILL_GRACE: "2",
-      SLEEP_ON: "agency-developer:latest",
+      SLEEP_ON: "agency-developer",
       SLEEP_FOR: "60",
     });
     expect(stdout).toContain(
-      "ERROR: publish repo.test/agents/agency-developer:latest exceeded its 1s budget; killed after a 2s grace",
+      "ERROR: publish 11 agent(s) as latest and 1a2b3c4 exceeded its 1s budget; killed after a 2s grace",
     );
-    expect(stdout).toContain(
-      "ERROR: publish failed for repo.test/agents/agency-developer:latest",
-    );
-    // The loop goes on: every role is still attempted for both tags, the
-    // read-back still runs against the run's start, and the summary still names
-    // the role it could not publish.
-    const published = calls.filter((call) => call.startsWith("publish "));
-    expect(published).toHaveLength(ROLE_DIRS.length * 2);
+    expect(publishCalls(calls)).toHaveLength(1);
+    // The CLI writes images as it goes, so some tags may be new: only the
+    // read-back can tell which.
     expect(calls.some((call) => call.includes("assert-publish-freshness.ts"))).toBe(
       true,
     );
-    expect(stdout).toContain("ERROR: publish failed for agents: developer");
-    expect(stdout).toContain("failed_calls=1");
+    expect(stdout).toContain(
+      `ERROR: publish failed for agents: ${ROLE_DIRS.join(" ")}`,
+    );
+    expect(stdout).toContain(`published=0 failed=${ROLE_DIRS.length}`);
     expect(status).toBe(1);
   });
 
-  it("ends a refused run in one line and attempts nothing after it", () => {
-    // The shape is one fact about every ref this run writes, so the loop does
-    // not spend a minute per remaining call learning it again — and it does not
-    // print twenty-two failure lines over it.
-    const started = Date.now();
+  it("reads nothing back when the CLI refused the call", () => {
+    // Nothing was written, so stale verdicts would bury the CLI's own reason.
     const { calls, stdout, status } = runPublishScript({
-      REFUSE_ON: "agency-developer:latest",
+      REFUSE_ON: "agency-developer",
       FLEET_MISSING: "developer",
     });
-    const elapsed = Date.now() - started;
-    expect(
-      calls.filter((call) => call.startsWith("publish ")),
-    ).toEqual([
-      "publish repo.test/agents/agency-developer:latest --system x86_64-linux",
-    ]);
-    const refusals = stdout.split("\n").filter((line) =>
-      line.startsWith("ERROR: publish-agents shape refusal:")
+    expect(publishCalls(calls)).toHaveLength(1);
+    expect(stdout).toContain(
+      "error: invalid image 'repo.test/agents/agency-developer'",
     );
-    expect(refusals).toEqual([
-      "ERROR: publish-agents shape refusal: refs must be name:tag, cli=0.5.1 refused=1 attempted=1 skipped=21",
-    ]);
-    expect(stdout).not.toContain("ERROR: publish failed for");
-    // Nothing was written, so nothing is read back: stale verdicts would bury
-    // the line this run exists to print.
+    expect(stdout).toContain("read-back skipped");
+    expect(stdout).toContain("freshness=skipped fleet=skipped");
     expect(calls.some((c) => c.includes("assert-publish-freshness.ts"))).toBe(
       false,
     );
-    expect(stdout).toContain("read-back skipped");
-    expect(stdout).toContain(
-      `publish-agents summary: roles=${ROLE_DIRS.length} failed_calls=0 attempted=1 skipped=21`,
-    );
-    expect(stdout).toContain("freshness=skipped fleet=skipped");
-    // A refused shape reads no inventory and makes no repair, even when a role
-    // would otherwise have been reported missing.
+    // No repair either, even when a role would have been reported missing.
     expect(calls.some((c) => c.includes("fleet-inventory.ts"))).toBe(false);
-    expect(stdout).not.toContain("fleet=11/11");
     expect(status).toBe(1);
-    expect(elapsed).toBeLessThan(20_000);
   });
 
-  it("keeps today's behaviour for a failure that is not the ref shape", () => {
-    // A registry failure exits 1 exactly like a refusal does. Only the CLI's
-    // own invalid-image line, naming this ref, may stop the run: everything
-    // else still attempts every target and names each failure once.
-    const { calls, stdout, status } = runPublishScript({
-      FAIL_ON: "agency-developer:latest",
-    });
-    expect(calls.filter((c) => c.startsWith("publish "))).toHaveLength(
-      ROLE_DIRS.length * 2,
-    );
+  it("names the role that failed and still counts the others as published", () => {
+    const { calls, stdout, status } = runPublishScript({ FAIL_ON: "developer" });
     expect(stdout).toContain(
-      "ERROR: publish failed for repo.test/agents/agency-developer:latest",
+      "ERROR: publish failed for repo.test/agents/agency-developer",
     );
-    expect(stdout).not.toContain("shape refusal");
-    expect(stdout).toContain("ERROR: publish failed for agents: developer");
-    expect(stdout).toContain(
-      `failed_calls=1 attempted=${ROLE_DIRS.length * 2} skipped=0`,
+    expect(stdout.match(/^ERROR: publish failed for agents: .*$/m)?.[0]).toBe(
+      "ERROR: publish failed for agents: developer",
     );
+    expect(stdout).toContain(`published=${ROLE_DIRS.length - 1} failed=1`);
     expect(calls.some((c) => c.includes("assert-publish-freshness.ts"))).toBe(
       true,
     );
-    expect(status).toBe(1);
-  });
-
-  it("attempts every target when the refusal check itself cannot run", () => {
-    // The check is an optimisation with one job; a host that cannot run it
-    // keeps the old behaviour and stays red for the publish failure alone.
-    const { calls, stdout, status } = runPublishScript(
-      { REFUSE_ON: "agency-developer:latest" },
-      [],
-      { classifier: false },
-    );
-    expect(calls.filter((c) => c.startsWith("publish "))).toHaveLength(
-      ROLE_DIRS.length * 2,
-    );
-    expect(stdout).toContain(
-      "ERROR: publish failed for repo.test/agents/agency-developer:latest",
-    );
-    expect(stdout).not.toContain("shape refusal");
-    expect(stdout).toContain("failed_calls=1");
     expect(status).toBe(1);
   });
 
@@ -1166,29 +1103,29 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
 });
 
 describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIMEOUT_MS }, () => {
-  const latestRef = (role: string) =>
-    `publish repo.test/agents/agency-${role}:latest --system x86_64-linux`;
-  const commitRef = (role: string) =>
-    `publish repo.test/agents/agency-${role}:1a2b3c4 --system x86_64-linux`;
+  const repairCall = (...roles: string[]) =>
+    publishCall(roles.map((role) => `agents/agency-${role}`), ["latest"]);
   const inventoryCalls = (calls: string[]) =>
     calls.filter((call) =>
       call.startsWith("node ") && call.includes("fleet-inventory.ts")
     );
 
-  it("repairs one missing role's latest once and ends green after the re-read", () => {
+  it("repairs the missing roles' latest in one call and ends green after the re-read", () => {
     const { calls, stdout, stderr, status } = runPublishScript({
-      FLEET_MISSING: "developer",
+      FLEET_MISSING: "developer,tester",
     });
     expect(status).toBe(0);
-    // The loop's publish plus exactly one repair: no extra commit tag.
-    expect(calls.filter((c) => c === latestRef("developer"))).toHaveLength(2);
-    expect(calls.filter((c) => c === commitRef("developer"))).toHaveLength(1);
+    // The publish plus exactly one repair, which writes no commit tag.
+    expect(publishCalls(calls)).toEqual([
+      publishCall(ROLE_IMAGES),
+      repairCall("developer", "tester"),
+    ]);
     expect(inventoryCalls(calls)).toHaveLength(2);
     expect(stdout).toContain(
-      "fleet repair developer: publishing repo.test/agents/agency-developer:latest once",
+      "fleet repair: publishing latest once for developer tester",
     );
     expect(stdout).toContain(
-      "rig call: publish repo.test/agents/agency-developer:latest budget=900s",
+      "rig call: repair latest of developer tester budget=3000s",
     );
     expect(stderr).toContain(
       "fleet MISSING developer@latest the registry has no such tag",
@@ -1202,7 +1139,7 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
       FLEET_STILL_MISSING: "developer",
     });
     expect(status).toBe(1);
-    expect(calls.filter((c) => c === latestRef("developer"))).toHaveLength(2);
+    expect(publishCalls(calls)).toHaveLength(2);
     expect(inventoryCalls(calls)).toHaveLength(2);
     expect(stdout).toContain("ERROR: fleet missing: developer");
     expect(stdout).toContain("fleet=MISSING:developer");
@@ -1214,11 +1151,7 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
       FLEET_UNREADABLE: "reviewer:503,tester:throw",
     });
     expect(status).toBe(1);
-    expect(
-      calls.filter((c) => c.startsWith("publish ")),
-    ).toHaveLength(ROLE_DIRS.length * 2);
-    expect(calls.filter((c) => c === latestRef("reviewer"))).toHaveLength(1);
-    expect(calls.filter((c) => c === latestRef("tester"))).toHaveLength(1);
+    expect(publishCalls(calls)).toEqual([publishCall(ROLE_IMAGES)]);
     expect(inventoryCalls(calls)).toHaveLength(1);
     expect(stdout).toContain("ERROR: fleet unreadable: reviewer tester");
     expect(stdout).toContain("fleet=UNREADABLE:reviewer,tester");
@@ -1237,14 +1170,11 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
       ["--layer", "chromium"],
     );
     expect(status).toBe(0);
-    expect(calls.filter((c) => c.startsWith("publish "))).toEqual([
-      "publish repo.test/layers/chromium:latest --system x86_64-linux",
-      "publish repo.test/layers/chromium:1a2b3c4 --system x86_64-linux",
-      latestRef("developer"),
+    expect(publishCalls(calls)).toEqual([
+      publishCall(["layers/chromium"]),
+      repairCall("developer"),
     ]);
-    expect(calls.some((c) => c.includes("layers/agency-developer"))).toBe(false);
-    expect(calls.filter((c) => c === commitRef("developer"))).toHaveLength(0);
-    expect(stdout).toContain("layers=1 failed_calls=0 attempted=2 skipped=0");
+    expect(stdout).toContain("layers=1 published=1 failed=0");
     expect(stdout).toContain("freshness=ok fleet=11/11");
   });
 
@@ -1253,36 +1183,35 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
     const { calls, stdout, status } = runPublishScript(
       {
         FLEET_MISSING: "developer",
-        KIT_PUBLISH_ROLE_BUDGET: "1",
+        KIT_PUBLISH_BUDGET: "1",
         KIT_PUBLISH_KILL_GRACE: "2",
-        SLEEP_ON: "agency-developer:latest",
+        SLEEP_ON: "agency-developer",
         SLEEP_FOR: "60",
       },
       ["--layer", "chromium"],
     );
     const elapsed = Date.now() - started;
     expect(status).toBe(1);
-    expect(calls.filter((c) => c === latestRef("developer"))).toHaveLength(1);
+    expect(publishCalls(calls)).toHaveLength(2);
     expect(stdout).toContain(
-      "ERROR: publish repo.test/agents/agency-developer:latest exceeded its 1s budget; killed after a 2s grace",
-    );
-    expect(stdout).toContain(
-      "ERROR: publish failed for repo.test/agents/agency-developer:latest",
+      "ERROR: repair latest of developer exceeded its 1s budget; killed after a 2s grace",
     );
     expect(stdout).toContain("fleet=MISSING:developer");
     expect(elapsed).toBeLessThan(20_000);
   });
 
-  it("still repairs a missing role after the loop recorded a failed target", () => {
+  it("still repairs a missing role after another one failed to publish", () => {
     const { calls, stdout, status } = runPublishScript({
-      FAIL_ON: "agency-operator:1a2b3c4",
+      FAIL_ON: "operator",
       FLEET_MISSING: "developer",
     });
     expect(status).toBe(1);
-    expect(calls.filter((c) => c === latestRef("operator"))).toHaveLength(1);
-    expect(calls.filter((c) => c === latestRef("developer"))).toHaveLength(2);
+    expect(publishCalls(calls)).toEqual([
+      publishCall(ROLE_IMAGES),
+      repairCall("developer"),
+    ]);
     expect(inventoryCalls(calls)).toHaveLength(2);
-    expect(stdout).toContain("failed_calls=1");
+    expect(stdout).toContain("failed=1");
     expect(stdout).toContain("fleet=11/11");
   });
 

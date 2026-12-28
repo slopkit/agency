@@ -532,11 +532,16 @@ it downloads a CLI or reads a credential: the offline way to see the shape a pub
 
 ## A publish that outlives its budget
 
-Every agent publish ends in a named line: `ERROR: publish <ref> exceeded its <budget>s budget`. The
-budget is deliberately small (900 s), because a `rig` call that wedges used to leave one intent line
-and then nothing until the runner killed the 2 h job.
+`publish-agents` writes every role under both tags with one `rig publish` call: the CLI evaluates
+the workspace once per call, and publishes the images of a call in parallel. A role that fails does
+not stop the others; the job names it (`ERROR: publish failed for agents: …`) and ends red.
 
-Two things made the chromium layer exceed it. The first was a silent source build:
+A publish that hangs ends in a named line: `ERROR: publish 11 agent(s) as latest and <tag> exceeded
+its <budget>s budget`. The budget (3000 s) stays well below the job's 2 h, because a `rig` call that
+wedges used to leave one intent line and then nothing until the runner killed the job. The read-back
+that follows says which tags were written before the budget ended the call.
+
+Two things once made the chromium layer exceed its budget. The first was a silent source build:
 `packages.layers-*-root` reused the kit's prebuilt root whenever the kit published one, and
 `agent-browser` composes `chromium`. The kit built that root against its own slim-GStreamer chromium,
 whose overlay changes the derivation hash, so the binary cache cannot serve it and the publish
@@ -544,13 +549,12 @@ compiled Chromium — an hour, and more disk than the runner has. `flake.nix` no
 whenever its compose closure contains a layer this repo defines; the stock package substitutes from
 `cache.nixos.org`.
 
-The second is the upload: stock nixpkgs chromium is a 213 MB NAR and a 1.8 GB closure, and a role
-publish that must upload it does so beside eleven sibling layer uploads. So `publish-chromium` on the
-default branch runs `scripts/ci-publish-agents.sh --layer chromium` with a budget sized for one cold
-closure, and `publish-agents` waits for it. Once the NARs are in `repo.slopkit.dev/cache`, every role
-publish finds the chromium card unchanged and skips the layer, which is what keeps a role publish
-inside 900 s. The job is gated on `layers/chromium/**/*`, `flake.lock`, `flake.nix` and its own
-script, so a push that cannot move the layer does not run it.
+The second is the upload: stock nixpkgs chromium is a 213 MB NAR and a 1.8 GB closure, which can
+take longer than the publish of every role. So `publish-chromium` on the default branch runs
+`scripts/ci-publish-agents.sh --layer chromium` with a budget sized for one cold closure, and
+`publish-agents` waits for it. Once the NARs are in `repo.slopkit.dev/cache`, the role publish finds
+the chromium card unchanged and skips the layer. The job is gated on `layers/chromium/**/*`,
+`flake.lock`, `flake.nix` and its own script, so a push that cannot move the layer does not run it.
 
 The failure it repaired: every browser image (developer, tester, reviewer, operator) stayed on its
 build from before the chromium switch. The symptoms looked separate — a live integration run whose
@@ -560,8 +564,8 @@ and `publish-agents` red on `main`. The read-back is where the image age is stat
 
 ## A publish that proves the fleet
 
-After its publish loop, a role or layer run asks whether every role's `latest` resolves. A missing
-role gets one bounded publish of its agent `latest` and one re-read, even when the run was a layer
+After its publish, a role or layer run asks whether every role's `latest` resolves. The missing
+roles get one bounded publish of their agent `latest` and one re-read, even when the run was a layer
 one. A role the registry could not answer for gets no repair. Any role still missing or unreadable
 at the end reds the run and names the role, and the summary carries `fleet=` beside `freshness=`.
 The nightly `default-branch` line uses the same read and stays green whatever it says.
