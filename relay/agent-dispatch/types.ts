@@ -4,7 +4,11 @@
  * The dispatcher receives the shared closure inputs and each event kind's
  * slice; the handlers never import the server wiring that builds them.
  */
+import type { IssueLaneOutcome } from "../../src/relay/forge-lane.ts";
+import type { OperatorActor } from "../../src/relay/operator-identity.ts";
 import type { AgentWork } from "../../src/relay/types.ts";
+import type { KitRole } from "../../src/roles.ts";
+import type { ForgeConnection } from "../../src/tenants/types.ts";
 import type { DispatchDeps } from "../dispatch.ts";
 
 /** One merge request read, as the wiring's `readMr` provides it. */
@@ -43,8 +47,53 @@ export type DispatchClosureInput = {
   dispatch?: DispatchSink;
 };
 
-/** What the dispatcher reads: the shared closure inputs plus the CI slice. */
-export type AgentDispatchInput = DispatchClosureInput & {
+/** One label write, as the wiring's `writeMrLabels` provides it. */
+export type WriteMrLabelsFn = (opts: {
+  projectId: string;
+  mrIid: number;
+  labels: string[];
+  token: string;
+}) => Promise<void>;
+
+/** The previous non-system note, as the wiring's `fetchPrevNote` reads it. */
+export type PreviousNote = { author: string; body?: string };
+
+export type FetchPreviousNoteFn = (opts: {
+  gitlabUrl: string;
+  projectId: string;
+  token: string;
+  mrIid: number;
+  currentNoteId?: number;
+}) => Promise<string | PreviousNote | null>;
+
+export type OpenIssueLaneFn = (opts: {
+  projectId: string;
+  issueNumber: number;
+  role: KitRole;
+  defaultBranch: string;
+  actor?: string;
+}) => Promise<IssueLaneOutcome>;
+
+/** One wake per label state; see `createLabelWakeGate`. */
+export type LabelWakeGate = {
+  admit(change: string, labels: readonly string[]): boolean;
+};
+
+/** The note event's slice: everything a note handler reads. */
+export type NoteDispatchSlice = {
+  connection: ForgeConnection;
+  gitlabUrl: string;
+  dispatchDeps: DispatchDeps | null;
+  fetchPrevNote: FetchPreviousNoteFn;
+  isOperatorActor: (user: OperatorActor) => Promise<boolean>;
+  writeMrLabels?: WriteMrLabelsFn;
+  defaultBranch?: string;
+  labelWakes?: LabelWakeGate;
+  openIssueLane?: OpenIssueLaneFn;
+};
+
+/** What the dispatcher reads: the shared closure inputs plus each event slice. */
+export type AgentDispatchInput = DispatchClosureInput & NoteDispatchSlice & {
   projectId: string;
   apiToken: string;
   readMr?: ReadMrFn;

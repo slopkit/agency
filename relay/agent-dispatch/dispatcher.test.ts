@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CiEvent, ForgeEvent } from "../../src/forge/events.ts";
+import type {
+  CiEvent,
+  EventChange,
+  ForgeEvent,
+  NoteEvent,
+} from "../../src/forge/events.ts";
+import type { OperatorActor } from "../../src/relay/operator-identity.ts";
+import { createLabelWakeGate } from "../../src/relay/forge-lane.ts";
 import type { AgentWork } from "../../src/relay/types.ts";
+import type { ForgeConnection } from "../../src/tenants/types.ts";
 import type { DispatchDeps } from "../dispatch.ts";
 import { MISSING_RUNTIME } from "../env-deps.ts";
 import { dispatchAgentEvent } from "./dispatcher.ts";
@@ -27,30 +35,112 @@ function ciEvent(overrides: Partial<CiEvent> = {}): CiEvent {
   };
 }
 
+const GITLAB_CONNECTION: ForgeConnection = {
+  id: "env",
+  tenantId: "env",
+  forge: "gitlab",
+  apiUrl: "https://gitlab.example/api/v4",
+  webUrl: "https://gitlab.example",
+  identityMode: "single",
+  shared: { username: "agency[bot]", tokenRef: "env://GITLAB_TOKEN" },
+};
+
+const GITHUB_CONNECTION: ForgeConnection = {
+  ...GITLAB_CONNECTION,
+  id: "acme",
+  tenantId: "acme",
+  forge: "github",
+  apiUrl: "https://api.github.com",
+  webUrl: "https://github.com",
+};
+
+const PER_ROLE_CONNECTION: ForgeConnection = {
+  id: "gh-roles",
+  tenantId: "acme",
+  forge: "github",
+  apiUrl: "https://api.github.com",
+  webUrl: "https://github.com",
+  identityMode: "per-role",
+  service: { username: "agency[bot]", tokenRef: "bao://t/acme/app#key" },
+  roles: {
+    reviewer: {
+      username: "agency-reviewer[bot]",
+      tokenRef: "bao://t/acme/reviewer#key",
+    },
+  },
+};
+
 function makeInput(overrides: Partial<AgentDispatchInput> = {}) {
   const dispatched: AgentWork[] = [];
   const cap = overrides.ciCapNotified ?? new Set<string>();
-  const readMr = vi.fn(async () => ({
+  const readMr = overrides.readMr ?? vi.fn(async () => ({
     id: 7712,
     labels: IN_PROGRESS_LABELS,
     state: "open",
   }));
-  const readMrPipelines = vi.fn(async () => [{ status: "failed" }]);
-  const dispatch = vi.fn(async (work: AgentWork) => {
-    dispatched.push(work);
-  });
+  const readMrPipelines = overrides.readMrPipelines ??
+    vi.fn(async () => [{ status: "failed" }]);
+  const dispatch = overrides.dispatch ??
+    vi.fn(async (work: AgentWork) => {
+      dispatched.push(work);
+    });
+  const fetchPrevNote = overrides.fetchPrevNote ??
+    vi.fn(async () => null as string | null);
+  const isOperatorActor = overrides.isOperatorActor ??
+    vi.fn(async () => false);
+  const writeMrLabels = overrides.writeMrLabels ?? vi.fn(async () => {});
   const input: AgentDispatchInput = {
     projectId: "42",
     projectPath: "group/project",
     apiToken: "token",
     dispatchDeps: runtimeDeps(),
-    ciCapNotified: cap,
+    connection: GITLAB_CONNECTION,
+    gitlabUrl: "https://gitlab.example",
+    defaultBranch: "main",
     readMr,
     readMrPipelines,
     dispatch,
+    fetchPrevNote,
+    isOperatorActor,
+    writeMrLabels,
+    ...overrides,
+    ciCapNotified: cap,
+  };
+  return {
+    input,
+    cap,
+    dispatched,
+    readMr,
+    readMrPipelines,
+    dispatch,
+    fetchPrevNote,
+    isOperatorActor,
+    writeMrLabels,
+  };
+}
+
+function noteChange(overrides: Partial<EventChange> = {}): EventChange {
+  return {
+    number: 12,
+    id: 7712,
+    title: "Fix the thing",
+    state: "open",
+    labels: ["kit::task", "status::ready"],
+    url: "https://gitlab.example/group/project/-/merge_requests/12",
     ...overrides,
   };
-  return { input, cap, dispatched, readMr, readMrPipelines, dispatch };
+}
+
+function noteEvent(overrides: Partial<NoteEvent> = {}): NoteEvent {
+  return {
+    kind: "note",
+    hostKind: "note",
+    repo: { id: "42", path: "group/project", defaultBranch: "main" },
+    actor: { username: "alice" },
+    note: { id: 10, body: "@agency developer please look", system: false },
+    change: noteChange(),
+    ...overrides,
+  };
 }
 
 describe("agent webhook dispatcher — CI handler", () => {
@@ -322,6 +412,521 @@ describe("agent webhook dispatcher — CI handler", () => {
       "Subscribed by @maintainer.\n\n" +
         "MR !12 pipeline failed. Fix it, push, and wait: you will be woken again on the next result. If the failure is not yours to fix, call `mr_ask_human` with one note.",
     );
+  });
+});
+
+describe("agent webhook dispatcher — note handler", () => {
+  it("ignores a system note", async () => {
+    const { input, dispatch, readMr, fetchPrevNote } = makeInput();
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        note: { id: 10, body: "@agency developer assigned", system: true },
+      }),
+      input,
+    );
+    expect(result).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(readMr).not.toHaveBeenCalled();
+    expect(fetchPrevNote).not.toHaveBeenCalled();
+  });
+
+  it("ignores a person's note with no write access", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { input, dispatch, fetchPrevNote } = makeInput();
+    const result = await dispatchAgentEvent(
+      noteEvent({ authorCanWrite: false }),
+      input,
+    );
+    expect(result).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(fetchPrevNote).not.toHaveBeenCalled();
+    expect(log.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
+      "relay: note ignored project=42 mr=!12 user=alice (no write access)",
+    );
+    log.mockRestore();
+  });
+
+  it("drops a bot note naming no role before the runtime check and any read", async () => {
+    const { input, dispatch, isOperatorActor, fetchPrevNote, readMr } =
+      makeInput({ dispatchDeps: null });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        actor: { id: 7, username: "agency[bot]" },
+        note: { id: 10, body: "just looking", system: false },
+      }),
+      input,
+    );
+    expect(result).toBeNull();
+    expect(isOperatorActor).not.toHaveBeenCalled();
+    expect(fetchPrevNote).not.toHaveBeenCalled();
+    expect(readMr).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("drops a bot note naming only the operator before the runtime check", async () => {
+    const { input, dispatch, isOperatorActor, fetchPrevNote } = makeInput({
+      dispatchDeps: null,
+    });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        actor: { id: 7, username: "agency[bot]" },
+        note: { id: 10, body: "@agency operator restart", system: false },
+      }),
+      input,
+    );
+    expect(result).toBeNull();
+    expect(isOperatorActor).not.toHaveBeenCalled();
+    expect(fetchPrevNote).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("checks the runtime before the identity read on a bot role request", async () => {
+    const { input, dispatch, isOperatorActor, fetchPrevNote } = makeInput({
+      dispatchDeps: null,
+    });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        actor: { id: 7, username: "agency[bot]" },
+        note: { id: 10, body: "@agency developer restart", system: false },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 0, error: MISSING_RUNTIME });
+    expect(isOperatorActor).not.toHaveBeenCalled();
+    expect(fetchPrevNote).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("wakes only the named non-operator roles of an operator request by user id", async () => {
+    const isOperatorActor = vi.fn(async (user: OperatorActor) =>
+      user?.id === 7
+    );
+    const { input, dispatch, dispatched, readMr, fetchPrevNote, writeMrLabels } =
+      makeInput({
+        connection: GITHUB_CONNECTION,
+        isOperatorActor,
+        fetchPrevNote: vi.fn(async () => "agency-reviewer[bot]"),
+      });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        actor: { id: 7, username: "agency[bot]" },
+        note: {
+          id: 10,
+          body: "@agency developer @agency operator please look",
+          system: false,
+        },
+        change: noteChange({ labels: ["kit::task"] }),
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(isOperatorActor).toHaveBeenCalledWith({
+      id: 7,
+      username: "agency[bot]",
+    });
+    expect(fetchPrevNote).not.toHaveBeenCalled();
+    expect(readMr).not.toHaveBeenCalled();
+    expect(writeMrLabels).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatched[0]).toMatchObject({
+      role: "developer",
+      reason: "operator_note",
+      requestedByOperator: true,
+    });
+  });
+
+  it("returns null for a bot role request from another bot id", async () => {
+    const isOperatorActor = vi.fn(async (user: OperatorActor) =>
+      user?.id === 7
+    );
+    const { input, dispatch, fetchPrevNote } = makeInput({ isOperatorActor });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        actor: { id: 99, username: "agency[bot]" },
+        note: { id: 10, body: "@agency developer restart", system: false },
+      }),
+      input,
+    );
+    expect(result).toBeNull();
+    expect(isOperatorActor).toHaveBeenCalledTimes(1);
+    expect(fetchPrevNote).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("leaves human::question open and writes no lane labels on an operator note", async () => {
+    const isOperatorActor = vi.fn(async (user: OperatorActor) =>
+      user?.id === 7
+    );
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::task", "human::question"],
+      state: "open",
+    }));
+    const { input, dispatch, dispatched, writeMrLabels } = makeInput({
+      connection: GITHUB_CONNECTION,
+      isOperatorActor,
+      readMr,
+    });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        actor: { id: 7, username: "agency[bot]" },
+        note: { id: 10, body: "@agency developer again", system: false },
+        change: noteChange({ labels: ["kit::task", "human::question"] }),
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(readMr).not.toHaveBeenCalled();
+    expect(writeMrLabels).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatched[0]).toMatchObject({
+      role: "developer",
+      reason: "operator_note",
+    });
+  });
+
+  it("clears human::question before dispatching a person's reply", async () => {
+    const order: string[] = [];
+    const readMr = vi.fn(async () => {
+      order.push("readMr");
+      return {
+        id: 7712,
+        labels: ["kit::task", "status::ready", "human::question"],
+        state: "open",
+      };
+    });
+    const writeMrLabels = vi.fn(async () => {
+      order.push("writeMrLabels");
+    });
+    const dispatch = vi.fn(async (work: AgentWork) => {
+      order.push(`dispatch:${work.role}`);
+    });
+    const { input } = makeInput({ readMr, writeMrLabels, dispatch });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        change: noteChange({
+          labels: ["kit::task", "status::ready", "human::question"],
+        }),
+        note: { id: 10, body: "here is the answer", system: false },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(order).toEqual(["readMr", "writeMrLabels", "dispatch:developer"]);
+    expect(writeMrLabels).toHaveBeenCalledWith({
+      projectId: "42",
+      mrIid: 12,
+      labels: ["kit::task", "status::ready"],
+      token: "token",
+    });
+  });
+
+  it("still dispatches when clearing human::question fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::task", "status::ready", "human::question"],
+      state: "open",
+    }));
+    const writeMrLabels = vi.fn(async () => {
+      throw new Error("label write failed");
+    });
+    const { input, dispatch } = makeInput({ readMr, writeMrLabels });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        change: noteChange({
+          labels: ["kit::task", "status::ready", "human::question"],
+        }),
+        note: { id: 10, body: "here is the answer", system: false },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
+      "relay: human question label not cleared project=42 mr=!12 (label write failed)",
+    );
+    error.mockRestore();
+  });
+
+  it("reads the previous note by current note id and resolves its kit author as a role", async () => {
+    const fetchPrevNote = vi.fn(async () => ({
+      author: "agency-reviewer[bot]",
+      body: "look",
+    }));
+    const { input, dispatched } = makeInput({
+      connection: PER_ROLE_CONNECTION,
+      fetchPrevNote,
+    });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        change: noteChange({ labels: ["kit::task"] }),
+        note: { id: 10, body: "answered", system: false },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(fetchPrevNote).toHaveBeenCalledWith({
+      gitlabUrl: "https://gitlab.example",
+      projectId: "42",
+      token: "token",
+      mrIid: 12,
+      currentNoteId: 10,
+    });
+    expect(dispatched[0]).toMatchObject({
+      role: "reviewer",
+      reason: "human_note",
+    });
+  });
+
+  it.each(["merged", "closed"] as const)(
+    "ignores the state role on a %s change",
+    async (state) => {
+      const { input, dispatch } = makeInput();
+      const result = await dispatchAgentEvent(
+        noteEvent({
+          change: noteChange({ state }),
+          note: { id: 10, body: "thanks", system: false },
+        }),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 0 });
+      expect(dispatch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("returns a dispatched count of 0 when no role is named", async () => {
+    const { input, dispatch } = makeInput();
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        change: noteChange({ labels: ["bug"] }),
+        note: { id: 10, body: "any updates?", system: false },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 0 });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("returns missingRuntime before any read or side effect on a merge-request note", async () => {
+    const {
+      input,
+      readMr,
+      writeMrLabels,
+      fetchPrevNote,
+      isOperatorActor,
+      dispatch,
+    } = makeInput({ dispatchDeps: null });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        change: noteChange({
+          labels: ["kit::task", "status::ready", "human::question"],
+        }),
+        note: { id: 10, body: "here is the answer", system: false },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 0, error: MISSING_RUNTIME });
+    expect(readMr).not.toHaveBeenCalled();
+    expect(writeMrLabels).not.toHaveBeenCalled();
+    expect(fetchPrevNote).not.toHaveBeenCalled();
+    expect(isOperatorActor).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("puts a GitHub summon on the lane and admits the state through the shared gate", async () => {
+    const gate = createLabelWakeGate({ windowMs: 60_000 });
+    const admit = vi.spyOn(gate, "admit");
+    const { input, writeMrLabels, dispatched } = makeInput({
+      connection: GITHUB_CONNECTION,
+      labelWakes: gate,
+    });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        change: noteChange({ labels: ["kit::task"] }),
+        note: { id: 10, body: "@agency developer build this", system: false },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(admit).toHaveBeenCalledWith("42:12", ["kit::task", "status::ready"]);
+    expect(writeMrLabels).toHaveBeenCalledWith({
+      projectId: "42",
+      mrIid: 12,
+      labels: ["kit::task", "status::ready"],
+      token: "token",
+    });
+    expect(dispatched[0]).toMatchObject({
+      role: "developer",
+      reason: "human_note",
+    });
+    // The delivery that follows, settling on the adopted state, is refused.
+    expect(gate.admit("42:12", ["kit::task", "status::ready"])).toBe(false);
+  });
+
+  it("admits the lane state before the write, logs a failed write and still dispatches", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const order: string[] = [];
+    const gate = {
+      admit: vi.fn(() => {
+        order.push("admit");
+        return true;
+      }),
+    };
+    const writeMrLabels = vi.fn(async () => {
+      order.push("write");
+      throw new Error("label write failed");
+    });
+    const dispatch = vi.fn(async () => {
+      order.push("dispatch");
+    });
+    const { input } = makeInput({
+      connection: GITHUB_CONNECTION,
+      labelWakes: gate,
+      writeMrLabels,
+      dispatch,
+    });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        change: noteChange({ labels: ["kit::task"] }),
+        note: { id: 10, body: "@agency developer build this", system: false },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(order).toEqual(["admit", "write", "dispatch"]);
+    expect(error.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
+      "relay: lane labels failed project=42 mr=!12: label write failed",
+    );
+    error.mockRestore();
+  });
+
+  it("writes no lane labels for a GitLab note", async () => {
+    const gate = { admit: vi.fn(() => true) };
+    const { input, writeMrLabels } = makeInput({ labelWakes: gate });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        change: noteChange({ labels: ["kit::task"] }),
+        note: { id: 10, body: "@agency developer build this", system: false },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(writeMrLabels).not.toHaveBeenCalled();
+    expect(gate.admit).not.toHaveBeenCalled();
+  });
+
+  it("writes no lane labels when the change already has a status", async () => {
+    const gate = { admit: vi.fn(() => true) };
+    const { input, writeMrLabels } = makeInput({
+      connection: GITHUB_CONNECTION,
+      labelWakes: gate,
+    });
+    const result = await dispatchAgentEvent(
+      noteEvent({
+        change: noteChange({ labels: ["kit::task", "status::ready"] }),
+        note: { id: 10, body: "@agency developer build this", system: false },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(writeMrLabels).not.toHaveBeenCalled();
+    expect(gate.admit).not.toHaveBeenCalled();
+  });
+
+  describe("issue summon", () => {
+    const issueEvent = (overrides: Partial<NoteEvent> = {}) =>
+      noteEvent({
+        change: undefined,
+        issueNumber: 7,
+        note: { id: 11, body: "@agency developer build this", system: false },
+        ...overrides,
+      });
+
+    it("opens the lane change and dispatches nobody", async () => {
+      const openIssueLane = vi.fn(async () => ({
+        action: "opened" as const,
+        number: 4,
+        url: "https://gitlab.example/group/project/-/merge_requests/4",
+        kind: "task" as const,
+      }));
+      const { input, dispatch } = makeInput({ openIssueLane });
+      const result = await dispatchAgentEvent(issueEvent(), input);
+      expect(result).toEqual({ dispatched: 0 });
+      expect(openIssueLane).toHaveBeenCalledWith({
+        projectId: "42",
+        issueNumber: 7,
+        role: "developer",
+        defaultBranch: "main",
+        actor: "alice",
+      });
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+
+    it("returns null for a system issue note", async () => {
+      const openIssueLane = vi.fn(async () => ({ action: "closed" as const }));
+      const { input } = makeInput({ openIssueLane });
+      const result = await dispatchAgentEvent(
+        issueEvent({
+          note: { id: 11, body: "@agency developer", system: true },
+        }),
+        input,
+      );
+      expect(result).toBeNull();
+      expect(openIssueLane).not.toHaveBeenCalled();
+    });
+
+    it("returns null for a bot issue summon", async () => {
+      const openIssueLane = vi.fn(async () => ({ action: "closed" as const }));
+      const { input } = makeInput({ openIssueLane });
+      const result = await dispatchAgentEvent(
+        issueEvent({ actor: { username: "agency[bot]" } }),
+        input,
+      );
+      expect(result).toBeNull();
+      expect(openIssueLane).not.toHaveBeenCalled();
+    });
+
+    it("ignores a no-write issue summon", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const openIssueLane = vi.fn(async () => ({ action: "closed" as const }));
+      const { input } = makeInput({ openIssueLane });
+      const result = await dispatchAgentEvent(
+        issueEvent({ authorCanWrite: false }),
+        input,
+      );
+      expect(result).toBeNull();
+      expect(openIssueLane).not.toHaveBeenCalled();
+      expect(log.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
+        "relay: issue summon ignored project=42 issue=#7 user=alice (no write access)",
+      );
+      log.mockRestore();
+    });
+
+    it("returns null when the issue note names no role", async () => {
+      const openIssueLane = vi.fn(async () => ({ action: "closed" as const }));
+      const { input } = makeInput({ openIssueLane });
+      const result = await dispatchAgentEvent(
+        issueEvent({ note: { id: 11, body: "hello", system: false } }),
+        input,
+      );
+      expect(result).toBeNull();
+      expect(openIssueLane).not.toHaveBeenCalled();
+    });
+
+    it("returns missingRuntime before opening the lane without a runtime", async () => {
+      const openIssueLane = vi.fn(async () => ({ action: "closed" as const }));
+      const { input } = makeInput({ dispatchDeps: null, openIssueLane });
+      const result = await dispatchAgentEvent(issueEvent(), input);
+      expect(result).toEqual({ dispatched: 0, error: MISSING_RUNTIME });
+      expect(openIssueLane).not.toHaveBeenCalled();
+    });
+
+    it("returns null when no lane opener is wired", async () => {
+      const { input } = makeInput({ openIssueLane: undefined });
+      const result = await dispatchAgentEvent(issueEvent(), input);
+      expect(result).toBeNull();
+    });
   });
 });
 
